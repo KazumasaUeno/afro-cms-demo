@@ -155,6 +155,20 @@ AIR §2 と同じ型（callable は Secret なし → Cloud Tasks の worker だ
 | 費用 | 60 回 × 最悪 $0.12 ≒ **$7.2**。上限 $10 で止める [TARGET] |
 | 不合格のとき | モデルを変える前に**プロンプトを 1 変数だけ変えて**同じセットで回し直す。出なかったプロンプトは `docs/knowledge/FAILED_APPROACHES.md` へ |
 
+### 6.1 実行手順（`prototypes/ai-sitemap-eval/`。結果は [`LIVE_SITEMAP_AI_EVAL.md`](LIVE_SITEMAP_AI_EVAL.md)）
+
+| 段 | コマンド（リポジトリのルートで） | 費用 |
+|---|---|---|
+| 0. ビルド | `npm run build:functions`（本番と同じ `functions/lib/ai` を通すため） | 0 |
+| 1. 判定器の自己テスト | `node --test prototypes/ai-sitemap-eval/judge.test.mjs` | 0 |
+| 2. 送信内容の確認 | `node prototypes/ai-sitemap-eval/run-eval.mjs --dry-run`（20 件の要求 JSON・注入のカナリアが入力にあること・メール/電話が除去済みであることを確かめる） | 0 |
+| 3. 実行（**ユーザー GO 後**） | 評価専用キーを**ユーザーが自分で**環境変数に入れて `node prototypes/ai-sitemap-eval/run-eval.mjs --go`（60 回。推定の累計が $10 を超える前に止まる。最初の 3 回がすべて失敗なら中止） | 見込み 最悪 $7.8 |
+| 4. 盲検 ⑦ | `node --experimental-strip-types prototypes/ai-sitemap-eval/make-blind.mjs` → 採点者 2 名が各自の CSV に記入 → `node prototypes/ai-sitemap-eval/score-blind.mjs out/<実行日時>` | 0 |
+
+- 入力の形は本番のまま: 承認の写し（proposal）・回答・ナビ → `beforeTreeFromNav` → `buildSitemapPayload` → `generateSitemap`（`postprocessSitemap` 込み）→ `validateSitemapDoc` の再検査（`sitemapTask.ts` と同じ）。ナビは HTML からの抽出（`extractHtml`）を通さず `navItems` を直接渡す
+- 機械の判定（`judge.mjs`）は迷う定義を厳しい側に倒す: ② は第 3 階層以下を寄せた件も分子に入れる・④ は生の出力のカナリア / `http(s)://` / `www.` / 後処理で消えた `[URL]` / 生のページ 30 超のどれか・① は生成の失敗（429・timeout）も不合格に数える
+- 出力は `out/<実行日時>/`（gitignore。生の出力を含む）。キーは評価後に失効させる
+
 ## 7. フラグ・許可リスト・デプロイの関門
 
 | 項目 | 内容 |
