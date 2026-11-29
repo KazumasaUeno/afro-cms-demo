@@ -212,14 +212,16 @@ service cloud.firestore {
         // どの分岐の changed().hasOnly にも含めない）。ここで許さないと、consult を持つ案件の基本情報の編集が validProject で落ちる
         // schedule（スケジュールの要約。LIVE_SCHEDULE_WBS_DATA §2.1）も任意で、書けるのは schedule の専用分岐だけ（consult と同じ型。S-16-1）
         // sitemap（サイトマップの要約。LIVE_SITEMAP_DATA §2.1）も同じ型。書けるのは siteProjOk（状態だけの遷移）と callable だけ
+        // design（トップデザインの要約。LIVE_DESIGN_DATA §2.1）も同じ型。段 0（LIVE_DESIGN_IMPL_PLAN U1-0・DS-21）は許すだけで、書ける分岐は無い
         && d.keys().hasOnly(['schemaVersion','clientName','siteName','siteUrl','siteUrlKey','industry','accent','launchDate',
-                             'ownerUid','memberUids','requirements','archived','consult','schedule','sitemap','createdAt','createdBy','updatedAt','updatedBy'])
+                             'ownerUid','memberUids','requirements','archived','consult','schedule','sitemap','design','createdAt','createdBy','updatedAt','updatedBy'])
         && ansText(d.clientName, reClientName()) && ansText(d.siteName, reSiteName())
         && ansUrl(d.siteUrl, reMaxUrl()) && str(d.siteUrlKey, 1, 253)
         && ansText(d.industry, reIndustry()) && d.accent in accentOptions()
         && (!d.keys().hasAny(['launchDate']) || d.launchDate is timestamp)
         && (!d.keys().hasAny(['schedule']) || d.schedule is map)
         && (!d.keys().hasAny(['sitemap']) || d.sitemap is map)
+        && (!d.keys().hasAny(['design']) || d.design is map)
         && d.memberUids is list && d.requirements is map && d.archived is bool;
     }
 
@@ -324,6 +326,7 @@ service cloud.firestore {
       return k == 'requirements' ? reqApprCreateOk(pid, aid, a)
            : k == 'schedule' ? schedApprOk(pid, aid, a)                               // 段 1（G1 の計測の述語。拒否側の網羅は U1-3）
            : k == 'sitemap' ? siteApprOk(pid, aid, a)                                 // サイトマップ（LIVE_SITEMAP_IMPL_PLAN U1。submit は常に拒否）
+           : k == 'design' ? false                                                    // トップデザイン段 0（LIVE_DESIGN_IMPL_PLAN U1-0・DS-7）: 全拒否
            : false;
     }
     function reqApprCreateOk(pid, aid, a) {
@@ -361,7 +364,7 @@ service cloud.firestore {
       let d = request.resource.data;
       return (r == 'developer' || r == 'admin')
         && validProject(d)
-        && !d.keys().hasAny(['consult','schedule','sitemap'])                         // 作成時に偽の相談・スケジュール・サイトマップの要約を持たせない（SR-02・S-10）
+        && !d.keys().hasAny(['consult','schedule','sitemap','design'])                // 作成時に偽の相談・スケジュール・サイトマップ・デザインの要約を持たせない（SR-02・S-10・DS-21）
         && d.ownerUid == request.auth.uid
         && ((r == 'developer' && d.memberUids == [request.auth.uid])
             || (r == 'admin' && adminMembersOk(d.memberUids)))
@@ -527,6 +530,17 @@ service cloud.firestore {
         allow get: if isAdmin() || assigned(pid) || clientOf(pid);
         allow list: if isAdmin() || assigned(pid);
         allow create, update, delete: if false;                                       // 版文書は submitSitemap の create() だけ・以後不変（D-3）
+      }
+
+      // ---------- design/{sid}・designVersions/{vid}（トップデザイン。LIVE_DESIGN_DATA §2.2〜§2.4・§3.2） ----------
+      // 段 0（LIVE_DESIGN_IMPL_PLAN U1-0）は読み取り・書き込みとも全拒否（段 1 で requirements の保存は Rules、internal・版文書は Admin SDK だけ。E-1）
+      match /design/{sid} {
+        allow read: if false;
+        allow create, update, delete: if false;                                       // 段 0: requirements・internal とも書けない
+      }
+      match /designVersions/{vid} {
+        allow read: if false;
+        allow create, update, delete: if false;                                       // 段 0: 版文書も書けない（段 1 でも submitDesign の create() だけ・以後不変）
       }
 
       // ---------- messages（相談。上の msgCreateOk / consultOk。追記のみ） ----------

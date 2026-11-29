@@ -458,3 +458,108 @@ export function siteReopenBatch(db, { uid = 'devA', pid = 'p1', rev = 1, note = 
   b.set(doc(db, `projects/${pid}/approvals/sitemap-r${rev}-reopen`), siteLogDoc(uid, 'reopen', rev, { note }));
   return b.commit();
 }
+
+// ================= トップデザイン（docs/design/LIVE_DESIGN_DATA.md §2・§3.2、LIVE_DESIGN_IMPL_PLAN.md §4 U1-0・U1-1・U1-2） =================
+// 中身（版文書・internal・submit の記録）は callable（Admin SDK）だけが書く。ここでは Rules を通さずに置き、
+// クライアントが書くもの（回答の保存・取り下げ・本人承認・代理承認・やり直し）を本人の権限で流す。既定は最大の payload（note 200 字）
+
+export const DSGN_NOTE = 'デ'.repeat(200);
+/** 版 N の contentHash（hex 64。版ごとに違う値。siteHash と重ならないよう上位を変える） */
+export const dsgnHash = (n) => (0x80 + n).toString(16).padStart(2, '0').repeat(32);
+export const DSGN_OFFERED = ['minimal', 'creative', 'premium'];
+/** デザイン要件定義の 6 問（text 3・longtext 3） */
+export const DSGN_ANSWERS = {
+  'q-image': '落ち着いた雰囲気', 'q-brand': '紺とベージュ', 'q-design-media': '写真中心',
+  'q-design-dislike': '派手な配色は避けたい', 'q-design-ref': '既存のパンフレットに近い印象', 'q-design-sp': 'スマホで電話しやすく',
+};
+/** 作業中の要件定義 design/requirements */
+export function designReqDoc(over = {}) {
+  const answerMeta = Object.fromEntries(Object.keys(DSGN_ANSWERS).map((q) => [q, { at: T0, byUid: 'devA' }]));
+  return { schemaVersion: 1, answers: DSGN_ANSWERS, answerMeta, editSeq: 3, savedByName: USERS.devA.name, updatedAt: T0, updatedBy: 'devA', ...over };
+}
+/** 作業中の AI 文言 design/internal（worker だけが書く） */
+export function designInternalDoc(over = {}) {
+  return { schemaVersion: 1, basis: { sitemapRevision: 1, sitemapContentHash: siteHash(1), reqRevision: 1, answersSeq: 3 }, updatedAt: T0, updatedBy: 'worker', ...over };
+}
+/** 版文書 designVersions/r{N}（submitDesign の toDesignVersion と同じ項目の骨格） */
+export function designVersionDoc(n, over = {}) {
+  const variants = Object.fromEntries(DSGN_OFFERED.map((id) => [id, {
+    meta: { label: id, name: `案 ${id}`, tagline: 'タグライン', description: '説明', palette: ['#111111', '#222222', '#333333', '#444444'], fonts: { heading: 'Noto Serif JP', body: 'Noto Sans JP' } },
+    ctx: { siteName: 'テストサイト', headline: ['見出し'], sub: '補足', ctaLabel: 'お問い合わせ', coffee: false },
+  }]));
+  return {
+    schemaVersion: 1, revision: n, templateVersion: 'dsg-tpl@1', offered: DSGN_OFFERED, variants, copySource: 'rule',
+    basis: { sitemapRevision: 1, sitemapContentHash: siteHash(1), reqRevision: 1, answersSeq: 3 },
+    contentHash: dsgnHash(n), submittedAt: T0, submittedBy: 'devA', ...over,
+  };
+}
+/** デザインの承認の記録（kind design。admin は actorRole: 'admin'） */
+export function designLogDoc(uid, action, revision, extra = {}) {
+  return { ...approvalDoc(uid, action, revision), kind: 'design', ...extra };
+}
+/** 案件の要約 projects/{pid}.design（state: draft | requested | approved。rev は既定で draft=0・それ以外 1） */
+export function designSummary({ state = 'draft', rev, approvedVia, selected = 'minimal' } = {}) {
+  const r = rev ?? (state === 'draft' ? 0 : 1);
+  return {
+    status: state, revision: r,
+    ...(r >= 1 ? { requestedAt: T0, contentHash: dsgnHash(r), sitemapRevision: 1 } : {}),
+    ...(state === 'approved' ? { approvedRevision: r, approvedAt: T0, approvedBy: approvedVia ? 'admin1' : 'client1', approvalId: `design-r${r}-approve`, selected, ...(approvedVia ? { approvedVia } : {}) } : {}),
+  };
+}
+
+/**
+ * p1（要件定義書・スケジュールは承認済み・サイトマップは site の状態）にデザインを置く。state: 'none'（未作成）| 'draft' | 'requested' | 'approved'。
+ * design/requirements・design/internal・版文書 r1〜r{rev}・submit の記録（callable が書くもの）も置く
+ */
+export async function designSeed(env, { state = 'draft', rev, approvedVia, site = 'approved' } = {}) {
+  await sitemapSeed(env, { state: site });
+  if (state === 'none') return;
+  const s = designSummary({ state, rev, approvedVia });
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const b = writeBatch(db);
+    b.update(doc(db, 'projects/p1'), { design: s });
+    b.set(doc(db, 'projects/p1/design/requirements'), designReqDoc());
+    b.set(doc(db, 'projects/p1/design/internal'), designInternalDoc());
+    for (let n = 1; n <= s.revision; n += 1) {
+      b.set(doc(db, `projects/p1/designVersions/r${n}`), designVersionDoc(n));
+      b.set(doc(db, `projects/p1/approvals/design-r${n}-submit`), { ...designLogDoc('devA', 'submit', n, { contentHash: dsgnHash(n) }), at: T0 });
+    }
+    await b.commit();
+  });
+}
+
+/** 取り下げ（requested → draft。note 必須） */
+export function dsgnWithdrawBatch(db, { uid = 'devA', pid = 'p1', rev = 1, note = DSGN_NOTE } = {}) {
+  const b = writeBatch(db);
+  b.update(doc(db, `projects/${pid}`), { 'design.status': 'draft', ...stamp(uid) });
+  b.set(doc(db, `projects/${pid}/approvals/design-r${rev}-withdraw`), designLogDoc(uid, 'withdraw', rev, { note }));
+  return b.commit();
+}
+/** お客様本人の承認（requested → approved。表示した版の contentHash と選んだ案を送る。approvedVia は消す） */
+export function dsgnApproveBatch(db, { uid = 'client1', pid = 'p1', rev = 1, hash = dsgnHash(rev), variant = 'minimal' } = {}) {
+  const b = writeBatch(db);
+  b.update(doc(db, `projects/${pid}`), {
+    'design.status': 'approved', 'design.approvedRevision': rev, 'design.approvedAt': serverTimestamp(), 'design.approvedBy': uid,
+    'design.approvalId': `design-r${rev}-approve`, 'design.selected': variant, 'design.approvedVia': deleteField(), ...stamp(uid),
+  });
+  b.set(doc(db, `projects/${pid}/approvals/design-r${rev}-approve`), designLogDoc(uid, 'approve', rev, { contentHash: hash, variant }));
+  return b.commit();
+}
+/** 管理者の代理承認（requested → approved。approvedVia: 'proxy'＋記録の proxy・note） */
+export function dsgnProxyBatch(db, { uid = 'admin1', pid = 'p1', rev = 1, hash = dsgnHash(rev), variant = 'minimal', note = DSGN_NOTE } = {}) {
+  const b = writeBatch(db);
+  b.update(doc(db, `projects/${pid}`), {
+    'design.status': 'approved', 'design.approvedRevision': rev, 'design.approvedAt': serverTimestamp(), 'design.approvedBy': uid,
+    'design.approvalId': `design-r${rev}-approve`, 'design.selected': variant, 'design.approvedVia': 'proxy', ...stamp(uid),
+  });
+  b.set(doc(db, `projects/${pid}/approvals/design-r${rev}-approve`), designLogDoc(uid, 'approve', rev, { contentHash: hash, variant, proxy: true, note }));
+  return b.commit();
+}
+/** やり直し（approved → draft。note 必須。approvedRevision・selected は残す） */
+export function dsgnReopenBatch(db, { uid = 'devA', pid = 'p1', rev = 1, note = DSGN_NOTE } = {}) {
+  const b = writeBatch(db);
+  b.update(doc(db, `projects/${pid}`), { 'design.status': 'draft', ...stamp(uid) });
+  b.set(doc(db, `projects/${pid}/approvals/design-r${rev}-reopen`), designLogDoc(uid, 'reopen', rev, { note }));
+  return b.commit();
+}
