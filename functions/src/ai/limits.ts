@@ -61,6 +61,8 @@ export const AI_MAX_TOKENS = {
   v3: 24_000,
   /** サイトマップの AI 下書き（LIVE_SITEMAP_AI.md §5・IMPL_PLAN P-9。最悪 1 回 約 $0.12。評価（L-5）の p99 で見直す。上げるならユーザー確認） */
   sitemap: 8_000,
+  /** デザインの AI 文言（LIVE_DESIGN_AI.md §2・§5。最悪 1 回 約 $0.088。評価（§6）の p99 が 5,000 を超えたら見直しを提案。上げるならユーザー確認） */
+  design: 6_000,
 } as const;
 
 /**
@@ -98,4 +100,39 @@ export const SITEMAP_AI_LIMITS = {
   issue: 140,
   openQuestions: 5,
   openQuestion: 200,
+} as const;
+
+/**
+ * デザインの AI 文言へ送る量と出力の欄の上限（LIVE_DESIGN_AI.md §1.1・§3.2 [TARGET]・[ASSUMPTION] ui-ux-designer の確定で差し替え）。
+ * 長さはすべて UTF-16 単位（cutUnits）。ページ数・ページ名・理由はサイトマップの上限と同じ
+ */
+export const DESIGN_AI_LIMITS = {
+  /** 入力: 要件定義書から送る文字の合計・回答 1 問・サイトマップのページ数・ページ名・理由 */
+  requirementsChars: 4_000,
+  answerChars: 600,
+  sitemapPages: 30,
+  label: 24,
+  reason: 140,
+  siteName: 60,
+  industry: 60,
+  /** 出力（§3.2） */
+  eyebrow: 32,
+  headlineLine: 16,
+  headlineLines: 3,
+  sub: 90,
+  cta: 14,
+  displayWord: 10,
+  strip: 60,
+  highlightTitle: 12,
+  highlightText: 60,
+  itemNote: 24,
+  pageLead: 70,
+  blockTitle: 16,
+  blockText: 70,
+  /** 欄の数（slots の上限） */
+  highlights: 3,
+  items: 3,
+  blocks: 3,
+  /** 規則の値で補った欄がこの割合を超えたら schema の失敗（§3.3 ④ [TARGET]） */
+  maxRuleFillRatio: 0.5,
 } as const;
