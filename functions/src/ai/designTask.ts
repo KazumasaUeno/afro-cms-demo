@@ -149,6 +149,9 @@ export async function handleDesignTask(data: unknown, deps: DesignTaskDeps): Pro
           if (w.quota) tx.update(aiRef, { quota: w.quota });
           return { kind: 'replaced' as const };
         }
+        // 事前の読みでは同じ依頼が running・未取得だったのに、ここでは同じ依頼のまま閉じている:
+        // 同時に届いた別の配達が先に実行権を取り、終えた（transaction の競合で再試行された側）。duplicate として warn
+        if (aSnap.exists && job.requestId === requestId) return { kind: 'duplicate' as const };
         return { kind: 'stale' as const };
       }
       if (!jobRunning(job, deps.now())) return { kind: 'expired' as const };
