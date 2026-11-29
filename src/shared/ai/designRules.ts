@@ -7,7 +7,7 @@
  * 正はこのファイル。functions へは scripts/gen-ai-shared.mjs が写す（functions/src/ai/shared/。手で直さない）
  */
 import type { AnswerValue, DesignId, DesignVariant, SitemapNode, SitemapState } from '../../types/index';
-import { validateAnswer } from './answerValidation';
+import { MAX_LONGTEXT, MAX_TEXT, validateAnswer } from './answerValidation';
 import { DESIGN_QUESTIONS } from './designQuestions';
 
 export interface DesignBlock { title: string; text: string }
@@ -27,6 +27,8 @@ export interface DesignContext {
   /** ヘッダーのナビ（第1階層。CTA のページは除く） */
   nav: string[];
   ctaLabel: string;
+  /** 2 つ目のボタン（AI 文言の版だけ。無ければ copyFor が 1 つ目のページ名から作る。CX-B4） */
+  cta2?: string;
   /** クリエイティブ案のヘッダー右の丸いボタン（短い） */
   ctaShort: string;
   eyebrow: string;
@@ -187,7 +189,7 @@ export function copyFor(ctx: DesignContext, id: DesignId): Required<VariantCopy>
     headline: v.headline ?? ctx.headline,
     sub: v.sub ?? ctx.sub,
     cta: v.cta ?? ctx.ctaLabel,
-    cta2: v.cta2 ?? (ctx.pages[0] ? `${ctx.pages[0].label}を見る` : '詳しく見る'),
+    cta2: v.cta2 ?? ctx.cta2 ?? (ctx.pages[0] ? `${ctx.pages[0].label}を見る` : '詳しく見る'),
   };
 }
 
@@ -223,7 +225,22 @@ export function personalize(v: DesignVariant, ctx: DesignContext): DesignVariant
   return { ...v, palette, description, tagline };
 }
 
-/** デザイン案を作るのに足りない必須（A）の質問の id（入力の検査は画面と同じ validateAnswer。demo の designBlockers と同じ判定） */
+/** A の回答の最小の長さ（コードポイント。前後の空白を除く）。longtext 4・text 1 は demo の designBlockers（validateAnswer）と同じ */
+const DESIGN_A_MIN: Readonly<Record<string, number>> = { text: 1, longtext: 4 };
+const DESIGN_A_MAX: Readonly<Record<string, number>> = { text: MAX_TEXT, longtext: MAX_LONGTEXT };
+
+/**
+ * デザイン案を作るのに足りない必須（A）の質問の id（demo の designBlockers と同じ判定）。
+ * 長さは保存の検査（designAnswers.ts の validateDesignAnswers）と同じコードポイントで数える（CR-6。UTF-16 で数えると、
+ * 絵文字を含む回答が保存できるのに未回答と数えられる）。longtext の 1〜3 文字は保存できるが、まだ A の回答とは数えない
+ */
 export function designAMissing(answers: Record<string, AnswerValue> | undefined): string[] {
-  return DESIGN_QUESTIONS.filter((q) => q.priority === 'A' && validateAnswer(q, answers?.[q.id])).map((q) => q.id);
+  return DESIGN_QUESTIONS.filter((q) => {
+    if (q.priority !== 'A') return false;
+    const value = answers?.[q.id];
+    const min = DESIGN_A_MIN[q.kind];
+    if (min === undefined) return validateAnswer(q, value) !== null;
+    const n = typeof value === 'string' ? [...value.trim()].length : 0;
+    return n < min || n > DESIGN_A_MAX[q.kind];
+  }).map((q) => q.id);
 }

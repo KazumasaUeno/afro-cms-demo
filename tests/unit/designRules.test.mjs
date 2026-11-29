@@ -66,6 +66,19 @@ test('designAMissing equals demo designBlockers (isAnswered の空白・配列�
   assert.deepEqual(m.designAMissing({}), ['q-design-dislike', 'q-image', 'q-design-ref', 'q-design-sp']);
 });
 
+test('designAMissing counts code points like save validation (CR-6): 絵文字を含む上限ちょうどの回答は保存でき、未回答と数えない', async () => {
+  const { validateDesignAnswers } = await import('../../src/shared/ai/designAnswers.ts');
+  const answers = { 'q-design-dislike': '😀'.repeat(600), 'q-image': '😀'.repeat(120), 'q-design-ref': '😀😀😀😀', 'q-design-sp': '電話ボタン' };
+  assert.equal(validateDesignAnswers(answers).ok, true, '保存できる');
+  assert.deepEqual(m.designAMissing(answers), []);
+  // longtext の 1〜3 文字は保存できるが A の回答とは数えない（demo の designBlockers と同じ 4 文字）
+  const short = { ...answers, 'q-design-sp': '😀😀😀' };
+  assert.equal(validateDesignAnswers(short).ok, true);
+  assert.deepEqual(m.designAMissing(short), ['q-design-sp']);
+  // 保存できない長さ（コードポイントで上限超え）は未回答
+  assert.deepEqual(m.designAMissing({ ...answers, 'q-image': '😀'.repeat(121) }), ['q-image']);
+});
+
 const rulesSrc = fs.readFileSync(path.join(root, 'src/shared/ai/designRules.ts'), 'utf8');
 const code = rulesSrc.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
 

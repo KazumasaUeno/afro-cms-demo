@@ -81,3 +81,21 @@ test('DS-16: 規則の文言（foldRuleCopy）も裸のドメインを除く。�
     assert.equal(out.variantCopy, undefined);
   }
 });
+
+test('sec LOW-2: 規則の文言の https:// つきのドメインは [URL] 1 つになる（https://[URL] を残さない）', async () => {
+  const { foldRuleCopy } = await import('../../src/shared/ai/designCopyFold.ts');
+  const { designContextFrom } = await import('../../src/shared/ai/designRules.ts');
+  const after = {
+    nodes: [{ id: 'home', position: { x: 0, y: 0 }, data: { label: 'ホーム', path: '/', kind: 'home' } }, { id: 'c', position: { x: 0, y: 150 }, data: { label: 'お問い合わせ', path: '/c', kind: 'cta' } }],
+    edges: [{ id: 'e1', source: 'home', target: 'c' }],
+  };
+  const ctx = designContextFrom({
+    project: { id: 'p9', siteName: 'S', clientName: 'C', siteUrl: null, industry: '飲食', accent: null },
+    hearing: { 'q-target': 'https://example.co.jp/shop と HTTP://Shop.Example を見た人' },
+    designAnswers: {},
+    sitemapAfter: after,
+  });
+  const out = foldRuleCopy(ctx, 'minimal');
+  assert.doesNotMatch(out.sub, /https?:\/\//i);
+  assert.match(out.sub, /^\[URL\]\/shop と \[URL\] を見た人へ。/);
+});
