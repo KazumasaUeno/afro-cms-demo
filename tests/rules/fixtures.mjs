@@ -563,3 +563,23 @@ export function dsgnReopenBatch(db, { uid = 'devA', pid = 'p1', rev = 1, note = 
   b.set(doc(db, `projects/${pid}/approvals/design-r${rev}-reopen`), designLogDoc(uid, 'reopen', rev, { note }));
   return b.commit();
 }
+// ---- U1-1（段 1）: 回答の保存（design/requirements。dsgnReqOk）。G1 の最大の payload は text 120 字・longtext 600 字の 6 問
+/** 6 問を上限の文字数で埋めた回答（text: q-image・q-brand・q-design-media、longtext: q-design-dislike・q-design-ref・q-design-sp） */
+export const DSGN_MAX_ANSWERS = {
+  'q-image': '像'.repeat(120), 'q-brand': '色'.repeat(120), 'q-design-media': '写'.repeat(120),
+  'q-design-dislike': '嫌'.repeat(600), 'q-design-ref': '参'.repeat(600), 'q-design-sp': '携'.repeat(600),
+};
+/**
+ * 回答の保存（本人の権限）。answers を丸ごと置き、変えた質問の answerMeta を {at: 今, byUid: 本人} にする（変えていない質問は前のまま）。
+ * before: 保存前の文書（無ければ作成＝editSeq 0）。meta・over で偽装を差し込める
+ */
+export function dsgnSaveBatch(db, { uid = 'devA', pid = 'p1', answers = DSGN_MAX_ANSWERS, before = designReqDoc(), meta = {}, over = {} } = {}) {
+  const prev = before ? before.answers : {};
+  const answerMeta = {};
+  for (const q of Object.keys(answers)) answerMeta[q] = prev[q] === answers[q] && before ? before.answerMeta[q] : { at: serverTimestamp(), byUid: uid };
+  const data = { schemaVersion: 1, answers, answerMeta: { ...answerMeta, ...meta }, editSeq: before ? before.editSeq + 1 : 0, savedByName: USERS[uid]?.name ?? uid, ...stamp(uid), ...over };
+  for (const [k, v] of Object.entries(data)) if (v === undefined) delete data[k];
+  const b = writeBatch(db);
+  b.set(doc(db, `projects/${pid}/design/requirements`), data);
+  return b.commit();
+}

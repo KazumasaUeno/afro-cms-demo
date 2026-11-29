@@ -111,6 +111,28 @@ service cloud.firestore {
     }
     // </GENERATED:requirements>
 
+    // <GENERATED:design> scripts/gen-rules-questions.mjs が生成。手で編集しない
+    // 出典: src/data/designRequirements.ts（DESIGN_QUESTIONS）。文字数は上の reMaxText()・reMaxLongtext()（requirements と同じ生成関数）
+    function validDesignAnswers(a) {
+      return a is map
+        && a.keys().hasOnly(['q-design-dislike', 'q-image', 'q-design-ref', 'q-brand', 'q-design-media', 'q-design-sp'])
+        && (!('q-design-dislike' in a) || (ansText(a['q-design-dislike'], reMaxLongtext()) && !a['q-design-dislike'].matches(reChatControl())))
+        && (!('q-image' in a) || (ansText(a['q-image'], reMaxText()) && !a['q-image'].matches(reNoteControl())))
+        && (!('q-design-ref' in a) || (ansText(a['q-design-ref'], reMaxLongtext()) && !a['q-design-ref'].matches(reChatControl())))
+        && (!('q-brand' in a) || (ansText(a['q-brand'], reMaxText()) && !a['q-brand'].matches(reNoteControl())))
+        && (!('q-design-media' in a) || (ansText(a['q-design-media'], reMaxText()) && !a['q-design-media'].matches(reNoteControl())))
+        && (!('q-design-sp' in a) || (ansText(a['q-design-sp'], reMaxLongtext()) && !a['q-design-sp'].matches(reChatControl())));
+    }
+    function dsgnMetaAll(d, bm, ch) {
+      return dsgnMetaOk(d, bm, ch, 'q-design-dislike')
+        && dsgnMetaOk(d, bm, ch, 'q-image')
+        && dsgnMetaOk(d, bm, ch, 'q-design-ref')
+        && dsgnMetaOk(d, bm, ch, 'q-brand')
+        && dsgnMetaOk(d, bm, ch, 'q-design-media')
+        && dsgnMetaOk(d, bm, ch, 'q-design-sp');
+    }
+    // </GENERATED:design>
+
     // ================= accounts（§28.2・§28.3・§28.9） =================
     function invPath() { return /databases/$(db)/documents/invites/$(request.auth.token.email); }
     // M-1: 招待の全項目を写しで強制（証跡の actorName を偽れない）
@@ -212,7 +234,7 @@ service cloud.firestore {
         // どの分岐の changed().hasOnly にも含めない）。ここで許さないと、consult を持つ案件の基本情報の編集が validProject で落ちる
         // schedule（スケジュールの要約。LIVE_SCHEDULE_WBS_DATA §2.1）も任意で、書けるのは schedule の専用分岐だけ（consult と同じ型。S-16-1）
         // sitemap（サイトマップの要約。LIVE_SITEMAP_DATA §2.1）も同じ型。書けるのは siteProjOk（状態だけの遷移）と callable だけ
-        // design（トップデザインの要約。LIVE_DESIGN_DATA §2.1）も同じ型。段 0（LIVE_DESIGN_IMPL_PLAN U1-0・DS-21）は許すだけで、書ける分岐は無い
+        // design（トップデザインの要約。LIVE_DESIGN_DATA §2.1）も同じ型。書けるのは dsgnProjOk（状態だけの遷移）と callable だけ（DS-21）
         && d.keys().hasOnly(['schemaVersion','clientName','siteName','siteUrl','siteUrlKey','industry','accent','launchDate',
                              'ownerUid','memberUids','requirements','archived','consult','schedule','sitemap','design','createdAt','createdBy','updatedAt','updatedBy'])
         && ansText(d.clientName, reClientName()) && ansText(d.siteName, reSiteName())
@@ -326,7 +348,7 @@ service cloud.firestore {
       return k == 'requirements' ? reqApprCreateOk(pid, aid, a)
            : k == 'schedule' ? schedApprOk(pid, aid, a)                               // 段 1（G1 の計測の述語。拒否側の網羅は U1-3）
            : k == 'sitemap' ? siteApprOk(pid, aid, a)                                 // サイトマップ（LIVE_SITEMAP_IMPL_PLAN U1。submit は常に拒否）
-           : k == 'design' ? false                                                    // トップデザイン段 0（LIVE_DESIGN_IMPL_PLAN U1-0・DS-7）: 全拒否
+           : k == 'design' ? dsgnApprOk(pid, aid, a)                                  // トップデザイン（LIVE_DESIGN_IMPL_PLAN U1-1。submit は常に拒否＝DS-7）
            : false;
     }
     function reqApprCreateOk(pid, aid, a) {
@@ -467,7 +489,8 @@ service cloud.firestore {
       allow update: if (stamped() && projUpdateOk(pid, acctOrNull(), changed()))
                     || consultOk(pid, acctOrNull())                                    // 相談の要約（メッセージと同じ書き込みだけ）
                     || (stamped() && schedProjOk(pid, acctOrNull(), changed()))        // スケジュールの要約（既存の分岐の後ろ。L-5）
-                    || (stamped() && siteProjOk(pid, acctOrNull(), changed()));        // サイトマップの要約（スケジュールの後ろ。LIVE_SITEMAP_IMPL_PLAN U1）
+                    || (stamped() && siteProjOk(pid, acctOrNull(), changed()))         // サイトマップの要約（スケジュールの後ろ。LIVE_SITEMAP_IMPL_PLAN U1）
+                    || (stamped() && dsgnProjOk(pid, acctOrNull(), changed()));        // トップデザインの要約（サイトマップの後ろ。LIVE_DESIGN_IMPL_PLAN U1-1）
       allow delete: if false;
 
       // ---------- requirements/current（§28.5） ----------
@@ -533,14 +556,17 @@ service cloud.firestore {
       }
 
       // ---------- design/{sid}・designVersions/{vid}（トップデザイン。LIVE_DESIGN_DATA §2.2〜§2.4・§3.2） ----------
-      // 段 0（LIVE_DESIGN_IMPL_PLAN U1-0）は読み取り・書き込みとも全拒否（段 1 で requirements の保存は Rules、internal・版文書は Admin SDK だけ。E-1）
+      // 段 1（LIVE_DESIGN_IMPL_PLAN U1-1）: requirements の保存だけ Rules（dsgnReqOk。E-1）、internal・版文書は Admin SDK だけ。
+      // design/*: admin・担当だけ（お客様の分岐は書かない＝DS-1）。版文書: お客様は依頼中・承認済みの版だけ get（取り下げた版は不可＝E-5）、list は admin・担当
       match /design/{sid} {
-        allow read: if false;
-        allow create, update, delete: if false;                                       // 段 0: requirements・internal とも書けない
+        allow get: if sid in ['requirements','internal'] && (isAdmin() || assigned(pid));
+        allow create, update: if sid == 'requirements' && dsgnReqOk(pid, acctOrNull());
+        allow delete: if false;                                                       // internal は worker だけ（クライアントの書き込み経路なし）
       }
       match /designVersions/{vid} {
-        allow read: if false;
-        allow create, update, delete: if false;                                       // 段 0: 版文書も書けない（段 1 でも submitDesign の create() だけ・以後不変）
+        allow get: if isAdmin() || assigned(pid) || (clientOf(pid) && dsgnVerVisible(proj(pid).design, vid));
+        allow list: if isAdmin() || assigned(pid);
+        allow create, update, delete: if false;                                       // submitDesign の create() だけ・以後不変（admin を含む全員）
       }
 
       // ---------- messages（相談。上の msgCreateOk / consultOk。追記のみ） ----------
@@ -911,6 +937,119 @@ service cloud.firestore {
         && s.status == 'approved' && b.status == 'requested' && s.get('approvedVia', '') == 'proxy'
         && aid == siteApprId(b.revision, 'approve')
         && d.keys().hasOnly(schedLogBase().concat(['contentHash','proxy','note'])) && siteHashOk(pid, d, b.revision);
+    }
+
+    // ================= design（トップデザイン。docs/design/LIVE_DESIGN_DATA.md §2・§3.2・§4、LIVE_DESIGN_IMPL_PLAN.md §3 U1-1・§5 G1） =================
+    // クライアントが書くのは 回答の保存（design/requirements。admin・担当）と状態だけの 4 遷移: 取り下げ（requested → draft）・やり直し（approved → draft）
+    // ＝ admin・担当、本人の承認＝お客様、代理承認＝ admin。submit（版文書・submit の記録・要約の revision／contentHash／sitemapRevision）は callable だけ。
+    // 既存の変異テストのアンカー・TEST-09 の関数名を再利用しない（dsgn* の名前。式の並びもサイトマップと変える。DS-5・DS-20）
+    function dsgnApprId(rev, act) { return 'design-r' + string(rev) + '-' + act; }
+    function dsgnVerPath(pid, rev) { return /databases/$(db)/documents/projects/$(pid)/designVersions/$('r' + string(rev)); }
+    // お客様が読める版（E-5・DS-1）: 依頼中・承認済みの今の版、または前回承認した版。design が無い案件は式のエラー＝拒否
+    function dsgnVerVisible(g, vid) {
+      return (vid == 'r' + string(g.revision) && g.status in ['requested','approved'])
+        || (g.get('approvedRevision', 0) >= 1 && vid == 'r' + string(g.approvedRevision));
+    }
+    // 回答を保存できる状態（none・draft だけ。requested・approved は不可＝AC-08・AC-12。DS-8）
+    function dsgnOpen(p) { return !p.keys().hasAny(['design']) || p.design.status == 'draft'; }
+    // 状態の遷移が書ける（要件定義書の承認後・アーカイブでない。事後も＝DS-2）
+    function dsgnGate(p, pa) { return p.requirements.status == 'approved' && pa.archived == false && p.archived == false; }
+
+    // ---- design/requirements（回答の保存。E-1・DS-8）。editSeq は作成 0・以後 1 ずつ（X-5）。変えた質問の answerMeta は 本人・今の時刻、
+    // 変えていない質問の answerMeta は前と同じ（他人の名前・時刻を書けない）
+    function dsgnMetaOk(d, bm, ch, q) {
+      return !(q in d.answers)
+        || (q in ch ? d.answerMeta[q] == {'at': request.time, 'byUid': request.auth.uid}
+                    : d.answerMeta.get(q, null) == bm.get(q, null));
+    }
+    function dsgnReqOk(pid, acc) {
+      let r = roleOf(acc);
+      let p = proj(pid);
+      let pa = getAfter(projPath(pid)).data;
+      let d = request.resource.data;
+      let b = resource == null ? {} : resource.data;
+      return (r == 'admin' || (r == 'developer' && request.auth.uid in p.memberUids))
+        && p.archived == false && pa.archived == false && dsgnOpen(p) && dsgnOpen(pa) && stamped()
+        && d.keys().hasAll(['schemaVersion','answers','answerMeta','editSeq','savedByName','updatedAt','updatedBy'])
+        && d.keys().hasOnly(['schemaVersion','answers','answerMeta','editSeq','savedByName','updatedAt','updatedBy'])
+        && d.schemaVersion == 1 && d.savedByName == acc.name
+        && d.editSeq == (resource == null ? 0 : b.editSeq + 1)
+        && validDesignAnswers(d.answers)
+        && d.answerMeta is map && d.answerMeta.keys().hasOnly(d.answers.keys())
+        && dsgnMetaAll(d, b.get('answerMeta', {}), d.answers.diff(b.get('answers', {})).affectedKeys());
+    }
+
+    // ---- projects/{pid}.design（要約）。allow update の別の分岐（既存の分岐・評価順は変えない）
+    // 取り下げ・やり直しの差分は [status] だけ（DS-6）
+    function dsgnAfroMove(pid, b, s) {
+      return s.status == 'draft' && s.diff(b).affectedKeys().hasOnly(['status'])
+        && ((b.status == 'approved' && existsAfter(apprPath(pid, dsgnApprId(b.revision, 'reopen'))))
+            || (b.status == 'requested' && existsAfter(apprPath(pid, dsgnApprId(b.revision, 'withdraw')))));
+    }
+    // 承認（本人・代理）で変わるのは 7 キーだけ（revision・contentHash・sitemapRevision・requestedAt は変えない＝DS-6）。E-6: サイトマップの前提
+    function dsgnApproveMove(p, b, s) {
+      return b != null && b.status == 'requested' && s.status == 'approved'
+        && s.diff(b).affectedKeys().hasOnly(['status','selected','approvalId','approvedRevision','approvedAt','approvedBy','approvedVia'])
+        && s.approvedRevision == b.revision && s.approvedAt == request.time && s.approvedBy == request.auth.uid
+        && s.approvalId == dsgnApprId(b.revision, 'approve')
+        && p.sitemap.status == 'approved' && p.sitemap.approvedRevision == b.sitemapRevision;
+    }
+    // 同じ書き込みの承認の記録と相互照合（案・本人か代理か。DS-5）
+    function dsgnOwnMark(m, s)   { return m.side == 'client' && !m.keys().hasAny(['proxy']) && m.variant == s.selected; }
+    function dsgnProxyMark(m, s) { return m.side == 'afro' && m.get('proxy', false) == true && m.actorUid == request.auth.uid && m.variant == s.selected; }
+    function dsgnProjOk(pid, acc, ch) {
+      let r = roleOf(acc);
+      let p = resource.data;
+      let b = p.get('design', null);
+      let s = request.resource.data.design;
+      return ch.hasOnly(['design','updatedAt','updatedBy']) && s is map && b is map
+        && dsgnGate(p, request.resource.data)
+        && (((r == 'admin' || (r == 'developer' && request.auth.uid in p.memberUids)) && dsgnAfroMove(pid, b, s))
+            // お客様本人の承認: 同じ書き込みの承認文書が side client・proxy なし・同じ案
+            || (r == 'client' && acc.projectId == pid && dsgnApproveMove(p, b, s) && !('approvedVia' in s)
+                && dsgnOwnMark(getAfter(apprPath(pid, dsgnApprId(b.revision, 'approve'))).data, s))
+            // 管理者の代理承認: 同じ書き込みの承認文書が proxy・side afro・本人・同じ案
+            || (r == 'admin' && dsgnApproveMove(p, b, s) && s.get('approvedVia', '') == 'proxy'
+                && dsgnProxyMark(getAfter(apprPath(pid, dsgnApprId(b.revision, 'approve'))).data, s)));
+    }
+
+    // ---- approvals の design-r{rev}-{action}（kind design）。apprCreateOk が kind で振り分ける。submit はどの分岐にも無い（callable だけ＝DS-7）
+    function dsgnApprOk(pid, aid, acc) {
+      let r = roleOf(acc);
+      let d = request.resource.data;
+      let p = proj(pid);
+      let pa = getAfter(projPath(pid)).data;
+      let b = p.design;
+      let s = pa.design;
+      return d.kind == 'design' && actorBase(d, acc) && d.revision is int && d.revision >= 1 && d.revision <= 50
+        && (r == 'admin' ? d.get('actorRole', '') == 'admin' : d.get('actorRole', r) == r)
+        && dsgnGate(p, pa) && d.revision == b.revision
+        && (((r == 'admin' || (r == 'developer' && request.auth.uid in p.memberUids)) && d.side == 'afro' && dsgnAfroLog(aid, d, b, s))
+            || (r == 'client' && acc.projectId == pid && dsgnClientLog(pid, aid, d, b, s, p))
+            || (r == 'admin' && dsgnProxyLog(pid, aid, d, b, s, p)));
+    }
+    // 取り下げ・やり直し: note は必須（schedNoteOk。お客様にも表示される）
+    function dsgnAfroLog(aid, d, b, s) {
+      return s.status == 'draft' && schedNoteOk(d.note) && aid == dsgnApprId(b.revision, d.action)
+        && ((d.action == 'reopen' && b.status == 'approved') || (d.action == 'withdraw' && b.status == 'requested'))
+        && d.keys().hasOnly(schedLogBase().concat(['note']));
+    }
+    // 承認の対象（DS-5・DS-6）: 表示した版の contentHash が版文書（不変）と一致・案は 3 案の中かつ版の offered の中・要約の selected と同じ・E-6
+    function dsgnTargetOk(pid, d, b, s, p) {
+      let v = get(dsgnVerPath(pid, b.revision)).data;
+      return d.contentHash == v.contentHash && d.variant in ['minimal','creative','premium'] && d.variant in v.offered
+        && s.get('selected', '') == d.variant
+        && p.sitemap.status == 'approved' && p.sitemap.approvedRevision == b.sitemapRevision;
+    }
+    function dsgnClientLog(pid, aid, d, b, s, p) {
+      return d.action == 'approve' && d.side == 'client' && aid == dsgnApprId(b.revision, 'approve')
+        && b.status == 'requested' && s.status == 'approved' && !('approvedVia' in s)
+        && d.keys().hasOnly(schedLogBase().concat(['contentHash','variant'])) && dsgnTargetOk(pid, d, b, s, p);
+    }
+    function dsgnProxyLog(pid, aid, d, b, s, p) {
+      return d.action == 'approve' && d.side == 'afro' && d.proxy == true && schedNoteOk(d.note) && aid == dsgnApprId(b.revision, 'approve')
+        && b.status == 'requested' && s.status == 'approved' && s.get('approvedVia', '') == 'proxy'
+        && d.keys().hasOnly(schedLogBase().concat(['contentHash','variant','proxy','note'])) && dsgnTargetOk(pid, d, b, s, p);
     }
 
     // ================= validProposal（§28.7・M-11・R-2） =================

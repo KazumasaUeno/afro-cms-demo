@@ -13,6 +13,7 @@ import {
   scheduleSeed, schedApproveBatch, schedInitBatch, schedProxyBatch, schedReopenBatch, schedSaveBatch, schedSubmitBatch, schedWithdrawBatch,
   siteApproveBatch, siteProxyBatch, siteReopenBatch, siteWithdrawBatch, sitemapSeed,
   designInternalDoc, designLogDoc, designReqDoc, designSeed, designSummary, designVersionDoc, dsgnApproveBatch, dsgnHash, dsgnProxyBatch, dsgnReopenBatch, dsgnWithdrawBatch,
+  DSGN_MAX_ANSWERS, PAST, dsgnSaveBatch,
 } from './fixtures.mjs';
 
 let env;
@@ -104,14 +105,22 @@ describe('段 0（LIVE_DESIGN_IMPL_PLAN U1-0）', () => {
 
   test('stage0 design subcollections denied', async () => {
     await designSeed(env, { state: 'requested' });
+    // 段 1（U1-1）で読み取りは DS-1 の式に開いた: admin・担当は design/*・版文書の get と版文書の list、お客様は依頼中の版の get だけ
+    for (const uid of ['admin1', 'devA', 'devB']) {
+      const db = dbAs(env, uid);
+      await assertSucceeds(getDoc(doc(db, REQ)));
+      await assertSucceeds(getDoc(doc(db, INT)));
+      await assertSucceeds(getDoc(doc(db, VER(1))));
+      await assertSucceeds(getDocs(collection(db, `${P}/designVersions`)));
+    }
+    await assertFails(getDoc(doc(dbAs(env, 'client1'), REQ)));
+    await assertFails(getDoc(doc(dbAs(env, 'client1'), INT)));
+    await assertSucceeds(getDoc(doc(dbAs(env, 'client1'), VER(1))));
+    await assertFails(getDocs(collection(dbAs(env, 'client1'), `${P}/designVersions`)));
+    // 書き込みは段 1 でも拒否（requirements の保存は requested 中なので不可・internal・版文書・任意の ID は全員不可）
     for (const uid of ALL) {
       const db = dbAs(env, uid);
-      // 読み取り（get・list）
-      await assertFails(getDoc(doc(db, REQ)));
-      await assertFails(getDoc(doc(db, INT)));
-      await assertFails(getDoc(doc(db, VER(1))));
-      await assertFails(getDocs(collection(db, `${P}/designVersions`)));
-      await assertFails(getDocs(collection(db, `${P}/design`)));
+      await assertFails(getDocs(collection(db, `${P}/design`)));                    // design/* の list はだれも不可
       // 書き込み（create・update・delete）
       await assertFails(setDoc(doc(db, `${P}/design/x`), designReqDoc()));
       await assertFails(setDoc(doc(db, VER(2)), designVersionDoc(2)));
@@ -133,14 +142,7 @@ describe('段 0（LIVE_DESIGN_IMPL_PLAN U1-0）', () => {
   });
 
   test('stage0 kind design approvals denied', async () => {
-    // 正しい形の取り下げ・本人承認・代理承認・やり直し → 拒否
-    await designSeed(env, { state: 'requested' });
-    await assertFails(dsgnWithdrawBatch(dbAs(env, 'devA')));
-    await assertFails(dsgnWithdrawBatch(dbAs(env, 'admin1'), { uid: 'admin1' }));
-    await assertFails(dsgnApproveBatch(dbAs(env, 'client1')));
-    await assertFails(dsgnProxyBatch(dbAs(env, 'admin1')));
-    await designSeed(env, { state: 'approved' });
-    await assertFails(dsgnReopenBatch(dbAs(env, 'devA')));
+    // 段 1（U1-1）で正しい形の取り下げ・本人承認・代理承認・やり直しは開いた（下の「段 1」）。以下は段 1 でも拒否のまま
     // 記録だけ（案件の要約を変えない）でも拒否
     await designSeed(env, { state: 'requested' });
     for (const uid of ALL) await assertFails(setDoc(doc(dbAs(env, uid), ap('design-r1-withdraw')), designLogDoc(uid, 'withdraw', 1, { note: 'デ'.repeat(200) })));
@@ -178,5 +180,101 @@ describe('段 0（LIVE_DESIGN_IMPL_PLAN U1-0）', () => {
     await designSeed(env, { state: 'draft', site: 'requested' }); await assertSucceeds(siteApproveBatch(dbAs(env, 'client1')));
     await designSeed(env, { state: 'draft', site: 'requested' }); await assertSucceeds(siteProxyBatch(dbAs(env, 'admin1')));
     await designSeed(env, { state: 'requested', site: 'approved' }); await assertSucceeds(siteReopenBatch(dbAs(env, 'devA')));
+  });
+});
+
+// ================= 段 1（U1-1。網羅は U1-2） =================
+
+describe('段 1（LIVE_DESIGN_IMPL_PLAN U1-1）', () => {
+  test('stage1 save answers create/update, 4 transitions and client version reads (E-5)', async () => {
+    for (const uid of ['devA', 'admin1']) {
+      await designSeed(env, { state: 'none' });
+      await assertSucceeds(dsgnSaveBatch(dbAs(env, uid), { uid, before: null }));
+      await designSeed(env, { state: 'draft' });
+      await assertSucceeds(dsgnSaveBatch(dbAs(env, uid), { uid }));
+    }
+    await designSeed(env, { state: 'requested' }); await assertSucceeds(dsgnWithdrawBatch(dbAs(env, 'devA')));
+    await assertFails(getDoc(doc(dbAs(env, 'client1'), VER(1))));                  // 取り下げた版は読めない（E-5）
+    await designSeed(env, { state: 'requested' }); await assertSucceeds(dsgnApproveBatch(dbAs(env, 'client1'), { variant: 'creative' }));
+    await designSeed(env, { state: 'requested' }); await assertSucceeds(dsgnProxyBatch(dbAs(env, 'admin1'), { variant: 'premium' }));
+    await designSeed(env, { state: 'approved' }); await assertSucceeds(dsgnReopenBatch(dbAs(env, 'devA')));
+    await assertSucceeds(getDoc(doc(dbAs(env, 'client1'), VER(1))));               // 前回承認した版は読める
+    await assertFails(getDoc(doc(dbAs(env, 'client2'), VER(1))));
+    await designSeed(env, { state: 'none' });
+    await assertFails(getDoc(doc(dbAs(env, 'client1'), VER(1))));                  // design が無い案件
+  });
+
+  test('dsgnReqOk rejects 121/601 chars, C0, U+202E, unknown qid', async () => {
+    const bad = {
+      'text 121 字': { 'q-image': 'あ'.repeat(121) },
+      'longtext 601 字': { 'q-design-sp': 'あ'.repeat(601) },
+      'text に C0（U+0001）': { 'q-brand': '紺' + String.fromCharCode(1) + 'ベージュ' },
+      'text に改行': { 'q-brand': '紺' + String.fromCharCode(10) + 'ベージュ' },
+      'longtext に U+202E': { 'q-design-ref': '参考' + String.fromCharCode(0x202e) + 'です' },
+      'longtext に TAB': { 'q-design-dislike': '派手' + String.fromCharCode(9) + 'な色' },
+      '未知の質問 ID': { 'q-other': 'その他' },
+      '空文字': { 'q-image': '' },
+      '文字列でない': { 'q-image': 120 },
+    };
+    for (const [name, a] of Object.entries(bad)) {
+      await designSeed(env, { state: 'draft' });
+      await assertFails(dsgnSaveBatch(dbAs(env, 'devA'), { answers: { ...DSGN_MAX_ANSWERS, ...a } }), name);
+    }
+    // 境界: text 120・longtext 600（前後の空白は数えない）・longtext の改行は可
+    await designSeed(env, { state: 'draft' });
+    await assertSucceeds(dsgnSaveBatch(dbAs(env, 'devA'), { answers: { ...DSGN_MAX_ANSWERS, 'q-image': ' ' + 'あ'.repeat(120) + ' ', 'q-design-sp': '一行目' + String.fromCharCode(10) + '二行目' } }));
+  });
+
+  test('dsgnReqOk answerMeta byUid/at forged rejected; savedByName forged rejected', async () => {
+    const now = () => serverTimestamp();
+    const cases = {
+      '変えた質問の byUid が他人': { meta: { 'q-image': { at: now(), byUid: 'devB' } } },
+      '変えた質問の at が過去': { meta: { 'q-image': { at: PAST, byUid: 'devA' } } },
+      '変えていない質問の answerMeta を書き換え': { meta: { 'q-brand': { at: now(), byUid: 'devA' } } },
+      'answerMeta に回答の無いキー': { answers: { 'q-image': '像' }, meta: { 'q-brand': { at: now(), byUid: 'devA' } } },
+      'savedByName が他人': { over: { savedByName: USERS.devB.name } },
+      'editSeq を飛ばす': { over: { editSeq: 5 } },
+      '未知の項目': { over: { note: 'x' } },
+    };
+    for (const [name, c] of Object.entries(cases)) {
+      await designSeed(env, { state: 'draft' });
+      await assertFails(dsgnSaveBatch(dbAs(env, 'devA'), { answers: { ...designReqDoc().answers, 'q-image': '新しい像' }, ...c }), name);
+    }
+    // 対照: 同じ変更を正しい answerMeta で → 許可
+    await designSeed(env, { state: 'draft' });
+    await assertSucceeds(dsgnSaveBatch(dbAs(env, 'devA'), { answers: { ...designReqDoc().answers, 'q-image': '新しい像' } }));
+  });
+
+  test('dsgnReqOk status/archived gate and roles', async () => {
+    for (const state of ['requested', 'approved']) {
+      await designSeed(env, { state });
+      await assertFails(dsgnSaveBatch(dbAs(env, 'devA')));
+    }
+    await designSeed(env, { state: 'draft' });
+    await raw((db) => updateDoc(doc(db, P), { archived: true }));
+    await assertFails(dsgnSaveBatch(dbAs(env, 'devA')));
+    for (const uid of ['client1', 'devC', 'devOff']) {
+      await designSeed(env, { state: 'draft' });
+      await assertFails(dsgnSaveBatch(dbAs(env, uid), { uid }));
+    }
+    await designSeed(env, { state: 'draft' });
+    await assertFails(setDoc(doc(dbAs(env, 'admin1'), INT), designInternalDoc()));
+  });
+
+  test('stage1 approve requires E-6, offered variant and matching selected', async () => {
+    await designSeed(env, { state: 'requested', site: 'requested' });                 // サイトマップが承認済みでない（E-6）
+    await assertFails(dsgnApproveBatch(dbAs(env, 'client1')));
+    await assertFails(dsgnProxyBatch(dbAs(env, 'admin1')));
+    await assertSucceeds(dsgnWithdrawBatch(dbAs(env, 'devA')));                    // 取り下げには E-6 を掛けない
+    await designSeed(env, { state: 'requested' });
+    await assertFails(dsgnApproveBatch(dbAs(env, 'client1'), { variant: 'bold' }));
+    await assertFails(dsgnApproveBatch(dbAs(env, 'client1'), { hash: 'f'.repeat(64) }));
+    {
+      const db = dbAs(env, 'client1'); const b = writeBatch(db);                     // 要約の selected と記録の variant が違う
+      b.update(doc(db, P), { 'design.status': 'approved', 'design.approvedRevision': 1, 'design.approvedAt': serverTimestamp(), 'design.approvedBy': 'client1', 'design.approvalId': 'design-r1-approve', 'design.selected': 'minimal', ...stamp('client1') });
+      b.set(doc(db, ap('design-r1-approve')), designLogDoc('client1', 'approve', 1, { contentHash: dsgnHash(1), variant: 'premium' }));
+      await assertFails(b.commit());
+    }
+    await assertFails(dsgnProxyBatch(dbAs(env, 'devA'), { uid: 'devA' }));              // 開発者の代理承認は無い
   });
 });

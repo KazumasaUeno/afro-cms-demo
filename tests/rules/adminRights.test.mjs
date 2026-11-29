@@ -10,6 +10,7 @@ import {
   ANSWERS, FULL_ANSWERS, PAST, PROPOSAL, PROXY_NOTE, USERS, approvalDoc, approveBatch, dbAs, doc, proxyApproveBatch, seed, serverTimestamp, setDoc, stamp, submitBatch, updateDoc, withdrawBatch, writeBatch,
   scheduleSeed, schedApproveBatch, schedInitBatch, schedProxyBatch, schedReopenBatch, schedSaveBatch, schedSubmitBatch, schedWithdrawBatch,
   sitemapSeed, siteApproveBatch, siteProxyBatch, siteReopenBatch, siteWithdrawBatch,
+  designSeed, dsgnApproveBatch, dsgnProxyBatch, dsgnReopenBatch, dsgnSaveBatch, dsgnWithdrawBatch,
 } from './fixtures.mjs';
 import { seedAi } from './aiFixtures.mjs';
 import { MAX_EDITED_V3, MAX_GENERATED_V3, aiDraftDocV3, proposalV3 } from './aiFixturesV3.mjs';
@@ -57,8 +58,13 @@ const OPS = {
   'サイトマップの取り下げ（withdraw）': { site: { state: 'requested' }, run: (db, uid) => siteWithdrawBatch(db, { uid: USERS[uid] ? uid : 'devA' }) },
   'サイトマップの代理承認': { site: { state: 'requested' }, run: (db, uid) => siteProxyBatch(db, { uid: USERS[uid] ? uid : 'admin1' }) },
   'サイトマップの再計画（reopen）': { site: { state: 'approved' }, run: (db, uid) => siteReopenBatch(db, { uid: USERS[uid] ? uid : 'devA' }) },
+  // トップデザイン（LIVE_DESIGN_IMPL_PLAN U1-1。クライアントが書く回答の保存と状態の遷移。dsgn は designSeed の状態）
+  'デザイン要件定義の回答の保存': { dsgn: { state: 'draft' }, run: (db, uid) => dsgnSaveBatch(db, { uid: USERS[uid] ? uid : 'devA' }) },
+  'デザインの取り下げ（withdraw）': { dsgn: { state: 'requested' }, run: (db, uid) => dsgnWithdrawBatch(db, { uid: USERS[uid] ? uid : 'devA' }) },
+  'デザインの代理承認': { dsgn: { state: 'requested' }, run: (db, uid) => dsgnProxyBatch(db, { uid: USERS[uid] ? uid : 'admin1' }) },
+  'デザインのやり直し（reopen）': { dsgn: { state: 'approved' }, run: (db, uid) => dsgnReopenBatch(db, { uid: USERS[uid] ? uid : 'devA' }) },
 };
-async function prep(op) { if (op.site) return sitemapSeed(env, op.site); if (op.sched) return scheduleSeed(env, op.sched); await seed(env, { reqState: op.reqState }); if (op.task) await seedTask(); }
+async function prep(op) { if (op.dsgn) return designSeed(env, op.dsgn); if (op.site) return sitemapSeed(env, op.site); if (op.sched) return scheduleSeed(env, op.sched); await seed(env, { reqState: op.reqState }); if (op.task) await seedTask(); }
 
 describe('TEST-01: admin は担当外の案件で開発の全操作ができる', () => {
   for (const [name, op] of Object.entries(OPS)) {
@@ -387,6 +393,36 @@ describe('TEST-09: 計測（admin の最大の submit・代理承認）', () => 
     }
     for (const [name, { k, ref }] of Object.entries(res)) {
       assert.ok(k >= 0, `${name} が詰め物なしで通らない`);
+      assert.ok(k * per >= 200, `${name} の式の余裕が 20% 未満（pad10 ${k} 個）`);
+      assert.ok(ref >= 1, `${name} の参照の余裕が無い（exists ${ref} 個）`);
+    }
+  });
+  // ---- G1（LIVE_DESIGN_IMPL_PLAN §5・UK-1・DT-32・DS-20）: トップデザインの回答の保存と状態の 4 経路。最大の payload（回答 6 問を上限まで・note 200 字・contentHash 64 字）。
+  // 合格: 回答の保存は消費 ≦ 300 式、他は ≦ 800 式（余裕 20% 以上）・参照は exists の残り ≥ 1。方法はスケジュール・サイトマップの G1 と同じ
+  const DSGN_PATHS = {
+    'design save answers（design/requirements: dsgnReqOk）': { fn: 'dsgnReqOk', save: true, seed: (e) => designSeed(e, { state: 'draft' }), run: (e) => dsgnSaveBatch(dbAs(e, 'admin1'), { uid: 'admin1' }) },
+    'design client approve（projects: dsgnProjOk）': { fn: 'dsgnProjOk', seed: (e) => designSeed(e, { state: 'requested' }), run: (e) => dsgnApproveBatch(dbAs(e, 'client1'), { variant: 'premium' }) },
+    'design client approve（approvals: dsgnApprOk）': { fn: 'dsgnApprOk', seed: (e) => designSeed(e, { state: 'requested' }), run: (e) => dsgnApproveBatch(dbAs(e, 'client1'), { variant: 'premium' }) },
+    'design proxy approve（projects: dsgnProjOk）': { fn: 'dsgnProjOk', seed: (e) => designSeed(e, { state: 'requested' }), run: (e) => dsgnProxyBatch(dbAs(e, 'admin1'), { variant: 'premium' }) },
+    'design proxy approve（approvals: dsgnApprOk）': { fn: 'dsgnApprOk', seed: (e) => designSeed(e, { state: 'requested' }), run: (e) => dsgnProxyBatch(dbAs(e, 'admin1'), { variant: 'premium' }) },
+    'design withdraw（projects: dsgnProjOk）': { fn: 'dsgnProjOk', seed: (e) => designSeed(e, { state: 'requested' }), run: (e) => dsgnWithdrawBatch(dbAs(e, 'admin1'), { uid: 'admin1' }) },
+    'design withdraw（approvals: dsgnApprOk）': { fn: 'dsgnApprOk', seed: (e) => designSeed(e, { state: 'requested' }), run: (e) => dsgnWithdrawBatch(dbAs(e, 'admin1'), { uid: 'admin1' }) },
+    'design reopen（projects: dsgnProjOk）': { fn: 'dsgnProjOk', seed: (e) => designSeed(e, { state: 'approved' }), run: (e) => dsgnReopenBatch(dbAs(e, 'admin1'), { uid: 'admin1' }) },
+    'design reopen（approvals: dsgnApprOk）': { fn: 'dsgnApprOk', seed: (e) => designSeed(e, { state: 'approved' }), run: (e) => dsgnReopenBatch(dbAs(e, 'admin1'), { uid: 'admin1' }) },
+  };
+  test('G1: トップデザインの回答の保存（≦ 300 式）と状態の 4 経路（≦ 800 式）は最大の payload で合格線の内・参照の上限の内', { timeout: 900_000 }, async () => {
+    const base = await maxK(PATHS.trivial);
+    const per = 1000 / (base + 1);
+    const refBase = await maxKWith(PATHS.trivial, nopes, 20);
+    const res = {};
+    for (const [name, p] of Object.entries(DSGN_PATHS)) res[name] = { k: await maxKWith(p, pads, 20), ref: await maxKWith(p, nopes, 20), save: !!p.save };
+    console.log(`[measure] G1-design trivial: pad10 ${base} 個（1 個 ≒ ${per.toFixed(0)} 式）・exists ${refBase} 個`);
+    for (const [name, { k, ref }] of Object.entries(res)) {
+      console.log(`[measure] G1-design ${name}: pad10 ${k} 個（余裕 ≒ ${(k * per).toFixed(0)} 式・${(k * per / 10).toFixed(0)}%・消費 ≒ ${((base - k) * per).toFixed(0)} 式）／ exists の残り ${ref} 個（trivial ${refBase}）`);
+    }
+    for (const [name, { k, ref, save }] of Object.entries(res)) {
+      assert.ok(k >= 0, `${name} が詰め物なしで通らない`);
+      if (save) assert.ok((base - k) * per <= 300, `${name} の消費が 300 式を超える（pad10 ${k} 個）`);
       assert.ok(k * per >= 200, `${name} の式の余裕が 20% 未満（pad10 ${k} 個）`);
       assert.ok(ref >= 1, `${name} の参照の余裕が無い（exists ${ref} 個）`);
     }
