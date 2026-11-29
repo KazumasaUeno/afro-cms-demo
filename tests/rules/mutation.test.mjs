@@ -532,6 +532,26 @@ describe('U1-2: トップデザインの変異テスト（元＝拒否／1 条�
   pair('design kind approvals opened ← apprCreateOk の k == design は false（Q-17・DS-7）',
     async (env) => { await designSeed(env, { state: 'requested' }); return setDoc(doc(dbAs(env, 'client1'), `${P1}/approvals/design-r1-approve`), dsgnLogFor('client1', 'approve', 1)); },
     () => mutate(BASE, "k == 'design' ? false", "k == 'design' ? true"));
+  // sec MED-1 (b): admin の基本情報の分岐も、拒否の原因が hasOnly に design が無いことだと示す（式の上限による拒否ではない）
+  const ADMIN_BASIC = "((ch.hasOnly(['clientName','siteName','industry','accent','launchDate','updatedAt','updatedBy'])";
+  const adminBasicDesign = async (env) => {
+    await designSeed(env, { state: 'requested' });
+    return updateDoc(doc(dbAs(env, 'admin1'), P1), { siteName: '新しいサイト名', 'design.status': 'approved', ...stamp('admin1') });
+  };
+  const adminMutant = (src) => mutate(src, ADMIN_BASIC, "((ch.hasOnly(['clientName','siteName','industry','accent','launchDate','design','updatedAt','updatedBy'])");
+  pair('admin basic branch hasOnly gains design ← admin の基本情報の分岐の ch.hasOnly に design が無い（sec MED-1 b）',
+    adminBasicDesign, () => adminMutant(BASE));
+  // sec MED-1 (a): validAnswers / validProposal を軽くした Rules（C-2 と同じ型。式数を減らす）でも、admin の「基本情報＋design」は拒否され、
+  // 同じ軽量化に admin の hasOnly の変異を足すと通る（拒否の原因は hasOnly。軽量化で式の上限から離れても結果が変わらない）
+  test('lightened rules: admin basic+design still denied, and only the hasOnly mutant allows it (sec MED-1 a)', async () => {
+    await withRules(lightRules(BASE), async (env) => { await assertFails(adminBasicDesign(env)); });
+    await withRules(lightRules(adminMutant(BASE)), async (env) => { await assertSucceeds(adminBasicDesign(env)); });
+    // 対照: 軽量化した Rules でも admin の正規の基本情報の編集（design を持つ案件）は通る
+    await withRules(lightRules(BASE), async (env) => {
+      await designSeed(env, { state: 'requested' });
+      await assertSucceeds(updateDoc(doc(dbAs(env, 'admin1'), P1), { siteName: '新しいサイト名', ...stamp('admin1') }));
+    });
+  });
   pair('basic branch hasOnly gains design ← 開発者の基本情報の分岐の ch.hasOnly に design が無い（DS-21・DT-33）',
     async (env) => { await designSeed(env, { state: 'requested' }); return updateDoc(doc(dbAs(env, 'devA'), P1), { siteName: '新しいサイト名', 'design.status': 'approved', ...stamp('devA') }); },
     () => mutate(BASE, DEV_BASIC, "(mine && ch.hasOnly(['clientName','siteName','industry','accent','launchDate','design','updatedAt','updatedBy'])"));
