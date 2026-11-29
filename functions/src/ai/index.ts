@@ -9,7 +9,7 @@ import { onCall } from 'firebase-functions/https';
 import { defineSecret } from 'firebase-functions/params';
 import { onTaskDispatched } from 'firebase-functions/tasks';
 import { handleSaveEdits } from './edits';
-import { readFlags, readProposalVersion, readSitemapFlags } from './flags';
+import { readDesignFlags, readFlags, readProposalVersion, readSitemapFlags } from './flags';
 import { aiConfigFor } from './generateDraft';
 import { configKeyForVersion, createGenerator } from './generatePort';
 import { AI_WORKER } from './limits';
@@ -22,6 +22,9 @@ import { handleTask } from './task';
 import { createSitemapGenerator } from './generateSitemap';
 import { handleRequestSitemap } from './sitemapRequest';
 import { fetchSiteNav, handleSitemapTask } from './sitemapTask';
+import { createDesignCopyGenerator, designConfigKey } from './generateDesignCopy';
+import { handleRequestDesignCopy } from './designRequest';
+import { handleDesignTask } from './designTask';
 
 /**
  * worker の実行 SA。Secret を結ぶ関数は、firebase-tools が Secret の IAM を確かめる処理（deploy/functions/ensure.js
@@ -133,4 +136,54 @@ export function makeSitemapAiFunctions(opts: { region: string; enforceAppCheck: 
     });
   });
   return { requestSitemapDraft, generateSitemapDraftTask };
+}
+
+/**
+ * デザインの AI 文言（LIVE_DESIGN_IMPL_PLAN §3・§4 U-F2・DS-19）。functions/src/index.ts は makeDesignAiFunctions を呼んで export するだけ（INT）。
+ * - requestDesignCopy（callable）: 全体既定（256MiB/30s・SA afro-cms-functions@）。**Secret を結ばない**・AI のクライアントを作らない
+ * - generateDesignCopyTask（worker）: 要件定義書・サイトマップの worker と同じ SA afro-cms-ai-worker@・secrets [ANTHROPIC_API_KEY] はここだけ・
+ *   retryConfig.maxAttempts 1（SDK も maxRetries 0）・invoker は指定しない（onTaskDispatched の既定の OIDC。公開しない）
+ */
+export const DESIGN_AI_TASK_FUNCTION = 'generateDesignCopyTask';
+
+export function makeDesignAiFunctions(opts: { region: string; enforceAppCheck: boolean; cors: boolean | string[] }) {
+  const callableOpts = { enforceAppCheck: opts.enforceAppCheck, cors: opts.cors };
+  const requestDesignCopy = onCall(callableOpts, (req) =>
+    handleRequestDesignCopy(req, {
+      db: getFirestore(),
+      now: Date.now,
+      flags: readDesignFlags,
+      // 今の設定のハッシュだけ（callable は AI のクライアントを作らない・Secret を持たない）
+      configHash: () => configHash(designConfigKey()),
+      enqueue: async ({ projectId, requestId }) =>
+        getFunctions().taskQueue(`locations/${opts.region}/functions/${DESIGN_AI_TASK_FUNCTION}`).enqueue(
+          { projectId, requestId },
+          // 押下ごとの requestId を鍵にする（要件定義書・サイトマップの worker と鍵が重ならないよう接頭辞を付ける）
+          { id: await sha256Hex(`design:${projectId}:${requestId}`), dispatchDeadlineSeconds: AI_WORKER.dispatchDeadlineSeconds },
+        ),
+      log: functionsLogger,
+    }));
+  const generateDesignCopyTask = onTaskDispatched({
+    region: opts.region,
+    serviceAccount: AI_WORKER_SERVICE_ACCOUNT,
+    secrets: [ANTHROPIC_API_KEY],
+    timeoutSeconds: AI_WORKER.timeoutSeconds,
+    memory: AI_WORKER.memory,
+    cpu: 1,
+    concurrency: 1,
+    maxInstances: AI_WORKER.maxInstances,
+    retryConfig: { maxAttempts: 1 },
+    rateLimits: { maxConcurrentDispatches: AI_WORKER.maxConcurrentDispatches },
+  }, async (req) => {
+    await handleDesignTask(req.data, {
+      db: getFirestore(),
+      now: Date.now,
+      flags: readDesignFlags,
+      apiKey: () => ANTHROPIC_API_KEY.value() ?? '',
+      // 本物のクライアントはここ（worker）でだけ Secret の値から作る
+      createGenerator: (key) => createDesignCopyGenerator(key),
+      log: functionsLogger,
+    });
+  });
+  return { requestDesignCopy, generateDesignCopyTask };
 }
