@@ -29,6 +29,13 @@ import {
   taskDoc, toSession, type MessageDoc, type ProjectDoc, type ReqDoc, type TaskDoc, type TaskStatus,
 } from './model';
 import { TASK_LIMIT, newestTasksInOrder, type NewTaskInput } from './tasks';
+import {
+  createDesignAnswersSaver, designAiDraftOf, designAnswersForSave, designApproveBlock, designApproveInput, designCallableError, DesignConflictError, designConflict,
+  designCopyRequestInput, designInternalDoc, designProxyNote, designReasonNote, designRequirementsDoc, designSubmitInput, designTransitionResult, designVersionDoc,
+  designVersionToRead, DESIGN_CONFLICT_TEXT,
+  type DesignAiDraft, type DesignCopyOptions, type DesignInternal, type DesignRequirements, type DesignSaveStatus, type DesignShown, type DesignSubmitArgs,
+  type DesignSummary, type DesignVersion,
+} from './design';
 import { cleanConsultText, consultBlock, consultSide, seqId, validateConsultText } from './consult';
 import { cleanProxyNote, validateProxyNote, proxyVersionOk } from './proxyApproval';
 import {
@@ -118,6 +125,8 @@ export function LiveDataProvider({ session, children }: { session: LiveSession; 
       if (n) console.warn('pending answer writes cancelled on unmount', n);
       // サイトマップの保存のまとめも捨てる（次にログインした人へ前の人の基準・失敗を残さない）
       siteSavers.clear();
+      // デザインの回答の保存のまとめも同じ（穴 7）
+      designSavers.clear();
     };
   }, []);
   const select = useCallback((id: string) => {
@@ -861,6 +870,229 @@ export function useLiveSitemapActions(projectId: string): LiveSitemapActions {
     };
   }, [session, projectId]);
 }
+
+/* ---------- デザイン（projects/{pid}.design・design/requirements・design/internal・designVersions/r{N}・aiDrafts/design。LIVE_DESIGN_IMPL_PLAN §3・U2） ---------- */
+// （r3）デザインの書き込みはすべて callable（saveDesignAnswers・submitDesign・transitionDesign・requestDesignCopy）。この区間では Firestore へ書かない
+// （tests/unit/liveDesign.test.mjs がこの区間の Firestore の書き込み API の呼び出しが 0 件であることを確かめる）
+
+const designReqRef = (pid: string) => doc(db, 'projects', pid, 'design', 'requirements');
+const designInternalRef = (pid: string) => doc(db, 'projects', pid, 'design', 'internal');
+const designVersionRef = (pid: string, rev: number) => doc(db, 'projects', pid, 'designVersions', `r${rev}`);
+const designAiRef = (pid: string) => doc(db, 'projects', pid, 'aiDrafts', 'design');
+
+/** 回答の保存をまとめる時間（ヒアリングの回答 ANSWER_DEBOUNCE_MS と同じ） */
+const DESIGN_SAVE_DELAY_MS = 1200;
+
+type DesignCallableName = 'saveDesignAnswers' | 'submitDesign' | 'transitionDesign' | 'requestDesignCopy';
+async function designCall<O>(name: DesignCallableName, input: Record<string, unknown>, op: 'save' | 'approve' | 'submit'): Promise<O> {
+  try {
+    const { data } = await httpsCallable<Record<string, unknown>, O>(siteFns(), name, { timeout: SITE_CALL_TIMEOUT_MS })(input);
+    return data;
+  } catch (e) {
+    throw designCallableError(e, op);
+  }
+}
+
+export interface LiveDesignQuery {
+  summary: DesignSummary | null;
+  /** 同じ案件文書のサイトマップの要約（AC-15・AC-16 の判定。追加の Read なし） */
+  sitemap: SitemapSummary | null;
+  /** 管理者・担当だけ（お客様は購読しない＝常に null。DS-1） */
+  requirements: DesignRequirements | null;
+  internal: DesignInternal | null;
+  aiDraft: DesignAiDraft | null;
+  /** designVersionToRead の版（依頼中・承認済み → revision、下書きで承認歴あり → approvedRevision）。お客様が読むのはこれだけ */
+  version: DesignVersion | null;
+  /** version が最後に承認された版なら同じ値 */
+  approvedVersion: DesignVersion | null;
+  /** 管理者・担当だけ: 承認済みのサイトマップの版（下書きの見本を designContextFrom で組む材料） */
+  sitemapVersion: SitemapVersion | null;
+  loading: boolean;
+  error: Error | null;
+}
+
+/**
+ * 1 案件のトップデザイン（リアルタイム）。要約は案件文書。
+ * お客様: 版文書 1 つだけ（requirements・internal・aiDrafts を購読しない＝DS-1）。管理者・開発者: requirements・internal・aiDrafts/design・同じ版文書・承認済みのサイトマップの版
+ */
+export function useLiveDesign(projectId: string | null): LiveDesignQuery {
+  const client = useLiveData().session.account.role === 'client';
+  const p = useSnapshot<ProjectDoc | null>(projectId ? `p:${projectId}` : null, (next, fail) =>
+    onSnapshot(projRef(projectId!), (s) => next(s.exists() ? projectDoc(s) : null), fail), null);
+  const summary = p.data?.design ?? null;
+  const sitemap = p.data?.sitemap ?? null;
+  const rev = projectId ? designVersionToRead(summary) : null;
+  const v = useSnapshot<DesignVersion | null>(rev !== null ? `dsv:${projectId}:${rev}` : null, (next, fail) =>
+    onSnapshot(designVersionRef(projectId!, rev!), (s) => next(s.exists() ? designVersionDoc(s.data({ serverTimestamps: 'estimate' })) : null), fail), null);
+  const afro = !!projectId && !client;
+  const r = useSnapshot<DesignRequirements | null>(afro ? `dsr:${projectId}` : null, (next, fail) =>
+    onSnapshot(designReqRef(projectId!), (s) => next(designRequirementsDoc(s.exists() ? s.data({ serverTimestamps: 'estimate' }) : null)), fail), null);
+  const i = useSnapshot<DesignInternal | null>(afro ? `dsi:${projectId}` : null, (next, fail) =>
+    onSnapshot(designInternalRef(projectId!), (s) => next(s.exists() ? designInternalDoc(s.data({ serverTimestamps: 'estimate' })) : null), fail), null);
+  const a = useSnapshot<DesignAiDraft | null>(afro ? `dsa:${projectId}` : null, (next, fail) =>
+    onSnapshot(designAiRef(projectId!), (s) => next(s.exists() ? designAiDraftOf(s.data()) : null), fail), null);
+  const smRev = afro && sitemap?.status === 'approved' ? sitemap.approvedRevision ?? null : null;
+  const sv = useSnapshot<SitemapVersion | null>(smRev !== null ? `dssv:${projectId}:${smRev}` : null, (next, fail) =>
+    onSnapshot(siteVersionRef(projectId!, smRev!), (s) => next(s.exists() ? sitemapVersionDoc(s.data({ serverTimestamps: 'estimate' })) : null), fail), null);
+  const approvedVersion = v.data && summary?.approvedRevision === v.data.revision ? v.data : null;
+  return useMemo(() => ({
+    summary, sitemap, requirements: r.data, internal: i.data, aiDraft: a.data, version: v.data, approvedVersion, sitemapVersion: sv.data,
+    loading: p.loading || v.loading || r.loading || i.loading || a.loading || sv.loading,
+    error: p.error ?? v.error ?? r.error ?? i.error ?? a.error ?? sv.error,
+  }), [summary, sitemap, r.data, i.data, a.data, v.data, approvedVersion, sv.data, p.loading, v.loading, r.loading, i.loading, a.loading, sv.loading,
+    p.error, v.error, r.error, i.error, a.error, sv.error]);
+}
+
+/** 案件ごとの回答の保存のまとめ（部品をまたいで 1 つ。依頼は同じ案件の待ちを書き切ってから。ログアウトで clear） */
+const designSavers = createSaverRegistry((pid) => createDesignAnswersSaver({
+  delayMs: DESIGN_SAVE_DELAY_MS,
+  write: async (answers, baseEditSeq) => {
+    const out = await designCall<{ editSeq?: unknown }>('saveDesignAnswers', { projectId: pid, baseEditSeq, answers }, 'save');
+    if (!out || typeof out.editSeq !== 'number') throw new Error('saveDesignAnswers: unexpected result');
+    return out.editSeq;
+  },
+  // 応答が失われた書き込みの確かめ（サーバーから読む。キャッシュの値で「書けていた」と決めない）
+  readServer: async () => {
+    const s = await getDocFromServer(designReqRef(pid));
+    const d = designRequirementsDoc(s.exists() ? s.data() : null);
+    return { editSeq: d.editSeq, answers: d.answers };
+  },
+}));
+
+/** 入力欄が待っている値（打鍵の 300ms など）を保存のまとめへ渡す関数（ログアウト・依頼の前に呼ぶ） */
+const designEditorFlushers = new Set<() => void>();
+export function registerDesignEditorFlush(fn: () => void): () => void {
+  designEditorFlushers.add(fn);
+  return () => { designEditorFlushers.delete(fn); };
+}
+
+/** ログアウトの前: 入力欄の待ち → 全案件の回答の保存のまとめを書き切る（true＝失敗が残っていない。回帰 11・穴 7） */
+export async function flushDesignSaves(): Promise<boolean> {
+  designEditorFlushers.forEach((f) => f());
+  const results = await Promise.all(designSavers.all().map((s) => s.saveNow()));
+  return results.every(Boolean);
+}
+
+const IDLE_DESIGN_SAVE: DesignSaveStatus = { idle: true, error: null };
+const idleDesignSave = () => IDLE_DESIGN_SAVE;
+
+/** 回答の保存の状態（idle でない間、入力画面は requirements ではなく手元の値を出す） */
+export function useLiveDesignSaveStatus(projectId: string | null): DesignSaveStatus {
+  const uid = useLiveData().session.uid;
+  const s = projectId ? designSavers.get(uid, projectId) : null;
+  return useSyncExternalStore(s ? s.subscribe : noopSubscribe, s ? s.status : idleDesignSave, s ? s.status : idleDesignSave);
+}
+
+export interface LiveDesignActions {
+  /**
+   * 回答の保存（まとめて 1.2 秒後に 1 回・answers は丸ごと置換）。openedEditSeq は開いた時点の requirements.editSeq。
+   * 送る前に正規化（CRLF→LF・TAB→空白・制御文字を除く）と検査。不正なら送らず理由の文言を返す（null＝預けた）
+   */
+  saveAnswers: (answers: Record<string, unknown>, openedEditSeq: number) => string | null;
+  flush: () => Promise<void>;
+  /** お客様へ承認を依頼（待っている保存を書き切り、失敗が残れば止める） */
+  submit: (a: DesignSubmitArgs) => Promise<{ revision: number; contentHash: string }>;
+  withdraw: (note: string) => Promise<void>;
+  /** 承認済みを下書きに戻す（理由は必須でお客様にも見える） */
+  reopen: (note: string) => Promise<void>;
+  /** お客様の承認（表示した revision・contentHash・variant で送る＝AC-09） */
+  approve: (shown: DesignShown) => Promise<void>;
+  proxyApprove: (shown: DesignShown, note: string) => Promise<void>;
+  requestCopy: (o: DesignCopyOptions) => Promise<{ state: string; requestId: string }>;
+}
+
+/**
+ * トップデザインの操作。（r3）すべて callable（saveAnswers → saveDesignAnswers／withdraw・reopen・approve・proxyApprove → transitionDesign）。
+ * 失敗の形はサイトマップと同じ（aborted → DesignConflictError・duplicate:true は WARN で成功扱い）。ここの検査は先回りの表示だけで、正はサーバー
+ */
+export function useLiveDesignActions(projectId: string): LiveDesignActions {
+  const { session } = useLiveData();
+  return useMemo<LiveDesignActions>(() => {
+    const { account } = session;
+    const pid = projectId;
+    const afro = () => {
+      if (account.role !== 'admin' && account.role !== 'developer') throw new Error('トップデザインを変更できるのは、担当の開発者と管理者だけです');
+    };
+    const saver = designSavers.get(session.uid, pid);
+    const transition = async (action: 'withdraw' | 'reopen' | 'approve' | 'proxyApprove', input: Record<string, unknown>) => {
+      const out = await designCall<unknown>('transitionDesign', { ...input, projectId: pid, action }, action === 'approve' || action === 'proxyApprove' ? 'approve' : 'submit');
+      return designTransitionResult(out, { projectId: pid, action });
+    };
+    /** 取り下げ・やり直し: revision は今の要約から（照合の正はサーバー） */
+    const back = async (action: 'withdraw' | 'reopen', raw: string) => {
+      afro();
+      const n = designReasonNote(raw);
+      if ('error' in n) throw new Error(n.error);
+      const ps = await getDoc(projRef(pid));
+      const sum = ps.exists() ? projectDoc(ps).design ?? null : null;
+      if (action === 'withdraw' && sum?.status !== 'requested') throw new Error('取り下げられるのは、お客様の承認待ちの間だけです');
+      if (action === 'reopen' && sum?.status !== 'approved') throw new Error('下書きに戻せるのは、お客様の承認の後だけです');
+      await transition(action, { revision: sum!.revision, note: n.note });
+    };
+    /** 承認の前の先回り（表示した版が今の要約と同じか・サイトマップの前提。AC-09・AC-15）。二重押しはサーバーが duplicate で返す */
+    const approveAs = async (shown: DesignShown, proxyNote: string | null) => {
+      const ps = await getDoc(projRef(pid));
+      if (!ps.exists()) throw new Error('案件が見つかりません');
+      const p = projectDoc(ps);
+      const sum = p.design ?? null;
+      const replay = sum?.status === 'approved' && sum.approvedRevision === shown.revision && sum.contentHash === shown.contentHash;
+      if (!replay) {
+        const block = designApproveBlock(sum, p.sitemap ?? null);
+        if (block) throw new Error(block);
+        if (designConflict(shown, sum)) throw new DesignConflictError(DESIGN_CONFLICT_TEXT.approve);
+      }
+      const input = designApproveInput(pid, shown, proxyNote);
+      await transition(input.action, input);
+    };
+    return {
+      saveAnswers: (answers, openedEditSeq) => {
+        afro();
+        const r = designAnswersForSave(answers);
+        if (!r.ok) return `内容を確認してください（${r.count}件）`;
+        saver.push(r.answers, openedEditSeq);
+        return null;
+      },
+      flush: async () => {
+        designEditorFlushers.forEach((f) => f());
+        await saver.flush();
+      },
+      submit: async (a) => {
+        afro();
+        designEditorFlushers.forEach((f) => f());
+        const base = await saver.beforeSubmit(a.baseAnswersSeq);
+        try {
+          const out = await designCall<{ revision?: unknown; contentHash?: unknown }>('submitDesign', designSubmitInput(pid, a, base), 'submit');
+          if (!out || typeof out.revision !== 'number' || typeof out.contentHash !== 'string') throw new Error('submitDesign: unexpected result');
+          return { revision: out.revision, contentHash: out.contentHash };
+        } catch (e) {
+          if (e instanceof DesignConflictError) saver.reset();
+          throw e;
+        }
+      },
+      withdraw: (raw) => back('withdraw', raw),
+      reopen: (raw) => back('reopen', raw),
+      approve: async (shown) => {
+        if (account.role !== 'client') throw new Error('トップデザインの承認はお客様ご本人だけが行えます');
+        await approveAs(shown, null);
+      },
+      proxyApprove: async (shown, raw) => {
+        if (account.role !== 'admin') throw new Error('代理で承認できるのは管理者だけです');
+        const n = designProxyNote(raw);
+        if ('error' in n) throw new Error(n.error);
+        await approveAs(shown, n.note);
+      },
+      requestCopy: async (o) => {
+        afro();
+        // AI は回答の editSeq を前提にするので、待っている回答を先に書き切る
+        designEditorFlushers.forEach((f) => f());
+        await saver.flush();
+        return designCall<{ state: string; requestId: string }>('requestDesignCopy', designCopyRequestInput(pid, crypto.randomUUID(), o), 'submit');
+      },
+    };
+  }, [session, projectId]);
+}
+
+/* ---------- デザイン ここまで ---------- */
 
 const EMPTY_REQ: ReqDoc | null = null;
 

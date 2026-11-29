@@ -3,6 +3,7 @@ import type { AnswerMeta, AnswerValue, ApprovalLog, ClientAccount, DevUser, Proj
 import { isProposalV2, isProposalV3, type ProposalV2, type ProposalV3, type StoredProposal } from '@/types/aiDraft';
 import { releaseYmdOf, scheduleSummaryOf, type ScheduleStatus, type ScheduleSummary } from './schedule';
 import { sitemapSummaryOf, type SitemapStatus, type SitemapSummary } from './sitemap';
+import { designSummaryOf, type DesignStatus, type DesignSummary } from './design';
 
 /**
  * Firestore の文書（BACKEND_FIREBASE §5）⇔ 画面の型（types/index.ts）。日時は Timestamp → ISO 文字列。
@@ -57,6 +58,8 @@ export interface ProjectDoc {
   schedule?: ScheduleSummary | null;
   /** サイトマップの要約（状態の正。無い・壊れた値は未作成＝null。LIVE_SITEMAP_DATA §2.1） */
   sitemap?: SitemapSummary | null;
+  /** トップデザインの要約（状態の正。無い・壊れた値は未作成＝null。LIVE_DESIGN_DATA §2.1） */
+  design?: DesignSummary | null;
 }
 
 /** projects/{pid}.consult（messages の最後の 1 件の写し。firestore.rules consultOk がメッセージと同じ書き込みでだけ許す） */
@@ -111,6 +114,7 @@ export function projectDoc(s: Snap): ProjectDoc {
     consult: consultOf(d.consult, updatedAt),
     schedule: scheduleSummaryOf(d.schedule),
     sitemap: sitemapSummaryOf(d.sitemap),
+    design: designSummaryOf(d.design),
   };
 }
 
@@ -134,7 +138,7 @@ const SCHEDULE_STAGE: Record<ScheduleStatus | 'none', { stage: Stage; progress: 
 
 /**
  * スケジュールの承認後はサイトマップの段階（LIVE_SITEMAP_IMPL_PLAN U2・AC-28）。文言・進捗は demo の derivedDemoProject（demoProject.ts:31）に合わせる。
- * 承認済みの先（デザイン）は live にまだ無いので段階は制作のまま「サイトマップ 承認済み」
+ * 承認済みの後はデザインの段階（DESIGN_STAGE）。approved の行は要約の形の網羅のために残す
  */
 const SITEMAP_STAGE: Record<SitemapStatus | 'none', { stage: Stage; progress: number; next: string; pending: number }> = {
   none: { stage: 'build', progress: 25, next: 'サイトマップを作成する', pending: 0 },
@@ -144,14 +148,28 @@ const SITEMAP_STAGE: Record<SitemapStatus | 'none', { stage: Stage; progress: nu
 };
 
 /**
+ * サイトマップの承認後はトップデザインの段階（LIVE_DESIGN_IMPL_PLAN U2・穴 5）。文言・進捗は demo の derivedDemoProject（demoProject.ts:32-34）に合わせる
+ * （要約なし＝回答を入力中・依頼前 38%「デザイン要件定義を入力する」・下書き 38%「承認を依頼する」・依頼中 38%「採用を待つ」・承認済み 52%）。
+ * 承認済みの先（全ページの構築）は live にまだ無いので次の作業は「トップデザイン 承認済み」
+ */
+const DESIGN_STAGE: Record<DesignStatus | 'none', { stage: Stage; progress: number; next: string; pending: number }> = {
+  none: { stage: 'build', progress: 38, next: 'デザイン要件定義を入力する', pending: 0 },
+  draft: { stage: 'build', progress: 38, next: 'デザイン案の承認を依頼する', pending: 0 },
+  requested: { stage: 'build', progress: 38, next: 'お客様のデザイン案の採用を待つ', pending: 1 },
+  approved: { stage: 'build', progress: 52, next: 'トップデザイン 承認済み', pending: 0 },
+};
+
+/**
  * 案件の文書 → 画面の Project。launchDate は保存値のまま（スケジュールの公開予定日で上書きしない。基本情報の編集フォームが
  * launchDate をそのまま戻すため。L-21・C-01）。一覧の公開予定日は releaseYmd（submit 済みのスケジュール → 無ければ launchDate の日本時間の暦日）
  */
 export function toProject(p: ProjectDoc): Project {
   const sched = p.schedule ?? null;
   const s = p.requirements.status !== 'approved' ? STAGE[p.requirements.status]
-    : sched?.approvedRevision !== undefined ? SITEMAP_STAGE[p.sitemap?.status ?? 'none']
-      : SCHEDULE_STAGE[sched?.status ?? 'none'];
+    : sched?.approvedRevision === undefined ? SCHEDULE_STAGE[sched?.status ?? 'none']
+      // サイトマップの承認後（または既にデザインの要約がある＝サイトマップのやり直し中）はデザインの段階
+      : p.sitemap?.status !== 'approved' && !p.design ? SITEMAP_STAGE[p.sitemap?.status ?? 'none']
+        : DESIGN_STAGE[p.design?.status ?? 'none'];
   const releaseYmd = releaseYmdOf(sched, p.launchDate);
   return {
     id: p.id, clientName: p.clientName, siteName: p.siteName, siteUrl: p.siteUrl, industry: p.industry,
