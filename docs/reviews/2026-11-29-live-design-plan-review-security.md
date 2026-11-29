@@ -138,3 +138,47 @@
 
 ### 未確認（r2）
 - 本レビューは計画の差分だけを読んだ。実装・テストの実行結果は無い（実装後監査で DS-1〜24 と r2-M-1 を照合する）
+
+---
+
+## r3（差分確認のみ。`git diff 6247a66 a8ac12b -- docs/design/LIVE_DESIGN_DATA.md docs/design/LIVE_DESIGN_IMPL_PLAN.md`）
+
+- 日付: 2026-11-29 ／ 担当: security-engineer（読み取りのみ）
+- 変更: G1 の実測が不合格（IMPL §5.1・DATA §4.1。回答の保存 約 650・お客様の承認の projects 側 約 800（余裕 15%）・代理 約 850）。fallback ③ を、デザインのクライアント発の書き込み**すべて**に当てる（Q-17〜Q-21）。Rules は読み取りだけ（DS-1・E-5）で、書き込みは全員拒否（段 0 のまま）。`dsgnProjOk`・`dsgnApprOk`・`<GENERATED:design>` は作らない
+- **判定: APPROVED（HIGH 0・MEDIUM 0・LOW 3）**。③ は DS-20 が許した 2 つの fallback の 1 つで、DS-20 の条件（DENY 表の全件を Functions へ移す・本人の承認は本人のトークン・Rules の approvals の design 分岐は false）を満たす。**r2 の一覧にあった認可は 1 つも失われていない**
+
+### r2 の認可の一覧 → r3 の置き場（DATA §3.2・IMPL §4 U-F1）
+
+| 観点 | r3 の置き場（TX 内のスナップショット） | 名前つきテスト | 判定 |
+|---|---|---|---|
+| E-6（サイトマップの前提） | `transitionDesign` approve・proxyApprove | `E-6 sitemap draft / revision mismatch rejected (AC-15)` | 維持 |
+| archived | save・submit・transition の全 action（TX の案件。サーバーは archived を書かない＝事後も同じ） | `archived blocks`（save・transition）・submit の `assertCanEdit on TX snapshot` | 維持 |
+| 担当（admin・アサインされた開発者） | save・withdraw・reopen・submit は `assertCanEdit`、TX で読み直す | `authz matrix`・`assignment removed before TX → denied` | 維持 |
+| お客様本人・email_verified・disabled・email 不一致 | `resolveCaller`（token）＋`assertProjectClient`（TX で `accounts.projectId == pid`。`functions/src/design/common.ts`。`authz.ts` は不変） | 3 ファイル共通の `authz matrix (DT-01/DT-02)` の 7 種の拒否・`approve by other project client / developer / admin denied` | 維持 |
+| 代理（admin だけ・proxy/actorRole/approvedVia はサーバーが付ける） | proxyApprove | `proxyApprove by developer/client denied`・`proxy fields forced by server`・`side/actorRole/approvedVia/actor* in input → invalid-argument` | 維持（Rules の「入力で偽る」型が、入力自体を拒否する型になり強くなった） |
+| 代理・取り下げ・やり直しの note | 1〜200・C0・向き制御 | `note empty/201/C0/U+202E rejected`・`withdraw/reopen without note rejected` | 維持 |
+| 自己依頼 → 自己代理（D-11。受容） | サーバーは許可（受容のまま）。表示は U3・U4 | `proxy by same requester shows 依頼と同じ人`（r2 の L-2） | 維持 |
+| contentHash・revision | 入力・TX で読んだ版・要約の 3 者一致 | `stale hash/revision → conflict (X-6)` | 維持 |
+| variant ∈ offered・selected == variant | approve 系。selected はサーバーが書く | `variant not offered / missing rejected`・`selected written from variant` | 維持 |
+| 要約の差分の allowlist（7 キー・取り下げ／やり直しは status だけ） | サーバーが書くキーを action ごとの定数で持つ | `summary diff allowlist per action` | 維持 |
+| editSeq（none = 0・初回 1） | save（`baseEditSeq` の一致・+1） | `baseEditSeq stale → conflict`・`2 tabs later save conflict` | 維持 |
+| answerMeta・savedByName | サーバーが決める（変えた質問だけ `{TX の時刻, caller.uid}`・`accounts.name`）。入力に来たら拒否 | `answerMeta set only for changed qids, byUid = caller`・`removed qid drops meta`・`input savedByName/answerMeta/editSeq → invalid-argument`・`savedByName from accounts` | 維持（強化） |
+| 文字の規則（6 問・text 120・longtext 600・空文字・C0・向き制御） | 共用 `validateDesignAnswers`（`src/shared/ai/designAnswers.ts`） | `answers 121/601/empty/C0/U+202E/unknown qid rejected`・`validator same outcomes as requirements Rules table` | 維持 |
+| 保存中ゲート（none・draft だけ） | save（TX で要約の status を読む） | `save in requested/approved rejected (AC-08/AC-12)` | 維持 |
+| 冪等・再送（replay） | ID はサーバーが `design-r{N}-{action}` で組む・`create()`。同じ内容なら成功＋WARN、違えば `aborted: conflict`。古い revision の再送は revision 一致と状態ゲートで拒否 | `duplicate approve → one record + WARN`・`different content same id → conflict`・`id built by server`・`state gate per action` | 維持 |
+| TX の交差（submit・保存・遷移） | すべて callable の TX どうし（直列化） | `withdraw vs approve race: exactly one wins (DT-18・UK-3)`・submit の DT-18（保存と submit の交差） | 維持（UK-3 は INVESTIGATION REQUIRED のまま。再現できなければ「TX 内で読む」ことの単体固定と未再現の記録） |
+| クライアントの直接書き込み | Rules 全拒否（`design/*`・`designVersions/*`・kind design の approvals・`projects.design` の要約） | U1-1 `client/dev/admin writes … all denied (stage 1)`・U1-2 `every role cannot write design summary keys`・`client cannot create design-r{N}-{action} for any action`・mutation 4 件（読み取りの拡大・kind design の開放・基本分岐の `hasOnly` に design） | 維持（Rules の DENY が単純になり、変異テストで固定） |
+
+- H-1 の認可行列: U-F1 の 3 本（save・submit・transition。transition は action 別。お客様は approve だけ許可）に広がり、件数を記録する。`requestDesignCopy` は U-F2 のまま。**覆われている**
+- 段と戻し方: 段 1 の Rules の差分は読み取り 2 か所だけ。戻すと読めなくなるだけで、書き込みは段 0 のまま全拒否。Functions の戻しは 5 関数の削除（§9・DATA §9.1 と一致）。段 0 の床・`validProject` が `design` キーを受け入れることは不変
+- Release GO の確認対象は callable 4・worker 1 に更新済み（IMPL §9・§12）。callable は既存の `callableOpts`（App Check・CORS。`functions/src/sitemap/index.ts:13`）を使う
+
+### LOW（実装時に確認。計画の変更は不要）
+
+- **r3-L-1 重複の成功経路**: 「同じ ID・同じ内容 → 成功＋WARN」は、**要約と記録を書き直さない**こと、照合に actorUid を含めること（他人の再送を自分の成功に見せない）を `duplicate approve → one record + WARN` の中で assert する
+- **r3-L-2 Rules の mutation が無くなった分の代わり**: r2 は Rules の変異テストで「検査を 1 つ外すと落ちる」を固定していた。r3 は §3.2 の各行が否定のテストを持つことで同等とみなす。実装後監査では、§3.2 の行数とテスト名の数が一致すること（取りこぼし＝R-11）を照合する
+- **r3-L-3**（セキュリティではなく可用性）: `transitionDesign` が withdraw・reopen にも `requirements.status ≠ approved` を掛けると、要件定義書が差し戻されたときに取り下げられなくなる。意図かどうかを backend-engineer が確認（取り下げは安全側の操作なので、止めない方が良い [INFERENCE]）
+
+### 未確認（r3）
+- G1 の実測値は計画に書かれた値を読んだだけ（`[measure] G1-design` の出力は見ていない）。判定は「③ を選ぶこと」の妥当性で、値の再確認には依存しない
+- 実装・テストの実行結果は無い。実装後監査で §3.2 と DS-1〜24・r2-M-1・r3-L-1〜L-2 を照合する
