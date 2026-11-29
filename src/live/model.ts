@@ -289,8 +289,8 @@ export function approvalLogFrom(projectId: string, id: string, d: DocumentData):
   const proxy = d.proxy === true && action === 'approve';
   const kind = approvalKindOf(d);
   const rev = Number(d.revision) || 0;
-  // スケジュール・サイトマップの取り下げ・再計画の理由はお客様にも見せる（OQ-D1・L-8・サイトマップ AC-08）。要件定義書の withdraw の note は従来どおり出さない（AC-14）
-  const note = (kind === 'schedule' || kind === 'sitemap') && (action === 'withdraw' || action === 'reopen') && typeof d.note === 'string' ? d.note : undefined;
+  // スケジュール・サイトマップ・トップデザインの取り下げ・再計画の理由はお客様にも見せる（OQ-D1・L-8・サイトマップ AC-08・LIVE_DESIGN_IMPL_PLAN U2-0）。要件定義書の withdraw の note は従来どおり出さない（AC-14）
+  const note = (kind === 'schedule' || kind === 'sitemap' || kind === 'design') && (action === 'withdraw' || action === 'reopen') && typeof d.note === 'string' ? d.note : undefined;
   return {
     id,
     at: toIso(d.at) ?? new Date().toISOString(),
@@ -315,8 +315,13 @@ const SITEMAP_ACTION: Record<string, string> = {
   submit: 'サイトマップの承認を依頼', approve: 'サイトマップを承認', withdraw: 'サイトマップの承認の依頼を取り下げ', reopen: 'サイトマップをやり直し',
 };
 
-const KIND_ACTION: Record<KnownApprovalKind, Record<string, string>> = { requirements: ACTION, schedule: SCHEDULE_ACTION, sitemap: SITEMAP_ACTION };
-const KIND_TARGET: Record<KnownApprovalKind, string> = { requirements: '要件定義', schedule: 'スケジュール', sitemap: 'サイトマップ' };
+/** トップデザインの承認の記録の操作の文（LIVE_DESIGN_IMPL_PLAN U2-0。demo の「トップデザインを承認」に合わせる） */
+const DESIGN_ACTION: Record<string, string> = {
+  submit: 'トップデザインの承認を依頼', approve: 'トップデザインを承認', withdraw: 'トップデザインの承認の依頼を取り下げ', reopen: 'トップデザインをやり直し',
+};
+
+const KIND_ACTION: Record<KnownApprovalKind, Record<string, string>> = { requirements: ACTION, schedule: SCHEDULE_ACTION, sitemap: SITEMAP_ACTION, design: DESIGN_ACTION };
+const KIND_TARGET: Record<KnownApprovalKind, string> = { requirements: '要件定義', schedule: 'スケジュール', sitemap: 'サイトマップ', design: 'トップデザイン' };
 /** 知らない kind の記録の表示（要件定義と誤表示しない。LIVE_SITEMAP_IMPL_PLAN U2-0） */
 const UNKNOWN_LOG = '不明な記録';
 
@@ -328,15 +333,15 @@ export function countsAsLastCheck(l: Pick<ApprovalLog, 'side' | 'kind'>): boolea
   return l.side === 'client' && (l.kind ?? 'requirements') === 'requirements';
 }
 
-type KnownApprovalKind = 'requirements' | 'schedule' | 'sitemap';
+type KnownApprovalKind = 'requirements' | 'schedule' | 'sitemap' | 'design';
 
 /**
  * 記録の種類。kind の無い古い記録（スケジュール機能より前）は要件定義書（バックフィルしない。LIVE_SCHEDULE_PLAN §4）。
- * 知らない kind は 'unknown'（要件定義に数えない・要件定義と表示しない。LIVE_SITEMAP_IMPL_PLAN U2-0）
+ * 知らない kind は 'unknown'（要件定義に数えない・要件定義と表示しない。LIVE_SITEMAP_IMPL_PLAN U2-0）。'design' は LIVE_DESIGN_IMPL_PLAN U2-0
  */
 export function approvalKindOf(d: DocumentData): KnownApprovalKind | 'unknown' {
   if (d.kind === undefined || d.kind === null) return 'requirements';
-  return d.kind === 'requirements' || d.kind === 'schedule' || d.kind === 'sitemap' ? d.kind : 'unknown';
+  return d.kind === 'requirements' || d.kind === 'schedule' || d.kind === 'sitemap' || d.kind === 'design' ? d.kind : 'unknown';
 }
 
 /**
