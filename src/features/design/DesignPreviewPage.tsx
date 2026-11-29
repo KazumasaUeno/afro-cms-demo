@@ -5,7 +5,7 @@ import { DESIGN_VARIANTS } from '@/data/designs';
 import { tokens } from '@/theme/tokens';
 import type { DesignId } from '@/types';
 import { DeviceFrame } from './DeviceFrame';
-import { FloatingDeviceSwitch, ScreenToggle } from './DesignStudioPage';
+import { FloatingDeviceSwitch, ScreenToggle } from './DesignControls';
 import { personalize, useDesignContext } from './designContext';
 import { currentProject, useDemoOptional } from '@/store/DemoStore';
 import { isSiteLive } from '@/data/projectContent';
