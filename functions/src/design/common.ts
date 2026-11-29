@@ -1,6 +1,6 @@
 /**
  * デザインの callable の共通部品（LIVE_DESIGN_IMPL_PLAN §3・§4 U-F1・Q-17〜Q-21、LIVE_DESIGN_DATA §2・§3.1・§3.2）。
- * saveDesignAnswers・submitDesign・transitionDesign（後続）が使う。型は functions/src/sitemap/common.ts と同じ:
+ * saveDesignAnswers・submitDesign・transitionDesign が使う。型は functions/src/sitemap/common.ts と同じ:
  * - 失敗は HttpsError のコードと details だけ（details は {reason, count?} か {field, code, count}。入力の文字列を入れない＝DS-22）
  * - 入力は厳格（strictInput・projectIdOf・seqOf はサイトマップと共用。未知キーは invalid-argument）
  * - 認可・状態は TX の中で読んだ案件・accounts のスナップショットに当てる（Q-20。担当解除・アーカイブ・付け替えとの交差）
@@ -22,7 +22,7 @@ export interface DesignDeps {
 
 export type DesignReason =
   | 'archived' | 'req-not-approved' | 'sitemap-not-approved' | 'state' | 'job-running' | 'answers-missing'
-  | 'ai-copy-stale' | 'revision-limit';
+  | 'ai-copy-stale' | 'revision-limit' | 'sitemap-version-mismatch';
 
 /** 版の上限（DATA §2.1。要約の revision ≦ 50） */
 export const DESIGN_MAX_REVISION = 50;
