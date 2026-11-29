@@ -23,6 +23,14 @@ const sitemapModeParam = defineString('AI_SITEMAP_MODE', { default: AI_MODE_DEFA
 const sitemapAllowlistParam = defineString('AI_SITEMAP_PROJECT_ALLOWLIST', { default: '' });
 
 /**
+ * デザインの AI 文言のフラグ（LIVE_DESIGN_AI.md §7・LIVE_DESIGN_IMPL_PLAN §4 U-F2）。意味は要件定義書・サイトマップと同じ（off / internal / on。未設定・不明は off）。
+ * 'internal' でも deploy-firebase.mjs が削除の配線（AI_DRAFT_PURGE_TARGETS の 'design'・purgeAiDraftOutputs の export）を要求し、'on' はさらに法務の記録の行 'AI-SCOPE: design' を要求する（Q-10）。
+ * 置き場は functions/.env.<projectId>（非対話デプロイで値が要るため off も明示する）
+ */
+const designModeParam = defineString('AI_DESIGN_MODE', { default: AI_MODE_DEFAULT });
+const designAllowlistParam = defineString('AI_DESIGN_PROJECT_ALLOWLIST', { default: '' });
+
+/**
  * 生成する提案の版（REQUIREMENTS_DOC_TEMPLATE.md §7 Rollback「プロンプト版を設定で選ぶ」）。
  * - AI_REQUIREMENTS_PROPOSAL_VERSION: '2'（PRM-REQ-001@1.0.0・今の 4 節の形）| '3'（PRM-REQ-001@2.0.0・会社標準ひな型の章立て）
  * - 未設定・それ以外は 2（fail-closed。v3 の表示（U4）と Rules（U3）が揃うまで 3 にしない）。値の置き場は functions/.env.<projectId>
@@ -66,6 +74,11 @@ export function readFlags(): AiFlags {
 /** サイトマップの AI のフラグ（関数の中でだけ呼ぶ）。判定は generationAllowed をそのまま使う */
 export function readSitemapFlags(): AiFlags {
   return { mode: parseMode(sitemapModeParam.value()), allowlist: parseAllowlist(sitemapAllowlistParam.value()) };
+}
+
+/** デザインの AI 文言のフラグ（関数の中でだけ呼ぶ）。判定は generationAllowed をそのまま使う */
+export function readDesignFlags(): AiFlags {
+  return { mode: parseMode(designModeParam.value()), allowlist: parseAllowlist(designAllowlistParam.value()) };
 }
 
 export type FlagRole = 'admin' | 'developer' | 'client' | 'none';

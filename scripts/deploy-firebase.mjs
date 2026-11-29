@@ -11,11 +11,14 @@
 // - firestore:rules: 送る前に rules:check（質問の定義と Rules の一致）と test:rules（エミュレータ。1 件以上・失敗 0）を通す
 // - functions: AI_REQUIREMENTS_MODE=on（functions/.env・.env.<project>）なら docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md が無いと止める（AI 計画 §4 U5・§5 L-c・T-11）
 // - functions: AI_SITEMAP_MODE=on なら同じ記録に行「AI-SCOPE: sitemap」が無いと止める（LIVE_SITEMAP_AI.md §7・sec M-3）
+// - functions: AI_DESIGN_MODE=internal|on なら削除の配線（src と lib の両方で AI_DRAFT_PURGE_TARGETS に 'design'・purgeAiDraftOutputs の export）が無いと止め、
+//   on はさらに行「AI-SCOPE: design」を要求する（LIVE_DESIGN_IMPL_PLAN Q-10・DS-17・DT-27。lib/index.js は import しない）
+// - hosting: VITE_FEATURE_AI_DESIGN も同じ（明示・build-meta.json の aiDesignFlag と一致。LIVE_DESIGN_IMPL_PLAN U-F2）
 // - functions: 送る前に functions をビルドし、test:functions（エミュレータ。1 件以上・失敗 0）を通す。Blaze でなければ firebase CLI が失敗する（課金の変更はユーザーが Console で行う）
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { createRequire } from 'node:module';
-import { dirname, join, resolve } from 'node:path';
+import Module, { createRequire } from 'node:module';
+import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PRODUCTION_PROJECT_IDS, DEPLOY_TARGETS } from './firebase-projects.mjs';
 
@@ -107,6 +110,11 @@ export function checkLiveAiSitemapFlag(envFile = LIVE_ENV_FILE) {
   return checkLiveFlag('VITE_FEATURE_AI_SITEMAP', envFile, '法務の記録までは off か internal');
 }
 
+/** デザインの AI 画面のフラグ（VITE_FEATURE_AI_DESIGN）。checkLiveAiFlag と同じ型（LIVE_DESIGN_IMPL_PLAN U-F2・段 1 は off を明示） */
+export function checkLiveAiDesignFlag(envFile = LIVE_ENV_FILE) {
+  return checkLiveFlag('VITE_FEATURE_AI_DESIGN', envFile, '削除の配線と法務の記録までは off');
+}
+
 function checkLiveFlag(key, envFile, hint) {
   const raw = readEnvValue(key, [envFile]);
   if (raw === undefined || raw === '') {
@@ -130,6 +138,11 @@ export function checkBuiltAiSitemapFlag(expected, dir = join(root, 'dist-live'))
   checkBuiltFlag('VITE_FEATURE_AI_SITEMAP', 'aiSitemapFlag', expected, dir);
 }
 
+/** dist-live に焼き込まれたデザインの AI フラグ（build-meta.json の aiDesignFlag）が期待する値と同じか（checkBuiltAiFlag と同じ型） */
+export function checkBuiltAiDesignFlag(expected, dir = join(root, 'dist-live')) {
+  checkBuiltFlag('VITE_FEATURE_AI_DESIGN', 'aiDesignFlag', expected, dir);
+}
+
 function checkBuiltFlag(key, metaKey, expected, dir) {
   const file = join(dir, 'build-meta.json');
   if (!existsSync(file)) throw new Error('dist-live/build-meta.json がありません（npm run build:live し直す）');
@@ -150,12 +163,13 @@ export const AI_LEGAL_CLEARANCE_FILE = join(root, 'docs', 'legal', 'AI_REQUIREME
  * AI 下書きのお客様公開（MODE=on）は法務済みの記録が無ければ送らない（AI_REQUIREMENTS_PLAN.md §5 L-c・T-11・SEC-H1）。
  * 値の解釈は functions/src/ai/flags.ts の parseMode と同じ（前後の空白を除いて小文字）。internal・off・未設定は通す
  */
-export function checkAiLegalClearance(project, { functionsDir = join(root, 'functions'), legalFile = AI_LEGAL_CLEARANCE_FILE } = {}) {
+export function checkAiLegalClearance(project, { functionsDir = join(root, 'functions'), legalFile = AI_LEGAL_CLEARANCE_FILE, purgeWiring = true } = {}) {
   const mode = String(readFunctionsEnvValue('AI_REQUIREMENTS_MODE', project, functionsDir) ?? '').trim().toLowerCase();
   if (mode === 'on' && !existsSync(legalFile)) {
     throw new Error('AI_REQUIREMENTS_MODE=on ですが docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md（法務の結論の記録）がありません。internal までにするか、ユーザーの承認後に記録を作ってから出す');
   }
   checkAiSitemapLegalClearance(project, { functionsDir, legalFile });
+  checkAiDesignLegalClearance(project, { functionsDir, legalFile, purgeWiring });
   return mode;
 }
 
@@ -189,6 +203,175 @@ export function checkAiSitemapLegalClearance(project, { functionsDir = join(root
   const text = existsSync(legalFile) ? readFileSync(legalFile, 'utf8') : null;
   if (text === null || !hasAiScopeLine(text, 'sitemap')) {
     throw new Error('AI_SITEMAP_MODE=on ですが docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md に行「AI-SCOPE: sitemap」（サイトマップの法務の結論）がありません。internal までにするか、ユーザーの承認後に記録してから出す');
+  }
+  return mode;
+}
+
+/**
+ * JS / TS のコメントだけを空白に置き換える（文字列・テンプレートリテラルの中身は残す）。コメントアウトした配線を配線と数えないため（DT-27）。
+ * 正規表現リテラルは扱わない（検査する purge.ts・index.ts の宣言の形には要らない。読み違えても配線が「無い」側＝拒否に倒れる）
+ */
+export function stripJsComments(src) {
+  const s = String(src);
+  let out = '';
+  let i = 0;
+  while (i < s.length) {
+    const c = s[i];
+    const n = s[i + 1];
+    if (c === '/' && n === '/') {
+      while (i < s.length && s[i] !== '\n') i++;
+      continue;
+    }
+    if (c === '/' && n === '*') {
+      const end = s.indexOf('*/', i + 2);
+      const stop = end === -1 ? s.length : end + 2;
+      out += s.slice(i, stop).replace(/[^\n]/g, ' ');
+      i = stop;
+      continue;
+    }
+    if (c === '"' || c === "'" || c === '`') {
+      let j = i + 1;
+      while (j < s.length && s[j] !== c) {
+        if (s[j] === '\\') j++;
+        else if (c !== '`' && s[j] === '\n') break;
+        j++;
+      }
+      out += s.slice(i, j + 1);
+      i = j + 1;
+      continue;
+    }
+    out += c;
+    i++;
+  }
+  return out;
+}
+
+const PURGE_FN = 'purgeAiDraftOutputs';
+const PURGE_TARGETS = 'AI_DRAFT_PURGE_TARGETS';
+
+/** src/ai/purge.ts（コメントを除いた本文）が `export const AI_DRAFT_PURGE_TARGETS ... = [ ... 'design' ... ]` を持つか */
+export function sourceHasPurgeTarget(src, target = 'design') {
+  const body = stripJsComments(src);
+  const m = new RegExp(`\\bexport\\s+const\\s+${PURGE_TARGETS}\\b[^=;]*=\\s*\\[([^\\]]*)\\]`).exec(body);
+  if (!m) return false;
+  return [...m[1].matchAll(/(['"`])([^'"`]*)\1/g)].some((x) => x[2] === target);
+}
+
+/** export の一覧（`a`・`a as b`・`a: b`）から公開される名前を取り出す */
+function exportedNames(list) {
+  return list.split(',').map((x) => x.trim()).filter(Boolean).map((x) => {
+    const asName = /^(?:[A-Za-z_$][\w$]*\s+as\s+)?([A-Za-z_$][\w$]*)$/.exec(x);
+    const renamed = /^[A-Za-z_$][\w$]*\s*:\s*([A-Za-z_$][\w$]*)$/.exec(x);
+    return asName ? asName[1] : renamed ? renamed[1] : null;
+  });
+}
+
+/**
+ * src/index.ts（コメントを除いた本文）が purgeAiDraftOutputs を export しているか。
+ * 認める形: `export const|let|function purgeAiDraftOutputs`・`export const { ..., purgeAiDraftOutputs, ... } = x`・`export { ..., purgeAiDraftOutputs, ... }`（`x as purgeAiDraftOutputs` を含む。`export type { }` は数えない）
+ */
+export function sourceExportsPurge(src) {
+  const body = stripJsComments(src);
+  if (new RegExp(`\\bexport\\s+(?:const|let|var|async\\s+function|function)\\s+${PURGE_FN}\\b`).test(body)) return true;
+  for (const m of body.matchAll(/\bexport\s+(?:const|let|var)\s*\{([^}]*)\}\s*=/g)) if (exportedNames(m[1]).includes(PURGE_FN)) return true;
+  for (const m of body.matchAll(/\bexport\s*\{([^}]*)\}/g)) if (exportedNames(m[1]).includes(PURGE_FN)) return true;
+  return false;
+}
+
+/**
+ * ビルド済みの lib/index.js（tsc の CommonJS）の本文に、purgeAiDraftOutputs へ値を入れる文（`exports.purgeAiDraftOutputs = <void 0・exports. 以外>`）か
+ * re-export の getter があるか。lib/index.js は import しない（initializeApp・setGlobalOptions などの副作用を deploy の検査で起こさない）
+ */
+export function builtIndexExportsPurge(js) {
+  const body = stripJsComments(js);
+  const assign = new RegExp(`\\bexports\\.${PURGE_FN}\\s*=(?!\\s*void\\s+0\\b)(?!\\s*exports\\.)\\s*\\S`);
+  const getter = new RegExp(`Object\\.defineProperty\\(\\s*exports\\s*,\\s*(['"])${PURGE_FN}\\1\\s*,\\s*\\{[^}]*\\bget\\b`);
+  return assign.test(body) || getter.test(body);
+}
+
+/**
+ * ビルド済みの lib/ai/purge.js だけを新しいキャッシュで require して AI_DRAFT_PURGE_TARGETS を読む（配列でなければ null）。
+ * firebase-functions を読み込もうとしたら拒否する（関数の定義・副作用を検査の中で起こさない。対象の定数は firebase-functions に依存しないモジュールに置く）
+ */
+export function readBuiltPurgeTargets(functionsDir) {
+  const file = join(functionsDir, 'lib', 'ai', 'purge.js');
+  if (!existsSync(file)) throw new Error('functions/lib/ai/purge.js がありません（AI_DRAFT_PURGE_TARGETS がビルドに入っていない）');
+  const req = createRequire(join(functionsDir, 'package.json'));
+  const libDirs = [resolve(functionsDir, 'lib'), realpathSync(join(functionsDir, 'lib'))].map((d) => d + sep);
+  const dropLib = () => {
+    for (const k of Object.keys(req.cache)) if (libDirs.some((d) => resolve(k).startsWith(d))) delete req.cache[k];
+  };
+  const origLoad = Module._load;
+  let blocked = null;
+  Module._load = function load(request, ...rest) {
+    if (/^firebase-functions(?:\/|$)/.test(String(request))) {
+      blocked = String(request);
+      throw new Error(`blocked: ${request}`);
+    }
+    return origLoad.call(this, request, ...rest);
+  };
+  let mod;
+  let loadError = null;
+  try {
+    dropLib();
+    mod = req(file);
+  } catch (e) {
+    loadError = e;
+  } finally {
+    Module._load = origLoad;
+    dropLib();
+  }
+  if (blocked) throw new Error(`functions/lib/ai/purge.js が ${blocked} を読み込みます（AI_DRAFT_PURGE_TARGETS は firebase-functions に依存しないモジュールに置く）`);
+  if (loadError) throw new Error(`functions/lib/ai/purge.js が読めません: ${loadError.message}`);
+  const targets = mod?.[PURGE_TARGETS];
+  return Array.isArray(targets) ? targets.filter((x) => typeof x === 'string') : null;
+}
+
+/**
+ * デザインの AI 文言の削除の配線（Q-10・DS-17・DT-27）。src（コメントを除く）を先に、ビルド済みの lib を後に確かめる。
+ * 片方だけ（古い lib に配線が残る・src にだけ在る）は拒否。purgeWiring:false は lib の検査を省く（ビルド前の早い検査用。main() はビルド後に true でもう一度呼ぶ）
+ */
+export function checkAiDesignPurgeWiring(functionsDir, { purgeWiring = true } = {}) {
+  const read = (rel) => {
+    const f = join(functionsDir, ...rel.split('/'));
+    return existsSync(f) ? readFileSync(f, 'utf8') : null;
+  };
+  const purgeSrc = read('src/ai/purge.ts');
+  if (purgeSrc === null || !sourceHasPurgeTarget(purgeSrc, 'design')) {
+    throw new Error("functions/src/ai/purge.ts の AI_DRAFT_PURGE_TARGETS に 'design' がありません");
+  }
+  const indexSrc = read('src/index.ts');
+  if (indexSrc === null || !sourceExportsPurge(indexSrc)) {
+    throw new Error('functions/src/index.ts が purgeAiDraftOutputs を export していません');
+  }
+  if (!purgeWiring) return;
+  const targets = readBuiltPurgeTargets(functionsDir);
+  if (!targets || !targets.includes('design')) {
+    throw new Error("functions/lib/ai/purge.js の AI_DRAFT_PURGE_TARGETS に 'design' がありません（lib が古い。functions をビルドし直す）");
+  }
+  const indexJs = read('lib/index.js');
+  if (indexJs === null || !builtIndexExportsPurge(indexJs)) {
+    throw new Error('functions/lib/index.js が purgeAiDraftOutputs を export していません（lib が古い。functions をビルドし直す）');
+  }
+}
+
+/**
+ * デザインの AI 文言の関門（AI_DESIGN_MODE。LIVE_DESIGN_IMPL_PLAN Q-10・DS-17）。off・未設定・不明な値（parseMode では off）は通す。
+ * internal は削除の配線を要求し、on はさらに法務の記録に行 `AI-SCOPE: design` を要求する（要件定義書・サイトマップの記録だけでは通さない）
+ */
+export function checkAiDesignLegalClearance(project, { functionsDir = join(root, 'functions'), legalFile = AI_LEGAL_CLEARANCE_FILE, purgeWiring = true } = {}) {
+  const mode = String(readFunctionsEnvValue('AI_DESIGN_MODE', project, functionsDir) ?? '').trim().toLowerCase();
+  if (mode !== 'internal' && mode !== 'on') return mode;
+  if (mode === 'on') {
+    const text = existsSync(legalFile) ? readFileSync(legalFile, 'utf8') : null;
+    if (text === null || !hasAiScopeLine(text, 'design')) {
+      throw new Error('AI_DESIGN_MODE=on ですが docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md に行「AI-SCOPE: design」（デザインの法務の結論）がありません。internal までにするか、ユーザーの承認後に記録してから出す');
+    }
+  }
+  try {
+    checkAiDesignPurgeWiring(functionsDir, { purgeWiring });
+  } catch (e) {
+    throw new Error(`AI_DESIGN_MODE=${mode} ですが削除の配線（purgeAiDraftOutputs）を確認できません: ${e.message}。削除ジョブの配線の前に internal / on にしない`);
   }
   return mode;
 }
@@ -239,11 +422,17 @@ function main() {
     const sitemapFlag = checkLiveAiSitemapFlag();
     checkBuiltAiSitemapFlag(sitemapFlag);
     console.log(`[deploy] VITE_FEATURE_AI_SITEMAP=${sitemapFlag}（dist-live と一致）`);
+    const designFlag = checkLiveAiDesignFlag();
+    checkBuiltAiDesignFlag(designFlag);
+    console.log(`[deploy] VITE_FEATURE_AI_DESIGN=${designFlag}（dist-live と一致）`);
   }
   if (targets.includes('firestore:rules')) checkRulesBeforeDeploy();
   if (targets.includes('functions')) {
-    checkAiLegalClearance(project);
+    // ビルド前は src だけで早く止め（lib はまだ古い）、ビルドとテストの後に lib まで確かめる（Q-10）
+    checkAiLegalClearance(project, { purgeWiring: false });
     checkFunctionsBeforeDeploy();
+    checkAiLegalClearance(project);
+    console.log(`[deploy] AI_DESIGN_MODE=${readFunctionsEnvValue('AI_DESIGN_MODE', project) || '(未設定)'}（法務・削除の配線の関門を通過）`);
   }
   const require = createRequire(import.meta.url);
   const cli = join(dirname(require.resolve('firebase-tools/package.json')), 'lib', 'bin', 'firebase.js');

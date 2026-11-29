@@ -10,4 +10,6 @@ interface ImportMetaEnv {
   readonly VITE_FEATURE_AI_REQUIREMENTS?: string;
   /** サイトマップの AI 下書きの画面（off | internal | on。既定 off。表示だけ・サーバーの AI_SITEMAP_MODE が正。docs/design/LIVE_SITEMAP_AI.md §7） */
   readonly VITE_FEATURE_AI_SITEMAP?: string;
+  /** デザインの AI 文言の画面（off | internal | on。既定 off。表示だけ・サーバーの AI_DESIGN_MODE が正。docs/design/LIVE_DESIGN_AI.md §7） */
+  readonly VITE_FEATURE_AI_DESIGN?: string;
 }

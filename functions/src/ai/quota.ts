@@ -7,9 +7,11 @@
  * - サイトマップ（scope 'sitemap'。LIVE_SITEMAP_DATA.md §8・IMPL_PLAN P-4。ユーザー決定 OQ-N3）: 案件の枠は呼び出し側が aiDrafts/sitemap.quota を渡す（別枠）。
  *   利用者の日は同じ byUid に鍵 "sitemap:{day}:{uid}"（要件定義書の鍵 "{day}:{uid}" は変えない）。上限は AI_QUOTA_SITEMAP。
  *   全体の月 aiUsage.count と byDay は共用（AI_QUOTA.globalPerMonth）。aiUsage に新しい項目を足さない（要件定義書の経路が merge:false で 4 項目を書き戻すため）
+ * - デザインの AI 文言（scope 'design'。LIVE_DESIGN_IMPL_PLAN §4 U-F2・DS-18）: 案件の枠は aiDrafts/design.quota（別枠）。利用者の日は鍵 "design:{day}:{uid}"。
+ *   上限は AI_QUOTA_DESIGN。全体の月は共用。要件定義書・サイトマップの鍵は変えない
  */
 import { HttpsError } from 'firebase-functions/https';
-import { AI_QUOTA, AI_QUOTA_SITEMAP } from './limits';
+import { AI_QUOTA, AI_QUOTA_DESIGN, AI_QUOTA_SITEMAP } from './limits';
 
 const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
 
@@ -54,14 +56,37 @@ export function readUsage(data: Record<string, unknown> | undefined): UsageDoc {
 }
 
 /** 上限の名前空間。省略は要件定義書（従来どおり） */
-export type QuotaScope = 'requirements' | 'sitemap';
+export type QuotaScope = 'requirements' | 'sitemap' | 'design';
 
-/** 利用者の日次の鍵。scope 省略・'requirements' は従来の "{day}:{uid}"（同値）、'sitemap' は "sitemap:{day}:{uid}" */
-export const userDayKey = (day: string, uid: string, scope: QuotaScope = 'requirements') =>
-  scope === 'sitemap' ? `sitemap:${day}:${uid}` : `${day}:${uid}`;
+/** switch の漏れを型で止める（scope を足したら userDayKey・scopeCaps が型エラーになる。影響分析 穴 3） */
+function assertNever(x: never): never {
+  throw new Error(`unknown quota scope: ${String(x)}`);
+}
+
+/**
+ * 利用者の日次の鍵。scope 省略・'requirements' は従来の "{day}:{uid}"（同値）、'sitemap' は "sitemap:{day}:{uid}"、
+ * 'design' は "design:{day}:{uid}"
+ */
+export function userDayKey(day: string, uid: string, scope: QuotaScope = 'requirements'): string {
+  switch (scope) {
+    case 'requirements': return `${day}:${uid}`;
+    case 'sitemap': return `sitemap:${day}:${uid}`;
+    case 'design': return `design:${day}:${uid}`;
+    default: return assertNever(scope);
+  }
+}
+
+interface ScopeCaps { readonly projectPerDay: number; readonly projectPerMonth: number; readonly userPerDay: number }
 
 /** 案件・利用者の上限（全体の月は scope によらず AI_QUOTA.globalPerMonth を共用） */
-const scopeCaps = (scope: QuotaScope) => (scope === 'sitemap' ? AI_QUOTA_SITEMAP : AI_QUOTA);
+function scopeCaps(scope: QuotaScope): ScopeCaps {
+  switch (scope) {
+    case 'requirements': return AI_QUOTA;
+    case 'sitemap': return AI_QUOTA_SITEMAP;
+    case 'design': return AI_QUOTA_DESIGN;
+    default: return assertNever(scope);
+  }
+}
 
 /** 今日の案件の数（日・月が変わっていれば 0） */
 export function currentDraftQuota(q: unknown, day: string): DraftQuota {

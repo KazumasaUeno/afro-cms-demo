@@ -3,11 +3,12 @@
 // 実行: npm run test:rules（deploy-guard.test.mjs と同じ置き場）。単独なら node --test tests/rules/deploy-build.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { checkBuiltAiFlag, checkHostingBuild, checkLiveAiFlag, parseTestCounts } from '../../scripts/deploy-firebase.mjs';
 import { checkBuiltAiSitemapFlag, checkLiveAiSitemapFlag } from '../../scripts/deploy-firebase.mjs';
+import { checkBuiltAiDesignFlag, checkLiveAiDesignFlag } from '../../scripts/deploy-firebase.mjs';
 
 const PROJECT = 'afro-cms-prod';
 const OTHER = 'afro-cms-other';
@@ -200,4 +201,47 @@ test('checkBuiltAiSitemapFlag: build-meta.json が無い・壊れている・aiS
     assert.doesNotThrow(() => checkBuiltAiSitemapFlag('off', dir));
     assert.doesNotThrow(() => checkBuiltAiFlag('internal', dir));
   });
+});
+
+// ---- VITE_FEATURE_AI_DESIGN（同じ型。LIVE_DESIGN_IMPL_PLAN U-F2。段 1 は off を明示して出す） ----
+
+test('checkLiveAiDesignFlag: ファイルが無い・キーが無い・値が空なら拒否（要件定義書・サイトマップのフラグだけでは通さない）', () => {
+  withEnv(null, (f) => assert.throws(() => checkLiveAiDesignFlag(f), /VITE_FEATURE_AI_DESIGN がありません/));
+  withEnv('VITE_FEATURE_AI_REQUIREMENTS=internal\nVITE_FEATURE_AI_SITEMAP=off\n', (f) => assert.throws(() => checkLiveAiDesignFlag(f), /VITE_FEATURE_AI_DESIGN がありません/));
+  withEnv('VITE_FEATURE_AI_DESIGN=\n', (f) => assert.throws(() => checkLiveAiDesignFlag(f), /がありません/));
+});
+
+test('checkLiveAiDesignFlag: off / internal / on は通し、それ以外・引用符の中の空白は拒否。他のフラグと独立', () => {
+  withEnv('VITE_FEATURE_AI_DESIGN=off\n', (f) => assert.equal(checkLiveAiDesignFlag(f), 'off'));
+  withEnv('A=1\r\nVITE_FEATURE_AI_DESIGN="internal"\r\n', (f) => assert.equal(checkLiveAiDesignFlag(f), 'internal'));
+  withEnv("export VITE_FEATURE_AI_DESIGN='on'\n", (f) => assert.equal(checkLiveAiDesignFlag(f), 'on'));
+  withEnv('VITE_FEATURE_AI_DESIGN=Off\n', (f) => assert.throws(() => checkLiveAiDesignFlag(f), /VITE_FEATURE_AI_DESIGN=Off は不正です/));
+  withEnv('VITE_FEATURE_AI_DESIGN=" off "\n', (f) => assert.throws(() => checkLiveAiDesignFlag(f), /不正です/));
+  withEnv('VITE_FEATURE_AI_DESIGN=off\n', (f) => {
+    assert.throws(() => checkLiveAiFlag(f), /VITE_FEATURE_AI_REQUIREMENTS がありません/);
+    assert.throws(() => checkLiveAiSitemapFlag(f), /VITE_FEATURE_AI_SITEMAP がありません/);
+  });
+});
+
+test('checkBuiltAiDesignFlag: build-meta.json が無い・壊れている・aiDesignFlag が無い／違えば拒否、同じなら通す', () => {
+  withDist({ 'assets/a.js': 'x' }, (dir) => assert.throws(() => checkBuiltAiDesignFlag('off', dir), /build-meta\.json がありません/));
+  withDist({ 'build-meta.json': '{' }, (dir) => assert.throws(() => checkBuiltAiDesignFlag('off', dir), /読めません/));
+  // 変更前のビルド（aiDesignFlag なし）は送らない
+  withDist({ 'build-meta.json': JSON.stringify({ mode: 'live', aiFlag: 'internal', aiSitemapFlag: 'off' }) }, (dir) => assert.throws(() => checkBuiltAiDesignFlag('off', dir), /VITE_FEATURE_AI_DESIGN=undefined でビルドされています/));
+  withDist({ 'build-meta.json': JSON.stringify({ mode: 'live', aiFlag: 'internal', aiSitemapFlag: 'off', aiDesignFlag: 'off' }) }, (dir) => {
+    assert.throws(() => checkBuiltAiDesignFlag('internal', dir), /VITE_FEATURE_AI_DESIGN=off でビルドされています/);
+    assert.doesNotThrow(() => checkBuiltAiDesignFlag('off', dir));
+    assert.doesNotThrow(() => checkBuiltAiSitemapFlag('off', dir));
+    assert.doesNotThrow(() => checkBuiltAiFlag('internal', dir));
+  });
+});
+
+test('vite.config.ts の build-meta.json は aiDesignFlag を書き、deploy の hosting は design のフラグも突き合わせる', () => {
+  const vite = readFileSync(new URL('../../vite.config.ts', import.meta.url), 'utf8');
+  assert.match(vite, /loadEnv\(mode, process\.cwd\(\), 'VITE_'\)\.VITE_FEATURE_AI_DESIGN/);
+  assert.match(vite, /JSON\.stringify\(\{ mode, aiFlag, aiSitemapFlag, aiDesignFlag \}\)/);
+  const deploy = readFileSync(new URL('../../scripts/deploy-firebase.mjs', import.meta.url), 'utf8');
+  const hosting = deploy.slice(deploy.indexOf("if (targets.includes('hosting'))"), deploy.indexOf("if (targets.includes('firestore:rules'))"));
+  assert.match(hosting, /const designFlag = checkLiveAiDesignFlag\(\);\s+checkBuiltAiDesignFlag\(designFlag\);/);
+  assert.match(readFileSync(new URL('../../.env.example', import.meta.url), 'utf8'), /^VITE_FEATURE_AI_DESIGN=$/m);
 });
