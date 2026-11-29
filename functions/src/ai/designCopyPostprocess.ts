@@ -8,6 +8,9 @@
  * - 子ページ由来の枠（slots.page.blockTitlesFromPages[i] != null）の title は規則のページ名で上書き（AI にページ名を決めさせない。数に入れない）
  * - [DECISION ai-engineer U-F2b] ⑤ で置き換えた欄も ④ の「補った欄」に数える（AiBadge の虚偽を防ぐ側に倒す）
  * - notes・stats は種別と件数だけ（文言を入れない。ログに出せる形）
+ * - 規則で補う値（文章の欄・見出し）も同じ正規化（cleanDesignText＝消毒・redactText・裸のドメイン・上限）を通す（CX-B3。
+ *   aiCopy は版で規則の文言を上書きするので、ここで素の規則の値を入れると foldRuleCopy の除去を迂回する）。
+ *   eyebrow・display（サイト名・業種の定型）と子ページ由来のブロック見出し（ページ名）は規則の経路と同じく変えない
  */
 import { cleanDesignText, type DesignSlots } from './designPayload';
 import type { RawDesignCopy } from './designCopySchema';
@@ -69,7 +72,12 @@ export function postprocessDesignCopy(raw: RawDesignCopy, ctx: DesignPostprocess
   const textField = (s: string, max: number, rule: string): string => {
     const c = clean(s, max);
     if (c.cut) stats.cut += 1;
-    return decide(c.v ? c.v : null, c.v, rule);
+    return decide(c.v ? c.v : null, c.v, cleanDesignText(rule, max, true));
+  };
+  /** 見出しの規則の値（1 行の上限・行数の上限） */
+  const ruleHeadline = (lines: string[]): string[] => {
+    const out = lines.map((x) => cleanDesignText(x, L.headlineLine, true)).filter((x) => x).slice(0, L.headlineLines);
+    return out.length ? out : [''];
   };
 
   const copy = {} as DesignCopy;
@@ -87,7 +95,7 @@ export function postprocessDesignCopy(raw: RawDesignCopy, ctx: DesignPostprocess
     const lines = t.headline.map((x) => clean(x, L.headlineLine)).filter((x) => x.v);
     if (lines.some((x) => x.cut) || lines.length > L.headlineLines) stats.cut += 1;
     const hl = lines.slice(0, L.headlineLines).map((x) => x.v);
-    const headline = decide(hl.length ? hl : null, hl.join(' '), r.top.headline);
+    const headline = decide(hl.length ? hl : null, hl.join(' '), ruleHeadline(r.top.headline));
 
     const sub = textField(t.sub, L.sub, r.top.sub);
     const cta = textField(t.cta, L.cta, r.top.cta);

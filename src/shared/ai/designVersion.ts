@@ -16,9 +16,9 @@ import { HEX_COLOR as HEX } from './designRules';
 /** 版のテンプレート（previews/*・DeviceFrameView）の版。見た目を変える PR で上げ、旧テンプレートを残す（DS-24・DATA §9.3 (a)） */
 export const DESIGN_TEMPLATE_VERSION = 'dsg-tpl@1';
 
-/** 版の ctx の形（トップ 18 キー。入れ子と配列の上限つき）。security r1 正誤表 M-1 */
+/** 版の ctx の形（トップ 19 キー。cta2 は AI 文言の版だけ・accent は色があるときだけ。入れ子と配列の上限つき）。security r1 正誤表 M-1 */
 export const DESIGN_CTX_SHAPE = {
-  keys: ['siteName', 'logo', 'domain', 'nav', 'ctaLabel', 'ctaShort', 'eyebrow', 'headline', 'sub', 'display', 'strip', 'accent', 'highlights', 'listTitle', 'items', 'coffee', 'footer', 'pages'] as const,
+  keys: ['siteName', 'logo', 'domain', 'nav', 'ctaLabel', 'cta2', 'ctaShort', 'eyebrow', 'headline', 'sub', 'display', 'strip', 'accent', 'highlights', 'listTitle', 'items', 'coffee', 'footer', 'pages'] as const,
   highlightKeys: ['no', 'title', 'en', 'text'] as const,
   itemKeys: ['name', 'note', 'meta'] as const,
   pageKeys: ['key', 'label', 'path', 'lead', 'blocks', 'cta'] as const,
@@ -50,6 +50,8 @@ export interface DesignVersionCtx {
   domain: string;
   nav: string[];
   ctaLabel: string;
+  /** 無ければキー無し（規則の文言の版。描画時は copyFor が作る） */
+  cta2?: string;
   ctaShort: string;
   eyebrow: string;
   headline: string[];
@@ -203,6 +205,8 @@ function pickCtx(raw: unknown, f: string): DesignVersionCtx {
   };
   // accent はキー無し（undefined を書かない）。あれば hex だけ
   if (c.accent !== undefined && c.accent !== null) out.accent = hex(c.accent, `${f}.accent`);
+  // cta2 も無ければキー無し（規則の版の形・contentHash を変えない）
+  if (c.cta2 !== undefined) out.cta2 = str(c.cta2, `${f}.cta2`);
   return out;
 }
 

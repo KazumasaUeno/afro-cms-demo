@@ -5,13 +5,9 @@
  * - 案ごとの ctx は copyFor を畳み込んだ値（foldRuleCopy・foldAiCopy の正は src/shared/ai/designCopyFold.ts）（版は variantCopy を持たない）。meta は personalize 済みの案
  * - 書く形は toDesignVersion（深い allowlist）だけが決める。不正な形・色・書体は DesignVersionError（呼び出し側で invalid-argument）
  */
-import { foldAiCopy, foldRuleCopy } from '../ai/shared/designCopyFold';
-import { designContextFrom, personalize } from '../ai/shared/designRules';
-import { DESIGN_VARIANTS, OFFERED_DESIGN_IDS } from '../ai/shared/designVariants';
+import { designDraftVariants } from '../ai/shared/designCopyFold';
 import { designContentHashOf, toDesignVersion, type DesignCopy, type DesignCopySource, type DesignVersionBasis, type DesignVersionDoc } from '../ai/shared/designVersion';
-import type { AnswerValue, DesignId, SitemapState } from '../ai/shared/types';
-
-const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+import type { DesignId } from '../ai/shared/types';
 
 export interface DesignVersionSource {
   projectId: string;
@@ -27,26 +23,16 @@ export interface DesignVersionSource {
 
 /** 記録から版文書の本体と contentHash を組む（DesignVersionError を投げうる） */
 export async function buildDesignVersion(src: DesignVersionSource): Promise<{ doc: DesignVersionDoc; contentHash: string }> {
-  const siteName = str(src.project.siteName);
-  const ctx = designContextFrom({
-    project: {
-      id: src.projectId,
-      siteName,
-      clientName: str(src.project.clientName) || siteName,
-      siteUrl: str(src.project.siteUrl) || null,
-      industry: str(src.project.industry),
-      accent: typeof src.project.accent === 'string' ? src.project.accent : null,
-    },
-    hearing: (src.hearing && typeof src.hearing === 'object' ? src.hearing : {}) as Record<string, AnswerValue>,
-    designAnswers: (src.designAnswers && typeof src.designAnswers === 'object' ? src.designAnswers : {}) as Record<string, AnswerValue>,
-    sitemapAfter: src.sitemapAfter as SitemapState['after'],
+  // 組み方の正は designDraftVariants（スタジオの下書きと同じ関数。CR-5）
+  const { variants } = designDraftVariants({
+    projectId: src.projectId, project: src.project, hearing: src.hearing, designAnswers: src.designAnswers, sitemapAfter: src.sitemapAfter,
+    aiCopy: src.copySource === 'ai' ? (src.aiCopy ?? null) : null,
   });
   const ctxByVariant: Partial<Record<DesignId, unknown>> = {};
   const metaByVariant: Partial<Record<DesignId, unknown>> = {};
-  for (const id of OFFERED_DESIGN_IDS) {
-    const v = DESIGN_VARIANTS.find((x) => x.id === id);
-    metaByVariant[id] = v ? personalize(v, ctx) : undefined;
-    ctxByVariant[id] = src.copySource === 'ai' ? foldAiCopy(foldRuleCopy(ctx, id), src.aiCopy?.[id]) : foldRuleCopy(ctx, id);
+  for (const v of variants) {
+    metaByVariant[v.id] = v.variant;
+    ctxByVariant[v.id] = v.ctx;
   }
   const doc = toDesignVersion({ ctxByVariant, metaByVariant, copySource: src.copySource, basis: src.basis, revision: src.revision });
   return { doc, contentHash: await designContentHashOf(doc) };

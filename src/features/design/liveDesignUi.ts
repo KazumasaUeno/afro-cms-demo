@@ -3,9 +3,9 @@ import type { DesignInternal, DesignStatus, DesignSummary, DesignVersion } from 
 import { designApprovalIdOf, designSitemapChanged, designSitemapOk } from '@/live/design';
 import type { SitemapSummary } from '@/live/sitemap';
 import { aiCanGenerate, type AiFlagMode } from '@/features/requirements/aiDraft/aiDraftState';
-import { foldAiCopy, foldRuleCopy } from '@/shared/ai/designCopyFold';
-import { designContextFrom, personalize, type DesignContext } from '@/shared/ai/designRules';
-import { DESIGN_VARIANTS, OFFERED_DESIGN_IDS } from '@/shared/ai/designVariants';
+import { designDraftVariants } from '@/shared/ai/designCopyFold';
+import type { DesignContext } from '@/shared/ai/designRules';
+import { DESIGN_VARIANTS } from '@/shared/ai/designVariants';
 import type { DesignCopySource, DesignInternalBasis, DesignVersionMeta } from '@/shared/ai/designVersion';
 
 /**
@@ -175,30 +175,19 @@ export interface DesignDraftSource {
   sitemapAfter: SitemapState['after'];
 }
 
-/** 下書きの見本（submitDesign の buildDesignVersion と同じ組み方。functions/src/design/version.ts） */
+/** 下書きの見本（組み方の正は designDraftVariants。submitDesign の buildDesignVersion と同じ関数。CR-5） */
 export function designDraftFrames(src: DesignDraftSource, aiCopy: DesignInternal['aiCopy'] | null): DesignFrames {
-  const siteName = src.project.siteName;
-  const ctx = designContextFrom({
-    project: {
-      id: src.projectId, siteName, clientName: src.project.clientName || siteName, siteUrl: src.project.siteUrl || null,
-      industry: src.project.industry, accent: src.project.accent || null,
-    },
-    hearing: src.hearing as Record<string, string>,
-    designAnswers: src.designAnswers as Record<string, string>,
-    sitemapAfter: src.sitemapAfter,
-  });
   const copySource: DesignCopySource = aiCopy ? 'ai' : 'rule';
+  const built = designDraftVariants({
+    projectId: src.projectId, project: src.project, hearing: src.hearing, designAnswers: src.designAnswers, sitemapAfter: src.sitemapAfter, aiCopy,
+  });
   const variants: DesignVariant[] = [];
   const frames: DesignFrames['frames'] = {};
-  for (const id of OFFERED_DESIGN_IDS) {
-    const base = DESIGN_VARIANTS.find((x) => x.id === id);
-    if (!base) continue;
-    const v = personalize(base, ctx);
-    variants.push(v);
-    const rule = foldRuleCopy(ctx, id);
-    frames[id] = { ctx: aiCopy ? foldAiCopy(rule, aiCopy[id]) : rule, meta: metaOf(v) };
+  for (const x of built.variants) {
+    variants.push(x.variant);
+    frames[x.id] = { ctx: x.ctx, meta: metaOf(x.variant) };
   }
-  return { variants, frames, ctx, copySource };
+  return { variants, frames, ctx: built.ctx, copySource };
 }
 
 /** 版の見本（お客様に出した版。DesignContext の形に projectId を足すだけ） */

@@ -187,12 +187,29 @@ test('後処理: 正常な出力はそのまま（eyebrow は大文字）・子�
 test('後処理: 入力に無い数字を含む欄は規則の値・flags.unsupportedNumbers（入力にある数字は残す）', () => {
   const { r, rule } = pp(rawOf({ minimal: { top: { sub: '創業 30 年の味' } }, creative: { top: { sub: '創業 12 年の味' } } }));
   assert.equal(r.ok, true);
-  assert.equal(r.copy.minimal.top.sub, rule.minimal.top.sub);
+  assert.equal(r.copy.minimal.top.sub, cleanDesignText(rule.minimal.top.sub, DESIGN_AI_LIMITS.sub, true), '規則の値も同じ正規化（CX-B3）');
   assert.equal(r.copy.creative.top.sub, '創業 12 年の味');
   assert.equal(r.flags.unsupportedNumbers, 1);
   assert.deepEqual(r.notes.find((n) => n.code === 'number-replaced'), { code: 'number-replaced', count: 1 });
   // 全角の数字も同じ正規化
   assert.equal(pp(rawOf({ minimal: { top: { strip: '満足度９９％' } } })).r.flags.unsupportedNumbers, 1);
+});
+
+test('規則で補う値も消毒・URL とドメインの除去・上限（CX-B3）: 規則の文言にドメインがあっても aiCopy に素のまま入らない', () => {
+  const src = source({
+    hearing: { 'q-purpose': '来店', 'q-target': 'https://example.co.jp と coffee.example を見た人', 'q-strength': '焙煎' },
+    sitemapAfter: { ...sitemapAfter(), nodes: sitemapAfter().nodes.map((n) => (n.data.kind === 'cta' || n.data.kind === 'home' ? n : { ...n, data: { ...n.data, reason: `詳しくは shop.example.jp へ${'あ'.repeat(300)}` } })) },
+  });
+  const blank = { top: { sub: '', highlights: [{ title: '', text: '' }], itemNotes: [''] }, page: { lead: '', blocks: [{ title: '', text: '' }, { title: '', text: '' }, { title: '', text: '' }] } };
+  const { r, rule } = pp(rawOf({ minimal: blank }), src);
+  assert.match(JSON.stringify(rule.minimal), /example\.co\.jp|coffee\.example|shop\.example\.jp/, '前提: 規則の文言にドメインがある');
+  assert.equal(r.ok, true);
+  const out = JSON.stringify({ ...r.copy.minimal.top, eyebrow: '', display: [] }) + JSON.stringify(r.copy.minimal.page.lead) + JSON.stringify(r.copy.minimal.page.blocks.map((b) => b.text));
+  assert.doesNotMatch(out, /example\.co\.jp|coffee\.example|shop\.example\.jp|https?:\/\//);
+  assert.match(r.copy.minimal.top.sub, /\[URL\]/);
+  for (const h of r.copy.minimal.top.highlights) assert.ok([...h.text].length <= DESIGN_AI_LIMITS.highlightText);
+  for (const b of r.copy.minimal.page.blocks) assert.ok([...b.text].length <= DESIGN_AI_LIMITS.blockText);
+  assert.ok(isDesignCopyShape(r.copy, pp(rawOf(), src).slots));
 });
 
 test('裸のドメインの除去（出力）: AI の欄の URL・ドメインは [URL]・改行は空白・上限で切る', () => {

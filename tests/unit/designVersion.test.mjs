@@ -42,8 +42,8 @@ const input = (over = {}) => {
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const keys = (o) => Object.keys(o).sort();
 
-test('deep allowlist keys exact (ctx 18/meta 6/basis 6)', () => {
-  assert.equal(m.DESIGN_CTX_SHAPE.keys.length, 18);
+test('deep allowlist keys exact (ctx 19（cta2 は任意）/meta 6/basis 6)', () => {
+  assert.equal(m.DESIGN_CTX_SHAPE.keys.length, 19);
   assert.equal(m.DESIGN_META_KEYS.length, 6);
   assert.equal(m.DESIGN_BASIS_KEYS.length, 6);
   const doc = m.toDesignVersion(input({ basis: { ...BASIS, aiRequestId: '0b8f8e5e-4c1d-4a3e-9f00-000000000001', promptVersion: 'PRM-DSGN-001@1' }, copySource: 'ai' }));
@@ -53,7 +53,8 @@ test('deep allowlist keys exact (ctx 18/meta 6/basis 6)', () => {
   for (const id of m.OFFERED_DESIGN_IDS) {
     const { ctx, meta } = doc.variants[id];
     assert.deepEqual(keys(doc.variants[id]), ['ctx', 'meta']);
-    assert.deepEqual(keys(ctx), [...m.DESIGN_CTX_SHAPE.keys].sort(), id);
+    // cta2 は AI 文言の版だけ（規則の ctx には無い＝キー無し）
+    assert.deepEqual(keys(ctx), m.DESIGN_CTX_SHAPE.keys.filter((k) => k !== 'cta2').sort(), id);
     assert.deepEqual(keys(meta), [...m.DESIGN_META_KEYS].sort(), id);
     for (const h of ctx.highlights) assert.deepEqual(keys(h), [...m.DESIGN_CTX_SHAPE.highlightKeys].sort());
     for (const it of ctx.items) assert.deepEqual(keys(it), [...m.DESIGN_CTX_SHAPE.itemKeys].sort());
@@ -223,4 +224,21 @@ test('hash changes per visible field', async () => {
   d.revision = 7;
   d.basis = { ...d.basis, answersSeq: 99 };
   assert.equal(await m.designContentHashOf(d), h0);
+});
+
+test('cta2 (CX-B4): ctx.cta2 があれば版に写り、無ければキー無し（規則の版の contentHash を変えない）。文字列でなければ throw', async () => {
+  const rule = m.toDesignVersion(input());
+  const withCta2 = input();
+  withCta2.ctxByVariant = Object.fromEntries(Object.entries(withCta2.ctxByVariant).map(([id, c]) => [id, { ...c, cta2: `${id} を見る` }]));
+  const ai = m.toDesignVersion(withCta2);
+  for (const id of m.OFFERED_DESIGN_IDS) {
+    assert.equal(rule.variants[id].ctx.cta2, undefined);
+    assert.ok(!('cta2' in rule.variants[id].ctx));
+    assert.equal(ai.variants[id].ctx.cta2, `${id} を見る`);
+    assert.equal(m.copyFor({ projectId: 'x', ...ai.variants[id].ctx }, id).cta2, `${id} を見る`, '描画（copyFor）が版の cta2 を使う');
+  }
+  assert.equal(await m.designContentHashOf(m.toDesignVersion(input())), await m.designContentHashOf(rule));
+  const bad = input();
+  bad.ctxByVariant.minimal = { ...bad.ctxByVariant.minimal, cta2: 1 };
+  assert.throws(() => m.toDesignVersion(bad), m.DesignVersionError);
 });
