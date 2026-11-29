@@ -2,6 +2,7 @@
 
 > 未完了の作業と、既知の制限。終わったら行を消す（経緯は `docs/CHANGELOG.md`）。
 
+- [ ] **デザインの代理承認の履歴・CSV に選んだ案の名前が出ない**（セキュリティ監査 LOW-1・DS-11。2026-11-29 持ち越し）: `src/live/model.ts` approvalLogFrom と `approvalCsv.ts` に design の variant 名を足す
 - [ ] **サイトマップの保存: 応答消失の照合後の再書き込みも応答が消えると誤競合**（Codex R003 not_fixed・LOW 受容 2026-11-28。src/live/sitemap.ts:414。データは壊れない・まれ）。uncertain を再書き込みの失敗時にも記録する
 - [ ] **AddPageDialog の MUI out-of-range 警告 9 件**（QA O-5・P3。AddPageDialog.tsx:30/35）
 - [ ] **エミュレータの seed `reqdoc-v3-draft` の edited がサーバーの検証に通らない**（2026-11-28 reqdoc 修正の確認で判明。`points[1].evidence`）: 編集の保存がエミュレータで必ず拒否されるので、保存→再読み込みの確認ができない。seed を検証に合わせて直す（qa-engineer）。あわせて「?project= の URL で白い画面」（2026-11-27 本番）は再現せず UNVERIFIED（docs/reviews/2026-11-28-reqdoc-edit-freeze.md）
