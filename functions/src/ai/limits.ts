@@ -73,6 +73,16 @@ export const AI_QUOTA_SITEMAP = {
   userPerDay: 10,
 } as const;
 
+/**
+ * デザインの AI 文言の回数の上限（LIVE_DESIGN_IMPL_PLAN §4 U-F2・DS-18）: 案件 5/日・20/月・利用者 10/日は要件定義書・サイトマップと**別枠**（値は同じ）。
+ * 全体 200 回/月は AI_QUOTA.globalPerMonth を**共用**（aiUsage.count。ここには持たない）
+ */
+export const AI_QUOTA_DESIGN = {
+  projectPerDay: 5,
+  projectPerMonth: 20,
+  userPerDay: 10,
+} as const;
+
 /** サイトマップの AI へ送る量と出力の上限（LIVE_SITEMAP_AI.md §1.1・§3.2 [TARGET]。ページ数は SITEMAP_LIMITS.aiPages と同じ 30） */
 export const SITEMAP_AI_LIMITS = {
   /** 改善後のページ（トップを含む） */

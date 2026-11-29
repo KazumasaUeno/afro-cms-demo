@@ -71,7 +71,10 @@ function buildMeta(mode: string): Plugin {
       // サイトマップの AI 画面（LIVE_SITEMAP_IMPL_PLAN U-F2。同じ判定）
       const rawSitemap = loadEnv(mode, process.cwd(), 'VITE_').VITE_FEATURE_AI_SITEMAP;
       const aiSitemapFlag = rawSitemap === 'internal' || rawSitemap === 'on' ? rawSitemap : 'off';
-      this.emitFile({ type: 'asset', fileName: 'build-meta.json', source: JSON.stringify({ mode, aiFlag, aiSitemapFlag }) });
+      // デザインの AI 文言の画面（LIVE_DESIGN_IMPL_PLAN U-F2。同じ判定）
+      const rawDesign = loadEnv(mode, process.cwd(), 'VITE_').VITE_FEATURE_AI_DESIGN;
+      const aiDesignFlag = rawDesign === 'internal' || rawDesign === 'on' ? rawDesign : 'off';
+      this.emitFile({ type: 'asset', fileName: 'build-meta.json', source: JSON.stringify({ mode, aiFlag, aiSitemapFlag, aiDesignFlag }) });
     },
   };
 }

@@ -163,7 +163,7 @@ export async function handleRequestDraft(req: { auth?: AuthLike | null; data: un
 
 /**
  * 返金: job がまだこの requestId で running なら lease を外し（idle）、加算を戻す。違えば何もしない（false）。
- * lastError は呼び出し側が渡したときだけ書く。scope は上限の名前空間（省略は要件定義書。サイトマップは aiRef に aiDrafts/sitemap を渡し scope 'sitemap'）
+ * lastError は呼び出し側が渡したときだけ書く。scope は上限の名前空間（省略は要件定義書。サイトマップは aiRef に aiDrafts/sitemap を渡し scope 'sitemap'、デザインは aiDrafts/design と scope 'design'）
  */
 export async function releaseReservation(
   db: Firestore,

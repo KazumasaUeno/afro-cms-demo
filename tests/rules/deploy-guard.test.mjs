@@ -1,11 +1,12 @@
 // デプロイスクリプトの拒否条件（何も実行しない。checkDeploy は判定だけ）
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { checkAiLegalClearance, checkDeploy, parseDeployArgs } from '../../scripts/deploy-firebase.mjs';
 import { checkAiSitemapLegalClearance, hasAiScopeLine } from '../../scripts/deploy-firebase.mjs';
+import { builtIndexExportsPurge, checkAiDesignLegalClearance, checkAiDesignPurgeWiring, readBuiltPurgeTargets, readFunctionsEnvValue, sourceExportsPurge, stripJsComments } from '../../scripts/deploy-firebase.mjs';
 import { PRODUCTION_PROJECT_IDS } from '../../scripts/firebase-projects.mjs';
 
 test('--project が無ければ拒否', () => {
@@ -136,4 +137,180 @@ test('AI 法務（サイトマップ）: off・internal・未設定なら記録�
 });
 test('本番の functions/.env.afro-cms-4a6ff は AI_SITEMAP_MODE=off（U-F2。internal へ変えるのはユーザー GO 後）', () => {
   assert.equal(checkAiSitemapLegalClearance('afro-cms-4a6ff'), 'off');
+});
+
+// ---------- デザインの AI 文言（AI_DESIGN_MODE）: internal|on は削除の配線（src と lib の両方）、on はさらに行「AI-SCOPE: design」（LIVE_DESIGN_IMPL_PLAN Q-10・DS-17・DT-27・H-2・M-7） ----------
+// 一時ディレクトリの偽の functionsDir（package.json {}・src・lib）だけを使う。lib/index.js は先頭で throw する＝import されたら失敗する
+const SRC_PURGE_OK = "const note = '// 文字列の中の // はコメントではない';\nexport const AI_DRAFT_PURGE_TARGETS: readonly string[] = ['design'] as const;\n";
+const SRC_INDEX_OK = "import { makeAiFunctions } from './ai';\nconst purge = makeAiFunctions();\nexport const { requestRequirementsDraft, purgeAiDraftOutputs } = purge;\n";
+const LIB_PURGE_OK = '"use strict";\nObject.defineProperty(exports, "__esModule", { value: true });\nexports.AI_DRAFT_PURGE_TARGETS = void 0;\nexports.AI_DRAFT_PURGE_TARGETS = ["design"];\n';
+const LIB_INDEX_OK = 'throw new Error("lib/index.js must not be imported by deploy-firebase.mjs");\nexports.purgeAiDraftOutputs = exports.REGION = void 0;\nexports.requestRequirementsDraft = purge.requestRequirementsDraft, exports.purgeAiDraftOutputs = purge.purgeAiDraftOutputs;\n';
+const WIRED = { 'src/ai/purge.ts': SRC_PURGE_OK, 'src/index.ts': SRC_INDEX_OK, 'lib/ai/purge.js': LIB_PURGE_OK, 'lib/index.js': LIB_INDEX_OK };
+
+function designDir(env, files = {}, clearance = null) {
+  const dir = mkdtempSync(join(tmpdir(), 'afro-ai-design-'));
+  const all = { 'package.json': '{}', '.env.p1': env, ...files, ...(clearance === null ? {} : { 'clearance.md': clearance }) };
+  for (const [rel, body] of Object.entries(all)) {
+    if (body === null) continue;
+    const p = join(dir, ...rel.split('/'));
+    mkdirSync(join(p, '..'), { recursive: true });
+    writeFileSync(p, body);
+  }
+  return dir;
+}
+function withDesign(env, files, clearance, fn) {
+  const dir = designDir(env, files, clearance);
+  try { return fn({ functionsDir: dir, legalFile: join(dir, 'clearance.md') }); } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+const rejects = (fn, re) => assert.throws(fn, re);
+
+test('AI 法務（デザイン）: off・未設定・不明な値は配線も記録も無くても通す（要件定義書・サイトマップの判定は変わらない）', () => {
+  withDesign('AI_DESIGN_MODE=off\n', {}, null, (o) => {
+    assert.equal(checkAiDesignLegalClearance('p1', o), 'off');
+    assert.equal(checkAiLegalClearance('p1', o), '');
+  });
+  withDesign('AI_REQUIREMENTS_MODE=internal\n', {}, null, (o) => {
+    assert.equal(checkAiDesignLegalClearance('p1', o), '');
+    assert.equal(checkAiLegalClearance('p1', o), 'internal');
+  });
+  withDesign('AI_DESIGN_MODE=yes\n', {}, null, (o) => assert.equal(checkAiDesignLegalClearance('p1', o), 'yes'));
+});
+
+test('AI 法務（デザイン）: internal + 配線（src と lib）→ 通す（lib/index.js は import しない）', () => {
+  withDesign('AI_DESIGN_MODE=internal\n', WIRED, null, (o) => {
+    assert.equal(checkAiDesignLegalClearance('p1', o), 'internal');
+    assert.equal(checkAiLegalClearance('p1', o), '');
+    checkAiDesignPurgeWiring(o.functionsDir);
+  });
+});
+
+test('AI 法務（デザイン）: internal + 配線なし（src も lib も無い）→ 拒否（.env.<project> が .env より優先・大文字・引用符も internal）', () => {
+  const dir = designDir('AI_DESIGN_MODE=" Internal "\r\n', { '.env': 'AI_DESIGN_MODE=off\n' });
+  try {
+    rejects(() => checkAiLegalClearance('p1', { functionsDir: dir, legalFile: join(dir, 'missing.md') }), /AI_DESIGN_MODE=internal ですが削除の配線.*purge\.ts/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('AI 法務（デザイン）: internal + 対象がコメントアウト（行・ブロック・配列の中のコメント）→ 拒否', () => {
+  for (const purge of [
+    "// export const AI_DRAFT_PURGE_TARGETS = ['design'];\n",
+    "/*\nexport const AI_DRAFT_PURGE_TARGETS = ['design'];\n*/\n",
+    "export const AI_DRAFT_PURGE_TARGETS = [/* 'design' */] as const;\n",
+    "export const AI_DRAFT_PURGE_TARGETS = [\n  // 'design',\n  'sitemap',\n];\n",
+  ]) {
+    withDesign('AI_DESIGN_MODE=internal\n', { ...WIRED, 'src/ai/purge.ts': purge }, null, (o) =>
+      rejects(() => checkAiDesignLegalClearance('p1', o), /purge\.ts の AI_DRAFT_PURGE_TARGETS に 'design' がありません/));
+  }
+  // 文字列の中の 'design'（別の名前の定数）・'design-copy' も対象と数えない
+  withDesign('AI_DESIGN_MODE=internal\n', { ...WIRED, 'src/ai/purge.ts': "export const OTHER = ['design'];\nexport const AI_DRAFT_PURGE_TARGETS = ['design-copy'];\n" }, null, (o) =>
+    rejects(() => checkAiDesignLegalClearance('p1', o), /AI_DRAFT_PURGE_TARGETS に 'design'/));
+});
+
+test('AI 法務（デザイン）: internal + 対象はあるが export なし（コメントアウト・別名で export・type だけ）→ 拒否', () => {
+  for (const index of [
+    "import { purgeAiDraftOutputs } from './ai';\n",
+    "// export const { purgeAiDraftOutputs } = purge;\n",
+    "/* export { purgeAiDraftOutputs } from './ai'; */\n",
+    "export { purgeAiDraftOutputs as purgeLater } from './ai';\n",
+    "export const { purgeAiDraftOutputsV2 } = purge;\n",
+  ]) {
+    withDesign('AI_DESIGN_MODE=internal\n', { ...WIRED, 'src/index.ts': index }, null, (o) =>
+      rejects(() => checkAiDesignLegalClearance('p1', o), /src\/index\.ts が purgeAiDraftOutputs を export していません/));
+  }
+  // 認める形（export const の名前・export { } from・as で公開名にする）
+  for (const index of [
+    'export const purgeAiDraftOutputs = onSchedule({}, async () => {});\n',
+    "export { purgeAiDraftOutputs } from './ai/purgeJob';\n",
+    "export { runPurge as purgeAiDraftOutputs } from './ai/purgeJob';\n",
+  ]) assert.equal(sourceExportsPurge(index), true, index);
+});
+
+test('AI 法務（デザイン）: 古い lib に配線が残り src には無い → 拒否（src を先に見る）', () => {
+  withDesign('AI_DESIGN_MODE=internal\n', { ...WIRED, 'src/ai/purge.ts': "export const AI_DRAFT_PURGE_TARGETS: readonly string[] = [];\n" }, null, (o) =>
+    rejects(() => checkAiDesignLegalClearance('p1', o), /purge\.ts の AI_DRAFT_PURGE_TARGETS/));
+  withDesign('AI_DESIGN_MODE=internal\n', { ...WIRED, 'src/index.ts': 'export const REGION = 1;\n' }, null, (o) =>
+    rejects(() => checkAiDesignLegalClearance('p1', o), /src\/index\.ts/));
+});
+
+test('AI 法務（デザイン）: src に配線があり lib が古い（purge.js 無し・対象なし・index の export なし／void 0 だけ）→ 拒否。purgeWiring:false は src だけで通す', () => {
+  const stale = [
+    [{ 'lib/ai/purge.js': null }, /lib\/ai\/purge\.js がありません/],
+    [{ 'lib/ai/purge.js': 'exports.AI_DRAFT_PURGE_TARGETS = [];\n' }, /lib\/ai\/purge\.js の AI_DRAFT_PURGE_TARGETS に 'design' がありません/],
+    [{ 'lib/ai/purge.js': 'exports.AI_DRAFT_PURGE_TARGETS = "design";\n' }, /lib\/ai\/purge\.js の AI_DRAFT_PURGE_TARGETS/],
+    [{ 'lib/index.js': null }, /lib\/index\.js が purgeAiDraftOutputs を export していません/],
+    [{ 'lib/index.js': 'exports.purgeAiDraftOutputs = exports.REGION = void 0;\n' }, /lib\/index\.js が purgeAiDraftOutputs/],
+    [{ 'lib/index.js': '// exports.purgeAiDraftOutputs = purge.purgeAiDraftOutputs;\nexports.REGION = 1;\n' }, /lib\/index\.js が purgeAiDraftOutputs/],
+  ];
+  for (const [files, re] of stale) {
+    withDesign('AI_DESIGN_MODE=internal\n', { ...WIRED, ...files }, null, (o) => {
+      rejects(() => checkAiDesignLegalClearance('p1', o), re);
+      rejects(() => checkAiLegalClearance('p1', o), re);
+      assert.equal(checkAiDesignLegalClearance('p1', { ...o, purgeWiring: false }), 'internal');
+      assert.equal(checkAiLegalClearance('p1', { ...o, purgeWiring: false }), '');
+    });
+  }
+  // re-export の getter（export { } from の tsc 出力）は export と数える
+  assert.equal(builtIndexExportsPurge('Object.defineProperty(exports, "purgeAiDraftOutputs", { enumerable: true, get: function () { return x.purgeAiDraftOutputs; } });\n'), true);
+});
+
+test('AI 法務（デザイン）: lib/ai/purge.js が firebase-functions を読み込むなら拒否（新しいキャッシュで purge.js だけ読む）', () => {
+  for (const req of ['firebase-functions', 'firebase-functions/scheduler']) {
+    withDesign('AI_DESIGN_MODE=internal\n', { ...WIRED, 'lib/ai/purge.js': `const f = require("${req}");\nexports.AI_DRAFT_PURGE_TARGETS = ["design"];\n` }, null, (o) =>
+      rejects(() => checkAiDesignLegalClearance('p1', o), new RegExp(`purge\\.js が ${req.replace('/', '\\/')} を読み込みます`)));
+  }
+  // 前の読み込みのキャッシュを使わない（同じパスの中身を変えたら読み直す）
+  withDesign('AI_DESIGN_MODE=internal\n', WIRED, null, (o) => {
+    assert.deepEqual(readBuiltPurgeTargets(o.functionsDir), ['design']);
+    writeFileSync(join(o.functionsDir, 'lib', 'ai', 'purge.js'), 'exports.AI_DRAFT_PURGE_TARGETS = [];\n');
+    assert.deepEqual(readBuiltPurgeTargets(o.functionsDir), []);
+  });
+});
+
+test('AI 法務（デザイン）: on + 行「AI-SCOPE: design」+ 配線 → 通す', () => {
+  withDesign('AI_DESIGN_MODE=on\n', WIRED, '# 法務\nAI-SCOPE: requirements, sitemap, design\n', (o) => {
+    assert.equal(checkAiDesignLegalClearance('p1', o), 'on');
+    assert.equal(checkAiLegalClearance('p1', o), '');
+  });
+});
+
+test('AI 法務（デザイン）: on + 行はあるが配線なし → 拒否', () => {
+  withDesign('AI_DESIGN_MODE=on\n', {}, 'AI-SCOPE: design\n', (o) => rejects(() => checkAiLegalClearance('p1', o), /AI_DESIGN_MODE=on ですが削除の配線/));
+  withDesign('AI_DESIGN_MODE=on\n', { ...WIRED, 'lib/ai/purge.js': 'exports.AI_DRAFT_PURGE_TARGETS = [];\n' }, 'AI-SCOPE: design\n', (o) =>
+    rejects(() => checkAiDesignLegalClearance('p1', o), /lib\/ai\/purge\.js/));
+});
+
+test('AI 法務（デザイン）: on + 配線あり、記録が要件定義書だけ・sitemap だけ・design-copy・コードブロックの中・ファイル無し → 拒否', () => {
+  for (const body of ['# 要件定義書の法務\n', 'AI-SCOPE: requirements\n', 'AI-SCOPE: sitemap\n', 'AI-SCOPE: design-copy\n', '```\nAI-SCOPE: design\n```\n', '- AI-SCOPE: design\n', null]) {
+    withDesign('AI_DESIGN_MODE=on\n', WIRED, body, (o) => {
+      rejects(() => checkAiDesignLegalClearance('p1', o), /AI-SCOPE: design/);
+      rejects(() => checkAiLegalClearance('p1', o), /AI_DESIGN_MODE=on/);
+    });
+  }
+});
+
+test('stripJsComments: コメントを空白に、文字列・テンプレートの中身は残す（改行は保つ）', () => {
+  assert.equal(stripJsComments("a // x\nb"), 'a \nb');
+  assert.equal(stripJsComments("a /* x\ny */ b"), 'a     \n     b');
+  assert.equal(stripJsComments("s = '// keep'; t = \"/* keep */\"; u = `// ${1}`;"), "s = '// keep'; t = \"/* keep */\"; u = `// ${1}`;");
+  assert.equal(stripJsComments("s = 'it\\'s // in'; // out"), "s = 'it\\'s // in'; ");
+});
+
+test('本番の functions/.env.afro-cms-4a6ff は AI_DESIGN_MODE=off・allowlist 空（U-F2。配線が無くても関門を通る）', () => {
+  assert.equal(checkAiDesignLegalClearance('afro-cms-4a6ff'), 'off');
+  assert.equal(readFunctionsEnvValue('AI_DESIGN_PROJECT_ALLOWLIST', 'afro-cms-4a6ff'), '');
+  assert.doesNotThrow(() => checkAiLegalClearance('afro-cms-4a6ff'));
+  assert.doesNotThrow(() => checkAiLegalClearance('afro-cms-4a6ff', { purgeWiring: false }));
+});
+
+test('main(): ビルド前に purgeWiring:false の検査、checkFunctionsBeforeDeploy() の後に lib まで見る検査（順序を本文から読む）', () => {
+  const src = readFileSync(new URL('../../scripts/deploy-firebase.mjs', import.meta.url), 'utf8');
+  const main = src.slice(src.indexOf('function main()'));
+  const fast = main.indexOf('checkAiLegalClearance(project, { purgeWiring: false });');
+  const build = main.indexOf('checkFunctionsBeforeDeploy();');
+  const full = main.indexOf('checkAiLegalClearance(project);');
+  const deploy = main.indexOf("'deploy', '--project'");
+  assert.ok(fast > 0 && build > fast && full > build && deploy > full, `fast=${fast} build=${build} full=${full} deploy=${deploy}`);
+  assert.equal(main.split('checkAiLegalClearance(').length - 1, 2);
+  // lib/index.js を import / require しない（本文の読み取りだけ）
+  assert.doesNotMatch(src, /(?:require|import)\([^)]*index\.js/);
 });
