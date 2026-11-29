@@ -15,7 +15,7 @@ import { tokens } from '@/theme/tokens';
 import { useLiveAuth } from './auth';
 import { LIVE_BOTTOM_LABEL, LIVE_NAV, ROLE_AREA, liveNavMarks } from './liveNav';
 import { flushBeforeSignOut, type FlushResult } from './pendingWrites';
-import { flushSitemapSaves, LiveDataProvider, useLiveProjects } from './repositories';
+import { flushDesignSaves, flushSitemapSaves, LiveDataProvider, useLiveProjects } from './repositories';
 import { LiveSessionContext, ROLE_HOME, type LiveAccount, type LiveRole, type LiveSession } from './session';
 
 const ROLE_LABEL: Record<LiveRole, string> = { admin: '管理者', developer: '開発者', client: 'お客様' };
@@ -59,8 +59,12 @@ function LiveLogoutButton({ signOut }: { signOut: () => Promise<void> }) {
     setBusy(true);
     let r: FlushResult;
     try {
-      // 回答とサイトマップの保存の待ちを両方書き切る（どちらかが書けなければログアウトを止める）
-      r = await flushBeforeSignOut(async () => (await requirements.saveNow()) && (await flushSitemapSaves()));
+      // 回答・サイトマップ・デザインの回答（穴 7）の保存の待ちを全部書き切る（どれかが書けなければログアウトを止める）
+      // 1 つが失敗しても残りは書き切る（短絡させない）
+      r = await flushBeforeSignOut(async () => {
+        const ok = [await requirements.saveNow(), await flushSitemapSaves(), await flushDesignSaves()];
+        return ok.every(Boolean);
+      });
     } catch {
       r = 'failed';
     } finally {
