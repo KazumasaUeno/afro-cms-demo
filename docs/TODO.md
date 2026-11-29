@@ -104,7 +104,8 @@
 - [ ] **`aiDrafts/design` の削除ジョブ（段 2・DS-23）**: `AI_DESIGN_MODE` を `internal` 以上にする前に実装する（`AI_DRAFT_PURGE_TARGETS` に `design`・`purgeAiDraftOutputs` の export。無いと `deploy-firebase.mjs` が internal / on を止める）
 - [ ] **AI のデザイン文言の国外送信の範囲・保持日数**（LEGAL REVIEW REQUIRED・`AI-SCOPE: design`）: `AI_DESIGN_MODE=on` は法務の記録に行 `AI-SCOPE: design` が入るまで出さない（AI は結論を出さない）
 - [ ] **サイトマップ・デザインの裸のドメイン**（DS-16）: `redactText` の URL は `http(s)://`・`www.` 始まりだけで、`example.co.jp` のような裸のドメインは AI へ送られる（`functions/src/ai/shared/redact.ts`）。デザインは版の `domain` を規則で作るが、サイトマップの AI 経路は未対応。`internal` の前に security-engineer が方針を決める
-- [ ] **admin の基本情報の編集とデザイン（監視）**: admin が `design` を持つ案件の基本情報を書くと拒否される件は、Rules の式の上限（expression limit）による拒否で、偽の分岐（false を返す条件）ではない。段 1 の後に admin の基本情報の編集が落ちていないかを見る。落ちるなら分岐を分ける
+- [ ] **admin の基本情報の編集とデザイン（sec MED-1）**: admin が基本情報と `design` キーを一緒に書くと拒否される件の検証を `tests/rules/mutation.test.mjs` U1-2 に追加（(b) admin の hasOnly に design を足す変異＝許可、(a) validAnswers/validProposal を軽くした Rules でも拒否・同じ軽量化＋変異で許可）。段 1 の後に (a)(b) の結果を記録する。緑になるまで projects の update に条件を足さない
+- [ ] **AI worker の二重配達（CX-B1 の横展開）**: デザインの worker は実行権 `job.execToken` で 2 回目の配達を止めた。`functions/src/ai/sitemapTask.ts`・`task.ts`（開始 TX は lease を延ばすだけ）にも同じ穴がある（同じタスクが 2 回届くと AI を 2 回呼ぶ）。別の単位で同じ型を入れる
 - [ ] **デザイン AI の自由記述の人名**: 回答・ヒアリングの自由記述に書かれた人名は `redactText` で除かれず AI へ送られる（サイトマップ・要件定義書と同じ経路）。`internal` / `on` の前に security-engineer が方針を決める
 - [ ] **worker `generatedesigncopytask` の invoker**（DS-19・RC-3。platform-engineer）: 段 1 の functions デプロイ後に `afro-cms-functions@` だけへ `roles/run.invoker`。get-iam-policy の members と etag を記録（Runbook §6.3）
 
