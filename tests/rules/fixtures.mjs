@@ -563,3 +563,17 @@ export function dsgnReopenBatch(db, { uid = 'devA', pid = 'p1', rev = 1, note = 
   b.set(doc(db, `projects/${pid}/approvals/design-r${rev}-reopen`), designLogDoc(uid, 'reopen', rev, { note }));
   return b.commit();
 }
+
+// ---------------- トップデザイン段 1 の拒否の網羅（LIVE_DESIGN_IMPL_PLAN U1-2 r3。末尾に追加だけ） ----------------
+/** 案件の design 要約のうちサーバー（callable）だけが書くキーと、クライアントが書こうとする偽の値（designSummary のどの状態の値とも違う＝変更なしにならない） */
+export const DSGN_SUMMARY_FORGED = {
+  status: 'approved', revision: 7, requestedAt: PAST, contentHash: 'f'.repeat(64), sitemapRevision: 9,
+  approvedRevision: 7, approvedAt: PAST, approvedBy: 'devA', approvalId: 'design-r7-approve', selected: 'premium', approvedVia: 'proxy',
+};
+/** 記録 design-r{N}-{action} の正しい形（action ごとに Rules の旧 r2 案が求めた項目を足す。admin は actorRole: 'admin'） */
+export function dsgnLogFor(uid, action, rev) {
+  const extra = action === 'submit' ? { contentHash: dsgnHash(rev) }
+    : action === 'approve' ? { contentHash: dsgnHash(rev), variant: 'minimal', ...(USERS[uid]?.role === 'admin' ? { proxy: true, note: DSGN_NOTE } : {}) }
+    : { note: DSGN_NOTE };
+  return { ...designLogDoc(uid, action, rev, extra), ...(USERS[uid]?.role === 'admin' ? { actorRole: 'admin' } : {}) };
+}
