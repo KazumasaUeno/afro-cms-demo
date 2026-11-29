@@ -1,20 +1,12 @@
-import { Box } from '@mui/material';
-import { LightThemeOnly } from '@/theme/ThemeMode';
-import { useLayoutEffect, useRef, useState, type ComponentType } from 'react';
+import { useMemo } from 'react';
 import type { DesignId } from '@/types';
-import { tokens } from '@/theme/tokens';
+import { DESIGN_VARIANTS } from '@/data/designs';
+import type { Device } from './previews/shared';
+import { personalize, useDesignContext, type DesignContext } from './designContext';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
-import { DEVICE_HEIGHT, DEVICE_WIDTH, type Device, type PreviewProps } from './previews/shared';
-import { MinimalPreview } from './previews/MinimalPreview';
-import { CreativePreview } from './previews/CreativePreview';
-import { PremiumPreview } from './previews/PremiumPreview';
-import { useDesignContext, type DesignContext } from './designContext';
+import { DeviceFrameView } from './DeviceFrameView';
 
-export const PREVIEWS: Record<DesignId, ComponentType<PreviewProps>> = {
-  minimal: MinimalPreview,
-  creative: CreativePreview,
-  premium: PremiumPreview,
-};
+export { PREVIEWS } from './DeviceFrameView';
 
 interface Props {
   design: DesignId;
@@ -38,65 +30,16 @@ interface Props {
 }
 
 /**
- * 実寸（1280/820/390px）でレンダリングし、置き場所の幅に合わせて縮小表示する。
- * プレビュー自体は device によってレイアウトを切り替える（実際の HTML/CSS）。
+ * demo の入れ物（U-P）。ストアの案件から中身（useDesignContext）と案の配色（personalize ＝ 今の paletteFor の計算）を作り、
+ * View（DeviceFrameView。props だけで描く）へ渡す。出力は分ける前と 1 文字も変えない（designDemoSame）
  */
-export function DeviceFrame({ design, device, thumbnail, viewportHeight, label, screen = 0, projectId, ctx: ctxProp, bare }: Props) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [avail, setAvail] = useState(0);
-  const reduced = useReducedMotion();
+export function DeviceFrame({ design, projectId, ctx: ctxProp, ...rest }: Props) {
   const storeCtx = useDesignContext(projectId);
   const ctx = ctxProp ?? storeCtx;
-  const page = screen > 0 ? ctx.pages[screen - 1] : undefined;
-  const w = DEVICE_WIDTH[device];
-  // 枠なしは、拡大しても見える高さ（viewportHeight）が変わらないよう、描く高さを倍率で割る（下の useLayoutEffect の後で決める）
-  const baseH = viewportHeight ?? DEVICE_HEIGHT[device];
-
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const ro = new ResizeObserver(([e]) => setAvail(e.contentRect.width));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
-  // PC は画面いっぱい（拡大も可）、タブレット・スマホは端末の幅のまま中央（アドレスバーだけ外す。2026-11-18「アドレスバーもいらない」）
-  const fill = !!bare && device === 'pc';
-  const scale = avail ? Math.min(fill ? 1.5 : 1, avail / w) : 0;
-  const h = fill && scale > 0 ? Math.round(baseH / scale) : baseH;
-  const Preview = PREVIEWS[design];
-  // ブラウザ風の上の帯（アドレスバー）はどの表示でも付けない（2026-11-19 ユーザー指示「上のアドレスバーは要らない」。11-18 は制作中のサイトだけ外していた）
-
-  return (
-    // 顧客サイトの見本なので、アプリの配色（ダーク）に関わらずライトで描く
-    <LightThemeOnly>
-    <Box ref={ref} data-theme="light" sx={{ width: '100%' }}>
-      <Box
-        sx={{
-          width: w * scale, height: h * scale, mx: 'auto', overflow: 'hidden', bgcolor: '#fff',
-          borderRadius: fill ? 0 : device === 'phone' && !thumbnail ? '28px' : thumbnail ? '10px' : '14px',
-          border: fill ? 'none' : `1px solid ${tokens.color.border}`, boxShadow: thumbnail || fill ? 'none' : tokens.shadow.md,
-          // 最初の採寸の前（幅 0）から広がる動きと、画面いっぱい（fill）の表示の伸び縮みは見せない（2026-11-19「最大画面を開いたら変な動き」）
-          transition: reduced || fill || !avail ? 'none' : `width .34s ${tokens.motion.easeCss}, height .34s ${tokens.motion.easeCss}`,
-        }}
-      >
-        {scale > 0 && (
-          <Box
-            key={page?.key ?? 'top'}
-            role={thumbnail ? undefined : 'region'}
-            aria-label={label}
-            aria-hidden={thumbnail || undefined}
-            tabIndex={thumbnail ? -1 : 0}
-            sx={{
-              width: w, height: h, transform: `scale(${scale})`, transformOrigin: 'top left',
-              overflowY: thumbnail ? 'hidden' : 'auto', overflowX: 'hidden', pointerEvents: thumbnail ? 'none' : 'auto',
-            }}
-          >
-            <Preview device={device} still={thumbnail || reduced} ctx={ctx} page={page} />
-          </Box>
-        )}
-      </Box>
-    </Box>
-    </LightThemeOnly>
-  );
+  const reducedMotion = useReducedMotion();
+  const meta = useMemo(() => {
+    const { label, name, tagline, description, palette, fonts } = personalize(DESIGN_VARIANTS.find((v) => v.id === design)!, ctx);
+    return { label, name, tagline, description, palette, fonts };
+  }, [design, ctx]);
+  return <DeviceFrameView variant={design} ctx={ctx} meta={meta} reducedMotion={reducedMotion} {...rest} />;
 }

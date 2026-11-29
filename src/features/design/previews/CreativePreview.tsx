@@ -1,18 +1,18 @@
-import { DESIGN_VARIANTS } from '@/data/designs';
-import { copyFor, mix, paletteFor } from '../designContext';
-import { CupArt, SANS, SceneArt, type PreviewProps } from './shared';
+import { mix } from '@/shared/ai/designRules';
+import { CupArt, SceneArt, fontsOf, isHex, paletteOf, type PreviewProps } from './shared';
 
 const NAVY = '#1E1B4B';
 
 /** Design B：クリエイティブ — 大胆な文字・非対称グリッド・色のブロック。文言・ナビ・色は案件ごと（designContext） */
-export function CreativePreview({ device, still, ctx, page }: PreviewProps) {
+export function CreativePreview({ device, still, ctx, meta, page }: PreviewProps) {
   const phone = device === 'phone';
   const tablet = device === 'tablet';
   const pad = phone ? 18 : tablet ? 32 : 56;
-  const [BG, , ACCENT, SOFT] = paletteFor(DESIGN_VARIANTS[1], ctx);
-  const copy = copyFor(ctx, 'creative');
+  const [BG, , ACCENT, SOFT] = paletteOf(meta);
+  const { sans: SANS } = fontsOf(meta);
+  const { copy } = ctx;
   // 紺の上に置くアクセント（暗いブランド色でも読めるよう明るくする）
-  const ON_NAVY = ctx.accent ? mix(ACCENT, '#FFFFFF', 0.4) : ACCENT;
+  const ON_NAVY = isHex(ctx.accent) ? mix(ACCENT, '#FFFFFF', 0.4) : ACCENT;
   const tiles = [...ctx.nav, ctx.ctaShort].slice(0, 4);
   const tileColors: [string, string][] = [[ACCENT, '#fff'], [SOFT, NAVY], ['#FDE68A', NAVY], [NAVY, '#fff']];
   const headerNav = ctx.coffee ? ['Shop', 'Cafe', 'Gift'] : ctx.nav.slice(0, 3);

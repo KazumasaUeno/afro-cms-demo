@@ -16,7 +16,7 @@ import type { DesignId } from '@/types';
 import { AREAS } from '@/components/layout/nav';
 import { DeviceFrame } from '@/features/design/DeviceFrame';
 import { personalize, useDesignContext } from '@/features/design/designContext';
-import { PageTabs, screenLabelOf } from '@/features/design/DesignStudioPage';
+import { PageTabs, screenLabelOf } from '@/features/design/DesignControls';
 import { buildProposal } from '@/features/requirements/buildProposal';
 import { approvalSteps, type ApprovalKey, type ApprovalStep } from './portalSteps';
 import { CONFIRM, ConfirmDialog, ScheduleDateCards, SitemapApprovalSection, StepCard } from './PortalApprovalParts';

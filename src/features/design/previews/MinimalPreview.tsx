@@ -1,16 +1,15 @@
-import { DESIGN_VARIANTS } from '@/data/designs';
-import { copyFor, paletteFor } from '../designContext';
-import { Art, SANS, SERIF, type PreviewProps } from './shared';
+import { Art, fontsOf, paletteOf, type PreviewProps } from './shared';
 
 /** Design A：ミニマル — 余白・細い罫線・主役は1点。文言・ナビ・色は案件ごと（designContext） */
-export function MinimalPreview({ device, ctx, page }: PreviewProps) {
+export function MinimalPreview({ device, ctx, meta, page }: PreviewProps) {
   const phone = device === 'phone';
   const tablet = device === 'tablet';
   const pad = phone ? 22 : tablet ? 48 : 96;
   const ink = '#1C1C1C';
   const rule = '1px solid #E7E5E4';
-  const [, , accent] = paletteFor(DESIGN_VARIANTS[0], ctx);
-  const copy = copyFor(ctx, 'minimal');
+  const [, , accent] = paletteOf(meta);
+  const { serif: SERIF, sans: SANS } = fontsOf(meta);
+  const { copy } = ctx;
   const longHead = copy.headline.some((l) => l.length > 12);
   return (
     <div style={{ background: '#FAFAF7', color: ink, fontFamily: SANS, minHeight: '100%' }}>
