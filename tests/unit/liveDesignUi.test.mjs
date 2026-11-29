@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   designLiveButtons, designReqNotices, designReqEditable, designReqLockedNote, designLiveDescription, designRequestBlock, designAiBadge,
-  designAiCopyUsable, designCurrentBasis, designProxyBlock, designApprovedText, designSitemapNote, designShowsVersion, liveDesignNext,
+  designAiCopyUsable, designCurrentBasis, designProxyBlock, designProxyStale, designApprovedText, designSitemapNote, designShowsVersion, liveDesignNext,
   DESIGN_TEXT, DESIGN_REQUEST_CONFIRM,
 } from '../../src/features/design/liveDesignUi.ts';
 
@@ -112,10 +112,9 @@ test('デザイン要件定義の入力: 担当・管理者の下書きだけ。
   }
   assert.match(designReqLockedNote(o({ archived: true, status: 'requested' })), /アーカイブ/, 'アーカイブを先に出す');
   assert.match(designReqLockedNote(o({ status: 'requested' })), /取り下げ/);
-  assert.match(designLiveDescription('draft', true), /見るだけ/);
-  assert.match(designLiveDescription('requested', false), /取り下げ/);
-  assert.match(designLiveDescription('approved', false), /下書きに戻/);
-  assert.equal(designLiveDescription('draft', false), undefined);
+  assert.match(designLiveDescription('draft', true, 'rule'), /見るだけ/);
+  assert.match(designLiveDescription('requested', false, 'rule'), /取り下げ/);
+  assert.match(designLiveDescription('approved', false, 'ai'), /下書きに戻/);
 });
 
 test('AiBadge only copySource ai (AC-28)・版で描くのは依頼中と承認済みだけ', () => {
@@ -173,4 +172,54 @@ test('画面の配線: no 全ページ構築 in live (OQ-S6)・理由の注意�
   assert.match(page, /aiBadge=\{designAiBadge\(frames\.copySource\)\}/);
   const req = readFileSync(new URL('../../src/live/pages/LiveDesignRequirementsPage.tsx', import.meta.url), 'utf8');
   assert.match(req, /designReqNotices\(/);
+});
+
+/* ---------- 修正の束（2026-11-29 レビュー・QA の FE） ---------- */
+
+test('QA D-1: 規則の文言の下書き・未依頼の説明に「AI が」を含めない。AI の文言のときだけ AI と書く。live は必ず説明を渡す', () => {
+  for (const st of [null, 'draft']) {
+    const rule = designLiveDescription(st, false, 'rule');
+    assert.equal(typeof rule, 'string');
+    assert.doesNotMatch(rule, /AI/, `${st}: 規則の文言`);
+    assert.match(designLiveDescription(st, false, 'ai'), /AI が作った文言/);
+  }
+  const page = readFileSync(new URL('../../src/live/pages/LiveDesignStudioPage.tsx', import.meta.url), 'utf8');
+  assert.match(page, /designLiveDescription\(status, doc\.archived, frames\.copySource\)/);
+  assert.match(page, /description=\{description\}/);
+  assert.doesNotMatch(page, /\.\.\.\(description \?/);
+});
+
+test('CX-F1: 代理承認はダイアログを開いた時点の版で送る。開いている間に版が変わったら送らない', () => {
+  const t = { revision: 2, contentHash: 'a'.repeat(64) };
+  assert.equal(designProxyStale(t, { revision: 2, contentHash: 'a'.repeat(64) }), false);
+  assert.equal(designProxyStale(t, { revision: 3, contentHash: 'a'.repeat(64) }), true);
+  assert.equal(designProxyStale(t, { revision: 2, contentHash: 'b'.repeat(64) }), true);
+  assert.equal(designProxyStale(t, null), true);
+  assert.equal(designProxyStale(null, { revision: 2, contentHash: 'a'.repeat(64) }), true);
+  const page = readFileSync(new URL('../../src/live/pages/LiveDesignStudioPage.tsx', import.meta.url), 'utf8');
+  assert.match(page, /actions\.proxyApprove\(\{ revision: target\.revision, contentHash: target\.contentHash, variant: proxyVariant \}/);
+  assert.doesNotMatch(page, /const v = q\.version;\s*ok = await run/);
+  assert.match(page, /actions\.withdraw\(cleaned, target\.revision\)/);
+  assert.match(page, /actions\.reopen\(cleaned, target\.revision\)/);
+});
+
+test('Nit: 代理承認の記録の ID の既定は -proxyApprove（サーバーの designApprovalId と同じ）', () => {
+  const summary = { status: 'approved', revision: 4, approvedRevision: 4, approvedVia: 'proxy', selected: 'minimal' };
+  const log = [{ id: 'design-r4-proxyApprove', proxy: { note: '電話で確認', sameAsRequester: true } }];
+  assert.equal(designApprovedText(summary, log, 'ミニマル'), '代理で承認済み（案: ミニマル・依頼と同じ人が代理で承認）');
+  assert.equal(designApprovedText(summary, [{ ...log[0], id: 'design-r4-approve' }], 'ミニマル'), '代理で承認済み（案: ミニマル）');
+});
+
+test('QA O-1: 必須の回答が残る間は「デザイン要件定義を入力する」へ案内し、0 件になってから依頼', () => {
+  const fb = { label: 'サイトマップ', to: '/sitemap' };
+  const o = { sitemapApproved: true, designTo: '/dev/design', requirementsTo: '/dev/design/requirements' };
+  assert.deepEqual(liveDesignNext({ ...o, status: null, missingA: 4 }, fb), { label: 'デザイン要件定義を入力する', to: '/dev/design/requirements' });
+  assert.deepEqual(liveDesignNext({ ...o, status: 'draft', missingA: 1 }, fb), { label: 'デザイン要件定義を入力する', to: '/dev/design/requirements' });
+  assert.deepEqual(liveDesignNext({ ...o, status: 'draft', missingA: 0 }, fb), { label: 'デザイン案の承認を依頼する', to: '/dev/design' });
+  assert.deepEqual(liveDesignNext({ ...o, status: null, missingA: null }, fb), { label: 'デザイン案の承認を依頼する', to: '/dev/design' }, 'まだ読めていない');
+  assert.deepEqual(liveDesignNext({ ...o, status: 'requested', missingA: 4 }, fb), { label: 'お客様のデザイン承認を待つ', to: '/dev/design' });
+  assert.equal(liveDesignNext({ ...o, sitemapApproved: false, status: null, missingA: 4 }, fb), fb);
+  const page = readFileSync(new URL('../../src/live/pages/LiveProjectDetailPage.tsx', import.meta.url), 'utf8');
+  assert.match(page, /requirementsTo: routes\.designRequirements/);
+  assert.match(page, /useLiveDesignRequirements\(p\.id, designDraftStage\)/);
 });
