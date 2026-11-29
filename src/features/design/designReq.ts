@@ -1,13 +1,15 @@
 import type { AnswerValue, DemoState, RequirementQuestion } from '@/types';
 import { DESIGN_QUESTIONS, MOVED_FROM_HEARING } from '@/data/designRequirements';
-import { isAnswered, validateAnswer } from '@/features/requirements/validation';
+import { isAnswered } from '@/features/requirements/validation';
+import { designAMissing } from '@/shared/ai/designRules';
 
 /** デザイン要件定義の必須（A）の質問 */
 export const DESIGN_REQUIRED = DESIGN_QUESTIONS.filter((q) => q.priority === 'A');
 
-/** デザイン案を作るのに足りない必須（A）の質問（入力の検査は画面と同じ validateAnswer） */
+/** デザイン案を作るのに足りない必須（A）の質問（判定の正は共用の designAMissing。入力の検査は画面と同じ validateAnswer） */
 export function designBlockers(answers: Record<string, AnswerValue> | undefined): RequirementQuestion[] {
-  return DESIGN_REQUIRED.filter((q) => validateAnswer(q, answers?.[q.id]));
+  const missing = designAMissing(answers);
+  return DESIGN_REQUIRED.filter((q) => missing.includes(q.id));
 }
 
 /**
