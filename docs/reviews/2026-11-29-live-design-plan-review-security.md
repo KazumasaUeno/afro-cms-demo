@@ -107,3 +107,34 @@
 - [UNKNOWN] 本番 Console の Rules が `a8a91073` のままか（§9 の段 0 前の確認。platform-engineer）
 - [UNKNOWN] `deploy-firebase.mjs` 以外の経路（CI・手作業）で Rules・Functions が出る運用の有無（M-4・M-5 の前提。Runbook のとおり手動デプロイと推定）
 - [INFERENCE] G1 の式数は未計測（UK-1。Wave 1 で親が実行）。本レビューの判定は計測結果に依存しない（止める規則の妥当性だけを見た）
+
+---
+
+## r2（差分確認のみ。`git diff aa3830a 7de28fa -- docs/design/LIVE_DESIGN_IMPL_PLAN.md`）
+
+- 日付: 2026-11-29 ／ 担当: security-engineer（読み取りのみ）
+- **判定: APPROVED**（r1 の HIGH 2・MEDIUM 7・LOW 4 はすべて計画上は解消。新しい HIGH は無い。新しい MEDIUM が 1 件あり、実装時の確認条件として U-F2 に持ち込む）
+
+| 指摘 | 判定 | 確認した箇所（7de28fa） |
+|---|---|---|
+| H-1 callable の認可 | 解消 | U-F1・U-F2 に `authz matrix (DT-01/DT-02)`（7 種拒否＋admin 担当外・担当の許可・件数記録）、`ai-design-worker` に `role revoked between request and run → discard+refund`、§7 の functions の行に DT-01・DT-02 |
+| H-2 Q-10 の関門が割れる | 解消 | Q-10: 検出の本体とテストは U-F2 だけ、`functions/lib` を import して export 名と `AI_DRAFT_PURGE_TARGETS` を読む。U5 から `deploy-firebase.mjs` を外した。deploy-guard は fixture の `functionsDir` で両方向の 7 件以上 |
+| M-1 allowlist を形で固定 | 解消 | §3 U-S2 `DESIGN_CTX_SHAPE`（18 キー・入れ子・配列上限）・meta 6・`accent` はキー無し。U-S2 に入れ子の未知キー・配列上限・hash 安定のテスト。§2 で TM の DS-3・DT-05・DT-27 を INT が直す |
+| M-2 demo の既定値 | 解消 | §3 U-S1 `clientName` 必須・`siteUrl: string\|null`（null なら domain は空）。U-S1 に `live entry has no demo literals`・`clientName fallback same as demo`・`siteUrl null → empty domain` |
+| M-3 描画側の検査・XSS の範囲 | 解消 | U-P に非 hex・未知の書体・`url(` 無し。U3 `designXss` の対象 5 か所と検査語を列挙し、検査ファイル数 > 0 |
+| M-4 Console での変更 | 解消 | Q-16 新設・§9（Runbook で禁止、`gcloud run services describe` で値を記録）・INT の Runbook 更新 |
+| M-5 段と main の差 | 解消 | Q-12（段 1 を出した同じ日に merge、それまで他の Rules デプロイを止める）・§9（段 0 は `git worktree add`／`git archive` でビルド） |
+| M-6 回答保存の拒否側 | 解消 | U1-2 に文字数・C0・U+202E・未知の qid・answerMeta／savedByName の偽装・同じ生成関数。Q-8 で requirements の区間は sha256 一致を固定 |
+| M-7 DT-27 の網羅 | 解消 | U-F2 の deploy-guard の列挙（off・internal±配線・コメント行・export 無し・on±行±配線・要件定義書のファイルだけ・design-copy／コードブロック／sitemap だけ・VITE）・§7 の unit の行 |
+| L-1 参照の上限 | 解消 | §5 は `exists` の残り ≥ 1（emulator で実測） |
+| L-2 プロンプト・同一人物の代理 | 解消 | `ai-design-payload` のスナップショット・U3／U4 の「依頼と同じ人」 |
+| L-3 note がお客様に見える | 解消 | U3 `withdraw/reopen note shows この理由はお客様に見えます`（既存の部品） |
+| L-4 `requestDesignCopy` の入力 | 解消 | U-F2 `strictInput unknown keys`・`requestId not UUID v4 → invalid-argument` |
+
+### r2 で見つけた点（新規）
+
+- **[MEDIUM] r2-M-1 削除配線の検出が古い `functions/lib` を読むおそれ（Q-10・U-F2）**: [FACT] `scripts/deploy-firebase.mjs:243-246` の `main()` は `checkAiLegalClearance(project)` を**先に**、ビルドを含む `checkFunctionsBeforeDeploy()`（`test-functions.mjs` が `functions/` をビルド）を**後に**呼ぶ。検出が `functions/lib` を import する形だと、前回のビルドの lib（配線あり）を読んで internal を通し、その後に配線を外したソースがビルドされて出る、という逆転がありうる。**実装時の条件**: design の関門（Q-10 の検出）は lib のビルドの後に走らせる（例: 検出を `checkFunctionsBeforeDeploy()` の後へ移す、または検出の直前に `build:functions` を実行する）。あわせて import の対象は副作用の無いモジュール（`purge.ts` のビルド結果と export 名の一覧）に限り、`functions/lib/index.js` を import して `initializeApp` 等を起動しない。deploy-guard に `stale lib (wiring) + source without wiring → reject` を 1 件。HIGH にしない理由: 逆転には「配線のあるビルドの後に配線を外す」操作が要り、U5 は今回出さないため段 1 の時点では検出は常に拒否側に倒れる
+- その他の追加（Q-13 DesignControls・Q-14 answerValidation の共用化・Q-15 型の一本化・INT-a の仮 export）にセキュリティ上の新しい論点は無い。Q-14 は要件定義書の入力検査を動かすので、要件定義書の既存 Rules・unit テストの件数が減らないことを INT の記録で確認する（回帰。既に testCmd にある）
+
+### 未確認（r2）
+- 本レビューは計画の差分だけを読んだ。実装・テストの実行結果は無い（実装後監査で DS-1〜24 と r2-M-1 を照合する）
