@@ -22,8 +22,9 @@ import { logger } from 'firebase-functions';
 import { onDocumentUpdated } from 'firebase-functions/firestore';
 import { HttpsError, onCall, type CallableRequest } from 'firebase-functions/https';
 import { setGlobalOptions } from 'firebase-functions/options';
-import { makeAiFunctions, makeSitemapAiFunctions } from './ai';
+import { makeAiFunctions, makeDesignAiFunctions, makeSitemapAiFunctions } from './ai';
 import { callableCors } from './cors';
+import { makeDesignFunctions } from './design';
 import { makeSitemapFunctions } from './sitemap';
 
 // エミュレータで動くときは、Auth・Firestore もエミュレータでなければ起動しない（本番へ書き込まない。BACKEND_FIREBASE §16.1）
@@ -246,3 +247,10 @@ const sitemap = makeSitemapFunctions({ enforceAppCheck: ENFORCE_APP_CHECK, cors:
 export const { saveSitemapEdits, submitSitemap } = sitemap;
 const sitemapAi = makeSitemapAiFunctions({ region: REGION, enforceAppCheck: ENFORCE_APP_CHECK, cors: callableCors(process.env) });
 export const { requestSitemapDraft, generateSitemapDraftTask } = sitemapAi;
+
+// トップデザイン（docs/design/LIVE_DESIGN_IMPL_PLAN.md §4 INT）。回答の保存・依頼・遷移は AI のフラグに依存しない（callable は afro-cms-functions@・Secret なし）。
+// AI 文言の worker だけが afro-cms-ai-worker@ と ANTHROPIC_API_KEY を持ち、AI_DESIGN_MODE で止まる
+const design = makeDesignFunctions({ enforceAppCheck: ENFORCE_APP_CHECK, cors: callableCors(process.env) });
+export const { saveDesignAnswers, submitDesign, transitionDesign } = design;
+const designAi = makeDesignAiFunctions({ region: REGION, enforceAppCheck: ENFORCE_APP_CHECK, cors: callableCors(process.env) });
+export const { requestDesignCopy, generateDesignCopyTask } = designAi;

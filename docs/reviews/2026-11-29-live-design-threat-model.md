@@ -4,6 +4,7 @@
 - 入力: `docs/design/LIVE_DESIGN_PLAN.md`（REQ-LIVE-DESIGN-01。§19 ユーザー決定 N1〜N3）、`LIVE_DESIGN_DATA.md`（以下 DD。E-1〜E-7・末尾の lead-architect 判定）、`LIVE_DESIGN_AI.md`（以下 DA）、前例 `2026-11-28-live-sitemap-threat-model.md`（以下「サイトマップ TM」。S-1〜S-20・SM-01〜30）・`-security-audit.md`（R-1〜R-5）
 - 範囲: サイトマップ TM と**同じ型で閉じている点は再掲せず参照で書く**。差分（回答の Rules 保存・案の選択 `variant`・規則の文言のお客様露出・サイトマップの前提・preview URL・裸のドメイン・法務ゲート `design`）を脅威にする
 - **判定: APPROVED WITH CONDITIONS**。設計上の Critical は無い。**DS-1〜DS-8・DS-13・DS-16 を外すと Critical / High が開く**。DS-1〜DS-24 と DT-01〜DT-34 が揃うまでリリースしない
+- **追記（INT-2・2026-11-29 backend-engineer）**: 計画 r3（Q-17。G1 不合格 → fallback ③）で、デザインのクライアント発の書き込み（回答の保存・提出・取り下げ・承認・代理承認・やり直し）は**すべて callable**（`saveDesignAnswers`・`submitDesign`・`transitionDesign`。afro-cms-functions@）へ移った。本書の Rules による書き込みの条件（DS-6・DS-8 等）は callable の判定として読む（Rules は `design` 要約・`design/*`・`designVersions/*`・approvals kind design のクライアント書き込みを拒否）。キーの件数（DS-3・DT-05）と DT-27 の internal の扱いを実装に合わせて訂正
 
 ## 1. 現状の事実（設計の前提として確認したもの）
 
@@ -104,7 +105,7 @@
 ### 5.1 読み取り・書き込みの主体（Rules・callable）
 - **DS-1** `design/{sid}`（requirements・internal）と `aiDrafts/design` に**お客様の分岐を書かない**。`designVersions/{vid}` のお客様 get は `clientOf(pid) && ((vid == 'r' + string(p.design.revision) && p.design.status in ['requested','approved']) || (p.design.get('approvedRevision', 0) >= 1 && vid == 'r' + string(p.design.approvedRevision)))`、list は admin・担当だけ。`p.design` が無い案件で式がエラー＝拒否になることを含めテストで固定する
 - **DS-2** 全書き込み経路（Rules と callable の両方）で: 役割 = admin or（developer ∧ uid ∈ memberUids）、事前・事後とも `archived == false`。callable は `resolveCaller` を通し、**役割・担当・archived・要件定義書 approved・サイトマップ approved を TX で読んだ記録で**判定（サイトマップ監査 M-1 の型。TX 外の読み取りで認可しない）
-- **DS-3** 版文書は `toDesignVersion()` の**深い allowlist**で組む: `ctx` のキーを列挙した定数（DD §2.4 の 21 キー）と `meta` の 6 キーだけを写し、未知キーは捨てる（スプレッドで写さない）。`basis` は `{sitemapRevision, sitemapContentHash, reqRevision, answersSeq, aiRequestId?, promptVersion?}` に限る（お客様が読める前提。uid・inputHash・usage を入れない）。要約は `validProject` の `design` の hasOnly（DD §2.1 の 12 キー）、承認記録は action ごとの keys 固定
+- **DS-3** 版文書は `toDesignVersion()` の**深い allowlist**で組む: `ctx` のキーを列挙した定数（トップ 18 キー＝`DESIGN_CTX_SHAPE.keys`。INT-2 で実装に合わせて訂正。旧記載 21）と `meta` の 6 キーだけを写し、未知キーは捨てる（スプレッドで写さない）。`basis` は `{sitemapRevision, sitemapContentHash, reqRevision, answersSeq, aiRequestId?, promptVersion?}` に限る（お客様が読める前提。uid・inputHash・usage を入れない）。要約は `design` の 11 キー（status・revision・requestedAt・contentHash・sitemapRevision・approvedRevision・approvedAt・approvedBy・approvalId・selected・approvedVia。INT-2 で訂正。旧記載 12）、承認記録は action ごとの keys 固定
 - **DS-4**（受容の条件。D-04）デザイン要件定義の入力画面の q-image・q-target の近く（と 6 問の共通の説明）に「この回答の文は、お客様に見せるデザイン案の文言に使われます。社内向けのメモを書かない」を出す。スタジオの下書きは**版と同じ純関数**で描き（E-2）、依頼の確認ダイアログで「お客様に見える文言を確認しましたか」を出す。プロンプトに「入力の評価・悪口・社内の事情を文言にしない」を足す。これを条件に security-engineer が受容する（外したら再判定）
 
 ### 5.2 承認（サイトマップ TM S-4〜S-8 をそのまま適用。差分だけ）
@@ -149,7 +150,7 @@
 | DT-02 | 担当外・協力会社・他案件のお客様・未ログイン・disabled・email 不一致・email_verified=false が `design/*` get/create/update・`designVersions` get・callable 2 本で拒否 | D-01 | Rules・Functions |
 | DT-03 | お客様: `design/requirements`・`design/internal`・`aiDrafts/design` → 拒否、`designVersions` list → 拒否、依頼中の版・承認済みの版 → 許可、取り下げた版・draft 中の未承認の版・`design` 無し案件の `r1` → 拒否 | D-01・D-02 | Rules |
 | DT-04 | 全画面プレビュー: `?project=` を他案件 ID・存在しない ID にすると同じ表示でデータなし（DOM に他案件の siteName が出ない）。未ログインはログインへ。`design=evil` は既定へ。live のコードに `sitemapFor`・P1_PRESET・DemoStore の参照が無い（`liveNoDemoStore` に追加） | D-01・D-27 | Unit |
-| DT-05 | `toDesignVersion` の出力の**キー集合が深く完全一致**（ctx 21 キー・meta 6 キー・basis）。入力の DesignContext に未知キー・`mood`・`brandNote`・`score` を足しても出力に出ない。回答・answerMeta・editSeq・lastError・usage・q-design-ref に canary を入れて版文書の JSON に出ない | D-03 | Unit |
+| DT-05 | `toDesignVersion` の出力の**キー集合が深く完全一致**（ctx 18 キー・meta 6 キー・basis。INT-2 で訂正。旧記載 21）。入力の DesignContext に未知キー・`mood`・`brandNote`・`score` を足しても出力に出ない。回答・answerMeta・editSeq・lastError・usage・q-design-ref に canary を入れて版文書の JSON に出ない | D-03 | Unit |
 | DT-06 | 要約・承認記録に未知キー・社内値（editSeq・aiRequestId・answers）を足す → 拒否（hasOnly）。承認後に accent・siteName・サイトマップを変えても版の描画が同じ（AC-17） | D-03・D-27 | Rules・Unit |
 | DT-07 | 入力画面に DS-4・DS-15 の注意書きが出る。依頼の確認ダイアログに DS-4 の文言 | D-04・D-15 | Unit |
 | DT-08 | お客様の偽造（proxy・note・side 'afro'・actorRole 'admin'・actor* 偽装・approvedVia）→ 各拒否、開発者の approve → 拒否 | D-05 | Rules |
@@ -171,7 +172,7 @@
 | DT-24 | 送信 payload スナップショット: q-design-ref（canary）・q-url・q-infra・q-dns-*・q-competitor・clientName・siteUrl・uid・氏名・メール・actor*・devComment・相談・スケジュール・path・before が無い。メール/電話/URL/郵便番号が置換済み | D-15 | Functions |
 | DT-25 | クライアントが送った偽の本文が payload に入らない（AC-20） | D-15 | Functions |
 | DT-26 | 裸のドメイン: `example.jp`・`minamo.com`・`shop.example.co.jp`・`ＥＸＡＭＰＬＥ．ＪＰ`・`xn--eckwd4c7c.jp` → `[URL]`（入力・出力の両方）。共用 `redactText` の既存テストが不変 | D-16 | Unit |
-| DT-27 | `AI_DESIGN_MODE=on` で: 記録なし・要件定義書のファイルだけ・`AI-SCOPE: sitemap` だけ・`AI-SCOPE: design-copy`・コードブロック内の `AI-SCOPE: design`・削除の配線なし → デプロイ拒否。行あり＋配線あり → 通る。off/internal は通る | D-17・D-25 | Rules（deploy-guard） |
+| DT-27 | `AI_DESIGN_MODE=on` で: 記録なし・要件定義書のファイルだけ・`AI-SCOPE: sitemap` だけ・`AI-SCOPE: design-copy`・コードブロック内の `AI-SCOPE: design`・削除の配線なし → デプロイ拒否。行あり＋配線あり → 通る。**internal も削除の配線（src と lib の `AI_DRAFT_PURGE_TARGETS` に `design`・`purgeAiDraftOutputs` の export）が無ければ拒否**（行は不要）。off は通る（INT-2 で実装 `scripts/deploy-firebase.mjs:14-15` に合わせて訂正。旧記載「off/internal は通る」） | D-17・D-25 | Rules（deploy-guard） |
 | DT-28 | off／internal（allowlist 外・開発者）で生成拒否、`copy:'rule'` で依頼・承認は可（AC-26） | D-17 | Functions |
 | DT-29 | 同じ requestId 2 回・同時 2 本 → Stub 1 回。案件 6 回目/日・21 回目/月・利用者 11 回目/日 → `resource-exhausted`（AI を呼ばない）。JST の日付境界 | D-18 | Functions |
 | DT-30 | 回帰: design の reserve の後に requirements・sitemap の reserve/refund をしても `design:` の鍵が残る（逆も）。要件定義書・サイトマップの利用者の日の件数が design で増えない。全体 count は 3 種で増える。aiUsage のトップレベルのキーが増えない | D-18 | Functions |

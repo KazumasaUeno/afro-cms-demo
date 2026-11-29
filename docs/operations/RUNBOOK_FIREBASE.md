@@ -71,6 +71,20 @@
 - Smoke（段 1 の後。エミュレータでは `node scripts/seed-emulator-reqdoc.mjs --with-dev --with-schedule --with-client --with-sitemap` で同じ状態を作れる）: 開発者 `/dev/sitemap` で作成→保存→提出、お客様 `/portal/approvals` でサイトマップの区画が出て承認できる、管理者 `/site` で代理承認・再計画、案件詳細の「次に必要な作業」がサイトマップになる
 - リリース前に確認（`docs/TODO.md`）: worker `generateSitemapDraftTask` の呼び出し元（invoker）が既定で非公開か、Cloud Tasks のキューの登録、Anthropic の利用上限（USD）
 
+### 6.3 トップデザイン（LIVE_DESIGN_IMPL_PLAN §9。段ごとにユーザーの GO をもらう。未デプロイ）
+
+- **段 0 の前**: 本番のいまの Rules のリリース ID を控え、サイトマップ段 1 `a8a91073-7e61-43db-9819-e38f1eb2cb0c`（`docs/TODO.md`）と一致するかを確認する（ドリフト。platform-engineer）
+- **段 0**（Rules `de7c47a`＋Hosting に U2-0 `6247a66`。**main ＋ `de7c47a` / main ＋ `6247a66` だけの作業ツリー**から出す。`git worktree add <scratch> <SHA>` で作り、共有の作業ツリーで checkout しない。段 1 の画面・Functions を混ぜない）: ① main ＋ `de7c47a` の `firestore.rules` で `npm run deploy:firebase -- --project <ID> --only firestore:rules` → ② 別の実行で main ＋ `6247a66` を `npm run build:live` → `npm run deploy:firebase -- --project <ID> --only hosting`
+- **段 0 を出した ruleset が新しい床**。リリース ID を `docs/TODO.md` に記録する。**以後、Rules を段 0 より前へ戻さない**（`design` を持つ案件が出来ると、それより前の Rules では基本情報の編集・アーカイブ・アサインが落ちる）
+- **段 1**（このブランチ `feat/live-design`）: ① Rules（読み取りの 2 か所。書き込みは callable だけ）→ ② 別の実行で `--only functions`（`npm --prefix functions ci` の後。`functions/.env.<ID>` は **`AI_DESIGN_MODE=off`・allowlist 空のまま出す**。新しい関数は `saveDesignAnswers`・`submitDesign`・`transitionDesign`・`requestDesignCopy`（afro-cms-functions@・Secret なし）と worker `generateDesignCopyTask`（afro-cms-ai-worker@・`ANTHROPIC_API_KEY` はここだけ））→ ③ 下の invoker → ④ 別の実行で Hosting。**`--only functions,hosting` のようにまとめない**
+- **段 1 の ② の後（DS-19・RC-3）**: 新しい worker の invoker は空で出る。Cloud Tasks の OIDC の SA にだけ付ける: `gcloud run services add-iam-policy-binding generatedesigncopytask --region asia-northeast1 --member serviceAccount:afro-cms-functions@afro-cms-4a6ff.iam.gserviceaccount.com --role roles/run.invoker --project afro-cms-4a6ff`。**`allUsers`・`allAuthenticatedUsers` には付けない**。確認: `gcloud run services get-iam-policy generatedesigncopytask --region asia-northeast1 --project afro-cms-4a6ff` の `roles/run.invoker` の members が `serviceAccount:afro-cms-functions@…` だけ（**出力と etag を記録する**）。戻し: `remove-iam-policy-binding`（同じ引数）
+- `.env.live.local` に **`VITE_FEATURE_AI_DESIGN=off`** が要る（`scripts/deploy-firebase.mjs` が `dist-live/build-meta.json` と突き合わせる。無い・不一致だと Hosting のデプロイが止まる）。`VITE_FEATURE_AI_SITEMAP`・`VITE_FEATURE_AI_REQUIREMENTS` も従来どおり明示
+- **AI のモードを Console・gcloud で変えない（Q-16）**: `AI_DESIGN_MODE`・allowlist は `functions/.env.<ID>` を変えて `deploy-firebase.mjs` で出すだけ。**Console の環境変数の編集・`gcloud run services update --update-env-vars` は禁止**（法務・削除の配線の関門はデプロイ経路でしか走らない）。デプロイ後に `gcloud run services describe generatedesigncopytask` と `requestdesigncopy` で `AI_DESIGN_MODE` の値（秘密ではない）を読んで `off` を記録する
+- **戻し方**: 段 0 から → Hosting を前の版へ（Console のリリース履歴）→ Rules を `a8a91073`（サイトマップ段 1）へ（段 0 では design を持つ案件がまだ無い）。**`d318736d`（サイトマップ段 0）へは戻さない**（サイトマップの書き込みが落ちる）。段 1 から → Hosting を段 0 の版へ → Functions の 5 関数を削除（`firebase functions:delete`。または `AI_DESIGN_MODE=off` のまま）→ Rules を段 0 の ruleset へ。**段 0 より前へは戻さない**。重い不具合は forward fix。作られた文書・版・承認の記録は消さない
+- **床**: いまは `d318736d`（サイトマップ段 0）。段 0 を出したらその ruleset が床（`docs/TODO.md` に ID）。段 1 を出した同じ日に `main` へ merge し、それまで他の作業の Rules デプロイを止める（Q-12）
+- Smoke（段 1 の後。エミュレータでは `npm run build:functions` の後に `node scripts/seed-emulator-reqdoc.mjs --with-dev --with-schedule --with-client --with-design` で同じ状態を作れる）: 開発者 `/dev/design/requirements` で回答→保存、`/dev/design` で依頼（規則の文言）、お客様 `/portal/approvals` でデザインの区画が出て案を選んで承認できる、管理者 `/ai-studio/design` で代理承認・やり直し、AI のボタンが出ない（callable は `ai-disabled`）
+- リリース前に確認（`docs/TODO.md`）: 新しい callable 4・worker 1 の export と呼び出し元、Cloud Tasks のキュー、`ANTHROPIC_API_KEY` の secretAccessor が `afro-cms-ai-worker@` のまま、Scheduler 0 件（段 1）、Anthropic の利用上限（USD）
+
 ## 7. 初代管理者【ユーザー → 開発が確認】（§2.5）
 
 1. Firestore →「コレクションを開始」→ `invites`、文書 ID = 管理者のメール（**小文字**）

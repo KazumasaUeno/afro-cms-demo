@@ -98,6 +98,16 @@
 
 - [ ] test:functions の不安定（2026-11-25）: エミュレータが関数の定義を 60 秒で読み込めず（`User code failed to load ... Timeout after 60000`）、provisionInvitee 系 16 件が「Function a... is not valid JSON」で落ちることがある。デプロイ用スクリプトが止めるので本番には出ない（安全側）。再実行で通る。恒久対応の候補: test-functions.mjs で FUNCTIONS_DISCOVERY_TIMEOUT を延ばす／読み込み完了を待ってからテストを始める
 
+## トップデザイン（docs/design/LIVE_DESIGN_IMPL_PLAN.md INT 2026-11-29。未デプロイ）
+
+- [ ] **Rules の床**: 段 0 の前に本番が `a8a91073`（サイトマップ段 1）であることを確認し、段 0 の ruleset ID をここへ記録する。以後それより前へ戻さない（`docs/operations/RUNBOOK_FIREBASE.md` §6.3）
+- [ ] **`aiDrafts/design` の削除ジョブ（段 2・DS-23）**: `AI_DESIGN_MODE` を `internal` 以上にする前に実装する（`AI_DRAFT_PURGE_TARGETS` に `design`・`purgeAiDraftOutputs` の export。無いと `deploy-firebase.mjs` が internal / on を止める）
+- [ ] **AI のデザイン文言の国外送信の範囲・保持日数**（LEGAL REVIEW REQUIRED・`AI-SCOPE: design`）: `AI_DESIGN_MODE=on` は法務の記録に行 `AI-SCOPE: design` が入るまで出さない（AI は結論を出さない）
+- [ ] **サイトマップ・デザインの裸のドメイン**（DS-16）: `redactText` の URL は `http(s)://`・`www.` 始まりだけで、`example.co.jp` のような裸のドメインは AI へ送られる（`functions/src/ai/shared/redact.ts`）。デザインは版の `domain` を規則で作るが、サイトマップの AI 経路は未対応。`internal` の前に security-engineer が方針を決める
+- [ ] **admin の基本情報の編集とデザイン（監視）**: admin が `design` を持つ案件の基本情報を書くと拒否される件は、Rules の式の上限（expression limit）による拒否で、偽の分岐（false を返す条件）ではない。段 1 の後に admin の基本情報の編集が落ちていないかを見る。落ちるなら分岐を分ける
+- [ ] **デザイン AI の自由記述の人名**: 回答・ヒアリングの自由記述に書かれた人名は `redactText` で除かれず AI へ送られる（サイトマップ・要件定義書と同じ経路）。`internal` / `on` の前に security-engineer が方針を決める
+- [ ] **worker `generatedesigncopytask` の invoker**（DS-19・RC-3。platform-engineer）: 段 1 の functions デプロイ後に `afro-cms-functions@` だけへ `roles/run.invoker`。get-iam-policy の members と etag を記録（Runbook §6.3）
+
 ## サイトマップ（docs/design/LIVE_SITEMAP_IMPL_PLAN.md INT 2026-11-28）
 
 - [x] **サイトマップの Rules の床**: 段 0 前の本番 = `d0649c16`（API で確認・ドリフトなし 2026-11-29）。**床 = 段 0 ruleset `d318736d-4eb7-413b-9d0b-95d25c3ae0ba`（2026-11-29T00:02:10Z）**。段 1 = `a8a91073-7e61-43db-9819-e38f1eb2cb0c`（00:56:12Z）。以後 Rules を段 0 より前へ戻さない（`docs/operations/RUNBOOK_FIREBASE.md` §6.2）。段 0 の戻し先は `d0649c16-3b5c-4791-8b31-dac2af4f25fc`

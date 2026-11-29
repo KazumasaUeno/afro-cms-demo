@@ -21,9 +21,16 @@
 //                     お客様へ承認依頼中で置く（--with-schedule と一緒に。LIVE_SITEMAP_IMPL_PLAN INT の画面確認用）。
 //                     sitemap の要約・sitemap/internal・sitemapVersions/r1・approvals の schedule-r1-approve／sitemap-r1-submit
 //                     （形は tests/rules/fixtures.mjs の sitemapSeed と同じ。中身は架空）
+//   --with-design   … サイトマップ第 1 版を承認済み（お客様がいればお客様、いなければ代理）にし、トップデザインの要件定義（6 問）を回答済み・
+//                     デザイン第 1 版（規則の文言）をお客様へ承認依頼中で置く（--with-schedule と一緒に。--with-sitemap を含む。LIVE_DESIGN_IMPL_PLAN INT の画面確認用）。
+//                     design/requirements・designVersions/r1・approvals の sitemap-r1-approve／design-r1-submit（形は tests/rules/fixtures.mjs の designSeed・
+//                     tests/functions/design-fixture.mjs と同じ。中身は架空）。版文書と contentHash は submitDesign と同じ組み立て（functions/lib）で作るので
+//                     先に npm run build:functions が要る（サイトマップの contentHash も本物の計算にする＝取り下げ後の再提出も通る）
 //
 // カタログ・必須章の判定・回答のハッシュは本物（src/shared/ai/*.ts）を使うため、Node の型除去（--experimental-strip-types）で自分を起動し直す。
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -261,11 +268,13 @@ async function seedSchedule(s, { uid, client, approved = false }) {
   const approver = client
     ? { side: 'client', actorUid: client.uid, actorName: client.name, actorEmail: client.email }
     : { side: 'afro', ...actor, proxy: true, note: '架空の代理承認（シードのため）' };
-  await put(`projects/${s.pid}/approvals/requirements-r1-approve`, { schemaVersion: 1, kind: 'requirements', action: 'approve', revision: 1, ...approver, at: NOW });
+  // 承認の記録は回答の写しを持つ（src/live/repositories.tsx の承認と同じ。デザインの hearing はここから読む）
+  await put(`projects/${s.pid}/approvals/requirements-r1-approve`, { schemaVersion: 1, kind: 'requirements', action: 'approve', revision: 1, ...approver, at: NOW, answers: answersOf(s) });
   if (approved) {
     // --with-sitemap: スケジュール第 1 版の承認（サイトマップの段階はスケジュールの承認の後）
     await put(`projects/${s.pid}/approvals/schedule-r1-approve`, { schemaVersion: 1, kind: 'schedule', action: 'approve', revision: 1, ...approver, at: NOW, ...dates, wbs });
     console.log(`projects/${s.pid}: スケジュール第 1 版（承認済み${client ? '' : '・代理'}。公開予定 ${dates.releaseDate}）`);
+    s.approver = approver;
     return {
       status: 'approved', revision: 1, requestedAt: NOW, releaseDate: dates.releaseDate,
       approvedRevision: 1, approvedAt: NOW, approvedBy: client ? client.uid : uid, approvalId: 'schedule-r1-approve', ...(client ? {} : { approvedVia: 'proxy' }),
@@ -276,7 +285,7 @@ async function seedSchedule(s, { uid, client, approved = false }) {
 }
 
 /** スケジュール承認済みの案件にサイトマップ第 1 版（お客様へ承認依頼中）を置く（形は tests/rules/fixtures.mjs の sitemapSeed と同じ） */
-async function seedSitemap(s, { uid }) {
+async function seedSitemap(s, { uid, approved = false, hashOf }) {
   const before = {
     nodes: [
       { id: 'b-home', position: { x: 0, y: 0 }, data: { label: 'トップ', path: '/', kind: 'home' } },
@@ -292,9 +301,10 @@ async function seedSitemap(s, { uid }) {
     ],
     edges: [{ id: 'a-e1', source: 'a-home', target: 'a-products' }, { id: 'a-e2', source: 'a-home', target: 'a-contact' }],
   };
-  // 架空の版の鍵（hex 64。本物は submitSitemap が中身から計算する。要約と版文書と記録で同じ値なら承認できる）
-  const contentHash = 'a1'.repeat(32);
   const devComment = { text: '架空: 改善後はお問い合わせを上位に置きました', at: NOW, byName: '管理者 太郎' };
+  // 版の鍵（hex 64）。--with-design は submitSitemap と同じ計算（submitDesign が版文書から計算し直して照合する）。
+  // それ以外は架空の値（要約と版文書と記録で同じ値なら承認できる）
+  const contentHash = hashOf ? hashOf({ before, after, devComment }) : 'a1'.repeat(32);
   await put(`projects/${s.pid}/sitemap/internal`, {
     schemaVersion: 1, before, after, devComment, origin: 'manual', sourceReqRevision: 1, editSeq: 1, updatedAt: NOW, updatedBy: uid, savedByName: '管理者 太郎',
   });
@@ -305,8 +315,53 @@ async function seedSitemap(s, { uid }) {
     schemaVersion: 1, kind: 'sitemap', action: 'submit', revision: 1, side: 'afro', actorUid: uid, actorName: '管理者 太郎', actorEmail: 'admin@example.com', actorRole: 'admin',
     at: NOW, contentHash, pageCount: { before: before.nodes.length, after: after.nodes.length },
   });
+  if (approved) {
+    // --with-design: サイトマップ第 1 版の承認（デザインの段階はサイトマップの承認の後。承認者はスケジュールと同じ）
+    const a = s.approver;
+    await put(`projects/${s.pid}/approvals/sitemap-r1-approve`, { schemaVersion: 1, kind: 'sitemap', action: 'approve', revision: 1, ...a, at: NOW, contentHash });
+    const byClient = a.side === 'client';
+    console.log(`projects/${s.pid}: サイトマップ第 1 版（承認済み${byClient ? '' : '・代理'}。ページ ${before.nodes.length} → ${after.nodes.length}）`);
+    return {
+      summary: {
+        status: 'approved', revision: 1, requestedAt: NOW, contentHash,
+        approvedRevision: 1, approvedAt: NOW, approvedBy: a.actorUid, approvalId: 'sitemap-r1-approve', ...(byClient ? {} : { approvedVia: 'proxy' }),
+      },
+      after, contentHash,
+    };
+  }
   console.log(`projects/${s.pid}: サイトマップ第 1 版（承認依頼中。ページ ${before.nodes.length} → ${after.nodes.length}）`);
-  return { status: 'requested', revision: 1, requestedAt: NOW, contentHash };
+  return { summary: { status: 'requested', revision: 1, requestedAt: NOW, contentHash }, after, contentHash };
+}
+
+/** デザイン要件定義の 6 問（架空。URL・実在の名前を入れない） */
+const DESIGN_ANSWERS = {
+  'q-image': '架空: 落ち着いていて相談しやすい雰囲気', 'q-brand': '架空: 紺とベージュ', 'q-design-media': '架空: 写真中心',
+  'q-design-dislike': '架空: 派手な配色は避けたい', 'q-design-ref': '架空: 既存のパンフレットに近い印象', 'q-design-sp': '架空: スマホで電話しやすく',
+};
+
+/**
+ * サイトマップ承認済みの案件に、デザイン要件定義（回答済み）とデザイン第 1 版（規則の文言・お客様へ承認依頼中）を置く
+ * （形は tests/rules/fixtures.mjs の designSeed、版文書は submitDesign と同じ buildDesignVersion）
+ */
+async function seedDesign(s, { uid, sitemap, buildDesignVersion }) {
+  const editSeq = 1;
+  await put(`projects/${s.pid}/design/requirements`, {
+    schemaVersion: 1, answers: DESIGN_ANSWERS, answerMeta: Object.fromEntries(Object.keys(DESIGN_ANSWERS).map((q) => [q, { at: NOW, byUid: uid }])),
+    editSeq, savedByName: '管理者 太郎', updatedAt: NOW, updatedBy: uid,
+  });
+  const basis = { sitemapRevision: 1, sitemapContentHash: sitemap.contentHash, reqRevision: 1, answersSeq: editSeq };
+  const { doc, contentHash } = await buildDesignVersion({
+    projectId: s.pid,
+    project: { clientName: CLIENT, siteName: s.siteName, siteUrl: `https://${s.host}`, industry: s.industry, accent: s.accent },
+    hearing: answersOf(s), designAnswers: DESIGN_ANSWERS, sitemapAfter: sitemap.after, copySource: 'rule', basis, revision: 1,
+  });
+  await put(`projects/${s.pid}/designVersions/r1`, { ...doc, contentHash, submittedAt: NOW, submittedBy: uid });
+  await put(`projects/${s.pid}/approvals/design-r1-submit`, {
+    schemaVersion: 1, kind: 'design', action: 'submit', revision: 1, side: 'afro', actorUid: uid, actorName: '管理者 太郎', actorEmail: 'admin@example.com',
+    at: NOW, actorRole: 'admin', contentHash, copySource: 'rule', sitemapRevision: 1,
+  });
+  console.log(`projects/${s.pid}: デザイン第 1 版（承認依頼中。案 ${doc.offered.join('・')}・規則の文言）`);
+  return { status: 'requested', revision: 1, requestedAt: NOW, contentHash, sitemapRevision: 1 };
 }
 
 async function seedProject(s, { uid, state, devUid }) {
@@ -330,6 +385,7 @@ async function seedProject(s, { uid, state, devUid }) {
       : analyzed ? { status: 'analyzed', revision: 1, analyzedAt: NOW } : { status: 'draft', revision: 0 },
     ...(s.schedule ? { schedule: s.schedule } : {}),
     ...(s.sitemap ? { sitemap: s.sitemap } : {}),
+    ...(s.design ? { design: s.design } : {}),
     archived: false, createdAt: NOW, createdBy: uid, updatedAt: NOW, updatedBy: uid,
   });
   await put(`siteKeys/${s.host}`, { projectId: s.pid, createdAt: NOW });
@@ -350,6 +406,15 @@ async function seedProject(s, { uid, state, devUid }) {
   return n;
 }
 
+/** ビルド済みの functions/lib から版の組み立てだけを読む（無ければ build を促して止める） */
+function loadFunctionsLib() {
+  const freq = createRequire(join(root, 'functions', 'package.json'));
+  for (const f of ['lib/design/version.js', 'lib/sitemap/version.js']) {
+    if (!existsSync(join(root, 'functions', f))) throw new Error(`functions/${f} がありません。先に npm run build:functions を実行する`);
+  }
+  return { buildDesignVersion: freq('./lib/design/version.js').buildDesignVersion, sitemapHashOf: freq('./lib/sitemap/version.js').contentHashOf };
+}
+
 async function verify(pids) {
   for (const pid of pids) {
     for (const p of [`projects/${pid}`, `projects/${pid}/requirements/current`, `projects/${pid}/aiDrafts/requirements`]) await call(docUrl(p));
@@ -365,8 +430,12 @@ try {
   const devUid = withDev ? await seedDev(uid) : undefined;
   const withSchedule = args.includes('--with-schedule');
   if (args.includes('--with-client') && !withSchedule) throw new Error('--with-client は --with-schedule と一緒に使う');
-  const withSitemap = args.includes('--with-sitemap');
+  const withDesign = args.includes('--with-design');
+  if (withDesign && !withSchedule) throw new Error('--with-design は --with-schedule と一緒に使う');
+  const withSitemap = withDesign || args.includes('--with-sitemap');
   if (withSitemap && !withSchedule) throw new Error('--with-sitemap は --with-schedule と一緒に使う');
+  // --with-design: 版文書と contentHash は callable と同じ組み立て（ビルド済みの functions/lib の純関数だけ。Admin SDK は初期化しない）
+  const lib = withDesign ? loadFunctionsLib() : null;
   const n = await seedProject(SITES.draft, { uid, state: 'draft', devUid });
   if (n !== CATALOG.items.length) throw new Error(`項目数 ${n} がカタログ ${CATALOG.items.length} と一致しません`);
   await seedProject(SITES.analyzed, { uid, state: 'analyzed', devUid });
@@ -376,8 +445,9 @@ try {
     const s = { ...SITES.approved, client };
     // 承認の記録とスケジュールの文書を先に置き、要約（schedule）を持つ案件文書を最後に置く
     const schedule = await seedSchedule(s, { uid, client, approved: withSitemap });
-    const sitemap = withSitemap ? await seedSitemap(s, { uid }) : undefined;
-    await seedProject({ ...s, schedule, ...(sitemap ? { sitemap } : {}) }, { uid, state: 'approved', devUid });
+    const sitemap = withSitemap ? await seedSitemap(s, { uid, approved: withDesign, hashOf: lib?.sitemapHashOf }) : undefined;
+    const design = withDesign ? await seedDesign(s, { uid, sitemap, buildDesignVersion: lib.buildDesignVersion }) : undefined;
+    await seedProject({ ...s, schedule, ...(sitemap ? { sitemap: sitemap.summary } : {}), ...(design ? { design } : {}) }, { uid, state: 'approved', devUid });
     pids.push(s.pid);
   }
   await verify(pids);
