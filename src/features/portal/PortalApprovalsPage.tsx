@@ -1,5 +1,5 @@
-import { Box, Button, ButtonBase, Stack, Typography } from '@mui/material';
-import { ArrowLeft, ArrowRight, Check, CheckCircle2, ClipboardCheck, Download, ExternalLink, Eye, FileText, Maximize2 } from 'lucide-react';
+import { Box, Button, Stack, Typography } from '@mui/material';
+import { ArrowLeft, ArrowRight, CheckCircle2, ClipboardCheck, Download, ExternalLink, Eye, FileText } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link as RouterLink, useHref, useLocation, useNavigate } from 'react-router-dom';
 import { PageHeader, Reveal, StatusPill, Surface } from '@/components/ui';
@@ -16,10 +16,9 @@ import type { DesignId } from '@/types';
 import { AREAS } from '@/components/layout/nav';
 import { DeviceFrame } from '@/features/design/DeviceFrame';
 import { personalize, useDesignContext } from '@/features/design/designContext';
-import { PageTabs, screenLabelOf } from '@/features/design/DesignControls';
 import { buildProposal } from '@/features/requirements/buildProposal';
 import { approvalSteps, type ApprovalKey, type ApprovalStep } from './portalSteps';
-import { CONFIRM, ConfirmDialog, ScheduleDateCards, SitemapApprovalSection, StepCard } from './PortalApprovalParts';
+import { CONFIRM, ConfirmDialog, DesignApprovalSection, ScheduleDateCards, SitemapApprovalSection, StepCard } from './PortalApprovalParts';
 import { sitemapCreated } from '@/data/sitemap';
 import { pendingConfirmations } from '@/features/requirements/assignment';
 import { buildRequirementsDocHtml, downloadRequirementsDoc } from '@/features/requirements/requirementsDoc';
@@ -196,67 +195,22 @@ export default function PortalApprovalsPage({ preview = false }: { preview?: boo
 
         {/* 4. トップデザイン */}
         <Reveal delay={0.08}>
-          <StepCard step={byKey.design} action={approveBtn('design', !selectedDesign)}>
-            {/* 1. 先にページを選ぶ（2026-11-17 会議: 左上から見るので最初に置く）→ 2. そのページで案を比べる */}
-            {designCtx.pages.length > 0 && (
-              <Box sx={{ mb: 2 }}>
-                <PageTabs ctx={designCtx} value={screen} onChange={setScreen} heading="1. ページを選ぶ" />
-              </Box>
-            )}
-            <Typography variant="overline" component="p" sx={{ color: AREA.color, mb: 1 }}>
-              {designCtx.pages.length > 0 ? '2. ' : ''}「{screenLabelOf(designCtx, screen)}」のデザイン案を比べて選ぶ
-            </Typography>
-            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: `repeat(${portalVariants.length}, minmax(0,1fr))` }, gap: 1.5 }} role="radiogroup" aria-label="採用するデザイン">
-              {portalVariants.map((v) => {
-                const selected = selectedDesign === v.id;
-                const locked = !!state.design.approvedAt;
-                return (
-                  <ButtonBase
-                    key={v.id}
-                    role="radio"
-                    aria-checked={selected}
-                    disabled={locked && !selected}
-                    onClick={() => { if (locked) return; if (preview) setPreviewDesign(v.id as DesignId); else dispatch({ type: 'selectDesign', id: v.id as DesignId }); }}
-                    sx={{
-                      display: 'block', textAlign: 'left', p: 1, borderRadius: 3, minWidth: 0,
-                      border: `2px solid ${selected ? AREA.color : tokens.color.border}`,
-                      '&.Mui-disabled': { opacity: 0.5 },
-                    }}
-                  >
-                    <Box sx={{ position: 'relative', borderRadius: '10px', overflow: 'hidden', bgcolor: tokens.color.bgSubtle }}>
-                      <DeviceFrame design={v.id} device="pc" screen={screen} thumbnail viewportHeight={720} />
-                      {selected && (
-                        <Box sx={{ position: 'absolute', top: 8, right: 8, width: 24, height: 24, borderRadius: '50%', bgcolor: AREA.color, color: tokens.color.onSuccess, display: 'grid', placeItems: 'center' }}>
-                          <Check size={14} strokeWidth={3} />
-                        </Box>
-                      )}
-                    </Box>
-                    <Typography variant="overline" sx={{ display: 'block', mt: 1, color: AREA.color }}>{v.label}</Typography>
-                    <Typography variant="body2" sx={{ fontWeight: 650 }}>{v.name}</Typography>
-                    <Typography variant="caption">{v.tagline}</Typography>
-                  </ButtonBase>
-                );
-              })}
-            </Box>
-            {/* 全画面表示はカードの中に隠さず、1 つのボタンにする。何が開くか（案・ページ）をボタンに書く（2026-11-17 会議）。
-                案を選ぶ前は Design A を開く（開いた先で案・ページ・端末を切り替えられる） */}
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ xs: 'stretch', sm: 'center' }} sx={{ mt: 2 }}>
-              <Button
-                component="a"
-                href={previewHref(fullscreenVariant.id)}
-                target="_blank"
-                rel="noopener"
-                variant="outlined"
-                startIcon={<Maximize2 size={16} />}
-                endIcon={<ExternalLink size={14} />}
-                sx={{ justifyContent: 'flex-start', textAlign: 'left' }}
-              >
-                {fullscreenVariant.label}「{fullscreenVariant.name}」の{screenLabelOf(designCtx, screen)}を新しいタブで全画面表示
-              </Button>
-              <Typography variant="caption">{selectedDesign ? '選んだ案・ページを開きます。' : '案を選ぶと、その案を開きます。'}開いた先ではページ・端末を切り替えられます。</Typography>
-            </Stack>
-            {!selectedDesign && <Typography variant="caption" sx={{ display: 'block', mt: 1.5 }}>案を 1 つ選ぶと承認できます。</Typography>}
-          </StepCard>
+          <DesignApprovalSection
+            step={byKey.design}
+            action={approveBtn('design', !selectedDesign)}
+            pagesCtx={designCtx}
+            screen={screen}
+            onScreen={setScreen}
+            variants={portalVariants.map((v) => ({
+              id: v.id as DesignId, label: v.label, name: v.name, tagline: v.tagline,
+              frame: <DeviceFrame design={v.id} device="pc" screen={screen} thumbnail viewportHeight={720} />,
+            }))}
+            selected={selectedDesign}
+            locked={!!state.design.approvedAt}
+            onSelect={(id) => { if (preview) setPreviewDesign(id); else dispatch({ type: 'selectDesign', id }); }}
+            fullscreen={fullscreenVariant}
+            previewHref={previewHref(fullscreenVariant.id)}
+          />
         </Reveal>
 
         {/* 5. 制作の完了（2026-11-17） */}

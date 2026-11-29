@@ -82,7 +82,12 @@ test('designPreviewProps import check: DesignPreviewPage・PortalApprovalsPage i
   for (const f of [path.join(design, 'DesignPreviewPage.tsx'), path.join(src, 'features', 'portal', 'PortalApprovalsPage.tsx')]) {
     const code = fs.readFileSync(f, 'utf8');
     assert.ok(!/\b(FloatingDeviceSwitch|ScreenToggle|PageTabs|screenLabelOf)\b[^;]*from\s+['"][^'"]*DesignStudioPage['"]/.test(code), path.basename(f));
-    assert.ok(/from\s+['"][^'"]*DesignControls['"]/.test(code), path.basename(f));
+    // U4 で操作部品を使う描画は View（DesignPreviewView）・部品（PortalApprovalParts の DesignApprovalSection）へ移った。入れ物 → View／部品 → DesignControls をたどる
+    const view = f.endsWith('DesignPreviewPage.tsx') ? path.join(design, 'DesignPreviewView.tsx') : path.join(src, 'features', 'portal', 'PortalApprovalParts.tsx');
+    const viewCode = fs.readFileSync(view, 'utf8');
+    assert.ok(code.includes(`from './${path.basename(view, '.tsx')}'`), `${path.basename(f)} → ${path.basename(view)}`);
+    assert.ok(!/\b(FloatingDeviceSwitch|ScreenToggle|PageTabs|screenLabelOf)\b[^;]*from\s+['"][^'"]*DesignStudioPage['"]/.test(viewCode), path.basename(view));
+    assert.ok(/from\s+['"][^'"]*DesignControls['"]/.test(viewCode), path.basename(view));
   }
 });
 

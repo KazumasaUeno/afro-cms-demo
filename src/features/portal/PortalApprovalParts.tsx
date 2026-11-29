@@ -1,5 +1,5 @@
-import { Box, Button, Collapse, Dialog, DialogActions, DialogContent, DialogTitle, Stack, Typography } from '@mui/material';
-import { BadgeCheck, Lock, Network, Sparkles } from 'lucide-react';
+import { Box, Button, ButtonBase, Collapse, Dialog, DialogActions, DialogContent, DialogTitle, Stack, Typography } from '@mui/material';
+import { BadgeCheck, Check, ExternalLink, Lock, Maximize2, Network, Sparkles } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { StatusPill, Surface } from '@/components/ui';
 import { formatDate, formatDateTime } from '@/services/time';
@@ -9,7 +9,9 @@ import { AREAS } from '@/components/layout/nav';
 import { sitemapCreated } from '@/data/sitemap';
 import { SitemapViewer } from '@/features/sitemap/SitemapViewer';
 import { SitemapDevCommentView } from '@/features/sitemap/DevCommentView';
-import type { SitemapState } from '@/types';
+import { PageTabs, screenLabelOf } from '@/features/design/DesignControls';
+import type { DesignContext } from '@/shared/ai/designRules';
+import type { DesignId, SitemapState } from '@/types';
 import type { ApprovalKey, ApprovalStep } from './portalSteps';
 
 /**
@@ -146,6 +148,88 @@ export function SitemapApprovalSection({ step, sitemap, action, keepWhenLocked, 
           {sitemap.devComment?.text && <Box sx={{ mt: 2 }}><SitemapDevCommentView comment={sitemap.devComment} /></Box>}
         </>
       )}
+    </StepCard>
+  );
+}
+
+/** トップデザインの区画の 1 案（frame は案の見本。demo は DeviceFrame、live は版から描く DeviceFrameView） */
+export interface DesignApprovalVariant { id: DesignId; label: string; name: string; tagline: string; frame: ReactNode }
+
+/**
+ * トップデザインの節目（ページタブ → 3 案の radiogroup → 全画面表示のボタン → 「案を 1 つ選ぶと承認できます」）。
+ * PortalApprovalsPage.tsx の「4. トップデザイン」の区画をそのまま分けた（LIVE_DESIGN_IMPL_PLAN U4: live のお客様ポータルが同じ部品を使う。props だけ・DemoStore を読まない）。
+ * pagesCtx: ページタブの中身（ページの名前）。selected: 選んでいる案（null＝未選択）。locked: 承認済み（選んだ案以外を押せない）。
+ * notice・keepWhenLocked・approvedLabel は live だけ（版番号・内容が変わった・サイトマップを調整中・前回承認版・代理の表記）。渡さなければ demo と同じ。
+ * 文字列（案の名前・説明）はテキストとして描画する（HTML として解釈しない。DS-13）
+ */
+export function DesignApprovalSection({
+  step, action, pagesCtx, screen, onScreen, variants, selected, locked, onSelect, fullscreen, previewHref, notice, keepWhenLocked, approvedLabel,
+}: {
+  step: ApprovalStep; action?: ReactNode; pagesCtx: DesignContext; screen: number; onScreen: (n: number) => void;
+  variants: DesignApprovalVariant[]; selected: DesignId | null; locked: boolean; onSelect: (id: DesignId) => void;
+  fullscreen: { label: string; name: string }; previewHref: string; notice?: ReactNode; keepWhenLocked?: boolean; approvedLabel?: string;
+}) {
+  return (
+    <StepCard step={step} action={action} {...(keepWhenLocked !== undefined ? { keepWhenLocked } : {})} {...(approvedLabel !== undefined ? { approvedLabel } : {})}>
+      {notice}
+      {/* 1. 先にページを選ぶ（2026-11-17 会議: 左上から見るので最初に置く）→ 2. そのページで案を比べる */}
+      {pagesCtx.pages.length > 0 && (
+        <Box sx={{ mb: 2 }}>
+          <PageTabs ctx={pagesCtx} value={screen} onChange={onScreen} heading="1. ページを選ぶ" />
+        </Box>
+      )}
+      <Typography variant="overline" component="p" sx={{ color: AREA.color, mb: 1 }}>
+        {pagesCtx.pages.length > 0 ? '2. ' : ''}「{screenLabelOf(pagesCtx, screen)}」のデザイン案を比べて選ぶ
+      </Typography>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: `repeat(${variants.length}, minmax(0,1fr))` }, gap: 1.5 }} role="radiogroup" aria-label="採用するデザイン">
+        {variants.map((v) => {
+          const isSelected = selected === v.id;
+          return (
+            <ButtonBase
+              key={v.id}
+              role="radio"
+              aria-checked={isSelected}
+              disabled={locked && !isSelected}
+              onClick={() => { if (locked) return; onSelect(v.id); }}
+              sx={{
+                display: 'block', textAlign: 'left', p: 1, borderRadius: 3, minWidth: 0,
+                border: `2px solid ${isSelected ? AREA.color : tokens.color.border}`,
+                '&.Mui-disabled': { opacity: 0.5 },
+              }}
+            >
+              <Box sx={{ position: 'relative', borderRadius: '10px', overflow: 'hidden', bgcolor: tokens.color.bgSubtle }}>
+                {v.frame}
+                {isSelected && (
+                  <Box sx={{ position: 'absolute', top: 8, right: 8, width: 24, height: 24, borderRadius: '50%', bgcolor: AREA.color, color: tokens.color.onSuccess, display: 'grid', placeItems: 'center' }}>
+                    <Check size={14} strokeWidth={3} />
+                  </Box>
+                )}
+              </Box>
+              <Typography variant="overline" sx={{ display: 'block', mt: 1, color: AREA.color }}>{v.label}</Typography>
+              <Typography variant="body2" sx={{ fontWeight: 650 }}>{v.name}</Typography>
+              <Typography variant="caption">{v.tagline}</Typography>
+            </ButtonBase>
+          );
+        })}
+      </Box>
+      {/* 全画面表示はカードの中に隠さず、1 つのボタンにする。何が開くか（案・ページ）をボタンに書く（2026-11-17 会議）。
+          案を選ぶ前は Design A を開く（開いた先で案・ページ・端末を切り替えられる） */}
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ xs: 'stretch', sm: 'center' }} sx={{ mt: 2 }}>
+        <Button
+          component="a"
+          href={previewHref}
+          target="_blank"
+          rel="noopener"
+          variant="outlined"
+          startIcon={<Maximize2 size={16} />}
+          endIcon={<ExternalLink size={14} />}
+          sx={{ justifyContent: 'flex-start', textAlign: 'left' }}
+        >
+          {fullscreen.label}「{fullscreen.name}」の{screenLabelOf(pagesCtx, screen)}を新しいタブで全画面表示
+        </Button>
+        <Typography variant="caption">{selected ? '選んだ案・ページを開きます。' : '案を選ぶと、その案を開きます。'}開いた先ではページ・端末を切り替えられます。</Typography>
+      </Stack>
+      {!selected && <Typography variant="caption" sx={{ display: 'block', mt: 1.5 }}>案を 1 つ選ぶと承認できます。</Typography>}
     </StepCard>
   );
 }
