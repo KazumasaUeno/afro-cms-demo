@@ -2,7 +2,7 @@
 
 | Version / Status | 規模・リスク | 要件（正） | 最終更新 |
 |---|---|---|---|
-| 0.1 / DRAFT（Data Design Review 前。判定は lead-architect） | XL（外部 AI 送信・Rules・承認の証跡・継続費用・AI 出力の表示） | [`LIVE_DESIGN_PLAN.md`](LIVE_DESIGN_PLAN.md)（REQ-LIVE-DESIGN-01・§19 ユーザー決定 2026-11-29） | 2026-11-29 data-backend-architect |
+| 0.2 / r3（2026-11-29 lead-architect: G1 不合格 → fallback ③。**デザインのクライアント発の書き込みはすべて callable**。§1.2 E-1・E-6・§3・§4） | XL（外部 AI 送信・Rules・承認の証跡・継続費用・AI 出力の表示） | [`LIVE_DESIGN_PLAN.md`](LIVE_DESIGN_PLAN.md)（REQ-LIVE-DESIGN-01・§19 ユーザー決定 2026-11-29） | 2026-11-29 data-backend-architect |
 
 > 設計資料のみ。Rules の式・callable・テストの実体は database-engineer / backend-engineer。画面は demo と同一（範囲外）。
 > 型は**サイトマップ**（[`LIVE_SITEMAP_DATA.md`](LIVE_SITEMAP_DATA.md)。以下 SMD）。**違う点は §1.2 の E-1〜E-7**。AI の中身は [`LIVE_DESIGN_AI.md`](LIVE_DESIGN_AI.md)。
@@ -61,12 +61,12 @@
 
 | # | 内容 | 理由 |
 |---|---|---|
-| **E-1** | **回答の保存は Rules**（クライアントの `update`。スケジュール internal と同じ `editSeq+1`）。版の作成（submit）・AI 結果は callable／worker（Admin SDK）、状態だけの遷移（取り下げ・承認・代理・やり直し）は Rules（SMD D-1・D-2 と同じ） | 6 問・文字数・状態ゲートだけで、見積 §4.1 は約 200〜300 式（上限 1,000）。サイトマップのように O(n²) の検査が無い。callable を 1 本減らせる（コールドスタートなしで自動保存が速い） |
+| **E-1** | **r3（[DECISION] lead-architect 2026-11-29。G1 不合格の fallback ③）: デザインのクライアント発の書き込みはすべて callable（Admin SDK・TX 内のスナップショットで認可。`functions/src/sitemap/*` と同じ型）**。回答の保存 `saveDesignAnswers`（サイトマップ `saveSitemapEdits` と同じ）・版の作成 `submitDesign`・状態遷移 `transitionDesign`（withdraw／approve／proxyApprove／reopen）。AI 結果は worker。Rules はデザインの書き込みを**全員拒否**（`design/*`・`designVersions/*`・approvals kind `'design'`・案件の `design` 要約）し、読み取り（DS-1・E-5）だけを持つ | G1 の実測（§4）: 回答の保存 650 式（合格線 300）・お客様の承認の projects 側 800（余裕 15%）・代理 850。projects 側の費用は**先に評価される既存 4 分岐（projUpdateOk・consultOk・schedProjOk・siteProjOk）で決まり**、順の入れ替えは禁止（Q-2・DS-20）なので ② では下がらない。認可は弱めずに callable へ移す（§3.2 の対応表）。旧 E-1（回答は Rules・遷移は Rules）は**廃止**（r2 まで） |
 | **E-2** | **規則の文言は保存しない**。submit で、サーバーが `designContextOf` 相当の共用純関数を記録から計算し、AI 文言（選んだとき）を重ねて版へ固定する | 規則の値は記録から決定的に作れる（同期の要らない複製を作らない）。スタジオの下書き表示も同じ純関数をクライアントで使う＝表示と依頼の中身が一致 |
 | **E-3** | 版文書は**案ごとに描画値を解決済み**で持つ（`variants.{id}.ctx`＝`copyFor` を畳み込んだ `DesignContext`、`variants.{id}.meta`＝`personalize` 済みの案）。描画時に規則を通さない | C-04・AC-17（承認後に色・サイト名・サイトマップを変えても同じ見た目）。templates は `ctx` を props で受ける（`DeviceFrame.tsx:31-32` の ctx。OQ-I4 で確認） |
 | **E-4** | 版文書に `templateVersion` を持つ | 見た目＝版の中身×テンプレートのコード（PLAN §6・OQ-I3）。運用は §9.3 |
 | **E-5** | お客様が読める版は **依頼中の版と承認済みの版だけ**（取り下げた版は読めない） | AC-02。サイトマップ（全版を get 可 `firestore.rules:527`）より狭い |
-| **E-6** | 承認の Rules に**サイトマップの前提**: `p.sitemap.status == 'approved' && p.sitemap.approvedRevision == design.sitemapRevision`。取り下げ・やり直しには掛けない | C-03・X-7・AC-15。案件文書の値なので追加の get なし。サイトマップ側の Rules は変えない（OQ-S8） |
+| **E-6** | 承認（本人・代理）の **callable `transitionDesign` が TX 内の案件スナップショットで**サイトマップの前提を検査: `p.sitemap.status == 'approved' && p.sitemap.approvedRevision == p.design.sitemapRevision`（違えば `failed-precondition: sitemap-not-approved`／`sitemap-version-mismatch`）。取り下げ・やり直しには掛けない（r3。r2 までは Rules） | C-03・X-7・AC-15。案件文書の値なので追加の読み取りなし。サイトマップ側の Rules・callable は変えない（OQ-S8） |
 | **E-7** | submit の入力で **文言の出所を明示**（`copy: 'ai' \| 'rule'`）。`'ai'` は AI 文言の前提（サイトマップ版・要件定義の版・回答の連番）が今と同じときだけ通す | AI 文言の前提が古いとき黙って規則へ落とさない（AiBadge の虚偽表示 C-02 を防ぎ、無音の切り替えを作らない） |
 
 ---
@@ -77,7 +77,7 @@
 
 | Field | Type | 書く経路 | 制約 |
 |---|---|---|---|
-| status | `'draft'\|'requested'\|'approved'`（キー無し＝none） | submit: callable ／ withdraw・approve・reopen: Rules | §5 の遷移だけ |
+| status | `'draft'\|'requested'\|'approved'`（キー無し＝none） | submit: `submitDesign` ／ withdraw・approve・proxyApprove・reopen: `transitionDesign`（すべて Admin SDK。**クライアントは書けない**＝Rules の既存分岐の `hasOnly` に `design` が無い） | §5 の遷移だけ |
 | revision | int | submit で +1（初回 1。≦50） | 版・承認記録の ID の世代 |
 | requestedAt | ts | submit | — |
 | contentHash | string（hex 64） | submit | `== designVersions/r{revision}.contentHash` |
@@ -86,20 +86,21 @@
 | approvedVia | `'proxy'` | 代理だけ | 本人の承認では持たない |
 | **selected** | `'minimal'\|'creative'\|'premium'` | approve | `== 承認記録.variant`・版の `offered` の中 |
 
-- **none → requested は submit が要約を作る**（サイトマップのような「作成」の段が無い。回答の保存は要約を作らない＝E-1 で案件文書に触れない）
+- **none → requested は submit が要約を作る**（サイトマップのような「作成」の段が無い。回答の保存 `saveDesignAnswers` は要約を作らない＝案件文書に触れない）
+- 要約を書くのは Admin SDK だけ。段 0 の `validProject` は `design` キー（map）を受け入れたまま（基本情報・アーカイブ・アサインの編集が `design` を持つ案件でも通る＝AC-31）
 - やり直し（reopen）は status だけ draft へ。`approvedRevision`・`selected` は残す（前回承認の版を「調整中」の下でお客様に出すため）。次の approve で上書き
 - 「承認後にサイトマップが変わった」（X-8・AC-16）は**保存しない**: 画面が `design.status=='approved' && (sitemap.status!='approved' || sitemap.approvedRevision != design.sitemapRevision)` で判定（派生値。複製を作らない）
 
 ### 2.2 `projects/{pid}/design/requirements`（デザイン要件定義。admin・担当だけ。お客様不可）
 
-| Field | Type | 制約（Rules。§4） |
+| Field | Type | 制約（r3: **`saveDesignAnswers` が TX 内で検査・決定**。クライアントは書けない） |
 |---|---|---|
 | schemaVersion | int | 1 |
-| answers | map | キーは 6 問だけ。text（q-image・q-brand・q-design-media）1〜120・longtext（q-design-dislike・q-design-ref・q-design-sp）1〜600（`ansText`＋既存の正規表現）。空にする＝キーを消す |
-| answerMeta | map `{qid: {at, byUid}}` | `keys().hasOnly(answers.keys())`。**今回変えた質問**は `{at: request.time, byUid: auth.uid}` |
-| editSeq | int | 作成 0、保存ごとに +1（X-5） |
-| savedByName | string | `accounts/{uid}.name` と一致（スケジュール `validInternal` と同じ） |
-| updatedAt / updatedBy | ts / uid | `stamped()` |
+| answers | map | キーは 6 問だけ。text（q-image・q-brand・q-design-media）1〜120・longtext（q-design-dislike・q-design-ref・q-design-sp）1〜600。文字の規則は要件定義書の Rules（`reMaxText`・`reMaxLongtext`）と同じ判定＋制御文字・向き制御（`reNoteControl` と同じ範囲）を拒否。**共用の純関数 `validateDesignAnswers`（`src/shared/ai/designAnswers.ts`）**。空にする＝キーを消す（空文字は拒否） |
+| answerMeta | map `{qid: {at, byUid}}` | **サーバーが決める**: 保存前の answers と比べて変わった質問だけ `{at: TX の時刻, byUid: caller.uid}`、消した質問は meta も消す。キーは常に `answers` のキーと同じ |
+| editSeq | int | 文書なし＝0。保存ごとに +1（入力 `baseEditSeq` が今の値と違えば `aborted: conflict`。X-5） |
+| savedByName | string | **サーバーが `accounts/{uid}.name` を書く**（入力で受け取らない） |
+| updatedAt / updatedBy | ts / uid | サーバー |
 
 - `owner: 'client'`（`designRequirements.ts:13-18`）は使わない（C-09）。A がそろったかは**サーバーが submit・AI 依頼の TX でこの文書から判定**（`designBlockers` と同じ規則の共用関数。クライアント申告を使わない）
 
@@ -140,14 +141,16 @@
 
 | action | 経路 | 追加の項目 | 照合 |
 |---|---|---|---|
-| submit | callable | `contentHash`・`copySource`・`sitemapRevision` | 同じ TX で版文書と要約 |
-| withdraw | Rules | `note`（必須 1〜200。`schedNoteOk`） | 要約 requested → draft |
-| approve（本人） | Rules | `contentHash`・**`variant`** | `contentHash == get(designVersions/r{rev}).contentHash`・`variant in 同文書.offered`・`variant == 要約.selected`・side client・proxy なし・E-6 |
-| approve（代理） | Rules | 同上＋`proxy:true`・`note`・`actorRole:'admin'` | 同上＋`approvedVia:'proxy'` |
-| reopen | Rules | `note`（必須） | 要約 approved → draft |
+| submit | `submitDesign` | `contentHash`・`copySource`・`sitemapRevision` | 同じ TX で版文書と要約 |
+| withdraw | `transitionDesign` | `note`（必須 1〜200。`schedNoteOk` と同じ判定） | 要約 requested → draft |
+| approve（本人） | `transitionDesign` | `contentHash`・**`variant`** | TX で読んだ版 `r{rev}` の `contentHash` と入力・要約の 3 者一致・`variant in 版.offered`・要約 `selected = variant` をサーバーが書く・side `'client'`（caller が案件のお客様のときだけ）・proxy なし・E-6 |
+| approve（代理） | `transitionDesign`（action `proxyApprove`） | 同上＋`proxy:true`・`note`・`actorRole:'admin'`（サーバーが付ける） | 同上＋要約 `approvedVia:'proxy'` |
+| reopen | `transitionDesign` | `note`（必須） | 要約 approved → draft |
+
+- actor*（uid・名前・メール・役割）・`side`・`at` は**サーバーがトークンと `accounts` から決める**（入力で受け取らない）
 
 - **ID が冪等キー**（AC-13）。次に同じ操作をする場面（取り下げ後・やり直し後の再依頼）は必ず revision が上がる → 世代は revision で足りる（SMD §2.4 と同じ）
-- `apprCreateOk` に `: k == 'design' ? dsgnApprOk(pid, aid, a)` を**後ろに足すだけ**。`dsgnApprOk` は submit を常に拒否。関数名は既存の変異テストのアンカーと重ねない（`dsgn*`）
+- Rules の `apprCreateOk` は段 0 の行 `: k == 'design' ? false` を**そのまま残す**（r3。`dsgnApprOk` は作らない）。書くのは Admin SDK だけ。読み取りは既存の `canRead(pid)`（お客様も履歴で note を読む＝「この理由はお客様に見えます」）
 
 ### 2.6 `projects/{pid}/aiDrafts/design`（Rules は既存の `aiDrafts/{did}` のまま）
 
@@ -165,6 +168,8 @@
 
 | 関数 | 入力 | TX で読む | TX で書く | 主な拒否 |
 |---|---|---|---|---|
+| **`saveDesignAnswers`**（r3） | `{projectId, baseEditSeq:int, answers:{qid: string}}`（strictInput。answers は丸ごと置換） | accounts・案件・`design/requirements` | `design/requirements`（answers・answerMeta（変えた質問だけ）・editSeq+1・savedByName・updatedAt/By） | 未ログイン・role none・お客様・担当外の開発者 → `permission-denied`・archived・要約 status ∉ {none, draft}（`state`）・`baseEditSeq ≠ editSeq` → `aborted: conflict`・未知の qid／文字数・空文字・制御文字・向き制御 → `invalid-argument {field:'answers', count}`。要件定義書の状態は問わない（r2 と同じ）。AI 実行中は止めない（worker が editSeq で反映を止める） |
+| **`transitionDesign`**（r3） | `{projectId, action:'withdraw'\|'reopen'\|'approve'\|'proxyApprove', revision:int, contentHash?, variant?, note?}`（action ごとの strictInput。approve＝`contentHash`・`variant` 必須・note 不可／proxyApprove＝`contentHash`・`variant`・`note` 必須／withdraw・reopen＝`note` 必須・他不可） | accounts・案件・`designVersions/r{revision}`（approve 系）・`approvals/design-r{revision}-{action}` | 案件の要約（§2.1 の差分だけ）・承認記録 `create()`（§2.5） | 認可（§3.2）・archived・`requirements.status ≠ approved`・`revision ≠ 要約.revision` → `aborted: conflict`・状態（withdraw: requested だけ／approve 系: requested だけ／reopen: approved だけ）・hash 不一致 → `aborted: conflict`・`variant ∉ offered` → `invalid-argument`・E-6・note の文字（1〜200・制御／向き制御）。**同じ ID の記録が既にある**: 同じ内容（action・revision・hash・variant・actor）なら成功＋WARN `design.transition.duplicate {projectId, revision, action}`、違えば `aborted: conflict` |
 | `submitDesign` | `{projectId, expectRevision, baseAnswersSeq, copy:'ai'\|'rule'}` | accounts・案件・`design/requirements`・`design/internal`・`aiDrafts/design`・`approvals/{requirements.approvalId}`・`sitemapVersions/r{sitemap.approvedRevision}` | 版 r{N+1}（`create`）・承認 submit（`create`）・要約（requested・revision・requestedAt・contentHash・sitemapRevision） | archived・要件定義書 ≠ approved・**サイトマップ ≠ approved**・サイトマップ版が無い／ハッシュ不一致・status ∉ {none, draft}・AI 実行中・A 未完（`details.count`）・`baseAnswersSeq ≠ editSeq` / `expectRevision ≠ revision` → `aborted: conflict`・`copy:'ai'` で aiCopy 無し／basis ≠ 今 → `failed-precondition: ai-copy-stale`・N > 50 |
 | `requestDesignCopy` | `{projectId, requestId(UUID v4), regenerate?, replaceCopy?, confirmReplace?}` | 案件・accounts・`design/*`・`aiDrafts/design`・aiUsage・承認の写し・サイトマップ版 | `aiDrafts/design`（job・quota）・aiUsage | `AI_DESIGN_MODE`・allowlist・前提（submit と同じ＋status ∈ {none,draft}）・A 未完・実行中・aiCopy があるのに `replaceCopy`/`confirmReplace` 無し・上限（`requestSitemapDraft` と同じ順序 `sitemapRequest.ts:82-168`） |
 | `generateDesignCopyTask`（onTaskDispatched） | `{projectId, requestId}` | 同上 | 成功の TX（fencing）: `aiDrafts/design`（generated・usage・job idle）・`design/internal`（aiCopy・basis）・aiUsage（費用） | job が自分でない・lease 切れ・前提（サイトマップ版・要件定義の版・status・archived）が job と違う → 捨てる＋返金。**回答の `editSeq` が job と違う → generated は残し internal は変えない（`applied:false`。'kept'）** |
@@ -172,51 +177,78 @@
 - **submit の冪等**: 2 回目（要約 requested・`revision == expectRevision+1`・回答の editSeq 同じ・再計算したハッシュが版と同じ）は同じ結果を返し **WARN `design.submit.duplicate {projectId, revision}`**（無音にしない。`submit.ts:66-73` の型）
 - 版の中身はサーバーが記録から組む（E-2）。**クライアントから本文・色・ページを受け取らない**（AC-20 と同じ原則を submit にも）
 - 外部 API（Anthropic）は TX の外（worker の処理中）。TX の後に enqueue、enqueue 失敗は返金して `unavailable`（`sitemapRequest.ts:184-197`）
+- 共通（4 本）: `callableOpts`（App Check・CORS）は `functions/src/sitemap/index.ts:13` と同じ。`resolveCaller`（`functions/src/ai/authz.ts:25`）で役割を決め、**案件・accounts は TX の中で読み直して判定**（担当解除・アーカイブ・お客様の案件の付け替えが TX と交差しても古い値で通さない）。`authz.ts` は変えない（お客様の判定 `assertProjectClient` は `functions/src/design/common.ts` に置く）。ログと details は種別だけ（DS-22）
 
-### 3.2 Rules（クライアントが書く分）。実装は database-engineer
+### 3.2 Rules から callable へ移した検査（r3。認可を弱めない対応表。各行に名前つきテスト＝IMPL §4 U-F1）
+
+| r2 で Rules にあった検査 | r3 の置き場（TX 内） | テスト名（`tests/functions/design-*.test.mjs`） |
+|---|---|---|
+| 担当（admin・アサインされた開発者だけ。お客様・担当外・協力会社は不可） | save・withdraw・reopen: `assertCanEdit`（`authz.ts:54`） | `authz matrix save/withdraw/reopen (DT-01/DT-02)` |
+| お客様本人（`clientOf(pid)` = role client かつ `accounts.projectId == pid`） | approve: `assertProjectClient`（accounts を TX で読む） | `authz matrix approve: other project client / developer / admin denied` |
+| 代理は admin だけ・`actorRole:'admin'`・`proxy:true`・`approvedVia:'proxy'` | proxyApprove: role admin（担当外の admin も可＝既存の代理と同じ） | `proxyApprove by developer/client denied`・`proxy fields forced by server` |
+| 代理の note（1〜200・`reNoteControl` の範囲を拒否） | proxyApprove・withdraw・reopen | `note empty/201/C0/U+202E rejected` |
+| archived（事前事後） | 全 action・save（TX の案件。TX の書き込みは archived を変えない＝事後も同じ） | `archived blocks save/transition` |
+| E-6 サイトマップの前提 | approve・proxyApprove | `E-6 sitemap draft / revision mismatch rejected` |
+| `contentHash == 版.contentHash == 要約.contentHash`・revision の一致 | approve・proxyApprove | `stale hash/revision → conflict (X-6)` |
+| `variant in 版.offered`・`selected == variant` | approve・proxyApprove（selected はサーバーが書く） | `variant not offered / missing rejected`・`selected written from variant` |
+| 要約の差分の allowlist（7 キー・取り下げ／やり直しは status だけ） | 全 action（サーバーが書くキーを定数で持つ） | `summary diff allowlist per action` |
+| kind・ID 接頭辞（`design-r{N}-{action}`）・submit をクライアントから作れない | ID はサーバーが組む。Rules は kind design を全拒否のまま | `client cannot create kind design (rules)`・`id built by server` |
+| editSeq（+1・競合） | save | `baseEditSeq stale → conflict`・`2 tabs: later save conflict` |
+| answerMeta の `{at, byUid}`・`hasOnly(answers.keys())` | save（サーバーが決める） | `answerMeta set only for changed qids, byUid = caller`・`removed qid drops meta` |
+| savedByName == accounts.name | save（サーバーが書く） | `savedByName from accounts, input ignored/rejected` |
+| 6 問・文字数・制御文字・向き制御 | save（`validateDesignAnswers`） | `answers 121/601/empty/C0/U+202E/unknown qid rejected`・`validator same outcomes as requirements Rules table` |
+| 回答の保存中ゲート（none・draft だけ） | save | `save in requested/approved rejected (AC-08/AC-12)` |
+| 二重承認（同じ ID）= 1 件 | 全 action（`create()` と既存記録の照合） | `duplicate approve → one record + WARN` |
+
+
+### 3.3 Rules（r3: 読み取りだけ。デザインの書き込みはクライアント全員拒否）。実装は database-engineer
 
 | パス | get / list | create / update / delete |
 |---|---|---|
-| `design/{sid}` | `sid in ['requirements','internal'] && (isAdmin() \|\| assigned(pid))` | requirements: create/update は `dsgnReqOk`（§4.1）。internal: すべて false。delete false |
-| `designVersions/{vid}` | get: admin・担当・お客様（E-5 の式）／ list: admin・担当 | すべて false |
-| `projects/{pid}`（分岐 `dsgnProjOk`。`siteProjOk` の**後ろ**） | — | afro: requested→draft（withdraw の existsAfter）／approved→draft（reopen）、差分 `[status]` だけ ／ 本人・代理: 7 キー（6 キー＋`selected`）＋相互照合＋E-6。すべて `requirements.status=='approved'`・事前事後 `archived==false` |
-| `approvals`（`dsgnApprOk`） | 既存 | withdraw・reopen（afro・note 必須）／ approve 本人・代理（`contentHash`＋`variant`）。**submit は拒否** |
+| `design/{sid}` | `sid in ['requirements','internal'] && (isAdmin() \|\| assigned(pid))`（お客様は不可＝DS-1） | **すべて false**（段 0 のまま。書くのは `saveDesignAnswers`・worker） |
+| `designVersions/{vid}` | get: admin・担当・お客様（E-5 の式）／ list: admin・担当 | **すべて false**（書くのは `submitDesign` の `create()` だけ） |
+| `projects/{pid}` の `design` 要約 | 既存の案件の読み取り | **どの分岐も変えない**（`dsgnProjOk` は作らない）。段 0 の `validProject` は `design` キー（map）を受け入れ、既存分岐の `ch.hasOnly` に `design` が無い＝クライアントは要約を変えられない |
+| `approvals`（kind `'design'`） | 既存（`canRead(pid)`） | **段 0 の `: k == 'design' ? false` を残す** |
 
-- 回答の保存中ゲート: `!p.keys().hasAny(['design']) || p.design.status == 'draft'`（none と draft だけ。requested・approved は拒否＝AC-08・AC-12）。AI 実行中は止めない（worker が editSeq で反映を止める）
+- 段 1 の Rules の差分は **`design/{sid}`・`designVersions/{vid}` の `allow read` の 2 か所だけ**（r2 の `dsgnReqOk`・`dsgnProjOk`・`dsgnApprOk` と `<GENERATED:design>` は作らない）。projects 側の評価の費用は増えない
 
 ---
 
-## 4. Rules の式の見積（G1。[INFERENCE]・計測ではない）
+## 4. Rules の式（G1）— r2 の見積・実測と r3 の判断
 
-### 4.1 回答の保存（`dsgnReqOk`）
+### 4.1 実測（[FACT] 2026-11-29。U1-1 の下書き a0f706c・ブランチ `feat/live-design-u11`・`npm run test:rules`（1283/1288）の `[measure] G1-design` 行。方法は `adminRights.test.mjs` TEST-09（pad10＝約 50 式を何個足せるか）。上限 1,000 式）
 
-| 検査 | 式 |
-|---|---|
-| 役割・担当・`proj(pid)` の get・archived・要件定義書不問・design の状態 | 約 25 |
-| `stamped()`・`editSeq == b.editSeq+1`（create は 0）・`savedByName == acc.name`・`keys().hasOnly` / `hasAll` | 約 20 |
-| answers: `hasOnly` 6 キー＋6 問 ×（`!(k in a) \|\| ansText(v, re)` ≒ 5〜8） | 約 35〜55 |
-| answerMeta: `hasOnly(answers.keys())`＋変えた質問ごとの `{at, byUid}` の一致（diff の affectedKeys で 6 問ぶん） | 約 40〜70 |
-| **合計** | **約 120〜170（上限 1,000 の 12〜17%）**。正規表現の評価が重い場合を見て **≦ 300** を合格線 |
+| 経路 | r2 の見積 [INFERENCE] | 実測の消費 | 余裕 | 合格線 | 判定 |
+|---|---|---|---|---|---|
+| 回答の保存（`design/requirements`: `dsgnReqOk`） | 120〜170 | **約 650**（pad10 6 個） | 30% | ≦ 300 | **不合格** |
+| お客様の承認（projects: `dsgnProjOk`） | 約 700 | **約 800**（pad10 3 個） | **15%** | ≦ 800・余裕 20% | **不合格**（余裕） |
+| お客様の承認（approvals: `dsgnApprOk`） | 約 400 | 約 400（11 個） | 55% | 同上 | 合格 |
+| 代理承認（projects） | 約 750 | **約 850**（2 個） | **10%** | 同上 | **不合格** |
+| 代理承認（approvals） | 約 450 | 約 450（10 個） | 50% | 同上 | 合格 |
+| 取り下げ（projects ／ approvals） | 約 650 ／ 300 | 約 750 ／ 350 | 20% ／ 60% | 同上 | 合格（境界） |
+| やり直し（projects ／ approvals） | 約 650 ／ 300 | 約 750 ／ 300 | 20% ／ 65% | 同上 | 合格（境界） |
 
-根拠: スケジュール internal の更新（marks 5 行・assignees 6 行）が上限内で動いている（`firestore.rules:726-738`）。要件定義の validAnswers（20 問）が案件作成のバッチで通っている（`firestore.rules:88-110`）。
+- `exists` の残りはどの経路も 6 以上（参照の上限は問題ではない）
+- 見積が外れた理由 [INFERENCE: 実測と分岐の並びから]: projects の update は**先に評価される既存 4 分岐（projUpdateOk・consultOk・schedProjOk・siteProjOk）が落ちるまでの式**が費用の大半で、デザインの分岐の中身ではない。回答の保存は `ansText` の正規表現と answerMeta の diff の評価が見積より重い
 
-### 4.2 状態遷移（`dsgnProjOk`・`dsgnApprOk`）
+### 4.2 判断（[DECISION] lead-architect 2026-11-29。IMPL Q-2 の止める規則どおり）
 
-サイトマップの実測（SMD §12.1: 本人承認 650/350・代理 700/400・取り下げ 600/300・再計画 650/300）に、`variant` の 3 式・`selected` の 2 式・E-6 の 2 式を足す。案件の update は既存 4 分岐（projUpdateOk・consultOk・schedProjOk・siteProjOk）を評価して落ちた後に評価されるため、**代理承認の projects 側が最も重く 約 750 式（余裕 約 25% → 20% に近い）** [INFERENCE]。
-
-- **合格線**（SMD と同じ）: ≦ 800 式・余裕 20% 以上・参照の余裕あり。G1 を `tests/rules/adminRights.test.mjs` の TEST-09 と同じ方法で記録する
-- 超えたときの fallback（順に）: ① 分岐の評価順で design を先頭近くへ置くのは**しない**（既存の経路の式数とアンカーを変える）→ ② `variant in offered` を `variant in ['minimal','creative','premium']`（定数）にして版文書の参照を hash だけにする（同じ文書なので get は 1 回のまま。式だけ減る）→ ③ 承認を callable 化（お客様の承認を本人トークンの書き込みとして残す流儀が崩れるので lead-architect 判断）
+- fallback ①（分岐の順の入れ替え）は禁止（Q-2・DS-20）。**② は projects 側を下げられない**（定数比較で減るのは approvals 側の式。projects 側の費用は既存 4 分岐で決まる）→ **③ を採る**
+- ③ の範囲は**承認だけでなく、デザインのクライアント発の書き込みすべて**（回答の保存も 650 で不合格のため）: `saveDesignAnswers`・`submitDesign`・`transitionDesign`（§3.1）。Rules は書き込みを全拒否し読み取りだけ（§3.3）
+- 認可は弱めない: r2 の Rules の検査は全部 callable の TX へ移し、行ごとに名前つきテスト（§3.2）
+- r3 の Rules は projects・approvals の分岐を足さないので、**既存の TEST-09 PATHS（スケジュール 8・サイトマップ 4）の k が段 0 から変わらないこと**を再計測して記録する（IMPL §5）。デザインの G1 の行は「書き込み経路なし」と記録する
+- 失ったもの: お客様の承認が「本人のトークンで Rules を通った書き込み」ではなくなる。代わりに callable が本人のトークン（`resolveCaller`）と TX 内の accounts で本人を確認し、actor* と side をサーバーが付ける（サイトマップの `submitSitemap` と同じ証跡の作り方）
 
 ## 5. 遷移と TX 境界
 
 | 遷移 | 経路 | 書く文書（1 TX） | Write | 途中失敗 |
 |---|---|---|---|---|
-| 回答の保存（none/draft） | Rules（client update） | `design/requirements` | 1 | 競合は Rules の editSeq で拒否 → 「他の人が変更しました。最新を読み込みました」（X-5） |
+| 回答の保存（none/draft） | `saveDesignAnswers` | `design/requirements` | 1 | 競合は TX 内の editSeq で `aborted: conflict` → 「他の人が変更しました。最新を読み込みました」（X-5） |
 | AI 文言（none/draft） | worker の成功 TX | aiDrafts・internal・aiUsage | 3 | 失敗なら何も置かず `lastError`（X-1）。既存の aiCopy は残る（AC-27） |
 | none/draft → requested | callable | 版・承認 submit・案件 | 3 | `create()` が既存で失敗 → 全体失敗（重複版を作らない） |
-| requested → draft | Rules（client TX） | 案件・承認 withdraw | 2 | 相互の existsAfter |
-| requested → approved | Rules（client TX） | 案件・承認 approve | 2 | 取り下げとは事前 requested の取り合いで一方だけ。古い画面は hash・revision で拒否（X-6） |
-| approved → draft | Rules（client TX） | 案件・承認 reopen | 2 | 回答・aiCopy はそのまま（編集を再開できる） |
+| requested → draft | `transitionDesign` withdraw | 案件・承認 withdraw | 2 | 1 TX（要約と記録を同時に。片方だけ書かれない） |
+| requested → approved | `transitionDesign` approve／proxyApprove | 案件・承認 approve | 2 | 取り下げとは TX 内の status（requested）の取り合いで一方だけ（Firestore の TX の再試行で後の方が `state`）。古い画面は hash・revision で拒否（X-6） |
+| approved → draft | `transitionDesign` reopen | 案件・承認 reopen | 2 | 回答・aiCopy はそのまま（編集を再開できる） |
 
 **サイトマップの再計画との関係（C-03）**
 
@@ -230,15 +262,16 @@
 | 画面・操作 | 読む | Read | Write |
 |---|---|---|---|
 | デザイン要件定義（P-1） | `design/requirements`（リスナー 1）＋案件（既存の購読） | 1＋変更ごと 1 | — |
-| 回答の保存 1 回（1 秒以上まとめる） | Rules の get: accounts・案件 | 2 | 1 |
+| 回答の保存 1 回（1 秒以上まとめる） | callable の TX: accounts・案件・`design/requirements`（＋`resolveCaller` の accounts 1） | 4 | 1 |
 | デザインスタジオ（P-2） | `design/requirements`・`design/internal`・`aiDrafts/design`（リスナー 3。離脱で解除）＋`sitemapVersions/r{approvedRevision}` 1＋承認の写し 1＋依頼中・承認済みの版 1 | 6 | — |
 | AI 依頼 | callable TX 約 8 ＋ worker 約 12 | 約 20 | 4 |
 | 承認の依頼 | callable TX 7 | 7 | 3 |
 | ポータル（P-3・P-4） | 版文書 1〜2（要約の revision / approvedRevision で決める）＋案件 | 1〜2 | — |
-| お客様の承認 | TX で案件・版＋Rules の get 4 | 約 6 | 2 |
+| お客様の承認 | callable の TX: accounts 2・案件・版・承認記録 | 約 5 | 2 |
 | 一覧・ダッシュボード | `projects` の購読だけ（`design.status`） | **0** | — |
 
-- 1 案件（回答 6 問 × 数回の保存 約 50 回・AI 3 回・依頼 2 回）で Read 約 300・Write 約 70 [INFERENCE] → サイトマップ（Read 約 5,000）より 1 桁小さい。Firestore 無料枠の内
+- 1 案件（回答 6 問 × 数回の保存 約 50 回・AI 3 回・依頼 2 回）で Read 約 400・Write 約 70 [INFERENCE] → サイトマップ（Read 約 5,000）より 1 桁小さい。Firestore 無料枠の内
+- callable の呼び出し（r3）: 1 案件 約 60 回（保存 約 50・遷移 数回・依頼 2）[INFERENCE]。Functions の無料枠（200 万回/月）の内。継続費用は増えない。自動保存はコールドスタート（minInstances 0）で数秒かかりうる → サイトマップの `saveSitemapEdits` と同じ（1 秒以上まとめる・送信中は次を待つ・競合は editSeq）
 - 転送量: 版文書 最悪 25KB × 開くたび。ポータルで 2 版を開いても 50KB。Listener の総量は小さい
 
 ## 7. Index
@@ -264,7 +297,7 @@
 | 段 | 出す順 | 中身 | Rollback |
 |---|---|---|---|
 | **0** | Rules → Hosting（**専用コミット**） | Rules: `validProject` の `hasOnly` に `'design'`＋`(!has('design') \|\| d.design is map)`・`projCreateOk` の禁止に `'design'`・`design/*`・`designVersions/*` の match（全拒否）・`apprCreateOk` に `k=='design' ? false`（明示）。Hosting: `approvalKindOf` に `'design'`・履歴「トップデザイン（第 N 版）」・`keyOf` | Rules はサイトマップ段 0/1 の ruleset（今の床）へ戻せる（design のデータがまだ無い） |
-| **1** | Rules → Functions → Hosting | Rules: §3.2 の全分岐。Functions: `submitDesign`・`requestDesignCopy`・`generateDesignCopyTask`（`AI_DESIGN_MODE=internal`＋allowlist）。Hosting: 画面・`designAvailable` true（AC-30） | Hosting を段 0 へ → Functions の 3 関数を削除（または AI は mode off）→ Rules を段 0 へ。**段 0 より前へは戻さない**（`design` を持つ案件で旧 `validProject` が落ち、基本情報・アーカイブ・アサインが全件失敗。SMD §9 と同じ罠） |
+| **1** | Rules → Functions → Hosting | Rules: §3.3（読み取りの 2 か所だけ。書き込みは段 0 のまま全拒否）。Functions: `saveDesignAnswers`・`submitDesign`・`transitionDesign`・`requestDesignCopy`・`generateDesignCopyTask`（AI は IMPL §9 の読み替えで `off`）。Hosting: 画面・`designAvailable` true（AC-30） | Hosting を段 0 へ → Functions の 5 関数を削除（または AI は mode off）→ Rules を段 0 へ。**段 0 より前へは戻さない**（`design` を持つ案件で旧 `validProject` が落ち、基本情報・アーカイブ・アサインが全件失敗。SMD §9 と同じ罠） |
 | **2** | Functions | §8 の削除の対象に `'design'`・`on` の関門 | 関数を止める（消えた generated は戻らない） |
 | `on` | 設定 | 法務の記録に `AI-SCOPE: design`（N3）＋段 2＋AI §6 の評価合格 | `internal` に戻す |
 
@@ -285,13 +318,14 @@
 
 | 値 | 用途 | 安全・料金・権限・証跡 | サーバー側の正 | 偽申告テスト |
 |---|---|---|---|---|
-| 回答の本文 | 規則の文言・AI 入力 | **外部送信**（AI へ）・お客様に出る文言（sub に mood） | Rules の文字数検査のみ（中身は検証不能） | T-01 |
-| answerMeta・editSeq・savedByName | 入力者・競合 | 証跡（入力者） | Rules が `request.time`・`auth.uid`・accounts と照合 | T-01 |
+| 回答の本文 | 規則の文言・AI 入力 | **外部送信**（AI へ）・お客様に出る文言（sub に mood） | `saveDesignAnswers` の文字数・文字種の検査のみ（中身は検証不能） | T-01 |
+| baseEditSeq | 競合 | 照合だけ | 文書の editSeq（TX） | T-01 |
+| answerMeta・savedByName | 入力者 | 証跡（入力者） | **受け取らない**（サーバーが TX の時刻・caller.uid・accounts から書く。r3） | T-01 |
 | expectRevision / baseAnswersSeq | 競合・冪等 | 照合だけ | 要約の revision・回答の editSeq | T-04 |
 | `copy: 'ai'\|'rule'` | 文言の出所 | **AiBadge の真偽**（C-02） | internal.aiCopy の有無と basis の一致 | T-04 |
 | 承認の revision・contentHash | 対象の版 | 古い画面の承認を止める | 要約・版文書のハッシュ | T-02 |
 | **variant（承認の案）** | 採用した案 | **証跡**（次段の入力） | 版の `offered`・要約 `selected` と相互照合 | T-02 |
-| side / proxy / actorRole / approvedVia | 本人か代理か | 証跡 | roleOf と相互照合 | T-02 |
+| action（withdraw／approve／proxyApprove／reopen） | 本人か代理か・遷移 | 証跡 | **side・proxy・actorRole・approvedVia は受け取らない**。action と TX 内の役割・accounts から サーバーが決める（r3） | T-02 |
 | note | 取り下げ・代理・やり直しの理由 | 証跡 | 文字の検査のみ | T-02 |
 | requestId / regenerate / replaceCopy / confirmReplace | 冪等・作り直し | **料金** | job・quota は TX 内のサーバー値 | T-05 |
 | 案件の色・サイト名・ページ・要件定義の本文 | 版の中身・AI 入力 | 表示・外部送信 | **受け取らない**（サーバーが記録から読む） | T-04・T-05 |
@@ -301,22 +335,22 @@
 
 | # | 観点 |
 |---|---|
-| T-01 | Rules 回答: 6 問以外のキー・121/601 字・空文字・answerMeta の偽の at/byUid・editSeq 飛ばし・requested/approved/archived 中・担当外・お客様 → 拒否。2 タブ同時保存で後の方が拒否 |
-| T-02 | Rules 承認: offered 外の variant・variant なし・`selected ≠ variant`・hash 不一致・古い revision・proxy 付きの本人・client の submit・kind と ID 接頭辞の不一致・**サイトマップ draft 中／approvedRevision ≠ design.sitemapRevision** → 拒否。同じ版に 2 回 → 1 件 |
+| T-01 | `saveDesignAnswers`（r3）: 6 問以外のキー・121/601 字・空文字・answerMeta の偽の at/byUid・editSeq 飛ばし・requested/approved/archived 中・担当外・お客様 → 拒否。2 タブ同時保存で後の方が拒否 |
+| T-02 | `transitionDesign`（r3）: offered 外の variant・variant なし・`selected ≠ variant`・hash 不一致・古い revision・proxy 付きの本人・クライアントの直接書き込み（Rules で kind design・要約・`design/*`・`designVersions/*` 全拒否）・**サイトマップ draft 中／approvedRevision ≠ design.sitemapRevision** → 拒否。同じ版に 2 回 → 1 件 |
 | T-03 | Rules 読み取り: お客様が `design/requirements`・`design/internal`・`aiDrafts/design`・取り下げた版・他案件の版を get → 拒否。依頼中・承認済みの版は可、list は不可 |
 | T-04 | submit: 版の allowlist（mood・brandNote・answers・score 無し）・ハッシュ再計算の一致・2 回目の冪等（WARN）・A 未完・サイトマップ未承認・`copy:'ai'` の stale → 拒否。**承認後に案件の accent・siteName・サイトマップを変えても版の中身が同じ**（AC-17） |
 | T-05 | AI: LIVE_DESIGN_AI §10 |
-| T-06 | Rules 回帰: `design` を持つ案件で基本情報・アーカイブ・アサイン・相談・スケジュール・サイトマップの全操作が通る（段 0。AC-31）。既存の G1 の k が変わらない。**G1: 回答の保存・承認 4 経路の式数を記録** |
+| T-06 | Rules 回帰: `design` を持つ案件で基本情報・アーカイブ・アサイン・相談・スケジュール・サイトマップの全操作が通る（段 0。AC-31）。既存の G1 の k が変わらない。**G1（r3）: デザインの書き込み経路は Rules に無い。既存 PATHS の k が段 0 から変わらないことを記録** |
 | T-07 | 削除（段 2）: 時刻を進めて、承認済み・期限超えの design だけ generated が消える |
 
 ## 12. 実行基盤要件（platform-engineer へ）
 
 | 項目 | 内容 |
 |---|---|
-| 関数 | callable 2（`submitDesign`・`requestDesignCopy`。Secret なし・minInstances 0）＋ worker 1（`generateDesignCopyTask`。`AI_WORKER` と同じ: maxAttempts 1・maxConcurrentDispatches 2・maxInstances 2・timeout 540s・Secret `ANTHROPIC_API_KEY` はここだけ・SA `afro-cms-ai-worker@`） |
+| 関数 | callable 4（`saveDesignAnswers`・`submitDesign`・`transitionDesign`・`requestDesignCopy`。Secret なし・minInstances 0）＋ worker 1（`generateDesignCopyTask`。`AI_WORKER` と同じ: maxAttempts 1・maxConcurrentDispatches 2・maxInstances 2・timeout 540s・Secret `ANTHROPIC_API_KEY` はここだけ・SA `afro-cms-ai-worker@`） |
 | Queue | Cloud Tasks キュー 1（デザインの worker 用。タスク ID は requestId＝押下ごとの UUID）。**登録件数を Release GO の確認項目に** |
 | 権限 | callable SA: Firestore 読み書き・Cloud Tasks enqueuer。worker SA: Firestore・Secret accessor |
-| 監視 | `ai.design.request`/`ai.design.task`・`design.submit` の status・errorCode（中身・名前を出さない）。running の lease 切れ件数。月 1 の請求突合にデザインの件数を足す（件数はログの event で数える。aiUsage に項目を足さない `quota.ts:9`） |
+| 監視 | `ai.design.request`/`ai.design.task`・`design.save`・`design.submit`・`design.transition` の status・errorCode（中身・名前を出さない）。running の lease 切れ件数。月 1 の請求突合にデザインの件数を足す（件数はログの event で数える。aiUsage に項目を足さない `quota.ts:9`） |
 | 継続費用 | Firestore・Functions は無料枠の内（§6。LOW）。AI は共用枠（全体 200 回/月・$20）の内で**総額の上限は増えない**（N2） |
 
 ## 13. 作り替えの閾値・未確認
@@ -326,9 +360,9 @@
 | TH-1 | 案件あたり版が 50 に近づく／版文書が 100KB を超える（案や画面を増やす要件） | 案・画面の数を増やす要件が来たら版を案ごとの文書に分ける |
 | TH-2 | テンプレートの版が 3 つを超えて残る | (b) スクリーンショット方式へ（§9.3） |
 | TH-3 | 承認記録が 500 件に近づく | `where('kind','==',…)`＋`orderBy('at')`（複合 Index。SMD TH-3） |
-| UK-1 | §4 の式数 | INVESTIGATION REQUIRED（T-06 の G1） |
+| UK-1 | §4 の式数 | **解決**（[FACT] 実測 2026-11-29・§4.1。③ を採用＝§4.2） |
 | UK-2 | `DeviceFrame`・`previews/*` が ctx を props だけで受け取り、ストアを読まないか（E-3 の前提） | INVESTIGATION REQUIRED（OQ-I4。`DeviceFrame.tsx:31-32`） |
-| UK-3 | callable の TX（submit）とクライアントの回答保存・承認の競合 | INVESTIGATION REQUIRED（2 タブ再現。SMD UK-1 と同じ） |
+| UK-3 | submit と回答の保存・遷移の競合（r3: すべて callable の TX どうし） | INVESTIGATION REQUIRED（functions emulator で交差を作る・2 タブ再現。TX の直列化で一方だけ通る想定） |
 | LEGAL | AI 出力の保持日数・承認（採用）の効力 | LEGAL REVIEW REQUIRED（PLAN §12）。結論を出さない |
 
 ## 14. 引き渡しの未決（他担当）
@@ -348,10 +382,11 @@
 4. `quota.ts` の `QuotaScope` 追加と要件定義書・サイトマップの経路（byUid の鍵の保持）
 5. `designAvailable` の 3 か所と `approvalSteps`・`BuildFlowNavView`（AC-30）
 6. `deploy-firebase.mjs` の関門の追加（`AI_DESIGN_MODE`）
-7. `src/data/designRequirements.ts:8` のコメント「live の Rules には含めない」と `gen-rules-questions.mjs` に `validDesignAnswers` を生成させるか
+7. `src/data/designRequirements.ts:8` のコメント「live の Rules には含めない」と `gen-rules-questions.mjs` に `validDesignAnswers` を生成させるか → **r3: 生成しない**（回答の検査は callable の共用 TS。コメントはそのまま正しい）
 
 ## lead-architect 判定（2026-11-29）
 
 - E-1〜E-7 を採用する。条件: G1（代理承認の projects 側 約 750 式）は見積もりが 1000 の上限に近いため、**実装計画の最初の単位で Rules を書いて計測する**。超えるなら本書の代替案の順に落とす（計測前に他の単位を進めない）
 - E-2（ルールの文言を保存せず submit で再計算）のため、`designContextOf` の共有化（demo は re-export だけ）は影響分析で demo の SSR 一致テストを必須の回帰にする
 - 参考サイトのドメインだけの表記の除去（AI §）は採用。要件定義書・サイトマップの経路の挙動を変えないよう、デザインの送信だけに足す
+- **r3（2026-11-29）**: G1 を実測（§4.1）し、回答の保存・お客様の承認・代理承認の projects 側が不合格。② では projects 側が下がらないため **③ を採用し、範囲をデザインのクライアント発の書き込みすべてに広げる**（§1.2 E-1・E-6・§3・§4.2）。Rules は読み取りだけ。r2 の Rules の検査は §3.2 の対応表で callable へ移し、認可を弱めない
