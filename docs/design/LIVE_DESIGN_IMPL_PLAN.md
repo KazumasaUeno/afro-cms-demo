@@ -265,3 +265,7 @@ testCmd はエミュレータを使わない（Rules・Functions のエミュレ
 | sec L-4 `requestDesignCopy` の入力 | §4 U-F2（`strictInput unknown keys`・`requestId not UUID v4`） |
 
 r2 は上の差分の確認だけ（新しい観点の追加はしない）。
+
+## Plan Review 結果（2026-11-29 lead-architect 記録）
+
+- r2: code-reviewer 承認（N-1 は U-F2 の実装条件）・security-engineer 承認（r2-M-1 は U-F2 の実装条件: 検出はビルドの後・副作用の無い purge モジュールだけを import・古い lib のテスト）。**計画は承認済み。実装を開始する**
