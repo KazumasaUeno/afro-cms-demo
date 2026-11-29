@@ -30,7 +30,12 @@ function liveReachable() {
   const seen = new Map();
   const unresolved = [];
   // live の入口に加え、まだルートに載っていない live の画面（LIVE_SITEMAP_IMPL_PLAN U3-b。INT で LiveApp に載せる）も入口にする
-  const queue = [[path.join(src, 'live/main.tsx'), null], [path.join(src, 'live/pages/LiveSitemapPage.tsx'), null]];
+  // デザインの live 画面（LIVE_DESIGN_IMPL_PLAN INT。LiveApp に載せたが、ルートの載せ忘れで検査が抜けないよう入口にも並べる）
+  const queue = [
+    [path.join(src, 'live/main.tsx'), null], [path.join(src, 'live/pages/LiveSitemapPage.tsx'), null],
+    [path.join(src, 'live/pages/LiveDesignStudioPage.tsx'), null], [path.join(src, 'live/pages/LiveDesignRequirementsPage.tsx'), null],
+    [path.join(src, 'live/pages/LiveDesignPreviewPage.tsx'), null],
+  ];
   while (queue.length) {
     const [file, parent] = queue.shift();
     if (seen.has(file)) continue;
@@ -58,6 +63,17 @@ test('live から届くモジュールが useDemo() を呼ばない（useDemoOpt
   assert.ok(reach.has(path.join(src, 'features/portal/PortalApprovalParts.tsx')), 'PortalApprovalPage から PortalApprovalParts をたどれていない（テストの見直しが要る）');
   assert.ok(reach.has(path.join(src, 'features/sitemap/SitemapViewer.tsx')), 'PortalApprovalParts から SitemapViewer をたどれていない（テストの見直しが要る）');
   assert.ok(!reach.has(path.join(src, 'features/portal/PortalApprovalsPage.tsx')), 'live から demo の PortalApprovalsPage（useDemo）へ届いている');
+  // デザイン（LIVE_DESIGN_IMPL_PLAN INT）: live の画面は View だけをたどり、demo の入れ物（useDemo）へ届かない
+  for (const f of ['DesignStudioView.tsx', 'DesignRequirementsView.tsx', 'DesignPreviewView.tsx', 'DeviceFrameView.tsx']) {
+    assert.ok(reach.has(path.join(src, 'features/design', f)), `live のデザイン画面から ${f} をたどれていない（テストの見直しが要る）`);
+  }
+  for (const f of ['DesignStudioPage.tsx', 'DesignRequirementsPage.tsx', 'DesignPreviewPage.tsx']) {
+    assert.ok(!reach.has(path.join(src, 'features/design', f)), `live から demo の ${f}（useDemo）へ届いている`);
+  }
+  const app = fs.readFileSync(path.join(src, 'live/LiveApp.tsx'), 'utf8');
+  for (const p of ['LiveDesignStudioPage', 'LiveDesignRequirementsPage', 'LiveDesignPreviewPage']) {
+    assert.ok(app.includes(`import('./pages/${p}')`) && app.includes(`<${p} />`), `LiveApp に ${p} のルートが無い`);
+  }
   const bad = [...reach]
     .filter(([f]) => !ALLOWED.has(rel(f)) && /\buseDemo\(/.test(fs.readFileSync(f, 'utf8')))
     .map(([f, parent]) => `${rel(f)}（← ${parent ? rel(parent) : '入口'}）`);

@@ -8,7 +8,7 @@ import { tokens } from '@/theme/tokens';
 import type { DesignContext } from '@/shared/ai/designRules';
 import type { DesignId, DesignVariant, ISODate } from '@/types';
 import { BuildSequence } from './BuildSequence';
-import type { Device } from './previews/shared';
+import { paletteOf, type Device } from './previews/shared';
 import { DESIGN_REQUIRED } from './designReq';
 import { DEVICES, FloatingDeviceSwitch, PageTabs, ScreenToggle, screenLabelOf } from './DesignControls';
 
@@ -138,7 +138,8 @@ function VariantCard({ v, selected, adopted, locked, screen, onSelect, frame }: 
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{v.tagline}</Typography>
         <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1.5 }}>
           <Stack direction="row" sx={{ '& > *:not(:first-of-type)': { ml: -0.5 } }}>
-            {v.palette.map((c) => <Box key={c} sx={{ width: 18, height: 18, borderRadius: '50%', bgcolor: c, border: '2px solid #fff', boxShadow: `0 0 0 1px ${tokens.color.border}` }} />)}
+            {/* DS-13: 版の色は hex だけ（違えば既定の色。style の url() などにさせない） */}
+            {paletteOf(v).map((c, i) => <Box key={`${i}-${c}`} sx={{ width: 18, height: 18, borderRadius: '50%', bgcolor: c, border: '2px solid #fff', boxShadow: `0 0 0 1px ${tokens.color.border}` }} />)}
           </Stack>
           <Typography sx={{ fontSize: 12, color: tokens.color.muted }} noWrap>{v.fonts}</Typography>
         </Stack>

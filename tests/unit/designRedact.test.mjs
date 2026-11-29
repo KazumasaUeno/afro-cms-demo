@@ -42,3 +42,42 @@ test('redactText existing behaviour unchanged (bare domains are not its job)', (
   // redact.ts は U-S2 で変えない（Do Not Change）。裸のドメインの除去は designRedact.ts だけ
   assert.ok(!fs.readFileSync(path.join(root, 'src/shared/ai/redact.ts'), 'utf8').includes('stripBareDomains'));
 });
+
+test('DS-16: 規則の文言（foldRuleCopy）も裸のドメインを除く。サイトマップの理由・回答から来る位置だけで、サイト名・domain・ページ名・パスとドメインの無い文は変えない', async () => {
+  const { foldRuleCopy } = await import('../../src/shared/ai/designCopyFold.ts');
+  const { designContextFrom } = await import('../../src/shared/ai/designRules.ts');
+  const node = (id, label, kind, reason, y = 1) => ({ id, position: { x: 0, y: 150 * y }, data: { label, path: `/${id}`, kind, reason } });
+  const after = {
+    nodes: [
+      { id: 'home', position: { x: 0, y: 0 }, data: { label: 'ホーム', path: '/', kind: 'home' } },
+      node('menu', 'メニュー', 'new', '詳しくは shop.example を見てください（全角のカッコ）'),
+      node('access', 'アクセス', 'section', undefined),
+      node('contact', 'お問い合わせ', 'cta', undefined),
+    ],
+    edges: [{ id: 'e1', source: 'home', target: 'menu' }, { id: 'e2', source: 'home', target: 'access' }, { id: 'e3', source: 'home', target: 'contact' }],
+  };
+  const ctx = designContextFrom({
+    project: { id: 'p9', siteName: 'MINAMO.CAFE', clientName: '株式会社みなも', siteUrl: 'https://minamo.example.jp', industry: '飲食', accent: null },
+    hearing: { 'q-strength': '自家焙煎（毎朝）', 'q-target': 'example.com を見た人', 'q-content': 'メニュー・アクセス' },
+    designAnswers: { 'q-image': '落ち着いた' },
+    sitemapAfter: after,
+  });
+  assert.match(ctx.pages[0].lead, /shop\.example/, '前提: サイトマップの理由がページの説明に入る');
+  for (const id of ['minimal', 'creative', 'premium']) {
+    const out = foldRuleCopy(ctx, id);
+    const json = JSON.stringify({ ...out, siteName: '', logo: '', domain: '', footer: '', eyebrow: '', strip: '' });
+    assert.doesNotMatch(json, /shop\.example|example\.com/, `${id}: 裸のドメインが残った`);
+    assert.equal(out.pages[0].lead, '詳しくは [URL] を見てください(全角のカッコ)', id);
+    assert.match(out.sub, /^\[URL\] を見た人へ。/, id);
+    assert.ok(out.highlights.some((h) => h.text.includes('[URL]')), `${id}: highlights の理由`);
+    // 変えない位置
+    assert.equal(out.siteName, 'MINAMO.CAFE');
+    assert.equal(out.domain, 'minamo.example.jp');
+    assert.equal(out.footer, '© MINAMO.CAFE');
+    assert.deepEqual(out.pages.map((p) => [p.label, p.path]), ctx.pages.map((p) => [p.label, p.path]));
+    // ドメインの無い文は NFKC を掛けない（全角の括弧のまま）
+    assert.deepEqual(out.headline, ctx.headline);
+    assert.ok(out.headline.join('').includes('（'), '全角の括弧が半角になった');
+    assert.equal(out.variantCopy, undefined);
+  }
+});

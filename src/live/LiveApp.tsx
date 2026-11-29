@@ -23,6 +23,7 @@ const LivePortalSchedulePage = lazy(() => import('./pages/LivePortalSchedulePage
 const LiveSitemapPage = lazy(() => import('./pages/LiveSitemapPage'));
 const LiveDesignStudioPage = lazy(() => import('./pages/LiveDesignStudioPage'));
 const LiveDesignRequirementsPage = lazy(() => import('./pages/LiveDesignRequirementsPage'));
+const LiveDesignPreviewPage = lazy(() => import('./pages/LiveDesignPreviewPage'));
 
 /** その役割の画面だけを開く（表示の出し分け。権限の実体は Firestore Rules） */
 function RoleRoute({ roles, children }: { roles: LiveRole[]; children: ReactNode }) {
@@ -38,9 +39,10 @@ function RoleHome() {
 const admin: LiveRole[] = ['admin'];
 const dev: LiveRole[] = ['developer'];
 const client: LiveRole[] = ['client'];
+const everyone: LiveRole[] = ['admin', 'developer', 'client'];
 
 /**
- * live のルーティング（BACKEND_FIREBASE §14: 範囲内の画面だけ。サイトマップは /site・/dev/sitemap（LIVE_SITEMAP_IMPL_PLAN）。デザインは /ai-studio/design(/requirements)・/dev/design(/requirements)（LIVE_DESIGN_IMPL_PLAN U3b）。品質・CMS・分析・設定・営業プレゼン等は出さない）。
+ * live のルーティング（BACKEND_FIREBASE §14: 範囲内の画面だけ。サイトマップは /site・/dev/sitemap（LIVE_SITEMAP_IMPL_PLAN）。デザインは /ai-studio/design(/requirements)・/dev/design(/requirements)（LIVE_DESIGN_IMPL_PLAN U3b）・/design-preview（INT）。品質・CMS・分析・設定・営業プレゼン等は出さない）。
  * ヒアリングは管理者（/ai-studio。2026-11-26 から開発者と同じ操作）と開発者（/dev/hearing）。要件定義（AI 下書き）は /ai-studio/requirements・/dev/requirements（0.49.1）
  */
 const router = createBrowserRouter([
@@ -90,6 +92,8 @@ const router = createBrowserRouter([
       { path: 'portal/approvals', element: <RoleRoute roles={client}><PortalApprovalPage /></RoleRoute> },
       { path: 'portal/schedule', element: <RoleRoute roles={client}><LivePortalSchedulePage /></RoleRoute> },
       { path: 'portal/chat', element: <RoleRoute roles={client}><LiveConsultPage /></RoleRoute> },
+      // デザイン案の全画面プレビュー（LIVE_DESIGN_IMPL_PLAN U4・INT。ログインが要る。お客様は自分の案件だけ＝previewProjectToRead。読める版の実体は Rules）
+      { path: 'design-preview', element: <RoleRoute roles={everyone}><LiveDesignPreviewPage /></RoleRoute> },
       { path: '*', element: <RoleHome /> },
     ],
   },

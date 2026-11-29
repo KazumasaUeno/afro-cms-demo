@@ -162,8 +162,9 @@ export const render = (props) => renderToStaticMarkup(<ThemeModeProvider><Sitema
   }
 });
 
-test('S6: live の承認確認の文言はデザインに触れない（live にデザインの段階が無い）。live の画面はこの文言を使い、demo の CONFIRM.sitemap.body は不変', () => {
-  assert.doesNotMatch(LIVE_SITEMAP_CONFIRM_BODY, /デザイン/);
+test('S6: live の承認確認の文言はデザインの段階へ進むと書く（LIVE_DESIGN INT）。live の画面はこの文言を使い、demo の CONFIRM.sitemap.body は不変', () => {
+  assert.equal(LIVE_SITEMAP_CONFIRM_BODY, '承認すると、このページ構成でデザインを進めます。承認した日時が記録されます。');
+  assert.doesNotMatch(LIVE_SITEMAP_CONFIRM_BODY, /制作を進めます/);
   const page = readFileSync(new URL('../../src/live/pages/PortalApprovalPage.tsx', import.meta.url), 'utf8');
   assert.match(page, /body=\{LIVE_SITEMAP_CONFIRM_BODY\}/);
   assert.doesNotMatch(page, /CONFIRM\.sitemap\.body/);
