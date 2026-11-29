@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  clientDesignView, createDesignAnswersSaver, designAnswersForSave, designApproveBlock, designApproveInput, designCallableError, DesignConflictError, designConflict,
+  clientDesignView, createDesignAnswersSaver, designAnswersForSave, designBackPlan, designApproveBlock, designApproveInput, designCallableError, DesignConflictError, designConflict,
   designCopyRequestInput, designProxyNote, designReasonNote, designRequirementsDoc, designSitemapChanged, designSitemapOk, designSubmitBlock, designSummaryOf,
   designTransitionResult, designVersionDoc, designVersionToRead, DESIGN_CONFLICT_TEXT, DESIGN_SAVE_FAILED_BEFORE_SUBMIT, DESIGN_SITEMAP_ADJUSTING_TEXT,
   liveDesignProjectState, normalizeDesignAnswer, normalizeDesignAnswers,
@@ -291,4 +291,63 @@ test('文書の読み取り: 要約・回答・版（色は #RRGGBB 以外を既
 test('requestDesignCopy の入力: 真の印だけ送る', () => {
   assert.deepEqual(designCopyRequestInput('p1', 'r1', { regenerate: false, replaceCopy: true, confirmReplace: true }), { projectId: 'p1', requestId: 'r1', replaceCopy: true, confirmReplace: true });
   assert.deepEqual(designCopyRequestInput('p1', 'r1', {}), { projectId: 'p1', requestId: 'r1' });
+});
+
+/* ---------- 修正の束（2026-11-29 レビュー・QA の FE） ---------- */
+
+test('CX-F2: 取り下げ・やり直しは表示した revision で送る。今の要約と違えば DesignConflictError、遷移後の同じ revision は再送', () => {
+  assert.equal(designBackPlan('withdraw', { status: 'requested', revision: 3 }, 3), 'send');
+  assert.equal(designBackPlan('reopen', { status: 'approved', revision: 3 }, 3), 'send');
+  // ダイアログを開いている間に、ほかの人が取り下げ→再依頼（r3→r4）
+  assert.throws(() => designBackPlan('withdraw', { status: 'requested', revision: 4 }, 3), (e) => e instanceof DesignConflictError && e.message === DESIGN_CONFLICT_TEXT.submit);
+  assert.throws(() => designBackPlan('reopen', { status: 'approved', revision: 4 }, 3), DesignConflictError);
+  // 応答だけ失われた後の押し直し（要約は遷移後・同じ revision）→ サーバーへ送り、duplicate で受ける
+  assert.equal(designBackPlan('withdraw', { status: 'draft', revision: 3 }, 3), 'replay');
+  assert.equal(designBackPlan('reopen', { status: 'draft', revision: 3 }, 3), 'replay');
+  assert.throws(() => designBackPlan('withdraw', { status: 'approved', revision: 3 }, 3), /承認待ちの間だけ/);
+  assert.throws(() => designBackPlan('reopen', { status: 'requested', revision: 3 }, 3), /承認の後だけ/);
+  assert.throws(() => designBackPlan('withdraw', null, 3), /承認待ちの間だけ/);
+  const sec = designSection();
+  assert.match(sec, /designBackPlan\(action, /);
+  assert.match(sec, /transition\(action, \{ revision: shownRevision, note: n\.note \}\)/);
+  assert.doesNotMatch(sec, /revision: sum!\.revision/);
+});
+
+test('CX-F3: 検査で送らなかった入力はログアウト・依頼を止める。正しい値を預ける・手放すと外れる', async () => {
+  const t = fakeTimer();
+  const writes = [];
+  const s = createDesignAnswersSaver({ delayMs: 1200, timer: t.timer, write: async (v, base) => { writes.push(v); return base + 1; } });
+  s.reject('内容を確認してください（1件）');
+  assert.equal(s.rejected(), '内容を確認してください（1件）');
+  assert.equal(await s.saveNow(), false, '送っていない入力がある間はログアウトを止める');
+  await assert.rejects(s.beforeSubmit(1), { message: DESIGN_SAVE_FAILED_BEFORE_SUBMIT });
+  assert.equal(writes.length, 0);
+  s.push({ 'q-image': '誠実' }, 1);
+  assert.equal(s.rejected(), null);
+  assert.equal(await s.saveNow(), true);
+  s.reject('内容を確認してください（2件）');
+  s.reject(null);
+  assert.equal(await s.saveNow(), true);
+  s.reject('x');
+  s.reset();
+  assert.equal(s.rejected(), null);
+  await tick();
+  const sec = designSection();
+  assert.match(sec, /saver\.reject\(reason\)/);
+  const page = read('src/live/pages/LiveDesignRequirementsPage.tsx');
+  assert.match(page, /actionsRef\.current\.dropRejected\(\)/, '画面を離れたら手放す');
+});
+
+test('CR-1: 使われていない入力欄の待ちの登録を置かない', () => {
+  const repo = read('src/live/repositories.tsx');
+  assert.doesNotMatch(repo, /registerDesignEditorFlush|designEditorFlushers/);
+});
+
+test('CR-2: サーバーの理由（DesignReason・requestDesignCopy）を利用者向けの文言にする（state の汎用文に落とさない）', () => {
+  const generic = designCallableError({ code: 'failed-precondition', details: { reason: 'state' } }).message;
+  for (const reason of ['answers-missing', 'revision-limit', 'copy-exists', 'confirm-replace-required', 'design-req-incomplete', 'sitemap-version-mismatch', 'ai-disabled', 'job-running', 'archived', 'req-not-approved', 'ai-copy-stale']) {
+    const m = designCallableError({ code: 'failed-precondition', details: { reason } }).message;
+    assert.notEqual(m, generic, reason);
+    assert.doesNotMatch(m, /[a-z]+-[a-z]+/, `${reason}: コードをそのまま出さない`);
+  }
 });

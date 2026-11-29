@@ -74,6 +74,9 @@ function LiveDesignRequirements({ doc }: { doc: ProjectDoc }) {
         toast(DESIGN_CONFLICT_TEXT.save, 'error');
       }
       setLocal(null);
+      // 手元の値を捨てたので、検査で送らなかった入力も手放す（CX-F3）
+      setInvalid(null);
+      actions.dropRejected();
       return undefined;
     }
     if (overlay === 'grace') {
@@ -81,7 +84,12 @@ function LiveDesignRequirements({ doc }: { doc: ProjectDoc }) {
       return () => window.clearTimeout(t);
     }
     return undefined;
-  }, [overlay, conflict, saveSt.error, toast]);
+  }, [overlay, conflict, saveSt.error, toast, actions]);
+
+  // 画面を離れると手元の値は無くなる。検査で送らなかった入力でログアウトを止め続けない（CX-F3。画面にいる間は止める）
+  const actionsRef = useRef(actions);
+  actionsRef.current = actions;
+  useEffect(() => () => actionsRef.current.dropRejected(), []);
 
   useEffect(() => {
     const e = saveSt.error;

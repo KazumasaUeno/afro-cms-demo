@@ -114,12 +114,17 @@ export function designReqLockedNote(o: { role: DesignViewerRole; archived: boole
   return null;
 }
 
-/** スタジオの説明（demo の文言＋依頼中・承認済み・アーカイブ） */
-export function designLiveDescription(status: DesignStatus | null, archived: boolean): string | undefined {
+/**
+ * スタジオの説明（live は必ずこの文を渡す。demo の既定文＝「AI が 3 つのデザイン案…を作ります」は出さない。QA D-1・AC-28・C-02）。
+ * 下書き・未依頼は、描いている文言の出所（規則／AI）で書き分ける。「AI が」は AI の文言のときだけ
+ */
+export function designLiveDescription(status: DesignStatus | null, archived: boolean, copySource: DesignCopySource): string {
   if (archived) return 'アーカイブ中のプロジェクトのため、デザイン案は見るだけです。';
   if (status === 'requested') return 'お客様へ依頼した 3 つのデザイン案です。お客様の承認待ちの間は変更できません。直すときは依頼を取り下げてください。';
   if (status === 'approved') return 'お客様が承認したデザイン案です。直すときは下書きに戻してください（お客様の承認が外れます）。';
-  return undefined;
+  return copySource === 'ai'
+    ? 'ヒアリング・要件定義書・サイトマップ・デザイン要件定義をもとに AI が作った文言で、3 つのデザイン案（各 2 画面: トップと主要ページ）を表示しています。先にページを選び、そのページで案を並べて比べます'
+    : 'ヒアリング・要件定義書・サイトマップ・デザイン要件定義の回答から組んだ 3 つのデザイン案（各 2 画面: トップと主要ページ）です。先にページを選び、そのページで案を並べて比べます';
 }
 
 /** 依頼できない理由（null＝依頼できる）。表示用（正は submitDesign） */
@@ -222,6 +227,14 @@ export const designShowsVersion = (status: DesignStatus | null): boolean => stat
 
 /* ---------- 代理承認（DS-11・L-2） ---------- */
 
+/** 代理承認のダイアログを開いた時点の版（CX-F1: 送るのはこの版。開いている間に版が変わったら送らない） */
+export interface DesignProxyTarget { revision: number; contentHash: string }
+
+/** 開いた時点の版と今の版が違う（または今の版が無い）＝送らずに最新を読み直す */
+export function designProxyStale(target: DesignProxyTarget | null, now: Pick<DesignVersion, 'revision' | 'contentHash'> | null): boolean {
+  return !target || !now || target.revision !== now.revision || target.contentHash !== now.contentHash;
+}
+
 /** 代理承認の入力が揃ったか（案と理由が必須）。null＝送れる */
 export function designProxyBlock(variant: DesignId | null, offered: readonly DesignId[], cleanedNote: string): string | null {
   if (!variant || !offered.includes(variant)) return 'お客様が選んだ案を選んでください';
@@ -232,7 +245,7 @@ export function designProxyBlock(variant: DesignId | null, offered: readonly Des
 /** 承認済みの表示（代理なら「代理で承認済み（案: ○○）」と、依頼と同じ人ならその旨） */
 export function designApprovedText(summary: DesignSummary | null, logs: readonly ApprovalLog[], variantName?: string): string | undefined {
   if (summary?.status !== 'approved' || summary.approvedVia !== 'proxy') return undefined;
-  const id = summary.approvalId ?? designApprovalIdOf(summary.approvedRevision ?? summary.revision, 'approve');
+  const id = summary.approvalId ?? designApprovalIdOf(summary.approvedRevision ?? summary.revision, 'proxyApprove');
   const log = logs.find((l) => l.id === id);
   const same = log?.proxy?.sameAsRequester ? '・依頼と同じ人が代理で承認' : '';
   return `代理で承認済み（案: ${variantName ?? '—'}${same}）`;
@@ -248,12 +261,16 @@ export function designSitemapNote(summary: DesignSummary | null, sitemap: Sitema
 
 /* ---------- 案件詳細の「次に必要な作業」 ---------- */
 
-/** サイトマップの承認後は、デザインの段階の作業（それ以外は従来の値＝fallback） */
+/**
+ * サイトマップの承認後は、デザインの段階の作業（それ以外は従来の値＝fallback）。
+ * 未依頼・下書きで必須（A）の回答が残っている間は、デザイン要件定義の入力へ案内する（QA O-1。missingA が null＝まだ読めていない）
+ */
 export function liveDesignNext(
-  o: { sitemapApproved: boolean; status: DesignStatus | null; designTo: string },
+  o: { sitemapApproved: boolean; status: DesignStatus | null; designTo: string; missingA?: number | null; requirementsTo?: string },
   fallback: { label: string; to: string },
 ): { label: string; to: string } {
   if (!o.sitemapApproved) return fallback;
+  if (isDraft(o.status) && typeof o.missingA === 'number' && o.missingA > 0 && o.requirementsTo) return { label: 'デザイン要件定義を入力する', to: o.requirementsTo };
   const label = isDraft(o.status) ? 'デザイン案の承認を依頼する'
     : o.status === 'requested' ? 'お客様のデザイン承認を待つ'
       : 'デザインを確認する';

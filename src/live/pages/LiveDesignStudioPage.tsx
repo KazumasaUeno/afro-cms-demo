@@ -16,12 +16,13 @@ import { DeviceFrameView } from '@/features/design/DeviceFrameView';
 import { RequestApprovalAction } from '@/features/portal/RequestApprovalButtonView';
 import {
   designAiBadge, designAiCopyUsable, designAiPhase, designApprovedText, designCurrentBasis, designDraftFrames, designLiveButtons, designLiveDescription,
-  designProxyBlock, designRequestBlock, designShowsVersion, designSitemapNote, designVersionFrames, DESIGN_REQUEST_CONFIRM, DESIGN_TEXT, type DesignViewerRole,
+  designProxyBlock, designProxyStale, designRequestBlock, designShowsVersion, designSitemapNote, designVersionFrames, DESIGN_REQUEST_CONFIRM, DESIGN_TEXT,
+  type DesignProxyTarget, type DesignViewerRole,
 } from '@/features/design/liveDesignUi';
 import { parseAiFlagMode, type AiFlagMode } from '@/features/requirements/aiDraft/aiDraftState';
 import { designAMissing } from '@/shared/ai/designRules';
 import { PROXY_NOTE_MAX, proxyNoteLength } from '../proxyApproval';
-import { designProxyNote, designReasonNote } from '../design';
+import { DesignConflictError, DESIGN_CONFLICT_TEXT, designProxyNote, designReasonNote } from '../design';
 import type { ProjectDoc } from '../model';
 import { useLiveDesign, useLiveDesignActions, useLiveProjects } from '../repositories';
 import { useLiveSession } from '../session';
@@ -127,6 +128,8 @@ function LiveDesignStudio({ doc }: { doc: ProjectDoc }) {
   const [note, setNote] = useState<NoteKind | null>(null);
   const [noteText, setNoteText] = useState('');
   const [proxyVariant, setProxyVariant] = useState<DesignId | null>(null);
+  // ダイアログを開いた時点の版（取り下げ・やり直しは要約の revision、代理承認は版の revision・contentHash。CX-F1・CX-F2）
+  const [noteTarget, setNoteTarget] = useState<DesignProxyTarget | null>(null);
   const [confirmRequest, setConfirmRequest] = useState(false);
   const [confirmRegen, setConfirmRegen] = useState(false);
 
@@ -143,6 +146,15 @@ function LiveDesignStudio({ doc }: { doc: ProjectDoc }) {
   const offered = q.version?.offered ?? [];
   const variantName = (id: DesignId | undefined) => frames?.variants.find((v) => v.id === id)?.name;
 
+  const openNote = (kind: NoteKind) => {
+    setNoteText('');
+    setProxyVariant(null);
+    const v = q.version;
+    setNoteTarget(kind === 'proxy'
+      ? (v ? { revision: v.revision, contentHash: v.contentHash } : null)
+      : (summary ? { revision: summary.revision, contentHash: summary.contentHash ?? '' } : null));
+    setNote(kind);
+  };
   const aiStart = () => { void run(() => actions.requestCopy({}), 'AI がデザイン案の文言を作成しています'); };
   const regenerate = async () => {
     const ok = await run(() => actions.requestCopy({ regenerate: true, replaceCopy: true, confirmReplace: true }), 'AI がデザイン案の文言を作り直しています');
@@ -174,10 +186,10 @@ function LiveDesignStudio({ doc }: { doc: ProjectDoc }) {
   const pendingAction: ReactNode = status === 'requested' ? (
     <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', rowGap: 1, justifyContent: { md: 'flex-end' } }}>
       {b.withdraw && (
-        <Button variant="outlined" startIcon={<Undo2 size={16} />} disabled={busy} onClick={() => { setNoteText(''); setNote('withdraw'); }}>依頼を取り下げる</Button>
+        <Button variant="outlined" startIcon={<Undo2 size={16} />} disabled={busy} onClick={() => openNote('withdraw')}>依頼を取り下げる</Button>
       )}
       {b.proxy && (
-        <Button variant="outlined" startIcon={<UserCheck size={16} />} disabled={busy} onClick={() => { setNoteText(''); setProxyVariant(null); setNote('proxy'); }}>代理で承認</Button>
+        <Button variant="outlined" startIcon={<UserCheck size={16} />} disabled={busy} onClick={() => openNote('proxy')}>代理で承認</Button>
       )}
       {!b.withdraw && !b.proxy && <Typography variant="body2" color="text.secondary" role="status">お客様の承認待ち（お客様ポータルで選びます）</Typography>}
     </Stack>
@@ -186,7 +198,7 @@ function LiveDesignStudio({ doc }: { doc: ProjectDoc }) {
   );
 
   const approvedAction: ReactNode = b.reopen ? (
-    <Button variant="outlined" startIcon={<RotateCcw size={16} />} disabled={busy} onClick={() => { setNoteText(''); setNote('reopen'); }}>下書きに戻す</Button>
+    <Button variant="outlined" startIcon={<RotateCcw size={16} />} disabled={busy} onClick={() => openNote('reopen')}>下書きに戻す</Button>
   ) : undefined;
 
   /* ---------- 見出しの下 ---------- */
@@ -214,19 +226,34 @@ function LiveDesignStudio({ doc }: { doc: ProjectDoc }) {
   const parsed = note === null ? null : isProxy ? designProxyNote(noteText) : designReasonNote(noteText);
   const cleaned = parsed && 'note' in parsed ? parsed.note : '';
   const noteError = !parsed ? null : 'error' in parsed ? parsed.error : isProxy ? designProxyBlock(proxyVariant, offered, cleaned) : null;
+  // 開いている間に版・要約が変わった（競合）ときは、ダイアログを閉じて最新を見てもらう（開き直すと今の版で組み直す）
+  const closeOnConflict = (fn: () => Promise<unknown>) => async () => {
+    try {
+      return await fn();
+    } catch (e) {
+      if (e instanceof DesignConflictError) setNote(null);
+      throw e;
+    }
+  };
   const submitNote = async () => {
-    if (!note || noteError) return;
+    if (!note || noteError || !noteTarget) return;
+    const target = noteTarget;
     let ok = false;
-    if (note === 'withdraw') ok = await run(() => actions.withdraw(cleaned), 'お客様への承認の依頼を取り下げました');
-    else if (note === 'reopen') ok = await run(() => actions.reopen(cleaned), 'デザインを下書きに戻しました。直した後にもう一度お客様へ承認を依頼してください');
-    else if (q.version && proxyVariant) {
-      const v = q.version;
-      ok = await run(() => actions.proxyApprove({ revision: v.revision, contentHash: v.contentHash, variant: proxyVariant }, cleaned), 'デザインを代理で承認しました');
+    if (note === 'withdraw') ok = await run(closeOnConflict(() => actions.withdraw(cleaned, target.revision)), 'お客様への承認の依頼を取り下げました');
+    else if (note === 'reopen') ok = await run(closeOnConflict(() => actions.reopen(cleaned, target.revision)), 'デザインを下書きに戻しました。直した後にもう一度お客様へ承認を依頼してください');
+    else if (proxyVariant) {
+      // 送るのは開いた時点の版（CX-F1）。今の版と違えば送らない
+      if (designProxyStale(target, q.version)) {
+        setNote(null);
+        toast(DESIGN_CONFLICT_TEXT.approve, 'error');
+        return;
+      }
+      ok = await run(closeOnConflict(() => actions.proxyApprove({ revision: target.revision, contentHash: target.contentHash, variant: proxyVariant }, cleaned)), 'デザインを代理で承認しました');
     }
     if (ok) setNote(null);
   };
   const t = note ? NOTE_TEXT[note] : null;
-  const description = designLiveDescription(status, doc.archived);
+  const description = designLiveDescription(status, doc.archived, frames.copySource);
 
   return (
     <>
@@ -244,7 +271,8 @@ function LiveDesignStudio({ doc }: { doc: ProjectDoc }) {
         missing={missingA}
         // 「AI提案」は AI の文言のときだけ（AC-28）
         aiBadge={designAiBadge(frames.copySource)}
-        {...(description ? { description } : {})}
+        // live は必ず説明を渡す（demo の既定文＝「AI が…作ります」を出さない。QA D-1）
+        description={description}
         requestAction={requestAction}
         banner={banner}
         pendingAction={pendingAction}

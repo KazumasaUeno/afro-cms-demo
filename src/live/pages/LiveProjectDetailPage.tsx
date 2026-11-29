@@ -8,11 +8,12 @@ import { ProjectDetailView, ProjectNotFound } from '@/features/projects/ProjectD
 import { ClientStatusPanel } from '@/features/projects/ClientStatusPanel';
 import { devNextWork, useProjectRoutes } from '@/features/projects/projectRoutes';
 import { SitePreviewPendingButton } from '@/features/quality/SitePreviewButton';
-import { useAccountPeople, useLiveProjects, useLiveSchedule, useLiveSitemap } from '../repositories';
+import { useAccountPeople, useLiveDesignRequirements, useLiveProjects, useLiveSchedule, useLiveSitemap } from '../repositories';
 import { liveScheduleState } from '../schedule';
 import { liveSitemapProjectState } from '../sitemap';
 import { liveDesignProjectState } from '../design';
 import { liveDesignNext } from '@/features/design/liveDesignUi';
+import { designAMissing } from '@/shared/ai/designRules';
 import { liveSitemapNext } from '@/features/sitemap/liveSitemapUi';
 import { ProjectScheduleSection } from '@/features/schedule/ProjectScheduleSection';
 import { liveDetailNext } from '@/features/schedule/liveScheduleUi';
@@ -66,6 +67,9 @@ function Detail({ p, list }: { p: Project; list: Project[] }) {
   const siteState = useMemo(() => liveSitemapProjectState(site.summary, site.internal, site.version), [site.summary, site.internal, site.version]);
   // トップデザイン（LIVE_DESIGN_IMPL_PLAN U3b・穴 5。案件文書の要約だけ＝追加の購読なし）
   const designSummary = doc?.design ?? null;
+  // 「次に必要な作業」で必須の回答の残りを見る（サイトマップ承認後の未依頼・下書きの間だけ 1 件購読。QA O-1）
+  const designDraftStage = site.summary?.status === 'approved' && designSummary?.status !== 'requested' && designSummary?.status !== 'approved';
+  const designReq = useLiveDesignRequirements(p.id, designDraftStage);
   const state = useMemo(() => {
     const work = blankWork(p.id);
     return liveProjectView(p, req, logs, work, sched, siteState, liveDesignProjectState(designSummary, work.design));
@@ -90,7 +94,10 @@ function Detail({ p, list }: { p: Project; list: Project[] }) {
     liveDetailNext(req.status, p.nextAction, scheduleTo, work),
   );
   // サイトマップの承認後は、デザインの段階の作業
-  const next = liveDesignNext({ sitemapApproved: site.summary?.status === 'approved', status: designSummary?.status ?? null, designTo: routes.design }, siteNext);
+  const next = liveDesignNext({
+    sitemapApproved: site.summary?.status === 'approved', status: designSummary?.status ?? null, designTo: routes.design,
+    missingA: designReq.data ? designAMissing(designReq.data.answers).length : null, requirementsTo: routes.designRequirements,
+  }, siteNext);
   const go = (to: string) => {
     projects.select(p.id);
     navigate(to);

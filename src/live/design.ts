@@ -175,7 +175,7 @@ export type DesignAiDraft = SitemapAiDraft;
 export const designAiDraftOf = (d: DocumentData | null | undefined, now: number = Date.now()): DesignAiDraft | null => sitemapAiDraftOf(d, now);
 
 /** 承認の記録の ID（DATA §2.5。ID はサーバーが組む。画面は履歴の照合に使うだけ） */
-export const designApprovalIdOf = (revision: number, action: 'submit' | 'approve' | 'withdraw' | 'reopen' = 'approve') => `design-r${revision}-${action}`;
+export const designApprovalIdOf = (revision: number, action: 'submit' | 'approve' | 'proxyApprove' | 'withdraw' | 'reopen' = 'approve') => `design-r${revision}-${action}`;
 
 /* ---------- お客様の表示（DS-1: お客様が読むのは版文書だけ） ---------- */
 
@@ -348,6 +348,11 @@ const PRECONDITION_TEXT: Record<string, string> = {
   'job-running': 'AI が作成している間は操作できません',
   archived: 'アーカイブ中の案件は変更できません',
   'ai-copy-stale': 'AI の文言が古くなりました。作り直すか、規則の文言で依頼してください',
+  // functions/src/design/common.ts の DesignReason・functions/src/ai/designRequest.ts の理由（CR-2）
+  'answers-missing': 'デザイン要件定義の必須の質問に回答してください',
+  'revision-limit': 'この案件のデザイン案は版の上限に達しました。管理者に相談してください',
+  'copy-exists': 'AI の文言はもうあります。作り直すときは「AI で作り直す」を使ってください',
+  'confirm-replace-required': 'いまの AI の文言を置き換えてよいかを確かめてから、もう一度作り直してください',
 };
 
 /** callable の失敗 → 利用者向けの文言（Firebase のコードや details の文字列をそのまま出さない） */
@@ -380,6 +385,22 @@ export function designTransitionResult(out: unknown, ctx: { projectId: string; a
   };
 }
 
+/* ---------- 取り下げ・やり直し（CX-F2: 表示した revision で送る） ---------- */
+
+/**
+ * 取り下げ・やり直しの先回り。shownRevision は画面で確認ダイアログを開いた時点の要約の revision。
+ * 'replay'＝同じ操作が届いた後の再送（要約が遷移後・同じ revision。重複の判定はサーバー）、'send'＝送る。
+ * 今の要約が表示した版と違えば DesignConflictError（最新を読み直す）
+ */
+export function designBackPlan(action: 'withdraw' | 'reopen', sum: Pick<DesignSummary, 'status' | 'revision'> | null, shownRevision: number): 'send' | 'replay' {
+  if (sum?.status === 'draft' && sum.revision === shownRevision) return 'replay';
+  if (!sum || sum.status !== (action === 'withdraw' ? 'requested' : 'approved')) {
+    throw new Error(action === 'withdraw' ? '取り下げられるのは、お客様の承認待ちの間だけです' : '下書きに戻せるのは、お客様の承認の後だけです');
+  }
+  if (sum.revision !== shownRevision) throw new DesignConflictError(DESIGN_CONFLICT_TEXT.submit);
+  return 'send';
+}
+
 /* ---------- 回答の保存のまとめ（サイトマップの createSitemapSaver と同じ考え） ---------- */
 
 export interface DesignSaveStatus { idle: boolean; error: Error | null }
@@ -400,6 +421,8 @@ export function createDesignAnswersSaver(o: {
   let error: Error | null = null;
   let blocking = false;
   let uncertain: { base: number; v: Record<string, string> } | null = null;
+  /** 検査で送らなかった入力（CX-F3。次に正しい値を預けるまで、ログアウト・依頼を止める） */
+  let rejected: string | null = null;
   const committedBefore = async (base: number): Promise<number | null> => {
     const u = uncertain;
     if (!u || !o.readServer || u.base !== base) return null;
@@ -446,7 +469,10 @@ export function createDesignAnswersSaver(o: {
     return snap;
   };
   return {
-    push(answers: Record<string, string>, openedEditSeq: number) { opened = openedEditSeq; q.push(answers); emit(); },
+    push(answers: Record<string, string>, openedEditSeq: number) { opened = openedEditSeq; rejected = null; q.push(answers); emit(); },
+    /** 検査で送らなかった入力がある（理由の文言）。手元の入力が無くなったら null で外す */
+    reject(reason: string | null) { rejected = reason; emit(); },
+    rejected: () => rejected,
     flush: () => q.flush(),
     status,
     subscribe(l: () => void) { listeners.add(l); return () => { listeners.delete(l); }; },
@@ -454,16 +480,16 @@ export function createDesignAnswersSaver(o: {
     async beforeSubmit(openedEditSeq: number): Promise<number> {
       await q.flush();
       emit();
-      if (blocking) throw new Error(DESIGN_SAVE_FAILED_BEFORE_SUBMIT);
+      if (blocking || rejected !== null) throw new Error(DESIGN_SAVE_FAILED_BEFORE_SUBMIT);
       return Math.max(openedEditSeq, saved ?? -1);
     },
-    /** ログアウトの前: 待ちを書き切る（true＝失敗が残っていない。回帰 11） */
+    /** ログアウトの前: 待ちを書き切る（true＝失敗も、検査で送らなかった入力も残っていない。回帰 11・CX-F3） */
     async saveNow(): Promise<boolean> {
       await q.flush();
       emit();
-      return !blocking;
+      return !blocking && rejected === null;
     },
-    reset() { q.reset(); saved = null; error = null; blocking = false; uncertain = null; emit(); },
+    reset() { q.reset(); saved = null; error = null; blocking = false; uncertain = null; rejected = null; emit(); },
   };
 }
 
