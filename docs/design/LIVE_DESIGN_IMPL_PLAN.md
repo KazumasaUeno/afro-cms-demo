@@ -300,3 +300,5 @@ r2 は上の差分の確認だけ（新しい観点の追加はしない）。**
 
 - r2: code-reviewer 承認（N-1 は U-F2 の実装条件）・security-engineer 承認（r2-M-1 は U-F2 の実装条件: 検出はビルドの後・副作用の無い purge モジュールだけを import・古い lib のテスト）。**計画は承認済み。実装を開始する**
 - **r3（2026-11-29）**: G1 不合格（§5.1）で fallback ③（Q-17〜Q-21）。**security-engineer の差分確認待ち**。承認まで U1-1 のやり直し以降に着手しない
+
+- r3（2026-11-29）: security-engineer 差分確認 **承認**（HIGH 0・MEDIUM 0・LOW 3 は U-F1 の実装時に確認: 重複要求は何も書き換えず actorUid 一致・§3.2 の行数＝テスト数・取り下げ／やり直しは要件定義書の承認を要求しない）。lead-architect は r3 の判断（transitionDesign 1 本・designAnswers.ts・assertProjectClient・サーバーが付ける項目・editSeq）を承認。U1-1 をやり直す
