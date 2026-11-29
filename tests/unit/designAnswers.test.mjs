@@ -50,8 +50,12 @@ test('C0 / DEL / U+202A-202E / U+2066-2069 rejected', () => {
   const ctl = ['\u0000', '\u0001', '\t', '\n', '\r', '\u001F', '\u007F', '\u202A', '\u202B', '\u202C', '\u202D', '\u202E', '\u2066', '\u2067', '\u2068', '\u2069'];
   for (const c of ctl) {
     assert.equal(ok({ [TEXT_ID]: `a${c}b` }), false, c.codePointAt(0).toString(16));
-    assert.equal(ok({ [LONG_ID]: `a${c}b` }), false, c.codePointAt(0).toString(16));
+    if (c !== '\n') assert.equal(ok({ [LONG_ID]: `a${c}b` }), false, c.codePointAt(0).toString(16));
   }
+  // longtext は LF だけ許す（lead 判定。CRLF→LF・TAB→空白の正規化は送る側）。text の改行は拒否
+  assert.equal(ok({ [LONG_ID]: '1行目\n2行目\n\n3行目' }), true);
+  assert.equal(ok({ [TEXT_ID]: '1行目\n2行目' }), false);
+  for (const c of ['\t', '\r', '\r\n', '\u202E', '\u000B', '\u007F']) assert.equal(ok({ [LONG_ID]: `a\n${c}b` }), false, JSON.stringify(c));
   for (const c of ['\u0020', '\u0080', '\u200B', '\u2029x', '\u2070']) assert.equal(ok({ [TEXT_ID]: `a${c}b` }), true, c.codePointAt(0).toString(16));
   const r = validateDesignAnswers({ [TEXT_ID]: 'a\u202Eb', [LONG_ID]: 'secret\u0000' });
   assert.deepEqual(r, { ok: false, field: 'answers', count: 2 });
