@@ -180,6 +180,16 @@ export function approvedSitemap(p: DesignProject): { revision: number; contentHa
  * 既にある承認記録が、今の依頼と同じ内容か（重複の判定。sec r3 LOW: 重複は何も書き換えず、actorUid も一致すること）。
  * expected の各キーが記録と厳密に同じときだけ true
  */
+/** design/internal.basis が今の前提（サイトマップの版とハッシュ・要件定義書の版・回答の editSeq）と同じか（submit の ai-copy-stale と requestDesignCopy の reused で共用） */
+export function sameDesignBasis(
+  a: unknown, b: { sitemapRevision: number; sitemapContentHash: string; reqRevision: number; answersSeq: number },
+): boolean {
+  if (!a || typeof a !== 'object') return false;
+  const x = a as Record<string, unknown>;
+  return x.sitemapRevision === b.sitemapRevision && x.sitemapContentHash === b.sitemapContentHash
+    && x.reqRevision === b.reqRevision && x.answersSeq === b.answersSeq;
+}
+
 export function recordMatches(existing: unknown, expected: Record<string, unknown>): boolean {
   if (!existing || typeof existing !== 'object') return false;
   const e = existing as Record<string, unknown>;

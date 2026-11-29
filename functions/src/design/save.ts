@@ -72,7 +72,8 @@ export async function handleSaveDesignAnswers(req: { auth?: AuthLike | null; dat
       const st = summaryStatus(p);
       if (st !== 'none' && st !== 'draft') throw precondition('state');
       const cur = rSnap.exists ? (rSnap.data() ?? {}) : {};
-      const curSeq = rSnap.exists ? cur.editSeq : 0;
+      // 文書はあるが editSeq が無い・数でない → 0 とみなす（永久に conflict にしない。designTask の読み方と同じ。CR-7）
+      const curSeq = rSnap.exists && typeof cur.editSeq === 'number' ? cur.editSeq : 0;
       if (curSeq !== baseEditSeq) throw conflict();
       const ts = Timestamp.fromMillis(deps.now());
       const next = baseEditSeq + 1;

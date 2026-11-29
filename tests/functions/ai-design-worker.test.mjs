@@ -156,6 +156,26 @@ test('同じ入力で作り直しの指定なし → reused（上限に数えな
   assert.equal((await get(INTERNAL)).aiRequestId, RID2);
 });
 
+test('reused は反映済みで internal の basis が今と同じときだけ（CX-B2）: 回答の中身が同じでも editSeq が進んだ・kept だった → reused にしない', async () => {
+  // (a) 反映済み → 同じ中身で保存し直して editSeq だけ進む → 作業中の文言があるので copy-exists（reused で古い basis を返さない）
+  await handleDesignTask(await request(), wdeps().deps);
+  await db.doc(REQ).update({ editSeq: 4 });
+  await assert.rejects(request({ requestId: RID2 }), (e) => e.details?.reason === 'copy-exists');
+  assert.equal((await get(USAGE)).count, 1, '拒否は数えない');
+
+  // (b) kept（生成中に editSeq が進んだ。internal は無い）→ 同じ中身でも queued（反映されていないので使い回さない）
+  await reset(); await seed();
+  await db.doc(REQ).set({ schemaVersion: 1, answers: fullAnswers(), editSeq: 3 });
+  clock = T;
+  const w = wdeps({ during: () => db.doc(REQ).update({ editSeq: 4 }) });
+  assert.equal(await handleDesignTask(await request(), w.deps), 'kept');
+  assert.equal(await get(INTERNAL), undefined);
+  const t2 = await request({ requestId: RID2 });
+  assert.equal(t2.requestId, RID2);
+  assert.equal(await handleDesignTask(t2, wdeps().deps), 'ready');
+  assert.equal((await get(INTERNAL)).basis.answersSeq, 4);
+});
+
 // ---------- 依頼者の失効（DS-2・sec H-1） ----------
 test('role revoked between request and run → discard+refund（無効・役割の変更・担当から外れた。AI を呼ばない）', async () => {
   const revokes = [
@@ -231,6 +251,34 @@ test('lease: 開始時に切れていれば返金（AI を呼ばない）・生�
   assert.equal(ai.job.state, 'idle');
   assert.equal(ai.lastError.code, 'ai-lease-expired');
   assert.equal((await refunded()).costMicroUsd, COST);
+});
+
+test('同じタスクの 2 回目の配達（CX-B1）: 実行権を持つ配達だけが AI を呼ぶ・2 回目は duplicate（返金しない・job に触らない）・終わった後の配達は stale', async () => {
+  const task = await request();
+  let second;
+  const w2 = wdeps();
+  const w1 = wdeps({ during: async () => { second = await handleDesignTask(task, w2.deps); } });
+  assert.equal(await handleDesignTask(task, w1.deps), 'ready');
+  assert.equal(second, 'duplicate');
+  assert.equal(w1.seen.params.length, 1);
+  assert.equal(w2.seen.params.length, 0, '2 回目は AI を呼ばない');
+  assert.ok(log.logs.some(([lv, , f]) => lv === 'warn' && f.status === 'duplicate' && f.errorCode === 'ai-duplicate-delivery'), '握り潰さず warn');
+  const ai = await get(AI);
+  assert.equal(ai.job.state, 'idle');
+  assert.equal(ai.job.execToken, undefined, '閉じた job に実行権を残さない');
+  const u = await notRefunded();
+  assert.equal(u.costMicroUsd, COST, '費用は 1 回分');
+  assert.equal(await handleDesignTask(task, w2.deps), 'stale', '終わった後の配達');
+});
+
+test('同時に 2 回届いた（CX-B1）: AI 呼び出しは 1 回だけ', async () => {
+  const task = await request();
+  const a = wdeps();
+  const b = wdeps();
+  const out = await Promise.all([handleDesignTask(task, a.deps), handleDesignTask(task, b.deps)]);
+  assert.deepEqual([...out].sort(), ['duplicate', 'ready']);
+  assert.equal(a.seen.params.length + b.seen.params.length, 1);
+  assert.equal((await notRefunded()).costMicroUsd, COST);
 });
 
 test('生成中に別の依頼へ置き換わった: job に触らず、自分の予約だけ戻し費用を足す（fenced）', async () => {

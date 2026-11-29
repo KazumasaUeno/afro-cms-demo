@@ -23,7 +23,7 @@ import { contentHashOf as sitemapContentHashOf } from '../sitemap/version';
 import {
   accountRef, approvalRef, approvedRequirements, approvedSitemap, assertDesignEditor, conflict, designAiDraftRef, designApprovalId,
   DESIGN_MAX_REVISION, failureFields, internalRef, invalid, isObj, precondition, projectIdOf, projectRef, recordMatches,
-  requirementsRef, seqOf, sitemapVersionRef, strictInput, summaryStatus, summaryUpdate, tokenEmail, versionRef, type DesignDeps,
+  requirementsRef, sameDesignBasis, seqOf, sitemapVersionRef, strictInput, summaryStatus, summaryUpdate, tokenEmail, versionRef, type DesignDeps,
 } from './common';
 import { buildDesignVersion } from './version';
 
@@ -39,10 +39,6 @@ export function parseSubmitDesign(data: unknown): { projectId: string; expectRev
   if (d.copy !== 'ai' && d.copy !== 'rule') throw invalid({ field: 'copy', code: 'shape' });
   return { projectId, expectRevision, baseAnswersSeq, copy: d.copy };
 }
-
-const sameBasis = (a: unknown, b: DesignVersionBasis): boolean =>
-  isObj(a) && a.sitemapRevision === b.sitemapRevision && a.sitemapContentHash === b.sitemapContentHash
-  && a.reqRevision === b.reqRevision && a.answersSeq === b.answersSeq;
 
 export async function handleSubmitDesign(req: { auth?: AuthLike | null; data: unknown }, deps: DesignDeps): Promise<SubmitDesignOutput> {
   const started = deps.now();
@@ -68,34 +64,43 @@ export async function handleSubmitDesign(req: { auth?: AuthLike | null; data: un
         tx.get(designAiDraftRef(db, projectId)), tx.get(accountRef(db, caller.uid)),
       ]);
       const { p, actor } = assertDesignEditor(caller, email, pSnap, accSnap);
-      const reqOk = approvedRequirements(p);
-      if (!reqOk) throw precondition('req-not-approved');
-      const smOk = approvedSitemap(p);
-      if (!smOk) throw precondition('sitemap-not-approved');
-      if (aiSnap.exists && jobRunning(aiSnap.data()?.job, deps.now())) throw precondition('job-running');
-
       const st = summaryStatus(p);
       const b = p.design ?? {};
       const curRev = st === 'none' ? 0 : b.revision;
       if (typeof curRev !== 'number' || !Number.isInteger(curRev) || st === 'invalid') throw precondition('state');
       const r = rSnap.exists ? (rSnap.data() ?? {}) : {};
-      const editSeq = rSnap.exists ? r.editSeq : 0;
-      const isRetry = st === 'requested' && curRev === expectRevision + 1 && editSeq === baseAnswersSeq;
-      if (!isRetry) {
-        if (st !== 'none' && st !== 'draft') throw precondition('state');
-        if (curRev !== expectRevision || editSeq !== baseAnswersSeq) throw conflict();
-        const missing = designAMissing((isObj(r.answers) ? r.answers : {}) as Record<string, AnswerValue>);
-        if (missing.length > 0) throw precondition('answers-missing', missing.length);
+      const editSeq = rSnap.exists && typeof r.editSeq === 'number' ? r.editSeq : 0;
+
+      // 同じ依頼の 2 回目（応答が届かず押し直した等。CR-4）: 版を作り直さず、要約・版・記録の contentHash と人・文言の出どころの一致だけで判定する
+      // （依頼後にサイト名・色が変わっても、AI 実行中・文言の鮮度が変わっても、同じ依頼なら同じ結果を返す）。何も書かない
+      if (st === 'requested' && curRev === expectRevision + 1 && editSeq === baseAnswersSeq) {
+        const [vSnap, recSnap] = await Promise.all([
+          tx.get(versionRef(db, projectId, curRev)), tx.get(approvalRef(db, projectId, designApprovalId(curRev, 'submit'))),
+        ]);
+        const contentHash = b.contentHash;
+        const v = vSnap.data();
+        const same = typeof contentHash === 'string' && contentHash !== '' && vSnap.exists && !!v && v.revision === curRev && v.contentHash === contentHash
+          && recordMatches(recSnap.data(), { kind: 'design', action: 'submit', revision: curRev, actorUid: actor.uid, contentHash, copySource: copy });
+        if (!same) throw precondition('state');
+        duplicate = true;
+        return { revision: curRev, contentHash };
       }
-      const revision = isRetry ? curRev : curRev + 1;
+
+      const reqOk = approvedRequirements(p);
+      if (!reqOk) throw precondition('req-not-approved');
+      const smOk = approvedSitemap(p);
+      if (!smOk) throw precondition('sitemap-not-approved');
+      if (aiSnap.exists && jobRunning(aiSnap.data()?.job, deps.now())) throw precondition('job-running');
+      if (st !== 'none' && st !== 'draft') throw precondition('state');
+      if (curRev !== expectRevision || editSeq !== baseAnswersSeq) throw conflict();
+      const missing = designAMissing((isObj(r.answers) ? r.answers : {}) as Record<string, AnswerValue>);
+      if (missing.length > 0) throw precondition('answers-missing', missing.length);
+      const revision = curRev + 1;
       if (revision > DESIGN_MAX_REVISION) throw precondition('revision-limit');
 
       // 承認の写し（hearing）と承認済みサイトマップの版。TX の中で読む（書き込みより前）
       const reads = [tx.get(approvalRef(db, projectId, reqOk.approvalId)), tx.get(sitemapVersionRef(db, projectId, smOk.revision))] as const;
       const [aprSnap, smvSnap] = await Promise.all(reads);
-      const [vSnap, recSnap] = isRetry
-        ? await Promise.all([tx.get(versionRef(db, projectId, revision)), tx.get(approvalRef(db, projectId, designApprovalId(revision, 'submit')))])
-        : [null, null];
       const apr = aprSnap.data();
       if (!aprSnap.exists || !apr || apr.kind !== 'requirements' || apr.action !== 'approve' || apr.revision !== reqOk.revision) throw precondition('req-not-approved');
       const smv = smvSnap.data();
@@ -104,12 +109,12 @@ export async function handleSubmitDesign(req: { auth?: AuthLike | null; data: un
       }
 
       const basis: DesignVersionBasis = {
-        sitemapRevision: smOk.revision, sitemapContentHash: smOk.contentHash, reqRevision: reqOk.revision, answersSeq: editSeq as number,
+        sitemapRevision: smOk.revision, sitemapContentHash: smOk.contentHash, reqRevision: reqOk.revision, answersSeq: editSeq,
       };
       const internal = iSnap.exists ? (iSnap.data() ?? {}) : {};
       let aiCopy: DesignCopy | undefined;
       if (copy === 'ai') {
-        if (!isObj(internal.aiCopy) || !sameBasis(internal.basis, basis)) throw precondition('ai-copy-stale');
+        if (!isObj(internal.aiCopy) || !sameDesignBasis(internal.basis, basis)) throw precondition('ai-copy-stale');
         aiCopy = internal.aiCopy as unknown as DesignCopy;
         if (typeof internal.aiRequestId === 'string') basis.aiRequestId = internal.aiRequestId;
         if (typeof internal.promptVersion === 'string') basis.promptVersion = internal.promptVersion;
@@ -119,15 +124,6 @@ export async function handleSubmitDesign(req: { auth?: AuthLike | null; data: un
         copySource: copy, aiCopy, basis, revision,
       });
       const { contentHash } = built;
-
-      if (isRetry) {
-        // 同じ依頼の 2 回目（応答が届かず押し直した等）。何も書かず、同じ人・同じ中身のときだけ同じ結果を返す
-        const same = vSnap?.exists && vSnap.data()?.contentHash === contentHash && b.contentHash === contentHash
-          && recordMatches(recSnap?.data(), { kind: 'design', action: 'submit', revision, actorUid: actor.uid, contentHash, copySource: copy });
-        if (!same) throw precondition('state');
-        duplicate = true;
-        return { revision, contentHash };
-      }
 
       const ts = Timestamp.fromMillis(deps.now());
       tx.create(versionRef(db, projectId, revision), { ...built.doc, contentHash, submittedAt: ts, submittedBy: actor.uid });
