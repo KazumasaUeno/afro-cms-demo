@@ -323,7 +323,7 @@ function LiveSitemap({ doc }: { doc: ProjectDoc }) {
           aiBadge: origin === 'ai' ? { tooltip: SITEMAP_AI_TEXT.badgeTooltip } : null,
           devCommentPanel: <SitemapDevCommentPanelView saved={shown.devComment} writable={editable} onSave={onSaveComment} />,
           backTo: routes.detail(pid),
-          nav: <BuildFlowNavView done={{ requirements: reqApproved, schedule: scheduleApproved, sitemap: status === 'approved', design: false }} designAvailable={false} />,
+          nav: <BuildFlowNavView done={{ requirements: reqApproved, schedule: scheduleApproved, sitemap: status === 'approved', design: doc.design?.status === 'approved' }} designAvailable />,
           created,
           notCreated,
           reqApproved,

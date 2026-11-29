@@ -11,6 +11,8 @@ import { SitePreviewPendingButton } from '@/features/quality/SitePreviewButton';
 import { useAccountPeople, useLiveProjects, useLiveSchedule, useLiveSitemap } from '../repositories';
 import { liveScheduleState } from '../schedule';
 import { liveSitemapProjectState } from '../sitemap';
+import { liveDesignProjectState } from '../design';
+import { liveDesignNext } from '@/features/design/liveDesignUi';
 import { liveSitemapNext } from '@/features/sitemap/liveSitemapUi';
 import { ProjectScheduleSection } from '@/features/schedule/ProjectScheduleSection';
 import { liveDetailNext } from '@/features/schedule/liveScheduleUi';
@@ -62,7 +64,12 @@ function Detail({ p, list }: { p: Project; list: Project[] }) {
   // サイトマップ（LIVE_SITEMAP_IMPL_PLAN U3-b。区画の状態と「次に必要な作業」。AC-28）
   const site = useLiveSitemap(p.id);
   const siteState = useMemo(() => liveSitemapProjectState(site.summary, site.internal, site.version), [site.summary, site.internal, site.version]);
-  const state = useMemo(() => liveProjectView(p, req, logs, blankWork(p.id), sched, siteState), [p, req, logs, sched, siteState]);
+  // トップデザイン（LIVE_DESIGN_IMPL_PLAN U3b・穴 5。案件文書の要約だけ＝追加の購読なし）
+  const designSummary = doc?.design ?? null;
+  const state = useMemo(() => {
+    const work = blankWork(p.id);
+    return liveProjectView(p, req, logs, work, sched, siteState, liveDesignProjectState(designSummary, work.design));
+  }, [p, req, logs, sched, siteState, designSummary]);
   const { account } = useLiveSession();
   const canEdit = (account.role === 'admin' || account.role === 'developer') && req.status === 'approved' && !!doc && !doc.archived;
   const wbs = useLiveWbsSource(p.id, sch, state, false);
@@ -78,10 +85,12 @@ function Detail({ p, list }: { p: Project; list: Project[] }) {
   const work = devNextWork(p, state);
   const scheduleTo = routes.approval.schedule ?? (routes.dev ? '/dev/schedule' : '/schedule');
   // スケジュールの承認後は、サイトマップの段階の作業（それまでは従来どおり）
-  const next = liveSitemapNext(
+  const siteNext = liveSitemapNext(
     { reqApproved: req.status === 'approved', scheduleApproved: sch.summary?.approvedRevision !== undefined, status: site.summary?.status ?? null, sitemapTo: routes.sitemap },
     liveDetailNext(req.status, p.nextAction, scheduleTo, work),
   );
+  // サイトマップの承認後は、デザインの段階の作業
+  const next = liveDesignNext({ sitemapApproved: site.summary?.status === 'approved', status: designSummary?.status ?? null, designTo: routes.design }, siteNext);
   const go = (to: string) => {
     projects.select(p.id);
     navigate(to);
@@ -94,8 +103,8 @@ function Detail({ p, list }: { p: Project; list: Project[] }) {
       preview={<SitePreviewPendingButton size="small" />}
       clientStatus={<ClientStatusPanel project={p} view={state} />}
       schedule={<ProjectScheduleSection view={state} dev={canEdit} onOpen={() => go(scheduleTo)} wbs={wbs} />}
-      // live にはデザインの画面がまだ無い（LIVE_SITEMAP_IMPL_PLAN P-10・S6）
-      designAvailable={false}
+      // デザインの画面（LIVE_DESIGN_IMPL_PLAN U3b・AC-30）
+      designAvailable
     />
   );
 }
