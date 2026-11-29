@@ -12,6 +12,7 @@
 import type { DesignId } from './types';
 import { canonicalJson, sha256Hex } from './answersHash';
 import { DESIGN_VARIANTS, OFFERED_DESIGN_IDS } from './designVariants';
+import { HEX_COLOR as HEX } from './designRules';
 
 /** 版のテンプレート（previews/*・DeviceFrameView）の版。見た目を変える PR で上げ、旧テンプレートを残す（DS-24・DATA §9.3 (a)） */
 export const DESIGN_TEMPLATE_VERSION = 'dsg-tpl@1';
@@ -39,7 +40,6 @@ export const DESIGN_BASIS_KEYS = ['sitemapRevision', 'sitemapContentHash', 'reqR
 /** 書体の列挙（DESIGN_VARIANTS の値だけ） */
 export const DESIGN_FONTS: readonly string[] = [...new Set(DESIGN_VARIANTS.map((v) => v.fonts))];
 
-const HEX = /^#[0-9A-Fa-f]{6}$/;
 
 /* ---------- 型 ---------- */
 

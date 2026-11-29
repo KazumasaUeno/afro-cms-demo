@@ -71,7 +71,7 @@ const code = rulesSrc.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
 
 test('live entry never uses sitemapFor/P1_PRESET', () => {
   for (const w of ['sitemapFor', 'P1_PRESET', 'sitemapCreated', 'DemoStore', 'useDemo', 'workOf', '@/']) assert.ok(!code.includes(w), w);
-  for (const line of rulesSrc.split('\n').filter((l) => /^import /.test(l))) assert.match(line, /from '(\.\/[A-Za-z]+|\.\.\/\.\.\/types\/(index|aiDraft))';$/, line);
+  for (const line of rulesSrc.split(/\r?\n/).filter((l) => /^import /.test(l))) assert.match(line, /from '(\.\/[A-Za-z]+|\.\.\/\.\.\/types\/(index|aiDraft))';$/, line);
 });
 
 test('live entry has no demo literals (MINAMO / minamo-coffee / p1 preset)', () => {

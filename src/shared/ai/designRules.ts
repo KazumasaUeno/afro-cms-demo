@@ -123,7 +123,7 @@ export function designPageOf(sm: SitemapAfterSource, node: SitemapNode, ctaLabel
 }
 
 /** ブランド色として使える値（#RRGGBB）。それ以外は各案の既定の色にする（AC-19。mix が壊れない） */
-const HEX_COLOR = /^#[0-9A-Fa-f]{6}$/;
+export const HEX_COLOR = /^#[0-9A-Fa-f]{6}$/;
 
 export interface DesignContextInput {
   project: { id: string; siteName: string; clientName: string; siteUrl: string | null; industry: string; accent?: string | null };
