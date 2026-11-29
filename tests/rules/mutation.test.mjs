@@ -11,13 +11,14 @@ import assert from 'node:assert/strict';
 import { assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
 import { createRulesEnv, readRules } from './guard.mjs';
 import { readFileSync } from 'node:fs';
-import { getDoc } from 'firebase/firestore';
+import { collection, getDoc, getDocs } from 'firebase/firestore';
 import { AI_PATH, EDITED, GENERATED, MAX_EDITED, MAX_GENERATED, aiDraftDoc, proposalV2, seedAi } from './aiFixtures.mjs';
 import {
   ANSWERS, PROPOSAL, PROXY_NOTE, T0, USERS, approvalDoc, approveBatch, claimAccount, claimBatch, dbAs, doc, inviteDoc, proxyApproveBatch, seed, serverTimestamp, setDoc, stamp, submitBatch, updateDoc, writeBatch,
 } from './fixtures.mjs';
 import { SCHED_DATES, SCHED_NOTE, SCHED_WBS, scheduleSeed, schedLogDoc, wbsWithDone } from './fixtures.mjs';
 import { SITE_NOTE, siteHash, siteLogDoc, sitemapSeed } from './fixtures.mjs';
+import { designSeed, dsgnLogFor } from './fixtures.mjs';
 
 const BASE = readRules();
 
@@ -482,4 +483,56 @@ describe('SM-12: サイトマップの変異テスト（元＝拒否／1 条件�
   pair('⑪ お客様が承認と同じバッチで要約の contentHash を書き換える ← 承認の 6 キーの差分 allowlist（M-2 (b)）',
     async (env) => { await sitemapSeed(env, { state: 'requested' }); return approveS(env, { summary: { 'sitemap.contentHash': 'f'.repeat(64) } }); },
     () => mutate(BASE, "hasOnly(['status','approvalId','approvedRevision','approvedAt','approvedBy','approvedVia'])", "hasOnly(['status','approvalId','approvedRevision','approvedAt','approvedBy','approvedVia','contentHash','revision'])"));
+});
+
+// ================= U1-2: トップデザイン段 1 の変異テスト（LIVE_DESIGN_IMPL_PLAN §4 U1-2 r3・DT-14。:347・:440 のアンカーは再利用しない） =================
+// アンカーは design/{sid}・designVersions/{vid} の read の行、段 0 の `k == 'design' ? false` の行、開発者の基本情報の分岐の hasOnly だけ
+describe('U1-2: トップデザインの変異テスト（元＝拒否／1 条件を外した変異＝許可。逆向きは元＝許可／変異＝拒否）', () => {
+  const pair = (name, attack, mutant) => test(name, async () => {
+    const rules = mutant();
+    assert.notEqual(rules, BASE);
+    await withRules(BASE, async (env) => { await assertFails(attack(env)); });
+    await withRules(rules, async (env) => { await assertSucceeds(attack(env)); });
+  });
+  /** 狭める変異（読めるべき人が読めなくなる）を検出する: 元＝許可／変異＝拒否 */
+  const narrow = (name, access, mutant) => test(name, async () => {
+    const rules = mutant();
+    assert.notEqual(rules, BASE);
+    await withRules(BASE, async (env) => { await assertSucceeds(access(env)); });
+    await withRules(rules, async (env) => { await assertFails(access(env)); });
+  });
+  const P1 = 'projects/p1';
+  const DSGN_GET = "allow get: if sid in ['requirements','internal'] && (isAdmin() || assigned(pid));";
+  const DSGN_LIST = 'allow list: if isAdmin() || assigned(pid);                                    // 文書は requirements';
+  const VER_LIST = 'allow list: if isAdmin() || assigned(pid);                                    // 一覧は admin';
+  const VER_CLIENT = 'clientOf(pid) && dsgnVerVisible(proj(pid).design, vid)';
+  const DEV_BASIC = "(mine && ch.hasOnly(['clientName','siteName','industry','accent','launchDate','updatedAt','updatedBy'])";
+
+  pair('design subcollections read opened to client ← design/{sid} の get にお客様の分岐が無い（DS-1）',
+    async (env) => { await designSeed(env, { state: 'requested' }); return getDoc(doc(dbAs(env, 'client1'), `${P1}/design/requirements`)); },
+    () => mutate(BASE, DSGN_GET, "allow get: if sid in ['requirements','internal'] && (isAdmin() || assigned(pid) || clientOf(pid));"));
+  pair('design subcollections read opened to isAdmin only (sid allowlist dropped) ← design/{sid} の get の sid in [requirements, internal]',
+    async (env) => { await designSeed(env, { state: 'requested' }); return getDoc(doc(dbAs(env, 'admin1'), `${P1}/design/other`)); },
+    () => mutate(BASE, DSGN_GET, 'allow get: if isAdmin() || assigned(pid);'));
+  pair('design subcollections list opened to client ← design/{sid} の list にお客様の分岐が無い',
+    async (env) => { await designSeed(env, { state: 'requested' }); return getDocs(collection(dbAs(env, 'client1'), `${P1}/design`)); },
+    () => mutate(BASE, DSGN_LIST, 'allow list: if isAdmin() || assigned(pid) || clientOf(pid);                                    // 文書は requirements'));
+  narrow('design subcollections read narrowed to isAdmin only ← 担当の開発者が読めなくなる変異を検出（DT-01）',
+    async (env) => { await designSeed(env, { state: 'requested' }); return getDoc(doc(dbAs(env, 'devA'), `${P1}/design/requirements`)); },
+    () => mutate(BASE, DSGN_GET, "allow get: if sid in ['requirements','internal'] && isAdmin();"));
+  pair('designVersions client get widened (any vid) ← dsgnVerVisible（E-5。取り下げた版）',
+    async (env) => { await designSeed(env, { state: 'draft', rev: 1 }); return getDoc(doc(dbAs(env, 'client1'), `${P1}/designVersions/r1`)); },
+    () => mutate(BASE, VER_CLIENT, 'clientOf(pid)'));
+  pair('designVersions client get widened to other project ← clientOf(pid) の案件の一致',
+    async (env) => { await designSeed(env, { state: 'approved' }); return getDoc(doc(dbAs(env, 'client2'), `${P1}/designVersions/r1`)); },
+    () => mutate(BASE, VER_CLIENT, 'isClient() && dsgnVerVisible(proj(pid).design, vid)'));
+  pair('designVersions list opened to client ← designVersions の list にお客様の分岐が無い（E-5）',
+    async (env) => { await designSeed(env, { state: 'approved' }); return getDocs(collection(dbAs(env, 'client1'), `${P1}/designVersions`)); },
+    () => mutate(BASE, VER_LIST, 'allow list: if isAdmin() || assigned(pid) || clientOf(pid);                                    // 一覧は admin'));
+  pair('design kind approvals opened ← apprCreateOk の k == design は false（Q-17・DS-7）',
+    async (env) => { await designSeed(env, { state: 'requested' }); return setDoc(doc(dbAs(env, 'client1'), `${P1}/approvals/design-r1-approve`), dsgnLogFor('client1', 'approve', 1)); },
+    () => mutate(BASE, "k == 'design' ? false", "k == 'design' ? true"));
+  pair('basic branch hasOnly gains design ← 開発者の基本情報の分岐の ch.hasOnly に design が無い（DS-21・DT-33）',
+    async (env) => { await designSeed(env, { state: 'requested' }); return updateDoc(doc(dbAs(env, 'devA'), P1), { siteName: '新しいサイト名', 'design.status': 'approved', ...stamp('devA') }); },
+    () => mutate(BASE, DEV_BASIC, "(mine && ch.hasOnly(['clientName','siteName','industry','accent','launchDate','design','updatedAt','updatedBy'])"));
 });
