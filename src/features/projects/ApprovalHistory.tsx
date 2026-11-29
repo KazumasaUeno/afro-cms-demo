@@ -57,7 +57,7 @@ export function ApprovalHistory({ projectId, siteName }: { projectId: string; si
                   <Typography variant="body2" sx={{ fontWeight: 650, overflowWrap: 'anywhere' }}>{l.action}</Typography>
                 </Stack>
                 <Typography variant="caption" sx={{ display: 'block', overflowWrap: 'anywhere' }}>{l.target}・{l.actor}</Typography>
-                {/* スケジュールの取り下げ・再計画の理由（live だけ。お客様にも見せる。LIVE_SCHEDULE_PLAN L-8・U4） */}
+                {/* スケジュール・サイトマップ・トップデザインの取り下げ・再計画（やり直し）の理由（live だけ。お客様にも見せる。LIVE_SCHEDULE_PLAN L-8・U4・LIVE_DESIGN_IMPL_PLAN U4）。文字として出す（DS-13） */}
                 {l.note && (
                   <Typography variant="caption" data-testid="approval-note" sx={{ display: 'block', overflowWrap: 'anywhere', color: tokens.color.inkSoft }}>
                     理由：{l.note}
