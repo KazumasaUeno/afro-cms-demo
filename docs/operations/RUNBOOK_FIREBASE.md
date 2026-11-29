@@ -59,7 +59,7 @@
 - 順番を誤った場合（新 Hosting × 旧 Rules）はスケジュールの書き込みが全件拒否（安全側）、要件定義書は影響なし
 - 公開後 1 週間で Firestore の Read 件数を確認する（データ設計 §10）
 
-### 6.2 サイトマップ（LIVE_SITEMAP_IMPL_PLAN §8。段ごとにユーザーの GO をもらう。デプロイは未実施）
+### 6.2 サイトマップ（LIVE_SITEMAP_IMPL_PLAN §8。段ごとにユーザーの GO をもらう。2026-11-29 段 0 → 段 1 を本番反映。床 `d318736d`）
 
 - **段 0 の前**: Console（または API）で本番のいまの Rules のリリース ID を控え、`docs/TODO.md` の床（スケジュール段 1 = `d0649c16-3b5c-4791-8b31-dac2af4f25fc`）と一致するかを確認する（ドリフト）
 - **段 0**（Rules `a1dc725`＋Hosting に U2-0 `430ec7f`。**Hosting は main ＋ `430ec7f` だけの作業ツリー**から出す。段 1 の画面・Functions を混ぜない）: ① `a1dc725` の `firestore.rules` で `npm run deploy:firebase -- --project <ID> --only firestore:rules` → ② 別の実行で `npm run build:live` → `npm run deploy:firebase -- --project <ID> --only hosting`
