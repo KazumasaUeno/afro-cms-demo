@@ -25,3 +25,9 @@
 ## 未検証
 - 見積は U3（DesignStudioPage 420 行の分割）・U-P（356 行）の規模から妥当と推測 [INFERENCE]
 - G1 の式数は UNKNOWN（UK-1）
+
+## r2（差分 aa3830a..7de28fa の確認だけ）— 判定: 承認
+
+- r1 の 11 件はすべて解消（M-1 Q-13 DesignControls・M-2 fixtures 追加・M-3 Q-14 answerValidation・M-4 段 0 の test:rules と INT-a、m-1〜m-7）。見積 17.0＋U5 で 18.0 人日
+- **N-1 [MAJOR] → U-F2 の実装条件**: Q-10 の検出が `functions/lib` の index を import すると、`functions/src/index.ts:35` の `initializeApp()` と :29-32 のエミュレータ検査が、デプロイのプロセスの中で走る（このPCの ADC・gcloud 既定は別のお客様の本番）。lib が古いと古いビルドを判定する（BUG-0004 の型）。条件: (a) 定数は副作用の無いモジュール（例 `functions/lib/ai/purge.js`）だけから読み、export 名は index を import せずに確かめる（読むなら initializeApp が走らないことをテストで固定）(b) 検出の直前にビルドするか lib が src より新しいことを確かめる (c) deploy-guard のテストは一時ディレクトリの `functionsDir` を使う
+- security 側の対応の妥当性はこの担当の範囲外（未確認）
