@@ -27,7 +27,7 @@ import type { DesignCopy } from './shared/designVersion';
 import type { AnswerValue } from './shared/types';
 import {
   accountRef, approvalRef, approvedRequirements, approvedSitemap, assertDesignEditor, designAiDraftRef, failureFields, internalRef, invalid, isObj,
-  projectIdOf, projectRef, requirementsRef, sitemapVersionRef, strictInput, summaryStatus, tokenEmail, type DesignProject,
+  projectIdOf, projectRef, requirementsRef, sameDesignBasis, sitemapVersionRef, strictInput, summaryStatus, tokenEmail, type DesignProject,
 } from '../design/common';
 import { contentHashOf as sitemapContentHashOf } from '../sitemap/version';
 
@@ -178,7 +178,13 @@ export async function handleRequestDesignCopy(req: { auth?: AuthLike | null; dat
       // ⑤ 同じ入力（除去後の payload のハッシュ）・同じ設定で、作り直しの指定がない → 上限に数えず reused
       const { payload } = designInputOf(pid, p, basis, answers);
       const inputHash = await designInputHash(payload);
-      if (!input.regenerate && ai?.state === 'ready' && isObj(ai.generated) && ai.inputHash === inputHash && ai.configHash === cfgHash) {
+      // 反映済み（applied）で、design/internal の basis が今の前提と同じときだけ（回答を戻して editSeq だけ進んだ・kept だった、では使い回さない。CX-B2）
+      const internal = iSnap.exists ? (iSnap.data() ?? {}) : {};
+      const internalFresh = isObj(internal.aiCopy) && sameDesignBasis(internal.basis, {
+        sitemapRevision: basis.sitemapRevision, sitemapContentHash: basis.sitemapContentHash, reqRevision: basis.reqRevision, answersSeq,
+      });
+      if (!input.regenerate && ai?.state === 'ready' && isObj(ai.generated) && ai.generated.applied === true && internalFresh
+        && ai.inputHash === inputHash && ai.configHash === cfgHash) {
         return { state: 'reused', requestId: input.requestId } as const;
       }
       // ⑥ 作業中の AI 文言があるなら、入れ替える指定と確認の両方が要る（最後の TX でだけ入れ替える）

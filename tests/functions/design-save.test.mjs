@@ -84,6 +84,12 @@ test('baseEditSeq stale → conflict（文書なし＝0）', async () => {
   await assert.rejects(save('devA', { baseEditSeq: 2 }), rejects('aborted', { reason: 'conflict' }));
   assert.equal((await reqDoc()).editSeq, 1);
 });
+test('editSeq missing on existing doc (CR-7): 文書があり editSeq が無い → 0 とみなし保存できる（永久に conflict にしない）', async () => {
+  await db.doc('projects/p1/design/requirements').set({ schemaVersion: 1, answers: {} });
+  await assert.rejects(save('devA', { baseEditSeq: 1 }), rejects('aborted', { reason: 'conflict' }));
+  await save('devA');
+  assert.equal((await reqDoc()).editSeq, 1);
+});
 test('2 tabs: later save conflict（同じ editSeq から 2 回 → 2 回目は aborted・中身は 1 回目）', async () => {
   await save('devA', { answers: { ...fullAnswers(), 'q-brand': 'タブ1' } });
   await assert.rejects(save('adm', { answers: { ...fullAnswers(), 'q-brand': 'タブ2' } }), rejects('aborted', { reason: 'conflict' }));

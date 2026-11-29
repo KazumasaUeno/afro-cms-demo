@@ -2,7 +2,9 @@
  * generateDesignCopyTask（onTaskDispatched）の本体 handleDesignTask（LIVE_DESIGN_AI.md §1・§3・§4・§7、LIVE_DESIGN_DATA.md §2.3・§2.6・§3.1・§5、
  * IMPL_PLAN §4 U-F2、脅威モデル DS-2・DS-12・DS-19・DS-22）。Secret を結ぶのはこの関数だけ（SA afro-cms-ai-worker@。sitemapTask.ts と同じ型）。
  *
- * 開始: job が自分（running・同じ requestId・lease 内）か → フラグ（readDesignFlags）→ Secret → transaction で前提を見直し lease を延ばす
+ * 開始: job が自分（running・同じ requestId・lease 内）か → フラグ（readDesignFlags）→ Secret → transaction で前提を見直し lease を延ばし、
+ *       実行権（job.execToken）を取る。Cloud Tasks は同じタスクを 2 回届けうる（at-least-once）ので、実行権を持つ配達だけが AI を呼ぶ
+ *       （既に実行権があり lease 内なら 'duplicate'。warn を出して何もしない）。結果・費用の書き込みも実行権の一致を見る
  *       （未アーカイブ・要件定義書の版と承認記録・サイトマップ approved と版・contentHash が job と同じ・デザイン none/draft・
  *       依頼者のアカウントが有効で同じ役割・まだ担当）。どれかが違えば返金して終わる
  * 処理: 承認の写し・承認済みサイトマップの版・デザイン要件定義 → buildDesignPayload（送るデータはここ 1 か所）→ generateDesignCopy（注入）
@@ -13,6 +15,7 @@
  *       lease 切れ・前提の変化・依頼者の失効で結果を捨てるときは上限を戻し、費用（costMicroUsd）だけ足す。AI の失敗は上限を戻さず費用を足す
  * 例外を外へ投げない（retryConfig.maxAttempts 1）。lastError は種別のコードだけ。ログに文言・回答・要件・ページ名を出さない（§7）
  */
+import { randomUUID } from 'node:crypto';
 import { FieldValue, Timestamp, type DocumentSnapshot, type Firestore, type Transaction } from 'firebase-admin/firestore';
 import { isDesignCopyShape } from './designCopyPostprocess';
 import { designInputHash, designInputOf, parseDesignRequestInput, readDesignBasis, type DesignBasisRead } from './designRequest';
@@ -41,11 +44,13 @@ export interface DesignTaskDeps {
  * fenced: job が自分でない・lease 切れ（結果を捨てる）／ dropped: 書く時に前提が変わった・依頼者が失効（結果を捨てる）／
  * failed: AI・検査の失敗 ／ refunded: AI を呼ぶ前に止めた ／ stale: 自分の job でない ／ invalid: payload の形が違う
  */
-export type DesignTaskOutcome = 'invalid' | 'stale' | 'refunded' | 'ready' | 'kept' | 'fenced' | 'dropped' | 'failed';
+export type DesignTaskOutcome = 'invalid' | 'stale' | 'duplicate' | 'refunded' | 'ready' | 'kept' | 'fenced' | 'dropped' | 'failed';
 
 const UID_RE = /^[\w-]{1,128}$/;
 const safeId = (v: unknown) => (typeof v === 'string' && /^[\w-]{1,128}$/.test(v) ? v : undefined);
 const mine = (job: Record<string, unknown>, requestId: string) => job.state === 'running' && job.requestId === requestId;
+/** 別の配達が実行権を取っている（lease 内に限る。lease 切れは従来どおり返金の経路へ） */
+const claimed = (job: Record<string, unknown>) => typeof job.execToken === 'string' && job.execToken !== '';
 
 /** 案件の要約の前提（書き込み時。承認の写し・版は不変なので要約の値と job の照合で足りる）: 未アーカイブ・要件定義書とサイトマップの版が job と同じ・デザイン none/draft */
 function summaryOk(p: DesignProject | undefined, job: Record<string, unknown>): boolean {
@@ -93,6 +98,8 @@ export async function handleDesignTask(data: unknown, deps: DesignTaskDeps): Pro
   let spentMicroUsd = 0;
   let myDay = '';
   let myUid = '';
+  /** この配達の実行権（開始の transaction で job.execToken に書く） */
+  const execToken = randomUUID();
   /** 使用量の書き戻し（返金＋費用を 1 回の set で。merge:false は既存の経路と同じ。読んだ 4 項目＋byUid の全鍵を写す） */
   const writeUsage = (tx: Transaction, uSnap: DocumentSnapshot | null, o: { refundQuota?: unknown; cost: number }): { quota: unknown } => {
     if (!uSnap || !myDay) return { quota: null };
@@ -117,6 +124,11 @@ export async function handleDesignTask(data: unknown, deps: DesignTaskDeps): Pro
       return 'stale';
     }
     if (!jobRunning(job0, deps.now())) return await refundWith('ai-lease-expired', 'warn');
+    if (claimed(job0)) {
+      // 同じタスクの 2 回目の配達。実行中の配達に任せる（返金も AI 呼び出しもしない）
+      log('warn', 'duplicate', { errorCode: 'ai-duplicate-delivery' });
+      return 'duplicate';
+    }
     myDay = typeof job0.quotaDay === 'string' ? job0.quotaDay : '';
     myUid = typeof job0.by === 'string' ? job0.by : '';
     const role = (typeof job0.role === 'string' ? job0.role : 'none') as FlagRole;
@@ -140,12 +152,13 @@ export async function handleDesignTask(data: unknown, deps: DesignTaskDeps): Pro
         return { kind: 'stale' as const };
       }
       if (!jobRunning(job, deps.now())) return { kind: 'expired' as const };
+      if (claimed(job)) return { kind: 'duplicate' as const };
       const p = pSnap.exists ? (pSnap.data() as DesignProject) : undefined;
       if (!summaryOk(p, job)) return { kind: 'precondition' as const };
       if (!actorOk(accSnap, job, p)) return { kind: 'revoked' as const };
       const basis = await readDesignBasis(tx, db, projectId, p as DesignProject, { reqRevision: job.reqRevision, approvalId: job.approvalId, sitemapRevision: job.sitemapRevision, sitemapContentHash: job.sitemapContentHash });
       if (typeof basis === 'string') return { kind: 'precondition' as const };
-      tx.update(aiRef, { 'job.leaseUntil': Timestamp.fromMillis(deps.now() + AI_LEASE.workerSeconds * 1000) });
+      tx.update(aiRef, { 'job.leaseUntil': Timestamp.fromMillis(deps.now() + AI_LEASE.workerSeconds * 1000), 'job.execToken': execToken });
       const r = rSnap.exists ? (rSnap.data() ?? {}) : {};
       const usedSeq = rSnap.exists && typeof r.editSeq === 'number' && Number.isSafeInteger(r.editSeq) ? r.editSeq : 0;
       return { kind: 'go' as const, p: p as DesignProject, basis: basis as DesignBasisRead, answers: isObj(r.answers) ? r.answers : {}, usedSeq };
@@ -153,6 +166,10 @@ export async function handleDesignTask(data: unknown, deps: DesignTaskDeps): Pro
     if (start.kind === 'stale') {
       log('info', 'stale');
       return 'stale';
+    }
+    if (start.kind === 'duplicate') {
+      log('warn', 'duplicate', { errorCode: 'ai-duplicate-delivery' });
+      return 'duplicate';
     }
     if (start.kind === 'replaced') {
       log('warn', 'fenced', { errorCode: 'ai-replaced' });
@@ -201,7 +218,8 @@ export async function handleDesignTask(data: unknown, deps: DesignTaskDeps): Pro
         if (ai && w.quota) tx.update(aiRef, { quota: w.quota });
         return 'fenced' as const;
       }
-      if (job.state !== 'running') {
+      if (job.state !== 'running' || job.execToken !== execToken) {
+        // 閉じられた・実行権が自分でない（費用だけ足す。job には触らない）
         writeUsage(tx, uSnap, { cost: spentMicroUsd });
         return 'fenced' as const;
       }
@@ -282,7 +300,7 @@ export async function handleDesignTask(data: unknown, deps: DesignTaskDeps): Pro
         writeUsage(tx, uSnap, { cost: spentMicroUsd });
         const ai = s.data();
         const job = (isObj(ai?.job) ? ai.job : {}) as Record<string, unknown>;
-        if (!ai || !mine(job, requestId)) return;
+        if (!ai || !mine(job, requestId) || job.execToken !== execToken) return;
         const ts = Timestamp.fromMillis(deps.now());
         tx.update(aiRef, {
           state: ai.generated ? 'ready' : 'failed',

@@ -267,6 +267,23 @@ test('duplicate must match actorUid・copy: 別の人・別の copy の 2 回目
   assert.deepEqual(await get('projects/p1/approvals/design-r1-submit'), a);
   assert.ok(log.logs.every(([l]) => l !== 'warn'));
 });
+test('duplicate after edits (CR-4): 依頼後にサイト名・色が変わり AI が実行中・文言が古くなっても、同じ依頼の 2 回目は同じ結果（版を作り直さない）', async () => {
+  await answered();
+  await internalFor(currentBasis());
+  const first = await submit('devA', { copy: 'ai' });
+  const before = { v: await get('projects/p1/designVersions/r1'), a: await get('projects/p1/approvals/design-r1-submit') };
+  await db.doc('projects/p1').update({ siteName: '別のサイト名', accent: '#123456' });
+  await db.doc('projects/p1/aiDrafts/design').set({ job: { state: 'running', leaseUntil: new Date(T + 600_000) } });
+  await internalFor({ ...currentBasis(), reqRevision: 99 });
+  log.logs.length = 0;
+  assert.deepEqual(await submit('devA', { copy: 'ai' }), first);
+  assert.deepEqual(await get('projects/p1/designVersions/r1'), before.v);
+  assert.deepEqual(await get('projects/p1/approvals/design-r1-submit'), before.a);
+  assert.deepEqual(log.logs.map(([l, m, f]) => [l, m, f.status]), [['warn', 'design.submit.duplicate', 'duplicate']]);
+  // 版・要約の contentHash が食い違う（記録の改ざん等）→ state
+  await db.doc('projects/p1').update({ 'design.contentHash': 'x'.repeat(64) });
+  await assert.rejects(submit('devA', { copy: 'ai' }), rejects('failed-precondition', { reason: 'state' }));
+});
 test('AC-13: 版文書・承認記録の ID が既にある（要約と食い違う）→ state。重複を作らない', async () => {
   await answered();
   await db.doc('projects/p1/designVersions/r1').set({ stale: true });
