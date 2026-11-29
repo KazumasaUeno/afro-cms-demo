@@ -3,13 +3,14 @@
 // 段 0（U1-0）: 案件の design キーを許す（作成時は禁止）・design/*・designVersions/* は全拒否・承認の記録 kind design は全拒否。
 //   既存の分岐（基本情報・アーカイブ・アサイン・相談・要件定義書・スケジュール・サイトマップ）は design キーを持つ案件でも通り、
 //   どの既存分岐からも design は書けない（既存分岐の ch.hasOnly に design を入れない＝D-22）
+// 段 1（U1-1 r3・Q-17）: 読み取りだけ開ける（design/* は admin・担当、版文書の get はお客様も E-5 の版だけ、list は admin・担当）。書き込みは段 0 のまま全拒否。
 // 中身（版文書・internal・submit）は callable（Admin SDK）だけが書く。中身の検査は tests/functions/design-*.test.mjs
 import { after, before, describe, test } from 'node:test';
 import { assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
 import { createRulesEnv } from './guard.mjs';
 import { collection, deleteDoc, getDoc, getDocs } from 'firebase/firestore';
 import {
-  ANSWERS, PROPOSAL, USERS, approvalDoc, approveBatch, createProjectBatch, dbAs, doc, proxyApproveBatch, seed, serverTimestamp, setDoc, stamp, submitBatch, updateDoc, withdrawBatch, writeBatch,
+  ANSWERS, PROPOSAL, T0, USERS, approvalDoc, approveBatch, createProjectBatch, dbAs, doc, proxyApproveBatch, seed, serverTimestamp, setDoc, stamp, submitBatch, updateDoc, withdrawBatch, writeBatch,
   scheduleSeed, schedApproveBatch, schedInitBatch, schedProxyBatch, schedReopenBatch, schedSaveBatch, schedSubmitBatch, schedWithdrawBatch,
   siteApproveBatch, siteProxyBatch, siteReopenBatch, siteWithdrawBatch, sitemapSeed,
   designInternalDoc, designLogDoc, designReqDoc, designSeed, designSummary, designVersionDoc, dsgnApproveBatch, dsgnHash, dsgnProxyBatch, dsgnReopenBatch, dsgnWithdrawBatch,
@@ -106,12 +107,7 @@ describe('段 0（LIVE_DESIGN_IMPL_PLAN U1-0）', () => {
     await designSeed(env, { state: 'requested' });
     for (const uid of ALL) {
       const db = dbAs(env, uid);
-      // 読み取り（get・list）
-      await assertFails(getDoc(doc(db, REQ)));
-      await assertFails(getDoc(doc(db, INT)));
-      await assertFails(getDoc(doc(db, VER(1))));
-      await assertFails(getDocs(collection(db, `${P}/designVersions`)));
-      await assertFails(getDocs(collection(db, `${P}/design`)));
+      // 読み取りは段 1（U1-1 r3）で開けた（下の「段 1」の describe）。ここは書き込みだけ
       // 書き込み（create・update・delete）
       await assertFails(setDoc(doc(db, `${P}/design/x`), designReqDoc()));
       await assertFails(setDoc(doc(db, VER(2)), designVersionDoc(2)));
@@ -178,5 +174,126 @@ describe('段 0（LIVE_DESIGN_IMPL_PLAN U1-0）', () => {
     await designSeed(env, { state: 'draft', site: 'requested' }); await assertSucceeds(siteApproveBatch(dbAs(env, 'client1')));
     await designSeed(env, { state: 'draft', site: 'requested' }); await assertSucceeds(siteProxyBatch(dbAs(env, 'admin1')));
     await designSeed(env, { state: 'requested', site: 'approved' }); await assertSucceeds(siteReopenBatch(dbAs(env, 'devA')));
+  });
+});
+
+// ================= 段 1（U1-1 r3。読み取りだけ。書き込みは段 0 のままクライアント全員拒否＝Q-17） =================
+
+describe('段 1（LIVE_DESIGN_IMPL_PLAN U1-1 r3）', () => {
+  const STAFF = ['admin1', 'devA', 'devB'];                                     // admin・担当（社内・協力会社）
+  const OUTSIDERS = ['devC', 'devP2', 'devNoAff', 'devOff', 'adminOff', 'client2', 'clientOff']; // 担当外の開発者・無効・他案件のお客様
+  const canGet = (uid, path) => getDoc(doc(dbAs(env, uid), path));
+  /** 要約だけを差し替える（版文書は designSeed が置いた r1〜r{rev} のまま） */
+  const setSummary = (summary) => raw((db) => updateDoc(doc(db, P), { design: summary }));
+  const prevApproved = { approvedRevision: 1, approvedAt: T0, approvedBy: 'client1', approvalId: 'design-r1-approve', selected: 'minimal' };
+
+  test('requirements/internal read by admin/assigned only (client/other dev denied)', async () => {
+    await designSeed(env, { state: 'requested' });
+    for (const uid of STAFF) {
+      await assertSucceeds(canGet(uid, REQ));
+      await assertSucceeds(canGet(uid, INT));
+      await assertSucceeds(getDocs(collection(dbAs(env, uid), `${P}/design`)));
+      await assertFails(canGet(uid, `${P}/design/other`));                     // requirements・internal 以外の ID
+    }
+    for (const uid of ['client1', ...OUTSIDERS]) {
+      await assertFails(canGet(uid, REQ));
+      await assertFails(canGet(uid, INT));
+      await assertFails(getDocs(collection(dbAs(env, uid), `${P}/design`)));
+    }
+    // 他案件（p2）の design/* は p1 の担当では読めない・p2 の担当は読める（文書は無いが許可）
+    await assertFails(canGet('devA', 'projects/p2/design/requirements'));
+    await assertSucceeds(canGet('devC', 'projects/p2/design/requirements'));
+  });
+
+  test('version get: client only requested/approved revision of own project (E-5)', async () => {
+    // 依頼中 r1 → お客様は r1 を読める
+    await designSeed(env, { state: 'requested' });
+    await assertSucceeds(canGet('client1', VER(1)));
+    for (const uid of STAFF) await assertSucceeds(canGet(uid, VER(1)));
+    for (const uid of OUTSIDERS) await assertFails(canGet(uid, VER(1)));       // 他案件のお客様・担当外の開発者を含む
+    await assertFails(canGet('client1', VER(2)));                            // まだ無い版
+    // 承認済み r1
+    await designSeed(env, { state: 'approved' });
+    await assertSucceeds(canGet('client1', VER(1)));
+    await assertFails(canGet('client2', VER(1)));
+    // やり直し後に r2 を依頼中（前回承認 r1 も読める）
+    await designSeed(env, { state: 'requested', rev: 2 });
+    await setSummary({ ...designSummary({ state: 'requested', rev: 2 }), ...prevApproved });
+    await assertSucceeds(canGet('client1', VER(1)));
+    await assertSucceeds(canGet('client1', VER(2)));
+    await assertFails(canGet('client1', VER(3)));
+    await assertFails(canGet('client2', VER(2)));
+    // やり直し中（draft・前回承認 r1）→ r1 だけ
+    await setSummary({ ...designSummary({ state: 'approved', rev: 1 }), status: 'draft' });
+    await assertSucceeds(canGet('client1', VER(1)));
+    await assertFails(canGet('client1', VER(2)));
+  });
+
+  test('withdrawn version denied to client', async () => {
+    // r1 を取り下げ（draft・承認なし）→ お客様は r1 を読めない。admin・担当は読める
+    await designSeed(env, { state: 'draft', rev: 1 });
+    await assertFails(canGet('client1', VER(1)));
+    await assertSucceeds(canGet('devA', VER(1)));
+    await assertSucceeds(canGet('admin1', VER(1)));
+    // 前回承認 r1・r2 を取り下げ → r1 は読める・r2 は読めない
+    await designSeed(env, { state: 'draft', rev: 2 });
+    await setSummary({ ...designSummary({ state: 'draft', rev: 2 }), ...prevApproved });
+    await assertSucceeds(canGet('client1', VER(1)));
+    await assertFails(canGet('client1', VER(2)));
+    // 要約が無い案件（式のエラー＝拒否）
+    await designSeed(env, { state: 'none' });
+    await raw((db) => setDoc(doc(db, VER(1)), designVersionDoc(1)));
+    await assertFails(canGet('client1', VER(1)));
+    await assertSucceeds(canGet('devA', VER(1)));
+  });
+
+  test('version list denied to client', async () => {
+    await designSeed(env, { state: 'approved' });
+    for (const uid of STAFF) await assertSucceeds(getDocs(collection(dbAs(env, uid), `${P}/designVersions`)));
+    for (const uid of ['client1', ...OUTSIDERS]) await assertFails(getDocs(collection(dbAs(env, uid), `${P}/designVersions`)));
+  });
+
+  test('client/dev/admin writes to design/*, designVersions/*, kind design approvals, projects.design all denied (stage 1)', async () => {
+    const WRITERS = [...ALL, 'admin2', 'devC', 'client2'];
+    await designSeed(env, { state: 'requested' });
+    for (const uid of WRITERS) {
+      const db = dbAs(env, uid);
+      await assertFails(setDoc(doc(db, REQ), designReqDoc({ updatedBy: uid })));
+      await assertFails(updateDoc(doc(db, REQ), { editSeq: 4, ...stamp(uid) }));
+      await assertFails(updateDoc(doc(db, INT), { updatedBy: uid }));
+      await assertFails(setDoc(doc(db, VER(2)), designVersionDoc(2)));
+      await assertFails(updateDoc(doc(db, VER(1)), { contentHash: 'f'.repeat(64) }));
+      await assertFails(deleteDoc(doc(db, REQ)));
+      await assertFails(deleteDoc(doc(db, VER(1))));
+      await assertFails(setDoc(doc(db, ap('design-r1-withdraw')), designLogDoc(uid, 'withdraw', 1, { note: 'デ'.repeat(200) })));
+      await assertFails(upd(uid, { 'design.status': 'approved' }));
+      await assertFails(upd(uid, { siteName: '新しいサイト名', 'design.selected': 'premium' }));
+    }
+    // 文書が無い案件で requirements の作成（初回の保存のふり）
+    await designSeed(env, { state: 'none' });
+    for (const uid of WRITERS) await assertFails(setDoc(doc(dbAs(env, uid), REQ), designReqDoc({ editSeq: 0, updatedBy: uid })));
+    // 正しい形の遷移 4 つ（取り下げ・本人承認・代理承認・やり直し）
+    await designSeed(env, { state: 'requested' });
+    await assertFails(dsgnWithdrawBatch(dbAs(env, 'devA')));
+    await assertFails(dsgnWithdrawBatch(dbAs(env, 'admin1'), { uid: 'admin1' }));
+    await assertFails(dsgnApproveBatch(dbAs(env, 'client1')));
+    await assertFails(dsgnProxyBatch(dbAs(env, 'admin1')));
+    await designSeed(env, { state: 'approved' });
+    await assertFails(dsgnReopenBatch(dbAs(env, 'devA')));
+    await assertFails(dsgnReopenBatch(dbAs(env, 'admin1'), { uid: 'admin1' }));
+  });
+
+  test('basic edit/archive/assign still pass with design key', async () => {
+    for (const uid of ['devA', 'admin1']) {
+      await designSeed(env, { state: 'approved' });
+      await assertSucceeds(upd(uid, { siteName: '新しいサイト名' }));
+      await assertSucceeds(upd(uid, { archived: true }));
+      await assertSucceeds(upd(uid, { archived: false }));
+    }
+    await designSeed(env, { state: 'requested' });
+    await assertSucceeds(upd('admin1', { memberUids: ['devA', 'devC'] }));
+    // 担当を外れた開発者（devB）は読めなくなる
+    await assertFails(canGet('devB', REQ));
+    await assertFails(canGet('devB', VER(1)));
   });
 });

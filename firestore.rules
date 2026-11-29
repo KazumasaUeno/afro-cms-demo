@@ -533,13 +533,21 @@ service cloud.firestore {
       }
 
       // ---------- design/{sid}・designVersions/{vid}（トップデザイン。LIVE_DESIGN_DATA §2.2〜§2.4・§3.2） ----------
-      // 段 0（LIVE_DESIGN_IMPL_PLAN U1-0）は読み取り・書き込みとも全拒否（段 1 で requirements の保存は Rules、internal・版文書は Admin SDK だけ。E-1）
+      // 段 1（LIVE_DESIGN_IMPL_PLAN U1-1 r3・Q-17・LIVE_DESIGN_DATA §3.3）: 読み取りだけ開ける。書き込みは段 0 のままクライアント全員拒否
+      // （design/* は saveDesignAnswers・worker、版文書は submitDesign の create() だけ＝Admin SDK）
+      // お客様が読める版（E-5・DS-1）: 依頼中・承認済みの今の版、または前回承認した版。design 要約が無い案件は式のエラー＝拒否
+      function dsgnVerVisible(g, vid) {
+        return (g.get('status', '') in ['requested','approved'] && vid == 'r' + string(g.get('revision', 0)))
+          || (g.get('approvedRevision', 0) >= 1 && vid == 'r' + string(g.get('approvedRevision', 0)));
+      }
       match /design/{sid} {
-        allow read: if false;
+        allow get: if sid in ['requirements','internal'] && (isAdmin() || assigned(pid));  // お客様の分岐は書かない（DS-1）
+        allow list: if isAdmin() || assigned(pid);                                    // 文書は requirements・internal の 2 つだけ（書けるのは Admin SDK だけ）
         allow create, update, delete: if false;                                       // 段 0: requirements・internal とも書けない
       }
       match /designVersions/{vid} {
-        allow read: if false;
+        allow get: if isAdmin() || assigned(pid) || (clientOf(pid) && dsgnVerVisible(proj(pid).design, vid));
+        allow list: if isAdmin() || assigned(pid);                                    // 一覧は admin・担当だけ（お客様は get だけ＝E-5）
         allow create, update, delete: if false;                                       // 段 0: 版文書も書けない（段 1 でも submitDesign の create() だけ・以後不変）
       }
 
