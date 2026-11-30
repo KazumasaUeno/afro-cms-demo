@@ -2,7 +2,7 @@
 //   node --test prototypes/ai-design-eval/design-eval.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -271,4 +271,85 @@ test('--go: キーが無い・形が違うなら呼ばずに止まり、値を�
 test('上限: 最悪の額が --cap を超えるなら dry-run で警告する', () => {
   const r = runCli(['--cap', '1']);
   try { assert.equal(r.status, 0); assert.match(r.stdout, /最悪の額が上限を超える/); } finally { rmSync(r.dir, { recursive: true, force: true }); }
+});
+
+/* ---------------- 実在のお客様の入力（--cases-file）: 送信先の明示・本番と同じ消毒・canary の関門 ---------------- */
+
+// 架空の「実在扱い」の案件（canary）。名前・ドメインは作り物。out/ 配下に一時的に書いて消す
+const CANARY_CASE = {
+  id: 'r99-canary',
+  knownNames: { names: ['架空 太郎', '試験 花子', 'Kakuu Jiro'], keep: ['株式会社架空商事', 'カクウ求人'] },
+  project: { id: 'r99', clientName: '株式会社架空商事', siteName: 'カクウ求人', siteUrl: 'https://kakuu-recruit.example.net/jobs/', industry: '保育・採用', accent: '#044099' },
+  hearing: {
+    'q-strength': '担当の架空太郎さん（kakuu-recruit.example.net）が窓口。架空 太郎・試験　花子・kakuu jiro が確認する',
+    'q-target': '保育士。参考は rival-hoiku.example.jp と ＥＸＡＭＰＬＥ．ＪＰ',
+    'q-cv': '採用応募',
+    'q-content': '求人一覧。連絡は taro@kakuu-mail.example.org まで',
+  },
+  design: {
+    'q-design-dislike': '試験さんいわく、スマホで読みづらい',
+    'q-image': '明るい',
+    'q-design-ref': '参考 hoiku-ref.example.com のように（本番は送らない欄）',
+    'q-brand': '青（#044099）',
+    'q-design-media': '写真あり',
+    'q-design-sp': '応募ボタンを押しやすく',
+  },
+  sitemap: [
+    { id: 'n1', label: '求人一覧', path: '/jobs', kind: 'new', reason: '架空太郎の要望。sub.kakuu-recruit.example.net から移す', children: [{ label: '求人詳細', reason: '条件を表で' }] },
+    { id: 'n2', label: '応募', path: '/apply', kind: 'cta' },
+  ],
+};
+const withCasesFile = (fn) => {
+  mkdirSync(join(here, 'out'), { recursive: true });
+  const dir = mkdtempSync(join(here, 'out', 'test-'));
+  const file = join(dir, 'cases.mjs');
+  writeFileSync(file, `export const CASES = ${JSON.stringify([CANARY_CASE])};\n`);
+  try { return fn(file); } finally { rmSync(dir, { recursive: true, force: true }); }
+};
+
+test('--cases-file: Gemini は --allow-real-provider gemini が無ければ断る（送信本文も書かない・通信 0）', () => withCasesFile((file) => {
+  const r = runCli(['--cases-file', file, '--models', 'claude-opus-5-5,gemini-4-hydrogen']);
+  try {
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /gemini-4-hydrogen（gemini）/);
+    assert.ok(!/NETWORK_CALLED|SDK_LOADED/.test(r.stdout + r.stderr));
+    assert.throws(() => readdirSync(join(r.dir, 'out', 'requests')));
+  } finally { rmSync(r.dir, { recursive: true, force: true }); }
+  // 明示しても別の Provider（openai）は断る
+  const o = runCli(['--cases-file', file, '--models', 'gpt-6.2-sol', '--allow-real-provider', 'gemini']);
+  try { assert.equal(o.status, 2); assert.match(o.stderr, /gpt-6.2-sol（openai）/); } finally { rmSync(o.dir, { recursive: true, force: true }); }
+  // out/ の外のファイルは読まない
+  const x = runCli(['--cases-file', join(tmpdir(), 'cases.mjs'), '--models', 'claude-opus-5-5']);
+  try { assert.equal(x.status, 2); assert.match(x.stderr, /out\/ 配下/); } finally { rmSync(x.dir, { recursive: true, force: true }); }
+}));
+
+test('--cases-file＋--allow-real-provider gemini: 送信本文（各社の形）に登録名・裸のドメインが 0・送らない欄が無い・通信 0', () => withCasesFile((file) => {
+  const r = runCli(['--cases-file', file, '--include-fake', '--allow-real-provider', 'gemini', '--models', 'claude-opus-5-5,gemini-4-hydrogen', '--cap', '20']);
+  try {
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(!/NETWORK_CALLED|SDK_LOADED/.test(r.stdout + r.stderr));
+    assert.match(r.stdout, /canary 0/);
+    assert.match(r.stdout, /予定 14 回/);
+    // 「架空」単独は keep（株式会社架空商事）に含まれるので規則 ③ で単独では置き換えない（システムプロンプトにも「架空の人名」がある）
+    const names = ['架空太郎', '架空 太郎', '太郎', '試験', '花子', 'kakuu', 'jiro', 'example.net', 'example.jp', 'example.org', 'example.com'];
+    for (const m of ['claude-opus-5-5', 'gemini-4-hydrogen']) {
+      const sent = readFileSync(join(r.dir, 'out', 'requests', `${m}__r99-canary.json`), 'utf8').normalize('NFKC').toLowerCase();
+      for (const n of names) assert.ok(!sent.includes(n.toLowerCase()), `${m}: ${n}`);
+      assert.ok(sent.includes('[氏名]') && sent.includes('[url]') && sent.includes('カクウ求人'));
+      assert.ok(!sent.includes('現行サイトurl') && !sent.includes('会社名') && !sent.includes('参考にしたいデザイン'));
+    }
+    // 名前・ドメインの値を画面に出さない（件数だけ）
+    assert.ok(!/架空|太郎|試験|kakuu|example\./i.test(r.stdout + r.stderr));
+  } finally { rmSync(r.dir, { recursive: true, force: true }); }
+}));
+
+test('canary の関門: 消毒をすり抜けた名前・ドメインが送信本文にあれば送る前に止める（どこへも送らない）', async () => {
+  const { canariesOf, canaryHits, redactRealCase } = await import('./redact-real.mjs');
+  const can = canariesOf(CANARY_CASE);
+  assert.ok(can.names.length >= 5 && can.domains.length >= 5);
+  const req = buildRequest(redactRealCase(CANARY_CASE), { model: 'gemini-4-hydrogen' });
+  assert.deepEqual(canaryHits(JSON.stringify(geminiBody(req)), can), { names: 0, domains: 0 });
+  assert.deepEqual(canaryHits('試験 花子 さん rival-hoiku.example.jp', can), { names: 3, domains: 2 }); // フルネーム・部分 2／rival-hoiku.example.jp と、その中の example.jp（ＥＸＡＭＰＬＥ．ＪＰ の canary）
+  // 既知名が無い実在の案件は fail-closed
+  assert.throws(() => redactRealCase({ ...CANARY_CASE, knownNames: { names: [], keep: ['x'] } }), /fail-closed/);
 });

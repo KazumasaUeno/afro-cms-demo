@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// デザイン AI（3 案 × 2 画面を HTML で出す）の評価。prototypes/ 配下。本番 DB・認証・API に接続しない。作り物の案件 6 件だけ。
+// デザイン AI（3 案 × 2 画面を HTML で出す）の評価。prototypes/ 配下。本番 DB・認証・API に接続しない。既定は作り物の案件 6 件（実在の入力は --cases-file。README）。
 //   node prototypes/ai-design-eval/run-eval.mjs [--models a,b] [--runs 1] [--cap 15]   … dry-run（既定）: 送信本文と推定費用を出すだけ（通信 0・費用 0）
 //   node prototypes/ai-design-eval/run-eval.mjs --go [--models a,b] [--cap 15]          … 実 API（ユーザーが評価専用キーで実行）
+//   node prototypes/ai-design-eval/run-eval.mjs --cases-file prototypes/ai-design-eval/out/<名前>.mjs [--allow-real-provider gemini] …  … 実在のお客様の入力（下）
 // 他: --cases d01-wagashi,d02-seikotsu ／ --effort medium ／ --max-tokens 64000 ／ --concurrency 3 ／ --out <dir> ／ --provider anthropic|openai|gemini
 // キー: ANTHROPIC_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY（形だけ見る。値は表示しない・書かない）
 // 止まる条件: ①次の 1 回を最悪の額で見積もると累計が --cap（既定 $15）を超える ②モデルごとに最初の 3 回がすべて失敗
@@ -10,6 +11,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CASES } from './cases.mjs';
 import { buildRequest, DEFAULTS, PROMPT_VERSION } from './prompt.mjs';
+import { wireRequest } from '../ai-requirements-eval/providers.mjs';
 import { clientFor, costMicroUsd, KEY_ENV, keyShapeProblem, PRICED_MODELS, providerOf, scrubSecrets } from './clients.mjs';
 import { evaluateCall, writeOutputs } from './evaluate.mjs';
 import { MACHINE_CRITERIA, summarize } from './checks.mjs';
@@ -27,17 +29,28 @@ const MAX_TOKENS = Number(opt('--max-tokens', String(DEFAULTS.maxTokens)));
 const CONCURRENCY = Math.max(1, Number(opt('--concurrency', '3')));
 const forced = opt('--provider');
 const fail = (msg) => { console.error(msg); process.exit(2); };
-// --cases-file <out/配下の .mjs>: 実在のお客様の入力（CASES を export）。Git に入らない out/ 配下だけ読む。
-// 送ってよいのはユーザーが了承した送信先だけなので、Anthropic 以外のモデルとは組み合わせない（2026-11-27 アイグラン: Anthropic のみ了承）
+// --cases-file <out/配下の .mjs>: 実在のお客様の入力（CASES を export。各件に knownNames: { names, keep }）。Git に入らない out/ 配下だけ読む。
+// 送ってよいのはユーザーが了承した送信先だけ。Anthropic 以外の Provider は --allow-real-provider <p,…> で明示したときだけ組み合わせる
+// （2026-11-30 アイグラン: Anthropic・Google へ名前とドメインを伏せて送ってよい＝ユーザー判断）。
+// 送る前に本番の送信側と同じ消毒（redact-real.mjs）を掛け、全 Provider の送信本文で canary（登録名・入力の裸のドメイン）が 0 件でなければ止める
 const casesFile = opt('--cases-file');
+const allowReal = list(opt('--allow-real-provider', ''));
 let baseCases = CASES;
+let real = null;
 if (casesFile) {
   const abs = resolve(casesFile);
   const outDir = resolve(here, 'out') + (process.platform === 'win32' ? '\\' : '/');
   if (!abs.toLowerCase().startsWith(outDir.toLowerCase())) fail('--cases-file は prototypes/ai-design-eval/out/ 配下（Git に入らない場所）のファイルだけ指定できる');
-  baseCases = (await import(new URL(`file:///${abs.replace(/\\/g, '/')}`).href)).CASES ?? [];
-  const nonAnthropic = list(opt('--models', 'claude-sonnet-5-5,claude-opus-5-5')).filter((m) => providerOf(m, opt('--provider')) !== 'anthropic');
-  if (nonAnthropic.length) fail(`--cases-file（実在のお客様の入力）は Anthropic のモデルだけで回す。外す: ${nonAnthropic.join(', ')}`);
+  const notAllowed = MODELS.map((m) => { try { return [m, providerOf(m, forced)]; } catch { return [m, null]; } }).filter(([, p]) => p !== 'anthropic' && !(p && allowReal.includes(p)));
+  if (notAllowed.length) fail(`--cases-file（実在のお客様の入力）は Anthropic のモデルと --allow-real-provider で明示した Provider だけで回す。外すか明示する: ${notAllowed.map(([m, p]) => `${m}（${p ?? '不明'}）`).join(', ')}`);
+  const raw = (await import(new URL(`file:///${abs.replace(/\\/g, '/')}`).href)).CASES ?? [];
+  const { redactRealCase, canariesOf } = await import('./redact-real.mjs');
+  try {
+    real = raw.map((c) => ({ id: c.id, canaries: canariesOf(c), redacted: redactRealCase(c) }));
+  } catch (e) { fail(e.message); }
+  // --include-fake: 作り物の 6 件も同じ実行に入れる（同じ一覧・盲検で比べる）
+  baseCases = [...(args.includes('--include-fake') ? CASES : []), ...real.map((r) => r.redacted)];
+  if (new Set(baseCases.map((c) => c.id)).size !== baseCases.length) fail('案件の id が重なっている（実在の案件は r01-… にする）');
 }
 const cases = opt('--cases') ? baseCases.filter((c) => list(opt('--cases')).includes(c.id)) : baseCases;
 const go = args.includes('--go');
@@ -57,6 +70,21 @@ try {
 /** 見積もり: 典型 = 入力 6k / 出力 40k（HTML 6 画面 × 約 15,000 文字＋思考）[見込み]。最悪 = 入力 8k / 出力 max_tokens 全部 */
 const typicalMicro = (m) => costMicroUsd(m, { input: 6_000, output: 40_000 });
 const worstMicro = (m) => costMicroUsd(m, { input: 8_000, output: MAX_TOKENS });
+
+if (real) {
+  // canary の関門: 実際に送る本文（Provider ごとの形）に、消毒前の入力の登録名・裸のドメインが 1 つでも残れば、どこへも送らずに止める
+  const { canaryHits } = await import('./redact-real.mjs');
+  let total = 0;
+  for (const { model, provider } of plan) for (const r of real.filter((x) => cases.some((c) => c.id === x.id))) {
+    const req = buildRequest(r.redacted, { model, effort: EFFORT, maxTokens: MAX_TOKENS });
+    const body = provider === 'anthropic' ? req : wireRequest(provider, req).body;
+    const h = canaryHits(JSON.stringify(body), r.canaries);
+    total += h.names + h.domains;
+    console.log(`canary ${model} ${r.id}: 登録名 ${h.names}／ドメイン ${h.domains}（照合 名前 ${r.canaries.names.length}・ドメイン ${r.canaries.domains.length}）`);
+  }
+  if (total) { console.error(`canary が送信本文に ${total} 件残っている。どこへも送らずに止める`); process.exit(3); }
+  console.log('canary 0（全モデル・全件。送信本文に登録名・入力の裸のドメインなし）');
+}
 
 const keys = {};
 if (go) {
@@ -133,7 +161,7 @@ async function worker() {
 }
 await Promise.all(Array.from({ length: CONCURRENCY }, worker));
 const summary = save();
-writeGallery(out, baseCases);
+writeGallery(out, baseCases); // 実在の案件は消毒後の形（out/ も名前を持たない）
 console.table(summary.map(({ model, n, schemaOk, pages, parseFail, forbidden, brandMissing, ctaMissing, japaneseFail, mojibake, contrastFail, contrastUnknown, sizeFail, notDistinct, p90ms, costUsd, machinePass }) =>
   ({ model, n, schemaOk, pages, parseFail, forbidden, brandMissing, ctaMissing, japaneseFail, mojibake, contrastFail, contrastUnknown, sizeFail, notDistinct, p90s: p90ms === null ? null : +(p90ms / 1000).toFixed(0), costUsd, machinePass })));
 console.log(`合格基準（機械。評価前に固定・緩めない）: ${MACHINE_CRITERIA.text}`);

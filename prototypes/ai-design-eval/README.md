@@ -2,7 +2,7 @@
 
 ## 何を検証するか
 LLM が案件ごとに **3 案 × 2 画面（トップ＋改善後サイトマップの主要ページ 1 つ）を、完結した HTML/CSS** で出せるか（2026-11-25 ユーザー決定: 出力は HTML）。
-候補選びは `docs/design/DESIGN_AI_SELECTION_2026-11-25.md`。作り物の案件 6 件（`cases.mjs`。実在の会社・人物なし）だけを使う。
+候補選びは `docs/design/DESIGN_AI_SELECTION_2026-11-25.md`。既定は作り物の案件 6 件（`cases.mjs`。実在の会社・人物なし）。実在のお客様の入力は下の「`--cases-file`」の条件でだけ使う。
 
 ## 検証設計（着手前に固定。結果を見て緩めない）
 | 仮説 | 指標 | 合否基準 [TARGET] | 本数 | 比較条件 | バイアス対策 |
@@ -21,7 +21,8 @@ LLM が案件ごとに **3 案 × 2 画面（トップ＋改善後サイトマ�
 | `render-template.mjs` | **現行テンプレート**（`src/features/design/previews/*.tsx` の本物）を同じ 6 件で静的 HTML に（既存の vite / react で SSR。盲検の比較対象） |
 | `gallery.mjs` / `shots.mjs` | 幅 375 / 1280 の iframe 一覧（sandbox）／Playwright があればスクショ（**このリポジトリには無いので一覧で見る**。依存は足さない） |
 | `make-blind.mjs` / `score-blind.mjs` | 盲検の採点表（モデル＋テンプレート混在・key.json は伏せる）と集計 |
-| `design-eval.test.mjs` | Stub だけのテスト（要求の形・読み取り・各検査の失敗見本・dry-run の通信 0・キー非表示） |
+| `redact-real.mjs` | 実在の案件の送信前の消毒（本番の部品）と canary の検査 |
+| `design-eval.test.mjs` | Stub だけのテスト（要求の形・読み取り・各検査の失敗見本・dry-run の通信 0・キー非表示・実在の入力の送信先と canary） |
 
 ## 実行（PowerShell。リポジトリのルートで）
 ```powershell
@@ -58,6 +59,43 @@ Gemini も回すなら `--models claude-sonnet-5-5,claude-opus-5-5,gemini-4-hydr
 | 合計 | | **約 $7.4** | $11.8（上限 $15 の内） |
 
 出力 40k は仮定（HTML 6 画面 × 約 15,000 文字＋思考）[見込み]。正は請求。道具は「累計＋次の 1 回の最悪」が `--cap` を超えるなら呼ばずに止まり、モデルごとに最初の 3 回がすべて失敗したら止まる。
+
+## 実在のお客様の入力（`--cases-file`。2026-11-30 アイグラン: Claude と Gemini の比較）
+ユーザー判断（2026-11-30）: アイグランの実データ（ヒアリング・要件定義書・サイトマップ・デザイン要件定義）を **名前とドメインを伏せて** Anthropic と Google（有料プロジェクトのキー）へ送ってよい。上限 **$20**。キーはユーザーが実行の直前に入れる。
+
+- 入力ファイルは `prototypes/ai-design-eval/out/` 配下だけ（`.gitignore` の `out/`。コミットしない）。形は `cases.mjs` の 1 件と同じ＋`knownNames: { names: [ご担当者・お客様アカウント・承認者・担当者の氏名], keep: [clientName, siteName] }`（無い・空なら止まる＝fail-closed）。id は `r01-…`
+- Anthropic 以外へは **`--allow-real-provider gemini` を付けたときだけ** 送る（付け忘れ・openai は送信本文を作る前に断る）
+- 送る前に本番の送信側と同じ消毒を全文字列へ掛ける（`redact-real.mjs`: `sanitizeText` → `stripBareDomains` → `maskKnownNames`。部品は `functions/lib/ai` の本番のもの）。本番と同じく `clientName`・`siteUrl`・`q-design-ref` は送らない（LIVE_DESIGN_AI.md P-3・§1.2）。作り物の 6 件は従来どおり
+- **canary の関門**: 消毒前の入力の登録名（フルネーム 3 形と keep に含まれない 2 文字以上の部分）と裸のドメインが、各社の形の送信本文に 1 つでも残れば **dry-run でも `--go` でも送る前に exit 3**。画面には件数だけ出す（値は出さない）
+- `--include-fake` で作り物の 6 件も同じ実行に入れる（同じ一覧・盲検で比べる）
+
+### 費用（7 件＝作り物 6＋アイグラン 1 × 3 モデル × 1 回 = 21 回。dry-run の出力。単価は pricing-design.json / functions/src/ai/pricing.json・verifiedAt 2026-11-25）
+| モデル | 単価 入力/出力 $/1M | 推定（入力 6k / 出力 40k） | 最悪（入力 8k / 出力 64k） |
+|---|---|---|---|
+| gemini-4-hydrogen | 1.5 / 7.5 | $2.16 | $3.44 |
+| claude-sonnet-5-5 | 2 / 10 | $2.88 | $4.59 |
+| claude-opus-5-5 | 4 / 20 | $5.77 | $9.18 |
+| 合計 | | **約 $10.8** | **$17.2（上限 $20 の内）** |
+
+アイグランの入力が 8k トークンを大きく超えると最悪の額が増える。dry-run の合計が $20 を超えたら、`--models` から sonnet を外す（Opus＋Gemini で最悪 $12.6）か `--cases` で作り物を減らす。
+
+### 実行（PowerShell。この worktree のルートで）
+```powershell
+npm run build:functions                                   # 本番の消毒部品（functions/lib/ai）を作る
+node --test prototypes/ai-design-eval/design-eval.test.mjs
+$f = "prototypes/ai-design-eval/out/real-aigran-1130/case.mjs"
+git check-ignore -v $f                                    # out/ が無視されていること（何も出なければ止める）
+$m = "gemini-4-hydrogen,claude-sonnet-5-5,claude-opus-5-5"
+node prototypes/ai-design-eval/run-eval.mjs --cases-file $f --include-fake --allow-real-provider gemini --models $m --cap 20   # dry-run。「canary 0」と最悪 ≤ $20 を確認
+
+$s = Read-Host -AsSecureString "ANTHROPIC_API_KEY"
+$env:ANTHROPIC_API_KEY = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s))
+$s = Read-Host -AsSecureString "GEMINI_API_KEY"
+$env:GEMINI_API_KEY = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s))
+Remove-Variable s
+node prototypes/ai-design-eval/run-eval.mjs --go --cases-file $f --include-fake --allow-real-provider gemini --models $m --cap 20 --concurrency 2
+Remove-Item Env:ANTHROPIC_API_KEY, Env:GEMINI_API_KEY
+```
 
 ## 実装した範囲 / していない範囲・既知の制限
 - HTML の検査は依存なしの字句解析（ブラウザの解釈と同じではない）。コントラストは body / p の宣言（と body 直下の要素の地）だけ。画面の全要素は見ない
