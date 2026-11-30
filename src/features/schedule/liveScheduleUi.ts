@@ -1,6 +1,6 @@
 import type { DevTask, ProjectSchedule, WbsId, WbsItem } from '@/types';
 import type { TaskDoc } from '@/live/model';
-import { wbsOf } from '@/data/schedule';
+import { defaultWbs, wbsOf } from '@/data/schedule';
 import { formatDateTime } from '@/services/time';
 import {
   MARK_IDS, sameDates, scheduleForSave, wbsProgressLive,
@@ -117,6 +117,28 @@ export function scheduleSaveKind(status: ScheduleStatus | undefined, internal: S
   if (!changed || status === 'draft') return 'save';
   return status === 'approved' ? 'reopen' : 'blocked';
 }
+
+/* ---------- 予定日を変えたときの WBS の作り直し（LIVE_SCHEDULE_AI_REQUIREMENTS §8.2・C-03・AC-08） ---------- */
+
+/** 保存済みの WBS（current.wbs）があり、保存済みの予定日から変わる保存か（作り直すかを聞く） */
+export function askWbsRegen(current: ScheduleCurrent | null, internal: ScheduleInternal | null, draft: ScheduleDraft): boolean {
+  if (!current?.wbs?.length || !internal?.draft) return false;
+  return !sameDates(internal.draft, scheduleForSave(draft).draft);
+}
+
+/** 新しい予定日から導いた WBS（日付だけ defaultWbs の値。担当はいまの行のまま。完了印は saveWbs に変更なしで渡して残す） */
+export function regeneratedWbs(items: readonly WbsItem[], draft: ScheduleDraft, startYmd: string): WbsItem[] {
+  const who = new Map(items.map((w) => [w.id, w.assignee]));
+  return defaultWbs(scheduleForSave(draft).draft, startYmd).map((w) => {
+    const a = who.get(w.id);
+    return { id: w.id, start: w.start, end: w.end, ...(a ? { assignee: a } : {}) };
+  });
+}
+
+export const SCHEDULE_WBS_REGEN_TEXT = {
+  title: '作業ごとの予定（WBS）も作り直しますか？',
+  body: '予定日が変わります。作業ごとの予定（WBS）も新しい予定日に合わせて作り直しますか。完了印と担当はそのまま残ります。作り直さない場合は、いまの WBS をそのまま残します。',
+} as const;
 
 export const SCHEDULE_BLOCKED_TEXT = 'お客様に承認を依頼している間は予定日を変えられません。依頼を取り下げてから変えてください';
 

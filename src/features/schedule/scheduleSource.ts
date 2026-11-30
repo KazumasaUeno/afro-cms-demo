@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import type { DemoState, ProjectSchedule, WbsId, WbsItem } from '@/types';
 import type { ScheduleDraft, ScheduleErrors, WbsErrors } from '@/data/schedule';
 import type { WbsRow } from './wbsProgress';
+import type { ScheduleProposal } from './proposeSchedule';
 
 /**
  * スケジュールの部品（ScheduleView・WbsSection・ProjectScheduleSection）のデータ源（LIVE_SCHEDULE_PLAN §2・L-13・U3-a）。
@@ -54,6 +55,11 @@ export interface ScheduleSource {
   /** live: WBS のデータ源と表示する案件の state */
   wbs?: WbsSource;
   view?: DemoState;
+  /**
+   * live だけ: 予定日の案（案 B・ルール。LIVE_SCHEDULE_AI_REQUIREMENTS §7・C-02）。未作成なら入力画面の初期値、保存済みなら「案を作り直す」で入る。
+   * 保存はしない（保存は既存の save）。依頼中・アーカイブ中は渡さない（§8.1）。demo は渡さない（従来どおり空欄）
+   */
+  proposal?: ScheduleProposal;
 }
 
 /** 下書きの完了印のうち、保存済みと違う行だけ（saveWbs に渡す形。true＝付ける・false＝外す） */

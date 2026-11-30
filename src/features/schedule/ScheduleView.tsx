@@ -43,6 +43,11 @@ export function ScheduleView({ source }: { source: ScheduleSource }) {
     && (msDraft.dates.buildDue !== saved.buildDue || msDraft.dates.deliveryDate !== saved.deliveryDate || msDraft.dates.releaseDate !== saved.releaseDate);
   /** 保存する形（下書きの予定日＋保存済みのメモ） */
   const draftOf = (): ScheduleDraft => ({ ...scheduleToDraft(saved), ...(cur ? { buildDue: cur.buildDue ?? '', deliveryDate: cur.deliveryDate, releaseDate: cur.releaseDate } : {}) });
+  /** 入力画面の初期値: 保存済みなら保存値（案で上書きしない）、未作成で案があれば案の日付（live。§8.2・AC-01/04） */
+  const { proposal } = source;
+  const initialOf = (): ScheduleDraft => (!saved && proposal
+    ? { ...draftOf(), buildDue: proposal.buildDue, deliveryDate: proposal.deliveryDate, releaseDate: proposal.releaseDate }
+    : draftOf());
 
   const save = (draft: ScheduleDraft, token: string) => {
     const done = () => {
@@ -196,7 +201,8 @@ export function ScheduleView({ source }: { source: ScheduleSource }) {
           key={dialog.key}
           title={dialog.title}
           fields={dialog.fields}
-          initial={draftOf()}
+          initial={initialOf()}
+          proposal={dialog.fields.some((k) => k !== 'note') ? proposal : undefined}
           onClose={() => setDialog(null)}
           onSave={(d) => save(d, dialog.token)}
           validate={source.validate}

@@ -9,12 +9,15 @@ import { useRepositories } from '@/repositories';
 import { formatDateTime } from '@/services/time';
 import { blankWork } from '@/store/projectWork';
 import type { ScheduleDraft } from '@/data/schedule';
+import type { WbsItem } from '@/types';
+import { todayYmd } from '@/features/projects/projectForm';
+import { proposeSchedule } from '@/features/schedule/proposeSchedule';
 import { ScheduleView } from '@/features/schedule/ScheduleView';
 import { changedDone, type WbsSource } from '@/features/schedule/scheduleSource';
 import { wbsStartOf } from '@/features/schedule/wbsProgress';
 import {
-  liveWbsDone, liveWbsItems, liveWbsRows, markNotes, scheduleButtons, scheduleOpened, scheduleSaveKind, scheduleTokenOf,
-  SCHEDULE_BLOCKED_TEXT, SCHEDULE_REQUESTED_WBS_NOTE, wbsOpened, wbsTaskListOf, wbsTokenOf,
+  askWbsRegen, liveWbsDone, liveWbsItems, liveWbsRows, markNotes, regeneratedWbs, scheduleButtons, scheduleOpened, scheduleSaveKind, scheduleTokenOf,
+  SCHEDULE_BLOCKED_TEXT, SCHEDULE_REQUESTED_WBS_NOTE, SCHEDULE_WBS_REGEN_TEXT, wbsOpened, wbsTaskListOf, wbsTokenOf,
 } from '@/features/schedule/liveScheduleUi';
 import { ApprovalRequestedPill, RequestApprovalAction } from '@/features/portal/RequestApprovalButtonView';
 import { cleanProxyNote, PROXY_NOTE_MAX, proxyNoteLength, validateProxyNote } from '../proxyApproval';
@@ -81,7 +84,12 @@ export function useLiveWbsSource(pid: string, sch: LiveScheduleQuery, view: Demo
   }), [items, done, taskList, sch.internal, sch.current, people, canEdit, actions, toast]);
 }
 
-type NoteDialog = { kind: 'withdraw' | 'reopen' | 'proxy'; shown?: ScheduleCurrent; requestedAt?: string; draft?: ScheduleDraft; opened?: number | null; resolve?: (ok: boolean) => void };
+/** 予定日の保存の後に作り直す WBS（日付だけ新しい予定日から。opened は保存の後の editSeq＝internal は保存で 1 進む） */
+type WbsRegen = { items: WbsItem[]; opened: { current: number; internal: number } };
+type NoteDialog = {
+  kind: 'withdraw' | 'reopen' | 'proxy'; shown?: ScheduleCurrent; requestedAt?: string; draft?: ScheduleDraft; opened?: number | null;
+  resolve?: (ok: boolean) => void; regen?: WbsRegen | null;
+};
 
 function LiveSchedule({ doc }: { doc: ProjectDoc }) {
   const { account } = useLiveSession();
@@ -103,6 +111,19 @@ function LiveSchedule({ doc }: { doc: ProjectDoc }) {
   const busyRef = useRef(false);
   const [note, setNote] = useState<NoteDialog | null>(null);
   const [noteText, setNoteText] = useState('');
+  // 予定日を変える保存で、保存済みの WBS を作り直すか（LIVE_SCHEDULE_AI_REQUIREMENTS §8.2・C-03）。null＝保存をやめる
+  const [wbsAsk, setWbsAsk] = useState<((regen: boolean | null) => void) | null>(null);
+  const status = sch.summary?.status;
+  const start = wbsStartOf(view);
+  // 予定日の案（案 B・ルール。§6.1）。入力画面の初期値だけで、案を作っても何も書かない（AC-02）。依頼中・アーカイブ中は入口を出さない（§8.1）
+  const today = todayYmd();
+  const scheduleAnswer = view.requirements.answers['q-schedule'];
+  const proposal = useMemo(() => (canEdit && status !== 'requested'
+    ? proposeSchedule({
+      approvedAt: view.requirements.approvedAt, today, launchDate: project.launchDate,
+      scheduleText: typeof scheduleAnswer === 'string' ? scheduleAnswer : undefined,
+    })
+    : undefined), [canEdit, status, view.requirements.approvedAt, today, project.launchDate, scheduleAnswer]);
 
   /** 1 操作ずつ（二重送信しない）。失敗は文言を出して false */
   const run = async (fn: () => Promise<void>, done: string): Promise<boolean> => {
@@ -125,17 +146,27 @@ function LiveSchedule({ doc }: { doc: ProjectDoc }) {
   if (sch.loading || req.loading) return <RouteLoader label="スケジュール" />;
   if (sch.error || req.error) return <LoadError what="スケジュール" />;
 
-  const status = sch.summary?.status;
   const saved = st?.schedule;
-  const save = (draft: ScheduleDraft, token: string): Promise<boolean> | boolean => {
+  /** 予定日の保存が終わった後に WBS の日付を作り直す（完了印は変更なし＝残す・担当はいまの行のまま） */
+  const regenWbs = (r: WbsRegen) => run(() => actions.saveWbs(r.items, {}, r.opened), '作業ごとの予定（WBS）を新しい予定日に合わせました');
+  const save = async (draft: ScheduleDraft, token: string): Promise<boolean> => {
     const kind = scheduleSaveKind(status, sch.internal, draft);
     if (kind === 'blocked') { toast(SCHEDULE_BLOCKED_TEXT, 'error'); return false; }
     const opened = scheduleOpened(token, sch.internal);
+    let regen: WbsRegen | null = null;
+    if (askWbsRegen(sch.current, sch.internal, draft) && sch.current && sch.internal) {
+      const answer = await new Promise<boolean | null>((resolve) => setWbsAsk(() => resolve));
+      setWbsAsk(null);
+      if (answer === null) return false;
+      if (answer) regen = { items: regeneratedWbs(wbsBase.items, draft, start), opened: { current: sch.current.editSeq, internal: sch.internal.editSeq + 1 } };
+    }
     if (kind === 'reopen') {
       // 承認済みの予定日を変える＝再計画（理由が要る）。理由の入力が終わるまで入力画面は開いたまま
-      return new Promise<boolean>((resolve) => { setNoteText(''); setNote({ kind: 'reopen', draft, opened, resolve }); });
+      return new Promise<boolean>((resolve) => { setNoteText(''); setNote({ kind: 'reopen', draft, opened, resolve, regen }); });
     }
-    return run(() => actions.save(draft, opened), saved ? 'スケジュールを変更しました' : 'スケジュールを保存しました。お客様へスケジュールの承認を依頼できます');
+    const ok = await run(() => actions.save(draft, opened), saved ? 'スケジュールを変更しました' : 'スケジュールを保存しました。お客様へスケジュールの承認を依頼できます');
+    if (ok && regen) await regenWbs(regen);
+    return ok;
   };
 
   const b = scheduleButtons(status, account.role, canEdit, !!sch.internal?.draft);
@@ -186,6 +217,7 @@ function LiveSchedule({ doc }: { doc: ProjectDoc }) {
         : note.shown
           ? await run(() => actions.proxyApprove({ ...note.shown!, requestedAt: note.requestedAt }, cleaned), 'スケジュールを代理で承認しました')
           : false;
+    if (ok && note.kind === 'reopen' && note.regen) await regenWbs(note.regen);
     if (ok) closeNote(true);
   };
   const TEXT = {
@@ -202,8 +234,21 @@ function LiveSchedule({ doc }: { doc: ProjectDoc }) {
           projectId: pid, saved, approved: doc.requirements.status === 'approved', editable: canEdit,
           ...(doc.archived ? { readOnlyNote: 'アーカイブ中のプロジェクトのため、スケジュールは見るだけです。' } : {}),
           validate: validateScheduleInput, save, token: scheduleTokenOf(sch.internal), approval, wbs, view,
+          ...(proposal ? { proposal } : {}),
         }}
       />
+      {wbsAsk && (
+        <Dialog open onClose={() => wbsAsk(null)} maxWidth="xs" fullWidth aria-labelledby="sched-wbs-regen-title">
+          <DialogContent sx={{ pt: 3 }}>
+            <Typography id="sched-wbs-regen-title" variant="h3" sx={{ mb: 1 }}>{SCHEDULE_WBS_REGEN_TEXT.title}</Typography>
+            <Typography variant="body2" color="text.secondary">{SCHEDULE_WBS_REGEN_TEXT.body}</Typography>
+          </DialogContent>
+          <DialogActions sx={{ px: 3, pb: 3, gap: 1 }}>
+            <Button variant="outlined" onClick={() => wbsAsk(false)}>作り直さない</Button>
+            <Button variant="contained" onClick={() => wbsAsk(true)}>作り直す</Button>
+          </DialogActions>
+        </Dialog>
+      )}
       {note && t && (
         <Dialog open onClose={() => !busy && closeNote(false)} maxWidth="xs" fullWidth aria-labelledby="sched-note-title">
           <DialogContent sx={{ pt: 3 }}>
