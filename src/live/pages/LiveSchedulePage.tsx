@@ -16,13 +16,14 @@ import { ScheduleView } from '@/features/schedule/ScheduleView';
 import { changedDone, type WbsSource } from '@/features/schedule/scheduleSource';
 import { wbsStartOf } from '@/features/schedule/wbsProgress';
 import {
-  askWbsRegen, liveWbsDone, liveWbsItems, liveWbsRows, markNotes, regeneratedWbs, scheduleButtons, scheduleOpened, scheduleSaveKind, scheduleTokenOf,
-  SCHEDULE_BLOCKED_TEXT, SCHEDULE_REQUESTED_WBS_NOTE, SCHEDULE_WBS_REGEN_FAILED_TEXT, SCHEDULE_WBS_REGEN_TEXT, wbsOpened, wbsRegenRetryOpened, wbsTaskListOf, wbsTokenOf,
+  askWbsRegen, liveWbsDone, liveWbsItems, liveWbsRows, markNotes, pendingRegenAfterRegen, pendingRegenAfterSave, regeneratedWbs, scheduleButtons, scheduleOpened,
+  scheduleSaveKind, scheduleTokenOf, SCHEDULE_BLOCKED_TEXT, SCHEDULE_REQUESTED_WBS_NOTE, SCHEDULE_WBS_REGEN_FAILED_TEXT, SCHEDULE_WBS_REGEN_STALE_TEXT,
+  SCHEDULE_WBS_REGEN_TEXT, wbsOpened, wbsRegenNotice, wbsRegenRetryPlan, wbsTaskListOf, wbsTokenOf,
 } from '@/features/schedule/liveScheduleUi';
 import { ApprovalRequestedPill, RequestApprovalAction } from '@/features/portal/RequestApprovalButtonView';
 import { cleanProxyNote, PROXY_NOTE_MAX, proxyNoteLength, validateProxyNote } from '../proxyApproval';
 import {
-  cleanScheduleReason, liveScheduleState, validateScheduleInput, validateScheduleReason, validateWbsInput, type ScheduleCurrent,
+  cleanScheduleReason, liveScheduleState, scheduleForSave, validateScheduleInput, validateScheduleReason, validateWbsInput, type ScheduleCurrent, type ScheduleDates,
 } from '../schedule';
 import { toProject, type ProjectDoc } from '../model';
 import { useAccountPeople, useLiveProjects, useLiveSchedule, useLiveScheduleActions, useLiveTasks, type LiveScheduleQuery } from '../repositories';
@@ -84,8 +85,8 @@ export function useLiveWbsSource(pid: string, sch: LiveScheduleQuery, view: Demo
   }), [items, done, taskList, sch.internal, sch.current, people, canEdit, actions, toast]);
 }
 
-/** 予定日の保存の後に作り直す WBS（日付だけ新しい予定日から。opened は保存の後の editSeq＝internal は保存で 1 進む） */
-type WbsRegen = { items: WbsItem[]; opened: { current: number; internal: number }; draft: ScheduleDraft };
+/** 予定日の保存の後に作り直す WBS（日付だけ新しい予定日から。opened は保存の後の editSeq＝internal は保存で 1 進む。dates は保存した予定日） */
+type WbsRegen = { items: WbsItem[]; opened: { current: number; internal: number }; dates: ScheduleDates };
 type NoteDialog = {
   kind: 'withdraw' | 'reopen' | 'proxy'; shown?: ScheduleCurrent; requestedAt?: string; draft?: ScheduleDraft; opened?: number | null;
   resolve?: (ok: boolean) => void; regen?: WbsRegen | null;
@@ -114,7 +115,7 @@ function LiveSchedule({ doc }: { doc: ProjectDoc }) {
   // 予定日を変える保存で、保存済みの WBS を作り直すか（LIVE_SCHEDULE_AI_REQUIREMENTS §8.2・C-03）。null＝保存をやめる
   const [wbsAsk, setWbsAsk] = useState<((regen: boolean | null) => void) | null>(null);
   // 予定日は保存済みで WBS の作り直しだけ失敗した（別の Transaction）。再実行の入口を残す（同じ予定日で保存し直しても聞かれないため）
-  const [pendingRegen, setPendingRegen] = useState<ScheduleDraft | null>(null);
+  const [pendingRegen, setPendingRegen] = useState<ScheduleDates | null>(null);
   const status = sch.summary?.status;
   const start = wbsStartOf(view);
   // 予定日の案（案 B・ルール。§6.1）。入力画面の初期値だけで、案を作っても何も書かない（AC-02）。依頼中・アーカイブ中は入口を出さない（§8.1）
@@ -152,20 +153,21 @@ function LiveSchedule({ doc }: { doc: ProjectDoc }) {
   /** 予定日の保存が終わった後に WBS の日付を作り直す（完了印は変更なし＝残す・担当はいまの行のまま） */
   const regenWbs = async (r: WbsRegen): Promise<void> => {
     const ok = await run(() => actions.saveWbs(r.items, {}, r.opened), '作業ごとの予定（WBS）を新しい予定日に合わせました', () => SCHEDULE_WBS_REGEN_FAILED_TEXT.toast);
-    setPendingRegen(ok ? null : r.draft);
+    setPendingRegen(pendingRegenAfterRegen(ok, r.dates));
   };
-  /** 作り直しの再実行（いま読んでいる版で。保存済みの予定日から導く） */
+  /** 作り直しの再実行（いま読んでいる版・保存済みの予定日で。他の端末が予定日を変えていたら書かずに開き直しを促す） */
   const retryRegen = () => {
-    const opened = wbsRegenRetryOpened(sch.current, sch.internal);
-    if (!pendingRegen || !opened) return;
-    void regenWbs({ items: regeneratedWbs(wbsBase.items, pendingRegen, start), opened, draft: pendingRegen });
+    const plan = wbsRegenRetryPlan(pendingRegen, sch.current, sch.internal, wbsBase.items, start);
+    if (plan.kind === 'stale') { setPendingRegen(null); toast(SCHEDULE_WBS_REGEN_STALE_TEXT, 'error'); return; }
+    if (plan.kind === 'retry') void regenWbs({ items: plan.items, opened: plan.opened, dates: plan.dates });
   };
   // 作り直しの失敗は WBS の注意（demo と同じ部品の中）に出し、再実行の操作を添える
-  const wbsShown: WbsSource = pendingRegen && canEdit
+  const regenNotice = wbsRegenNotice(pendingRegen, canEdit, busy, sch.current, sch.internal);
+  const wbsShown: WbsSource = regenNotice.shown
     ? {
       ...wbs,
       notice: wbs.notice ? `${SCHEDULE_WBS_REGEN_FAILED_TEXT.banner} ${wbs.notice}` : SCHEDULE_WBS_REGEN_FAILED_TEXT.banner,
-      noticeAction: { label: SCHEDULE_WBS_REGEN_FAILED_TEXT.retry, onClick: retryRegen, disabled: busy || !wbsRegenRetryOpened(sch.current, sch.internal) },
+      noticeAction: { label: SCHEDULE_WBS_REGEN_FAILED_TEXT.retry, onClick: retryRegen, disabled: regenNotice.disabled },
     }
     : wbs;
   const save = async (draft: ScheduleDraft, token: string): Promise<boolean> => {
@@ -177,14 +179,14 @@ function LiveSchedule({ doc }: { doc: ProjectDoc }) {
       const answer = await new Promise<boolean | null>((resolve) => setWbsAsk(() => resolve));
       setWbsAsk(null);
       if (answer === null) return false;
-      if (answer) regen = { items: regeneratedWbs(wbsBase.items, draft, start), opened: { current: sch.current.editSeq, internal: sch.internal.editSeq + 1 }, draft };
+      if (answer) regen = { items: regeneratedWbs(wbsBase.items, draft, start), opened: { current: sch.current.editSeq, internal: sch.internal.editSeq + 1 }, dates: scheduleForSave(draft).draft };
     }
     if (kind === 'reopen') {
       // 承認済みの予定日を変える＝再計画（理由が要る）。理由の入力が終わるまで入力画面は開いたまま
       return new Promise<boolean>((resolve) => { setNoteText(''); setNote({ kind: 'reopen', draft, opened, resolve, regen }); });
     }
     const ok = await run(() => actions.save(draft, opened), saved ? 'スケジュールを変更しました' : 'スケジュールを保存しました。お客様へスケジュールの承認を依頼できます');
-    if (ok) setPendingRegen(null);
+    setPendingRegen((prev) => pendingRegenAfterSave(prev, ok));
     if (ok && regen) await regenWbs(regen);
     return ok;
   };
@@ -237,7 +239,7 @@ function LiveSchedule({ doc }: { doc: ProjectDoc }) {
         : note.shown
           ? await run(() => actions.proxyApprove({ ...note.shown!, requestedAt: note.requestedAt }, cleaned), 'スケジュールを代理で承認しました')
           : false;
-    if (ok && note.kind === 'reopen') setPendingRegen(null);
+    if (note.kind === 'reopen') setPendingRegen((prev) => pendingRegenAfterSave(prev, ok));
     if (ok && note.kind === 'reopen' && note.regen) await regenWbs(note.regen);
     if (ok) closeNote(true);
   };

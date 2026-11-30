@@ -4,7 +4,7 @@ import { defaultWbs, wbsOf } from '@/data/schedule';
 import { formatDateTime } from '@/services/time';
 import {
   MARK_IDS, sameDates, scheduleForSave, wbsProgressLive,
-  type LiveWbsItem, type ScheduleCurrent, type ScheduleInternal, type ScheduleStatus, type WbsMark,
+  type LiveWbsItem, type ScheduleCurrent, type ScheduleDates, type ScheduleInternal, type ScheduleStatus, type WbsMark,
 } from '@/live/schedule';
 import type { WbsDone } from './scheduleSource';
 import type { WbsRow } from './wbsProgress';
@@ -128,8 +128,13 @@ export function askWbsRegen(current: ScheduleCurrent | null, internal: ScheduleI
 
 /** 新しい予定日から導いた WBS（日付だけ defaultWbs の値。担当はいまの行のまま。完了印は saveWbs に変更なしで渡して残す） */
 export function regeneratedWbs(items: readonly WbsItem[], draft: ScheduleDraft, startYmd: string): WbsItem[] {
+  return regeneratedWbsFromDates(items, scheduleForSave(draft).draft, startYmd);
+}
+
+/** 保存済みの予定日（internal.draft の形）から導いた WBS（regeneratedWbs と同じ。再実行は保存済みの予定日から作る） */
+export function regeneratedWbsFromDates(items: readonly WbsItem[], dates: ScheduleDates, startYmd: string): WbsItem[] {
   const who = new Map(items.map((w) => [w.id, w.assignee]));
-  return defaultWbs(scheduleForSave(draft).draft, startYmd).map((w) => {
+  return defaultWbs(dates, startYmd).map((w) => {
     const a = who.get(w.id);
     return { id: w.id, start: w.start, end: w.end, ...(a ? { assignee: a } : {}) };
   });
@@ -150,13 +155,55 @@ export const SCHEDULE_WBS_REGEN_FAILED_TEXT = {
   retry: 'WBS を作り直す',
 } as const;
 
-/** 再実行の版（いま読んでいる current・internal の editSeq。保存の後の値なので +1 しない）。記録が無い・WBS が無いなら null（再実行しない） */
+/** 再実行の版（いま読んでいる current・internal の editSeq。保存の後の値なので +1 しない）。current が無い・予定日の下書き（internal.draft）が無いなら null（再実行しない） */
 export function wbsRegenRetryOpened(current: ScheduleCurrent | null, internal: ScheduleInternal | null): { current: number; internal: number } | null {
   if (!current || !internal?.draft) return null;
   return { current: current.editSeq, internal: internal.editSeq };
 }
 
-export const SCHEDULE_BLOCKED_TEXT ='お客様に承認を依頼している間は予定日を変えられません。依頼を取り下げてから変えてください';
+/** 再実行の前に他の端末が予定日を変えていた（失敗した時の予定日と保存済みの予定日が違う）。古い予定日の WBS を書かずに開き直してもらう */
+export const SCHEDULE_WBS_REGEN_STALE_TEXT = '予定日が他の端末で変わっています。画面を開き直してから、作業ごとの予定（WBS）を確かめてください';
+
+export type WbsRegenRetry =
+  | { kind: 'none' }
+  | { kind: 'stale' }
+  | { kind: 'retry'; items: WbsItem[]; opened: { current: number; internal: number }; dates: ScheduleDates };
+
+/**
+ * 「WBS を作り直す」の再実行で何をするか。pending＝作り直しに失敗した時に保存した予定日。
+ * 版は いま読んでいる editSeq、日付は保存済みの予定日（internal.draft）から導く。保存済みの予定日が pending と違う＝他の端末が
+ * 先に変えた → 書かない（stale。呼び出し側は pending を消して開き直しを促す）。古い予定日の WBS を新しい予定日の上に書かないため
+ */
+export function wbsRegenRetryPlan(
+  pending: ScheduleDates | null, current: ScheduleCurrent | null, internal: ScheduleInternal | null, items: readonly WbsItem[], startYmd: string,
+): WbsRegenRetry {
+  if (!pending) return { kind: 'none' };
+  const opened = wbsRegenRetryOpened(current, internal);
+  const saved = internal?.draft;
+  if (!opened || !saved) return { kind: 'none' };
+  if (!sameDates(saved, pending)) return { kind: 'stale' };
+  return { kind: 'retry', items: regeneratedWbsFromDates(items, saved, startYmd), opened, dates: saved };
+}
+
+/** WBS の注意に作り直しの失敗と再実行の操作を出すか（canEdit のときだけ）。操作は 1 操作中（busy）・版が読めないときは押せない */
+export function wbsRegenNotice(
+  pending: ScheduleDates | null, canEdit: boolean, busy: boolean, current: ScheduleCurrent | null, internal: ScheduleInternal | null,
+): { shown: false } | { shown: true; disabled: boolean } {
+  if (!pending || !canEdit) return { shown: false };
+  return { shown: true, disabled: busy || !wbsRegenRetryOpened(current, internal) };
+}
+
+/** 作り直しの後に残す失敗（成功なら null・失敗なら保存した予定日） */
+export function pendingRegenAfterRegen(ok: boolean, dates: ScheduleDates): ScheduleDates | null {
+  return ok ? null : dates;
+}
+
+/** 予定日の保存（再計画を含む）の後に残す失敗。保存し直せたら消す（前の失敗の予定日はもう古い。作り直すならこの保存で聞く） */
+export function pendingRegenAfterSave(prev: ScheduleDates | null, saveOk: boolean): ScheduleDates | null {
+  return saveOk ? null : prev;
+}
+
+export const SCHEDULE_BLOCKED_TEXT = 'お客様に承認を依頼している間は予定日を変えられません。依頼を取り下げてから変えてください';
 
 export interface ScheduleButtons {
   /** 「承認依頼済み（日時）」 */

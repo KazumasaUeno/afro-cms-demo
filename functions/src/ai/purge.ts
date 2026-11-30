@@ -99,7 +99,7 @@ const OVERDUE_GRACE_MS = 2 * DAY_MS;
 
 /**
  * 走査の続き（§6）。1 回の上限（pageSize × maxPages）に届いたら、最後に読んだ generatedAt を保存し、次の実行はそこから読む。
- * 末尾まで読み切ったら消して先頭へ戻る（一巡）。対象外のパス・日数が長い対象の若い文書・日数が不正な対象の文書が先頭のページを
+ * 末尾まで読み切ったら先頭へ戻り、先頭の区間も読み切ったら消す（一巡）。対象外のパス・日数が長い対象の若い文書・日数が不正な対象の文書が先頭のページを
  * 占め続けても、後ろの期限切れの文書に毎回届かなくなることがない（F8・F5）。書くのは Functions（Admin SDK）だけ。firestore.rules に
  * match が無い＝クライアントは読めも書けもしない。中身は時刻（ミリ秒）だけで、本文・案件名・パスを持たない
  */
@@ -199,7 +199,13 @@ export async function runPurge(deps: PurgeDeps): Promise<PurgeResult> {
 
       let next: PurgeCursor | null = null;
       for (const seg of segments) {
-        if (result.pages >= maxPages) break; // 続きの末尾にちょうど届いた。次の実行は先頭から（カーソルを消す）
+        if (result.pages >= maxPages) {
+          // 続きの末尾にちょうど上限で届き、先頭の区間を読む余りが無い。カーソルを消さず（一巡を終えたことにしない）、次の実行で先頭から読む。
+          // 先頭から読むのは新しい一巡（先頭の区間が上限に届いたときと同じ扱い）。afterMs 0 ＝先頭から末尾まで（続きの区間として読む＝一巡の開始時刻を保つ）
+          result.hitPageLimit = true;
+          next = { afterMs: 0, cycleStartedMs: nowMs };
+          break;
+        }
         const end = await scanSegment(seg.query, deps, cutoffMs, result, pageSize, maxPages, concurrency);
         if (end.reachedEnd) continue;
         result.hitPageLimit = true;

@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import {
   liveDetailNext, liveWbsDone, liveWbsItems, liveWbsRows, markNotes, scheduleButtons, scheduleOpened, scheduleSaveKind, scheduleTokenOf, SCHEDULE_REQUESTED_WBS_NOTE, wbsOpened, wbsTaskListOf, wbsTokenOf, pendingSaveFailed, SCHEDULE_SAVE_FAILED_BEFORE_SUBMIT, wbsRegenRetryOpened, SCHEDULE_WBS_REGEN_FAILED_TEXT,
+  wbsRegenNotice, wbsRegenRetryPlan, pendingRegenAfterRegen, pendingRegenAfterSave, regeneratedWbs, SCHEDULE_WBS_REGEN_STALE_TEXT,
 } from '../../src/features/schedule/liveScheduleUi.ts';
 import { changedDone, sameDone } from '../../src/features/schedule/scheduleSource.ts';
 import { validateScheduleInput } from '../../src/live/schedule.ts';
@@ -146,21 +147,69 @@ test('WBS の版（token）は編集ダイアログを開いている間は追�
   assert.ok(src.includes('if (liveToken !== undefined && !dirty && !editing) setToken(liveToken);'));
   assert.ok(src.includes('}, [liveToken, dirty, editing]);'));
 });
-test('WBS の作り直しだけ失敗（予定日は保存済み）: 再実行の版はいまの editSeq（+1 しない）・記録が無いなら再実行しない。画面は失敗を成功扱いにせず再実行を残す', () => {
+test('wbsRegenRetryOpened: 再実行の版はいまの editSeq（+1 しない）・current か予定日の下書きが無いなら null', () => {
   const cur = { revision: 0, editSeq: 4, wbs: [] };
   const int = { editSeq: 7, draft: { buildDue: '2027-01-10', deliveryDate: '2027-01-20', releaseDate: '2027-01-31' } };
   assert.deepEqual(wbsRegenRetryOpened(cur, int), { current: 4, internal: 7 });
   assert.equal(wbsRegenRetryOpened(null, int), null);
   assert.equal(wbsRegenRetryOpened(cur, null), null);
   assert.equal(wbsRegenRetryOpened(cur, { editSeq: 7 }), null, '予定日の下書きが無い');
+});
+
+const savedDates = { buildDue: '2027-01-10', deliveryDate: '2027-01-20', releaseDate: '2027-01-31' };
+const regenCur = { revision: 0, editSeq: 4, wbs: [{ id: 'sitemap', start: '2026-12-02', end: '2026-12-05' }] };
+const regenInt = (over = {}) => ({ editSeq: 7, draft: { ...savedDates }, ...over });
+const regenItems = [{ id: 'sitemap', start: '2026-12-02', end: '2026-12-05', assignee: '黒田' }];
+
+test('wbsRegenNotice: 失敗が残っていて canEdit のときだけ出す・busy や版が読めないときは押せない', () => {
+  assert.deepEqual(wbsRegenNotice(null, true, false, regenCur, regenInt()), { shown: false });
+  assert.deepEqual(wbsRegenNotice(savedDates, false, false, regenCur, regenInt()), { shown: false }, '見るだけの人には出さない');
+  assert.deepEqual(wbsRegenNotice(savedDates, true, false, regenCur, regenInt()), { shown: true, disabled: false });
+  assert.deepEqual(wbsRegenNotice(savedDates, true, true, regenCur, regenInt()), { shown: true, disabled: true }, '1 操作中');
+  assert.deepEqual(wbsRegenNotice(savedDates, true, false, null, regenInt()), { shown: true, disabled: true }, 'current が無い');
+  assert.deepEqual(wbsRegenNotice(savedDates, true, false, regenCur, { editSeq: 7 }), { shown: true, disabled: true }, '予定日の下書きが無い');
+});
+
+test('wbsRegenRetryPlan: 保存済みの予定日（internal.draft）といまの editSeq で作り直す。担当はいまの行のまま', () => {
+  const plan = wbsRegenRetryPlan({ ...savedDates }, regenCur, regenInt(), regenItems, '2026-12-02');
+  assert.equal(plan.kind, 'retry');
+  assert.deepEqual(plan.opened, { current: 4, internal: 7 });
+  assert.deepEqual(plan.dates, savedDates);
+  assert.deepEqual(plan.items, regeneratedWbs(regenItems, { ...savedDates, note: '' }, '2026-12-02'), '新しい予定日で保存したときと同じ WBS');
+  assert.equal(plan.items.find((w) => w.id === 'sitemap')?.assignee, '黒田');
+  // buildDue の有無は空と同じ扱い（sameDates）
+  const noBuild = { deliveryDate: '2027-01-20', releaseDate: '2027-01-31' };
+  assert.equal(wbsRegenRetryPlan(noBuild, regenCur, regenInt({ draft: { ...noBuild } }), regenItems, '2026-12-02').kind, 'retry');
+});
+
+test('wbsRegenRetryPlan: 失敗の後に他の端末が予定日を変えていたら書かない（stale）', () => {
+  const moved = regenInt({ editSeq: 8, draft: { ...savedDates, releaseDate: '2027-02-28' } });
+  assert.deepEqual(wbsRegenRetryPlan({ ...savedDates }, regenCur, moved, regenItems, '2026-12-02'), { kind: 'stale' });
+  assert.match(SCHEDULE_WBS_REGEN_STALE_TEXT, /開き直して/);
+});
+
+test('wbsRegenRetryPlan: 失敗が無い・版が読めないなら何もしない', () => {
+  assert.deepEqual(wbsRegenRetryPlan(null, regenCur, regenInt(), regenItems, '2026-12-02'), { kind: 'none' });
+  assert.deepEqual(wbsRegenRetryPlan(savedDates, null, regenInt(), regenItems, '2026-12-02'), { kind: 'none' });
+  assert.deepEqual(wbsRegenRetryPlan(savedDates, regenCur, null, regenItems, '2026-12-02'), { kind: 'none' });
+  assert.deepEqual(wbsRegenRetryPlan(savedDates, regenCur, { editSeq: 7 }, regenItems, '2026-12-02'), { kind: 'none' });
+});
+
+test('pendingRegenAfterRegen / pendingRegenAfterSave: 作り直しの失敗は保存した予定日を残し、成功・保存し直しで消す', () => {
+  assert.deepEqual(pendingRegenAfterRegen(false, savedDates), savedDates);
+  assert.equal(pendingRegenAfterRegen(true, savedDates), null);
+  assert.equal(pendingRegenAfterSave(savedDates, true), null, '保存し直したら消す');
+  assert.deepEqual(pendingRegenAfterSave(savedDates, false), savedDates, '保存できなければ残す');
+  assert.equal(pendingRegenAfterSave(null, false), null);
   assert.match(SCHEDULE_WBS_REGEN_FAILED_TEXT.toast, /予定日は保存しました/);
   assert.match(SCHEDULE_WBS_REGEN_FAILED_TEXT.toast, /WBS/);
+});
+
+test('配線: 画面は上の判定を使い、注意の操作は WbsSection が出す（挙動は上の単体テスト）', () => {
   const page = readFileSync(new URL('../../src/live/pages/LiveSchedulePage.tsx', import.meta.url), 'utf8');
-  // 失敗は専用の文言・失敗した予定日を残して再実行の操作を出す（保存し直しでは askWbsRegen が聞かないため）
-  assert.match(page, /SCHEDULE_WBS_REGEN_FAILED_TEXT\.toast/);
-  assert.match(page, /setPendingRegen\(ok \? null : r\.draft\)/);
-  assert.match(page, /noticeAction: \{ label: SCHEDULE_WBS_REGEN_FAILED_TEXT\.retry, onClick: retryRegen/);
-  assert.match(page, /wbs: wbsShown/);
+  for (const name of ['wbsRegenRetryPlan(', 'wbsRegenNotice(', 'pendingRegenAfterRegen(', 'pendingRegenAfterSave(', 'SCHEDULE_WBS_REGEN_FAILED_TEXT.toast', 'SCHEDULE_WBS_REGEN_STALE_TEXT', 'wbs: wbsShown']) {
+    assert.ok(page.includes(name), name);
+  }
   const section = readFileSync(new URL('../../src/features/schedule/WbsSection.tsx', import.meta.url), 'utf8');
   assert.match(section, /source\.noticeAction\.onClick/);
 });
