@@ -314,6 +314,14 @@ for (const [name, prep, msg] of exhaust) {
   });
 }
 
+// TEST-08（ADMIN_FULL_RIGHTS_PLAN・脅威モデル T-08）: 全案件で生成できる admin にも利用者の日の上限が効く
+test('上限: admin にも利用者の日の上限（10/日）が効く・enqueue 0 回', async () => {
+  assert.equal(AI_QUOTA.userPerDay, 10);
+  await db.doc('aiUsage/202611').set({ count: 0, costMicroUsd: 0, byDay: {}, byUid: { '2026-11-20:adm': AI_QUOTA.userPerDay } });
+  await assert.rejects(call('adm', {}), (e) => e.code === 'resource-exhausted' && e.message === 'quota-user-day');
+  assert.equal(enqueued.length, 0);
+});
+
 // ---------- 失敗時の保持 ----------
 test('保持: 下書きありで再生成が失敗 → state ready のまま・lastError だけ', async () => {
   await readyDraft(false);
@@ -349,9 +357,33 @@ for (const c of EDITED_CASES) {
     }
   });
 }
-test('編集: admin・お客様・未アサインは拒否', async () => {
+// 2026-11-26 ユーザー決定（ADMIN_FULL_RIGHTS_PLAN R-8・TEST-08）: admin は担当外でも保存できる（assertCanEdit）
+test('編集: admin は担当外の案件でも保存できる', async () => {
   await withGenerated();
-  for (const uid of ['adm', 'cli', 'devB']) await assert.rejects(save(uid, EDITED), code('not allowed'));
+  assert.deepEqual(await save('adm', EDITED), { ok: true });
+  const d = await ai();
+  assert.deepEqual([d.edited, d.editedBy], [EDITED, 'adm']);
+});
+test('編集: お客様・未アサイン・無効の開発者は拒否', async () => {
+  await withGenerated();
+  for (const uid of ['cli', 'devB', 'off']) await assert.rejects(save(uid, EDITED), code('not allowed'));
+  assert.equal((await ai()).edited, undefined);
+});
+test('TEST-03/08: 無効化・メール不一致・未確認メールの admin は保存も生成もできない', async () => {
+  await withGenerated();
+  await db.doc('accounts/admOff').set({ schemaVersion: 1, status: 'disabled', email: 'admOff@x.example', role: 'admin', name: 'n' });
+  await assert.rejects(save('admOff', EDITED), code('not allowed'));
+  const as = (token) => handleSaveEdits({ auth: { uid: 'adm', token }, data: { projectId: 'p1', edited: EDITED } }, edeps);
+  await assert.rejects(as({ email: 'changed@x.example', email_verified: true }), code('not allowed'));
+  await assert.rejects(as({ email: 'adm@x.example', email_verified: false }), code('not allowed'));
+  assert.equal((await ai()).edited, undefined);
+  await assert.rejects(call('admOff', { requestId: uuid(2), regenerate: true }), code('not allowed'));
+  await assert.rejects(handleRequestDraft({ auth: auth('adm', false), data: { projectId: 'p1', requestId: uuid(3), regenerate: true } }, rdeps()), code('not allowed'));
+});
+test('編集: admin でもアーカイブした案件は保存できない', async () => {
+  await withGenerated();
+  await db.doc('projects/p1').update({ archived: true });
+  await assert.rejects(save('adm', EDITED), code('project-archived'));
 });
 test('編集: 要件が draft でない・generated が無いと拒否', async () => {
   await assert.rejects(save('devA', EDITED), code('no-generated'));
@@ -483,4 +515,129 @@ test('配線: requestRequirementsDraft・saveAiDraftEdits が export され、�
     assert.equal(body.error?.status, 'FAILED_PRECONDITION', `${fn} ${JSON.stringify(body)}`);
     assert.equal(body.error?.message, 'feature-disabled');
   }
+});
+
+// ---------- 提案 v3（要件定義書ひな型 U2。AI_REQUIREMENTS_PROPOSAL_VERSION=3 の生成器。クライアントだけ Stub） ----------
+const { aiConfigFor } = lib('generateDraft');
+const { configKeyForVersion } = lib('generatePort');
+const V3_OUT = {
+  summary: 'スマホで見やすくします。',
+  points: VALID_OUT.points,
+  doc: { items: [{ id: 't01-03', status: 'proposed', text: 'スマホで見づらいことが課題です。', evidence: ['q-issue'] }, { id: 't11-01', status: 'proposed', text: 'x', evidence: ['q-issue'] }], added: [], questions: ['公開時期は？'] },
+};
+function wiredV3() {
+  const seen = { params: [] };
+  const deps = tdeps(okResult, {
+    createGenerator: (key) => createGenerator(key, {
+      config: aiConfigFor(3),
+      makeClient: () => ({ create: async (params) => { seen.params.push(params); return { message: stubMsg({ content: [{ type: 'text', text: JSON.stringify(V3_OUT) }] }), requestId: 'req_v3' }; } }),
+    }),
+  });
+  return { deps, seen };
+}
+const seedV3Facts = () => Promise.all([
+  db.doc('projects/p1').update({ siteName: 'ショップ公式', clientName: '株式会社ショップ' }),
+  db.doc('projects/p1/requirements/current').update({ 'answers.q-dns-owner': 'アフロ', 'answers.q-dns-note': '注意 DNSNOTE-MARK-5d' }),
+]);
+test('v3: worker が v3 を書く（全 129 項目・固定は確認中・転記・ひな型の版・configHash は v3）。送る内容に案件名・DNS が無い', async () => {
+  await seedV3Facts();
+  await call('devA', {}, { configHash: () => configHash(configKeyForVersion(3)) });
+  const { deps, seen } = wiredV3();
+  assert.equal(await handleTask(enqueued[0], deps), 'ready');
+  const d = await ai();
+  assert.deepEqual([d.generated.version, d.generated.template, d.generated.origin.promptVersion], [3, { id: 'TPL-WEB-REQ', version: '0.1' }, 'PRM-REQ-001@2.0.0']);
+  assert.equal(Object.keys(d.generated.doc.items).length, 129);
+  assert.deepEqual(d.generated.doc.items['t11-01'], { status: 'std_pending', text: '', evidence: [], by: 'server' });
+  assert.equal(d.generated.doc.items['t01-01'].text, 'ショップ公式');
+  assert.equal(d.generated.doc.items['t12-01'].text, 'ドメインの管理: アフロ');
+  assert.equal(d.configHash, await configHash(configKeyForVersion(3)));
+  assert.equal(seen.params[0].max_tokens, 24_000);
+  const body = JSON.stringify(seen.params[0]);
+  for (const leak of ['ショップ公式', '株式会社ショップ', 'q-dns-owner', 'DNSNOTE-MARK-5d', '管理会社']) assert.equal(body.includes(leak), false, leak);
+  assert.equal(JSON.stringify(d.generated).includes('DNSNOTE-MARK-5d'), false);
+  // 版の設定が 2 に戻ると configHash が変わり、再利用しない（作り直せる）
+  assert.equal((await call('devA', { requestId: uuid(2) }, { configHash: () => configHash(configKeyForVersion(2)) })).state, 'running');
+});
+test('v3: 編集の保存（写しは通る・固定の変更と v2 の形は拒否）。canary がログ・エラーに出ない', async () => {
+  await seedV3Facts();
+  await call('devA', {});
+  assert.equal(await handleTask(enqueued[0], wiredV3().deps), 'ready');
+  const g = (await ai()).generated;
+  const ed = structuredClone({ summary: g.summary, points: g.points, doc: g.doc });
+  ed.doc.items['t02-02'] = { ...ed.doc.items['t02-02'], status: 'proposed', text: '設計・制作・公開' };
+  assert.deepEqual(await save('devA', ed), { ok: true });
+  assert.equal((await ai()).edited.doc.items['t02-02'].text, '設計・制作・公開');
+  const errors = [];
+  const bad = structuredClone(ed); bad.doc.items['t11-01'] = { status: 'proposed', text: CANARY_ANS, evidence: [], by: 'server' };
+  await assert.rejects(save('devA', bad), (e) => (errors.push(e.message), e.code === 'invalid-argument'));
+  const extra = structuredClone(ed); extra.doc.items[CANARY_SITE] = {};
+  await assert.rejects(save('devA', extra), (e) => (errors.push(e.message), e.code === 'invalid-argument'));
+  await assert.rejects(save('devA', EDITED), (e) => (errors.push(e.message), e.message === 'edited is invalid: version'));
+  assert.equal((await ai()).edited.doc.items['t11-01'].status, 'std_pending');
+  const hay = JSON.stringify({ logs, errors });
+  for (const c of [CANARY_ANS, CANARY_SITE, CANARY_KEY]) assert.equal(hay.includes(c), false, c);
+});
+test('v2 の下書きに v3 の形の編集は拒否', async () => {
+  await withGenerated();
+  await assert.rejects(save('devA', { summary: '', points: [], doc: {} }), (e) => e.message === 'edited is invalid: version');
+});
+
+// ---------- 必須の章のゲート submitReady（security-engineer U3 監査の条件・lead DECISION 2026-11-26） ----------
+const { REQ_DOC_CATALOG, REQ_DOC_REQUIRED_CHAPTERS } = lib('shared/reqDocCatalog');
+const REQUIRED_IDS = REQ_DOC_CATALOG['0.1'].items.filter((i) => REQ_DOC_REQUIRED_CHAPTERS['0.1'].includes(i.chapterId)).map((i) => i.id);
+async function v3Ready() {
+  await seedV3Facts();
+  await call('devA', {});
+  assert.equal(await handleTask(enqueued[0], wiredV3().deps), 'ready');
+  const g = (await ai()).generated;
+  return structuredClone({ summary: g.summary, points: g.points, doc: g.doc });
+}
+const fillRequired = (ed, over = {}) => {
+  for (const id of REQUIRED_IDS) ed.doc.items[id] = { ...ed.doc.items[id], status: 'proposed', text: `${id} の内容`, ...over };
+  return ed;
+};
+test('ゲート: 必須の章が空の項目を含む v3 の保存 → submitReady.requiredOk false（版つき）', async () => {
+  const ed = await v3Ready();
+  assert.ok(REQUIRED_IDS.length > 0);
+  assert.ok(REQUIRED_IDS.some((id) => ed.doc.items[id].text === ''), 'generated に人が書く必須項目がある前提');
+  await save('devA', ed);
+  assert.deepEqual((await ai()).submitReady, { requiredOk: false, templateVersion: '0.1' });
+});
+test('ゲート: 必須の章を全部埋めた v3 の保存 → requiredOk true。1 件を未確定に戻す・文を空白だけにすると false', async () => {
+  const ed = fillRequired(await v3Ready());
+  await save('devA', ed);
+  assert.deepEqual((await ai()).submitReady, { requiredOk: true, templateVersion: '0.1' });
+  const open = structuredClone(ed); open.doc.items[REQUIRED_IDS[0]] = { ...open.doc.items[REQUIRED_IDS[0]], status: 'open' };
+  await save('devA', open);
+  assert.equal((await ai()).submitReady.requiredOk, false);
+  const blank = structuredClone(ed); blank.doc.items[REQUIRED_IDS[1]] = { ...blank.doc.items[REQUIRED_IDS[1]], text: ' 　\n' };
+  await save('devA', blank);
+  assert.equal((await ai()).submitReady.requiredOk, false);
+});
+test('ゲート: 必須の章の項目を「対象外（理由あり）」にしても満たす', async () => {
+  const ed = fillRequired(await v3Ready(), { status: 'na', text: '今回は対象外（お客様と合意）' });
+  await save('devA', ed);
+  assert.equal((await ai()).submitReady.requiredOk, true);
+});
+test('ゲート: 保存の拒否（固定の変更）では submitReady を書き換えない', async () => {
+  const ed = await v3Ready();
+  await save('devA', ed);
+  const bad = fillRequired(structuredClone(ed)); bad.doc.items['t11-01'] = { status: 'proposed', text: 'x', evidence: [], by: 'server' };
+  await assert.rejects(save('devA', bad), (e) => e.code === 'invalid-argument');
+  assert.equal((await ai()).submitReady.requiredOk, false);
+});
+test('ゲート: 作り直し（discardEdits）が成功すると edited と一緒に submitReady も消える', async () => {
+  const ed = fillRequired(await v3Ready());
+  await save('devA', ed);
+  assert.equal((await ai()).submitReady.requiredOk, true);
+  await call('devA', { requestId: uuid(2), regenerate: true, discardEdits: true });
+  assert.equal(await handleTask(enqueued.at(-1), wiredV3().deps), 'ready');
+  const d = await ai();
+  assert.equal(d.edited, undefined);
+  assert.equal(d.submitReady, undefined);
+});
+test('ゲート: v2 の保存では submitReady を書かない', async () => {
+  await withGenerated();
+  await save('devA', EDITED);
+  assert.equal((await ai()).submitReady, undefined);
 });

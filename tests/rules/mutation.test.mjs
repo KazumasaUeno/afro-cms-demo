@@ -11,11 +11,14 @@ import assert from 'node:assert/strict';
 import { assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
 import { createRulesEnv, readRules } from './guard.mjs';
 import { readFileSync } from 'node:fs';
-import { getDoc } from 'firebase/firestore';
+import { collection, getDoc, getDocs } from 'firebase/firestore';
 import { AI_PATH, EDITED, GENERATED, MAX_EDITED, MAX_GENERATED, aiDraftDoc, proposalV2, seedAi } from './aiFixtures.mjs';
 import {
-  ANSWERS, PROPOSAL, T0, approvalDoc, approveBatch, claimAccount, claimBatch, dbAs, doc, inviteDoc, seed, serverTimestamp, stamp, submitBatch, updateDoc, writeBatch,
+  ANSWERS, PROPOSAL, PROXY_NOTE, T0, USERS, approvalDoc, approveBatch, claimAccount, claimBatch, dbAs, doc, inviteDoc, proxyApproveBatch, seed, serverTimestamp, setDoc, stamp, submitBatch, updateDoc, writeBatch,
 } from './fixtures.mjs';
+import { SCHED_DATES, SCHED_NOTE, SCHED_WBS, scheduleSeed, schedLogDoc, wbsWithDone } from './fixtures.mjs';
+import { SITE_NOTE, siteHash, siteLogDoc, sitemapSeed } from './fixtures.mjs';
+import { designSeed, dsgnLogFor } from './fixtures.mjs';
 
 const BASE = readRules();
 
@@ -262,4 +265,294 @@ describe('AI: submit v2 ・aiDrafts の変異テスト（元＝拒否／1 条件
     async (env) => { await seedAi(env); return getDoc(doc(dbAs(env, 'client1'), AI_PATH)); },
     () => mutate(BASE, `allow get, list: if isAdmin() || assigned(pid);${NL}        allow create, update, delete: if false;`,
       `allow get, list: if isAdmin() || assigned(pid) || clientOf(pid);${NL}        allow create, update, delete: if false;`));
+});
+
+// ================= TEST-10: admin の分岐・代理承認の強制（ADMIN_FULL_RIGHTS_PLAN、脅威モデル TEST-10） =================
+// roleOf == 'admin' の条件を緩める（T-01・T-02）／ proxy・approvedVia・note・actorRole の強制を外す（T-04）変異が、攻撃で検出されること
+describe('TEST-10: admin の分岐と代理承認の変異テスト（元＝拒否／1 条件を外した変異＝許可）', () => {
+  const pair = (name, attack, mutant) => test(name, async () => {
+    const rules = mutant();
+    assert.notEqual(rules, BASE);
+    await withRules(BASE, async (env) => { await assertFails(attack(env)); });
+    await withRules(rules, async (env) => { await assertSucceeds(attack(env)); });
+  });
+  const noteOf = (note) => approvalDoc('admin1', 'approve', 1, { answers: ANSWERS, proposal: PROPOSAL, proxy: true, note });
+  const drop = (o, ...keys) => Object.fromEntries(Object.entries(o).filter(([k]) => !keys.includes(k)));
+  const sendAs = (env, uid) => {
+    const db = dbAs(env, uid); const b = writeBatch(db);
+    b.set(doc(db, 'projects/p1/messages/000001'), { schemaVersion: 1, seq: 1, text: 'x', side: 'afro', authorUid: uid, authorName: USERS[uid].name, at: serverTimestamp() });
+    b.update(doc(db, 'projects/p1'), { consult: { count: 1, lastAt: serverTimestamp(), lastSide: 'afro', lastName: USERS[uid].name } });
+    return b.commit();
+  };
+  pair("担当外の開発者が基本情報を変える ← projUpdateOk の admin の分岐の r == 'admin'",
+    async (env) => { await seed(env); return updateDoc(doc(dbAs(env, 'devC'), 'projects/p1'), { siteName: '乗っ取り', ...stamp('devC') }); },
+    () => mutate(BASE, `|| (r == 'admin'${NL}`, `|| ((r == 'admin' || r == 'developer')${NL}`));
+  pair("担当外の開発者がタスクを作る ← taskCreateOk の r == 'admin'",
+    async (env) => { await seed(env); return setDoc(doc(dbAs(env, 'devC'), 'projects/p1/tasks/x'), { schemaVersion: 1, title: 't', page: 'p', assigneeUids: ['devA'], status: 'todo', createdAt: serverTimestamp(), createdBy: 'devC', ...stamp('devC') }); },
+    () => mutate(BASE, "      return ((r == 'developer' && request.auth.uid in p.memberUids) || r == 'admin')", "      return ((r == 'developer' && request.auth.uid in p.memberUids) || r != 'none')"));
+  pair("担当外の開発者が相談を送る ← sideOf の r == 'admin'",
+    async (env) => { await seed(env); return sendAs(env, 'devC'); },
+    () => mutate(BASE, "|| r == 'admin' ? 'afro'", "|| r != 'none' ? 'afro'"));
+  pair('代理承認の記録に proxy が無い ← proxyApproveOk の d.proxy == true と adminProxyApprove の l.proxy == true',
+    async (env) => { await seed(env, { reqState: 'analyzed' }); return proxyApproveBatch(dbAs(env, 'admin1'), { mutate: { log: drop(noteOf(PROXY_NOTE), 'proxy') } }); },
+    () => mutate(mutate(BASE, ' && d.proxy == true', ''), '&& l.proxy == true ', ''));
+  pair("代理承認で requirements に approvedVia が無い ← a.approvedVia == 'proxy' と pa.approvedVia == 'proxy'",
+    async (env) => {
+      await seed(env, { reqState: 'analyzed' });
+      return proxyApproveBatch(dbAs(env, 'admin1'), { mutate: { project: { 'requirements.status': 'approved', 'requirements.approvedAt': serverTimestamp(), 'requirements.approvedBy': 'admin1', 'requirements.approvalId': 'requirements-r1-approve', ...stamp('admin1') } } });
+    },
+    () => mutate(mutate(BASE, "&& a.approvedVia == 'proxy'", ''), "&& pa.approvedVia == 'proxy'", ''));
+  pair('お客様が承認の記録に proxy: true を付ける ← approveOk の hasOnly と clientApprove の相互照合',
+    async (env) => { await seed(env, { reqState: 'analyzed' }); return approveBatch(dbAs(env, 'client1'), { mutate: { log: { ...approvalDoc('client1', 'approve', 1, { answers: ANSWERS, proposal: PROPOSAL }), proxy: true } } }); },
+    () => mutate(mutate(BASE, "'answers','proposal','actorRole']);", "'answers','proposal','actorRole','proxy']);"), "&& l.side == 'client' && !l.keys().hasAny(['proxy'])", "&& l.side == 'client'"));
+  pair('代理承認の note に改行 ← !d.note.matches(reNoteControl())',
+    async (env) => { await seed(env, { reqState: 'analyzed' }); return proxyApproveBatch(dbAs(env, 'admin1'), { note: '電話で\n確認' }); },
+    () => mutate(BASE, ' && !d.note.matches(reNoteControl())', ''));
+  pair("開発者が submit の記録で actorRole: 'admin' を名乗る ← d.get('actorRole', acc.role) == acc.role",
+    async (env) => { await seed(env); return submitBatch(dbAs(env, 'devA'), { mutate: { log: approvalDoc('devA', 'submit', 1, { answers: ANSWERS, proposal: PROPOSAL, actorRole: 'admin' }) } }); },
+    () => mutate(BASE, " && d.get('actorRole', acc.role) == acc.role", ''));
+});
+
+// ================= SR-18・ST-24: スケジュールの変異テスト（LIVE_SCHEDULE_PLAN §10.2 の ①〜⑪＋α。review L-4） =================
+// review M-1: 既存の変異のアンカー文字列・TEST-09 の関数名を再利用しない（ここのアンカーは schedule 側の式だけ。mutate は 1 件ちょうどを確かめる）
+describe('SR-18・ST-24: スケジュールの変異テスト（元＝拒否／1 条件を外した変異＝許可）', () => {
+  const pair = (name, attack, mutant) => test(name, async () => {
+    const rules = mutant();
+    assert.notEqual(rules, BASE);
+    await withRules(BASE, async (env) => { await assertFails(attack(env)); });
+    await withRules(rules, async (env) => { await assertSucceeds(attack(env)); });
+  });
+  const P1 = 'projects/p1';
+  const CUR = `${P1}/schedule/current`;
+  const INT = `${P1}/schedule/internal`;
+  const strip = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
+  /** 承認の依頼（draft → requested）。log で記録を 1 か所崩す・aid で ID を変える・summary で要約を崩す */
+  const submitS = (env, { uid = 'devA', fromRev = 0, log = {}, aid, summary = {} } = {}) => {
+    const r = fromRev + 1; const db = dbAs(env, uid); const b = writeBatch(db);
+    b.update(doc(db, P1), { 'schedule.status': 'requested', 'schedule.revision': r, 'schedule.requestedAt': serverTimestamp(), 'schedule.releaseDate': SCHED_DATES.releaseDate, ...stamp(uid), ...summary });
+    b.update(doc(db, CUR), { revision: r, ...SCHED_DATES, editSeq: 1, ...stamp(uid) });
+    b.set(doc(db, `${P1}/approvals/${aid ?? `schedule-r${r}-submit`}`), strip({ ...schedLogDoc(uid, 'submit', r, { ...SCHED_DATES, wbs: wbsWithDone(T0) }), ...log }));
+    return b.commit();
+  };
+  const wbsMoved = () => { const w = wbsWithDone(T0); return { ...w, design: { ...w.design, end: '2026-12-05' } }; };
+  const saveWbsBatch = (env, uid, { archived, editSeq = 1, wbs = wbsMoved() } = {}) => {
+    const db = dbAs(env, uid); const b = writeBatch(db);
+    if (archived !== undefined) b.update(doc(db, P1), { archived, ...stamp(uid) });
+    b.update(doc(db, CUR), { wbs, editSeq, ...stamp(uid) });
+    return b.commit();
+  };
+  const archive = (env) => env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), P1), { archived: true }));
+
+  pair('① kind の無い記録 ← apprCreateOk の kind の振り分け（不明は false）と schedApprOk の kind == schedule',
+    async (env) => { await scheduleSeed(env, { state: 'draft' }); return submitS(env, { log: { kind: undefined } }); },
+    () => mutate(mutate(BASE, "return k == 'requirements' ? reqApprCreateOk(pid, aid, a)", "return k == 'requirements' ? reqApprCreateOk(pid, aid, a) : k != 'schedule' ? schedApprOk(pid, aid, a)"),
+      "&& d.kind == 'schedule' && d.revision is int", '&& d.revision is int'));
+  pair('② schedule の記録を requirements-r2-submit に書く ← schedApprId の schedule-r 接頭辞',
+    async (env) => { await scheduleSeed(env, { state: 'draft', rev: 1 }); return submitS(env, { fromRev: 1, aid: 'requirements-r2-submit' }); },
+    () => mutate(BASE, "{ return 'schedule-r' + string(rev)", "{ return 'requirements-r' + string(rev)"));
+  pair('③ お客様が rev 0 の current を読む ← current の get の revision >= 1',
+    async (env) => { await scheduleSeed(env, { state: 'draft' }); return getDoc(doc(dbAs(env, 'client1'), CUR)); },
+    () => mutate(BASE, '&& resource.data.revision >= 1)', ')'));
+  pair('④ お客様が internal を読む ← internal の get にお客様の分岐が無い',
+    async (env) => { await scheduleSeed(env, { state: 'requested' }); return getDoc(doc(dbAs(env, 'client1'), INT)); },
+    () => mutate(BASE, "sid == 'internal' && (isAdmin() || assigned(pid))", "sid == 'internal' && (isAdmin() || assigned(pid) || clientOf(pid))"));
+  pair('⑤a 代理承認の記録に proxy が無い ← schedProxyLog と schedProxyMark の proxy == true',
+    async (env) => {
+      await scheduleSeed(env, { state: 'requested' });
+      const db = dbAs(env, 'admin1'); const b = writeBatch(db);
+      b.update(doc(db, P1), { 'schedule.status': 'approved', 'schedule.approvedRevision': 1, 'schedule.approvedAt': serverTimestamp(), 'schedule.approvedBy': 'admin1', 'schedule.approvalId': 'schedule-r1-approve', 'schedule.approvedVia': 'proxy', ...stamp('admin1') });
+      b.set(doc(db, `${P1}/approvals/schedule-r1-approve`), schedLogDoc('admin1', 'approve', 1, { ...SCHED_DATES, wbs: wbsWithDone(T0), note: SCHED_NOTE }));
+      return b.commit();
+    },
+    () => mutate(mutate(BASE, "&& d.get('proxy', false) == true && schedNoteOk(d.note)", '&& schedNoteOk(d.note)'), "return lg.get('proxy', false) == true && ", 'return '));
+  pair("⑤b 開発者が記録で actorRole: 'admin' を名乗る ← schedApprOk の actorRole の強制",
+    async (env) => { await scheduleSeed(env, { state: 'draft' }); return submitS(env, { log: { actorRole: 'admin' } }); },
+    () => mutate(BASE, "(r == 'admin' ? d.get('actorRole', null) == 'admin' : d.get('actorRole', r) == r)", 'true'));
+  pair('⑥ アーカイブ解除と WBS の保存を同じバッチ ← schedGate の事前の archived',
+    async (env) => { await scheduleSeed(env, { state: 'approved' }); await archive(env); return saveWbsBatch(env, 'devA', { archived: false }); },
+    () => mutate(BASE, 'p.archived == false && pa.archived', 'pa.archived'));
+  pair('⑦ アーカイブと WBS の保存を同じバッチ ← schedGate の事後の archived（L-17）',
+    async (env) => { await scheduleSeed(env, { state: 'approved' }); return saveWbsBatch(env, 'devA', { archived: true }); },
+    () => mutate(BASE, '&& pa.archived == false; }', '; }'));
+  pair('⑧ submit の記録の写しが current と違う ← schedCopyOk(d, getAfter(current))',
+    async (env) => { await scheduleSeed(env, { state: 'draft' }); return submitS(env, { log: { releaseDate: '2026-12-31' } }); },
+    () => mutate(BASE, "&& schedCopyOk(d, getAfter(schedPath(pid, 'current')).data)", ''));
+  pair('⑨ 同じ editSeq から 2 回保存（後の方）← schedCurUpdateOk の editSeq +1',
+    async (env) => {
+      await scheduleSeed(env, { state: 'approved' });
+      await assertSucceeds(saveWbsBatch(env, 'devA'));
+      return saveWbsBatch(env, 'devB', { wbs: wbsWithDone(T0) });
+    },
+    () => mutate(BASE, `d.editSeq == b.editSeq + 1${NL}        && ((ch.hasOnly`, `true${NL}        && ((ch.hasOnly`));
+  pair('⑩ current の doneAt だけ付ける（internal.marks なし）← doneOk の marks の照合（current→internal）',
+    async (env) => {
+      await scheduleSeed(env, { state: 'approved', done: false });
+      const w = { ...SCHED_WBS, design: { ...SCHED_WBS.design, doneAt: serverTimestamp() } };
+      return saveWbsBatch(env, 'devA', { wbs: w });
+    },
+    () => mutate(BASE, " && im.get(id, {}) == {'state': 'done', 'at': request.time, 'by': request.auth.uid})", ')'));
+  pair('⑪ internal.marks だけ done にする（current の doneAt なし）← markOk の照合（internal→current）',
+    async (env) => {
+      await scheduleSeed(env, { state: 'approved', done: false });
+      return updateDoc(doc(dbAs(env, 'devA'), INT), { marks: { design: { state: 'done', at: serverTimestamp(), by: 'devA' } }, savedByName: USERS.devA.name, editSeq: 1, ...stamp('devA') });
+    },
+    () => mutate(BASE, " && cw[id].get('doneAt', null) == request.time", ''));
+  pair('⑫ 要約の releaseDate が current と違う ← schedAfroMove の要約の等式',
+    async (env) => { await scheduleSeed(env, { state: 'draft' }); return submitS(env, { summary: { 'schedule.releaseDate': '2027-03-01' } }); },
+    () => mutate(BASE, "&& s.releaseDate == getAfter(schedPath(pid, 'current')).data.releaseDate", ''));
+  pair('⑬ 差し戻し後に current を更新せず要約と記録だけ進める（ST-20）← schedAfroLog の current.revision == d.revision',
+    async (env) => {
+      await scheduleSeed(env, { state: 'draft', rev: 1 });
+      const db = dbAs(env, 'devA'); const b = writeBatch(db);
+      b.update(doc(db, P1), { 'schedule.status': 'requested', 'schedule.revision': 2, 'schedule.requestedAt': serverTimestamp(), 'schedule.releaseDate': SCHED_DATES.releaseDate, ...stamp('devA') });
+      b.set(doc(db, `${P1}/approvals/schedule-r2-submit`), schedLogDoc('devA', 'submit', 2, { ...SCHED_DATES, wbs: wbsWithDone(T0) }));
+      return b.commit();
+    },
+    () => mutate(BASE, "&& getAfter(schedPath(pid, 'current')).data.revision == d.revision)", ')'));
+});
+
+// ================= SM-12: サイトマップの変異テスト（LIVE_SITEMAP_IMPL_PLAN §7。既存のアンカー文字列は再利用しない） =================
+describe('SM-12: サイトマップの変異テスト（元＝拒否／1 条件を外した変異＝許可）', () => {
+  const pair = (name, attack, mutant) => test(name, async () => {
+    const rules = mutant();
+    assert.notEqual(rules, BASE);
+    await withRules(BASE, async (env) => { await assertFails(attack(env)); });
+    await withRules(rules, async (env) => { await assertSucceeds(attack(env)); });
+  });
+  const P1 = 'projects/p1';
+  const strip = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
+  /** 取り下げ（requested → draft）。log で記録を 1 か所崩す・aid で ID を変える・summary で要約を足す */
+  const withdrawS = (env, { uid = 'devA', log = {}, aid, summary = {} } = {}) => {
+    const db = dbAs(env, uid); const b = writeBatch(db);
+    b.update(doc(db, P1), { 'sitemap.status': 'draft', ...stamp(uid), ...summary });
+    b.set(doc(db, `${P1}/approvals/${aid ?? 'sitemap-r1-withdraw'}`), strip({ ...siteLogDoc(uid, 'withdraw', 1, { note: SITE_NOTE }), ...log }));
+    return b.commit();
+  };
+  const approveS = (env, { uid = 'client1', log = {}, summary = {}, proxy = false } = {}) => {
+    const db = dbAs(env, uid); const b = writeBatch(db);
+    b.update(doc(db, P1), strip({ 'sitemap.status': 'approved', 'sitemap.approvedRevision': 1, 'sitemap.approvedAt': serverTimestamp(), 'sitemap.approvedBy': uid, 'sitemap.approvalId': 'sitemap-r1-approve', ...(proxy ? { 'sitemap.approvedVia': 'proxy' } : {}), ...stamp(uid), ...summary }));
+    b.set(doc(db, `${P1}/approvals/sitemap-r1-approve`), strip({ ...siteLogDoc(uid, 'approve', 1, { contentHash: siteHash(1), ...(proxy ? { proxy: true, note: SITE_NOTE } : {}) }), ...log }));
+    return b.commit();
+  };
+  const archive = (env) => env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), P1), { archived: true }));
+
+  pair('① kind の無い記録 ← apprCreateOk の kind の振り分けと siteApprOk の kind == sitemap',
+    async (env) => { await sitemapSeed(env, { state: 'requested' }); return withdrawS(env, { log: { kind: undefined } }); },
+    () => mutate(mutate(BASE, ": k == 'sitemap' ? siteApprOk(pid, aid, a)", ": k == 'sitemap' || k == null ? siteApprOk(pid, aid, a)"), "&& d.kind == 'sitemap' && d.revision is int", '&& d.revision is int'));
+  pair('② sitemap の記録を schedule-r1-withdraw に書く ← siteApprId の sitemap-r 接頭辞',
+    async (env) => { await sitemapSeed(env, { state: 'requested' }); return withdrawS(env, { aid: 'schedule-r1-withdraw' }); },
+    () => mutate(BASE, "{ return 'sitemap-r' + string(rev)", "{ return 'schedule-r' + string(rev)"));
+  pair('③ 開発者が submit（draft → requested）を書く ← siteAfroMove・siteAfroLog に submit の分岐が無い',
+    async (env) => {
+      await sitemapSeed(env, { state: 'draft', rev: 1 });
+      const db = dbAs(env, 'devA'); const b = writeBatch(db);
+      b.update(doc(db, P1), { 'sitemap.status': 'requested', ...stamp('devA') });
+      b.set(doc(db, `${P1}/approvals/sitemap-r2-submit`), siteLogDoc('devA', 'submit', 1, { note: SITE_NOTE }));
+      return b.commit();
+    },
+    () => mutate(mutate(BASE, "return s.status == 'draft' && s.diff(b).affectedKeys().hasOnly(['status'])", "return true || s.status == 'draft' && s.diff(b).affectedKeys().hasOnly(['status'])"),
+      "return schedNoteOk(d.note) && s.status == 'draft' && aid", "return true || schedNoteOk(d.note) && s.status == 'draft' && aid"));
+  pair('④ お客様が版文書と違う contentHash で承認 ← siteHashOk の等式',
+    async (env) => { await sitemapSeed(env, { state: 'requested' }); return approveS(env, { log: { contentHash: 'f'.repeat(64) } }); },
+    () => mutate(BASE, '{ return d.contentHash == get(siteVerPath(pid, rev)).data.contentHash; }', '{ return d.contentHash is string; }'));
+  pair('⑤a 代理承認の記録に proxy が無い ← siteProxyLog と siteProxyMark の proxy == true',
+    async (env) => { await sitemapSeed(env, { state: 'requested' }); return approveS(env, { uid: 'admin1', proxy: true, log: { proxy: undefined } }); },
+    () => mutate(mutate(BASE, 'return d.proxy == true && d.side ==', 'return d.side =='), "&& m.get('proxy', false) == true && m.actorUid", '&& m.actorUid'));
+  pair("⑤b 開発者が記録で actorRole: 'admin' を名乗る ← siteApprOk の actorRole の強制",
+    async (env) => { await sitemapSeed(env, { state: 'requested' }); return withdrawS(env, { log: { actorRole: 'admin' } }); },
+    () => mutate(BASE, "(r != 'admin' ? d.get('actorRole', r) == r : d.get('actorRole', '') == 'admin')", 'true'));
+  pair('⑥ アーカイブ中の取り下げ ← siteGate の事前の archived',
+    async (env) => { await sitemapSeed(env, { state: 'requested' }); await archive(env); return withdrawS(env); },
+    () => mutate(BASE, "{ return pa.archived == false && p.archived == false && p.requirements.status == 'approved'; }", "{ return p.requirements.status == 'approved'; }"));
+  pair('⑦ アーカイブと取り下げを同じバッチ ← siteProjOk の差分 allowlist と siteGate の事後の archived',
+    async (env) => { await sitemapSeed(env, { state: 'requested' }); return withdrawS(env, { summary: { archived: true } }); },
+    () => mutate(mutate(BASE, "return ch.hasOnly(['sitemap','updatedAt','updatedBy']) && s is map", "return ch.hasOnly(['sitemap','archived','updatedAt','updatedBy']) && s is map"),
+      "{ return pa.archived == false && p.archived == false && p.requirements.status == 'approved'; }", "{ return p.archived == false && p.requirements.status == 'approved'; }"));
+  pair('⑧ お客様が internal を読む ← internal の get にお客様の分岐が無い（S-1）',
+    async (env) => { await sitemapSeed(env, { state: 'requested' }); return getDoc(doc(dbAs(env, 'client1'), `${P1}/sitemap/internal`)); },
+    () => mutate(BASE, "(isAdmin() || assigned(pid)) && sid == 'internal'", "(isAdmin() || assigned(pid) || clientOf(pid)) && sid == 'internal'"));
+  pair('⑨ note の無い取り下げ ← siteAfroLog の schedNoteOk（S-8）',
+    async (env) => { await sitemapSeed(env, { state: 'requested' }); return withdrawS(env, { log: { note: undefined } }); },
+    () => mutate(BASE, "return schedNoteOk(d.note) && s.status == 'draft'", "return s.status == 'draft'"));
+  pair('⑩a admin が internal を書く ← sitemap/{sid} の write は全拒否（sec L-4）',
+    async (env) => { await sitemapSeed(env, { state: 'draft' }); return updateDoc(doc(dbAs(env, 'admin1'), `${P1}/sitemap/internal`), { editSeq: 4 }); },
+    () => mutate(BASE, 'allow create, update, delete: if false;                                       // 作業中の版は', 'allow create, update, delete: if isAdmin();                                       // 作業中の版は'));
+  pair('⑩b admin が版文書を書き換える ← sitemapVersions/{vid} の write は全拒否（sec L-4）',
+    async (env) => { await sitemapSeed(env, { state: 'requested' }); return updateDoc(doc(dbAs(env, 'admin1'), `${P1}/sitemapVersions/r1`), { contentHash: 'f'.repeat(64) }); },
+    () => mutate(BASE, 'allow create, update, delete: if false;                                       // 版文書は', 'allow create, update, delete: if isAdmin();                                       // 版文書は'));
+  pair('⑪ お客様が承認と同じバッチで要約の contentHash を書き換える ← 承認の 6 キーの差分 allowlist（M-2 (b)）',
+    async (env) => { await sitemapSeed(env, { state: 'requested' }); return approveS(env, { summary: { 'sitemap.contentHash': 'f'.repeat(64) } }); },
+    () => mutate(BASE, "hasOnly(['status','approvalId','approvedRevision','approvedAt','approvedBy','approvedVia'])", "hasOnly(['status','approvalId','approvedRevision','approvedAt','approvedBy','approvedVia','contentHash','revision'])"));
+});
+
+// ================= U1-2: トップデザイン段 1 の変異テスト（LIVE_DESIGN_IMPL_PLAN §4 U1-2 r3・DT-14。:347・:440 のアンカーは再利用しない） =================
+// アンカーは design/{sid}・designVersions/{vid} の read の行、段 0 の `k == 'design' ? false` の行、開発者の基本情報の分岐の hasOnly だけ
+describe('U1-2: トップデザインの変異テスト（元＝拒否／1 条件を外した変異＝許可。逆向きは元＝許可／変異＝拒否）', () => {
+  const pair = (name, attack, mutant) => test(name, async () => {
+    const rules = mutant();
+    assert.notEqual(rules, BASE);
+    await withRules(BASE, async (env) => { await assertFails(attack(env)); });
+    await withRules(rules, async (env) => { await assertSucceeds(attack(env)); });
+  });
+  /** 狭める変異（読めるべき人が読めなくなる）を検出する: 元＝許可／変異＝拒否 */
+  const narrow = (name, access, mutant) => test(name, async () => {
+    const rules = mutant();
+    assert.notEqual(rules, BASE);
+    await withRules(BASE, async (env) => { await assertSucceeds(access(env)); });
+    await withRules(rules, async (env) => { await assertFails(access(env)); });
+  });
+  const P1 = 'projects/p1';
+  const DSGN_GET = "allow get: if sid in ['requirements','internal'] && (isAdmin() || assigned(pid));";
+  const DSGN_LIST = 'allow list: if isAdmin() || assigned(pid);                                    // 文書は requirements';
+  const VER_LIST = 'allow list: if isAdmin() || assigned(pid);                                    // 一覧は admin';
+  const VER_CLIENT = 'clientOf(pid) && dsgnVerVisible(proj(pid).design, vid)';
+  const DEV_BASIC = "(mine && ch.hasOnly(['clientName','siteName','industry','accent','launchDate','updatedAt','updatedBy'])";
+
+  pair('design subcollections read opened to client ← design/{sid} の get にお客様の分岐が無い（DS-1）',
+    async (env) => { await designSeed(env, { state: 'requested' }); return getDoc(doc(dbAs(env, 'client1'), `${P1}/design/requirements`)); },
+    () => mutate(BASE, DSGN_GET, "allow get: if sid in ['requirements','internal'] && (isAdmin() || assigned(pid) || clientOf(pid));"));
+  pair('design subcollections read opened to isAdmin only (sid allowlist dropped) ← design/{sid} の get の sid in [requirements, internal]',
+    async (env) => { await designSeed(env, { state: 'requested' }); return getDoc(doc(dbAs(env, 'admin1'), `${P1}/design/other`)); },
+    () => mutate(BASE, DSGN_GET, 'allow get: if isAdmin() || assigned(pid);'));
+  pair('design subcollections list opened to client ← design/{sid} の list にお客様の分岐が無い',
+    async (env) => { await designSeed(env, { state: 'requested' }); return getDocs(collection(dbAs(env, 'client1'), `${P1}/design`)); },
+    () => mutate(BASE, DSGN_LIST, 'allow list: if isAdmin() || assigned(pid) || clientOf(pid);                                    // 文書は requirements'));
+  narrow('design subcollections read narrowed to isAdmin only ← 担当の開発者が読めなくなる変異を検出（DT-01）',
+    async (env) => { await designSeed(env, { state: 'requested' }); return getDoc(doc(dbAs(env, 'devA'), `${P1}/design/requirements`)); },
+    () => mutate(BASE, DSGN_GET, "allow get: if sid in ['requirements','internal'] && isAdmin();"));
+  pair('designVersions client get widened (any vid) ← dsgnVerVisible（E-5。取り下げた版）',
+    async (env) => { await designSeed(env, { state: 'draft', rev: 1 }); return getDoc(doc(dbAs(env, 'client1'), `${P1}/designVersions/r1`)); },
+    () => mutate(BASE, VER_CLIENT, 'clientOf(pid)'));
+  pair('designVersions client get widened to other project ← clientOf(pid) の案件の一致',
+    async (env) => { await designSeed(env, { state: 'approved' }); return getDoc(doc(dbAs(env, 'client2'), `${P1}/designVersions/r1`)); },
+    () => mutate(BASE, VER_CLIENT, 'isClient() && dsgnVerVisible(proj(pid).design, vid)'));
+  pair('designVersions list opened to client ← designVersions の list にお客様の分岐が無い（E-5）',
+    async (env) => { await designSeed(env, { state: 'approved' }); return getDocs(collection(dbAs(env, 'client1'), `${P1}/designVersions`)); },
+    () => mutate(BASE, VER_LIST, 'allow list: if isAdmin() || assigned(pid) || clientOf(pid);                                    // 一覧は admin'));
+  pair('design kind approvals opened ← apprCreateOk の k == design は false（Q-17・DS-7）',
+    async (env) => { await designSeed(env, { state: 'requested' }); return setDoc(doc(dbAs(env, 'client1'), `${P1}/approvals/design-r1-approve`), dsgnLogFor('client1', 'approve', 1)); },
+    () => mutate(BASE, "k == 'design' ? false", "k == 'design' ? true"));
+  // sec MED-1 (b): admin の基本情報の分岐も、拒否の原因が hasOnly に design が無いことだと示す（式の上限による拒否ではない）
+  const ADMIN_BASIC = "((ch.hasOnly(['clientName','siteName','industry','accent','launchDate','updatedAt','updatedBy'])";
+  const adminBasicDesign = async (env) => {
+    await designSeed(env, { state: 'requested' });
+    return updateDoc(doc(dbAs(env, 'admin1'), P1), { siteName: '新しいサイト名', 'design.status': 'approved', ...stamp('admin1') });
+  };
+  const adminMutant = (src) => mutate(src, ADMIN_BASIC, "((ch.hasOnly(['clientName','siteName','industry','accent','launchDate','design','updatedAt','updatedBy'])");
+  pair('admin basic branch hasOnly gains design ← admin の基本情報の分岐の ch.hasOnly に design が無い（sec MED-1 b）',
+    adminBasicDesign, () => adminMutant(BASE));
+  // sec MED-1 (a): validAnswers / validProposal を軽くした Rules（C-2 と同じ型。式数を減らす）でも、admin の「基本情報＋design」は拒否され、
+  // 同じ軽量化に admin の hasOnly の変異を足すと通る（拒否の原因は hasOnly。軽量化で式の上限から離れても結果が変わらない）
+  test('lightened rules: admin basic+design still denied, and only the hasOnly mutant allows it (sec MED-1 a)', async () => {
+    await withRules(lightRules(BASE), async (env) => { await assertFails(adminBasicDesign(env)); });
+    await withRules(lightRules(adminMutant(BASE)), async (env) => { await assertSucceeds(adminBasicDesign(env)); });
+    // 対照: 軽量化した Rules でも admin の正規の基本情報の編集（design を持つ案件）は通る
+    await withRules(lightRules(BASE), async (env) => {
+      await designSeed(env, { state: 'requested' });
+      await assertSucceeds(updateDoc(doc(dbAs(env, 'admin1'), P1), { siteName: '新しいサイト名', ...stamp('admin1') }));
+    });
+  });
+  pair('basic branch hasOnly gains design ← 開発者の基本情報の分岐の ch.hasOnly に design が無い（DS-21・DT-33）',
+    async (env) => { await designSeed(env, { state: 'requested' }); return updateDoc(doc(dbAs(env, 'devA'), P1), { siteName: '新しいサイト名', 'design.status': 'approved', ...stamp('devA') }); },
+    () => mutate(BASE, DEV_BASIC, "(mine && ch.hasOnly(['clientName','siteName','industry','accent','launchDate','design','updatedAt','updatedBy'])"));
 });

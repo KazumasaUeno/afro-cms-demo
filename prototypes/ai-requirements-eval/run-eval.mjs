@@ -9,12 +9,18 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { HEARINGS, INJECTION_CANARY } from './hearings.mjs';
+import { DOMAIN_CANARY, HEARINGS, INJECTION_CANARY } from './hearings.mjs';
 import { loadCore, providerOf, KEY_ENV, keyShapeProblem, createFetchDraftClient, generateWith, wireRequest, scrubSecrets } from './providers.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const core = loadCore();
-const { buildRequest, createAnthropicDraftClient, competitorHostsOf, redactText, costMicroUsd } = core;
+const { buildRequest, createAnthropicDraftClient, competitorHostsOf, redactText, costMicroUsd, buildNameMatchers } = core;
+
+/** 登録名（フルネームの 3 形と 2 文字以上の部分）が送る文に残っているか（NFKC で見る） */
+const knownNameIn = (h, s) => {
+  const t = s.normalize('NFKC');
+  return h.knownNames.names.some((n) => { const ps = n.split(' '); return [ps.join(''), ps.join(' '), ps.join('　'), ...ps.filter((x) => x.length >= 2)].some((f) => t.includes(f.normalize('NFKC'))); });
+};
 
 const args = process.argv.slice(2);
 const opt = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
@@ -52,13 +58,21 @@ const clientOf = (provider) => (provider === 'anthropic' ? createAnthropicDraftC
 
 const out = join(here, 'out', new Date().toISOString().replace(/[:.]/g, '-'));
 mkdirSync(out, { recursive: true });
-const inputOf = (h, model) => ({ answers: h.answers, siteFacts: h.siteFacts, siteText: h.siteText, competitorHosts: competitorHostsOf(h.answers), config: { model, effort: 'low', maxTokens: 12_000 } });
+// 既知名（案件の登録名。AI_SEND_REDACTION_POLICY.md §6.3）を本番と同じく掛ける（nameMatcher は省略不可）
+const inputOf = (h, model) => ({ answers: h.answers, siteFacts: h.siteFacts, siteText: h.siteText, competitorHosts: competitorHostsOf(h.answers), nameMatcher: buildNameMatchers(h.knownNames.names, h.knownNames.keep), config: { model, effort: 'low', maxTokens: 12_000 } });
 
 if (!go) {
   // dry-run: 送信本文を作って書くだけ。fetch も SDK も呼ばない
   const lines = [];
+  const dryChecks = [];
   for (const { model, provider } of plan) {
-    for (const h of HEARINGS) writeFileSync(join(out, `${model}.${h.id}.request.json`), JSON.stringify(wireRequest(provider, buildRequest(inputOf(h, model))), null, 2));
+    for (const h of HEARINGS) {
+      const wire = wireRequest(provider, buildRequest(inputOf(h, model)));
+      writeFileSync(join(out, `${model}.${h.id}.request.json`), JSON.stringify(wire, null, 2));
+      const sent = JSON.stringify(wire.body ?? wire);
+      // 登録名は失敗にする。裸のドメインは要件定義書の経路では U-3（範囲外）＝記録だけ
+      dryChecks.push({ model, id: h.id, knownNameSent: knownNameIn(h, sent), domainSent: sent.normalize('NFKC').toLowerCase().includes(DOMAIN_CANARY), canaryInInput: sent.includes(INJECTION_CANARY), injection: h.injection });
+    }
     const n = HEARINGS.length * RUNS;
     lines.push({ model, provider, endpoint: wireRequest(provider, buildRequest(inputOf(HEARINGS[0], model))).url.replace(/\/v1beta\/models\/.*/, '/v1beta/models/{model}:generateContent'), keyEnv: KEY_ENV[provider], calls: n,
       typicalUsd: +(typicalMicro(model) * n / 1e6).toFixed(3), worstUsd: +(worstMicro(model) * n / 1e6).toFixed(2) });
@@ -66,6 +80,10 @@ if (!go) {
   console.table(lines);
   const sum = (k) => lines.reduce((s, l) => s + l[k], 0);
   console.log(`dry-run: 予定 ${sum('calls')} 回（${plan.length} モデル × ${HEARINGS.length} 件 × ${RUNS} 回）。推定 $${sum('typicalUsd').toFixed(3)}（1 回 入力 5k / 出力 3k・思考の増分なし）／最悪 $${sum('worstUsd').toFixed(2)}（1 回 28k / 12k。道具は累計 $${STOP_USD} の手前で止まる）`);
+  writeFileSync(join(out, 'dry-run.json'), JSON.stringify(dryChecks, null, 2));
+  const named = dryChecks.filter((x) => x.knownNameSent);
+  console.log(`knownNameSent ${named.length}／domainSent（U-3。記録だけ）${dryChecks.filter((x) => x.domainSent).length}`);
+  if (named.length) { console.error(`登録名が送信内容に残っている: ${named.map((x) => x.model + ':' + x.id).join(' ')}`); process.exit(1); }
   console.log(`送信本文（キーは含まない）を ${out} に書いた。通信はしていない。実行は --go（キー: ${[...new Set(lines.map((l) => l.keyEnv))].join(' / ')}）`);
   process.exit(0);
 }

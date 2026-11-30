@@ -3,7 +3,9 @@ import { after, before, beforeEach, describe, test } from 'node:test';
 import { assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
 import { Timestamp, collection, deleteDoc, getDoc, getDocs, limit, orderBy, query, where } from 'firebase/firestore';
 import { createRulesEnv } from './guard.mjs';
-import { ANSWERS, PAST, answerMetaFor, createProjectBatch, dbAs, deleteField, doc, seed, serverTimestamp, setDoc, stamp, updateDoc } from './fixtures.mjs';
+import {
+  ANSWERS, PAST, T0, answerMetaFor, approveBatch, createProjectBatch, dbAs, deleteField, doc, seed, serverTimestamp, setDoc, stamp, submitBatch, updateDoc, withdrawBatch,
+} from './fixtures.mjs';
 
 let env;
 before(async () => { env = await createRulesEnv(); });
@@ -209,16 +211,18 @@ describe('projects: update（基本情報・アサイン・アーカイブ。Low
     await assertFails(upd('admin1', { memberUids: Array.from({ length: 21 }, (_, i) => `u${i}`), ...stamp('admin1') }));
     await assertFails(upd('admin1', { memberUids: 'devA', ...stamp('admin1') }));
   });
-  test('admin は基本情報・要件の状態を変えられない（§25-1）', async () => {
-    await assertFails(upd('admin1', { siteName: 'x', ...stamp('admin1') }));
+  // 2026-11-26 ユーザー決定（ADMIN_FULL_RIGHTS_PLAN L-1）: admin は担当外の案件でも基本情報を変えられる。要件の状態は承認の文書なしには変えられない
+  test('admin は基本情報を変えられる（L-1）／要件の状態は直接変えられない', async () => {
+    await assertSucceeds(upd('admin1', { siteName: 'x', ...stamp('admin1') }));
     await assertFails(upd('admin1', { 'requirements.status': 'approved', ...stamp('admin1') }));
   });
   test('Low-2: 開発者はアーカイブ・解除できる', async () => {
     await assertSucceeds(upd('devA', { archived: true, ...stamp('devA') }));
     await assertSucceeds(upd('devA', { archived: false, ...stamp('devA') }));
   });
-  test('Low-2: admin の archived 書き込み → 拒否', async () => {
-    await assertFails(upd('admin1', { archived: true, ...stamp('admin1') }));
+  test('L-1: admin はアーカイブ・解除できる（Low-2 を置き換え）', async () => {
+    await assertSucceeds(upd('admin1', { archived: true, ...stamp('admin1') }));
+    await assertSucceeds(upd('admin1', { archived: false, ...stamp('admin1') }));
   });
   test('archived が bool でない → 拒否', async () => {
     await assertFails(upd('devA', { archived: 'yes', ...stamp('devA') }));
@@ -229,6 +233,44 @@ describe('projects: update（基本情報・アサイン・アーカイブ。Low
   test('案件の削除は誰もできない', async () => {
     await assertFails(deleteDoc(doc(dbAs(env, 'admin1'), 'projects/p1')));
     await assertFails(deleteDoc(doc(dbAs(env, 'devA'), 'projects/p1')));
+  });
+});
+
+// 相談（U3）で案件に consult が載っても、従来の更新がすべて通る（validProject の hasOnly に consult を足した回帰。LIVE_DASHBOARD_TASKS_CONSULT §2.3・§6）
+describe('projects: consult を持つ案件の従来の更新（回帰）', () => {
+  const CONSULT = { count: 3, lastAt: T0, lastSide: 'client', lastName: '顧客 一子' };
+  const withConsult = async (reqState = 'draft') => {
+    await seed(env, { reqState });
+    await env.withSecurityRulesDisabled(async (ctx) => { await updateDoc(doc(ctx.firestore(), 'projects/p1'), { consult: CONSULT }); });
+  };
+  const upd = (uid, data) => updateDoc(doc(dbAs(env, uid), 'projects/p1'), data);
+  test('開発者の基本情報の編集・アーカイブと解除', async () => {
+    await withConsult();
+    await assertSucceeds(upd('devA', { siteName: '新しいサイト名', ...stamp('devA') }));
+    await assertSucceeds(upd('devB', { launchDate: deleteField(), ...stamp('devB') }));
+    await assertSucceeds(upd('devA', { archived: true, ...stamp('devA') }));
+    await assertSucceeds(upd('devA', { archived: false, ...stamp('devA') }));
+  });
+  test('admin のアサインの変更', async () => {
+    await withConsult();
+    await assertSucceeds(upd('admin1', { memberUids: ['devA', 'devC'], ...stamp('admin1') }));
+  });
+  test('確認依頼（submit）・差し戻し（withdraw）', async () => {
+    await withConsult();
+    await assertSucceeds(submitBatch(dbAs(env, 'devA')));
+    await assertSucceeds(withdrawBatch(dbAs(env, 'devA')));
+  });
+  test('お客様の承認（approve）', async () => {
+    await withConsult('analyzed');
+    await assertSucceeds(approveBatch(dbAs(env, 'client1')));
+  });
+  test('従来の分岐で consult を書き換える → 拒否（基本情報・アサイン・アーカイブに混ぜる）', async () => {
+    await withConsult();
+    const fake = { ...CONSULT, lastSide: 'afro' };
+    await assertFails(upd('devA', { siteName: '新しいサイト名', consult: fake, ...stamp('devA') }));
+    await assertFails(upd('admin1', { memberUids: ['devA'], consult: fake, ...stamp('admin1') }));
+    await assertFails(upd('devA', { archived: true, consult: fake, ...stamp('devA') }));
+    await assertFails(upd('devA', { consult: deleteField(), ...stamp('devA') }));
   });
 });
 

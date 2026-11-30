@@ -1,18 +1,17 @@
-import { DESIGN_VARIANTS } from '@/data/designs';
-import { copyFor, paletteFor } from '../designContext';
-import { Art, SERIF, SANS, type PreviewProps } from './shared';
+import { Art, fontsOf, paletteOf, type PreviewProps } from './shared';
 
 const BG = '#14110F';
 const CREAM = '#F5EFE6';
 
 /** Design C：プレミアム — ダークトーン・金（ブランド色を混ぜる）のアクセント・ストーリー型。文言・ナビ・色は案件ごと（designContext） */
-export function PremiumPreview({ device, ctx, page }: PreviewProps) {
+export function PremiumPreview({ device, ctx, meta, page }: PreviewProps) {
   const phone = device === 'phone';
   const tablet = device === 'tablet';
   const pad = phone ? 22 : tablet ? 48 : 88;
-  const [, , GOLD] = paletteFor(DESIGN_VARIANTS[2], ctx);
+  const [, , GOLD] = paletteOf(meta);
+  const { serif: SERIF, sans: SANS } = fontsOf(meta);
   const line = `1px solid ${GOLD}59`;
-  const copy = copyFor(ctx, 'premium');
+  const { copy } = ctx;
   const left = ctx.coffee ? 'COLLECTION　STORY' : ctx.nav.slice(0, 2).join('　');
   const right = ctx.coffee ? 'CORPORATE GIFT' : ctx.ctaLabel;
   const longHead = copy.headline.some((l) => l.length > 12);

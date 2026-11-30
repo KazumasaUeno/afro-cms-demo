@@ -71,6 +71,15 @@ export function isJobRunning(doc: AiDraftDoc | null | undefined, now: number): b
   return Number.isFinite(until) && until > now;
 }
 
+/**
+ * この案件で開発の操作（編集・承認の依頼・タスク・相談の返信）ができるか。
+ * 管理者は全案件の担当の開発者と同じ（2026-11-26 ユーザー決定。docs/design/ADMIN_FULL_RIGHTS_PLAN.md）。
+ * 役割の値は live の accounts.role（demo はこの判定を使わない＝L-7）
+ */
+export function canWorkOnProject(role: AiViewerRole | null | undefined, isAssignedDeveloper: boolean): boolean {
+  return role === 'admin' || (role === 'developer' && isAssignedDeveloper);
+}
+
 /** パネルを描画するか（フラグ・役割。§1 と DEC lead F5） */
 export function aiPanelVisible(flagMode: AiFlagMode, role: AiViewerRole, isAssignedDeveloper: boolean): boolean {
   if (flagMode === 'off' || role === 'client') return false;
@@ -94,7 +103,8 @@ export function deriveAiDraftState(i: AiDraftStateInput): AiDraftView {
   if (!aiPanelVisible(i.flagMode, i.role, i.isAssignedDeveloper)) return base;
   if (i.reqStatus !== 'draft') return { ...base, key: 'notDraft' };
   const canGenerate = aiCanGenerate(i.flagMode, i.role, i.isAssignedDeveloper);
-  const readOnly = i.role === 'admin';
+  // 閲覧のみは開発の操作ができない人だけ（管理者も編集・承認の依頼ができる。ADMIN_FULL_RIGHTS_PLAN U2）
+  const readOnly = !canWorkOnProject(i.role, i.isAssignedDeveloper);
   if (!doc) return { ...base, key: 'none', canGenerate, readOnly };
   if (doc.job?.state === 'running') {
     if (isJobRunning(doc, i.now)) {
@@ -108,7 +118,7 @@ export function deriveAiDraftState(i: AiDraftStateInput): AiDraftView {
   }
   const answersChanged = !!i.answersHashNow && !!doc.answersHash && doc.answersHash !== i.answersHashNow;
   const lastErrorNote = doc.lastError ? AI_DRAFT_COPY.regenFailedNote(shortErrorMessage(doc.lastError.code)) : null;
-  const canEdit = !readOnly && i.role === 'developer' && i.isAssignedDeveloper;
+  const canEdit = !readOnly;
   return { ...base, key: hasEdited ? 'confirmed' : 'ready', answersChanged, readOnly, lastErrorNote, canGenerate, canEdit };
 }
 
@@ -132,7 +142,7 @@ export type ApprovalBlock = 'not-allowed' | 'not-draft' | 'running' | 'no-edited
 
 /** 押せないときの理由（押せるなら null）。理由の文言は APPROVAL_BLOCK_COPY（not-allowed・not-draft はボタン自体を出さない） */
 export function approvalBlock(a: ApprovalInput): ApprovalBlock | null {
-  if (a.role !== 'developer' || !a.isAssignedDeveloper) return 'not-allowed';
+  if (!canWorkOnProject(a.role, a.isAssignedDeveloper)) return 'not-allowed';
   if (a.reqStatus !== 'draft') return 'not-draft';
   if (a.running) return 'running';
   if (!a.hasEdited) return 'no-edited';
@@ -143,6 +153,41 @@ export function approvalBlock(a: ApprovalInput): ApprovalBlock | null {
 
 export function canRequestApproval(a: ApprovalInput): boolean {
   return approvalBlock(a) === null;
+}
+
+// ---------------- 画面を離れるとき（§3.1・§3.3） ----------------
+
+/**
+ * アプリの中で別の画面へ移るとき（戻る導線・メニュー・ブラウザの戻る）の扱い。
+ * - go: 送るものが無い（idle・saved）→ そのまま移る
+ * - flush: 送れる未保存の変更がある（pending・saving）→ 送り切ってから移る。送れなければ confirm にする
+ * - confirm: 送れない（理由・項目名の欠けで止めている hold>0、または保存に失敗した）→ 「破棄して移動／編集を続ける」を確かめる
+ */
+export type LeaveDecision = 'go' | 'flush' | 'confirm';
+
+export function leaveDecision(i: { save: AutosaveState; hold: number }): LeaveDecision {
+  if (i.save === 'idle' || i.save === 'saved') return 'go';
+  if (i.save === 'failed' || i.hold > 0) return 'confirm';
+  return 'flush';
+}
+
+/** アプリの中の移動を止めて確かめるか（useBlocker の条件。同じ画面の中の URL の変化は止めない） */
+export const shouldBlockLeave = (i: { save: AutosaveState; hold: number }): boolean => leaveDecision(i) !== 'go';
+
+export const LEAVE_COPY = {
+  title: '保存していない変更があります',
+  body: (reason: string) => `${reason ? `${reason}。` : ''}このまま移動すると、保存していない変更は破棄されます。`,
+  stay: '編集を続ける',
+  discard: '破棄して移動',
+  failed: '保存できませんでした',
+} as const;
+
+/**
+ * 「内容を確認した」（generated をそのまま edited へ）を押せるか。未保存の編集（pending・saving・failed）や
+ * 保存を止めている欠け（hold>0）がある間は押せない（押すと手元の編集を generated で上書きして失う）
+ */
+export function canConfirmGenerated(i: { save: AutosaveState; hold: number; running: boolean }): boolean {
+  return !i.running && i.hold === 0 && (i.save === 'idle' || i.save === 'saved');
 }
 
 // ---------------- サーバー値の取り込み（§3.3・§3.5） ----------------
@@ -256,9 +301,10 @@ export const AI_SEND_NOTICE = {
 } as const;
 
 export const AI_DRAFT_COPY = {
-  tabHearing: 'ヒアリング',
-  tabAi: 'AI 下書き',
-  generate: 'AI で下書きを作る',
+  // ヒアリングの画面のボタン（2026-11-25 ユーザー指示で「AI で下書きを作る」から変更。押すと要件定義の画面（/ai-studio/requirements・/dev/requirements）へ進み、無ければ生成を始める）
+  goToRequirements: '要件定義へ進む',
+  // 要件定義の画面の中の生成ボタン（0.49.1。「要件定義へ進む」と同じ文言を 2 回出さない）
+  generate: 'AI で要件定義を作る',
   none: {
     title: 'AI で下書きを作る',
     body: 'ヒアリングの回答から、改善提案と要件定義書の下書きを作ります。下書きはお客様には見えません。確認・編集してから承認を依頼します。',
@@ -352,6 +398,8 @@ const RESULT_ERRORS: Record<string, string> = {
   'ai-upstream': 'AI サービス側の問題で作れませんでした。時間をおいて再試行してください。',
   'ai-timeout': 'AI の応答が時間内に返らなかったため中止しました。再試行してください。',
   'ai-internal': 'サーバーの処理で問題が起きたため作れませんでした。時間をおいて再試行してください。',
+  // 既知名の出所が読めず AI を呼ばずに止めた（fail-closed。AI_SEND_REDACTION_POLICY.md §8）。理由（名前）は出さない
+  'ai-names-unavailable': 'サーバーの処理で問題が起きたため作れませんでした。回数は消費していません。時間をおいて再試行してください。',
 };
 const RESULT_FALLBACK = '下書きを作れませんでした。管理者に連絡してください。';
 
@@ -484,9 +532,15 @@ export const EVIDENCE_LABELS: Record<AiEvidenceKey, string> = {
   'q-market': '競合の良い点', 'q-content': '掲載したいコンテンツ', 'q-feature': '必要な機能', 'q-cv': '重要なコンバージョン',
   'q-seo': '上位表示したいキーワード', 'q-ops': '公開後の更新担当', 'q-schedule': '公開希望時期', 'q-other': 'その他のご要望',
   https: 'HTTPS', viewport: 'スマホ表示の設定', 'title-length': 'ページタイトルの長さ', description: 'ページの説明文',
-  'h1-count': '大見出し（h1）の数', 'alt-missing': '画像の代替テキスト', 'page-size': 'ページの容量', 'response-time': '応答時間',
+  'h1-count': '大見出し（h1）の数', 'alt-missing': '代替テキストが無い画像の割合', 'page-size': 'ページの容量', 'response-time': '応答時間',
   sitemap: 'サイトマップ', 'structured-data': '構造化データ',
 };
 
+/** v3 の根拠キーのうち、ヒアリングの質問・基本チェック以外（reqDocCatalog の feeds。'site_text'・'project:*'・'schedule:*'） */
+const REQ_DOC_EVIDENCE_LABELS: Record<string, string> = {
+  site_text: '現行サイトの本文', 'project:siteName': '案件名', 'project:clientName': '顧客名',
+  'schedule:releaseDate': '公開日', 'schedule:deliveryDate': '納品日', 'schedule:buildDue': '構築の期日',
+};
+
 /** 未知のキーはそのまま出す（保存値を信用しない） */
-export const evidenceLabel = (k: string): string => (EVIDENCE_LABELS as Record<string, string>)[k] ?? k;
+export const evidenceLabel = (k: string): string => (EVIDENCE_LABELS as Record<string, string>)[k] ?? REQ_DOC_EVIDENCE_LABELS[k] ?? k;

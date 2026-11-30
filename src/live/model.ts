@@ -1,6 +1,9 @@
 import type { DocumentData, DocumentSnapshot, QueryDocumentSnapshot } from 'firebase/firestore';
 import type { AnswerMeta, AnswerValue, ApprovalLog, ClientAccount, DevUser, Project, Proposal, ProposalPoint, RequirementSession, Stage } from '@/types';
-import { isProposalV2, type ProposalV2, type StoredProposal } from '@/types/aiDraft';
+import { isProposalV2, isProposalV3, type ProposalV2, type ProposalV3, type StoredProposal } from '@/types/aiDraft';
+import { releaseYmdOf, scheduleSummaryOf, type ScheduleStatus, type ScheduleSummary } from './schedule';
+import { sitemapSummaryOf, type SitemapStatus, type SitemapSummary } from './sitemap';
+import { designSummaryOf, type DesignStatus, type DesignSummary } from './design';
 
 /**
  * Firestore の文書（BACKEND_FIREBASE §5）⇔ 画面の型（types/index.ts）。日時は Timestamp → ISO 文字列。
@@ -43,14 +46,50 @@ export interface ProjectDoc {
   launchDate?: string;
   ownerUid: string;
   memberUids: string[];
-  requirements: { status: ReqStatus; revision: number; analyzedAt?: string; approvedAt?: string; approvedBy?: string; approvalId?: string };
+  requirements: { status: ReqStatus; revision: number; analyzedAt?: string; approvedAt?: string; approvedBy?: string; approvalId?: string; approvedVia?: 'proxy' };
   archived: boolean;
   updatedAt: string;
+  /** 相談の要約（最後の 1 件の写し。無い案件は相談なし＝null。Migration 不要。LIVE_DASHBOARD_TASKS_CONSULT §2.2） */
+  consult: ConsultSummary | null;
+  /**
+   * スケジュールの要約（状態の正。無い案件・壊れた値は未作成＝null。LIVE_SCHEDULE_WBS_DATA §2.1）。
+   * 単体テストの古い固定値は持たないことがある（undefined も未作成として扱う）
+   */
+  schedule?: ScheduleSummary | null;
+  /** サイトマップの要約（状態の正。無い・壊れた値は未作成＝null。LIVE_SITEMAP_DATA §2.1） */
+  sitemap?: SitemapSummary | null;
+  /** トップデザインの要約（状態の正。無い・壊れた値は未作成＝null。LIVE_DESIGN_DATA §2.1） */
+  design?: DesignSummary | null;
+}
+
+/** projects/{pid}.consult（messages の最後の 1 件の写し。firestore.rules consultOk がメッセージと同じ書き込みでだけ許す） */
+export interface ConsultSummary {
+  count: number;
+  lastAt: string;
+  lastSide: 'client' | 'afro';
+  lastName: string;
+}
+
+/**
+ * 案件の consult（相談の要約）。lastAt は read() の serverTimestamps: 'estimate' で、送った直後（サーバーの時刻が未確定）も端末の推定時刻になる。
+ * それでも読めない値（壊れた・欠けた）は fallbackAt（案件の updatedAt）にする（1970 年にすると一覧の並び・「○分前」が壊れる。U3 レビュー #2）
+ */
+export function consultOf(v: unknown, fallbackAt?: string): ConsultSummary | null {
+  if (!v || typeof v !== 'object') return null;
+  const c = v as DocumentData;
+  if (typeof c.count !== 'number' || c.count < 1) return null;
+  return {
+    count: c.count,
+    lastAt: toIso(c.lastAt) ?? fallbackAt ?? new Date(0).toISOString(),
+    lastSide: c.lastSide === 'client' ? 'client' : 'afro',
+    lastName: String(c.lastName ?? ''),
+  };
 }
 
 export function projectDoc(s: Snap): ProjectDoc {
   const d = read(s);
   const r = (d.requirements ?? {}) as DocumentData;
+  const updatedAt = toIso(d.updatedAt) ?? new Date(0).toISOString();
   return {
     id: s.id,
     clientName: String(d.clientName ?? ''),
@@ -68,9 +107,14 @@ export function projectDoc(s: Snap): ProjectDoc {
       approvedAt: toIso(r.approvedAt),
       approvedBy: typeof r.approvedBy === 'string' ? r.approvedBy : undefined,
       approvalId: typeof r.approvalId === 'string' ? r.approvalId : undefined,
+      ...(r.approvedVia === 'proxy' ? { approvedVia: 'proxy' as const } : {}),
     },
     archived: d.archived === true,
-    updatedAt: toIso(d.updatedAt) ?? new Date(0).toISOString(),
+    updatedAt,
+    consult: consultOf(d.consult, updatedAt),
+    schedule: scheduleSummaryOf(d.schedule),
+    sitemap: sitemapSummaryOf(d.sitemap),
+    design: designSummaryOf(d.design),
   };
 }
 
@@ -80,12 +124,58 @@ const STAGE: Record<ReqStatus, { stage: Stage; progress: number; next: string; p
   approved: { stage: 'requirements', progress: 25, next: '要件定義書 承認済み', pending: 0 },
 };
 
+/**
+ * 要件定義書の承認後はスケジュールの段階（LIVE_SCHEDULE_WBS_DATA §5・LIVE_SCHEDULE_PLAN U2-1）。文言・進捗は demo の derivedDemoProject に合わせる
+ * （未作成 21%「スケジュールを入力する」・下書き 23%「承認を依頼する」・依頼中 23%「承認を待つ」）。承認済みの先（制作）は live にまだ無いので
+ * 段階はスケジュールのまま「スケジュール 承認済み」
+ */
+const SCHEDULE_STAGE: Record<ScheduleStatus | 'none', { stage: Stage; progress: number; next: string; pending: number }> = {
+  none: { stage: 'schedule', progress: 21, next: 'スケジュールを入力する', pending: 0 },
+  draft: { stage: 'schedule', progress: 23, next: 'スケジュールの承認を依頼する', pending: 0 },
+  requested: { stage: 'schedule', progress: 23, next: 'お客様のスケジュール承認を待つ', pending: 1 },
+  approved: { stage: 'schedule', progress: 25, next: 'スケジュール 承認済み', pending: 0 },
+};
+
+/**
+ * スケジュールの承認後はサイトマップの段階（LIVE_SITEMAP_IMPL_PLAN U2・AC-28）。文言・進捗は demo の derivedDemoProject（demoProject.ts:31）に合わせる。
+ * 承認済みの後はデザインの段階（DESIGN_STAGE）。approved の行は要約の形の網羅のために残す
+ */
+const SITEMAP_STAGE: Record<SitemapStatus | 'none', { stage: Stage; progress: number; next: string; pending: number }> = {
+  none: { stage: 'build', progress: 25, next: 'サイトマップを作成する', pending: 0 },
+  draft: { stage: 'build', progress: 25, next: 'サイトマップの承認を依頼する', pending: 0 },
+  requested: { stage: 'build', progress: 25, next: 'お客様のサイトマップ承認を待つ', pending: 1 },
+  approved: { stage: 'build', progress: 30, next: 'サイトマップ 承認済み', pending: 0 },
+};
+
+/**
+ * サイトマップの承認後はトップデザインの段階（LIVE_DESIGN_IMPL_PLAN U2・穴 5）。文言・進捗は demo の derivedDemoProject（demoProject.ts:32-34）に合わせる
+ * （要約なし＝回答を入力中・依頼前 38%「デザイン要件定義を入力する」・下書き 38%「承認を依頼する」・依頼中 38%「採用を待つ」・承認済み 52%）。
+ * 承認済みの先（全ページの構築）は live にまだ無いので次の作業は「トップデザイン 承認済み」
+ */
+const DESIGN_STAGE: Record<DesignStatus | 'none', { stage: Stage; progress: number; next: string; pending: number }> = {
+  none: { stage: 'build', progress: 38, next: 'デザイン要件定義を入力する', pending: 0 },
+  draft: { stage: 'build', progress: 38, next: 'デザイン案の承認を依頼する', pending: 0 },
+  requested: { stage: 'build', progress: 38, next: 'お客様のデザイン案の採用を待つ', pending: 1 },
+  approved: { stage: 'build', progress: 52, next: 'トップデザイン 承認済み', pending: 0 },
+};
+
+/**
+ * 案件の文書 → 画面の Project。launchDate は保存値のまま（スケジュールの公開予定日で上書きしない。基本情報の編集フォームが
+ * launchDate をそのまま戻すため。L-21・C-01）。一覧の公開予定日は releaseYmd（submit 済みのスケジュール → 無ければ launchDate の日本時間の暦日）
+ */
 export function toProject(p: ProjectDoc): Project {
-  const s = STAGE[p.requirements.status];
+  const sched = p.schedule ?? null;
+  const s = p.requirements.status !== 'approved' ? STAGE[p.requirements.status]
+    : sched?.approvedRevision === undefined ? SCHEDULE_STAGE[sched?.status ?? 'none']
+      // サイトマップの承認後（または既にデザインの要約がある＝サイトマップのやり直し中）はデザインの段階
+      : p.sitemap?.status !== 'approved' && !p.design ? SITEMAP_STAGE[p.sitemap?.status ?? 'none']
+        : DESIGN_STAGE[p.design?.status ?? 'none'];
+  const releaseYmd = releaseYmdOf(sched, p.launchDate);
   return {
     id: p.id, clientName: p.clientName, siteName: p.siteName, siteUrl: p.siteUrl, industry: p.industry,
     stage: s.stage, progress: s.progress, ownerId: p.ownerUid, updatedAt: p.updatedAt, nextAction: s.next,
     accent: p.accent, ...(p.launchDate ? { launchDate: p.launchDate } : {}), pendingApprovals: s.pending,
+    ...(releaseYmd ? { releaseYmd } : {}),
   };
 }
 
@@ -130,6 +220,7 @@ export function toSession(projectId: string, p: ProjectDoc | null, r: ReqDoc | n
     answerMeta: r?.answerMeta ?? {},
     analyzedAt: p?.requirements.analyzedAt,
     approvedAt: p?.requirements.approvedAt,
+    ...(p?.requirements.approvedVia === 'proxy' ? { approvedVia: 'proxy' as const } : {}),
     ...(fixed ? { proposal: fixed } : {}),
   };
 }
@@ -138,7 +229,21 @@ export function toSession(projectId: string, p: ProjectDoc | null, r: ReqDoc | n
 export function storedProposalOf(v: unknown): StoredProposal | undefined {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
   if (!('version' in v)) return v as Proposal;
+  // v3 を先に見る（U4。v3 → v2 → v1）
+  if (isProposalV3(v)) return v as ProposalV3;
   return isProposalV2(v as StoredProposal) ? (v as ProposalV2) : undefined;
+}
+
+/**
+ * v3 の提案（会社標準ひな型）。generated のサーバー欄・template（flags を除く）＋ edited の summary・points・doc を値を変えずに写す。
+ * Rules（U3 の proposalV3Ok）はこの写しと aiDrafts の generated・edited の一致と submitReady.requiredOk を提出の条件にする
+ */
+export function proposalV3FromDraft(g: DocumentData, e: DocumentData): ProposalV3 {
+  return {
+    version: 3, template: g.template, hostname: g.hostname, issue: g.issue, purposes: g.purposes, improves: g.improves,
+    competitors: g.competitors, siteCheck: g.siteCheck, origin: g.origin,
+    summary: e.summary, points: e.points, doc: e.doc,
+  } as ProposalV3;
 }
 
 /**
@@ -158,6 +263,7 @@ export function proposalForSave(p: Proposal): Proposal;
 export function proposalForSave(p: ProposalV2): ProposalV2;
 export function proposalForSave(p: StoredProposal): StoredProposal;
 export function proposalForSave(p: StoredProposal): StoredProposal {
+  if (isProposalV3(p)) return proposalV3FromDraft(p, p);
   if (isProposalV2(p)) return proposalV2FromDraft(p, p);
   return proposalV1ForSave(p);
 }
@@ -182,22 +288,112 @@ function proposalV1ForSave(p: Proposal): Proposal {
 
 const ACTION: Record<string, string> = { submit: '要件定義書の確認を依頼', approve: '要件定義書を承認', withdraw: '確認依頼を差し戻し' };
 
+/** 代理承認の操作の文（お客様ポータル・管理者画面の両方で「代理」と明示する。ADMIN_FULL_RIGHTS_PLAN L-4・§7-5） */
+export const proxyApprovalText = (actorName: string) => `アフロ（${actorName || '管理者'}）が代理で承認`;
+
+/**
+ * 承認の記録 1 件 → 履歴の 1 行。名前は記録の actorName だけを使う（approvedBy の uid から accounts を引かない。
+ * お客様は管理者の accounts を読めない。§7-5）。代理承認（proxy:true・approve）は操作の文と理由（note）を出す。
+ * sameAsRequester はこの 1 件からは分からないので false（一覧は toApprovalLogs が同じ版の依頼と突き合わせる）
+ */
 export function toApprovalLog(projectId: string, s: Snap): ApprovalLog {
-  const d = read(s);
+  return approvalLogFrom(projectId, s.id, read(s));
+}
+
+/** toApprovalLog の本体（Firestore の Snap を作らずに単体テストできる形） */
+export function approvalLogFrom(projectId: string, id: string, d: DocumentData): ApprovalLog {
   const action = String(d.action ?? '');
+  const actor = String(d.actorName ?? '');
+  const proxy = d.proxy === true && action === 'approve';
+  const kind = approvalKindOf(d);
+  const rev = Number(d.revision) || 0;
+  // スケジュール・サイトマップ・トップデザインの取り下げ・再計画の理由はお客様にも見せる（OQ-D1・L-8・サイトマップ AC-08・LIVE_DESIGN_IMPL_PLAN U2-0）。要件定義書の withdraw の note は従来どおり出さない（AC-14）
+  const note = (kind === 'schedule' || kind === 'sitemap' || kind === 'design') && (action === 'withdraw' || action === 'reopen') && typeof d.note === 'string' ? d.note : undefined;
   return {
-    id: s.id,
+    id,
     at: toIso(d.at) ?? new Date().toISOString(),
-    actor: String(d.actorName ?? ''),
-    side: d.side === 'client' ? 'client' : 'afro',
-    action: ACTION[action] ?? action,
-    target: `要件定義（第${Number(d.revision) || 0}版）`,
+    actor,
+    side: proxy ? 'afro' : d.side === 'client' ? 'client' : 'afro',
+    action: proxy ? proxyApprovalText(actor) : kind === 'unknown' ? UNKNOWN_LOG : (KIND_ACTION[kind][action] ?? action),
+    target: kind === 'unknown' ? UNKNOWN_LOG : `${KIND_TARGET[kind]}（第${rev}版）`,
     projectId,
+    kind,
+    ...(note !== undefined ? { note } : {}),
+    ...(proxy ? { proxy: { note: typeof d.note === 'string' ? d.note : '', sameAsRequester: false } } : {}),
   };
+}
+
+/** スケジュールの承認の記録の操作の文（LIVE_SCHEDULE_PLAN U2-0。demo の「スケジュールを承認」に合わせる） */
+const SCHEDULE_ACTION: Record<string, string> = {
+  submit: 'スケジュールの承認を依頼', approve: 'スケジュールを承認', withdraw: 'スケジュールの承認の依頼を取り下げ', reopen: 'スケジュールを再計画',
+};
+
+/** サイトマップの承認の記録の操作の文（LIVE_SITEMAP_IMPL_PLAN U2-0。demo の「サイトマップを承認」に合わせる） */
+const SITEMAP_ACTION: Record<string, string> = {
+  submit: 'サイトマップの承認を依頼', approve: 'サイトマップを承認', withdraw: 'サイトマップの承認の依頼を取り下げ', reopen: 'サイトマップをやり直し',
+};
+
+/** トップデザインの承認の記録の操作の文（LIVE_DESIGN_IMPL_PLAN U2-0。demo の「トップデザインを承認」に合わせる） */
+const DESIGN_ACTION: Record<string, string> = {
+  submit: 'トップデザインの承認を依頼', approve: 'トップデザインを承認', withdraw: 'トップデザインの承認の依頼を取り下げ', reopen: 'トップデザインをやり直し',
+};
+
+const KIND_ACTION: Record<KnownApprovalKind, Record<string, string>> = { requirements: ACTION, schedule: SCHEDULE_ACTION, sitemap: SITEMAP_ACTION, design: DESIGN_ACTION };
+const KIND_TARGET: Record<KnownApprovalKind, string> = { requirements: '要件定義', schedule: 'スケジュール', sitemap: 'サイトマップ', design: 'トップデザイン' };
+/** 知らない kind の記録の表示（要件定義と誤表示しない。LIVE_SITEMAP_IMPL_PLAN U2-0） */
+const UNKNOWN_LOG = '不明な記録';
+
+/**
+ * お客様の「最後の確認」（clientStatus の lastLog）に数える承認の記録か: お客様側で、要件定義書の記録（kind 無しを含む）だけ。
+ * スケジュールの承認は数えない（既存の表示の意味を変えない。LIVE_SCHEDULE_PLAN L-19）。actor による除外は呼び出し側
+ */
+export function countsAsLastCheck(l: Pick<ApprovalLog, 'side' | 'kind'>): boolean {
+  return l.side === 'client' && (l.kind ?? 'requirements') === 'requirements';
+}
+
+type KnownApprovalKind = 'requirements' | 'schedule' | 'sitemap' | 'design';
+
+/**
+ * 記録の種類。kind の無い古い記録（スケジュール機能より前）は要件定義書（バックフィルしない。LIVE_SCHEDULE_PLAN §4）。
+ * 知らない kind は 'unknown'（要件定義に数えない・要件定義と表示しない。LIVE_SITEMAP_IMPL_PLAN U2-0）。'design' は LIVE_DESIGN_IMPL_PLAN U2-0
+ */
+export function approvalKindOf(d: DocumentData): KnownApprovalKind | 'unknown' {
+  if (d.kind === undefined || d.kind === null) return 'requirements';
+  return d.kind === 'requirements' || d.kind === 'schedule' || d.kind === 'sitemap' || d.kind === 'design' ? d.kind : 'unknown';
+}
+
+/**
+ * 承認の記録の一覧 → 履歴（並びはそのまま）。代理承認は、同じ種類・同じ版の確認の依頼（submit）と actorUid が同じなら sameAsRequester を立てる
+ * （依頼と代理承認を同じ人がしたことを画面に出す。§7-5）。突き合わせは kind＋版（要件定義書の第 1 版とスケジュールの第 1 版を混ぜない。C-04・AC-11）。
+ * uid は画面に出さない
+ */
+export function approvalLogsFrom(projectId: string, docs: readonly { id: string; data: DocumentData }[]): ApprovalLog[] {
+  // 知らない kind は元の値ごと鍵にする（違う kind の依頼と突き合わせない）
+  const keyOf = (data: DocumentData) => {
+    const k = approvalKindOf(data);
+    return `${k === 'unknown' ? `unknown(${String(data.kind)})` : k}:${Number(data.revision) || 0}`;
+  };
+  const requester = new Map<string, string>();
+  for (const { data } of docs) {
+    if (data.action === 'submit' && typeof data.actorUid === 'string') requester.set(keyOf(data), data.actorUid);
+  }
+  return docs.map(({ id, data }) => {
+    const log = approvalLogFrom(projectId, id, data);
+    if (!log.proxy) return log;
+    const by = requester.get(keyOf(data));
+    return { ...log, proxy: { ...log.proxy, sameAsRequester: !!by && by === data.actorUid } };
+  });
+}
+
+export function toApprovalLogs(projectId: string, snaps: readonly Snap[]): ApprovalLog[] {
+  return approvalLogsFrom(projectId, snaps.map((s) => ({ id: s.id, data: read(s) })));
 }
 
 /** 招待中だけの人の id（accounts の uid とぶつからない形） */
 export const INVITE_PREFIX = 'invite:';
+
+/** 一覧の購読の上限（案件・承認履歴・ユーザー。repositories.tsx。案件一覧が上限に達したら画面で注記する＝dashboard.ts listLimitNote） */
+export const LIST_LIMIT = 500;
 
 /** 1 案件の担当の開発者の上限（firestore.rules の projUpdateOk・adminMembersOk と同じ 20） */
 export const MAX_MEMBERS = 20;
@@ -236,5 +432,62 @@ export function devFromInvite(s: Snap): DevUser {
     affiliation: d.affiliation === 'internal' ? 'internal' : 'partner',
     ...(typeof d.partnerCompany === 'string' ? { partnerCompany: d.partnerCompany } : {}),
     status: 'active', createdAt: toIso(d.createdAt) ?? '',
+  };
+}
+
+export type TaskStatus = 'todo' | 'doing' | 'review' | 'done';
+const TASK_STATUS_SET: readonly TaskStatus[] = ['todo', 'doing', 'review', 'done'];
+
+/** 構築タスク（projects/{pid}/tasks/{tid}。docs/design/LIVE_DASHBOARD_TASKS_CONSULT.md §2.1）。主担当は持たない（assigneeUids[0]） */
+export interface TaskDoc {
+  id: string;
+  title: string;
+  page: string;
+  assigneeUids: string[];
+  status: TaskStatus;
+  createdAt: string;
+  createdBy: string;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export function taskDoc(s: Snap): TaskDoc {
+  const d = read(s);
+  const status = TASK_STATUS_SET.includes(d.status) ? (d.status as TaskStatus) : 'todo';
+  const epoch = new Date(0).toISOString();
+  return {
+    id: s.id,
+    title: String(d.title ?? ''),
+    page: String(d.page ?? ''),
+    assigneeUids: Array.isArray(d.assigneeUids) ? d.assigneeUids.map(String) : [],
+    status,
+    createdAt: toIso(d.createdAt) ?? epoch,
+    createdBy: String(d.createdBy ?? ''),
+    updatedAt: toIso(d.updatedAt) ?? toIso(d.createdAt) ?? epoch,
+    updatedBy: String(d.updatedBy ?? ''),
+  };
+}
+
+/** 相談のメッセージ（projects/{pid}/messages/{seq 6 桁}。docs/design/LIVE_DASHBOARD_TASKS_CONSULT.md §2.2）。編集・削除なし */
+export interface MessageDoc {
+  id: string;
+  seq: number;
+  text: string;
+  side: 'client' | 'afro';
+  authorUid: string;
+  authorName: string;
+  at: string;
+}
+
+export function messageDoc(s: Snap): MessageDoc {
+  const d = read(s);
+  return {
+    id: s.id,
+    seq: typeof d.seq === 'number' ? d.seq : 0,
+    text: String(d.text ?? ''),
+    side: d.side === 'client' ? 'client' : 'afro',
+    authorUid: String(d.authorUid ?? ''),
+    authorName: String(d.authorName ?? ''),
+    at: toIso(d.at) ?? new Date().toISOString(),
   };
 }

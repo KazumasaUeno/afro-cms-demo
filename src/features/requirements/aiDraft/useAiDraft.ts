@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AnswerValue } from '@/types';
-import type { AiDraftDoc, AiEditable } from '@/types/aiDraft';
+import { isEditableV3, type AiDraftDoc, type AnyAiEditable } from '@/types/aiDraft';
 import { answersHash } from '@/shared/ai/answersHash';
 import { useToast } from '@/hooks/useToast';
 import { getAiDraftPort } from './aiDraftPort';
+import { editableTextV3, saveHoldCount, saveHoldReasons } from './reqDocView';
 import {
-  AI_DRAFT_COPY, AUTOSAVE_DEBOUNCE_MS, aiDraftServerKey, decideResync, deriveAiDraftState, isJobRunning, isNoResponseError, nextRequestId, outcomeOfResponse,
+  AI_DRAFT_COPY, AUTOSAVE_DEBOUNCE_MS, aiDraftServerKey, canConfirmGenerated, decideResync, deriveAiDraftState, isJobRunning, isNoResponseError, nextRequestId, outcomeOfResponse,
   saveErrorMessage, startErrorMessage, type AiFlagMode, type AiViewerRole, type AutosaveState, type LastRequest, type SaveErrorView,
   type StartErrorView,
 } from './aiDraftState';
@@ -40,9 +41,12 @@ export interface GenerateOptions {
 /** 生成中の lease 切れを画面に反映する間隔（ms） */
 const TICK_MS = 5_000;
 
-const editableOf = (d: AiDraftDoc | null): AiEditable | null => {
+/** 編集できる欄だけを取り出す（v3 は doc、v2 は draft。v3 に draft を探さない＝U4 の持ち越し） */
+const pickEditable = (src: AnyAiEditable): AnyAiEditable =>
+  isEditableV3(src) ? { summary: src.summary, points: src.points, doc: src.doc } : { summary: src.summary, points: src.points, draft: src.draft };
+const editableOf = (d: AiDraftDoc | null): AnyAiEditable | null => {
   const src = d?.edited ?? d?.generated;
-  return src ? { summary: src.summary, points: src.points, draft: src.draft } : null;
+  return src ? pickEditable(src) : null;
 };
 
 export function useAiDraft(i: AiDraftHookInput) {
@@ -117,11 +121,11 @@ export function useAiDraft(i: AiDraftHookInput) {
   }, [port, i.projectId, toast]);
 
   // ---------------- 編集と自動保存（§3.3） ----------------
-  const [local, setLocal] = useState<AiEditable | null>(null);
+  const [local, setLocal] = useState<AnyAiEditable | null>(null);
   const [save, setSave] = useState<AutosaveState>('idle');
   const [savedAt, setSavedAt] = useState<Date | null>(null);
   const [saveError, setSaveError] = useState<SaveErrorView | null>(null);
-  const latest = useRef<AiEditable | null>(null);
+  const latest = useRef<AnyAiEditable | null>(null);
   const version = useRef(0);
   const sentVersion = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -154,7 +158,9 @@ export function useAiDraft(i: AiDraftHookInput) {
       try {
         for (;;) {
           const v = version.current;
-          const body = latest.current as AiEditable;
+          const body = latest.current as AnyAiEditable;
+          // 対象外・不採用の理由・AI追加の項目名が空の間は送らない（離れるときは LiveRequirementsPage が leaveDecision で確かめる。送るとサーバーの検査 reqDocEditable.ts で拒否される。REQDOC_U4_UI.md §3.2）。入力されたら次の自動保存で送る
+          if (saveHoldCount(body) > 0) { setSave('pending'); return false; }
           setSave('saving');
           await port.saveEdits(i.projectId, body);
           sentVersion.current = v;
@@ -181,7 +187,7 @@ export function useAiDraft(i: AiDraftHookInput) {
   const flushRef = useRef(flush);
   flushRef.current = flush;
 
-  const update = useCallback((next: AiEditable) => {
+  const update = useCallback((next: AnyAiEditable) => {
     setLocal(next);
     latest.current = next;
     version.current += 1;
@@ -190,21 +196,45 @@ export function useAiDraft(i: AiDraftHookInput) {
     timer.current = setTimeout(() => { void flush(); }, AUTOSAVE_DEBOUNCE_MS);
   }, [flush]);
 
-  /** 「内容を確認した」: generated の 3 欄をそのまま edited へ（ダイアログなしで即時に送る） */
+  // 保存を止めている欠け（v3 の対象外・不採用の理由／AI追加の項目名）。画面の表示と、離れるときの判定に使う
+  const holdReasons = useMemo(() => saveHoldReasons(local), [local]);
+  const hold = holdReasons.naReason + holdReasons.addedLabel;
+
+  /** 「内容を確認した」: generated の 3 欄をそのまま edited へ（ダイアログなしで即時に送る）。未保存の編集・欠けがある間は上書きしない（canConfirmGenerated） */
   const confirm = useCallback(async () => {
     const g = doc?.generated;
     if (!g) return false;
-    const e: AiEditable = { summary: g.summary, points: g.points, draft: g.draft };
+    if (!canConfirmGenerated({ save: saveRef.current, hold: saveHoldCount(latest.current), running: doc?.job?.state === 'running' })) return false;
+    const e = pickEditable(g);
     latest.current = e;
     setLocal(e);
     version.current += 1;
     return flush();
   }, [doc, flush]);
 
-  /** 「変更をコピー」（generation-running のとき。プレーンテキスト） */
+  /** 変更が無くても今の編集をもう一度送る（v3 の submitReady が無い・false のまま提出しようとしたとき。サーバーが保存と同じ書き込みで submitReady を書く） */
+  const resave = useCallback(async () => {
+    if (!latest.current) return false;
+    version.current += 1;
+    return flush();
+  }, [flush]);
+
+  /** 画面を離れるときに「破棄して移動」を選んだ: 待っている保存を送らない（後片付けの送信も止める） */
+  const discardPending = useCallback(() => {
+    if (timer.current) { clearTimeout(timer.current); timer.current = null; }
+    sentVersion.current = version.current;
+  }, []);
+
+  /** 「変更をコピー」（generation-running のとき。プレーンテキスト。v3 は reqDocView の editableTextV3 だけ） */
+  const docRef = useRef(doc);
+  docRef.current = doc;
   const pendingText = useCallback((): string => {
     const e = latest.current;
     if (!e) return '';
+    if (isEditableV3(e)) {
+      const g = docRef.current?.generated;
+      return editableTextV3(e, (g && 'template' in g ? g.template?.version : undefined) ?? '');
+    }
     const d = e.draft;
     return [
       e.summary, '',
@@ -231,7 +261,7 @@ export function useAiDraft(i: AiDraftHookInput) {
   return {
     available: active, loading, loadError, doc, view, running, now,
     generate, starting, startError, clearStartError: () => setStartError(null),
-    local, update, flush, confirm, save, savedAt, saveError, pendingText,
+    local, update, flush, resave, confirm, save, savedAt, saveError, pendingText, hold, holdReasons, discardPending,
   };
 }
 

@@ -6,13 +6,14 @@ import { useRepositories } from '@/repositories';
 import { downloadText } from '@/services/download';
 import { jstStamp as stamp, toCsv } from '@/services/csv';
 import { tokens } from '@/theme/tokens';
+import { approvalCsvRows, SIDE_LABEL } from './approvalCsv';
 
 /**
  * 承認の履歴（日時つき）。後で「承認しましたよね」と示せる証跡として、管理者画面（プロジェクト詳細）と開発者画面の両方に出す。
  * 記録は reducer の approval() / live は projects/{id}/approvals が残す（件数で消さない）。データは repository（approvals.useHistory）からだけ読む（DemoStore を直接読まない）。
  */
 
-const SIDE = { client: { label: 'お客様', tone: 'success' }, afro: { label: 'アフロ', tone: 'info' } } as const;
+const SIDE = { client: { label: SIDE_LABEL.client, tone: 'success' }, afro: { label: SIDE_LABEL.afro, tone: 'info' } } as const;
 const SHOW = 8;
 
 export function ApprovalHistory({ projectId, siteName }: { projectId: string; siteName: string }) {
@@ -24,8 +25,7 @@ export function ApprovalHistory({ projectId, siteName }: { projectId: string; si
   const shown = all ? logs : logs.slice(0, SHOW);
 
   const download = () => {
-    const rows = [['日時（日本時間）', '立場', '操作した人', '操作', '対象'], ...logs.map((l) => [stamp(l.at), SIDE[l.side].label, l.actor, l.action, l.target])];
-    downloadText(`承認履歴_${siteName}.csv`, toCsv(rows), 'text/csv;charset=utf-8');
+    downloadText(`承認履歴_${siteName}.csv`, toCsv(approvalCsvRows(logs)), 'text/csv;charset=utf-8');
   };
 
   return (
@@ -57,6 +57,18 @@ export function ApprovalHistory({ projectId, siteName }: { projectId: string; si
                   <Typography variant="body2" sx={{ fontWeight: 650, overflowWrap: 'anywhere' }}>{l.action}</Typography>
                 </Stack>
                 <Typography variant="caption" sx={{ display: 'block', overflowWrap: 'anywhere' }}>{l.target}・{l.actor}</Typography>
+                {/* スケジュール・サイトマップ・トップデザインの取り下げ・再計画（やり直し）の理由（live だけ。お客様にも見せる。LIVE_SCHEDULE_PLAN L-8・U4・LIVE_DESIGN_IMPL_PLAN U4）。文字として出す（DS-13） */}
+                {l.note && (
+                  <Typography variant="caption" data-testid="approval-note" sx={{ display: 'block', overflowWrap: 'anywhere', color: tokens.color.inkSoft }}>
+                    理由：{l.note}
+                  </Typography>
+                )}
+                {/* 代理承認（live だけ。demo の記録は proxy を持たない）: 理由と、依頼と同じ人が承認したことを出す（ADMIN_FULL_RIGHTS_PLAN §7-5） */}
+                {l.proxy && (
+                  <Typography variant="caption" data-testid="approval-proxy-note" sx={{ display: 'block', overflowWrap: 'anywhere', color: tokens.color.warningInk }}>
+                    代理の理由：{l.proxy.note}{l.proxy.sameAsRequester ? '（確認の依頼と同じ人が代理で承認）' : ''}
+                  </Typography>
+                )}
               </Box>
             </Box>
           ))}

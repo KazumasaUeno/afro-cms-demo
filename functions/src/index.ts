@@ -22,8 +22,10 @@ import { logger } from 'firebase-functions';
 import { onDocumentUpdated } from 'firebase-functions/firestore';
 import { HttpsError, onCall, type CallableRequest } from 'firebase-functions/https';
 import { setGlobalOptions } from 'firebase-functions/options';
-import { makeAiFunctions } from './ai';
+import { makeAiFunctions, makeDesignAiFunctions, makePurgeFunctions, makeSitemapAiFunctions } from './ai';
 import { callableCors } from './cors';
+import { makeDesignFunctions } from './design';
+import { makeSitemapFunctions } from './sitemap';
 
 // エミュレータで動くときは、Auth・Firestore もエミュレータでなければ起動しない（本番へ書き込まない。BACKEND_FIREBASE §16.1）
 if (process.env.FUNCTIONS_EMULATOR === 'true'
@@ -239,3 +241,20 @@ export const onInviteRevoked = onDocumentUpdated({ document: 'invites/{email}', 
 // AI 下書き（docs/design/AI_REQUIREMENTS_PLAN.md §4 U2。既定は機能フラグ off）
 const ai = makeAiFunctions({ region: REGION, enforceAppCheck: ENFORCE_APP_CHECK, cors: callableCors(process.env) });
 export const { requestRequirementsDraft, saveAiDraftEdits, generateRequirementsDraftTask } = ai;
+
+// サイトマップ（docs/design/LIVE_SITEMAP_IMPL_PLAN.md §4 INT）。編集・提出は AI のフラグに依存しない。AI 下書きは AI_SITEMAP_MODE で止まる
+const sitemap = makeSitemapFunctions({ enforceAppCheck: ENFORCE_APP_CHECK, cors: callableCors(process.env) });
+export const { saveSitemapEdits, submitSitemap } = sitemap;
+const sitemapAi = makeSitemapAiFunctions({ region: REGION, enforceAppCheck: ENFORCE_APP_CHECK, cors: callableCors(process.env) });
+export const { requestSitemapDraft, generateSitemapDraftTask } = sitemapAi;
+
+// トップデザイン（docs/design/LIVE_DESIGN_IMPL_PLAN.md §4 INT）。回答の保存・依頼・遷移は AI のフラグに依存しない（callable は afro-cms-functions@・Secret なし）。
+// AI 文言の worker だけが afro-cms-ai-worker@ と ANTHROPIC_API_KEY を持ち、AI_DESIGN_MODE で止まる
+const design = makeDesignFunctions({ enforceAppCheck: ENFORCE_APP_CHECK, cors: callableCors(process.env) });
+export const { saveDesignAnswers, submitDesign, transitionDesign } = design;
+const designAi = makeDesignAiFunctions({ region: REGION, enforceAppCheck: ENFORCE_APP_CHECK, cors: callableCors(process.env) });
+export const { requestDesignCopy, generateDesignCopyTask } = designAi;
+
+// AI 下書きの生出力の期限削除（docs/design/AI_DRAFT_PURGE.md §12 P1）。サイトマップ・デザインの AI を internal / on にする前に要る（デプロイの関門が src と lib の export を確かめる）
+const purge = makePurgeFunctions({ region: REGION });
+export const { purgeAiDraftOutputs } = purge;

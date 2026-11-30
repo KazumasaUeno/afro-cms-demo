@@ -67,7 +67,7 @@ service cloud.firestore {
     }
 
     // <GENERATED:requirements> scripts/gen-rules-questions.mjs が生成。手で編集しない
-    // 出典: src/features/requirements/validation.ts / src/data/requirements.ts / src/features/projects/projectForm.ts
+    // 出典: src/features/requirements/validation.ts / src/data/requirements.ts / src/features/projects/projectForm.ts / src/data/devTaskLimits.ts / src/data/chatLimits.ts
     function purposeOptions() { return ['問い合わせを増やしたい', '採用を強化したい', 'ブランドを刷新したい', 'EC売上を伸ばしたい', '更新を楽にしたい', 'スマホ対応したい']; }
     function improveOptions() { return ['ファーストビュー', 'ナビゲーション', 'スマホ表示', '表示速度', '問い合わせ導線', '写真・ビジュアル', 'SEO', '更新のしやすさ']; }
     function accentOptions() { return ['#B45309', '#C2410C', '#BE185D', '#7C3AED', '#1D4ED8', '#0D9488', '#15803D', '#475569']; }
@@ -80,6 +80,11 @@ service cloud.firestore {
     function reClientName() { return '(?s)[\\s\\p{Z}\\x{FEFF}\\x{0B}]*([^\\s\\p{Z}\\x{FEFF}\\x{0B}]|[^\\s\\p{Z}\\x{FEFF}\\x{0B}].{0,38}[^\\s\\p{Z}\\x{FEFF}\\x{0B}])[\\s\\p{Z}\\x{FEFF}\\x{0B}]*'; }
     function reSiteName() { return '(?s)[\\s\\p{Z}\\x{FEFF}\\x{0B}]*([^\\s\\p{Z}\\x{FEFF}\\x{0B}]|[^\\s\\p{Z}\\x{FEFF}\\x{0B}].{0,38}[^\\s\\p{Z}\\x{FEFF}\\x{0B}])[\\s\\p{Z}\\x{FEFF}\\x{0B}]*'; }
     function reIndustry() { return '(?s)[\\s\\p{Z}\\x{FEFF}\\x{0B}]*([^\\s\\p{Z}\\x{FEFF}\\x{0B}]|[^\\s\\p{Z}\\x{FEFF}\\x{0B}].{0,18}[^\\s\\p{Z}\\x{FEFF}\\x{0B}])[\\s\\p{Z}\\x{FEFF}\\x{0B}]*'; }
+    // 構築タスク（DEV_TASK_TITLE_MAX=60 / DEV_TASK_PAGE_MAX=40）
+    function reTaskTitle() { return '(?s)[\\s\\p{Z}\\x{FEFF}\\x{0B}]*([^\\s\\p{Z}\\x{FEFF}\\x{0B}]|[^\\s\\p{Z}\\x{FEFF}\\x{0B}].{0,58}[^\\s\\p{Z}\\x{FEFF}\\x{0B}])[\\s\\p{Z}\\x{FEFF}\\x{0B}]*'; }
+    function reTaskPage() { return '(?s)[\\s\\p{Z}\\x{FEFF}\\x{0B}]*([^\\s\\p{Z}\\x{FEFF}\\x{0B}]|[^\\s\\p{Z}\\x{FEFF}\\x{0B}].{0,38}[^\\s\\p{Z}\\x{FEFF}\\x{0B}])[\\s\\p{Z}\\x{FEFF}\\x{0B}]*'; }
+    // 相談のメッセージ（CHAT_LIMITS.text=1000）
+    function reMaxChat() { return '(?s)[\\s\\p{Z}\\x{FEFF}\\x{0B}]*([^\\s\\p{Z}\\x{FEFF}\\x{0B}]|[^\\s\\p{Z}\\x{FEFF}\\x{0B}].{0,998}[^\\s\\p{Z}\\x{FEFF}\\x{0B}])[\\s\\p{Z}\\x{FEFF}\\x{0B}]*'; }
     function validAnswers(a) {
       return a is map
         && a.keys().hasOnly(['q-url', 'q-purpose', 'q-issue', 'q-competitor', 'q-improve', 'q-keep', 'q-target', 'q-strength', 'q-market', 'q-content', 'q-feature', 'q-cv', 'q-seo', 'q-ops', 'q-infra', 'q-schedule', 'q-other', 'q-dns-owner', 'q-dns-switch', 'q-dns-note'])
@@ -203,12 +208,20 @@ service cloud.firestore {
       return d.schemaVersion == 1
         && d.keys().hasAll(['schemaVersion','clientName','siteName','siteUrl','siteUrlKey','industry','accent',
                             'ownerUid','memberUids','requirements','archived','createdAt','createdBy','updatedAt','updatedBy'])
+        // consult（相談の要約。LIVE_DASHBOARD_TASKS_CONSULT §2.2・§2.3）は任意。書けるのは consultOk の分岐だけ（下の projUpdateOk の
+        // どの分岐の changed().hasOnly にも含めない）。ここで許さないと、consult を持つ案件の基本情報の編集が validProject で落ちる
+        // schedule（スケジュールの要約。LIVE_SCHEDULE_WBS_DATA §2.1）も任意で、書けるのは schedule の専用分岐だけ（consult と同じ型。S-16-1）
+        // sitemap（サイトマップの要約。LIVE_SITEMAP_DATA §2.1）も同じ型。書けるのは siteProjOk（状態だけの遷移）と callable だけ
+        // design（トップデザインの要約。LIVE_DESIGN_DATA §2.1）も同じ型。段 0（LIVE_DESIGN_IMPL_PLAN U1-0・DS-21）は許すだけで、書ける分岐は無い
         && d.keys().hasOnly(['schemaVersion','clientName','siteName','siteUrl','siteUrlKey','industry','accent','launchDate',
-                             'ownerUid','memberUids','requirements','archived','createdAt','createdBy','updatedAt','updatedBy'])
+                             'ownerUid','memberUids','requirements','archived','consult','schedule','sitemap','design','createdAt','createdBy','updatedAt','updatedBy'])
         && ansText(d.clientName, reClientName()) && ansText(d.siteName, reSiteName())
         && ansUrl(d.siteUrl, reMaxUrl()) && str(d.siteUrlKey, 1, 253)
         && ansText(d.industry, reIndustry()) && d.accent in accentOptions()
         && (!d.keys().hasAny(['launchDate']) || d.launchDate is timestamp)
+        && (!d.keys().hasAny(['schedule']) || d.schedule is map)
+        && (!d.keys().hasAny(['sitemap']) || d.sitemap is map)
+        && (!d.keys().hasAny(['design']) || d.design is map)
         && d.memberUids is list && d.requirements is map && d.archived is bool;
     }
 
@@ -229,15 +242,33 @@ service cloud.firestore {
           && existsAfter(apprPath(pid, approvalId(b.revision, 'withdraw'))));
     }
 
-    // M-2: お客様が変えられるのは 4 キーだけ
+    // M-2: お客様が変えられるのは 4 キーだけ（approvedVia は書けない＝本人の承認）
+    // 相互照合（ADMIN_FULL_RIGHTS_PLAN §7-1）: 同じバッチの承認文書が side 'client' で proxy を持たないこと（代理の記録をお客様の承認に数えない）
     function clientApprove(pid) {
       let b = resource.data.requirements;
       let a = request.resource.data.requirements;
+      let l = getAfter(apprPath(pid, approvalId(b.revision, 'approve'))).data;
       return b.status == 'analyzed' && a.status == 'approved'
         && a.diff(b).affectedKeys().hasOnly(['status','approvedAt','approvedBy','approvalId'])
         && a.approvedAt == request.time && a.approvedBy == request.auth.uid
         && a.approvalId == approvalId(b.revision, 'approve')
-        && existsAfter(apprPath(pid, a.approvalId));
+        && !a.keys().hasAny(['approvedVia'])
+        && l.side == 'client' && !l.keys().hasAny(['proxy']);
+    }
+
+    // admin の代理承認（2026-11-26 ユーザー決定。ADMIN_FULL_RIGHTS_PLAN §2・§7、脅威モデル R-4）:
+    // お客様の 4 キーに approvedVia == 'proxy' を加えた 5 キーだけ。approvedBy は admin 本人。
+    // 相互照合: 同じバッチの承認文書が proxy == true・side 'afro'・actorUid == 本人（proxyApproveOk が中身を検査）
+    function adminProxyApprove(pid) {
+      let b = resource.data.requirements;
+      let a = request.resource.data.requirements;
+      let l = getAfter(apprPath(pid, approvalId(b.revision, 'approve'))).data;
+      return b.status == 'analyzed' && a.status == 'approved'
+        && a.diff(b).affectedKeys().hasOnly(['status','approvedAt','approvedBy','approvalId','approvedVia'])
+        && a.approvedAt == request.time && a.approvedBy == request.auth.uid
+        && a.approvalId == approvalId(b.revision, 'approve')
+        && a.approvedVia == 'proxy'
+        && l.proxy == true && l.side == 'afro' && l.actorUid == request.auth.uid;
     }
 
     // §28.4 の allow update（式は同じ。役割の判定を 1 回にまとめた形）
@@ -245,9 +276,17 @@ service cloud.firestore {
       let r = roleOf(a);
       let mine = r == 'developer' && request.auth.uid in resource.data.memberUids;
       return
-           // admin: アサインだけ（Low-2: archived は書けない）
+           // admin: アサイン
            (r == 'admin' && ch.hasOnly(['memberUids','updatedAt','updatedBy'])
               && request.resource.data.memberUids is list && request.resource.data.memberUids.size() <= 20)
+           // admin（2026-11-26 ユーザー決定「開発の事なら何でも」。R-1: mine とは別の分岐で roleOf == 'admin' だけを条件にする）:
+           // 担当の開発者と同じ 基本情報・アーカイブ／解除・確認依頼／差し戻し を全案件で。加えて代理承認（adminProxyApprove）
+        || (r == 'admin'
+              && ((ch.hasOnly(['clientName','siteName','industry','accent','launchDate','updatedAt','updatedBy'])
+                     && validProject(request.resource.data))
+                  || (ch.hasOnly(['archived','updatedAt','updatedBy']) && request.resource.data.archived is bool)
+                  || (ch.hasOnly(['requirements','updatedAt','updatedBy'])
+                     && (devTransition(pid) || adminProxyApprove(pid)))))
            // 開発者: 基本情報（siteUrl / siteUrlKey は作成後に変えない。§5.4）
         || (mine && ch.hasOnly(['clientName','siteName','industry','accent','launchDate','updatedAt','updatedBy'])
               && validProject(request.resource.data))
@@ -261,7 +300,7 @@ service cloud.firestore {
 
     // §28.5 の allow update（回答: 事前も事後も draft＝M-4 ／ 提案: submit と同じバッチでだけ）
     // 回答の入力は アサインされた開発者 と admin（2026-11-11 ユーザー決定。admin はアサイン不要）。
-    // 提案（draft → analyzed の submit）は従来どおり アサインされた開発者だけ
+    // 提案（draft → analyzed の submit）も アサインされた開発者 と admin（2026-11-26 ユーザー決定。R-2）
     function reqUpdateOk(pid, a, ch, before, after) {
       let d = request.resource.data;
       let r = roleOf(a);
@@ -272,18 +311,30 @@ service cloud.firestore {
               && ch.hasOnly(['answers','answerMeta','updatedAt','updatedBy'])
               && validAnswers(d.answers)
               && d.answerMeta is map && d.answerMeta.keys().hasOnly(d.answers.keys()))
-        || (mine
+        || ((mine || r == 'admin')
               && before.requirements.status == 'draft' && after.requirements.status == 'analyzed'
               && ch.hasOnly(['proposal','proposalRevision','updatedAt','updatedBy'])
               && d.proposalRevision == after.requirements.revision
               && validStoredProposal(d.proposal, pid));
     }
 
-    // §28.6 の allow create（お客様の承認 ／ 開発者の submit・withdraw）
+    // §28.6 の allow create（お客様の承認 ／ 開発者の submit・withdraw ／ admin の submit・withdraw・代理承認）
+    // admin の文書は actorRole: 'admin' が必須（R-5。開発者・お客様は 'admin' を名乗れない＝各関数の actorRole の一致）
+    // LIVE_SCHEDULE_PLAN U1-0（S-6）: 本体は reqApprCreateOk へそのまま移した。apprCreateOk は kind の振り分けだけ
     function apprCreateOk(pid, aid, a) {
+      let k = request.resource.data.get('kind', null);
+      return k == 'requirements' ? reqApprCreateOk(pid, aid, a)
+           : k == 'schedule' ? schedApprOk(pid, aid, a)                               // 段 1（G1 の計測の述語。拒否側の網羅は U1-3）
+           : k == 'sitemap' ? siteApprOk(pid, aid, a)                                 // サイトマップ（LIVE_SITEMAP_IMPL_PLAN U1。submit は常に拒否）
+           : k == 'design' ? false                                                    // トップデザイン段 0（LIVE_DESIGN_IMPL_PLAN U1-0・DS-7）: 全拒否
+           : false;
+    }
+    function reqApprCreateOk(pid, aid, a) {
       let r = roleOf(a);
       return (r == 'client' && a.projectId == pid && approveOk(pid, aid, a))
-          || (r == 'developer' && request.auth.uid in proj(pid).memberUids && submitOrWithdrawOk(pid, aid, a));
+          || (r == 'developer' && request.auth.uid in proj(pid).memberUids && submitOrWithdrawOk(pid, aid, a))
+          || (r == 'admin' && request.resource.data.actorRole == 'admin'
+              && (request.resource.data.action == 'approve' ? proxyApproveOk(pid, aid, a) : submitOrWithdrawOk(pid, aid, a)));
     }
 
     // R-1: requirements/current の create では proposal / proposalRevision を持たせない（validProposal の迂回を防ぐ）
@@ -300,7 +351,7 @@ service cloud.firestore {
     // - 開発者: 作成者が自分だけをアサインした案件（従来どおり）
     // - admin（2026-11-25 ユーザー決定「管理者もプロジェクトを作れるように」）: ownerUid・createdBy は自分、memberUids は
     //   画面で選んだ開発者の uid（0〜20 人。空でもよく、後から「担当を変更」で割り当てる）。admin 自身は入れない
-    //   （admin はアサインで権限が増えないため意味が無い）。作成後に admin が変えられるのは従来どおり memberUids だけ（projUpdateOk）
+    //   （admin はアサインで権限が増えないため意味が無い）。作成後の admin の書き込みは projUpdateOk の admin の分岐（2026-11-26 から担当の開発者と同じ範囲＋アサイン）
     function memberAt(m, i)   { return m.size() <= i || (m[i] is string && m[i] != ''); }
     function adminMembersOk(m) {
       return m is list && m.size() <= 20 && m.toSet().size() == m.size() && !(request.auth.uid in m)
@@ -313,6 +364,7 @@ service cloud.firestore {
       let d = request.resource.data;
       return (r == 'developer' || r == 'admin')
         && validProject(d)
+        && !d.keys().hasAny(['consult','schedule','sitemap','design'])                // 作成時に偽の相談・スケジュール・サイトマップ・デザインの要約を持たせない（SR-02・S-10・DS-21）
         && d.ownerUid == request.auth.uid
         && ((r == 'developer' && d.memberUids == [request.auth.uid])
             || (r == 'admin' && adminMembersOk(d.memberUids)))
@@ -324,12 +376,98 @@ service cloud.firestore {
         && getAfter(sitePath(d.siteUrlKey)).data.projectId == pid;
     }
 
+    // ================= projects/{pid}/tasks（構築タスク。docs/design/LIVE_DASHBOARD_TASKS_CONSULT.md §2.1・§3） =================
+    // 2026-11-25 ユーザー決定（NC-2 推奨案）: 作成・状態変更はその案件の担当の開発者（2026-11-26 から admin も全案件で）。削除なし（誤登録は完了で閉じる）。
+    // お客様は読めない（社内の作業）。題名・ページ・担当の変更は後回し（update は status だけ）
+    // 役割の判定は acctOrNull() の 1 回だけ（isDev() 等を並べると active() が展開され 1 リクエスト 1000 式の上限に近づく）
+    function taskKeys() { return ['schemaVersion','title','page','assigneeUids','status','createdAt','createdBy','updatedAt','updatedBy']; }
+    function taskStatuses() { return ['todo','doing','review','done']; }
+    function validTask(d) {
+      return d.keys().hasAll(taskKeys()) && d.keys().hasOnly(taskKeys())
+        && d.schemaVersion == 1
+        && d.title.matches(reTaskTitle()) && d.page.matches(reTaskPage())
+        && d.assigneeUids is list && d.assigneeUids.size() >= 1 && d.assigneeUids.size() <= 20
+        && d.assigneeUids.toSet().size() == d.assigneeUids.size()
+        && d.status in taskStatuses();
+    }
+    // 担当はその案件の memberUids の中だけ（作成時。担当を外れた人の uid は残る＝画面で「担当外」）
+    // admin（2026-11-26 ユーザー決定。R-7）: 全案件で作成・状態変更できる。担当は memberUids の中だけのまま
+    // （担当 0 人の案件では admin も作れない＝ADMIN_FULL_RIGHTS_PLAN L-5）
+    function taskCreateOk(pid, a) {
+      let d = request.resource.data;
+      let p = proj(pid);
+      let r = roleOf(a);
+      return ((r == 'developer' && request.auth.uid in p.memberUids) || r == 'admin')
+        && validTask(d) && d.status == 'todo'
+        && p.memberUids.hasAll(d.assigneeUids)
+        && d.createdAt == request.time && d.createdBy == request.auth.uid
+        && stamped();
+    }
+    function taskUpdateOk(pid, a) {
+      let r = roleOf(a);
+      return ((r == 'developer' && request.auth.uid in proj(pid).memberUids) || r == 'admin')
+        && changed().hasOnly(['status','updatedAt','updatedBy'])
+        && request.resource.data.status in taskStatuses()
+        && stamped();
+    }
+
+    // ================= projects/{pid}/messages と projects/{pid}.consult（相談。LIVE_DASHBOARD_TASKS_CONSULT.md §2.2・§3） =================
+    // 2026-11-25 ユーザー決定（NC-1・NC-3・NC-5・NC-7 推奨案）: 送れるのは その案件のお客様（side 'client'）と担当の開発者全員（side 'afro'）。
+    // admin も全案件で送れる（2026-11-26 ユーザー決定。side は 'afro'）。添付なし・編集/削除なし。保持期間は NC-11 とまとめて後で決める（それまでは消さない）
+    // 会話の正は messages。consult は最後の 1 件の写しで、メッセージの作成と同じ書き込み（トランザクション）でだけ変えられる:
+    //   consultOk（案件側）が count+1・時刻・送った側・名前と、同じ番号のメッセージの existsAfter を要求し、
+    //   メッセージ側が getAfter の consult と seq・side・名前・時刻の一致を要求する（片方だけの書き込みはどちらかが拒否）
+    // 文書 ID は seq の 6 桁ゼロ埋め（000001〜005000）。同じ ID の 2 回目は update 扱いで拒否（二重送信・番号の重複を防ぐ）
+    function msgPath(pid, mid) { return /databases/$(db)/documents/projects/$(pid)/messages/$(mid); }
+    // Rules に文字列の切り出しが無いので、上限 5000（4 桁）までの分岐でゼロ埋めする
+    function seqId(n) {
+      return n < 10 ? '00000' + string(n) : n < 100 ? '0000' + string(n) : n < 1000 ? '000' + string(n) : '00' + string(n);
+    }
+    // 送った側は役割から決まる（クライアントが選べない）。担当外・他案件のお客様・無効化された人は 'none'
+    // admin は全案件で 'afro'（2026-11-26 ユーザー決定。R-6。'client' になるのはその案件のお客様だけのまま）
+    function sideOf(a, r, pid, members) {
+      return r == 'client' && a.projectId == pid ? 'client'
+           : (r == 'developer' && request.auth.uid in members) || r == 'admin' ? 'afro'
+           : 'none';
+    }
+    function consultKeys() { return ['count','lastAt','lastSide','lastName']; }
+    // projects/{pid} の update の追加分岐（updatedAt を変えない＝一覧の並びを相談で動かさない）
+    function consultOk(pid, a) {
+      let b = resource.data.get('consult', {'count': 0});
+      let c = request.resource.data.consult;
+      let s = sideOf(a, roleOf(a), pid, resource.data.memberUids);
+      return s != 'none' && resource.data.archived == false
+        && changed().hasOnly(['consult'])
+        && c is map && c.keys().hasAll(consultKeys()) && c.keys().hasOnly(consultKeys())
+        && c.count == b.count + 1 && c.count <= 5000
+        && c.lastAt == request.time && c.lastSide == s && c.lastName == a.name
+        && (b.count == 0 || request.time > b.lastAt + duration.value(2, 's'))
+        && existsAfter(msgPath(pid, seqId(c.count)));
+    }
+    function msgKeys() { return ['schemaVersion','seq','text','side','authorUid','authorName','at']; }
+    // 本文に入れてはいけない文字（文字の向きの制御 U+202A〜202E・U+2066〜2069、改行以外の C0 制御文字・DEL。src/live/consult.ts cleanConsultText が送る前に除く。2026-11-25 セキュリティ L-1）
+    function reChatControl() { return '(?s).*[\\x{202A}-\\x{202E}\\x{2066}-\\x{2069}\\x{00}-\\x{09}\\x{0B}-\\x{1F}\\x{7F}].*'; }
+    function msgCreateOk(pid, mid, a) {
+      let d = request.resource.data;
+      let c = getAfter(projPath(pid)).data.consult;
+      return d.keys().hasAll(msgKeys()) && d.keys().hasOnly(msgKeys())
+        && d.schemaVersion == 1
+        && d.side == sideOf(a, roleOf(a), pid, proj(pid).memberUids) && d.side != 'none'
+        && d.authorUid == request.auth.uid && d.authorName == a.name && d.at == request.time
+        && d.text.matches(reMaxChat()) && !d.text.matches(reChatControl())
+        && d.seq is int && d.seq >= 1 && mid == seqId(d.seq)
+        && c.count == d.seq && c.lastSide == d.side && c.lastName == d.authorName && c.lastAt == d.at;
+    }
+
     match /projects/{pid} {
       allow get:  if isAdmin() || assignedHere() || clientOf(pid);
       // Rules はフィルタではない: 開発者は where('memberUids','array-contains', uid) を必ず付ける
       allow list: if isAdmin() || assignedHere();
       allow create: if projCreateOk(pid, roleOf(acctOrNull()));
-      allow update: if stamped() && projUpdateOk(pid, acctOrNull(), changed());
+      allow update: if (stamped() && projUpdateOk(pid, acctOrNull(), changed()))
+                    || consultOk(pid, acctOrNull())                                    // 相談の要約（メッセージと同じ書き込みだけ）
+                    || (stamped() && schedProjOk(pid, acctOrNull(), changed()))        // スケジュールの要約（既存の分岐の後ろ。L-5）
+                    || (stamped() && siteProjOk(pid, acctOrNull(), changed()));        // サイトマップの要約（スケジュールの後ろ。LIVE_SITEMAP_IMPL_PLAN U1）
       allow delete: if false;
 
       // ---------- requirements/current（§28.5） ----------
@@ -360,28 +498,117 @@ service cloud.firestore {
         allow create: if apprCreateOk(pid, aid, acctOrNull());
         allow update, delete: if false;                                               // admin を含む全員
       }
+
+      // ---------- tasks（構築タスク。上の taskCreateOk / taskUpdateOk） ----------
+      // 一覧は orderBy('createdAt') limit(300)（単一フィールド。複合 Index 不要）
+      match /tasks/{tid} {
+        allow get, list: if isAdmin() || assigned(pid);
+        allow create: if taskCreateOk(pid, acctOrNull());
+        allow update: if taskUpdateOk(pid, acctOrNull());
+        allow delete: if false;
+      }
+
+      // ---------- schedule/current・internal（スケジュール。上の schedCreateOk / schedCurUpdateOk / schedIntUpdateOk。list なし・delete なし） ----------
+      // current: お客様は revision >= 1 のときだけ（自分自身の値。D-2・L-2）。internal: お客様は一切読めない（AC-09）
+      match /schedule/{sid} {
+        allow get: if sid == 'current' ? (isAdmin() || assigned(pid) || (clientOf(pid) && resource.data.revision >= 1))
+                    : sid == 'internal' && (isAdmin() || assigned(pid));
+        allow create: if sid in ['current','internal'] && schedCreateOk(pid, sid, acctOrNull());
+        allow update: if sid == 'current' ? schedCurUpdateOk(pid, acctOrNull())
+                       : sid == 'internal' && schedIntUpdateOk(pid, acctOrNull());
+        allow delete: if false;
+      }
+
+      // ---------- sitemap/{sid}・sitemapVersions/{vid}（サイトマップ。LIVE_SITEMAP_DATA §2.2・§2.3・§3.3） ----------
+      // 中身（作業中の版・お客様に出した版）を書くのは callable（Admin SDK）だけ（P-1・D-1）。
+      // internal: admin・担当だけ（お客様の分岐は書かない＝S-1）。版文書: お客様は get だけ（取り下げた版も一度見ているので可）、list は admin・担当
+      match /sitemap/{sid} {
+        allow get: if (isAdmin() || assigned(pid)) && sid == 'internal';
+        allow create, update, delete: if false;                                       // 作業中の版は saveSitemapEdits・worker だけ（P-1）
+      }
+      match /sitemapVersions/{vid} {
+        allow get: if isAdmin() || assigned(pid) || clientOf(pid);
+        allow list: if isAdmin() || assigned(pid);
+        allow create, update, delete: if false;                                       // 版文書は submitSitemap の create() だけ・以後不変（D-3）
+      }
+
+      // ---------- design/{sid}・designVersions/{vid}（トップデザイン。LIVE_DESIGN_DATA §2.2〜§2.4・§3.2） ----------
+      // 段 1（LIVE_DESIGN_IMPL_PLAN U1-1 r3・Q-17・LIVE_DESIGN_DATA §3.3）: 読み取りだけ開ける。書き込みは段 0 のままクライアント全員拒否
+      // （design/* は saveDesignAnswers・worker、版文書は submitDesign の create() だけ＝Admin SDK）
+      // お客様が読める版（E-5・DS-1）: 依頼中・承認済みの今の版、または前回承認した版。design 要約が無い案件は式のエラー＝拒否
+      function dsgnVerVisible(g, vid) {
+        return (g.get('status', '') in ['requested','approved'] && vid == 'r' + string(g.get('revision', 0)))
+          || (g.get('approvedRevision', 0) >= 1 && vid == 'r' + string(g.get('approvedRevision', 0)));
+      }
+      match /design/{sid} {
+        allow get: if sid in ['requirements','internal'] && (isAdmin() || assigned(pid));  // お客様の分岐は書かない（DS-1）
+        allow list: if isAdmin() || assigned(pid);                                    // 文書は requirements・internal の 2 つだけ（書けるのは Admin SDK だけ）
+        allow create, update, delete: if false;                                       // 段 0: requirements・internal とも書けない
+      }
+      match /designVersions/{vid} {
+        allow get: if isAdmin() || assigned(pid) || (clientOf(pid) && dsgnVerVisible(proj(pid).design, vid));
+        allow list: if isAdmin() || assigned(pid);                                    // 一覧は admin・担当だけ（お客様は get だけ＝E-5）
+        allow create, update, delete: if false;                                       // 段 0: 版文書も書けない（段 1 でも submitDesign の create() だけ・以後不変）
+      }
+
+      // ---------- messages（相談。上の msgCreateOk / consultOk。追記のみ） ----------
+      // 会話は orderBy('seq') limitToLast(50)（単一フィールド。複合 Index 不要）
+      match /messages/{mid} {
+        allow get, list: if canRead(pid);
+        allow create: if msgCreateOk(pid, mid, acctOrNull());
+        allow update, delete: if false;                                               // admin を含む全員
+      }
     }
 
-    function actorOk(d, a) {
-      return d.schemaVersion == 1 && d.kind == 'requirements'
+    // actorOk = actorBase ＋ kind 'requirements'（LIVE_SCHEDULE_PLAN U1-0・S-6。同値の分解。kind を緩めない）
+    function actorBase(d, a) {
+      return d.schemaVersion == 1
         && d.actorUid == request.auth.uid && d.actorEmail == request.auth.token.email
         && d.actorName == a.name && d.at == request.time;
     }
+    function actorOk(d, a) {
+      return actorBase(d, a) && d.kind == 'requirements';
+    }
 
-    // お客様の承認（本人のみ。§25-2）
+    // お客様の承認（本人のみ。§25-2）。proxy・note は持てない（hasOnly）。actorRole は任意で 'client' だけ（R-5）。
+    // 相互照合（§7-1）: 同じバッチの requirements に approvedVia が無いこと
     function approveOk(pid, aid, acc) {
       let b = proj(pid).requirements;
       let r = get(reqPath(pid)).data;
       let d = request.resource.data;
+      let pa = getAfter(projPath(pid)).data.requirements;
       return actorOk(d, acc) && d.action == 'approve' && d.side == 'client'
-        && b.status == 'analyzed' && getAfter(projPath(pid)).data.requirements.status == 'approved'
+        && b.status == 'analyzed' && pa.status == 'approved' && !pa.keys().hasAny(['approvedVia'])
         && d.revision == b.revision && aid == approvalId(b.revision, 'approve')
         && r.get('proposalRevision', -1) == b.revision
         && d.answers == r.answers && d.proposal == r.proposal
-        && d.keys().hasOnly(['schemaVersion','kind','action','revision','side','actorUid','actorName','actorEmail','at','answers','proposal']);
+        && d.get('actorRole', 'client') == 'client'
+        && d.keys().hasOnly(['schemaVersion','kind','action','revision','side','actorUid','actorName','actorEmail','at','answers','proposal','actorRole']);
     }
 
-    // M-3: 開発者が作れるのは submit / withdraw だけ、side は必ず 'afro'
+    // admin の代理承認の記録（2026-11-26 ユーザー決定。ADMIN_FULL_RIGHTS_PLAN §2・§7、脅威モデル R-3）。
+    // 文書 ID はお客様の承認と同じ requirements-r{rev}-approve（create のみ＝お客様の承認と代理承認はどちらか 1 回だけ。T-05）。
+    // side は 'afro'（'client' は本人の行動として数えられる。F-8）・proxy: true・actorRole: 'admin'（apprCreateOk で強制）・
+    // note（お客様の同意の確認方法。trim 後 1〜200 字。向きの制御と C0 制御文字（改行を含む）・DEL は拒否）は必須。
+    // 相互照合（§7-1）: 同じバッチの requirements が approvedVia == 'proxy'
+    function reProxyNote() { return '(?s)[\\s\\p{Z}\\x{FEFF}\\x{0B}]*([^\\s\\p{Z}\\x{FEFF}\\x{0B}]|[^\\s\\p{Z}\\x{FEFF}\\x{0B}].{0,198}[^\\s\\p{Z}\\x{FEFF}\\x{0B}])[\\s\\p{Z}\\x{FEFF}\\x{0B}]*'; }
+    function reNoteControl() { return '(?s).*[\\x{202A}-\\x{202E}\\x{2066}-\\x{2069}\\x{00}-\\x{1F}\\x{7F}].*'; }
+    function proxyApproveOk(pid, aid, acc) {
+      let b = proj(pid).requirements;
+      let r = get(reqPath(pid)).data;
+      let d = request.resource.data;
+      let pa = getAfter(projPath(pid)).data.requirements;
+      return actorOk(d, acc) && d.action == 'approve' && d.side == 'afro' && d.proxy == true
+        && d.note.matches(reProxyNote()) && !d.note.matches(reNoteControl())
+        && b.status == 'analyzed' && pa.status == 'approved' && pa.approvedVia == 'proxy'
+        && d.revision == b.revision && aid == approvalId(b.revision, 'approve')
+        && r.get('proposalRevision', -1) == b.revision
+        && d.answers == r.answers && d.proposal == r.proposal
+        && d.keys().hasOnly(['schemaVersion','kind','action','revision','side','actorUid','actorName','actorEmail','at','answers','proposal','proxy','note','actorRole']);
+    }
+
+    // M-3: 開発者（と admin。2026-11-26）が作れるのは submit / withdraw だけ、side は必ず 'afro'。
+    // actorRole は任意（あれば呼び出し者の役割と一致。R-5。admin は apprCreateOk で必須）
     function submitOrWithdrawOk(pid, aid, acc) {
       let b = proj(pid).requirements;
       let a = getAfter(projPath(pid)).data.requirements;
@@ -392,13 +619,306 @@ service cloud.firestore {
               && d.revision == a.revision && aid == approvalId(a.revision, 'submit')
               && d.answers == getAfter(reqPath(pid)).data.answers
               && d.proposal == getAfter(reqPath(pid)).data.proposal
-              && d.keys().hasOnly(['schemaVersion','kind','action','revision','side','actorUid','actorName','actorEmail','at','answers','proposal']))
+              && d.keys().hasOnly(['schemaVersion','kind','action','revision','side','actorUid','actorName','actorEmail','at','answers','proposal','actorRole']))
         || (d.action == 'withdraw'
               && b.status == 'analyzed' && a.status == 'draft'
               && d.revision == b.revision && aid == approvalId(b.revision, 'withdraw')
-              && d.keys().hasOnly(['schemaVersion','kind','action','revision','side','actorUid','actorName','actorEmail','at','note'])
+              && d.keys().hasOnly(['schemaVersion','kind','action','revision','side','actorUid','actorName','actorEmail','at','note','actorRole'])
               && optStr(d, 'note', 0, 200))
-      );
+      ) && d.get('actorRole', acc.role) == acc.role;
+    }
+
+    // ================= schedule（スケジュール＝予定日＋WBS。docs/design/LIVE_SCHEDULE_WBS_DATA.md §2・§3、LIVE_SCHEDULE_PLAN.md §1・§2） =================
+    // G1（UK-2）の計測のための述語。拒否側の網羅テスト（SR-01〜18・ST-01〜24）は U1-2/U1-3（tests/rules/schedule.test.mjs）。
+    // 既存の変異テストのアンカー・TEST-09 の関数名を再利用しない（LIVE_SCHEDULE_PLAN §3 U1・review M-1）
+    function schedPath(pid, sid)   { return /databases/$(db)/documents/projects/$(pid)/schedule/$(sid); }
+    function schedApprId(rev, act) { return 'schedule-r' + string(rev) + '-' + act; }
+    // 暦日 YYYY-MM-DD（2000〜2099 年）。暦に無い日（2/30）は画面だけで止める（S-14・L-12。G1 の結果は DATA §12）
+    function reYmd() { return '20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])'; }
+    function wbsIds()  { return ['sitemap','design','build','buildApproval','quality','release']; }
+    function markIds() { return ['sitemap','design','buildApproval','quality','release']; }
+    function schedLogBase() { return ['schemaVersion','kind','action','revision','side','actorUid','actorName','actorEmail','at','actorRole']; }
+    // 予定日 3 つ（buildDue は任意）。順序は文字列比較（同日可）
+    function validDates(m) {
+      return m.deliveryDate.matches(reYmd()) && m.releaseDate.matches(reYmd()) && m.deliveryDate <= m.releaseDate
+        && (!m.keys().hasAny(['buildDue']) || (m.buildDue.matches(reYmd()) && m.buildDue <= m.deliveryDate));
+    }
+    // 案件の状態が書ける（要件定義書の承認後・アーカイブでない。事後も＝L-17）
+    function schedGate(p, pa) { return p.requirements.status == 'approved' && p.archived == false && pa.archived == false; }
+    // 予定日の写しが current と同じ（buildDue・wbs は任意で、無いことも一致）
+    function schedCopyOk(d, c) {
+      return optEq(d, c, 'buildDue') && d.deliveryDate == c.deliveryDate && d.releaseDate == c.releaseDate && optEq(d, c, 'wbs');
+    }
+    // 取り下げ・再計画・代理承認の理由（trim 後 1〜200 字・改行と制御文字・向きの制御は拒否。代理承認と同じ正規表現。L-8）
+    function schedNoteOk(n) { return n.matches(reProxyNote()) && !n.matches(reNoteControl()); }
+
+    // ---- WBS（current.wbs。6 キー固定のマップ。D-3・L-3）。完了印 doneAt は 前と同じ／今回付けた（request.time）／外した の 3 つだけ。
+    // 付けた・外したときは同じ書き込みの internal.marks[id] が 本人・今の時刻・状態 で一致（L-9。逆向きは markOk）
+    function doneOk(r, bw, id, im) {
+      let had = bw.get(id, {}).get('doneAt', null);
+      let now = r.get('doneAt', null);
+      return now == had
+        || (now == request.time && im.get(id, {}) == {'state': 'done', 'at': request.time, 'by': request.auth.uid})
+        || (now == null && im.get(id, {}) == {'state': 'undone', 'at': request.time, 'by': request.auth.uid});
+    }
+    function wbsRow(w, bw, id, im) {
+      let r = w[id];
+      return r.keys().hasAll(['start','end']) && r.keys().hasOnly(['start','end','doneAt'])
+        && r.start.matches(reYmd()) && r.end.matches(reYmd()) && r.start <= r.end
+        && doneOk(r, bw, id, im);
+    }
+    function validWbs(w, bw, im) {
+      return w is map && w.keys().hasAll(wbsIds()) && w.keys().hasOnly(wbsIds())
+        && wbsRow(w, bw, 'sitemap', im) && wbsRow(w, bw, 'design', im)
+        && w.build.keys().hasAll(['start','end']) && w.build.keys().hasOnly(['start','end'])    // 構築の行は構築タスクから導く（完了印なし）
+        && w.build.start.matches(reYmd()) && w.build.end.matches(reYmd()) && w.build.start <= w.build.end
+        && wbsRow(w, bw, 'buildApproval', im) && wbsRow(w, bw, 'quality', im) && wbsRow(w, bw, 'release', im);
+    }
+
+    // ---- internal（担当名・メモ・保存者・完了印の記録。お客様は読めない）
+    // marks[id]: 変わった行だけ検査（前と同じ／今回付けた＝current の doneAt が今／今回外した＝current に doneAt が無い）
+    function markOk(m, bm, cw, id) {
+      return m.get(id, null) == bm.get(id, null)
+        || (m.get(id, null) == {'state': 'done', 'at': request.time, 'by': request.auth.uid} && cw[id].get('doneAt', null) == request.time)
+        || (m.get(id, null) == {'state': 'undone', 'at': request.time, 'by': request.auth.uid} && !cw[id].keys().hasAny(['doneAt']));
+    }
+    function marksOk(m, bm, cw) {
+      return m is map && m.keys().hasOnly(markIds())
+        && markOk(m, bm, cw, 'sitemap') && markOk(m, bm, cw, 'design') && markOk(m, bm, cw, 'buildApproval')
+        && markOk(m, bm, cw, 'quality') && markOk(m, bm, cw, 'release');
+    }
+    function asgOk(m, id) { return !m.keys().hasAny([id]) || (m[id].matches('(?s).{1,30}') && !m[id].matches(reNoteControl())); }
+    function validAssignees(m) {
+      return m is map && m.keys().hasOnly(wbsIds())
+        && asgOk(m, 'sitemap') && asgOk(m, 'design') && asgOk(m, 'build') && asgOk(m, 'buildApproval') && asgOk(m, 'quality') && asgOk(m, 'release');
+    }
+    function validInternal(d, acc, bm, cw) {
+      return d.schemaVersion == 1
+        && d.keys().hasAll(['schemaVersion','draft','savedByName','editSeq','updatedAt','updatedBy'])
+        && d.keys().hasOnly(['schemaVersion','draft','note','assignees','marks','savedByName','editSeq','updatedAt','updatedBy'])
+        && d.draft is map && d.draft.keys().hasOnly(['buildDue','deliveryDate','releaseDate']) && validDates(d.draft)
+        && d.savedByName == acc.name && d.editSeq is int
+        && (!d.keys().hasAny(['note']) || (d.note.matches('(?s).{0,200}') && !d.note.matches(reChatControl())))
+        && (!d.keys().hasAny(['assignees']) || validAssignees(d.assignees))
+        && marksOk(d.get('marks', {}), bm, cw);    // marks が無い＝空として検査（既存の記録の一括削除を拒否。Codex P1 2026-11-28）
+    }
+
+    // ---- schedule/current・internal の create（init。案件の schedule の作成と同じ書き込み）
+    function schedCreateOk(pid, sid, acc) {
+      let r = roleOf(acc);
+      let p = proj(pid);
+      let pa = getAfter(projPath(pid)).data;
+      let d = request.resource.data;
+      return (r == 'admin' || (r == 'developer' && request.auth.uid in p.memberUids))
+        && schedGate(p, pa) && !p.keys().hasAny(['schedule'])
+        && pa.get('schedule', null) == {'status': 'draft', 'revision': 0}
+        && d.editSeq == 0 && stamped()
+        && (sid == 'current'
+              ? (d.schemaVersion == 1 && d.revision == 0
+                 && d.keys().hasAll(['schemaVersion','revision','editSeq','updatedAt','updatedBy'])
+                 && d.keys().hasOnly(['schemaVersion','revision','editSeq','wbs','updatedAt','updatedBy'])
+                 // init は完了印なし（marks を {} で渡す＝doneAt を付けた行は doneOk で落ちる。L-23・G1）
+                 && (!d.keys().hasAny(['wbs']) || validWbs(d.wbs, {}, {})))
+              : sid == 'internal' && !d.keys().hasAny(['marks']) && validInternal(d, acc, {}, {}));
+    }
+
+    // ---- schedule/current の update（WBS の保存 ／ submit の予定日の写し）。editSeq は 1 ずつ（L-4）
+    // 受容（監査 L-B 2026-11-27）: WBS の分岐は状態を問わないので、admin は代理承認と同じバッチで WBS を変えられる（承認の記録の WBS と
+    // 承認直後の current が食い違う）。`&& pa.schedule.status == p.schedule.status` を足すと G1 の WBS 同時保存（current）が pad10 5 → 4 個
+    // ＝余裕 20% に落ちる [FACT: npm run test:rules 2026-11-27] ため入れない。WBS は承認を要しない値・admin は全権限（L-14）で実害は小さい
+    function schedCurUpdateOk(pid, acc) {
+      let r = roleOf(acc);
+      let p = proj(pid);
+      let pa = getAfter(projPath(pid)).data;
+      let d = request.resource.data;
+      let b = resource.data;
+      let ch = d.diff(b).affectedKeys();
+      return (r == 'admin' || (r == 'developer' && request.auth.uid in p.memberUids))
+        && schedGate(p, pa) && stamped() && d.editSeq == b.editSeq + 1
+        && ((ch.hasOnly(['wbs','editSeq','updatedAt','updatedBy'])
+               && validWbs(d.wbs, b.get('wbs', {}), getAfter(schedPath(pid, 'internal')).data.get('marks', {})))
+            || (ch.hasOnly(['revision','buildDue','deliveryDate','releaseDate','editSeq','updatedAt','updatedBy'])
+               // L-A（監査 2026-11-27）: 予定日の写しは submit（draft → requested）の書き込みだけ。依頼中の差し替えを internal 側の条件に頼らない
+               && p.schedule.status == 'draft' && pa.schedule.status == 'requested' && d.revision == pa.schedule.revision
+               && schedDraftCopy(d, getAfter(schedPath(pid, 'internal')).data.draft) && validDates(d)));
+    }
+    function schedDraftCopy(d, dr) { return optEq(d, dr, 'buildDue') && d.deliveryDate == dr.deliveryDate && d.releaseDate == dr.releaseDate; }
+
+    // ---- schedule/internal の update（予定日の下書き・メモ・担当・完了印）。予定日は draft 中、または同じ書き込みの再計画（reopen）だけ
+    function schedIntUpdateOk(pid, acc) {
+      let r = roleOf(acc);
+      let p = proj(pid);
+      let pa = getAfter(projPath(pid)).data;
+      let d = request.resource.data;
+      let b = resource.data;
+      let ch = d.diff(b).affectedKeys();
+      return (r == 'admin' || (r == 'developer' && request.auth.uid in p.memberUids))
+        && schedGate(p, pa) && stamped() && d.editSeq == b.editSeq + 1
+        && ch.hasOnly(['draft','note','assignees','marks','savedByName','editSeq','updatedAt','updatedBy'])
+        && (!ch.hasAny(['draft']) || p.schedule.status == 'draft' || (p.schedule.status == 'approved' && pa.schedule.status == 'draft'))
+        && validInternal(d, acc, b.get('marks', {}), getAfter(schedPath(pid, 'current')).data.get('wbs', {}));
+    }
+
+    // ---- projects/{pid}.schedule（要約。§2.1）。allow update の別の分岐（既存の projUpdateOk の分岐・評価順は変えない＝L-5・review L-5）
+    function schedAfroMove(pid, b, s) {
+      return (b == null && s == {'status': 'draft', 'revision': 0}
+                && existsAfter(schedPath(pid, 'current')) && existsAfter(schedPath(pid, 'internal')))
+        || (b != null && b.status == 'draft' && s.status == 'requested'
+                && s.revision == b.revision + 1 && s.revision <= 50 && s.requestedAt == request.time
+                && s.diff(b).affectedKeys().hasOnly(['status','revision','requestedAt','releaseDate'])
+                && s.releaseDate == getAfter(schedPath(pid, 'current')).data.releaseDate
+                && existsAfter(apprPath(pid, schedApprId(s.revision, 'submit'))))
+        || (b != null && b.status == 'requested' && s.status == 'draft'
+                && s.diff(b).affectedKeys().hasOnly(['status'])
+                && existsAfter(apprPath(pid, schedApprId(b.revision, 'withdraw'))))
+        || (b != null && b.status == 'approved' && s.status == 'draft'
+                && s.diff(b).affectedKeys().hasOnly(['status'])
+                && existsAfter(apprPath(pid, schedApprId(b.revision, 'reopen'))));
+    }
+    // 承認（本人・代理）で変わるのは 6 キーだけ。本人の承認は approvedVia を持たない（前の版の代理の印は消す）
+    function schedApproveMove(b, s) {
+      return b != null && b.status == 'requested' && s.status == 'approved'
+        && s.diff(b).affectedKeys().hasOnly(['status','approvedRevision','approvedAt','approvedBy','approvalId','approvedVia'])
+        && s.approvedRevision == b.revision && s.approvedAt == request.time && s.approvedBy == request.auth.uid
+        && s.approvalId == schedApprId(b.revision, 'approve');
+    }
+    function schedOwnLog(lg)    { return lg.side == 'client' && !('proxy' in lg); }
+    function schedProxyMark(lg) { return lg.get('proxy', false) == true && lg.side == 'afro' && lg.actorUid == request.auth.uid; }
+    function schedProjOk(pid, acc, ch) {
+      let r = roleOf(acc);
+      let p = resource.data;
+      let b = p.get('schedule', null);
+      let s = request.resource.data.schedule;
+      return ch.hasOnly(['schedule','updatedAt','updatedBy']) && s is map
+        && p.requirements.status == 'approved' && p.archived == false
+        && (((r == 'admin' || (r == 'developer' && request.auth.uid in p.memberUids)) && schedAfroMove(pid, b, s))
+            // お客様本人の承認: 同じ書き込みの承認文書が side client・proxy なし
+            || (r == 'client' && acc.projectId == pid && schedApproveMove(b, s) && !s.keys().hasAny(['approvedVia'])
+                && schedOwnLog(getAfter(apprPath(pid, schedApprId(b.revision, 'approve'))).data))
+            // 管理者の代理承認: 同じ書き込みの承認文書が proxy・side afro・本人
+            || (r == 'admin' && schedApproveMove(b, s) && s.get('approvedVia', null) == 'proxy'
+                && schedProxyMark(getAfter(apprPath(pid, schedApprId(b.revision, 'approve'))).data)));
+    }
+
+    // ---- approvals の schedule-r{rev}-{action}（kind schedule）。apprCreateOk が kind で振り分ける（S-6）
+    function schedApprOk(pid, aid, acc) {
+      let r = roleOf(acc);
+      let d = request.resource.data;
+      let p = proj(pid);
+      let pa = getAfter(projPath(pid)).data;
+      let b = p.schedule;
+      let s = pa.schedule;
+      return actorBase(d, acc) && d.kind == 'schedule' && d.revision is int
+        && (r == 'admin' ? d.get('actorRole', null) == 'admin' : d.get('actorRole', r) == r)
+        && schedGate(p, pa)
+        && (((r == 'admin' || (r == 'developer' && request.auth.uid in p.memberUids)) && d.side == 'afro' && schedAfroLog(pid, aid, d, b, s))
+            || (r == 'client' && acc.projectId == pid && schedClientLog(pid, aid, d, b, s))
+            || (r == 'admin' && schedProxyLog(pid, aid, d, b, s)));
+    }
+    function schedAfroLog(pid, aid, d, b, s) {
+      return (d.action == 'submit' && b.status == 'draft' && s.status == 'requested' && s.revision == b.revision + 1
+                && d.revision == s.revision && aid == schedApprId(s.revision, 'submit')
+                && d.keys().hasOnly(schedLogBase().concat(['buildDue','deliveryDate','releaseDate','wbs']))
+                && schedCopyOk(d, getAfter(schedPath(pid, 'current')).data)
+                // ST-20: 同じ書き込みで current も新しい版へ（差し戻し後に current を更新せず要約と記録だけ進めるのを止める）
+                && getAfter(schedPath(pid, 'current')).data.revision == d.revision)
+        || (d.action == 'withdraw' && b.status == 'requested' && s.status == 'draft'
+                && d.revision == b.revision && aid == schedApprId(b.revision, 'withdraw')
+                && d.keys().hasOnly(schedLogBase().concat(['note'])) && schedNoteOk(d.note))
+        || (d.action == 'reopen' && b.status == 'approved' && s.status == 'draft'
+                && d.revision == b.revision && aid == schedApprId(b.revision, 'reopen')
+                && d.keys().hasOnly(schedLogBase().concat(['note'])) && schedNoteOk(d.note));
+    }
+    function schedClientLog(pid, aid, d, b, s) {
+      return d.action == 'approve' && d.side == 'client'
+        && b.status == 'requested' && s.status == 'approved' && !s.keys().hasAny(['approvedVia'])
+        && d.revision == b.revision && aid == schedApprId(b.revision, 'approve')
+        && d.keys().hasOnly(schedLogBase().concat(['buildDue','deliveryDate','releaseDate','wbs']))
+        && schedCopyOk(d, get(schedPath(pid, 'current')).data);
+    }
+    function schedProxyLog(pid, aid, d, b, s) {
+      return d.action == 'approve' && d.side == 'afro' && d.get('proxy', false) == true && schedNoteOk(d.note)
+        && b.status == 'requested' && s.status == 'approved' && s.get('approvedVia', null) == 'proxy'
+        && d.revision == b.revision && aid == schedApprId(b.revision, 'approve')
+        && d.keys().hasOnly(schedLogBase().concat(['buildDue','deliveryDate','releaseDate','wbs','proxy','note']))
+        && schedCopyOk(d, get(schedPath(pid, 'current')).data);
+    }
+
+    // ================= sitemap（サイトマップ。docs/design/LIVE_SITEMAP_DATA.md §2.1・§2.4・§3.3、LIVE_SITEMAP_IMPL_PLAN.md §3 U1・§5 G1） =================
+    // クライアントが書けるのは状態だけの 4 遷移: 取り下げ（requested → draft）・再計画（approved → draft）＝ admin・担当、
+    // 本人の承認＝お客様、代理承認＝ admin。作成・保存・submit（版文書・submit の記録・要約の revision／contentHash）は callable だけ。
+    // 承認の対象は不変の版文書 sitemapVersions/r{rev} の contentHash（D-3・P-3）。要約の contentHash・revision はクライアントのどの分岐でも変えられない（M-2 (b)）
+    // 既存の変異テストのアンカー・TEST-09 の関数名を再利用しない（site* の名前。式の並びもスケジュールと変える。LIVE_SITEMAP_IMPL_PLAN §4 U1）
+    function siteApprId(rev, act) { return 'sitemap-r' + string(rev) + '-' + act; }
+    function siteVerPath(pid, rev) { return /databases/$(db)/documents/projects/$(pid)/sitemapVersions/$('r' + string(rev)); }
+    // 書ける状態（要件定義書の承認後・アーカイブでない。事前も事後も＝S-3）
+    function siteGate(p, pa) { return pa.archived == false && p.archived == false && p.requirements.status == 'approved'; }
+    // 承認の記録の contentHash が、その版の版文書（不変）と一致（S-6）
+    function siteHashOk(pid, d, rev) { return d.contentHash == get(siteVerPath(pid, rev)).data.contentHash; }
+
+    // ---- projects/{pid}.sitemap（要約）。allow update の別の分岐（既存の分岐・評価順は変えない）
+    function siteAfroMove(pid, b, s) {
+      return s.status == 'draft' && s.diff(b).affectedKeys().hasOnly(['status'])
+        && ((b.status == 'requested' && existsAfter(apprPath(pid, siteApprId(b.revision, 'withdraw'))))
+            || (b.status == 'approved' && existsAfter(apprPath(pid, siteApprId(b.revision, 'reopen')))));
+    }
+    // 承認（本人・代理）で変わるのは 6 キーだけ（revision・contentHash・requestedAt は変えない）。本人の承認は approvedVia を持たない
+    function siteApproveMove(b, s) {
+      return b != null && s.status == 'approved' && b.status == 'requested'
+        && s.diff(b).affectedKeys().hasOnly(['status','approvalId','approvedRevision','approvedAt','approvedBy','approvedVia'])
+        && s.approvedAt == request.time && s.approvedBy == request.auth.uid && s.approvedRevision == b.revision
+        && s.approvalId == siteApprId(b.revision, 'approve');
+    }
+    function siteOwnLog(m)    { return m.side == 'client' && !m.keys().hasAny(['proxy']); }
+    function siteProxyMark(m) { return m.side == 'afro' && m.get('proxy', false) == true && m.actorUid == request.auth.uid; }
+    function siteProjOk(pid, acc, ch) {
+      let r = roleOf(acc);
+      let p = resource.data;
+      let b = p.get('sitemap', null);
+      let s = request.resource.data.sitemap;
+      return ch.hasOnly(['sitemap','updatedAt','updatedBy']) && s is map && b is map
+        && siteGate(p, request.resource.data)
+        && (((r == 'admin' || (r == 'developer' && request.auth.uid in p.memberUids)) && siteAfroMove(pid, b, s))
+            // お客様本人の承認: 同じ書き込みの承認文書が side client・proxy なし
+            || (r == 'client' && acc.projectId == pid && siteApproveMove(b, s) && !('approvedVia' in s)
+                && siteOwnLog(getAfter(apprPath(pid, siteApprId(b.revision, 'approve'))).data))
+            // 管理者の代理承認: 同じ書き込みの承認文書が proxy・side afro・本人
+            || (r == 'admin' && siteApproveMove(b, s) && s.get('approvedVia', '') == 'proxy'
+                && siteProxyMark(getAfter(apprPath(pid, siteApprId(b.revision, 'approve'))).data)));
+    }
+
+    // ---- approvals の sitemap-r{rev}-{action}（kind sitemap）。apprCreateOk が kind で振り分ける（S-4）。submit はどの分岐にも無い（callable だけ）
+    function siteApprOk(pid, aid, acc) {
+      let r = roleOf(acc);
+      let d = request.resource.data;
+      let p = proj(pid);
+      let pa = getAfter(projPath(pid)).data;
+      let b = p.sitemap;
+      let s = pa.sitemap;
+      return actorBase(d, acc) && d.kind == 'sitemap' && d.revision is int && d.revision >= 1 && d.revision <= 50
+        && (r != 'admin' ? d.get('actorRole', r) == r : d.get('actorRole', '') == 'admin')
+        && siteGate(p, pa) && d.revision == b.revision
+        && (((r == 'admin' || (r == 'developer' && request.auth.uid in p.memberUids)) && d.side == 'afro' && siteAfroLog(aid, d, b, s))
+            || (r == 'client' && acc.projectId == pid && siteClientLog(pid, aid, d, b, s))
+            || (r == 'admin' && siteProxyLog(pid, aid, d, b, s)));
+    }
+    // 取り下げ・再計画: note は必須（trim 後 1〜200 字・改行と制御文字・向きの制御は拒否。お客様にも表示される＝S-8）
+    function siteAfroLog(aid, d, b, s) {
+      return schedNoteOk(d.note) && s.status == 'draft' && aid == siteApprId(b.revision, d.action)
+        && ((d.action == 'withdraw' && b.status == 'requested') || (d.action == 'reopen' && b.status == 'approved'))
+        && d.keys().hasOnly(schedLogBase().concat(['note']));
+    }
+    function siteClientLog(pid, aid, d, b, s) {
+      return d.action == 'approve' && d.side == 'client'
+        && s.status == 'approved' && b.status == 'requested' && !('approvedVia' in s)
+        && aid == siteApprId(b.revision, 'approve')
+        && d.keys().hasOnly(schedLogBase().concat(['contentHash'])) && siteHashOk(pid, d, b.revision);
+    }
+    function siteProxyLog(pid, aid, d, b, s) {
+      return d.proxy == true && d.side == 'afro' && d.action == 'approve' && schedNoteOk(d.note)
+        && s.status == 'approved' && b.status == 'requested' && s.get('approvedVia', '') == 'proxy'
+        && aid == siteApprId(b.revision, 'approve')
+        && d.keys().hasOnly(schedLogBase().concat(['contentHash','proxy','note'])) && siteHashOk(pid, d, b.revision);
     }
 
     // ================= validProposal（§28.7・M-11・R-2） =================
@@ -449,9 +969,29 @@ service cloud.firestore {
                  'competitors': g.competitors, 'siteCheck': g.siteCheck, 'origin': g.origin,
                  'summary': e.summary, 'points': e.points, 'draft': e.draft};
     }
-    // 版ごとの受け付け（B-M4）: version を持たない = v1（従来の validProposal）、version == 2 = v2。それ以外は拒否
+    // v3 の submit（docs/design/REQUIREMENTS_DOC_TEMPLATE.md §3.3・U3）: v2 と同じく中身を再検証せず、generated のサーバー欄（flags を除く）＋
+    // template ＋ edited の 3 欄（summary・points・doc）とマップリテラル 1 本の等式で一致することだけを見る。
+    // doc の検査（カタログとキーの過不足・固定は std_pending だけ・by と evidence は generated のまま・AI追加は追加不可・上限）は
+    // edited を書ける唯一の経路 callable saveAiDraftEdits（functions/src/ai/reqDocEditable.ts）と worker の再検証が行う（F-a）。
+    // generated が v3 でない（v2 の下書きに v3 の形を出す）・edited に doc が無い → 不一致か評価エラー＝拒否。
+    // 必須の章のゲート（security-engineer U3 監査の条件・lead DECISION 2026-11-26）: saveAiDraftEdits が edited と同じ書き込みで置く submitReady
+    // （requiredOk＝01・02・19・21 章の全項目が確定案か対象外で文あり、templateVersion＝判定に使ったひな型の版）が true で版が generated と一致すること。
+    // submitReady が無い（v3 以前に保存した edited・discardEdits の後）→ 拒否
+    // 変数名を v2（ai・g・e）と分けるのは、tests/rules/mutation.test.mjs の変異のアンカー（v2 の式の文字列）を 1 件に保つため
+    function proposalV3Ok(p, pid) {
+      let a3 = getAfter(aiDraftPath(pid)).data;
+      let g3 = a3.generated;
+      let e3 = a3.edited;
+      return a3.state == 'ready' && g3.version == 3 && g3.template.id == 'TPL-WEB-REQ'
+        && a3.get('submitReady', {}).get('requiredOk', false) == true && a3.submitReady.templateVersion == g3.template.version
+        && p == {'version': 3, 'hostname': g3.hostname, 'issue': g3.issue, 'purposes': g3.purposes, 'improves': g3.improves,
+                 'competitors': g3.competitors, 'siteCheck': g3.siteCheck, 'origin': g3.origin, 'template': g3.template,
+                 'summary': e3.summary, 'points': e3.points, 'doc': e3.doc};
+    }
+    // 版ごとの受け付け（B-M4）: version を持たない = v1（従来の validProposal）、version == 3 = v3、それ以外の version は v2 の等式
+    // （version == 2 のときだけ一致しうる）。v1・v2 の保存済みの文書はそのまま有効（バックフィルしない）
     function validStoredProposal(p, pid) {
-      return p is map && (('version' in p) ? proposalV2Ok(p, pid) : validProposal(p));
+      return p is map && (!('version' in p) ? validProposal(p) : (p.version == 3 ? proposalV3Ok(p, pid) : proposalV2Ok(p, pid)));
     }
 
     // 管理者の横断一覧（collectionGroup('approvals')）

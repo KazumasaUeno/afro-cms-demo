@@ -2,15 +2,19 @@
  * generateRequirementsDraftTask（onTaskDispatched。設計 §2.2）の本体。Secret を結ぶのはこの関数だけ（L-a。SA afro-cms-ai-worker@）。
  *
  * 開始: フラグを見直す（off・allowlist 外なら返金して終わる）→ Secret が無ければ返金 → transaction で job が自分で running かを確かめ lease を延ばす
- * 処理: 回答の読み直しと前提の再確認 → 送る回答（§4）→ サイト診断（§3。失敗しても回答だけで続ける）→ generateDraft（U3。注入）→ 再検証
+ * 処理: 回答の読み直しと前提の再確認 → 送る回答（§4）→ サイト診断（§3。失敗しても回答だけで続ける）→ 既知名（collectKnownNames。AI_SEND_REDACTION_POLICY.md §5 U-2）
+ *       → generateDraft（U3。注入）→ 再検証
  * 結果: 最後の transaction で job が自分で running のときだけ書く（fencing）。AI を呼ぶ前の失敗は加算を戻す。呼んだ後は戻さない
  * 例外を外へ投げない（retryConfig.maxAttempts 1。失敗は lastError とログに残す）
  */
 import { FieldValue, Timestamp, type DocumentReference, type DocumentSnapshot, type Firestore, type Transaction } from 'firebase-admin/firestore';
 import { validateEditable, EditableError } from './editable';
+import { validateEditableV3 } from './reqDocEditable';
+import type { ReqDocServerFacts } from './reqDocPostprocess';
 import { generationAllowed, type AiFlags, type FlagRole } from './flags';
 import type { GenerateDraftResult, Generator } from './generatePort';
 import { AI_LEASE } from './limits';
+import { knownNameMatcher, NAMES_UNAVAILABLE, reportKnownNames } from './knownNames';
 import { errorCodeOf, type AiLogger } from './log';
 import { readUsage } from './quota';
 import { draftRef, parseRequestInput, releaseReservation, usageRef } from './request';
@@ -35,6 +39,34 @@ export type TaskOutcome = 'stale' | 'refunded' | 'ready' | 'failed' | 'fenced' |
 
 const asList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : typeof v === 'string' && v ? [v] : []);
 const safeId = (v: unknown) => (typeof v === 'string' && /^[\w-]{1,128}$/.test(v) ? v : undefined);
+
+/** 日付（ISO 文字列か Timestamp）→ 'yyyy-mm-dd'（読めなければ undefined） */
+function dayOf(v: unknown): string | undefined {
+  if (typeof v === 'string') return /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : undefined;
+  if (v instanceof Timestamp) return v.toDate().toISOString().slice(0, 10);
+  return undefined;
+}
+
+/**
+ * v3 でサーバーが転記する材料（REQUIREMENTS_DOC_TEMPLATE.md §2 の fill:'server'）。**AI へは送らない**（generateDraft の buildPayload は読まない）。
+ * 案件の欄（siteName・clientName）・DNS の選択式の回答（q-dns-owner・q-dns-switch。自由記述の q-infra・q-dns-note は読まない）・
+ * 日程（案件の文書に schedule があるときだけ。[INFERENCE] 今の live の projects には schedule が無い＝firestore.rules validProject）
+ */
+export function serverFactsOf(project: Record<string, unknown> | undefined, answers: Record<string, AnswerValue>): ReqDocServerFacts {
+  const p = project ?? {};
+  const text = (v: unknown) => (typeof v === 'string' ? v : undefined);
+  const sch = (p.schedule && typeof p.schedule === 'object' ? p.schedule : {}) as Record<string, unknown>;
+  const facts: ReqDocServerFacts = {
+    siteName: text(p.siteName),
+    clientName: text(p.clientName),
+    dnsOwner: text(answers['q-dns-owner']),
+    dnsSwitch: text(answers['q-dns-switch']),
+    releaseDate: dayOf(sch.releaseDate),
+    deliveryDate: dayOf(sch.deliveryDate),
+    buildDue: dayOf(sch.buildDue),
+  };
+  return Object.fromEntries(Object.entries(facts).filter(([, v]) => v !== undefined)) as ReqDocServerFacts;
+}
 
 export async function handleTask(data: unknown, deps: TaskDeps): Promise<TaskOutcome> {
   const started = deps.now();
@@ -91,7 +123,7 @@ export async function handleTask(data: unknown, deps: TaskDeps): Promise<TaskOut
       const answers = (rSnap.data()?.answers ?? {}) as Record<string, AnswerValue>;
       if (!p || p.archived === true || p.requirements?.status !== 'draft' || missingRequired(answers).length > 0) return { kind: 'precondition' as const };
       tx.update(aiRef, { 'job.leaseUntil': Timestamp.fromMillis(deps.now() + AI_LEASE.workerSeconds * 1000) });
-      return { kind: 'go' as const, answers };
+      return { kind: 'go' as const, answers, facts: serverFactsOf(p, answers), project: p as unknown };
     });
     if (start.kind === 'stale') {
       log('info', 'stale');
@@ -102,6 +134,9 @@ export async function handleTask(data: unknown, deps: TaskDeps): Promise<TaskOut
     const raw = start.answers;
     const siteUrl = asList(raw['q-url'])[0]?.trim() ?? '';
     const sent = { answers: buildSentAnswers(raw), competitorHosts: competitorHostsOf(raw) };
+    // 既知名（下書きの段階は承認が無い。名前はログに出さない。件数だけ）。読めなかった出所があれば AI を呼ばずに返金して止める（fail-closed。§8）
+    const known = await knownNameMatcher(db, projectId, start.project, null);
+    if (reportKnownNames(known, log)) return await refundWith(NAMES_UNAVAILABLE, 'warn');
     const site = await deps.siteCheck(siteUrl);
     // 生成器（本物のクライアント）はここで初めて作る（Secret の値は worker の中だけ）
     const generator = deps.createGenerator(key);
@@ -114,6 +149,9 @@ export async function handleTask(data: unknown, deps: TaskDeps): Promise<TaskOut
         siteFacts: site.siteCheck.items.length > 0 ? site.siteCheck : null,
         siteText: site.siteText,
         competitorHosts: sent.competitorHosts,
+        // v3 の転記だけに使う（AI へは送らない）。v2 の生成器は読まない
+        serverFacts: start.facts,
+        nameMatcher: known.matcher,
       });
     } catch (e) {
       // generateDraft は失敗を値で返す。ここに来るのは想定外。本文は持たないので種別だけ（握り潰さずログに残す）
@@ -130,7 +168,10 @@ export async function handleTask(data: unknown, deps: TaskDeps): Promise<TaskOut
     if (result.ok) {
       try {
         const p = result.proposal;
-        editable = validateEditable({ summary: p.summary, points: p.points, draft: p.draft });
+        // v3 は自分自身と照らして検査する（キーの過不足・固定は確認中だけ・上限）
+        editable = p.version === 3
+          ? validateEditableV3({ summary: p.summary, points: p.points, doc: p.doc }, p)
+          : validateEditable({ summary: p.summary, points: p.points, draft: p.draft });
       } catch (e) {
         if (!(e instanceof EditableError)) throw e;
         result = { ok: false, code: 'schema', anthropicRequestId: result.anthropicRequestId, usage: result.usage, durationMs: result.durationMs };
@@ -154,7 +195,7 @@ export async function handleTask(data: unknown, deps: TaskDeps): Promise<TaskOut
         // サーバー欄の正は U3 の result.proposal（除去済みの文・siteCheck は項目が無ければ null。Lead DECISION 2026-11-24 CR-M2）
         const p = result.proposal;
         const generated = {
-          version: 2,
+          version: p.version,
           hostname: p.hostname,
           issue: p.issue,
           purposes: p.purposes,
@@ -162,6 +203,7 @@ export async function handleTask(data: unknown, deps: TaskDeps): Promise<TaskOut
           competitors: p.competitors,
           siteCheck: p.siteCheck,
           origin: p.origin,
+          ...(p.version === 3 ? { template: { id: p.template.id, version: p.template.version } } : {}),
           ...editable,
           flags: { unsupportedNumbers: (result.flags?.unsupportedNumbers ?? []).filter((x) => typeof x === 'string').slice(0, 50).map((x) => x.slice(0, 50)) },
         };
@@ -177,7 +219,7 @@ export async function handleTask(data: unknown, deps: TaskDeps): Promise<TaskOut
           updatedBy: 'server',
         };
         if (job.discardEdits === true) {
-          Object.assign(update, { edited: FieldValue.delete(), editedAt: FieldValue.delete(), editedBy: FieldValue.delete() });
+          Object.assign(update, { edited: FieldValue.delete(), editedAt: FieldValue.delete(), editedBy: FieldValue.delete(), submitReady: FieldValue.delete() });
           if (job.role === 'admin') {
             const prev = Array.isArray(ai.discardLog) ? ai.discardLog : [];
             update.discardLog = [...prev, { by: job.by, at: nowTs, role: 'admin' }].slice(-AI_DRAFT_LIMITS.discardLog);
@@ -199,7 +241,7 @@ export async function handleTask(data: unknown, deps: TaskDeps): Promise<TaskOut
     });
 
     // 本文は出さない（件数・種別・所要時間だけ）
-    const fields: Record<string, unknown> = { siteCode: site.code ?? 'ok', siteStatus: site.siteCheck.status };
+    const fields: Record<string, unknown> = { siteCode: site.code ?? 'ok', siteStatus: site.siteCheck.status, knownNames: known.knownNames };
     if (typeof result.durationMs === 'number') fields.aiDurationMs = result.durationMs;
     if (!result.ok && result.usage) Object.assign(fields, { input: result.usage.input, output: result.usage.output, cacheRead: result.usage.cacheRead });
     if (result.ok) Object.assign(fields, { input: result.usage.input, output: result.usage.output, cacheRead: result.usage.cacheRead });

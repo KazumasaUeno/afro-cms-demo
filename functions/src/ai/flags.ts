@@ -14,6 +14,42 @@ export const AI_MODE_DEFAULT: AiMode = 'off';
 const modeParam = defineString('AI_REQUIREMENTS_MODE', { default: AI_MODE_DEFAULT });
 const allowlistParam = defineString('AI_REQUIREMENTS_PROJECT_ALLOWLIST', { default: '' });
 
+/**
+ * サイトマップの AI 下書きのフラグ（LIVE_SITEMAP_AI.md §7・IMPL_PLAN §4 U-F2）。意味は要件定義書と同じ（off / internal / on。未設定・不明は off）。
+ * 要件定義書のフラグとは別の値（AI_REQUIREMENTS_MODE の意味と判定は変えない）。'on' は deploy-firebase.mjs が法務の記録の行 'AI-SCOPE: sitemap' を要求する。
+ * 置き場は functions/.env.<projectId>（非対話デプロイで値が要るため off も明示する）
+ */
+const sitemapModeParam = defineString('AI_SITEMAP_MODE', { default: AI_MODE_DEFAULT });
+const sitemapAllowlistParam = defineString('AI_SITEMAP_PROJECT_ALLOWLIST', { default: '' });
+
+/**
+ * デザインの AI 文言のフラグ（LIVE_DESIGN_AI.md §7・LIVE_DESIGN_IMPL_PLAN §4 U-F2）。意味は要件定義書・サイトマップと同じ（off / internal / on。未設定・不明は off）。
+ * 'internal' でも deploy-firebase.mjs が削除の配線（AI_DRAFT_PURGE_TARGETS の 'design'・purgeAiDraftOutputs の export）を要求し、'on' はさらに法務の記録の行 'AI-SCOPE: design' を要求する（Q-10）。
+ * 置き場は functions/.env.<projectId>（非対話デプロイで値が要るため off も明示する）
+ */
+const designModeParam = defineString('AI_DESIGN_MODE', { default: AI_MODE_DEFAULT });
+const designAllowlistParam = defineString('AI_DESIGN_PROJECT_ALLOWLIST', { default: '' });
+
+/**
+ * 生成する提案の版（REQUIREMENTS_DOC_TEMPLATE.md §7 Rollback「プロンプト版を設定で選ぶ」）。
+ * - AI_REQUIREMENTS_PROPOSAL_VERSION: '2'（PRM-REQ-001@1.0.0・今の 4 節の形）| '3'（PRM-REQ-001@2.0.0・会社標準ひな型の章立て）
+ * - 未設定・それ以外は 2（fail-closed。v3 の表示（U4）と Rules（U3）が揃うまで 3 にしない）。値の置き場は functions/.env.<projectId>
+ * - callable（configHash）と worker（生成器）の両方がこの値を読む。版が変わると configHash が変わるので、同じ回答でも作り直せる
+ */
+export const PROPOSAL_VERSION_DEFAULT = 2 as const;
+const proposalVersionParam = defineString('AI_REQUIREMENTS_PROPOSAL_VERSION', { default: String(PROPOSAL_VERSION_DEFAULT) });
+export type ProposalVersion = 2 | 3;
+
+export function parseProposalVersion(raw: unknown): ProposalVersion {
+  const v = typeof raw === 'string' ? raw.trim() : typeof raw === 'number' ? String(raw) : '';
+  return v === '3' ? 3 : 2;
+}
+
+/** 実行時の値（関数の中でだけ呼ぶ） */
+export function readProposalVersion(): ProposalVersion {
+  return parseProposalVersion(proposalVersionParam.value());
+}
+
 export interface AiFlags {
   mode: AiMode;
   allowlist: string[];
@@ -35,6 +71,16 @@ export function readFlags(): AiFlags {
   return { mode: parseMode(modeParam.value()), allowlist: parseAllowlist(allowlistParam.value()) };
 }
 
+/** サイトマップの AI のフラグ（関数の中でだけ呼ぶ）。判定は generationAllowed をそのまま使う */
+export function readSitemapFlags(): AiFlags {
+  return { mode: parseMode(sitemapModeParam.value()), allowlist: parseAllowlist(sitemapAllowlistParam.value()) };
+}
+
+/** デザインの AI 文言のフラグ（関数の中でだけ呼ぶ）。判定は generationAllowed をそのまま使う */
+export function readDesignFlags(): AiFlags {
+  return { mode: parseMode(designModeParam.value()), allowlist: parseAllowlist(designAllowlistParam.value()) };
+}
+
 export type FlagRole = 'admin' | 'developer' | 'client' | 'none';
 
 /**
@@ -48,7 +94,7 @@ export function generationAllowed(flags: AiFlags, role: FlagRole, projectId: str
 }
 
 /**
- * 編集の保存（saveAiDraftEdits）を許すか。編集はアサインされた開発者だけ（admin は不可）なので、
+ * 編集の保存（saveAiDraftEdits）を許すか。役割（admin・アサインされた開発者。2026-11-26 に admin を追加）の判定は authz 側なので、
  * 'internal' では「allowlist の案件」だけで判定する（役割の判定は authz 側）。
  * [DECISION backend-engineer U2] 'internal' を「admin だけ」にすると社内試験で編集→承認依頼を通せないため
  */

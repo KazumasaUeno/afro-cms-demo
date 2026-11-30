@@ -1,23 +1,52 @@
 import type { CSSProperties } from 'react';
-import type { DesignId } from '@/types';
-import type { DesignContext, DesignPage } from '../designContext';
+import type { DesignId, DesignVariant } from '@/types';
+import type { DesignContext, DesignPage, VariantCopy } from '@/shared/ai/designRules';
 
 export type Device = 'pc' | 'tablet' | 'phone';
 export const DEVICE_WIDTH: Record<Device, number> = { pc: 1280, tablet: 820, phone: 390 };
 export const DEVICE_HEIGHT: Record<Device, number> = { pc: 800, tablet: 1100, phone: 844 };
 
+/** 案の見出し・配色・書体（版の meta。LIVE_DESIGN_IMPL_PLAN Q-5・U-P）。demo は personalize の結果、live は版の値 */
+export type DesignMeta = Pick<DesignVariant, 'label' | 'name' | 'tagline' | 'description' | 'palette' | 'fonts'>;
+
+/** 案ごとに解決済みの中身（文言は copyFor の結果を copy に持つ。previews は DESIGN_VARIANTS・copyFor・paletteFor を読まない） */
+export type PreviewCtx = DesignContext & { copy: Required<VariantCopy> };
+
 export interface PreviewProps {
   device: Device;
   /** 動きのある装飾（マーキー等）を止める */
   still?: boolean;
-  /** 案件ごとの中身（0.29.5） */
-  ctx: DesignContext;
+  /** 案件ごとの中身（0.29.5）。案ごとに解決済み（U-P） */
+  ctx: PreviewCtx;
+  /** 案の配色・書体（U-P。props だけから描く） */
+  meta: DesignMeta;
   /** トップ以外の画面（省略時はトップ） */
   page?: DesignPage;
 }
 
 export const SERIF = '"Noto Serif JP", "Yu Mincho", "Hiragino Mincho ProN", serif';
 export const SANS = '"Inter Variable", "Noto Sans JP", system-ui, sans-serif';
+
+const HEX = /^#[0-9A-Fa-f]{6}$/;
+/** 6 桁の hex だけを色として使う（DS-13。版の値で style に url( などを作らない） */
+export const isHex = (c: unknown): c is string => typeof c === 'string' && HEX.test(c);
+/** hex でない色の代わり [背景, 文字, アクセント, 補助] */
+const DEFAULT_PALETTE: [string, string, string, string] = ['#FFFFFF', '#1C1C1C', '#1C1C1C', '#E7E5E4'];
+/** meta の配色（4 色）。hex でないもの・欠けたものは既定の色 */
+export function paletteOf(meta: DesignMeta): [string, string, string, string] {
+  const p: unknown[] = Array.isArray(meta.palette) ? meta.palette : [];
+  return DEFAULT_PALETTE.map((d, i) => { const c = p[i]; return isHex(c) ? c : d; }) as [string, string, string, string];
+}
+/** 書体の組（列挙だけ。未知の値は既定の書体。版の値を font-family へ直接入れない） */
+const DEFAULT_FONTS = { serif: SERIF, sans: SANS };
+const FONT_SETS: Record<string, { serif: string; sans: string }> = {
+  'Noto Serif JP / Inter': DEFAULT_FONTS,
+  'Inter Display / Noto Sans JP': DEFAULT_FONTS,
+  'Cormorant / Noto Serif JP': DEFAULT_FONTS,
+};
+export function fontsOf(meta: DesignMeta): { serif: string; sans: string } {
+  return typeof meta.fonts === 'string' && Object.prototype.hasOwnProperty.call(FONT_SETS, meta.fonts) ? FONT_SETS[meta.fonts] : DEFAULT_FONTS;
+}
 
 /** 外部画像を使わない、CSS/SVG だけのイラスト（コーヒー豆の袋） */
 export function BagArt({ bg, bag, label, brand = 'MINAMO', style }: { bg: string; bag: string; label: string; brand?: string; style?: CSSProperties }) {

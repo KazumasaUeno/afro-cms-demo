@@ -89,6 +89,11 @@ export interface Project {
   /** プレビュー用のブランド色 */
   accent: string;
   launchDate?: ISODate;
+  /**
+   * live だけ: 一覧に出す公開予定日（yyyy-mm-dd。お客様に依頼したスケジュールの公開予定日、無ければ launchDate の日本時間の暦日）。
+   * launchDate は上書きしない（基本情報の編集が launchDate をそのまま戻すため。LIVE_SCHEDULE_PLAN L-21）。demo は持たない
+   */
+  releaseYmd?: string;
   pendingApprovals: number;
   /**
    * 追加開発の元の案件（Project.id。0.31.0。2026-11-13 ユーザー決定）。改善の段階の案件の AI 改善提案から、別の案件として起こしたときだけ持つ。
@@ -191,6 +196,8 @@ export interface RequirementSession {
   answerMeta?: Record<string, AnswerMeta>;
   analyzedAt?: ISODate;
   approvedAt?: ISODate;
+  /** live だけ: 管理者の代理承認（2026-11-26 ADMIN_FULL_RIGHTS_PLAN L-2）。本人の承認は持たない（既存データ互換）。demo は持たない */
+  approvedVia?: 'proxy';
   /** live だけ: 確認依頼（分析完了）のときに保存した要件定義書の写し（BACKEND_FIREBASE §3・§5.5）。demo は持たず回答から毎回作る。v1（Proposal）か v2（AI 下書き。isProposalV2 で分ける） */
   proposal?: StoredProposal;
 }
@@ -318,6 +325,18 @@ export interface ApprovalLog {
   target: string;
   /** どの案件の承認か（0.20.0 から。無い古い記録はデモのデータを持つ案件のもの） */
   projectId?: string;
+  /**
+   * live だけ: 管理者の代理承認（approvals の proxy:true。2026-11-26 ADMIN_FULL_RIGHTS_PLAN L-2・L-4・§7-5）。demo の記録は持たない。
+   * note は代理の理由。sameAsRequester は同じ版の確認の依頼（submit）と同じ人が代理で承認したとき true（依頼が履歴に無ければ false）
+   */
+  proxy?: { note: string; sameAsRequester: boolean };
+  /**
+   * live だけ: 何の承認の記録か（approvals の kind。LIVE_SCHEDULE_PLAN U2-0・C-04・LIVE_SITEMAP_IMPL_PLAN U2-0・LIVE_DESIGN_IMPL_PLAN U2-0）。kind の無い古い記録は 'requirements'。
+   * 知らない kind は 'unknown'（要件定義に数えない）。demo の記録は持たない（無い＝従来どおり）
+   */
+  kind?: 'requirements' | 'schedule' | 'sitemap' | 'design' | 'unknown';
+  /** live だけ: スケジュールの取り下げ（withdraw）・再計画（reopen）の理由（お客様にも見える。OQ-D1・L-8） */
+  note?: string;
 }
 
 /* ---------- CMS ---------- */

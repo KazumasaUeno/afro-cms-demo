@@ -1,23 +1,48 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import {
-  arrayRemove, arrayUnion, collection, deleteField, doc, getDoc, limit, onSnapshot, orderBy, query, runTransaction, serverTimestamp,
+  arrayRemove, arrayUnion, collection, deleteField, doc, getDoc, getDocFromServer, limit, limitToLast, onSnapshot, orderBy, query, runTransaction, serverTimestamp, setDoc,
   Timestamp, updateDoc, where, writeBatch, type DocumentData,
 } from 'firebase/firestore';
 import { REQUIREMENT_QUESTIONS } from '@/data/requirements';
-import { devUserToPerson } from '@/data/people';
+import { devUserToPerson, type DevPerson } from '@/data/people';
 import { normalizeEmail } from '@/data/users';
 import { buildProposal } from '@/features/requirements/buildProposal';
 import { isAnswered, validateAnswer } from '@/features/requirements/validation';
 import { projectFromDraft, siteHost } from '@/features/projects/projectForm';
 import type { Query, Repositories } from '@/repositories/types';
-import type { AnswerValue, ApprovalLog, ClientAccount, DevUser } from '@/types';
-import type { AiDraftDoc, StoredProposal } from '@/types/aiDraft';
+import type { AnswerValue, ApprovalLog, ClientAccount, DevUser, WbsId, WbsItem } from '@/types';
+import type { ScheduleDraft } from '@/data/schedule';
+import type { AiDraftDoc, AiEditableV3, StoredProposal } from '@/types/aiDraft';
+import { REQ_DOC_COPY, reqDocSubmitBlock, submitBlockText } from '@/features/requirements/aiDraft/reqDocView';
 import { isJobRunning } from '@/features/requirements/aiDraft/aiDraftState';
-import { db } from './firebase';
+import { pendingSaveFailed, SCHEDULE_SAVE_FAILED_BEFORE_SUBMIT } from '@/features/schedule/liveScheduleUi';
+import { connectFunctionsEmulator, getFunctions, httpsCallable, type Functions } from 'firebase/functions';
+import { app, db, EMULATOR } from './firebase';
+import { FUNCTIONS_REGION } from './functionsRegion';
 import {
-  clientFromAccount, clientFromInvite, deepIso, devFromAccount, devFromInvite, INVITE_PREFIX, MAX_MEMBERS, projectDoc, proposalForSave, proposalV2FromDraft, reqDoc, toApprovalLog, toProject,
-  toSession, type ProjectDoc, type ReqDoc,
+  clientVersionToRead, createSitemapSaver, sitemapAiDraftOf, sitemapApprovalIdOf, sitemapApproveRecord, sitemapApproveReplay, sitemapCallableError, SitemapConflictError,
+  sitemapConflict, sitemapDraftRequestInput, sitemapSaveInput, createSaverRegistry, sitemapInternalDoc, sitemapVersionDoc, SITEMAP_CONFLICT_TEXT,
+  type SitemapAiDraft, type SitemapDraftOptions, type SitemapEdits, type SitemapInternal, type SitemapSaveStatus, type SitemapShown, type SitemapSummary, type SitemapVersion,
+} from './sitemap';
+import {
+  clientFromAccount, clientFromInvite, deepIso, devFromAccount, devFromInvite, INVITE_PREFIX, LIST_LIMIT, MAX_MEMBERS, messageDoc, projectDoc, proposalForSave, proposalV2FromDraft, proposalV3FromDraft, reqDoc, toApprovalLogs, toProject,
+  taskDoc, toSession, type MessageDoc, type ProjectDoc, type ReqDoc, type TaskDoc, type TaskStatus,
 } from './model';
+import { TASK_LIMIT, newestTasksInOrder, type NewTaskInput } from './tasks';
+import {
+  createDesignAnswersSaver, designAiDraftOf, designBackPlan, designAnswersForSave, designApproveBlock, designApproveInput, designCallableError, DesignConflictError, designConflict,
+  designCopyRequestInput, designInternalDoc, designProxyNote, designReasonNote, designRequirementsDoc, designSubmitInput, designTransitionResult, designVersionDoc,
+  designVersionToRead, DESIGN_CONFLICT_TEXT,
+  type DesignAiDraft, type DesignCopyOptions, type DesignInternal, type DesignRequirements, type DesignSaveStatus, type DesignShown, type DesignSubmitArgs,
+  type DesignSummary, type DesignVersion,
+} from './design';
+import { cleanConsultText, consultBlock, consultSide, seqId, validateConsultText } from './consult';
+import { cleanProxyNote, validateProxyNote, proxyVersionOk } from './proxyApproval';
+import {
+  clientNeedsApprovedCopy, cleanScheduleReason, sameAssignees, scheduleApprovalIdOf, scheduleApproveReplay, sameDates, SCHEDULE_CONFLICT_TEXT, SCHEDULE_REVISION_MAX, scheduleApprovedCopyOf, scheduleConflict,
+  scheduleDoc, scheduleForSave, scheduleInternalDoc, validateScheduleInput, validateScheduleReason, validateWbsInput, wbsForSave, wbsWriteChanged,
+  type ScheduleApprovedCopy, type ScheduleCurrent, type ScheduleDates, type ScheduleInternal, type ScheduleSummary,
+} from './schedule';
 import { PendingAnswers } from './pendingAnswers';
 import { cancelScheduledWrites, type ScheduledWrite } from './pendingWrites';
 import type { LiveSession } from './session';
@@ -31,7 +56,6 @@ import { useSnapshot } from './useSnapshot';
  */
 
 const ANSWER_DEBOUNCE_MS = 1200;
-const LIST_LIMIT = 500;
 
 interface LiveData {
   session: LiveSession;
@@ -99,6 +123,10 @@ export function LiveDataProvider({ session, children }: { session: LiveSession; 
     return () => {
       const n = cancelScheduledWrites(writes.timers, (t) => window.clearTimeout(t));
       if (n) console.warn('pending answer writes cancelled on unmount', n);
+      // サイトマップの保存のまとめも捨てる（次にログインした人へ前の人の基準・失敗を残さない）
+      siteSavers.clear();
+      // デザインの回答の保存のまとめも同じ（穴 7）
+      designSavers.clear();
     };
   }, []);
   const select = useCallback((id: string) => {
@@ -117,6 +145,964 @@ export function LiveDataProvider({ session, children }: { session: LiveSession; 
 export function useLiveProjects(): Query<ProjectDoc[]> {
   return useLiveData().projects;
 }
+
+/** 表示中の 1 案件（案件の切り替えは既存の select()。一覧に無ければ null） */
+export function useLiveCurrentProject(): ProjectDoc | null {
+  const { projects, currentId } = useLiveData();
+  return useMemo(() => projects.data.find((p) => p.id === currentId) ?? null, [projects.data, currentId]);
+}
+
+/* ---------- 構築タスク（projects/{pid}/tasks。docs/design/LIVE_DASHBOARD_TASKS_CONSULT.md §2.1・U2） ---------- */
+
+const NO_TASKS: TaskDoc[] = [];
+const tasksCol = (pid: string) => collection(db, 'projects', pid, 'tasks');
+
+/**
+ * 1 案件のタスク（リアルタイム。構築タスク画面とダッシュボードの構築状況が同じ形で購読する。キー t:{pid}）。
+ * **新しい順に** TASK_LIMIT 件を取り、画面には古い順で渡す（単一フィールドの並び＝複合 Index 不要。desc も単一フィールドの自動 Index）。
+ * 上限を超えたら出なくなるのは最も古いタスク（新しく追加したタスクは必ず出る。2026-11-25 U2 セキュリティレビューの指摘。tasks.ts taskLimitNote）。
+ * 「自分の担当のみ」・状態別は画面で絞る。お客様は Rules で読めないので購読しない（null）
+ */
+export function useLiveTasks(projectId: string | null): Query<TaskDoc[]> {
+  const role = useLiveData().session.account.role;
+  const key = projectId && role !== 'client' ? `t:${projectId}` : null;
+  return useSnapshot<TaskDoc[]>(key, (next, fail) =>
+    onSnapshot(query(tasksCol(projectId!), orderBy('createdAt', 'desc'), limit(TASK_LIMIT)), (s) => next(newestTasksInOrder(s.docs.map(taskDoc))), fail), NO_TASKS);
+}
+
+/** タスクの追加・状態の変更（担当の開発者と admin。Rules の taskCreateOk / taskUpdateOk と同じ形。削除は無い） */
+export function useLiveTaskActions(): {
+  create: (projectId: string, input: NewTaskInput) => Promise<void>;
+  setStatus: (projectId: string, taskId: string, status: TaskStatus) => Promise<void>;
+} {
+  const { session } = useLiveData();
+  const uid = session.uid;
+  const role = session.account.role;
+  return useMemo(() => {
+    // 担当の開発者と admin（全案件。2026-11-26 ADMIN_FULL_RIGHTS_PLAN U5）。担当かどうかの実体は Rules（taskCreateOk / taskUpdateOk）
+    const guard = () => {
+      if (role !== 'developer' && role !== 'admin') throw new Error('構築タスクを変更できるのは、担当の開発者と管理者だけです');
+    };
+    return {
+      create: async (projectId, input) => {
+        guard();
+        // 書く値は prepareNewTask（tasks.ts）で検査・trim 済みのもの
+        await setDoc(doc(tasksCol(projectId)), {
+          schemaVersion: 1, title: input.title, page: input.page, assigneeUids: input.assigneeUids, status: 'todo',
+          createdAt: serverTimestamp(), createdBy: uid, ...stamp(uid),
+        });
+      },
+      setStatus: async (projectId, taskId, status) => {
+        guard();
+        await updateDoc(doc(db, 'projects', projectId, 'tasks', taskId), { status, ...stamp(uid) });
+      },
+    };
+  }, [role, uid]);
+}
+
+/* ---------- 相談（projects/{pid}/messages と projects/{pid}.consult。docs/design/LIVE_DASHBOARD_TASKS_CONSULT.md §2.2・U3） ---------- */
+
+const NO_MESSAGES: MessageDoc[] = [];
+const msgsCol = (pid: string) => collection(db, 'projects', pid, 'messages');
+
+/**
+ * 1 案件の会話（リアルタイム。開いている会話 1 本だけ）。seq の古い順で、新しい方から max 件（orderBy('seq') limitToLast。単一フィールド＝複合 Index 不要）。
+ * 「さらに読む」は max を増やして購読し直す（届くまで前の会話を出す。useSnapshot の keep）。一覧・未対応・バッジは案件一覧の consult（追加 Read 0）
+ */
+export function useLiveMessages(projectId: string | null, max: number): Query<MessageDoc[]> {
+  const key = projectId ? `m:${projectId}:${max}` : null;
+  return useSnapshot<MessageDoc[]>(key, (next, fail) =>
+    onSnapshot(query(msgsCol(projectId!), orderBy('seq'), limitToLast(max)), (s) => next(s.docs.map(messageDoc)), fail), NO_MESSAGES,
+    // 件数を増やして購読し直す間は、同じ案件の今の会話を出し続ける（読み込み中に空の表示へ戻さない）
+    projectId ? `m:${projectId}` : undefined);
+}
+
+/**
+ * 相談を 1 件送る（お客様＝自分の案件、担当の開発者と admin＝返信（admin は全案件。L-6））。
+ * runTransaction: 案件を読む → seq = count + 1 → メッセージの作成と consult の更新を同じ書き込みにする（Rules の consultOk / msgCreateOk が両方の一致を強制）。
+ * 同時に送られたら片方が競合でやり直し、次の番号になる。通信が切れて結果が分からないまま再送すると二重になりうる（設計 §2.2。送信中はボタンを無効にする）
+ */
+export function useLiveConsultActions(): { send: (projectId: string, text: string) => Promise<void> } {
+  const { session } = useLiveData();
+  return useMemo(() => ({
+    send: async (projectId, raw) => {
+      // 向きの制御・制御文字を除いてから検査して送る（Rules も同じ文字を拒否する。consult.ts cleanConsultText）
+      const text = cleanConsultText(raw);
+      const err = validateConsultText(text);
+      if (err) throw new ConsultError(err);
+      const { uid, account } = session;
+      try {
+        await runTransaction(db, async (tx) => {
+          const ps = await tx.get(projRef(projectId));
+          if (!ps.exists()) throw new ConsultError('プロジェクトが見つかりません');
+          const p = projectDoc(ps);
+          const side = consultSide(account.role, uid, account.projectId, p);
+          if (!side) throw new ConsultError('このプロジェクトの相談には送信できません（閲覧のみ）');
+          const block = consultBlock(p, Date.now());
+          if (block) throw new ConsultError(block);
+          const seq = (p.consult?.count ?? 0) + 1;
+          tx.set(doc(msgsCol(projectId), seqId(seq)), {
+            schemaVersion: 1, seq, text: text.trim(), side, authorUid: uid, authorName: account.name, at: serverTimestamp(),
+          });
+          // updatedAt は変えない（一覧の並びを相談で動かさない。consultOk は changed().hasOnly(['consult'])）
+          tx.update(projRef(projectId), { consult: { count: seq, lastAt: serverTimestamp(), lastSide: side, lastName: account.name } });
+        });
+      } catch (e) {
+        if (e instanceof ConsultError) throw e;
+        // Rules の拒否（連投・名前の変更直後・担当を外れた等）。理由はサーバーから分からないので、よくある原因を案内する（ログには残す）
+        console.warn('consult send failed', { projectId }, e);
+        if (String((e as { code?: string }).code ?? '').endsWith('permission-denied')) {
+          throw new ConsultError('送信できませんでした。少し時間をおいてから、もう一度お試しください（続けて送信した・担当が変わった可能性があります）');
+        }
+        throw e;
+      }
+    },
+  }), [session]);
+}
+
+/** 画面にそのまま出せる理由つきの送信エラー */
+export class ConsultError extends Error {}
+
+/**
+ * 担当の名前（accounts を uid ごとに 1 回 get。最大 20 件）。admin は全員、社内の開発者は社内・協力会社とも、
+ * 協力会社の開発者は社内の人と自分だけ読める（firestore.rules accounts の get）。読めない人は「担当者（協力会社）」と出す
+ */
+export function useAccountPeople(uids: readonly string[]): Record<string, DevPerson> {
+  const key = [...new Set(uids)].sort().join(',');
+  const [people, setPeople] = useState<Record<string, DevPerson>>({});
+  useEffect(() => {
+    if (!key) return undefined;
+    let alive = true;
+    const ids = key.split(',');
+    Promise.all(ids.map(async (id): Promise<[string, DevPerson]> => {
+      try {
+        const s = await getDoc(doc(db, 'accounts', id));
+        if (s.exists()) return [id, devUserToPerson(devFromAccount(s))];
+      } catch (e) {
+        // 権限で読めない（協力会社の開発者から他社の人）のは想定内。それ以外も名前の表示だけなので画面は止めない（ログには残す）
+        if (!String((e as { code?: string }).code ?? '').endsWith('permission-denied')) console.warn('account name read failed', id, e);
+      }
+      return [id, unknownPerson(id)];
+    })).then((entries) => { if (alive) setPeople(Object.fromEntries(entries)); });
+    return () => { alive = false; };
+  }, [key]);
+  return people;
+}
+
+function unknownPerson(id: string): DevPerson {
+  return devUserToPerson({ id, name: '担当者（協力会社）', role: '', email: '', affiliation: 'partner', status: 'active', createdAt: '' });
+}
+
+/* ---------- スケジュール（projects/{pid}.schedule・schedule/current・internal・approvals schedule-r{rev}-*。LIVE_SCHEDULE_PLAN §2・U2-2） ---------- */
+
+const schedRef = (pid: string, sid: 'current' | 'internal') => doc(db, 'projects', pid, 'schedule', sid);
+const schedApprRef = (pid: string, rev: number, action: 'submit' | 'approve' | 'withdraw' | 'reopen') =>
+  doc(db, 'projects', pid, 'approvals', `schedule-r${rev}-${action}`);
+
+/** 競合（ほかの人が先に保存した・表示した後に内容が変わった）。画面は最新を読み込んだ旨を出す（AC-08・L-18） */
+export class ScheduleConflictError extends Error {}
+
+export interface LiveScheduleQuery {
+  summary: ScheduleSummary | null;
+  current: ScheduleCurrent | null;
+  /** 管理者・担当の開発者だけ（お客様は購読しない＝常に null） */
+  internal: ScheduleInternal | null;
+  /** お客様だけ: 下書き中で current の版が最後に承認された版と違うときの承認の記録の写し（clientScheduleView に渡す） */
+  approvedCopy: ScheduleApprovedCopy | null;
+  loading: boolean;
+  error: Error | null;
+}
+
+/**
+ * 1 案件のスケジュール（リアルタイム）。要約は案件文書（p:{pid}）。
+ * 管理者・開発者: 要約があるときだけ current と internal を購読。お客様: current だけ、revision >= 1 のときだけ（S-1）。internal は購読しない
+ */
+export function useLiveSchedule(projectId: string | null): LiveScheduleQuery {
+  const client = useLiveData().session.account.role === 'client';
+  const p = useSnapshot<ProjectDoc | null>(projectId ? `p:${projectId}` : null, (next, fail) =>
+    onSnapshot(projRef(projectId!), (s) => next(s.exists() ? projectDoc(s) : null), fail), null);
+  const summary = p.data?.schedule ?? null;
+  const readCurrent = !!projectId && !!summary && (!client || summary.revision >= 1);
+  const c = useSnapshot<ScheduleCurrent | null>(readCurrent ? `sc:${projectId}` : null, (next, fail) =>
+    onSnapshot(schedRef(projectId!, 'current'), (s) => next(s.exists() ? scheduleDoc(s.data({ serverTimestamps: 'estimate' }), s.data()) : null), fail), null);
+  const readInternal = !!projectId && !!summary && !client;
+  const i = useSnapshot<ScheduleInternal | null>(readInternal ? `si:${projectId}` : null, (next, fail) =>
+    onSnapshot(schedRef(projectId!, 'internal'), (s) => next(s.exists() ? scheduleInternalDoc(s.data({ serverTimestamps: 'estimate' })) : null), fail), null);
+  const copyRev = client && !c.loading ? clientNeedsApprovedCopy(summary, c.data) : null;
+  const a = useSnapshot<ScheduleApprovedCopy | null>(projectId && copyRev !== null ? `sa:${projectId}:${copyRev}` : null, (next, fail) =>
+    onSnapshot(schedApprRef(projectId!, copyRev!, 'approve'), (s) => next(s.exists() ? scheduleApprovedCopyOf(s.data()) : null), fail), null);
+  return useMemo(() => ({
+    summary, current: c.data, internal: i.data, approvedCopy: a.data,
+    loading: p.loading || c.loading || i.loading || a.loading,
+    error: p.error ?? c.error ?? i.error ?? a.error,
+  }), [summary, c.data, i.data, a.data, p.loading, c.loading, i.loading, a.loading, p.error, c.error, i.error, a.error]);
+}
+
+/** 表示した版（承認の引数。ScheduleCurrent をそのまま渡せる。copy があればそれを写す＝L-18） */
+export interface ScheduleShown { revision: number; editSeq: number; copy?: Record<string, unknown> }
+
+export interface LiveScheduleActions {
+  /** 予定日の下書きとメモ（初回は init）。openedEditSeq は開いた時点の internal.editSeq（未作成なら null） */
+  save: (draft: ScheduleDraft, openedEditSeq: number | null) => Promise<void>;
+  /** WBS の日付・担当・完了印。done は変えた行だけ（true＝付ける・false＝外す）。opened は開いた時点の current・internal の editSeq */
+  saveWbs: (wbs: readonly WbsItem[], done: Partial<Record<WbsId, boolean>>, opened: { current: number; internal: number }) => Promise<void>;
+  submit: () => Promise<void>;
+  withdraw: (note: string) => Promise<void>;
+  /** 承認済みの予定日を変える（再計画。理由は必須でお客様にも見える） */
+  reopenAndSave: (draft: ScheduleDraft, note: string, openedEditSeq: number) => Promise<void>;
+  approve: (shown: ScheduleShown) => Promise<void>;
+  proxyApprove: (shown: ScheduleShown & { requestedAt: string | undefined }, note: string) => Promise<void>;
+}
+
+const isDenied = (e: unknown) => String((e as { code?: string }).code ?? '').endsWith('permission-denied');
+
+/** 送信中の保存（submit は先に待つ＝要件定義書の flushNow 相当） */
+const schedInflight = new Map<string, Set<Promise<unknown>>>();
+function trackSched<T>(pid: string, run: Promise<T>): Promise<T> {
+  const set = schedInflight.get(pid) ?? new Set();
+  schedInflight.set(pid, set);
+  set.add(run);
+  const done = () => { set.delete(run); };
+  run.then(done, done);
+  return run;
+}
+
+/**
+ * スケジュールの操作（1 操作＝1 runTransaction。形は firestore.rules の sched* の述語どおり）。
+ * 楽観的排他: 開いた時点の editSeq ≠ TX 内 → ScheduleConflictError（Rules も editSeq == 前 + 1。L-4）。
+ * 承認: 表示した版で送り写しは表示した値（L-18）。二重送信は WARN＋成功扱い、本人と代理がぶつかれば例外。permission-denied は「権限がありません」
+ */
+export function useLiveScheduleActions(projectId: string): LiveScheduleActions {
+  const { session } = useLiveData();
+  return useMemo<LiveScheduleActions>(() => {
+    const { uid, account } = session;
+    const pid = projectId;
+    const afro = () => {
+      if (account.role !== 'admin' && account.role !== 'developer') throw new Error('スケジュールを変更できるのは、担当の開発者と管理者だけです');
+    };
+    const denied = (e: unknown): never => {
+      if (e instanceof ScheduleConflictError) throw e;
+      if (isDenied(e)) {
+        console.warn('schedule write denied', { projectId: pid });
+        throw new Error('権限がありません（担当が変わった・アーカイブされた・ほかの人が先に操作した可能性があります）');
+      }
+      throw e;
+    };
+    /** 書ける状態か（要件定義書の承認後・アーカイブでない）を画面側でも見る */
+    const gate = (ps: { exists: () => boolean }): ProjectDoc => {
+      if (!ps.exists()) throw new Error('案件が見つかりません');
+      const p = projectDoc(ps as Parameters<typeof projectDoc>[0]);
+      if (p.archived) throw new Error('アーカイブ中の案件は変更できません');
+      if (p.requirements.status !== 'approved') throw new Error('要件定義書の承認の後にスケジュールを入れられます');
+      return p;
+    };
+    const checkDraft = (draft: ScheduleDraft) => {
+      const first = Object.values(validateScheduleInput(draft))[0];
+      if (first) throw new Error(first);
+      return scheduleForSave(draft);
+    };
+    const reason = (raw: string) => {
+      const note = cleanScheduleReason(raw);
+      const err = validateScheduleReason(note);
+      if (err) throw new Error(err);
+      return note;
+    };
+    const internalFields = (draft: ScheduleDates, note: string) => ({ draft, note: note || deleteField(), savedByName: account.name });
+
+    const save: LiveScheduleActions['save'] = async (input, openedEditSeq) => {
+      afro();
+      const { draft, note } = checkDraft(input);
+      await trackSched(pid, runTransaction(db, async (tx) => {
+        const ps = await tx.get(projRef(pid));
+        const is = await tx.get(schedRef(pid, 'internal'));
+        const sum = gate(ps).schedule ?? null;
+        const before = is.exists() ? scheduleInternalDoc(is.data()) : null;
+        if (scheduleConflict({ editSeq: openedEditSeq }, { editSeq: before?.editSeq ?? null })) throw new ScheduleConflictError(SCHEDULE_CONFLICT_TEXT.save);
+        if (!sum) {
+          // init（なし → draft）: 要約・current・internal を同じ書き込みで作る。WBS と完了印は持たない（L-23）
+          const cs = await tx.get(schedRef(pid, 'current'));
+          if (cs.exists() || is.exists()) throw new ScheduleConflictError(SCHEDULE_CONFLICT_TEXT.save);
+          tx.update(projRef(pid), { schedule: { status: 'draft', revision: 0 }, ...stamp(uid) });
+          tx.set(schedRef(pid, 'current'), { schemaVersion: 1, revision: 0, editSeq: 0, ...stamp(uid) });
+          tx.set(schedRef(pid, 'internal'), { schemaVersion: 1, draft, ...(note ? { note } : {}), savedByName: account.name, editSeq: 0, ...stamp(uid) });
+          return;
+        }
+        if (!before) throw new Error('スケジュールの記録が見つかりません');
+        const datesChanged = !sameDates(before.draft, draft);
+        if (datesChanged && sum.status === 'requested') throw new Error('お客様に承認を依頼している間は予定日を変えられません。依頼を取り下げてから変えてください');
+        if (datesChanged && sum.status === 'approved') throw new Error('承認済みの予定日を変えるには、理由を入れて再計画してください');
+        const f = internalFields(draft, note);
+        tx.update(schedRef(pid, 'internal'), {
+          ...(datesChanged ? f : { note: f.note, savedByName: f.savedByName }), editSeq: before.editSeq + 1, ...stamp(uid),
+        });
+      })).catch(denied);
+    };
+
+    const saveWbs: LiveScheduleActions['saveWbs'] = async (items, done, opened) => {
+      afro();
+      const row = Object.values(validateWbsInput(items))[0];
+      const first = row && Object.values(row)[0];
+      if (first) throw new Error(first);
+      await trackSched(pid, runTransaction(db, async (tx) => {
+        const ps = await tx.get(projRef(pid));
+        const cs = await tx.get(schedRef(pid, 'current'));
+        const is = await tx.get(schedRef(pid, 'internal'));
+        if (!gate(ps).schedule || !cs.exists() || !is.exists()) throw new Error('先に予定日を保存してください');
+        const rawCur = cs.data() as DocumentData;
+        const cur = scheduleDoc(rawCur);
+        const int = scheduleInternalDoc(is.data());
+        if (!cur || !int) throw new Error('スケジュールの記録が読めません');
+        if (scheduleConflict({ editSeq: opened.current }, { editSeq: cur.editSeq })
+          || scheduleConflict({ editSeq: opened.internal }, { editSeq: int.editSeq })) throw new ScheduleConflictError(SCHEDULE_CONFLICT_TEXT.save);
+        const now = serverTimestamp();
+        const w = wbsForSave(items, rawCur.wbs, done, now, uid);
+        if (wbsWriteChanged(w.wbs, rawCur.wbs, w.marks)) {
+          tx.update(schedRef(pid, 'current'), { wbs: w.wbs, editSeq: cur.editSeq + 1, ...stamp(uid) });
+        }
+        const marks = Object.entries(w.marks);
+        const asgChanged = !sameAssignees(w.assignees, int.assignees);
+        if (marks.length || asgChanged) {
+          // 完了印の記録は行ごと（変えない行は読んだまま残す＝Rules の markOk は前の値との等式）
+          tx.update(schedRef(pid, 'internal'), {
+            ...Object.fromEntries(marks.map(([id, m]) => [`marks.${id}`, m])),
+            ...(asgChanged ? { assignees: Object.keys(w.assignees).length ? w.assignees : deleteField() } : {}),
+            savedByName: account.name, editSeq: int.editSeq + 1, ...stamp(uid),
+          });
+        }
+      })).catch(denied);
+    };
+
+    const submit: LiveScheduleActions['submit'] = async () => {
+      afro();
+      const pending = await Promise.allSettled([...(schedInflight.get(pid) ?? [])]);
+      // 待った保存が失敗していたら依頼しない（保存前の内容が承認の対象になる。Codex P2 2026-11-28）
+      if (pendingSaveFailed(pending)) throw new Error(SCHEDULE_SAVE_FAILED_BEFORE_SUBMIT);
+      await runTransaction(db, async (tx) => {
+        const ps = await tx.get(projRef(pid));
+        const cs = await tx.get(schedRef(pid, 'current'));
+        const is = await tx.get(schedRef(pid, 'internal'));
+        const sum = gate(ps).schedule ?? null;
+        if (!sum || !cs.exists() || !is.exists()) throw new Error('先に予定日を保存してください');
+        if (sum.status !== 'draft') throw new Error(sum.status === 'requested' ? 'すでに承認を依頼しています' : '承認済みです。予定日を変えるときは再計画してください');
+        const rev = sum.revision + 1;
+        if (rev > SCHEDULE_REVISION_MAX) throw new Error(`承認の依頼は${SCHEDULE_REVISION_MAX}回までです`);
+        const rawCur = cs.data() as DocumentData;
+        const cur = scheduleDoc(rawCur);
+        const draft = scheduleInternalDoc(is.data())?.draft;
+        if (!cur || !draft) throw new Error('予定日を保存してから依頼してください');
+        // current の予定日は下書きの写し（schedDraftCopy）。承認の記録はその後の current の写し（schedCopyOk。wbs は読んだまま）
+        tx.update(schedRef(pid, 'current'), {
+          revision: rev, deliveryDate: draft.deliveryDate, releaseDate: draft.releaseDate,
+          ...(draft.buildDue ? { buildDue: draft.buildDue } : rawCur.buildDue !== undefined ? { buildDue: deleteField() } : {}),
+          editSeq: cur.editSeq + 1, ...stamp(uid),
+        });
+        tx.set(schedApprRef(pid, rev, 'submit'), {
+          schemaVersion: 1, kind: 'schedule', action: 'submit', revision: rev, side: 'afro', ...actor(session), at: serverTimestamp(),
+          ...(draft.buildDue ? { buildDue: draft.buildDue } : {}), deliveryDate: draft.deliveryDate, releaseDate: draft.releaseDate,
+          ...(rawCur.wbs !== undefined ? { wbs: rawCur.wbs } : {}),
+        });
+        tx.update(projRef(pid), {
+          'schedule.status': 'requested', 'schedule.revision': rev, 'schedule.requestedAt': serverTimestamp(), 'schedule.releaseDate': draft.releaseDate, ...stamp(uid),
+        });
+      }).catch(denied);
+    };
+
+    const withdraw: LiveScheduleActions['withdraw'] = async (raw) => {
+      afro();
+      const note = reason(raw);
+      await runTransaction(db, async (tx) => {
+        const sum = gate(await tx.get(projRef(pid))).schedule ?? null;
+        if (sum?.status !== 'requested') throw new Error('取り下げられるのは、お客様の承認待ちの間だけです');
+        tx.set(schedApprRef(pid, sum.revision, 'withdraw'), {
+          schemaVersion: 1, kind: 'schedule', action: 'withdraw', revision: sum.revision, side: 'afro', ...actor(session), at: serverTimestamp(), note,
+        });
+        tx.update(projRef(pid), { 'schedule.status': 'draft', ...stamp(uid) });
+      }).catch(denied);
+    };
+
+    const reopenAndSave: LiveScheduleActions['reopenAndSave'] = async (input, rawNote, openedEditSeq) => {
+      afro();
+      const { draft, note: memo } = checkDraft(input);
+      const note = reason(rawNote);
+      await trackSched(pid, runTransaction(db, async (tx) => {
+        const ps = await tx.get(projRef(pid));
+        const is = await tx.get(schedRef(pid, 'internal'));
+        const sum = gate(ps).schedule ?? null;
+        if (sum?.status !== 'approved') throw new Error('再計画できるのは、お客様の承認の後だけです');
+        const before = is.exists() ? scheduleInternalDoc(is.data()) : null;
+        if (!before) throw new Error('スケジュールの記録が見つかりません');
+        if (scheduleConflict({ editSeq: openedEditSeq }, { editSeq: before.editSeq })) throw new ScheduleConflictError(SCHEDULE_CONFLICT_TEXT.save);
+        tx.update(schedRef(pid, 'internal'), { ...internalFields(draft, memo), editSeq: before.editSeq + 1, ...stamp(uid) });
+        tx.set(schedApprRef(pid, sum.revision, 'reopen'), {
+          schemaVersion: 1, kind: 'schedule', action: 'reopen', revision: sum.revision, side: 'afro', ...actor(session), at: serverTimestamp(), note,
+        });
+        tx.update(projRef(pid), { 'schedule.status': 'draft', ...stamp(uid) });
+      })).catch(denied);
+    };
+
+    /** お客様の承認と代理承認の共通部分（L-18: 表示した版で送る。写しは表示した値） */
+    const approveAs = async (shown: ScheduleShown, proxy: { note: string; requestedAt: string | undefined } | null) => {
+      let rev = -1;
+      const otherText = proxy ? 'お客様がすでに承認しています' : 'アフロがすでに代理で承認しています';
+      try {
+        const replayed = await runTransaction(db, async (tx) => {
+          const ps = await tx.get(projRef(pid));
+          const cs = await tx.get(schedRef(pid, 'current'));
+          const sum = gate(ps).schedule ?? null;
+          if (sum?.status === 'approved' && sum.approvalId === scheduleApprovalIdOf(sum.revision) && shown.revision === sum.revision) {
+            // 別タブで同じ版を先に承認した（二重押し）。記録の種類（お客様・代理）が押した側と同じなら成功として扱う
+            const ex = await tx.get(schedApprRef(pid, sum.revision, 'approve'));
+            const replay = scheduleApproveReplay(sum, shown.revision, ex.exists() ? ex.data() : null, !!proxy);
+            if (replay === 'other') throw new Error(otherText);
+            if (replay === 'same') return ex.id;
+          }
+          if (sum?.status !== 'requested') throw new Error('いまは承認できる状態ではありません');
+          rev = sum.revision;
+          if (proxy && !proxyVersionOk(proxy.requestedAt, sum.requestedAt)) {
+            throw new ScheduleConflictError('スケジュールが更新されました。内容を確認し直してから代理で承認してください');
+          }
+          const cur = cs.exists() ? scheduleDoc(cs.data() as DocumentData) : null;
+          if (!cur || cur.revision !== sum.revision || scheduleConflict(shown, { editSeq: cur.editSeq, revision: sum.revision })) {
+            throw new ScheduleConflictError(SCHEDULE_CONFLICT_TEXT.approve);
+          }
+          tx.set(schedApprRef(pid, rev, 'approve'), {
+            schemaVersion: 1, kind: 'schedule', action: 'approve', revision: rev, side: proxy ? 'afro' : 'client', ...actor(session), at: serverTimestamp(),
+            ...(proxy ? { proxy: true, note: proxy.note } : {}),
+            ...(shown.copy ?? cur.copy),
+          });
+          tx.update(projRef(pid), {
+            'schedule.status': 'approved', 'schedule.approvedRevision': rev, 'schedule.approvedAt': serverTimestamp(), 'schedule.approvedBy': uid,
+            'schedule.approvalId': scheduleApprovalIdOf(rev), 'schedule.approvedVia': proxy ? 'proxy' : deleteField(), ...stamp(uid),
+          });
+          return null;
+        });
+        if (replayed) console.warn('schedule approval already done (double press)', { projectId: pid, aid: replayed });
+      } catch (e) {
+        // 二重承認（2 タブ・再送）は Rules が拒否する。同じ種類の記録が既にあれば承認済みとして扱う（無音にしない。§4）
+        if (rev >= 0 && isDenied(e)) {
+          const existing = await getDoc(schedApprRef(pid, rev, 'approve')).catch(() => null);
+          if (existing?.exists()) {
+            if ((existing.data()?.proxy === true) !== !!proxy) throw new Error(otherText);
+            console.warn('schedule approval already exists', { projectId: pid, aid: existing.id });
+            return;
+          }
+        }
+        denied(e);
+      }
+    };
+
+    return {
+      save, saveWbs, submit, withdraw, reopenAndSave,
+      approve: async (shown) => {
+        if (account.role !== 'client') throw new Error('スケジュールの承認はお客様ご本人だけが行えます');
+        await approveAs(shown, null);
+      },
+      proxyApprove: async (shown, raw) => {
+        if (account.role !== 'admin') throw new Error('代理で承認できるのは管理者だけです');
+        const note = cleanProxyNote(raw);
+        const err = validateProxyNote(note);
+        if (err) throw new Error(err);
+        await approveAs(shown, { note, requestedAt: shown.requestedAt });
+      },
+    };
+  }, [session, projectId]);
+}
+
+/* ---------- サイトマップ（projects/{pid}.sitemap・sitemap/internal・sitemapVersions/r{N}・aiDrafts/sitemap・approvals sitemap-r{N}-*。LIVE_SITEMAP_IMPL_PLAN §3・U2） ---------- */
+
+const siteInternalRef = (pid: string) => doc(db, 'projects', pid, 'sitemap', 'internal');
+const siteVersionRef = (pid: string, rev: number) => doc(db, 'projects', pid, 'sitemapVersions', `r${rev}`);
+const siteAiRef = (pid: string) => doc(db, 'projects', pid, 'aiDrafts', 'sitemap');
+const siteApprRef = (pid: string, rev: number, action: 'approve' | 'withdraw' | 'reopen') => doc(db, 'projects', pid, 'approvals', sitemapApprovalIdOf(rev, action));
+
+/** callable の待ち時間（aiDraftPort.ts と同じ理由で関数の timeout より長く） */
+const SITE_CALL_TIMEOUT_MS = 60_000;
+/** 保存をまとめる時間（AC-17: 1 秒以上） */
+const SITEMAP_SAVE_DELAY_MS = 1200;
+
+let siteFunctions: Functions | null = null;
+function siteFns(): Functions {
+  if (!siteFunctions) {
+    siteFunctions = getFunctions(app, FUNCTIONS_REGION);
+    if (EMULATOR) connectFunctionsEmulator(siteFunctions, '127.0.0.1', 5001);
+  }
+  return siteFunctions;
+}
+async function siteCall<O>(name: 'saveSitemapEdits' | 'submitSitemap' | 'requestSitemapDraft', input: Record<string, unknown>): Promise<O> {
+  try {
+    const { data } = await httpsCallable<Record<string, unknown>, O>(siteFns(), name, { timeout: SITE_CALL_TIMEOUT_MS })(input);
+    return data;
+  } catch (e) {
+    throw sitemapCallableError(e);
+  }
+}
+
+export interface LiveSitemapQuery {
+  summary: SitemapSummary | null;
+  /** 管理者・担当だけ（お客様は購読しない＝常に null） */
+  internal: SitemapInternal | null;
+  /** clientVersionToRead の版（依頼中・承認済み → revision、下書きで承認歴あり → approvedRevision）。お客様が読むのはこれだけ（D-4） */
+  version: SitemapVersion | null;
+  /** version が最後に承認された版なら同じ値（下書きに戻った後の表示） */
+  approvedVersion: SitemapVersion | null;
+  /** 管理者・担当だけ */
+  aiDraft: SitemapAiDraft | null;
+  loading: boolean;
+  error: Error | null;
+}
+
+/**
+ * 1 案件のサイトマップ（リアルタイム）。要約は案件文書。
+ * お客様: 版文書 1 つだけ（internal・aiDrafts を購読しない。S-1）。管理者・開発者: internal（要約があるとき）・aiDrafts/sitemap・同じ版文書
+ */
+export function useLiveSitemap(projectId: string | null): LiveSitemapQuery {
+  const client = useLiveData().session.account.role === 'client';
+  const p = useSnapshot<ProjectDoc | null>(projectId ? `p:${projectId}` : null, (next, fail) =>
+    onSnapshot(projRef(projectId!), (s) => next(s.exists() ? projectDoc(s) : null), fail), null);
+  const summary = p.data?.sitemap ?? null;
+  const rev = projectId ? clientVersionToRead(summary) : null;
+  const v = useSnapshot<SitemapVersion | null>(rev !== null ? `smv:${projectId}:${rev}` : null, (next, fail) =>
+    onSnapshot(siteVersionRef(projectId!, rev!), (s) => next(s.exists() ? sitemapVersionDoc(s.data({ serverTimestamps: 'estimate' })) : null), fail), null);
+  const i = useSnapshot<SitemapInternal | null>(projectId && summary && !client ? `smi:${projectId}` : null, (next, fail) =>
+    onSnapshot(siteInternalRef(projectId!), (s) => next(s.exists() ? sitemapInternalDoc(s.data({ serverTimestamps: 'estimate' })) : null), fail), null);
+  const a = useSnapshot<SitemapAiDraft | null>(projectId && !client ? `sma:${projectId}` : null, (next, fail) =>
+    onSnapshot(siteAiRef(projectId!), (s) => next(s.exists() ? sitemapAiDraftOf(s.data()) : null), fail), null);
+  const approvedVersion = v.data && summary?.approvedRevision === v.data.revision ? v.data : null;
+  return useMemo(() => ({
+    summary, internal: i.data, version: v.data, approvedVersion, aiDraft: a.data,
+    loading: p.loading || v.loading || i.loading || a.loading,
+    error: p.error ?? v.error ?? i.error ?? a.error,
+  }), [summary, i.data, v.data, approvedVersion, a.data, p.loading, v.loading, i.loading, a.loading, p.error, v.error, i.error, a.error]);
+}
+
+/** 案件ごとの保存のまとめ（部品をまたいで 1 つ。依頼は同じ案件の待ちを書き切ってから） */
+const siteSavers = createSaverRegistry((pid) => createSitemapSaver({
+  delayMs: SITEMAP_SAVE_DELAY_MS,
+  write: async (v, baseEditSeq) => {
+    const out = await siteCall<{ editSeq?: unknown }>('saveSitemapEdits', sitemapSaveInput(pid, baseEditSeq, v));
+    if (!out || typeof out.editSeq !== 'number') throw new Error('saveSitemapEdits: unexpected result');
+    return out.editSeq;
+  },
+  // 応答が失われた書き込みの確かめ（サーバーから読む。キャッシュの値で「書けていた」と決めない）
+  readServer: async () => {
+    const s = await getDocFromServer(siteInternalRef(pid));
+    const i = s.exists() ? sitemapInternalDoc(s.data()) : null;
+    return i ? { editSeq: i.editSeq, edits: { before: i.before, after: i.after, ...(i.devComment ? { devComment: { text: i.devComment.text } } : {}) } } : null;
+  },
+}));
+const siteSaver = (uid: string, pid: string) => siteSavers.get(uid, pid);
+
+/** 画面のキャンバスが待っている編集（SitemapView の saveDelayMs の間）を保存のまとめへ渡す関数（ログアウトの前に呼ぶ） */
+const siteEditorFlushers = new Set<() => void>();
+export function registerSitemapEditorFlush(fn: () => void): () => void {
+  siteEditorFlushers.add(fn);
+  return () => { siteEditorFlushers.delete(fn); };
+}
+
+/** ログアウトの前: キャンバスの待ち → 全案件の保存のまとめを書き切る（true＝失敗が残っていない。requirements.saveNow と同じ形） */
+export async function flushSitemapSaves(): Promise<boolean> {
+  siteEditorFlushers.forEach((f) => f());
+  const results = await Promise.all(siteSavers.all().map((s) => s.saveNow()));
+  return results.every(Boolean);
+}
+
+const IDLE_SAVE: SitemapSaveStatus = { idle: true, error: null };
+const noopSubscribe = () => () => {};
+const idleSave = () => IDLE_SAVE;
+
+/** 保存の状態（idle でない間、編集画面は internal ではなく手元の値を出す） */
+export function useLiveSitemapSaveStatus(projectId: string | null): SitemapSaveStatus {
+  const uid = useLiveData().session.uid;
+  const s = projectId ? siteSaver(uid, projectId) : null;
+  return useSyncExternalStore(s ? s.subscribe : noopSubscribe, s ? s.status : idleSave, s ? s.status : idleSave);
+}
+
+export interface LiveSitemapActions {
+  /** 手で作成（none → draft。internal は editSeq 0） */
+  createManual: () => Promise<void>;
+  /** 編集の保存（まとめて 1 秒以上後に 1 回。失敗は useLiveSitemapSaveStatus の error）。openedEditSeq は開いた時点の internal.editSeq */
+  save: (edits: SitemapEdits, openedEditSeq: number) => void;
+  /** 待っている保存をすぐ書く */
+  flush: () => Promise<void>;
+  /** お客様へ承認を依頼（待っている保存を書き切り、失敗が残れば止める）。revision は表示中の要約の revision */
+  submit: (openedEditSeq: number, revision: number) => Promise<void>;
+  withdraw: (note: string) => Promise<void>;
+  /** 承認済みを下書きに戻す（理由は必須でお客様にも見える） */
+  reopen: (note: string) => Promise<void>;
+  approve: (shown: SitemapShown) => Promise<void>;
+  proxyApprove: (shown: SitemapShown & { requestedAt: string | undefined }, note: string) => Promise<void>;
+  requestDraft: (o: SitemapDraftOptions) => Promise<{ state: string; requestId: string }>;
+}
+
+/**
+ * サイトマップの操作。中身（作成・保存・依頼・AI）は callable、状態だけの遷移（取り下げ・再計画・承認・代理）は 1 操作＝1 runTransaction（Rules siteProjOk・siteApprOk）。
+ * 失敗の形はスケジュールと同じ（permission-denied → 権限がありません・SitemapConflictError・二重承認は WARN で成功扱い）
+ */
+export function useLiveSitemapActions(projectId: string): LiveSitemapActions {
+  const { session } = useLiveData();
+  return useMemo<LiveSitemapActions>(() => {
+    const { uid, account } = session;
+    const pid = projectId;
+    const afro = () => {
+      if (account.role !== 'admin' && account.role !== 'developer') throw new Error('サイトマップを変更できるのは、担当の開発者と管理者だけです');
+    };
+    const denied = (e: unknown): never => {
+      if (e instanceof SitemapConflictError) throw e;
+      if (isDenied(e)) {
+        console.warn('sitemap write denied', { projectId: pid });
+        throw new Error('権限がありません（担当が変わった・アーカイブされた・ほかの人が先に操作した可能性があります）');
+      }
+      throw e;
+    };
+    const gate = (ps: { exists: () => boolean }): ProjectDoc => {
+      if (!ps.exists()) throw new Error('案件が見つかりません');
+      const p = projectDoc(ps as Parameters<typeof projectDoc>[0]);
+      if (p.archived) throw new Error('アーカイブ中の案件は変更できません');
+      if (p.requirements.status !== 'approved') throw new Error('要件定義書の承認の後にサイトマップを作成できます');
+      return p;
+    };
+    const reason = (raw: string) => {
+      const note = cleanScheduleReason(raw);
+      const err = validateScheduleReason(note);
+      if (err) throw new Error(err);
+      return note;
+    };
+    const saver = siteSaver(session.uid, pid);
+
+    /** 取り下げ（requested → draft）・再計画（approved → draft）。要約の差分は status だけ */
+    const back = async (action: 'withdraw' | 'reopen', raw: string) => {
+      afro();
+      const note = reason(raw);
+      await runTransaction(db, async (tx) => {
+        const sum = gate(await tx.get(projRef(pid))).sitemap ?? null;
+        if (action === 'withdraw' && sum?.status !== 'requested') throw new Error('取り下げられるのは、お客様の承認待ちの間だけです');
+        if (action === 'reopen' && sum?.status !== 'approved') throw new Error('下書きに戻せるのは、お客様の承認の後だけです');
+        tx.set(siteApprRef(pid, sum!.revision, action), {
+          schemaVersion: 1, kind: 'sitemap', action, revision: sum!.revision, side: 'afro', ...actor(session), at: serverTimestamp(), note,
+        });
+        tx.update(projRef(pid), { 'sitemap.status': 'draft', ...stamp(uid) });
+      }).catch(denied);
+    };
+
+    /** お客様の承認と代理承認の共通部分（P-3: 表示した revision・contentHash で送る） */
+    const approveAs = async (shown: SitemapShown, proxy: { note: string; requestedAt: string | undefined } | null) => {
+      let rev = -1;
+      const otherText = proxy ? 'お客様がすでに承認しています' : 'アフロがすでに代理で承認しています';
+      try {
+        const replayed = await runTransaction(db, async (tx) => {
+          const sum = gate(await tx.get(projRef(pid))).sitemap ?? null;
+          if (sum?.status === 'approved' && sum.approvalId === sitemapApprovalIdOf(sum.revision) && shown.revision === sum.revision) {
+            // 別タブで同じ版を先に承認した（二重押し）。記録の種類が押した側と同じなら成功として扱う
+            const ex = await tx.get(siteApprRef(pid, sum.revision, 'approve'));
+            const replay = sitemapApproveReplay(sum, shown.revision, ex.exists() ? ex.data() : null, !!proxy);
+            if (replay === 'other') throw new Error(otherText);
+            if (replay === 'same') return ex.id;
+          }
+          if (sum?.status !== 'requested') throw new Error('いまは承認できる状態ではありません');
+          rev = sum.revision;
+          if (proxy && !proxyVersionOk(proxy.requestedAt, sum.requestedAt)) {
+            throw new SitemapConflictError('サイトマップが更新されました。内容を確認し直してから代理で承認してください');
+          }
+          if (sitemapConflict(shown, sum)) throw new SitemapConflictError(SITEMAP_CONFLICT_TEXT.approve);
+          tx.set(siteApprRef(pid, rev, 'approve'), { ...sitemapApproveRecord(shown, proxy ? { note: proxy.note } : null), ...actor(session), at: serverTimestamp() });
+          tx.update(projRef(pid), {
+            'sitemap.status': 'approved', 'sitemap.approvedRevision': rev, 'sitemap.approvedAt': serverTimestamp(), 'sitemap.approvedBy': uid,
+            'sitemap.approvalId': sitemapApprovalIdOf(rev), 'sitemap.approvedVia': proxy ? 'proxy' : deleteField(), ...stamp(uid),
+          });
+          return null;
+        });
+        if (replayed) console.warn('sitemap approval already done (double press)', { projectId: pid, aid: replayed });
+      } catch (e) {
+        // 二重承認（2 タブ・再送）は Rules が拒否する。同じ種類の記録が既にあれば承認済みとして扱う（無音にしない）
+        if (rev >= 0 && isDenied(e)) {
+          const existing = await getDoc(siteApprRef(pid, rev, 'approve')).catch(() => null);
+          if (existing?.exists()) {
+            if ((existing.data()?.proxy === true) !== !!proxy) throw new Error(otherText);
+            console.warn('sitemap approval already exists', { projectId: pid, aid: existing.id });
+            return;
+          }
+        }
+        denied(e);
+      }
+    };
+
+    return {
+      createManual: async () => {
+        afro();
+        await siteCall('saveSitemapEdits', { projectId: pid, op: 'createManual' });
+        saver.reset();
+      },
+      save: (edits, openedEditSeq) => {
+        afro();
+        saver.push(edits, openedEditSeq);
+      },
+      flush: () => saver.flush(),
+      submit: async (openedEditSeq, revision) => {
+        afro();
+        const baseEditSeq = await saver.beforeSubmit(openedEditSeq);
+        try {
+          await siteCall('submitSitemap', { projectId: pid, baseEditSeq, expectRevision: revision });
+        } catch (e) {
+          if (e instanceof SitemapConflictError) saver.reset();
+          throw e;
+        }
+      },
+      withdraw: (raw) => back('withdraw', raw),
+      reopen: (raw) => back('reopen', raw),
+      approve: async (shown) => {
+        if (account.role !== 'client') throw new Error('サイトマップの承認はお客様ご本人だけが行えます');
+        await approveAs(shown, null);
+      },
+      proxyApprove: async (shown, raw) => {
+        if (account.role !== 'admin') throw new Error('代理で承認できるのは管理者だけです');
+        const note = cleanProxyNote(raw);
+        const err = validateProxyNote(note);
+        if (err) throw new Error(err);
+        await approveAs(shown, { note, requestedAt: shown.requestedAt });
+      },
+      requestDraft: async (o) => {
+        afro();
+        const out = await siteCall<{ state: string; requestId: string }>('requestSitemapDraft', sitemapDraftRequestInput(pid, crypto.randomUUID(), o));
+        // AI が internal を置き換える（discardEdits）ので、手元の基準を戻す
+        if (o.discardEdits) saver.reset();
+        return out;
+      },
+    };
+  }, [session, projectId]);
+}
+
+/* ---------- デザイン（projects/{pid}.design・design/requirements・design/internal・designVersions/r{N}・aiDrafts/design。LIVE_DESIGN_IMPL_PLAN §3・U2） ---------- */
+// （r3）デザインの書き込みはすべて callable（saveDesignAnswers・submitDesign・transitionDesign・requestDesignCopy）。この区間では Firestore へ書かない
+// （tests/unit/liveDesign.test.mjs がこの区間の Firestore の書き込み API の呼び出しが 0 件であることを確かめる）
+
+const designReqRef = (pid: string) => doc(db, 'projects', pid, 'design', 'requirements');
+const designInternalRef = (pid: string) => doc(db, 'projects', pid, 'design', 'internal');
+const designVersionRef = (pid: string, rev: number) => doc(db, 'projects', pid, 'designVersions', `r${rev}`);
+const designAiRef = (pid: string) => doc(db, 'projects', pid, 'aiDrafts', 'design');
+
+/** 回答の保存をまとめる時間（ヒアリングの回答 ANSWER_DEBOUNCE_MS と同じ） */
+const DESIGN_SAVE_DELAY_MS = 1200;
+
+type DesignCallableName = 'saveDesignAnswers' | 'submitDesign' | 'transitionDesign' | 'requestDesignCopy';
+async function designCall<O>(name: DesignCallableName, input: Record<string, unknown>, op: 'save' | 'approve' | 'submit'): Promise<O> {
+  try {
+    const { data } = await httpsCallable<Record<string, unknown>, O>(siteFns(), name, { timeout: SITE_CALL_TIMEOUT_MS })(input);
+    return data;
+  } catch (e) {
+    throw designCallableError(e, op);
+  }
+}
+
+export interface LiveDesignQuery {
+  summary: DesignSummary | null;
+  /** 同じ案件文書のサイトマップの要約（AC-15・AC-16 の判定。追加の Read なし） */
+  sitemap: SitemapSummary | null;
+  /** 管理者・担当だけ（お客様は購読しない＝常に null。DS-1） */
+  requirements: DesignRequirements | null;
+  internal: DesignInternal | null;
+  aiDraft: DesignAiDraft | null;
+  /** designVersionToRead の版（依頼中・承認済み → revision、下書きで承認歴あり → approvedRevision）。お客様が読むのはこれだけ */
+  version: DesignVersion | null;
+  /** version が最後に承認された版なら同じ値 */
+  approvedVersion: DesignVersion | null;
+  /** 管理者・担当だけ: 承認済みのサイトマップの版（下書きの見本を designContextFrom で組む材料） */
+  sitemapVersion: SitemapVersion | null;
+  loading: boolean;
+  error: Error | null;
+}
+
+/**
+ * 1 案件のトップデザイン（リアルタイム）。要約は案件文書。
+ * お客様: 版文書 1 つだけ（requirements・internal・aiDrafts を購読しない＝DS-1）。管理者・開発者: requirements・internal・aiDrafts/design・同じ版文書・承認済みのサイトマップの版
+ */
+export function useLiveDesign(projectId: string | null): LiveDesignQuery {
+  const client = useLiveData().session.account.role === 'client';
+  const p = useSnapshot<ProjectDoc | null>(projectId ? `p:${projectId}` : null, (next, fail) =>
+    onSnapshot(projRef(projectId!), (s) => next(s.exists() ? projectDoc(s) : null), fail), null);
+  const summary = p.data?.design ?? null;
+  const sitemap = p.data?.sitemap ?? null;
+  const rev = projectId ? designVersionToRead(summary) : null;
+  const v = useSnapshot<DesignVersion | null>(rev !== null ? `dsv:${projectId}:${rev}` : null, (next, fail) =>
+    onSnapshot(designVersionRef(projectId!, rev!), (s) => next(s.exists() ? designVersionDoc(s.data({ serverTimestamps: 'estimate' })) : null), fail), null);
+  const afro = !!projectId && !client;
+  const r = useSnapshot<DesignRequirements | null>(afro ? `dsr:${projectId}` : null, (next, fail) =>
+    onSnapshot(designReqRef(projectId!), (s) => next(designRequirementsDoc(s.exists() ? s.data({ serverTimestamps: 'estimate' }) : null)), fail), null);
+  const i = useSnapshot<DesignInternal | null>(afro ? `dsi:${projectId}` : null, (next, fail) =>
+    onSnapshot(designInternalRef(projectId!), (s) => next(s.exists() ? designInternalDoc(s.data({ serverTimestamps: 'estimate' })) : null), fail), null);
+  const a = useSnapshot<DesignAiDraft | null>(afro ? `dsa:${projectId}` : null, (next, fail) =>
+    onSnapshot(designAiRef(projectId!), (s) => next(s.exists() ? designAiDraftOf(s.data()) : null), fail), null);
+  const smRev = afro && sitemap?.status === 'approved' ? sitemap.approvedRevision ?? null : null;
+  const sv = useSnapshot<SitemapVersion | null>(smRev !== null ? `dssv:${projectId}:${smRev}` : null, (next, fail) =>
+    onSnapshot(siteVersionRef(projectId!, smRev!), (s) => next(s.exists() ? sitemapVersionDoc(s.data({ serverTimestamps: 'estimate' })) : null), fail), null);
+  const approvedVersion = v.data && summary?.approvedRevision === v.data.revision ? v.data : null;
+  return useMemo(() => ({
+    summary, sitemap, requirements: r.data, internal: i.data, aiDraft: a.data, version: v.data, approvedVersion, sitemapVersion: sv.data,
+    loading: p.loading || v.loading || r.loading || i.loading || a.loading || sv.loading,
+    error: p.error ?? v.error ?? r.error ?? i.error ?? a.error ?? sv.error,
+  }), [summary, sitemap, r.data, i.data, a.data, v.data, approvedVersion, sv.data, p.loading, v.loading, r.loading, i.loading, a.loading, sv.loading,
+    p.error, v.error, r.error, i.error, a.error, sv.error]);
+}
+
+/**
+ * 1 案件のデザイン要件定義の回答だけ（案件詳細の「次に必要な作業」用。QA O-1）。enabled のときだけ 1 件を購読する（サイトマップ承認後の未依頼・下書きの間だけ）。
+ * お客様は購読しない（DS-1）
+ */
+export function useLiveDesignRequirements(projectId: string | null, enabled: boolean): { data: DesignRequirements | null; loading: boolean } {
+  const client = useLiveData().session.account.role === 'client';
+  const on = !!projectId && enabled && !client;
+  const r = useSnapshot<DesignRequirements | null>(on ? `dsr:${projectId}` : null, (next, fail) =>
+    onSnapshot(designReqRef(projectId!), (s) => next(designRequirementsDoc(s.exists() ? s.data({ serverTimestamps: 'estimate' }) : null)), fail), null);
+  return { data: r.data, loading: r.loading };
+}
+
+/** 案件ごとの回答の保存のまとめ（部品をまたいで 1 つ。依頼は同じ案件の待ちを書き切ってから。ログアウトで clear） */
+const designSavers = createSaverRegistry((pid) => createDesignAnswersSaver({
+  delayMs: DESIGN_SAVE_DELAY_MS,
+  write: async (answers, baseEditSeq) => {
+    const out = await designCall<{ editSeq?: unknown }>('saveDesignAnswers', { projectId: pid, baseEditSeq, answers }, 'save');
+    if (!out || typeof out.editSeq !== 'number') throw new Error('saveDesignAnswers: unexpected result');
+    return out.editSeq;
+  },
+  // 応答が失われた書き込みの確かめ（サーバーから読む。キャッシュの値で「書けていた」と決めない）
+  readServer: async () => {
+    const s = await getDocFromServer(designReqRef(pid));
+    const d = designRequirementsDoc(s.exists() ? s.data() : null);
+    return { editSeq: d.editSeq, answers: d.answers };
+  },
+}));
+
+/**
+ * ログアウトの前: 全案件の回答の保存のまとめを書き切る（true＝失敗も検査で送らなかった入力も残っていない。回帰 11・穴 7・CX-F3）。
+ * 入力欄（AnswerInput）は打鍵ごとに onChange するので、画面側の待ちは無い（CR-1: 入力欄の待ちの登録は置かない）
+ */
+export async function flushDesignSaves(): Promise<boolean> {
+  const results = await Promise.all(designSavers.all().map((s) => s.saveNow()));
+  return results.every(Boolean);
+}
+
+const IDLE_DESIGN_SAVE: DesignSaveStatus = { idle: true, error: null };
+const idleDesignSave = () => IDLE_DESIGN_SAVE;
+
+/** 回答の保存の状態（idle でない間、入力画面は requirements ではなく手元の値を出す） */
+export function useLiveDesignSaveStatus(projectId: string | null): DesignSaveStatus {
+  const uid = useLiveData().session.uid;
+  const s = projectId ? designSavers.get(uid, projectId) : null;
+  return useSyncExternalStore(s ? s.subscribe : noopSubscribe, s ? s.status : idleDesignSave, s ? s.status : idleDesignSave);
+}
+
+export interface LiveDesignActions {
+  /**
+   * 回答の保存（まとめて 1.2 秒後に 1 回・answers は丸ごと置換）。openedEditSeq は開いた時点の requirements.editSeq。
+   * 送る前に正規化（CRLF→LF・TAB→空白・制御文字を除く）と検査。不正なら送らず理由の文言を返す（null＝預けた）
+   */
+  saveAnswers: (answers: Record<string, unknown>, openedEditSeq: number) => string | null;
+  /** 検査で送らなかった入力を手放す（入力画面を離れたとき。手元の値が無くなるのでログアウトを止めない） */
+  dropRejected: () => void;
+  flush: () => Promise<void>;
+  /** お客様へ承認を依頼（待っている保存を書き切り、失敗が残れば止める） */
+  submit: (a: DesignSubmitArgs) => Promise<{ revision: number; contentHash: string }>;
+  /** 承認の依頼を取り下げる。shownRevision は確認ダイアログを開いた時点の要約の revision（CX-F2） */
+  withdraw: (note: string, shownRevision: number) => Promise<void>;
+  /** 承認済みを下書きに戻す（理由は必須でお客様にも見える。shownRevision は withdraw と同じ） */
+  reopen: (note: string, shownRevision: number) => Promise<void>;
+  /** お客様の承認（表示した revision・contentHash・variant で送る＝AC-09） */
+  approve: (shown: DesignShown) => Promise<void>;
+  proxyApprove: (shown: DesignShown, note: string) => Promise<void>;
+  requestCopy: (o: DesignCopyOptions) => Promise<{ state: string; requestId: string }>;
+}
+
+/**
+ * トップデザインの操作。（r3）すべて callable（saveAnswers → saveDesignAnswers／withdraw・reopen・approve・proxyApprove → transitionDesign）。
+ * 失敗の形はサイトマップと同じ（aborted → DesignConflictError・duplicate:true は WARN で成功扱い）。ここの検査は先回りの表示だけで、正はサーバー
+ */
+export function useLiveDesignActions(projectId: string): LiveDesignActions {
+  const { session } = useLiveData();
+  return useMemo<LiveDesignActions>(() => {
+    const { account } = session;
+    const pid = projectId;
+    const afro = () => {
+      if (account.role !== 'admin' && account.role !== 'developer') throw new Error('トップデザインを変更できるのは、担当の開発者と管理者だけです');
+    };
+    const saver = designSavers.get(session.uid, pid);
+    const transition = async (action: 'withdraw' | 'reopen' | 'approve' | 'proxyApprove', input: Record<string, unknown>) => {
+      const out = await designCall<unknown>('transitionDesign', { ...input, projectId: pid, action }, action === 'approve' || action === 'proxyApprove' ? 'approve' : 'submit');
+      return designTransitionResult(out, { projectId: pid, action });
+    };
+    /** 取り下げ・やり直し: 表示した revision で送る（今の要約と違えば送らない。再送はサーバーが duplicate で返す。照合の正はサーバー） */
+    const back = async (action: 'withdraw' | 'reopen', raw: string, shownRevision: number) => {
+      afro();
+      const n = designReasonNote(raw);
+      if ('error' in n) throw new Error(n.error);
+      const ps = await getDoc(projRef(pid));
+      designBackPlan(action, ps.exists() ? projectDoc(ps).design ?? null : null, shownRevision);
+      await transition(action, { revision: shownRevision, note: n.note });
+    };
+    /** 承認の前の先回り（表示した版が今の要約と同じか・サイトマップの前提。AC-09・AC-15）。二重押しはサーバーが duplicate で返す */
+    const approveAs = async (shown: DesignShown, proxyNote: string | null) => {
+      const ps = await getDoc(projRef(pid));
+      if (!ps.exists()) throw new Error('案件が見つかりません');
+      const p = projectDoc(ps);
+      const sum = p.design ?? null;
+      const replay = sum?.status === 'approved' && sum.approvedRevision === shown.revision && sum.contentHash === shown.contentHash;
+      if (!replay) {
+        const block = designApproveBlock(sum, p.sitemap ?? null);
+        if (block) throw new Error(block);
+        if (designConflict(shown, sum)) throw new DesignConflictError(DESIGN_CONFLICT_TEXT.approve);
+      }
+      const input = designApproveInput(pid, shown, proxyNote);
+      await transition(input.action, input);
+    };
+    return {
+      saveAnswers: (answers, openedEditSeq) => {
+        afro();
+        const r = designAnswersForSave(answers);
+        if (!r.ok) {
+          const reason = `内容を確認してください（${r.count}件）`;
+          saver.reject(reason);
+          return reason;
+        }
+        saver.push(r.answers, openedEditSeq);
+        return null;
+      },
+      dropRejected: () => { if (saver.rejected() !== null) saver.reject(null); },
+      flush: async () => {
+        await saver.flush();
+      },
+      submit: async (a) => {
+        afro();
+        const base = await saver.beforeSubmit(a.baseAnswersSeq);
+        try {
+          const out = await designCall<{ revision?: unknown; contentHash?: unknown }>('submitDesign', designSubmitInput(pid, a, base), 'submit');
+          if (!out || typeof out.revision !== 'number' || typeof out.contentHash !== 'string') throw new Error('submitDesign: unexpected result');
+          return { revision: out.revision, contentHash: out.contentHash };
+        } catch (e) {
+          if (e instanceof DesignConflictError) saver.reset();
+          throw e;
+        }
+      },
+      withdraw: (raw, shownRevision) => back('withdraw', raw, shownRevision),
+      reopen: (raw, shownRevision) => back('reopen', raw, shownRevision),
+      approve: async (shown) => {
+        if (account.role !== 'client') throw new Error('トップデザインの承認はお客様ご本人だけが行えます');
+        await approveAs(shown, null);
+      },
+      proxyApprove: async (shown, raw) => {
+        if (account.role !== 'admin') throw new Error('代理で承認できるのは管理者だけです');
+        const n = designProxyNote(raw);
+        if ('error' in n) throw new Error(n.error);
+        await approveAs(shown, n.note);
+      },
+      requestCopy: async (o) => {
+        afro();
+        // AI は回答の editSeq を前提にするので、待っている回答を先に書き切る
+        await saver.flush();
+        return designCall<{ state: string; requestId: string }>('requestDesignCopy', designCopyRequestInput(pid, crypto.randomUUID(), o), 'submit');
+      },
+    };
+  }, [session, projectId]);
+}
+
+/* ---------- デザイン ここまで ---------- */
 
 const EMPTY_REQ: ReqDoc | null = null;
 
@@ -141,8 +1127,11 @@ function planAnswer(questionId: string, value: AnswerValue): Plan {
   return validateAnswer(q, value, false) ? { kind: 'hold' } : { kind: 'write', value };
 }
 
-/** 承認の記録を作る人（Rules の actorOk: uid・token のメール・accounts の名前） */
-const actor = (s: LiveSession) => ({ actorUid: s.uid, actorName: s.account.name, actorEmail: s.email });
+/**
+ * 承認の記録を作る人（Rules の actorOk: uid・token のメール・accounts の名前）。
+ * actorRole はいまの役割（Rules: あれば roleOf と一致。admin の文書では必須。ADMIN_FULL_RIGHTS_PLAN §2・§7-3）
+ */
+const actor = (s: LiveSession) => ({ actorUid: s.uid, actorName: s.account.name, actorEmail: s.email, actorRole: s.account.role });
 
 export function useLiveRepositoriesImpl(): Repositories {
   const data = useLiveData();
@@ -313,7 +1302,19 @@ export function useLiveRepositoriesImpl(): Repositories {
               // lease 切れの running は止まったもの（承認依頼のボタンの判定 approvalBlock と同じ isJobRunning）
               if (isJobRunning(deepIso(ai) as AiDraftDoc, Date.now())) throw new Error('AI 下書きの生成が終わってから依頼してください');
               // Rules（proposalV2Ok）はマップの等式で比べる: 値を変えずに写す（flags は写さない）
-              proposal = proposalV2FromDraft(ai.generated as DocumentData, ai.edited as DocumentData);
+              if ((ai.generated as DocumentData).version === 3) {
+                // 提出前に必須の章（01・02・19・21）の未確定は画面と同じ関数で止める。境界はサーバー: saveAiDraftEdits が保存のたびに
+                // 共有の reqDocRequiredOk で submitReady を書き、Rules（proposalV3Ok）が submitReady.requiredOk を提出の条件にする（U3）
+                const e3 = ai.edited as AiEditableV3;
+                const tv = String((ai.generated as DocumentData).template?.version ?? '');
+                const block = e3?.doc ? reqDocSubmitBlock(e3, tv) : { kind: 'catalog-missing' as const, version: '' };
+                if (block) throw new Error(submitBlockText(block));
+                const sr = ai.submitReady as { requiredOk?: unknown; templateVersion?: unknown } | undefined;
+                if (!sr || sr.requiredOk !== true || sr.templateVersion !== tv) throw new Error(REQ_DOC_COPY.requiredNotSaved);
+                proposal = proposalV3FromDraft(ai.generated as DocumentData, ai.edited as DocumentData);
+              } else {
+                proposal = proposalV2FromDraft(ai.generated as DocumentData, ai.edited as DocumentData);
+              }
             } else {
               proposal = proposalForSave(buildProposal(answers, Array.isArray(comp) ? comp : []));
             }
@@ -358,10 +1359,20 @@ export function useLiveRepositoriesImpl(): Repositories {
       approvals: {
         useHistory: (projectId) => useSnapshot<ApprovalLog[]>(projectId ? `a:${projectId}` : null, (next, fail) =>
           onSnapshot(query(collection(db, 'projects', projectId, 'approvals'), orderBy('at', 'desc'), limit(LIST_LIMIT)),
-            (s) => next(s.docs.map((d) => toApprovalLog(projectId, d))), fail), NO_LOGS),
+            (s) => next(toApprovalLogs(projectId, s.docs)), fail), NO_LOGS),
         approveRequirements: async (projectId, by) => {
-          // live の承認はお客様本人だけ（§25-2・§7.3。代理承認は作らない）
-          if (by !== 'client' || session.account.role !== 'client') throw new Error('要件定義書の承認はお客様ご本人だけが行えます');
+          // 承認はお客様本人（by='client'）か、管理者の代理（by={ proxyNote }。2026-11-26 ADMIN_FULL_RIGHTS_PLAN L-2・§2）だけ。開発者は承認しない
+          const role = session.account.role;
+          const proxy = typeof by === 'object' && by !== null;
+          if (proxy ? role !== 'admin' : by !== 'client' || role !== 'client') {
+            throw new Error(proxy ? '代理で承認できるのは管理者だけです' : '要件定義書の承認はお客様ご本人だけが行えます');
+          }
+          // 理由は送る前に Rules が拒否する文字を除いて検査する（§7-2）
+          const note = proxy ? cleanProxyNote(by.proxyNote) : '';
+          if (proxy) {
+            const err = validateProxyNote(note);
+            if (err) throw new Error(err);
+          }
           let rev = -1;
           try {
             await runTransaction(db, async (tx) => {
@@ -370,16 +1381,22 @@ export function useLiveRepositoriesImpl(): Repositories {
               const p = projectDoc(ps);
               rev = p.requirements.revision;
               if (p.requirements.status !== 'analyzed') throw new Error('いまは承認できる状態ではありません');
+              // 代理: 確認した版のままか（ダイアログを開いた後に差し戻し・再提出されていたら承認しない）
+              if (proxy && !proxyVersionOk(by.expectedAnalyzedAt, p.requirements.analyzedAt)) {
+                throw new Error('要件定義書が更新されました。内容を確認し直してから代理で承認してください');
+              }
               const ref = apprRef(projectId, rev, 'approve');
               const rs = await tx.get(reqRef(projectId));
               const raw = (rs.data() ?? {}) as DocumentData;
+              // 代理: side は 'afro'（本人の行動と数えない）・proxy・note・actorRole 'admin'。requirements に approvedVia:'proxy'（本人の承認は項目なし）
               tx.set(ref, {
-                schemaVersion: 1, kind: 'requirements', action: 'approve', revision: rev, side: 'client', ...actor(session), at: serverTimestamp(),
+                schemaVersion: 1, kind: 'requirements', action: 'approve', revision: rev, side: proxy ? 'afro' : 'client', ...actor(session), at: serverTimestamp(),
+                ...(proxy ? { proxy: true, note } : {}),
                 answers: raw.answers ?? {}, ...(raw.proposal ? { proposal: raw.proposal } : {}),
               });
               tx.update(projRef(projectId), {
                 'requirements.status': 'approved', 'requirements.approvedAt': serverTimestamp(), 'requirements.approvedBy': uid,
-                'requirements.approvalId': ref.id, ...stamp(uid),
+                'requirements.approvalId': ref.id, ...(proxy ? { 'requirements.approvedVia': 'proxy' } : {}), ...stamp(uid),
               });
             });
           } catch (e) {
@@ -387,6 +1404,10 @@ export function useLiveRepositoriesImpl(): Repositories {
             if (rev >= 0 && String((e as { code?: string }).code ?? '').endsWith('permission-denied')) {
               const existing = await getDoc(apprRef(projectId, rev, 'approve')).catch(() => null);
               if (existing?.exists()) {
+                // 同じ操作の二重送信だけ成功扱い。お客様の承認と代理承認がぶつかったときは、事実と違う「承認しました」を出さない（code review Minor 2026-11-26）
+                if ((existing.data()?.proxy === true) !== proxy) {
+                  throw new Error(proxy ? 'お客様がすでに承認しています' : 'アフロがすでに代理で承認しています');
+                }
                 console.warn('approval already exists', { projectId, aid: existing.id });
                 return;
               }

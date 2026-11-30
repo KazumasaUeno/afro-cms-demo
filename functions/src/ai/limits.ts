@@ -50,3 +50,106 @@ export const SITE_CHECK_THRESHOLDS = {
   pageMaxBytes: 1_000_000,
   responseMaxMs: 1_500,
 } as const;
+
+/**
+ * 出力トークンの上限（max_tokens）を提案の版ごとに（REQUIREMENTS_DOC_TEMPLATE.md §4.2）。
+ * v2 は DEFAULT_AI_CONFIG.maxTokens と同じ 12,000（変えない）。v3 はひな型の項目の文が増えるので 24,000（設計の最悪の見込み）。
+ * 上げ下げは費用の上限に効く（1 回の最悪 = 出力 24,000 × 出力単価。pricing.json）。変更はユーザー確認
+ */
+export const AI_MAX_TOKENS = {
+  v2: 12_000,
+  v3: 24_000,
+  /** サイトマップの AI 下書き（LIVE_SITEMAP_AI.md §5・IMPL_PLAN P-9。最悪 1 回 約 $0.12。評価（L-5）の p99 で見直す。上げるならユーザー確認） */
+  sitemap: 8_000,
+  /** デザインの AI 文言（LIVE_DESIGN_AI.md §2・§5。最悪 1 回 約 $0.088。評価（§6）の p99 が 5,000 を超えたら見直しを提案。上げるならユーザー確認） */
+  design: 6_000,
+} as const;
+
+/**
+ * サイトマップの AI 下書きの回数の上限（ユーザー決定 OQ-N3 2026-11-28）: 案件 5/日・20/月・利用者 10/日は要件定義書と**別枠**（値は同じ）。
+ * 全体 200 回/月は AI_QUOTA.globalPerMonth を**共用**（aiUsage.count。ここには持たない）
+ */
+export const AI_QUOTA_SITEMAP = {
+  projectPerDay: 5,
+  projectPerMonth: 20,
+  userPerDay: 10,
+} as const;
+
+/**
+ * デザインの AI 文言の回数の上限（LIVE_DESIGN_IMPL_PLAN §4 U-F2・DS-18）: 案件 5/日・20/月・利用者 10/日は要件定義書・サイトマップと**別枠**（値は同じ）。
+ * 全体 200 回/月は AI_QUOTA.globalPerMonth を**共用**（aiUsage.count。ここには持たない）
+ */
+export const AI_QUOTA_DESIGN = {
+  projectPerDay: 5,
+  projectPerMonth: 20,
+  userPerDay: 10,
+} as const;
+
+/** サイトマップの AI へ送る量と出力の上限（LIVE_SITEMAP_AI.md §1.1・§3.2 [TARGET]。ページ数は SITEMAP_LIMITS.aiPages と同じ 30） */
+export const SITEMAP_AI_LIMITS = {
+  /** 改善後のページ（トップを含む） */
+  afterPages: 30,
+  /** 要件定義書から送る文字の合計 */
+  requirementsChars: 8_000,
+  /** 回答 1 問あたりの文字 */
+  answerChars: 1_000,
+  /** 現行サイトのナビ（件） */
+  navItems: 50,
+  summary: 300,
+  reason: 140,
+  issue: 140,
+  openQuestions: 5,
+  openQuestion: 200,
+} as const;
+
+/**
+ * デザインの AI 文言へ送る量と出力の欄の上限（LIVE_DESIGN_AI.md §1.1・§3.2 [TARGET]・[ASSUMPTION] ui-ux-designer の確定で差し替え）。
+ * 長さはすべて UTF-16 単位（cutUnits）。ページ数・ページ名・理由はサイトマップの上限と同じ
+ */
+export const DESIGN_AI_LIMITS = {
+  /** 入力: 要件定義書から送る文字の合計・回答 1 問・サイトマップのページ数・ページ名・理由 */
+  requirementsChars: 4_000,
+  answerChars: 600,
+  sitemapPages: 30,
+  label: 24,
+  reason: 140,
+  siteName: 60,
+  industry: 60,
+  /** 出力（§3.2） */
+  eyebrow: 32,
+  headlineLine: 16,
+  headlineLines: 3,
+  sub: 90,
+  cta: 14,
+  displayWord: 10,
+  strip: 60,
+  highlightTitle: 12,
+  highlightText: 60,
+  itemNote: 24,
+  pageLead: 70,
+  blockTitle: 16,
+  blockText: 70,
+  /** 欄の数（slots の上限） */
+  highlights: 3,
+  items: 3,
+  blocks: 3,
+  /** 規則の値で補った欄がこの割合を超えたら schema の失敗（§3.3 ④ [TARGET]） */
+  maxRuleFillRatio: 0.5,
+} as const;
+
+/**
+ * AI 下書きの生出力の期限削除（purgeAiDraftOutputs。docs/design/AI_DRAFT_PURGE.md §6 [TARGET]・S-5。実測で見直す）。
+ * 毎日 03:30 JST・1 回 100 件 × 10 ページ（残りは翌日。超えたら WARN）・書き込みの並列 10・Scheduler の再試行は 1 回（翌日の実行が本当の再試行）
+ */
+export const AI_PURGE = {
+  schedule: '30 3 * * *',
+  timeZone: 'Asia/Tokyo',
+  pageSize: 100,
+  maxPages: 10,
+  concurrency: 10,
+  memory: '256MiB',
+  timeoutSeconds: 300,
+  maxInstances: 1,
+  retryCount: 1,
+  minBackoffSeconds: 600,
+} as const;

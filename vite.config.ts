@@ -57,6 +57,28 @@ function liveHtml(emulator: boolean, build: boolean, projectId: string): Plugin 
   };
 }
 
+/**
+ * live のビルドに、焼き込んだ AI フラグを dist-live/build-meta.json として残す（deploy:firebase が送る前に .env.live.local と突き合わせる）。
+ * loadEnv は vite がバンドルへ入れるのと同じ解決（シェルの環境変数・.env・.env.local・.env.live・.env.live.local）。値は parseAiFlagMode と同じ判定
+ */
+function buildMeta(mode: string): Plugin {
+  return {
+    name: 'afro-build-meta',
+    apply: 'build',
+    generateBundle() {
+      const raw = loadEnv(mode, process.cwd(), 'VITE_').VITE_FEATURE_AI_REQUIREMENTS;
+      const aiFlag = raw === 'internal' || raw === 'on' ? raw : 'off';
+      // サイトマップの AI 画面（LIVE_SITEMAP_IMPL_PLAN U-F2。同じ判定）
+      const rawSitemap = loadEnv(mode, process.cwd(), 'VITE_').VITE_FEATURE_AI_SITEMAP;
+      const aiSitemapFlag = rawSitemap === 'internal' || rawSitemap === 'on' ? rawSitemap : 'off';
+      // デザインの AI 文言の画面（LIVE_DESIGN_IMPL_PLAN U-F2。同じ判定）
+      const rawDesign = loadEnv(mode, process.cwd(), 'VITE_').VITE_FEATURE_AI_DESIGN;
+      const aiDesignFlag = rawDesign === 'internal' || rawDesign === 'on' ? rawDesign : 'off';
+      this.emitFile({ type: 'asset', fileName: 'build-meta.json', source: JSON.stringify({ mode, aiFlag, aiSitemapFlag, aiDesignFlag }) });
+    },
+  };
+}
+
 export default defineConfig(({ mode, command }) => {
   const live = LIVE_MODES.includes(mode);
   const emulator = mode === 'emulator';
@@ -77,14 +99,16 @@ export default defineConfig(({ mode, command }) => {
   return {
     // GitHub Pages 用のビルドだけサブパスにする（.github/workflows/pages.yml が VITE_BASE を渡す）
     base: process.env.VITE_BASE ?? '/',
-    plugins: [react(), ...(live ? [liveHtml(emulator, command === 'build', projectId)] : [])],
+    plugins: [react(), ...(live ? [liveHtml(emulator, command === 'build', projectId)] : []), ...(mode === 'live' ? [buildMeta(mode)] : [])],
     resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
     // ビルド時定数（文字列で置き換える）。demo では `'demo' === 'live'` が偽になり、live の import ごと落ちる
     define: {
       'import.meta.env.VITE_DATA_MODE': JSON.stringify(live ? 'live' : 'demo'),
       'import.meta.env.VITE_FIREBASE_EMULATOR': JSON.stringify(emulator ? '1' : '0'),
     },
-    server: { port: 5180 },
+    // fs.deny は既定を置き換えるので、vite 8.3 の既定（node_modules/vite の @default）を全部並べてから足す。
+    // .emulator-login.local（エミュレータのログイン情報。.gitignore 済み）を dev サーバーから配らない（review 2026-11-26 Minor）
+    server: { port: 5180, fs: { deny: ['.env', '.env.*', '*.{crt,pem,key,p12,pfx,cer,der}', '.npmrc', '.yarnrc.yml', '**/.git/**', '.emulator-login.local'] } },
     // 共有用（npm run share）: Cloudflare の一時トンネル経由のアクセスだけを許可する
     preview: { port: 4173, allowedHosts: ['.trycloudflare.com'] },
     build: {

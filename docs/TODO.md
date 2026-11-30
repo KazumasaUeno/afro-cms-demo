@@ -2,12 +2,29 @@
 
 > 未完了の作業と、既知の制限。終わったら行を消す（経緯は `docs/CHANGELOG.md`）。
 
+- [ ] **デザインの代理承認の履歴・CSV に選んだ案の名前が出ない**（セキュリティ監査 LOW-1・DS-11。2026-11-29 持ち越し）: `src/live/model.ts` approvalLogFrom と `approvalCsv.ts` に design の variant 名を足す
+- [ ] **サイトマップの保存: 応答消失の照合後の再書き込みも応答が消えると誤競合**（Codex R003 not_fixed・LOW 受容 2026-11-28。src/live/sitemap.ts:414。データは壊れない・まれ）。uncertain を再書き込みの失敗時にも記録する
+- [ ] **AddPageDialog の MUI out-of-range 警告 9 件**（QA O-5・P3。AddPageDialog.tsx:30/35）
+- [ ] **エミュレータの seed `reqdoc-v3-draft` の edited がサーバーの検証に通らない**（2026-11-28 reqdoc 修正の確認で判明。`points[1].evidence`）: 編集の保存がエミュレータで必ず拒否されるので、保存→再読み込みの確認ができない。seed を検証に合わせて直す（qa-engineer）。あわせて「?project= の URL で白い画面」（2026-11-27 本番）は再現せず UNVERIFIED（docs/reviews/2026-11-28-reqdoc-edit-freeze.md）
 - [ ] **AI による改善提案＋現行サイト診断の設計案**（2026-11-20、未承認）: `docs/design/AI_REQUIREMENTS.md`。レビュー反映済み（改訂 1）→ ユーザー判断（同 §9 Q-1〜Q-7）→ 実装計画。それまで live の「サイトスコア（AI 推定）」は実測ではない（同 §0・Q-6）。`aiDrafts` の生出力を期限で消す仕組みは未実装（同 §7・Q-7。LEGAL REVIEW REQUIRED）
 - [ ] **AI 下書きの「AI 設定が変わった」注記（画面設計 `docs/design/AI_REQUIREMENTS_UI.md` §2 状態 8・Q-U1）**: クライアントが今の `configHash` を知る手段（callable の返り値・公開の設定文書・ビルド時定数）が無いため、`aiDraftState.ts` は `configChanged` を常に false にしている（DEC lead 2026-11-24）。手段を決めたら `deriveAiDraftState` の `configHashNow` を使う
 - [ ] **AI 下書きの `aiDrafts` の生出力を期限で消すバッチ**（設計 `docs/design/AI_REQUIREMENTS.md` §7・Q-7。案は承認から 90 日で `generated` を削除。**LEGAL REVIEW REQUIRED**・期間は未確定）: 定期実行の関数（Cloud Scheduler）は未実装。お客様公開（`AI_REQUIREMENTS_MODE=on`）は、これが実装済みか、ユーザーの書面での受け入れが `docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md` にあるまで出さない（計画 §5 L-c）
 - [ ] **AI 下書きの callable の App Check**: `requestRequirementsDraft`・`saveAiDraftEdits` も全体の `ENFORCE_APP_CHECK`（`functions/src/index.ts`。今は false）に従う。下の「App Check を有効にして enforce」と同時に true にする（お客様公開＝段 5 の前に済ませる）
+- [ ] **要件定義書の「表示／編集」切り替えで編集が残ることの描画テスト**（review 2026-11-26 #8。`docs/reviews/2026-11-26-live-detail-and-reqdoc-polish.md`）: 今の `tests/unit/reqDocU4Review.test.mjs` はソースの正規表現だけ。描画テストの基盤（jsdom 等＝依存追加は lead 承認）を入れるときに「編集→表示→編集」で値が残ることを確かめる
+- [ ] **代理承認の法的な有効性**（LEGAL REVIEW REQUIRED。2026-11-26 ユーザー決定で管理者がお客様の承認を代理で記録できる。`docs/design/ADMIN_FULL_RIGHTS_PLAN.md`）: 代理承認がお客様の同意の証明として有効か・契約や利用規約に代理の扱いを書くかは、法務の確認が要る（AI は結論を出さない）
+- [ ] **担当の開発者が 0 人の案件では管理者も構築タスクを作れない**（同計画 L-5。担当者は memberUids の中だけ＝脅威モデル R-7）: 担当を足す画面ができたら解消
+- [ ] **差し戻しの note に制御文字の検査が無い**（security 実装後監査 A-2 2026-11-26。`firestore.rules` submitOrWithdrawOk の `optStr(d,'note',0,200)`）: 代理承認の note と同じ reNoteControl を当てる（admin も書けるようになった）
+- [ ] **代理承認だけの get/getAfter の参照回数（上限 20）を計測する**（同 A-3。推定 約 9 回）: 次に Rules を変えるとき
 - [ ] **表示速度の実測（PageSpeed Insights 等）は v1 で見送り**（ユーザー 2026-11-20・設計 Q-3。新しい外部サービス＝ユーザー判断）。それまでサイト診断は基本チェックだけで、速度の数値を出さない
 - [ ] **AI 下書きのクラウド作業（U5。未実施）**: `docs/operations/RUNBOOK_FIREBASE.md` §9.10 の G-0〜G-7 をユーザーの GO ごとに行い、§9.9 の Release Gate の出力を記録する（段 4 の前）
+
+- [ ] **スケジュールの承認・代理承認が納期の合意に当たるか**（LEGAL REVIEW REQUIRED。`docs/design/LIVE_SCHEDULE_PLAN.md` R-8）: お客様の承認した納品予定日・公開予定日が請負の納期の合意と見なされるか、再計画（承認後の変更）の扱い、管理者の代理承認（上の「代理承認の法的な有効性」がスケジュールにも広がる）。AI は結論を出さない。PM が法務へ持ち込む
+- [x] **スケジュールの Rules の床（段 0 のリリース ID）**: 段 0 の前の本番 = ruleset `e114b0ca-1b79-4deb-9157-78247081c4ce`（2026-11-26T08:12:52Z。main の firestore.rules と一致＝ドリフトなし、API で確認）。**床 = 段 0 ruleset `beb93e7b-0abd-4d29-9555-18bb03686c0a`（2026-11-28T07:44:31Z、eb7cbfd）**。段 1 = `d0649c16-3b5c-4791-8b31-dac2af4f25fc`（2026-11-28T08:21:50Z）。以後 Rules を beb93e7b より前へ戻さない
+- [ ] **暦に無い日（2/30 など）は画面だけで止めている**（Rules は形式と年の範囲だけ。LIVE_SCHEDULE_PLAN L-12・R-9）。直接書かれた場合は読み込み時に捨てる。Rules で止めるかは式の上限（G1）の余裕と合わせて再判断
+- [ ] **お客様のスケジュールの「全ページの構築」の行は進み具合が 0% のまま**（お客様は構築タスクを読めないため日付だけで状態を出す。src/live/schedule.ts wbsProgressLive）。demo はタスクの割合を出す。お客様に割合を見せるなら、件数だけを current に写すなどの設計が要る（ui-ux-designer・data-backend-architect）
+- [ ] **WBS の保存が競合したあと、画面の下書きが古いまま残る**（QA O-2 2026-11-28・P3・修正前から）: 文言は「最新を読み込みました」だが、未保存の変更がある間は token が追従しない（src/features/schedule/WbsSection.tsx:161）ため、もう一度保存しても競合になる。データは安全（Rules と editSeq で拒否）。抜けるには「元に戻す」。競合時に下書きを最新へ置き換えるか、文言を「元に戻してからやり直してください」にするかは ui-ux-designer・frontend-engineer
+- [ ] **スケジュールの完了印の解除の記録（Codex R002・LOW 受容 2026-11-28）**: firestore.rules markOk の undone 分岐は「更新前に完了していた」を確かめない（担当開発者・管理者が未完了の行に解除の記録を作れる。current の完了状態は変わらない）。Rules の式数に余裕ができたら、更新前の current の doneAt を確かめる（`docs/reviews/2026-11-28-live-schedule-cross-model-review.md`）。O-1: お客様の 320 幅で WBS の月ラベルが重なる（WbsSection.tsx の最初の月だけ年つき。main と同じ既存の P3。ui-ux-designer）
+- [ ] **完了印の全履歴は残さない**（行ごとの最後の操作だけ。L-9）・**差し戻し後の WBS はお客様が API で読める**（受容。L-15）
 
 ## 段階 C（本番の Firebase プロジェクトを作って公開する）の前に必ず行う
 
@@ -72,6 +89,7 @@
 - プロジェクトの一覧は更新の新しい順に最大 500 件（`src/live/repositories.tsx` の `LIST_LIMIT`）。超えると古い案件が一覧に出ない。件数が近づいたらページングを入れる
 - 開発者の一覧の並び（`memberUids` array-contains ＋ `updatedAt` desc）は `firestore.indexes.json` の複合 Index が要る（定義済み。エミュレータは Index を要求しないため、本番で `firestore:indexes` を先にデプロイして確かめる）
 - ログアウトの前の書き込み待ちの送信（0.47.4 で対応。`src/live/pendingWrites.ts`）: 画面の確認（ダイアログの 6 枚のスクショ）は未実施。ヘッダーのログアウト以外から signOut する経路（LiveLoginPage の未確認・招待なし）は LiveDataProvider の外なので対象外。保存に失敗した回答は PendingAnswers から外れる（settle）ため、ダイアログの「ログアウトしない」の後に「保存」を押しても同じ値は再送されない（0.47.4 より前からの挙動）
+- demo の部品の多くが `useDemo()`（DemoStore）を直接呼ぶため、**live から import すると落ちる**（例: `src/components/layout/BuildFlowNav.tsx:15`・`src/features/sitemap/DevComment.tsx:37`・`SitemapPage.tsx:33`・`src/features/portal/PortalApprovalsPage.tsx:39`。0.47.4 と同じ型）。live で使う部品は View（props だけ）＋demo の入れ物に分けてから使う（サイトマップは `docs/design/LIVE_SITEMAP_IMPL_PLAN.md` P-13 で対応予定）。入口は `tests/unit/liveNoDemoStore.test.mjs` で検査する。他の demo 部品（デザイン・品質・リリース等）は未対応（2026-11-28 影響分析）
 - オフラインでログインすると読み込み中のまま止まり、案内が出ない（`src/live/auth.tsx` の fromCache 待ち。live は接続が前提）
 - 自動テストが無い: 「別の画面で予約した書き込みも saveNow が待つ」（エミュレータで手動確認のみ）
   - ~~`scripts/deploy-firebase.mjs` の `checkHostingBuild`・`parseTestCounts`~~ → 2026-11-24 `tests/rules/deploy-build.test.mjs`（14 件。`npm run test:rules` で実行。一時ディレクトリの偽 dist）で対応済み
@@ -80,3 +98,47 @@
 - [ ] **Anthropic API キーの期限 2027-11-20 15:00 JST**（キー名 `afro-cms-functions-3`（2026-11-20 に 2 本を漏えいのため削除し作り直し。Secret は v3 のみ有効）、Workspace `afro-cms`（個人の組織・地域 US・月 $20 上限）、2026-11-20 作成。連携済みアカウントは個人なので、組織を離れると無効になる）。期限の 1 か月前に作り直して `ANTHROPIC_API_KEY`（Secret Manager）を差し替え、関数をデプロイし直す。手順は `docs/operations/RUNBOOK_FIREBASE.md` §9.2
 
 - [ ] test:functions の不安定（2026-11-25）: エミュレータが関数の定義を 60 秒で読み込めず（`User code failed to load ... Timeout after 60000`）、provisionInvitee 系 16 件が「Function a... is not valid JSON」で落ちることがある。デプロイ用スクリプトが止めるので本番には出ない（安全側）。再実行で通る。恒久対応の候補: test-functions.mjs で FUNCTIONS_DISCOVERY_TIMEOUT を延ばす／読み込み完了を待ってからテストを始める
+
+## トップデザイン（docs/design/LIVE_DESIGN_IMPL_PLAN.md INT 2026-11-29。2026-11-30 段 0 → 段 1 を本番反映。AI は off）
+
+- [x] **Rules の床**: 段 0 前の本番 = `a8a91073-7e61-43db-9819-e38f1eb2cb0c`（API で確認・ドリフトなし 2026-11-30）。**床 = 段 0 ruleset `a4f737d3-b060-4975-89f8-ab04b7fecb15`（2026-11-30T01:09:27Z）**。段 1 = `373e8f1a-ac69-401f-b4bd-53904f7e7e25`（01:24:12Z）。以後 Rules を段 0 より前へ戻さない（`docs/operations/RUNBOOK_FIREBASE.md` §6.3）。段 0 の戻し先は `a8a91073`（`d318736d` へは戻さない）
+- [ ] **`aiDrafts/design` の削除ジョブ（段 2・DS-23）**: `AI_DESIGN_MODE` を `internal` 以上にする前に実装する（`AI_DRAFT_PURGE_TARGETS` に `design`・`purgeAiDraftOutputs` の export。無いと `deploy-firebase.mjs` が internal / on を止める）
+- [ ] **AI のデザイン文言の国外送信の範囲・保持日数**（LEGAL REVIEW REQUIRED・`AI-SCOPE: design`）: `AI_DESIGN_MODE=on` は法務の記録に行 `AI-SCOPE: design` が入るまで出さない（AI は結論を出さない）
+- [ ] **サイトマップ・デザインの裸のドメイン**（DS-16）: `redactText` の URL は `http(s)://`・`www.` 始まりだけで、`example.co.jp` のような裸のドメインは AI へ送られる（`functions/src/ai/shared/redact.ts`）。デザインは版の `domain` を規則で作るが、サイトマップの AI 経路は未対応。`internal` の前に security-engineer が方針を決める
+- [ ] **admin の基本情報の編集とデザイン（sec MED-1）**: admin が基本情報と `design` キーを一緒に書くと拒否される件の検証を `tests/rules/mutation.test.mjs` U1-2 に追加（(b) admin の hasOnly に design を足す変異＝許可、(a) validAnswers/validProposal を軽くした Rules でも拒否・同じ軽量化＋変異で許可）。段 1 の後に (a)(b) の結果を記録する。緑になるまで projects の update に条件を足さない
+- [ ] **AI worker の二重配達（CX-B1 の横展開）**: デザインの worker は実行権 `job.execToken` で 2 回目の配達を止めた。`functions/src/ai/sitemapTask.ts`・`task.ts`（開始 TX は lease を延ばすだけ）にも同じ穴がある（同じタスクが 2 回届くと AI を 2 回呼ぶ）。別の単位で同じ型を入れる
+- [ ] **デザイン AI の自由記述の人名**: 回答・ヒアリングの自由記述に書かれた人名は `redactText` で除かれず AI へ送られる（サイトマップ・要件定義書と同じ経路）。`internal` / `on` の前に security-engineer が方針を決める
+- [x] **（2026-11-30 済。get-iam-policy の `roles/run.invoker` の members = `serviceAccount:afro-cms-functions@` だけ、etag BwZhdFfgU6k=。付与前は bindings なし etag ACAB）worker `generatedesigncopytask` の invoker**（DS-19・RC-3。platform-engineer）: 段 1 の functions デプロイ後に `afro-cms-functions@` だけへ `roles/run.invoker`。get-iam-policy の members と etag を記録（Runbook §6.3）
+
+## サイトマップ（docs/design/LIVE_SITEMAP_IMPL_PLAN.md INT 2026-11-28）
+
+- [x] **サイトマップの Rules の床**: 段 0 前の本番 = `d0649c16`（API で確認・ドリフトなし 2026-11-29）。**床 = 段 0 ruleset `d318736d-4eb7-413b-9d0b-95d25c3ae0ba`（2026-11-29T00:02:10Z）**。段 1 = `a8a91073-7e61-43db-9819-e38f1eb2cb0c`（00:56:12Z）。以後 Rules を段 0 より前へ戻さない（`docs/operations/RUNBOOK_FIREBASE.md` §6.2）。段 0 の戻し先は `d0649c16-3b5c-4791-8b31-dac2af4f25fc`
+- [ ] **AI のサイトマップ下書きの国外送信の範囲・保持日数・承認の効力**（LEGAL REVIEW REQUIRED・AI-SCOPE。計画 R-10）: `AI_SITEMAP_MODE=on` と段 2 は法務の結論まで出さない（AI は結論を出さない）
+- [ ] **`aiDrafts/sitemap` の削除ジョブ（U5・段 2）**: mode を `internal` 以上にする前に実装する（対象は `['sitemap']` だけ。P-8）
+- [ ] **サイトマップ AI の自由記述の人名**（AI 評価の予行 2026-11-29）: `redactText` はメール・電話・郵便番号・URL だけを除き、要件定義書・回答の本文に書かれた人名はそのまま AI へ送られる。`internal`/`on` の前に security-engineer が方針を決める（要件定義書の AI も同じ経路）
+- [ ] **Anthropic の利用上限（USD）**（S-15。UNKNOWN）: Console の spend limit の値を platform-engineer が確認して記録する（mode を変える前）
+- [x] **（2026-11-29 済。get-iam-policy の members = `serviceAccount:afro-cms-functions@` だけ、etag BwZhYBJNinM=）worker `generatesitemapdrafttask` へ invoker を付ける（sec L-1・R-1。platform-engineer）**: 段 1 の functions デプロイ後に `afro-cms-functions@afro-cms-4a6ff.iam.gserviceaccount.com` へ `roles/run.invoker` を付ける（**`allUsers`・`allAuthenticatedUsers` には付けない**）。`gcloud run services get-iam-policy generatesitemapdrafttask --region asia-northeast1 --project afro-cms-4a6ff` で、members が OIDC の SA だけであることを確かめて記録する（手順は `docs/operations/RUNBOOK_FIREBASE.md` §6.2。要件定義書の worker も同じだった `IAM_INVENTORY_2026-11-24.md:230`）
+- [ ] **`functions/src/ai/request.ts` の reservedDay の二重 enqueue（LOW。要件定義書の経路）**: `reservedDay` は TX の外の変数で、TX の各試行の先頭で空に戻していない（request.ts:80・130）。1 回目の試行が予約して競合で再試行し、2 回目が予約せずに返る（running など）と、予約していないのに enqueue が走る。タスク ID が requestId なので重複は `task-already-exists` で止まる [INFERENCE]。試行の先頭で `reservedDay = ''` にする。**今回は変えない（Do Not Change。2026-11-28 サイトマップのコードレビューで再指摘・要件定義書の経路のため別の単位で）**
+- [ ] **サイトマップの worker が開始時に既に別の依頼へ置き換わっていると、前の依頼の予約が戻らない（LOW）**: タスクの payload は projectId・requestId だけで、予約した日・利用者は job にしか無く、置き換わった時点で上書きされている（`functions/src/ai/sitemapTask.ts` 最初の読み取り）。2026-11-28 に warn ログ `stale`・`ai-replaced-unrefunded` で数えられるようにした（開始の TX で検出した場合は返金済み）。直すなら payload に quotaDay・by を入れるか、置き換える依頼の側で前の予約を戻す（書き込み時の fenced の返金と二重にならない設計が要る）
+- [ ] **お客様 `/portal/approvals` の幅 320 で「改善提案書」がはみ出す（QA O-2 2026-11-28・P3・既存）**: `src/features/requirements/ProposalView.tsx` のタブ等が約 136px はみ出す。サイトマップのブランチでは未変更。origin/main でも同じかは未確認。frontend-engineer
+- [ ] **ページのパスに大文字が通る（LOW）**: `validatePath` は大文字を受け付ける（`src/shared/ai/sitemapRules.ts:53` の `PATH_RE` が `/i`）（`/About` と `/about` が別のページになりうる）。小文字にそろえるか、受容を決める
+
+## reqdoc（2026-11-26 セキュリティ確認 U3 より）
+
+- [ ] T-02 aiDrafts の 90 日削除の実行者を作る（v3 は約 2〜3 倍の大きさ）。担当: backend-engineer。リリースの判断（機能フラグを開く）までに
+- [ ] T-03 承認の一覧（approvals）の購読件数を絞る、`proposal`・`answers` を単一フィールド Index の除外にする（版ごとに約 275KB の写し）
+
+## AI 下書きの関門（2026-11-30。0.55.0 本番反映）
+
+- [x] **本番反映の順**（2026-11-30 済。RUNBOOK §6.4）（AI_DRAFT_PURGE.md §11）: 2a Index → 2b Cloud Scheduler API 有効化（ユーザー承認済み N-2）→ 2c functions（mode off のまま `AI_SITEMAP_RETENTION_DAYS=30`・`AI_DESIGN_RETENTION_DAYS=30` を `.env.afro-cms-4a6ff` へ。未設定だと毎日 ERROR `config-invalid`＝F4）→ T-P9・T-P10
+  - 2026-11-30: 2a Index READY・T-P9 通過／2b API 有効／2c は 1 回目にジョブ作成が 400（短縮形 SA）→ 888b4bb で完全形にして再デプロイ／T-P10: ジョブ 1 件・`jobs run` で `ai.purge` done（scanned 0）・config-invalid なし／Hosting `4831ea86e5d4bed7`
+  - U-1: `purgeaidraftoutputs` の `roles/run.invoker` = `serviceAccount:afro-cms-functions@` だけ（allUsers なし・etag `BwZhdyU5gk0=`）。U-2: PITR 無効（POINT_IN_TIME_RECOVERY_DISABLED・保持 3600s）・バックアップのスケジュール 0 件。消えた generated は戻せない。有効化は継続費用が出るのでユーザー判断
+- [ ] **ログベースのアラート（§7）**: 「`ai.purge` の ERROR」と「`status:'done'` が 48 時間ない」は未作成（RUNBOOK に型が無い。platform-engineer。通知先の決定とあわせて）
+- [ ] **サイトマップ AI を internal（アイグラン案件）にする前**: 法務の記録（実在案件の外部送信。AI_SEND_REDACTION_POLICY.md §3.3-2・§8）／評価の本実行（約 $10・ユーザーの評価キー）／Anthropic の利用上限の確認／allowlist の記録（RUNBOOK）
+- [ ] **G-5**（`on` で法務の日数と env を照合）: `on` の前に入れる（N-5）
+- [ ] **U-3**（要件定義書の経路の裸のドメイン）: `AI_REQUIREMENTS_MODE=on` の前。dry-run で domainSent 6/20（記録のみ）
+- [ ] 残余（記録のみ・lead 判定 2026-11-30）: 同じ generatedAt が走査上限を超えた場合のカーソル（対象外の文書が検索に出ないため実害なし。Codex P2×2 回）／`Next.js` 等を含むページ名は DS-16 で捨てられる／PRM-REQ-001・PRM-DSGN-001 の版は据え置き／置換後に上限を数文字超えうる／空白なしで登録された名前の部分一致（`山田様`）は置換しない
+- [ ] F7: 削除後の文書（state ready・generated なし）のお客様側の表示（qa-engineer）
+- [ ] F6: 予定日と WBS の保存を 1 トランザクションにするか（今は失敗時に注意と再実行）
+- [ ] スケジュールの WBS 作り直し: 他の端末が WBS の日付だけ直していた場合、明示の「作り直す」で上書きする（仕様として受容）
+- [ ] 単体テストの初回 1 件の不安定（2026-11-30。再現せず・未特定）

@@ -22,7 +22,7 @@ const OPENAI_KEY = fakeKey(['sk', 'proj', ''], 'T', 40);
 const GEMINI_KEY = 'AI' + 'za' + 'G'.repeat(35);
 const ANTHROPIC_KEY = fakeKey(['sk', 'ant', 'api03', ''], 'a', 30);
 const h = HEARINGS[0];
-const inputOf = (model) => ({ answers: h.answers, siteFacts: h.siteFacts, siteText: h.siteText, competitorHosts: core.competitorHostsOf(h.answers), config: { model, effort: 'low', maxTokens: 12_000 } });
+const inputOf = (model) => ({ answers: h.answers, siteFacts: h.siteFacts, siteText: h.siteText, competitorHosts: core.competitorHostsOf(h.answers), nameMatcher: core.buildNameMatchers(h.knownNames.names, h.knownNames.keep), config: { model, effort: 'low', maxTokens: 12_000 } });
 
 const good = (over = {}) => ({
   summary: 'スマホでの見やすさと予約の導線を整えます。',
@@ -226,7 +226,9 @@ test('dry-run（--go なしが既定）: 予定と推定費用を出し、通信
   const dir = outDirOf(r.stdout);
   assert.ok(dir, r.stdout);
   try {
-    assert.equal(readdirSync(dir).length, 60);
+    assert.equal(readdirSync(dir).filter((f) => f.endsWith('.request.json')).length, 60);
+    assert.ok(JSON.parse(readFileSync(join(dir, 'dry-run.json'), 'utf8')).every((x) => !x.knownNameSent));
+    assert.match(r.stdout, /knownNameSent 0/);
     const g = JSON.parse(readFileSync(join(dir, `gemini-3.5-flash-lite.${HEARINGS[0].id}.request.json`), 'utf8'));
     assert.ok(g.url.endsWith(':generateContent') && g.body.generationConfig.responseJsonSchema);
     const o = JSON.parse(readFileSync(join(dir, `gpt-6-luna.${HEARINGS[0].id}.request.json`), 'utf8'));

@@ -24,7 +24,7 @@ export function loadCore() {
   const lib = (p) => require(join(LIB_DIR, p));
   const pricing = lib('pricing.js');
   for (const m of Object.keys(PROVIDER_PRICING.models)) if (!pricing.PRICED_MODELS.includes(m)) throw new Error(`pricing.js が先に読まれている（${m} が PRICED_MODELS に無い）`);
-  return { ...lib('generateDraft.js'), ...lib('anthropicClient.js'), ...lib('shared/redact.js'), costMicroUsd: pricing.costMicroUsd, PRICED_MODELS: pricing.PRICED_MODELS };
+  return { ...lib('generateDraft.js'), ...lib('anthropicClient.js'), ...lib('shared/redact.js'), ...lib('shared/nameMask.js'), costMicroUsd: pricing.costMicroUsd, PRICED_MODELS: pricing.PRICED_MODELS };
 }
 
 export const PROVIDERS = ['anthropic', 'openai', 'gemini'];

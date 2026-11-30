@@ -45,8 +45,56 @@
 1. `scripts/firebase-projects.mjs` の `PRODUCTION_PROJECT_IDS` を `['<ID>']` に（lead-architect 確認）
 2. `.env.live.local`（コミットしない）に 4 の値
 3. `npm run build:live` → `npm run deploy:firebase -- --project <ID> --only firestore:rules,firestore:indexes` → **`--only functions`（0.46.0 から。`npm --prefix functions ci` の後。hosting より先）** → `--only hosting`
+   - **0.51.0 から: 画面が新しい承認の記録に `actorRole` を付けるので、古い Rules のまま Hosting を出すと確認依頼・差し戻し・承認が全件失敗する。必ず Rules → Functions → Hosting の順。戻すときは Hosting → Rules**（security 実装後監査 A-1 2026-11-26）
    - functions と hosting を 1 回（`--only functions,hosting`）で出さない。画面が先に替わると招待が失敗する（順番の詳細は `docs/TODO.md`）
 4. `https://<ID>.web.app` を開いてログイン画面が出ること、応答ヘッダ（X-Frame-Options 等）を確認
+
+### 6.1 スケジュール（LIVE_SCHEDULE_PLAN §8。段ごとにユーザーの GO をもらう）
+
+- **段 0 の前**: Firebase Console → Firestore → ルール で、本番の**いまの Rules のリリース ID と日時**を控え、リポジトリの `firestore.rules`（main）と食い違っていないかを確認する（リポジトリ外のドリフト）。控えた値は `docs/TODO.md` の「スケジュールの Rules の床」に書く
+- **段 0**（専用のコミットをチェックアウトした作業ツリーから。段 1 の変更を混ぜない）: ① `npm run deploy:firebase -- --project <ID> --only firestore:rules` → ② 別の実行で `npm run build:live` → `npm run deploy:firebase -- --project <ID> --only hosting`。**`--only hosting,firestore:rules` のようにまとめない**（Rules を先に、別々の CLI 実行で）
+- **段 0 を出した版が Rules の床**。リリース ID を `docs/TODO.md` に記録する。**以後、Rules を段 0 より前へ戻さない**（`schedule` を持つ案件で旧 `validProject` が落ち、基本情報・アーカイブが全件失敗する）
+- **段 1**: ① Rules（全部）→ ② 別の実行で Hosting。Functions は変更なし
+- **戻し方（段 1 から）**: Hosting を段 0 の版へ（Console の Hosting のリリース履歴）→ その後 Rules を段 0 の版へ。重い不具合は Rules を前へ直す（forward fix）。作られた文書・承認の記録は消さない
+- 順番を誤った場合（新 Hosting × 旧 Rules）はスケジュールの書き込みが全件拒否（安全側）、要件定義書は影響なし
+- 公開後 1 週間で Firestore の Read 件数を確認する（データ設計 §10）
+
+### 6.2 サイトマップ（LIVE_SITEMAP_IMPL_PLAN §8。段ごとにユーザーの GO をもらう。2026-11-29 段 0 → 段 1 を本番反映。床 `d318736d`）
+
+- **段 0 の前**: Console（または API）で本番のいまの Rules のリリース ID を控え、`docs/TODO.md` の床（スケジュール段 1 = `d0649c16-3b5c-4791-8b31-dac2af4f25fc`）と一致するかを確認する（ドリフト）
+- **段 0**（Rules `a1dc725`＋Hosting に U2-0 `430ec7f`。**Hosting は main ＋ `430ec7f` だけの作業ツリー**から出す。段 1 の画面・Functions を混ぜない）: ① `a1dc725` の `firestore.rules` で `npm run deploy:firebase -- --project <ID> --only firestore:rules` → ② 別の実行で `npm run build:live` → `npm run deploy:firebase -- --project <ID> --only hosting`
+- **段 0 を出した ruleset が新しい床**。リリース ID を `docs/TODO.md` に記録する。**以後、Rules を段 0 より前へ戻さない**（段 1 で `sitemap` を持つ案件が出来ると、それより前の Rules では基本情報の編集・アーカイブが落ちる）
+- **段 1**（このブランチ）: ① Rules → ② 別の実行で `--only functions`（`npm --prefix functions ci` の後。`functions/.env.<ID>` は **`AI_SITEMAP_MODE=off` のまま先に出す**。`internal`＋allowlist へ変えるのはユーザー GO の後に platform-engineer）→ ③ 別の実行で Hosting。**`--only functions,hosting` のようにまとめない**
+- **段 1 の ② の後（sec L-1）**: 新しい worker の invoker は空で出る（要件定義書の worker と同じ。`IAM_INVENTORY_2026-11-24.md:230`）。Cloud Tasks の OIDC の SA にだけ付ける: `gcloud run services add-iam-policy-binding generatesitemapdrafttask --region asia-northeast1 --member serviceAccount:afro-cms-functions@afro-cms-4a6ff.iam.gserviceaccount.com --role roles/run.invoker --project afro-cms-4a6ff`。**`allUsers`・`allAuthenticatedUsers` には付けない**。確認: `gcloud run services get-iam-policy generatesitemapdrafttask --region asia-northeast1 --project afro-cms-4a6ff` の `roles/run.invoker` の members が `serviceAccount:afro-cms-functions@…` だけ（出力を記録する）。戻し: `remove-iam-policy-binding`（同じ引数）
+- `.env.live.local` に `VITE_FEATURE_AI_SITEMAP` が要る（`off` / `internal`。`scripts/deploy-firebase.mjs` が `dist-live/build-meta.json` と突き合わせる。無いと Hosting のデプロイが止まる）
+- **戻し方**: 段 0 から → Hosting を前の版へ（Console のリリース履歴）→ Rules を `d0649c16`（スケジュール段 1）へ（段 0 では sitemap を持つ案件がまだ無い）。段 1 から → Hosting を段 0 の版へ → Functions の 4 関数を削除（または `AI_SITEMAP_MODE=off`）→ Rules を段 0 の ruleset へ。**段 0 より前へは戻さない**。重い不具合は forward fix。作られた文書・承認の記録は消さない
+- Smoke（段 1 の後。エミュレータでは `node scripts/seed-emulator-reqdoc.mjs --with-dev --with-schedule --with-client --with-sitemap` で同じ状態を作れる）: 開発者 `/dev/sitemap` で作成→保存→提出、お客様 `/portal/approvals` でサイトマップの区画が出て承認できる、管理者 `/site` で代理承認・再計画、案件詳細の「次に必要な作業」がサイトマップになる
+- リリース前に確認（`docs/TODO.md`）: worker `generateSitemapDraftTask` の呼び出し元（invoker）が既定で非公開か、Cloud Tasks のキューの登録、Anthropic の利用上限（USD）
+
+### 6.3 トップデザイン（LIVE_DESIGN_IMPL_PLAN §9。段ごとにユーザーの GO をもらう。2026-11-30 段 0 → 段 1 を本番反映。床 `a4f737d3`）
+
+- **段 0 の前**: 本番のいまの Rules のリリース ID を控え、サイトマップ段 1 `a8a91073-7e61-43db-9819-e38f1eb2cb0c`（`docs/TODO.md`）と一致するかを確認する（ドリフト。platform-engineer）
+- **段 0**（Rules `de7c47a`＋Hosting に U2-0 `6247a66`。**main ＋ `de7c47a` / main ＋ `6247a66` だけの作業ツリー**から出す。`git worktree add <scratch> <SHA>` で作り、共有の作業ツリーで checkout しない。段 1 の画面・Functions を混ぜない）: ① main ＋ `de7c47a` の `firestore.rules` で `npm run deploy:firebase -- --project <ID> --only firestore:rules` → ② 別の実行で main ＋ `6247a66` を `npm run build:live` → `npm run deploy:firebase -- --project <ID> --only hosting`
+- **段 0 を出した ruleset が新しい床**。リリース ID を `docs/TODO.md` に記録する。**以後、Rules を段 0 より前へ戻さない**（`design` を持つ案件が出来ると、それより前の Rules では基本情報の編集・アーカイブ・アサインが落ちる）
+- **段 1**（このブランチ `feat/live-design`）: ① Rules（読み取りの 2 か所。書き込みは callable だけ）→ ② 別の実行で `--only functions`（`npm --prefix functions ci` の後。`functions/.env.<ID>` は **`AI_DESIGN_MODE=off`・allowlist 空のまま出す**。新しい関数は `saveDesignAnswers`・`submitDesign`・`transitionDesign`・`requestDesignCopy`（afro-cms-functions@・Secret なし）と worker `generateDesignCopyTask`（afro-cms-ai-worker@・`ANTHROPIC_API_KEY` はここだけ））→ ③ 下の invoker → ④ 別の実行で Hosting。**`--only functions,hosting` のようにまとめない**
+- **段 1 の ② の後（DS-19・RC-3）**: 新しい worker の invoker は空で出る。Cloud Tasks の OIDC の SA にだけ付ける: `gcloud run services add-iam-policy-binding generatedesigncopytask --region asia-northeast1 --member serviceAccount:afro-cms-functions@afro-cms-4a6ff.iam.gserviceaccount.com --role roles/run.invoker --project afro-cms-4a6ff`。**`allUsers`・`allAuthenticatedUsers` には付けない**。確認: `gcloud run services get-iam-policy generatedesigncopytask --region asia-northeast1 --project afro-cms-4a6ff` の `roles/run.invoker` の members が `serviceAccount:afro-cms-functions@…` だけ（**出力と etag を記録する**）。戻し: `remove-iam-policy-binding`（同じ引数）
+- `.env.live.local` に **`VITE_FEATURE_AI_DESIGN=off`** が要る（`scripts/deploy-firebase.mjs` が `dist-live/build-meta.json` と突き合わせる。無い・不一致だと Hosting のデプロイが止まる）。`VITE_FEATURE_AI_SITEMAP`・`VITE_FEATURE_AI_REQUIREMENTS` も従来どおり明示
+- **AI のモードを Console・gcloud で変えない（Q-16）**: `AI_DESIGN_MODE`・allowlist は `functions/.env.<ID>` を変えて `deploy-firebase.mjs` で出すだけ。**Console の環境変数の編集・`gcloud run services update --update-env-vars` は禁止**（法務・削除の配線の関門はデプロイ経路でしか走らない）。デプロイ後に `gcloud run services describe generatedesigncopytask` と `requestdesigncopy` で `AI_DESIGN_MODE` の値（秘密ではない）を読んで `off` を記録する
+- **戻し方**: 段 0 から → Hosting を前の版へ（Console のリリース履歴）→ Rules を `a8a91073`（サイトマップ段 1）へ（段 0 では design を持つ案件がまだ無い）。**`d318736d`（サイトマップ段 0）へは戻さない**（サイトマップの書き込みが落ちる）。段 1 から → Hosting を段 0 の版へ → Functions の 5 関数を削除（`firebase functions:delete`。または `AI_DESIGN_MODE=off` のまま）→ Rules を段 0 の ruleset へ。**段 0 より前へは戻さない**。重い不具合は forward fix。作られた文書・版・承認の記録は消さない
+- **AI の文言を止めるとき（セキュリティ LOW-3）**: `AI_DESIGN_MODE=off` に戻しても、作成済みの `design/internal.aiCopy` は `submitDesign` の `copy:'ai'` で版として出せる（off は新しい作成だけを止める）。止めるときは、既にある aiCopy の扱い（使わせない・消す）を先に決めてから off にする（platform-engineer。消すときは本番データの操作として承認を取る）
+- **床**: `a4f737d3-b060-4975-89f8-ab04b7fecb15`（トップデザイン段 0。2026-11-30。`docs/TODO.md`）。段 1 を出した同じ日に `main` へ merge し、それまで他の作業の Rules デプロイを止める（Q-12）
+- **2026-11-30 の記録**: 段 0 前の本番 `a8a91073`（ドリフトなし）→ 段 0 Rules `a4f737d3`（01:09:27Z。test:rules 1246/1246）→ 段 0 Hosting 版 `f0ca8c1d842ec84e`（01:11:13Z。前の版 `d5bbb5fb0c0d4328`）→ 段 1 Rules `373e8f1a-ac69-401f-b4bd-53904f7e7e25`（01:24:12Z。test:rules 1289/1289）→ Functions（新規 5・更新 9・test:functions 486/486。5 関数とも `AI_DESIGN_MODE=off`・allowlist 空）→ worker の invoker = `afro-cms-functions@` だけ（etag `BwZhdFfgU6k=`）→ 段 1 Hosting 版 `678cb55457c23a8e`（01:31:42Z。build-meta aiDesignFlag=off）
+- Smoke（段 1 の後。エミュレータでは `npm run build:functions` の後に `node scripts/seed-emulator-reqdoc.mjs --with-dev --with-schedule --with-client --with-design` で同じ状態を作れる）: 開発者 `/dev/design/requirements` で回答→保存、`/dev/design` で依頼（規則の文言）、お客様 `/portal/approvals` でデザインの区画が出て案を選んで承認できる、管理者 `/ai-studio/design` で代理承認・やり直し、AI のボタンが出ない（callable は `ai-disabled`）
+- リリース前に確認（`docs/TODO.md`）: 新しい callable 4・worker 1 の export と呼び出し元、Cloud Tasks のキュー、`ANTHROPIC_API_KEY` の secretAccessor が `afro-cms-ai-worker@` のまま、Scheduler 0 件（段 1）、Anthropic の利用上限（USD）
+
+### 6.4 AI 下書きの生出力の期限削除（docs/design/AI_DRAFT_PURGE.md §11。0.55.0。2026-11-30 本番反映。ジョブ 1 件）
+
+- 順: 2a `--only firestore:indexes`（`aiDrafts.generatedAt` の fieldOverride）→ READY を待つ → T-P9（本番で §6 のクエリを `limit(1)`。読むだけ）→ 2b `gcloud services enable cloudscheduler.googleapis.com --project afro-cms-4a6ff` → 2c `functions/.env.afro-cms-4a6ff` に `AI_SITEMAP_RETENTION_DAYS`・`AI_DESIGN_RETENTION_DAYS`（mode は変えない）→ `--only functions` → T-P10 → Hosting
+- T-P10: `gcloud scheduler jobs list --location asia-northeast1 --project afro-cms-4a6ff` が 1 件（`firebase-schedule-purgeAiDraftOutputs-asia-northeast1`）→ `gcloud scheduler jobs run <ジョブ> --location asia-northeast1 --project afro-cms-4a6ff` → 30 秒以上待って関数のログに `ai.purge` `status:'done'`・ERROR `config-invalid` が無い → `gcloud run services get-iam-policy purgeaidraftoutputs --region asia-northeast1 --project afro-cms-4a6ff` に `allUsers` が無い
+- 止める（速い順）: `gcloud scheduler jobs pause firebase-schedule-purgeAiDraftOutputs-asia-northeast1 --location asia-northeast1 --project afro-cms-4a6ff`（即時・デプロイ不要）→ 関数の export を外して再デプロイし、ジョブが残っていないか list で確かめる
+- **2026-11-30 の記録**: 前の Rules `373e8f1a`（ローカルの firestore.rules と一致・ドリフトなし。Rules のデプロイなし）→ PITR 無効・バックアップのスケジュール 0 件 → `aiDrafts` は 1 文書（requirements）・`generatedAt` を持つ文書 0＝30 日で消える対象 0 → 2a Index（3 本 READY、約 4 分）→ T-P9 HTTP 200・0 件・エラーなし → 2b API 有効 → 2c functions（test:functions 514/514。更新 14 は成功、**新規 `purgeAiDraftOutputs` は関数（Cloud Run `purgeaidraftoutputs-00001-rep`）だけ作られ、Scheduler のジョブ作成が HTTP 400 INVALID_ARGUMENT で失敗**）。ジョブは 0 件＝削除は一度も走らない（安全側）。invoker は `afro-cms-functions@` だけ（etag `BwZhdyU5gk0=`）。env は全関数で `AI_REQUIREMENTS_MODE=internal`（従来どおり）・`AI_SITEMAP_MODE=off`・`AI_DESIGN_MODE=off`・日数 30/30。Hosting は 0.54.0 の版 `678cb55457c23a8e` のまま（未デプロイ）
+- **1 回目の 2c の失敗の原因**（888b4bb で修正済み）: firebase-tools 15.35.0 はジョブの `oidcToken.serviceAccountEmail` に関数の `serviceAccount` をそのまま入れる（`lib/gcp/cloudscheduler.js:136`）。関数の SA は短縮形 `afro-cms-functions@`（`functions/src/index.ts:53`）で、Cloud Functions 側は補完するが Scheduler は完全なメールアドレスでないと拒否する。直し方（backend-engineer）: `makePurgeFunctions` の `onSchedule` に `serviceAccount: 'afro-cms-functions@afro-cms-4a6ff.iam.gserviceaccount.com'`（完全形）を明示してから 2c をやり直す
+- **2026-11-30 の 2c やり直し以降**: functions（888b4bb。test:functions 515/515。15 関数 Successful）→ ジョブ `firebase-schedule-purgeAiDraftOutputs-asia-northeast1` 1 件（`30 3 * * *` Asia/Tokyo・ENABLED・OIDC SA は完全形・retryCount 1・minBackoff 600s・attemptDeadline 300s）→ `jobs run`（05:01:38Z）→ ログ `ai.purge` `status:'done'`・scanned 0・purged sitemap 0/design 0・hitPageLimit false・573ms、WARNING 以上 0 件（04:40Z 以降）→ revision `purgeaidraftoutputs-00002-poq`・invoker は `afro-cms-functions@` だけ（etag `BwZhdyU5gk0=`）→ Hosting 版 `4831ea86e5d4bed7`（05:05:01Z。前の版 `678cb55457c23a8e`。index-4dCoAjI0.js → index-Rk66aXrq.js・build-meta aiFlag=internal/aiSitemapFlag=off/aiDesignFlag=off）。戻し: ジョブの pause → Hosting を `678cb55457c23a8e` へ → functions を ab907a8 で再デプロイ（purge のジョブが残らないか list）
 
 ## 7. 初代管理者【ユーザー → 開発が確認】（§2.5）
 
@@ -106,7 +154,7 @@
 |---|---|---|
 | `AI_REQUIREMENTS_MODE`（`off`｜`internal`｜`on`。不明な値・空は off） | `functions/.env.afro-cms-4a6ff`（コミットする。秘密ではない値だけ） | **サーバーが正**。callable の最初と worker の開始時に判定 |
 | `AI_REQUIREMENTS_PROJECT_ALLOWLIST`（カンマ区切りの案件 ID） | 同上 | `internal` のとき、admin の生成と開発者の編集を許す案件。空なら全部拒否 |
-| `VITE_FEATURE_AI_REQUIREMENTS`（`off`｜`internal`｜`on`） | `.env.live.local`（コミットしない）→ `npm run build:live` | 画面の表示だけ（セキュリティの境界ではない） |
+| `VITE_FEATURE_AI_REQUIREMENTS`（`off`｜`internal`｜`on`） | `.env.live.local`（コミットしない）→ `npm run build:live` | 画面の表示だけ（セキュリティの境界ではない）。**必ず明示する**（無いと `deploy:firebase --only hosting` が止まる。2026-11-26 に worktree で抜けて本番が off になった） |
 
 - 出す順は **functions が先、hosting が後**（別々の `--only` で出す）。戻すときも、functions の `off` を先に出す
 - `on` は `docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md` が無いと `deploy:firebase` が止める（計画 §5 L-c）。この記録は、ユーザーが内容を承認してから作る
@@ -163,3 +211,28 @@
 | G-7 | functions のデプロイ（段 2。MODE=off）→ worker の invoker を確かめる | `npm run deploy:firebase -- --project afro-cms-4a6ff --only functions`。デプロイが invoker を付けていなければ `gcloud run services add-iam-policy-binding generaterequirementsdrafttask --region asia-northeast1 --member serviceAccount:<OIDC の SA> --role roles/run.invoker --project afro-cms-4a6ff` | 関数 3 本・キュー 1 個・invoker の binding | 9.6 の 4／`remove-iam-policy-binding` |
 
 - 段 1（Rules）・段 3（hosting）・段 4（internal＋Smoke 1 回）は計画 §7 の順で、それぞれ別に GO をもらう
+
+## 10. 相談（チャット）が上限 5,000 件に達した・荒らされた（2026-11-25 セキュリティ M-1。`docs/design/LIVE_DASHBOARD_TASKS_CONSULT.md` §2.2）
+
+> **ここは手順の文面で、実行済みではない**。本番データへの直接操作は CLAUDE.md §9（バックアップ・影響の確定・実行計画・**ユーザーの承認**）を通してから。Admin SDK は **`projectId: 'afro-cms-4a6ff'` を明示**する（このPCの gcloud / ADC の既定は別のお客様の本番。`emulators:exec` を通さないスクリプトを既定のまま走らせない）
+
+### 10.1 気づき方
+- 画面: その案件の相談の返信欄の代わりに「上限の 5000 件に達しました」が出る（`src/live/consult.ts` consultBlock）。お客様からの問い合わせで気づくことが多い
+- Console → Firestore → `projects/{pid}` の `consult.count`（5000 で止まる。Rules の `consultOk` が `count <= 5000`）。荒らしは `consult.count` が短時間に増えている・`messages` の `authorUid` が 1 人に偏っている
+- 1 件 2 秒の間隔（Rules）があるので、1 人が 5,000 件に達するには最短でも約 2 時間45分かかる。日に 1 回 `consult.count` の大きい順を見れば間に合う（自動の通知は無い）
+
+### 10.2 荒らしを止める（速い順。データは消さない）
+1. 送っている人の `accounts/{uid}.status` を `disabled` にする（ユーザー管理の「無効にする」。Rules の roleOf が `none` になり、送信・閲覧とも止まる）
+2. 案件をアーカイブする（`archived: true`。その案件へは誰も送れない。consultOk が `archived == false` を要求）
+3. それでも続くなら Auth でそのユーザーを無効化する（Console → Authentication → ユーザー → 無効にする）
+
+### 10.3 上限に達した会話を再び使えるようにする【開発 → ユーザーの承認の後】
+Rules は番号（`seq` = 文書 ID `000001`〜`005000`）の重複を「上書き」として拒否するので、**`consult.count` だけを 0 に戻しても送れない**（000001 が既にある）。手順:
+1. **退避**: `projects/{pid}/messages` を全件書き出す（Admin SDK で読んで JSON に保存。または `gcloud firestore export gs://<bucket> --collection-ids=messages --project afro-cms-4a6ff`）。件数が 5,000 で一致することを確かめる
+2. 退避先をお客様・ユーザーに伝え、保存期間を決める（保持期間は NC-11 と一緒に決める。未決）
+3. **削除**: `messages` を 500 件ずつ batch で削除（Admin SDK。Rules は通らない）
+4. **戻す**: `projects/{pid}.consult` を消す（`FieldValue.delete()`。`updatedAt` は変えない）。consult が無ければ次の送信は seq 1 から始まる
+5. 確かめる: その案件で 1 件送れる（担当の開発者）・画面の上限の案内が消える
+
+- 戻し方: 1 の退避ファイルから `messages` と `consult`（count・最後の 1 件の lastAt / lastSide / lastName）を Admin SDK で書き戻す
+- 急ぎでなければ、**新しい案件を作ってそちらで続ける**方が安全（データを消さない）。古い案件はアーカイブして読むだけにする

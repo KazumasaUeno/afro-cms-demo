@@ -247,3 +247,38 @@
 - アイグランの案件 `r3DKL56HfOq8HmvNBTTX` は allowlist に入れていない（実在の顧客の情報を Anthropic へ送ってよいかのユーザー確認待ち）
 - 途中で止まった 3 回: emulator の時間切れ 1 回、並行作業との port 衝突 2 回、本番の値を off に固定していたテスト（ai-flow フラグ2）1 回 → off か internal を許し on を止める形に直した（e7be19c）
 - [DECISION] ユーザー 2026-11-25「送って」: アイグラン（実在の顧客）の案件 `r3DKL56HfOq8HmvNBTTX` を allowlist に追加。ヒアリングの回答と公開サイトの本文を Anthropic へ送ることをユーザーが了承（契約上の可否はユーザー判断）。ヒアリングに個人名・電話・メールを入れない運用
+
+## 0.50.0 リリース 2026-11-26 夕（JST。ユーザー GO「本番に出して」）
+
+- main ed2cbaf（0.50.0：live のプロジェクト詳細をデモと同じ見た目・要件定義書の配置調整・要件定義書ひな型 U1〜U4）＋ e877e9e（`functions/.env.afro-cms-4a6ff` に `AI_REQUIREMENTS_PROPOSAL_VERSION=2` を明示。既定 2 でも firebase の非対話デプロイが値を要求して止まった）
+- Rules＋Indexes: test:rules 595/595 → released。**11-25 午後（3e3387d）以降に出していなかった構築タスク（`projects/{pid}/tasks`）・相談（`messages`・`consult`）の Rules もここで本番へ入った**（Hosting は 45ac8c9 で画面が先に出ていた）。v3 の提案の受け付けと必須の章のゲートは v3 だけで、v1・v2 は不変。戻し: 3e3387d の `firestore.rules` を `--only firestore:rules`
+- Functions: test:functions 239/239 → 5 本 update（`AI_REQUIREMENTS_MODE=internal`・allowlist は変更なし・版 2）。[FACT] 更新後も worker の実行 SA は `afro-cms-ai-worker@`、invoker は `afro-cms-functions@` だけ、`ANTHROPIC_API_KEY` の secretAccessor は worker だけ（gcloud で確認）。戻し: 3e3387d 以降の直前の main で `--only functions`
+- Hosting: dist-live（`aiFlag internal`。deploy の検査で一致）release complete。[FACT] `https://afro-cms-4a6ff.web.app/` と深いパスが 200、X-Frame-Options DENY・CSP frame-ancestors・HSTS、`LiveProjectDetailPage` の chunk に「制作の8段階」。ログインしての画面確認は未実施（本番のアカウントはユーザーだけ）。戻し: Firebase Console の Hosting のリリース履歴から直前（45ac8c9）へ
+- 途中で止まったこと: deploy の test:rules がローカル画面用のエミュレータ（8080/9099）と衝突 → ユーザーがエミュレータを停止して実行、反映後に再起動・架空データを再投入
+- 追記（同日・ユーザー決定「3 に切り替える」。本番で改善提案しか出ず、ひな型の章立てが出ないため）: main 39e9e0c で `AI_REQUIREMENTS_PROPOSAL_VERSION=3`。test:functions 239/239 → functions 5 本 update。[FACT] gcloud で worker・callable の環境が `AI_REQUIREMENTS_MODE=internal`・`AI_REQUIREMENTS_PROPOSAL_VERSION=3`、invoker は `afro-cms-functions@` だけ。費用の概算は最大約 0.27 USD/回（Sonnet 5.5・max_tokens 24,000。上限 200 回/月・Anthropic 月 20 USD は据え置き）。既存の v2 下書きはそのまま、作り直した案件から v3。本番での v3 生成の実物は未確認（最初の 1 回は架空の試験案件で確かめる）。戻し: 2 にして `--only functions`
+
+## 0.51.0 リリース 2026-11-26 夜（JST。ユーザー GO「終わったら本番に出して」）— 管理者の全操作・代理承認（XL）
+
+- main 5e5fa82（3afd697＋7f09e37 レビュー修正＋5e5fa82 functions の共有型の写し直し）。レビュー: code-reviewer Approve w/c・security 実装後監査 APPROVE WITH CONDITIONS・Codex DEEP P2 1 → 修正 → 再レビューで未解決 0（`docs/reviews/2026-11-26-admin-full-rights-code.md`）
+- 順番は A-1 どおり **Rules → Functions → Hosting**: Rules test:rules 752/752 → released ／ Functions test:functions 243/243 → 5 本 update（1 回目は functions/src/ai/shared/types.ts の写しが古く deploy の検査で中止 → `gen-ai-shared` で写し直して再実行）／ Hosting dist-live（aiFlag internal）release complete
+- [FACT] 本番: `/` 200・X-Frame-Options DENY・「代理で承認」が ApprovalHistory/model の chunk にある。worker の invoker は `afro-cms-functions@` だけ、`ANTHROPIC_API_KEY` の secretAccessor は worker だけ、saveAiDraftEdits の環境は版 3。ログインしての画面確認は未実施（ユーザー）
+- 戻し: **Hosting を先に** 45ac8c9 以降の直前のリリース（0.50.0）へ戻し、その後 Rules を b5de514 の `firestore.rules` で出し直す（逆順だと確認依頼・承認が全件失敗する。A-1）。Functions は b5de514 で `--only functions`
+
+## 0.51.1 リリース 2026-11-27（JST。ユーザー GO「本番へ反映する」）— 表示のみ
+
+- main b830d62（品質チェックの「代替テキストが無い画像の割合」の表記）。Rules・Functions の変更なし → **Hosting だけ**（`--only hosting`。dist-live の aiFlag internal）。test:unit 171/171・tsc 0
+- [FACT] 本番: `/` 200、`assets/buildProposal-Y_Aiwxmx.js` に新しい表記がある（curl）。ログインしての画面確認は未実施（ユーザー）
+- 戻し: Hosting を 0.51.0（5e5fa82 のビルド）へ戻すだけ（Rules・Functions は戻さない）
+
+## 0.52.0 リリース 2026-11-28（JST。ユーザー GO）— スケジュール（段 0 → 段 1）＋要件定義書の編集の重さ
+
+- 段 0: eb7cbfd。Rules（test:rules 763/763）→ ruleset beb93e7b（07:44:31Z）。Hosting（822 files）。[FACT] Hosting が Rules より先に出た（Rules のテスト中に実行）。段 0 の画面の変更は読み取りだけ（kind の読み分け）で書き込みは同じ＝影響なしと判断（eb7cbfd の src 差分で確認）
+- 段 1: release/2026-11-28 c8f5f99（feat/live-schedule 52cb849 ＋ fix/reqdoc-edit-freeze 47776a7）。Rules（test:rules 1057/1057）→ ruleset d0649c16（08:21:50Z。本番から読み戻して一致）→ Hosting（829 files・aiFlag internal）。Functions の変更なし
+- [FACT] 本番: `/` 200・`/portal/schedule` 200、X-Frame-Options DENY・CSP frame-ancestors 'none'・HSTS。配信中の index chunk がリリースのビルドとバイト一致（curl）。ログインしての画面確認は未実施
+- 戻し: Hosting を段 0 の版（Console のリリース履歴）→ Rules を beb93e7b。**beb93e7b より前へ Rules を戻さない**。公開後 1 週間で Firestore の Read 件数を確認（データ設計 §10）
+
+## 0.51.2 リリース 2026-11-27（JST。ユーザー GO「ステータスラベルの修正も本番に出して」）— 表示のみ
+
+- main 4b88e34（要件定義の下書きの表示名「ヒアリング入力中」→「要件定義 作成中」）。Rules・Functions の変更なし → **Hosting だけ**（aiFlag internal）。test:unit 171/171・tsc 0
+- [FACT] 本番: `/` 200、新しい表示名が配信中の chunk にある（curl）。ログインしての画面確認は未実施
+- 戻し: Hosting を 0.51.1（b830d62 のビルド）へ戻すだけ
