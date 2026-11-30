@@ -116,7 +116,7 @@ import { spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assetDataUris, describe, imageCandidates, imageInfo, loadManifest, pickAssets, roleOf, skipReason } from './assets.mjs';
+import { approvalOf, assetDataUris, describe, imageCandidates, imageInfo, loadManifest, pickAssets, roleOf, skipReason } from './assets.mjs';
 import { assetRefs, imageTokens, sendableImage } from './prompt-page.mjs';
 import { geminiBody, openaiBody } from '../ai-requirements-eval/providers.mjs';
 
@@ -185,6 +185,10 @@ test('PRM-DES-002@0.2.0: 素材の一覧は文字だけ（既定）・--send-ima
   const ap = { sendApproved: true };
   assert.ok(sendableImage({ ...ap, role: 'logo', mime: 'image/png', bytes: 10_000 }) && sendableImage({ ...ap, role: 'mascot', mime: 'image/png', bytes: 10_000 }));
   assert.ok(!sendableImage({ role: 'logo', mime: 'image/png', bytes: 10_000 }), '役割の推定だけでは渡さない（人の承認が要る。Codex P1）');
+  const note = { sendImage: true, checkedBy: '確認者 2026-11-30', sha1: 'abc' };
+  assert.equal(approvalOf(note, 'abc'), true);
+  assert.equal(approvalOf(note, 'def'), false, '同じパスで画像が差し替わったら承認しない');
+  assert.equal(approvalOf({ ...note, checkedBy: ' ' }, 'abc'), false); assert.equal(approvalOf({ ...note, sha1: undefined }, 'abc'), false); assert.equal(approvalOf({ ...note, sendImage: 'yes' }, 'abc'), false);
   assert.ok(!sendableImage({ ...ap, role: 'photo', mime: 'image/jpeg', bytes: 10_000 }), '写真は承認があっても送らない');
   assert.ok(!sendableImage({ ...ap, role: 'logo', mime: 'image/gif', bytes: 10_000 }) && !sendableImage({ ...ap, role: 'logo', mime: 'image/png', bytes: 600_000 }));
   const img = { id: 'a01', role: 'logo', mime: 'image/png', data: PNG().toString('base64') };

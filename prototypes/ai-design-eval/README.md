@@ -131,6 +131,6 @@ Remove-Item Env:ANTHROPIC_API_KEY, Env:GEMINI_API_KEY
 
 - 出力: `out/<案件>/assets/`（Git に入らない）`a01.png …` と `manifest.json`（id・file・mime・幅高さ・bytes・取ったページ・alt・近くの文字・役割の推定 logo/mascot/photo/banner/illust/icon・日本語の説明）。説明は字句からの推定。人が書いた説明は `out/<案件>/assets-notes.json`（`{ "<取ったパス>": { "role", "description" } }`）で上書き（素材ドライブで人が付ける説明の代わり）
 - 送るもの: 一覧（ID・種類・大きさ・説明・alt）だけ。説明・alt にも本番と同じ消毒を掛け、canary の照合に入る。ファイル名・URL・取ったパスは送らない
-- `--send-images`（既定 off）: **ロゴとマスコットで、人が目で確かめて `assets-notes.json` に `"sendImage": true, "checkedBy": "…"` を付けたものだけ**（PNG/JPEG/WebP・500KB まで）を画像として Anthropic と Gemini へ渡す（文字より前）。**写真は職員・子どもの顔が写り得るので渡さない**（中身を見分けられないため）。OpenAI は画像を断る。費用は dry-run に「画像なし／あり」を並べて出す（画像のトークンは 幅×高さ÷750 の目安 [INFERENCE]）
+- `--send-images`（既定 off）: **ロゴとマスコットで、人が目で確かめて `assets-notes.json` に `"sendImage": true, "checkedBy": "…", "sha1": "<manifest の sha1>"` を付けたものだけ**（画像の中身が変われば sha1 が合わず渡さない）（PNG/JPEG/WebP・500KB まで）を画像として Anthropic と Gemini へ渡す（文字より前）。**写真は職員・子どもの顔が写り得るので渡さない**（中身を見分けられないため）。OpenAI は画像を断る。費用は dry-run に「画像なし／あり」を並べて出す（画像のトークンは 幅×高さ÷750 の目安 [INFERENCE]）
 - 出力の決まり: `<img src="asset:a01">` か CSS の `url(asset:a01)` だけ。一覧に無い ID は検査で不合格（`assetOk=false`。置き換えないので禁止の検査でも数える）。`http(s)` の画像は従来どおり禁止。案ごとに使った素材の数を数える
 - 一覧・盲検: `asset:<id>` を素材フォルダの data URI に差し替えて Before / After を本物の画像で見せる（検査は出力そのもの）

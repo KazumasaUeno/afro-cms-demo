@@ -116,6 +116,9 @@ export function pickAssets(cands, { max = ASSET_LIMITS.max, maxJobPhotos = ASSET
   return sorted.filter((c) => !(c.role === 'photo' && /\/job\//.test(c.path) && ++jobs > maxJobPhotos)).slice(0, max);
 }
 
+/** 画像を AI に渡す承認: sendImage と checkedBy に加え、確かめた画像の sha1 が今の中身と一致するときだけ（同じパスで画像が差し替わったら再承認。Codex P1 2026-11-30） */
+export const approvalOf = (note, sha) => note?.sendImage === true && typeof note.checkedBy === 'string' && !!note.checkedBy.trim() && typeof note.sha1 === 'string' && note.sha1 === sha;
+
 /* ---------------- 取得 ---------------- */
 
 const hash = (s) => createHash('sha1').update(s).digest('hex').slice(0, 12);
@@ -168,7 +171,7 @@ export async function importAssets({ caseId, pages, dir }, { max = ASSET_LIMITS.
   const skipped = cands.filter((c) => skipReason(c)).map((c) => ({ path: c.path, reason: skipReason(c) }));
   const counter = {};
   const shas = new Set();
-  // 人が書いた説明（任意。out/<案件>/assets-notes.json = { "<sourcePath>": { "role": "mascot", "description": "…", "sendImage": true, "checkedBy": "誰がいつ目で確認したか" } }）。
+  // 人が書いた説明（任意。out/<案件>/assets-notes.json = { "<sourcePath>": { "role": "mascot", "description": "…", "sendImage": true, "checkedBy": "誰がいつ目で確認したか", "sha1": "確かめた画像の sha1（manifest の sha1）" } }）。
   // 素材ドライブで人が付ける説明と「画像を AI に渡してよい」の承認の代わり。役割の自動推定だけでは画像を渡さない（Codex P1 2026-11-30）
   const notesFile = join(dir, 'assets-notes.json');
   const notes = existsSync(notesFile) ? JSON.parse(readFileSync(notesFile, 'utf8')) : {};
@@ -195,7 +198,7 @@ export async function importAssets({ caseId, pages, dir }, { max = ASSET_LIMITS.
     const ck = `${role}${/\/job\//.test(c.path) ? '-job' : ''}`;
     counter[ck] = (counter[ck] ?? 0) + 1;
     copyFileSync(file, join(assetsDir, `${id}.${info.ext}`));
-    assets.push({ id, file: `${id}.${info.ext}`, mime: info.mime, width: info.width, height: info.height, bytes: buf.length, sourcePage: c.page.id, sourcePageLabel: c.page.label, sourcePath: c.path, alt: c.alt, nearby: c.nearby, role, description: note.description ?? describe({ ...c, role }, counter[ck]), ...(note.description ? { descriptionBy: 'notes' } : {}), ...(note.sendImage === true && typeof note.checkedBy === 'string' && note.checkedBy ? { sendApproved: true, checkedBy: note.checkedBy } : {}) });
+    assets.push({ id, file: `${id}.${info.ext}`, mime: info.mime, width: info.width, height: info.height, bytes: buf.length, sourcePage: c.page.id, sourcePageLabel: c.page.label, sourcePath: c.path, alt: c.alt, nearby: c.nearby, role, description: note.description ?? describe({ ...c, role }, counter[ck]), ...(note.description ? { descriptionBy: 'notes' } : {}), sha1: sha, ...(approvalOf(note, sha) ? { sendApproved: true, checkedBy: note.checkedBy } : {}) });
   }
   const manifest = { caseId, origin, importedAt: new Date().toISOString(), note: '公開サイトの画像の写し（評価用。Git に入らない）。写真は人物が写っている可能性あり', assets, skipped };
   writeFileSync(join(assetsDir, 'manifest.json'), JSON.stringify(manifest, null, 2));
