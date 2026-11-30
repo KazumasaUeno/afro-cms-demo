@@ -352,4 +352,14 @@ test('canary の関門: 消毒をすり抜けた名前・ドメインが送信�
   assert.deepEqual(canaryHits('試験 花子 さん rival-hoiku.example.jp', can), { names: 3, domains: 2 }); // フルネーム・部分 2／rival-hoiku.example.jp と、その中の example.jp（ＥＸＡＭＰＬＥ．ＪＰ の canary）
   // 既知名が無い実在の案件は fail-closed
   assert.throws(() => redactRealCase({ ...CANARY_CASE, knownNames: { names: [], keep: ['x'] } }), /fail-closed/);
+  // 文字列欄にオブジェクト・配列・数値（消毒が掛からない値）や知らない欄が来たら、消毒も canary も作らずに止める（Codex P1 2026-11-30）
+  const variants = [
+    { ...CANARY_CASE, hearing: { ...CANARY_CASE.hearing, 'q-strength': { 'private.example.com': '説明' } } },
+    { ...CANARY_CASE, design: { ...CANARY_CASE.design, 'q-image': ['架空 太郎'] } },
+    { ...CANARY_CASE, project: { ...CANARY_CASE.project, siteName: 1 } },
+    { ...CANARY_CASE, sitemap: [{ ...CANARY_CASE.sitemap[0], reason: { x: 'a.example.jp' } }] },
+    { ...CANARY_CASE, sitemap: [{ ...CANARY_CASE.sitemap[0], note: 'x' }] },
+    { ...CANARY_CASE, extra: 'x' },
+  ];
+  for (const v of variants) { assert.throws(() => redactRealCase(v), /fail-closed/); assert.throws(() => canariesOf(v), /fail-closed/); }
 });

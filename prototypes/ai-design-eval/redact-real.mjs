@@ -34,8 +34,41 @@ export function knownNamesOf(c) {
   return { names, keep };
 }
 
+/**
+ * 実在の案件の形の検査（消毒は文字列にしか掛からないので、文字列以外は入れさせない）。違えば止める（fail-closed）。
+ * project・hearing・design の値は文字列（accent は #RRGGBB）／sitemap は { id, label, path, kind, reason?, children? } の配列で各値は文字列
+ */
+const KNOWN_TOP = ['id', 'knownNames', 'project', 'hearing', 'design', 'sitemap'];
+const NODE_KEYS = ['id', 'label', 'path', 'kind', 'reason', 'children'];
+export function assertRealCaseShape(c) {
+  const bad = (m) => { throw new Error(`${typeof c?.id === 'string' ? c.id : '(id なし)'}: ${m}（実在の案件の形が違う。fail-closed）`); };
+  if (!c || typeof c !== 'object' || Array.isArray(c)) bad('案件がオブジェクトでない');
+  if (typeof c.id !== 'string' || !/^r\d{2}-[a-z0-9-]+$/.test(c.id)) bad('id は r01-… の形');
+  for (const k of Object.keys(c)) if (!KNOWN_TOP.includes(k)) bad(`知らない欄 ${k.length}文字`);
+  const flat = (o, where) => {
+    if (!o || typeof o !== 'object' || Array.isArray(o)) bad(`${where} がオブジェクトでない`);
+    for (const [k, v] of Object.entries(o)) {
+      if (!/^[A-Za-z][A-Za-z0-9-]{0,40}$/.test(k)) bad(`${where} の欄名が q-… / 英字の形でない`);
+      if (typeof v !== 'string') bad(`${where}.${k} が文字列でない`);
+    }
+  };
+  flat(c.project, 'project'); flat(c.hearing, 'hearing'); flat(c.design, 'design');
+  if (!/^#[0-9A-Fa-f]{6}$/.test(c.project.accent ?? '')) bad('project.accent は #RRGGBB');
+  const node = (n, depth) => {
+    if (!n || typeof n !== 'object' || Array.isArray(n)) bad('sitemap の要素がオブジェクトでない');
+    for (const [k, v] of Object.entries(n)) {
+      if (!NODE_KEYS.includes(k)) bad(`sitemap の知らない欄 ${k.length}文字`);
+      if (k === 'children') { if (!Array.isArray(v) || depth > 0) bad('sitemap.children は第 2 階層までの配列'); v.forEach((x) => node(x, depth + 1)); } else if (typeof v !== 'string') bad(`sitemap.${k} が文字列でない`);
+    }
+    if (typeof n.label !== 'string') bad('sitemap.label が無い');
+  };
+  if (!Array.isArray(c.sitemap) || !c.sitemap.length) bad('sitemap が空');
+  c.sitemap.forEach((n) => node(n, 0));
+}
+
 /** 実在の案件 1 件 → 送ってよい形（全文字列に本番と同じ消毒。送らない欄は消す） */
 export function redactRealCase(c) {
+  assertRealCaseShape(c);
   const { names, keep } = knownNamesOf(c);
   const matcher = buildNameMatchers(names, keep);
   const send = (s, singleLine = false) => (typeof s === 'string' ? maskKnownNames(stripBareDomains(sanitizeText(s, { singleLine })), matcher) : s);
@@ -46,7 +79,8 @@ export function redactRealCase(c) {
 }
 
 const BARE_DOMAIN_RE = /(?<![A-Za-z0-9@-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+(?:[A-Za-z]{2,63}|xn--[A-Za-z0-9-]{2,59})(?![A-Za-z0-9-])/g;
-const allStrings = (v) => (typeof v === 'string' ? [v] : Array.isArray(v) ? v.flatMap(allStrings) : v && typeof v === 'object' ? Object.values(v).flatMap(allStrings) : []);
+/** 値とキーの両方（形の検査で文字列以外は止めるが、canary は念のためキーも拾う） */
+const allStrings = (v) => (typeof v === 'string' ? [v] : Array.isArray(v) ? v.flatMap(allStrings) : v && typeof v === 'object' ? Object.entries(v).flatMap(([k, x]) => [k, ...allStrings(x)]) : []);
 const nf = (s) => s.normalize('NFKC').toLowerCase();
 
 /**
@@ -54,6 +88,7 @@ const nf = (s) => s.normalize('NFKC').toLowerCase();
  * （URL のホスト・メールのドメインを含む。stripBareDomains と同じ正規表現で拾う）。値は返すが表示しない
  */
 export function canariesOf(rawCase) {
+  assertRealCaseShape(rawCase);
   const { names, keep } = knownNamesOf(rawCase);
   const keepN = keep.map(nf);
   const nameC = new Set();
