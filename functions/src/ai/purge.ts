@@ -97,6 +97,32 @@ export interface PurgeResult {
 
 const OVERDUE_GRACE_MS = 2 * DAY_MS;
 
+/**
+ * 走査の続き（§6）。1 回の上限（pageSize × maxPages）に届いたら、最後に読んだ generatedAt を保存し、次の実行はそこから読む。
+ * 末尾まで読み切ったら消して先頭へ戻る（一巡）。対象外のパス・日数が長い対象の若い文書・日数が不正な対象の文書が先頭のページを
+ * 占め続けても、後ろの期限切れの文書に毎回届かなくなることがない（F8・F5）。書くのは Functions（Admin SDK）だけ。firestore.rules に
+ * match が無い＝クライアントは読めも書けもしない。中身は時刻（ミリ秒）だけで、本文・案件名・パスを持たない
+ */
+export const AI_PURGE_CURSOR_PATH = 'aiPurgeState/cursor';
+
+interface PurgeCursor {
+  /** 次の実行はこの generatedAt（ミリ秒）以上から読む（同じ時刻の文書は読み直す。冪等なので害なし） */
+  afterMs: number;
+  /** いまの一巡を始めた時刻（ミリ秒）。一巡が OVERDUE_GRACE_MS より長いと overdue（期限切れが後ろで待たされている） */
+  cycleStartedMs: number;
+}
+
+const isMs = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+
+async function readCursor(db: Firestore): Promise<PurgeCursor | null> {
+  const snap = await db.doc(AI_PURGE_CURSOR_PATH).get();
+  if (!snap.exists) return null;
+  const afterMs = snap.get('afterMs');
+  const cycleStartedMs = snap.get('cycleStartedMs');
+  // 読めない値は無いものとして先頭から（消し漏れより読み直しに倒す。上限に届けば次の set で上書きされる）
+  return isMs(afterMs) && isMs(cycleStartedMs) ? { afterMs, cycleStartedMs } : null;
+}
+
 /** 例外から種別だけを取る（message は使わない。log.ts の errorCodeOf と同じ規則。log.ts は firebase-functions を読むので値を import しない） */
 function codeOf(e: unknown): string {
   const c = (e as { code?: unknown } | null)?.code;
@@ -118,6 +144,7 @@ function millisOf(v: unknown): number | null {
 
 /**
  * 1 回分の削除（§3・§5・§6・§7）。collectionGroup('aiDrafts') を generatedAt の昇順で、最も短い日数の期限まで pageSize 件ずつ maxPages ページ読む。
+ * 上限に届いたら続きの位置（AI_PURGE_CURSOR_PATH）を残し、次の実行はそこから読む（末尾まで届いたら先頭へ戻る）。
  * 1 文書ずつ前提条件つきで更新（TX・WriteBatch は使わない。§5）。成功時も必ず ai.purge status:'done' を 1 行出す
  */
 export async function runPurge(deps: PurgeDeps): Promise<PurgeResult> {
@@ -156,23 +183,45 @@ export async function runPurge(deps: PurgeDeps): Promise<PurgeResult> {
     if (cutoffMs.size > 0) {
       // クエリの上限は最も短い日数の期限（＝最も新しい期限）。日数が長い対象の若い文書は skippedYoung（§6）
       const queryCutoff = Math.max(...cutoffMs.values());
-      const base: Query<DocumentData> = deps.db.collectionGroup('aiDrafts')
+      const group = deps.db.collectionGroup('aiDrafts');
+      const base: Query<DocumentData> = group
         .where('generatedAt', '<=', new Date(queryCutoff))
         .orderBy('generatedAt');
 
-      let last: QueryDocumentSnapshot<DocumentData> | null = null;
-      while (result.pages < maxPages) {
-        const page = await (last ? base.startAfter(last) : base).limit(pageSize).get();
-        result.pages++;
-        result.scanned += page.size;
-        await processPage(page.docs, deps, cutoffMs, result, concurrency);
-        if (page.size < pageSize) break;
-        last = page.docs[page.docs.length - 1];
-        if (result.pages >= maxPages) result.hitPageLimit = true;
+      // 前回の続きから読み、末尾まで届いてページが残っていれば先頭へ戻って続きの手前まで読む（一巡）
+      const cursor = await readCursor(deps.db);
+      const segments: { query: Query<DocumentData>; fromMs: number | null; resumed: boolean }[] = cursor
+        ? [
+          { query: group.where('generatedAt', '>=', new Date(cursor.afterMs)).where('generatedAt', '<=', new Date(queryCutoff)).orderBy('generatedAt'), fromMs: cursor.afterMs, resumed: true },
+          { query: group.where('generatedAt', '<', new Date(cursor.afterMs)).where('generatedAt', '<=', new Date(queryCutoff)).orderBy('generatedAt'), fromMs: null, resumed: false },
+        ]
+        : [{ query: base, fromMs: null, resumed: false }];
+
+      let next: PurgeCursor | null = null;
+      for (const seg of segments) {
+        if (result.pages >= maxPages) break; // 続きの末尾にちょうど届いた。次の実行は先頭から（カーソルを消す）
+        const end = await scanSegment(seg.query, deps, cutoffMs, result, pageSize, maxPages, concurrency);
+        if (end.reachedEnd) continue;
+        result.hitPageLimit = true;
+        // 1 ページ全部が同じミリ秒でも進むように、続きは少なくとも 1 ミリ秒先へ
+        const lastMs = end.lastMs ?? seg.fromMs ?? 0;
+        const afterMs = seg.fromMs !== null && lastMs <= seg.fromMs ? seg.fromMs + 1 : lastMs;
+        next = { afterMs, cycleStartedMs: seg.resumed && cursor ? cursor.cycleStartedMs : nowMs };
+        break;
+      }
+
+      if (next) {
+        await deps.db.doc(AI_PURGE_CURSOR_PATH).set({ afterMs: next.afterMs, cycleStartedMs: next.cycleStartedMs, updatedAt: deps.serverTimestamp() });
+      } else if (cursor) {
+        await deps.db.doc(AI_PURGE_CURSOR_PATH).delete();
       }
 
       if (result.hitPageLimit) {
         deps.log.warn('ai.purge', { status: 'backlog', hitPageLimit: true, pages: result.pages, scanned: result.scanned });
+      }
+      // 一巡が猶予より長い＝期限切れの文書が後ろで待たされている（先頭のページが対象外・若い文書で埋まっていても検知する）
+      if (next && nowMs - next.cycleStartedMs > OVERDUE_GRACE_MS) {
+        deps.log.warn('ai.purge.overdue', { status: 'slow-cycle', cycleStartedAt: new Date(next.cycleStartedMs).toISOString() });
       }
       await checkOverdue(base, deps, cutoffMs, pageSize);
     }
@@ -184,6 +233,28 @@ export async function runPurge(deps: PurgeDeps): Promise<PurgeResult> {
   result.durationMs = Date.now() - started;
   deps.log.info('ai.purge', { status: 'done', ...result });
   return result;
+}
+
+/** 1 本のクエリを pageSize ずつ、全体の上限（maxPages）まで読む。末尾まで届いたか・最後に読んだ generatedAt を返す */
+async function scanSegment(
+  query: Query<DocumentData>,
+  deps: PurgeDeps,
+  cutoffMs: Map<PurgeTarget, number>,
+  result: PurgeResult,
+  pageSize: number,
+  maxPages: number,
+  concurrency: number,
+): Promise<{ reachedEnd: boolean; lastMs: number | null }> {
+  let last: QueryDocumentSnapshot<DocumentData> | null = null;
+  while (result.pages < maxPages) {
+    const page = await (last ? query.startAfter(last) : query).limit(pageSize).get();
+    result.pages++;
+    result.scanned += page.size;
+    await processPage(page.docs, deps, cutoffMs, result, concurrency);
+    if (page.size < pageSize) return { reachedEnd: true, lastMs: null };
+    last = page.docs[page.docs.length - 1];
+  }
+  return { reachedEnd: false, lastMs: last ? millisOf(last.get('generatedAt')) : null };
 }
 
 async function processPage(
@@ -236,7 +307,8 @@ async function purgeOne(
 
 /**
  * 停止の検知（§7）: 実行の最後に、期限 − 2 日より古い対象が残っていれば WARN ai.purge.overdue。
- * 対象外のパス（requirements・他の階層）は数えないので 1 ページだけ読んで判定する
+ * 対象外のパス（requirements・他の階層）は数えないので 1 ページだけ読んで判定する。先頭のページが対象外・若い文書で埋まって
+ * 届かない場合は、上の一巡の長さ（status:'slow-cycle'）で検知する
  */
 async function checkOverdue(base: Query<DocumentData>, deps: PurgeDeps, cutoffMs: Map<PurgeTarget, number>, pageSize: number): Promise<void> {
   const page = await base.limit(pageSize).get();

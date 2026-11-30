@@ -140,7 +140,23 @@ export const SCHEDULE_WBS_REGEN_TEXT = {
   body: '予定日が変わります。作業ごとの予定（WBS）も新しい予定日に合わせて作り直しますか。完了印と担当はそのまま残ります。作り直さない場合は、いまの WBS をそのまま残します。',
 } as const;
 
-export const SCHEDULE_BLOCKED_TEXT = 'お客様に承認を依頼している間は予定日を変えられません。依頼を取り下げてから変えてください';
+/**
+ * 予定日の保存は済んだが WBS の作り直しだけ失敗した（別の Transaction。他の端末の先の書き込み・通信の失敗）。
+ * 予定日は保存済み・WBS は古いままであることを伝え、画面に「作り直す」の再実行を残す（同じ予定日で保存し直しても askWbsRegen は聞かないため）
+ */
+export const SCHEDULE_WBS_REGEN_FAILED_TEXT = {
+  toast: '予定日は保存しました。作業ごとの予定（WBS）は作り直せていません。画面の「WBS を作り直す」からもう一度試してください',
+  banner: '予定日は保存済みですが、作業ごとの予定（WBS）はまだ古い予定日のままです。',
+  retry: 'WBS を作り直す',
+} as const;
+
+/** 再実行の版（いま読んでいる current・internal の editSeq。保存の後の値なので +1 しない）。記録が無い・WBS が無いなら null（再実行しない） */
+export function wbsRegenRetryOpened(current: ScheduleCurrent | null, internal: ScheduleInternal | null): { current: number; internal: number } | null {
+  if (!current || !internal?.draft) return null;
+  return { current: current.editSeq, internal: internal.editSeq };
+}
+
+export const SCHEDULE_BLOCKED_TEXT ='お客様に承認を依頼している間は予定日を変えられません。依頼を取り下げてから変えてください';
 
 export interface ScheduleButtons {
   /** 「承認依頼済み（日時）」 */

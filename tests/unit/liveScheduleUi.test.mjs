@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import {
-  liveDetailNext, liveWbsDone, liveWbsItems, liveWbsRows, markNotes, scheduleButtons, scheduleOpened, scheduleSaveKind, scheduleTokenOf, SCHEDULE_REQUESTED_WBS_NOTE, wbsOpened, wbsTaskListOf, wbsTokenOf, pendingSaveFailed, SCHEDULE_SAVE_FAILED_BEFORE_SUBMIT,
+  liveDetailNext, liveWbsDone, liveWbsItems, liveWbsRows, markNotes, scheduleButtons, scheduleOpened, scheduleSaveKind, scheduleTokenOf, SCHEDULE_REQUESTED_WBS_NOTE, wbsOpened, wbsTaskListOf, wbsTokenOf, pendingSaveFailed, SCHEDULE_SAVE_FAILED_BEFORE_SUBMIT, wbsRegenRetryOpened, SCHEDULE_WBS_REGEN_FAILED_TEXT,
 } from '../../src/features/schedule/liveScheduleUi.ts';
 import { changedDone, sameDone } from '../../src/features/schedule/scheduleSource.ts';
 import { validateScheduleInput } from '../../src/live/schedule.ts';
@@ -145,4 +145,22 @@ test('WBS の版（token）は編集ダイアログを開いている間は追�
   const src = readFileSync(new URL('../../src/features/schedule/WbsSection.tsx', import.meta.url), 'utf8');
   assert.ok(src.includes('if (liveToken !== undefined && !dirty && !editing) setToken(liveToken);'));
   assert.ok(src.includes('}, [liveToken, dirty, editing]);'));
+});
+test('WBS の作り直しだけ失敗（予定日は保存済み）: 再実行の版はいまの editSeq（+1 しない）・記録が無いなら再実行しない。画面は失敗を成功扱いにせず再実行を残す', () => {
+  const cur = { revision: 0, editSeq: 4, wbs: [] };
+  const int = { editSeq: 7, draft: { buildDue: '2027-01-10', deliveryDate: '2027-01-20', releaseDate: '2027-01-31' } };
+  assert.deepEqual(wbsRegenRetryOpened(cur, int), { current: 4, internal: 7 });
+  assert.equal(wbsRegenRetryOpened(null, int), null);
+  assert.equal(wbsRegenRetryOpened(cur, null), null);
+  assert.equal(wbsRegenRetryOpened(cur, { editSeq: 7 }), null, '予定日の下書きが無い');
+  assert.match(SCHEDULE_WBS_REGEN_FAILED_TEXT.toast, /予定日は保存しました/);
+  assert.match(SCHEDULE_WBS_REGEN_FAILED_TEXT.toast, /WBS/);
+  const page = readFileSync(new URL('../../src/live/pages/LiveSchedulePage.tsx', import.meta.url), 'utf8');
+  // 失敗は専用の文言・失敗した予定日を残して再実行の操作を出す（保存し直しでは askWbsRegen が聞かないため）
+  assert.match(page, /SCHEDULE_WBS_REGEN_FAILED_TEXT\.toast/);
+  assert.match(page, /setPendingRegen\(ok \? null : r\.draft\)/);
+  assert.match(page, /noticeAction: \{ label: SCHEDULE_WBS_REGEN_FAILED_TEXT\.retry, onClick: retryRegen/);
+  assert.match(page, /wbs: wbsShown/);
+  const section = readFileSync(new URL('../../src/features/schedule/WbsSection.tsx', import.meta.url), 'utf8');
+  assert.match(section, /source\.noticeAction\.onClick/);
 });

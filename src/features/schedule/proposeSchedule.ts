@@ -82,7 +82,8 @@ export function parseScheduleText(raw: string | undefined, today: string): { ymd
     }
     return null;
   };
-  const re = /(?<!\d)(\d{4})\s*[年/-]\s*(\d{1,2})\s*[月/-]\s*(\d{1,2})(?!\d)\s*日?|(?:(?<!\d)(\d{4})\s*年\s*)?(?<!\d)(\d{1,2})\s*月\s*(末|上旬|中旬|下旬|中|頃|ごろ)?|年度末/g;
+  // 年の無い「M月D日」（m[7]）は §6.1 の表に無い＝「その他」なので解釈しない（月だけ拾って月末にしない。暦に無い「2月30日」も同じ）
+  const re = /(?<!\d)(\d{4})\s*[年/-]\s*(\d{1,2})\s*[月/-]\s*(\d{1,2})(?!\d)\s*日?|(?:(?<!\d)(\d{4})\s*年\s*)?(?<!\d)(\d{1,2})\s*月\s*(?:(末|上旬|中旬|下旬|中|頃|ごろ)|(\d{1,2})\s*日)?|年度末/g;
   for (const m of text.matchAll(re)) {
     if (m[0] === '年度末') {
       const v = nearest(3, () => 31);
@@ -95,6 +96,7 @@ export function parseScheduleText(raw: string | undefined, today: string): { ymd
       if (v) found.add(v); else bad = true;
       continue;
     }
+    if (m[7]) { bad = true; continue; }
     if (m[4]) year = Number(m[4]);
     const mo = Number(m[5]);
     const part = m[6];

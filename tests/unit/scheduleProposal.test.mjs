@@ -118,6 +118,18 @@ test('AC-13 §6.1 の表: 日付の書き方 3 種・上旬/中旬/下旬/中/�
   }
 });
 
+test('AC-13 年の無い「M月D日」は表に無い（その他）→ 月末にせず標準。暦に無い「2月30日」も標準。年付きの日は今どおりその日', () => {
+  for (const text of ['10月1日公開', '3月15日', '2月30日', '3月10日頃', '12月 5 日']) {
+    const p = propose({ scheduleText: text });
+    standard(p);
+    assert.equal(p.basis.scheduleText, text.trim(), `原文は根拠に出す: ${text}`);
+  }
+  // 解釈できない表現が混ざれば全体を解釈しない（既存の規則: 暦に無い日と同じ）
+  standard(propose({ scheduleText: '2027年3月末か4月10日' }));
+  assert.equal(propose({ scheduleText: '2027年10月1日' }).releaseDate, '2027-10-01');
+  assert.equal(propose({ scheduleText: '2027/3/15' }).releaseDate, '2027-03-15');
+});
+
 test('AC-13 複数の候補「2027年3月か4月」→ 最も遅い日付（4 月末）＋ warnings', () => {
   const p = propose({ scheduleText: '2027年3月か4月' });
   assert.equal(p.releaseDate, '2027-04-30');

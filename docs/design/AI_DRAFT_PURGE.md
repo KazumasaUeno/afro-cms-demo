@@ -140,6 +140,7 @@
 | スケジュール | `30 3 * * *`・`timeZone: 'Asia/Tokyo'` | LIVE_SITEMAP_DATA §7 のまま。利用の少ない時間 |
 | クエリ | `collectionGroup('aiDrafts').where('generatedAt','<=',cutoffMin).orderBy('generatedAt').limit(100)`、`startAfter(最後の文書)` で次のページ | `cutoffMin` は対象のうち**最も短い日数**の期限。日数が長い対象の若い文書は `skippedYoung` に数えて飛ばす（対象 2 種・件数が小さいので 1 本のクエリで足りる） |
 | 1 回の上限 | 100 件 × **10 ページ**（1,000 件） | 残りは翌日。超えたら WARN（§7） |
+| 続きの位置（2026-11-30 Fix Batch F8・F5） | 上限に届いたら最後に読んだ `generatedAt`（ミリ秒）と一巡の開始時刻を `aiPurgeState/cursor`（`afterMs`・`cycleStartedMs`・`updatedAt` だけ。Admin SDK だけが書く。Rules に match なし＝クライアント不可）に残し、次の実行は `generatedAt >= afterMs` から読む。末尾に届いたらページが残る限り先頭へ戻って `< afterMs` まで読み、一巡したら消す | 消さない文書（対象外のパス・日数が長い対象の若い文書・日数が不正な対象）が先頭の 1,000 件を占めても、後ろの期限切れに届かなくなることがない。境目の文書は読み直す（冪等）。件数の前提（S-5）: 1 案件に sitemap・design 各 1 文書なので、一巡が 1 日で終わらないのは案件が数百件を超えてから [INFERENCE] |
 | 書き込みの並列 | 同時 10 件 | 1 文書 1 秒 1 書き込みの推奨に触れない（各文書 1 回だけ） |
 | 関数 | `region asia-northeast1`・`memory 256MiB`・`timeoutSeconds 300`・`maxInstances 1`・SA は全体既定 `afro-cms-functions@`（**Secret を結ばない**・AI worker の SA を使わない） | 1,000 件でも数十秒の見込み [INFERENCE] |
 | 再試行 | Scheduler の `retryCount: 1`・`minBackoffSeconds: 600` [INFERENCE: firebase-functions v2 `ScheduleOptions` の項目名は導入版で確認] | 冪等なので再試行は安全。Index 不足のような恒久的な失敗は再試行で直らないので 1 回だけ。翌日の実行が本当の再試行 |
@@ -178,7 +179,7 @@
 | `ai.purge`（設定） | ERROR | `status:'config-invalid'`・`target`（日数が未設定・不正） |
 | `ai.purge`（失敗） | ERROR | `status:'error'`・`errorCode`（例: 9 = `FAILED_PRECONDITION` は Index 不足） |
 
-- **停止の検知**（「エラーが無いのに動いていない」）: 実行の最後に `generatedAt ≤ cutoffMin − 2 日` の対象が残っていないかを `limit(1)` で確かめ、残っていれば WARN `ai.purge.overdue`。加えて、ログベースのアラート「`ai.purge` の `status:'done'` が 48 時間ない」・「`ai.purge` の ERROR」[TARGET] を platform-engineer が作る
+- **停止の検知**（「エラーが無いのに動いていない」）: 実行の最後に `generatedAt ≤ cutoffMin − 2 日` の対象が残っていないかを先頭の 1 ページで確かめ、残っていれば WARN `ai.purge.overdue`。先頭のページが消さない文書で埋まって届かない場合に備え、§6 の一巡が 2 日を超えたら WARN `ai.purge.overdue`（`status:'slow-cycle'`・`cycleStartedAt`）も出す。加えて、ログベースのアラート「`ai.purge` の `status:'done'` が 48 時間ない」・「`ai.purge` の ERROR」[TARGET] を platform-engineer が作る
 - ログのサービス名は `purgeaidraftoutputs`（小文字。`cloud-scheduler.md` T-004）
 - 0 件の日が続くのは正常（件数が小さい）
 

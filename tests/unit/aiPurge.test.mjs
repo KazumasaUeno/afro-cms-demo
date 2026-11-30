@@ -137,3 +137,125 @@ test('ログに本文・ページ名・案件名を出さない: purge.ts の lo
   assert.ok(calls.length >= 3, `log の呼び出しが ${calls.length} 件（done・raced・config-invalid は必ず出す）`);
   for (const c of calls) assert.doesNotMatch(c, /\b(?:generated|label|labels|name|summary|openQuestions|notes|after|before)\s*[:,}]/, c);
 });
+
+// ---------- 走査の続き（F8・F5: 先頭のページが消さない文書で埋まっても、後ろの期限切れに届く） ----------
+// runPurge が使う Firestore の形だけを持つ偽物（collectionGroup・where・orderBy・startAfter・limit・get・doc・update）。
+// 本物の振る舞い（Index・前提条件）は tests/functions/ai-draft-purge.test.mjs（エミュレータ）
+function fakeDb(initial) {
+  const DEL = Symbol('del');
+  const docs = new Map(Object.entries(initial).map(([p, d]) => [p, { data: { ...d }, ver: 1 }]));
+  const ts = (ms) => ({ toMillis: () => ms });
+  const snapOf = (path) => {
+    const e = docs.get(path);
+    const data = e ? { ...e.data } : undefined;
+    return {
+      exists: !!e, updateTime: e?.ver,
+      get: (k) => data?.[k],
+      ref: {
+        path,
+        update: async (patch, pre) => {
+          const cur = docs.get(path);
+          if (pre && pre.lastUpdateTime !== cur.ver) throw Object.assign(new Error('pre'), { code: 9 });
+          for (const [k, v] of Object.entries(patch)) { if (v === DEL) delete cur.data[k]; else cur.data[k] = v; }
+          cur.ver++;
+        },
+      },
+    };
+  };
+  const query = (cg, filters = [], after = null, lim = Infinity) => ({
+    where: (f, op, v) => query(cg, [...filters, [f, op, v.getTime()]], after, lim),
+    orderBy: () => query(cg, filters, after, lim),
+    startAfter: (s) => query(cg, filters, s, lim),
+    limit: (n) => query(cg, filters, after, n),
+    get: async () => {
+      const ok = (ms) => filters.every(([, op, v]) => (op === '<=' ? ms <= v : op === '<' ? ms < v : op === '>=' ? ms >= v : false));
+      let rows = [...docs.entries()]
+        .filter(([p, e]) => p.split('/').at(-2) === cg && e.data.generatedAt && ok(e.data.generatedAt.toMillis()))
+        .map(([p, e]) => [p, e.data.generatedAt.toMillis()])
+        .sort((a, b) => a[1] - b[1] || (a[0] < b[0] ? -1 : 1));
+      if (after) {
+        const am = after.get('generatedAt').toMillis();
+        rows = rows.filter(([p, ms]) => ms > am || (ms === am && p > after.ref.path));
+      }
+      const out = rows.slice(0, lim).map(([p]) => snapOf(p));
+      return { size: out.length, docs: out };
+    },
+  });
+  const db = {
+    collectionGroup: (cg) => query(cg),
+    doc: (path) => ({
+      get: async () => snapOf(path),
+      set: async (d) => { docs.set(path, { data: { ...d }, ver: 1 }); },
+      delete: async () => { docs.delete(path); },
+    }),
+  };
+  return { db, docs, ts, DEL };
+}
+
+test('runPurge: 先頭の 1,000 件超が対象外（requirements）と若い design で埋まっても、続きの位置から読んで後ろの期限切れの sitemap を消す（F8・F5）。一巡が 2 日を超えたら overdue', async () => {
+  const now = Date.parse('2026-12-01T18:30:00Z');
+  const init = {};
+  const f = fakeDb({});
+  // 先頭: generatedAt の古い対象外の文書 30 件と、design（90 日）では若い 40〜60 日前の design 30 件。後ろ: 35 日前の sitemap（30 日）5 件
+  for (let i = 0; i < 30; i++) init[`projects/r${i}/aiDrafts/requirements`] = { generatedAt: f.ts(now - (200 - i) * DAY_MS) };
+  for (let i = 0; i < 30; i++) init[`projects/d${i}/aiDrafts/design`] = { generatedAt: f.ts(now - (60 - i * 0.5) * DAY_MS), generated: { x: 1 } };
+  for (let i = 0; i < 5; i++) init[`projects/s${i}/aiDrafts/sitemap`] = { generatedAt: f.ts(now - (35 - i * 0.1) * DAY_MS), generated: { x: 1 } };
+  const { db, docs, DEL } = fakeDb(init);
+  const logs = [];
+  const log = { info: (e, d) => logs.push(['info', e, d]), warn: (e, d) => logs.push(['warn', e, d]), error: (e, d) => logs.push(['error', e, d]) };
+  let clock = now;
+  const deps = {
+    db, now: () => clock, log, env: { AI_SITEMAP_RETENTION_DAYS: '30', AI_DESIGN_RETENTION_DAYS: '90' },
+    deleteField: () => DEL, serverTimestamp: () => 'TS', limits: { pageSize: 10, maxPages: 2, concurrency: 5 },
+  };
+  const sitemapsLeft = () => [...docs.keys()].filter((p) => p.endsWith('/sitemap') && docs.get(p).data.generated).length;
+
+  // 1 回目: 20 件（対象外だけ）で上限。sitemap には届かない → 続きの位置を残す
+  const r1 = await purge.runPurge(deps);
+  assert.equal(r1.hitPageLimit, true);
+  assert.equal(r1.purged.sitemap, 0);
+  assert.equal(sitemapsLeft(), 5);
+  assert.ok(docs.has(purge.AI_PURGE_CURSOR_PATH), '続きの位置を保存する');
+
+  // 2 回目（翌日）: 続きから読む。同じ先頭の 20 件で止まらない
+  clock = now + DAY_MS;
+  const r2 = await purge.runPurge(deps);
+  assert.equal(r2.skippedNotTarget, 11, '残りの対象外 10 件＋境目の 1 件を読み直す（>=。冪等）');
+  assert.ok(r2.skippedYoung > 0, '先頭へ戻らず、対象外の後ろ（若い design）まで進む');
+  // 3 回目: まだ若い design の途中で上限。一巡を始めてから 2 日を超えた → overdue（先頭のページだけを見る検知では届かない）
+  clock = now + 2.5 * DAY_MS;
+  logs.length = 0;
+  await purge.runPurge(deps);
+  assert.equal(sitemapsLeft(), 5);
+  assert.ok(logs.some(([l, e, d]) => l === 'warn' && e === 'ai.purge.overdue' && d?.status === 'slow-cycle'), `一巡が 2 日を超えたら overdue（${JSON.stringify(logs)}）`);
+  // 4 回目: 若い design を越えて後ろの sitemap に届く
+  clock = now + 3.5 * DAY_MS;
+  await purge.runPurge(deps);
+  assert.equal(sitemapsLeft(), 0, '後ろの期限切れの sitemap に届いて消す');
+  // 若い design・対象外は消さない
+  assert.equal([...docs.keys()].filter((p) => p.endsWith('/design') && docs.get(p).data.generated).length, 30);
+  assert.equal([...docs.keys()].filter((p) => p.endsWith('/requirements') && docs.get(p).data.generatedAt).length, 30);
+
+  // 末尾まで読み切ったら続きの位置を消し、次は先頭から（一巡）
+  for (let i = 0; i < 6 && docs.has(purge.AI_PURGE_CURSOR_PATH); i++) { clock += DAY_MS; await purge.runPurge(deps); }
+  assert.equal(docs.has(purge.AI_PURGE_CURSOR_PATH), false, '一巡したら続きの位置を消す');
+  // 続きの位置は時刻だけ（本文・パス・案件名を持たない）
+  clock += DAY_MS;
+  await purge.runPurge(deps);
+  const c = docs.get(purge.AI_PURGE_CURSOR_PATH)?.data;
+  if (c) assert.deepEqual(Object.keys(c).sort(), ['afterMs', 'cycleStartedMs', 'updatedAt']);
+});
+
+test('runPurge: 上限に届かない実行は続きの位置を書かない（T-P2「他の文書は一切書かない」と同じ）', async () => {
+  const now = Date.parse('2026-12-01T18:30:00Z');
+  const f = fakeDb({});
+  const { db, docs, DEL } = fakeDb({ 'projects/p1/aiDrafts/sitemap': { generatedAt: f.ts(now - 40 * DAY_MS), generated: { x: 1 } } });
+  const log = { info() {}, warn() {}, error() {} };
+  const r = await purge.runPurge({
+    db, now: () => now, log, env: { AI_SITEMAP_RETENTION_DAYS: '30', AI_DESIGN_RETENTION_DAYS: '30' },
+    deleteField: () => DEL, serverTimestamp: () => 'TS', limits: { pageSize: 10, maxPages: 2, concurrency: 5 },
+  });
+  assert.equal(r.purged.sitemap, 1);
+  assert.equal(r.hitPageLimit, false);
+  assert.equal(docs.has(purge.AI_PURGE_CURSOR_PATH), false);
+});

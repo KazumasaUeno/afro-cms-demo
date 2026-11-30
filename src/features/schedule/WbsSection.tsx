@@ -464,6 +464,14 @@ export function WbsSection({ editable, devBy, ms, onMsChange, client = false, vi
             sx={{ mb: 2, px: 1.5, py: 1, borderRadius: `${tokens.radius.sm}px`, bgcolor: tokens.color.warningSoft, color: tokens.color.warningInk }}
           >
             {source.notice}
+            {source.noticeAction && (
+              <Button
+                size="small" variant="outlined" color="inherit" sx={{ ml: 1 }} data-testid="wbs-notice-action"
+                disabled={source.noticeAction.disabled} onClick={source.noticeAction.onClick}
+              >
+                {source.noticeAction.label}
+              </Button>
+            )}
           </Typography>
         )}
 

@@ -30,6 +30,8 @@ export interface WbsSource {
   token: string;
   /** live だけ: 説明の下に出す注意（依頼中に WBS を変えるとき等）。demo は持たない */
   notice?: string;
+  /** live だけ: 注意の中に出す操作（予定日の保存後に WBS の作り直しだけ失敗したときの再実行。LIVE_SCHEDULE_AI_REQUIREMENTS §8.2） */
+  noticeAction?: { label: string; onClick: () => void; disabled?: boolean };
 }
 
 export interface ScheduleSource {
