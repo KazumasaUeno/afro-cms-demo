@@ -199,6 +199,7 @@
 - 段 2（§7 の削除ジョブ）: `collectionGroup('aiDrafts').where('generatedAt','<=',cutoff).orderBy('generatedAt').limit(100)` に**コレクショングループ範囲の単一フィールド Index**（fieldOverride）が要る [INFERENCE: コレクショングループの単一フィールド Index は自動で作られない。`docs/knowledge/tech/firestore.md` で確認してから定義。エミュレータは Index を強制しないので緑を根拠にしない]
 
 ## 7. AI ジョブ文書と生出力のライフサイクル（項目 21）
+$N
 
 `projects/{pid}/aiDrafts/sitemap`（Rules は既存の `aiDrafts/{did}` のまま＝お客様不可・クライアント書き込み不可 `firestore.rules:483-486`）
 
