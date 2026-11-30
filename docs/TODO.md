@@ -131,6 +131,9 @@
 ## AI 下書きの関門（2026-11-30。pu/ai-gates/integration。本番未反映）
 
 - [ ] **本番反映の順**（AI_DRAFT_PURGE.md §11）: 2a Index → 2b Cloud Scheduler API 有効化（ユーザー承認済み N-2）→ 2c functions（mode off のまま `AI_SITEMAP_RETENTION_DAYS=30`・`AI_DESIGN_RETENTION_DAYS=30` を `.env.afro-cms-4a6ff` へ。未設定だと毎日 ERROR `config-invalid`＝F4）→ T-P9・T-P10
+  - 2026-11-30: 2a Index READY・T-P9 通過／2b API 有効／2c functions は 14 更新成功、**Scheduler のジョブ作成が 400（短縮形 SA `afro-cms-functions@` を firebase-tools がそのまま oidcToken に入れる。RUNBOOK §6.4）＝ジョブ 0 件**。残り: `onSchedule` に SA の完全形を明示（backend-engineer）→ 2c をやり直す → T-P10 → Hosting（0.55.0）
+  - U-1: `purgeaidraftoutputs` の `roles/run.invoker` = `serviceAccount:afro-cms-functions@` だけ（allUsers なし・etag `BwZhdyU5gk0=`）。U-2: PITR 無効（POINT_IN_TIME_RECOVERY_DISABLED・保持 3600s）・バックアップのスケジュール 0 件。消えた generated は戻せない。有効化は継続費用が出るのでユーザー判断
+- [ ] **ログベースのアラート（§7）**: 「`ai.purge` の ERROR」と「`status:'done'` が 48 時間ない」は未作成（RUNBOOK に型が無い。platform-engineer。通知先の決定とあわせて）
 - [ ] **サイトマップ AI を internal（アイグラン案件）にする前**: 法務の記録（実在案件の外部送信。AI_SEND_REDACTION_POLICY.md §3.3-2・§8）／評価の本実行（約 $10・ユーザーの評価キー）／Anthropic の利用上限の確認／allowlist の記録（RUNBOOK）
 - [ ] **G-5**（`on` で法務の日数と env を照合）: `on` の前に入れる（N-5）
 - [ ] **U-3**（要件定義書の経路の裸のドメイン）: `AI_REQUIREMENTS_MODE=on` の前。dry-run で domainSent 6/20（記録のみ）

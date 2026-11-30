@@ -87,6 +87,14 @@
 - Smoke（段 1 の後。エミュレータでは `npm run build:functions` の後に `node scripts/seed-emulator-reqdoc.mjs --with-dev --with-schedule --with-client --with-design` で同じ状態を作れる）: 開発者 `/dev/design/requirements` で回答→保存、`/dev/design` で依頼（規則の文言）、お客様 `/portal/approvals` でデザインの区画が出て案を選んで承認できる、管理者 `/ai-studio/design` で代理承認・やり直し、AI のボタンが出ない（callable は `ai-disabled`）
 - リリース前に確認（`docs/TODO.md`）: 新しい callable 4・worker 1 の export と呼び出し元、Cloud Tasks のキュー、`ANTHROPIC_API_KEY` の secretAccessor が `afro-cms-ai-worker@` のまま、Scheduler 0 件（段 1）、Anthropic の利用上限（USD）
 
+### 6.4 AI 下書きの生出力の期限削除（docs/design/AI_DRAFT_PURGE.md §11。0.55.0。2026-11-30 途中まで本番反映・Scheduler のジョブ未作成）
+
+- 順: 2a `--only firestore:indexes`（`aiDrafts.generatedAt` の fieldOverride）→ READY を待つ → T-P9（本番で §6 のクエリを `limit(1)`。読むだけ）→ 2b `gcloud services enable cloudscheduler.googleapis.com --project afro-cms-4a6ff` → 2c `functions/.env.afro-cms-4a6ff` に `AI_SITEMAP_RETENTION_DAYS`・`AI_DESIGN_RETENTION_DAYS`（mode は変えない）→ `--only functions` → T-P10 → Hosting
+- T-P10: `gcloud scheduler jobs list --location asia-northeast1 --project afro-cms-4a6ff` が 1 件（`firebase-schedule-purgeAiDraftOutputs-asia-northeast1`）→ `gcloud scheduler jobs run <ジョブ> --location asia-northeast1 --project afro-cms-4a6ff` → 30 秒以上待って関数のログに `ai.purge` `status:'done'`・ERROR `config-invalid` が無い → `gcloud run services get-iam-policy purgeaidraftoutputs --region asia-northeast1 --project afro-cms-4a6ff` に `allUsers` が無い
+- 止める（速い順）: `gcloud scheduler jobs pause firebase-schedule-purgeAiDraftOutputs-asia-northeast1 --location asia-northeast1 --project afro-cms-4a6ff`（即時・デプロイ不要）→ 関数の export を外して再デプロイし、ジョブが残っていないか list で確かめる
+- **2026-11-30 の記録**: 前の Rules `373e8f1a`（ローカルの firestore.rules と一致・ドリフトなし。Rules のデプロイなし）→ PITR 無効・バックアップのスケジュール 0 件 → `aiDrafts` は 1 文書（requirements）・`generatedAt` を持つ文書 0＝30 日で消える対象 0 → 2a Index（3 本 READY、約 4 分）→ T-P9 HTTP 200・0 件・エラーなし → 2b API 有効 → 2c functions（test:functions 514/514。更新 14 は成功、**新規 `purgeAiDraftOutputs` は関数（Cloud Run `purgeaidraftoutputs-00001-rep`）だけ作られ、Scheduler のジョブ作成が HTTP 400 INVALID_ARGUMENT で失敗**）。ジョブは 0 件＝削除は一度も走らない（安全側）。invoker は `afro-cms-functions@` だけ（etag `BwZhdyU5gk0=`）。env は全関数で `AI_REQUIREMENTS_MODE=internal`（従来どおり）・`AI_SITEMAP_MODE=off`・`AI_DESIGN_MODE=off`・日数 30/30。Hosting は 0.54.0 の版 `678cb55457c23a8e` のまま（未デプロイ）
+- **原因**: firebase-tools 15.35.0 はジョブの `oidcToken.serviceAccountEmail` に関数の `serviceAccount` をそのまま入れる（`lib/gcp/cloudscheduler.js:136`）。関数の SA は短縮形 `afro-cms-functions@`（`functions/src/index.ts:53`）で、Cloud Functions 側は補完するが Scheduler は完全なメールアドレスでないと拒否する。直し方（backend-engineer）: `makePurgeFunctions` の `onSchedule` に `serviceAccount: 'afro-cms-functions@afro-cms-4a6ff.iam.gserviceaccount.com'`（完全形）を明示してから 2c をやり直す
+
 ## 7. 初代管理者【ユーザー → 開発が確認】（§2.5）
 
 1. Firestore →「コレクションを開始」→ `invites`、文書 ID = 管理者のメール（**小文字**）
