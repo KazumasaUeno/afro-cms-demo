@@ -280,3 +280,17 @@
 - P1・P2・P3 は書き込み範囲が重ならない（`/parallel-dev` の単位にできる）。P4 は本番操作なのでユーザーの承認（N-1・N-2）の後
 - security-engineer: P3 の関門（sec H-2・r2-M-1 の前提を崩していないか）と、§2.2 の保持の範囲（N-3・N-4）を確認
 - qa-engineer: T-P2〜T-P8 の実行結果（件数つき）と T-P10 の記録を確認
+
+---
+
+## 13. 決定記録（2026-11-30）
+
+| # | 決定 | 決めた人 | 理由 |
+|---|---|---|---|
+| N-1 | `AI_SITEMAP_RETENTION_DAYS=30`（internal・試験案件の間の暫定値。`on` の前に法務の値へ置き換える）。デザインも internal にするときは 30 | ユーザー（2026-11-30 回答） | §3.3 の理由 |
+| N-2 | 本番 `afro-cms-4a6ff` で Cloud Scheduler API を有効化し、ジョブ 1 件を置いてよい（月 $0〜0.10） | ユーザー（2026-11-30 回答） | 実行は P4（platform-engineer）・Release GO の後 |
+| N-3 | 未決のまま（LEGAL REVIEW REQUIRED）。internal は止めない・`on` の前提 | — | — |
+| N-4 | 未決のまま（デザインの internal の前に決める）。今回はサイトマップの internal だけ | — | 今回の範囲外 |
+| N-5 | G-5 は今回入れない。`on` の前の条件として `docs/TODO.md` に残す | lead-architect | 今回は internal だけで `on` に出ない。法務の記録の書式が未決 |
+| N-6 | 対象を `['sitemap','design']` にする（承認） | lead-architect（Plan Review） | §1-2。デザインの既存ゲート DS-23 と同じ関数で守れる |
+| N-7 | 条件を「生成からの日数だけ」に変える（承認） | lead-architect（Plan Review） | §1-4 (a)(b)(c)。承認を条件にすると未承認の生出力が永久に残る |

@@ -173,3 +173,13 @@
 | Q-2 | NEED CONFIRMATION（ユーザー） | internal の allowlist に入れる案件が**架空データだけ**であること（§3.3-1）。実在の案件を入れる予定があるなら U-2 を internal の前へ前倒しする | ユーザー |
 | Q-3 | lead-architect の判定 | 要件定義書の経路の payload 変更（U-3。PRM-REQ-001 の版上げと再評価）を `on` の前の条件にすること | lead-architect |
 | Q-4 | [UNKNOWN] | Anthropic の学習不使用・保持期間の確認（`AI_REQUIREMENTS.md:104`、2026-11-20）の `verifiedAt` 更新。`on` の前に取り直す（DS-15 と同じ） | ai-engineer |
+
+---
+
+## 8. 決定記録（2026-11-30）
+
+| # | 決定 | 決めた人 | 理由 |
+|---|---|---|---|
+| Q-2 | internal の allowlist に**実在の案件（アイグラン）**を入れる（2026-11-30 ユーザー指示「サイトマップ AI をアイグラン案件で社内有効化」）。したがって §3.3-2 により **U-1 と U-2 を internal の前に同じリリースで出す** | ユーザー（方針）／ lead-architect（順序） | §3.3-2 |
+| U-3 | 今回の範囲外（要件定義書の経路は既存の internal を継続。`on` の前の条件のまま） | lead-architect | 今回は `on` に出ない |
+| — | LEGAL REVIEW の記録（§3.3-2）は実在案件を allowlist に入れる**本番作業の前**に Release GO で確認する。無ければ allowlist への追加だけ止める（実装・デプロイは止めない） | lead-architect | 外部送信の可否は法務の判断（CLAUDE.md 9章） |

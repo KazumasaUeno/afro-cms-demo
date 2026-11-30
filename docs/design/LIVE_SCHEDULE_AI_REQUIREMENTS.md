@@ -352,3 +352,19 @@ ScheduleProposal {
 |---|---|---|---|
 | product-manager | 意図（U-1「AI が作って編集は手動」）と一致しているか | 未判定（NC-1 の回答後に判定。空欄のまま実装へ渡さない） | |
 | lead-architect | 実現可能か・コスト（案 B: 継続 0 円／案 A: 月 約 200〜400 円＋XL の実装） | 未判定 | |
+
+---
+
+## 22. 決定記録（2026-11-30）
+
+| # | 決定 | 決めた人 | 理由 |
+|---|---|---|---|
+| NC-1 | **案 B（ルール）で始める**。AI（案 A）は使ってみて直しが多ければ別途 | ユーザー | 費用 0 円・外部送信なし |
+| NC-2 | 標準値 120 日／納品 R−7 日／制作の完了 R−30 日（今の `seedSchedule` の値）。WBS の配分は既存 `defaultWbs` のまま | ユーザー | — |
+| NC-3 | 不要（案 A を選んでいない） | — | — |
+| OQ-1 | launchDate を優先し、q-schedule と 15 日以上違えば warnings | lead-architect（PM 推奨どおり） | C-01。案から launchDate を書き戻さない（L-21） |
+| OQ-4 | 規模の補正（§6.1-4）は第 1 段に入れない | lead-architect（PM 推奨どおり） | 根拠の数値が [TARGET] のみ |
+| C-02 | 新しい要素は既存 `ScheduleEditDialog` の部品の中（helperText・テキストボタン）だけ。案は live でだけ渡す（demo は既存の `seedSchedule` のまま、見た目は同じ部品） | lead-architect | 「本番の画面はデモと同じ」方針（デモの部品の中へ） |
+| C-03 | §8.2 の確認（WBS を作り直すか）を入れる（AC-08） | lead-architect（推奨どおり） | — |
+| C-04 | `wbsStartOf` は変えない | lead-architect | demo と共用（L-13） |
+| Review | Requirement Review: 意図＝ユーザーが NC-1 で直接確認（product-manager の判定に代える）／ 実現性＝lead-architect APPROVED（案 B は Rules・Functions 非変更。規模 **M**: 単一領域・公開 I/F・DB 非影響） | ユーザー／lead-architect | — |
