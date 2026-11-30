@@ -6,7 +6,8 @@ import type Anthropic from '@anthropic-ai/sdk';
 import type { AnswerValue } from './shared/types';
 import type { ProposalV2, ProposalV3, SiteCheck } from './shared/aiDraft';
 import { AI_SITE_CHECK_KEYS } from './shared/aiDraft';
-import { buildSentAnswers, hostnameOf, redactText } from './shared/redact';
+import { buildSentAnswers, hostnameOf, redactText, type SentAnswers } from './shared/redact';
+import { maskKnownNames, type NameMatcher } from './shared/nameMask';
 import { buildUserMessage, PROMPT_VERSION, SYSTEM_PROMPT } from './prompts/PRM-REQ-001';
 import * as V3 from './prompts/PRM-REQ-001-2.0.0';
 import { OUTPUT_SCHEMA, cut, validateOutput } from './schema';
@@ -47,6 +48,8 @@ export interface GenerateDraftInput {
    * v3 でサーバーが転記する材料（案件名・顧客名・DNS の選択式の回答・日程）。**AI へは送らない**（buildPayload は読まない）。v2 では使わない
    */
   serverFacts?: ReqDocServerFacts;
+  /** collectKnownNames から作る既知名（**省略不可**。送る文の最後に [氏名] へ置き換える。AI_SEND_REDACTION_POLICY.md §5 U-2） */
+  nameMatcher: NameMatcher;
   config: AiConfig;
 }
 export interface GenerateDraftDeps { client: DraftClient; now: () => number }
@@ -60,14 +63,26 @@ export type GenerateDraftResult =
 
 const asList = (v: AnswerValue | undefined) => (Array.isArray(v) ? v : v ? [v] : []).map((x) => redactText(String(x)).trim()).filter(Boolean);
 
-/** AI へ送るデータ（送信 payload のスナップショットテストの対象） */
+/** 送る回答の文に既知名マスク（q-url はホスト名の欄なので触らない＝AI_SEND_REDACTION_POLICY.md §2.2 の条件） */
+function maskAnswers(answers: SentAnswers, m: NameMatcher): SentAnswers {
+  const out: SentAnswers = {};
+  for (const [id, v] of Object.entries(answers)) {
+    if (id === 'q-url') out[id] = v;
+    else out[id] = Array.isArray(v) ? v.map((x) => maskKnownNames(x, m)) : maskKnownNames(v, m);
+  }
+  return out;
+}
+
+/** AI へ送るデータ（送信 payload のスナップショットテストの対象）。nameMatcher が無ければ投げる（buildRequest 経由では config の失敗＝AI を呼ばない） */
 export function buildPayload(input: GenerateDraftInput) {
-  const answers = buildSentAnswers(input.answers);
+  const m = input.nameMatcher;
+  if (!m || typeof m !== 'object' || !('re' in m)) throw new TypeError('buildPayload: nameMatcher is required');
+  const answers = maskAnswers(buildSentAnswers(input.answers), m);
   const competitorHosts = input.competitorHosts.map(hostnameOf).filter(Boolean).slice(0, 5);
   const siteFacts = input.siteFacts
-    ? { status: input.siteFacts.status, items: input.siteFacts.items.map((i) => ({ key: i.key, ok: i.ok, value: typeof i.value === 'string' ? redactText(i.value) : i.value })) }
+    ? { status: input.siteFacts.status, items: input.siteFacts.items.map((i) => ({ key: i.key, ok: i.ok, value: typeof i.value === 'string' ? maskKnownNames(redactText(i.value), m) : i.value })) }
     : null;
-  const siteText = cut(redactText(input.siteText ?? ''), SITE_TEXT_MAX);
+  const siteText = cut(maskKnownNames(redactText(input.siteText ?? ''), m), SITE_TEXT_MAX);
   return { answers, siteFacts, siteText, competitorHosts };
 }
 

@@ -16,6 +16,8 @@ import { Timestamp, type Firestore, type Transaction } from 'firebase-admin/fire
 import { HttpsError } from 'firebase-functions/https';
 import { resolveCaller, type AuthLike } from './authz';
 import { buildDesignPayload, type DesignPayload, type DesignSlots } from './designPayload';
+import { knownNameMatcher } from './knownNames';
+import type { NameMatcher } from './shared/nameMask';
 import { generationAllowed, type AiFlags } from './flags';
 import { AI_LEASE } from './limits';
 import { errorCodeOf, type AiLogger } from './log';
@@ -89,6 +91,8 @@ export interface DesignBasisRead {
   proposal: unknown;
   hearing: unknown;
   sitemapAfter: unknown;
+  /** 承認の記録の actorName（既知名の出所。AI へは送らない。AI_SEND_REDACTION_POLICY.md §5 U-2） */
+  actorName: unknown;
 }
 
 /**
@@ -114,14 +118,21 @@ export async function readDesignBasis(
   }
   return {
     reqRevision: reqOk.revision, approvalId: reqOk.approvalId, sitemapRevision: smOk.revision, sitemapContentHash: smOk.contentHash,
-    proposal: apr.proposal, hearing: isObj(apr.answers) ? apr.answers : {}, sitemapAfter: smv.after,
+    proposal: apr.proposal, hearing: isObj(apr.answers) ? apr.answers : {}, sitemapAfter: smv.after, actorName: apr.actorName,
   };
 }
 
-/** 送るデータ（payload）・規則の文言・欄の形を、読んだ記録から組む（callable の inputHash と worker の送信で同じ関数） */
-export function designInputOf(projectId: string, p: DesignProject, basis: DesignBasisRead, designAnswers: unknown): { payload: DesignPayload; rule: DesignCopy; slots: DesignSlots } {
-  return buildDesignPayload({ projectId, project: p, proposal: basis.proposal, hearing: basis.hearing, designAnswers, sitemapAfter: basis.sitemapAfter });
+/**
+ * 送るデータ（payload）・規則の文言・欄の形を、読んだ記録から組む（callable の inputHash と worker の送信で同じ関数）。
+ * nameMatcher は designNameMatcher の値（既知名マスク後の payload から inputHash を取る）
+ */
+export function designInputOf(projectId: string, p: DesignProject, basis: DesignBasisRead, designAnswers: unknown, nameMatcher: NameMatcher): { payload: DesignPayload; rule: DesignCopy; slots: DesignSlots } {
+  return buildDesignPayload({ projectId, project: p, proposal: basis.proposal, hearing: basis.hearing, designAnswers, sitemapAfter: basis.sitemapAfter, nameMatcher });
 }
+
+/** デザインの経路の既知名（案件・承認の actorName から。名前はログに出さない） */
+export const designNameMatcher = (db: Firestore, projectId: string, p: DesignProject, basis: DesignBasisRead) =>
+  knownNameMatcher(db, projectId, p, { actorName: basis.actorName });
 
 export const designInputHash = (payload: DesignPayload) => sha256Hex(canonicalJson(payload));
 
@@ -176,7 +187,8 @@ export async function handleRequestDesignCopy(req: { auth?: AuthLike | null; dat
       if (missing.length > 0) throw designCopyPrecondition('design-req-incomplete', missing.length);
       const answersSeq = rSnap.exists && typeof r.editSeq === 'number' && Number.isSafeInteger(r.editSeq) ? r.editSeq : 0;
       // ⑤ 同じ入力（除去後の payload のハッシュ）・同じ設定で、作り直しの指定がない → 上限に数えず reused
-      const { payload } = designInputOf(pid, p, basis, answers);
+      const known = await designNameMatcher(db, pid, p, basis);
+      const { payload } = designInputOf(pid, p, basis, answers, known.matcher);
       const inputHash = await designInputHash(payload);
       // 反映済み（applied）で、design/internal の basis が今の前提と同じときだけ（回答を戻して editSeq だけ進んだ・kept だった、では使い回さない。CX-B2）
       const internal = iSnap.exists ? (iSnap.data() ?? {}) : {};

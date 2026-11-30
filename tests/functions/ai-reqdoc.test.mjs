@@ -19,6 +19,8 @@ const { configHash } = lib('shared/answersHash');
 const { competitorHostsOf } = lib('shared/redact');
 const { REQ_DOC_CATALOG } = lib('shared/reqDocCatalog');
 const { REQ_DOC_LIMITS } = lib('shared/aiDraft');
+// 既知名 0 件（U-2 で nameMatcher が必須になった。名前のマスクは tests/functions/ai-known-names.test.mjs）
+const { buildNameMatchers } = lib('shared/nameMask');
 
 const CAT = REQ_DOC_CATALOG['0.1'];
 const byFill = (f) => CAT.items.filter((i) => i.fill === f).map((i) => i.id);
@@ -62,7 +64,7 @@ const msg = (out = V3_OUT, over = {}) => ({ id: 'm', type: 'message', role: 'ass
   content: [{ type: 'text', text: JSON.stringify(out) }], usage: { input_tokens: 25000, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 12000 }, ...over });
 const stub = (out) => { const calls = []; return { calls, create: async (p) => { calls.push(p); return { message: msg(out), requestId: 'req_v3' }; } }; };
 const V3 = aiConfigFor(3);
-const input = (over = {}) => ({ answers: ANSWERS, siteFacts: SITE, siteText: 'メニューと店舗情報', competitorHosts: competitorHostsOf(ANSWERS), serverFacts: FACTS, config: V3, ...over });
+const input = (over = {}) => ({ answers: ANSWERS, siteFacts: SITE, siteText: 'メニューと店舗情報', competitorHosts: competitorHostsOf(ANSWERS), serverFacts: FACTS, config: V3, nameMatcher: buildNameMatchers([], []), ...over });
 const deps = (client) => ({ client, now: () => 0 });
 const gen = async (out, over) => { const c = stub(out); const r = await generateDraft(input(over), deps(c)); return { r, c }; };
 

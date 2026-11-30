@@ -5,7 +5,8 @@
  * 開始: job が自分（running・同じ requestId・lease 内）か → フラグ（readSitemapFlags）→ Secret → transaction で前提を見直し lease を延ばす
  *       （要件定義書 approved・版と承認記録が job と一致・サイトマップ none/draft・未アーカイブ）。どれかが違えば返金して終わる
  * 処理: 承認の写し（approvals/{job.approvalId}）の proposal・answers → 現行サイトのナビ（トップ 1 枚。失敗しても続ける）→ 「現在」の木（ルール）
- *       → buildSitemapPayload（送るデータはここ 1 か所）→ generateSitemap（注入）→ validateSitemapDoc をもう一度
+ *       → 既知名（collectKnownNames。開始の TX で読んだ案件・承認）→ buildSitemapPayload（送るデータはここ 1 か所。マスク後の payload から inputHash）
+ *       → generateSitemap（注入）→ validateSitemapDoc をもう一度
  * 結果: 最後の transaction で job が自分・lease 内・前提が同じときだけ書く（fencing）。
  *       sitemap/internal を置き換えるのは「依頼時の job.baseEditSeq」と「今の internal.editSeq」が同じとき（none なら作成）だけ。
  *       違えば結果を aiDrafts/sitemap に残すだけ（generated.applied false。開発者の編集を上書きしない）。
@@ -25,6 +26,7 @@ import { robotsDisallowsRoot, siteErrorCode } from './site/checks';
 import { extractHtml, type NavItem } from './site/extract';
 import { fetchFollow, SiteFetchError, type FetchDeps } from './site/fetch';
 import { parseSiteUrl } from './site/url';
+import { knownNameMatcher } from './knownNames';
 import { beforeTreeFromNav, buildSitemapPayload } from './sitemapPayload';
 import { parseSitemapRequestInput } from './sitemapRequest';
 import { internalRef, isObj, projectRef, sitemapAiDraftRef, type SitemapProject } from '../sitemap/common';
@@ -180,7 +182,7 @@ export async function handleSitemapTask(data: unknown, deps: SitemapTaskDeps): P
         return { kind: 'precondition' as const };
       }
       tx.update(aiRef, { 'job.leaseUntil': Timestamp.fromMillis(deps.now() + AI_LEASE.workerSeconds * 1000) });
-      return { kind: 'go' as const, proposal: apr.proposal as unknown, answers: (isObj(apr.answers) ? apr.answers : {}) as Record<string, unknown> };
+      return { kind: 'go' as const, proposal: apr.proposal as unknown, answers: (isObj(apr.answers) ? apr.answers : {}) as Record<string, unknown>, project: pSnap.data() as unknown, approval: apr as unknown };
     });
     if (start.kind === 'stale') {
       log('info', 'stale');
@@ -204,7 +206,10 @@ export async function handleSitemapTask(data: unknown, deps: SitemapTaskDeps): P
       nav = { navItems: [], siteFetch: 'error' };
     }
     const before = beforeTreeFromNav(nav.navItems);
-    const payload = buildSitemapPayload({ proposal: start.proposal, answers: start.answers, before });
+    // 既知名（名前はログに出さない。件数だけ。読めなかった出所があれば warn）
+    const known = await knownNameMatcher(db, projectId, start.project, start.approval);
+    if (known.unreadable > 0) log('warn', 'known_names_unreadable', { knownNames: known.knownNames, knownNamesUnreadable: known.unreadable });
+    const payload = buildSitemapPayload({ proposal: start.proposal, answers: start.answers, before, nameMatcher: known.matcher });
     const generator = deps.createGenerator(key);
     const [inputHash, cHash] = await Promise.all([sha256Hex(canonicalJson(payload)), configHash(generator.config)]);
     let result: GenerateSitemapResult;
@@ -326,7 +331,7 @@ export async function handleSitemapTask(data: unknown, deps: SitemapTaskDeps): P
     });
 
     // 本文は出さない（件数・種別・トークン・費用だけ）
-    const fields: Record<string, unknown> = { beforeSource: before.source, siteFetch: nav.siteFetch, costMicroUsd: spentMicroUsd };
+    const fields: Record<string, unknown> = { beforeSource: before.source, siteFetch: nav.siteFetch, costMicroUsd: spentMicroUsd, knownNames: known.knownNames };
     if (typeof result.durationMs === 'number') fields.aiDurationMs = result.durationMs;
     if (result.usage) Object.assign(fields, { input: result.usage.input, output: result.usage.output, cacheRead: result.usage.cacheRead });
     if (result.ok) Object.assign(fields, { pagesRaw: result.result.stats.pagesRaw, pagesKept: result.result.stats.pagesKept, drop: result.result.stats.drop });

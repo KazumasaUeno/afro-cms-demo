@@ -1,12 +1,15 @@
 /**
  * サイトマップの AI へ送るデータ（LIVE_SITEMAP_AI.md §1）と「現在」の木（P-4。ルールで決定的に作る）。純粋関数。
- * - 送るのは承認済み要件定義書の一部・回答 9 問（許可リスト）・現行サイトのナビ（文字＋同一ホストのパス）・ホスト名だけ（§1.1）
- * - 送らない: q-infra・q-dns-*・q-competitor・案件名・氏名・メール・社内メモ・サイト本文 ほか（§1.2。スナップショットテストで固定）
- * - 全テキストに redactText。上限は SITEMAP_AI_LIMITS（[TARGET]）
+ * - 送るのは承認済み要件定義書の一部・回答 9 問（許可リスト）・現行サイトのナビ（文字＋同一ホストのパス）だけ（§1.1）
+ * - 送らない: q-infra・q-dns-*・q-competitor・案件名・氏名・メール・社内メモ・サイト本文・お客様のホスト名 ほか（§1.2。スナップショットテストで固定。
+ *   ホスト名は AI_SEND_REDACTION_POLICY.md §2.2 で外した）
+ * - 全テキストに sanitizeForAi（redactText → 裸のドメイン）→ 既知名マスク（nameMatcher。§5 U-1・U-2）。上限は SITEMAP_AI_LIMITS（[TARGET]）
  */
 import { SITEMAP_AI_LIMITS as L } from './limits';
 import { REQ_DOC_CATALOG } from './shared/reqDocCatalog';
-import { hostnameOf, redactText } from './shared/redact';
+import { redactText } from './shared/redact';
+import { stripBareDomains } from './shared/designRedact';
+import { buildNameMatchers, maskKnownNames, type NameMatcher } from './shared/nameMask';
 import { SITEMAP_LIMITS, validateLabel, validatePath } from './shared/sitemapRules';
 import type { SitemapSpec } from './shared/sitemapLayout';
 import type { NavItem } from './site/extract';
@@ -63,6 +66,17 @@ export function sanitizeText(s: string, opts: { singleLine?: boolean } = {}): st
   return t.replace(/[ \t]{2,}/g, ' ').trim();
 }
 
+/**
+ * AI へ送る文の消毒（AI_SEND_REDACTION_POLICY.md §5 U-1）: sanitizeText の後に裸のドメインを [URL]（DS-16 の式。戻り値は NFKC 済み）。
+ * 保存・表示する値には使わない（チームが見る値は変えない）
+ */
+export function sanitizeForAi(s: string, opts: { singleLine?: boolean } = {}): string {
+  return stripBareDomains(sanitizeText(s, opts));
+}
+
+/** 名前 0 件の matcher（部品を単独で呼ぶとき。buildSitemapPayload は省略させない） */
+const NO_NAMES = buildNameMatchers([], []);
+
 /** パスの正規化（小文字・`//` の圧縮・末尾 `/` 除去） */
 export function normalizePath(p: string): string {
   let s = String(p ?? '').trim().toLowerCase().replace(/\/{2,}/g, '/');
@@ -75,14 +89,14 @@ export const REDACTED_SEGMENT = 'redacted';
 const PII_DIGITS = 7;
 
 /**
- * AI へ送るパス（codex P2 PII）: 段ごとに、数字が 7 桁以上ある段・redactText が反応する段を 'redacted' にする（階層は残す）。
- * 例: /customers/090-1234-5678 → /customers/redacted。保存する「現在」の図のパスは変えない（チームが見る値）
+ * AI へ送るパス（codex P2 PII）: 段ごとに、数字が 7 桁以上ある段・redactText が反応する段・裸のドメインを含む段（U-1）を 'redacted' にする（階層は残す）。
+ * 例: /customers/090-1234-5678 → /customers/redacted、/partners/example.co.jp → /partners/redacted。保存する「現在」の図のパスは変えない（チームが見る値）
  */
 export function redactPathForAi(path: string): string {
   return path.split('/').map((seg) => {
     if (!seg) return seg;
     const digits = (seg.match(/[0-9]/g) ?? []).length;
-    return digits >= PII_DIGITS || redactText(seg) !== seg ? REDACTED_SEGMENT : seg;
+    return digits >= PII_DIGITS || redactText(seg) !== seg || stripBareDomains(seg) !== seg.normalize('NFKC') ? REDACTED_SEGMENT : seg;
   }).join('/');
 }
 
@@ -151,20 +165,20 @@ export interface SitemapRequirementsV2 { version: 2; summary: string; points: st
 export interface SitemapRequirementsV3 { version: 3; summary: string; items: { id: string; label: string; text: string }[] }
 export type SitemapRequirements = SitemapRequirementsV2 | SitemapRequirementsV3 | null;
 
-/** 予算（合計の文字数）の中で順に切る */
-function budget(total: number) {
+/** 予算（合計の文字数）の中で順に切る（除去・マスクの後の文字で数える） */
+function budget(total: number, nameMatcher: NameMatcher) {
   let left = total;
   return (s: string) => {
-    const t = cutCp(sanitizeText(s), Math.max(0, left));
+    const t = cutCp(maskKnownNames(sanitizeForAi(s), nameMatcher), Math.max(0, left));
     left -= [...t].length;
     return t;
   };
 }
 
 /** 承認済みの提案（approvals の approve の写し）→ 送る部分（v1・不明は送らない＝null） */
-export function requirementsForSitemap(proposal: unknown): SitemapRequirements {
+export function requirementsForSitemap(proposal: unknown, nameMatcher: NameMatcher = NO_NAMES): SitemapRequirements {
   if (!isObj(proposal)) return null;
-  const take = budget(L.requirementsChars);
+  const take = budget(L.requirementsChars, nameMatcher);
   if (proposal.version === 3) {
     const doc = isObj(proposal.doc) ? proposal.doc : {};
     const items = isObj(doc.items) ? doc.items : {};
@@ -191,12 +205,12 @@ export function requirementsForSitemap(proposal: unknown): SitemapRequirements {
 }
 
 /** 回答 → 送る回答（許可リスト 9 問・除去・各 1,000 字） */
-export function answersForSitemap(answers: unknown): Record<string, string | string[]> {
+export function answersForSitemap(answers: unknown, nameMatcher: NameMatcher = NO_NAMES): Record<string, string | string[]> {
   const a = isObj(answers) ? answers : {};
   const out: Record<string, string | string[]> = {};
   for (const id of SITEMAP_SENT_QUESTION_IDS) {
     const v = a[id];
-    const take = budget(L.answerChars);
+    const take = budget(L.answerChars, nameMatcher);
     if (Array.isArray(v)) {
       const list = v.map((x) => take(String(x ?? ''))).filter(Boolean);
       if (list.length) out[id] = list;
@@ -211,24 +225,28 @@ export function answersForSitemap(answers: unknown): Record<string, string | str
 export interface SitemapPayload {
   requirements: SitemapRequirements;
   answers: Record<string, string | string[]>;
-  currentSite: { hostname: string; beforeSource: BeforeSource; pages: Pick<BeforePage, 'key' | 'label' | 'path' | 'parentKey'>[] };
+  currentSite: { beforeSource: BeforeSource; pages: Pick<BeforePage, 'key' | 'label' | 'path' | 'parentKey'>[] };
 }
 
 /**
  * AI へ送る payload（送信 payload のスナップショットテストの対象。AC-19）。
- * proposal・answers は承認の写し（サーバーが Firestore から読んだもの。クライアントの本文は使わない＝AC-18）
+ * proposal・answers は承認の写し（サーバーが Firestore から読んだもの。クライアントの本文は使わない＝AC-18）。
+ * nameMatcher は collectKnownNames から作る既知名（**省略不可**。渡し忘れは型と実行時の両方で止める＝AI_SEND_REDACTION_POLICY.md §5 U-2）
  */
-export function buildSitemapPayload(input: { proposal: unknown; answers: unknown; before: BeforeTree }): SitemapPayload {
+export function buildSitemapPayload(input: { proposal: unknown; answers: unknown; before: BeforeTree; nameMatcher: NameMatcher }): SitemapPayload {
+  const m = input.nameMatcher;
+  if (!m || typeof m !== 'object' || !('re' in m)) throw new TypeError('buildSitemapPayload: nameMatcher is required');
   const a = isObj(input.answers) ? input.answers : {};
-  const url = Array.isArray(a['q-url']) ? str(a['q-url'][0]) : str(a['q-url']);
   return {
-    requirements: requirementsForSitemap(input.proposal),
-    answers: answersForSitemap(a),
+    requirements: requirementsForSitemap(input.proposal, m),
+    answers: answersForSitemap(a, m),
     currentSite: {
-      hostname: hostnameOf(url),
       beforeSource: input.before.source,
-      // パスは個人情報らしい段を除いて送る（key は beforeTreeFromNav が除いた後のパスから作っている）
-      pages: input.before.pages.map((p) => ({ key: p.key, label: p.label, path: redactPathForAi(p.path), parentKey: p.parentKey })),
+      // パスは個人情報らしい段を除いて送る（key は beforeTreeFromNav が除いた後のパスから作っている）。
+      // ページ名は送る値だけ裸のドメイン・既知名を除く（保存する「現在」の図のラベルは変えない）
+      pages: input.before.pages.map((p) => ({
+        key: p.key, label: maskKnownNames(stripBareDomains(p.label), m), path: redactPathForAi(p.path), parentKey: p.parentKey,
+      })),
     },
   };
 }

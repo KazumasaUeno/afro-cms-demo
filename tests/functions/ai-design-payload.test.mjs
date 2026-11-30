@@ -13,6 +13,8 @@ const { postprocessDesignCopy, isDesignCopyShape } = req('../../functions/lib/ai
 const { buildDesignRequest, generateDesignCopy, DESIGN_AI_CONFIG } = req('../../functions/lib/ai/generateDesignCopy.js');
 const { SYSTEM_PROMPT, buildUserMessage, PROMPT_VERSION } = req('../../functions/lib/ai/prompts/PRM-DSGN-001.js');
 const { AI_MAX_TOKENS, DESIGN_AI_LIMITS } = req('../../functions/lib/ai/limits.js');
+// 既知名 0 件（U-2 で nameMatcher が必須になった。名前のマスクは tests/unit/aiNameMask.test.mjs・tests/functions/ai-known-names.test.mjs）
+const { buildNameMatchers } = req('../../functions/lib/ai/shared/nameMask.js');
 
 const CANARY = 'CANARY-DREF-91c4';
 const node = (id, label, path, kind, reason) => ({ id, position: { x: 0, y: 0 }, data: { label, path, kind, ...(reason ? { reason } : {}) } });
@@ -39,6 +41,7 @@ const source = (o = {}) => ({
     'q-brand': 'ロゴあり', 'q-design-media': '写真', 'q-unknown': CANARY,
   },
   sitemapAfter: sitemapAfter(),
+  nameMatcher: buildNameMatchers([], []),
   ...o,
 });
 

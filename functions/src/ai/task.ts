@@ -2,7 +2,8 @@
  * generateRequirementsDraftTask（onTaskDispatched。設計 §2.2）の本体。Secret を結ぶのはこの関数だけ（L-a。SA afro-cms-ai-worker@）。
  *
  * 開始: フラグを見直す（off・allowlist 外なら返金して終わる）→ Secret が無ければ返金 → transaction で job が自分で running かを確かめ lease を延ばす
- * 処理: 回答の読み直しと前提の再確認 → 送る回答（§4）→ サイト診断（§3。失敗しても回答だけで続ける）→ generateDraft（U3。注入）→ 再検証
+ * 処理: 回答の読み直しと前提の再確認 → 送る回答（§4）→ サイト診断（§3。失敗しても回答だけで続ける）→ 既知名（collectKnownNames。AI_SEND_REDACTION_POLICY.md §5 U-2）
+ *       → generateDraft（U3。注入）→ 再検証
  * 結果: 最後の transaction で job が自分で running のときだけ書く（fencing）。AI を呼ぶ前の失敗は加算を戻す。呼んだ後は戻さない
  * 例外を外へ投げない（retryConfig.maxAttempts 1。失敗は lastError とログに残す）
  */
@@ -13,6 +14,7 @@ import type { ReqDocServerFacts } from './reqDocPostprocess';
 import { generationAllowed, type AiFlags, type FlagRole } from './flags';
 import type { GenerateDraftResult, Generator } from './generatePort';
 import { AI_LEASE } from './limits';
+import { knownNameMatcher } from './knownNames';
 import { errorCodeOf, type AiLogger } from './log';
 import { readUsage } from './quota';
 import { draftRef, parseRequestInput, releaseReservation, usageRef } from './request';
@@ -121,7 +123,7 @@ export async function handleTask(data: unknown, deps: TaskDeps): Promise<TaskOut
       const answers = (rSnap.data()?.answers ?? {}) as Record<string, AnswerValue>;
       if (!p || p.archived === true || p.requirements?.status !== 'draft' || missingRequired(answers).length > 0) return { kind: 'precondition' as const };
       tx.update(aiRef, { 'job.leaseUntil': Timestamp.fromMillis(deps.now() + AI_LEASE.workerSeconds * 1000) });
-      return { kind: 'go' as const, answers, facts: serverFactsOf(p, answers) };
+      return { kind: 'go' as const, answers, facts: serverFactsOf(p, answers), project: p as unknown };
     });
     if (start.kind === 'stale') {
       log('info', 'stale');
@@ -133,6 +135,9 @@ export async function handleTask(data: unknown, deps: TaskDeps): Promise<TaskOut
     const siteUrl = asList(raw['q-url'])[0]?.trim() ?? '';
     const sent = { answers: buildSentAnswers(raw), competitorHosts: competitorHostsOf(raw) };
     const site = await deps.siteCheck(siteUrl);
+    // 既知名（下書きの段階は承認が無い。名前はログに出さない。件数だけ。読めなかった出所があれば warn）
+    const known = await knownNameMatcher(db, projectId, start.project, null);
+    if (known.unreadable > 0) log('warn', 'known_names_unreadable', { knownNames: known.knownNames, knownNamesUnreadable: known.unreadable });
     // 生成器（本物のクライアント）はここで初めて作る（Secret の値は worker の中だけ）
     const generator = deps.createGenerator(key);
     const [aHash, cHash] = await Promise.all([answersHash(raw), configHash(generator.config)]);
@@ -146,6 +151,7 @@ export async function handleTask(data: unknown, deps: TaskDeps): Promise<TaskOut
         competitorHosts: sent.competitorHosts,
         // v3 の転記だけに使う（AI へは送らない）。v2 の生成器は読まない
         serverFacts: start.facts,
+        nameMatcher: known.matcher,
       });
     } catch (e) {
       // generateDraft は失敗を値で返す。ここに来るのは想定外。本文は持たないので種別だけ（握り潰さずログに残す）
@@ -235,7 +241,7 @@ export async function handleTask(data: unknown, deps: TaskDeps): Promise<TaskOut
     });
 
     // 本文は出さない（件数・種別・所要時間だけ）
-    const fields: Record<string, unknown> = { siteCode: site.code ?? 'ok', siteStatus: site.siteCheck.status };
+    const fields: Record<string, unknown> = { siteCode: site.code ?? 'ok', siteStatus: site.siteCheck.status, knownNames: known.knownNames };
     if (typeof result.durationMs === 'number') fields.aiDurationMs = result.durationMs;
     if (!result.ok && result.usage) Object.assign(fields, { input: result.usage.input, output: result.usage.output, cacheRead: result.usage.cacheRead });
     if (result.ok) Object.assign(fields, { input: result.usage.input, output: result.usage.output, cacheRead: result.usage.cacheRead });

@@ -10,8 +10,9 @@ import { tree, type SitemapSpec } from './shared/sitemapLayout';
 import { SITEMAP_LIMITS, validateLabel, validatePath } from './shared/sitemapRules';
 import type { SitemapEdge, SitemapNode } from './shared/types';
 import { redactText } from './shared/redact';
+import { stripBareDomains } from './shared/designRedact';
 import {
-  beforeSpecs, CONTROL_ALL, cutUnits, KEY_RE, normalizePath, sanitizeText, UNSAFE_LABEL_RE, type BeforeSource, type BeforeTree,
+  beforeSpecs, CONTROL_ALL, cutUnits, KEY_RE, normalizePath, sanitizeForAi, sanitizeText, UNSAFE_LABEL_RE, type BeforeSource, type BeforeTree,
 } from './sitemapPayload';
 import type { RawSitemapOutput, SitemapOutChange } from './sitemapSchema';
 
@@ -39,11 +40,13 @@ interface Page { key: string; label: string; path: string; kind: SitemapNode['da
 
 /**
  * ③ ページ名: `<` `>`・`javascript:`・`data:` を含むものは捨てる（S-16。制御文字を除いてから判定＝間に挟んだ回避も捨てる）→
- * 消毒 → trim → validateLabel。長ければ 24 コードポイントで切って再判定。不正なら null
+ * 消毒 → URL・裸のドメイン（`[URL]` が残るもの。AI_SEND_REDACTION_POLICY.md §5 U-1）を含むものは捨てる（除去でごまかさない）→
+ * trim → validateLabel。長ければ 24 コードポイントで切って再判定。不正なら null
  */
 function cleanLabel(raw: string): string | null {
   if (UNSAFE_LABEL_RE.test(redactText(String(raw ?? '')).replace(CONTROL_ALL, ''))) return null;
   let l = sanitizeText(raw, { singleLine: true });
+  if (stripBareDomains(l).includes('[URL]')) return null;
   if (validateLabel(l) === '24文字以内で入力してください') l = cutCp(l, SITEMAP_LIMITS.label).trim();
   return validateLabel(l) === null ? l : null;
 }
@@ -54,10 +57,10 @@ export function postprocessSitemap(raw: RawSitemapOutput, ctx: { before: BeforeT
   const note = (c: SitemapNoteCode, n = 1) => notes.set(c, (notes.get(c) ?? 0) + n);
   const known = new Set(numbersIn(ctx.inputText));
   const unsupported = new Set<string>();
-  // ② 文の消毒（除去・制御文字・< > ・javascript: / data:）＋ ⑪ 入力に無い数字の印
+  // ② 文の消毒（除去・制御文字・< > ・javascript: / data:・裸のドメイン＝U-1）＋ ⑪ 入力に無い数字の印
   const text = (s: string, max: number, singleLine = false) => {
     // 長さは UTF-16（validateSitemapDoc の reason ≤ 140 と同じ数え方。絵文字で保存時の検査に落ちない）
-    const t = cutUnits(sanitizeText(s, { singleLine }), max).trim();
+    const t = cutUnits(sanitizeForAi(s, { singleLine }), max).trim();
     for (const n of numbersIn(t)) if (!known.has(n)) unsupported.add(n);
     return t;
   };
