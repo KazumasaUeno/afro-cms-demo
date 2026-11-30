@@ -1,10 +1,11 @@
 // PRM-DES-002: 今のページ（構造＋文字）＋サイト共通部分＋デザイン要件定義＋関係する要件＋サイトマップの該当ページ → 同じページの改善版 3 案（HTML）。
+// 0.2.0（2026-11-30）: 素材（評価用の素材フォルダ＝将来の素材ドライブの代わり）を asset:<id> で使わせる。既定は文字の一覧だけ、--send-images でロゴ・マスコットの画像も渡す
 // PRM-DES-001（prompt.mjs。白紙から トップ＋主要ページ）はそのまま残す。比較で変えるのはモデルだけ
 import { CTA_BY_CV } from './cases.mjs';
 import { checkPage, distinctness, LIMITS } from './checks.mjs';
 import { keyElementsCheck } from './page-snapshot.mjs';
 
-export const PROMPT_VERSION_PAGE = 'PRM-DES-002@0.1.0';
+export const PROMPT_VERSION_PAGE = 'PRM-DES-002@0.2.0';
 export const PAGE_LIMITS = { ...LIMITS, maxBytes: 80_000 }; // 求人カード・絞り込みがあるので 1 画面 80KB まで [TARGET]
 
 export const SYSTEM_PROMPT_PAGE = `あなたは日本の中小企業の Web サイトを改修するデザイナー兼フロントエンド開発者です。
@@ -24,10 +25,18 @@ export const SYSTEM_PROMPT_PAGE = `あなたは日本の中小企業の Web サ�
 - CSS は <head> 内の <style> 1 つと style 属性だけ。<script>・on で始まるイベント属性・javascript: は使わない（開閉や絞り込みは <details> や CSS だけで表す）
 - 外部の読み込みは一切しない: http:// / https:// / // で始まる URL、@import、<link rel="stylesheet">、Web フォント、外部画像、<iframe>・<object>・<embed> を使わない
 - フォームの送信先（action）は書かない。リンクは href="#" か "#id" だけ
-- ロゴは画像を使えないので <span data-slot="logo">ロゴの代わりの文字</span> と書く（一覧ではここに今のロゴ画像を差し込む）。写真は「写真: ○○」と書いた枠で示す
+- 画像は「素材」の一覧にあるものだけを使う（下の「素材の決まり」）。外部の画像・自分で考えた画像の URL・data: の画像は書かない
 - 書体は端末にある書体だけ。スマホ（幅 375px）とパソコン（幅 1280px）の両方で崩れず、スマホで横にはみ出さない（@media を使う）
 - 本文の文字色と背景色のコントラスト比は 4.5:1 以上（body の color と background-color に書く）
 - 1 案の HTML は 25,000 文字以内を目安。同じ形の繰り返し（求人カードなど）は今のページに書かれている分だけ
+
+# 素材の決まり
+- 入力の「素材」は、お客様の素材フォルダにある画像の一覧（ID・種類・大きさ・説明・alt）。使うときは <img src="asset:a01" alt="…" width="…" height="…"> か、CSS の url(asset:a01) と書く（asset: の後ろは一覧の ID そのまま）
+- 一覧に無い ID・無い画像を作らない。合う素材が無い場所は画像を置かず、「写真: ○○」と書いた枠で示す
+- ロゴ（種類 logo）は今のサイトと同じくヘッダーに置き、縦横比を変えない・色を変えない・切り抜かない。素材にロゴが無いときだけ <span data-slot="logo">ロゴの代わりの文字</span> と書く
+- マスコット（種類 mascot）とマスコットのイラストは今のサイトでの使い方（親しみを出す飾り）に合わせ、変形・反転・重ね文字をしない
+- 写真（種類 photo）は説明に書かれた場所の写真として使う（求人カードの写真を別の施設の写真として使わない）。alt は説明に合う日本語で書く
+- 素材に「画像あり」と書かれたものは画像そのものも見られる。画像に無い内容を alt や本文に書かない
 
 # 文章の決まり
 - 画面の文章は日本語。今のページとお客様の入力にある事実だけを使う。入力に無い数字（給与・件数・年数・電話番号など）、求人、施設名、制度、主張を作らない
@@ -69,7 +78,7 @@ export function sitemapFor(c, ref) {
 }
 
 /** 送る本文（c は消毒済みの案件、snap は summarizePage の結果＝消毒済み） */
-export function buildPagePayload(c, page, snap) {
+export function buildPagePayload(c, page, snap, assets = []) {
   const d = c.design;
   return {
     案件: { サイト名: c.project.siteName, 業種: c.project.industry, ブランド色: c.project.accent },
@@ -78,14 +87,42 @@ export function buildPagePayload(c, page, snap) {
     デザイン要件定義: Object.fromEntries([['現在のデザインの不満', d['q-design-dislike']], ['持ってほしい企業イメージ', d['q-image']], ['コーポレートカラー・ブランド', d['q-brand']], ['写真イラストの方針', d['q-design-media']], ['スマホで改善したい点', d['q-design-sp']]].filter(([, v]) => typeof v === 'string')),
     関係する要件: relevantHearing(c),
     応募ボタンの文言の例: CTA_BY_CV[c.hearing['q-cv']]?.label ?? 'お問い合わせ',
+    素材: assets.map((a) => ({ ID: a.id, 種類: a.role, 大きさ: `${a.width}×${a.height}`, 説明: a.description, ...(a.alt ? { alt: a.alt } : {}), ...(a.image ? { 画像あり: true } : {}) })),
   };
 }
 
 export const PAGE_DEFAULTS = { effort: 'medium', maxTokens: 64_000 };
-export function buildPageRequest(c, page, snap, { model, effort = PAGE_DEFAULTS.effort, maxTokens = PAGE_DEFAULTS.maxTokens }) {
-  const user = `次の「今のページ」の改善版を 3 案作ってください。\n\n<client_input>\n${JSON.stringify(buildPagePayload(c, page, snap), null, 2)}\n</client_input>`;
-  return { model, max_tokens: maxTokens, system: [{ type: 'text', text: SYSTEM_PROMPT_PAGE, cache_control: { type: 'ephemeral' } }], messages: [{ role: 'user', content: user }], thinking: { type: 'adaptive' }, output_config: { effort, format: { type: 'json_schema', schema: OUTPUT_SCHEMA_PAGE } } };
+/**
+ * assets = 消毒済みの素材の一覧（{ id, role, width, height, description, alt }）。
+ * images = 画像も渡す素材（--send-images のとき。ロゴ・マスコットだけ）[{ id, role, mime, data(base64) }]。画像は文字より前に置く
+ */
+export function buildPageRequest(c, page, snap, { model, effort = PAGE_DEFAULTS.effort, maxTokens = PAGE_DEFAULTS.maxTokens, assets = [], images = [] }) {
+  const withImage = new Set(images.map((i) => i.id));
+  const user = `次の「今のページ」の改善版を 3 案作ってください。\n\n<client_input>\n${JSON.stringify(buildPagePayload(c, page, snap, assets.map((a) => ({ ...a, image: withImage.has(a.id) }))), null, 2)}\n</client_input>`;
+  const content = images.length ? [...images.flatMap((i) => [{ type: 'text', text: `素材 ${i.id}（${i.role}）の画像:` }, { type: 'image', source: { type: 'base64', media_type: i.mime, data: i.data } }]), { type: 'text', text: user }] : user;
+  return { model, max_tokens: maxTokens, system: [{ type: 'text', text: SYSTEM_PROMPT_PAGE, cache_control: { type: 'ephemeral' } }], messages: [{ role: 'user', content }], thinking: { type: 'adaptive' }, output_config: { effort, format: { type: 'json_schema', schema: OUTPUT_SCHEMA_PAGE } } };
 }
+
+/** 画像を渡してよい素材（ロゴ・マスコットだけ。写真は人物が写り得るので渡さない）と、送る形式・大きさの上限 */
+export const SEND_IMAGE_RULES = { roles: ['logo', 'mascot'], mimes: ['image/png', 'image/jpeg', 'image/webp'], maxBytes: 500_000 };
+export const sendableImage = (a) => SEND_IMAGE_RULES.roles.includes(a.role) && SEND_IMAGE_RULES.mimes.includes(a.mime) && a.bytes <= SEND_IMAGE_RULES.maxBytes;
+/** 画像 1 枚の入力トークンの見積もり [INFERENCE]: Anthropic の目安 幅×高さ÷750（長辺 1568px を超えると縮小）。worst は縮小なしで数える（Gemini も同じ式で上に見積もる） */
+export function imageTokens({ width, height }, worst = false) {
+  const s = worst ? 1 : Math.min(1, 1568 / Math.max(width, height));
+  return Math.ceil((width * s) * (height * s) / 750);
+}
+
+/* ---------------- 素材の参照（asset:<id>） ---------------- */
+
+const ASSET_REF = /asset:([A-Za-z0-9_-]*)/gi;
+/** HTML 内の asset: の参照 → { used: 既知の ID（重複なし）, unknown: 一覧に無い ID } */
+export function assetRefs(html, knownIds) {
+  const known = new Set(knownIds);
+  const ids = [...String(html).matchAll(ASSET_REF)].map((m) => m[1]);
+  return { used: [...new Set(ids.filter((x) => known.has(x)))], unknown: [...new Set(ids.filter((x) => !known.has(x)))], refs: ids.length };
+}
+/** 既知の asset:<id> を置き換える（検査では無害な data: に、一覧・盲検では本物の data URI に）。知らない ID はそのまま（検査で落とす） */
+export const replaceAssets = (html, knownIds, to) => { const known = new Set(knownIds); return String(html).replace(ASSET_REF, (m, id) => (known.has(id) ? to(id) : m)); };
 
 const HEX6 = /^#[0-9a-f]{6}$/i;
 export function parsePageOutput(text) {
@@ -101,10 +138,13 @@ export function parsePageOutput(text) {
 }
 
 /** 1 案の検査: 既存の checkPage（形・禁止・ブランド色・日本語・コントラスト・サイズ・@media・応募の語）＋主要な要素が残っているか */
-export function checkVariant(html, { brandHex, inputs, ctaWords, keyElements }) {
-  const base = checkPage(html, { brandHex, inputs, ctaWords, page: 'top' });
+export function checkVariant(html, { brandHex, inputs, ctaWords, keyElements, assetIds = [] }) {
+  // 素材の参照: 既知の ID は外部ではない（無害な data: に置き換えてから既存の禁止の検査に掛ける）。知らない ID は不合格（assetOk=false）
+  const ar = assetRefs(html, assetIds);
+  const base = checkPage(replaceAssets(html, assetIds, () => 'data:image/png;base64,'), { brandHex, inputs, ctaWords, page: 'top' });
+  base.bytes = Buffer.byteLength(html, 'utf8');
   base.sizeOk = base.bytes >= PAGE_LIMITS.minBytes && base.bytes <= PAGE_LIMITS.maxBytes;
   const ke = keyElementsCheck(html.replace(/<(style|head)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' '), keyElements);
-  return { ...base, keyOk: ke.ok, keyResults: ke.results };
+  return { ...base, keyOk: ke.ok, keyResults: ke.results, assetsUsed: ar.used.length, assetIdsUsed: ar.used, assetUnknown: ar.unknown.length, assetUnknownIds: ar.unknown.slice(0, 5), assetOk: ar.unknown.length === 0 };
 }
 export const variantsDistinct = (vs) => distinctness(vs.map((v) => ({ palette: v.palette, pages: { top: v.html } })));

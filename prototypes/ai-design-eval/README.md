@@ -117,8 +117,20 @@ Remove-Item Env:ANTHROPIC_API_KEY, Env:GEMINI_API_KEY
 | 3. 実行 | 上に `--go`（Gemini を含むなら `--concurrency 1`） |
 | 4. 盲検の集計 | `node prototypes/ai-design-eval/gallery-page.mjs score prototypes/ai-design-eval/out/page-<日時>` |
 
-- 入力: 今のページの構造＋見えている文字（`page-snapshot.mjs`。本体 9,000 字・共通部分 3,500 字まで、リスト 14 項目・同じ形のカード 5 件まで）＋サイト共通部分（site: true のページのヘッダー・ナビ・フッター・CSS の色と書体）＋デザイン要件定義＋求人に関係するヒアリング＋サイトマップの該当ページ（改善の理由つき）。URL・画像は送らない。全行に本番と同じ消毒、canary は今のページに現れるホストも照合
+- 入力: 今のページの構造＋見えている文字（`page-snapshot.mjs`。本体 9,000 字・共通部分 3,500 字まで、リスト 14 項目・同じ形のカード 5 件まで）＋サイト共通部分（site: true のページのヘッダー・ナビ・フッター・CSS の色と書体）＋デザイン要件定義＋求人に関係するヒアリング＋サイトマップの該当ページ（改善の理由つき）。URL は送らない（画像は下の「素材」）。全行に本番と同じ消毒、canary は今のページに現れるホストも照合
 - 出力: 同じページの改善版 3 案（案 1 今に近いまま不満だけ直す／案 2 流れを組み直す／案 3 スマホ主）。Schema は `prompt-page.mjs`
 - 機械の検査: 既存の `checkPage`（形・禁止・ブランド色・日本語・コントラスト・@media・応募の語。サイズは 80KB まで）＋**主要な要素**（ナビ第 1 階層 80%・絞り込みの項目 60%・送った求人カードの名前すべて・本体の入口 60%・応募の語・フッター 50%。今のページから自動で作る。[TARGET]・結果を見て緩めない）
 - 一覧: `out/page-<日時>/gallery/index.html`（Before と案 A/B/C を 375・1280 で、モデルごと）。盲検: `blind/sheet.html`（モデル・案の順を伏せ、今のページを参考に並べる）。観点 = 要望の反映／今のサイトらしさ／スマホの使いやすさ／情報の正しさ／そのまま使えるか。合否 [TARGET]: 平均 ≥3.5 かつ 情報の正しさ 全案 ≥4
 - Before はスクリプトなしの写しなので、動きのある部分（スライダー・開閉）は実物と違う
+
+### 素材（PRM-DES-002@0.2.0。2026-11-30 ユーザー判断 B: 公開サイトの画像を評価用の素材フォルダに取り込んで使わせる。本番の素材ドライブは別に設計する）
+| 手順 | コマンド（リポジトリのルート） |
+|---|---|
+| 1'. 素材を取り込む（snapshot.mjs の後。同じサイトの `<img>` だけ・汎用 UA・1 つずつ 0.4 秒空ける・1MB 超は捨てる＝縮小は依存が要るのでしない） | `node prototypes/ai-design-eval/assets.mjs --pages-file prototypes/ai-design-eval/out/<案件>/pages.mjs [--max 30]` |
+| 2'. dry-run（素材の一覧は文字だけ。画像も渡すなら `--send-images`） | 手順 2 と同じ（`out/<案件>/assets/manifest.json` があれば自動で使う。`--no-assets` で使わない） |
+
+- 出力: `out/<案件>/assets/`（Git に入らない）`a01.png …` と `manifest.json`（id・file・mime・幅高さ・bytes・取ったページ・alt・近くの文字・役割の推定 logo/mascot/photo/banner/illust/icon・日本語の説明）。説明は字句からの推定。人が書いた説明は `out/<案件>/assets-notes.json`（`{ "<取ったパス>": { "role", "description" } }`）で上書き（素材ドライブで人が付ける説明の代わり）
+- 送るもの: 一覧（ID・種類・大きさ・説明・alt）だけ。説明・alt にも本番と同じ消毒を掛け、canary の照合に入る。ファイル名・URL・取ったパスは送らない
+- `--send-images`（既定 off）: **ロゴとマスコットだけ**（PNG/JPEG/WebP・500KB まで）を画像として Anthropic と Gemini へ渡す（文字より前）。**写真は職員・子どもの顔が写り得るので渡さない**（中身を見分けられないため）。OpenAI は画像を断る。費用は dry-run に「画像なし／あり」を並べて出す（画像のトークンは 幅×高さ÷750 の目安 [INFERENCE]）
+- 出力の決まり: `<img src="asset:a01">` か CSS の `url(asset:a01)` だけ。一覧に無い ID は検査で不合格（`assetOk=false`。置き換えないので禁止の検査でも数える）。`http(s)` の画像は従来どおり禁止。案ごとに使った素材の数を数える
+- 一覧・盲検: `asset:<id>` を素材フォルダの data URI に差し替えて Before / After を本物の画像で見せる（検査は出力そのもの）

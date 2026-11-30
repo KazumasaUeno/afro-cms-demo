@@ -62,7 +62,7 @@ const GOOD = (accent = '#168cd6', bg = '#ffffff') => `<!doctype html><html lang=
 test('PRM-DES-002: 要求の形・入力の中身（今のページ・共通部分・要件・該当ページ）・PRM-DES-001 は変えない', () => {
   const snap = summarizePage({ html: SITE, css: CSS }, { ctaWords: ['応募'] });
   const r = buildPageRequest(C, { label: '求人一覧', sitemap: 'n1' }, snap, { model: 'claude-opus-5-5' });
-  assert.equal(PROMPT_VERSION_PAGE, 'PRM-DES-002@0.1.0');
+  assert.equal(PROMPT_VERSION_PAGE, 'PRM-DES-002@0.2.0');
   assert.match(PROMPT_VERSION, /^PRM-DES-001@/);
   assert.equal(r.output_config.format.schema, OUTPUT_SCHEMA_PAGE);
   assert.equal(r.system[0].text, SYSTEM_PROMPT_PAGE);
@@ -108,4 +108,168 @@ test('一覧と盲検: Before と 3 案・モデルを伏せる・採点の集�
     assert.equal(r.rows.find((x) => x.model === 'gemini-4-hydrogen').pass, '不合格');
     assert.equal(scorePageBlind(key, { scorer1: csv(''), scorer2: csv(5) }).ok, false);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+/* ---------------- 素材（PRM-DES-002@0.2.0。評価用の素材フォルダ＝将来の素材ドライブの代わり） ---------------- */
+
+import { spawnSync } from 'node:child_process';
+import { readdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { assetDataUris, describe, imageCandidates, imageInfo, loadManifest, pickAssets, roleOf, skipReason } from './assets.mjs';
+import { assetRefs, imageTokens, sendableImage } from './prompt-page.mjs';
+import { geminiBody, openaiBody } from '../ai-requirements-eval/providers.mjs';
+
+const here = dirname(fileURLToPath(import.meta.url));
+// 大きさだけを IHDR に書いた PNG の見本（中身は検査しない）
+const PNG = (w = 4, h = 3) => { const b = Buffer.alloc(33); b.writeUInt32BE(0x89504e47, 0); b.writeUInt32BE(0x0d0a1a0a, 4); b.writeUInt32BE(13, 8); b.write('IHDR', 12, 'ascii'); b.writeUInt32BE(w, 16); b.writeUInt32BE(h, 20); return b; };
+const JPG = (w, h) => Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x00, 0x00, 0xff, 0xc0, 0x00, 0x11, 0x08, h >> 8, h & 255, w >> 8, w & 255, 0x03, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+
+test('素材の取り込み: 画像の大きさ（PNG/JPEG/GIF）・画像でない中身は null・同じサイトの <img> だけ・外す候補・役割の推定・優先順', () => {
+  assert.deepEqual(imageInfo(PNG(765, 665)), { mime: 'image/png', ext: 'png', width: 765, height: 665 });
+  assert.deepEqual(imageInfo(JPG(1336, 1128)), { mime: 'image/jpeg', ext: 'jpg', width: 1336, height: 1128 });
+  const gif = Buffer.alloc(24); gif.write('GIF89a', 0, 'ascii'); gif.writeUInt16LE(1, 6); gif.writeUInt16LE(1, 8);
+  assert.equal(imageInfo(gif).width, 1);
+  assert.equal(imageInfo(Buffer.from('<!doctype html><html>not found</html>')), null);
+  const html = `<header><img src="/img/logo.png" alt="カクウ"></header><script>var s = '<img src="/x/in-script.png">';</script>
+<img src="https://ads.example.net/p.gif" width="1" height="1"><img src="//cdn.example.org/a.png"><img src="/img/noimage.gif"><img src="/img/btn_on.png">
+<img src="/img/img_mv01.jpg" alt=""><a href="#"><img src="/img/ico-work.png" alt="">働き方を見る</a><img src="/img/img_chara.png" alt="公式マスコットキャラクター">
+${[1, 2, 3, 4, 5, 6, 7, 8].map((n) => `<img src="/job/${n}/image/primary_large" alt="">`).join('')}`;
+  const cands = imageCandidates(html, 'https://kakuu.example.com/jobs/');
+  assert.ok(cands.every((c) => c.url.startsWith('https://kakuu.example.com/')), '他のサイト（広告・CDN）は候補にしない');
+  assert.ok(!cands.some((c) => /in-script/.test(c.url)), 'script の中は読まない');
+  assert.equal(cands.find((c) => /ico-work/.test(c.path)).nearby, '働き方を見る');
+  assert.equal(skipReason(cands.find((c) => /noimage/.test(c.path))), 'placeholder');
+  assert.equal(skipReason(cands.find((c) => /btn_on/.test(c.path))), 'hover-duplicate');
+  assert.equal(roleOf({ path: '/img/logo.png' }), 'logo');
+  assert.equal(roleOf({ path: '/img/img_chara.png', alt: '公式マスコットキャラクター' }), 'mascot');
+  assert.equal(roleOf({ path: '/img/img_mv01.jpg' }), 'photo');
+  assert.equal(roleOf({ path: '/job/1/image/primary_large' }), 'photo');
+  assert.equal(roleOf({ path: '/img/kv-txt-pc.png', width: 504, height: 40 }), 'banner');
+  assert.equal(roleOf({ path: '/img/ico-work.png', width: 160, height: 90 }), 'icon');
+  const picked = pickAssets(cands, { max: 30, maxJobPhotos: 6 });
+  assert.deepEqual(picked.slice(0, 3).map((c) => c.role), ['logo', 'mascot', 'photo']);
+  assert.equal(picked.filter((c) => /\/job\//.test(c.path)).length, 6, '求人カードの写真は数を絞る');
+  assert.ok(!picked.some((c) => /noimage|btn_on/.test(c.path)));
+  // 説明にファイル名・URL を入れない／中身を見ていない写真は「未確認」
+  const d = describe({ role: 'photo', alt: '', nearby: '', path: '/job/1/image/primary_large' }, 1);
+  assert.ok(/未確認/.test(d) && !/job|primary|\//.test(d));
+});
+
+test('素材の検査: asset:<既知の ID> は外部でない・知らない ID は不合格・http(s) の画像は従来どおり禁止・使った数を数える', () => {
+  const els = summarizePage({ html: SITE, css: CSS }, { ctaWords: ['応募'] }).keyElements;
+  const opt = { brandHex: '#168CD6', inputs: '20', ctaWords: ['応募'], keyElements: els, assetIds: ['a01', 'a02', 'a03'] };
+  const withImg = GOOD().replace('<span data-slot="logo">カクウ</span>', '<img src="asset:a01" alt="カクウ" width="170" height="40">').replace('</style>', '.hero{background:url(asset:a03) center/cover}</style>');
+  const ok = checkVariant(withImg, opt);
+  assert.equal(ok.forbidden, 0, JSON.stringify(ok.forbiddenSamples));
+  assert.equal(ok.assetOk, true); assert.equal(ok.assetsUsed, 2); assert.deepEqual([...ok.assetIdsUsed].sort(), ['a01', 'a03']);
+  const unknown = checkVariant(withImg.replace('asset:a03', 'asset:a99'), opt);
+  assert.equal(unknown.assetOk, false); assert.deepEqual(unknown.assetUnknownIds, ['a99']);
+  assert.ok(unknown.forbidden > 0, '知らない ID は data: に置き換えないので css-url としても数える');
+  const ext = checkVariant(withImg.replace('asset:a01', 'https://kakuu.example.com/logo.png'), opt);
+  assert.ok(ext.forbiddenKinds.includes('external-url') && ext.forbiddenKinds.includes('media-src'));
+  assert.equal(checkVariant(GOOD(), opt).assetsUsed, 0);
+  assert.deepEqual(assetRefs('<img src="asset:"><img src="ASSET:a01">', ['a01']).unknown, ['']);
+});
+
+test('PRM-DES-002@0.2.0: 素材の一覧は文字だけ（既定）・--send-images はロゴ・マスコットだけ画像を前に・Gemini は inlineData・OpenAI は断る', () => {
+  const snap = summarizePage({ html: SITE, css: CSS }, { ctaWords: ['応募'] });
+  const assets = [{ id: 'a01', role: 'logo', width: 170, height: 40, description: '会社のロゴ', alt: 'カクウ' }, { id: 'a02', role: 'photo', width: 1336, height: 1128, description: 'スライドの写真 1（未確認）', alt: '' }];
+  const r = buildPageRequest(C, { label: '求人一覧', sitemap: 'n1' }, snap, { model: 'claude-opus-5-5', assets });
+  assert.equal(typeof r.messages[0].content, 'string');
+  const u = r.messages[0].content;
+  assert.ok(u.includes('"素材"') && u.includes('"ID": "a01"') && u.includes('"種類": "logo"') && u.includes('1336×1128') && !u.includes('画像あり'));
+  assert.match(SYSTEM_PROMPT_PAGE, /asset:a01/); assert.match(SYSTEM_PROMPT_PAGE, /一覧に無い ID・無い画像を作らない/);
+  assert.ok(sendableImage({ role: 'logo', mime: 'image/png', bytes: 10_000 }) && sendableImage({ role: 'mascot', mime: 'image/png', bytes: 10_000 }));
+  assert.ok(!sendableImage({ role: 'photo', mime: 'image/jpeg', bytes: 10_000 }), '写真は人物が写り得るので送らない');
+  assert.ok(!sendableImage({ role: 'logo', mime: 'image/gif', bytes: 10_000 }) && !sendableImage({ role: 'logo', mime: 'image/png', bytes: 600_000 }));
+  const img = { id: 'a01', role: 'logo', mime: 'image/png', data: PNG().toString('base64') };
+  const ri = buildPageRequest(C, { label: '求人一覧', sitemap: 'n1' }, snap, { model: 'claude-opus-5-5', assets, images: [img] });
+  const content = ri.messages[0].content;
+  assert.deepEqual(content.map((b) => b.type), ['text', 'image', 'text']);
+  assert.equal(content[1].source.media_type, 'image/png');
+  assert.ok(content[2].text.includes('"画像あり": true'));
+  const g = geminiBody({ ...ri, model: 'gemini-4-hydrogen' });
+  assert.deepEqual(g.contents[0].parts.map((p) => Object.keys(p)[0]), ['text', 'inlineData', 'text']);
+  assert.equal(g.contents[0].parts[1].inlineData.mimeType, 'image/png');
+  assert.equal(geminiBody({ ...r, model: 'gemini-4-hydrogen' }).contents[0].parts.length, 1, '画像なしは従来と同じ形');
+  assert.throws(() => openaiBody(ri), /画像/);
+  assert.equal(imageTokens({ width: 765, height: 665 }), 679);
+  assert.ok(imageTokens({ width: 3000, height: 3000 }, true) > imageTokens({ width: 3000, height: 3000 }));
+});
+
+test('一覧と盲検: asset:<id> を素材フォルダの画像（data URI）に差し替える・盲検にモデル名を出さない', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'page-assets-'));
+  try {
+    const ad = join(dir, 'assets');
+    mkdirSync(ad, { recursive: true });
+    writeFileSync(join(ad, 'a01.png'), PNG());
+    writeFileSync(join(ad, 'manifest.json'), JSON.stringify({ assets: [{ id: 'a01', file: 'a01.png', mime: 'image/png', width: 4, height: 3, bytes: 33, role: 'logo', description: 'ロゴ', alt: '' }] }));
+    const m = loadManifest(ad);
+    const uri = assetDataUris(m).a01;
+    assert.match(uri, /^data:image\/png;base64,/);
+    const cur = join(dir, 'current', 'list');
+    mkdirSync(cur, { recursive: true });
+    writeFileSync(join(cur, 'page.html'), SITE);
+    writeFileSync(join(cur, 'before.html'), beforeHtmlOf(SITE, {}));
+    const run = join(dir, 'run');
+    mkdirSync(join(run, 'html'), { recursive: true });
+    for (const L of 'ABC') writeFileSync(join(run, 'html', `claude-opus-5-5__r99-x__list__${L}.html`), GOOD().replace('<span data-slot="logo">カクウ</span>', '<img src="asset:a01" alt="カクウ">'));
+    const g = writePageGallery(run, { caseId: 'r99-x', siteName: 'カクウ求人', pages: [{ id: 'list', label: '求人一覧' }], currentDir: join(dir, 'current'), manifest: m });
+    assert.ok(readFileSync(join(run, 'gallery', 'claude-opus-5-5__r99-x__list__A.html'), 'utf8').includes(`src="${uri}"`));
+    assert.ok(readFileSync(g.gallery, 'utf8').includes('素材 1 点'));
+    assert.ok(readFileSync(join(run, 'html', 'claude-opus-5-5__r99-x__list__A.html'), 'utf8').includes('asset:a01'), '出力そのものは変えない');
+    const blindHtml = join(run, 'blind', 'html');
+    const shown = readdirSync(blindHtml).filter((f) => /_[XYZ]\.html$/.test(f));
+    assert.ok(shown.length === 3 && shown.every((f) => readFileSync(join(blindHtml, f), 'utf8').includes(uri)));
+    assert.ok(!/claude/.test(readFileSync(g.sheet, 'utf8')));
+    // manifest の形が違えば読まない（ID・ファイル名）
+    writeFileSync(join(ad, 'manifest.json'), JSON.stringify({ assets: [{ id: '../x', file: '../../secret.png' }] }));
+    assert.throws(() => loadManifest(ad), /形が違う/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// 実在扱いの架空の案件（名前・ドメインは作り物）で、素材の説明・alt も同じ消毒と canary に掛かることを dry-run で確かめる（通信 0）
+const REAL = {
+  id: 'r98-assets',
+  knownNames: { names: ['架空 太郎'], keep: ['カクウ求人'] },
+  project: { siteName: 'カクウ求人', industry: '保育', accent: '#168CD6' },
+  hearing: { 'q-cv': '採用応募', 'q-issue': '求人一覧が古い' },
+  design: { 'q-design-dislike': 'スマホで読みにくい', 'q-brand': '既存にそろえる' },
+  sitemap: [{ id: 'n1', label: '求人一覧', path: '/jobs', kind: 'section' }],
+};
+test('dry-run（素材あり・--send-images）: 素材の説明と alt の登録名・ドメインも伏せる・canary 0・画像なし/ありの費用・通信 0', () => {
+  mkdirSync(join(here, 'out'), { recursive: true });
+  const dir = mkdtempSync(join(here, 'out', 'test-assets-'));
+  const tmp = mkdtempSync(join(tmpdir(), 'page-cli-'));
+  try {
+    writeFileSync(join(dir, 'case.mjs'), `export const CASES = ${JSON.stringify([REAL])};\n`);
+    writeFileSync(join(dir, 'pages.mjs'), `export const CASE_ID = 'r98-assets';\nexport const PAGES = [{ id: 'list', label: '求人一覧', url: 'https://kakuu.example.com/jobs', site: true, sitemap: 'n1' }];\n`);
+    const cur = join(dir, 'current', 'list');
+    mkdirSync(cur, { recursive: true });
+    writeFileSync(join(cur, 'page.html'), SITE); writeFileSync(join(cur, 'page.css'), CSS);
+    writeFileSync(join(dir, 'current', 'index.json'), '{}');
+    const ad = join(dir, 'assets');
+    mkdirSync(ad, { recursive: true });
+    writeFileSync(join(ad, 'a01.png'), PNG(170, 40)); writeFileSync(join(ad, 'a02.jpg'), JPG(1336, 1128));
+    writeFileSync(join(ad, 'manifest.json'), JSON.stringify({ assets: [
+      { id: 'a01', file: 'a01.png', mime: 'image/png', width: 170, height: 40, bytes: 33, role: 'logo', description: '架空 太郎さんが作ったロゴ。kakuu.example.com の左上', alt: '架空太郎 デザイン' },
+      { id: 'a02', file: 'a02.jpg', mime: 'image/jpeg', width: 1336, height: 1128, bytes: 28, role: 'photo', description: 'スライドの写真 1（未確認）', alt: '' },
+    ] }));
+    const preload = join(tmp, 'nonet.cjs');
+    writeFileSync(preload, "globalThis.fetch = () => { throw new Error('NETWORK_CALLED'); };\nconst M = require('node:module'); const orig = M._load; M._load = function (r, ...a) { if (/@anthropic-ai[\\\\/]sdk/.test(r)) throw new Error('SDK_LOADED'); return orig.call(this, r, ...a); };\n");
+    const res = spawnSync(process.execPath, ['--require', preload, join(here, 'run-page-eval.mjs'), '--cases-file', join(dir, 'case.mjs'), '--pages-file', join(dir, 'pages.mjs'), '--models', 'claude-opus-5-5,gemini-4-hydrogen', '--allow-real-provider', 'gemini', '--send-images', '--out', join(tmp, 'run')], { encoding: 'utf8', env: { ...process.env, ANTHROPIC_API_KEY: '', GEMINI_API_KEY: '' } });
+    assert.equal(res.status, 0, res.stderr);
+    assert.ok(!/NETWORK_CALLED|SDK_LOADED/.test(res.stdout + res.stderr));
+    assert.match(res.stdout, /canary 0/);
+    assert.match(res.stdout, /素材: 2 点（logo 1・photo 1）／画像を送る: 1 枚（a01 logo）/);
+    assert.match(res.stdout, /画像なし: 推定 \$[\d.]+・最悪 \$[\d.]+／--send-images（1 枚）: 推定/);
+    const j = JSON.parse(readFileSync(join(tmp, 'run', 'requests', 'gemini-4-hydrogen__r98-assets__list.json'), 'utf8'));
+    assert.deepEqual(j.messages[0].content.map((b) => b.type), ['text', 'image', 'text'], '写真（a02）は画像を送らない');
+    const text = j.messages[0].content.at(-1).text.normalize('NFKC').toLowerCase();
+    for (const n of ['架空太郎', '架空 太郎', '太郎', 'kakuu.example.com', 'a01.png', 'a02.jpg']) assert.ok(!text.includes(n.toLowerCase()), n);
+    assert.ok(text.includes('"id": "a01"') && text.includes('[氏名]'));
+    const meta = JSON.parse(readFileSync(join(tmp, 'run', 'meta.json'), 'utf8'));
+    assert.equal(meta.promptVersion, 'PRM-DES-002@0.2.0'); assert.deepEqual(meta.imagesSent, ['a01']);
+  } finally { rmSync(dir, { recursive: true, force: true }); rmSync(tmp, { recursive: true, force: true }); }
 });

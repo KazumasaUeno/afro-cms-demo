@@ -74,13 +74,17 @@ const statusCode = (s) => (s === 429 ? 'rate_limited' : s === 408 || s === 504 ?
 export function partsOf(params) {
   const system = (Array.isArray(params.system) ? params.system.map((b) => b.text) : [params.system]).join('\n');
   const user = params.messages.map((m) => (typeof m.content === 'string' ? m.content : m.content.map((c) => c.text ?? '').join(''))).join('\n');
-  return { model: params.model, system, user, schema: params.output_config.format.schema, maxTokens: params.max_tokens, effort: params.output_config.effort };
+  // 画像ブロック（Anthropic 形 { type:'image', source:{ type:'base64', media_type, data } }）があるときだけ、順序つきの部品も返す（無ければ従来と同じ）
+  const blocks = params.messages.flatMap((m) => (typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content));
+  const hasImage = blocks.some((b) => b?.type === 'image');
+  return { model: params.model, system, user, schema: params.output_config.format.schema, maxTokens: params.max_tokens, effort: params.output_config.effort, ...(hasImage ? { blocks } : {}) };
 }
 
 // ---- OpenAI（Responses API・text.format json_schema strict）----
 export const OPENAI_URL = 'https://api.openai.com/v1/responses';
 export function openaiBody(params) {
   const p = partsOf(params);
+  if (p.blocks) throw new Error('openai: 画像の入力はこの評価では扱わない'); // 黙って画像を落とさない
   return {
     model: p.model,
     instructions: p.system,
@@ -119,7 +123,7 @@ export function geminiBody(params) {
   const p = partsOf(params);
   return {
     systemInstruction: { parts: [{ text: p.system }] },
-    contents: [{ role: 'user', parts: [{ text: p.user }] }],
+    contents: [{ role: 'user', parts: p.blocks ? p.blocks.map((b) => (b.type === 'image' ? { inlineData: { mimeType: b.source.media_type, data: b.source.data } } : { text: b.text ?? '' })) : [{ text: p.user }] }],
     generationConfig: {
       responseMimeType: 'application/json',
       // maxLength などは黙って外される（比較資料 §2(1)）。切り詰めと再検証は本番の validateOutput が行う
