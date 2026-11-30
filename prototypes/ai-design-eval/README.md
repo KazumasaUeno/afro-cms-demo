@@ -106,3 +106,19 @@ Remove-Item Env:ANTHROPIC_API_KEY, Env:GEMINI_API_KEY
 
 ## ステータス / 次のアクション / 期限 / 担当
 検証中（2026-11-25 作成）。次: ユーザーが dry-run → `--go`（2026-11-26 のレビュー前）→ 機械の結果と一覧をレビューに出す → 盲検 2 名（担当未定）。結果の集計は `docs/design/DESIGN_AI_EVAL.md` へ（ai-engineer）。
+
+## PRM-DES-002: 今のページ → 同じページの改善版（2026-11-30。PRM-DES-001 はそのまま）
+目的（ユーザー 11-30）: 白紙のトップ案ではなく、**お客様の今の対象ページをデザイン要件定義どおりに作り直すとこうなる**（Before → After）を再現できる AI を選ぶ。
+
+| 手順 | コマンド（リポジトリのルート） |
+|---|---|
+| 1. 今のページを取る（curl・汎用 UA・同じサイトの CSS/画像だけ・out/ に保存） | `node prototypes/ai-design-eval/snapshot.mjs --pages-file prototypes/ai-design-eval/out/<案件>/pages.mjs` |
+| 2. dry-run（通信 0。canary・送信本文の字数・主要な要素・推定/最悪の費用） | `node prototypes/ai-design-eval/run-page-eval.mjs --cases-file …/case.mjs --pages-file …/pages.mjs --models claude-sonnet-5-5,claude-opus-5-5,gemini-4-hydrogen --allow-real-provider gemini` |
+| 3. 実行 | 上に `--go`（Gemini を含むなら `--concurrency 1`） |
+| 4. 盲検の集計 | `node prototypes/ai-design-eval/gallery-page.mjs score prototypes/ai-design-eval/out/page-<日時>` |
+
+- 入力: 今のページの構造＋見えている文字（`page-snapshot.mjs`。本体 9,000 字・共通部分 3,500 字まで、リスト 14 項目・同じ形のカード 5 件まで）＋サイト共通部分（site: true のページのヘッダー・ナビ・フッター・CSS の色と書体）＋デザイン要件定義＋求人に関係するヒアリング＋サイトマップの該当ページ（改善の理由つき）。URL・画像は送らない。全行に本番と同じ消毒、canary は今のページに現れるホストも照合
+- 出力: 同じページの改善版 3 案（案 1 今に近いまま不満だけ直す／案 2 流れを組み直す／案 3 スマホ主）。Schema は `prompt-page.mjs`
+- 機械の検査: 既存の `checkPage`（形・禁止・ブランド色・日本語・コントラスト・@media・応募の語。サイズは 80KB まで）＋**主要な要素**（ナビ第 1 階層 80%・絞り込みの項目 60%・送った求人カードの名前すべて・本体の入口 60%・応募の語・フッター 50%。今のページから自動で作る。[TARGET]・結果を見て緩めない）
+- 一覧: `out/page-<日時>/gallery/index.html`（Before と案 A/B/C を 375・1280 で、モデルごと）。盲検: `blind/sheet.html`（モデル・案の順を伏せ、今のページを参考に並べる）。観点 = 要望の反映／今のサイトらしさ／スマホの使いやすさ／情報の正しさ／そのまま使えるか。合否 [TARGET]: 平均 ≥3.5 かつ 情報の正しさ 全案 ≥4
+- Before はスクリプトなしの写しなので、動きのある部分（スライダー・開閉）は実物と違う
