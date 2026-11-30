@@ -30,6 +30,8 @@ export function imageInfo(buf) {
   if (buf.toString('ascii', 0, 4) === 'GIF8') return { mime: 'image/gif', ext: 'gif', width: buf.readUInt16LE(6), height: buf.readUInt16LE(8) };
   if (buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') {
     const kind = buf.toString('ascii', 12, 16);
+    const need = { VP8X: 30, 'VP8 ': 30, VP8L: 25 }[kind];
+    if (!need || buf.length < need) return null; // 途中で切れた WebP は読まない（範囲外を読まない）
     if (kind === 'VP8X') return { mime: 'image/webp', ext: 'webp', width: 1 + buf.readUIntLE(24, 3), height: 1 + buf.readUIntLE(27, 3) };
     if (kind === 'VP8 ') return { mime: 'image/webp', ext: 'webp', width: buf.readUInt16LE(26) & 0x3fff, height: buf.readUInt16LE(28) & 0x3fff };
     if (kind === 'VP8L') { const b = buf.readUInt32LE(21); return { mime: 'image/webp', ext: 'webp', width: (b & 0x3fff) + 1, height: ((b >> 14) & 0x3fff) + 1 }; }
@@ -118,14 +120,21 @@ export function pickAssets(cands, { max = ASSET_LIMITS.max, maxJobPhotos = ASSET
 
 const hash = (s) => createHash('sha1').update(s).digest('hex').slice(0, 12);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** 1 つ取る。curl に転送を任せない（-L なし）: 転送先を自分で解決し、https・同じ origin のときだけ次を取る（外へは 1 回も出ない）。最大 3 回 */
 function curlTo(url, file, maxBytes, origin) {
   mkdirSync(dirname(file), { recursive: true });
-  const r = spawnSync('curl', ['-sS', '-L', '--max-redirs', '3', '--proto', '=https', '--proto-redir', '=https', '--max-time', '30', '--max-filesize', String(maxBytes), '-A', UA, '-o', file, '-w', '%{http_code} %{url_effective}', url], { encoding: 'utf8' });
-  const [code, effective] = (r.stdout ?? '').trim().split(' ');
-  let ok = false;
-  try { ok = r.status === 0 && code === '200' && new URL(effective).origin === origin; } catch { ok = false; }
-  if (!ok) rmSync(file, { force: true });
-  return { ok, effective: ok ? effective : null, error: ok ? null : (r.stderr || `HTTP ${code}`).trim().slice(0, 120) };
+  let cur = url;
+  for (let hop = 0; hop <= 3; hop++) {
+    const r = spawnSync('curl', ['-sS', '--proto', '=https', '--max-time', '30', '--max-filesize', String(maxBytes), '-A', UA, '-o', file, '-w', '%{http_code} %{redirect_url}', cur], { encoding: 'utf8' });
+    const [code, next] = (r.stdout ?? '').trim().split(' ');
+    if (r.status === 0 && code === '200') return { ok: true, effective: cur, error: null };
+    rmSync(file, { force: true });
+    if (r.status !== 0 || !/^30[1278]$/.test(code ?? '') || !next) return { ok: false, effective: null, error: (r.stderr || `HTTP ${code}`).trim().slice(0, 120) };
+    let u; try { u = new URL(next, cur); } catch { return { ok: false, effective: null, error: 'redirect: 読めない転送先' }; }
+    if (u.protocol !== 'https:' || u.origin !== origin) return { ok: false, effective: null, error: 'redirect: 別のサイトへの転送（取らない）' };
+    cur = u.href;
+  }
+  return { ok: false, effective: null, error: 'redirect: 転送が多すぎる' };
 }
 
 export async function importAssets({ caseId, pages, dir }, { max = ASSET_LIMITS.max, refresh = false, log = console.log } = {}) {
@@ -159,7 +168,8 @@ export async function importAssets({ caseId, pages, dir }, { max = ASSET_LIMITS.
   const skipped = cands.filter((c) => skipReason(c)).map((c) => ({ path: c.path, reason: skipReason(c) }));
   const counter = {};
   const shas = new Set();
-  // 人が書いた説明（任意。out/<案件>/assets-notes.json = { "<sourcePath>": { "role": "mascot", "description": "…" } }）。素材ドライブで人が付ける説明の代わり
+  // 人が書いた説明（任意。out/<案件>/assets-notes.json = { "<sourcePath>": { "role": "mascot", "description": "…", "sendImage": true, "checkedBy": "誰がいつ目で確認したか" } }）。
+  // 素材ドライブで人が付ける説明と「画像を AI に渡してよい」の承認の代わり。役割の自動推定だけでは画像を渡さない（Codex P1 2026-11-30）
   const notesFile = join(dir, 'assets-notes.json');
   const notes = existsSync(notesFile) ? JSON.parse(readFileSync(notesFile, 'utf8')) : {};
   for (const c of picked) {
@@ -185,7 +195,7 @@ export async function importAssets({ caseId, pages, dir }, { max = ASSET_LIMITS.
     const ck = `${role}${/\/job\//.test(c.path) ? '-job' : ''}`;
     counter[ck] = (counter[ck] ?? 0) + 1;
     copyFileSync(file, join(assetsDir, `${id}.${info.ext}`));
-    assets.push({ id, file: `${id}.${info.ext}`, mime: info.mime, width: info.width, height: info.height, bytes: buf.length, sourcePage: c.page.id, sourcePageLabel: c.page.label, sourcePath: c.path, alt: c.alt, nearby: c.nearby, role, description: note.description ?? describe({ ...c, role }, counter[ck]), ...(note.description ? { descriptionBy: 'notes' } : {}) });
+    assets.push({ id, file: `${id}.${info.ext}`, mime: info.mime, width: info.width, height: info.height, bytes: buf.length, sourcePage: c.page.id, sourcePageLabel: c.page.label, sourcePath: c.path, alt: c.alt, nearby: c.nearby, role, description: note.description ?? describe({ ...c, role }, counter[ck]), ...(note.description ? { descriptionBy: 'notes' } : {}), ...(note.sendImage === true && typeof note.checkedBy === 'string' && note.checkedBy ? { sendApproved: true, checkedBy: note.checkedBy } : {}) });
   }
   const manifest = { caseId, origin, importedAt: new Date().toISOString(), note: '公開サイトの画像の写し（評価用。Git に入らない）。写真は人物が写っている可能性あり', assets, skipped };
   writeFileSync(join(assetsDir, 'manifest.json'), JSON.stringify(manifest, null, 2));

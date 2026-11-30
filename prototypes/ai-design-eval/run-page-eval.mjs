@@ -14,7 +14,7 @@ import { wireRequest } from '../ai-requirements-eval/providers.mjs';
 import { clientFor, costMicroUsd, KEY_ENV, keyShapeProblem, PRICED_MODELS, providerOf, scrubSecrets, textOf, tokensOf } from './clients.mjs';
 import { CTA_BY_CV, inputText } from './cases.mjs';
 import { summarizePage } from './page-snapshot.mjs';
-import { buildPageRequest, checkVariant, imageTokens, PAGE_DEFAULTS, parsePageOutput, PROMPT_VERSION_PAGE, sendableImage, variantsDistinct } from './prompt-page.mjs';
+import { buildPageRequest, checkVariant, IMAGE_PROVIDERS, imageTokens, PAGE_DEFAULTS, parsePageOutput, PROMPT_VERSION_PAGE, sendableImage, variantsDistinct } from './prompt-page.mjs';
 import { loadManifest } from './assets.mjs';
 import { writePageGallery } from './gallery-page.mjs';
 
@@ -43,7 +43,7 @@ export async function preparePages(rawCase, pagesDef, currentDir, manifest = nul
   });
   canaries.domains = [...new Set(canaries.domains)];
   // 素材の一覧（送る文字＝説明・alt にも同じ消毒。ファイル名・URL・取った場所のパスは送らない）
-  const assets = (manifest?.assets ?? []).map((a) => ({ id: a.id, role: a.role, mime: a.mime, width: a.width, height: a.height, bytes: a.bytes, description: sendText(a.description), alt: sendText(a.alt ?? ''), file: join(manifest.dir, a.file) }));
+  const assets = (manifest?.assets ?? []).map((a) => ({ id: a.id, role: a.role, mime: a.mime, width: a.width, height: a.height, bytes: a.bytes, sendApproved: a.sendApproved === true, description: sendText(a.description), alt: sendText(a.alt ?? ''), file: join(manifest.dir, a.file) }));
   return { c, pages, canaries, assets };
 }
 
@@ -88,7 +88,9 @@ async function main() {
   const assetIds = assets.map((a) => a.id);
   const imagesAll = assets.filter(sendableImage).map((a) => ({ id: a.id, role: a.role, mime: a.mime, width: a.width, height: a.height, data: readFileSync(a.file).toString('base64') }));
   const images = sendImages ? imagesAll : [];
-  const assetsSent = assets.map(({ file, bytes, mime, ...a }) => a); // 送る一覧（ローカルのパスは入れない）
+  const assetsSent = assets.map(({ file, bytes, mime, sendApproved, ...a }) => a); // 送る一覧（ローカルのパスは入れない）
+  if (sendImages) for (const { model, provider } of plan) if (!IMAGE_PROVIDERS.includes(provider)) fail(`--send-images は ${IMAGE_PROVIDERS.join('・')} だけ: ${model}`);
+  if (sendImages && !images.length) fail('--send-images: 渡してよい画像が 0 枚（assets-notes.json でロゴ・マスコットに sendImage: true と checkedBy を付けて assets.mjs をもう一度）');
   const byRole = assets.reduce((o, a) => ({ ...o, [a.role]: (o[a.role] ?? 0) + 1 }), {});
   console.log(`素材: ${assets.length} 点（${Object.entries(byRole).map(([r, n]) => `${r} ${n}`).join('・') || 'なし'}）／画像を送る: ${sendImages ? `${images.length} 枚（${images.map((i) => `${i.id} ${i.role}`).join('・')}）` : 'しない（文字の一覧だけ）'}`);
   const { canaryHits } = await import('./redact-real.mjs');
@@ -104,7 +106,7 @@ async function main() {
     // 画像なし／画像ありの両方の形で照合（どちらも送り得る形なので）
     const textBody = wire(provider, mk([]));
     const h = canaryHits(body, canaries);
-    const h2 = canaryHits(imagesAll.length && !images.length ? wire(provider, mk(imagesAll)) : textBody, canaries);
+    const h2 = canaryHits(imagesAll.length && !images.length && IMAGE_PROVIDERS.includes(provider) ? wire(provider, mk(imagesAll)) : textBody, canaries);
     hits += h.names + h.domains + h2.names + h2.domains;
     bodies.push({ model, provider, page: p, req, chars: textBody.length, imageTokAll: imagesAll.reduce((a, i) => a + imageTokens(i), 0), imageTokAllWorst: imagesAll.reduce((a, i) => a + imageTokens(i, true), 0) });
     console.log(`canary ${model} ${p.id}: 登録名 ${h.names}／ドメイン ${h.domains}（照合 名前 ${canaries.names.length}・ドメイン ${canaries.domains.length}）／送信本文 ${body.length} 字（今のページ ${p.snap.stats.mainChars} 字・共通部分 ${p.snap.stats.chromeChars} 字）`);

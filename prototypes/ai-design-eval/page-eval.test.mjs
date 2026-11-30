@@ -131,6 +131,8 @@ test('素材の取り込み: 画像の大きさ（PNG/JPEG/GIF）・画像でな
   const gif = Buffer.alloc(24); gif.write('GIF89a', 0, 'ascii'); gif.writeUInt16LE(1, 6); gif.writeUInt16LE(1, 8);
   assert.equal(imageInfo(gif).width, 1);
   assert.equal(imageInfo(Buffer.from('<!doctype html><html>not found</html>')), null);
+  // 途中で切れた WebP（VP8X は 30 バイト・VP8L は 25 バイト要る）は例外ではなく null（Codex P2）
+  for (const [kind, len] of [['VP8X', 29], ['VP8 ', 29], ['VP8L', 24]]) { const w = Buffer.alloc(len); w.write('RIFF', 0, 'ascii'); w.write('WEBP', 8, 'ascii'); w.write(kind, 12, 'ascii'); assert.equal(imageInfo(w), null, kind); }
   const html = `<header><img src="/img/logo.png" alt="カクウ"></header><script>var s = '<img src="/x/in-script.png">';</script>
 <img src="https://ads.example.net/p.gif" width="1" height="1"><img src="//cdn.example.org/a.png"><img src="/img/noimage.gif"><img src="/img/btn_on.png">
 <img src="/img/img_mv01.jpg" alt=""><a href="#"><img src="/img/ico-work.png" alt="">働き方を見る</a><img src="/img/img_chara.png" alt="公式マスコットキャラクター">
@@ -180,9 +182,11 @@ test('PRM-DES-002@0.2.0: 素材の一覧は文字だけ（既定）・--send-ima
   const u = r.messages[0].content;
   assert.ok(u.includes('"素材"') && u.includes('"ID": "a01"') && u.includes('"種類": "logo"') && u.includes('1336×1128') && !u.includes('画像あり'));
   assert.match(SYSTEM_PROMPT_PAGE, /asset:a01/); assert.match(SYSTEM_PROMPT_PAGE, /一覧に無い ID・無い画像を作らない/);
-  assert.ok(sendableImage({ role: 'logo', mime: 'image/png', bytes: 10_000 }) && sendableImage({ role: 'mascot', mime: 'image/png', bytes: 10_000 }));
-  assert.ok(!sendableImage({ role: 'photo', mime: 'image/jpeg', bytes: 10_000 }), '写真は人物が写り得るので送らない');
-  assert.ok(!sendableImage({ role: 'logo', mime: 'image/gif', bytes: 10_000 }) && !sendableImage({ role: 'logo', mime: 'image/png', bytes: 600_000 }));
+  const ap = { sendApproved: true };
+  assert.ok(sendableImage({ ...ap, role: 'logo', mime: 'image/png', bytes: 10_000 }) && sendableImage({ ...ap, role: 'mascot', mime: 'image/png', bytes: 10_000 }));
+  assert.ok(!sendableImage({ role: 'logo', mime: 'image/png', bytes: 10_000 }), '役割の推定だけでは渡さない（人の承認が要る。Codex P1）');
+  assert.ok(!sendableImage({ ...ap, role: 'photo', mime: 'image/jpeg', bytes: 10_000 }), '写真は承認があっても送らない');
+  assert.ok(!sendableImage({ ...ap, role: 'logo', mime: 'image/gif', bytes: 10_000 }) && !sendableImage({ ...ap, role: 'logo', mime: 'image/png', bytes: 600_000 }));
   const img = { id: 'a01', role: 'logo', mime: 'image/png', data: PNG().toString('base64') };
   const ri = buildPageRequest(C, { label: '求人一覧', sitemap: 'n1' }, snap, { model: 'claude-opus-5-5', assets, images: [img] });
   const content = ri.messages[0].content;
@@ -251,18 +255,20 @@ test('dry-run（素材あり・--send-images）: 素材の説明と alt の登�
     writeFileSync(join(dir, 'current', 'index.json'), '{}');
     const ad = join(dir, 'assets');
     mkdirSync(ad, { recursive: true });
-    writeFileSync(join(ad, 'a01.png'), PNG(170, 40)); writeFileSync(join(ad, 'a02.jpg'), JPG(1336, 1128));
+    writeFileSync(join(ad, 'a01.png'), PNG(170, 40)); writeFileSync(join(ad, 'a02.jpg'), JPG(1336, 1128)); writeFileSync(join(ad, 'a03.png'), PNG(170, 40));
     writeFileSync(join(ad, 'manifest.json'), JSON.stringify({ assets: [
-      { id: 'a01', file: 'a01.png', mime: 'image/png', width: 170, height: 40, bytes: 33, role: 'logo', description: '架空 太郎さんが作ったロゴ。kakuu.example.com の左上', alt: '架空太郎 デザイン' },
+      { id: 'a01', file: 'a01.png', mime: 'image/png', width: 170, height: 40, bytes: 33, role: 'logo', sendApproved: true, checkedBy: 'test', description: '架空 太郎さんが作ったロゴ。kakuu.example.com の左上', alt: '架空太郎 デザイン' },
       { id: 'a02', file: 'a02.jpg', mime: 'image/jpeg', width: 1336, height: 1128, bytes: 28, role: 'photo', description: 'スライドの写真 1（未確認）', alt: '' },
+      { id: 'a03', file: 'a03.png', mime: 'image/png', width: 170, height: 40, bytes: 33, role: 'logo', description: '承認の無いロゴ', alt: '' },
     ] }));
     const preload = join(tmp, 'nonet.cjs');
     writeFileSync(preload, "globalThis.fetch = () => { throw new Error('NETWORK_CALLED'); };\nconst M = require('node:module'); const orig = M._load; M._load = function (r, ...a) { if (/@anthropic-ai[\\\\/]sdk/.test(r)) throw new Error('SDK_LOADED'); return orig.call(this, r, ...a); };\n");
-    const res = spawnSync(process.execPath, ['--require', preload, join(here, 'run-page-eval.mjs'), '--cases-file', join(dir, 'case.mjs'), '--pages-file', join(dir, 'pages.mjs'), '--models', 'claude-opus-5-5,gemini-4-hydrogen', '--allow-real-provider', 'gemini', '--send-images', '--out', join(tmp, 'run')], { encoding: 'utf8', env: { ...process.env, ANTHROPIC_API_KEY: '', GEMINI_API_KEY: '' } });
+    const cli = (extra, out) => spawnSync(process.execPath, ['--require', preload, join(here, 'run-page-eval.mjs'), '--cases-file', join(dir, 'case.mjs'), '--pages-file', join(dir, 'pages.mjs'), ...extra, '--out', join(tmp, out)], { encoding: 'utf8', env: { ...process.env, ANTHROPIC_API_KEY: '', GEMINI_API_KEY: '', OPENAI_API_KEY: '' } });
+    const res = cli(['--models', 'claude-opus-5-5,gemini-4-hydrogen', '--allow-real-provider', 'gemini', '--send-images'], 'run');
     assert.equal(res.status, 0, res.stderr);
     assert.ok(!/NETWORK_CALLED|SDK_LOADED/.test(res.stdout + res.stderr));
     assert.match(res.stdout, /canary 0/);
-    assert.match(res.stdout, /素材: 2 点（logo 1・photo 1）／画像を送る: 1 枚（a01 logo）/);
+    assert.match(res.stdout, /素材: 3 点（logo 2・photo 1）／画像を送る: 1 枚（a01 logo）/, '承認の無いロゴ（a03）は渡さない');
     assert.match(res.stdout, /画像なし: 推定 \$[\d.]+・最悪 \$[\d.]+／--send-images（1 枚）: 推定/);
     const j = JSON.parse(readFileSync(join(tmp, 'run', 'requests', 'gemini-4-hydrogen__r98-assets__list.json'), 'utf8'));
     assert.deepEqual(j.messages[0].content.map((b) => b.type), ['text', 'image', 'text'], '写真（a02）は画像を送らない');
@@ -271,5 +277,10 @@ test('dry-run（素材あり・--send-images）: 素材の説明と alt の登�
     assert.ok(text.includes('"id": "a01"') && text.includes('[氏名]'));
     const meta = JSON.parse(readFileSync(join(tmp, 'run', 'meta.json'), 'utf8'));
     assert.equal(meta.promptVersion, 'PRM-DES-002@0.2.0'); assert.deepEqual(meta.imagesSent, ['a01']);
+    // 画像を扱わない Provider（OpenAI）: 素材の一覧（文字）だけなら通る・--send-images は送る前に断る（Codex P2）
+    const o = cli(['--models', 'gpt-6.2-sol', '--allow-real-provider', 'openai'], 'run-openai');
+    assert.equal(o.status, 0, o.stderr); assert.match(o.stdout, /canary 0/);
+    const oi = cli(['--models', 'gpt-6.2-sol', '--allow-real-provider', 'openai', '--send-images'], 'run-openai-img');
+    assert.equal(oi.status, 2); assert.match(oi.stderr, /--send-images は anthropic・gemini だけ/);
   } finally { rmSync(dir, { recursive: true, force: true }); rmSync(tmp, { recursive: true, force: true }); }
 });

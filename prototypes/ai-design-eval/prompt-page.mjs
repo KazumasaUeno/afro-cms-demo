@@ -103,9 +103,14 @@ export function buildPageRequest(c, page, snap, { model, effort = PAGE_DEFAULTS.
   return { model, max_tokens: maxTokens, system: [{ type: 'text', text: SYSTEM_PROMPT_PAGE, cache_control: { type: 'ephemeral' } }], messages: [{ role: 'user', content }], thinking: { type: 'adaptive' }, output_config: { effort, format: { type: 'json_schema', schema: OUTPUT_SCHEMA_PAGE } } };
 }
 
-/** 画像を渡してよい素材（ロゴ・マスコットだけ。写真は人物が写り得るので渡さない）と、送る形式・大きさの上限 */
+/**
+ * 画像を渡してよい素材: ロゴ・マスコットで、かつ人が目で確かめて承認したもの（manifest の sendApproved。assets-notes.json の sendImage＋checkedBy から）。
+ * 役割の推定は字句の目安なので、それだけでは渡さない（人物写真に class="logo" が付いていても渡らない）。写真は人物が写り得るので渡さない
+ */
 export const SEND_IMAGE_RULES = { roles: ['logo', 'mascot'], mimes: ['image/png', 'image/jpeg', 'image/webp'], maxBytes: 500_000 };
-export const sendableImage = (a) => SEND_IMAGE_RULES.roles.includes(a.role) && SEND_IMAGE_RULES.mimes.includes(a.mime) && a.bytes <= SEND_IMAGE_RULES.maxBytes;
+export const sendableImage = (a) => a.sendApproved === true && SEND_IMAGE_RULES.roles.includes(a.role) && SEND_IMAGE_RULES.mimes.includes(a.mime) && a.bytes <= SEND_IMAGE_RULES.maxBytes;
+/** 画像を受け取れる Provider（OpenAI は画像を扱わない＝断る） */
+export const IMAGE_PROVIDERS = ['anthropic', 'gemini'];
 /** 画像 1 枚の入力トークンの見積もり [INFERENCE]: Anthropic の目安 幅×高さ÷750（長辺 1568px を超えると縮小）。worst は縮小なしで数える（Gemini も同じ式で上に見積もる） */
 export function imageTokens({ width, height }, worst = false) {
   const s = worst ? 1 : Math.min(1, 1568 / Math.max(width, height));
