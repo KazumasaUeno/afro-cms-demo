@@ -8,6 +8,7 @@ import { useToast } from '@/hooks/useToast';
 import { useRepositories } from '@/repositories';
 import { useProjectRoutes } from '@/features/projects/projectRoutes';
 import { DesignRequirementsView } from '@/features/design/DesignRequirementsView';
+import { designReqDone } from '@/features/design/designReq';
 import { designOverlayAction, designReqEditable, designReqLockedNote, designReqNotices, type DesignViewerRole } from '@/features/design/liveDesignUi';
 import { parseAiFlagMode, type AiFlagMode } from '@/features/requirements/aiDraft/aiDraftState';
 import { DesignConflictError, DESIGN_CONFLICT_TEXT, normalizeDesignAnswers } from '../design';
@@ -128,7 +129,6 @@ function LiveDesignRequirements({ doc }: { doc: ProjectDoc }) {
   if (q.loading) return <RouteLoader label="デザイン要件定義" />;
   if (q.error) return <LoadError what="デザイン要件定義" />;
 
-  const reqApproved = doc.requirements.status === 'approved';
   const sitemapApproved = doc.sitemap?.status === 'approved';
   const lockedNote = designReqLockedNote({ role, archived: doc.archived, status });
   const notices = editable ? designReqNotices(AI_DESIGN_FLAG, role) : [];
@@ -140,7 +140,7 @@ function LiveDesignRequirements({ doc }: { doc: ProjectDoc }) {
       editable={editable}
       sitemapApproved={sitemapApproved}
       backTo={routes.detail(pid)}
-      nav={<BuildFlowNavView done={{ requirements: reqApproved, schedule: doc.schedule?.approvedRevision !== undefined, sitemap: sitemapApproved, design: status === 'approved' }} />}
+      nav={<BuildFlowNavView done={{ sitemap: sitemapApproved, designRequirements: designReqDone({ designStatus: status, answers: saved?.answers, loaded: true }), design: status === 'approved' }} />}
       onChange={onChange}
       save={{ snapshot: JSON.stringify(answers), meta, saveNow: () => flushDesignSaves() }}
       onOpenStudio={() => navigate(routes.design)}

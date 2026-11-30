@@ -12,6 +12,7 @@ import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { useRepositories } from '@/repositories';
 import { useProjectRoutes } from '@/features/projects/projectRoutes';
 import { DesignStudioView } from '@/features/design/DesignStudioView';
+import { designReqDone } from '@/features/design/designReq';
 import { DeviceFrameView } from '@/features/design/DeviceFrameView';
 import { RequestApprovalAction } from '@/features/portal/RequestApprovalButtonView';
 import {
@@ -260,7 +261,7 @@ function LiveDesignStudio({ doc }: { doc: ProjectDoc }) {
       <DesignStudioView
         // 開発者画面の /dev/design は戻る導線を出さない（demo と同じ）
         backTo={routes.dev ? undefined : routes.detail(pid)}
-        nav={<BuildFlowNavView done={{ requirements: reqApproved, schedule: doc.schedule?.approvedRevision !== undefined, sitemap: sitemapApproved, design: status === 'approved' }} />}
+        nav={<BuildFlowNavView done={{ sitemap: sitemapApproved, designRequirements: designReqDone({ designStatus: status, answers: designAnswers, loaded: true }), design: status === 'approved' }} />}
         ctx={frames.ctx}
         variants={frames.variants}
         selected={status === 'approved' ? summary?.selected ?? null : null}

@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router-dom';
 import type { SitemapEdge, SitemapNode, SitemapState, SitemapVariant } from '@/types';
 import { RouteLoader } from '@/components/layout/RouteLoader';
 import { BuildFlowNavView } from '@/components/layout/BuildFlowNavView';
+import { designReqDone } from '@/features/design/designReq';
 import { Surface } from '@/components/ui';
 import { useToast } from '@/hooks/useToast';
 import { useRepositories } from '@/repositories';
@@ -323,7 +324,7 @@ function LiveSitemap({ doc }: { doc: ProjectDoc }) {
           aiBadge: origin === 'ai' ? { tooltip: SITEMAP_AI_TEXT.badgeTooltip } : null,
           devCommentPanel: <SitemapDevCommentPanelView saved={shown.devComment} writable={editable} onSave={onSaveComment} />,
           backTo: routes.detail(pid),
-          nav: <BuildFlowNavView done={{ requirements: reqApproved, schedule: scheduleApproved, sitemap: status === 'approved', design: doc.design?.status === 'approved' }} designAvailable />,
+          nav: <BuildFlowNavView done={{ sitemap: status === 'approved', designRequirements: designReqDone({ designStatus: doc.design?.status, loaded: false }), design: doc.design?.status === 'approved' }} designAvailable />,
           created,
           notCreated,
           reqApproved,

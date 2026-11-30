@@ -1,4 +1,5 @@
 import { useDemo } from '@/store/DemoStore';
+import { designReady } from '@/features/design/designReq';
 import { BuildFlowNavView } from './BuildFlowNavView';
 
 /**
@@ -10,9 +11,8 @@ export function BuildFlowNav() {
   return (
     <BuildFlowNavView
       done={{
-        requirements: state.requirements.status === 'approved',
-        schedule: !!state.schedule,
         sitemap: !!state.sitemap.approvedAt,
+        designRequirements: designReady(state),
         design: !!state.design.approvedAt,
       }}
     />

@@ -20,6 +20,17 @@ export function designReady(state: Pick<DemoState, 'design'>): boolean {
   return !!state.design.approvedAt || designBlockers(state.design.answers).length === 0;
 }
 
+/**
+ * live の制作フローの「デザイン要件定義」の印（2026-11-30）。demo の designReady と同じ考え（採用済み、または必須（A）がそろった）。
+ * answers を読んでいない画面（サイトマップ）は、案の版がある（submitDesign は必須（A）がそろわないと版を作らない）ことで代える。
+ * 新しい読み取りは足さない（画面がいま読んでいる値だけで決める）
+ */
+export function designReqDone(o: { designStatus: 'draft' | 'requested' | 'approved' | null | undefined; answers?: Record<string, AnswerValue> | undefined; loaded: boolean }): boolean {
+  if (o.designStatus === 'approved') return true;
+  if (o.loaded) return designBlockers(o.answers).length === 0;
+  return !!o.designStatus;
+}
+
 export const designAnsweredCount = (answers: Record<string, AnswerValue> | undefined) =>
   DESIGN_QUESTIONS.filter((q) => isAnswered(answers?.[q.id])).length;
 

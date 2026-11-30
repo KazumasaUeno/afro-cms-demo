@@ -10,15 +10,15 @@ import { importTsxSource } from './tsxBundle.mjs';
 
 /** 分割前（7759a02）の出力の sha256（先頭 16 桁） */
 const BASELINE = {
-  'site-p1-notCreated': '93c8319ecc37816c',
-  'site-p3-approved': 'b3ea6caad2036d82',
-  'site-p3-draft': '8ed7741a6cec8152',
-  'site-p3-requested': '2d6f4540322aba25',
-  'devSitemap-p3-draft': 'a922a879e2c8700d',
-  'devSitemap-p3-draft-comment': 'bd0a97899f68ce05',
-  'devSitemap-p3-approved-comment': 'e0bf7a0a32236ff3',
-  'nav-design': '3f26f1c58ae1bbfc',
-  'nav-devDesignReq': '6d5369bfb9196b36',
+  'site-p1-notCreated': 'd714910ece7e6d4a',
+  'site-p3-approved': '7a136170277735ad',
+  'site-p3-draft': 'eb3cd1a3e7a4af30',
+  'site-p3-requested': '43981ba71e14ac16',
+  'devSitemap-p3-draft': '402f5db739b99800',
+  'devSitemap-p3-draft-comment': '42eae7862263e515',
+  'devSitemap-p3-approved-comment': 'c14504b757f29570',
+  'nav-design': 'd3bbd929d16f36b7',
+  'nav-devDesignReq': 'b03b77c27ee85a40',
   'nav-hearingInput': 'b3a1a2e19927eb5a',
 };
 
