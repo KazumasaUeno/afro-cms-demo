@@ -99,16 +99,16 @@
 
 - [ ] test:functions の不安定（2026-11-25）: エミュレータが関数の定義を 60 秒で読み込めず（`User code failed to load ... Timeout after 60000`）、provisionInvitee 系 16 件が「Function a... is not valid JSON」で落ちることがある。デプロイ用スクリプトが止めるので本番には出ない（安全側）。再実行で通る。恒久対応の候補: test-functions.mjs で FUNCTIONS_DISCOVERY_TIMEOUT を延ばす／読み込み完了を待ってからテストを始める
 
-## トップデザイン（docs/design/LIVE_DESIGN_IMPL_PLAN.md INT 2026-11-29。未デプロイ）
+## トップデザイン（docs/design/LIVE_DESIGN_IMPL_PLAN.md INT 2026-11-29。2026-11-30 段 0 → 段 1 を本番反映。AI は off）
 
-- [ ] **Rules の床**: 段 0 の前に本番が `a8a91073`（サイトマップ段 1）であることを確認し、段 0 の ruleset ID をここへ記録する。以後それより前へ戻さない（`docs/operations/RUNBOOK_FIREBASE.md` §6.3）
+- [x] **Rules の床**: 段 0 前の本番 = `a8a91073-7e61-43db-9819-e38f1eb2cb0c`（API で確認・ドリフトなし 2026-11-30）。**床 = 段 0 ruleset `a4f737d3-b060-4975-89f8-ab04b7fecb15`（2026-11-30T01:09:27Z）**。段 1 = `373e8f1a-ac69-401f-b4bd-53904f7e7e25`（01:24:12Z）。以後 Rules を段 0 より前へ戻さない（`docs/operations/RUNBOOK_FIREBASE.md` §6.3）。段 0 の戻し先は `a8a91073`（`d318736d` へは戻さない）
 - [ ] **`aiDrafts/design` の削除ジョブ（段 2・DS-23）**: `AI_DESIGN_MODE` を `internal` 以上にする前に実装する（`AI_DRAFT_PURGE_TARGETS` に `design`・`purgeAiDraftOutputs` の export。無いと `deploy-firebase.mjs` が internal / on を止める）
 - [ ] **AI のデザイン文言の国外送信の範囲・保持日数**（LEGAL REVIEW REQUIRED・`AI-SCOPE: design`）: `AI_DESIGN_MODE=on` は法務の記録に行 `AI-SCOPE: design` が入るまで出さない（AI は結論を出さない）
 - [ ] **サイトマップ・デザインの裸のドメイン**（DS-16）: `redactText` の URL は `http(s)://`・`www.` 始まりだけで、`example.co.jp` のような裸のドメインは AI へ送られる（`functions/src/ai/shared/redact.ts`）。デザインは版の `domain` を規則で作るが、サイトマップの AI 経路は未対応。`internal` の前に security-engineer が方針を決める
 - [ ] **admin の基本情報の編集とデザイン（sec MED-1）**: admin が基本情報と `design` キーを一緒に書くと拒否される件の検証を `tests/rules/mutation.test.mjs` U1-2 に追加（(b) admin の hasOnly に design を足す変異＝許可、(a) validAnswers/validProposal を軽くした Rules でも拒否・同じ軽量化＋変異で許可）。段 1 の後に (a)(b) の結果を記録する。緑になるまで projects の update に条件を足さない
 - [ ] **AI worker の二重配達（CX-B1 の横展開）**: デザインの worker は実行権 `job.execToken` で 2 回目の配達を止めた。`functions/src/ai/sitemapTask.ts`・`task.ts`（開始 TX は lease を延ばすだけ）にも同じ穴がある（同じタスクが 2 回届くと AI を 2 回呼ぶ）。別の単位で同じ型を入れる
 - [ ] **デザイン AI の自由記述の人名**: 回答・ヒアリングの自由記述に書かれた人名は `redactText` で除かれず AI へ送られる（サイトマップ・要件定義書と同じ経路）。`internal` / `on` の前に security-engineer が方針を決める
-- [ ] **worker `generatedesigncopytask` の invoker**（DS-19・RC-3。platform-engineer）: 段 1 の functions デプロイ後に `afro-cms-functions@` だけへ `roles/run.invoker`。get-iam-policy の members と etag を記録（Runbook §6.3）
+- [x] **（2026-11-30 済。get-iam-policy の `roles/run.invoker` の members = `serviceAccount:afro-cms-functions@` だけ、etag BwZhdFfgU6k=。付与前は bindings なし etag ACAB）worker `generatedesigncopytask` の invoker**（DS-19・RC-3。platform-engineer）: 段 1 の functions デプロイ後に `afro-cms-functions@` だけへ `roles/run.invoker`。get-iam-policy の members と etag を記録（Runbook §6.3）
 
 ## サイトマップ（docs/design/LIVE_SITEMAP_IMPL_PLAN.md INT 2026-11-28）
 

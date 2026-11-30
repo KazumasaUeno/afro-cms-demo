@@ -71,7 +71,7 @@
 - Smoke（段 1 の後。エミュレータでは `node scripts/seed-emulator-reqdoc.mjs --with-dev --with-schedule --with-client --with-sitemap` で同じ状態を作れる）: 開発者 `/dev/sitemap` で作成→保存→提出、お客様 `/portal/approvals` でサイトマップの区画が出て承認できる、管理者 `/site` で代理承認・再計画、案件詳細の「次に必要な作業」がサイトマップになる
 - リリース前に確認（`docs/TODO.md`）: worker `generateSitemapDraftTask` の呼び出し元（invoker）が既定で非公開か、Cloud Tasks のキューの登録、Anthropic の利用上限（USD）
 
-### 6.3 トップデザイン（LIVE_DESIGN_IMPL_PLAN §9。段ごとにユーザーの GO をもらう。未デプロイ）
+### 6.3 トップデザイン（LIVE_DESIGN_IMPL_PLAN §9。段ごとにユーザーの GO をもらう。2026-11-30 段 0 → 段 1 を本番反映。床 `a4f737d3`）
 
 - **段 0 の前**: 本番のいまの Rules のリリース ID を控え、サイトマップ段 1 `a8a91073-7e61-43db-9819-e38f1eb2cb0c`（`docs/TODO.md`）と一致するかを確認する（ドリフト。platform-engineer）
 - **段 0**（Rules `de7c47a`＋Hosting に U2-0 `6247a66`。**main ＋ `de7c47a` / main ＋ `6247a66` だけの作業ツリー**から出す。`git worktree add <scratch> <SHA>` で作り、共有の作業ツリーで checkout しない。段 1 の画面・Functions を混ぜない）: ① main ＋ `de7c47a` の `firestore.rules` で `npm run deploy:firebase -- --project <ID> --only firestore:rules` → ② 別の実行で main ＋ `6247a66` を `npm run build:live` → `npm run deploy:firebase -- --project <ID> --only hosting`
@@ -82,7 +82,8 @@
 - **AI のモードを Console・gcloud で変えない（Q-16）**: `AI_DESIGN_MODE`・allowlist は `functions/.env.<ID>` を変えて `deploy-firebase.mjs` で出すだけ。**Console の環境変数の編集・`gcloud run services update --update-env-vars` は禁止**（法務・削除の配線の関門はデプロイ経路でしか走らない）。デプロイ後に `gcloud run services describe generatedesigncopytask` と `requestdesigncopy` で `AI_DESIGN_MODE` の値（秘密ではない）を読んで `off` を記録する
 - **戻し方**: 段 0 から → Hosting を前の版へ（Console のリリース履歴）→ Rules を `a8a91073`（サイトマップ段 1）へ（段 0 では design を持つ案件がまだ無い）。**`d318736d`（サイトマップ段 0）へは戻さない**（サイトマップの書き込みが落ちる）。段 1 から → Hosting を段 0 の版へ → Functions の 5 関数を削除（`firebase functions:delete`。または `AI_DESIGN_MODE=off` のまま）→ Rules を段 0 の ruleset へ。**段 0 より前へは戻さない**。重い不具合は forward fix。作られた文書・版・承認の記録は消さない
 - **AI の文言を止めるとき（セキュリティ LOW-3）**: `AI_DESIGN_MODE=off` に戻しても、作成済みの `design/internal.aiCopy` は `submitDesign` の `copy:'ai'` で版として出せる（off は新しい作成だけを止める）。止めるときは、既にある aiCopy の扱い（使わせない・消す）を先に決めてから off にする（platform-engineer。消すときは本番データの操作として承認を取る）
-- **床**: いまは `d318736d`（サイトマップ段 0）。段 0 を出したらその ruleset が床（`docs/TODO.md` に ID）。段 1 を出した同じ日に `main` へ merge し、それまで他の作業の Rules デプロイを止める（Q-12）
+- **床**: `a4f737d3-b060-4975-89f8-ab04b7fecb15`（トップデザイン段 0。2026-11-30。`docs/TODO.md`）。段 1 を出した同じ日に `main` へ merge し、それまで他の作業の Rules デプロイを止める（Q-12）
+- **2026-11-30 の記録**: 段 0 前の本番 `a8a91073`（ドリフトなし）→ 段 0 Rules `a4f737d3`（01:09:27Z。test:rules 1246/1246）→ 段 0 Hosting 版 `f0ca8c1d842ec84e`（01:11:13Z。前の版 `d5bbb5fb0c0d4328`）→ 段 1 Rules `373e8f1a-ac69-401f-b4bd-53904f7e7e25`（01:24:12Z。test:rules 1289/1289）→ Functions（新規 5・更新 9・test:functions 486/486。5 関数とも `AI_DESIGN_MODE=off`・allowlist 空）→ worker の invoker = `afro-cms-functions@` だけ（etag `BwZhdFfgU6k=`）→ 段 1 Hosting 版 `678cb55457c23a8e`（01:31:42Z。build-meta aiDesignFlag=off）
 - Smoke（段 1 の後。エミュレータでは `npm run build:functions` の後に `node scripts/seed-emulator-reqdoc.mjs --with-dev --with-schedule --with-client --with-design` で同じ状態を作れる）: 開発者 `/dev/design/requirements` で回答→保存、`/dev/design` で依頼（規則の文言）、お客様 `/portal/approvals` でデザインの区画が出て案を選んで承認できる、管理者 `/ai-studio/design` で代理承認・やり直し、AI のボタンが出ない（callable は `ai-disabled`）
 - リリース前に確認（`docs/TODO.md`）: 新しい callable 4・worker 1 の export と呼び出し元、Cloud Tasks のキュー、`ANTHROPIC_API_KEY` の secretAccessor が `afro-cms-ai-worker@` のまま、Scheduler 0 件（段 1）、Anthropic の利用上限（USD）
 
