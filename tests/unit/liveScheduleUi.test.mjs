@@ -198,9 +198,12 @@ test('wbsRegenRetryPlan: 失敗が無い・版が読めないなら何もしな�
 test('pendingRegenAfterRegen / pendingRegenAfterSave: 作り直しの失敗は保存した予定日を残し、成功・保存し直しで消す', () => {
   assert.deepEqual(pendingRegenAfterRegen(false, savedDates), savedDates);
   assert.equal(pendingRegenAfterRegen(true, savedDates), null);
-  assert.equal(pendingRegenAfterSave(savedDates, true), null, '保存し直したら消す');
-  assert.deepEqual(pendingRegenAfterSave(savedDates, false), savedDates, '保存できなければ残す');
-  assert.equal(pendingRegenAfterSave(null, false), null);
+  const moved = { ...savedDates, releaseDate: '2099-12-31' };
+  assert.equal(pendingRegenAfterSave(savedDates, true, moved), null, '予定日を変えて保存し直したら消す');
+  assert.deepEqual(pendingRegenAfterSave(savedDates, true, { ...savedDates }), savedDates, '予定日が同じ保存（メモだけ）では残す（Codex round 2 P2）');
+  assert.deepEqual(pendingRegenAfterSave(savedDates, false, moved), savedDates, '保存できなければ残す');
+  assert.equal(pendingRegenAfterSave(null, false, moved), null);
+  assert.equal(pendingRegenAfterSave(null, true, moved), null);
   assert.match(SCHEDULE_WBS_REGEN_FAILED_TEXT.toast, /予定日は保存しました/);
   assert.match(SCHEDULE_WBS_REGEN_FAILED_TEXT.toast, /WBS/);
 });

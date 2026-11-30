@@ -198,9 +198,14 @@ export function pendingRegenAfterRegen(ok: boolean, dates: ScheduleDates): Sched
   return ok ? null : dates;
 }
 
-/** 予定日の保存（再計画を含む）の後に残す失敗。保存し直せたら消す（前の失敗の予定日はもう古い。作り直すならこの保存で聞く） */
-export function pendingRegenAfterSave(prev: ScheduleDates | null, saveOk: boolean): ScheduleDates | null {
-  return saveOk ? null : prev;
+/**
+ * 予定日の保存（再計画を含む）の後に残す失敗。
+ * 予定日を変えて保存し直せたら消す（前の失敗の予定日はもう古い。作り直すならこの保存で聞く）。
+ * 予定日が同じ保存（メモだけ等）は作り直しを聞かないので、失敗を残す（Codex round 2 P2）
+ */
+export function pendingRegenAfterSave(prev: ScheduleDates | null, saveOk: boolean, savedDates: ScheduleDates): ScheduleDates | null {
+  if (!saveOk || !prev) return prev;
+  return sameDates(prev, savedDates) ? prev : null;
 }
 
 export const SCHEDULE_BLOCKED_TEXT = 'お客様に承認を依頼している間は予定日を変えられません。依頼を取り下げてから変えてください';

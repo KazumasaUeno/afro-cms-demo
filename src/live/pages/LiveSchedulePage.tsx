@@ -186,7 +186,7 @@ function LiveSchedule({ doc }: { doc: ProjectDoc }) {
       return new Promise<boolean>((resolve) => { setNoteText(''); setNote({ kind: 'reopen', draft, opened, resolve, regen }); });
     }
     const ok = await run(() => actions.save(draft, opened), saved ? 'スケジュールを変更しました' : 'スケジュールを保存しました。お客様へスケジュールの承認を依頼できます');
-    setPendingRegen((prev) => pendingRegenAfterSave(prev, ok));
+    setPendingRegen((prev) => pendingRegenAfterSave(prev, ok, scheduleForSave(draft).draft));
     if (ok && regen) await regenWbs(regen);
     return ok;
   };
@@ -239,7 +239,7 @@ function LiveSchedule({ doc }: { doc: ProjectDoc }) {
         : note.shown
           ? await run(() => actions.proxyApprove({ ...note.shown!, requestedAt: note.requestedAt }, cleaned), 'スケジュールを代理で承認しました')
           : false;
-    if (note.kind === 'reopen') setPendingRegen((prev) => pendingRegenAfterSave(prev, ok));
+    if (note.kind === 'reopen' && note.draft) { const d = scheduleForSave(note.draft).draft; setPendingRegen((prev) => pendingRegenAfterSave(prev, ok, d)); }
     if (ok && note.kind === 'reopen' && note.regen) await regenWbs(note.regen);
     if (ok) closeNote(true);
   };
