@@ -3,16 +3,17 @@
  * - callable 2 本（requestRequirementsDraft・saveAiDraftEdits）は全体既定（256MiB/30s・SA afro-cms-functions@）。**Secret を結ばない**
  * - worker（generateRequirementsDraftTask）だけ SA afro-cms-ai-worker@（L-a）・secrets [ANTHROPIC_API_KEY]・540s・512MiB・再試行なし
  */
-import { getFirestore } from 'firebase-admin/firestore';
+import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import { getFunctions } from 'firebase-admin/functions';
 import { onCall } from 'firebase-functions/https';
 import { defineSecret } from 'firebase-functions/params';
+import { onSchedule } from 'firebase-functions/scheduler';
 import { onTaskDispatched } from 'firebase-functions/tasks';
 import { handleSaveEdits } from './edits';
 import { readDesignFlags, readFlags, readProposalVersion, readSitemapFlags } from './flags';
 import { aiConfigFor } from './generateDraft';
 import { configKeyForVersion, createGenerator } from './generatePort';
-import { AI_WORKER } from './limits';
+import { AI_PURGE, AI_WORKER } from './limits';
 import { functionsLogger } from './log';
 import { handleRequestDraft } from './request';
 import { configHash, sha256Hex } from './shared/answersHash';
@@ -25,6 +26,7 @@ import { fetchSiteNav, handleSitemapTask } from './sitemapTask';
 import { createDesignCopyGenerator, designConfigKey } from './generateDesignCopy';
 import { handleRequestDesignCopy } from './designRequest';
 import { handleDesignTask } from './designTask';
+import { runPurge } from './purge';
 
 /**
  * worker の実行 SA。Secret を結ぶ関数は、firebase-tools が Secret の IAM を確かめる処理（deploy/functions/ensure.js
@@ -186,4 +188,37 @@ export function makeDesignAiFunctions(opts: { region: string; enforceAppCheck: b
     });
   });
   return { requestDesignCopy, generateDesignCopyTask };
+}
+
+/**
+ * AI 下書きの生出力の期限削除（docs/design/AI_DRAFT_PURGE.md §1・§6・§12 P1）。functions/src/index.ts は makePurgeFunctions を呼んで export するだけ。
+ * - purgeAiDraftOutputs（onSchedule 毎日 03:30 JST）: 全体既定の SA afro-cms-functions@（**AI worker の SA を使わない・Secret を結ばない**）・
+ *   256MiB・300 秒・インスタンス 1（重なった実行は前提条件つきの更新で片方が raced になるだけ）・Scheduler の再試行 1 回
+ * - 保持日数は環境変数 AI_SITEMAP_RETENTION_DAYS・AI_DESIGN_RETENTION_DAYS（コードに既定値なし。未設定の対象は消さず ERROR）
+ * - mode（AI_SITEMAP_MODE・AI_DESIGN_MODE）に関係なく動く（off に戻しても、既にできた generated は消し続ける。§11）
+ */
+export const PURGE_FUNCTION = 'purgeAiDraftOutputs';
+
+export function makePurgeFunctions(opts: { region: string }) {
+  const purgeAiDraftOutputs = onSchedule({
+    schedule: AI_PURGE.schedule,
+    timeZone: AI_PURGE.timeZone,
+    region: opts.region,
+    memory: AI_PURGE.memory,
+    timeoutSeconds: AI_PURGE.timeoutSeconds,
+    maxInstances: AI_PURGE.maxInstances,
+    retryCount: AI_PURGE.retryCount,
+    minBackoffSeconds: AI_PURGE.minBackoffSeconds,
+  }, async () => {
+    await runPurge({
+      db: getFirestore(),
+      now: Date.now,
+      log: functionsLogger,
+      env: process.env,
+      deleteField: () => FieldValue.delete(),
+      serverTimestamp: () => FieldValue.serverTimestamp(),
+      limits: { pageSize: AI_PURGE.pageSize, maxPages: AI_PURGE.maxPages, concurrency: AI_PURGE.concurrency },
+    });
+  });
+  return { purgeAiDraftOutputs };
 }

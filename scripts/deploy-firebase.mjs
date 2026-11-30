@@ -168,7 +168,7 @@ export function checkAiLegalClearance(project, { functionsDir = join(root, 'func
   if (mode === 'on' && !existsSync(legalFile)) {
     throw new Error('AI_REQUIREMENTS_MODE=on ですが docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md（法務の結論の記録）がありません。internal までにするか、ユーザーの承認後に記録を作ってから出す');
   }
-  checkAiSitemapLegalClearance(project, { functionsDir, legalFile });
+  checkAiSitemapLegalClearance(project, { functionsDir, legalFile, purgeWiring });
   checkAiDesignLegalClearance(project, { functionsDir, legalFile, purgeWiring });
   return mode;
 }
@@ -194,17 +194,50 @@ export function hasAiScopeLine(text, scope) {
 }
 
 /**
- * サイトマップの AI 下書きの公開（AI_SITEMAP_MODE=on）は、法務の記録に行 `AI-SCOPE: sitemap` が無ければ送らない（LIVE_SITEMAP_AI.md §7・IMPL_PLAN sec M-3）。
- * ファイルの有無だけだと、要件定義書の法務が先に済んだ時点でサイトマップも通ってしまうため行を要求する。値の解釈は parseMode と同じ。internal・off・未設定は通す
+ * サイトマップの AI 下書きの関門（AI_SITEMAP_MODE。LIVE_SITEMAP_AI.md §7・IMPL_PLAN sec M-3・AI_DRAFT_PURGE.md §8.2 G-2・G-3）。off・未設定・不明な値（parseMode では off）は通す。
+ * internal・on は保持日数（AI_SITEMAP_RETENTION_DAYS が 1〜400 の整数）と削除の配線（src と lib に 'sitemap'・purgeAiDraftOutputs の export）を要求する。
+ * on はさらに法務の記録に行 `AI-SCOPE: sitemap` を要求する（ファイルの有無だけだと、要件定義書の法務が先に済んだ時点でサイトマップも通ってしまう）
  */
-export function checkAiSitemapLegalClearance(project, { functionsDir = join(root, 'functions'), legalFile = AI_LEGAL_CLEARANCE_FILE } = {}) {
+export function checkAiSitemapLegalClearance(project, { functionsDir = join(root, 'functions'), legalFile = AI_LEGAL_CLEARANCE_FILE, purgeWiring = true } = {}) {
   const mode = String(readFunctionsEnvValue('AI_SITEMAP_MODE', project, functionsDir) ?? '').trim().toLowerCase();
-  if (mode !== 'on') return mode;
-  const text = existsSync(legalFile) ? readFileSync(legalFile, 'utf8') : null;
-  if (text === null || !hasAiScopeLine(text, 'sitemap')) {
-    throw new Error('AI_SITEMAP_MODE=on ですが docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md に行「AI-SCOPE: sitemap」（サイトマップの法務の結論）がありません。internal までにするか、ユーザーの承認後に記録してから出す');
+  if (mode !== 'internal' && mode !== 'on') return mode;
+  if (mode === 'on') {
+    const text = existsSync(legalFile) ? readFileSync(legalFile, 'utf8') : null;
+    if (text === null || !hasAiScopeLine(text, 'sitemap')) {
+      throw new Error('AI_SITEMAP_MODE=on ですが docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md に行「AI-SCOPE: sitemap」（サイトマップの法務の結論）がありません。internal までにするか、ユーザーの承認後に記録してから出す');
+    }
+  }
+  checkRetentionDays('AI_SITEMAP_MODE', mode, 'AI_SITEMAP_RETENTION_DAYS', project, functionsDir);
+  try {
+    checkAiPurgeWiring(functionsDir, 'sitemap', { purgeWiring });
+  } catch (e) {
+    throw new Error(`AI_SITEMAP_MODE=${mode} ですが削除の配線（purgeAiDraftOutputs）を確認できません: ${e.message}。削除ジョブの配線の前に internal / on にしない`);
   }
   return mode;
+}
+
+export const RETENTION_MIN_DAYS = 1;
+export const RETENTION_MAX_DAYS = 400;
+
+/**
+ * 保持日数の解釈（AI_DRAFT_PURGE.md §3.1・§8.2 G-3）。functions/src/ai/purge.ts の parseRetentionDays と同じ規則を JS で持つ
+ * （関門は TS を import しない。一致は tests/unit/aiPurgeCases.mjs の表で両方を試して固定する）。
+ * 文字列だけ・前後の空白を除く・10 進の数字だけ（符号・小数点・指数・16 進は不可）・1〜400。それ以外は null。既定値なし
+ */
+export function parseRetentionDays(raw) {
+  if (typeof raw !== 'string') return null;
+  const s = raw.trim();
+  if (!/^[0-9]+$/.test(s)) return null;
+  const n = Number(s);
+  return Number.isSafeInteger(n) && n >= RETENTION_MIN_DAYS && n <= RETENTION_MAX_DAYS ? n : null;
+}
+
+/** mode が internal / on のとき、保持日数の環境変数が正しい整数でなければ止める（G-3。env だけで判定するのでビルド前の早い検査でも止まる） */
+function checkRetentionDays(modeKey, mode, daysKey, project, functionsDir) {
+  const raw = readFunctionsEnvValue(daysKey, project, functionsDir);
+  if (parseRetentionDays(raw) === null) {
+    throw new Error(`${modeKey}=${mode} ですが ${daysKey}（生出力の保持日数）が ${RETENTION_MIN_DAYS}〜${RETENTION_MAX_DAYS} の整数ではありません（未設定・小数・範囲外。コードに既定値は無い）。functions/.env.${project} に書いてから出す`);
+  }
 }
 
 /**
@@ -328,17 +361,17 @@ export function readBuiltPurgeTargets(functionsDir) {
 }
 
 /**
- * デザインの AI 文言の削除の配線（Q-10・DS-17・DT-27）。src（コメントを除く）を先に、ビルド済みの lib を後に確かめる。
+ * 削除の配線（AI_DRAFT_PURGE.md §8.2 G-1。Q-10・DS-17・DT-27）。src（コメントを除く）を先に、ビルド済みの lib を後に確かめる。対象名（'sitemap'・'design'）は引数。
  * 片方だけ（古い lib に配線が残る・src にだけ在る）は拒否。purgeWiring:false は lib の検査を省く（ビルド前の早い検査用。main() はビルド後に true でもう一度呼ぶ）
  */
-export function checkAiDesignPurgeWiring(functionsDir, { purgeWiring = true } = {}) {
+export function checkAiPurgeWiring(functionsDir, target, { purgeWiring = true } = {}) {
   const read = (rel) => {
     const f = join(functionsDir, ...rel.split('/'));
     return existsSync(f) ? readFileSync(f, 'utf8') : null;
   };
   const purgeSrc = read('src/ai/purge.ts');
-  if (purgeSrc === null || !sourceHasPurgeTarget(purgeSrc, 'design')) {
-    throw new Error("functions/src/ai/purge.ts の AI_DRAFT_PURGE_TARGETS に 'design' がありません");
+  if (purgeSrc === null || !sourceHasPurgeTarget(purgeSrc, target)) {
+    throw new Error(`functions/src/ai/purge.ts の AI_DRAFT_PURGE_TARGETS に '${target}' がありません`);
   }
   const indexSrc = read('src/index.ts');
   if (indexSrc === null || !sourceExportsPurge(indexSrc)) {
@@ -346,8 +379,8 @@ export function checkAiDesignPurgeWiring(functionsDir, { purgeWiring = true } = 
   }
   if (!purgeWiring) return;
   const targets = readBuiltPurgeTargets(functionsDir);
-  if (!targets || !targets.includes('design')) {
-    throw new Error("functions/lib/ai/purge.js の AI_DRAFT_PURGE_TARGETS に 'design' がありません（lib が古い。functions をビルドし直す）");
+  if (!targets || !targets.includes(target)) {
+    throw new Error(`functions/lib/ai/purge.js の AI_DRAFT_PURGE_TARGETS に '${target}' がありません（lib が古い。functions をビルドし直す）`);
   }
   const indexJs = read('lib/index.js');
   if (indexJs === null || !builtIndexExportsPurge(indexJs)) {
@@ -355,9 +388,14 @@ export function checkAiDesignPurgeWiring(functionsDir, { purgeWiring = true } = 
   }
 }
 
+/** デザインの AI 文言の削除の配線（checkAiPurgeWiring(dir, 'design') と同じ。既存の呼び出し・テストの名前を残す） */
+export function checkAiDesignPurgeWiring(functionsDir, { purgeWiring = true } = {}) {
+  checkAiPurgeWiring(functionsDir, 'design', { purgeWiring });
+}
+
 /**
  * デザインの AI 文言の関門（AI_DESIGN_MODE。LIVE_DESIGN_IMPL_PLAN Q-10・DS-17）。off・未設定・不明な値（parseMode では off）は通す。
- * internal は削除の配線を要求し、on はさらに法務の記録に行 `AI-SCOPE: design` を要求する（要件定義書・サイトマップの記録だけでは通さない）
+ * internal は保持日数（AI_DESIGN_RETENTION_DAYS。G-3）と削除の配線を要求し、on はさらに法務の記録に行 `AI-SCOPE: design` を要求する（要件定義書・サイトマップの記録だけでは通さない）
  */
 export function checkAiDesignLegalClearance(project, { functionsDir = join(root, 'functions'), legalFile = AI_LEGAL_CLEARANCE_FILE, purgeWiring = true } = {}) {
   const mode = String(readFunctionsEnvValue('AI_DESIGN_MODE', project, functionsDir) ?? '').trim().toLowerCase();
@@ -368,6 +406,7 @@ export function checkAiDesignLegalClearance(project, { functionsDir = join(root,
       throw new Error('AI_DESIGN_MODE=on ですが docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md に行「AI-SCOPE: design」（デザインの法務の結論）がありません。internal までにするか、ユーザーの承認後に記録してから出す');
     }
   }
+  checkRetentionDays('AI_DESIGN_MODE', mode, 'AI_DESIGN_RETENTION_DAYS', project, functionsDir);
   try {
     checkAiDesignPurgeWiring(functionsDir, { purgeWiring });
   } catch (e) {
@@ -432,7 +471,9 @@ function main() {
     checkAiLegalClearance(project, { purgeWiring: false });
     checkFunctionsBeforeDeploy();
     checkAiLegalClearance(project);
-    console.log(`[deploy] AI_DESIGN_MODE=${readFunctionsEnvValue('AI_DESIGN_MODE', project) || '(未設定)'}（法務・削除の配線の関門を通過）`);
+    const envOf = (key) => readFunctionsEnvValue(key, project) || '(未設定)';
+    console.log(`[deploy] AI_SITEMAP_MODE=${envOf('AI_SITEMAP_MODE')} AI_SITEMAP_RETENTION_DAYS=${envOf('AI_SITEMAP_RETENTION_DAYS')}（法務・削除の配線・保持日数の関門を通過）`);
+    console.log(`[deploy] AI_DESIGN_MODE=${envOf('AI_DESIGN_MODE')} AI_DESIGN_RETENTION_DAYS=${envOf('AI_DESIGN_RETENTION_DAYS')}（法務・削除の配線・保持日数の関門を通過）`);
   }
   const require = createRequire(import.meta.url);
   const cli = join(dirname(require.resolve('firebase-tools/package.json')), 'lib', 'bin', 'firebase.js');

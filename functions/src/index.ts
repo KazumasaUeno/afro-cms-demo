@@ -22,7 +22,7 @@ import { logger } from 'firebase-functions';
 import { onDocumentUpdated } from 'firebase-functions/firestore';
 import { HttpsError, onCall, type CallableRequest } from 'firebase-functions/https';
 import { setGlobalOptions } from 'firebase-functions/options';
-import { makeAiFunctions, makeDesignAiFunctions, makeSitemapAiFunctions } from './ai';
+import { makeAiFunctions, makeDesignAiFunctions, makePurgeFunctions, makeSitemapAiFunctions } from './ai';
 import { callableCors } from './cors';
 import { makeDesignFunctions } from './design';
 import { makeSitemapFunctions } from './sitemap';
@@ -254,3 +254,7 @@ const design = makeDesignFunctions({ enforceAppCheck: ENFORCE_APP_CHECK, cors: c
 export const { saveDesignAnswers, submitDesign, transitionDesign } = design;
 const designAi = makeDesignAiFunctions({ region: REGION, enforceAppCheck: ENFORCE_APP_CHECK, cors: callableCors(process.env) });
 export const { requestDesignCopy, generateDesignCopyTask } = designAi;
+
+// AI 下書きの生出力の期限削除（docs/design/AI_DRAFT_PURGE.md §12 P1）。サイトマップ・デザインの AI を internal / on にする前に要る（デプロイの関門が src と lib の export を確かめる）
+const purge = makePurgeFunctions({ region: REGION });
+export const { purgeAiDraftOutputs } = purge;

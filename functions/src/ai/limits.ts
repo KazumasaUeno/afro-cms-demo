@@ -136,3 +136,20 @@ export const DESIGN_AI_LIMITS = {
   /** 規則の値で補った欄がこの割合を超えたら schema の失敗（§3.3 ④ [TARGET]） */
   maxRuleFillRatio: 0.5,
 } as const;
+
+/**
+ * AI 下書きの生出力の期限削除（purgeAiDraftOutputs。docs/design/AI_DRAFT_PURGE.md §6 [TARGET]・S-5。実測で見直す）。
+ * 毎日 03:30 JST・1 回 100 件 × 10 ページ（残りは翌日。超えたら WARN）・書き込みの並列 10・Scheduler の再試行は 1 回（翌日の実行が本当の再試行）
+ */
+export const AI_PURGE = {
+  schedule: '30 3 * * *',
+  timeZone: 'Asia/Tokyo',
+  pageSize: 100,
+  maxPages: 10,
+  concurrency: 10,
+  memory: '256MiB',
+  timeoutSeconds: 300,
+  maxInstances: 1,
+  retryCount: 1,
+  minBackoffSeconds: 600,
+} as const;
