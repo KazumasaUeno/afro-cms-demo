@@ -1027,6 +1027,8 @@
 - live: スケジュールの「予定日を入れる」が案（案件の公開予定日 → お客様の希望時期 → 標準 120 日。納品は公開の 7 日前・制作の完了は 30 日前）で埋まって開く。根拠と注意を各欄に表示、「案を作り直す」。保存するまで何も書かない。予定日を変えて保存したとき保存済み WBS を作り直すかを聞く（docs/design/LIVE_SCHEDULE_AI_REQUIREMENTS.md 案 B）。demo の見た目は変更なし
 - 評価ツール（prototypes/ai-*-eval）: 既知名・ドメインのカナリアを追加し dry-run で送信 0 件を確認
 
-## 0.56.0 — 未リリース
+## 0.56.0 — 2026-11-30（制作の段階ナビ。Hosting だけ本番反映）
+
+- 本番（2026-11-30）: Hosting 版 `86514d75056ed3f5`（07:18:30Z。前 `4831ea86e5d4bed7`）。functions・Rules・Index は変更なし（3c8074c..46270b9 の差分に無い）。index-Rk66aXrq.js → index-Bmxi34oO.js・build-meta aiFlag=internal/aiSitemapFlag=off/aiDesignFlag=off（不変）。記録は `docs/operations/RUNBOOK_FIREBASE.md` §6.5
 
 - demo・live: 制作の画面（サイトマップ・デザイン要件定義・デザインスタジオ）の上の段階ナビを「サイトマップ → デザイン要件定義 → デザイン構築」に変更（2026-11-30 ユーザー指示）。要件定義・スケジュールはこのナビから外した（画面とルートは残す。それぞれの段階・案件詳細から開く）。「デザイン要件定義」は `/ai-studio/design/requirements`（開発者は `/dev/design/requirements`）へ移り、印は必須（A）の回答がそろったか（demo は `designReady`、live は `designReqDone`。サイトマップの画面は回答を読まないので、案の版があるかで代える。新しい読み取りなし）。「デザイン構築」はデザインスタジオ（承認済みの印は従来どおり）。選択中は開いている段だけ（以前は「デザイン・構築」の段がデザイン要件定義でも選択中だった）

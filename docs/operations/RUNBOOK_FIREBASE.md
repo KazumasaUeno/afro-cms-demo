@@ -96,6 +96,11 @@
 - **1 回目の 2c の失敗の原因**（888b4bb で修正済み）: firebase-tools 15.35.0 はジョブの `oidcToken.serviceAccountEmail` に関数の `serviceAccount` をそのまま入れる（`lib/gcp/cloudscheduler.js:136`）。関数の SA は短縮形 `afro-cms-functions@`（`functions/src/index.ts:53`）で、Cloud Functions 側は補完するが Scheduler は完全なメールアドレスでないと拒否する。直し方（backend-engineer）: `makePurgeFunctions` の `onSchedule` に `serviceAccount: 'afro-cms-functions@afro-cms-4a6ff.iam.gserviceaccount.com'`（完全形）を明示してから 2c をやり直す
 - **2026-11-30 の 2c やり直し以降**: functions（888b4bb。test:functions 515/515。15 関数 Successful）→ ジョブ `firebase-schedule-purgeAiDraftOutputs-asia-northeast1` 1 件（`30 3 * * *` Asia/Tokyo・ENABLED・OIDC SA は完全形・retryCount 1・minBackoff 600s・attemptDeadline 300s）→ `jobs run`（05:01:38Z）→ ログ `ai.purge` `status:'done'`・scanned 0・purged sitemap 0/design 0・hitPageLimit false・573ms、WARNING 以上 0 件（04:40Z 以降）→ revision `purgeaidraftoutputs-00002-poq`・invoker は `afro-cms-functions@` だけ（etag `BwZhdyU5gk0=`）→ Hosting 版 `4831ea86e5d4bed7`（05:05:01Z。前の版 `678cb55457c23a8e`。index-4dCoAjI0.js → index-Rk66aXrq.js・build-meta aiFlag=internal/aiSitemapFlag=off/aiDesignFlag=off）。戻し: ジョブの pause → Hosting を `678cb55457c23a8e` へ → functions を ab907a8 で再デプロイ（purge のジョブが残らないか list）
 
+### 6.5 Hosting だけのリリースの記録
+
+- **0.56.0（2026-11-30）**: 46270b9（制作の段階ナビ）。`git diff --stat 3c8074c 46270b9 -- functions firestore.rules firestore.indexes.json storage.rules` が空＝Hosting だけ → worktree で `npm run build:live`（build-meta internal/off/off）→ `npm run deploy:firebase -- --project afro-cms-4a6ff --only hosting` → 版 `86514d75056ed3f5`（07:18:30Z。前 `4831ea86e5d4bed7`）。確認: `/` 200・index-Rk66aXrq.js → index-Bmxi34oO.js・本番の build-meta.json internal/off/off・X-Frame-Options DENY。戻し: Hosting を `4831ea86e5d4bed7` へ（Console の Hosting の履歴からロールバック。§9.7 の下限より新しい）
+- **注意（2026-11-30）**: 本体の `.env.live.local` には `VITE_FEATURE_AI_*` の 3 行が無い（Firebase の 4 キーだけ）。そのまま worktree へ写すと build-meta が off/off/off になり、deploy:firebase が止める。worktree の写しに本番と同じ値（REQUIREMENTS=internal・SITEMAP=off・DESIGN=off）を明示してからビルドする。本体の写しを直すかはユーザー判断
+
 ## 7. 初代管理者【ユーザー → 開発が確認】（§2.5）
 
 1. Firestore →「コレクションを開始」→ `invites`、文書 ID = 管理者のメール（**小文字**）
