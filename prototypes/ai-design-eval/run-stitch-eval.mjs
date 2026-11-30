@@ -214,3 +214,29 @@ async function main() {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
+
+/**
+ * Stitch は <img src="asset:aNN"> を自前の仮画像（gstatic の stitch-placeholder）に差し替えて返す（2026-12-01 実測。width/height と alt は素材の一覧どおり）。
+ * 一覧用の写しにだけ、寸法（完全一致）＋ alt と素材の説明の近さ（2 文字の重なり）で asset:<id> に戻す。検査は戻す前の出力そのもの
+ */
+export const STITCH_PLACEHOLDER = /https:\/\/www\.gstatic\.com\/labs-code\/stitch\/stitch-placeholder-[\w-]+\.svg/;
+const bigrams = (s) => { const t = String(s ?? '').replace(/\s+/g, ''); const out = new Set(); for (let i = 0; i < t.length - 1; i++) out.add(t.slice(i, i + 2)); return out; };
+const overlap = (a, b) => { const A = bigrams(a), B = bigrams(b); let n = 0; for (const x of A) if (B.has(x)) n++; return n / Math.max(1, Math.min(A.size, B.size)); };
+export function restoreStitchAssets(html, assets) {
+  let restored = 0, unmatched = 0;
+  const out = String(html).replace(/<img\b[^>]*>/gi, (tag) => {
+    if (!STITCH_PLACEHOLDER.test(tag)) return tag;
+    const attr = (k) => tag.match(new RegExp(`\\s${k}="([^"]*)"`, 'i'))?.[1] ?? '';
+    const w = Number(attr('width')), h = Number(attr('height')), alt = attr('alt');
+    const same = assets.filter((a) => a.width === w && a.height === h);
+    const pool = same.length ? same : assets;
+    const best = pool.map((a) => ({ a, s: overlap(alt, `${a.description} ${a.alt ?? ''}`) })).sort((x, y) => y.s - x.s)[0];
+    // 同じ寸法の候補が「番号だけ違う同じ説明」（スライドの写真 1〜5 など）なら、どれでも同じなので先頭を当てる
+    const interchangeable = same.length > 1 && new Set(same.map((a) => String(a.description).replace(/\d+/g, '#'))).size === 1;
+    if (interchangeable) { restored++; return tag.replace(STITCH_PLACEHOLDER, `asset:${same[0].id}`); }
+    if (!best || (same.length !== 1 && best.s < 0.3)) { unmatched++; return tag; }
+    restored++;
+    return tag.replace(STITCH_PLACEHOLDER, `asset:${best.a.id}`);
+  });
+  return { html: out, restored, unmatched };
+}
