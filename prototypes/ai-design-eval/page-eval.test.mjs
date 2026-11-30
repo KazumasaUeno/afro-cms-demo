@@ -96,7 +96,10 @@ test('一覧と盲検: Before と 3 案・モデルを伏せる・採点の集�
     for (const m of ['claude-opus-5-5', 'gemini-4-hydrogen']) for (const L of 'ABC') writeFileSync(join(run, 'html', `${m}__r99-x__list__${L}.html`), GOOD());
     const g = writePageGallery(run, { caseId: 'r99-x', siteName: 'カクウ求人', pages: [{ id: 'list', label: '求人一覧' }], currentDir: join(dir, 'current') });
     const idx = readFileSync(g.gallery, 'utf8');
-    assert.ok(idx.includes('before__list.html') && idx.includes('claude-opus-5-5') && idx.includes('sandbox=""'));
+    assert.ok(idx.includes('before__list.html') && idx.includes('claude-opus-5-5'));
+    // 一覧の iframe はスクリプトで作る（表の形・幅の切り替え）。stitch-* 以外は権限なしの sandbox（''）、allow-same-origin は付けない
+    assert.ok(idx.includes("sandbox: scripts ? 'allow-scripts' : ''") && idx.includes("frame(x.file, m.id.startsWith('stitch-'))") && idx.includes('frame(p.before, false)'));
+    assert.ok(!idx.includes('allow-same-origin'));
     assert.ok(readFileSync(join(run, 'gallery', 'claude-opus-5-5__r99-x__list__A.html'), 'utf8').includes('data:image/png;base64,QUJD'), 'ロゴを差し込む');
     const sheet = readFileSync(g.sheet, 'utf8');
     assert.ok(!/claude|gemini/.test(sheet) && sheet.includes('今のサイトらしさ') && sheet.includes('参考: 今のページ'));

@@ -26,7 +26,85 @@ export const withLogo = (html, uri) => (uri ? html.replace(/<span\b([^>]*)data-s
 const frame = (src, w, scale, h, scripts = false) => `<div class="f" style="width:${Math.round(w * scale)}px;height:${Math.round(h * scale)}px"><iframe sandbox="${scripts ? 'allow-scripts' : ''}" loading="lazy" src="${esc(src)}" width="${w}" height="${h}" style="transform:scale(${scale})"></iframe></div>`;
 const tile = (label, src, scripts = /(^|\/)stitch-/.test(src)) => `<div class="card"><b>${esc(label)}</b>　<a href="${esc(src)}" target="_blank" rel="noopener">別タブ</a><div class="row">${frame(src, 375, 0.55, 1500, scripts)}${frame(src, 1280, 0.3, 2400, scripts)}</div></div>`;
 
-export function writePageGallery(runDir, { caseId, siteName, pages, currentDir, manifest = null }) {
+/** 一覧のページ（自前のページなのでスクリプト可。案の iframe は sandbox のまま。stitch-* だけ allow-scripts）。表示の切り替えは localStorage に覚える（失敗しても表示は既定値で動く） */
+export function compareGalleryHtml(siteName, data) {
+  const json = JSON.stringify(data).replace(/</g, '\\u003c');
+  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>デザイン AI 比較</title>
+<style>
+:root{--bg:#f3f3f1;--card:#fff;--line:#dcdcd8;--ink:#1d1d1b;--sub:#66665f;--ok:#1f7a3d;--ng:#b3261e;--acc:#1a5fb4}
+*{box-sizing:border-box}body{margin:0;font:14px/1.6 system-ui,"Hiragino Sans","Yu Gothic UI","Yu Gothic",sans-serif;color:var(--ink);background:var(--bg)}
+header{position:sticky;top:0;z-index:10;background:#fff;border-bottom:1px solid var(--line);padding:10px 20px;display:flex;flex-wrap:wrap;gap:10px 24px;align-items:center}
+h1{font-size:16px;margin:0 8px 0 0}.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{border:0;background:#fff;padding:6px 14px;font:inherit;cursor:pointer;color:var(--sub)}.seg button+button{border-left:1px solid var(--line)}
+.seg button[aria-pressed=true]{background:var(--acc);color:#fff}.lbl{font-size:12px;color:var(--sub);margin-right:6px}
+main{padding:16px 20px 60px}.note{color:var(--sub);font-size:12px;margin:0 0 12px}
+.grid{display:grid;gap:12px;align-items:start;width:max-content}
+.colhead{font-weight:600;font-size:13px;color:var(--sub);padding:0 4px}
+.before{position:sticky;top:70px;align-self:start;border-color:#b9b9b3;background:#fafaf8}
+.mlabel{grid-column:2/-1;font-weight:700;font-size:15px;margin-top:14px;padding:6px 10px;background:#e7e7e3;border-radius:6px;display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+.mlabel small{font-weight:400;color:var(--sub)}
+.cell{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px}
+.cell .t{display:flex;justify-content:space-between;gap:8px;font-size:12px;margin-bottom:6px}.cell .t b{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cell a{color:var(--acc);white-space:nowrap}
+.f{overflow:hidden;border:1px solid var(--line);background:#fff;position:relative;border-radius:4px}
+.f iframe{border:0;transform-origin:0 0;position:absolute;left:0;top:0}
+.badges{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.bd{font-size:11px;padding:1px 6px;border-radius:999px;border:1px solid currentColor}
+.bd.ok{color:var(--ok)}.bd.ng{color:var(--ng)}
+details{margin-top:6px;font-size:12px}details pre{white-space:pre-wrap;margin:4px 0 0;font:inherit;color:var(--sub)}
+.empty{color:var(--sub);font-size:12px;padding:20px;text-align:center}
+</style></head><body>
+<header><h1>${esc(siteName)}：今のページ → 改善版</h1>
+<span><span class="lbl">ページ</span><span class="seg" id="pages"></span></span>
+<span><span class="lbl">表示の幅</span><span class="seg" id="widths"><button data-w="sp">スマホ（375px）</button><button data-w="pc">パソコン（1280px）</button></span></span>
+<span><span class="lbl">大きさ</span><span class="seg" id="zoom"><button data-z="s">小</button><button data-z="m">中</button><button data-z="l">大</button></span></span></header>
+<main><p class="note">縦 = AI、横 = 案 A・B・C。左の「今のページ」はスクロールしても残ります。「別タブ」で実寸表示。案のロゴと素材（asset:ID）は一覧でだけ素材フォルダの画像に差し替え。今のページはスクリプトなしの写しなので、動く部分は実物と違います。</p><div id="view"></div></main>
+<script>
+const DATA = ${json};
+// 幅は画面に 4 列が収まる倍率（fit）を基準に、小 0.75・中 1・大 1.35 倍。見える高さは実寸で sp 1300px / pc 1500px まで（全体は別タブ）
+const SIZE = { sp: { w: 375, h: 1300 }, pc: { w: 1280, h: 1500 } };
+const ZOOM = { s: .75, m: 1, l: 1.35 };
+function scaleOf() { const z = SIZE[st.w]; const avail = Math.max(600, document.documentElement.clientWidth - 40 - 3 * 12 - 4 * 18); return Math.min(1, (avail / 4) / z.w * ZOOM[st.z]); }
+const st = { page: DATA[0] && DATA[0].id, w: 'sp', z: 'm' };
+try { Object.assign(st, JSON.parse(localStorage.getItem('dg-view') || '{}')); } catch (e) {}
+if (!DATA.some(p => p.id === st.page)) st.page = DATA[0] && DATA[0].id;
+if (!SIZE[st.w]) st.w = 'sp'; if (!ZOOM[st.z]) st.z = 'm';
+const h = (t, a = {}, ...k) => { const e = document.createElement(t); for (const [x, y] of Object.entries(a)) x === 'class' ? e.className = y : e.setAttribute(x, y); for (const c of k) if (c !== '' && c != null) e.append(c); return e; };
+function frame(src, scripts) { const z = SIZE[st.w], sc = scaleOf(); const box = h('div', { class: 'f' }); box.style.width = Math.round(z.w * sc) + 'px'; box.style.height = Math.round(z.h * sc) + 'px'; const f = h('iframe', { sandbox: scripts ? 'allow-scripts' : '', loading: 'lazy', src, width: z.w, height: z.h, title: src }); f.style.transform = 'scale(' + sc + ')'; box.append(f); return box; }
+function badges(c) { const b = h('div', { class: 'badges' }); if (!c) return b; const add = (ok, t) => b.append(h('span', { class: 'bd ' + (ok ? 'ok' : 'ng') }, t)); add(c.forbidden === 0, c.forbidden === 0 ? '外部読込なし' : '外部読込 ' + c.forbidden); add(c.keyOk, c.keyOk ? '要素そろう' : '要素欠け'); add(c.brand, c.brand ? 'ブランド色' : 'ブランド色なし'); if (c.contrast === true || c.contrast === false) add(c.contrast, c.contrast ? 'コントラスト OK' : 'コントラスト不足'); return b; }
+function render() {
+  try { localStorage.setItem('dg-view', JSON.stringify(st)); } catch (e) {}
+  for (const b of document.querySelectorAll('#pages button')) b.setAttribute('aria-pressed', b.dataset.p === st.page);
+  for (const b of document.querySelectorAll('#widths button')) b.setAttribute('aria-pressed', b.dataset.w === st.w);
+  for (const b of document.querySelectorAll('#zoom button')) b.setAttribute('aria-pressed', b.dataset.z === st.z);
+  const p = DATA.find(x => x.id === st.page), v = document.getElementById('view'); v.textContent = '';
+  if (!p) return;
+  const z = SIZE[st.w], colw = Math.round(z.w * scaleOf()) + 18;
+  const g = h('div', { class: 'grid' }); g.style.gridTemplateColumns = 'repeat(4, ' + colw + 'px)';
+  g.append(h('div', { class: 'colhead' }, '今のページ'), ...['A', 'B', 'C'].map(L => h('div', { class: 'colhead' }, '案 ' + L)));
+  const before = h('div', { class: 'cell before' }, h('div', { class: 't' }, h('b', {}, '今のページ（参考）'), h('a', { href: p.before, target: '_blank', rel: 'noopener' }, '別タブ')), frame(p.before, false));
+  before.style.gridColumn = '1'; before.style.gridRow = '2 / span ' + Math.max(1, p.models.length * 2); g.append(before);
+  for (const m of p.models) {
+    g.append(h('div', { class: 'mlabel' }, m.id, m.note ? h('small', {}, m.note) : ''));
+    for (const x of m.variants) {
+      if (!x) { g.append(h('div', { class: 'cell empty' }, 'なし')); continue; }
+      const c = h('div', { class: 'cell' }, h('div', { class: 't' }, h('b', { title: x.name }, '案 ' + x.L + (x.name ? '：' + x.name : '')), h('a', { href: x.file, target: '_blank', rel: 'noopener' }, '別タブ')), frame(x.file, m.id.startsWith('stitch-')), badges(x.check));
+      if (x.changes) c.append(h('details', {}, h('summary', {}, '変えたこと'), h('pre', {}, x.changes)));
+      if (x.used) c.append(h('div', { class: 'note' }, x.used));
+      g.append(c);
+    }
+  }
+  v.append(g);
+}
+const pg = document.getElementById('pages'); for (const p of DATA) pg.append(h('button', { 'data-p': p.id }, p.label));
+pg.onclick = e => { const b = e.target.closest('button'); if (b) { st.page = b.dataset.p; render(); } };
+document.getElementById('widths').onclick = e => { const b = e.target.closest('button'); if (b) { st.w = b.dataset.w; render(); } };
+document.getElementById('zoom').onclick = e => { const b = e.target.closest('button'); if (b) { st.z = b.dataset.z; render(); } };
+let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(render, 200); });
+render();
+</script></body></html>`;
+}
+
+export function writePageGallery(runDir, { caseId, siteName, pages, currentDir, manifest = null, notes = {} }) {
   const uris = assetDataUris(manifest);
   const ids = Object.keys(uris);
   const htmlDir = join(runDir, 'html');
@@ -47,11 +125,12 @@ export function writePageGallery(runDir, { caseId, siteName, pages, currentDir, 
     writeFileSync(join(g, f.file), replaceAssets(withLogo(html, logos[f.page]), ids, (id) => uris[id]));
   }
   const raw = (model, page) => { const p = join(runDir, 'raw', `${model}__${caseId}__${page}.json`); return existsSync(p) ? JSON.parse(readFileSync(p, 'utf8')).variants : null; };
-  const sections = pages.map((p) => {
-    const models = [...new Set(files.filter((f) => f.page === p.id).map((f) => f.model))].sort();
-    return `<h2>${esc(p.label)}</h2>${tile('Before（今のページ）', `before__${p.id}.html`)}${models.map((m) => `<h3>${esc(m)}</h3>${['A', 'B', 'C'].map((L, i) => { const f = files.find((x) => x.page === p.id && x.model === m && x.letter === L); const v = raw(m, p.id)?.[i]; return f ? `${tile(`案 ${L}${v ? `：${v.name}` : ''}（${used[f.file]}）`, f.file)}${v ? `<details><summary>変えたこと</summary><pre>${esc(v.changes)}</pre></details>` : ''}` : ''; }).join('')}`).join('')}`;
-  }).join('\n');
-  writeFileSync(join(g, 'index.html'), `<!doctype html><html lang="ja"><meta charset="utf-8"><title>今のページ → 改善版 一覧</title><style>${GALLERY_CSS}</style><h1>${esc(siteName)}：今のページ → 改善版（モデルごと）</h1><p>左 = 幅 375px、右 = 幅 1280px を縮小。Before は公開ページの写し（スクリプトなしで表示するので、動きのある部分は実物と違う）。案のロゴ（data-slot="logo"）と素材（asset:ID）は一覧でだけ素材フォルダの画像に差し替え。</p>${sections}</html>`);
+  // 一覧: ページごとに「AI × 案 A/B/C」の表。今のページは左の列に固定。幅（スマホ/PC）は切り替え（iframe は表示中の幅だけ作る）
+  const rowsPath = join(runDir, 'rows.json');
+  const rows = existsSync(rowsPath) ? JSON.parse(readFileSync(rowsPath, 'utf8')) : [];
+  const checkOf = (m, page, L) => { for (const r of rows) if (r.model === m && r.page === page) for (const c of r.checks ?? []) if (c.variant === L) return c; return null; };
+  const data = pages.map((p) => ({ id: p.id, label: p.label, before: `before__${p.id}.html`, models: [...new Set(files.filter((f) => f.page === p.id).map((f) => f.model))].sort().map((m) => ({ id: m, note: notes[m] ?? '', variants: ['A', 'B', 'C'].map((L, i) => { const f = files.find((x) => x.page === p.id && x.model === m && x.letter === L); const v = raw(m, p.id)?.[i]; const c = checkOf(m, p.id, L); return f ? { L, file: f.file, name: v?.name ?? '', changes: v?.changes ?? '', used: used[f.file], check: c ? { forbidden: c.forbidden, keyOk: c.keyOk, brand: c.brandPresent, contrast: c.contrastOk } : null } : null; }) })) }));
+  writeFileSync(join(g, 'index.html'), compareGalleryHtml(siteName, data));
   // 盲検: 1 件 = 1 ページ × 1 モデルの 3 案（モデルと案の順を伏せる）。Before は参考として同じ件に並べる
   let seed = 20261130;
   const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 2 ** 32);
