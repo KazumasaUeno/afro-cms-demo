@@ -22,8 +22,9 @@ export function logoDataUri(pageHtml, beforeHtml) {
 }
 export const withLogo = (html, uri) => (uri ? html.replace(/<span\b([^>]*)data-slot=["']logo["']([^>]*)>([\s\S]*?)<\/span>/gi, (_m, _a, _b, t) => `<img src="${uri}" alt="${esc(t.replace(/<[^>]+>/g, ''))}" style="height:40px;width:auto;vertical-align:middle">`) : html);
 
-const frame = (src, w, scale, h) => `<div class="f" style="width:${Math.round(w * scale)}px;height:${Math.round(h * scale)}px"><iframe sandbox="" loading="lazy" src="${esc(src)}" width="${w}" height="${h}" style="transform:scale(${scale})"></iframe></div>`;
-const tile = (label, src) => `<div class="card"><b>${esc(label)}</b>　<a href="${esc(src)}" target="_blank" rel="noopener">別タブ</a><div class="row">${frame(src, 375, 0.55, 1500)}${frame(src, 1280, 0.3, 2400)}</div></div>`;
+// Stitch の HTML は Tailwind をスクリプトで読み込むので、stitch-* の案だけ allow-scripts（allow-same-origin は付けない＝このページや他の案には触れない）。検査は出力そのもの（script・外部 URL は禁止として数える）
+const frame = (src, w, scale, h, scripts = false) => `<div class="f" style="width:${Math.round(w * scale)}px;height:${Math.round(h * scale)}px"><iframe sandbox="${scripts ? 'allow-scripts' : ''}" loading="lazy" src="${esc(src)}" width="${w}" height="${h}" style="transform:scale(${scale})"></iframe></div>`;
+const tile = (label, src, scripts = /(^|\/)stitch-/.test(src)) => `<div class="card"><b>${esc(label)}</b>　<a href="${esc(src)}" target="_blank" rel="noopener">別タブ</a><div class="row">${frame(src, 375, 0.55, 1500, scripts)}${frame(src, 1280, 0.3, 2400, scripts)}</div></div>`;
 
 export function writePageGallery(runDir, { caseId, siteName, pages, currentDir, manifest = null }) {
   const uris = assetDataUris(manifest);
@@ -63,7 +64,7 @@ export function writePageGallery(runDir, { caseId, siteName, pages, currentDir, 
     copyFileSync(join(g, `before__${it.p.id}.html`), join(b, 'html', `${it.id}_before.html`));
     const order = shuffle(['A', 'B', 'C']);
     key[it.id] = { model: it.m, page: it.p.id, shownToOriginal: {} };
-    const tiles = order.map((L, k) => { const f = files.find((x) => x.page === it.p.id && x.model === it.m && x.letter === L); if (!f) return ''; const shown = 'XYZ'[k]; key[it.id].shownToOriginal[shown] = L; const n = `${it.id}_${shown}.html`; copyFileSync(join(g, f.file), join(b, 'html', n)); return tile(`案 ${shown}`, `html/${n}`); }).join('');
+    const tiles = order.map((L, k) => { const f = files.find((x) => x.page === it.p.id && x.model === it.m && x.letter === L); if (!f) return ''; const shown = 'XYZ'[k]; key[it.id].shownToOriginal[shown] = L; const n = `${it.id}_${shown}.html`; copyFileSync(join(g, f.file), join(b, 'html', n)); return tile(`案 ${shown}`, `html/${n}`, it.m.startsWith('stitch-')); }).join('');
     return `<section><h2>${it.id}　${esc(it.p.label)}</h2>${tile('参考: 今のページ（採点しない）', `html/${it.id}_before.html`)}${tiles}</section>`;
   });
   writeFileSync(join(b, 'sheet.html'), `<!doctype html><html lang="ja"><meta charset="utf-8"><title>改善版 盲検 採点表</title><style>${GALLERY_CSS}</style><h1>改善版の盲検 採点表（${items.length} 件 × 3 案）</h1><p>出し手は伏せてあります。key.json は採点が終わるまで開かない。案 X/Y/Z ごとに 5 観点を 1〜5 で、自分の scores-scorerN.csv に書く（もう 1 人のファイルは見ない）。</p><p>観点: ${PAGE_ASPECTS.map(([, l]) => l).join('／')}。5 = そのまま出せる／3 = 半分ほど使える／1 = 使えない・誤り（入力に無い求人・数字・制度がある）</p>${cards.join('\n')}</html>`);
