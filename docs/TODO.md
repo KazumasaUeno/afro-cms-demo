@@ -127,3 +127,15 @@
 
 - [ ] T-02 aiDrafts の 90 日削除の実行者を作る（v3 は約 2〜3 倍の大きさ）。担当: backend-engineer。リリースの判断（機能フラグを開く）までに
 - [ ] T-03 承認の一覧（approvals）の購読件数を絞る、`proposal`・`answers` を単一フィールド Index の除外にする（版ごとに約 275KB の写し）
+
+## AI 下書きの関門（2026-11-30。pu/ai-gates/integration。本番未反映）
+
+- [ ] **本番反映の順**（AI_DRAFT_PURGE.md §11）: 2a Index → 2b Cloud Scheduler API 有効化（ユーザー承認済み N-2）→ 2c functions（mode off のまま `AI_SITEMAP_RETENTION_DAYS=30`・`AI_DESIGN_RETENTION_DAYS=30` を `.env.afro-cms-4a6ff` へ。未設定だと毎日 ERROR `config-invalid`＝F4）→ T-P9・T-P10
+- [ ] **サイトマップ AI を internal（アイグラン案件）にする前**: 法務の記録（実在案件の外部送信。AI_SEND_REDACTION_POLICY.md §3.3-2・§8）／評価の本実行（約 $10・ユーザーの評価キー）／Anthropic の利用上限の確認／allowlist の記録（RUNBOOK）
+- [ ] **G-5**（`on` で法務の日数と env を照合）: `on` の前に入れる（N-5）
+- [ ] **U-3**（要件定義書の経路の裸のドメイン）: `AI_REQUIREMENTS_MODE=on` の前。dry-run で domainSent 6/20（記録のみ）
+- [ ] 残余（記録のみ・lead 判定 2026-11-30）: 同じ generatedAt が走査上限を超えた場合のカーソル（対象外の文書が検索に出ないため実害なし。Codex P2×2 回）／`Next.js` 等を含むページ名は DS-16 で捨てられる／PRM-REQ-001・PRM-DSGN-001 の版は据え置き／置換後に上限を数文字超えうる／空白なしで登録された名前の部分一致（`山田様`）は置換しない
+- [ ] F7: 削除後の文書（state ready・generated なし）のお客様側の表示（qa-engineer）
+- [ ] F6: 予定日と WBS の保存を 1 トランザクションにするか（今は失敗時に注意と再実行）
+- [ ] スケジュールの WBS 作り直し: 他の端末が WBS の日付だけ直していた場合、明示の「作り直す」で上書きする（仕様として受容）
+- [ ] 単体テストの初回 1 件の不安定（2026-11-30。再現せず・未特定）
