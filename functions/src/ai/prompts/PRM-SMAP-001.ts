@@ -1,6 +1,9 @@
 /**
  * プロンプト PRM-SMAP-001（LIVE_SITEMAP_AI.md §2。レジストリ = このディレクトリ。コードは ID で参照し、本文を他所に書かない）
  * - 版 1.0.0（2026-11-28 初版。ai-engineer）／ 変更理由: 新規（サイトマップの AI 下書き。REQ-LIVE-SITEMAP-01 §5）
+ * - 版 1.1.0（2026-11-30。ai-engineer）／ 変更理由: 入力から current_site.hostname を外し、要件定義書・回答・ナビの文字の裸のドメインを [URL]、
+ *   登録済みの名前を [氏名] にした（AI_SEND_REDACTION_POLICY.md §2.2・§5 U-1・U-2）。system の文言は同じ。payload が変わるので configHash を変える。
+ *   評価: 未実施（1.0.0 も未実施。LIVE_SITEMAP_AI_EVAL.md §1）。評価の前後比較は無い
  * - 用途: 承認済み要件定義書と回答から、改善後のサイトマップと理由、現在のページの課題を作る。「現在」の構成はルールで作り AI に作らせない（P-4）
  * - 入力: sitemapPayload.ts の SitemapPayload ／ 出力: sitemapSchema.ts の SITEMAP_OUTPUT_SCHEMA（サーバーで 12 段の検査）
  * - 既定のパラメータ: generateSitemap.ts の SITEMAP_AI_CONFIG（claude-sonnet-5-5・effort low・max_tokens AI_MAX_TOKENS.sitemap・thinking adaptive・ツールなし・fallbacks なし）
@@ -12,7 +15,7 @@ import { SITEMAP_LIMITS } from '../shared/sitemapRules';
 import type { SitemapPayload } from '../sitemapPayload';
 
 export const PROMPT_ID = 'PRM-SMAP-001';
-export const PROMPT_SEMVER = '1.0.0';
+export const PROMPT_SEMVER = '1.1.0';
 export const PROMPT_VERSION = `${PROMPT_ID}@${PROMPT_SEMVER}`;
 
 /** system（固定。キャッシュ対象。日時・ID などの変わる値を入れない） */

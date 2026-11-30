@@ -16,6 +16,8 @@ const { postprocess, numbersIn } = lib('postprocess');
 const { costMicroUsd } = lib('pricing');
 const { redactText, buildSentAnswers, competitorHostsOf } = lib('shared/redact');
 const { answersHash, configHash } = lib('shared/answersHash');
+// 既知名 0 件（U-2 で nameMatcher が必須になった。名前のマスクは tests/functions/ai-known-names.test.mjs）
+const { buildNameMatchers } = lib('shared/nameMask');
 const Anthropic = require('../../functions/node_modules/@anthropic-ai/sdk').default;
 
 const ANSWERS = {
@@ -29,7 +31,7 @@ const VALID = {
   points: [{ area: 'スマホ表示', priority: 'high', title: 'スマホ前提の設計', detail: '30代の会社員が片手で読めるよう文字を大きくします。', impact: '問い合わせの増加を狙う', evidence: ['q-issue', 'viewport', 'q-infra', 'q-issue'] }],
   draft: { goal: '問い合わせを増やす', target: '30代の会社員', contents: '', features: '', nonFunctional: '', operation: '', schedule: '', openQuestions: ['公開希望時期は？'] },
 };
-const input = (over = {}) => ({ answers: ANSWERS, siteFacts: SITE, siteText: '営業時間 9時から。連絡は info@cafe.example.jp まで', competitorHosts: competitorHostsOf(ANSWERS), config: DEFAULT_AI_CONFIG, ...over });
+const input = (over = {}) => ({ answers: ANSWERS, siteFacts: SITE, siteText: '営業時間 9時から。連絡は info@cafe.example.jp まで', competitorHosts: competitorHostsOf(ANSWERS), config: DEFAULT_AI_CONFIG, nameMatcher: buildNameMatchers([], []), ...over });
 const msg = (over = {}) => ({ id: 'msg_1', type: 'message', role: 'assistant', model: DEFAULT_AI_CONFIG.model, stop_reason: 'end_turn', stop_sequence: null,
   content: [{ type: 'text', text: JSON.stringify(VALID) }], usage: { input_tokens: 1000, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 500 }, ...over });
 const stub = (fn) => { const calls = []; return { calls, create: async (p) => { calls.push(p); return fn(p); } }; };

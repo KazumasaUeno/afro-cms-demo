@@ -186,7 +186,7 @@ test('成功（none → draft）: MOCK 1 回・internal を作り要約 draft・
   assert.equal(ai.generated.beforeSource, 'nav');
   assert.equal(ai.generated.siteFetch, 'ok');
   assert.equal(ai.generated.reqDocRevision, 2);
-  assert.deepEqual(ai.generated.origin, { kind: 'ai', promptVersion: 'PRM-SMAP-001@1.0.0', model: SITEMAP_AI_CONFIG.model });
+  assert.deepEqual(ai.generated.origin, { kind: 'ai', promptVersion: 'PRM-SMAP-001@1.1.0', model: SITEMAP_AI_CONFIG.model });
   assert.match(ai.inputHash, /^[0-9a-f]{64}$/);
   assert.match(ai.configHash, /^[0-9a-f]{64}$/);
   assert.equal(ai.usage.costMicroUsd, COST);

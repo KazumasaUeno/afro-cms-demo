@@ -7,7 +7,7 @@
  *       （既に実行権があり lease 内なら 'duplicate'。warn を出して何もしない）。結果・費用の書き込みも実行権の一致を見る
  *       （未アーカイブ・要件定義書の版と承認記録・サイトマップ approved と版・contentHash が job と同じ・デザイン none/draft・
  *       依頼者のアカウントが有効で同じ役割・まだ担当）。どれかが違えば返金して終わる
- * 処理: 承認の写し・承認済みサイトマップの版・デザイン要件定義 → buildDesignPayload（送るデータはここ 1 か所）→ generateDesignCopy（注入）
+ * 処理: 承認の写し・承認済みサイトマップの版・デザイン要件定義 → 既知名（collectKnownNames）→ buildDesignPayload（送るデータはここ 1 か所）→ generateDesignCopy（注入）
  *       → isDesignCopyShape をもう一度（AI 出力を検査なしで正へ書かない）
  * 結果: 最後の transaction で job が自分・lease 内・前提が同じ・依頼者が有効なときだけ書く（fencing）。
  *       design/internal を書くのは「回答の editSeq が job.answersSeq と同じ」かつ「aiCopy が無い、または依頼時に入れ替えを確認した」ときだけ。
@@ -18,7 +18,7 @@
 import { randomUUID } from 'node:crypto';
 import { FieldValue, Timestamp, type DocumentSnapshot, type Firestore, type Transaction } from 'firebase-admin/firestore';
 import { isDesignCopyShape } from './designCopyPostprocess';
-import { designInputHash, designInputOf, parseDesignRequestInput, readDesignBasis, type DesignBasisRead } from './designRequest';
+import { designInputHash, designInputOf, designNameMatcher, parseDesignRequestInput, readDesignBasis, type DesignBasisRead } from './designRequest';
 import type { DesignCopyGenerator, GenerateDesignCopyResult } from './generateDesignCopy';
 import { generationAllowed, type AiFlags, type FlagRole } from './flags';
 import { AI_LEASE } from './limits';
@@ -183,7 +183,10 @@ export async function handleDesignTask(data: unknown, deps: DesignTaskDeps): Pro
     if (start.kind === 'revoked') return await refundWith('ai-actor-revoked', 'warn');
 
     // 送るデータ（ここ 1 か所）→ 生成
-    const { payload, rule, slots } = designInputOf(projectId, start.p, start.basis, start.answers);
+    // 既知名（名前はログに出さない。件数だけ。読めなかった出所があれば warn）
+    const known = await designNameMatcher(db, projectId, start.p, start.basis);
+    if (known.unreadable > 0) log('warn', 'known_names_unreadable', { knownNames: known.knownNames, knownNamesUnreadable: known.unreadable });
+    const { payload, rule, slots } = designInputOf(projectId, start.p, start.basis, start.answers, known.matcher);
     const generator = deps.createGenerator(key);
     const [inputHash, cHash] = await Promise.all([designInputHash(payload), configHash(generator.config)]);
     let result: GenerateDesignCopyResult;
@@ -281,7 +284,7 @@ export async function handleDesignTask(data: unknown, deps: DesignTaskDeps): Pro
     });
 
     // 本文は出さない（件数・種別・トークン・費用だけ）
-    const fields: Record<string, unknown> = { costMicroUsd: spentMicroUsd };
+    const fields: Record<string, unknown> = { costMicroUsd: spentMicroUsd, knownNames: known.knownNames };
     if (typeof result.durationMs === 'number') fields.aiDurationMs = result.durationMs;
     if (result.usage) Object.assign(fields, { input: result.usage.input, output: result.usage.output, cacheRead: result.usage.cacheRead });
     const stats = result.ok ? result.result.stats : result.stats;
