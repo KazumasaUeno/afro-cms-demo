@@ -35,11 +35,22 @@ import { runPurge } from './purge';
  * なので完全なメールにする。プロジェクト ID は discovery に渡る GCLOUD_PROJECT（予備 FIREBASE_CONFIG）から読む。
  * 分からないときは省略形のまま（デプロイが同じ 400 で止まる＝別の SA へ権限を付けない。fail-closed）
  */
-export function aiWorkerServiceAccount(env: NodeJS.ProcessEnv): string {
+function fullServiceAccount(name: string, env: NodeJS.ProcessEnv): string {
   let fromConfig = '';
   try { fromConfig = String((JSON.parse(env.FIREBASE_CONFIG ?? '{}') as { projectId?: unknown }).projectId ?? ''); } catch { fromConfig = ''; }
   const project = (env.GCLOUD_PROJECT || fromConfig).trim();
-  return /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(project) ? `afro-cms-ai-worker@${project}.iam.gserviceaccount.com` : 'afro-cms-ai-worker@';
+  return /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(project) ? `${name}@${project}.iam.gserviceaccount.com` : `${name}@`;
+}
+export function aiWorkerServiceAccount(env: NodeJS.ProcessEnv): string {
+  return fullServiceAccount('afro-cms-ai-worker', env);
+}
+/**
+ * 削除ジョブ（onSchedule）の実行 SA。firebase-tools 15.35 は Cloud Scheduler の oidcToken.serviceAccountEmail に
+ * endpoint.serviceAccount を補わずに渡すため、'@' の省略形だとジョブ作成が 400 INVALID_ARGUMENT（2026-11-30 0.55.0 の 2c で発生。
+ * lib/gcp/cloudscheduler.js:136）。全体既定と同じ afro-cms-functions を完全なメールにする（分からなければ省略形＝同じ 400 で止まる）
+ */
+export function purgeServiceAccount(env: NodeJS.ProcessEnv): string {
+  return fullServiceAccount('afro-cms-functions', env);
 }
 export const AI_WORKER_SERVICE_ACCOUNT = aiWorkerServiceAccount(process.env);
 export const AI_TASK_FUNCTION = 'generateRequirementsDraftTask';
@@ -209,6 +220,7 @@ export function makePurgeFunctions(opts: { region: string }) {
     maxInstances: AI_PURGE.maxInstances,
     retryCount: AI_PURGE.retryCount,
     minBackoffSeconds: AI_PURGE.minBackoffSeconds,
+    serviceAccount: purgeServiceAccount(process.env),
   }, async () => {
     await runPurge({
       db: getFirestore(),
