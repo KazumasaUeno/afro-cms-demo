@@ -80,6 +80,12 @@ export function scorePageBlind(key, csvs) {
       (by[k.model] ??= []).push(nums);
     }
   }
+  // 期待集合（key の全件 × 表示した案 × 採点者）と照合: 欠け・重複・知らない案は未記入として扱う
+  for (const [who, text] of Object.entries(csvs)) {
+    const seen = text.replace(/^\ufeff/, '').trim().split(/\r?\n/).slice(1).map((l) => l.split(',').slice(0, 2).join(''));
+    for (const [id, k] of Object.entries(key)) for (const v of Object.keys(k.shownToOriginal)) { const n = seen.filter((x) => x === `${id}${v}`).length; if (n !== 1) blank.push(`${id}${v}.${who}(${n})`); }
+    for (const x of seen) if (!Object.entries(key).some(([id, k]) => Object.keys(k.shownToOriginal).some((v) => `${id}${v}` === x))) blank.push(`${x}.${who}(unknown)`);
+  }
   if (blank.length) return { ok: false, blank };
   const rows = Object.entries(by).map(([model, xs]) => {
     const mean = xs.flat().reduce((a, n) => a + n, 0) / (xs.length * PAGE_ASPECTS.length);

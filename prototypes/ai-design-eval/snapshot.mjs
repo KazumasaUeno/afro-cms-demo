@@ -10,7 +10,7 @@
 // 出力: out/<案件>/current/<id>/page.html（取ったまま）・page.css（同じサイトの CSS を順に連結）・before.html（sandbox で開ける静的 HTML）・meta.json
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeForbidden, beforeHtmlOf, BEFORE_LIMITS } from './page-snapshot.mjs';
@@ -50,6 +50,7 @@ function fetchTo(url, file, maxBytes, origin) {
   const r = spawnSync('curl', ['-sS', '-L', '--max-redirs', '3', '--proto', '=https', '--proto-redir', '=https', '--max-time', '30', '--max-filesize', String(maxBytes), '-A', UA, '-o', file, '-w', '%{http_code} %{url_effective}', url], { encoding: 'utf8' });
   const [code, effective] = (r.stdout ?? '').trim().split(' ');
   const ok = r.status === 0 && code === '200' && effective && new URL(effective).origin === origin;
+  if (!ok) rmSync(file, { force: true }); // 失敗した中身をキャッシュに残さない（次回それを成功扱いしない）
   return { ok, code, error: ok ? null : (r.stderr || `HTTP ${code}`).trim().slice(0, 120) };
 }
 const sameOrigin = (ref, base, origin) => { try { const u = new URL(ref, base); return u.origin === origin && u.protocol === 'https:' ? u : null; } catch { return null; } };

@@ -36,7 +36,7 @@ export async function preparePages(rawCase, pagesDef, currentDir) {
     const page = { html: read(p.id, 'page.html'), css: read(p.id, 'page.css') };
     for (const h of [page.html, page.css]) for (const m of h.matchAll(DOM)) if (!/(^|\.)w3\.org$/i.test(m[1])) canaries.domains.push(m[1].toLowerCase());
     const snap = summarizePage(page, { site: p.site ? null : site, sendText, ctaWords });
-    return { ...p, snap, inputs: [inputText(c), snap.main, snap.chrome].join('\n'), ctaWords };
+    return { ...p, label: sendText(p.label), snap, inputs: [inputText(c), snap.main, snap.chrome].join('\n'), ctaWords };
   });
   canaries.domains = [...new Set(canaries.domains)];
   return { c, pages, canaries };

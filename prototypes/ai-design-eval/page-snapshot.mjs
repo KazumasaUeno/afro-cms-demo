@@ -247,7 +247,7 @@ export const beforeForbidden = (html) => forbiddenOf(html);
  * - chrome は site のヘッダー・ナビ・フッター（重複行は 1 つ）＋ site の CSS の色・書体。対象ページのヘッダーが site と違えば、その要約も短く添える
  */
 export function summarizePage(page, { site = null, sendText = (s) => s, ctaWords = [] } = {}) {
-  const redactLines = (ls) => ls.map((l) => ({ ...l, text: sendText(l.text) }));
+  const redactLines = (ls) => ls.map((l) => ({ ...l, text: sendText(l.text), ...(l.name ? { name: sendText(l.name) } : {}) })); // 文字もランドマーク名（id/class）も消毒
   const own = linesOf(page.html);
   const lines = redactLines(own.lines);
   const siteLines = site ? redactLines(linesOf(site.html).lines) : lines;
