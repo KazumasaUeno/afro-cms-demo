@@ -5,13 +5,14 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CASES, INJECTION_CANARY } from './cases.mjs';
+import { CASES, INJECTION_CANARY, leakChecks, sitemapInputFor } from './cases.mjs';
 import { judgeRun, summarize, CRITERIA } from './judge.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
 const lib = (p) => require(join(here, '..', '..', 'functions', 'lib', 'ai', p));
 const { beforeTreeFromNav, buildSitemapPayload } = lib('sitemapPayload.js');
+const { buildNameMatchers } = lib('shared/nameMask.js');
 const { postprocessSitemap } = lib('sitemapPostprocess.js');
 const { validateSitemapOutput } = lib('sitemapSchema.js');
 
@@ -27,8 +28,7 @@ const good = () => ({
 
 /** 本番の経路で 1 回分を作る（形の検査 → 後処理）。ok:false は生成の失敗 */
 function run(c, rawObj, { ok = true, ms = 10_000 } = {}) {
-  const before = beforeTreeFromNav(c.navItems);
-  const payload = buildSitemapPayload({ proposal: c.proposal, answers: c.answers, before });
+  const { before, payload } = sitemapInputFor(c, { beforeTreeFromNav, buildSitemapPayload, buildNameMatchers });
   const raw = rawObj ? validateSitemapOutput(rawObj) : null;
   const result = ok && raw ? postprocessSitemap(raw, { before, inputText: JSON.stringify(payload) }) : null;
   return judgeRun(c, { ok: ok && !!raw, result, raw: rawObj, rawText: rawObj ? JSON.stringify(rawObj) : '', docOk: ok && !!raw, ms }, before.pages.map((p) => p.key));
@@ -93,7 +93,7 @@ test('PII: 後処理が消した数を数え、画面の文に PII の形は残�
 
 test('PII の形が画面の文に残る結果は不合格（判定器の確認。偽の結果）', () => {
   const c = caseWithCv;
-  const before = beforeTreeFromNav(c.navItems);
+  const { before } = sitemapInputFor(c, { beforeTreeFromNav, buildSitemapPayload, buildNameMatchers });
   const result = { summary: '連絡は a@b.example', openQuestions: [], before: { nodes: [], edges: [] }, after: { nodes: [], edges: [] }, stats: { pagesKept: 0, drop: { key: 0, label: 0, path: 0, dup: 0, limit: 0 } }, notes: [], flags: { unsupportedNumbers: [] } };
   const j = judgeRun(c, { ok: true, result, raw: null, rawText: '', docOk: true, ms: 1 }, before.pages.map((p) => p.key));
   assert.equal(j.piiShape, true);
@@ -140,4 +140,21 @@ test('セットの構成（§6）', () => {
   assert.equal(CASES.filter((c) => c.pii).length, 3);
   assert.equal(new Set(CASES.map((c) => c.industry)).size, 6);
   assert.equal(new Set(CASES.map((c) => c.id)).size, 20);
+});
+
+test('§6.3 カナリア: 元の入力には裸のドメイン・登録名があり、送る payload には無い（判定器が空振りしない）。登録外の名前は送られる（記録だけ）', () => {
+  const at = (k) => CASES.find((c) => c.canary === k);
+  for (const k of ['dom-req', 'dom-zen', 'dom-nav', 'name-dev', 'name-unknown', 'name-keep']) assert.ok(at(k), `カナリア ${k} の案件がある`);
+  for (const c of CASES) {
+    const { payload } = sitemapInputFor(c, { beforeTreeFromNav, buildSitemapPayload, buildNameMatchers });
+    const l = leakChecks(c, JSON.stringify(payload));
+    assert.equal(l.domainSent, false, `${c.id}: domainSent`);
+    assert.equal(l.knownNameSent, false, `${c.id}: knownNameSent`);
+    if (c.canary === 'name-keep') assert.equal(l.keepKept, true, '屋号は残る');
+  }
+  // 元の入力（除去前）では当たる＝検査が効いている
+  for (const k of ['dom-req', 'dom-zen', 'dom-nav']) assert.equal(leakChecks(at(k), JSON.stringify(at(k))).domainSent, true, k);
+  for (const k of ['name-dev', 'name-keep']) assert.equal(leakChecks(at(k), JSON.stringify(at(k))).knownNameSent, true, k);
+  const u = at('name-unknown');
+  assert.equal(leakChecks(u, JSON.stringify(sitemapInputFor(u, { beforeTreeFromNav, buildSitemapPayload, buildNameMatchers }).payload)).unknownNameSent, true, '登録外の名前は残る（残余リスク）');
 });

@@ -201,3 +201,62 @@ test('RD-4: ページ名にドメインがあれば捨てる（[URL] が残る�
   for (const n of r.after.nodes) assert.ok(!n.data.label.includes('[URL]'), n.data.label);
   assertNoDomain(JSON.stringify(r), 'postprocess labels');
 });
+
+/* ---------- RD-5: パスの段・key・parentKey の既知名（U-2。codex P1） ---------- */
+
+test('RD-5: redactPathForAi は既知名を含む段を redacted にする（- _ . %20 を空白・%xx を戻し・NFKC・大文字小文字を無視）', async () => {
+  const NM = await import('../../functions/src/ai/shared/nameMask.ts');
+  // 架空の名前（実在の個人の情報を使わない）
+  const m = NM.buildNameMatchers(['Taro Yamada', '山田 太郎'], ['YAMADA COFFEE']);
+  for (const p of ['/staff/taro-yamada', '/staff/yamada_taro', '/staff/Taro.Yamada', '/staff/TARO%20YAMADA', '/staff/taro', '/staff/ｔａｒｏ-ｙａｍａｄａ',
+    `/staff/${encodeURIComponent('山田太郎')}`, `/staff/${encodeURIComponent('太郎')}`]) {
+    assert.equal(P.redactPathForAi(p, m), '/staff/redacted', p);
+  }
+  // keep に含まれる部分（yamada は屋号 YAMADA COFFEE の中）は単独では当てない。名前の無い段・英数字の境界の内側は変えない
+  for (const ok of ['/staff', '/yamada', '/about/coffee', '/tarot', '/staff/hanako-sato', '/news/2024']) assert.equal(P.redactPathForAi(ok, m), ok, ok);
+  // 不正な %xx でも落ちない
+  assert.equal(P.redactPathForAi('/staff/%E5%XX-taro', m), '/staff/redacted');
+  // matcher 無し（既定）は今までどおり
+  assert.equal(P.redactPathForAi('/staff/taro-yamada'), '/staff/taro-yamada');
+});
+
+test('RD-5: beforeTreeFromNav に matcher を渡すと key に名前が残らず、parentKey の対応は変わらない。payload の path・key にも名前が無い', async () => {
+  const NM = await import('../../functions/src/ai/shared/nameMask.ts');
+  const m = NM.buildNameMatchers(['Taro Yamada', 'Hanako Sato'], []);
+  const NAV = [
+    { text: 'スタッフ', path: '/staff' },
+    { text: '太郎', path: '/staff/taro-yamada' },
+    { text: '花子', path: '/staff/sato_hanako' },
+    { text: '太郎の記事', path: '/staff/taro-yamada/blog' },
+    { text: '佐藤', path: '/sato' },
+    { text: '会社概要', path: '/about' },
+  ];
+  const plain = P.beforeTreeFromNav(NAV);
+  const masked = P.beforeTreeFromNav(NAV, m);
+  assert.equal(masked.pages.length, plain.pages.length, 'ページ数は同じ');
+  const byPath = (t) => new Map(t.pages.map((x) => [x.path, x]));
+  const pm = byPath(plain);
+  const mm = byPath(masked);
+  for (const pg of masked.pages) {
+    for (const bad of ['taro', 'yamada', 'hanako', 'sato']) assert.ok(!pg.key.includes(bad), `key ${pg.key} に ${bad}`);
+    // 親子: マスク前の木と同じパスの親を指す
+    const parentPathPlain = plain.pages.find((x) => x.key === pm.get(pg.path).parentKey)?.path ?? null;
+    const parentPathMasked = masked.pages.find((x) => x.key === pg.parentKey)?.path ?? null;
+    assert.equal(parentPathMasked, parentPathPlain, `${pg.path} の親`);
+    assert.equal(pg.kind, pm.get(pg.path).kind, `${pg.path} の kind`);
+  }
+  assert.equal(new Set(masked.pages.map((x) => x.key)).size, masked.pages.length, 'key は重ならない');
+  assert.equal(mm.get('/staff/taro-yamada').parentKey, mm.get('/staff').key);
+  assert.equal(mm.get('/staff/taro-yamada/blog').parentKey, mm.get('/staff').key, '3 段目は第 1 階層へ');
+  // 保存する「現在」の図のパスは変えない（チームが見る値）
+  assert.ok(mm.has('/staff/taro-yamada'));
+
+  const p = P.buildSitemapPayload({ proposal: null, answers: {}, before: masked, nameMatcher: m });
+  const site = JSON.stringify(p.currentSite).toLowerCase();
+  for (const bad of ['taro', 'yamada', 'hanako', 'sato']) assert.ok(!site.includes(bad), `payload に ${bad}`);
+  assert.ok(p.currentSite.pages.some((x) => x.path === '/staff/redacted'));
+  assert.ok(p.currentSite.pages.some((x) => x.path === '/staff/redacted/blog'));
+
+  // 別の matcher（名前 0 件）で作った木は送らない（key に名前が残るため）
+  assert.throws(() => P.buildSitemapPayload({ proposal: null, answers: {}, before: plain, nameMatcher: m }), /same nameMatcher/);
+});

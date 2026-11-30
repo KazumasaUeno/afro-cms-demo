@@ -9,12 +9,13 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
-import { CASES } from './cases.mjs';
+import { CASES, sitemapInputFor } from './cases.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..', '..');
 const require = createRequire(import.meta.url);
 const { beforeTreeFromNav, buildSitemapPayload } = require(join(root, 'functions', 'lib', 'ai', 'sitemapPayload.js'));
+const { buildNameMatchers } = require(join(root, 'functions', 'lib', 'ai', 'shared', 'nameMask.js'));
 const args = process.argv.slice(2);
 const force = args.includes('--force');
 const outArg = args.find((a) => !a.startsWith('--'));
@@ -54,8 +55,7 @@ function treeHtml(d) {
 const items = [];
 const missing = [];
 for (const c of CASES) {
-  const before = beforeTreeFromNav(c.navItems);
-  const payload = buildSitemapPayload({ proposal: c.proposal, answers: c.answers, before });
+  const { payload } = sitemapInputFor(c, { beforeTreeFromNav, buildSitemapPayload, buildNameMatchers });
   const cands = [{ source: 'sample', after: sample }];
   const f = join(runDir, `${c.id}.1.json`);
   const r = existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')).result : null;

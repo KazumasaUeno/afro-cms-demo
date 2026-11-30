@@ -14,7 +14,7 @@ import type { ReqDocServerFacts } from './reqDocPostprocess';
 import { generationAllowed, type AiFlags, type FlagRole } from './flags';
 import type { GenerateDraftResult, Generator } from './generatePort';
 import { AI_LEASE } from './limits';
-import { knownNameMatcher } from './knownNames';
+import { knownNameMatcher, NAMES_UNAVAILABLE, reportKnownNames } from './knownNames';
 import { errorCodeOf, type AiLogger } from './log';
 import { readUsage } from './quota';
 import { draftRef, parseRequestInput, releaseReservation, usageRef } from './request';
@@ -134,10 +134,10 @@ export async function handleTask(data: unknown, deps: TaskDeps): Promise<TaskOut
     const raw = start.answers;
     const siteUrl = asList(raw['q-url'])[0]?.trim() ?? '';
     const sent = { answers: buildSentAnswers(raw), competitorHosts: competitorHostsOf(raw) };
-    const site = await deps.siteCheck(siteUrl);
-    // 既知名（下書きの段階は承認が無い。名前はログに出さない。件数だけ。読めなかった出所があれば warn）
+    // 既知名（下書きの段階は承認が無い。名前はログに出さない。件数だけ）。読めなかった出所があれば AI を呼ばずに返金して止める（fail-closed。§8）
     const known = await knownNameMatcher(db, projectId, start.project, null);
-    if (known.unreadable > 0) log('warn', 'known_names_unreadable', { knownNames: known.knownNames, knownNamesUnreadable: known.unreadable });
+    if (reportKnownNames(known, log)) return await refundWith(NAMES_UNAVAILABLE, 'warn');
+    const site = await deps.siteCheck(siteUrl);
     // 生成器（本物のクライアント）はここで初めて作る（Secret の値は worker の中だけ）
     const generator = deps.createGenerator(key);
     const [aHash, cHash] = await Promise.all([answersHash(raw), configHash(generator.config)]);

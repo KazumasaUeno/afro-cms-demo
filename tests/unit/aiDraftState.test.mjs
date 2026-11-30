@@ -267,7 +267,7 @@ test('開始の例外（§4.1）: code:message ごとの文言と再試行の扱
 });
 
 test('結果の code（§4.2）: 返金済みだけ「回数は消費していません」。未知の code は受け皿', () => {
-  for (const c of ['ai-config', 'ai-config-missing', 'ai-feature-disabled', 'ai-precondition-changed']) assert.match(S.errorMessage(c), /回数は消費していません/);
+  for (const c of ['ai-config', 'ai-config-missing', 'ai-feature-disabled', 'ai-precondition-changed', 'ai-names-unavailable']) assert.match(S.errorMessage(c), /回数は消費していません/);
   for (const c of ['ai-schema', 'ai-refusal', 'ai-max_tokens', 'ai-rate_limited', 'ai-upstream', 'ai-timeout', 'ai-internal']) assert.doesNotMatch(S.errorMessage(c), /回数は消費していません/);
   assert.equal(S.errorMessage('ai-not-wired'), '下書きを作れませんでした。管理者に連絡してください。');
   assert.equal(S.errorMessage('constructor'), '下書きを作れませんでした。管理者に連絡してください。');

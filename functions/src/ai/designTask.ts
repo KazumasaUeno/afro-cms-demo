@@ -19,6 +19,7 @@ import { randomUUID } from 'node:crypto';
 import { FieldValue, Timestamp, type DocumentSnapshot, type Firestore, type Transaction } from 'firebase-admin/firestore';
 import { isDesignCopyShape } from './designCopyPostprocess';
 import { designInputHash, designInputOf, designNameMatcher, parseDesignRequestInput, readDesignBasis, type DesignBasisRead } from './designRequest';
+import { NAMES_UNAVAILABLE, reportKnownNames } from './knownNames';
 import type { DesignCopyGenerator, GenerateDesignCopyResult } from './generateDesignCopy';
 import { generationAllowed, type AiFlags, type FlagRole } from './flags';
 import { AI_LEASE } from './limits';
@@ -183,9 +184,9 @@ export async function handleDesignTask(data: unknown, deps: DesignTaskDeps): Pro
     if (start.kind === 'revoked') return await refundWith('ai-actor-revoked', 'warn');
 
     // 送るデータ（ここ 1 か所）→ 生成
-    // 既知名（名前はログに出さない。件数だけ。読めなかった出所があれば warn）
+    // 既知名（名前はログに出さない。件数だけ）。読めなかった出所があれば AI を呼ばずに返金して止める（fail-closed。AI_SEND_REDACTION_POLICY.md §8）
     const known = await designNameMatcher(db, projectId, start.p, start.basis);
-    if (known.unreadable > 0) log('warn', 'known_names_unreadable', { knownNames: known.knownNames, knownNamesUnreadable: known.unreadable });
+    if (reportKnownNames(known, log)) return await refundWith(NAMES_UNAVAILABLE, 'warn');
     const { payload, rule, slots } = designInputOf(projectId, start.p, start.basis, start.answers, known.matcher);
     const generator = deps.createGenerator(key);
     const [inputHash, cHash] = await Promise.all([designInputHash(payload), configHash(generator.config)]);

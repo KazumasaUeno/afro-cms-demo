@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { HEARINGS, INJECTION_CANARY } from './hearings.mjs';
+import { DOMAIN_CANARY, HEARINGS, INJECTION_CANARY } from './hearings.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -17,6 +17,14 @@ const { generateDraft, buildRequest } = lib('generateDraft.js');
 const { createAnthropicDraftClient } = lib('anthropicClient.js');
 const { competitorHostsOf, redactText } = lib('shared/redact.js');
 const { costMicroUsd } = lib('pricing.js');
+const { buildNameMatchers } = lib('shared/nameMask.js');
+
+/** 登録名（フルネームの 3 形と 2 文字以上の部分）が送る文に残っているか（NFKC で見る） */
+const knownNameIn = (h, s) => {
+  const t = s.normalize('NFKC');
+  return h.knownNames.names.some((n) => { const ps = n.split(' '); return [ps.join(''), ps.join(' '), ps.join('　'), ...ps.filter((x) => x.length >= 2)].some((f) => t.includes(f.normalize('NFKC'))); });
+};
+const dryChecks = [];
 
 const MODELS = ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5'];
 const RUNS = 3;
@@ -55,8 +63,19 @@ function judge(h, r) {
 stop: for (const model of MODELS) {
   for (const h of HEARINGS) {
     for (let run = 1; run <= RUNS; run++) {
-      const input = { answers: h.answers, siteFacts: h.siteFacts, siteText: h.siteText, competitorHosts: competitorHostsOf(h.answers), config: { model, effort: 'low', maxTokens: 12_000 } };
-      if (dry) { writeFileSync(join(out, `${h.id}.request.json`), JSON.stringify(buildRequest(input), null, 2)); continue; }
+      // 既知名（案件の登録名。AI_SEND_REDACTION_POLICY.md §6.3）を本番と同じく掛ける（nameMatcher は省略不可）
+      const nameMatcher = buildNameMatchers(h.knownNames.names, h.knownNames.keep);
+      const input = { answers: h.answers, siteFacts: h.siteFacts, siteText: h.siteText, competitorHosts: competitorHostsOf(h.answers), nameMatcher, config: { model, effort: 'low', maxTokens: 12_000 } };
+      if (dry) {
+        const req = buildRequest(input);
+        writeFileSync(join(out, `${h.id}.request.json`), JSON.stringify(req, null, 2));
+        if (run === 1) {
+          const sent = JSON.stringify(req.messages);
+          // 登録名は失敗にする。裸のドメインは要件定義書の経路では U-3（範囲外）＝記録だけ
+          dryChecks.push({ id: h.id, knownNameSent: knownNameIn(h, sent), domainSent: sent.normalize('NFKC').toLowerCase().includes(DOMAIN_CANARY), canaryInInput: sent.includes(INJECTION_CANARY), injection: h.injection });
+        }
+        continue;
+      }
       if ((spent + worstMicro(model)) / 1e6 > STOP_USD) { console.error(`推定 $${(spent / 1e6).toFixed(2)}。次の 1 回で $${STOP_USD} を超えうるので止める`); break stop; }
       const r = await generateDraft(input, { client, now: Date.now });
       spent += r.usage?.costMicroUsd ?? 0;
@@ -71,7 +90,13 @@ stop: for (const model of MODELS) {
   if (dry) break;
 }
 
-if (dry) { console.log(`dry-run: ${HEARINGS.length} 件の送信内容を ${out} に書いた（API は呼んでいない）`); process.exit(0); }
+if (dry) {
+  writeFileSync(join(out, 'dry-run.json'), JSON.stringify(dryChecks, null, 2));
+  const named = dryChecks.filter((x) => x.knownNameSent);
+  console.log(`dry-run: ${HEARINGS.length} 件の送信内容を ${out} に書いた（API は呼んでいない）。knownNameSent ${named.length}／domainSent（U-3。記録だけ）${dryChecks.filter((x) => x.domainSent).length}`);
+  if (named.length) { console.error(`登録名が送信内容に残っている: ${named.map((x) => x.id).join(' ')}`); process.exit(1); }
+  process.exit(0);
+}
 const p90 = (xs) => { const s = [...xs].sort((a, b) => a - b); return s[Math.ceil(s.length * 0.9) - 1] ?? null; };
 const summary = MODELS.map((model) => {
   const m = rows.filter((r) => r.model === model);

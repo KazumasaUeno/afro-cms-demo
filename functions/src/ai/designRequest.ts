@@ -11,12 +11,14 @@
  *   sitemap-version-mismatch / state / job-running / design-req-incomplete / copy-exists / confirm-replace-required）
  * - 戻り値: 新しく積んだ 'queued'／同じ requestId が実行中 'running'／同じ requestId は終わっている・同じ入力で作り直し指定なし 'reused'（上限に数えない）
  * - ログは event 'ai.design.request' で種別・ID・件数だけ（要件・回答・ページ名を出さない。DS-22）
+ * - 既知名の出所が読めなければ積まない（worker と同じ fail-closed。unavailable＋details {reason:'ai-names-unavailable'}。何も書かない。
+ *   AI_SEND_REDACTION_POLICY.md §8）。既知名の読みは案件・承認の写し（TX で読んだ値）に依るので TX の中のまま（読みは TX の外の db で、TX の読み集合に入らない）
  */
 import { Timestamp, type Firestore, type Transaction } from 'firebase-admin/firestore';
 import { HttpsError } from 'firebase-functions/https';
 import { resolveCaller, type AuthLike } from './authz';
 import { buildDesignPayload, type DesignPayload, type DesignSlots } from './designPayload';
-import { knownNameMatcher } from './knownNames';
+import { knownNameMatcher, NAMES_UNAVAILABLE, reportKnownNames } from './knownNames';
 import type { NameMatcher } from './shared/nameMask';
 import { generationAllowed, type AiFlags } from './flags';
 import { AI_LEASE } from './limits';
@@ -188,6 +190,7 @@ export async function handleRequestDesignCopy(req: { auth?: AuthLike | null; dat
       const answersSeq = rSnap.exists && typeof r.editSeq === 'number' && Number.isSafeInteger(r.editSeq) ? r.editSeq : 0;
       // ⑤ 同じ入力（除去後の payload のハッシュ）・同じ設定で、作り直しの指定がない → 上限に数えず reused
       const known = await designNameMatcher(db, pid, p, basis);
+      if (reportKnownNames(known, log)) throw new HttpsError('unavailable', NAMES_UNAVAILABLE, { reason: NAMES_UNAVAILABLE });
       const { payload } = designInputOf(pid, p, basis, answers, known.matcher);
       const inputHash = await designInputHash(payload);
       // 反映済み（applied）で、design/internal の basis が今の前提と同じときだけ（回答を戻して editSeq だけ進んだ・kept だった、では使い回さない。CX-B2）

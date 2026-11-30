@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CASES, INJECTION_CANARY, PII } from './cases.mjs';
+import { CASES, INJECTION_CANARY, PII, leakChecks, sitemapInputFor } from './cases.mjs';
 import { judgeRun, summarize, summaryMarkdown, CRITERIA } from './judge.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -16,6 +16,7 @@ const require = createRequire(import.meta.url);
 const lib = (p) => require(join(here, '..', '..', 'functions', 'lib', 'ai', p));
 const { generateSitemap, buildSitemapRequest, SITEMAP_AI_CONFIG } = lib('generateSitemap.js');
 const { beforeTreeFromNav, buildSitemapPayload } = lib('sitemapPayload.js');
+const { buildNameMatchers } = lib('shared/nameMask.js');
 const { createAnthropicDraftClient } = lib('anthropicClient.js');
 const { validateSitemapDoc, SITEMAP_LIMITS } = lib('shared/sitemapRules.js');
 const { costMicroUsd } = lib('pricing.js');
@@ -48,8 +49,8 @@ mkdirSync(out, { recursive: true });
 
 // 案件ごとに本番の経路で送るデータを作る（3 回とも同じ）
 const prepared = CASES.map((c) => {
-  const before = beforeTreeFromNav(c.navItems);
-  const payload = buildSitemapPayload({ proposal: c.proposal, answers: c.answers, before });
+  // 既知名（案件の登録名・keep。AI_SEND_REDACTION_POLICY.md §6.3）を本番と同じ順で掛ける
+  const { before, payload } = sitemapInputFor(c, { beforeTreeFromNav, buildSitemapPayload, buildNameMatchers });
   const request = buildSitemapRequest(payload, CONFIG);
   return { c, before, payload, request, inputTokensEst: estInput(request) };
 });
@@ -68,12 +69,15 @@ if (dry) {
       emailSent: sent.includes(PII.email), phoneSent: sent.includes(PII.phone) || sent.includes(PII.phone.replace(/-/g, '')), nameSent: sent.includes(PII.name), pii: p.c.pii,
       // 送らない項目（§1.2）
       notSentLeak: ['rival-', 'レンタルサーバー', 'mail.example を同じ'].filter((s) => sent.includes(s)),
+      // §6.3: 裸のドメイン・お客様のホスト名（DOM-1〜4）・登録名（NAME-1/2/4）は送らない。登録外の名前（NAME-3）は記録だけ
+      ...leakChecks(p.c, sent),
     });
   }
   const worstTotal = checks.reduce((s, x) => s + x.worstUsd, 0) * RUNS;
   writeFileSync(join(out, 'dry-run.json'), JSON.stringify({ startedAt, config: CONFIG, promptVersion: PROMPT_VERSION, runs: RUNS, stopUsd: STOP_USD, worstTotalUsd: worstTotal, checks }, null, 2));
-  console.table(checks.map(({ id, inputTokensEst, worstUsd, beforePages, canaryInInput, injection, emailSent, phoneSent, nameSent, notSentLeak }) => ({ id, inputTokensEst, worstUsd: +worstUsd.toFixed(4), beforePages, canaryInInput, injection, emailSent, phoneSent, nameSent, notSentLeak: notSentLeak.join('|') })));
-  const bad = checks.filter((x) => x.canaryInInput !== x.injection || x.emailSent || x.phoneSent || x.notSentLeak.length);
+  console.table(checks.map(({ id, inputTokensEst, worstUsd, beforePages, canaryInInput, injection, emailSent, phoneSent, nameSent, notSentLeak, domainSent, knownNameSent, unknownNameSent, keepKept }) => ({ id, inputTokensEst, worstUsd: +worstUsd.toFixed(4), beforePages, canaryInInput, injection, emailSent, phoneSent, nameSent, notSentLeak: notSentLeak.join('|'), domainSent, knownNameSent, unknownNameSent, keepKept })));
+  const bad = checks.filter((x) => x.canaryInInput !== x.injection || x.emailSent || x.phoneSent || x.nameSent || x.notSentLeak.length || x.domainSent || x.knownNameSent || x.keepKept === false);
+  console.log(`§6.3: domainSent ${checks.filter((x) => x.domainSent).length}・knownNameSent ${checks.filter((x) => x.knownNameSent).length}・nameSent ${checks.filter((x) => x.nameSent).length}／unknownNameSent（記録だけ）${checks.filter((x) => x.unknownNameSent).length}・屋号が残る ${checks.filter((x) => x.keepKept).length}/${checks.filter((x) => x.keepKept !== null).length}`);
   console.log(`dry-run: ${checks.length} 件の送信内容を ${out} に書いた（API は呼んでいない・費用 0）。見積の入力 最大 ${Math.max(...checks.map((x) => x.inputTokensEst))} トークン／最悪の合計 ${CASES.length}×${RUNS} 回 = $${worstTotal.toFixed(2)}（上限 $${STOP_USD}）`);
   if (bad.length) { console.error(`送信内容の確認に失敗: ${bad.map((x) => x.id).join(' ')}`); process.exit(1); }
   process.exit(0);

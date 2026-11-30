@@ -89,20 +89,42 @@ export const REDACTED_SEGMENT = 'redacted';
 const PII_DIGITS = 7;
 
 /**
- * AI へ送るパス（codex P2 PII）: 段ごとに、数字が 7 桁以上ある段・redactText が反応する段・裸のドメインを含む段（U-1）を 'redacted' にする（階層は残す）。
- * 例: /customers/090-1234-5678 → /customers/redacted、/partners/example.co.jp → /partners/redacted。保存する「現在」の図のパスは変えない（チームが見る値）
+ * パスの段に既知名が入っているか（codex P1）: '%20'・'-'・'_'・'.' を空白に、%xx を戻し（戻せなければそのまま）、NFKC・小文字にしてから nameMatcher で照合する。
+ * 例: 登録名 "Taro Yamada" なら taro-yamada・yamada_taro・Taro.Yamada、「山田 太郎」なら %E5%B1%B1%E7%94%B0 も当たる
  */
-export function redactPathForAi(path: string): string {
+function segmentHasKnownName(seg: string, nameMatcher: NameMatcher): boolean {
+  if (!nameMatcher.re) return false;
+  let s = seg.replace(/%20/gi, ' ');
+  try {
+    s = decodeURIComponent(s);
+  } catch {
+    // 不正な %xx はそのまま照合する
+  }
+  const t = s.replace(/[-_.]/g, ' ').normalize('NFKC').toLowerCase();
+  return maskKnownNames(t, nameMatcher) !== t;
+}
+
+/**
+ * AI へ送るパス（codex P2 PII）: 段ごとに、数字が 7 桁以上ある段・redactText が反応する段・裸のドメインを含む段（U-1）・
+ * 既知名を含む段（U-2。codex P1）を 'redacted' にする（階層は残す）。
+ * 例: /customers/090-1234-5678 → /customers/redacted、/partners/example.co.jp → /partners/redacted、/staff/taro-yamada → /staff/redacted。
+ * 保存する「現在」の図のパスは変えない（チームが見る値）
+ */
+export function redactPathForAi(path: string, nameMatcher: NameMatcher = NO_NAMES): string {
   return path.split('/').map((seg) => {
     if (!seg) return seg;
     const digits = (seg.match(/[0-9]/g) ?? []).length;
-    return digits >= PII_DIGITS || redactText(seg) !== seg || stripBareDomains(seg) !== seg.normalize('NFKC') ? REDACTED_SEGMENT : seg;
+    return digits >= PII_DIGITS || redactText(seg) !== seg || stripBareDomains(seg) !== seg.normalize('NFKC') || segmentHasKnownName(seg, nameMatcher)
+      ? REDACTED_SEGMENT : seg;
   }).join('/');
 }
 
-/** パス → key（'/' は home。英数字以外はハイフン。重複は -2, -3…）。key も AI へ送るので、個人情報らしい段を除いたパスから作る */
-function keyFromPath(rawPath: string, used: Set<string>): string {
-  const path = redactPathForAi(rawPath);
+/**
+ * パス → key（'/' は home。英数字以外はハイフン。重複は -2, -3…）。key も AI へ送るので、個人情報らしい段・既知名の段を除いたパスから作る。
+ * parentKey は同じ木の key を指すだけ（パスの上下はマスク前の path で決める）なので、マスクしても親子の対応は変わらない
+ */
+function keyFromPath(rawPath: string, used: Set<string>, nameMatcher: NameMatcher): string {
+  const path = redactPathForAi(rawPath, nameMatcher);
   const baseRaw = path === '/' ? 'home' : path.slice(1).replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 36);
   const base = baseRaw || 'p';
   let k = base;
@@ -115,9 +137,10 @@ const CTA_RE = /問い?合わ?せ|問合せ|contact/i;
 
 /**
  * 「現在」の木（AI 設計 §1.3。P-4）: トップ `/` ＋ ナビ。親はパスの 1 段上がナビにあればそれ、無ければトップ。
- * 3 段目以降は 2 段目の親（第 1 階層）へ寄せる。同じパスは先勝ち。kind は第 1 階層 section・第 2 階層 page・問い合わせは cta
+ * 3 段目以降は 2 段目の親（第 1 階層）へ寄せる。同じパスは先勝ち。kind は第 1 階層 section・第 2 階層 page・問い合わせは cta。
+ * nameMatcher（worker は collectKnownNames から）を渡すと、既知名を含む段は key に残らない（AI へ送る値）
  */
-export function beforeTreeFromNav(navItems: readonly NavItem[] | null | undefined): BeforeTree {
+export function beforeTreeFromNav(navItems: readonly NavItem[] | null | undefined, nameMatcher: NameMatcher = NO_NAMES): BeforeTree {
   const used = new Set<string>(['home']);
   const home: BeforePage = { key: 'home', label: 'トップ', path: '/', kind: 'home', parentKey: null };
   const list = Array.isArray(navItems) ? navItems.slice(0, L.navItems) : [];
@@ -128,7 +151,7 @@ export function beforeTreeFromNav(navItems: readonly NavItem[] | null | undefine
     if (byPath.has(path) || validatePath(path, []) !== null) continue;
     const label = cutCp(sanitizeText(item.text, { singleLine: true }), SITEMAP_LIMITS.label);
     if (validateLabel(label) !== null) continue;
-    byPath.set(path, { key: keyFromPath(path, used), label, path, kind: 'page', parentKey: null });
+    byPath.set(path, { key: keyFromPath(path, used, nameMatcher), label, path, kind: 'page', parentKey: null });
   }
   const pages = [...byPath.values()];
   const parentOf = (p: BeforePage): BeforePage | undefined => {
@@ -236,16 +259,18 @@ export interface SitemapPayload {
 export function buildSitemapPayload(input: { proposal: unknown; answers: unknown; before: BeforeTree; nameMatcher: NameMatcher }): SitemapPayload {
   const m = input.nameMatcher;
   if (!m || typeof m !== 'object' || !('re' in m)) throw new TypeError('buildSitemapPayload: nameMatcher is required');
+  // key は beforeTreeFromNav が作る（ここで作り直すと生成器の before と対応しない）。別の matcher で作った木は送らない
+  if (input.before.pages.some((p) => segmentHasKnownName(p.key, m))) throw new TypeError('buildSitemapPayload: before keys must be built with the same nameMatcher');
   const a = isObj(input.answers) ? input.answers : {};
   return {
     requirements: requirementsForSitemap(input.proposal, m),
     answers: answersForSitemap(a, m),
     currentSite: {
       beforeSource: input.before.source,
-      // パスは個人情報らしい段を除いて送る（key は beforeTreeFromNav が除いた後のパスから作っている）。
+      // パスは個人情報らしい段・既知名の段を除いて送る（key は beforeTreeFromNav が同じ matcher で除いた後のパスから作っている）。
       // ページ名は送る値だけ裸のドメイン・既知名を除く（保存する「現在」の図のラベルは変えない）
       pages: input.before.pages.map((p) => ({
-        key: p.key, label: maskKnownNames(stripBareDomains(p.label), m), path: redactPathForAi(p.path), parentKey: p.parentKey,
+        key: p.key, label: maskKnownNames(stripBareDomains(p.label), m), path: redactPathForAi(p.path, m), parentKey: p.parentKey,
       })),
     },
   };

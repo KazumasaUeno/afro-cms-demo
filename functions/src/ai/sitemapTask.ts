@@ -26,7 +26,7 @@ import { robotsDisallowsRoot, siteErrorCode } from './site/checks';
 import { extractHtml, type NavItem } from './site/extract';
 import { fetchFollow, SiteFetchError, type FetchDeps } from './site/fetch';
 import { parseSiteUrl } from './site/url';
-import { knownNameMatcher } from './knownNames';
+import { knownNameMatcher, NAMES_UNAVAILABLE, reportKnownNames } from './knownNames';
 import { beforeTreeFromNav, buildSitemapPayload } from './sitemapPayload';
 import { parseSitemapRequestInput } from './sitemapRequest';
 import { internalRef, isObj, projectRef, sitemapAiDraftRef, type SitemapProject } from '../sitemap/common';
@@ -195,7 +195,10 @@ export async function handleSitemapTask(data: unknown, deps: SitemapTaskDeps): P
     if (start.kind === 'expired') return await refundWith('ai-lease-expired', 'warn');
     if (start.kind === 'precondition') return await refundWith('ai-precondition-changed', 'info');
 
-    // 現行サイトのナビ（失敗しても「現在」はトップだけで続ける）→ 「現在」の木（ルール）→ 送るデータ
+    // 既知名（名前はログに出さない。件数だけ）。読めなかった出所があれば AI を呼ばずに返金して止める（fail-closed。AI_SEND_REDACTION_POLICY.md §8）
+    const known = await knownNameMatcher(db, projectId, start.project, start.approval);
+    if (reportKnownNames(known, log)) return await refundWith(NAMES_UNAVAILABLE, 'warn');
+    // 現行サイトのナビ（失敗しても「現在」はトップだけで続ける）→ 「現在」の木（ルール。key は既知名の段を除いたパスから）→ 送るデータ
     const urlRaw = start.answers['q-url'];
     const siteUrl = (Array.isArray(urlRaw) ? String(urlRaw[0] ?? '') : typeof urlRaw === 'string' ? urlRaw : '').trim();
     let nav: SiteNavResult;
@@ -205,10 +208,7 @@ export async function handleSitemapTask(data: unknown, deps: SitemapTaskDeps): P
       log('warn', 'site_nav_threw', { errorCode: errorCodeOf(e) });
       nav = { navItems: [], siteFetch: 'error' };
     }
-    const before = beforeTreeFromNav(nav.navItems);
-    // 既知名（名前はログに出さない。件数だけ。読めなかった出所があれば warn）
-    const known = await knownNameMatcher(db, projectId, start.project, start.approval);
-    if (known.unreadable > 0) log('warn', 'known_names_unreadable', { knownNames: known.knownNames, knownNamesUnreadable: known.unreadable });
+    const before = beforeTreeFromNav(nav.navItems, known.matcher);
     const payload = buildSitemapPayload({ proposal: start.proposal, answers: start.answers, before, nameMatcher: known.matcher });
     const generator = deps.createGenerator(key);
     const [inputHash, cHash] = await Promise.all([sha256Hex(canonicalJson(payload)), configHash(generator.config)]);

@@ -398,6 +398,8 @@ const RESULT_ERRORS: Record<string, string> = {
   'ai-upstream': 'AI サービス側の問題で作れませんでした。時間をおいて再試行してください。',
   'ai-timeout': 'AI の応答が時間内に返らなかったため中止しました。再試行してください。',
   'ai-internal': 'サーバーの処理で問題が起きたため作れませんでした。時間をおいて再試行してください。',
+  // 既知名の出所が読めず AI を呼ばずに止めた（fail-closed。AI_SEND_REDACTION_POLICY.md §8）。理由（名前）は出さない
+  'ai-names-unavailable': 'サーバーの処理で問題が起きたため作れませんでした。回数は消費していません。時間をおいて再試行してください。',
 };
 const RESULT_FALLBACK = '下書きを作れませんでした。管理者に連絡してください。';
 
