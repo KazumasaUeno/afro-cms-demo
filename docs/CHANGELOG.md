@@ -1017,10 +1017,10 @@
 - seed: `node scripts/seed-emulator-reqdoc.mjs --with-schedule [--with-client]`（架空の要件承認済み案件にスケジュール第 1 版・架空のお客様）
 - live: 要件定義書（AI 下書き v3・会社標準ひな型）の「編集」で、1 文字入力するたびに全項目（約 126 の入力欄）を描き直していたのを、入力した欄だけ描き直すようにした（見た目・保存の動きは変更なし）。headless Chrome の計測で 1 文字あたり中央値 248ms → 48ms（CPU 4 倍遅延では 2,913ms → 279ms）。詳細は `docs/reviews/2026-11-28-reqdoc-edit-freeze.md`
 
-## 0.55.0 — 未リリース（AI 下書きの関門: 生出力の期限削除・AI へ送る前の除去・スケジュールの案。2026-11-30 Index と Functions だけ本番反映・削除ジョブ未作成・Hosting 未反映）
+## 0.55.0 — 2026-11-30（AI 下書きの関門: 生出力の期限削除・AI へ送る前の除去・スケジュールの案。本番反映。AI のモードは不変）
 
-- 本番（2026-11-30 途中）: Rules 変更なし（`373e8f1a` のまま）→ Index `aiDrafts.generatedAt` READY・T-P9 通過 → Cloud Scheduler API 有効化 → Functions（test:functions 514/514。更新 14 成功・`purgeAiDraftOutputs` は関数だけ作成、Scheduler のジョブ作成が 400 で失敗＝ジョブ 0 件）。env `AI_SITEMAP_RETENTION_DAYS=30`・`AI_DESIGN_RETENTION_DAYS=30`、mode は不変。Hosting は 0.54.0 の版のまま。経緯と直し方は `docs/operations/RUNBOOK_FIREBASE.md` §6.4
-- functions: `purgeAiDraftOutputs`（毎日 03:30 JST）を追加。`aiDrafts/{sitemap,design}` の生出力（`generated`・`generatedAt`）を生成から N 日（`AI_SITEMAP_RETENTION_DAYS`・`AI_DESIGN_RETENTION_DAYS`。コードに既定値なし）で消し `purgedAt` を残す。承認・版・上限・利用量は消さない（docs/design/AI_DRAFT_PURGE.md）
+- 本番（2026-11-30）: Rules 変更なし（`373e8f1a` のまま・ドリフトなし）→ Index `aiDrafts.generatedAt` 3 本 READY・T-P9 通過 → Cloud Scheduler API 有効化 → Functions（1 回目は Scheduler のジョブ作成が 400＝SA の短縮形。888b4bb で完全形にして再デプロイ。test:functions 515/515）→ ジョブ 1 件・`jobs run` で `ai.purge` done（scanned 0）→ Hosting 版 `4831ea86e5d4bed7`（前 `678cb55457c23a8e`）。env `AI_SITEMAP_RETENTION_DAYS=30`・`AI_DESIGN_RETENTION_DAYS=30`、mode は REQUIREMENTS=internal・SITEMAP=off・DESIGN=off のまま。記録は `docs/operations/RUNBOOK_FIREBASE.md` §6.4
+- functions: `purgeAiDraftOutputs`（毎日 03:30 JST。Scheduler の OIDC SA は完全形 `purgeServiceAccount`）を追加。`aiDrafts/{sitemap,design}` の生出力（`generated`・`generatedAt`）を生成から N 日（`AI_SITEMAP_RETENTION_DAYS`・`AI_DESIGN_RETENTION_DAYS`。コードに既定値なし）で消し `purgedAt` を残す。承認・版・上限・利用量は消さない（docs/design/AI_DRAFT_PURGE.md）
 - firestore.indexes: `aiDrafts.generatedAt` の COLLECTION_GROUP fieldOverride
 - deploy 関門: `AI_SITEMAP_MODE=internal|on` で削除の配線（src と lib）・保持日数 1〜400 を要求。デザインにも保持日数の検査を追加（G-1〜G-4）
 - AI へ送る前の除去（docs/design/AI_SEND_REDACTION_POLICY.md）: サイトマップの裸のドメインを除去し `currentSite.hostname` を送らない（PRM-SMAP-001 1.1.0）。案件の登録名（ご担当者・お客様アカウント・承認者・開発者）を 3 経路（サイトマップ・デザイン・要件定義書）で `[氏名]` に置換。パスの段・key の氏名も伏せる。名前の出所を読めなければ AI を呼ばずに止める（`ai-names-unavailable`）
