@@ -169,6 +169,30 @@ test('reserve: 同じ callKey は二重に予約しない（reused:true・warn �
   assert.equal(w.fields.callKey, ck);
 });
 
+test('reserve: 同じ callKey の予約が settled / charged なら使い回さず bad-state（二重に呼ばない・円は動かない。SEC-LOW4）', async () => {
+  const { ms, key: mk } = await freshMonth();
+  const { logger, lines } = capture();
+  const ledger = createFirestoreLedger(db, { logger });
+  const runId = await seedRun();
+  const [a, b] = [key(runId, 'claude-analyze'), key(runId, 'claude-brief')];
+  for (const ck of [a, b]) await ledger.reserve({ runId, callKey: ck, worstJpy: 8, stitchUnits: 0, nowMs: ms });
+  await ledger.settle({ runId, callKey: a, actualJpy: 3 });
+  await ledger.chargeWorst({ runId, callKey: b });
+  for (const ck of [a, b]) assert.deepEqual(await ledger.reserve({ runId, callKey: ck, worstJpy: 8, stitchUnits: 0, nowMs: ms }), { ok: false, code: 'bad-state' });
+  assert.deepEqual([(await run(runId)).reservedJpy, (await run(runId)).spentJpy], [0, 11]);
+  assert.deepEqual(await usage(mk), { reservedJpy: 0, spentJpy: 11, stitchUnits: 0 });
+  const w = lines.filter((l) => l.msg === 'present.ledger.refused');
+  assert.deepEqual(w.map((l) => [l.level, l.fields.code, l.fields.state]), [['warn', 'bad-state', 'settled'], ['warn', 'bad-state', 'charged']]);
+});
+
+test('reserve: 予約の expireAt は run の Timestamp のまま（TTL の型）', async () => {
+  const { ms } = await freshMonth();
+  const runId = await seedRun();
+  const ck = key(runId, 'claude-check');
+  await createFirestoreLedger(db, { logger: capture().logger }).reserve({ runId, callKey: ck, worstJpy: 1, stitchUnits: 0, nowMs: ms });
+  assert.ok((await resv(runId, ck)).data().expireAt instanceof Timestamp);
+});
+
 test('reserve: 形の不正（小数の円・負・/ を含む鍵）は throw（書かない）', async () => {
   const { ms } = await freshMonth();
   const ledger = createFirestoreLedger(db, { logger: capture().logger });
@@ -275,6 +299,18 @@ test('closeClaudeReservation: 成功 → 実費、送信後の失敗・timeout �
   assert.equal((await resv(runId, ks[2].callKey)).exists, false);
   assert.equal((await resv(runId, kt.callKey)).data().actualJpy, 20);
   assert.deepEqual([(await run(runId)).reservedJpy, (await run(runId)).spentJpy], [0, 45]);
+});
+
+test('closeClaudeReservation: 円換算は関数でも渡せる（worker の PresentPricing と同じ経路。不正な実費は最悪値）', async () => {
+  const { ms } = await freshMonth();
+  const ledger = createFirestoreLedger(db, { logger: capture().logger });
+  const runId = await seedRun();
+  const [a, b] = [key(runId, 'claude-analyze'), key(runId, 'claude-brief')].map((callKey) => ({ runId, callKey }));
+  for (const k of [a, b]) await ledger.reserve({ ...k, worstJpy: 20, stitchUnits: 0, nowMs: ms });
+  await closeClaudeReservation(ledger, a, { ok: true, value: [], usage: { inputTokens: 1, outputTokens: 1 }, costMicroUsd: 1, durationMs: 1 }, () => 7);
+  await closeClaudeReservation(ledger, b, { ok: true, value: [], usage: { inputTokens: 1, outputTokens: 1 }, costMicroUsd: -1, durationMs: 1 }, () => 7);
+  assert.equal((await resv(runId, a.callKey)).data().actualJpy, 7);
+  assert.equal((await resv(runId, b.callKey)).data().actualJpy, 20);
 });
 
 // ---------- 削除・lease 切れ（DB-B1・H5） ----------

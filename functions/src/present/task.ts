@@ -36,7 +36,7 @@ import {
   type PresentVariantIndex,
   type PresentVariantStatus,
 } from '../ai/shared/presentContract';
-import { claudeWorstJpy, microUsdToJpy, stitchWorstJpyPerCall, type PresentCostParams, type PresentLedger } from './cost';
+import { claudeWorstJpy, closeClaudeReservation, microUsdToJpy, stitchWorstJpyPerCall, type PresentCostParams, type PresentLedger } from './cost';
 import type { ClaudeAdapter, ClaudeResult, PresentTaskQueue, StitchGenerator, StitchResult } from './ports';
 
 // ---------------------------------------------------------------------------
@@ -255,7 +255,8 @@ async function reserveFor(deps: PresentTaskDeps, runId: string, taskKey: string,
   const callKey = presentCallKey(taskKey, call);
   const r = await deps.ledger.reserve({ runId, callKey, worstJpy, stitchUnits, nowMs: deps.now() });
   if (r.ok) return { ok: true, callKey };
-  return { ok: false, code: r.code, drop: r.code === 'not-found' || r.code === 'deleting' };
+  // bad-state = この callKey は既に閉じている（古い・二重の実行）。AI を呼ばず、段の状態も書かない（書き込みは token で守られている）
+  return { ok: false, code: r.code, drop: r.code === 'not-found' || r.code === 'deleting' || r.code === 'bad-state' };
 }
 
 async function callClaude<T>(deps: PresentTaskDeps, rt: PresentRuntime, runId: string, taskKey: string, call: ClaudeCall, fn: () => Promise<ClaudeResult<T>>):
@@ -263,12 +264,8 @@ async function callClaude<T>(deps: PresentTaskDeps, rt: PresentRuntime, runId: s
   const res = await reserveFor(deps, runId, taskKey, `claude-${call}`, rt.pricing.claudeWorstJpy(call), 0);
   if (!res.ok) return res;
   const r = await safeClaude(call, fn);
-  const key = { runId, callKey: res.callKey };
-  if (r.ok) {
-    const jpy = Number.isFinite(r.costMicroUsd) && r.costMicroUsd >= 0 ? rt.pricing.claudeActualJpy(r.costMicroUsd) : Number.NaN;
-    await deps.ledger.settle({ ...key, actualJpy: jpy });
-  } else if (r.sent) await deps.ledger.chargeWorst(key);
-  else await deps.ledger.release(key);
+  // 閉じ方（成功 = 実費・送信後の失敗 = 最悪値・送信前 = 戻す）は cost.ts の 1 か所だけ
+  await closeClaudeReservation(deps.ledger, { runId, callKey: res.callKey }, r, (micro) => rt.pricing.claudeActualJpy(micro));
   deps.log.info('present.ai.claude', { event: 'present.ai', call, runId, taskKey, ok: r.ok, code: r.ok ? null : r.code, httpStatus: r.ok ? null : r.httpStatus, durationMs: r.durationMs });
   return r.ok ? { ok: true, value: r.value } : { ok: false, code: r.code, drop: false };
 }
@@ -452,16 +449,18 @@ async function runVariant(p: Extract<PresentTaskPayload, { kind: 'variant' }>, t
           return { ok: true, reused: false };
         }
         if (r.drop) dropped = true;
-        return { ok: false, code: r.code as 'cap-run' | 'cap-month' | 'cap-stitch-month' | 'not-found' | 'deleting' };
+        return { ok: false, code: r.code as 'cap-run' | 'cap-month' | 'cap-stitch-month' | 'not-found' | 'deleting' | 'bad-state' };
       },
     });
   } catch {
     st = { ok: false, code: 'stitch-failed', sent: reserved.length > 0, httpStatus: null, units: 0, durationMs: 0 };
   }
+  // 予約できた単位の直後には必ず tools/call が出る（stitch.ts tool()）。出口が sent を少なく報告しても、予約した単位は戻さない（過小に数えない。SEC-LOW3）
+  const wentOut = st.ok || st.sent || reserved.length > 0;
   for (const callKey of reserved) {
     const key = { runId: p.runId, callKey };
     if (st.ok) await deps.ledger.settle({ ...key, actualJpy: rt.pricing.stitchJpyPerCall() });
-    else if (st.sent) await deps.ledger.chargeWorst(key);
+    else if (wentOut) await deps.ledger.chargeWorst(key);
     else await deps.ledger.release(key);
   }
   log.info('present.ai.stitch', { event: 'present.ai', call: 'stitch', runId: p.runId, taskKey, ok: st.ok, code: st.ok ? null : st.code, httpStatus: st.ok ? null : st.httpStatus, units: st.units, durationMs: st.durationMs });

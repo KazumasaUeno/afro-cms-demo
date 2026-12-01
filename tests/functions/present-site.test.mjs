@@ -111,6 +111,20 @@ test('CSS: 別ホストの CSS は取らない（https なら link のまま残�
   assert.doesNotMatch(r.snapshot.beforeHtml, /other\.example/);
 });
 
+test('CSS: 同じホスト名でもポート違い・認証情報つきの CSS は取らない（最初の URL も parseSiteUrl、host はポート込みで比べる。SEC-LOW1）', async () => {
+  routes.set('pt.example/', html('<html><head><link rel="stylesheet" href="http://pt.example:8080/p.css"><link rel="stylesheet" href="http://u:p@pt.example/c.css"><link rel="stylesheet" href="/ok.css"></head><body>x</body></html>'));
+  routes.set('pt.example:8080/p.css', css('.port{}'));
+  routes.set('pt.example/c.css', css('.cred{}'));
+  routes.set('pt.example/ok.css', css('.ok{}'));
+  const r = await snapshotSite('http://pt.example/', deps());
+  assert.equal(r.ok, true);
+  assert.equal(hit('pt.example:8080/p.css'), 0);
+  assert.equal(hit('pt.example/c.css'), 0);
+  assert.equal(r.snapshot.cssFiles, 1);
+  assert.match(r.snapshot.beforeHtml, /\.ok\{\}/);
+  assert.doesNotMatch(r.snapshot.beforeHtml, /\.port|\.cred/);
+});
+
 test('CSS: 別ホストへのリダイレクトは追わずに捨てる（同じホストへのリダイレクトは追う）', async () => {
   routes.set('cr.example/', html('<html><head><link rel="stylesheet" href="/r.css"><link rel="stylesheet" href="/same.css"></head><body>x</body></html>'));
   routes.set('cr.example/r.css', redirect('http://other2.example/y.css'));

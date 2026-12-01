@@ -279,6 +279,29 @@ test('stitch: reserve refused -> stops before the call with that code', async ()
   assert.ok(!f.log.some((l) => l.method === 'tools/call'), 'no tools/call sent');
 });
 
+test('stitch: create_project が出た後に generate の予約が拒否 → sent:true（出た単位を戻さない。SEC-LOW3）', async () => {
+  const f = fakeStitch();
+  const r = await gen(f).generate({ index: 0, brief: BRIEF, outlineText: '' }, { reserveUnit: async (n) => (n === 0 ? { ok: true, reused: false } : { ok: false, code: 'cap-stitch-month' }) });
+  assert.equal(r.code, 'cap-stitch-month');
+  assert.equal(r.units, 1);
+  assert.equal(r.sent, true);
+  assert.equal(f.log.filter((l) => l.method === 'tools/call').length, 1);
+});
+
+test('stitch: create_project の応答の形が崩れても、出た呼び出しは sent:true', async () => {
+  const base = fakeStitch();
+  const fetchImpl = async (url, init) => {
+    const body = init.body ? JSON.parse(init.body) : null;
+    if (body?.params?.name === 'create_project') return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text: '{}' }] } }), { status: 200, headers: { 'content-type': 'application/json' } });
+    return base.fetchImpl(url, init);
+  };
+  const r = await gen({ fetchImpl }).generate({ index: 0, brief: BRIEF, outlineText: '' }, okReserve());
+  assert.equal(r.ok, false);
+  assert.equal(r.code, 'stitch-failed');
+  assert.equal(r.units, 1);
+  assert.equal(r.sent, true);
+});
+
 test('stitch: {dataString} unwrap', () => {
   assert.equal(unwrapHtml('{"dataString":"<p>x</p>"}'), '<p>x</p>');
   assert.equal(unwrapHtml('<p>y</p>'), '<p>y</p>');

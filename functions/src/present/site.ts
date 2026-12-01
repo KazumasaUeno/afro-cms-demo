@@ -16,7 +16,7 @@ import { siteErrorCode } from '../ai/site/checks';
 import { extractHtml } from '../ai/site/extract';
 import { fetchFollow, fetchOnce, type FetchDeps } from '../ai/site/fetch';
 import { systemResolver } from '../ai/site/lookup';
-import { parseRedirect } from '../ai/site/url';
+import { parseRedirect, parseSiteUrl } from '../ai/site/url';
 import type { SiteFetcher, SiteSnapshotResult } from './ports';
 import { BEFORE_IMAGE_LIMITS, beforeImageUrls, cleanCss, inlineBeforeImages, sanitizeBeforeHtml, stylesheetHrefs } from './sanitize';
 
@@ -64,13 +64,14 @@ function isHtml(contentType: string, body: Buffer): boolean {
 
 /**
  * 同じホストの CSS を 1 本取る（取れなければ null。例外を投げない）。
- * リダイレクトは fetchOnce で 1 回ずつ追い、毎回 parseRedirect（URL の検査・https→http 禁止）と「ホストが同じか」を見る。別ホストなら追わない
+ * 最初の URL も parseSiteUrl（スキーム・認証情報・ポート・IP リテラル・禁止名）を通す。リダイレクトは fetchOnce で 1 回ずつ追い、
+ * 毎回 parseRedirect（URL の検査・https→http 禁止）と「host（ポートを含む）が同じか」を見る。別ホストなら追わない（SEC-LOW1）
  */
 async function fetchSameHostCss(start: URL, host: string, deps: FetchDeps): Promise<{ css: string; bytes: number } | null> {
-  let url = start;
   try {
+    let url = parseSiteUrl(start.href);
     for (let redirects = 0; ; redirects++) {
-      if (url.hostname !== host) return null;
+      if (url.host !== host) return null;
       const r = await fetchOnce(url, deps);
       if (r.status >= 300 && r.status < 400) {
         const loc = r.headers.location;
@@ -142,11 +143,14 @@ export async function snapshotSite(rawUrl: string, deps: SiteSnapshotDeps): Prom
   if (!isHtml(page.contentType, page.body)) return fail('url-not-html');
   const html = decodeHtml(page.body, page.contentType);
   const finalUrl = page.url;
-  const host = finalUrl.hostname;
+  /** 表示用のホスト名（finalHost） */
+  const hostname = finalUrl.hostname;
+  /** 同じホストの判定はポートを含む host で（SEC-LOW1） */
+  const host = finalUrl.host;
 
   // ---- 同じホストの CSS（並行・最大 5 本・残り時間まで） ----
   const targets = stylesheetHrefs(html, finalUrl)
-    .filter((u) => u.hostname === host)
+    .filter((u) => u.host === host)
     .slice(0, PRESENT_SIZE_LIMITS.cssFiles);
   const stylesheets = new Map<string, { css: string; bytes: number }>();
   if (targets.length > 0 && remaining() >= CSS_MIN_REMAINING_MS) {
@@ -201,7 +205,7 @@ export async function snapshotSite(rawUrl: string, deps: SiteSnapshotDeps): Prom
   return {
     ok: true,
     snapshot: {
-      finalHost: host,
+      finalHost: hostname,
       outline,
       beforeHtml,
       bytes: page.bytes + cssBytes + receivedImageBytes,

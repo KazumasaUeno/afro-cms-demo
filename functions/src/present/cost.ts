@@ -10,7 +10,7 @@
  * - ログは ID・月・円・件数だけ（本文・キーを出さない）
  */
 import { defineString } from 'firebase-functions/params';
-import { FieldValue, type DocumentReference, type Firestore, type Transaction } from 'firebase-admin/firestore';
+import { FieldValue, type DocumentReference, type Firestore, type Timestamp, type Transaction } from 'firebase-admin/firestore';
 import { costMicroUsd } from '../ai/pricing';
 import { functionsLogger, type AiLogger } from '../ai/log';
 import {
@@ -216,16 +216,20 @@ export function createFirestoreLedger(db: Firestore, options: FirestoreLedgerOpt
         if (!runSnap.exists) return { ok: false, code: 'not-found' };
         const run = runSnap.data() as Record<string, unknown>;
         if (run.state === 'deleting') return { ok: false, code: 'deleting' };
-        // 同じ callKey は二重に予約しない（使い回す）
-        if (resSnap.exists) return { ok: true, reused: true, state: String((resSnap.data() as { state?: unknown }).state) };
+        // 同じ callKey は二重に予約しない。使い回すのは open の予約だけ（settled / charged は既に呼んで閉じた＝もう一度呼ぶと二重の支出。SEC-LOW4）
+        if (resSnap.exists) {
+          const state = String((resSnap.data() as { state?: unknown }).state);
+          return state === 'open' ? { ok: true, reused: true, state } : { ok: false, code: 'bad-state', state };
+        }
         const usage = (usageSnap.data() ?? {}) as Record<string, unknown>;
         if (num(run.spentJpy) + num(run.reservedJpy) + req.worstJpy > PRESENT_CAPS.runJpy) return { ok: false, code: 'cap-run' };
         if (num(usage.spentJpy) + num(usage.reservedJpy) + req.worstJpy > PRESENT_CAPS.monthJpy) return { ok: false, code: 'cap-month' };
         if (num(usage.stitchUnits) + req.stitchUnits > PRESENT_CAPS.stitchMonthUnits) return { ok: false, code: 'cap-stitch-month' };
-        const doc: PresentReservationDoc = {
+        // 契約の PresentReservationDoc.expireAt は画面の読み取り形（epoch ミリ秒）。保存の正は Timestamp（TTL ポリシーが読む型）
+        const doc: Omit<PresentReservationDoc, 'expireAt'> & { expireAt: Timestamp } = {
           by: String(run.by ?? ''),
-          // TTL は run と同じ（型は run の値をそのまま写す）
-          expireAt: run.expireAt as number,
+          // TTL は run と同じ（run の Timestamp をそのまま写す）
+          expireAt: run.expireAt as Timestamp,
           monthKey,
           worstJpy: req.worstJpy,
           stitchUnits: req.stitchUnits,
@@ -238,7 +242,7 @@ export function createFirestoreLedger(db: Firestore, options: FirestoreLedgerOpt
         return { ok: true, reused: false };
       }, TX_OPTIONS);
       const fields = { runId: req.runId, callKey: req.callKey, monthKey, worstJpy: req.worstJpy, stitchUnits: req.stitchUnits };
-      if (!result.ok) log.warn('present.ledger.refused', { ...fields, code: result.code });
+      if (!result.ok) log.warn('present.ledger.refused', { ...fields, code: result.code, ...(result.state ? { state: result.state } : {}) });
       else if (result.reused) log.warn('present.ledger.reused', { ...fields, state: result.state });
       else log.info('present.ledger.reserved', fields);
       return result.ok ? { ok: true, reused: result.reused } : { ok: false, code: result.code };
@@ -269,10 +273,14 @@ export function createFirestoreLedger(db: Firestore, options: FirestoreLedgerOpt
 /**
  * Claude の結果で予約を閉じる: 成功 → 実費（costMicroUsd を円に）、送信後の失敗・タイムアウト → 最悪値、送信前の失敗 → 戻す
  */
-export async function closeClaudeReservation(ledger: Ledger, key: { runId: string; callKey: string }, result: ClaudeResult<unknown>, params: PresentCostParams): Promise<void> {
+export async function closeClaudeReservation(
+  ledger: Ledger, key: { runId: string; callKey: string }, result: ClaudeResult<unknown>, toJpy: PresentCostParams | ((costMicroUsd: number) => number),
+): Promise<void> {
+  // 円換算は params（本物）か関数（worker の PresentPricing.claudeActualJpy。mock は 0 / テストの円）。閉じ方の実装はここ 1 か所（task.ts callClaude もここを通る）
+  const convert = typeof toJpy === 'function' ? toJpy : (micro: number) => microUsdToJpy(micro, toJpy);
   if (result.ok) {
     // 実費が不正（数でない・負）なら最悪値（settle が数でない値を最悪値にする）
-    const jpy = Number.isFinite(result.costMicroUsd) && result.costMicroUsd >= 0 ? microUsdToJpy(result.costMicroUsd, params) : Number.NaN;
+    const jpy = Number.isFinite(result.costMicroUsd) && result.costMicroUsd >= 0 ? convert(result.costMicroUsd) : Number.NaN;
     return ledger.settle({ ...key, actualJpy: jpy });
   }
   if (result.sent) return ledger.chargeWorst(key);

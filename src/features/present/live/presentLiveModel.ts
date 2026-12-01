@@ -180,6 +180,57 @@ export function retryTargetFor(run: Pick<PresentRunDoc, 'state' | 'stage'>): Pre
 }
 
 // ---------------------------------------------------------------------------
+// 止まった段（AC20。worker の timeout / OOM / タスク未配達で generating のまま残った段）
+// サーバは lease を過ぎた段を retry の中の expireStale で failed にしてから積み直す。画面は lease を過ぎたら「もう一度」を出す
+// （追加の読み取りはしない。購読済みの run / 案の leaseUntil を時計で見直すだけ）
+// ---------------------------------------------------------------------------
+
+/** 端末とサーバの時計のずれの余裕（早すぎると expireStale が切らず bad-state になる） */
+export const STALL_GRACE_MS = 30_000;
+/** 止まったかを見直す間隔（LivePresentPage の時計） */
+export const STALL_TICK_MS = 10_000;
+
+const LIVE_VARIANT_STATUS: ReadonlySet<string> = new Set(['queued', 'generating', 'checking']);
+const leaseOver = (lease: unknown, now: number): boolean => typeof lease === 'number' && lease > 0 && lease + STALL_GRACE_MS < now;
+
+/**
+ * lease を過ぎて止まった段の「もう一度」の対象（無ければ null）。
+ * - brief: run が generating・stage brief で leaseUntil を過ぎた
+ * - variants: stage variants で、作成中（queued / generating / checking）の案の leaseUntil を過ぎた
+ * - analyze: insightsStatus pending で analyzeLeaseUntil を過ぎた（契約の型に無いので、あれば見る）
+ */
+export function stalledTarget(
+  run: (Pick<PresentRunDoc, 'state' | 'stage' | 'leaseUntil' | 'insightsStatus'> & { analyzeLeaseUntil?: number | null }) | null,
+  variants: Pick<PresentVariantDoc, 'status' | 'leaseUntil'>[],
+  now: number,
+): PresentRetryTarget | null {
+  if (!run || run.state === 'deleting') return null;
+  if (run.state === 'generating' && run.stage === 'brief' && leaseOver(run.leaseUntil, now)) return 'brief';
+  if (run.stage === 'variants' && variants.some((v) => LIVE_VARIANT_STATUS.has(v.status) && leaseOver(v.leaseUntil, now))) return 'variants';
+  if (run.insightsStatus === 'pending' && leaseOver(run.analyzeLeaseUntil, now)) return 'analyze';
+  return null;
+}
+
+/**
+ * retry の応答に、積めなかった案ごとの失敗が入っていれば取り出す（契約が変わっても落ちないように形で見る）。
+ * 配列の要素が { index: 0|1|2, code: PresentErrorCode } のものだけ
+ */
+export function retryFailuresFrom(out: unknown): { index: PresentVariantIndex; code: PresentErrorCode }[] {
+  if (typeof out !== 'object' || out === null) return [];
+  const found: { index: PresentVariantIndex; code: PresentErrorCode }[] = [];
+  for (const v of Object.values(out as Record<string, unknown>)) {
+    if (!Array.isArray(v)) continue;
+    for (const e of v) {
+      if (typeof e !== 'object' || e === null) continue;
+      const { index, code, errorCode } = e as { index?: unknown; code?: unknown; errorCode?: unknown };
+      const c = isPresentErrorCode(code) ? code : isPresentErrorCode(errorCode) ? errorCode : null;
+      if (c && (PRESENT_VARIANT_INDEXES as readonly unknown[]).includes(index)) found.push({ index: index as PresentVariantIndex, code: c });
+    }
+  }
+  return found;
+}
+
+// ---------------------------------------------------------------------------
 // URL（AC13。形が違えば送らない）
 // ---------------------------------------------------------------------------
 

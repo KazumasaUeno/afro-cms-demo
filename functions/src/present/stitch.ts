@@ -294,6 +294,8 @@ export function createStitchGenerator(deps: StitchGeneratorDeps): StitchGenerato
       }
       if (!r.ok) throw new StitchStop(r.code, null, 'reserve');
       units++;
+      // 予約が通ったら、この呼び出しは外へ出たものとして数える（create_project・list_screens・get_screen も。後で失敗しても戻さない。SEC-LOW3）
+      sent = true;
       return parseToolResult(await rpc('tools/call', { name, arguments: args }, step));
     }
 
@@ -328,14 +330,10 @@ export function createStitchGenerator(deps: StitchGeneratorDeps): StitchGenerato
       if (input.brief.device === 'mobile') args.deviceType = 'MOBILE';
       let screen: Screen | null = null;
       try {
-        sent = true;
         screen = screenFromGenerate(await tool('generate_screen_from_text', args, 'generate'));
       } catch (e) {
-        // 予約の拒否・予算切れ・HTTP の失敗はそのまま。接続切れ・形の崩れは回収へ（K-4: 再試行しない）
-        if (!(e instanceof StitchStop) || e.step === 'reserve' || e.code === 'ai-timeout' || e.httpStatus !== null) {
-          if (e instanceof StitchStop && e.step === 'reserve') sent = false;
-          throw e;
-        }
+        // 予約の拒否・予算切れ・HTTP の失敗はそのまま（sent は tool() が決める: 先の create_project が出ていれば true のまま）。接続切れ・形の崩れは回収へ（K-4: 再試行しない）
+        if (!(e instanceof StitchStop) || e.step === 'reserve' || e.code === 'ai-timeout' || e.httpStatus !== null) throw e;
       }
       let screenId = screenIdOf(screen);
       while (!screenId) {

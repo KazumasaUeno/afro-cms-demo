@@ -197,8 +197,8 @@ export function LiveShell() {
     return <Navigate to={next === '/' ? '/login' : `/login?next=${encodeURIComponent(next)}`} replace />;
   }
   const { session } = state;
-  // 営業プレゼンモードは demo と同じく全画面（枠・メニューを出さない。案件の購読も要らない）。役割の確認は LiveApp の RoleRoute
-  if (pathname === '/present') {
+  // 営業プレゼンモード（/present と /present/live 等の配下）は demo と同じく全画面（枠・メニューを出さない。案件の購読も要らない）。役割の確認は LiveApp の RoleRoute
+  if (pathname === '/present' || pathname.startsWith('/present/')) {
     return (
       <LiveSessionContext.Provider value={session}>
         <Suspense fallback={<RouteLoader label="営業プレゼンモード" />}>

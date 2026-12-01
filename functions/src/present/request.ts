@@ -111,13 +111,18 @@ export function handleStartPresentRun(req: { auth?: AuthLike | null; data: unkno
     const runId = presentRunIdFor(uid, input.requestId);
     const ref = runRef(db, runId);
     const existing = (await ref.get()).data() as RunData | undefined;
-    if (existing) return { runId, state: existing.state ?? 'fetched', created: false };
+    if (existing) return { runId, state: existing.state ?? 'hearing', created: false };
     await sweep(deps, uid);
+    // 月・日・時の鍵はすべて t0（開始を受け付けた時刻）から作る（月をまたいでも同じ月の文書へ。CR-Minor）
     const t0 = now();
     const hourKey = presentHourKey(t0, uid);
     const usageRef = db.doc(presentUsagePath(presentMonthKey(t0)));
     const startsOf = (u: Record<string, unknown> | undefined) => num((u?.startsByUidHour as Record<string, unknown> | undefined)?.[hourKey]);
-    if (startsOf((await usageRef.get()).data()) >= PRESENT_CAPS.startsPerHour) throw presentError('rate-limited');
+    // 回数制限は「開始の試み」を数える: サイト取得の前に数える（取得の失敗・URL の拒否も 1 回。外部への取得を回数で止める。SEC-LOW2）
+    await db.runTransaction(async (tx) => {
+      if (startsOf((await tx.get(usageRef)).data()) >= PRESENT_CAPS.startsPerHour) throw presentError('rate-limited');
+      tx.set(usageRef, { startsByUidHour: { [hourKey]: FieldValue.increment(1) } }, { merge: true });
+    });
     let snap = null;
     if (input.url !== null) {
       const r = await deps.site(cfg.mode).snapshot(input.url);
@@ -128,11 +133,12 @@ export function handleStartPresentRun(req: { auth?: AuthLike | null; data: unkno
     const t = now();
     const expireAt = Timestamp.fromMillis(t + cfg.ttlHours * 3_600_000);
     const created = await db.runTransaction(async (tx) => {
-      const [runSnap, uSnap] = await Promise.all([tx.get(ref), tx.get(usageRef)]);
+      const runSnap = await tx.get(ref);
       if (runSnap.exists) return false;
-      if (startsOf(uSnap.data()) >= PRESENT_CAPS.startsPerHour) throw presentError('rate-limited');
+      // state は作った時点で hearing（サイト取得は開始の中で同期に済んでいる。契約 fetched|hearing のうち hearing だけを書く＝画面の mock と同じ。
+      // submit は古い文書のため fetched も受け付ける）
       const run = {
-        by: uid, requestId: input.requestId, createdAt: t, expireAt, state: 'fetched', stage: 'analyze', gen: 0, errorCode: null,
+        by: uid, requestId: input.requestId, createdAt: t, expireAt, state: 'hearing', stage: 'analyze', gen: 0, errorCode: null,
         targetHost: snap?.finalHost ?? null, outline: snap?.outline ?? null, insights: snap ? null : [], insightsStatus: snap ? 'pending' : 'ok',
         answers: null, brief: null, spentJpy: 0, reservedJpy: 0, execToken: null, leaseUntil: null,
         analyzeGen: 0, analyzeToken: null, analyzeLeaseUntil: snap ? t + PRESENT_LEASE_MS.analyze : null,
@@ -142,13 +148,13 @@ export function handleStartPresentRun(req: { auth?: AuthLike | null; data: unkno
         chunkUtf8(snap.beforeHtml).forEach((html, n) =>
           tx.set(ref.collection(PRESENT_COLLECTIONS.parts).doc(n === 0 ? PRESENT_BEFORE_PART_ID : `${PRESENT_BEFORE_PART_ID}-${n}`), { by: uid, expireAt, html }));
       }
-      const day = new Date(t + 9 * 3_600_000).toISOString().slice(8, 10);
-      tx.set(usageRef, { runs: FieldValue.increment(1), byDay: { [day]: FieldValue.increment(1) }, startsByUidHour: { [hourKey]: FieldValue.increment(1) } }, { merge: true });
+      const day = new Date(t0 + 9 * 3_600_000).toISOString().slice(8, 10);
+      tx.set(usageRef, { runs: FieldValue.increment(1), byDay: { [day]: FieldValue.increment(1) } }, { merge: true });
       return true;
     });
     if (!created) {
       const again = (await ref.get()).data() as RunData | undefined;
-      return { runId, state: again?.state ?? 'fetched', created: false };
+      return { runId, state: again?.state ?? 'hearing', created: false };
     }
     if (snap) {
       try {
@@ -159,7 +165,7 @@ export function handleStartPresentRun(req: { auth?: AuthLike | null; data: unkno
       }
     }
     log.info('present.start', { event: 'present.start', runId, uid, mode: cfg.mode, url: input.url !== null, durationMs: now() - t0 });
-    return { runId, state: 'fetched', created: true };
+    return { runId, state: 'hearing', created: true };
   });
 }
 
@@ -217,7 +223,8 @@ export function handleRetryPresentStage(req: { auth?: AuthLike | null; data: unk
     const first = (await ref.get()).data() as RunData | undefined;
     if (!first || first.by !== uid) throw presentError('not-found');
     if (first.state === 'deleting') throw presentError('deleting');
-    await expireStale(db, deps.ledger, input.runId, now(), log);
+    // 止まった段（lease 切れ）を先に failed（lease-expired）へ。画面は leaseUntil / analyzeLeaseUntil を過ぎたらこの retry を呼ぶ（CR-Blocker）
+    const expired = await expireStale(db, deps.ledger, input.runId, now(), log);
     const vrefs = ([0, 1, 2] as const).map((i) => variantRef(db, input.runId, i));
     const plan = await db.runTransaction(async (tx) => {
       const [runSnap, ...vSnaps] = await Promise.all([tx.get(ref), ...vrefs.map((r) => tx.get(r))]);
@@ -240,7 +247,11 @@ export function handleRetryPresentStage(req: { auth?: AuthLike | null; data: unk
       }
       if (run.stage !== 'variants' || !run.brief) throw presentError('bad-state');
       const failed = vSnaps.map((s, i) => ({ s, i: i as PresentVariantIndex, v: s.data() as VariantData | undefined })).filter((x) => x.v?.status === 'failed');
-      if (failed.length === 0) throw presentError('bad-state');
+      if (failed.length === 0) {
+        // lease 切れの案が checking（画像はできている）だった ⇒ ready（チェック失敗）で回復済み。作り直すものは無いが成功として返す
+        if (expired.some((k) => /:v\d+:\d+$/.test(k))) return { kind: 'variants' as const, gen: num(run.gen), g: 0, requestId, variants: [] as PresentVariantIndex[], attempts: [] as number[] };
+        throw presentError('bad-state');
+      }
       for (const f of failed) {
         tx.update(f.s.ref, { ...ownerFields(run), status: 'queued', attempt: num(f.v?.attempt) + 1, errorCode: null, execToken: null, leaseUntil: t + PRESENT_LEASE_MS.variant, html: null, checkStatus: 'pending', check: null, screenshot: null });
       }
@@ -260,11 +271,21 @@ export function handleRetryPresentStage(req: { auth?: AuthLike | null; data: unk
         throw presentError('unavailable');
       }
     } else {
+      // 積めた案だけを返す。積めなかった案は enqueueVariant が failed（unavailable）にする。1 つも積めなければ成功と言わない（CR-Minor）
+      const queued: PresentVariantIndex[] = [];
+      const notQueued: PresentVariantIndex[] = [];
       for (const [k, i] of plan.variants.entries()) {
-        await enqueueVariant(deps, { kind: 'variant', runId: input.runId, requestId: plan.requestId, gen: plan.gen, index: i, attempt: plan.attempts[k] });
+        const ok = await enqueueVariant(deps, { kind: 'variant', runId: input.runId, requestId: plan.requestId, gen: plan.gen, index: i, attempt: plan.attempts[k] });
+        (ok ? queued : notQueued).push(i);
       }
+      if (plan.variants.length > 0 && queued.length === 0) {
+        log.error('present.retry.unavailable', { event: 'present.retry', runId: input.runId, target: input.target, notQueued });
+        throw presentError('unavailable');
+      }
+      log.info('present.retry', { event: 'present.retry', runId: input.runId, target: input.target, variants: queued, notQueued, expired: expired.length });
+      return { runId: input.runId, gen: plan.gen, variants: queued };
     }
-    log.info('present.retry', { event: 'present.retry', runId: input.runId, target: input.target, variants: plan.variants });
+    log.info('present.retry', { event: 'present.retry', runId: input.runId, target: input.target, variants: plan.variants, expired: expired.length });
     return { runId: input.runId, gen: plan.gen, variants: plan.variants };
   });
 }

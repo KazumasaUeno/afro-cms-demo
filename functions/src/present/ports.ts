@@ -88,7 +88,7 @@ export interface StitchScreen {
 
 export type StitchResult =
   | { ok: true; screen: StitchScreen; units: number; durationMs: number }
-  | { ok: false; code: 'stitch-failed' | 'ai-timeout' | 'cap-stitch-month' | 'cap-run' | 'cap-month' | 'deleting' | 'not-found'; sent: boolean; httpStatus: number | null; units: number; durationMs: number };
+  | { ok: false; code: 'stitch-failed' | 'ai-timeout' | 'cap-stitch-month' | 'cap-run' | 'cap-month' | 'deleting' | 'not-found' | 'bad-state'; sent: boolean; httpStatus: number | null; units: number; durationMs: number };
 
 export interface StitchGenerator {
   /**
@@ -114,7 +114,8 @@ export interface ReserveRequest {
   nowMs: number;
 }
 
-export type ReserveRefusal = 'cap-run' | 'cap-month' | 'cap-stitch-month' | 'not-found' | 'deleting';
+/** bad-state = 同じ callKey の予約が既に閉じている（settled / charged。もう一度呼ぶと二重の支出） */
+export type ReserveRefusal = 'cap-run' | 'cap-month' | 'cap-stitch-month' | 'not-found' | 'deleting' | 'bad-state';
 export type ReserveResult = { ok: true; reused: boolean } | { ok: false; code: ReserveRefusal };
 
 export interface Ledger {

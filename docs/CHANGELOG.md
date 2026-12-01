@@ -1038,3 +1038,12 @@
 - live: 管理者画面に「営業プレゼンモード」を追加（2026-12-01 ユーザー指示「管理者画面にプレゼンボタンを追加して、内容も一旦一緒で」）。PC はレールの一番下（アカウントの上）の「プレゼン」、スマホ・タブレットはメニュー（ドロワー）下の「営業プレゼンモード」から `/present` を全画面で開く（admin だけ。開発者・お客様には出さない）。スライド 7 枚の内容は demo と同じ（初期化した直後の demo と同じ見本データ。live の案件データは読まず、ブラウザにも保存しない）
 - live では次を出さない: 「プチ要件定義」（live に画面が無い）、最後のスライドの「デモを触る」（live の管理画面＝実案件へ移ってしまうため）と「デモデータを初期化」
 - demo: 見た目・動きは変更なし（管理者のメニュー下のボタンを共通部品 `ShellParts.AdminFooter` へ移しただけ）
+- live: **ライブ営業プレゼン**（`docs/design/PRESENT_LIVE_PLAN.md`。本番は未リリース・未デプロイ）。管理者がその場でお客様の URL を入れ、ヒアリングに答えると、AI が 3 案のデザインを作って Before / After で見せる
+  - callable: `startPresentRun`（同じ requestId は同じ run・課金 1 回。開始の試みを 1 時間あたりで数えてからサイトを取得）／ `submitPresentHearing` ／ `retryPresentStage`（先に lease 切れの段を `lease-expired` で失敗にしてから作り直す。積めなかった案は返さず、1 つも積めなければ `unavailable`）／ `deletePresentRun`。すべて admin だけ
+  - worker: `presentRunTask`（Cloud Tasks。analyze / brief / 案 1〜3 を 1 タスクずつ。実行権 execToken と lease で二重実行を捨てる）
+  - コレクション: `presentRuns`（子 `presentParts` / `presentVariants` / `presentBlobs` / `presentReservations`）と `presentUsage/{yyyymm}`（数値だけ）。書くのは Functions だけ。`expireAt` の TTL で消える
+  - 設定: `PRESENT_AI_MODE`（off / mock / on。未設定は off）・`PRESENT_RUN_TTL_HOURS`（1〜72）・費用の params `PRESENT_JPY_PER_USD` / `PRESENT_STITCH_JPY_PER_SCREEN`（既定値なし。無ければ AI を呼ばない）。on は Secret `ANTHROPIC_API_KEY` / `STITCH_API_KEY`
+  - 費用: AI を呼ぶ前に台帳で予約し、run ¥1,000・月 ¥10,000・月の Stitch 単位の上限を超えるなら呼ばない。閉じた予約（精算・計上済み）は使い回さない
+  - deploy の関門: on は params・TTL 時間・法務の行「AI-SCOPE: present」・Secret の有効な版・TTL policy 5 件 ACTIVE を確認できなければ出さない（gcloud が無い・失敗も止める）
+  - 表示は画像だけ（計画 §15）: 案は Stitch のスクリーンショット、Before はサーバーで画像を埋め込んだもの（アプリの CSP は緩めない）
+  - mock モード: 外部へ送らない架空のサイトと 3 案（費用 0。12-08 の予備）

@@ -3,7 +3,7 @@
  * - callable の名前: startPresentRun / submitPresentHearing / retryPresentStage / deletePresentRun（PRESENT_LIVE_PLAN §8 U5）
  * - 読み取り（Rules: owner の管理者だけ。§7）: presentRuns/{id}・presentVariants・presentParts（Before の塊）・presentBlobs（画像の塊）・presentUsage/{yyyymm}
  * - 「最近のライブ提案」: by==uid orderBy createdAt desc limit 5（複合 index は U5 の firestore.indexes.json）
- * [ASSUMPTION U6→U5] 塊の中身のフィールド名: presentParts/{before|before-n}.html（文字列）、presentBlobs/{i}-{n}.data（Bytes）。違えば下の PART_FIELD / BLOB_FIELD を直す
+ * 塊の中身のフィールド名（U5 と突き合わせ済み: functions/src/present/request.ts の parts への tx.set { html }・task.ts の presentBlobPath への tx.set { data }）: presentParts/{before|before-n}.html（文字列）、presentBlobs/{i}-{n}.data（Bytes）
  * 接続先は aiDraftPort.ts と同じ（エミュレータは 127.0.0.1:5001）。src/live/firebase を読むので live のビルド（遅延読み込みのルート）からだけ使う
  */
 import { collection, doc, getDoc, getDocs, limit, onSnapshot, orderBy, query, where } from 'firebase/firestore';
@@ -50,7 +50,7 @@ function ms(v: unknown): number {
 const msOrNull = (v: unknown): number | null => (v === null || v === undefined ? null : ms(v));
 
 function toRun(id: string, d: Record<string, unknown>): PresentRunView {
-  return { ...(d as unknown as PresentRunView), id, createdAt: ms(d.createdAt), expireAt: ms(d.expireAt), leaseUntil: msOrNull(d.leaseUntil) };
+  return { ...(d as unknown as PresentRunView), id, createdAt: ms(d.createdAt), expireAt: ms(d.expireAt), leaseUntil: msOrNull(d.leaseUntil), ...(d.analyzeLeaseUntil !== undefined ? { analyzeLeaseUntil: msOrNull(d.analyzeLeaseUntil) } : {}) };
 }
 
 function toVariant(d: Record<string, unknown>): PresentVariantDoc {

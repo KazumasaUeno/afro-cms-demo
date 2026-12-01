@@ -7,12 +7,12 @@ import { useLiveSession } from '@/live/session';
 import { useForceLightMode } from '@/theme/ThemeMode';
 import { tokens } from '@/theme/tokens';
 import { LANDSCAPE_PHONE } from '@/theme/media';
-import { isPresentUrlError, presentMonthKey, sniffImageMime, type PresentAnswers, type PresentRetryTarget, type PresentUsageDoc, type PresentVariantDoc, type PresentVariantIndex } from '@/shared/ai/presentContract';
+import { isPresentUrlError, presentErrorMessage, presentMonthKey, sniffImageMime, type PresentAnswers, type PresentErrorCode, type PresentRetryTarget, type PresentUsageDoc, type PresentVariantDoc, type PresentVariantIndex } from '@/shared/ai/presentContract';
 import { exportPresentPdf, PRESENT_PDF_ERROR_MESSAGE } from './pdf';
 import type { PresentLivePort, PresentRunView } from './presentPort';
 import {
   LIVE_STEP_LABEL, buildPdfInput, canCall, canGenerate, checkUrlInput, costView, hearingReady, imageBlob, initialLiveState,
-  liveReducer, newRequestId, presentErrorFrom, progressRows, recentRuns, retryTargetFor, summarizeVariants,
+  liveReducer, newRequestId, presentErrorFrom, progressRows, recentRuns, retryFailuresFrom, retryTargetFor, STALL_TICK_MS, stalledTarget, summarizeVariants,
 } from './presentLiveModel';
 import { BeforeAfterStep, ClosingStep, DesignsStep, ErrorBanner, GeneratingStep, HearingStep, IntroStep, OfflineBanner, PdfStep, UrlStep } from './LiveSteps';
 
@@ -65,6 +65,10 @@ export default function LivePresentPage() {
   const [beforeImage, setBeforeImage] = useState<{ name: string; bytes: Uint8Array } | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [pdfError, setPdfError] = useState(false);
+  /** retry で積めなかった案（応答に案ごとの失敗が入るとき。契約の文言で出す） */
+  const [retryFailures, setRetryFailures] = useState<{ index: PresentVariantIndex; code: PresentErrorCode }[]>([]);
+  /** 止まった段（lease 切れ）を見直す時計（AC20。読み取りは増やさない） */
+  const [clock, setClock] = useState(() => Date.now());
   const loadedShots = useRef(new Set<string>());
   const mainRef = useRef<HTMLElement>(null);
 
@@ -97,6 +101,15 @@ export default function LivePresentPage() {
     port.loadBefore(id).then(setBeforeHtml, () => setBeforeHtml(null));
     return () => { u1(); u2(); };
   }, [port, s.runId]);
+
+  // 止まった段の見直し（run を開いている間だけ STALL_TICK_MS ごと）
+  useEffect(() => {
+    if (!s.runId) return;
+    setClock(Date.now());
+    const t = window.setInterval(() => setClock(Date.now()), STALL_TICK_MS);
+    return () => window.clearInterval(t);
+  }, [s.runId]);
+  useEffect(() => { setRetryFailures([]); }, [s.runId]);
 
   // 月の使用量（AC11）
   useEffect(() => {
@@ -138,6 +151,7 @@ export default function LivePresentPage() {
 
   const summary = useMemo(() => summarizeVariants(variants), [variants]);
   const rows = useMemo(() => (run ? progressRows(run, variants) : []), [run, variants]);
+  const stalled = useMemo(() => stalledTarget(run, variants, clock), [run, variants, clock]);
   const cost = costView(run, usage);
   const callable = canCall(online, s.busy);
   const generatable = canGenerate(online, s.busy, s.capped);
@@ -174,10 +188,18 @@ export default function LivePresentPage() {
     const runId = s.runId;
     void act(() => port.submitHearing({ runId, answers: ok }));
   };
-  const retry = (target: PresentRetryTarget) => {
+  /**
+   * 作り直す（AC14・AC20）。stalled は lease 切れの段から押したとき: サーバの expireStale が先に切るので、
+   * 時計のずれ等で切れなかった（bad-state）ときはエラーを出さない（購読の更新を待つ）
+   */
+  const retry = (target: PresentRetryTarget, stalledRetry = false) => {
     if (!port || !s.runId) return;
     const runId = s.runId;
-    void act(() => port.retry({ runId, target }));
+    setRetryFailures([]);
+    void act(() => port.retry({ runId, target }).catch((e: unknown) => {
+      if (stalledRetry && presentErrorFrom(e).code === 'bad-state') return null;
+      throw e;
+    })).then((r) => { if (r) setRetryFailures(retryFailuresFrom(r)); });
   };
   const remove = () => {
     if (!port || !s.runId) return;
@@ -217,6 +239,17 @@ export default function LivePresentPage() {
     <ErrorBanner code={run.errorCode}>{runFailed && <Button variant="contained" onClick={() => retry(runFailed)} disabled={!generatable}>もう一度</Button>}</ErrorBanner>
   ) : null;
 
+  // lease を過ぎて止まった段（AC20）。failed の表示（runError）が無いときだけ
+  const stallError = stalled && !runError ? (
+    <ErrorBanner code="lease-expired"><Button variant="contained" onClick={() => retry(stalled, true)} disabled={!generatable}>もう一度</Button></ErrorBanner>
+  ) : null;
+  const failuresError = retryFailures.length ? (
+    <ErrorBanner code={retryFailures[0].code} message={retryFailures.map((f) => `案${f.index + 1}: ${presentErrorMessage(f.code)}`).join(' / ')}>
+      <Button onClick={() => setRetryFailures([])}>閉じる</Button>
+    </ErrorBanner>
+  ) : null;
+  const stageError = (target: PresentRetryTarget[]) => error ?? (stalled && target.includes(stalled) ? stallError : null) ?? failuresError;
+
   const back = () => navigate('/present');
 
   return (
@@ -243,19 +276,19 @@ export default function LivePresentPage() {
         {s.step === 'url' && <UrlStep busy={s.busy} disabled={!callable || !port} error={error} onSubmit={(u) => start(u)} onNoUrl={() => start(null)} />}
         {s.step === 'hearing' && run && (
           <HearingStep
-            run={run} beforeHtml={beforeHtml} answers={answers} onChange={setAnswers} busy={s.busy} error={error}
+            run={run} beforeHtml={beforeHtml} answers={answers} onChange={setAnswers} busy={s.busy} error={stageError(['analyze'])}
             canSubmit={generatable && !!hearingReady(answers)} onSubmit={submit} onRetryAnalyze={() => retry('analyze')} canRetry={generatable}
           />
         )}
         {s.step === 'generating' && run && (
           <GeneratingStep
             rows={rows} cost={cost} summary={summary} canRetry={generatable} onRetryVariants={() => retry('variants')} onShow={() => dispatch({ type: 'go', step: 'designs' })}
-            error={error ?? runError}
+            error={runError ? (error ?? runError) : stageError(['brief', 'variants'])}
           />
         )}
         {s.step === 'designs' && run && (
           <>
-            {error && <Box sx={{ maxWidth: 1120, mx: 'auto', mb: 2 }}>{error}</Box>}
+            {stageError(['variants']) && <Box sx={{ maxWidth: 1120, mx: 'auto', mb: 2 }}>{stageError(['variants'])}</Box>}
             <DesignsStep
               variants={variants} directions={run.brief?.directions ?? []} shots={shotUrls} chosen={s.chosen} summary={summary} canRetry={generatable}
               onChoose={choose} onRetryVariants={() => retry('variants')} onCompare={toCompare}

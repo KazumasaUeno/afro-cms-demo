@@ -16,7 +16,7 @@ const { handleDeletePresentRun } = freq('./lib/present/delete.js');
 const { handlePresentTask, mockPricing } = freq('./lib/present/task.js');
 const { createMockClaude, createMockSiteFetcher, createMockStitch } = freq('./lib/present/mock.js');
 const { createFirestoreLedger } = freq('./lib/present/cost.js');
-const { presentMonthKey } = freq('./lib/ai/shared/presentContract.js');
+const { presentMonthKey, presentHourKey, PRESENT_LEASE_MS, PRESENT_CAPS } = freq('./lib/ai/shared/presentContract.js');
 const { parsePresentConfig, presentWorkerSecretNames } = freq('./lib/present/flags.js');
 
 if (!getApps().length) initializeApp({ projectId: PROJECT });
@@ -66,7 +66,8 @@ test('mock e2e: start → analyze → hearing → brief → 3 案 ready（画像
   const w = await world();
   const s = await w.start();
   assert.equal(s.created, true);
-  assert.equal((await run(s.runId)).state, 'fetched');
+  assert.equal(s.state, 'hearing');
+  assert.equal((await run(s.runId)).state, 'hearing', 'server writes hearing (same as the UI mock)');
   assert.equal((await db.doc(`presentRuns/${s.runId}/presentParts/before`).get()).data().by, w.uid);
   await w.drain();
   assert.equal((await run(s.runId)).insightsStatus, 'ok');
@@ -171,4 +172,87 @@ test('lease 切れ: retry の前に failed（lease-expired）にして予約を�
   assert.equal(r.state, 'generating');
   assert.equal(r.gen, 2);
   assert.ok(w.logs.some(([l, m]) => l === 'warn' && m === 'present.lease.expired'));
+});
+
+const usageOf = async (w, ms = w.deps.now()) => (await db.doc(`presentUsage/${presentMonthKey(ms)}`).get()).data();
+
+test('回数制限: サイト取得の前に試みを数える（取得の失敗も 1 回）・上限なら取得しない（SEC-LOW2）', async () => {
+  const w = await world();
+  let fetches = 0;
+  w.deps.site = () => ({ snapshot: async () => { fetches++; return { ok: false, code: 'url-unreachable', elapsedMs: 1 }; } });
+  await assert.rejects(w.start(w.uid, { requestId: 'req-fail-0001' }), code('url-unreachable'));
+  const hk = presentHourKey(w.deps.now(), w.uid);
+  const u = await usageOf(w);
+  assert.equal(u.startsByUidHour[hk], 1);
+  assert.equal(u.runs, undefined, 'run は作っていない');
+  await db.doc(`presentUsage/${presentMonthKey(w.deps.now())}`).set({ startsByUidHour: { [hk]: PRESENT_CAPS.startsPerHour } }, { merge: true });
+  await assert.rejects(w.start(w.uid, { requestId: 'req-fail-0002' }), code('rate-limited'));
+  assert.equal(fetches, 1, '上限なら外へ取りに行かない');
+});
+
+test('月・日の鍵はどちらも開始の時刻 t0（取得中に JST の月をまたいでも同じ月・同じ日）', async () => {
+  const w = await world();
+  const d = new Date(w.deps.now() + 9 * 3_600_000);
+  const nextMonthJst = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1) - 9 * 3_600_000;
+  w.advance(nextMonthJst - 1_000 - w.deps.now());
+  const t0 = w.deps.now();
+  await db.doc(`presentUsage/${presentMonthKey(t0)}`).delete();
+  const real = w.deps.site('mock');
+  w.deps.site = () => ({ snapshot: async (u) => { w.advance(5_000); return real.snapshot(u); } });
+  const s = await w.start();
+  assert.equal(s.created, true);
+  const u = await usageOf(w, t0);
+  const day = new Date(t0 + 9 * 3_600_000).toISOString().slice(8, 10);
+  assert.equal(u.runs, 1);
+  assert.deepEqual(u.byDay, { [day]: 1 });
+  assert.equal(u.startsByUidHour[presentHourKey(t0, w.uid)], 1);
+});
+
+test('止まった案（タスクが届かず lease 切れ）: retry(variants) が先に lease-expired にしてから積み直す', async () => {
+  const w = await world();
+  const s = await w.start();
+  await w.drain();
+  await w.submit(s.runId);
+  await handlePresentTask(w.queue.shift(), w.tdeps); // brief → 3 案 queued
+  assert.equal(w.queue.length, 3);
+  w.queue.length = 0; // 案のタスクが届かなかった
+  const vs0 = await variants(s.runId);
+  assert.ok(vs0.every((v) => typeof v.leaseUntil === 'number' && v.leaseUntil > w.deps.now()), 'variant.leaseUntil は epoch ms');
+  await assert.rejects(w.retry(s.runId, 'variants'), code('bad-state'), 'lease 内は作り直さない');
+  w.advance(PRESENT_LEASE_MS.variant + 1);
+  const r = await w.retry(s.runId, 'variants');
+  assert.deepEqual(r.variants, [0, 1, 2]);
+  assert.deepEqual(w.queue.map((q) => [q.index, q.attempt]), [[0, 1], [1, 1], [2, 1]]);
+  assert.equal(w.logs.filter(([l, m]) => l === 'warn' && m === 'present.lease.expired').length, 3);
+  await w.drain();
+  assert.equal((await run(s.runId)).state, 'ready');
+});
+
+test('止まった案が checking（画像はできている）: retry(variants) は ready（チェック失敗）で回復し、積まずに成功を返す', async () => {
+  const w = await world();
+  const s = await w.start();
+  await w.drain();
+  await w.submit(s.runId);
+  await w.drain();
+  await db.doc(`presentRuns/${s.runId}/presentVariants/0`).update({ status: 'checking', checkStatus: 'pending', execToken: 'tok-stuck', leaseUntil: w.deps.now() - 1 });
+  await db.doc(`presentRuns/${s.runId}`).update({ state: 'generating' });
+  const r = await w.retry(s.runId, 'variants');
+  assert.deepEqual(r.variants, []);
+  assert.equal(w.queue.length, 0);
+  const v0 = (await variants(s.runId))[0];
+  assert.deepEqual([v0.status, v0.checkStatus, v0.leaseUntil], ['ready', 'failed', null]);
+  assert.equal((await run(s.runId)).state, 'ready');
+});
+
+test('retry(variants): 積めなかった案は failed（unavailable）・1 つも積めなければ unavailable（成功と言わない）', async () => {
+  const w = await world({ fail: { stitch: [1] } });
+  const s = await w.start();
+  await w.drain();
+  await w.submit(s.runId);
+  await w.drain();
+  w.deps.tasks = { enqueue: async () => { throw new Error('queue down'); } };
+  await assert.rejects(w.retry(s.runId, 'variants'), code('unavailable'));
+  const vs = await variants(s.runId);
+  assert.deepEqual([vs[1].status, vs[1].errorCode, vs[1].attempt], ['failed', 'unavailable', 1]);
+  assert.equal((await run(s.runId)).state, 'ready');
 });

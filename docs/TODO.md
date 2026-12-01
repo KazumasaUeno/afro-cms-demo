@@ -86,6 +86,7 @@
 
 ## 既知の制限（live）
 
+- [ ] **ライブ営業プレゼン: `PRESENT_AI_MODE=off` のときは `deletePresentRun` も `feature-disabled` を返す**（`functions/src/present/request.ts` presentGate・`delete.ts`）: off に戻した後は画面から run を消せず、`expireAt` の TTL（`PRESENT_RUN_TTL_HOURS`）だけが後片付けになる（sweep も start の中でしか回らないため off では動かない）。TTL policy 5 件が ACTIVE であることは on の deploy 関門が確かめるが、mock だけで運用した環境では未確認のことがある。off でも削除だけ通すかは lead-architect / security-engineer が判断する
 - [ ] **ライブ営業プレゼン: TTL が sweep より先に open の予約を消すと月の上限を過大計上する**（Plan Review R2 data-backend-architect LOW (b)・`docs/design/PRESENT_LIVE_PLAN.md` §4・§14）: `presentReservations` の TTL（`expireAt`）で open の予約が消えると、`presentUsage/{yyyymm}.reservedJpy` に積んだ分を戻す手がかりが無くなる。上限に早く達する側（安全側）で、費用が上限を超えることはない。月をまたげば戻る。直すなら予約の `expireAt` を run より長くする・sweep を run の期限の前に回す等（data-backend-architect）
 - プロジェクトの一覧は更新の新しい順に最大 500 件（`src/live/repositories.tsx` の `LIST_LIMIT`）。超えると古い案件が一覧に出ない。件数が近づいたらページングを入れる
 - 開発者の一覧の並び（`memberUids` array-contains ＋ `updatedAt` desc）は `firestore.indexes.json` の複合 Index が要る（定義済み。エミュレータは Index を要求しないため、本番で `firestore:indexes` を先にデプロイして確かめる）

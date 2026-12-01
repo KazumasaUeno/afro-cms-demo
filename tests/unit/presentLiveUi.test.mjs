@@ -8,6 +8,7 @@ import {
   initialLiveState, liveReducer, stepForRunState, canCall, canGenerate, presentErrorFrom, retryTargetFor, checkUrlInput, newRequestId,
   setChoices, setFreeText, choiceLabels, hearingReady, missingRequired, questionsOf, progressRows, summarizeVariants, costView, recentRuns,
   FRAME_CSP, FRAME_SANDBOX, frameSrcDoc, frameAttrs, imageBlob, buildPdfInput, LIVE_TEXT,
+  stalledTarget, retryFailuresFrom, STALL_GRACE_MS, STALL_TICK_MS,
 } from '../../src/features/present/live/presentLiveModel.ts';
 import { createMockPresentPort } from '../../src/features/present/live/mockPresentPort.ts';
 import { PRESENT_QUESTIONS, isPresentId, presentErrorMessage } from '../../src/shared/ai/presentContract.ts';
@@ -112,6 +113,46 @@ test('retry の対象（AC14・AC20）', () => {
   assert.equal(retryTargetFor({ state: 'failed', stage: 'analyze' }), 'analyze');
   assert.equal(retryTargetFor({ state: 'failed', stage: 'fetch' }), null);
   assert.equal(retryTargetFor({ state: 'ready', stage: 'variants' }), null);
+});
+
+test('止まった段（lease 切れ。AC20）: 余裕を過ぎたら「もう一度」の対象', () => {
+  const now = 1_000_000_000;
+  const past = now - STALL_GRACE_MS - 1;
+  const near = now - STALL_GRACE_MS + 1;
+  const run = (o) => ({ state: 'generating', stage: 'brief', leaseUntil: null, insightsStatus: 'ok', ...o });
+  assert.equal(stalledTarget(run({ leaseUntil: past }), [], now), 'brief');
+  assert.equal(stalledTarget(run({ leaseUntil: near }), [], now), null, '時計のずれの余裕の内側は出さない');
+  assert.equal(stalledTarget(run({ leaseUntil: now + 60_000 }), [], now), null);
+  assert.equal(stalledTarget(run({ leaseUntil: null }), [], now), null, 'lease が無い（見本の通信口）は止まった扱いにしない');
+  assert.equal(stalledTarget(run({ state: 'failed', leaseUntil: past }), [], now), null, 'failed は retryTargetFor の担当');
+  const vr = run({ stage: 'variants', leaseUntil: null });
+  for (const status of ['queued', 'generating', 'checking']) {
+    assert.equal(stalledTarget(vr, [{ status: 'ready', leaseUntil: null }, { status, leaseUntil: past }], now), 'variants', status);
+  }
+  assert.equal(stalledTarget(vr, [{ status: 'generating', leaseUntil: near }], now), null);
+  assert.equal(stalledTarget(vr, [{ status: 'failed', leaseUntil: past }, { status: 'ready', leaseUntil: past }], now), null, '終わった案の古い lease は見ない');
+  assert.equal(stalledTarget(run({ state: 'hearing', stage: 'analyze', insightsStatus: 'pending', analyzeLeaseUntil: past }), [], now), 'analyze');
+  assert.equal(stalledTarget(run({ state: 'hearing', stage: 'analyze', insightsStatus: 'pending' }), [], now), null, 'analyzeLeaseUntil が無ければ出さない');
+  assert.equal(stalledTarget(run({ state: 'deleting', leaseUntil: past }), [], now), null);
+  assert.equal(stalledTarget(null, [], now), null);
+  assert.ok(STALL_TICK_MS <= 10_000);
+});
+
+test('止まった段の配線: 時計で見直し、retry は bad-state を黙る・案ごとの失敗を契約の文言で出す', () => {
+  const src = read('src/features/present/live/LivePresentPage.tsx');
+  assert.match(src, /setInterval\(\(\) => setClock\(Date\.now\(\)\), STALL_TICK_MS\)/);
+  assert.match(src, /stalledTarget\(run, variants, clock\)/);
+  assert.match(src, /stalledRetry && presentErrorFrom\(e\)\.code === 'bad-state'/);
+  assert.match(src, /retry\(stalled, true\)/);
+  assert.deepEqual(retryFailuresFrom({ runId: 'r', gen: 1, variants: [0] }), []);
+  assert.deepEqual(retryFailuresFrom({ runId: 'r', gen: 1, variants: [0], failed: [{ index: 2, code: 'unavailable' }, { index: 5, code: 'unavailable' }, { index: 1, code: 'boom' }] }), [{ index: 2, code: 'unavailable' }]);
+  assert.deepEqual(retryFailuresFrom({ results: [{ index: 1, ok: false, errorCode: 'stitch-failed' }] }), [{ index: 1, code: 'stitch-failed' }]);
+  assert.deepEqual(retryFailuresFrom(null), []);
+});
+
+test('LiveShell: /present 配下（/present/live）は枠なしの全画面', () => {
+  const shell = read('src/live/LiveShell.tsx');
+  assert.match(shell, /if \(pathname === '\/present' \|\| pathname\.startsWith\('\/present\/'\)\)/);
 });
 
 test('URL の事前検査と requestId', () => {

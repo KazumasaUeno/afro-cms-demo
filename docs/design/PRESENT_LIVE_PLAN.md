@@ -50,7 +50,7 @@
 Normal flow
 - AC1 Admin opens `/present` → intro slides (existing Title/Flow look) → "ライブ提案を始める". Enters target page URL (http/https). Site fetch has overall deadline 15 s (page + CSS in parallel); "現在のページ" (sanitized Before) + title/headings shown within 20 s of submit (incl. write + snapshot).
 - AC2 Hearing = fixed 5 requirement Qs + 5 design Qs (§6), chips + optional free text (≤300 chars). Claude analysis ("今のページの気づき" 3–5 bullets) appears when ready (non-blocking).
-- AC3 Submit hearing → Claude brief → 3 variant tasks in parallel (each: Stitch screen + download + Claude check) → 3 cards (screenshot image; "操作して見る" opens sandboxed live HTML). Per-stage progress (要件整理 / 案1 / 案2 / 案3 / AIチェック). Target p90 ≤ 4 min end-to-end [TARGET].
+- AC3 Submit hearing → Claude brief → 3 variant tasks in parallel (each: Stitch screen + download + Claude check) → 3 cards (screenshot image; "大きく見る" enlarges the image — images only per §15, no live HTML). Per-stage progress (要件整理 / 案1 / 案2 / 案3 / AIチェック). Target p90 ≤ 4 min end-to-end [TARGET].
 - AC4 Claude check per variant (要件の反映 ○/△, 気になる点, 入力に無い数字・連絡先). Check failure does not hide the design.
 - AC5 Before/After: choose 1 of 3 → side-by-side (demo BeforeAfter look).
 - AC6 "PDFをダウンロード" → one PDF (A4 landscape): 表紙 / ヒアリング要約 / 今のページの気づき / 3案 / Before-After / AIチェック / 次の一歩（4か月ごとの自動改善提案）. Japanese rasterized via html2canvas.
@@ -78,7 +78,8 @@ Exceptions
 ```
 Browser --startPresentRun{requestId,url}--> fn (SA functions@, no Secret, 60s)
    rate-limit + sweep expired (≤20) ; guarded GET page + ≤5 same-host CSS (parallel, 15s overall)
-   write presentRuns/{runId}{state:fetched,gen:0}, presentParts/before ; enqueue present:{runId}:analyze:0
+   write presentRuns/{runId}{state:hearing,gen:0}, presentParts/before ; enqueue present:{runId}:analyze:0
+   (rate limit counts the start attempt before the page fetch; month/day/hour keys all from the accept time t0. state `fetched` is legacy-only: submit still accepts it)
 worker presentRunTask (SA ai-worker@, Secrets ANTHROPIC_API_KEY+STITCH_API_KEY, maxInstances 4, concurrency 1)
    kind analyze : reserve→Claude(outline)→settle→run.insights
 Browser --submitPresentHearing{runId,answers}--> fn: tx hearing→generating once, gen++ ; enqueue present:{runId}:brief:{gen}
