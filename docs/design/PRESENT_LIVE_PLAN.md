@@ -241,3 +241,13 @@ Gates: `npm run typecheck`, `ai:check`, `test:unit`, `test:rules`, `test:functio
 
 - security-engineer: APPROVE（H1〜H3 解消）。LOW: Stitch iframe の `img-src https:`＋`'unsafe-inline'` による画像経由の外部送信は残る（生成物は自社のもの）→ SECURITY.md に受容として記録する（U5）
 - data-backend-architect: APPROVE（B1・H2〜H5 解消）。LOW 条件: (a) reserve() は run が deleting / 不在なら拒否する（U4 テスト追加）。(b) TTL が sweep より先に open reservation を消すと過大計上になりうる → KNOWN_ISSUES に記録
+
+## 15. 実装中の決定: 表示方式（2026-12-01、security-engineer 推奨 → lead-architect 決定）
+
+- 事実: live は index.html の meta CSP（vite.config.ts:41-53。script-src 'self' / img-src 'self' data: blob:）を持ち、srcdoc iframe はこれを継承する → Stitch の Tailwind CDN と https 画像が live で止まる（dev は CSP なしで気づけない）
+- [DECISION] 12-08 は **C: 画像だけで見せる**。アプリ全体の CSP は緩めない（A は不可）
+  - 案: Stitch のスクリーンショットを data: / blob: で表示。先頭バイトで PNG/JPEG/WebP を確認、SVG 不可
+  - Before: サーバーで画像をインライン化（必ず fetchFollow + ipGuard/lookup。最大 10 枚・1 枚 300KB・合計 2MB・15 秒内・先頭バイト確認。超えたら概要カード）
+  - PDF は画像から（現設計のまま）
+- U0 の live run で Stitch がスクリーンショットを返さないと分かった場合だけ **B**: 専用フレーム文書（firebase.json でそのパスだけ X-Frame-Options SAMEORIGIN / frame-ancestors 'self'、CSP はレスポンスヘッダで R2 の Stitch 用の値）、sandbox="allow-scripts" のみ、親 CSP は frame-src 'self' を足すだけ、postMessage は source と origin を検査し親はフレームからのメッセージを処理しない
+- 影響: U6（iframe → 画像表示）、U2（Before 画像のインライン化）、U3（スクリーンショット取得を必須に）を段階末の修正でまとめて直す
