@@ -1,0 +1,270 @@
+/**
+ * ライブ営業プレゼンの callable（startPresentRun / submitPresentHearing / retryPresentStage。PRESENT_LIVE_PLAN §3・§4・§8 U5・AC1・AC12〜AC16・AC19・AC20）。
+ * - 順序: mode（off → feature-disabled）→ 設定（不正 → feature-disabled + error ログ）→ 入力 → 管理者（role=admin・active）→ 本体
+ * - エラーは HttpsError（details { code }。文言は画面が presentErrorMessage で出す。入力の値・例外のメッセージを入れない）
+ * - この関数は Secret を持たない（AI を呼ばない）。worker へは presentTaskKey の sha256 を id にして積む（index.ts）
+ */
+import { createHash } from 'node:crypto';
+import { FieldValue, Timestamp, type Firestore } from 'firebase-admin/firestore';
+import { HttpsError, type FunctionsErrorCode } from 'firebase-functions/https';
+import { resolveCaller, type AuthLike } from '../ai/authz';
+import { errorCodeOf, type AiLogger } from '../ai/log';
+import {
+  PRESENT_BEFORE_PART_ID, PRESENT_CAPS, PRESENT_COLLECTIONS, PRESENT_LEASE_MS, PRESENT_RECENT_LIMIT, PRESENT_SIZE_LIMITS, PRESENT_SWEEP_LIMIT, PRESENT_TTL_FIELD,
+  isPresentErrorCode, isRetryPresentStageInput, isRunIdInput, isStartPresentRunInput, presentHourKey, presentMonthKey, presentUsagePath, validateAnswers,
+  type PresentErrorCode, type PresentVariantIndex, type RetryPresentStageOutput, type StartPresentRunOutput, type SubmitPresentHearingOutput,
+} from '../ai/shared/presentContract';
+import type { PresentLedger } from './cost';
+import type { PresentConfig } from './flags';
+import type { PresentTaskQueue, SiteFetcher } from './ports';
+import { enqueuePresentTask, enqueueVariant, expireStale, num, ownerFields, runAlive, runRef, variantRef, type RunData, type VariantData } from './task';
+
+export interface PresentCallableDeps {
+  db: Firestore;
+  now: () => number;
+  config: () => PresentConfig;
+  /** mode に合う SiteFetcher（mock は取得しない） */
+  site: (mode: 'mock' | 'on') => SiteFetcher;
+  tasks: PresentTaskQueue;
+  ledger: PresentLedger;
+  log: AiLogger;
+}
+
+const HTTPS_CODE: Partial<Record<PresentErrorCode, FunctionsErrorCode>> = {
+  'permission-denied': 'permission-denied', 'bad-request': 'invalid-argument', 'bad-answers': 'invalid-argument', 'url-invalid': 'invalid-argument',
+  'rate-limited': 'resource-exhausted', 'cap-run': 'resource-exhausted', 'cap-month': 'resource-exhausted', 'cap-stitch-month': 'resource-exhausted',
+  'not-found': 'not-found', unavailable: 'unavailable', internal: 'internal',
+};
+export const presentError = (code: PresentErrorCode) => new HttpsError(HTTPS_CODE[code] ?? 'failed-precondition', code, { code });
+
+/** mode・設定・入力・管理者の確認（共通の入口）。返すのは設定と呼び出し者の uid */
+export async function presentGate<T>(req: { auth?: AuthLike | null; data: unknown }, deps: PresentCallableDeps, op: string, isInput: (v: unknown) => v is T):
+  Promise<{ cfg: Extract<PresentConfig, { ok: true }>; uid: string; input: T }> {
+  const cfg = deps.config();
+  if (!cfg.ok) {
+    if (cfg.mode !== 'off') deps.log.error('present.config.invalid', { event: 'present.config', op, mode: cfg.mode, invalid: cfg.invalid });
+    throw presentError('feature-disabled');
+  }
+  if (!isInput(req.data)) throw presentError('bad-request');
+  const caller = await resolveCaller(deps.db, req.auth);
+  if (caller.role !== 'admin') {
+    deps.log.warn('present.denied', { event: 'present.authz', op, uid: caller.uid, role: caller.role });
+    throw presentError('permission-denied');
+  }
+  return { cfg, uid: caller.uid, input: req.data };
+}
+
+/** 想定外の例外は internal（種別だけログ）。HttpsError はそのまま */
+export async function guarded<T>(deps: PresentCallableDeps, op: string, fn: () => Promise<T>): Promise<T> {
+  const started = deps.now();
+  try {
+    return await fn();
+  } catch (e) {
+    if (e instanceof HttpsError) {
+      const code = (e.details as { code?: unknown } | undefined)?.code;
+      deps.log.info('present.call.rejected', { event: 'present.call', op, status: 'rejected', code: isPresentErrorCode(code) ? code : e.code, durationMs: deps.now() - started });
+      throw e;
+    }
+    deps.log.error('present.call.error', { event: 'present.call', op, status: 'error', errorCode: errorCodeOf(e), durationMs: deps.now() - started });
+    throw presentError('internal');
+  }
+}
+
+/** 同じ管理者の同じ requestId ⇒ 同じ runId（40 文字。isPresentId を満たす） */
+export const presentRunIdFor = (uid: string, requestId: string): string => `r${createHash('sha256').update(`present:${uid}:${requestId}`).digest('hex').slice(0, 39)}`;
+
+/** 文字列を ≤chunkBytes（UTF-8）の塊に（サロゲートの途中で切らない） */
+export function chunkUtf8(s: string, maxBytes: number = PRESENT_SIZE_LIMITS.chunkBytes): string[] {
+  const out: string[] = [];
+  const step = Math.floor(maxBytes / 3);
+  for (let i = 0; i < s.length;) {
+    let end = Math.min(s.length, i + step);
+    const c = s.charCodeAt(end - 1);
+    if (end < s.length && c >= 0xd800 && c <= 0xdbff) end -= 1;
+    out.push(s.slice(i, end));
+    i = end;
+  }
+  return out;
+}
+
+/** 掃除（AC8・AC20）: 期限切れの run（≤20。open の予約を計上してから消す）と、自分の最近の run の lease 切れ。失敗は warn で残し、開始は止めない */
+async function sweep(deps: PresentCallableDeps, uid: string): Promise<void> {
+  const { db, now, log } = deps;
+  try {
+    const expired = await db.collection(PRESENT_COLLECTIONS.runs).where(PRESENT_TTL_FIELD, '<', Timestamp.fromMillis(now())).limit(PRESENT_SWEEP_LIMIT).get();
+    for (const d of expired.docs) {
+      await deps.ledger.chargeOpen(d.id);
+      await db.recursiveDelete(d.ref);
+    }
+    const mine = await db.collection(PRESENT_COLLECTIONS.runs).where('by', '==', uid).orderBy('createdAt', 'desc').limit(PRESENT_RECENT_LIMIT).get();
+    for (const d of mine.docs) await expireStale(db, deps.ledger, d.id, now(), log);
+    if (expired.size) log.info('present.sweep', { event: 'present.sweep', deleted: expired.size });
+  } catch (e) {
+    log.warn('present.sweep.failed', { event: 'present.sweep', status: 'failed', errorCode: errorCodeOf(e) });
+  }
+}
+
+export function handleStartPresentRun(req: { auth?: AuthLike | null; data: unknown }, deps: PresentCallableDeps): Promise<StartPresentRunOutput> {
+  return guarded(deps, 'start', async () => {
+    const { cfg, uid, input } = await presentGate(req, deps, 'start', isStartPresentRunInput);
+    const { db, now, log } = deps;
+    const runId = presentRunIdFor(uid, input.requestId);
+    const ref = runRef(db, runId);
+    const existing = (await ref.get()).data() as RunData | undefined;
+    if (existing) return { runId, state: existing.state ?? 'fetched', created: false };
+    await sweep(deps, uid);
+    const t0 = now();
+    const hourKey = presentHourKey(t0, uid);
+    const usageRef = db.doc(presentUsagePath(presentMonthKey(t0)));
+    const startsOf = (u: Record<string, unknown> | undefined) => num((u?.startsByUidHour as Record<string, unknown> | undefined)?.[hourKey]);
+    if (startsOf((await usageRef.get()).data()) >= PRESENT_CAPS.startsPerHour) throw presentError('rate-limited');
+    let snap = null;
+    if (input.url !== null) {
+      const r = await deps.site(cfg.mode).snapshot(input.url);
+      log.info('present.site', { event: 'present.site', runId, ok: r.ok, code: r.ok ? null : r.code, elapsedMs: r.ok ? r.snapshot.elapsedMs : r.elapsedMs });
+      if (!r.ok) throw presentError(r.code);
+      snap = r.snapshot;
+    }
+    const t = now();
+    const expireAt = Timestamp.fromMillis(t + cfg.ttlHours * 3_600_000);
+    const created = await db.runTransaction(async (tx) => {
+      const [runSnap, uSnap] = await Promise.all([tx.get(ref), tx.get(usageRef)]);
+      if (runSnap.exists) return false;
+      if (startsOf(uSnap.data()) >= PRESENT_CAPS.startsPerHour) throw presentError('rate-limited');
+      const run = {
+        by: uid, requestId: input.requestId, createdAt: t, expireAt, state: 'fetched', stage: 'analyze', gen: 0, errorCode: null,
+        targetHost: snap?.finalHost ?? null, outline: snap?.outline ?? null, insights: snap ? null : [], insightsStatus: snap ? 'pending' : 'ok',
+        answers: null, brief: null, spentJpy: 0, reservedJpy: 0, execToken: null, leaseUntil: null,
+        analyzeGen: 0, analyzeToken: null, analyzeLeaseUntil: snap ? t + PRESENT_LEASE_MS.analyze : null,
+      };
+      tx.create(ref, run);
+      if (snap?.beforeHtml) {
+        chunkUtf8(snap.beforeHtml).forEach((html, n) =>
+          tx.set(ref.collection(PRESENT_COLLECTIONS.parts).doc(n === 0 ? PRESENT_BEFORE_PART_ID : `${PRESENT_BEFORE_PART_ID}-${n}`), { by: uid, expireAt, html }));
+      }
+      const day = new Date(t + 9 * 3_600_000).toISOString().slice(8, 10);
+      tx.set(usageRef, { runs: FieldValue.increment(1), byDay: { [day]: FieldValue.increment(1) }, startsByUidHour: { [hourKey]: FieldValue.increment(1) } }, { merge: true });
+      return true;
+    });
+    if (!created) {
+      const again = (await ref.get()).data() as RunData | undefined;
+      return { runId, state: again?.state ?? 'fetched', created: false };
+    }
+    if (snap) {
+      try {
+        await enqueuePresentTask(deps.tasks, { kind: 'analyze', runId, requestId: input.requestId, gen: 0 }, log);
+      } catch (e) {
+        log.error('present.task.enqueue-failed', { event: 'present.task', status: 'enqueue-failed', runId, kind: 'analyze', errorCode: errorCodeOf(e) });
+        await ref.update({ insightsStatus: 'failed', analyzeLeaseUntil: null });
+      }
+    }
+    log.info('present.start', { event: 'present.start', runId, uid, mode: cfg.mode, url: input.url !== null, durationMs: now() - t0 });
+    return { runId, state: 'fetched', created: true };
+  });
+}
+
+const isSubmitInput = (v: unknown): v is { runId: string; answers: unknown } =>
+  isRunIdInput(v) && Object.keys(v).every((k) => k === 'runId' || k === 'answers') && 'answers' in v;
+
+export function handleSubmitPresentHearing(req: { auth?: AuthLike | null; data: unknown }, deps: PresentCallableDeps): Promise<SubmitPresentHearingOutput> {
+  return guarded(deps, 'submit', async () => {
+    const { uid, input } = await presentGate(req, deps, 'submit', isSubmitInput);
+    const v = validateAnswers(input.answers);
+    if (!v.ok) throw presentError('bad-answers');
+    const { db, now, log } = deps;
+    const ref = runRef(db, input.runId);
+    const out = await db.runTransaction(async (tx) => {
+      const run = (await tx.get(ref)).data() as RunData | undefined;
+      if (!run || run.by !== uid) throw presentError('not-found');
+      if (run.state === 'deleting') throw presentError('deleting');
+      if (run.state !== 'fetched' && run.state !== 'hearing') {
+        // 二重送信（同じ回答）は同じ gen を返す。違う回答は古い画面
+        if (JSON.stringify(run.answers) === JSON.stringify(v.answers)) return { gen: num(run.gen), fresh: false, requestId: String(run.requestId) };
+        throw presentError('bad-state');
+      }
+      const gen = num(run.gen) + 1;
+      tx.update(ref, { state: 'generating', stage: 'brief', gen, answers: v.answers, brief: null, errorCode: null, execToken: null, leaseUntil: now() + PRESENT_LEASE_MS.brief });
+      return { gen, fresh: true, requestId: String(run.requestId) };
+    });
+    if (out.fresh) {
+      try {
+        await enqueuePresentTask(deps.tasks, { kind: 'brief', runId: input.runId, requestId: out.requestId, gen: out.gen }, log);
+      } catch (e) {
+        log.error('present.task.enqueue-failed', { event: 'present.task', status: 'enqueue-failed', runId: input.runId, kind: 'brief', errorCode: errorCodeOf(e) });
+        await failStage(db, input.runId, out.gen, 'brief');
+        throw presentError('unavailable');
+      }
+    }
+    return { runId: input.runId, gen: out.gen };
+  });
+}
+
+/** 積めなかった brief を failed（unavailable）にする（gen・stage・未取得のときだけ） */
+async function failStage(db: Firestore, runId: string, gen: number, stage: 'brief'): Promise<void> {
+  const ref = runRef(db, runId);
+  await db.runTransaction(async (tx) => {
+    const run = (await tx.get(ref)).data() as RunData | undefined;
+    if (!runAlive(run) || num(run.gen) !== gen || run.stage !== stage || run.execToken) return;
+    tx.update(ref, { state: 'failed', errorCode: 'unavailable', leaseUntil: null });
+  });
+}
+
+export function handleRetryPresentStage(req: { auth?: AuthLike | null; data: unknown }, deps: PresentCallableDeps): Promise<RetryPresentStageOutput> {
+  return guarded(deps, 'retry', async () => {
+    const { uid, input } = await presentGate(req, deps, 'retry', isRetryPresentStageInput);
+    const { db, now, log } = deps;
+    const ref = runRef(db, input.runId);
+    const first = (await ref.get()).data() as RunData | undefined;
+    if (!first || first.by !== uid) throw presentError('not-found');
+    if (first.state === 'deleting') throw presentError('deleting');
+    await expireStale(db, deps.ledger, input.runId, now(), log);
+    const vrefs = ([0, 1, 2] as const).map((i) => variantRef(db, input.runId, i));
+    const plan = await db.runTransaction(async (tx) => {
+      const [runSnap, ...vSnaps] = await Promise.all([tx.get(ref), ...vrefs.map((r) => tx.get(r))]);
+      const run = runSnap.data() as RunData | undefined;
+      if (!run || run.by !== uid) throw presentError('not-found');
+      if (run.state === 'deleting') throw presentError('deleting');
+      const t = now();
+      const requestId = String(run.requestId);
+      if (input.target === 'analyze') {
+        if (!run.outline || run.insightsStatus !== 'failed') throw presentError('bad-state');
+        const g = num(run.analyzeGen) + 1;
+        tx.update(ref, { analyzeGen: g, insightsStatus: 'pending', analyzeToken: null, analyzeLeaseUntil: t + PRESENT_LEASE_MS.analyze });
+        return { kind: 'analyze' as const, gen: num(run.gen), g, requestId, variants: [] as PresentVariantIndex[] };
+      }
+      if (input.target === 'brief') {
+        if (run.state !== 'failed' || run.stage !== 'brief' || !run.answers) throw presentError('bad-state');
+        const gen = num(run.gen) + 1;
+        tx.update(ref, { state: 'generating', gen, errorCode: null, execToken: null, leaseUntil: t + PRESENT_LEASE_MS.brief });
+        return { kind: 'brief' as const, gen, g: 0, requestId, variants: [] as PresentVariantIndex[] };
+      }
+      if (run.stage !== 'variants' || !run.brief) throw presentError('bad-state');
+      const failed = vSnaps.map((s, i) => ({ s, i: i as PresentVariantIndex, v: s.data() as VariantData | undefined })).filter((x) => x.v?.status === 'failed');
+      if (failed.length === 0) throw presentError('bad-state');
+      for (const f of failed) {
+        tx.update(f.s.ref, { ...ownerFields(run), status: 'queued', attempt: num(f.v?.attempt) + 1, errorCode: null, execToken: null, leaseUntil: t + PRESENT_LEASE_MS.variant, html: null, checkStatus: 'pending', check: null, screenshot: null });
+      }
+      tx.update(ref, { state: 'generating', errorCode: null });
+      return { kind: 'variants' as const, gen: num(run.gen), g: 0, requestId, variants: failed.map((f) => f.i), attempts: failed.map((f) => num(f.v?.attempt) + 1) };
+    });
+    if (plan.kind === 'analyze' || plan.kind === 'brief') {
+      const payload = plan.kind === 'analyze'
+        ? { kind: 'analyze' as const, runId: input.runId, requestId: plan.requestId, gen: plan.g }
+        : { kind: 'brief' as const, runId: input.runId, requestId: plan.requestId, gen: plan.gen };
+      try {
+        await enqueuePresentTask(deps.tasks, payload, log);
+      } catch (e) {
+        log.error('present.task.enqueue-failed', { event: 'present.task', status: 'enqueue-failed', runId: input.runId, kind: plan.kind, errorCode: errorCodeOf(e) });
+        if (plan.kind === 'brief') await failStage(db, input.runId, plan.gen, 'brief');
+        else await ref.update({ insightsStatus: 'failed', analyzeLeaseUntil: null });
+        throw presentError('unavailable');
+      }
+    } else {
+      for (const [k, i] of plan.variants.entries()) {
+        await enqueueVariant(deps, { kind: 'variant', runId: input.runId, requestId: plan.requestId, gen: plan.gen, index: i, attempt: plan.attempts[k] });
+      }
+    }
+    log.info('present.retry', { event: 'present.retry', runId: input.runId, target: input.target, variants: plan.variants });
+    return { runId: input.runId, gen: plan.gen, variants: plan.variants };
+  });
+}

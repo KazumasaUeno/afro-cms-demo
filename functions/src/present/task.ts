@@ -1,0 +1,508 @@
+/**
+ * ライブ営業プレゼンの worker presentRunTask の本体（PRESENT_LIVE_PLAN §3・§4・§5・§8 U5・AC3・AC4・AC10・AC14・AC20）。
+ * - 1 タスク = 1 つの仕事（analyze / brief / 1 案）。鍵は presentTaskKey（Cloud Tasks の id はその sha256。index.ts）
+ * - 始めに「実行権」を取る（transaction: 状態・gen / attempt・execToken が空 → 自分の token と lease を書く）。取れなければ何もしない
+ *   （同じタスクの二重配信・古い世代・削除中は捨てる。warn で鍵を出す）
+ * - 書き込みの transaction はすべて「run がある・deleting でない・token が一致」を確かめる（presentWritable。§4 DB-H4）
+ * - AI を呼ぶ前に必ず台帳で予約（Ledger.reserve。上限なら呼ばない）。呼んだ後は成功 = 実費、送信後の失敗 = 最悪値、送信前 = 戻す
+ * - lease を過ぎた段は expireStale（callable が呼ぶ）で failed（lease-expired）にし、その段の open の予約を最悪値で計上する（AC20）
+ * - ログは ID・段・種別のコード・HTTP 状態・所要時間・円だけ（本文・回答・HTML・例外のメッセージを出さない。§7 SEC-M6）
+ */
+import type { DocumentReference, Firestore, Timestamp, Transaction } from 'firebase-admin/firestore';
+import { errorCodeOf, type AiLogger } from '../ai/log';
+import {
+  PRESENT_LEASE_MS,
+  PRESENT_SIZE_LIMITS,
+  PRESENT_TEXT_LIMITS,
+  PRESENT_VARIANT_INDEXES,
+  isPresentTaskPayload,
+  presentAnalyzeTaskKey,
+  presentBlobPath,
+  presentBriefTaskKey,
+  presentCallKey,
+  presentRunPath,
+  presentTaskKey,
+  presentVariantPath,
+  presentVariantTaskKey,
+  sniffImageMime,
+  type PresentAnswers,
+  type PresentBrief,
+  type PresentCallName,
+  type PresentErrorCode,
+  type PresentOutline,
+  type PresentRunState,
+  type PresentTaskPayload,
+  type PresentVariantDoc,
+  type PresentVariantIndex,
+  type PresentVariantStatus,
+} from '../ai/shared/presentContract';
+import { claudeWorstJpy, microUsdToJpy, stitchWorstJpyPerCall, type PresentCostParams, type PresentLedger } from './cost';
+import type { ClaudeAdapter, ClaudeResult, PresentTaskQueue, StitchGenerator, StitchResult } from './ports';
+
+// ---------------------------------------------------------------------------
+// 費用の単価（本物 = params + pricing.json、mock = 0。テストは円を注入する）
+// ---------------------------------------------------------------------------
+
+export interface PresentPricing {
+  /** Claude 1 回の予約額（円） */
+  claudeWorstJpy(call: 'analyze' | 'brief' | 'check'): number;
+  /** Claude の実費（マイクロドル → 円） */
+  claudeActualJpy(costMicroUsd: number): number;
+  /** Stitch 1 回の呼び出しの予約額（円。実費が分からないので精算も同じ額） */
+  stitchJpyPerCall(): number;
+  /** Stitch 1 回の呼び出しの単位（月の Stitch 上限に数える数。本物 1・mock 0） */
+  stitchUnitsPerCall(): number;
+}
+
+export function livePricing(claude: ClaudeAdapter, params: PresentCostParams): PresentPricing {
+  return {
+    claudeWorstJpy: (call) => claudeWorstJpy(claude.worstCase(call), params),
+    claudeActualJpy: (micro) => microUsdToJpy(micro, params),
+    stitchJpyPerCall: () => stitchWorstJpyPerCall(params),
+    stitchUnitsPerCall: () => 1,
+  };
+}
+
+export function mockPricing(o: { claudeJpy?: number; stitchJpy?: number; stitchUnits?: number } = {}): PresentPricing {
+  return {
+    claudeWorstJpy: () => o.claudeJpy ?? 0,
+    claudeActualJpy: () => o.claudeJpy ?? 0,
+    stitchJpyPerCall: () => o.stitchJpy ?? 0,
+    stitchUnitsPerCall: () => o.stitchUnits ?? 0,
+  };
+}
+
+/** worker が 1 回の実行で使う AI の出口（mode ごとに index.ts が作る） */
+export interface PresentRuntime {
+  mode: 'mock' | 'on';
+  claude: ClaudeAdapter;
+  stitch: StitchGenerator;
+  pricing: PresentPricing;
+}
+
+export interface PresentTaskDeps {
+  db: Firestore;
+  now: () => number;
+  newToken: () => string;
+  ledger: PresentLedger;
+  tasks: PresentTaskQueue;
+  log: AiLogger;
+  /** 'off' = 何もしない。null = 設定が不正・出口が無い（実行権を取った段を unavailable で失敗にする） */
+  runtime: () => Promise<PresentRuntime | 'off' | null>;
+}
+
+// ---------------------------------------------------------------------------
+// 文書の読み方（Firestore の値を信じすぎない）
+// ---------------------------------------------------------------------------
+
+export type RunData = Record<string, unknown> & { state?: PresentRunState };
+export type VariantData = Record<string, unknown> & { status?: PresentVariantStatus };
+
+export const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+const str = (v: unknown): string | null => (typeof v === 'string' && v.length > 0 ? v : null);
+const TERMINAL: ReadonlySet<unknown> = new Set(['ready', 'failed']);
+const LIVE_VARIANT: ReadonlySet<unknown> = new Set(['queued', 'generating', 'checking']);
+
+export const runRef = (db: Firestore, runId: string) => db.doc(presentRunPath(runId));
+export const variantRef = (db: Firestore, runId: string, i: PresentVariantIndex) => db.doc(presentVariantPath(runId, i));
+const variantRefs = (db: Firestore, runId: string) => PRESENT_VARIANT_INDEXES.map((i) => variantRef(db, runId, i));
+
+/** run が書ける状態か（ある・deleting でない） */
+export const runAlive = (run: RunData | undefined): run is RunData => !!run && run.state !== 'deleting';
+
+/** 全文書に付ける by と expireAt（run の値をそのまま写す。expireAt は TTL のため Timestamp） */
+export const ownerFields = (run: RunData) => ({ by: String(run.by ?? ''), expireAt: run.expireAt as Timestamp });
+
+// ---------------------------------------------------------------------------
+// 仕上げ（3 案がそろったら run を ready / failed に。§3・AC14）
+// ---------------------------------------------------------------------------
+
+const CAP_CODES: ReadonlySet<unknown> = new Set(['cap-run', 'cap-month', 'cap-stitch-month']);
+
+/** 3 案（この transaction で書く値を反映した後）から run の更新。まだそろっていない・generating でないなら null */
+export function finalizePatch(run: RunData, variants: (VariantData | undefined)[]): Record<string, unknown> | null {
+  if (run.state !== 'generating' || run.stage !== 'variants') return null;
+  if (variants.length !== PRESENT_VARIANT_INDEXES.length || variants.some((v) => !v || !TERMINAL.has(v.status))) return null;
+  if (variants.some((v) => v?.status === 'ready')) return { state: 'ready', errorCode: null, execToken: null, leaseUntil: null };
+  const cap = variants.map((v) => v?.errorCode).find((c) => CAP_CODES.has(c));
+  return { state: 'failed', stage: 'variants', errorCode: (cap as PresentErrorCode | undefined) ?? 'stitch-failed', execToken: null, leaseUntil: null };
+}
+
+// ---------------------------------------------------------------------------
+// lease 切れ（AC20。callable の retry と start の掃除から呼ぶ）
+// ---------------------------------------------------------------------------
+
+/**
+ * lease を過ぎた段を failed（lease-expired）にし、その段のタスクの open の予約を最悪値で計上する。変えた段のタスク鍵を返す。
+ * - analyze: insightsStatus=failed（ヒアリングは続けられる）
+ * - brief: run を failed（stage brief）
+ * - 案: queued / generating は failed。checking（HTML はできている）は ready + checkStatus failed（AC4: 案は隠さない）
+ */
+export async function expireStale(db: Firestore, ledger: PresentLedger, runId: string, now: number, log: AiLogger): Promise<string[]> {
+  const ref = runRef(db, runId);
+  const expired = await db.runTransaction(async (tx) => {
+    const [runSnap, ...vSnaps] = await Promise.all([tx.get(ref), ...variantRefs(db, runId).map((r) => tx.get(r))]);
+    const run = runSnap.data() as RunData | undefined;
+    if (!runAlive(run)) return [];
+    const keys: string[] = [];
+    const runPatch: Record<string, unknown> = {};
+    if (run.insightsStatus === 'pending' && num(run.analyzeLeaseUntil) > 0 && num(run.analyzeLeaseUntil) < now) {
+      Object.assign(runPatch, { insightsStatus: 'failed', analyzeToken: null, analyzeLeaseUntil: null });
+      keys.push(presentAnalyzeTaskKey(runId, num(run.analyzeGen)));
+    }
+    if (run.state === 'generating' && run.stage === 'brief' && num(run.leaseUntil) > 0 && num(run.leaseUntil) < now) {
+      Object.assign(runPatch, { state: 'failed', errorCode: 'lease-expired', execToken: null, leaseUntil: null });
+      keys.push(presentBriefTaskKey(runId, num(run.gen)));
+    }
+    const after: (VariantData | undefined)[] = [];
+    const writes: [DocumentReference, Record<string, unknown>][] = [];
+    vSnaps.forEach((s, idx) => {
+      const v = s.data() as VariantData | undefined;
+      if (v && LIVE_VARIANT.has(v.status) && num(v.leaseUntil) > 0 && num(v.leaseUntil) < now) {
+        const made = v.status === 'checking' && (v.html !== null || v.screenshot !== null);
+        const patch = made
+          ? { status: 'ready', checkStatus: 'failed', execToken: null, leaseUntil: null }
+          : { status: 'failed', errorCode: 'lease-expired', execToken: null, leaseUntil: null };
+        writes.push([s.ref, patch]);
+        after.push({ ...v, ...patch } as VariantData);
+        keys.push(presentVariantTaskKey(runId, PRESENT_VARIANT_INDEXES[idx], num(v.attempt)));
+      } else after.push(v);
+    });
+    if (keys.length === 0) return [];
+    const fin = finalizePatch({ ...run, ...runPatch } as RunData, after);
+    for (const [r, p] of writes) tx.update(r, p);
+    const patch = { ...runPatch, ...(fin ?? {}) };
+    if (Object.keys(patch).length) tx.update(ref, patch);
+    return keys;
+  });
+  for (const taskKey of expired) {
+    const charged = await ledger.chargeOpen(runId, { taskKey });
+    log.warn('present.lease.expired', { event: 'present.lease', runId, taskKey, charged });
+  }
+  return expired;
+}
+
+// ---------------------------------------------------------------------------
+// 投入（ALREADY_EXISTS は warn で鍵を出す。無音にしない）
+// ---------------------------------------------------------------------------
+
+export async function enqueuePresentTask(tasks: PresentTaskQueue, payload: PresentTaskPayload, log: AiLogger): Promise<'enqueued' | 'exists'> {
+  const r = await tasks.enqueue(payload);
+  const key = presentTaskKey(payload);
+  if (r === 'exists') log.warn('present.task.exists', { event: 'present.task', status: 'exists', runId: payload.runId, taskKey: key });
+  else log.info('present.task.enqueued', { event: 'present.task', status: 'enqueued', runId: payload.runId, taskKey: key });
+  return r;
+}
+
+// ---------------------------------------------------------------------------
+// worker の本体
+// ---------------------------------------------------------------------------
+
+type ClaudeCall = 'analyze' | 'brief' | 'check';
+
+/** outline を Stitch へ送る一部（≤ stitchOutlineChars。site.ts で redact 済み） */
+export function outlineText(o: PresentOutline | null): string {
+  if (!o) return '';
+  return [o.title, ...o.headings, ...o.nav, o.body].filter(Boolean).join('\n').slice(0, PRESENT_TEXT_LIMITS.stitchOutlineChars);
+}
+
+/** Claude チェックの「入力にあった文字」（outline・回答の自由記述・brief。数字・連絡先の照合用） */
+function knownText(o: PresentOutline | null, answers: PresentAnswers | null, brief: PresentBrief): string {
+  const a = answers ? Object.values(answers).map((x) => x.text ?? '').filter(Boolean) : [];
+  return [outlineText(o), ...a, brief.summary, ...brief.mustKeep, ...brief.sections].join('\n');
+}
+
+async function safeClaude<T>(call: ClaudeCall, fn: () => Promise<ClaudeResult<T>>): Promise<ClaudeResult<T>> {
+  const started = Date.now();
+  try {
+    return await fn();
+  } catch {
+    // 出口は投げない約束（ports.ts）。投げたら送信後の失敗として扱う（最悪値で計上。メッセージは捨てる）
+    return { ok: false, code: call === 'analyze' ? 'analyze-failed' : call === 'brief' ? 'brief-failed' : 'check-failed', sent: true, httpStatus: null, durationMs: Date.now() - started };
+  }
+}
+
+export async function handlePresentTask(data: unknown, deps: PresentTaskDeps): Promise<void> {
+  const { log } = deps;
+  if (!isPresentTaskPayload(data)) {
+    log.warn('present.task.invalid', { event: 'present.task', status: 'invalid' });
+    return;
+  }
+  const p = data;
+  const taskKey = presentTaskKey(p);
+  const started = deps.now();
+  const base = { event: 'present.task', kind: p.kind, runId: p.runId, taskKey };
+  const rt = await deps.runtime();
+  if (rt === 'off') {
+    log.warn('present.task.disabled', { ...base, status: 'disabled' });
+    return;
+  }
+  try {
+    if (p.kind === 'analyze') await runAnalyze(p, taskKey, rt, deps);
+    else if (p.kind === 'brief') await runBrief(p, taskKey, rt, deps);
+    else await runVariant(p, taskKey, rt, deps);
+    log.info('present.task.done', { ...base, status: 'done', durationMs: deps.now() - started });
+  } catch (e) {
+    log.error('present.task.error', { ...base, status: 'error', errorCode: errorCodeOf(e), durationMs: deps.now() - started });
+  }
+}
+
+// ---------- 予約つきの Claude 呼び出し ----------
+
+type Reserved = { ok: true; callKey: string } | { ok: false; code: PresentErrorCode; drop: boolean };
+
+async function reserveFor(deps: PresentTaskDeps, runId: string, taskKey: string, call: PresentCallName, worstJpy: number, stitchUnits: number): Promise<Reserved> {
+  const callKey = presentCallKey(taskKey, call);
+  const r = await deps.ledger.reserve({ runId, callKey, worstJpy, stitchUnits, nowMs: deps.now() });
+  if (r.ok) return { ok: true, callKey };
+  return { ok: false, code: r.code, drop: r.code === 'not-found' || r.code === 'deleting' };
+}
+
+async function callClaude<T>(deps: PresentTaskDeps, rt: PresentRuntime, runId: string, taskKey: string, call: ClaudeCall, fn: () => Promise<ClaudeResult<T>>):
+  Promise<{ ok: true; value: T } | { ok: false; code: PresentErrorCode; drop: boolean }> {
+  const res = await reserveFor(deps, runId, taskKey, `claude-${call}`, rt.pricing.claudeWorstJpy(call), 0);
+  if (!res.ok) return res;
+  const r = await safeClaude(call, fn);
+  const key = { runId, callKey: res.callKey };
+  if (r.ok) {
+    const jpy = Number.isFinite(r.costMicroUsd) && r.costMicroUsd >= 0 ? rt.pricing.claudeActualJpy(r.costMicroUsd) : Number.NaN;
+    await deps.ledger.settle({ ...key, actualJpy: jpy });
+  } else if (r.sent) await deps.ledger.chargeWorst(key);
+  else await deps.ledger.release(key);
+  deps.log.info('present.ai.claude', { event: 'present.ai', call, runId, taskKey, ok: r.ok, code: r.ok ? null : r.code, httpStatus: r.ok ? null : r.httpStatus, durationMs: r.durationMs });
+  return r.ok ? { ok: true, value: r.value } : { ok: false, code: r.code, drop: false };
+}
+
+// ---------- analyze（今のページの気づき。失敗してもヒアリングは続く） ----------
+
+async function runAnalyze(p: Extract<PresentTaskPayload, { kind: 'analyze' }>, taskKey: string, rt: PresentRuntime | null, deps: PresentTaskDeps): Promise<void> {
+  const { db } = deps;
+  const ref = runRef(db, p.runId);
+  const token = deps.newToken();
+  const claimed = await db.runTransaction(async (tx) => {
+    const run = (await tx.get(ref)).data() as RunData | undefined;
+    if (!runAlive(run) || num(run.analyzeGen) !== p.gen || run.insightsStatus !== 'pending' || str(run.analyzeToken)) return null;
+    tx.update(ref, { analyzeToken: token, analyzeLeaseUntil: deps.now() + PRESENT_LEASE_MS.analyze });
+    return run;
+  });
+  if (!claimed) {
+    deps.log.warn('present.task.skip', { event: 'present.task', status: 'not-claimed', runId: p.runId, taskKey });
+    return;
+  }
+  const write = (patch: Record<string, unknown>) => db.runTransaction(async (tx) => {
+    const run = (await tx.get(ref)).data() as RunData | undefined;
+    if (!runAlive(run) || run.analyzeToken !== token || num(run.analyzeGen) !== p.gen) return false;
+    tx.update(ref, { ...patch, analyzeToken: null, analyzeLeaseUntil: null });
+    return true;
+  });
+  const outline = (claimed.outline ?? null) as PresentOutline | null;
+  if (!rt || !outline) {
+    await write(outline ? { insightsStatus: 'failed' } : { insightsStatus: 'ok', insights: [] });
+    if (!rt) deps.log.error('present.task.unavailable', { event: 'present.task', runId: p.runId, taskKey });
+    return;
+  }
+  const r = await callClaude(deps, rt, p.runId, taskKey, 'analyze', () => rt.claude.analyze({ outline }));
+  if (!r.ok && r.drop) return;
+  const insights = r.ok ? r.value.slice(0, PRESENT_TEXT_LIMITS.insightsMax) : null;
+  const ok = await write(insights ? { insightsStatus: 'ok', insights } : { insightsStatus: 'failed' });
+  if (!ok) deps.log.warn('present.task.dropped', { event: 'present.task', status: 'write-dropped', runId: p.runId, taskKey });
+}
+
+// ---------- brief（要件整理 → 3 案を積む） ----------
+
+async function runBrief(p: Extract<PresentTaskPayload, { kind: 'brief' }>, taskKey: string, rt: PresentRuntime | null, deps: PresentTaskDeps): Promise<void> {
+  const { db } = deps;
+  const ref = runRef(db, p.runId);
+  const token = deps.newToken();
+  const claimed = await db.runTransaction(async (tx) => {
+    const run = (await tx.get(ref)).data() as RunData | undefined;
+    if (!runAlive(run) || run.state !== 'generating' || run.stage !== 'brief' || num(run.gen) !== p.gen || str(run.execToken)) return null;
+    tx.update(ref, { execToken: token, leaseUntil: deps.now() + PRESENT_LEASE_MS.brief });
+    return run;
+  });
+  if (!claimed) {
+    deps.log.warn('present.task.skip', { event: 'present.task', status: 'not-claimed', runId: p.runId, taskKey });
+    return;
+  }
+  const guard = (run: RunData | undefined): run is RunData =>
+    runAlive(run) && run.state === 'generating' && run.stage === 'brief' && num(run.gen) === p.gen && run.execToken === token;
+  const fail = (code: PresentErrorCode) => db.runTransaction(async (tx) => {
+    const run = (await tx.get(ref)).data() as RunData | undefined;
+    if (!guard(run)) return false;
+    tx.update(ref, { state: 'failed', stage: 'brief', errorCode: code, execToken: null, leaseUntil: null });
+    return true;
+  });
+  const answers = (claimed.answers ?? null) as PresentAnswers | null;
+  if (!rt || !answers) {
+    await fail('unavailable');
+    deps.log.error('present.task.unavailable', { event: 'present.task', runId: p.runId, taskKey, reason: !rt ? 'runtime' : 'answers' });
+    return;
+  }
+  const outline = (claimed.outline ?? null) as PresentOutline | null;
+  const r = await callClaude(deps, rt, p.runId, taskKey, 'brief', () => rt.claude.brief({ outline, answers }));
+  if (!r.ok) {
+    if (!r.drop) await fail(r.code);
+    return;
+  }
+  const brief = r.value;
+  // 書く: brief・stage=variants・3 案（queued）。attempt は前の値 + 1（同じ鍵のタスク ID を作り直さない）
+  const queued = await db.runTransaction(async (tx) => {
+    const [runSnap, ...vSnaps] = await Promise.all([tx.get(ref), ...variantRefs(db, p.runId).map((v) => tx.get(v))]);
+    const run = runSnap.data() as RunData | undefined;
+    if (!guard(run)) return null;
+    const now = deps.now();
+    const attempts = vSnaps.map((s) => (s.exists ? num((s.data() as VariantData).attempt) + 1 : 0));
+    tx.update(ref, { brief, stage: 'variants', execToken: null, leaseUntil: null, errorCode: null });
+    PRESENT_VARIANT_INDEXES.forEach((i, idx) => {
+      const doc: PresentVariantDoc = {
+        ...ownerFields(run), index: i, status: 'queued', attempt: attempts[idx], errorCode: null, execToken: null,
+        leaseUntil: now + PRESENT_LEASE_MS.variant, html: null, checkStatus: 'pending', check: null, screenshot: null,
+      } as unknown as PresentVariantDoc;
+      tx.set(vSnaps[idx].ref, doc);
+    });
+    return attempts;
+  });
+  if (!queued) {
+    deps.log.warn('present.task.dropped', { event: 'present.task', status: 'write-dropped', runId: p.runId, taskKey });
+    return;
+  }
+  for (const i of PRESENT_VARIANT_INDEXES) {
+    await enqueueVariant(deps, { kind: 'variant', runId: p.runId, requestId: p.requestId, gen: p.gen, index: i, attempt: queued[i] });
+  }
+}
+
+/** 1 案を積む。積めなければその案を failed（unavailable）にして仕上げる */
+export async function enqueueVariant(deps: Pick<PresentTaskDeps, 'db' | 'tasks' | 'log'>, payload: Extract<PresentTaskPayload, { kind: 'variant' }>): Promise<boolean> {
+  try {
+    await enqueuePresentTask(deps.tasks, payload, deps.log);
+    return true;
+  } catch (e) {
+    deps.log.error('present.task.enqueue-failed', { event: 'present.task', status: 'enqueue-failed', runId: payload.runId, taskKey: presentTaskKey(payload), errorCode: errorCodeOf(e) });
+    await writeVariant(deps.db, payload, null, (v) => (v.status === 'queued' ? { status: 'failed', errorCode: 'unavailable', leaseUntil: null } : null));
+    return false;
+  }
+}
+
+/**
+ * 1 案の書き込み（transaction）。run・3 案を読み、ガード（run が生きている・gen 一致・attempt 一致・token 一致（null なら未取得のまま））を通ったら
+ * patch を書いて、3 案がそろえば run を仕上げる。patch が null なら何もしない
+ */
+async function writeVariant(
+  db: Firestore, p: Extract<PresentTaskPayload, { kind: 'variant' }>, token: string | null,
+  patchOf: (v: VariantData, run: RunData) => Record<string, unknown> | null, extra?: (tx: Transaction, run: RunData) => void,
+): Promise<boolean> {
+  const ref = runRef(db, p.runId);
+  return db.runTransaction(async (tx) => {
+    const [runSnap, ...vSnaps] = await Promise.all([tx.get(ref), ...variantRefs(db, p.runId).map((v) => tx.get(v))]);
+    const run = runSnap.data() as RunData | undefined;
+    const mine = vSnaps[p.index].data() as VariantData | undefined;
+    if (!runAlive(run) || num(run.gen) !== p.gen || !mine || num(mine.attempt) !== p.attempt) return false;
+    if ((mine.execToken ?? null) !== token) return false;
+    const patch = patchOf(mine, run);
+    if (!patch) return false;
+    const after = vSnaps.map((s, idx) => (idx === p.index ? ({ ...mine, ...patch } as VariantData) : (s.data() as VariantData | undefined)));
+    const fin = finalizePatch(run, after);
+    extra?.(tx, run);
+    tx.update(vSnaps[p.index].ref, patch);
+    if (fin) tx.update(ref, fin);
+    return true;
+  });
+}
+
+// ---------- 1 案（Stitch → 保存 → Claude チェック） ----------
+
+async function runVariant(p: Extract<PresentTaskPayload, { kind: 'variant' }>, taskKey: string, rt: PresentRuntime | null, deps: PresentTaskDeps): Promise<void> {
+  const { db, log } = deps;
+  const ref = runRef(db, p.runId);
+  const vref = variantRef(db, p.runId, p.index);
+  const token = deps.newToken();
+  const claimed = await db.runTransaction(async (tx) => {
+    const [runSnap, vSnap] = await Promise.all([tx.get(ref), tx.get(vref)]);
+    const run = runSnap.data() as RunData | undefined;
+    const v = vSnap.data() as VariantData | undefined;
+    if (!runAlive(run) || run.state !== 'generating' || num(run.gen) !== p.gen || !run.brief) return null;
+    if (!v || num(v.attempt) !== p.attempt || v.status !== 'queued' || str(v.execToken)) return null;
+    tx.update(vref, { status: 'generating', execToken: token, leaseUntil: deps.now() + PRESENT_LEASE_MS.variant });
+    return run;
+  });
+  if (!claimed) {
+    log.warn('present.task.skip', { event: 'present.task', status: 'not-claimed', runId: p.runId, taskKey });
+    return;
+  }
+  const failVariant = (code: PresentErrorCode) =>
+    writeVariant(db, p, token, () => ({ status: 'failed', errorCode: code, execToken: null, leaseUntil: null }));
+  if (!rt) {
+    await failVariant('unavailable');
+    log.error('present.task.unavailable', { event: 'present.task', runId: p.runId, taskKey });
+    return;
+  }
+  const brief = claimed.brief as PresentBrief;
+  const outline = (claimed.outline ?? null) as PresentOutline | null;
+
+  // Stitch（呼ぶたびに先に 1 単位を予約。上限なら呼ばない）
+  const reserved: string[] = [];
+  let dropped = false;
+  let st: StitchResult;
+  try {
+    st = await rt.stitch.generate({ index: p.index, brief, outlineText: outlineText(outline) }, {
+      reserveUnit: async (call) => {
+        const r = await reserveFor(deps, p.runId, taskKey, `stitch-${call}`, rt.pricing.stitchJpyPerCall(), rt.pricing.stitchUnitsPerCall());
+        if (r.ok) {
+          reserved.push(r.callKey);
+          return { ok: true, reused: false };
+        }
+        if (r.drop) dropped = true;
+        return { ok: false, code: r.code as 'cap-run' | 'cap-month' | 'cap-stitch-month' | 'not-found' | 'deleting' };
+      },
+    });
+  } catch {
+    st = { ok: false, code: 'stitch-failed', sent: reserved.length > 0, httpStatus: null, units: 0, durationMs: 0 };
+  }
+  for (const callKey of reserved) {
+    const key = { runId: p.runId, callKey };
+    if (st.ok) await deps.ledger.settle({ ...key, actualJpy: rt.pricing.stitchJpyPerCall() });
+    else if (st.sent) await deps.ledger.chargeWorst(key);
+    else await deps.ledger.release(key);
+  }
+  log.info('present.ai.stitch', { event: 'present.ai', call: 'stitch', runId: p.runId, taskKey, ok: st.ok, code: st.ok ? null : st.code, httpStatus: st.ok ? null : st.httpStatus, units: st.units, durationMs: st.durationMs });
+  if (!st.ok) {
+    if (!dropped && st.code !== 'deleting' && st.code !== 'not-found') await failVariant(st.code);
+    return;
+  }
+
+  // 保存（HTML ≤300 KB・画像は magic byte を確かめて ≤4 MB を 900 KB ごとの塊に）
+  const screen = st.screen;
+  const html = screen.html !== null && Buffer.byteLength(screen.html, 'utf8') <= PRESENT_SIZE_LIMITS.variantHtmlBytes ? screen.html : null;
+  const img = screen.screenshot;
+  const imgOk = img && img.bytes.length > 0 && img.bytes.length <= PRESENT_SIZE_LIMITS.imageBytes && sniffImageMime(img.bytes) === img.mime ? img : null;
+  const chunks = imgOk ? Math.ceil(imgOk.bytes.length / PRESENT_SIZE_LIMITS.chunkBytes) : 0;
+  if (html === null && !imgOk) {
+    await failVariant('stitch-failed');
+    return;
+  }
+  const saved = await writeVariant(db, p, token, () => ({
+    status: 'checking', html, checkStatus: 'pending', check: null, errorCode: null,
+    screenshot: imgOk ? { mime: imgOk.mime, bytes: imgOk.bytes.length, chunks } : null,
+  }), (tx, run) => {
+    if (!imgOk) return;
+    for (let n = 0; n < chunks; n++) {
+      const part = Buffer.from(imgOk.bytes.subarray(n * PRESENT_SIZE_LIMITS.chunkBytes, (n + 1) * PRESENT_SIZE_LIMITS.chunkBytes));
+      tx.set(db.doc(presentBlobPath(p.runId, p.index, n)), { ...ownerFields(run), data: part });
+    }
+  });
+  if (!saved) {
+    log.warn('present.task.dropped', { event: 'present.task', status: 'write-dropped', runId: p.runId, taskKey });
+    return;
+  }
+
+  // Claude チェック（失敗しても案は ready のまま見せる。AC4）
+  const visible = screen.visibleText.slice(0, PRESENT_TEXT_LIMITS.checkVisibleChars);
+  const answers = (claimed.answers ?? null) as PresentAnswers | null;
+  const c = await callClaude(deps, rt, p.runId, taskKey, 'check', () => rt.claude.check({ brief, visibleText: visible, knownText: knownText(outline, answers, brief) }));
+  if (!c.ok && c.drop) return;
+  const done = await writeVariant(db, p, token, () => ({
+    status: 'ready', execToken: null, leaseUntil: null,
+    ...(c.ok ? { checkStatus: 'ok', check: c.value } : { checkStatus: 'failed', check: null }),
+  }));
+  if (!done) log.warn('present.task.dropped', { event: 'present.task', status: 'write-dropped', runId: p.runId, taskKey });
+}

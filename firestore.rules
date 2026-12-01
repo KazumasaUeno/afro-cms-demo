@@ -1006,6 +1006,40 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // ================= ライブ営業プレゼン（docs/design/PRESENT_LIVE_PLAN.md §4・§7。U5） =================
+    // 読めるのは run を作った管理者だけ（全階層で by == 自分）。子の list は親の run の by で判定（画面は by で絞らずに子を読む）。
+    // 書くのは Functions（Admin SDK）だけ。presentUsage は管理者なら誰でも読める（数値だけ）
+    function presentRunPath(runId) { return /databases/$(db)/documents/presentRuns/$(runId); }
+    function ownsPresentRun(runId) { return isAdmin() && get(presentRunPath(runId)).data.by == request.auth.uid; }
+    match /presentRuns/{runId} {
+      allow get, list: if isAdmin() && resource.data.by == request.auth.uid;
+      allow write: if false;
+      match /presentParts/{partId} {
+        allow get: if isAdmin() && resource.data.by == request.auth.uid;
+        allow list: if ownsPresentRun(runId);
+        allow write: if false;
+      }
+      match /presentVariants/{vid} {
+        allow get: if isAdmin() && resource.data.by == request.auth.uid;
+        allow list: if ownsPresentRun(runId);
+        allow write: if false;
+      }
+      match /presentBlobs/{bid} {
+        allow get: if isAdmin() && resource.data.by == request.auth.uid;
+        allow list: if ownsPresentRun(runId);
+        allow write: if false;
+      }
+      match /presentReservations/{rid} {
+        allow get: if isAdmin() && resource.data.by == request.auth.uid;
+        allow list: if ownsPresentRun(runId);
+        allow write: if false;
+      }
+    }
+    match /presentUsage/{ym} {
+      allow get, list: if isAdmin();
+      allow write: if false;
+    }
+
     // ================= siteKeys（§5.4） =================
     match /siteKeys/{key} {
       allow get: if isDev() || isAdmin();

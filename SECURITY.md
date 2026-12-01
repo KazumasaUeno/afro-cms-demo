@@ -21,3 +21,15 @@
 |---|---|---|
 | 2026-11-10 | demo の `dist` に grpc | 0 件（security-engineer） |
 | （B の後） | `grep -rl grpc dist-live` | 未実施 |
+
+## R-2026-12-01-01: ライブ営業プレゼン（/present）の残るリスク（PRESENT_LIVE_PLAN §7・§14）
+
+| 項目 | 内容 |
+|---|---|
+| 状態 | **受容（条件つき）**。判断: security-engineer（Plan Review R2、2026-12-01） |
+| (1) Secret の読み手 | worker の SA `afro-cms-ai-worker@` は `ANTHROPIC_API_KEY` と `STITCH_API_KEY` の両方を読める（Secret は関数ごとに結ぶが、IAM は SA 単位）。キーは `presentRunTask` にだけ結び、PRESENT_AI_MODE=on のときだけ結ぶ（mock / off は結ばない。`functions/src/present/flags.ts` presentWorkerSecretNames） |
+| (2) Stitch の iframe からの外部送信 | 生成した HTML は CSP `img-src https:` と `'unsafe-inline'` を許すため、画像の URL を使った外部への送信は残る（LOW）。生成物は自社で作ったもので、`connect-src 'none'`・`sandbox="allow-scripts"`（同一オリジンなし）・フォーム不可 |
+
+### 条件
+1. Secret の accessor は `afro-cms-ai-worker@` だけ（リリース前に確認する）
+2. Stitch の HTML に自社・お客様の秘密を入れない（送るのは検査済みの brief と redact 済みの outline だけ。§3）

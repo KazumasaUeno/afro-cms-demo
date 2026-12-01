@@ -26,6 +26,7 @@ import { makeAiFunctions, makeDesignAiFunctions, makePurgeFunctions, makeSitemap
 import { callableCors } from './cors';
 import { makeDesignFunctions } from './design';
 import { makeSitemapFunctions } from './sitemap';
+import { makePresentFunctions } from './present';
 
 // エミュレータで動くときは、Auth・Firestore もエミュレータでなければ起動しない（本番へ書き込まない。BACKEND_FIREBASE §16.1）
 if (process.env.FUNCTIONS_EMULATOR === 'true'
@@ -258,3 +259,6 @@ export const { requestDesignCopy, generateDesignCopyTask } = designAi;
 // AI 下書きの生出力の期限削除（docs/design/AI_DRAFT_PURGE.md §12 P1）。サイトマップ・デザインの AI を internal / on にする前に要る（デプロイの関門が src と lib の export を確かめる）
 const purge = makePurgeFunctions({ region: REGION });
 export const { purgeAiDraftOutputs } = purge;
+
+// ライブ営業プレゼン（docs/design/PRESENT_LIVE_PLAN.md §8 U5）。PRESENT_AI_MODE（off / mock / on）で止まる。worker の Secret は on のときだけ結ぶ
+export const { startPresentRun, submitPresentHearing, retryPresentStage, deletePresentRun, presentRunTask } = makePresentFunctions({ region: REGION, enforceAppCheck: ENFORCE_APP_CHECK, cors: callableCors(process.env) });

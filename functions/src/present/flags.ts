@@ -1,0 +1,71 @@
+/**
+ * ライブ営業プレゼンの機能フラグと設定（PRESENT_LIVE_PLAN §5・§8 U5・AC8・AC19）。
+ * - PRESENT_AI_MODE: 'off' | 'mock' | 'on'。未設定・空・それ以外は 'off'（fail-closed）
+ *   off  = callable は feature-disabled、worker は何もしない（0.57.0 の静的スライドだけ）
+ *   mock = 架空の固定データで全工程を通す（外部 AI へ送らない・費用 0・Stitch のキー不要）
+ *   on   = Claude + Stitch。費用の params（cost.ts）と TTL が正しくなければ始めない
+ * - PRESENT_RUN_TTL_HOURS: 1〜72 の整数（推奨 48）。コードに既定値を置かない（無い・不正なら始めない）
+ * - 値の置き場は functions/.env.<projectId>（秘密ではない値だけ）。実行時の値は関数の中でだけ読む
+ * - worker の Secret の結び付け（presentWorkerSecretNames）だけは読み込み時の process.env を見る（firebase-tools は
+ *   functions/.env* を discovery に渡す: firebase-tools lib/deploy/functions/prepare.js の discoverBuild({...userEnvs})）。
+ *   mock / off では Secret を結ばない＝STITCH_API_KEY が無くてもデプロイできる
+ */
+import { defineString } from 'firebase-functions/params';
+import { PRESENT_TTL_HOURS } from '../ai/shared/presentContract';
+import { readPresentCostParams, type PresentCostParams } from './cost';
+
+export type PresentMode = 'off' | 'mock' | 'on';
+
+export const PRESENT_MODE_PARAM = 'PRESENT_AI_MODE';
+export const PRESENT_TTL_PARAM = 'PRESENT_RUN_TTL_HOURS';
+
+// default 'off' / '' は「値なし」の意味（TTL の数値の既定値ではない。'' は parse で不正）
+const modeParam = defineString(PRESENT_MODE_PARAM, { default: 'off' });
+const ttlParam = defineString(PRESENT_TTL_PARAM, { default: '' });
+
+/** 文字列を mode にする（知らない値は 'off'） */
+export function parsePresentMode(raw: unknown): PresentMode {
+  const v = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  return v === 'mock' || v === 'on' ? v : 'off';
+}
+
+/** TTL（時間）。10 進の整数だけ・1〜72。それ以外は null */
+export function parsePresentTtlHours(raw: unknown): number | null {
+  if (typeof raw !== 'string' && typeof raw !== 'number') return null;
+  const s = String(raw).trim();
+  if (!/^[0-9]+$/.test(s)) return null;
+  const n = Number(s);
+  return Number.isSafeInteger(n) && n >= PRESENT_TTL_HOURS.min && n <= PRESENT_TTL_HOURS.max ? n : null;
+}
+
+/** 実行時の mode（関数の中でだけ呼ぶ） */
+export function readPresentMode(): PresentMode {
+  return parsePresentMode(modeParam.value());
+}
+
+export type PresentConfig =
+  | { ok: true; mode: 'mock'; ttlHours: number; cost: null }
+  | { ok: true; mode: 'on'; ttlHours: number; cost: PresentCostParams }
+  | { ok: false; mode: PresentMode; invalid: string[] };
+
+/** mode と、その mode に要る設定の検査（純関数）。off は常に ok:false（invalid は空） */
+export function parsePresentConfig(mode: PresentMode, ttlRaw: unknown, cost: () => ReturnType<typeof readPresentCostParams>): PresentConfig {
+  if (mode === 'off') return { ok: false, mode, invalid: [] };
+  const ttlHours = parsePresentTtlHours(ttlRaw);
+  const invalid: string[] = ttlHours === null ? [PRESENT_TTL_PARAM] : [];
+  if (mode === 'mock') return ttlHours === null ? { ok: false, mode, invalid } : { ok: true, mode, ttlHours, cost: null };
+  const c = cost();
+  if (!c.ok) invalid.push(...c.invalid);
+  if (ttlHours === null || !c.ok) return { ok: false, mode, invalid };
+  return { ok: true, mode, ttlHours, cost: c.params };
+}
+
+/** 実行時の設定（関数の中でだけ呼ぶ） */
+export function readPresentConfig(): PresentConfig {
+  return parsePresentConfig(readPresentMode(), ttlParam.value(), readPresentCostParams);
+}
+
+/** worker に結ぶ Secret の名前（読み込み時の env の mode から。on だけ両方。mock / off / 未設定は結ばない） */
+export function presentWorkerSecretNames(env: NodeJS.ProcessEnv): string[] {
+  return parsePresentMode(env[PRESENT_MODE_PARAM]) === 'on' ? ['ANTHROPIC_API_KEY', 'STITCH_API_KEY'] : [];
+}

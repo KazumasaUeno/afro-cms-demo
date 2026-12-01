@@ -1,0 +1,59 @@
+/**
+ * PRESENT_AI_MODE=mock の固定データ（PRESENT_LIVE_PLAN §9 案 1・AC19）。**架空のサイト・架空の文言だけ**（実在の会社・個人・お客様のデータを入れない）。
+ * HTML は script を持たない。mock.ts が CSP meta（PRESENT_BEFORE_CSP。script 不可）を <head> の最初に入れてから返す
+ */
+import type { PresentBrief, PresentCheck, PresentOutline } from '../../ai/shared/presentContract';
+
+export const MOCK_SITE_TITLE = 'みどり台こども園（架空のサイト）';
+
+export const MOCK_OUTLINE: PresentOutline = {
+  title: MOCK_SITE_TITLE,
+  headings: ['園のご案内', '一日の流れ', '入園説明会のお知らせ', 'アクセス'],
+  nav: ['ホーム', '園について', '入園案内', 'よくある質問', 'お問い合わせ'],
+  body: 'みどり台こども園は架空の園です。自然の中でのびのび過ごす保育を大切にしています。入園説明会は毎月第2土曜日に行っています。見学のご予約はお問い合わせフォームから受け付けています。',
+};
+
+export const MOCK_BEFORE_HTML = `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>${MOCK_SITE_TITLE}</title>
+<style>body{font-family:sans-serif;margin:0;color:#333;background:#f2f2f2}header{background:#557a3c;color:#fff;padding:10px 16px;font-size:14px}nav{background:#e4e4e4;padding:6px 16px;font-size:12px}main{padding:16px}.box{background:#fff;border:1px solid #ccc;padding:12px;margin-bottom:12px}h1{font-size:18px}h2{font-size:15px}</style></head>
+<body><header>みどり台こども園（架空のサイト）</header><nav>ホーム ｜ 園について ｜ 入園案内 ｜ よくある質問 ｜ お問い合わせ</nav>
+<main><div class="box"><h1>園のご案内</h1><p>自然の中でのびのび過ごす保育を大切にしています。</p></div>
+<div class="box"><h2>入園説明会のお知らせ</h2><p>毎月第2土曜日に行っています。見学のご予約はお問い合わせフォームから。</p></div>
+<div class="box"><h2>アクセス</h2><p>（架空の住所）</p></div></main></body></html>`;
+
+export const MOCK_INSIGHTS: string[] = [
+  '見学の予約の入口がページの下の方にあり、見つけにくい',
+  'スマホでは文字が小さく、メニューが横にはみ出している',
+  '園の雰囲気が伝わる写真が少なく、文字だけの印象になっている',
+];
+
+/** 3 案の色と方向（案1〜3） */
+export const MOCK_TONES = ['#2563eb', '#0f766e', '#c2410c'] as const;
+export const MOCK_DIRECTIONS: [string, string, string] = ['清潔感のあるブルーで信頼を伝える', '自然を感じるグリーンで安心を伝える', 'あたたかいオレンジで親しみを伝える'];
+
+export const MOCK_BRIEF_BASE: Omit<PresentBrief, 'goal' | 'impressions' | 'imagery' | 'density' | 'device' | 'colorPolicy' | 'brandColor'> = {
+  summary: '見学の予約を増やすための、やさしく信頼できるトップページ（架空の園の見本）',
+  audience: '近くに住む、はじめて園を探す保護者',
+  mustKeep: ['入園説明会の日程', 'アクセス', 'お問い合わせ'],
+  sections: ['ヒーロー（見学予約）', '園の特長', '一日の流れ', '入園説明会', 'アクセス'],
+  directions: MOCK_DIRECTIONS,
+};
+
+export const MOCK_CHECK: PresentCheck = {
+  reflects: 'ok',
+  concerns: ['見本のため、写真は仮の画像です'],
+  unknownFacts: [],
+};
+
+/** 1 案の HTML（script なし・外部の読み込みなし） */
+export function mockVariantHtml(index: number): string {
+  const tone = MOCK_TONES[index % MOCK_TONES.length];
+  return `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>案${index + 1}（見本）</title>
+<style>body{margin:0;font-family:sans-serif;color:#1f2937}.hero{padding:40px 24px;background:${tone};color:#fff}.hero h1{margin:0 0 8px;font-size:28px}.cta{display:inline-block;margin-top:16px;padding:12px 20px;border-radius:999px;background:#fff;color:${tone};font-weight:700}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;padding:24px}.card{border:1px solid #e5e7eb;border-radius:12px;padding:16px}</style></head>
+<body><section class="hero"><h1>のびのび、自然の中で育つ毎日。</h1><p>${MOCK_DIRECTIONS[index % 3]}（架空の見本 案${index + 1}）</p><a class="cta">見学を予約する</a></section>
+<div class="grid"><div class="card">園の特長</div><div class="card">一日の流れ</div><div class="card">入園説明会</div><div class="card">アクセス</div></div></body></html>`;
+}
+
+/** 1 案の見える文字（Claude チェックの入力の見本） */
+export function mockVisibleText(index: number): string {
+  return `のびのび、自然の中で育つ毎日。${MOCK_DIRECTIONS[index % 3]} 見学を予約する 園の特長 一日の流れ 入園説明会 アクセス`;
+}
