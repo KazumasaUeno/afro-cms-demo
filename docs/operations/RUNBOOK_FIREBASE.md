@@ -241,3 +241,32 @@ Rules は番号（`seq` = 文書 ID `000001`〜`005000`）の重複を「上書�
 
 - 戻し方: 1 の退避ファイルから `messages` と `consult`（count・最後の 1 件の lastAt / lastSide / lastName）を Admin SDK で書き戻す
 - 急ぎでなければ、**新しい案件を作ってそちらで続ける**方が安全（データを消さない）。古い案件はアーカイブして読むだけにする
+
+## 11. ライブ営業プレゼン（`docs/design/PRESENT_LIVE_PLAN.md` §4・§5・§8 U5・§11 NC-1〜NC-4）
+
+### 11.1 モード（`PRESENT_AI_MODE`）
+
+| 値 | 動き | 要るもの |
+|---|---|---|
+| `off`（未設定・空も off。実行時は不明な値も off） | callable は feature-disabled、worker は何もしない（0.57.0 の静的スライドだけ） | なし |
+| `mock` | 架空の固定データで全工程を通す。外部 AI へ送らない・費用 0・Secret 不要 | `PRESENT_RUN_TTL_HOURS`（1〜72 の整数。推奨 48） |
+| `on` | Claude + Stitch | 上に加えて `PRESENT_JPY_PER_USD`・`PRESENT_STITCH_JPY_PER_SCREEN`（正の数。変更はユーザー確認）・Secret `STITCH_API_KEY`（有効な版・accessor は `afro-cms-ai-worker@` だけ）・TTL policy 5 件 ACTIVE・法務の記録の行 `AI-SCOPE: present` |
+
+- 置き場は **`functions/.env.afro-cms-4a6ff`**（秘密ではない値だけ）。**シェルの環境変数では効かない**: firebase-tools がデプロイの解析（discovery）に渡すのは `functions/.env`・`.env.<projectId>` と FIREBASE_CONFIG 等だけ（firebase-tools 15.35 `lib/deploy/functions/prepare.js:542-551`・`runtimes/node/index.js:116-123`）。worker の Secret の結び付けはこの値が `on` のときだけ（`functions/src/present/flags.ts` presentWorkerSecretNames）
+- `npm run deploy:firebase -- --project afro-cms-4a6ff --only functions` の関門（`scripts/deploy-firebase.mjs` checkPresentGuard）: 値が off / mock / on 以外なら止める。mock は TTL 時間、on はさらに費用の params・法務の行・`flags.ts` の結び付け・`gcloud secrets versions list STITCH_API_KEY --project … --filter=state=ENABLED`・`gcloud firestore fields ttls list --project …` で 5 件 ACTIVE を確かめる。**gcloud が無い・未ログイン・失敗なら止める**（fail closed）
+
+### 11.2 GO の順（番号ごとにユーザーの GO をもらう。NC-4）
+
+1. **Rules と Index**: `npm run deploy:firebase -- --project afro-cms-4a6ff --only firestore:rules,firestore:indexes`（presentRuns の by + createdAt desc。Index が「有効」になるまで次へ進まない）
+2. **functions を mock で**: `.env.afro-cms-4a6ff` に `PRESENT_AI_MODE=mock`・`PRESENT_RUN_TTL_HOURS=48` → `--only functions`。worker `presentRunTask` の export と SA `afro-cms-ai-worker@` を Console で確かめる
+3. **Hosting**: `npm run build:live` → `--only hosting`。live で mock の 1 回を通す（L2 Smoke）
+4. **Secret【ユーザー】**: Secret Manager に `STITCH_API_KEY` を作り、`afro-cms-ai-worker@afro-cms-4a6ff.iam.gserviceaccount.com` にだけ `roles/secretmanager.secretAccessor` を付ける（NC-1。値は画面・ログ・文書に出さない）
+5. **TTL policy 5 件**: `presentRuns`・`presentParts`・`presentVariants`・`presentBlobs`・`presentReservations` のフィールド `expireAt` に TTL を付ける（例: `gcloud firestore fields ttls update expireAt --collection-group=presentRuns --enable-ttl --project afro-cms-4a6ff` を 5 回）。`gcloud firestore fields ttls list --project afro-cms-4a6ff` で 5 件とも `ACTIVE` になるまで待つ（CREATING の間は関門が止める）
+6. **on**: 法務の記録に行 `AI-SCOPE: present` があること（ユーザーの判断。NC-3）・GCP の予算アラート・Anthropic の上限を確かめてから、`.env.afro-cms-4a6ff` に `PRESENT_AI_MODE=on` と費用の params を書き `--only functions`
+
+### 11.3 戻す・止める（速い順）
+
+1. **mode を off**: `.env.afro-cms-4a6ff` を `PRESENT_AI_MODE=off`（または `mock`）にして `--only functions`。新しい開始は止まり、キューに残ったタスクは worker が何もせずに終わる（Secret の結び付けも外れる）。途中の run は lease 切れの後、次の開始時の sweep で failed になり、open の予約は最悪値で計上される（安全側）
+2. Stitch / Anthropic のキーを失効（呼び出しはすべて失敗。費用は止まる）
+3. データは TTL（既定 48 時間）で消える。急ぎは画面の削除（`deletePresentRun`。本人の run だけ）。`presentUsage` は月の数値だけで残す
+- 既知の制限: TTL が sweep より先に open の予約を消すと、月の `reservedJpy` が戻らず過大計上になる（安全側。`docs/TODO.md`）

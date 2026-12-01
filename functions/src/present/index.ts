@@ -2,7 +2,10 @@
  * ライブ営業プレゼンの関数の配線（PRESENT_LIVE_PLAN §3・§8 U5）。functions/src/index.ts は makePresentFunctions を呼んで export するだけ。
  * - callable 4 本（全体既定の SA afro-cms-functions@・Secret なし。startPresentRun だけ 60 秒＝サイト取得 15 秒 + 書き込み）
  * - worker presentRunTask: SA afro-cms-ai-worker@・maxInstances 4・concurrency 1・再試行なし・540 秒。
- *   Secret は PRESENT_AI_MODE=on のときだけ結ぶ（flags.ts presentWorkerSecretNames。mock は STITCH_API_KEY 無しでデプロイできる）
+ *   Secret は PRESENT_AI_MODE=on のときだけ結ぶ（flags.ts presentWorkerSecretNames。mock は STITCH_API_KEY 無しでデプロイできる）。
+ *   [FACT] discovery の子プロセスに渡る env は functions/.env・.env.<projectId>（loadUserEnvs）＋ FIREBASE_CONFIG・GCLOUD_PROJECT（loadFirebaseEnvs）
+ *   ＋ GOOGLE_CLOUD_QUOTA_PROJECT と HOME・PATH・NODE_ENV だけ（firebase-tools 15.35 lib/deploy/functions/prepare.js:542-551・
+ *   runtimes/node/index.js:116-123）。シェルの PRESENT_AI_MODE は届かない → mode は .env.<projectId> に書く（deploy-firebase.mjs が同じファイルを検査）
  * - 出口は PRESENT_AI_MODE で選ぶ: off = 何もしない / mock = mock.ts / on = U3 の createClaudeAdapter・createStitchGenerator（resolveLiveAdapters）
  */
 import { randomBytes } from 'node:crypto';
@@ -15,6 +18,7 @@ import { AI_WORKER_SERVICE_ACCOUNT } from '../ai';
 import { functionsLogger, type AiLogger } from '../ai/log';
 import { sha256Hex } from '../ai/shared/answersHash';
 import { presentTaskKey, type PresentTaskPayload } from '../ai/shared/presentContract';
+import { createClaudeAdapter, type ClaudeAdapterDeps } from './claude';
 import { createFirestoreLedger, type PresentCostParams } from './cost';
 import { handleDeletePresentRun } from './delete';
 import { presentWorkerSecretNames, readPresentConfig } from './flags';
@@ -22,6 +26,7 @@ import { createMockClaude, createMockSiteFetcher, createMockStitch } from './moc
 import type { ClaudeAdapter, PresentTaskQueue, StitchGenerator } from './ports';
 import { handleRetryPresentStage, handleStartPresentRun, handleSubmitPresentHearing, type PresentCallableDeps } from './request';
 import { createSiteFetcher } from './site';
+import { createStitchGenerator, type StitchGeneratorDeps } from './stitch';
 import { handlePresentTask, livePricing, mockPricing, type PresentRuntime } from './task';
 
 export const PRESENT_TASK_FUNCTION = 'presentRunTask';
@@ -31,21 +36,14 @@ const SECRETS = presentWorkerSecretNames(process.env).map((n) => defineSecret(n)
 const secretValue = (name: string): string => SECRETS.find((s) => s.name === name)?.value() ?? '';
 
 /**
- * U3 の本物の出口を探す（ファイル・関数が無い・作れないなら null → worker は段を unavailable で失敗にする。fail-closed）。
- * 期待する形: createClaudeAdapter({ apiKey, logger }) / createStitchGenerator({ apiKey, params, logger })（U3 と合わせる。違えばここだけ直す）
+ * U3 の本物の出口（createClaudeAdapter・createStitchGenerator）を作る。鍵のどちらかが空なら null → worker は段を unavailable で失敗にする（fail-closed）。
+ * 鍵が空になるのは PRESENT_AI_MODE=on でない読み込み（Secret を結んでいない）か、Secret の値が空のとき。費用の params は readPresentConfig が検査した値
  */
-export function resolveLiveAdapters(keys: { anthropic: string; stitch: string }, params: PresentCostParams, log: AiLogger): { claude: ClaudeAdapter; stitch: StitchGenerator } | null {
+export function resolveLiveAdapters(keys: { anthropic: string; stitch: string }, costParams: PresentCostParams, log: AiLogger): { claude: ClaudeAdapter; stitch: StitchGenerator } | null {
   if (!keys.anthropic || !keys.stitch) return null;
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const c = require('./claude') as { createClaudeAdapter?: (o: unknown) => ClaudeAdapter };
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const s = require('./stitch') as { createStitchGenerator?: (o: unknown) => StitchGenerator };
-    if (typeof c.createClaudeAdapter !== 'function' || typeof s.createStitchGenerator !== 'function') return null;
-    return { claude: c.createClaudeAdapter({ apiKey: keys.anthropic, logger: log }), stitch: s.createStitchGenerator({ apiKey: keys.stitch, params, logger: log }) };
-  } catch {
-    return null;
-  }
+  const claudeDeps: ClaudeAdapterDeps = { apiKey: keys.anthropic, logger: log };
+  const stitchDeps: StitchGeneratorDeps = { apiKey: keys.stitch, costParams, logger: log };
+  return { claude: createClaudeAdapter(claudeDeps), stitch: createStitchGenerator(stitchDeps) };
 }
 
 export function createTaskQueue(region: string): PresentTaskQueue {

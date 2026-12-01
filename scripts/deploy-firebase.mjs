@@ -13,6 +13,9 @@
 // - functions: AI_SITEMAP_MODE=on なら同じ記録に行「AI-SCOPE: sitemap」が無いと止める（LIVE_SITEMAP_AI.md §7・sec M-3）
 // - functions: AI_DESIGN_MODE=internal|on なら削除の配線（src と lib の両方で AI_DRAFT_PURGE_TARGETS に 'design'・purgeAiDraftOutputs の export）が無いと止め、
 //   on はさらに行「AI-SCOPE: design」を要求する（LIVE_DESIGN_IMPL_PLAN Q-10・DS-17・DT-27。lib/index.js は import しない）
+// - functions: PRESENT_AI_MODE は off / mock / on だけ（未設定は off）。mock・on は PRESENT_RUN_TTL_HOURS（1〜72 の整数）、on はさらに費用の params・
+//   Secret STITCH_API_KEY（有効な版）・TTL policy 5 件 ACTIVE（gcloud firestore fields ttls list --project）・行「AI-SCOPE: present」を要求する。
+//   gcloud が無い・失敗したら止める（PRESENT_LIVE_PLAN §4・§8 U5・NC-1・NC-3）
 // - hosting: VITE_FEATURE_AI_DESIGN も同じ（明示・build-meta.json の aiDesignFlag と一致。LIVE_DESIGN_IMPL_PLAN U-F2）
 // - functions: 送る前に functions をビルドし、test:functions（エミュレータ。1 件以上・失敗 0）を通す。Blaze でなければ firebase CLI が失敗する（課金の変更はユーザーが Console で行う）
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
@@ -415,6 +418,109 @@ export function checkAiDesignLegalClearance(project, { functionsDir = join(root,
   return mode;
 }
 
+// ---------------- ライブ営業プレゼン（PRESENT_AI_MODE。docs/design/PRESENT_LIVE_PLAN.md §4・§5・§8 U5・NC-1・NC-3） ----------------
+// 値の解釈は functions/src/present/flags.ts・cost.ts と同じ（関門は TS を import しない。一致は tests/rules/present-guard.test.mjs で固定する）
+
+/** TTL policy（expireAt）が ACTIVE でなければ on にしない collection group（functions/src/ai/shared/presentContract.ts PRESENT_TTL_GROUPS と同じ 5 件） */
+export const PRESENT_TTL_GROUPS = ['presentRuns', 'presentParts', 'presentVariants', 'presentBlobs', 'presentReservations'];
+export const PRESENT_TTL_FIELD = 'expireAt';
+export const PRESENT_STITCH_SECRET = 'STITCH_API_KEY';
+
+/** gcloud を 1 回だけ呼ぶ（読み取りのみ。--project を必ず渡す。既定のプロジェクトに頼らない）。Windows の gcloud は .cmd なので shell 経由（引数は固定の文字列と検査済みの ID だけ） */
+export function runGcloud(args) {
+  const r = spawnSync('gcloud', args, { encoding: 'utf8', shell: process.platform === 'win32', timeout: 60_000, maxBuffer: 16 * 1024 * 1024 });
+  return { status: r.error ? null : r.status, stdout: r.stdout ?? '', error: r.error ? String(r.error.code ?? 'spawn-error') : null };
+}
+
+/** gcloud の JSON 出力を読む（失敗・JSON でない・配列でない → throw。出力の中身はメッセージへ出さない） */
+function gcloudJson(exec, args, what) {
+  let r;
+  try {
+    r = exec(args);
+  } catch {
+    r = { status: null, stdout: '', error: 'exec-throw' };
+  }
+  if (!r || r.status !== 0) {
+    throw new Error(`PRESENT_AI_MODE=on ですが ${what} を確認できません（gcloud が無い・未ログイン・権限なし・失敗。status=${r?.status ?? 'null'}${r?.error ? ` ${r.error}` : ''}）。確認できるまで on にしない`);
+  }
+  let v;
+  try {
+    v = JSON.parse(r.stdout || '[]');
+  } catch {
+    throw new Error(`PRESENT_AI_MODE=on ですが ${what} の gcloud の出力が JSON ではありません`);
+  }
+  if (!Array.isArray(v)) throw new Error(`PRESENT_AI_MODE=on ですが ${what} の gcloud の出力が一覧ではありません`);
+  return v;
+}
+
+/** PRESENT_AI_MODE の値。未設定・空は off。off / mock / on 以外（綴り違い）は throw（実行時は off に倒れるが、黙って off で出さない） */
+export function parsePresentModeStrict(raw) {
+  const v = String(raw ?? '').trim().toLowerCase();
+  if (v === '') return 'off';
+  if (v === 'off' || v === 'mock' || v === 'on') return v;
+  throw new Error(`PRESENT_AI_MODE=${raw} は不正です（off / mock / on）`);
+}
+
+/** flags.ts parsePresentTtlHours と同じ（10 進の整数・1〜72）。不正なら null */
+export function parsePresentTtlHours(raw) {
+  if (raw === undefined || raw === null) return null;
+  const s = String(raw).trim();
+  if (!/^[0-9]+$/.test(s)) return null;
+  const n = Number(s);
+  return Number.isSafeInteger(n) && n >= 1 && n <= 72 ? n : null;
+}
+
+/** cost.ts parsePositive と同じ（正の有限数の 10 進。0・負・空・指数表記は不正）。不正なら null */
+export function parsePresentPositive(raw) {
+  if (raw === undefined || raw === null) return null;
+  const s = String(raw).trim();
+  if (!/^\d+(\.\d+)?$/.test(s)) return null;
+  const n = Number(s);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/** `gcloud firestore fields ttls list --format=json` の結果から、ACTIVE でない（無い）group を返す */
+export function missingActiveTtlGroups(fields, groups = PRESENT_TTL_GROUPS, field = PRESENT_TTL_FIELD) {
+  const active = new Set();
+  for (const f of fields) {
+    const m = /\/collectionGroups\/([^/]+)\/fields\/([^/]+)$/.exec(String(f?.name ?? ''));
+    if (m && m[2] === field && f?.ttlConfig?.state === 'ACTIVE') active.add(m[1]);
+  }
+  return groups.filter((g) => !active.has(g));
+}
+
+/**
+ * ライブ営業プレゼンの関門。返り値は mode。off（未設定）は何も見ない。mock は TTL 時間だけ（外部へ送らない・Secret 不要）。
+ * on: 費用の params・TTL 時間・法務の行「AI-SCOPE: present」・src の Secret の結び付け・Secret の有効な版・TTL policy 5 件 ACTIVE。
+ * mode は firebase-tools が discovery に渡すのと同じ functions/.env・.env.<project> から読む（シェルの環境変数は discovery に届かない。
+ * firebase-tools 15.35 lib/deploy/functions/prepare.js:542-551・runtimes/node/index.js:116-123）
+ */
+export function checkPresentGuard(project, { functionsDir = join(root, 'functions'), legalFile = AI_LEGAL_CLEARANCE_FILE, exec = runGcloud } = {}) {
+  const env = (k) => readFunctionsEnvValue(k, project, functionsDir);
+  const mode = parsePresentModeStrict(env('PRESENT_AI_MODE'));
+  if (mode === 'off') return mode;
+  if (parsePresentTtlHours(env('PRESENT_RUN_TTL_HOURS')) === null) {
+    throw new Error(`PRESENT_AI_MODE=${mode} ですが PRESENT_RUN_TTL_HOURS が 1〜72 の整数ではありません（functions/.env.${project} に書く。推奨 48）`);
+  }
+  if (mode === 'mock') return mode;
+  const badCost = ['PRESENT_JPY_PER_USD', 'PRESENT_STITCH_JPY_PER_SCREEN'].filter((k) => parsePresentPositive(env(k)) === null);
+  if (badCost.length) throw new Error(`PRESENT_AI_MODE=on ですが費用の params（${badCost.join(', ')}）が正の数ではありません（functions/.env.${project}。値の変更はユーザー確認）`);
+  if (!existsSync(legalFile) || !hasAiScopeLine(readFileSync(legalFile, 'utf8'), 'present')) {
+    throw new Error('PRESENT_AI_MODE=on ですが docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md に行「AI-SCOPE: present」（ライブ営業プレゼンの法務の結論。NC-3）がありません。mock までにするか、ユーザーの判断の記録後に出す');
+  }
+  const flagsSrc = join(functionsDir, 'src', 'present', 'flags.ts');
+  if (!existsSync(flagsSrc) || !stripJsComments(readFileSync(flagsSrc, 'utf8')).includes(`'${PRESENT_STITCH_SECRET}'`)) {
+    throw new Error(`PRESENT_AI_MODE=on ですが functions/src/present/flags.ts が worker に ${PRESENT_STITCH_SECRET} を結んでいません`);
+  }
+  if (!/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(project)) throw new Error(`--project ${project} は gcloud に渡せる ID の形ではありません`);
+  const versions = gcloudJson(exec, ['secrets', 'versions', 'list', PRESENT_STITCH_SECRET, '--project', project, '--filter=state=ENABLED', '--format=json'], `Secret ${PRESENT_STITCH_SECRET}`);
+  if (versions.length === 0) throw new Error(`PRESENT_AI_MODE=on ですが Secret ${PRESENT_STITCH_SECRET} に有効な版がありません（NC-1。ユーザーが Secret Manager に作る）`);
+  const fields = gcloudJson(exec, ['firestore', 'fields', 'ttls', 'list', '--project', project, '--format=json'], 'TTL policy');
+  const missing = missingActiveTtlGroups(fields);
+  if (missing.length) throw new Error(`PRESENT_AI_MODE=on ですが TTL policy（${PRESENT_TTL_FIELD}）が ACTIVE ではない collection group があります: ${missing.join(', ')}（5 件すべて ACTIVE になってから on にする）`);
+  return mode;
+}
+
 /** test:rules の出力（node --test の spec）から件数を読む */
 export function parseTestCounts(out) {
   const num = (k) => {
@@ -469,11 +575,13 @@ function main() {
   if (targets.includes('functions')) {
     // ビルド前は src だけで早く止め（lib はまだ古い）、ビルドとテストの後に lib まで確かめる（Q-10）
     checkAiLegalClearance(project, { purgeWiring: false });
+    const presentMode = checkPresentGuard(project);
     checkFunctionsBeforeDeploy();
     checkAiLegalClearance(project);
     const envOf = (key) => readFunctionsEnvValue(key, project) || '(未設定)';
     console.log(`[deploy] AI_SITEMAP_MODE=${envOf('AI_SITEMAP_MODE')} AI_SITEMAP_RETENTION_DAYS=${envOf('AI_SITEMAP_RETENTION_DAYS')}（法務・削除の配線・保持日数の関門を通過）`);
     console.log(`[deploy] AI_DESIGN_MODE=${envOf('AI_DESIGN_MODE')} AI_DESIGN_RETENTION_DAYS=${envOf('AI_DESIGN_RETENTION_DAYS')}（法務・削除の配線・保持日数の関門を通過）`);
+    console.log(`[deploy] PRESENT_AI_MODE=${presentMode} PRESENT_RUN_TTL_HOURS=${envOf('PRESENT_RUN_TTL_HOURS')}（params・Secret・TTL policy・法務の関門を通過）`);
   }
   const require = createRequire(import.meta.url);
   const cli = join(dirname(require.resolve('firebase-tools/package.json')), 'lib', 'bin', 'firebase.js');

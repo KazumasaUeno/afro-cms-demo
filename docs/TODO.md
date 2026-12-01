@@ -86,6 +86,7 @@
 
 ## 既知の制限（live）
 
+- [ ] **ライブ営業プレゼン: TTL が sweep より先に open の予約を消すと月の上限を過大計上する**（Plan Review R2 data-backend-architect LOW (b)・`docs/design/PRESENT_LIVE_PLAN.md` §4・§14）: `presentReservations` の TTL（`expireAt`）で open の予約が消えると、`presentUsage/{yyyymm}.reservedJpy` に積んだ分を戻す手がかりが無くなる。上限に早く達する側（安全側）で、費用が上限を超えることはない。月をまたげば戻る。直すなら予約の `expireAt` を run より長くする・sweep を run の期限の前に回す等（data-backend-architect）
 - プロジェクトの一覧は更新の新しい順に最大 500 件（`src/live/repositories.tsx` の `LIST_LIMIT`）。超えると古い案件が一覧に出ない。件数が近づいたらページングを入れる
 - 開発者の一覧の並び（`memberUids` array-contains ＋ `updatedAt` desc）は `firestore.indexes.json` の複合 Index が要る（定義済み。エミュレータは Index を要求しないため、本番で `firestore:indexes` を先にデプロイして確かめる）
 - ログアウトの前の書き込み待ちの送信（0.47.4 で対応。`src/live/pendingWrites.ts`）: 画面の確認（ダイアログの 6 枚のスクショ）は未実施。ヘッダーのログアウト以外から signOut する経路（LiveLoginPage の未確認・招待なし）は LiveDataProvider の外なので対象外。保存に失敗した回答は PendingAnswers から外れる（settle）ため、ダイアログの「ログアウトしない」の後に「保存」を押しても同じ値は再送されない（0.47.4 より前からの挙動）
