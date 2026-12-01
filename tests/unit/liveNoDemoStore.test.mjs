@@ -70,6 +70,8 @@ test('live から届くモジュールが useDemo() を呼ばない（useDemoOpt
   for (const f of ['DesignStudioPage.tsx', 'DesignRequirementsPage.tsx', 'DesignPreviewPage.tsx']) {
     assert.ok(!reach.has(path.join(src, 'features/design', f)), `live から demo の ${f}（useDemo）へ届いている`);
   }
+  // 営業プレゼンモード（2026-12-01）: live の /present から demo と同じ PresentPage へ届く（useDemoOptional と見本データで動き、useDemo を呼ばない）
+  assert.ok(reach.has(path.join(src, 'features/present/PresentPage.tsx')), 'live から PresentPage へ届いていない（/present のルートが外れた）');
   const app = fs.readFileSync(path.join(src, 'live/LiveApp.tsx'), 'utf8');
   for (const p of ['LiveDesignStudioPage', 'LiveDesignRequirementsPage', 'LiveDesignPreviewPage']) {
     assert.ok(app.includes(`import('./pages/${p}')`) && app.includes(`<${p} />`), `LiveApp に ${p} のルートが無い`);

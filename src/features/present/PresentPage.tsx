@@ -5,9 +5,10 @@ import { useForceLightMode } from '@/theme/ThemeMode';
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowRight, Check, ChevronLeft, ChevronRight, ClipboardList, Maximize2, Minimize2, Play, RotateCcw, X } from 'lucide-react';
 import gsap from 'gsap';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useDemo } from '@/store/DemoStore';
+import { useDemoOptional } from '@/store/DemoStore';
+import { createSeedState } from '@/store/seed';
 import { STAGES } from '@/data/projects';
 import { ANALYSIS_STEPS, PROPOSAL_LIBRARY } from '@/data/requirements';
 import { DESIGN_VARIANTS, offeredVariants } from '@/data/designs';
@@ -18,9 +19,9 @@ import { ResetDemoDialog } from '@/components/layout/ResetDemoDialog';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { tokens } from '@/theme/tokens';
 import { LANDSCAPE_PHONE } from '@/theme/media';
-import type { DesignId } from '@/types';
+import type { DemoState, DesignId } from '@/types';
 import { seedSitemap, sitemapCreated } from '@/data/sitemap';
-import { copyFor, personalize, useDesignContext, type DesignContext } from '@/features/design/designContext';
+import { copyFor, designContextFromState, personalize, type DesignContext } from '@/features/design/designContext';
 
 const c = tokens.color;
 
@@ -184,7 +185,8 @@ function MiniSite({ id, ctx }: { id: DesignId; ctx: DesignContext }) {
 
 function DesignSlide() {
   const [sel, setSel] = useState<DesignId>('creative');
-  const ctx = useDesignContext();
+  const { state } = usePresentState();
+  const ctx = useMemo(() => designContextFromState(state), [state]);
   return (
     <SlideFrame eyebrow="④ 制作" title="要件から、3つのデザイン案を生成" lead="色違いではなく、レイアウト・書体・構成まで異なる3案。ページごとに顧客と並べて比べ、その場で採用できます。（クリックで選択）">
       {/* 案は A・B・C の 3 つ（2026-11-19 ユーザー指示。デザインスタジオ・お客様ポータルと同じ） */}
@@ -211,7 +213,7 @@ function DesignSlide() {
 
 /* 5. ビフォーアフター */
 function BeforeAfterSlide() {
-  const { state } = useDemo();
+  const { state } = usePresentState();
   // 営業用の見本スライド（数値もデモデータ）。案件のサイトマップがまだ無い（要件定義書の承認前。0.29.4）ときは見本の構成で見せる
   const sitemap = sitemapCreated(state.sitemap) ? state.sitemap : seedSitemap();
   const firstLevel = (v: 'before' | 'after') => {
@@ -265,7 +267,7 @@ function BeforeAfterSlide() {
 
 /* 6. 改善 */
 function ImproveSlide() {
-  const { state } = useDemo();
+  const { state } = usePresentState();
   // 営業資料の見本は MINAMO COFFEE のまま（診断は 0.30.0 から案件ごとなので、選んでいる案件ではなく p1 の分を読む）
   const latest = workOf(state, CLIENT_PROJECT_ID).diagnoses[0];
   const cycles = ['リニューアル', '4か月後', '8か月後', '12か月後'];
@@ -306,20 +308,36 @@ function ImproveSlide() {
 }
 
 /* 7. クロージング */
-function ClosingSlide({ onReset }: { onReset: () => void }) {
+function ClosingSlide({ live, onReset }: { live: boolean; onReset: () => void }) {
   const navigate = useNavigate();
   return (
     <Box sx={{ maxWidth: 820, mx: 'auto', textAlign: 'center' }}>
       <Typography component="h2" sx={{ fontSize: { xs: 30, md: 52 }, fontWeight: 750, letterSpacing: '-0.035em', lineHeight: 1.2 }}>
         「作って終わり」から、<br />「育て続ける」Webサイトへ。
       </Typography>
-      <Typography sx={{ fontSize: { xs: 15, md: 18 }, color: c.muted, mt: 3 }}>実際に操作して、使い心地をお確かめください。</Typography>
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} justifyContent="center" sx={{ mt: 4 }}>
-        <Button variant="contained" size="large" endIcon={<ArrowRight size={18} />} onClick={() => navigate('/')}>デモを触る</Button>
-        <Button variant="outlined" size="large" startIcon={<RotateCcw size={17} />} onClick={onReset}>デモデータを初期化</Button>
-      </Stack>
+      {/* live: 「デモを触る」は live の管理画面（実案件）へ移ってしまい、初期化する demo のデータも無いので出さない */}
+      {!live && <>
+        <Typography sx={{ fontSize: { xs: 15, md: 18 }, color: c.muted, mt: 3 }}>実際に操作して、使い心地をお確かめください。</Typography>
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} justifyContent="center" sx={{ mt: 4 }}>
+          <Button variant="contained" size="large" endIcon={<ArrowRight size={18} />} onClick={() => navigate('/')}>デモを触る</Button>
+          <Button variant="outlined" size="large" startIcon={<RotateCcw size={17} />} onClick={onReset}>デモデータを初期化</Button>
+        </Stack>
+      </>}
     </Box>
   );
+}
+
+let liveSeed: DemoState | null = null;
+
+/**
+ * スライドが読むデータ。demo は DemoStore の状態。live（DemoStoreProvider の外）は初期化した直後の demo と同じ見本データ
+ * （createSeedState。保存しない・live の Firestore は読まない）。2026-12-01 ユーザー指示「管理者画面にプレゼンボタンを追加して、内容も一旦一緒で」
+ */
+function usePresentState(): { state: DemoState; live: boolean } {
+  const store = useDemoOptional();
+  if (store) return { state: store.state, live: false };
+  liveSeed ??= createSeedState();
+  return { state: liveSeed, live: true };
 }
 
 const TITLES = ['はじめに', '全体の流れ', 'AI要件定義', 'デザイン案', 'ビフォーアフター', 'AI改善診断', 'おわりに'];
@@ -334,6 +352,7 @@ export default function PresentPage() {
   const [dir, setDir] = useState(1);
   const [full, setFull] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
+  const { live } = usePresentState();
   const total = TITLES.length;
 
   const go = useCallback((n: number) => {
@@ -380,7 +399,7 @@ export default function PresentPage() {
 
   const slides = [
     <TitleSlide key="t" />, <FlowSlide key="f" />, <AnalysisSlide key="a" reduced={reduced} />, <DesignSlide key="d" />,
-    <BeforeAfterSlide key="b" />, <ImproveSlide key="i" />, <ClosingSlide key="c" onReset={() => setResetOpen(true)} />,
+    <BeforeAfterSlide key="b" />, <ImproveSlide key="i" />, <ClosingSlide key="c" live={live} onReset={() => setResetOpen(true)} />,
   ];
 
   return (
@@ -390,10 +409,10 @@ export default function PresentPage() {
         <Typography sx={{ fontWeight: 700, fontSize: 14 }} noWrap>アフロCMS</Typography>
         <Typography variant="caption" sx={{ display: { xs: 'none', sm: 'block' } }} noWrap>{index + 1} / {total}・{TITLES[index]}</Typography>
         <Box sx={{ flex: 1 }} />
-        {/* その場で要件定義とデザインまで見せる（0.32.0。スライドとは別の画面） */}
-        <Button variant="contained" size="small" startIcon={<ClipboardList size={16} />} onClick={() => navigate('/present/petit')} aria-label="プチ要件定義を始める" sx={{ flexShrink: 0, minWidth: { xs: 44, sm: 64 }, px: { xs: 1.25, sm: 2 }, '& .MuiButton-startIcon': { mr: { xs: 0, sm: 1 }, ml: { xs: 0, sm: -0.5 } } }}>
+        {/* その場で要件定義とデザインまで見せる（0.32.0。スライドとは別の画面）。live には /present/petit が無いので出さない */}
+        {!live && <Button variant="contained" size="small" startIcon={<ClipboardList size={16} />} onClick={() => navigate('/present/petit')} aria-label="プチ要件定義を始める" sx={{ flexShrink: 0, minWidth: { xs: 44, sm: 64 }, px: { xs: 1.25, sm: 2 }, '& .MuiButton-startIcon': { mr: { xs: 0, sm: 1 }, ml: { xs: 0, sm: -0.5 } } }}>
           <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>プチ要件定義</Box>
-        </Button>
+        </Button>}
         <Tooltip title={full ? '全画面を終了' : '全画面表示'}>
           <IconButton onClick={toggleFull} aria-label={full ? '全画面を終了' : '全画面表示'}>{full ? <Minimize2 size={18} /> : <Maximize2 size={18} />}</IconButton>
         </Tooltip>

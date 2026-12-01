@@ -1,8 +1,8 @@
 import { Box, ButtonBase, Drawer, IconButton, ListItemIcon, Menu, MenuItem, Popover, Stack, Tooltip, Typography } from '@mui/material';
 import { AnimatePresence, motion } from 'motion/react';
-import { Check, ChevronDown, Menu as MenuIcon, Moon, Sun, type LucideIcon } from 'lucide-react';
+import { Check, ChevronDown, Menu as MenuIcon, Moon, Presentation, Sun, type LucideIcon } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, NavLink, useLocation } from 'react-router-dom';
 import { tokens } from '@/theme/tokens';
 import { LANDSCAPE_PHONE, TOUCH } from '@/theme/media';
 import { useThemeMode } from '@/theme/ThemeMode';
@@ -402,5 +402,30 @@ export function ShellColumn({ top, children, pbMd = 6 }: { top: ReactNode; child
         {children}
       </Box>
     </Box>
+  );
+}
+
+/**
+ * 管理者画面のメニューの下はプレゼンと設定だけ（2026-11-19 ユーザー指示。作業中のプロジェクトは上のバーの案件切り替えに出ている）。
+ * live の管理者画面のドロワーでも同じものを出す（2026-12-01 ユーザー指示「管理者画面にプレゼンボタンを追加」）
+ */
+export function AdminFooter({ onNavigate }: { onNavigate?: () => void }) {
+  return (
+    <Tooltip title="顧客に見せる全画面のプレゼン表示" placement="right">
+      <ButtonBase
+        component={NavLink}
+        to="/present"
+        onClick={onNavigate}
+        sx={{
+          justifyContent: 'flex-start', gap: 1.5, px: 2, height: 56, borderRadius: '16px', color: tokens.color.onPrimaryContainer, fontWeight: 500, fontSize: 14,
+          bgcolor: tokens.color.primaryContainer, boxShadow: tokens.shadow.sm, // M3 Extended FAB（tonal）。押すと角が締まる
+          transition: `box-shadow .2s, border-radius .35s ${tokens.motion.easeSpringCss}`,
+          '&:hover': { boxShadow: tokens.shadow.md }, '&:active': { borderRadius: '12px' },
+        }}
+      >
+        <Presentation size={18} />
+        営業プレゼンモード
+      </ButtonBase>
+    </Tooltip>
   );
 }

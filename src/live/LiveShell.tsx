@@ -1,12 +1,12 @@
 import { Box, Button, Dialog, DialogActions, DialogContent, IconButton, ListItemIcon, Menu, MenuItem, Stack, Tooltip, Typography } from '@mui/material';
-import { CircleUserRound, LogOut, Menu as MenuIcon, UsersRound, WifiOff } from 'lucide-react';
+import { CircleUserRound, LogOut, Menu as MenuIcon, Presentation, UsersRound, WifiOff } from 'lucide-react';
 import { Suspense, useEffect, useMemo, useState } from 'react';
 import { Link as RouterLink, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { Logo } from '@/components/layout/Logo';
 import { RouteLoader } from '@/components/layout/RouteLoader';
 import { AREAS, isActive, type AreaDef } from '@/components/layout/nav';
 import {
-  AccountButtonView, AreaBadge, BottomNavItem, DrawerColumn, DrawerNav, NavRow, RailItem,
+  AccountButtonView, AdminFooter, AreaBadge, BottomNavItem, DrawerColumn, DrawerNav, NavRow, RailItem,
   ShellBottomNav, ShellColumn, ShellDrawer, ShellRail, ShellRoot, ShellTopBar, ThemeToggle,
 } from '@/components/layout/ShellParts';
 import { useToast } from '@/hooks/useToast';
@@ -197,6 +197,16 @@ export function LiveShell() {
     return <Navigate to={next === '/' ? '/login' : `/login?next=${encodeURIComponent(next)}`} replace />;
   }
   const { session } = state;
+  // 営業プレゼンモードは demo と同じく全画面（枠・メニューを出さない。案件の購読も要らない）。役割の確認は LiveApp の RoleRoute
+  if (pathname === '/present') {
+    return (
+      <LiveSessionContext.Provider value={session}>
+        <Suspense fallback={<RouteLoader label="営業プレゼンモード" />}>
+          <Outlet />
+        </Suspense>
+      </LiveSessionContext.Provider>
+    );
+  }
 
   return (
     <LiveSessionContext.Provider value={session}>
@@ -234,6 +244,8 @@ function LiveFrame({ session, pathname, open, setOpen, signOut }: {
             {items.map((item) => (
               <RailItem key={item.to} to={item.to} label={item.label} icon={item.icon} hint={item.hint} active={isActive(item, pathname)} color={area.color} count={count(item.to)} mark={mark(item.to)} />
             ))}
+            {/* 営業プレゼンモード（demo の管理者画面のレールと同じ。2026-12-01 ユーザー指示） */}
+            {account.role === 'admin' && <RailItem to="/present" label="プレゼン" icon={Presentation} hint="顧客に見せる全画面のプレゼン表示" active={false} />}
           </ShellRail>
           <ShellDrawer open={open} onClose={close}>
             <DrawerColumn>
@@ -245,6 +257,7 @@ function LiveFrame({ session, pathname, open, setOpen, signOut }: {
                 {items.map((item) => <NavRow key={item.to} item={item} color={area.color} onNavigate={close} count={count(item.to)} mark={mark(item.to)} />)}
               </DrawerNav>
               <Box sx={{ flex: 1 }} />
+              {account.role === 'admin' && <AdminFooter onNavigate={close} />}
               <AccountCard account={account} />
             </DrawerColumn>
           </ShellDrawer>

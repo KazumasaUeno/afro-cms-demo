@@ -1,13 +1,18 @@
 import { Button, Dialog, DialogActions, DialogContent, Stack, Typography, Box } from '@mui/material';
 import { RotateCcw } from 'lucide-react';
-import { useDemo } from '@/store/DemoStore';
+import { useDemoOptional } from '@/store/DemoStore';
 import { useToast } from '@/hooks/useToast';
 import { tokens } from '@/theme/tokens';
 
-/** デモの初期化（確認つき。ブラウザの confirm は使わない） */
+/**
+ * デモの初期化（確認つき。ブラウザの confirm は使わない）。
+ * DemoStoreProvider の外（live の営業プレゼンモード。2026-12-01）では初期化する demo のデータが無いので何も出さない
+ */
 export function ResetDemoDialog({ open, onClose, onDone }: { open: boolean; onClose: () => void; onDone?: () => void }) {
-  const { resetDemo } = useDemo();
+  const store = useDemoOptional();
   const toast = useToast();
+  if (!store) return null;
+  const { resetDemo } = store;
   return (
     <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth aria-labelledby="reset-title">
       <DialogContent sx={{ pt: 3 }}>

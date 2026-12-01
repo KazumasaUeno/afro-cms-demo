@@ -1,37 +1,15 @@
-import { Box, ButtonBase, Stack, Tooltip, Typography } from '@mui/material';
+import { Box, Stack, Typography } from '@mui/material';
 import { ExternalLink, Presentation } from 'lucide-react';
-import { NavLink, useLocation } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
 import { tokens } from '@/theme/tokens';
 import { AREAS, areaOf, isActive, visibleItems, type AreaDef } from './nav';
 import { Logo } from './Logo';
 import { useNavBadge } from './navBadge';
-import { AccountButtonView, AreaBadge, DrawerColumn, DrawerNav, NavRow, RailItem, ShellRail } from './ShellParts';
+import { AccountButtonView, AdminFooter, AreaBadge, DrawerColumn, DrawerNav, NavRow, RailItem, ShellRail } from './ShellParts';
 import { MemberAvatar } from '@/components/ui';
 import { memberById } from '@/data/members';
 import { useDevProjects, useDevUser } from '@/features/dev/useDevUser';
 import { useDemo, currentProject } from '@/store/DemoStore';
-
-/** 管理者画面のメニューの下はプレゼンと設定だけ（2026-11-19 ユーザー指示。作業中のプロジェクトは上のバーの案件切り替えに出ている） */
-function AdminFooter({ onNavigate }: { onNavigate?: () => void }) {
-  return (
-    <Tooltip title="顧客に見せる全画面のプレゼン表示" placement="right">
-      <ButtonBase
-        component={NavLink}
-        to="/present"
-        onClick={onNavigate}
-        sx={{
-          justifyContent: 'flex-start', gap: 1.5, px: 2, height: 56, borderRadius: '16px', color: tokens.color.onPrimaryContainer, fontWeight: 500, fontSize: 14,
-          bgcolor: tokens.color.primaryContainer, boxShadow: tokens.shadow.sm, // M3 Extended FAB（tonal）。押すと角が締まる
-          transition: `box-shadow .2s, border-radius .35s ${tokens.motion.easeSpringCss}`,
-          '&:hover': { boxShadow: tokens.shadow.md }, '&:active': { borderRadius: '12px' },
-        }}
-      >
-        <Presentation size={18} />
-        営業プレゼンモード
-      </ButtonBase>
-    </Tooltip>
-  );
-}
 
 /** お客様ポータル・開発者画面: 誰としてログインしているかと案件の担当 */
 function AreaFooter({ area }: { area: AreaDef }) {

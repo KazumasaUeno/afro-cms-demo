@@ -24,6 +24,8 @@ const LiveSitemapPage = lazy(() => import('./pages/LiveSitemapPage'));
 const LiveDesignStudioPage = lazy(() => import('./pages/LiveDesignStudioPage'));
 const LiveDesignRequirementsPage = lazy(() => import('./pages/LiveDesignRequirementsPage'));
 const LiveDesignPreviewPage = lazy(() => import('./pages/LiveDesignPreviewPage'));
+// 営業プレゼンモード（2026-12-01 ユーザー指示「管理者画面にプレゼンボタンを追加して、内容も一旦一緒で」）。demo と同じ画面・同じ見本データ。全画面（LiveShell の枠を出さない）
+const PresentPage = lazy(() => import('@/features/present/PresentPage'));
 
 /** その役割の画面だけを開く（表示の出し分け。権限の実体は Firestore Rules） */
 function RoleRoute({ roles, children }: { roles: LiveRole[]; children: ReactNode }) {
@@ -42,7 +44,7 @@ const client: LiveRole[] = ['client'];
 const everyone: LiveRole[] = ['admin', 'developer', 'client'];
 
 /**
- * live のルーティング（BACKEND_FIREBASE §14: 範囲内の画面だけ。サイトマップは /site・/dev/sitemap（LIVE_SITEMAP_IMPL_PLAN）。デザインは /ai-studio/design(/requirements)・/dev/design(/requirements)（LIVE_DESIGN_IMPL_PLAN U3b）・/design-preview（INT）。品質・CMS・分析・設定・営業プレゼン等は出さない）。
+ * live のルーティング（BACKEND_FIREBASE §14: 範囲内の画面だけ。サイトマップは /site・/dev/sitemap（LIVE_SITEMAP_IMPL_PLAN）。デザインは /ai-studio/design(/requirements)・/dev/design(/requirements)（LIVE_DESIGN_IMPL_PLAN U3b）・/design-preview（INT）。営業プレゼンは /present（admin。demo と同じ見本。2026-12-01）。品質・CMS・分析・設定等は出さない）。
  * ヒアリングは管理者（/ai-studio。2026-11-26 から開発者と同じ操作）と開発者（/dev/hearing）。要件定義（AI 下書き）は /ai-studio/requirements・/dev/requirements（0.49.1）
  */
 const router = createBrowserRouter([
@@ -76,6 +78,7 @@ const router = createBrowserRouter([
       { path: 'ai-studio/design', element: <RoleRoute roles={admin}><HearingGate><LiveDesignStudioPage /></HearingGate></RoleRoute> },
       { path: 'ai-studio/design/requirements', element: <RoleRoute roles={admin}><HearingGate><LiveDesignRequirementsPage /></HearingGate></RoleRoute> },
       { path: 'users', element: <RoleRoute roles={admin}><LiveUsersPage /></RoleRoute> },
+      { path: 'present', element: <RoleRoute roles={admin}><PresentPage /></RoleRoute> },
       { path: 'dev', element: <RoleRoute roles={dev}><LiveDashboardPage /></RoleRoute> },
       { path: 'dev/tasks', element: <RoleRoute roles={dev}><LiveTasksPage /></RoleRoute> },
       { path: 'dev/chat', element: <RoleRoute roles={dev}><LiveConsultPage /></RoleRoute> },
