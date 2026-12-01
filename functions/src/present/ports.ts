@@ -1,0 +1,154 @@
+/**
+ * ライブ営業プレゼンの出口（Port）の型（PRESENT_LIVE_PLAN §3・§5・§8 U1）。実装は U2（site）・U3（claude / stitch）・U4（cost）・U5（tasks・mock）。
+ * worker（U5 task.ts）はこの型だけに依存し、本物と mock（PRESENT_AI_MODE=mock）を差し替える。
+ * 共通の約束:
+ * - 例外を外へ投げない。失敗は種別のコード（PresentErrorCode）と HTTP 状態だけで返す（外部のエラー文・本文・キーを返さない・ログに出さない。§7 SEC-M6）
+ * - AI の呼び出しは必ず Ledger.reserve が ok を返してから（AC10）。sent は「外部へ送ったか」: true の失敗は最悪値で計上、false は予約を戻す
+ * - 時刻・ID は注入する（テストで固定するため）
+ */
+import type {
+  PresentAnswers,
+  PresentBrief,
+  PresentCheck,
+  PresentErrorCode,
+  PresentImageMime,
+  PresentOutline,
+  PresentTaskPayload,
+  PresentVariantIndex,
+} from '../ai/shared/presentContract';
+
+// ---------------------------------------------------------------------------
+// U2 サイト取得（SSRF 対策は functions/src/ai/site/* をそのまま使う。§7）
+// ---------------------------------------------------------------------------
+
+export interface SiteSnapshot {
+  /** リダイレクト後の最終ホスト（表示用。AI へは送らない） */
+  finalHost: string;
+  /** redactText 済みの outline（Claude へ送るのはこれだけ） */
+  outline: PresentOutline;
+  /** 安全化 + CSP meta 済みの Before HTML（1.5 MB を超えたら null = outline カード） */
+  beforeHtml: string | null;
+  /** 取得したバイト数（ページ + CSS）と所要時間 */
+  bytes: number;
+  cssFiles: number;
+  elapsedMs: number;
+}
+
+export type SiteSnapshotResult = { ok: true; snapshot: SiteSnapshot } | { ok: false; code: Extract<PresentErrorCode, `url-${string}`>; elapsedMs: number };
+
+export interface SiteFetcher {
+  /** URL を取得して Before と outline を作る。全体の締め切りは PRESENT_TIMEOUTS.siteFetchMs（ページ + 同じホストの CSS ≤5 を並行） */
+  snapshot(url: string): Promise<SiteSnapshotResult>;
+}
+
+// ---------------------------------------------------------------------------
+// U3 Claude（要件整理・気づき・チェック）
+// ---------------------------------------------------------------------------
+
+export interface AiUsage {
+  inputTokens: number;
+  outputTokens: number;
+}
+
+/** Claude 呼び出しの結果。value は schema 検査済み（検査で落ちたら ok:false・sent:true） */
+export type ClaudeResult<T> =
+  | { ok: true; value: T; usage: AiUsage; costMicroUsd: number; durationMs: number }
+  | { ok: false; code: 'analyze-failed' | 'brief-failed' | 'check-failed' | 'ai-timeout'; sent: boolean; httpStatus: number | null; durationMs: number };
+
+export interface ClaudeAdapter {
+  /** 今のページの気づき（3〜5 件） */
+  analyze(input: { outline: PresentOutline }): Promise<ClaudeResult<string[]>>;
+  /** ヒアリング回答（検査済み）と outline から要件整理 */
+  brief(input: { outline: PresentOutline | null; answers: PresentAnswers }): Promise<ClaudeResult<PresentBrief>>;
+  /** 1 案の見える文字（≤ PRESENT_TEXT_LIMITS.checkVisibleChars）を brief と照らす */
+  check(input: { brief: PresentBrief; visibleText: string; knownText: string }): Promise<ClaudeResult<PresentCheck>>;
+  /** 予約の最悪値（円）を出すための上限（入力文字・出力トークン）。cost.ts が pricing.json で円にする */
+  worstCase(call: 'analyze' | 'brief' | 'check'): { inputTokens: number; outputTokens: number; model: string };
+}
+
+// ---------------------------------------------------------------------------
+// U3 Stitch（1 案 = generate + poll + get_screen + 取得。予算 PRESENT_TIMEOUTS.stitchPerVariantMs）
+// ---------------------------------------------------------------------------
+
+export interface StitchInput {
+  index: PresentVariantIndex;
+  brief: PresentBrief;
+  /** redact 済みの outline の一部（≤ PRESENT_TEXT_LIMITS.stitchOutlineChars） */
+  outlineText: string;
+}
+
+export interface StitchScreen {
+  /** 安全化 + CSP meta 済み（300 KB 超なら null） */
+  html: string | null;
+  /** magic byte で確認済みの画像（取れなければ null） */
+  screenshot: { mime: PresentImageMime; bytes: Uint8Array } | null;
+  /** 見える文字（Claude チェックへ。≤4,000 字・redact 済み） */
+  visibleText: string;
+}
+
+export type StitchResult =
+  | { ok: true; screen: StitchScreen; units: number; durationMs: number }
+  | { ok: false; code: 'stitch-failed' | 'ai-timeout' | 'cap-stitch-month' | 'cap-run' | 'cap-month' | 'deleting' | 'not-found'; sent: boolean; httpStatus: number | null; units: number; durationMs: number };
+
+export interface StitchGenerator {
+  /**
+   * 1 案を作る。Stitch へ 1 回呼ぶたび（generate・poll・list）に先に reserveUnit を呼び、ok でなければ呼ばずにそのコードで終える（AC10 の Stitch 単位）。
+   * キー（STITCH_API_KEY）は https の stitch.googleapis.com にだけ付ける（§7 SEC-H2）
+   */
+  generate(input: StitchInput, hooks: { reserveUnit: (call: number) => Promise<ReserveResult> }): Promise<StitchResult>;
+  /** 1 回の Stitch 呼び出しの最悪値（円。params PRESENT_STITCH_JPY_PER_SCREEN から） */
+  worstJpyPerCall(): number;
+}
+
+// ---------------------------------------------------------------------------
+// U4 費用の台帳（presentReservations・presentUsage。transaction で）
+// ---------------------------------------------------------------------------
+
+export interface ReserveRequest {
+  runId: string;
+  /** presentCallKey(taskKey, call)。同じ鍵の予約は二重にしない（使い回して reused:true） */
+  callKey: string;
+  worstJpy: number;
+  stitchUnits: number;
+  /** 予約の時刻（月の鍵 presentMonthKey をここで決め、予約に保存する） */
+  nowMs: number;
+}
+
+export type ReserveRefusal = 'cap-run' | 'cap-month' | 'cap-stitch-month' | 'not-found' | 'deleting';
+export type ReserveResult = { ok: true; reused: boolean } | { ok: false; code: ReserveRefusal };
+
+export interface Ledger {
+  /**
+   * 呼ぶ前の予約。run が無い（not-found）・state が deleting（deleting）なら必ず拒否し何も書かない（Plan Review R2 LOW (a)）。
+   * 今回（spent + reserved + worst > PRESENT_CAPS.runJpy）→ cap-run、月の円 → cap-month、月の Stitch 単位 → cap-stitch-month
+   */
+  reserve(req: ReserveRequest): Promise<ReserveResult>;
+  /** 実費で精算（予約の monthKey の月へ）。予約が無い・既に charged / settled なら何もしない（削除後に返金しない） */
+  settle(req: { runId: string; callKey: string; actualJpy: number }): Promise<void>;
+  /** 送信後の失敗・タイムアウト: 最悪値で計上 */
+  chargeWorst(req: { runId: string; callKey: string }): Promise<void>;
+  /** 送信前の失敗: 予約を戻す（文書を消す） */
+  release(req: { runId: string; callKey: string }): Promise<void>;
+  /** run の open の予約を全部最悪値で計上（削除・lease 切れ・sweep）。変えた件数を返す */
+  chargeOpen(runId: string): Promise<number>;
+}
+
+// ---------------------------------------------------------------------------
+// U5 タスクの投入（Cloud Tasks。id は presentTaskKey の sha256）
+// ---------------------------------------------------------------------------
+
+export interface PresentTaskQueue {
+  /** 'exists' = 同じ鍵のタスクが既にある（ALREADY_EXISTS。呼ぶ側が warn で鍵を出す。無音で握り潰さない） */
+  enqueue(payload: PresentTaskPayload): Promise<'enqueued' | 'exists'>;
+}
+
+/** worker と callable が受け取る出口の束（本物と mock を差し替える） */
+export interface PresentPorts {
+  site: SiteFetcher;
+  claude: ClaudeAdapter;
+  stitch: StitchGenerator;
+  ledger: Ledger;
+  tasks: PresentTaskQueue;
+  now: () => number;
+  newToken: () => string;
+}

@@ -1,0 +1,194 @@
+// ライブ営業プレゼンの契約 presentContract（PRESENT_LIVE_PLAN §2〜§6・§8 U1）。
+// 上限の値・質問の構造・validateAnswers・エラー文言の網羅・タスク鍵（世代で変わる）・payload 検査・月の鍵（JST）・画像の判定・費用の表示。
+// 実行: npm run test:unit
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  PRESENT_CAPS, PRESENT_TIMEOUTS, PRESENT_TTL_HOURS, PRESENT_TTL_GROUPS, PRESENT_COLLECTIONS, PRESENT_TEXT_LIMITS,
+  PRESENT_QUESTIONS, PRESENT_ERROR_CODES, PRESENT_ERROR_MESSAGES, PRESENT_RUN_STATES,
+  validateAnswers, presentAnswerText, presentErrorMessage, presentSiteErrorCode, isPresentUrlError, isPresentCapError,
+  presentTaskKey, presentCallKey, isPresentTaskPayload, isStartPresentRunInput, isRetryPresentStageInput, isPresentId,
+  presentMonthKey, presentHourKey, sniffImageMime, presentCostLine, presentWritable, presentVariantPath, presentReservationPath,
+} from '../../src/shared/ai/presentContract.ts';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+
+/** 必須の問いに最初のチップを入れた最小の回答 */
+function minimal() {
+  return Object.fromEntries(PRESENT_QUESTIONS.filter((q) => q.required).map((q) => [q.id, { choices: [q.options[0].id] }]));
+}
+
+test('caps / timeouts / ttl = plan §5・AC1・AC8・AC12・AC14', () => {
+  assert.deepEqual({ ...PRESENT_CAPS }, { runJpy: 1000, monthJpy: 10000, stitchMonthUnits: 300, startsPerHour: 20 });
+  assert.equal(PRESENT_TIMEOUTS.siteFetchMs, 15000);
+  assert.equal(PRESENT_TIMEOUTS.displayMs, 20000);
+  assert.equal(PRESENT_TIMEOUTS.stitchPerVariantMs, 180000);
+  assert.deepEqual({ ...PRESENT_TTL_HOURS }, { min: 1, max: 72, recommended: 48 });
+  assert.equal(PRESENT_TEXT_LIMITS.answerFreeText, 300);
+});
+
+test('collections: present prefix, TTL groups = 5, usage not a TTL group', () => {
+  for (const name of Object.values(PRESENT_COLLECTIONS)) assert.match(name, /^present[A-Z]/);
+  assert.deepEqual([...PRESENT_TTL_GROUPS], ['presentRuns', 'presentParts', 'presentVariants', 'presentBlobs', 'presentReservations']);
+  assert.equal(PRESENT_TTL_GROUPS.includes('presentUsage'), false);
+  assert.equal(presentVariantPath('run_abcdefgh', 2), 'presentRuns/run_abcdefgh/presentVariants/2');
+  assert.equal(presentReservationPath('run_abcdefgh', 'k'), 'presentRuns/run_abcdefgh/presentReservations/k');
+});
+
+test('states include deleting; worker writes refused when run missing / deleting / token mismatch', () => {
+  assert.ok(PRESENT_RUN_STATES.includes('deleting'));
+  assert.equal(presentWritable(null), false);
+  assert.equal(presentWritable(undefined, 't'), false);
+  assert.equal(presentWritable({ state: 'deleting', execToken: 't' }, 't'), false);
+  assert.equal(presentWritable({ state: 'generating', execToken: 'other' }, 't'), false);
+  assert.equal(presentWritable({ state: 'generating', execToken: 't' }, 't'), true);
+  assert.equal(presentWritable({ state: 'fetched' }), true);
+});
+
+test('questions: 5 requirements + 5 design, unique ids/options, maxSelect sane', () => {
+  assert.equal(PRESENT_QUESTIONS.filter((q) => q.group === 'requirements').length, 5);
+  assert.equal(PRESENT_QUESTIONS.filter((q) => q.group === 'design').length, 5);
+  assert.equal(new Set(PRESENT_QUESTIONS.map((q) => q.id)).size, 10);
+  for (const q of PRESENT_QUESTIONS) {
+    assert.equal(new Set(q.options.map((o) => o.id)).size, q.options.length, q.id);
+    if (q.kind === 'single') assert.equal(q.maxSelect, 1, q.id);
+    if (q.kind === 'text') assert.deepEqual([q.options.length, q.maxSelect, q.required], [0, 0, false], q.id);
+    if (q.kind === 'multi') assert.ok(q.maxSelect >= 2 && q.maxSelect <= q.options.length, q.id);
+  }
+  assert.equal(PRESENT_QUESTIONS.find((q) => q.id === 'd1-impression').maxSelect, 3);
+});
+
+test('validateAnswers: minimal ok, normalizes order / trim / drops empty optional', () => {
+  const a = minimal();
+  assert.deepEqual(validateAnswers(a), { ok: true, answers: a });
+  const r = validateAnswers({ ...a, 'd1-impression': { choices: ['friendly', 'trust'], text: '  丁寧に  ' }, 'r4-keep': { choices: [], text: '   ' } });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.answers['d1-impression'], { choices: ['trust', 'friendly'], text: '丁寧に' });
+  assert.equal('r4-keep' in r.answers, false);
+  const withKeep = validateAnswers({ ...a, 'r4-keep': { choices: [], text: '募集要項' } });
+  assert.deepEqual(withKeep.answers['r4-keep'], { choices: [], text: '募集要項' });
+  // 改行は可
+  assert.equal(validateAnswers({ ...a, 'r4-keep': { text: '1行目\n2行目' } }).ok, true);
+});
+
+test('validateAnswers: rejects (reason + qid)', () => {
+  const a = minimal();
+  const bad = (v) => { const r = validateAnswers(v); assert.equal(r.ok, false); assert.equal(r.code, 'bad-answers'); return [r.qid, r.reason]; };
+  for (const v of [null, undefined, 'x', 1, [], new Map()]) assert.deepEqual(bad(v), [null, 'shape']);
+  assert.deepEqual(bad({ ...a, 'q-x': { choices: [] } }), ['q-x', 'unknown-question']);
+  assert.deepEqual(bad({ ...a, __proto__: { x: 1 } }), [null, 'shape']);
+  const { ['r1-action']: _drop, ...noR1 } = a;
+  assert.deepEqual(bad(noR1), ['r1-action', 'required']);
+  assert.deepEqual(bad({ ...a, 'r1-action': { choices: [] } }), ['r1-action', 'required']);
+  assert.deepEqual(bad({ ...a, 'r1-action': { choices: ['nope'] } }), ['r1-action', 'unknown-choice']);
+  assert.deepEqual(bad({ ...a, 'r1-action': { choices: ['apply', 'contact'] } }), ['r1-action', 'too-many']);
+  assert.deepEqual(bad({ ...a, 'd1-impression': { choices: ['trust', 'warm', 'bright', 'modern'] } }), ['d1-impression', 'too-many']);
+  assert.deepEqual(bad({ ...a, 'd1-impression': { choices: ['trust', 'trust'] } }), ['d1-impression', 'duplicate']);
+  assert.deepEqual(bad({ ...a, 'r4-keep': { choices: ['x'] } }), ['r4-keep', 'unknown-choice']);
+  assert.deepEqual(bad({ ...a, 'r1-action': 'apply' }), ['r1-action', 'shape']);
+  assert.deepEqual(bad({ ...a, 'r1-action': { choices: ['apply'], extra: 1 } }), ['r1-action', 'shape']);
+  assert.deepEqual(bad({ ...a, 'r1-action': { choices: [1] } }), ['r1-action', 'shape']);
+  assert.deepEqual(bad({ ...a, 'r1-action': { choices: ['apply'], text: 1 } }), ['r1-action', 'shape']);
+  assert.deepEqual(bad({ ...a, 'r4-keep': { text: '\u0001' } }), ['r4-keep', 'control-char']);
+  assert.deepEqual(bad({ ...a, 'r4-keep': { text: 'a‮b' } }), ['r4-keep', 'control-char']);
+});
+
+test('validateAnswers: free text 300 ok / 301 ng (after trim)', () => {
+  const a = minimal();
+  assert.equal(validateAnswers({ ...a, 'r4-keep': { text: ` ${'あ'.repeat(300)} ` } }).ok, true);
+  const r = validateAnswers({ ...a, 'r4-keep': { text: 'あ'.repeat(301) } });
+  assert.deepEqual([r.ok, r.reason], [false, 'text-too-long']);
+});
+
+test('presentAnswerText: labels + free text', () => {
+  const q = PRESENT_QUESTIONS.find((x) => x.id === 'd1-impression');
+  assert.equal(presentAnswerText(q, { choices: ['trust', 'warm'], text: '落ち着き' }), '信頼、あたたかい：落ち着き');
+  assert.equal(presentAnswerText(q, undefined), '');
+});
+
+test('error codes: every code has a Japanese message; unknown → internal; no message leaks', () => {
+  assert.deepEqual(Object.keys(PRESENT_ERROR_MESSAGES).sort(), [...PRESENT_ERROR_CODES].sort());
+  for (const c of PRESENT_ERROR_CODES) assert.match(PRESENT_ERROR_MESSAGES[c], /[぀-ヿ一-鿿]/, c);
+  for (const c of ['url-unreachable', 'url-timeout', 'cap-run', 'cap-month', 'cap-stitch-month', 'permission-denied', 'rate-limited', 'offline', 'pdf-failed', 'feature-disabled'])
+    assert.ok(PRESENT_ERROR_CODES.includes(c), c);
+  assert.equal(PRESENT_ERROR_MESSAGES.offline, '通信が切れました。再接続すると続きから表示します');
+  assert.equal(presentErrorMessage('Error: ECONNRESET at 10.0.0.1'), PRESENT_ERROR_MESSAGES.internal);
+  assert.equal(presentErrorMessage(undefined), PRESENT_ERROR_MESSAGES.internal);
+  assert.equal(isPresentUrlError('url-timeout'), true);
+  assert.equal(isPresentUrlError('cap-run'), false);
+  assert.deepEqual(['cap-run', 'cap-month', 'cap-stitch-month', 'rate-limited'].map(isPresentCapError), [true, true, true, false]);
+});
+
+test('presentSiteErrorCode maps existing site-* codes (checks.ts siteErrorCode)', () => {
+  const m = {
+    'site-url-invalid-url': 'url-invalid', 'site-url-bad-scheme': 'url-blocked', 'site-url-ip-literal': 'url-blocked', 'site-url-credentials': 'url-blocked',
+    'site-blocked-address': 'url-blocked', 'site-blocked-name': 'url-blocked', 'site-resolve-failed': 'url-unreachable', 'site-network': 'url-unreachable',
+    'site-timeout': 'url-timeout', 'site-too-large': 'url-too-large', 'site-too-many-redirects': 'url-too-many-redirects', 'site-bad-redirect': 'url-blocked',
+    'site-bad-encoding': 'url-not-html', 'site-error': 'url-unreachable',
+  };
+  for (const [k, v] of Object.entries(m)) assert.equal(presentSiteErrorCode(k), v, k);
+});
+
+test('task keys: plan format, change per gen / attempt; callKey is a doc-id', () => {
+  const runId = 'run_abcdefgh';
+  assert.equal(presentTaskKey({ kind: 'analyze', runId, requestId: 'req_12345678', gen: 0 }), 'present:run_abcdefgh:analyze:0');
+  assert.equal(presentTaskKey({ kind: 'brief', runId, requestId: 'req_12345678', gen: 2 }), 'present:run_abcdefgh:brief:2');
+  assert.equal(presentTaskKey({ kind: 'variant', runId, requestId: 'req_12345678', gen: 1, index: 2, attempt: 3 }), 'present:run_abcdefgh:v2:3');
+  // 積み直すたびに鍵が変わる（同じ鍵だと ALREADY_EXISTS で止まる）
+  const keys = new Set([0, 1, 2].map((attempt) => presentTaskKey({ kind: 'variant', runId, requestId: 'req_12345678', gen: 1, index: 0, attempt })));
+  assert.equal(keys.size, 3);
+  assert.notEqual(presentTaskKey({ kind: 'brief', runId, requestId: 'r', gen: 1 }), presentTaskKey({ kind: 'brief', runId, requestId: 'r', gen: 2 }));
+  const ck = presentCallKey('present:run_abcdefgh:v2:3', 'stitch-1');
+  assert.equal(ck, 'present_run_abcdefgh_v2_3_stitch-1');
+  assert.doesNotMatch(ck, /[/:]/);
+});
+
+test('payload / input shape checks', () => {
+  const base = { runId: 'run_abcdefgh', requestId: 'req_12345678', gen: 0 };
+  assert.equal(isPresentTaskPayload({ kind: 'analyze', ...base }), true);
+  assert.equal(isPresentTaskPayload({ kind: 'variant', ...base, index: 1, attempt: 0 }), true);
+  for (const v of [null, {}, { kind: 'analyze', ...base, extra: 1 }, { kind: 'variant', ...base, index: 3, attempt: 0 }, { kind: 'variant', ...base, index: 0, attempt: -1 },
+    { kind: 'brief', ...base, gen: 1.5 }, { kind: 'x', ...base }, { kind: 'analyze', ...base, runId: '../evil/x' }])
+    assert.equal(isPresentTaskPayload(v), false, JSON.stringify(v));
+  assert.equal(isPresentId('abc'), false);
+  assert.equal(isPresentId('a/bcdefghij'), false);
+  assert.equal(isStartPresentRunInput({ requestId: 'req_12345678', url: 'https://example.jp/' }), true);
+  assert.equal(isStartPresentRunInput({ requestId: 'req_12345678', url: null }), true);
+  assert.equal(isStartPresentRunInput({ requestId: 'req_12345678', url: '' }), false);
+  assert.equal(isStartPresentRunInput({ requestId: 'x', url: null }), false);
+  assert.equal(isRetryPresentStageInput({ runId: 'run_abcdefgh', target: 'variants' }), true);
+  assert.equal(isRetryPresentStageInput({ runId: 'run_abcdefgh', target: 'fetch' }), false);
+});
+
+test('month / hour keys are JST', () => {
+  // 2026-11-30T15:00Z = 2026-12-01 00:00 JST
+  assert.equal(presentMonthKey(Date.UTC(2026, 10, 30, 14, 59, 59)), '202611');
+  assert.equal(presentMonthKey(Date.UTC(2026, 10, 30, 15, 0, 0)), '202612');
+  assert.equal(presentHourKey(Date.UTC(2026, 10, 30, 15, 30), 'u1'), '2026-12-01T00:u1');
+});
+
+test('sniffImageMime: png / jpeg / webp, else null', () => {
+  assert.equal(sniffImageMime(Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0])), 'image/png');
+  assert.equal(sniffImageMime(Uint8Array.from([0xff, 0xd8, 0xff, 0xe0])), 'image/jpeg');
+  assert.equal(sniffImageMime(Uint8Array.from([0x52, 0x49, 0x46, 0x46, 1, 2, 3, 4, 0x57, 0x45, 0x42, 0x50])), 'image/webp');
+  assert.equal(sniffImageMime(new TextEncoder().encode('<svg onload=x>')), null);
+  assert.equal(sniffImageMime(new Uint8Array()), null);
+});
+
+test('presentCostLine (AC11)', () => {
+  assert.equal(presentCostLine({ runJpy: 187, monthJpy: 1234.2 }), '今回 ¥187 / ¥1,000・今月 ¥1,235 / ¥10,000');
+  assert.equal(presentCostLine({ runJpy: -1, monthJpy: 0 }), '今回 ¥0 / ¥1,000・今月 ¥0 / ¥10,000');
+});
+
+test('generated copy for functions is in sync and contract imports nothing outside', () => {
+  const src = fs.readFileSync(path.join(root, 'src/shared/ai/presentContract.ts'), 'utf8').replace(/\r\n/g, '\n');
+  const gen = fs.readFileSync(path.join(root, 'functions/src/ai/shared/presentContract.ts'), 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(gen.endsWith(src), 'run npm run ai:gen');
+  assert.doesNotMatch(src, /^import /m);
+  const ports = fs.readFileSync(path.join(root, 'functions/src/present/ports.ts'), 'utf8');
+  assert.match(ports, /from '\.\.\/ai\/shared\/presentContract'/);
+  assert.match(ports, /'not-found' \| 'deleting'/);
+});

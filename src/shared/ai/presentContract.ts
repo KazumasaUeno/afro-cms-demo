@@ -1,0 +1,651 @@
+/**
+ * ライブ営業プレゼン（/present。URL → ヒアリング → Stitch 3 案 → Before/After → PDF）の契約（PRESENT_LIVE_PLAN §2〜§6、§8 U1）。
+ * 純粋な型・定数・関数だけ（Firestore・Node・ブラウザの API を使わない）。画面（U6・U7）と functions（U2〜U5）が同じものを import する。
+ * - 上限の値（RUN / MONTH / STITCH / 回数）を変えるのはユーザー確認事項（§5）。円換算・Stitch 単価・TTL は functions の params（ここに既定値を置かない）
+ * - Firestore の Timestamp はここでは型に持ち込まない（時刻は epoch ミリ秒の number。repository 層で変換する）
+ * 正はこのファイル。functions へは scripts/gen-ai-shared.mjs が写す（functions/src/ai/shared/。手で直さない）
+ */
+
+// ---------------------------------------------------------------------------
+// 上限・時間・大きさ（§5・AC1・AC10・AC12・AC14・§4）
+// ---------------------------------------------------------------------------
+
+/** 費用と回数の上限（D-3・AC10・AC12。変更はユーザー確認） */
+export const PRESENT_CAPS = {
+  /** 1 回のライブ提案（run）の上限（円） */
+  runJpy: 1_000,
+  /** 月（JST）の上限（円） */
+  monthJpy: 10_000,
+  /** 月の Stitch 呼び出し回数（1 単位 = generate 1 回 または poll / list 1 回） */
+  stitchMonthUnits: 300,
+  /** startPresentRun の回数（1 時間・管理者 1 人あたり） */
+  startsPerHour: 20,
+} as const;
+
+/** 時間の上限（AC1・AC14。ミリ秒） */
+export const PRESENT_TIMEOUTS = {
+  /** サイト取得の全体の締め切り（ページ + CSS を並行で） */
+  siteFetchMs: 15_000,
+  /** 送信から「現在のページ」表示まで [TARGET]（書き込み・snapshot を含む） */
+  displayMs: 20_000,
+  /** 1 案の Stitch 予算（生成 + poll + 取得） */
+  stitchPerVariantMs: 180_000,
+} as const;
+
+/**
+ * lease の長さ（AC20。ミリ秒）[TARGET: 根拠は §3 の worker 540 s と Stitch 180 s。実測で見直す]。
+ * lease を過ぎた段は sweep / retry で failed（lease-expired）にし、open の予約を spent に変える
+ */
+export const PRESENT_LEASE_MS = {
+  analyze: 120_000,
+  brief: 180_000,
+  /** Stitch 180 s + Claude チェック + 書き込み */
+  variant: 300_000,
+} as const;
+
+/** 保持（AC8）。実際の時間は params PRESENT_RUN_TTL_HOURS（既定値をコードに置かない）。ここは許す範囲と推奨だけ */
+export const PRESENT_TTL_HOURS = { min: 1, max: 72, recommended: 48 } as const;
+
+/** 案の数（AC3） */
+export const PRESENT_VARIANT_COUNT = 3;
+export const PRESENT_VARIANT_INDEXES = [0, 1, 2] as const;
+export type PresentVariantIndex = (typeof PRESENT_VARIANT_INDEXES)[number];
+
+/** 文字数の上限（AC2・§3） */
+export const PRESENT_TEXT_LIMITS = {
+  /** ヒアリングの自由記述（1 問あたり。trim 後） */
+  answerFreeText: 300,
+  /** Claude へ送る outline 本文 */
+  outlineChars: 12_000,
+  /** Stitch へ送る outline の一部 */
+  stitchOutlineChars: 6_000,
+  /** Claude チェックへ送る 1 案の見える文字 */
+  checkVisibleChars: 4_000,
+  /** 「今のページの気づき」の件数 */
+  insightsMin: 3,
+  insightsMax: 5,
+} as const;
+
+/** 保存の大きさ（§4。バイト） */
+export const PRESENT_SIZE_LIMITS = {
+  /** Firestore 1 文書に入れる塊（1 MiB 未満に余裕を持たせる） */
+  chunkBytes: 900 * 1024,
+  /** Before の HTML 全体（超えたら outline カードにする） */
+  beforeTotalBytes: 1.5 * 1024 * 1024,
+  /** 1 案の HTML（超えたらスクリーンショットだけ） */
+  variantHtmlBytes: 300 * 1024,
+  /** スクリーンショット 1 枚 */
+  imageBytes: 4 * 1024 * 1024,
+  /** 同じホストの CSS の本数 */
+  cssFiles: 5,
+} as const;
+
+/** 「最近のライブ提案」の件数（AC9）と startPresentRun の sweep の件数（§4） */
+export const PRESENT_RECENT_LIMIT = 5;
+export const PRESENT_SWEEP_LIMIT = 20;
+
+// ---------------------------------------------------------------------------
+// コレクション（§4。名前は他の機能と衝突しないよう present 接頭辞）
+// ---------------------------------------------------------------------------
+
+export const PRESENT_COLLECTIONS = {
+  runs: 'presentRuns',
+  parts: 'presentParts',
+  variants: 'presentVariants',
+  blobs: 'presentBlobs',
+  reservations: 'presentReservations',
+  usage: 'presentUsage',
+} as const;
+
+/** TTL policy（expireAt）が ACTIVE でなければ mode on にしない collection group（§4。deploy guard が数える。5 件） */
+export const PRESENT_TTL_GROUPS = [
+  PRESENT_COLLECTIONS.runs,
+  PRESENT_COLLECTIONS.parts,
+  PRESENT_COLLECTIONS.variants,
+  PRESENT_COLLECTIONS.blobs,
+  PRESENT_COLLECTIONS.reservations,
+] as const;
+
+/** TTL の対象のフィールド名 */
+export const PRESENT_TTL_FIELD = 'expireAt';
+/** presentParts の Before の文書 ID（塊が複数なら `before-{n}`） */
+export const PRESENT_BEFORE_PART_ID = 'before';
+
+export const presentRunPath = (runId: string): string => `${PRESENT_COLLECTIONS.runs}/${runId}`;
+export const presentVariantPath = (runId: string, i: PresentVariantIndex): string => `${presentRunPath(runId)}/${PRESENT_COLLECTIONS.variants}/${i}`;
+export const presentBlobPath = (runId: string, i: PresentVariantIndex, n: number): string => `${presentRunPath(runId)}/${PRESENT_COLLECTIONS.blobs}/${i}-${n}`;
+export const presentReservationPath = (runId: string, callKey: string): string => `${presentRunPath(runId)}/${PRESENT_COLLECTIONS.reservations}/${callKey}`;
+export const presentUsagePath = (monthKey: string): string => `${PRESENT_COLLECTIONS.usage}/${monthKey}`;
+
+const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
+
+/** presentUsage の文書 ID（JST の月 'yyyymm'）。予約はこの値を持ち、精算も同じ月へ（§5） */
+export function presentMonthKey(ms: number): string {
+  return new Date(ms + JST_OFFSET_MS).toISOString().slice(0, 7).replace('-', '');
+}
+
+/** 回数制限の鍵（JST の 'yyyy-mm-ddThh:{uid}'。presentUsage.startsByUidHour の鍵） */
+export function presentHourKey(ms: number, uid: string): string {
+  return `${new Date(ms + JST_OFFSET_MS).toISOString().slice(0, 13)}:${uid}`;
+}
+
+// ---------------------------------------------------------------------------
+// 状態（§3・§4・AC14・AC20）
+// ---------------------------------------------------------------------------
+
+export const PRESENT_RUN_STATES = ['fetched', 'hearing', 'generating', 'ready', 'failed', 'deleting'] as const;
+export type PresentRunState = (typeof PRESENT_RUN_STATES)[number];
+
+/** 進み具合の段（AC3 の 要件整理 / 案1〜3 / AIチェック）。failed のときはどの段で止まったか */
+export const PRESENT_STAGES = ['fetch', 'analyze', 'brief', 'variants'] as const;
+export type PresentStage = (typeof PRESENT_STAGES)[number];
+
+export const PRESENT_VARIANT_STATUSES = ['queued', 'generating', 'checking', 'ready', 'failed'] as const;
+export type PresentVariantStatus = (typeof PRESENT_VARIANT_STATUSES)[number];
+
+/** 1 案の Claude チェックの状態（AC4。失敗しても案は隠さない） */
+export const PRESENT_CHECK_STATUSES = ['pending', 'ok', 'failed'] as const;
+export type PresentCheckStatus = (typeof PRESENT_CHECK_STATUSES)[number];
+
+/** 予約（§5）: open = 呼ぶ前に確保 ／ settled = 実費で精算 ／ charged = 最悪値で計上（送信後の失敗・削除・lease 切れ）。送信前の失敗は文書を消して戻す */
+export const PRESENT_RESERVATION_STATES = ['open', 'settled', 'charged'] as const;
+export type PresentReservationState = (typeof PRESENT_RESERVATION_STATES)[number];
+
+/** worker が書いてよいか（§4: run があり deleting でなく、実行権が一致）。ledger.reserve も同じ前提で拒否する（R2 LOW (a)） */
+export function presentWritable(run: { state: PresentRunState; execToken?: string | null } | null | undefined, execToken?: string): boolean {
+  if (!run || run.state === 'deleting') return false;
+  return execToken === undefined || run.execToken === execToken;
+}
+
+// ---------------------------------------------------------------------------
+// エラーの種別と日本語の文言（AC13〜AC20。ログ・応答に出すのは種別のコードだけ）
+// ---------------------------------------------------------------------------
+
+export const PRESENT_ERROR_CODES = [
+  // URL・サイト取得（AC13。AI を呼ばない・費用なし・URL の段に留まる）
+  'url-invalid',
+  'url-blocked',
+  'url-unreachable',
+  'url-timeout',
+  'url-not-html',
+  'url-too-large',
+  'url-too-many-redirects',
+  // 上限（AC10・AC12・AC15）
+  'cap-run',
+  'cap-month',
+  'cap-stitch-month',
+  'rate-limited',
+  // 認可・前提（AC16・AC19）
+  'permission-denied',
+  'feature-disabled',
+  'not-found',
+  'deleting',
+  'bad-request',
+  'bad-answers',
+  'bad-state',
+  // 生成（AC14・AC20）
+  'analyze-failed',
+  'brief-failed',
+  'stitch-failed',
+  'check-failed',
+  'ai-timeout',
+  'lease-expired',
+  'unavailable',
+  'internal',
+  // 画面だけ（AC17・AC18）
+  'offline',
+  'pdf-failed',
+] as const;
+export type PresentErrorCode = (typeof PRESENT_ERROR_CODES)[number];
+
+export const PRESENT_ERROR_MESSAGES: Record<PresentErrorCode, string> = {
+  'url-invalid': 'URLの形式を確認してください（https:// から始まるページのURL）',
+  'url-blocked': 'このURLは取得できません。公開されているページのURLを入力してください',
+  'url-unreachable': 'ページに接続できませんでした。URLを確認するか、「URLなしで進める」を選んでください',
+  'url-timeout': 'ページの読み込みに時間がかかりすぎました。もう一度試すか、「URLなしで進める」を選んでください',
+  'url-not-html': 'このURLはWebページではないようです。ページのURLを入力してください',
+  'url-too-large': 'ページが大きすぎるため読み込めませんでした。別のページか「URLなしで進める」を選んでください',
+  'url-too-many-redirects': '転送が多すぎるため読み込めませんでした。転送先のURLを直接入力してください',
+  'cap-run': '今回のAI利用上限に達しました',
+  'cap-month': '今月のAI利用上限に達しました',
+  'cap-stitch-month': '今月のデザインAIの利用回数の上限に達しました',
+  'rate-limited': '短い時間に何度も開始されたため、しばらく待ってからもう一度お試しください',
+  'permission-denied': 'この操作は管理者だけが行えます',
+  'feature-disabled': 'ライブ提案は現在使えません',
+  'not-found': 'この提案は見つかりません（削除されたか、保存期間を過ぎました）',
+  deleting: 'この提案は削除中です',
+  'bad-request': '入力内容を確認してください',
+  'bad-answers': 'ヒアリングの回答を確認してください',
+  'bad-state': '画面が古くなっています。表示を更新してください',
+  'analyze-failed': '今のページの分析ができませんでした（デザインの作成は続けられます）',
+  'brief-failed': '要件の整理に失敗しました。もう一度お試しください',
+  'stitch-failed': 'デザイン案を作れませんでした。もう一度お試しください',
+  'check-failed': 'AIチェックができませんでした（デザイン案はそのまま見られます）',
+  'ai-timeout': 'AIの応答に時間がかかりすぎました。もう一度お試しください',
+  'lease-expired': '処理が止まったため中断しました。もう一度お試しください',
+  unavailable: '一時的に混み合っています。しばらく待ってからもう一度お試しください',
+  internal: 'エラーが発生しました。もう一度お試しください',
+  offline: '通信が切れました。再接続すると続きから表示します',
+  'pdf-failed': 'PDFを作れませんでした。もう一度お試しください',
+};
+
+export const isPresentErrorCode = (v: unknown): v is PresentErrorCode => typeof v === 'string' && (PRESENT_ERROR_CODES as readonly string[]).includes(v);
+
+/** 種別のコードから日本語の文言（知らない値は internal の文言。サーバの文言・例外メッセージを画面へ出さない） */
+export function presentErrorMessage(code: unknown): string {
+  return PRESENT_ERROR_MESSAGES[isPresentErrorCode(code) ? code : 'internal'];
+}
+
+/** URL の段に留まるエラー（AC13）か */
+export const isPresentUrlError = (code: PresentErrorCode): boolean => code.startsWith('url-');
+/** 上限のエラー（AC15。生成ボタンを止める。結果と PDF は使える） */
+export const isPresentCapError = (code: PresentErrorCode): boolean => code === 'cap-run' || code === 'cap-month' || code === 'cap-stitch-month';
+
+/**
+ * 既存のサイト取得の種別（functions/src/ai/site/checks.ts siteErrorCode の 'site-…'）を present の種別へ（U2 が使う）。
+ * 非 HTML は fetch に種別が無いので U2 が url-not-html を直接返す
+ */
+export function presentSiteErrorCode(siteCode: string): PresentErrorCode {
+  if (siteCode.startsWith('site-url-')) return siteCode === 'site-url-invalid-url' ? 'url-invalid' : 'url-blocked';
+  switch (siteCode) {
+    case 'site-blocked-address':
+    case 'site-blocked-name':
+      return 'url-blocked';
+    case 'site-timeout':
+      return 'url-timeout';
+    case 'site-too-large':
+      return 'url-too-large';
+    case 'site-too-many-redirects':
+      return 'url-too-many-redirects';
+    case 'site-bad-redirect':
+      return 'url-blocked';
+    case 'site-bad-encoding':
+      return 'url-not-html';
+    default:
+      return 'url-unreachable';
+  }
+}
+
+// ---------------------------------------------------------------------------
+// ヒアリング（§6・AC2。要件 5 問 + デザイン 5 問。チップ + 任意の自由記述 ≤300 字）
+// ---------------------------------------------------------------------------
+
+export type PresentQuestionGroup = 'requirements' | 'design';
+export interface PresentOption {
+  id: string;
+  label: string;
+}
+export interface PresentQuestion {
+  id: string;
+  group: PresentQuestionGroup;
+  text: string;
+  /** single = 1 つ ／ multi = maxSelect まで ／ text = チップなし（自由記述だけ） */
+  kind: 'single' | 'multi' | 'text';
+  options: PresentOption[];
+  maxSelect: number;
+  /** チップを 1 つ以上選ぶ必要があるか（text 問は false） */
+  required: boolean;
+  /** 自由記述の欄の案内（D2 は色） */
+  freeTextHint: string;
+}
+
+const opt = (id: string, label: string): PresentOption => ({ id, label });
+
+/** [DECISION backend-engineer U1] R3・R5 のチップは §6 に無いので仮置き（文言は product-manager が直してよい。id と構造は変えない） */
+export const PRESENT_QUESTIONS: PresentQuestion[] = [
+  {
+    id: 'r1-action', group: 'requirements', kind: 'single', required: true, maxSelect: 1,
+    text: 'このページで一番増やしたい行動は？',
+    options: [opt('apply', '応募'), opt('contact', '問い合わせ'), opt('reserve', '予約'), opt('brochure', '資料請求'), opt('other', 'その他')],
+    freeTextHint: '補足があれば',
+  },
+  {
+    id: 'r2-pain', group: 'requirements', kind: 'multi', required: true, maxSelect: 5,
+    text: '今のページの困りごとは？',
+    options: [opt('hard-to-find', '探しにくい'), opt('mobile', 'スマホで見づらい'), opt('dated', '古く見える'), opt('few-actions', '行動が少ない'), opt('other', 'その他')],
+    freeTextHint: '具体的に困っていること',
+  },
+  {
+    id: 'r3-audience', group: 'requirements', kind: 'single', required: true, maxSelect: 1,
+    text: '一番見てほしい人は？',
+    options: [opt('job-seeker', '求職者'), opt('consumer', '個人のお客様'), opt('business', '法人のお客様'), opt('local', '地域の方'), opt('other', 'その他')],
+    freeTextHint: '年代・立場など',
+  },
+  {
+    id: 'r4-keep', group: 'requirements', kind: 'text', required: false, maxSelect: 0,
+    text: '必ず残す・載せたい情報は？',
+    options: [],
+    freeTextHint: '例：募集要項、アクセス、実績',
+  },
+  {
+    id: 'r5-timing', group: 'requirements', kind: 'single', required: true, maxSelect: 1,
+    text: '公開したい時期・優先したいことは？',
+    options: [opt('asap', 'できるだけ早く'), opt('within-3m', '3か月以内'), opt('within-6m', '半年以内'), opt('undecided', '未定')],
+    freeTextHint: '優先したいこと',
+  },
+  {
+    id: 'd1-impression', group: 'design', kind: 'multi', required: true, maxSelect: 3,
+    text: '与えたい印象は？（3つまで）',
+    options: [opt('trust', '信頼'), opt('warm', 'あたたかい'), opt('bright', '明るい'), opt('modern', '先進的'), opt('elegant', '上品'), opt('friendly', '親しみ')],
+    freeTextHint: '補足があれば',
+  },
+  {
+    id: 'd2-color', group: 'design', kind: 'single', required: true, maxSelect: 1,
+    text: '今の色を残しますか？',
+    options: [opt('keep', '残す'), opt('change', '変えてよい')],
+    freeTextHint: '使いたい色（例：#1E88E5、明るい緑）',
+  },
+  {
+    id: 'd3-imagery', group: 'design', kind: 'single', required: true, maxSelect: 1,
+    text: '写真・イラストは？',
+    options: [opt('photo', '実写中心'), opt('illustration', 'イラスト中心'), opt('minimal', '少なめ')],
+    freeTextHint: '補足があれば',
+  },
+  {
+    id: 'd4-density', group: 'design', kind: 'single', required: true, maxSelect: 1,
+    text: '文字量は？',
+    options: [opt('rich', 'しっかり読ませる'), opt('glance', 'ひと目で伝える')],
+    freeTextHint: '補足があれば',
+  },
+  {
+    id: 'd5-device', group: 'design', kind: 'single', required: true, maxSelect: 1,
+    text: '重視する画面は？',
+    options: [opt('mobile', 'スマホ'), opt('pc', 'PC'), opt('both', '両方')],
+    freeTextHint: '補足があれば',
+  },
+];
+
+export interface PresentAnswer {
+  /** 選んだチップの id（PRESENT_QUESTIONS の options の順に並べ直す） */
+  choices: string[];
+  /** 自由記述（trim 後。空なら持たない） */
+  text?: string;
+}
+export type PresentAnswers = Record<string, PresentAnswer>;
+
+export type ValidateAnswersResult =
+  | { ok: true; answers: PresentAnswers }
+  /** qid は最初に見つかった問題の問い（形が違うときは null）。文言は PRESENT_ERROR_MESSAGES['bad-answers'] */
+  | { ok: false; code: 'bad-answers'; qid: string | null; reason: 'shape' | 'unknown-question' | 'required' | 'unknown-choice' | 'too-many' | 'duplicate' | 'text-too-long' | 'control-char' };
+
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u0009\u000B-\u001F\u007F‪-‮⁦-⁩]/;
+
+const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
+
+/**
+ * ヒアリングの回答の検査（submitPresentHearing と画面が同じ関数を使う。純粋関数）。
+ * 知らない問い・知らないチップ・選びすぎ・重複・必須の未選択・自由記述 300 字超（trim 後）・制御文字（改行は可）を拒否する。
+ * 通ったものは正規化して返す（チップは定義の順・自由記述は trim・空は落とす・未回答の任意問は落とす）
+ */
+export function validateAnswers(raw: unknown): ValidateAnswersResult {
+  const fail = (qid: string | null, reason: Extract<ValidateAnswersResult, { ok: false }>['reason']): ValidateAnswersResult => ({ ok: false, code: 'bad-answers', qid, reason });
+  if (!isPlainObject(raw)) return fail(null, 'shape');
+  const known = new Map(PRESENT_QUESTIONS.map((q) => [q.id, q]));
+  for (const k of Object.keys(raw)) if (!known.has(k)) return fail(k, 'unknown-question');
+  const out: PresentAnswers = {};
+  for (const q of PRESENT_QUESTIONS) {
+    const v = raw[q.id];
+    if (v === undefined) {
+      if (q.required) return fail(q.id, 'required');
+      continue;
+    }
+    if (!isPlainObject(v)) return fail(q.id, 'shape');
+    for (const k of Object.keys(v)) if (k !== 'choices' && k !== 'text') return fail(q.id, 'shape');
+    const choices = v.choices ?? [];
+    if (!Array.isArray(choices) || choices.some((c) => typeof c !== 'string')) return fail(q.id, 'shape');
+    if (v.text !== undefined && typeof v.text !== 'string') return fail(q.id, 'shape');
+    const ids = q.options.map((o) => o.id);
+    if (choices.some((c) => !ids.includes(c as string))) return fail(q.id, 'unknown-choice');
+    if (new Set(choices).size !== choices.length) return fail(q.id, 'duplicate');
+    if (choices.length > q.maxSelect) return fail(q.id, 'too-many');
+    if (q.required && choices.length === 0) return fail(q.id, 'required');
+    const text = typeof v.text === 'string' ? v.text.trim() : '';
+    if (text.length > PRESENT_TEXT_LIMITS.answerFreeText) return fail(q.id, 'text-too-long');
+    if (CONTROL.test(text)) return fail(q.id, 'control-char');
+    if (choices.length === 0 && !text) continue;
+    out[q.id] = { choices: ids.filter((id) => choices.includes(id)), ...(text ? { text } : {}) };
+  }
+  return { ok: true, answers: out };
+}
+
+/** 回答を 1 行の表示にする（PDF のヒアリング要約・確認用。チップの label を「、」でつなぎ、自由記述を後ろに） */
+export function presentAnswerText(q: PresentQuestion, a: PresentAnswer | undefined): string {
+  if (!a) return '';
+  const labels = a.choices.map((c) => q.options.find((o) => o.id === c)?.label ?? '').filter(Boolean).join('、');
+  return [labels, a.text ?? ''].filter(Boolean).join('：');
+}
+
+// ---------------------------------------------------------------------------
+// AI の結果の形（U3 が schema で検査してから書く。AC2・AC4）
+// ---------------------------------------------------------------------------
+
+/** サイトから取り出したもの（§3。送る前に redactText 済み） */
+export interface PresentOutline {
+  title: string;
+  headings: string[];
+  nav: string[];
+  body: string;
+}
+
+/** Claude の要件整理（brief）。Stitch へ送るのはこの検査済みフィールドだけ（§3・§7） */
+export interface PresentBrief {
+  summary: string;
+  goal: string;
+  audience: string;
+  mustKeep: string[];
+  impressions: string[];
+  colorPolicy: 'keep' | 'change';
+  /** '#RRGGBB' か null */
+  brandColor: string | null;
+  imagery: 'photo' | 'illustration' | 'minimal';
+  density: 'rich' | 'glance';
+  device: 'mobile' | 'pc' | 'both';
+  sections: string[];
+  /** 3 案それぞれの方向性（案1〜3） */
+  directions: [string, string, string];
+}
+
+/** 1 案の Claude チェック（AC4: 要件の反映 ○/△・気になる点・入力に無い数字や連絡先） */
+export interface PresentCheck {
+  reflects: 'ok' | 'partial';
+  concerns: string[];
+  unknownFacts: string[];
+}
+
+// ---------------------------------------------------------------------------
+// 文書の形（§4。時刻は epoch ミリ秒。全文書に by と expireAt）
+// ---------------------------------------------------------------------------
+
+export interface PresentRunDoc {
+  by: string;
+  requestId: string;
+  createdAt: number;
+  expireAt: number;
+  state: PresentRunState;
+  stage: PresentStage;
+  gen: number;
+  errorCode: PresentErrorCode | null;
+  /** 表示用のホスト名（AI へは送らない）。URL なしで進めたときは null */
+  targetHost: string | null;
+  outline: PresentOutline | null;
+  insights: string[] | null;
+  /** analyze の状態（AC2。失敗してもヒアリングは続けられる） */
+  insightsStatus: 'pending' | 'ok' | 'failed';
+  answers: PresentAnswers | null;
+  brief: PresentBrief | null;
+  spentJpy: number;
+  reservedJpy: number;
+  execToken: string | null;
+  leaseUntil: number | null;
+}
+
+export interface PresentVariantDoc {
+  by: string;
+  expireAt: number;
+  index: PresentVariantIndex;
+  status: PresentVariantStatus;
+  attempt: number;
+  errorCode: PresentErrorCode | null;
+  execToken: string | null;
+  leaseUntil: number | null;
+  /** 安全化 + CSP meta 済みの HTML（300 KB 超なら null でスクリーンショットだけ） */
+  html: string | null;
+  checkStatus: PresentCheckStatus;
+  check: PresentCheck | null;
+  /** スクリーンショット（本体は presentBlobs/{i}-{n} の塊） */
+  screenshot: { mime: PresentImageMime; bytes: number; chunks: number } | null;
+}
+
+export interface PresentReservationDoc {
+  by: string;
+  expireAt: number;
+  /** 予約した時点の JST の月（精算もこの月へ） */
+  monthKey: string;
+  worstJpy: number;
+  stitchUnits: number;
+  state: PresentReservationState;
+  actualJpy: number | null;
+}
+
+/** presentUsage/{yyyymm}（数値だけ。消さない） */
+export interface PresentUsageDoc {
+  spentJpy: number;
+  reservedJpy: number;
+  stitchUnits: number;
+  runs: number;
+  byDay: Record<string, number>;
+  startsByUidHour: Record<string, number>;
+}
+
+export const PRESENT_IMAGE_MIMES = ['image/png', 'image/jpeg', 'image/webp'] as const;
+export type PresentImageMime = (typeof PRESENT_IMAGE_MIMES)[number];
+
+/** 先頭のバイトで画像の種類を判定（§7。サーバと画面の両方で使う。合わなければ null） */
+export function sniffImageMime(b: Uint8Array): PresentImageMime | null {
+  if (b.length >= 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 && b[4] === 0x0d && b[5] === 0x0a && b[6] === 0x1a && b[7] === 0x0a) return 'image/png';
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+  if (b.length >= 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return 'image/webp';
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// callable の入出力（§3・§8 U5）。エラーは HttpsError の details に { code: PresentErrorCode, cost? }
+// ---------------------------------------------------------------------------
+
+/** requestId・runId に使える文字（Firestore の ID と task 鍵に安全な範囲） */
+const ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
+export const isPresentId = (v: unknown): v is string => typeof v === 'string' && ID_RE.test(v);
+
+export interface StartPresentRunInput {
+  /** 押下ごとの ID（同じ requestId ⇒ 同じ run・費用は 1 回） */
+  requestId: string;
+  /** null = 「URLなしで進める」（Before は outline カード） */
+  url: string | null;
+}
+export interface StartPresentRunOutput {
+  runId: string;
+  state: PresentRunState;
+  /** false = 同じ requestId の既存 run を返した */
+  created: boolean;
+}
+
+export interface SubmitPresentHearingInput {
+  runId: string;
+  answers: PresentAnswers;
+}
+export interface SubmitPresentHearingOutput {
+  runId: string;
+  gen: number;
+}
+
+/** 作り直す対象（AC14・AC20）。variants は失敗した案だけを積み直す */
+export type PresentRetryTarget = 'analyze' | 'brief' | 'variants';
+export interface RetryPresentStageInput {
+  runId: string;
+  target: PresentRetryTarget;
+}
+export interface RetryPresentStageOutput {
+  runId: string;
+  gen: number;
+  /** 積み直した案（variants のとき） */
+  variants: PresentVariantIndex[];
+}
+
+export interface DeletePresentRunInput {
+  runId: string;
+}
+export interface DeletePresentRunOutput {
+  deleted: true;
+}
+
+/** エラーの details（cap-* のときは金額を添える。AC15） */
+export interface PresentErrorDetails {
+  code: PresentErrorCode;
+  cost?: PresentCostView;
+}
+
+/** callable の入力の形の検査（中身の検査は各 callable。返すのは bad-request かどうかだけ） */
+export function isStartPresentRunInput(v: unknown): v is StartPresentRunInput {
+  if (!isPlainObject(v) || !isPresentId(v.requestId)) return false;
+  return v.url === null || (typeof v.url === 'string' && v.url.length > 0 && v.url.length <= 2_048);
+}
+export function isRunIdInput(v: unknown): v is { runId: string } {
+  return isPlainObject(v) && isPresentId(v.runId);
+}
+const RETRY_TARGETS: readonly unknown[] = ['analyze', 'brief', 'variants'] satisfies PresentRetryTarget[];
+export function isRetryPresentStageInput(v: unknown): v is RetryPresentStageInput {
+  return isPlainObject(v) && isPresentId(v.runId) && RETRY_TARGETS.includes(v.target);
+}
+
+// ---------------------------------------------------------------------------
+// worker のタスク（§3・§8 U5）。鍵は `present:{runId}:analyze:{gen}` / `:brief:{gen}` / `:v{i}:{attempt}`。
+// Cloud Tasks の id はこの鍵の sha256（functions/src/ai/index.ts の design と同じ）。ALREADY_EXISTS は WARN で鍵を出す
+// ---------------------------------------------------------------------------
+
+export type PresentTaskPayload =
+  | { kind: 'analyze'; runId: string; requestId: string; gen: number }
+  | { kind: 'brief'; runId: string; requestId: string; gen: number }
+  | { kind: 'variant'; runId: string; requestId: string; gen: number; index: PresentVariantIndex; attempt: number };
+
+export const presentAnalyzeTaskKey = (runId: string, gen: number): string => `present:${runId}:analyze:${gen}`;
+export const presentBriefTaskKey = (runId: string, gen: number): string => `present:${runId}:brief:${gen}`;
+export const presentVariantTaskKey = (runId: string, index: PresentVariantIndex, attempt: number): string => `present:${runId}:v${index}:${attempt}`;
+
+export function presentTaskKey(p: PresentTaskPayload): string {
+  if (p.kind === 'analyze') return presentAnalyzeTaskKey(p.runId, p.gen);
+  if (p.kind === 'brief') return presentBriefTaskKey(p.runId, p.gen);
+  return presentVariantTaskKey(p.runId, p.index, p.attempt);
+}
+
+/** 1 つのタスクの中の AI 呼び出しの名前（予約の callKey = タスク鍵 + 呼び出し名。同じ鍵の予約は使い回す） */
+export type PresentCallName = 'claude-analyze' | 'claude-brief' | 'claude-check' | `stitch-${number}`;
+/** Firestore の文書 ID に使えるよう ':' を '_' にする */
+export const presentCallKey = (taskKey: string, call: PresentCallName): string => `${taskKey}:${call}`.replace(/:/g, '_');
+
+const isNonNegInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
+
+/** worker が受け取った payload の形の検査（違えば invalid で何もしない） */
+export function isPresentTaskPayload(v: unknown): v is PresentTaskPayload {
+  if (!isPlainObject(v) || !isPresentId(v.runId) || !isPresentId(v.requestId) || !isNonNegInt(v.gen)) return false;
+  if (v.kind === 'analyze' || v.kind === 'brief') return Object.keys(v).length === 4;
+  if (v.kind === 'variant') return (PRESENT_VARIANT_INDEXES as readonly unknown[]).includes(v.index) && isNonNegInt(v.attempt) && Object.keys(v).length === 6;
+  return false;
+}
+
+// ---------------------------------------------------------------------------
+// 費用の表示（AC11）
+// ---------------------------------------------------------------------------
+
+export interface PresentCostView {
+  runJpy: number;
+  monthJpy: number;
+}
+
+const yen = (n: number): string => `¥${String(Math.max(0, Math.ceil(n))).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}`;
+
+/** 「今回 ¥x / ¥1,000・今月 ¥y / ¥10,000」（spent + reserved を渡す） */
+export function presentCostLine(c: PresentCostView): string {
+  return `今回 ${yen(c.runJpy)} / ${yen(PRESENT_CAPS.runJpy)}・今月 ${yen(c.monthJpy)} / ${yen(PRESENT_CAPS.monthJpy)}`;
+}
