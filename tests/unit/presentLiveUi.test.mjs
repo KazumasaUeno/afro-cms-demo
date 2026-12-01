@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import {
   initialLiveState, liveReducer, stepForRunState, canCall, canGenerate, presentErrorFrom, retryTargetFor, checkUrlInput, newRequestId,
   setChoices, setFreeText, choiceLabels, hearingReady, missingRequired, questionsOf, progressRows, summarizeVariants, costView, recentRuns,
-  FRAME_CSP, FRAME_SANDBOX, frameSrcDoc, frameAttrs, imageDataUrl, buildPdfInput, LIVE_TEXT,
+  FRAME_CSP, FRAME_SANDBOX, frameSrcDoc, frameAttrs, imageBlob, buildPdfInput, LIVE_TEXT,
 } from '../../src/features/present/live/presentLiveModel.ts';
 import { createMockPresentPort } from '../../src/features/present/live/mockPresentPort.ts';
 import { PRESENT_QUESTIONS, isPresentId, presentErrorMessage } from '../../src/shared/ai/presentContract.ts';
@@ -174,53 +174,95 @@ test('費用の表示（AC11）と最近のライブ提案（AC9）', () => {
   assert.deepEqual(recentRuns(runs.slice(0, 3), 100).map((r) => r.id), ['b'], '期限切れと削除中は出さない');
 });
 
-test('iframe sandbox attrs（§7）: Stitch は allow-scripts だけ、Before は空。どちらも allow-same-origin・forms・popups なし', () => {
-  assert.equal(FRAME_SANDBOX.stitch, 'allow-scripts');
+test('iframe sandbox attrs（§7・§15）: iframe は Before だけ。sandbox は空（スクリプト・same-origin・forms・popups なし）', () => {
+  assert.deepEqual(Object.keys(FRAME_SANDBOX), ['before'], 'デザイン案（Stitch）の iframe は無い');
   assert.equal(FRAME_SANDBOX.before, '');
-  for (const k of ['stitch', 'before']) {
-    const a = frameAttrs(k, '<p>x</p>', 't');
-    assert.doesNotMatch(a.sandbox, /same-origin|forms|popups|top-navigation|modals/);
-    assert.equal(a.referrerPolicy, 'no-referrer');
-    assert.match(FRAME_CSP[k], /connect-src 'none'/, 'fetch / XHR / WebSocket は CSP で止める');
-    assert.match(FRAME_CSP[k], /default-src 'none'/);
-    assert.match(FRAME_CSP[k], /form-action 'none'/);
-  }
-  assert.match(FRAME_CSP.stitch, /script-src https:\/\/cdn\.tailwindcss\.com 'unsafe-inline'/);
-  assert.doesNotMatch(FRAME_CSP.before, /script-src/);
+  const a = frameAttrs('before', '<p>x</p>', 't');
+  assert.equal(a.sandbox, '');
+  assert.equal(a.referrerPolicy, 'no-referrer');
+  const csp = FRAME_CSP.before;
+  assert.match(csp, /default-src 'none'/);
+  assert.match(csp, /connect-src 'none'/, 'fetch / XHR / WebSocket は CSP で止める');
+  assert.match(csp, /form-action 'none'/);
+  assert.doesNotMatch(csp, /script-src/);
+  assert.match(csp, /img-src data:(;|$)/, 'live の親 CSP（img-src data: blob:）と同じく画像は data: だけ');
+  assert.doesNotMatch(csp, /https:/, '外部ホストを許さない（live の親 CSP の実効値に合わせる）');
 });
 
 test('CSP meta は DOCTYPE の直後（quirks にしない）・それ以外は先頭（どのスクリプトより前）', () => {
-  const d = frameSrcDoc('<!DOCTYPE html><html><head><script>fetch("/x")</script></head></html>', 'stitch');
-  assert.match(d, /^<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src/);
+  const d = frameSrcDoc('<!DOCTYPE html><html><head><script>fetch("/x")</script></head></html>', 'before');
+  assert.match(d, /^<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src/);
   assert.ok(d.indexOf('Content-Security-Policy') < d.indexOf('<script>'));
   const n = frameSrcDoc('<html><body><img src=x onerror=1></body></html>', 'before');
   assert.ok(n.startsWith('<meta http-equiv="Content-Security-Policy"'));
 });
 
-test('LiveFrame を描くと sandbox と srcdoc の CSP が付く（縮小表示も同じ）', async () => {
+test('LiveFrame（Before）を描くと sandbox="" と srcdoc の CSP が付く・src で外部を開かない', async () => {
   const { renderToStaticMarkup } = await import('react-dom/server');
   const { createElement } = await import('react');
   const { LiveFrame } = await importTsxSource('export { LiveFrame } from "@/features/present/live/LiveFrame";');
-  for (const [kind, sb] of [['stitch', 'allow-scripts'], ['before', '']]) {
-    for (const thumb of [false, true]) {
-      const html = renderToStaticMarkup(createElement(LiveFrame, { kind, html: '<!DOCTYPE html><p>案</p>', title: '案1', thumb }));
-      const iframes = html.match(/<iframe[^>]*>/g) ?? [];
-      assert.equal(iframes.length, 1, `${kind} ${thumb}`);
-      assert.match(iframes[0], new RegExp(`sandbox="${sb}"`));
-      assert.doesNotMatch(iframes[0], /allow-same-origin/);
-      assert.match(iframes[0], /srcDoc="&lt;!DOCTYPE html&gt;&lt;meta http-equiv=&quot;Content-Security-Policy&quot;/i);
-      assert.doesNotMatch(iframes[0], /\ssrc="/, 'src で外部を開かない');
-    }
-  }
+  const html = renderToStaticMarkup(createElement(LiveFrame, { html: '<!DOCTYPE html><p>今</p>', title: '現在のページ' }));
+  const iframes = html.match(/<iframe[^>]*>/g) ?? [];
+  assert.equal(iframes.length, 1);
+  assert.match(iframes[0], /sandbox=""/);
+  assert.doesNotMatch(iframes[0], /allow-/);
+  assert.match(iframes[0], /srcDoc="&lt;!DOCTYPE html&gt;&lt;meta http-equiv=&quot;Content-Security-Policy&quot;/i);
+  assert.doesNotMatch(iframes[0], /\ssrc="/, 'src で外部を開かない');
 });
 
-test('スクリーンショット（§7）: PNG/JPEG/WebP だけ data URL、それ以外は null', () => {
+test('デザイン案は画像だけ（§15 決定 C）: 画面に Stitch の iframe・HTML の表示が無く、スクリーンショットは blob: URL で出して revoke する', () => {
+  const steps = read('src/features/present/live/LiveSteps.tsx');
+  assert.doesNotMatch(steps, /kind="stitch"|v\?\.html|openV\?\.html/, 'デザイン案の HTML を iframe で出さない');
+  assert.equal((steps.match(/<LiveFrame\b/g) ?? []).length, 1, 'LiveFrame は Before の 1 か所だけ');
+  assert.doesNotMatch(read('src/features/present/live/LiveFrame.tsx'), /allow-scripts|'stitch'/);
+  const page = read('src/features/present/live/LivePresentPage.tsx');
+  assert.match(page, /URL\.createObjectURL\(blob\)/);
+  assert.match(page, /URL\.revokeObjectURL\(u\)/, '作り直し・画面を離れるときに revoke');
+  assert.match(page, /imageBlob\(b\)/, '先頭のバイトを確かめてから Blob にする');
+  assert.doesNotMatch(page, /imageDataUrl/);
+});
+
+test('スクリーンショット（§7・§15）: PNG/JPEG/WebP だけ Blob（型は先頭のバイトから）、SVG・空・null は null', () => {
   const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2]);
-  assert.match(imageDataUrl(png), /^data:image\/png;base64,/);
-  assert.match(imageDataUrl(new Uint8Array([0xff, 0xd8, 0xff, 0])), /^data:image\/jpeg;base64,/);
-  assert.equal(imageDataUrl(new TextEncoder().encode('<svg onload=alert(1)>')), null);
-  assert.equal(imageDataUrl(null), null);
-  assert.equal(imageDataUrl(new Uint8Array()), null);
+  assert.equal(imageBlob(png).type, 'image/png');
+  assert.equal(imageBlob(png).size, png.length);
+  assert.equal(imageBlob(new Uint8Array([0xff, 0xd8, 0xff, 0])).type, 'image/jpeg');
+  assert.equal(imageBlob(new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50])).type, 'image/webp');
+  assert.equal(imageBlob(new TextEncoder().encode('<svg onload=alert(1)>')), null);
+  assert.equal(imageBlob(new TextEncoder().encode('GIF89a......')), null);
+  assert.equal(imageBlob(null), null);
+  assert.equal(imageBlob(new Uint8Array()), null);
+});
+
+test('画像だけの表示（§15）: できた案はスクリーンショットの img、画像の無い案は文言（HTML があっても iframe にしない）', async () => {
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { createElement } = await import('react');
+  const { DesignsStep, BeforeAfterStep } = await importTsxSource('export { DesignsStep, BeforeAfterStep } from "@/features/present/live/LiveSteps";');
+  const base = { by: 'u', expireAt: 9, attempt: 0, errorCode: null, execToken: null, leaseUntil: null, checkStatus: 'ok', check: { reflects: 'ok', concerns: [], unknownFacts: [] } };
+  const variants = [
+    { ...base, index: 0, status: 'ready', html: '<p>A</p>', screenshot: { mime: 'image/png', bytes: 10, chunks: 1 } },
+    { ...base, index: 1, status: 'ready', html: '<p>B</p>', screenshot: null },
+    { ...base, index: 2, status: 'failed', html: null, screenshot: null, errorCode: 'stitch-failed' },
+  ];
+  const shots = { 0: 'blob:http://localhost/abc', 1: null };
+  const noop = () => undefined;
+  const d = renderToStaticMarkup(createElement(DesignsStep, {
+    variants, directions: [], shots, chosen: 0, summary: summarizeVariants(variants), canRetry: true, onChoose: noop, onRetryVariants: noop, onCompare: noop,
+  }));
+  assert.doesNotMatch(d, /<iframe/i);
+  assert.match(d, /<img[^>]*src="blob:http:\/\/localhost\/abc"[^>]*alt="案1"/);
+  assert.match(d, new RegExp(LIVE_TEXT.noShot));
+  assert.match(d, /作成できませんでした/);
+  const run = { targetHost: 'ex.example', outline: { title: 'T', headings: [], nav: [], body: '' } };
+  const ba = renderToStaticMarkup(createElement(BeforeAfterStep, {
+    run, beforeHtml: null, variants, shots, chosen: 0, ready: [0, 1], onChoose: noop, onNext: noop, onBack: noop,
+  }));
+  assert.doesNotMatch(ba, /<iframe/i, 'Before の HTML が無ければ outline カード・After は画像');
+  assert.match(ba, /<img[^>]*src="blob:http:\/\/localhost\/abc"/);
+  const ba2 = renderToStaticMarkup(createElement(BeforeAfterStep, {
+    run, beforeHtml: '<p>今</p>', variants, shots, chosen: 0, ready: [0, 1], onChoose: noop, onNext: noop, onBack: noop,
+  }));
+  assert.equal((ba2.match(/<iframe/g) ?? []).length, 1, 'iframe は Before の 1 つだけ');
 });
 
 test('PDF の入力（U7 exportPresentPdf）: 画像は生のバイト、ready だけ ok、偽の画像は Before に入れない', () => {

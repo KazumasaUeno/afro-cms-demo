@@ -41,6 +41,14 @@ const variantHtml = (i: number, tone: string): string => `<!DOCTYPE html><html l
 
 const TONES = ['#2563eb', '#0f766e', '#9d174d'];
 
+/** 見本のスクリーンショット（TONES の色で塗った 16×12 の PNG。§15: 画面は画像だけで案を出す） */
+const MOCK_SHOTS = [
+  'iVBORw0KGgoAAAANSUhEUgAAABAAAAAMCAIAAADkharWAAAAFUlEQVR4nGNQTX5NEmIY1TCqATsCAA39FlAtr6r7AAAAAElFTkSuQmCC',
+  'iVBORw0KGgoAAAANSUhEUgAAABAAAAAMCAIAAADkharWAAAAFUlEQVR4nGPgL8sjCTGMahjVgB0BABTLtkEe0YFUAAAAAElFTkSuQmCC',
+  'iVBORw0KGgoAAAANSUhEUgAAABAAAAAMCAIAAADkharWAAAAFUlEQVR4nGOYK+5LEmIY1TCqATsCAKe/wMFjSxQMAAAAAElFTkSuQmCC',
+];
+const mockShot = (i: number): Uint8Array => Uint8Array.from(atob(MOCK_SHOTS[i]), (ch) => ch.charCodeAt(0));
+
 export function createMockPresentPort(opt: MockOptions = {}): PresentLivePort {
   const schedule = opt.schedule ?? ((fn: () => void, ms: number) => void setTimeout(fn, ms));
   const now = opt.now ?? (() => Date.now());
@@ -95,7 +103,7 @@ export function createMockPresentPort(opt: MockOptions = {}): PresentLivePort {
       schedule(() => {
         spend(id, 6);
         setVariant(id, {
-          ...base, status: 'ready', html: variantHtml(i, TONES[i]), checkStatus: 'ok',
+          ...base, status: 'ready', html: variantHtml(i, TONES[i]), checkStatus: 'ok', screenshot: { mime: 'image/png', bytes: mockShot(i).length, chunks: 1 },
           check: { reflects: i === 1 ? 'partial' : 'ok', concerns: i === 1 ? ['予約ボタンが画面の下の方にあります'] : [], unknownFacts: i === 2 ? ['「創業30年」は入力にありません'] : [] },
         });
         settle(id);
@@ -218,8 +226,8 @@ export function createMockPresentPort(opt: MockOptions = {}): PresentLivePort {
       const r = runs.get(runId);
       return r && r.targetHost ? MOCK_BEFORE : null;
     },
-    async loadScreenshot() {
-      return null;
+    async loadScreenshot(runId, index) {
+      return runs.has(runId) ? mockShot(index) : null;
     },
     async listRecent() {
       // 見本は 1 人だけ（呼び出し側の uid は見ない）

@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 const req = createRequire(import.meta.url);
 const libDir = process.env.PRESENT_TEST_LIB_DIR ? resolve(process.env.PRESENT_TEST_LIB_DIR) : join(fileURLToPath(new URL('../../functions/lib', import.meta.url)));
 const { snapshotSite, createSiteFetcher, decodeHtml } = req(join(libDir, 'present/site.js'));
-const { sanitizeBeforeHtml, stylesheetHrefs, cleanCss, injectCspMeta, PRESENT_BEFORE_CSP } = req(join(libDir, 'present/sanitize.js'));
+const { sanitizeBeforeHtml, stylesheetHrefs, cleanCss, injectCspMeta, PRESENT_BEFORE_CSP, beforeImageUrls, inlineBeforeImages, BEFORE_IMAGE_LIMITS } = req(join(libDir, 'present/sanitize.js'));
 const { PRESENT_TIMEOUTS, PRESENT_SIZE_LIMITS } = req(join(libDir, 'ai/shared/presentContract.js'));
 
 const PUB4 = '93.184.216.34';
@@ -68,8 +68,11 @@ test('ok: outline（redact 済み）・同じホストの CSS を取り込み・
   const b = s.beforeHtml;
   assert.doesNotMatch(b, /<script|alert\(|onerror/i);
   assert.match(b, /color:red/);
-  assert.match(b, /url\("http:\/\/ok\.example\/sub\/bg\.png"\)/, 'CSS の url() は CSS 自身の URL で絶対化');
-  assert.match(b, /src="http:\/\/ok\.example\/img\/top\.png"/, '画像はページの URL で絶対化');
+  // 画像（/img/top.png・/sub/bg.png）は 404 → 埋め込めないので外部の参照ごと消す（§15。絶対化は下の安全化の単体テストで見る）
+  assert.equal(hit('ok.example/img/top.png'), 1, '画像はページの URL で絶対化して取りに行く');
+  assert.equal(hit('ok.example/sub/bg.png'), 1, 'CSS の url() は CSS 自身の URL で絶対化して取りに行く');
+  assert.doesNotMatch(b, /top\.png|bg\.png/);
+  assert.match(b, /<img>/, 'onerror と取れなかった外部の src は消える');
   assert.ok(headOf(b).startsWith(`<meta http-equiv="Content-Security-Policy" content="${PRESENT_BEFORE_CSP.replace(/'/g, "'")}">`), 'CSP meta が head の最初の子');
   assert.equal(hit('ok.example/imp.css'), 0, '@import は追わない');
   assert.doesNotMatch(b, /@import/i);
@@ -196,6 +199,128 @@ test('Before: 安全化後 1.5 MB を超えたら beforeHtml は null（outline 
   assert.equal(r.snapshot.beforeHtml, null);
   assert.equal(r.snapshot.outline.title, '大きい');
 });
+// ---------- Before の画像の埋め込み（§15 決定 C） ----------
+const PNG_HEAD = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const pngBytes = (n = 32, fill = 1) => Buffer.concat([Buffer.from(PNG_HEAD), Buffer.alloc(Math.max(0, n - 8), fill)]);
+const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
+const webpBytes = Buffer.from([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 1, 2]);
+const img = (body, type = 'image/png') => (_q, s) => { s.writeHead(200, { 'Content-Type': type }); s.end(body); };
+const dataUrlsIn = (h) => h.match(/data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+/g) ?? [];
+
+test('画像: <img>・<style> と style 属性の url() を取得して data: に置き換え、別ホストも取る。srcset は消す', async () => {
+  routes.set('pic.example/', html(`<html><head><style>.h{background:url(/bg.jpg)}</style></head><body>
+    <img src="/a.png" srcset="/a2.png 2x" alt="A"><img src="http://cdn.pic.example/b.png" alt="B">
+    <div style="background-image:url('/w.webp')">x</div></body></html>`));
+  routes.set('pic.example/a.png', img(pngBytes(40)));
+  routes.set('cdn.pic.example/b.png', img(pngBytes(50, 2)));
+  routes.set('pic.example/bg.jpg', img(jpegBytes, 'image/jpeg'));
+  routes.set('pic.example/w.webp', img(webpBytes, 'image/webp'));
+  const r = await snapshotSite('http://pic.example/', deps());
+  assert.equal(r.ok, true);
+  const b = r.snapshot.beforeHtml;
+  assert.match(b, /<img src="data:image\/png;base64,[^"]+" alt="A">/);
+  assert.match(b, /<img src="data:image\/png;base64,[^"]+" alt="B">/, '別ホストの画像も（同じ検査で）取る');
+  assert.match(b, /url\("data:image\/jpeg;base64,/);
+  assert.match(b, /url\(&quot;data:image\/webp;base64,/);
+  assert.doesNotMatch(b, /srcset|a2\.png/);
+  assert.equal(hit('pic.example/a2.png'), 0, 'srcset の画像は取らない');
+  assert.doesNotMatch(b, /src="https?:|url\("https?:|url\(&quot;https?:/, '外部の画像の参照が残らない');
+  assert.ok(r.snapshot.bytes >= 40 + 50 + jpegBytes.length + webpBytes.length);
+});
+
+test('画像: 先頭のバイトが PNG/JPEG/WebP でなければ（SVG・GIF・偽の image/png）消す・404 も消す', async () => {
+  routes.set('bad.pic.example/', html(`<html><body><img src="/s.svg" alt="s"><img src="/g.gif" alt="g"><img src="/fake.png" alt="f"><img src="/none.png" alt="n"><img src="/ok.png" alt="o"></body></html>`));
+  routes.set('bad.pic.example/s.svg', img('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>', 'image/svg+xml'));
+  routes.set('bad.pic.example/g.gif', img(Buffer.from('GIF89a\x01\x00\x01\x00'), 'image/gif'));
+  routes.set('bad.pic.example/fake.png', img('<html>not an image</html>', 'image/png'));
+  routes.set('bad.pic.example/ok.png', img(pngBytes()));
+  const b = (await snapshotSite('http://bad.pic.example/', deps())).snapshot.beforeHtml;
+  for (const a of ['s', 'g', 'f', 'n']) assert.match(b, new RegExp(`<img alt="${a}">`), a);
+  assert.match(b, /<img src="data:image\/png;base64,[^"]+" alt="o">/);
+  assert.equal(dataUrlsIn(b).length, 1);
+  assert.doesNotMatch(b, /svg\+xml|image\/gif/);
+});
+
+test('画像: 最大 10 枚だけ取る（<img> を文書の順に先）・1 枚 300 KB を超えるものは消す', async () => {
+  const tags = Array.from({ length: 12 }, (_, i) => `<img src="/i${i}.png" alt="${i}">`).join('');
+  routes.set('many.pic.example/', html(`<html><body><img src="/big.png" alt="big">${tags}</body></html>`));
+  routes.set('many.pic.example/big.png', img(pngBytes(BEFORE_IMAGE_LIMITS.maxBytes + 1)));
+  for (let i = 0; i < 12; i++) routes.set(`many.pic.example/i${i}.png`, img(pngBytes(16, i)));
+  const b = (await snapshotSite('http://many.pic.example/', deps())).snapshot.beforeHtml;
+  assert.deepEqual([BEFORE_IMAGE_LIMITS.maxImages, BEFORE_IMAGE_LIMITS.maxBytes, BEFORE_IMAGE_LIMITS.totalBytes], [10, 300 * 1024, 2 * 1024 * 1024]);
+  assert.equal(hit('many.pic.example/big.png'), 1);
+  assert.match(b, /<img alt="big">/, '300 KB 超は消す');
+  for (let i = 0; i < 9; i++) assert.equal(hit(`many.pic.example/i${i}.png`), 1, `i${i}`);
+  for (const i of [9, 10, 11]) {
+    assert.equal(hit(`many.pic.example/i${i}.png`), 0, `11 枚目以降（i${i}）は取らない`);
+    assert.match(b, new RegExp(`<img alt="${i}">`));
+  }
+  assert.equal(dataUrlsIn(b).length, 9);
+});
+
+test('画像: 合計 2 MB まで・Before 全体が 1.5 MB を超えるなら後ろの画像から外す（画像を外せば収まるなら null にしない）', async () => {
+  const n = 290 * 1024;
+  const tags = Array.from({ length: 8 }, (_, i) => `<img src="/h${i}.png" alt="${i}">`).join('');
+  routes.set('heavy.pic.example/', html(`<html><head><title>重い</title></head><body>${tags}</body></html>`));
+  for (let i = 0; i < 8; i++) routes.set(`heavy.pic.example/h${i}.png`, img(pngBytes(n, i + 1)));
+  const r = await snapshotSite('http://heavy.pic.example/', deps());
+  const b = r.snapshot.beforeHtml;
+  assert.notEqual(b, null);
+  assert.ok(Buffer.byteLength(b, 'utf8') <= PRESENT_SIZE_LIMITS.beforeTotalBytes);
+  const per = Math.ceil(n / 3) * 4;
+  const expected = Math.floor((PRESENT_SIZE_LIMITS.beforeTotalBytes - 2_000) / per);
+  assert.equal(dataUrlsIn(b).length, expected, '収まる枚数だけ残す');
+  for (let i = 0; i < 8; i++) assert.equal(new RegExp(`<img src="data:[^"]+" alt="${i}">`).test(b), i < expected, `先頭から残す（${i}）`);
+  assert.ok(expected * n <= BEFORE_IMAGE_LIMITS.totalBytes);
+});
+
+test('画像: 私設の IP に解決されるホスト・私設へのリダイレクトは取らずに消す（ページは成功のまま）', async () => {
+  routes.set('ssrf.pic.example/', html(`<html><body><img src="http://lan.pic.example/x.png" alt="lan"><img src="/r.png" alt="redir"><img src="http://127.0.0.1/y.png" alt="lit"></body></html>`));
+  routes.set('lan.pic.example/x.png', img(pngBytes()));
+  routes.set('ssrf.pic.example/r.png', redirect('http://lan.pic.example/x.png'));
+  const resolveFn = async (name) => [{ address: name === 'lan.pic.example' ? '192.168.1.10' : PUB4, family: 4 }];
+  const r = await snapshotSite('http://ssrf.pic.example/', deps(resolveFn));
+  assert.equal(r.ok, true);
+  const b = r.snapshot.beforeHtml;
+  assert.equal(hit('lan.pic.example/x.png'), 0, '私設の IP へは接続しない');
+  for (const a of ['lan', 'redir', 'lit']) assert.match(b, new RegExp(`<img alt="${a}">`), a);
+  assert.equal(dataUrlsIn(b).length, 0);
+});
+
+test('画像: 応答しない画像は全体の締め切りで諦めてページを返す・console へ何も出さない', async () => {
+  routes.set('slowimg.example/', html('<html><body><img src="/hang.png" alt="h"><img src="/ok.png" alt="o"></body></html>'));
+  routes.set('slowimg.example/hang.png', hang());
+  routes.set('slowimg.example/ok.png', img(pngBytes()));
+  const calls = [];
+  const orig = {};
+  for (const k of ['log', 'info', 'warn', 'error', 'debug']) { orig[k] = console[k]; console[k] = (...a) => calls.push(a); }
+  const t0 = Date.now();
+  let r;
+  try {
+    r = await snapshotSite('http://slowimg.example/', deps(undefined, { deadlineMs: 800 }));
+  } finally {
+    for (const k of Object.keys(orig)) console[k] = orig[k];
+  }
+  assert.ok(Date.now() - t0 < 2_500);
+  assert.equal(r.ok, true);
+  assert.match(r.snapshot.beforeHtml, /<img alt="h">/);
+  assert.match(r.snapshot.beforeHtml, /<img src="data:image\/png;base64,[^"]+" alt="o">/);
+  assert.equal(calls.length, 0);
+});
+
+test('画像（純粋関数）: beforeImageUrls は <img> を先・CSS を後・重複なし・data: は数えない。inlineBeforeImages は poster・svg の href・background 属性の外部 URL も消す', () => {
+  const safe = S(`<head><style>.a{background:url(/c.png)}</style></head><body><div style="background:url(/b.png)"></div>
+    <img src="/a.png"><img src="/a.png"><img src="data:image/png;base64,AAAA"><video poster="/p.png"></video>
+    <svg><image href="https://x.example/i.png"></image></svg><table background="/t.png"></table><a href="https://site.example/">link</a></body>`);
+  assert.deepEqual(beforeImageUrls(safe), ['https://site.example/a.png', 'https://site.example/c.png', 'https://site.example/b.png']);
+  const out = inlineBeforeImages(safe, new Map([['https://site.example/a.png', 'data:image/png;base64,QQ==']]));
+  assert.equal((out.match(/<img src="data:image\/png;base64,QQ==">/g) ?? []).length, 2);
+  assert.match(out, /<img src="data:image\/png;base64,AAAA">/, '元からある data: はそのまま');
+  assert.doesNotMatch(out, /p\.png|x\.example|t\.png|c\.png|b\.png/);
+  assert.match(out, /<a href="https:\/\/site\.example\/">/, 'リンクは消さない');
+  assert.ok(out.includes(`<meta http-equiv="Content-Security-Policy"`), 'CSP meta は残る');
+});
+
 test('文字コード: Shift_JIS のページを読める（Content-Type の charset）', async () => {
   routes.set('sjis.example/', (_q, s) => {
     s.writeHead(200, { 'Content-Type': 'text/html; charset=Shift_JIS' });

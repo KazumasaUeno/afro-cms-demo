@@ -196,6 +196,80 @@ export function injectCspMeta(html: string, csp: string): string {
   return `<head>${meta}</head>` + html;
 }
 
+// ---------------------------------------------------------------------------
+// Before の画像の埋め込み（PRESENT_LIVE_PLAN §15 決定 C）
+// live の画面は meta CSP（img-src 'self' data: blob:）を持ち、srcdoc の iframe はそれを継承する。外部の画像は表示されないので、
+// site.ts がサーバーで取得して data: に置き換える。置き換えられなかった外部の画像（http/https）の参照は消す（壊れた画像・CSP 違反を出さない）。
+// 対象: <img src> と CSS の url()（<style> と style 属性。cleanCss の出力の形 url("...")）。srcset・poster・background 属性・svg の href は消す
+// ---------------------------------------------------------------------------
+
+/** 埋め込む画像の上限（§15: 最大 10 枚・1 枚 300 KB・合計 2 MB） */
+export const BEFORE_IMAGE_LIMITS = { maxImages: 10, maxBytes: 300 * 1024, totalBytes: 2 * 1024 * 1024 } as const;
+
+const isHttpUrl = (v: string): boolean => /^https?:\/\//i.test(v.trim());
+const CSS_URL_RE = /url\(\s*"([^"]*)"\s*\)/g;
+const STYLE_BLOCK_RE = /(<style\b[^>]*>)([\s\S]*?)(<\/style\s*>|$)/gi;
+
+type ImageRef = 'img' | 'css';
+
+/** CSS の url("http...") を置き換える（null なら url()） */
+function mapCssUrls(css: string, onUrl: (url: string, ref: ImageRef) => string | null): string {
+  return css.replace(CSS_URL_RE, (m, u: string) => {
+    if (!isHttpUrl(u)) return m;
+    const r = onUrl(u, 'css');
+    return r === null ? 'url()' : `url("${r}")`;
+  });
+}
+
+/** 安全化済みの HTML の画像の参照を書き換える（onUrl が null を返した外部の画像は消す）。安全化の出力（属性は "..." で escAttr 済み）を前提にする */
+function mapBeforeImages(html: string, onUrl: (url: string, ref: ImageRef) => string | null): string {
+  const styles: string[] = [];
+  let h = html.replace(STYLE_BLOCK_RE, (_m, open: string, css: string, close: string) => {
+    styles.push(`${open}${mapCssUrls(css, onUrl)}${close}`);
+    return `\u0000S${styles.length - 1}\u0000`;
+  });
+  h = h.replace(TAG_RE, (m, close: string, rawName: string, attrStr: string, selfClose: string) => {
+    if (close === '/' || attrStr === '') return m;
+    const name = rawName.toLowerCase();
+    const attrs = parseAttrs(attrStr);
+    let changed = false;
+    const kept: string[] = [];
+    for (const a of attrs) {
+      let v = a.value;
+      if (v !== null) {
+        if (SRCSET_ATTRS.has(a.name)) v = null;
+        else if (a.name === 'src' && IMAGE_TAGS.has(name) && isHttpUrl(v)) v = name === 'img' ? onUrl(v, 'img') : null;
+        else if ((a.name === 'poster' || a.name === 'background' || a.name === 'href' || a.name === 'xlink:href') && name !== 'a' && name !== 'area' && name !== 'link' && isHttpUrl(v)) v = null;
+        else if (a.name === 'style') v = mapCssUrls(v, onUrl);
+        if (v !== a.value) changed = true;
+        if (v === null) continue;
+        kept.push(`${a.name}="${escAttr(v)}"`);
+      } else {
+        kept.push(a.name);
+      }
+    }
+    if (!changed) return m;
+    return `<${name}${kept.length ? ' ' + kept.join(' ') : ''}${selfClose ? ' /' : ''}>`;
+  });
+  return h.replace(/\u0000S(\d+)\u0000/g, (_m, i: string) => styles[Number(i)]);
+}
+
+/** 埋め込みの候補（外部の画像の URL）。<img> を文書の順に先、CSS の url() を後。重複なし */
+export function beforeImageUrls(safeHtml: string): string[] {
+  const img: string[] = [];
+  const css: string[] = [];
+  mapBeforeImages(safeHtml, (u, ref) => {
+    (ref === 'img' ? img : css).push(u);
+    return u;
+  });
+  return [...new Set([...img, ...css])];
+}
+
+/** 取得できた画像（URL → data: URL）に置き換え、それ以外の外部の画像の参照を消す（純粋関数） */
+export function inlineBeforeImages(safeHtml: string, images: ReadonlyMap<string, string>): string {
+  return mapBeforeImages(safeHtml, (u) => images.get(u) ?? null);
+}
+
 /** Before の HTML を安全化して CSP meta を入れる（純粋関数） */
 export function sanitizeBeforeHtml(html: string, opts: SanitizeBeforeOptions): string {
   let h = stripDangerousBlocks(html);

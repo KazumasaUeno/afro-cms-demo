@@ -11,7 +11,7 @@ import { isPresentUrlError, presentMonthKey, sniffImageMime, type PresentAnswers
 import { exportPresentPdf, PRESENT_PDF_ERROR_MESSAGE } from './pdf';
 import type { PresentLivePort, PresentRunView } from './presentPort';
 import {
-  LIVE_STEP_LABEL, buildPdfInput, canCall, canGenerate, checkUrlInput, costView, hearingReady, imageDataUrl, initialLiveState,
+  LIVE_STEP_LABEL, buildPdfInput, canCall, canGenerate, checkUrlInput, costView, hearingReady, imageBlob, initialLiveState,
   liveReducer, newRequestId, presentErrorFrom, progressRows, recentRuns, retryTargetFor, summarizeVariants,
 } from './presentLiveModel';
 import { BeforeAfterStep, ClosingStep, DesignsStep, ErrorBanner, GeneratingStep, HearingStep, IntroStep, OfflineBanner, PdfStep, UrlStep } from './LiveSteps';
@@ -60,7 +60,7 @@ export default function LivePresentPage() {
   const [recent, setRecent] = useState<PresentRunView[]>([]);
   const [beforeHtml, setBeforeHtml] = useState<string | null>(null);
   const [answers, setAnswers] = useState<PresentAnswers>({});
-  /** スクリーンショットの生のバイト（PDF へ）と、確かめた data URL（表示） */
+  /** スクリーンショットの生のバイト（PDF へ）。表示は確かめた blob: URL（shotUrls） */
   const [shots, setShots] = useState<Partial<Record<PresentVariantIndex, Uint8Array | null>>>({});
   const [beforeImage, setBeforeImage] = useState<{ name: string; bytes: Uint8Array } | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
@@ -120,10 +120,20 @@ export default function LivePresentPage() {
     }
   }, [port, s.runId, variants]);
 
-  const shotUrls = useMemo(() => {
+  // 表示用の blob: URL（§15 決定 C。live の CSP は img-src 'self' data: blob:）。作り直すとき・画面を離れるときに revoke する。
+  // useMemo ではなく effect の中で作る（StrictMode の 2 回目の mount で、revoke 済みの URL を使い回さないため）
+  const [shotUrls, setShotUrls] = useState<Partial<Record<PresentVariantIndex, string | null>>>({});
+  useEffect(() => {
     const out: Partial<Record<PresentVariantIndex, string | null>> = {};
-    for (const [k, b] of Object.entries(shots)) out[Number(k) as PresentVariantIndex] = imageDataUrl(b);
-    return out;
+    const made: string[] = [];
+    for (const [k, b] of Object.entries(shots)) {
+      const blob = imageBlob(b);
+      const url = blob ? URL.createObjectURL(blob) : null;
+      if (url) made.push(url);
+      out[Number(k) as PresentVariantIndex] = url;
+    }
+    setShotUrls(out);
+    return () => { for (const u of made) URL.revokeObjectURL(u); };
   }, [shots]);
 
   const summary = useMemo(() => summarizeVariants(variants), [variants]);

@@ -1,5 +1,5 @@
 import { Box, Button, ButtonBase, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, InputAdornment, Stack, TextField, Typography } from '@mui/material';
-import { ArrowRight, Check, Download, Globe, MonitorPlay, RefreshCw, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { ArrowRight, Check, Download, Globe, RefreshCw, Sparkles, Trash2, Upload, X, ZoomIn } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { AiBadge, StatusPill, Surface } from '@/components/ui';
 import { ChipSelect } from '@/features/requirements/AnswerInput';
@@ -87,9 +87,9 @@ export function UrlStep({ busy, disabled, error, onSubmit, onNoUrl }: { busy: bo
   );
 }
 
-/** 今のページ（Before）。HTML が無ければ outline のカード */
+/** 今のページ（Before）。HTML（画像はサーバーが data: に埋め込み済み）が無ければ outline のカード */
 function BeforeView({ run, beforeHtml, height }: { run: PresentRunView; beforeHtml: string | null; height: number | Record<string, number> }) {
-  if (beforeHtml) return <Box sx={{ height, borderRadius: 3, overflow: 'hidden', border: `1px solid ${c.border}` }}><LiveFrame kind="before" html={beforeHtml} title="現在のページ" /></Box>;
+  if (beforeHtml) return <Box sx={{ height, borderRadius: 3, overflow: 'hidden', border: `1px solid ${c.border}` }}><LiveFrame html={beforeHtml} title="現在のページ" /></Box>;
   const o = run.outline;
   return (
     <Box sx={{ height, overflowY: 'auto', p: 2, borderRadius: 3, bgcolor: c.bgSubtle, border: `1px solid ${c.border}` }}>
@@ -202,10 +202,26 @@ export function GeneratingStep({ rows, cost, summary, error, canRetry, onRetryVa
   );
 }
 
+/** 画像が無いときの表示（失敗・画像なし・作成中） */
+function ShotPlaceholder({ v }: { v: PresentVariantDoc | undefined }) {
+  const text = v?.status === 'failed' ? '作成できませんでした' : v?.status === 'ready' && !v.screenshot ? LIVE_TEXT.noShot : LIVE_TEXT.notReady;
+  return <Box sx={{ height: '100%', display: 'grid', placeItems: 'center', bgcolor: c.bgSubtle, color: c.muted, fontSize: 13 }}>{text}</Box>;
+}
+
+/** カードの縮小表示。デザイン案はスクリーンショット（blob: URL）だけで出す（§15 決定 C。HTML の iframe は使わない） */
 function Thumb({ v, shot, title }: { v: PresentVariantDoc | undefined; shot: string | null; title: string }) {
   if (shot) return <Box component="img" src={shot} alt={title} sx={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'top', display: 'block' }} />;
-  if (v?.html) return <LiveFrame kind="stitch" html={v.html} title={title} thumb />;
-  return <Box sx={{ height: '100%', display: 'grid', placeItems: 'center', bgcolor: c.bgSubtle, color: c.muted, fontSize: 13 }}>{v?.status === 'failed' ? '作成できませんでした' : LIVE_TEXT.notReady}</Box>;
+  return <ShotPlaceholder v={v} />;
+}
+
+/** 全体表示（縦に長いページはスクロールで見る） */
+function ShotView({ v, shot, title }: { v: PresentVariantDoc | undefined; shot: string | null; title: string }) {
+  if (!shot) return <ShotPlaceholder v={v} />;
+  return (
+    <Box tabIndex={0} aria-label={`${title}（スクロールできます）`} sx={{ height: '100%', overflowY: 'auto', bgcolor: '#fff' }}>
+      <Box component="img" src={shot} alt={title} sx={{ width: '100%', height: 'auto', display: 'block' }} />
+    </Box>
+  );
 }
 
 /* ④ 3 案（AC3・AC4・AC14） */
@@ -214,7 +230,7 @@ export function DesignsStep({ variants, directions, shots, chosen, summary, canR
   summary: VariantSummary; canRetry: boolean; onChoose: (i: PresentVariantIndex) => void; onRetryVariants: () => void; onCompare: () => void;
 }) {
   const [open, setOpen] = useState<PresentVariantIndex | null>(null);
-  const openV = open === null ? undefined : variants.find((v) => v.index === open);
+  const openShot = open === null ? null : shots[open] ?? null;
   return (
     <SlideFrame eyebrow="④ デザイン案" title="要件から、3つのデザイン案" lead="レイアウト・書体・構成まで異なる3案。AIチェックの結果も並べています（クリックで選択）。">
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3, 1fr)' }, gap: 2.5 }}>
@@ -236,7 +252,7 @@ export function DesignsStep({ variants, directions, shots, chosen, summary, canR
                 {ok && v && <CheckView v={v} />}
                 {v?.status === 'failed' && <Typography variant="body2" sx={{ mt: 1, color: c.dangerInk }}>{presentErrorMessage(v.errorCode ?? 'stitch-failed')}</Typography>}
                 <Stack direction="row" spacing={1} sx={{ mt: 1.5, flexWrap: 'wrap', gap: 1 }}>
-                  {ok && v?.html && <Button size="small" variant="outlined" startIcon={<MonitorPlay size={14} />} onClick={() => setOpen(i)}>操作して見る</Button>}
+                  {ok && shots[i] && <Button size="small" variant="outlined" startIcon={<ZoomIn size={14} />} onClick={() => setOpen(i)}>大きく見る</Button>}
                   {v?.status === 'failed' && <Button size="small" startIcon={<RefreshCw size={14} />} onClick={onRetryVariants} disabled={!canRetry}>作り直す</Button>}
                 </Stack>
               </Box>
@@ -248,9 +264,9 @@ export function DesignsStep({ variants, directions, shots, chosen, summary, canR
         {summary.partial && <Button variant="outlined" startIcon={<RefreshCw size={16} />} onClick={onRetryVariants} disabled={!canRetry}>残りを作り直す</Button>}
         <Button variant="contained" size="large" endIcon={<ArrowRight size={18} />} onClick={onCompare} disabled={chosen === null || !summary.ready.includes(chosen)}>Before/Afterで比べる</Button>
       </Stack>
-      <Dialog open={!!openV?.html} onClose={() => setOpen(null)} fullWidth maxWidth="lg" aria-labelledby="live-frame-title">
-        <DialogTitle id="live-frame-title">案{(open ?? 0) + 1}（操作できます）</DialogTitle>
-        <DialogContent sx={{ height: { xs: '70vh', md: '76vh' }, p: 0 }}>{openV?.html && <LiveFrame kind="stitch" html={openV.html} title={`案${(open ?? 0) + 1}`} />}</DialogContent>
+      <Dialog open={!!openShot} onClose={() => setOpen(null)} fullWidth maxWidth="lg" aria-labelledby="live-shot-title">
+        <DialogTitle id="live-shot-title">案{(open ?? 0) + 1}</DialogTitle>
+        <DialogContent sx={{ height: { xs: '70vh', md: '76vh' }, p: 0 }}>{openShot && <ShotView v={variants.find((x) => x.index === open)} shot={openShot} title={`案${(open ?? 0) + 1}`} />}</DialogContent>
         <DialogActions><Button onClick={() => setOpen(null)}>閉じる</Button></DialogActions>
       </Dialog>
     </SlideFrame>
@@ -292,7 +308,7 @@ export function BeforeAfterStep({ run, beforeHtml, variants, shots, chosen, read
         <Box sx={{ p: 2.5, borderRadius: 4, bgcolor: '#fff', border: `1px solid ${c.primary}` }}>
           <StatusPill tone="primary">After：{chosen === null ? '案' : `案${chosen + 1}`}</StatusPill>
           <Box sx={{ mt: 2, height: h, borderRadius: 3, overflow: 'hidden', border: `1px solid ${c.border}` }}>
-            {v?.html ? <LiveFrame kind="stitch" html={v.html} title={`案${(chosen ?? 0) + 1}`} /> : <Thumb v={v} shot={chosen === null ? null : shots[chosen] ?? null} title="After" />}
+            <ShotView v={v} shot={chosen === null ? null : shots[chosen] ?? null} title={chosen === null ? 'After' : `案${chosen + 1}`} />
           </Box>
         </Box>
       </Box>

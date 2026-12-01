@@ -313,17 +313,20 @@ export const RUN_STATE_LABEL: Record<PresentRunState, string> = {
 };
 
 // ---------------------------------------------------------------------------
-// iframe（§7）。Stitch は allow-scripts だけ（同一オリジン・フォーム・ポップアップなし）。Before はスクリプトも不可
+// iframe（§7・§15）。iframe で出すのは Before だけ（sandbox="" でスクリプトも不可）。デザイン案はスクリーンショットの <img>
 // ---------------------------------------------------------------------------
 
-export type FrameKind = 'stitch' | 'before';
+export type FrameKind = 'before';
 
+/**
+ * Before の iframe の CSP。live の親 CSP（vite.config.ts。img-src 'self' data: blob: / font-src 'self' data:）を srcdoc が継承するので、
+ * 実効値と同じにしておく（dev でも live と同じ見え方にする。画像はサーバーが data: に埋め込んだものだけ）
+ */
 export const FRAME_CSP: Record<FrameKind, string> = {
-  stitch: "default-src 'none'; script-src https://cdn.tailwindcss.com 'unsafe-inline'; style-src 'unsafe-inline' https:; img-src https: data:; font-src https: data:; connect-src 'none'; form-action 'none'",
-  before: "default-src 'none'; style-src 'unsafe-inline' https:; img-src https: data:; font-src https: data:; connect-src 'none'; form-action 'none'",
+  before: "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'",
 };
 
-export const FRAME_SANDBOX: Record<FrameKind, string> = { stitch: 'allow-scripts', before: '' };
+export const FRAME_SANDBOX: Record<FrameKind, string> = { before: '' };
 
 const escAttr = (s: string): string => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
 
@@ -343,17 +346,15 @@ export function frameAttrs(kind: FrameKind, html: string, title: string): { sand
 }
 
 // ---------------------------------------------------------------------------
-// スクリーンショット（§7: 先頭のバイトで PNG/JPEG/WebP を確かめてから data URL）
+// スクリーンショット（§7・§15: 先頭のバイトで PNG/JPEG/WebP を確かめてから Blob。SVG 等は出さない）
+// 画面は URL.createObjectURL の blob: で出し、外すときに revoke する（LivePresentPage）
 // ---------------------------------------------------------------------------
 
-export function imageDataUrl(bytes: Uint8Array | null | undefined): string | null {
+export function imageBlob(bytes: Uint8Array | null | undefined): Blob | null {
   if (!bytes || bytes.length === 0) return null;
   const mime = sniffImageMime(bytes);
   if (!mime) return null;
-  let bin = '';
-  const step = 0x8000;
-  for (let i = 0; i < bytes.length; i += step) bin += String.fromCharCode(...bytes.subarray(i, i + step));
-  return `data:${mime};base64,${btoa(bin)}`;
+  return new Blob([bytes as Uint8Array<ArrayBuffer>], { type: mime });
 }
 
 // ---------------------------------------------------------------------------
@@ -390,4 +391,5 @@ export const LIVE_TEXT = {
   closingTitle2: '「育てる」Webサイトへ。',
   closingLead: '公開したあとも、AIが4か月ごとにサイトを診断して改善案をお届けします。',
   notReady: 'まだ作成中です',
+  noShot: '画像を用意できませんでした',
 } as const;
