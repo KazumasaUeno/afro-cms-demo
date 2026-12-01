@@ -1,0 +1,386 @@
+/**
+ * ライブ営業プレゼンの Stitch 呼び出し（PRESENT_LIVE_PLAN §3・§5・§7・§8 U3。ports.ts StitchGenerator の本物）。
+ * SDK なし: MCP JSON-RPC（Streamable HTTP）を fetch で送る（U0 PRESENT_STITCH_SPIKE.md K-1〜K-6 と prototypes/present-stitch-spike/stitch-mcp.mjs の形）。
+ *
+ * §15（2026-12-01 決定）: 表示は**スクリーンショット画像が主**。画像が取れない案は stitch-failed（step no-screenshot）。HTML は副（PDF・将来用。安全化 + CSP は維持）
+ * 1 案 = initialize → create_project → generate_screen_from_text →（画面が無ければ list_screens で回収）→（URL が無ければ get_screen）→ HTML・画像の取得。
+ * - 予算は 1 案 PRESENT_TIMEOUTS.stitchPerVariantMs（取得・待ちを含む）。超えたら ai-timeout
+ * - **tools/call を 1 回送る前に必ず hooks.reserveUnit**（AC10。ok でなければ送らずそのコードで終える）
+ * - generate は再試行しない（K-4）。接続が切れたら list_screens で回収（案ごとに新しいプロジェクトなので、そのプロジェクトの画面＝この案）
+ * - キー（X-Goog-Api-Key）は https かつ host === 'stitch.googleapis.com' のときだけ付ける。リダイレクトは追わない（§7 SEC-H2）
+ * - ダウンロードは完全一致の allowlist のホストだけ。素の GET を先に、401/403 のときだけ、かつ host が stitch.googleapis.com のときだけ鍵付きで取り直す
+ * - 返す・記録するのは固定コード・HTTP 状態・JSON-RPC の code・所要時間だけ（err.message・本文・URL・キーを出さない。§7 SEC-M6）
+ */
+import type { AiLogger } from '../ai/log';
+import { PRESENT_SIZE_LIMITS, PRESENT_TIMEOUTS, sniffImageMime, type PresentImageMime } from '../ai/shared/presentContract';
+import { stitchWorstJpyPerCall, type PresentCostParams } from './cost';
+import type { ReserveResult, StitchGenerator, StitchInput, StitchResult, StitchScreen } from './ports';
+import { buildStitchPrompt } from './prompts';
+import { sanitizeStitchHtml, visibleTextOf } from './stitchHtml';
+
+export const STITCH_HOST = 'stitch.googleapis.com';
+export const STITCH_MCP_URL = `https://${STITCH_HOST}/mcp`;
+export const MCP_PROTOCOL_VERSION = '2025-06-18';
+
+/**
+ * ダウンロードしてよいホスト（完全一致）。
+ * TODO(U0 live run L-1): 実測で htmlCode / screenshot の downloadUrl のホストを確かめてから足す（PRESENT_STITCH_SPIKE.md K-8）。
+ * ここに足したホストへも**鍵は送らない**（鍵は keyAllowedFor = stitch.googleapis.com だけ）
+ */
+export const STITCH_DOWNLOAD_HOSTS: readonly string[] = Object.freeze([STITCH_HOST]);
+
+/** 生 HTML の取得の上限（{dataString} の包みを含む。安全化後は variantHtmlBytes で切る） */
+export const STITCH_HTML_DOWNLOAD_MAX_BYTES = 2 * 1024 * 1024;
+/** 1 回の JSON-RPC 応答の上限 */
+export const STITCH_RPC_MAX_BYTES = 1024 * 1024;
+export const STITCH_POLL_INTERVAL_MS = 15_000;
+
+/** true は https://stitch.googleapis.com/...（完全一致・ポートなし・userinfo なし）だけ */
+export function keyAllowedFor(url: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  return u.protocol === 'https:' && u.host === STITCH_HOST && !u.username && !u.password;
+}
+
+export function downloadAllowedFor(url: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  return u.protocol === 'https:' && STITCH_DOWNLOAD_HOSTS.includes(u.host) && !u.username && !u.password;
+}
+
+type FetchLike = (url: string, init: { method?: string; headers: Record<string, string>; body?: string; redirect: 'manual'; signal: AbortSignal }) => Promise<Response>;
+
+export interface StitchGeneratorDeps {
+  /** Secret STITCH_API_KEY の値。ログ・文書・他のホストへ出さない */
+  apiKey: string;
+  costParams: PresentCostParams;
+  fetchImpl?: FetchLike;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  logger?: AiLogger;
+  /** テスト用（既定 PRESENT_TIMEOUTS.stitchPerVariantMs / STITCH_POLL_INTERVAL_MS） */
+  budgetMs?: number;
+  pollIntervalMs?: number;
+}
+
+type FailCode = Extract<StitchResult, { ok: false }>['code'];
+
+/** 内部の失敗（固定コードと状態だけ。message は持たない） */
+class StitchStop {
+  constructor(
+    readonly code: FailCode,
+    readonly httpStatus: number | null = null,
+    readonly step: string = '',
+    readonly rpcCode: number | null = null,
+  ) {}
+}
+
+const BARE_ID = /^[0-9A-Za-z_-]{1,64}$/;
+const bareProjectId = (v: unknown): string | null => {
+  const s = String(v ?? '').replace(/^projects\//, '');
+  return BARE_ID.test(s) ? s : null;
+};
+
+/** 応答の本文を上限つきで読む（超えたら null） */
+async function readCapped(res: Response, max: number): Promise<Uint8Array | null> {
+  const len = Number(res.headers.get('content-length') ?? '');
+  if (Number.isFinite(len) && len > max) {
+    await res.body?.cancel().catch(() => undefined);
+    return null;
+  }
+  if (!res.body) {
+    const buf = new Uint8Array(await res.arrayBuffer());
+    return buf.length > max ? null : buf;
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > max) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) {
+    out.set(c, off);
+    off += c.length;
+  }
+  return out;
+}
+
+/** 応答の本文から id の JSON-RPC メッセージを取る（application/json か text/event-stream） */
+export function parseRpcBody(contentType: string | null, text: string, id: number): unknown {
+  const msgs: unknown[] = [];
+  const push = (j: unknown) => (Array.isArray(j) ? j : [j]).forEach((m) => msgs.push(m));
+  if (String(contentType ?? '').toLowerCase().includes('text/event-stream')) {
+    for (const block of text.split(/\r?\n\r?\n/)) {
+      const data = block
+        .split(/\r?\n/)
+        .filter((l) => l.startsWith('data:'))
+        .map((l) => l.slice(5).replace(/^ /, ''))
+        .join('\n');
+      if (!data) continue;
+      try {
+        push(JSON.parse(data));
+      } catch {
+        /* JSON でない event は読み飛ばす */
+      }
+    }
+  } else {
+    try {
+      push(JSON.parse(text));
+    } catch {
+      throw new StitchStop('stitch-failed', null, 'rpc-parse');
+    }
+  }
+  const m = msgs.find((x) => typeof x === 'object' && x !== null && (x as { id?: unknown }).id === id) as { error?: { code?: unknown }; result?: unknown } | undefined;
+  if (!m) throw new StitchStop('stitch-failed', null, 'rpc-no-id');
+  if (m.error) throw new StitchStop('stitch-failed', null, 'rpc-error', typeof m.error.code === 'number' ? m.error.code : null);
+  return m.result;
+}
+
+/** tools/call の結果 → 物（isError は失敗。ツールのエラー文は持たない） */
+export function parseToolResult(result: unknown): Record<string, unknown> {
+  const r = result as { isError?: unknown; structuredContent?: unknown; content?: unknown } | null;
+  if (!r || typeof r !== 'object') throw new StitchStop('stitch-failed', null, 'tool-empty');
+  if (r.isError) throw new StitchStop('stitch-failed', null, 'tool-error');
+  if (r.structuredContent && typeof r.structuredContent === 'object') return r.structuredContent as Record<string, unknown>;
+  const texts = Array.isArray(r.content) ? r.content.filter((c) => c?.type === 'text').map((c) => String(c.text ?? '')) : [];
+  for (const t of texts) {
+    try {
+      const j = JSON.parse(t);
+      if (j && typeof j === 'object') return j as Record<string, unknown>;
+    } catch {
+      /* 次へ */
+    }
+  }
+  throw new StitchStop('stitch-failed', null, 'tool-shape');
+}
+
+type Screen = Record<string, unknown>;
+export function screenFromGenerate(raw: Record<string, unknown>): Screen | null {
+  const comps = (raw.outputComponents ?? raw.output_components ?? []) as unknown;
+  if (!Array.isArray(comps)) return null;
+  for (const c of comps) {
+    const screens = (c as { design?: { screens?: unknown } })?.design?.screens;
+    if (Array.isArray(screens) && screens.length && typeof screens[0] === 'object' && screens[0]) return screens[0] as Screen;
+  }
+  return null;
+}
+export function screenIdOf(s: Screen | null): string | null {
+  if (!s) return null;
+  if (typeof s.id === 'string' && BARE_ID.test(s.id)) return s.id;
+  const m = /\/screens\/([^/]+)$/.exec(String(s.name ?? ''));
+  return m && BARE_ID.test(m[1]) ? m[1] : null;
+}
+const fileUrl = (f: unknown): string | null => {
+  const u = (f as { downloadUrl?: unknown } | null)?.downloadUrl;
+  return typeof u === 'string' && u.length <= 4_096 ? u : null;
+};
+
+/** 鍵付き取得の本文 {"dataString":"<!DOCTYPE html>…"} を外す（SPIKE K-7。包みが無ければそのまま） */
+export function unwrapHtml(body: string): string {
+  const t = body.trimStart();
+  if (t.startsWith('{')) {
+    try {
+      const j = JSON.parse(t) as { dataString?: unknown };
+      if (typeof j?.dataString === 'string') return j.dataString;
+    } catch {
+      /* 生の HTML として扱う */
+    }
+  }
+  return body;
+}
+
+export function createStitchGenerator(deps: StitchGeneratorDeps): StitchGenerator {
+  const fetchImpl: FetchLike = deps.fetchImpl ?? ((url, init) => fetch(url, init));
+  const now = deps.now ?? Date.now;
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const budgetMs = deps.budgetMs ?? PRESENT_TIMEOUTS.stitchPerVariantMs;
+  const pollMs = deps.pollIntervalMs ?? STITCH_POLL_INTERVAL_MS;
+  const key = deps.apiKey;
+
+  /** ヘッダ（鍵は keyAllowedFor のときだけ。ここ以外で鍵を付けない） */
+  function headers(url: string, extra: Record<string, string>, withKey: boolean): Record<string, string> {
+    const h: Record<string, string> = { ...extra };
+    if (withKey && key && keyAllowedFor(url)) h['X-Goog-Api-Key'] = key;
+    return h;
+  }
+
+  async function generate(input: StitchInput, hooks: { reserveUnit: (call: number) => Promise<ReserveResult> }): Promise<StitchResult> {
+    const started = now();
+    const deadline = started + budgetMs;
+    let units = 0;
+    let callNo = 0;
+    let sent = false;
+    let sessionId: string | null = null;
+    let nextId = 1;
+
+    const remaining = () => deadline - now();
+    const signalFor = (cap?: number) => {
+      const ms = Math.min(remaining(), cap ?? Number.POSITIVE_INFINITY);
+      if (ms <= 0) throw new StitchStop('ai-timeout', null, 'budget');
+      return AbortSignal.timeout(ms);
+    };
+
+    async function send(url: string, init: Parameters<FetchLike>[1], step: string): Promise<Response> {
+      try {
+        return await fetchImpl(url, init);
+      } catch (e) {
+        const n = (e as { name?: unknown } | null)?.name;
+        if (n === 'TimeoutError' || n === 'AbortError' || remaining() <= 0) throw new StitchStop('ai-timeout', null, step);
+        throw new StitchStop('stitch-failed', null, `${step}-network`);
+      }
+    }
+
+    async function post(body: unknown, step: string): Promise<Response> {
+      if (!keyAllowedFor(STITCH_MCP_URL)) throw new StitchStop('stitch-failed', null, 'config');
+      const extra: Record<string, string> = { Accept: 'application/json, text/event-stream', 'Content-Type': 'application/json' };
+      if (sessionId) {
+        extra['Mcp-Session-Id'] = sessionId;
+        extra['MCP-Protocol-Version'] = MCP_PROTOCOL_VERSION;
+      }
+      const res = await send(STITCH_MCP_URL, { method: 'POST', headers: headers(STITCH_MCP_URL, extra, true), body: JSON.stringify(body), redirect: 'manual', signal: signalFor() }, step);
+      if (res.status >= 300 && res.status < 400) {
+        await res.body?.cancel().catch(() => undefined);
+        throw new StitchStop('stitch-failed', res.status, `${step}-redirect`);
+      }
+      return res;
+    }
+
+    async function rpc(method: string, params: unknown, step: string): Promise<unknown> {
+      const id = nextId++;
+      const res = await post({ jsonrpc: '2.0', id, method, params }, step);
+      const sid = res.headers.get('mcp-session-id');
+      if (sid && !sessionId && /^[\x21-\x7e]{1,256}$/.test(sid)) sessionId = sid;
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => undefined);
+        throw new StitchStop('stitch-failed', res.status, step);
+      }
+      const buf = await readCapped(res, STITCH_RPC_MAX_BYTES);
+      if (!buf) throw new StitchStop('stitch-failed', res.status, `${step}-oversize`);
+      return parseRpcBody(res.headers.get('content-type'), new TextDecoder().decode(buf), id);
+    }
+
+    async function initialize(): Promise<void> {
+      await rpc('initialize', { protocolVersion: MCP_PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: 'afro-cms-present', version: '1.0.0' } }, 'initialize');
+      const res = await post({ jsonrpc: '2.0', method: 'notifications/initialized' }, 'initialized');
+      await res.body?.cancel().catch(() => undefined);
+      if (!res.ok && res.status !== 202) throw new StitchStop('stitch-failed', res.status, 'initialized');
+    }
+
+    /** tools/call（送る前に必ず予約する） */
+    async function tool(name: string, args: Record<string, unknown>, step: string): Promise<Record<string, unknown>> {
+      if (remaining() <= 0) throw new StitchStop('ai-timeout', null, 'budget');
+      let r: ReserveResult;
+      try {
+        r = await hooks.reserveUnit(callNo++);
+      } catch {
+        throw new StitchStop('stitch-failed', null, 'reserve');
+      }
+      if (!r.ok) throw new StitchStop(r.code, null, 'reserve');
+      units++;
+      return parseToolResult(await rpc('tools/call', { name, arguments: args }, step));
+    }
+
+    async function download(url: string | null, max: number, step: string): Promise<Uint8Array | null> {
+      if (!url || !downloadAllowedFor(url)) {
+        deps.logger?.warn('present stitch download skipped', { step, reason: 'host-not-allowlisted' });
+        return null;
+      }
+      const get = async (withKey: boolean) => {
+        const res = await send(url, { headers: headers(url, { Accept: '*/*' }, withKey), redirect: 'manual', signal: signalFor() }, step);
+        if (!res.ok) {
+          await res.body?.cancel().catch(() => undefined);
+          return { status: res.status, buf: null as Uint8Array | null };
+        }
+        return { status: res.status, buf: await readCapped(res, max) };
+      };
+      let r = await get(false);
+      if (!r.buf && (r.status === 401 || r.status === 403) && keyAllowedFor(url)) r = await get(true);
+      if (!r.buf) deps.logger?.warn('present stitch download failed', { step, httpStatus: r.status });
+      return r.buf;
+    }
+
+    try {
+      await initialize();
+      const created = await tool('create_project', { title: `afro-present-v${input.index}` }, 'create_project');
+      const projectId = bareProjectId(created.projectId ?? (created.project as Screen | undefined)?.projectId ?? created.name ?? (created.project as Screen | undefined)?.name);
+      if (!projectId) throw new StitchStop('stitch-failed', null, 'create_project-shape');
+
+      const prompt = buildStitchPrompt(input);
+      const args: Record<string, unknown> = { projectId, prompt };
+      // K-7: DESKTOP 指定は画面なしで返ることがあった・modelId は invalid argument → スマホ重視のときだけ MOBILE を送る
+      if (input.brief.device === 'mobile') args.deviceType = 'MOBILE';
+      let screen: Screen | null = null;
+      try {
+        sent = true;
+        screen = screenFromGenerate(await tool('generate_screen_from_text', args, 'generate'));
+      } catch (e) {
+        // 予約の拒否・予算切れ・HTTP の失敗はそのまま。接続切れ・形の崩れは回収へ（K-4: 再試行しない）
+        if (!(e instanceof StitchStop) || e.step === 'reserve' || e.code === 'ai-timeout' || e.httpStatus !== null) {
+          if (e instanceof StitchStop && e.step === 'reserve') sent = false;
+          throw e;
+        }
+      }
+      let screenId = screenIdOf(screen);
+      while (!screenId) {
+        if (remaining() <= pollMs) throw new StitchStop('ai-timeout', null, 'poll');
+        await sleep(pollMs);
+        const listed = await tool('list_screens', { projectId }, 'list_screens');
+        const screens = Array.isArray(listed.screens) ? (listed.screens as Screen[]) : [];
+        screen = screens.find((s) => screenIdOf(s)) ?? null;
+        screenId = screenIdOf(screen);
+      }
+      let htmlUrl = fileUrl(screen?.htmlCode);
+      let shotUrl = fileUrl(screen?.screenshot);
+      if (!htmlUrl) {
+        const got = await tool('get_screen', { name: `projects/${projectId}/screens/${screenId}`, projectId, screenId }, 'get_screen');
+        htmlUrl = fileUrl(got.htmlCode);
+        shotUrl = fileUrl(got.screenshot) ?? shotUrl;
+      }
+
+      const htmlBytes = await download(htmlUrl, STITCH_HTML_DOWNLOAD_MAX_BYTES, 'html');
+      const rawHtml = htmlBytes ? unwrapHtml(new TextDecoder().decode(htmlBytes)) : null;
+      const html = rawHtml ? sanitizeStitchHtml(rawHtml) : null;
+      // TODO(U0 live run L-1/L-5): screenshot.downloadUrl は FIFE の base URL。大きさの指定（=w…）が要るかは実測で決める
+      const shotBytes = await download(shotUrl, PRESENT_SIZE_LIMITS.imageBytes, 'screenshot');
+      const mime: PresentImageMime | null = shotBytes ? sniffImageMime(shotBytes) : null;
+      if (shotBytes && !mime) deps.logger?.warn('present stitch screenshot rejected', { step: 'screenshot', reason: 'magic-bytes' });
+      const screenOut: StitchScreen = {
+        html,
+        screenshot: shotBytes && mime ? { mime, bytes: shotBytes } : null,
+        visibleText: html ? visibleTextOf(html) : rawHtml ? visibleTextOf(rawHtml) : '',
+      };
+      // §15 [DECISION] live は画像だけで見せる: スクリーンショット（PNG/JPEG/WebP・magic byte 確認済み・上限内）が無い案は失敗（HTML 表示へ落とさない）
+      if (!screenOut.screenshot) throw new StitchStop('stitch-failed', null, 'no-screenshot');
+      const durationMs = now() - started;
+      deps.logger?.info('present stitch ok', { index: input.index, units, durationMs, htmlBytes: html ? html.length : 0, screenshot: screenOut.screenshot?.mime ?? null });
+      return { ok: true, screen: screenOut, units, durationMs };
+    } catch (e) {
+      const s = e instanceof StitchStop ? e : new StitchStop('stitch-failed', null, 'unexpected');
+      const durationMs = now() - started;
+      deps.logger?.warn('present stitch failed', { index: input.index, code: s.code, step: s.step, httpStatus: s.httpStatus, rpcCode: s.rpcCode, units, sent, durationMs });
+      return { ok: false, code: s.code, sent, httpStatus: s.httpStatus, units, durationMs };
+    }
+  }
+
+  return {
+    generate,
+    worstJpyPerCall: () => stitchWorstJpyPerCall(deps.costParams),
+  };
+}

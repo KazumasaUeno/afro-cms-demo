@@ -1,0 +1,309 @@
+/**
+ * ライブ営業プレゼンの Claude 呼び出し（PRESENT_LIVE_PLAN §3・§5・§7・§8 U3。ports.ts ClaudeAdapter の本物）。
+ * - generateSitemap.ts と同じ流れ: 1 回だけ（再要求・自動再試行なし）・ツールなし・fallbacks なし・構造化出力（json_schema）・streaming
+ * - モデル・単価は既存のもの（DEFAULT_AI_CONFIG.model・pricing.json）を使う。変更はユーザー確認
+ * - 出力は schema 検査 → ルール層（回答から決まる列挙は回答で上書き・入力に無い数字を unknownFacts に足す・redact）を通したものだけ返す
+ * - 例外を外へ投げない。返す・記録するのは種別のコード・HTTP 状態・トークン数・所要時間だけ（err.message・本文・キーを出さない。§7 SEC-M6）
+ */
+import Anthropic from '@anthropic-ai/sdk';
+import { classifyError } from '../ai/anthropicClient';
+import { DEFAULT_AI_CONFIG } from '../ai/generateDraft';
+import type { AiLogger } from '../ai/log';
+import { costMicroUsd, PRICED_MODELS } from '../ai/pricing';
+import {
+  PRESENT_QUESTIONS,
+  PRESENT_TEXT_LIMITS,
+  type PresentAnswers,
+  type PresentBrief,
+  type PresentCheck,
+  type PresentOutline,
+} from '../ai/shared/presentContract';
+import { numbersIn } from '../ai/shared/numbersIn';
+import type { ClaudeAdapter, ClaudeResult } from './ports';
+import {
+  ANALYZE_SYSTEM,
+  BRIEF_SYSTEM,
+  CHECK_SYSTEM,
+  PRESENT_PROMPT_CAPS,
+  answersForPrompt,
+  briefForPrompt,
+  buildAnalyzeMessage,
+  buildBriefMessage,
+  buildCheckMessage,
+  cleanText,
+  dataJson,
+  outlineForPrompt,
+  systemTokensOf,
+} from './prompts';
+
+export type PresentClaudeCall = 'analyze' | 'brief' | 'check';
+
+/** [PENDING 評価] モデル・effort は既存の既定（Sonnet 5.5・effort low）。max_tokens は §5 の最悪値の前提 */
+export const PRESENT_CLAUDE_CONFIG = {
+  model: DEFAULT_AI_CONFIG.model,
+  effort: 'low' as const,
+  maxTokens: { analyze: 2_000, brief: 4_000, check: 1_500 } satisfies Record<PresentClaudeCall, number>,
+  /** 1 回の締め切り（lease: analyze 120 s / brief 180 s / variant 300 s の内側） */
+  timeoutMs: { analyze: 90_000, brief: 150_000, check: 60_000 } satisfies Record<PresentClaudeCall, number>,
+};
+
+/** 入力の上限文字（§5: analyze 12,000 / brief 12,000 + 3,000 / check 4,000 + 4,000） */
+const INPUT_CAP_CHARS: Record<PresentClaudeCall, number> = {
+  analyze: PRESENT_PROMPT_CAPS.outlineJsonChars,
+  brief: PRESENT_PROMPT_CAPS.outlineJsonChars + PRESENT_PROMPT_CAPS.answersJsonChars,
+  check: PRESENT_PROMPT_CAPS.briefJsonChars + PRESENT_PROMPT_CAPS.visibleChars,
+};
+const SYSTEMS: Record<PresentClaudeCall, string> = { analyze: ANALYZE_SYSTEM, brief: BRIEF_SYSTEM, check: CHECK_SYSTEM };
+const FAIL_CODE = { analyze: 'analyze-failed', brief: 'brief-failed', check: 'check-failed' } as const;
+
+// ---------------------------------------------------------------------------
+// 構造化出力の Schema（additionalProperties:false・全項目 required。長さ・件数はルール層で切る＝sitemapSchema と同じ考え）
+// ---------------------------------------------------------------------------
+
+const str = { type: 'string' } as const;
+const strArr = { type: 'array', items: str } as const;
+const obj = (properties: Record<string, unknown>) => ({ type: 'object', additionalProperties: false, required: Object.keys(properties), properties });
+
+export const ANALYZE_SCHEMA: Record<string, unknown> = obj({ insights: strArr });
+export const BRIEF_SCHEMA: Record<string, unknown> = obj({
+  summary: str,
+  goal: str,
+  audience: str,
+  mustKeep: strArr,
+  impressions: strArr,
+  colorPolicy: { type: 'string', enum: ['keep', 'change'] },
+  brandColor: { anyOf: [str, { type: 'null' }] },
+  imagery: { type: 'string', enum: ['photo', 'illustration', 'minimal'] },
+  density: { type: 'string', enum: ['rich', 'glance'] },
+  device: { type: 'string', enum: ['mobile', 'pc', 'both'] },
+  sections: strArr,
+  directions: strArr,
+});
+export const CHECK_SCHEMA: Record<string, unknown> = obj({ reflects: { type: 'string', enum: ['ok', 'partial'] }, concerns: strArr, unknownFacts: strArr });
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
+const hasExactKeys = (v: Obj, keys: string[]) => Object.keys(v).length === keys.length && keys.every((k) => k in v);
+const isStrArr = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
+const oneOf = <T extends string>(v: unknown, xs: readonly T[]): v is T => typeof v === 'string' && (xs as readonly string[]).includes(v);
+const cleanList = (xs: string[], n: number, max: number) => xs.map((x) => cleanText(x, max)).filter(Boolean).slice(0, n);
+
+/** analyze の検査（3〜5 件に満たなければ null） */
+export function validateAnalyze(raw: unknown): string[] | null {
+  if (!isObj(raw) || !hasExactKeys(raw, ['insights']) || !isStrArr(raw.insights)) return null;
+  const list = cleanList(raw.insights, PRESENT_TEXT_LIMITS.insightsMax, 120);
+  return list.length >= PRESENT_TEXT_LIMITS.insightsMin ? list : null;
+}
+
+const HEX_RE = /#[0-9A-Fa-f]{6}\b/;
+const choiceOf = (answers: PresentAnswers, qid: string): string | undefined => answers[qid]?.choices[0];
+
+/**
+ * brief の検査 + ルール層。回答で決まるもの（色の方針・画像・文字量・画面・印象）は回答で上書きする（LLM に決めさせない。ai-engineer §1）。
+ * 色は回答の自由記述の #RRGGBB を優先。Claude の値は形が正しく方針が change のときだけ使う
+ */
+export function validateBrief(raw: unknown, answers: PresentAnswers): PresentBrief | null {
+  const keys = ['summary', 'goal', 'audience', 'mustKeep', 'impressions', 'colorPolicy', 'brandColor', 'imagery', 'density', 'device', 'sections', 'directions'];
+  if (!isObj(raw) || !hasExactKeys(raw, keys)) return null;
+  const r = raw;
+  if (typeof r.summary !== 'string' || typeof r.goal !== 'string' || typeof r.audience !== 'string') return null;
+  if (!isStrArr(r.mustKeep) || !isStrArr(r.impressions) || !isStrArr(r.sections) || !isStrArr(r.directions)) return null;
+  if (!oneOf(r.colorPolicy, ['keep', 'change'] as const) || !oneOf(r.imagery, ['photo', 'illustration', 'minimal'] as const)) return null;
+  if (!oneOf(r.density, ['rich', 'glance'] as const) || !oneOf(r.device, ['mobile', 'pc', 'both'] as const)) return null;
+  if (r.brandColor !== null && typeof r.brandColor !== 'string') return null;
+  const summary = cleanText(r.summary, 300);
+  const goal = cleanText(r.goal, 120);
+  const audience = cleanText(r.audience, 120);
+  const sections = cleanList(r.sections, 10, 40);
+  const directions = cleanList(r.directions, 3, 160);
+  if (!summary || !goal || sections.length < 3 || directions.length !== 3) return null;
+
+  const colorAns = choiceOf(answers, 'd2-color');
+  const colorPolicy = colorAns === 'keep' || colorAns === 'change' ? colorAns : r.colorPolicy;
+  const ansHex = HEX_RE.exec(answers['d2-color']?.text ?? '')?.[0] ?? null;
+  const aiHex = typeof r.brandColor === 'string' && /^#[0-9A-Fa-f]{6}$/.test(r.brandColor) ? r.brandColor : null;
+  const brandColor = ansHex ? ansHex.toUpperCase() : colorPolicy === 'change' && aiHex ? aiHex.toUpperCase() : null;
+
+  const imageryAns = choiceOf(answers, 'd3-imagery');
+  const densityAns = choiceOf(answers, 'd4-density');
+  const deviceAns = choiceOf(answers, 'd5-device');
+  const d1 = PRESENT_QUESTIONS.find((q) => q.id === 'd1-impression');
+  const impressionLabels = (answers['d1-impression']?.choices ?? []).map((c) => d1?.options.find((o) => o.id === c)?.label ?? '').filter(Boolean);
+  return {
+    summary,
+    goal,
+    audience,
+    mustKeep: cleanList(r.mustKeep, 8, 80),
+    impressions: impressionLabels.length ? impressionLabels.slice(0, 3) : cleanList(r.impressions, 3, 20),
+    colorPolicy,
+    brandColor,
+    imagery: oneOf(imageryAns, ['photo', 'illustration', 'minimal'] as const) ? imageryAns : r.imagery,
+    density: oneOf(densityAns, ['rich', 'glance'] as const) ? densityAns : r.density,
+    device: oneOf(deviceAns, ['mobile', 'pc', 'both'] as const) ? deviceAns : r.device,
+    sections,
+    directions: [directions[0], directions[1], directions[2]],
+  };
+}
+
+const CONTACT_MARKS: Array<[string, string]> = [
+  ['[電話]', '電話番号'],
+  ['[メール]', 'メールアドレス'],
+  ['[URL]', 'URL'],
+  ['[郵便番号]', '郵便番号'],
+];
+
+/**
+ * check の検査 + ルール層: 見える文字にあって入力（knownText）に無い数字・連絡先を unknownFacts に足す（numbersIn。§7）。
+ * 見える文字は redact 済みなので、連絡先は印（[電話] 等）で判定する
+ */
+export function validateCheck(raw: unknown, visibleText: string, knownText: string): PresentCheck | null {
+  if (!isObj(raw) || !hasExactKeys(raw, ['reflects', 'concerns', 'unknownFacts'])) return null;
+  if (!oneOf(raw.reflects, ['ok', 'partial'] as const) || !isStrArr(raw.concerns) || !isStrArr(raw.unknownFacts)) return null;
+  const known = new Set(numbersIn(knownText));
+  const ruleFacts: string[] = [];
+  for (const n of numbersIn(visibleText)) if (!known.has(n) && !ruleFacts.includes(`数字 ${n}`)) ruleFacts.push(`数字 ${n}`);
+  for (const [mark, label] of CONTACT_MARKS) if (visibleText.includes(mark) && !knownText.includes(mark)) ruleFacts.push(label);
+  const aiFacts = cleanList(raw.unknownFacts, 10, 80);
+  return {
+    reflects: raw.reflects,
+    concerns: cleanList(raw.concerns, 5, 120),
+    unknownFacts: [...ruleFacts, ...aiFacts].filter((x, i, a) => a.indexOf(x) === i).slice(0, 12),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// クライアント（anthropicClient.ts と同じ設定 + 呼び出しごとの締め切り。SDK のログ・OpenTelemetry は切る）
+// ---------------------------------------------------------------------------
+
+export interface PresentClaudeClient {
+  create(params: Anthropic.MessageStreamParams, opts: { signal: AbortSignal }): Promise<{ message: Anthropic.Message }>;
+}
+
+export function createPresentAnthropicClient(opts: { apiKey: string }): PresentClaudeClient {
+  if (!opts.apiKey) throw new Error('apiKey is required');
+  const client = new Anthropic({
+    apiKey: opts.apiKey,
+    baseURL: 'https://api.anthropic.com',
+    maxRetries: 0,
+    timeout: Math.max(...Object.values(PRESENT_CLAUDE_CONFIG.timeoutMs)),
+    logLevel: 'off',
+    openTelemetry: false,
+  });
+  return {
+    async create(params, o) {
+      const stream = client.messages.stream(params, { signal: o.signal });
+      return { message: await stream.finalMessage() };
+    },
+  };
+}
+
+export interface ClaudeAdapterDeps {
+  /** Secret ANTHROPIC_API_KEY の値（client を渡すときは不要）。ログ・文書へ出さない */
+  apiKey?: string;
+  client?: PresentClaudeClient;
+  now?: () => number;
+  logger?: AiLogger;
+  /** テスト用（既定は PRESENT_CLAUDE_CONFIG.timeoutMs） */
+  timeoutMs?: Partial<Record<PresentClaudeCall, number>>;
+}
+
+/** 送る要求（ツール・fallbacks を持たない。未知のモデルは throw＝設定の誤り＝送っていない） */
+export function buildPresentRequest(call: PresentClaudeCall, userMessage: string, schema: Record<string, unknown>): Anthropic.MessageStreamParams {
+  if (!PRICED_MODELS.includes(PRESENT_CLAUDE_CONFIG.model)) throw new Error('unknown model');
+  return {
+    model: PRESENT_CLAUDE_CONFIG.model,
+    max_tokens: PRESENT_CLAUDE_CONFIG.maxTokens[call],
+    system: [{ type: 'text', text: SYSTEMS[call], cache_control: { type: 'ephemeral' } }],
+    messages: [{ role: 'user', content: userMessage }],
+    thinking: { type: 'adaptive' },
+    output_config: { effort: PRESENT_CLAUDE_CONFIG.effort, format: { type: 'json_schema', schema } },
+  };
+}
+
+class TimeoutSignal extends Error {}
+
+export function createClaudeAdapter(deps: ClaudeAdapterDeps): ClaudeAdapter {
+  const now = deps.now ?? Date.now;
+  let client: PresentClaudeClient | null = deps.client ?? null;
+  const getClient = (): PresentClaudeClient => (client ??= createPresentAnthropicClient({ apiKey: deps.apiKey ?? '' }));
+
+  async function run<T>(call: PresentClaudeCall, userMessage: string, schema: Record<string, unknown>, validate: (raw: unknown) => T | null): Promise<ClaudeResult<T>> {
+    const started = now();
+    const failed = (code: (typeof FAIL_CODE)[PresentClaudeCall] | 'ai-timeout', sent: boolean, httpStatus: number | null): ClaudeResult<T> => {
+      const r = { ok: false as const, code, sent, httpStatus, durationMs: now() - started };
+      deps.logger?.warn('present claude failed', { call, code, sent, httpStatus, durationMs: r.durationMs });
+      return r;
+    };
+    let params: Anthropic.MessageStreamParams;
+    let c: PresentClaudeClient;
+    try {
+      params = buildPresentRequest(call, userMessage, schema);
+      c = getClient();
+    } catch {
+      return failed(FAIL_CODE[call], false, null);
+    }
+    const ac = new AbortController();
+    const limit = deps.timeoutMs?.[call] ?? PRESENT_CLAUDE_CONFIG.timeoutMs[call];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        ac.abort();
+        reject(new TimeoutSignal());
+      }, limit);
+    });
+    let message: Anthropic.Message;
+    try {
+      message = (await Promise.race([c.create(params, { signal: ac.signal }), timeout])).message;
+    } catch (e) {
+      if (e instanceof TimeoutSignal || ac.signal.aborted) return failed('ai-timeout', true, null);
+      const k = classifyError(e);
+      return failed(k.code === 'timeout' ? 'ai-timeout' : FAIL_CODE[call], true, k.httpStatus ?? null);
+    } finally {
+      clearTimeout(timer);
+    }
+    const u = message?.usage;
+    const tokens = { input: u?.input_tokens ?? 0, cacheWrite: u?.cache_creation_input_tokens ?? 0, cacheRead: u?.cache_read_input_tokens ?? 0, output: u?.output_tokens ?? 0 };
+    if (message?.stop_reason !== 'end_turn') return failed(FAIL_CODE[call], true, null);
+    const text = (message.content ?? []).map((b) => (b.type === 'text' ? b.text : '')).join('');
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      return failed(FAIL_CODE[call], true, null);
+    }
+    const value = validate(parsed);
+    if (value === null) return failed(FAIL_CODE[call], true, null);
+    const durationMs = now() - started;
+    const usage = { inputTokens: tokens.input + tokens.cacheWrite + tokens.cacheRead, outputTokens: tokens.output };
+    deps.logger?.info('present claude ok', { call, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, durationMs });
+    return { ok: true, value, usage, costMicroUsd: costMicroUsd(PRESENT_CLAUDE_CONFIG.model, tokens), durationMs };
+  }
+
+  return {
+    analyze({ outline }: { outline: PresentOutline }) {
+      return run('analyze', buildAnalyzeMessage(outlineForPrompt(outline).json), ANALYZE_SCHEMA, validateAnalyze);
+    },
+    brief({ outline, answers }: { outline: PresentOutline | null; answers: PresentAnswers }) {
+      const o = outline ? outlineForPrompt(outline).json : null;
+      return run('brief', buildBriefMessage(o, answersForPrompt(answers).json), BRIEF_SCHEMA, (raw) => validateBrief(raw, answers));
+    },
+    check({ brief, visibleText, knownText }: { brief: PresentBrief; visibleText: string; knownText: string }) {
+      const visible = cleanText(visibleText, PRESENT_PROMPT_CAPS.visibleChars);
+      // データ欄の JSON が上限を超えないよう、エスケープ後の長さで切る
+      let vj = dataJson(visible);
+      let v = visible;
+      while (vj.length > PRESENT_PROMPT_CAPS.visibleChars && v.length > 0) {
+        v = v.slice(0, Math.max(0, v.length - (vj.length - PRESENT_PROMPT_CAPS.visibleChars) - 4));
+        vj = dataJson(v);
+      }
+      return run('check', buildCheckMessage(briefForPrompt(brief), vj), CHECK_SCHEMA, (raw) => validateCheck(raw, visible, knownText));
+    },
+    worstCase(call) {
+      return {
+        inputTokens: INPUT_CAP_CHARS[call] + systemTokensOf(SYSTEMS[call]),
+        outputTokens: PRESENT_CLAUDE_CONFIG.maxTokens[call],
+        model: PRESENT_CLAUDE_CONFIG.model,
+      };
+    },
+  };
+}
