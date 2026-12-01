@@ -1,0 +1,280 @@
+/**
+ * ライブ営業プレゼンの費用の台帳（PRESENT_LIVE_PLAN §4・§5・§8 U4・§13 DB-B1 / H5 / M6・§14 LOW (a)）。
+ * - 正は presentRuns/{runId}.{spentJpy, reservedJpy}・presentRuns/{runId}/presentReservations/{callKey}・presentUsage/{yyyymm}
+ *   （aiUsage とは別。quota.ts の 4 項目には触れない）
+ * - AI を呼ぶ前に reserve（transaction）。run / 月の円・月の Stitch 単位の上限を超えるなら書かずに拒否する（AC10）
+ * - 予約は monthKey（予約した時点の JST の月）を持ち、精算・計上・戻しは必ずその月へ（月をまたいでも予約の月）
+ * - settle / chargeWorst / release は予約が無い・open でないなら何もしない（削除後に返金しない。warn で鍵を出す＝無音で握り潰さない）
+ * - chargeOpen は run の open の予約を 1 つの transaction で最悪値の計上へ変える（削除・lease 切れ・sweep）
+ * - 円換算と Stitch 単価は params（functions/.env.<projectId>）。コードに既定値を置かず、無い・不正なら readPresentCostParams が ok:false（fail-closed）
+ * - ログは ID・月・円・件数だけ（本文・キーを出さない）
+ */
+import { defineString } from 'firebase-functions/params';
+import { FieldValue, type DocumentReference, type Firestore, type Transaction } from 'firebase-admin/firestore';
+import { costMicroUsd } from '../ai/pricing';
+import { functionsLogger, type AiLogger } from '../ai/log';
+import {
+  PRESENT_CAPS,
+  PRESENT_COLLECTIONS,
+  presentMonthKey,
+  presentReservationPath,
+  presentRunPath,
+  presentUsagePath,
+  type PresentReservationDoc,
+  type PresentReservationState,
+} from '../ai/shared/presentContract';
+import type { ClaudeResult, Ledger, ReserveRequest, ReserveResult } from './ports';
+
+// ---------------------------------------------------------------------------
+// params（fail-closed。既定値なし）
+// ---------------------------------------------------------------------------
+
+export const PRESENT_COST_PARAM_NAMES = {
+  jpyPerUsd: 'PRESENT_JPY_PER_USD',
+  stitchJpyPerScreen: 'PRESENT_STITCH_JPY_PER_SCREEN',
+} as const;
+
+// default '' は「値なし」の意味（数値の既定値ではない）。'' は parse で ok:false になり AI を呼ばない。
+// default を付けないと、値が無いときに emulator / 他の関数の読み込みまで止まるため
+const jpyPerUsdParam = defineString(PRESENT_COST_PARAM_NAMES.jpyPerUsd, { default: '' });
+const stitchJpyParam = defineString(PRESENT_COST_PARAM_NAMES.stitchJpyPerScreen, { default: '' });
+
+export interface PresentCostParams {
+  /** 1 USD あたりの円（例: 160） */
+  jpyPerUsd: number;
+  /** Stitch 1 回の呼び出しの最悪値（円。例: 50） */
+  stitchJpyPerScreen: number;
+}
+
+export type PresentCostParamsResult = { ok: true; params: PresentCostParams } | { ok: false; invalid: string[] };
+
+/** 正の有限数の文字列だけ通す（空・0・負・NaN・Infinity・数値でない文字は不正） */
+function parsePositive(raw: unknown): number | null {
+  if (typeof raw !== 'string' && typeof raw !== 'number') return null;
+  const s = String(raw).trim();
+  if (!/^\d+(\.\d+)?$/.test(s)) return null;
+  const n = Number(s);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/** params の値の検査（純関数）。1 つでも不正なら ok:false と名前の一覧 */
+export function parsePresentCostParams(raw: { jpyPerUsd?: unknown; stitchJpyPerScreen?: unknown }): PresentCostParamsResult {
+  const jpyPerUsd = parsePositive(raw.jpyPerUsd);
+  const stitchJpyPerScreen = parsePositive(raw.stitchJpyPerScreen);
+  const invalid: string[] = [];
+  if (jpyPerUsd === null) invalid.push(PRESENT_COST_PARAM_NAMES.jpyPerUsd);
+  if (stitchJpyPerScreen === null) invalid.push(PRESENT_COST_PARAM_NAMES.stitchJpyPerScreen);
+  if (jpyPerUsd === null || stitchJpyPerScreen === null) return { ok: false, invalid };
+  return { ok: true, params: { jpyPerUsd, stitchJpyPerScreen } };
+}
+
+/** 実行時の値（関数の中でだけ呼ぶ）。ok:false なら呼ぶ側は AI を呼ばない */
+export function readPresentCostParams(): PresentCostParamsResult {
+  return parsePresentCostParams({ jpyPerUsd: jpyPerUsdParam.value(), stitchJpyPerScreen: stitchJpyParam.value() });
+}
+
+// ---------------------------------------------------------------------------
+// 最悪値と実費の円（§5・DB-M6）
+// ---------------------------------------------------------------------------
+
+/** 最悪のトークン数 = 上限文字数 × 1 トークン/字 + system + max_tokens（出力） */
+export function presentWorstTokens(input: { capChars: number; systemTokens: number; maxTokens: number }): { inputTokens: number; outputTokens: number } {
+  for (const v of [input.capChars, input.systemTokens, input.maxTokens]) {
+    if (!Number.isFinite(v) || v < 0) throw new Error('presentWorstTokens: invalid input');
+  }
+  return { inputTokens: Math.ceil(input.capChars) + Math.ceil(input.systemTokens), outputTokens: Math.ceil(input.maxTokens) };
+}
+
+/** マイクロドル → 円（切り上げの整数。過小に数えない） */
+export function microUsdToJpy(micro: number, params: PresentCostParams): number {
+  if (!Number.isFinite(micro) || micro < 0) throw new Error('microUsdToJpy: invalid amount');
+  return Math.ceil((micro / 1_000_000) * params.jpyPerUsd);
+}
+
+/** Claude 1 回の予約額（円）。pricing.json に無いモデルは throw（設定の誤り＝呼ばない） */
+export function claudeWorstJpy(worst: { inputTokens: number; outputTokens: number; model: string }, params: PresentCostParams): number {
+  const micro = costMicroUsd(worst.model, { input: worst.inputTokens, cacheWrite: 0, cacheRead: 0, output: worst.outputTokens });
+  return microUsdToJpy(micro, params);
+}
+
+/** Stitch 1 回の呼び出しの予約額（円） */
+export function stitchWorstJpyPerCall(params: PresentCostParams): number {
+  return Math.ceil(params.stitchJpyPerScreen);
+}
+
+// ---------------------------------------------------------------------------
+// 台帳（Firestore transaction）
+// ---------------------------------------------------------------------------
+
+const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+const isState = (v: unknown): v is PresentReservationState => v === 'open' || v === 'settled' || v === 'charged';
+const CALL_KEY_RE = /^[A-Za-z0-9_-]{1,700}$/;
+/** 同時の予約（worker 最大 4 + poll）で競合しても落ちにくいよう、既定 5 より多く再試行する */
+const TX_OPTIONS = { maxAttempts: 10 } as const;
+
+function assertReserveRequest(req: ReserveRequest): void {
+  if (typeof req.runId !== 'string' || !CALL_KEY_RE.test(req.runId)) throw new Error('reserve: invalid runId');
+  if (typeof req.callKey !== 'string' || !CALL_KEY_RE.test(req.callKey)) throw new Error('reserve: invalid callKey');
+  if (!Number.isInteger(req.worstJpy) || req.worstJpy < 0) throw new Error('reserve: invalid worstJpy');
+  if (!Number.isInteger(req.stitchUnits) || req.stitchUnits < 0) throw new Error('reserve: invalid stitchUnits');
+  if (!Number.isFinite(req.nowMs)) throw new Error('reserve: invalid nowMs');
+}
+
+interface OpenReservation {
+  ref: DocumentReference;
+  monthKey: string;
+  worstJpy: number;
+  stitchUnits: number;
+}
+
+/** 計上（open → settled / charged）の書き込み。読み取りは呼ぶ側が先に済ませる（transaction の規則） */
+function writeCharge(tx: Transaction, db: Firestore, runRef: DocumentReference, runExists: boolean, r: OpenReservation, state: 'settled' | 'charged', actualJpy: number): void {
+  tx.update(r.ref, { state, actualJpy });
+  if (runExists) tx.update(runRef, { reservedJpy: FieldValue.increment(-r.worstJpy), spentJpy: FieldValue.increment(actualJpy) });
+  tx.set(db.doc(presentUsagePath(r.monthKey)), { reservedJpy: FieldValue.increment(-r.worstJpy), spentJpy: FieldValue.increment(actualJpy) }, { merge: true });
+}
+
+function openOf(ref: DocumentReference, data: Partial<PresentReservationDoc> | undefined): OpenReservation | null {
+  if (!data || !isState(data.state) || data.state !== 'open' || typeof data.monthKey !== 'string') return null;
+  return { ref, monthKey: data.monthKey, worstJpy: num(data.worstJpy), stitchUnits: num(data.stitchUnits) };
+}
+
+/** taskKey（`present:{runId}:v{i}:{attempt}` 等）の予約だけを選ぶための callKey の接頭辞（presentCallKey と同じ ':'→'_'） */
+export const presentCallKeyPrefix = (taskKey: string): string => `${taskKey.replace(/:/g, '_')}_`;
+
+export interface ChargeOpenOptions {
+  /** 指定したタスクの予約だけ（variant の lease 切れ等）。省略は run の全部（削除・sweep） */
+  taskKey?: string;
+}
+
+/**
+ * transaction の中で run の open の予約を最悪値で計上する（読み取り → 書き込みの順。呼ぶ側はこの前に自分の読み取りを済ませ、後に自分の書き込みをしてよい）。
+ * 削除（U5 delete.ts）は同じ transaction で state=deleting を書くために使う。run が無くても予約と月は直す。変えた件数を返す
+ */
+export async function chargeOpenInTx(tx: Transaction, db: Firestore, runId: string, opts: ChargeOpenOptions = {}): Promise<number> {
+  const runRef = db.doc(presentRunPath(runId));
+  const runSnap = await tx.get(runRef);
+  const q = runRef.collection(PRESENT_COLLECTIONS.reservations).where('state', '==', 'open');
+  const snap = await tx.get(q);
+  const prefix = opts.taskKey === undefined ? null : presentCallKeyPrefix(opts.taskKey);
+  const open = snap.docs
+    .filter((d) => prefix === null || d.id.startsWith(prefix))
+    .map((d) => openOf(d.ref, d.data() as Partial<PresentReservationDoc>))
+    .filter((r): r is OpenReservation => r !== null);
+  for (const r of open) writeCharge(tx, db, runRef, runSnap.exists, r, 'charged', r.worstJpy);
+  return open.length;
+}
+
+export interface FirestoreLedgerOptions {
+  logger?: AiLogger;
+}
+
+export type PresentLedger = Ledger & {
+  chargeOpen(runId: string, opts?: ChargeOpenOptions): Promise<number>;
+};
+
+/** Firestore の台帳（Ledger の本物。mock モードでも同じものを使い、円の計上だけ 0 にする等は呼ぶ側で） */
+export function createFirestoreLedger(db: Firestore, options: FirestoreLedgerOptions = {}): PresentLedger {
+  const log = options.logger ?? functionsLogger;
+
+  async function close(op: 'settle' | 'chargeWorst' | 'release', runId: string, callKey: string, actual: (r: OpenReservation) => number | null): Promise<void> {
+    if (typeof runId !== 'string' || !CALL_KEY_RE.test(runId) || typeof callKey !== 'string' || !CALL_KEY_RE.test(callKey)) throw new Error(`${op}: invalid key`);
+    const runRef = db.doc(presentRunPath(runId));
+    const resRef = db.doc(presentReservationPath(runId, callKey));
+    const outcome = await db.runTransaction(async (tx) => {
+      const [runSnap, resSnap] = await Promise.all([tx.get(runRef), tx.get(resRef)]);
+      const r = openOf(resRef, resSnap.data() as Partial<PresentReservationDoc> | undefined);
+      if (!r) return { done: false as const, state: resSnap.exists ? String((resSnap.data() as { state?: unknown }).state) : 'missing' };
+      const a = actual(r);
+      if (a === null) {
+        // 送信前の失敗: 予約を戻す（Stitch 単位も戻す。呼んでいないため）
+        tx.delete(resRef);
+        if (runSnap.exists) tx.update(runRef, { reservedJpy: FieldValue.increment(-r.worstJpy) });
+        tx.set(db.doc(presentUsagePath(r.monthKey)), { reservedJpy: FieldValue.increment(-r.worstJpy), stitchUnits: FieldValue.increment(-r.stitchUnits) }, { merge: true });
+      } else {
+        writeCharge(tx, db, runRef, runSnap.exists, r, op === 'settle' ? 'settled' : 'charged', a);
+      }
+      return { done: true as const, monthKey: r.monthKey, worstJpy: r.worstJpy, jpy: a };
+    }, TX_OPTIONS);
+    if (!outcome.done) {
+      // 削除後・二重の精算: 既に最悪値で計上済み（または消えた）。返金しない
+      log.warn('present.ledger.noop', { op, runId, callKey, state: outcome.state });
+      return;
+    }
+    log.info('present.ledger', { op, runId, callKey, monthKey: outcome.monthKey, worstJpy: outcome.worstJpy, jpy: outcome.jpy });
+  }
+
+  return {
+    async reserve(req: ReserveRequest): Promise<ReserveResult> {
+      assertReserveRequest(req);
+      const monthKey = presentMonthKey(req.nowMs);
+      const runRef = db.doc(presentRunPath(req.runId));
+      const resRef = db.doc(presentReservationPath(req.runId, req.callKey));
+      const usageRef = db.doc(presentUsagePath(monthKey));
+      const result = await db.runTransaction(async (tx): Promise<ReserveResult & { state?: string }> => {
+        const [runSnap, resSnap, usageSnap] = await Promise.all([tx.get(runRef), tx.get(resRef), tx.get(usageRef)]);
+        if (!runSnap.exists) return { ok: false, code: 'not-found' };
+        const run = runSnap.data() as Record<string, unknown>;
+        if (run.state === 'deleting') return { ok: false, code: 'deleting' };
+        // 同じ callKey は二重に予約しない（使い回す）
+        if (resSnap.exists) return { ok: true, reused: true, state: String((resSnap.data() as { state?: unknown }).state) };
+        const usage = (usageSnap.data() ?? {}) as Record<string, unknown>;
+        if (num(run.spentJpy) + num(run.reservedJpy) + req.worstJpy > PRESENT_CAPS.runJpy) return { ok: false, code: 'cap-run' };
+        if (num(usage.spentJpy) + num(usage.reservedJpy) + req.worstJpy > PRESENT_CAPS.monthJpy) return { ok: false, code: 'cap-month' };
+        if (num(usage.stitchUnits) + req.stitchUnits > PRESENT_CAPS.stitchMonthUnits) return { ok: false, code: 'cap-stitch-month' };
+        const doc: PresentReservationDoc = {
+          by: String(run.by ?? ''),
+          // TTL は run と同じ（型は run の値をそのまま写す）
+          expireAt: run.expireAt as number,
+          monthKey,
+          worstJpy: req.worstJpy,
+          stitchUnits: req.stitchUnits,
+          state: 'open',
+          actualJpy: null,
+        };
+        tx.create(resRef, doc);
+        tx.update(runRef, { reservedJpy: FieldValue.increment(req.worstJpy) });
+        tx.set(usageRef, { reservedJpy: FieldValue.increment(req.worstJpy), stitchUnits: FieldValue.increment(req.stitchUnits) }, { merge: true });
+        return { ok: true, reused: false };
+      }, TX_OPTIONS);
+      const fields = { runId: req.runId, callKey: req.callKey, monthKey, worstJpy: req.worstJpy, stitchUnits: req.stitchUnits };
+      if (!result.ok) log.warn('present.ledger.refused', { ...fields, code: result.code });
+      else if (result.reused) log.warn('present.ledger.reused', { ...fields, state: result.state });
+      else log.info('present.ledger.reserved', fields);
+      return result.ok ? { ok: true, reused: result.reused } : { ok: false, code: result.code };
+    },
+
+    async settle({ runId, callKey, actualJpy }): Promise<void> {
+      // 実費が数でない・負なら最悪値（過小に数えない）。実費は切り上げの整数
+      await close('settle', runId, callKey, (r) => (Number.isFinite(actualJpy) && actualJpy >= 0 ? Math.ceil(actualJpy) : r.worstJpy));
+    },
+
+    async chargeWorst({ runId, callKey }): Promise<void> {
+      await close('chargeWorst', runId, callKey, (r) => r.worstJpy);
+    },
+
+    async release({ runId, callKey }): Promise<void> {
+      await close('release', runId, callKey, () => null);
+    },
+
+    async chargeOpen(runId: string, opts: ChargeOpenOptions = {}): Promise<number> {
+      if (typeof runId !== 'string' || !CALL_KEY_RE.test(runId)) throw new Error('chargeOpen: invalid runId');
+      const n = await db.runTransaction((tx) => chargeOpenInTx(tx, db, runId, opts), TX_OPTIONS);
+      log.info('present.ledger.chargeOpen', { runId, taskKey: opts.taskKey ?? null, charged: n });
+      return n;
+    },
+  };
+}
+
+/**
+ * Claude の結果で予約を閉じる: 成功 → 実費（costMicroUsd を円に）、送信後の失敗・タイムアウト → 最悪値、送信前の失敗 → 戻す
+ */
+export async function closeClaudeReservation(ledger: Ledger, key: { runId: string; callKey: string }, result: ClaudeResult<unknown>, params: PresentCostParams): Promise<void> {
+  if (result.ok) {
+    // 実費が不正（数でない・負）なら最悪値（settle が数でない値を最悪値にする）
+    const jpy = Number.isFinite(result.costMicroUsd) && result.costMicroUsd >= 0 ? microUsdToJpy(result.costMicroUsd, params) : Number.NaN;
+    return ledger.settle({ ...key, actualJpy: jpy });
+  }
+  if (result.sent) return ledger.chargeWorst(key);
+  return ledger.release(key);
+}
