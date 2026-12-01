@@ -1,0 +1,46 @@
+/**
+ * ライブ提案の画面が使う通信口（Port）の型（PRESENT_LIVE_PLAN §3・§8 U6）。
+ * 実装は 2 つ: presentApi.ts（callable + Firestore。U5 が配線を合わせる唯一の場所）と mockPresentPort.ts（画面の開発・テスト用）。
+ * - 書き込みはすべて callable（presentRuns/** はクライアントから書けない。§7 Authz）
+ * - 失敗は例外で返す（HttpsError の details.code が正。画面は presentErrorFrom で種別のコードにする）
+ * - 時刻は epoch ミリ秒（契約と同じ。Timestamp の変換は実装の中）
+ */
+import type {
+  DeletePresentRunInput,
+  DeletePresentRunOutput,
+  PresentRunDoc,
+  PresentUsageDoc,
+  PresentVariantDoc,
+  PresentVariantIndex,
+  RetryPresentStageInput,
+  RetryPresentStageOutput,
+  StartPresentRunInput,
+  StartPresentRunOutput,
+  SubmitPresentHearingInput,
+  SubmitPresentHearingOutput,
+} from '@/shared/ai/presentContract';
+
+export interface PresentRunView extends PresentRunDoc {
+  id: string;
+}
+
+export type Unsub = () => void;
+
+export interface PresentLivePort {
+  start(input: StartPresentRunInput): Promise<StartPresentRunOutput>;
+  submitHearing(input: SubmitPresentHearingInput): Promise<SubmitPresentHearingOutput>;
+  retry(input: RetryPresentStageInput): Promise<RetryPresentStageOutput>;
+  remove(input: DeletePresentRunInput): Promise<DeletePresentRunOutput>;
+  /** run の購読（無い・読めない＝null） */
+  watchRun(runId: string, next: (run: PresentRunView | null) => void, fail: (e: unknown) => void): Unsub;
+  /** 3 案の購読（まだ作られていない案は配列に入らない） */
+  watchVariants(runId: string, next: (variants: PresentVariantDoc[]) => void, fail: (e: unknown) => void): Unsub;
+  /** 月の使用量の購読（AC11。presentUsage/{yyyymm}。無ければ null） */
+  watchMonthUsage(monthKey: string, next: (usage: PresentUsageDoc | null) => void, fail: (e: unknown) => void): Unsub;
+  /** 安全化 + CSP 済みの Before HTML（塊をつないだもの。無ければ null = outline カード） */
+  loadBefore(runId: string): Promise<string | null>;
+  /** スクリーンショットのバイト（塊をつないだもの。無ければ null。画面が先頭のバイトを確かめてから表示する） */
+  loadScreenshot(runId: string, index: PresentVariantIndex, chunks: number): Promise<Uint8Array | null>;
+  /** 自分の run（新しい順 PRESENT_RECENT_LIMIT 件。期限切れの除外は画面の recentRuns） */
+  listRecent(uid: string): Promise<PresentRunView[]>;
+}

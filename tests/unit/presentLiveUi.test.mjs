@@ -1,0 +1,289 @@
+// ライブ提案の画面（PRESENT_LIVE_PLAN §8 U6。src/features/present/live/）の判定・iframe・見本の通信口・配線の静的検査。
+// 実際の iframe の中で fetch が CSP に止められることはブラウザでしか確かめられない（このテストは CSP の文字列・sandbox の属性・meta の位置まで）。
+// 実行: npm run test:unit
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import {
+  initialLiveState, liveReducer, stepForRunState, canCall, canGenerate, presentErrorFrom, retryTargetFor, checkUrlInput, newRequestId,
+  setChoices, setFreeText, choiceLabels, hearingReady, missingRequired, questionsOf, progressRows, summarizeVariants, costView, recentRuns,
+  FRAME_CSP, FRAME_SANDBOX, frameSrcDoc, frameAttrs, imageDataUrl, buildPdfInput, LIVE_TEXT,
+} from '../../src/features/present/live/presentLiveModel.ts';
+import { createMockPresentPort } from '../../src/features/present/live/mockPresentPort.ts';
+import { PRESENT_QUESTIONS, isPresentId, presentErrorMessage } from '../../src/shared/ai/presentContract.ts';
+import { importTsxSource } from './tsxBundle.mjs';
+
+const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
+const R = (o = {}) => ({ ...initialLiveState, ...o });
+
+test('reducer: Intro → URL → (started) Hearing → run generating → Generating → ready → Designs', () => {
+  let s = liveReducer(initialLiveState, { type: 'begin' });
+  assert.equal(s.step, 'url');
+  s = liveReducer(s, { type: 'request' });
+  assert.equal(s.busy, true);
+  assert.equal(liveReducer(s, { type: 'request' }), s, '押している間の二重押しは無視');
+  s = liveReducer(s, { type: 'started', runId: 'run00001' });
+  assert.deepEqual([s.step, s.runId, s.busy], ['hearing', 'run00001', false]);
+  s = liveReducer(s, { type: 'run', run: { state: 'hearing' } });
+  assert.equal(s.step, 'hearing');
+  s = liveReducer(s, { type: 'run', run: { state: 'generating' } });
+  assert.equal(s.step, 'generating');
+  s = liveReducer(s, { type: 'run', run: { state: 'ready' } });
+  assert.equal(s.step, 'designs');
+});
+
+test('reducer: サーバの状態で、画面で進めた段（ビフォーアフター・PDF）や戻った段を巻き戻さない', () => {
+  for (const step of ['designs', 'beforeAfter', 'pdf']) {
+    const s = R({ step, runId: 'run00001' });
+    assert.equal(liveReducer(s, { type: 'run', run: { state: 'generating' } }).step, step);
+    assert.equal(liveReducer(s, { type: 'run', run: { state: 'ready' } }).step, step);
+  }
+});
+
+test('reducer: run が消えた・削除中なら最初へ戻して文言を出す。おわりにでは何もしない', () => {
+  const s = R({ step: 'designs', runId: 'run00001' });
+  assert.deepEqual([liveReducer(s, { type: 'run', run: null }).step, liveReducer(s, { type: 'run', run: null }).error], ['intro', 'not-found']);
+  assert.equal(liveReducer(s, { type: 'run', run: { state: 'deleting' } }).error, 'deleting');
+  const closing = R({ step: 'closing', runId: 'run00001' });
+  assert.equal(liveReducer(closing, { type: 'run', run: null }), closing);
+  assert.equal(liveReducer(s, { type: 'deleted' }).step, 'closing');
+  assert.equal(liveReducer(s, { type: 'deleted' }).runId, null);
+});
+
+test('reducer: 上限のエラーは capped を残し（AC15）、URL のエラーは URL の段に留まる（AC13）', () => {
+  let s = liveReducer(R({ step: 'hearing', runId: 'run00001', busy: true }), { type: 'failed', code: 'cap-month', cost: { runJpy: 120, monthJpy: 10000 } });
+  assert.deepEqual([s.capped, s.busy, s.error, s.errorCost.monthJpy], [true, false, 'cap-month', 10000]);
+  s = liveReducer(s, { type: 'clearError' });
+  assert.equal(s.capped, true, '閉じても上限の状態は残る');
+  const u = liveReducer(R({ step: 'url', busy: true }), { type: 'failed', code: 'url-unreachable' });
+  assert.deepEqual([u.step, u.error, u.runId], ['url', 'url-unreachable', null]);
+});
+
+test('reopen（最近のライブ提案。AC9）: run の状態から段を決める', () => {
+  assert.equal(stepForRunState('fetched'), 'hearing');
+  assert.equal(stepForRunState('hearing'), 'hearing');
+  assert.equal(stepForRunState('generating'), 'generating');
+  assert.equal(stepForRunState('failed'), 'generating');
+  assert.equal(stepForRunState('ready'), 'designs');
+  const s = liveReducer(R({ capped: true }), { type: 'reopen', runId: 'run00002', state: 'ready' });
+  assert.deepEqual([s.step, s.runId], ['designs', 'run00002']);
+});
+
+test('offline disables（AC17）: オフライン・応答待ちは callable を押せない。上限は生成だけ止める（AC15）', () => {
+  assert.equal(canCall(true, false), true);
+  assert.equal(canCall(false, false), false);
+  assert.equal(canCall(true, true), false);
+  assert.equal(canGenerate(true, false, false), true);
+  assert.equal(canGenerate(false, false, false), false);
+  assert.equal(canGenerate(true, false, true), false);
+  assert.equal(canCall(true, false), true, '上限でも削除・PDF 側の callable は押せる');
+  assert.equal(presentErrorMessage('offline'), '通信が切れました。再接続すると続きから表示します');
+});
+
+test('code→message: details.code が正、無ければ Firebase の code。例外の message は使わない', () => {
+  assert.deepEqual(presentErrorFrom({ code: 'functions/resource-exhausted', message: 'secret detail', details: { code: 'cap-run', cost: { runJpy: 990, monthJpy: 3000 } } }), { code: 'cap-run', cost: { runJpy: 990, monthJpy: 3000 } });
+  assert.deepEqual(presentErrorFrom({ code: 'functions/failed-precondition', details: { code: 'feature-disabled' } }), { code: 'feature-disabled', cost: null });
+  assert.equal(presentErrorFrom({ code: 'functions/permission-denied' }).code, 'permission-denied');
+  assert.equal(presentErrorFrom({ code: 'functions/unavailable' }).code, 'unavailable');
+  assert.equal(presentErrorFrom({ code: 'functions/deadline-exceeded' }).code, 'ai-timeout');
+  assert.equal(presentErrorFrom({ code: 'functions/internal', message: 'Stitch 401 key=xxx' }).code, 'internal');
+  assert.equal(presentErrorFrom(new Error('boom')).code, 'internal');
+  assert.equal(presentErrorFrom(null).code, 'internal');
+  assert.equal(presentErrorFrom({ details: { code: 'nope' } }).code, 'internal');
+  assert.equal(presentErrorMessage(presentErrorFrom({ details: { code: 'cap-run' } }).code), '今回のAI利用上限に達しました');
+});
+
+test('mode-off fallback（AC19）: feature-disabled は文言を出し、/present の静的スライドはそのまま（ライブは別ルート）', () => {
+  const s = liveReducer(R({ step: 'url', busy: true }), { type: 'failed', ...presentErrorFrom({ details: { code: 'feature-disabled' } }) });
+  assert.deepEqual([s.step, s.error, s.runId], ['url', 'feature-disabled', null]);
+  assert.equal(presentErrorMessage(s.error), 'ライブ提案は現在使えません');
+  const app = read('src/live/LiveApp.tsx');
+  assert.match(app, /path: 'present', element: <RoleRoute roles=\{admin\}><PresentPage \/><\/RoleRoute>/);
+  assert.match(app, /path: 'present\/live', element: <RoleRoute roles=\{admin\}><LivePresentPage \/><\/RoleRoute>/, 'ライブ提案は管理者だけ（AC16）');
+  const page = read('src/features/present/PresentPage.tsx');
+  assert.match(page, /\{live && <Button[^]*?navigate\('\/present\/live'\)/, '入口は live のときだけ');
+  assert.match(page, /export function SlideFrame\(/);
+  assert.match(page, /\nfunction DesignSlide\(/, 'DesignSlide は触らない（designDemoSame のハッシュ）');
+});
+
+test('retry の対象（AC14・AC20）', () => {
+  assert.equal(retryTargetFor({ state: 'failed', stage: 'brief' }), 'brief');
+  assert.equal(retryTargetFor({ state: 'failed', stage: 'variants' }), 'variants');
+  assert.equal(retryTargetFor({ state: 'failed', stage: 'analyze' }), 'analyze');
+  assert.equal(retryTargetFor({ state: 'failed', stage: 'fetch' }), null);
+  assert.equal(retryTargetFor({ state: 'ready', stage: 'variants' }), null);
+});
+
+test('URL の事前検査と requestId', () => {
+  assert.deepEqual(checkUrlInput('  https://example.com/recruit '), { ok: true, url: 'https://example.com/recruit' });
+  assert.equal(checkUrlInput('http://example.com').ok, true);
+  for (const bad of ['', 'example.com', 'ftp://example.com', 'javascript:alert(1)', 'file:///etc/passwd', `https://a.com/${'x'.repeat(2100)}`]) {
+    assert.equal(checkUrlInput(bad).ok, false, bad);
+  }
+  const id = newRequestId((n) => new Uint8Array(n).map((_, i) => i * 37));
+  assert.equal(isPresentId(id), true);
+  assert.notEqual(newRequestId((n) => new Uint8Array(n).fill(1)), id);
+});
+
+test('ヒアリング: 要件 5・デザイン 5、チップは label→id、選びすぎは変えない、全必須で送れる', () => {
+  assert.equal(questionsOf('requirements').length, 5);
+  assert.equal(questionsOf('design').length, 5);
+  const d1 = PRESENT_QUESTIONS.find((q) => q.id === 'd1-impression');
+  let a = setChoices({}, d1, ['信頼', '明るい']);
+  assert.deepEqual(a['d1-impression'].choices, ['trust', 'bright']);
+  assert.equal(setChoices(a, d1, ['信頼', '明るい', '上品', '親しみ']), a, '3 つまで');
+  assert.deepEqual(choiceLabels(a, d1), ['信頼', '明るい']);
+  a = setFreeText(a, d1, '  補足  ');
+  assert.equal(a['d1-impression'].text, '  補足  ');
+  assert.equal(hearingReady(a), null);
+  let all = {};
+  for (const q of PRESENT_QUESTIONS) if (q.required) all = setChoices(all, q, [q.options[0].label]);
+  assert.equal(missingRequired(all), 0);
+  const ok = hearingReady(setFreeText(all, PRESENT_QUESTIONS.find((q) => q.id === 'r4-keep'), ' 募集要項 '));
+  assert.equal(ok['r4-keep'].text, '募集要項');
+  assert.equal(missingRequired({}), PRESENT_QUESTIONS.filter((q) => q.required).length);
+});
+
+const V = (index, o = {}) => ({ by: 'u', expireAt: 1, index, status: 'queued', attempt: 0, errorCode: null, execToken: null, leaseUntil: null, html: null, checkStatus: 'pending', check: null, screenshot: null, ...o });
+
+test('進み具合（AC3）: 要件整理 / 案1〜3 / AIチェック、案ごとに失敗と作り直し', () => {
+  const run = { state: 'generating', stage: 'variants', brief: { directions: ['a', 'b', 'c'] }, errorCode: null };
+  const rows = progressRows(run, [V(0, { status: 'ready', checkStatus: 'ok' }), V(1, { status: 'generating' }), V(2, { status: 'failed', errorCode: 'stitch-failed' })]);
+  assert.deepEqual(rows.map((r) => [r.label, r.status]), [['要件整理', 'done'], ['案1', 'done'], ['案2', 'running'], ['案3', 'failed'], ['AIチェック', 'done']]);
+  assert.equal(rows[3].errorCode, 'stitch-failed');
+  const briefFail = progressRows({ state: 'failed', stage: 'brief', brief: null, errorCode: 'brief-failed' }, []);
+  assert.deepEqual([briefFail[0].status, briefFail[0].errorCode, briefFail[4].status], ['failed', 'brief-failed', 'waiting']);
+  assert.equal(progressRows(run, [V(0, { status: 'checking' })])[4].status, 'running');
+});
+
+test('部分成功（AC14）: 1 つ以上できて残りが失敗なら「残りを作り直す」、全部失敗は allFailed', () => {
+  const p = summarizeVariants([V(0, { status: 'ready' }), V(1, { status: 'failed' }), V(2, { status: 'failed' })]);
+  assert.deepEqual([p.ready, p.failed, p.partial, p.allFailed], [[0], [1, 2], true, false]);
+  assert.equal(summarizeVariants([V(0, { status: 'ready' }), V(1, { status: 'generating' }), V(2, { status: 'failed' })]).partial, false, 'まだ作成中なら出さない');
+  assert.equal(summarizeVariants([V(0, { status: 'failed' }), V(1, { status: 'failed' }), V(2, { status: 'failed' })]).allFailed, true);
+});
+
+test('費用の表示（AC11）と最近のライブ提案（AC9）', () => {
+  assert.deepEqual(costView({ spentJpy: 100, reservedJpy: 87 }, { spentJpy: 2000, reservedJpy: 187 }), { runJpy: 187, monthJpy: 2187 });
+  assert.deepEqual(costView(null, null), { runJpy: 0, monthJpy: 0 });
+  const runs = [
+    { id: 'a', createdAt: 1, expireAt: 50, state: 'ready' }, { id: 'b', createdAt: 5, expireAt: 200, state: 'ready' },
+    { id: 'c', createdAt: 9, expireAt: 200, state: 'deleting' }, ...[10, 11, 12, 13, 14].map((t) => ({ id: `r${t}`, createdAt: t, expireAt: 200, state: 'hearing' })),
+  ];
+  assert.deepEqual(recentRuns(runs, 100).map((r) => r.id), ['r14', 'r13', 'r12', 'r11', 'r10']);
+  assert.deepEqual(recentRuns(runs.slice(0, 3), 100).map((r) => r.id), ['b'], '期限切れと削除中は出さない');
+});
+
+test('iframe sandbox attrs（§7）: Stitch は allow-scripts だけ、Before は空。どちらも allow-same-origin・forms・popups なし', () => {
+  assert.equal(FRAME_SANDBOX.stitch, 'allow-scripts');
+  assert.equal(FRAME_SANDBOX.before, '');
+  for (const k of ['stitch', 'before']) {
+    const a = frameAttrs(k, '<p>x</p>', 't');
+    assert.doesNotMatch(a.sandbox, /same-origin|forms|popups|top-navigation|modals/);
+    assert.equal(a.referrerPolicy, 'no-referrer');
+    assert.match(FRAME_CSP[k], /connect-src 'none'/, 'fetch / XHR / WebSocket は CSP で止める');
+    assert.match(FRAME_CSP[k], /default-src 'none'/);
+    assert.match(FRAME_CSP[k], /form-action 'none'/);
+  }
+  assert.match(FRAME_CSP.stitch, /script-src https:\/\/cdn\.tailwindcss\.com 'unsafe-inline'/);
+  assert.doesNotMatch(FRAME_CSP.before, /script-src/);
+});
+
+test('CSP meta は DOCTYPE の直後（quirks にしない）・それ以外は先頭（どのスクリプトより前）', () => {
+  const d = frameSrcDoc('<!DOCTYPE html><html><head><script>fetch("/x")</script></head></html>', 'stitch');
+  assert.match(d, /^<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src/);
+  assert.ok(d.indexOf('Content-Security-Policy') < d.indexOf('<script>'));
+  const n = frameSrcDoc('<html><body><img src=x onerror=1></body></html>', 'before');
+  assert.ok(n.startsWith('<meta http-equiv="Content-Security-Policy"'));
+});
+
+test('LiveFrame を描くと sandbox と srcdoc の CSP が付く（縮小表示も同じ）', async () => {
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { createElement } = await import('react');
+  const { LiveFrame } = await importTsxSource('export { LiveFrame } from "@/features/present/live/LiveFrame";');
+  for (const [kind, sb] of [['stitch', 'allow-scripts'], ['before', '']]) {
+    for (const thumb of [false, true]) {
+      const html = renderToStaticMarkup(createElement(LiveFrame, { kind, html: '<!DOCTYPE html><p>案</p>', title: '案1', thumb }));
+      const iframes = html.match(/<iframe[^>]*>/g) ?? [];
+      assert.equal(iframes.length, 1, `${kind} ${thumb}`);
+      assert.match(iframes[0], new RegExp(`sandbox="${sb}"`));
+      assert.doesNotMatch(iframes[0], /allow-same-origin/);
+      assert.match(iframes[0], /srcDoc="&lt;!DOCTYPE html&gt;&lt;meta http-equiv=&quot;Content-Security-Policy&quot;/i);
+      assert.doesNotMatch(iframes[0], /\ssrc="/, 'src で外部を開かない');
+    }
+  }
+});
+
+test('スクリーンショット（§7）: PNG/JPEG/WebP だけ data URL、それ以外は null', () => {
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2]);
+  assert.match(imageDataUrl(png), /^data:image\/png;base64,/);
+  assert.match(imageDataUrl(new Uint8Array([0xff, 0xd8, 0xff, 0])), /^data:image\/jpeg;base64,/);
+  assert.equal(imageDataUrl(new TextEncoder().encode('<svg onload=alert(1)>')), null);
+  assert.equal(imageDataUrl(null), null);
+  assert.equal(imageDataUrl(new Uint8Array()), null);
+});
+
+test('PDF の入力（U7 exportPresentPdf）: 画像は生のバイト、ready だけ ok、偽の画像は Before に入れない', () => {
+  const run = { targetHost: 'example.com', createdAt: 5, outline: null, insights: ['a'], answers: {}, brief: null };
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const input = buildPdfInput(run, [V(0, { status: 'ready', checkStatus: 'ok' }), V(1, { status: 'failed' })], { 0: png }, 0, new Uint8Array([1, 2, 3]));
+  assert.deepEqual(input.variants.map((v) => [v.index, v.ok, v.screenshot]), [[0, true, png], [1, false, null]]);
+  assert.equal(input.chosenIndex, 0);
+  assert.equal(input.beforeImage, null);
+  assert.equal(buildPdfInput(run, [], {}, null, png).beforeImage, png);
+  const page = read('src/features/present/live/LivePresentPage.tsx');
+  assert.match(page, /import \{ exportPresentPdf, PRESENT_PDF_ERROR_MESSAGE \} from '\.\/pdf'/);
+  assert.match(page, /pdfErrorMessage=\{PRESENT_PDF_ERROR_MESSAGE\}/);
+});
+
+test('おわりに（AC7）は 4 か月ごとの改善、削除の確認文言', () => {
+  assert.match(LIVE_TEXT.closingTitle, /4か月ごとに/);
+  assert.equal(LIVE_TEXT.deleteConfirm, '提案データを削除して終了しますか');
+  const steps = read('src/features/present/live/LiveSteps.tsx');
+  assert.match(steps, /useEffect\(\(\) => \{ if \(pdfDone\) setConfirmOpen\(true\); \}, \[pdfDone\]\)/, 'PDF 成功後に削除の確認を開く');
+  assert.match(steps, /保存せず削除/, 'PDF 前でも明示すれば削除できる（AC18）');
+});
+
+test('通信口は 1 か所（presentApi.ts）: callable 名と Firestore の読み取りだけ・書き込みなし', () => {
+  const api = read('src/features/present/live/presentApi.ts');
+  for (const n of ['startPresentRun', 'submitPresentHearing', 'retryPresentStage', 'deletePresentRun']) assert.match(api, new RegExp(`'${n}'`));
+  assert.doesNotMatch(api, /\b(setDoc|updateDoc|addDoc|deleteDoc|writeBatch|runTransaction)\b/);
+  assert.match(api, /where\('by', '==', uid\), orderBy\('createdAt', 'desc'\), limit\(PRESENT_RECENT_LIMIT\)/);
+  const page = read('src/features/present/live/LivePresentPage.tsx');
+  assert.doesNotMatch(page, /firebase\//, '画面は Firebase を直接 import しない');
+  assert.match(page, /import\.meta\.env\.DEV && env\.VITE_PRESENT_UI_MOCK === '1'/, '見本は dev だけ');
+});
+
+test('見本の通信口: 開始（同じ requestId は同じ run）→ ヒアリング → 3 案（1 つ失敗）→ 残りだけ作り直す → 削除', async () => {
+  const q = [];
+  const flush = () => { while (q.length) q.shift()(); };
+  const port = createMockPresentPort({ schedule: (fn) => q.push(fn), now: () => 1_000, failOnce: [1] });
+  await assert.rejects(port.start({ requestId: 'req000001', url: 'https://unreachable.example' }), (e) => presentErrorFrom(e).code === 'url-unreachable');
+  await assert.rejects(port.start({ requestId: 'req000001', url: 'http://192.168.0.1/' }), (e) => presentErrorFrom(e).code === 'url-blocked');
+  const a = await port.start({ requestId: 'req000002', url: 'https://example.com' });
+  const b = await port.start({ requestId: 'req000002', url: 'https://example.com' });
+  assert.equal(b.runId, a.runId);
+  assert.equal(b.created, false);
+  let run = null;
+  let vars = [];
+  port.watchRun(a.runId, (r) => { run = r; });
+  port.watchVariants(a.runId, (v) => { vars = v; });
+  flush();
+  assert.equal(run.insightsStatus, 'ok');
+  await assert.rejects(port.submitHearing({ runId: a.runId, answers: {} }), (e) => presentErrorFrom(e).code === 'bad-answers');
+  let all = {};
+  for (const qq of PRESENT_QUESTIONS) if (qq.required) all = setChoices(all, qq, [qq.options[0].label]);
+  await port.submitHearing({ runId: a.runId, answers: hearingReady(all) });
+  flush();
+  assert.equal(run.state, 'ready');
+  const s = summarizeVariants(vars);
+  assert.deepEqual([s.ready, s.failed, s.partial], [[0, 2], [1], true]);
+  const r = await port.retry({ runId: a.runId, target: 'variants' });
+  assert.deepEqual(r.variants, [1]);
+  flush();
+  assert.deepEqual(summarizeVariants(vars).ready, [0, 1, 2]);
+  assert.ok(run.spentJpy > 0);
+  await port.remove({ runId: a.runId });
+  assert.equal(run, null);
+  await assert.rejects(port.remove({ runId: a.runId }), (e) => presentErrorFrom(e).code === 'not-found');
+});

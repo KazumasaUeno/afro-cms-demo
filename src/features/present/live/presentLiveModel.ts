@@ -1,0 +1,393 @@
+/**
+ * ライブ提案（/present/live。PRESENT_LIVE_PLAN §2・§8 U6）の画面の判定（純粋関数だけ。React・Firebase を import しない）。
+ * tests/unit/presentLiveUi.test.mjs が直接 import する。
+ * - 段（step）の進み方は reducer（liveReducer）。サーバの run の状態（onSnapshot）で前へ進め、戻る・選ぶは画面の操作
+ * - エラーは種別のコード（PresentErrorCode）だけを扱い、文言は契約の presentErrorMessage（サーバの例外文を出さない。§7 SEC-M6）
+ * - iframe の sandbox と CSP（§7）。サーバ（U2・U3）が CSP meta を入れるが、画面でも先頭に同じ meta を足す（多重の CSP は両方が効く＝緩まない）
+ */
+import {
+  PRESENT_QUESTIONS,
+  PRESENT_RECENT_LIMIT,
+  PRESENT_VARIANT_INDEXES,
+  isPresentCapError,
+  isPresentErrorCode,
+  sniffImageMime,
+  validateAnswers,
+  type PresentAnswers,
+  type PresentCostView,
+  type PresentErrorCode,
+  type PresentQuestion,
+  type PresentRetryTarget,
+  type PresentRunDoc,
+  type PresentRunState,
+  type PresentVariantDoc,
+  type PresentVariantIndex,
+} from '@/shared/ai/presentContract';
+import type { PresentPdfInput } from './pdf';
+
+// ---------------------------------------------------------------------------
+// 段（Intro → URL → Hearing → Generating → Designs → BeforeAfter → PDF → Closing）
+// ---------------------------------------------------------------------------
+
+export const LIVE_STEPS = ['intro', 'url', 'hearing', 'generating', 'designs', 'beforeAfter', 'pdf', 'closing'] as const;
+export type LiveStep = (typeof LIVE_STEPS)[number];
+
+export const LIVE_STEP_LABEL: Record<LiveStep, string> = {
+  intro: 'はじめに',
+  url: '今のページ',
+  hearing: 'ヒアリング',
+  generating: 'AIが作成中',
+  designs: 'デザイン案',
+  beforeAfter: 'ビフォーアフター',
+  pdf: 'PDF',
+  closing: 'おわりに',
+};
+
+export interface LiveUiState {
+  step: LiveStep;
+  runId: string | null;
+  /** 押している間（callable の応答待ち）。二重押しを止める */
+  busy: boolean;
+  error: PresentErrorCode | null;
+  /** cap-* のときサーバが添えた金額（AC15） */
+  errorCost: PresentCostView | null;
+  /** 上限に達した（AC15。生成のボタンを止める。結果と PDF は使える）。run が変わるまで残す */
+  capped: boolean;
+  /** Before/After と PDF の対象の案 */
+  chosen: PresentVariantIndex | null;
+  /** PDF を作れた（AC7・AC18。削除の確認はこの後だけ） */
+  pdfDone: boolean;
+}
+
+export const initialLiveState: LiveUiState = { step: 'intro', runId: null, busy: false, error: null, errorCost: null, capped: false, chosen: null, pdfDone: false };
+
+export type LiveAction =
+  | { type: 'begin' }
+  | { type: 'request' }
+  | { type: 'started'; runId: string }
+  | { type: 'done' }
+  | { type: 'failed'; code: PresentErrorCode; cost?: PresentCostView | null }
+  | { type: 'clearError' }
+  | { type: 'reopen'; runId: string; state: PresentRunState }
+  | { type: 'run'; run: Pick<PresentRunDoc, 'state'> | null }
+  | { type: 'choose'; index: PresentVariantIndex }
+  | { type: 'go'; step: LiveStep }
+  | { type: 'pdfDone' }
+  | { type: 'deleted' }
+  | { type: 'reset' };
+
+/** 開き直した run の状態から出す段（AC9「最近のライブ提案」） */
+export function stepForRunState(state: PresentRunState): LiveStep {
+  if (state === 'fetched' || state === 'hearing') return 'hearing';
+  if (state === 'generating' || state === 'failed') return 'generating';
+  if (state === 'ready') return 'designs';
+  return 'intro';
+}
+
+const ORDER = (s: LiveStep): number => LIVE_STEPS.indexOf(s);
+
+export function liveReducer(s: LiveUiState, a: LiveAction): LiveUiState {
+  switch (a.type) {
+    case 'begin':
+      return { ...s, step: 'url', error: null, errorCost: null };
+    case 'request':
+      return s.busy ? s : { ...s, busy: true, error: null, errorCost: null };
+    case 'started':
+      return { ...initialLiveState, step: 'hearing', runId: a.runId };
+    case 'done':
+      return { ...s, busy: false };
+    case 'failed': {
+      const capped = s.capped || isPresentCapError(a.code);
+      // 削除済み・期限切れ・削除中の run は持ち続けない（最初からやり直す）
+      if (a.code === 'not-found' || a.code === 'deleting') return { ...initialLiveState, error: a.code };
+      return { ...s, busy: false, error: a.code, errorCost: a.cost ?? null, capped };
+    }
+    case 'clearError':
+      return { ...s, error: null, errorCost: null };
+    case 'reopen':
+      return { ...initialLiveState, runId: a.runId, step: stepForRunState(a.state) };
+    case 'run': {
+      if (!s.runId || s.step === 'closing') return s;
+      if (!a.run) return { ...initialLiveState, error: 'not-found' };
+      const st = a.run.state;
+      if (st === 'deleting') return { ...initialLiveState, error: 'deleting' };
+      // 前へ進めるだけ（画面で戻った段・選んでいる段をサーバの状態で巻き戻さない）
+      const target = stepForRunState(st);
+      if (ORDER(target) > ORDER(s.step) && ORDER(s.step) >= ORDER('url') && ORDER(s.step) <= ORDER('generating')) return { ...s, step: target };
+      return s;
+    }
+    case 'choose':
+      return { ...s, chosen: a.index };
+    case 'go':
+      return { ...s, step: a.step, error: null, errorCost: null };
+    case 'pdfDone':
+      return { ...s, pdfDone: true, error: null, errorCost: null };
+    case 'deleted':
+      return { ...initialLiveState, step: 'closing' };
+    case 'reset':
+      return initialLiveState;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 押せるか（AC15・AC17）
+// ---------------------------------------------------------------------------
+
+/** callable を呼ぶボタン（オフライン・応答待ちは押せない。AC17） */
+export const canCall = (online: boolean, busy: boolean): boolean => online && !busy;
+/** AI を使う（生成・作り直す）ボタン。上限に達したら押せない（AC15） */
+export const canGenerate = (online: boolean, busy: boolean, capped: boolean): boolean => canCall(online, busy) && !capped;
+
+// ---------------------------------------------------------------------------
+// エラー（callable の HttpsError → 種別のコード）
+// ---------------------------------------------------------------------------
+
+const FN_CODE: Record<string, PresentErrorCode> = {
+  'permission-denied': 'permission-denied',
+  unauthenticated: 'permission-denied',
+  'not-found': 'not-found',
+  unavailable: 'unavailable',
+  'deadline-exceeded': 'ai-timeout',
+  'resource-exhausted': 'rate-limited',
+  'invalid-argument': 'bad-request',
+  'failed-precondition': 'bad-state',
+};
+
+const isCost = (v: unknown): v is PresentCostView =>
+  typeof v === 'object' && v !== null && typeof (v as PresentCostView).runJpy === 'number' && typeof (v as PresentCostView).monthJpy === 'number';
+
+/**
+ * callable の失敗を種別のコードへ。正は HttpsError の details.code（契約の PresentErrorDetails）。
+ * 無ければ Firebase の code（functions/xxx）から。例外の message は使わない（画面に出さない）
+ */
+export function presentErrorFrom(e: unknown): { code: PresentErrorCode; cost: PresentCostView | null } {
+  if (typeof e !== 'object' || e === null) return { code: 'internal', cost: null };
+  const o = e as { code?: unknown; details?: unknown };
+  const d = o.details as { code?: unknown; cost?: unknown } | undefined;
+  if (d && isPresentErrorCode(d.code)) return { code: d.code, cost: isCost(d.cost) ? d.cost : null };
+  if (isPresentErrorCode(o.code)) return { code: o.code, cost: null };
+  const fn = typeof o.code === 'string' ? o.code.replace(/^functions\//, '') : '';
+  return { code: FN_CODE[fn] ?? 'internal', cost: null };
+}
+
+/** run が failed のとき「もう一度」で作り直す対象（AC14・AC20） */
+export function retryTargetFor(run: Pick<PresentRunDoc, 'state' | 'stage'>): PresentRetryTarget | null {
+  if (run.state !== 'failed') return null;
+  if (run.stage === 'brief') return 'brief';
+  if (run.stage === 'variants') return 'variants';
+  if (run.stage === 'analyze') return 'analyze';
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// URL（AC13。形が違えば送らない）
+// ---------------------------------------------------------------------------
+
+/** 画面での事前の検査（http/https だけ）。正はサーバ（U2 の parseSiteUrl）。通れば trim した URL */
+export function checkUrlInput(raw: string): { ok: true; url: string } | { ok: false; code: 'url-invalid' } {
+  const t = raw.trim();
+  if (!t || t.length > 2_048) return { ok: false, code: 'url-invalid' };
+  try {
+    const u = new URL(t);
+    if ((u.protocol !== 'http:' && u.protocol !== 'https:') || !u.hostname) return { ok: false, code: 'url-invalid' };
+    return { ok: true, url: t };
+  } catch {
+    return { ok: false, code: 'url-invalid' };
+  }
+}
+
+/** 押下ごとの requestId（契約 isPresentId: 英数と _- の 8〜64 文字） */
+export function newRequestId(rand: (n: number) => Uint8Array): string {
+  const abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-';
+  return Array.from(rand(24), (b) => abc[b % 64]).join('');
+}
+
+// ---------------------------------------------------------------------------
+// ヒアリング（§6・AC2）。チップは label で表示し、id で持つ
+// ---------------------------------------------------------------------------
+
+export const questionsOf = (group: PresentQuestion['group']): PresentQuestion[] => PRESENT_QUESTIONS.filter((q) => q.group === group);
+
+/** チップの選択（ChipSelect は label の配列を返す → id へ。multi は maxSelect を超えたら変えない） */
+export function setChoices(answers: PresentAnswers, q: PresentQuestion, labels: string[]): PresentAnswers {
+  const ids = q.options.filter((o) => labels.includes(o.label)).map((o) => o.id);
+  if (ids.length > q.maxSelect) return answers;
+  const prev = answers[q.id];
+  return { ...answers, [q.id]: { ...prev, choices: ids } };
+}
+
+export function setFreeText(answers: PresentAnswers, q: PresentQuestion, text: string): PresentAnswers {
+  const prev = answers[q.id] ?? { choices: [] };
+  return { ...answers, [q.id]: { ...prev, text } };
+}
+
+export const choiceLabels = (answers: PresentAnswers, q: PresentQuestion): string[] =>
+  (answers[q.id]?.choices ?? []).map((id) => q.options.find((o) => o.id === id)?.label ?? '').filter(Boolean);
+
+/** 送ってよいか（契約の validateAnswers と同じ判定。通れば正規化した回答） */
+export function hearingReady(answers: PresentAnswers): PresentAnswers | null {
+  const r = validateAnswers(answers);
+  return r.ok ? r.answers : null;
+}
+
+/** まだ答えていない必須の問いの数（ボタンの横に出す） */
+export const missingRequired = (answers: PresentAnswers): number =>
+  PRESENT_QUESTIONS.filter((q) => q.required && !(answers[q.id]?.choices.length)).length;
+
+// ---------------------------------------------------------------------------
+// 進み具合（AC3: 要件整理 / 案1 / 案2 / 案3 / AIチェック）
+// ---------------------------------------------------------------------------
+
+export type RowStatus = 'waiting' | 'running' | 'done' | 'failed';
+export interface ProgressRow {
+  key: 'brief' | 'v0' | 'v1' | 'v2' | 'check';
+  label: string;
+  status: RowStatus;
+  index?: PresentVariantIndex;
+  errorCode?: PresentErrorCode | null;
+}
+
+const variantAt = (variants: PresentVariantDoc[], i: PresentVariantIndex): PresentVariantDoc | undefined => variants.find((v) => v.index === i);
+
+export function progressRows(run: Pick<PresentRunDoc, 'state' | 'stage' | 'brief' | 'errorCode'>, variants: PresentVariantDoc[]): ProgressRow[] {
+  const briefFailed = run.state === 'failed' && run.stage === 'brief';
+  const brief: ProgressRow = {
+    key: 'brief', label: '要件整理',
+    status: run.brief ? 'done' : briefFailed ? 'failed' : run.state === 'generating' ? 'running' : 'waiting',
+    errorCode: briefFailed ? run.errorCode : null,
+  };
+  const rows: ProgressRow[] = PRESENT_VARIANT_INDEXES.map((i) => {
+    const v = variantAt(variants, i);
+    const status: RowStatus = !v || v.status === 'queued' ? 'waiting' : v.status === 'generating' ? 'running' : v.status === 'failed' ? 'failed' : 'done';
+    return { key: `v${i}` as ProgressRow['key'], label: `案${i + 1}`, status, index: i, errorCode: v?.status === 'failed' ? v.errorCode : null };
+  });
+  const made = variants.filter((v) => v.status === 'checking' || v.status === 'ready');
+  const check: ProgressRow = {
+    key: 'check', label: 'AIチェック',
+    status: made.length === 0 ? 'waiting' : made.some((v) => v.status === 'checking' || v.checkStatus === 'pending') ? 'running' : 'done',
+  };
+  return [brief, ...rows, check];
+}
+
+export interface VariantSummary {
+  ready: PresentVariantIndex[];
+  failed: PresentVariantIndex[];
+  pending: PresentVariantIndex[];
+  /** 1 つ以上できて、残りが失敗（「残りを作り直す」。AC14） */
+  partial: boolean;
+  /** 全部失敗（failed:stitch。AC14） */
+  allFailed: boolean;
+}
+
+export function summarizeVariants(variants: PresentVariantDoc[]): VariantSummary {
+  const ready: PresentVariantIndex[] = [];
+  const failed: PresentVariantIndex[] = [];
+  const pending: PresentVariantIndex[] = [];
+  for (const i of PRESENT_VARIANT_INDEXES) {
+    const v = variantAt(variants, i);
+    if (v?.status === 'ready' || v?.status === 'checking') ready.push(i);
+    else if (v?.status === 'failed') failed.push(i);
+    else pending.push(i);
+  }
+  return { ready, failed, pending, partial: ready.length > 0 && failed.length > 0 && pending.length === 0, allFailed: failed.length === PRESENT_VARIANT_INDEXES.length };
+}
+
+/** 費用の表示（AC11）。run と月はどちらも spent + reserved */
+export function costView(run: Pick<PresentRunDoc, 'spentJpy' | 'reservedJpy'> | null, month: { spentJpy: number; reservedJpy: number } | null): PresentCostView {
+  return { runJpy: (run?.spentJpy ?? 0) + (run?.reservedJpy ?? 0), monthJpy: (month?.spentJpy ?? 0) + (month?.reservedJpy ?? 0) };
+}
+
+// ---------------------------------------------------------------------------
+// 最近のライブ提案（AC9。自分の run・新しい順 5 件・期限切れと削除中を除く）
+// ---------------------------------------------------------------------------
+
+export function recentRuns<T extends Pick<PresentRunDoc, 'createdAt' | 'expireAt' | 'state'>>(runs: T[], now: number): T[] {
+  return runs
+    .filter((r) => r.expireAt > now && r.state !== 'deleting')
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .slice(0, PRESENT_RECENT_LIMIT);
+}
+
+export const RUN_STATE_LABEL: Record<PresentRunState, string> = {
+  fetched: 'ヒアリング前', hearing: 'ヒアリング中', generating: '作成中', ready: '完成', failed: '失敗', deleting: '削除中',
+};
+
+// ---------------------------------------------------------------------------
+// iframe（§7）。Stitch は allow-scripts だけ（同一オリジン・フォーム・ポップアップなし）。Before はスクリプトも不可
+// ---------------------------------------------------------------------------
+
+export type FrameKind = 'stitch' | 'before';
+
+export const FRAME_CSP: Record<FrameKind, string> = {
+  stitch: "default-src 'none'; script-src https://cdn.tailwindcss.com 'unsafe-inline'; style-src 'unsafe-inline' https:; img-src https: data:; font-src https: data:; connect-src 'none'; form-action 'none'",
+  before: "default-src 'none'; style-src 'unsafe-inline' https:; img-src https: data:; font-src https: data:; connect-src 'none'; form-action 'none'",
+};
+
+export const FRAME_SANDBOX: Record<FrameKind, string> = { stitch: 'allow-scripts', before: '' };
+
+const escAttr = (s: string): string => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+
+/**
+ * iframe の srcdoc。先頭（DOCTYPE の直後）に CSP の meta を入れる（どのスクリプトより先に効かせる）。
+ * DOCTYPE より前に置くと quirks モードになるので、DOCTYPE があればその後ろ
+ */
+export function frameSrcDoc(html: string, kind: FrameKind): string {
+  const meta = `<meta http-equiv="Content-Security-Policy" content="${escAttr(FRAME_CSP[kind])}">`;
+  const m = /^\s*<!doctype[^>]*>/i.exec(html);
+  return m ? `${m[0]}${meta}${html.slice(m[0].length)}` : `${meta}${html}`;
+}
+
+/** iframe に付ける属性（LiveFrame が使う。テストで sandbox を固定する） */
+export function frameAttrs(kind: FrameKind, html: string, title: string): { sandbox: string; srcDoc: string; title: string; referrerPolicy: 'no-referrer'; loading: 'lazy' } {
+  return { sandbox: FRAME_SANDBOX[kind], srcDoc: frameSrcDoc(html, kind), title, referrerPolicy: 'no-referrer', loading: 'lazy' };
+}
+
+// ---------------------------------------------------------------------------
+// スクリーンショット（§7: 先頭のバイトで PNG/JPEG/WebP を確かめてから data URL）
+// ---------------------------------------------------------------------------
+
+export function imageDataUrl(bytes: Uint8Array | null | undefined): string | null {
+  if (!bytes || bytes.length === 0) return null;
+  const mime = sniffImageMime(bytes);
+  if (!mime) return null;
+  let bin = '';
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) bin += String.fromCharCode(...bytes.subarray(i, i + step));
+  return `data:${mime};base64,${btoa(bin)}`;
+}
+
+// ---------------------------------------------------------------------------
+// PDF（U7 exportPresentPdf の入力。画像は生のバイト。U7 が先頭のバイトを確かめる）
+// ---------------------------------------------------------------------------
+
+export function buildPdfInput(
+  run: Pick<PresentRunDoc, 'targetHost' | 'createdAt' | 'outline' | 'insights' | 'answers' | 'brief'>,
+  variants: PresentVariantDoc[],
+  shots: Partial<Record<PresentVariantIndex, Uint8Array | null>>,
+  chosen: PresentVariantIndex | null,
+  beforeImage: Uint8Array | null,
+): PresentPdfInput {
+  return {
+    targetHost: run.targetHost, createdAt: run.createdAt, outline: run.outline, insights: run.insights, answers: run.answers, brief: run.brief,
+    variants: variants.map((v) => ({ index: v.index, ok: v.status === 'ready', screenshot: shots[v.index] ?? null, checkStatus: v.checkStatus, check: v.check })),
+    chosenIndex: chosen,
+    beforeImage: beforeImage && sniffImageMime(beforeImage) ? beforeImage : null,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 文言（おわりに。AC7）
+// ---------------------------------------------------------------------------
+
+export const LIVE_TEXT = {
+  introTitle: '今のページから、その場で3つのデザイン案を',
+  introLead: 'URLを入れて10の質問に答えるだけ。AIが要件を整理し、デザインAIが3つの案をつくります。',
+  start: 'ライブ提案を始める',
+  noUrl: 'URLなしで進める',
+  deleteConfirm: '提案データを削除して終了しますか',
+  deleteNote: '削除すると、この提案（今のページ・回答・デザイン案）はこのシステムから消えます。PDFはお手元に残ります。',
+  closingTitle: '4か月ごとに、自動で改善提案。',
+  closingTitle2: '「育てる」Webサイトへ。',
+  closingLead: '公開したあとも、AIが4か月ごとにサイトを診断して改善案をお届けします。',
+  notReady: 'まだ作成中です',
+} as const;

@@ -1,0 +1,112 @@
+/**
+ * ライブ提案の通信口の本番実装（callable + Firestore の購読）。U5（functions/src/present/）と配線を合わせるのはこのファイルだけ。
+ * - callable の名前: startPresentRun / submitPresentHearing / retryPresentStage / deletePresentRun（PRESENT_LIVE_PLAN §8 U5）
+ * - 読み取り（Rules: owner の管理者だけ。§7）: presentRuns/{id}・presentVariants・presentParts（Before の塊）・presentBlobs（画像の塊）・presentUsage/{yyyymm}
+ * - 「最近のライブ提案」: by==uid orderBy createdAt desc limit 5（複合 index は U5 の firestore.indexes.json）
+ * [ASSUMPTION U6→U5] 塊の中身のフィールド名: presentParts/{before|before-n}.html（文字列）、presentBlobs/{i}-{n}.data（Bytes）。違えば下の PART_FIELD / BLOB_FIELD を直す
+ * 接続先は aiDraftPort.ts と同じ（エミュレータは 127.0.0.1:5001）。src/live/firebase を読むので live のビルド（遅延読み込みのルート）からだけ使う
+ */
+import { collection, doc, getDoc, getDocs, limit, onSnapshot, orderBy, query, where } from 'firebase/firestore';
+import { connectFunctionsEmulator, getFunctions, httpsCallable, type Functions } from 'firebase/functions';
+import { app, db, EMULATOR } from '@/live/firebase';
+import { FUNCTIONS_REGION } from '@/live/functionsRegion';
+import {
+  PRESENT_BEFORE_PART_ID,
+  PRESENT_COLLECTIONS,
+  PRESENT_RECENT_LIMIT,
+  presentBlobPath,
+  presentRunPath,
+  presentUsagePath,
+  type PresentUsageDoc,
+  type PresentVariantDoc,
+} from '@/shared/ai/presentContract';
+import type { PresentLivePort, PresentRunView } from './presentPort';
+
+const PART_FIELD = 'html';
+const BLOB_FIELD = 'data';
+/** callable の待ち時間（startPresentRun の関数は 60 秒。サイト取得 15 秒 + 書き込み） */
+const CALL_TIMEOUT_MS = 70_000;
+
+let functions: Functions | null = null;
+function fns(): Functions {
+  if (!functions) {
+    functions = getFunctions(app, FUNCTIONS_REGION);
+    if (EMULATOR) connectFunctionsEmulator(functions, '127.0.0.1', 5001);
+  }
+  return functions;
+}
+
+async function call<I, O>(name: string, input: I): Promise<O> {
+  const { data } = await httpsCallable<I, O>(fns(), name, { timeout: CALL_TIMEOUT_MS })(input);
+  return data;
+}
+
+/** Timestamp・number を epoch ミリ秒へ（契約は number） */
+function ms(v: unknown): number {
+  if (typeof v === 'number') return v;
+  if (v && typeof (v as { toMillis?: unknown }).toMillis === 'function') return (v as { toMillis: () => number }).toMillis();
+  return 0;
+}
+const msOrNull = (v: unknown): number | null => (v === null || v === undefined ? null : ms(v));
+
+function toRun(id: string, d: Record<string, unknown>): PresentRunView {
+  return { ...(d as unknown as PresentRunView), id, createdAt: ms(d.createdAt), expireAt: ms(d.expireAt), leaseUntil: msOrNull(d.leaseUntil) };
+}
+
+function toVariant(d: Record<string, unknown>): PresentVariantDoc {
+  return { ...(d as unknown as PresentVariantDoc), expireAt: ms(d.expireAt), leaseUntil: msOrNull(d.leaseUntil) };
+}
+
+/** 'before' → 0、'before-2' → 2（塊の順） */
+const partOrder = (id: string): number => (id === PRESENT_BEFORE_PART_ID ? 0 : Number(id.slice(PRESENT_BEFORE_PART_ID.length + 1)) || 0);
+
+export const livePresentPort: PresentLivePort = {
+  start: (input) => call('startPresentRun', input),
+  submitHearing: (input) => call('submitPresentHearing', input),
+  retry: (input) => call('retryPresentStage', input),
+  remove: (input) => call('deletePresentRun', input),
+
+  watchRun(runId, next, fail) {
+    return onSnapshot(doc(db, presentRunPath(runId)), (s) => next(s.exists() ? toRun(s.id, s.data()) : null), fail);
+  },
+  watchVariants(runId, next, fail) {
+    return onSnapshot(
+      collection(db, presentRunPath(runId), PRESENT_COLLECTIONS.variants),
+      (s) => next(s.docs.map((d) => toVariant(d.data())).sort((a, b) => a.index - b.index)),
+      fail,
+    );
+  },
+  watchMonthUsage(monthKey, next, fail) {
+    return onSnapshot(doc(db, presentUsagePath(monthKey)), (s) => next(s.exists() ? (s.data() as PresentUsageDoc) : null), fail);
+  },
+  async loadBefore(runId) {
+    const s = await getDocs(collection(db, presentRunPath(runId), PRESENT_COLLECTIONS.parts));
+    const parts = s.docs
+      .filter((d) => d.id === PRESENT_BEFORE_PART_ID || d.id.startsWith(`${PRESENT_BEFORE_PART_ID}-`))
+      .sort((a, b) => partOrder(a.id) - partOrder(b.id))
+      .map((d) => d.get(PART_FIELD));
+    if (parts.length === 0 || parts.some((p) => typeof p !== 'string')) return null;
+    return parts.join('');
+  },
+  async loadScreenshot(runId, index, chunks) {
+    if (!Number.isInteger(chunks) || chunks < 1 || chunks > 8) return null;
+    const docs = await Promise.all(Array.from({ length: chunks }, (_, n) => getDoc(doc(db, presentBlobPath(runId, index, n)))));
+    const parts: Uint8Array[] = [];
+    for (const d of docs) {
+      const b = d.exists() ? d.get(BLOB_FIELD) : null;
+      if (!b || typeof b.toUint8Array !== 'function') return null;
+      parts.push(b.toUint8Array());
+    }
+    const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let o = 0;
+    for (const p of parts) {
+      out.set(p, o);
+      o += p.length;
+    }
+    return out;
+  },
+  async listRecent(uid) {
+    const s = await getDocs(query(collection(db, PRESENT_COLLECTIONS.runs), where('by', '==', uid), orderBy('createdAt', 'desc'), limit(PRESENT_RECENT_LIMIT)));
+    return s.docs.map((d) => toRun(d.id, d.data()));
+  },
+};

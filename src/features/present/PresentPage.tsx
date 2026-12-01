@@ -3,7 +3,7 @@ import { workOf } from '@/store/projectWork';
 import { CLIENT_PROJECT_ID } from '@/components/layout/nav';
 import { useForceLightMode } from '@/theme/ThemeMode';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowRight, Check, ChevronLeft, ChevronRight, ClipboardList, Maximize2, Minimize2, Play, RotateCcw, X } from 'lucide-react';
+import { ArrowRight, Check, ChevronLeft, ChevronRight, ClipboardList, Maximize2, Minimize2, Play, RotateCcw, Sparkles, X } from 'lucide-react';
 import gsap from 'gsap';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -25,7 +25,7 @@ import { copyFor, designContextFromState, personalize, type DesignContext } from
 
 const c = tokens.color;
 
-function SlideFrame({ eyebrow, title, lead, children }: { eyebrow: string; title: ReactNode; lead?: ReactNode; children?: ReactNode }) {
+export function SlideFrame({ eyebrow, title, lead, children }: { eyebrow: string; title: ReactNode; lead?: ReactNode; children?: ReactNode }) {
   return (
     <Box sx={{ maxWidth: 1120, mx: 'auto', width: '100%' }}>
       <Typography variant="overline" sx={{ color: c.primary, fontSize: 12 }}>{eyebrow}</Typography>
@@ -412,6 +412,10 @@ export default function PresentPage() {
         {/* その場で要件定義とデザインまで見せる（0.32.0。スライドとは別の画面）。live には /present/petit が無いので出さない */}
         {!live && <Button variant="contained" size="small" startIcon={<ClipboardList size={16} />} onClick={() => navigate('/present/petit')} aria-label="プチ要件定義を始める" sx={{ flexShrink: 0, minWidth: { xs: 44, sm: 64 }, px: { xs: 1.25, sm: 2 }, '& .MuiButton-startIcon': { mr: { xs: 0, sm: 1 }, ml: { xs: 0, sm: -0.5 } } }}>
           <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>プチ要件定義</Box>
+        </Button>}
+        {/* live: その場で URL → ヒアリング → 3 案（PRESENT_LIVE_PLAN U6。/present/live。管理者だけ） */}
+        {live && <Button variant="contained" size="small" startIcon={<Sparkles size={16} />} onClick={() => navigate('/present/live')} aria-label="ライブ提案を始める" sx={{ flexShrink: 0, minWidth: { xs: 44, sm: 64 }, px: { xs: 1.25, sm: 2 }, '& .MuiButton-startIcon': { mr: { xs: 0, sm: 1 }, ml: { xs: 0, sm: -0.5 } } }}>
+          <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>ライブ提案</Box>
         </Button>}
         <Tooltip title={full ? '全画面を終了' : '全画面表示'}>
           <IconButton onClick={toggleFull} aria-label={full ? '全画面を終了' : '全画面表示'}>{full ? <Minimize2 size={18} /> : <Maximize2 size={18} />}</IconButton>

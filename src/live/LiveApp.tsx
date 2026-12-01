@@ -26,6 +26,8 @@ const LiveDesignRequirementsPage = lazy(() => import('./pages/LiveDesignRequirem
 const LiveDesignPreviewPage = lazy(() => import('./pages/LiveDesignPreviewPage'));
 // 営業プレゼンモード（2026-12-01 ユーザー指示「管理者画面にプレゼンボタンを追加して、内容も一旦一緒で」）。demo と同じ画面・同じ見本データ。全画面（LiveShell の枠を出さない）
 const PresentPage = lazy(() => import('@/features/present/PresentPage'));
+// ライブ提案（PRESENT_LIVE_PLAN U6。URL → ヒアリング → Stitch 3 案 → Before/After → PDF → 削除。admin だけ。callable 側も admin を検査する）
+const LivePresentPage = lazy(() => import('@/features/present/live/LivePresentPage'));
 
 /** その役割の画面だけを開く（表示の出し分け。権限の実体は Firestore Rules） */
 function RoleRoute({ roles, children }: { roles: LiveRole[]; children: ReactNode }) {
@@ -79,6 +81,7 @@ const router = createBrowserRouter([
       { path: 'ai-studio/design/requirements', element: <RoleRoute roles={admin}><HearingGate><LiveDesignRequirementsPage /></HearingGate></RoleRoute> },
       { path: 'users', element: <RoleRoute roles={admin}><LiveUsersPage /></RoleRoute> },
       { path: 'present', element: <RoleRoute roles={admin}><PresentPage /></RoleRoute> },
+      { path: 'present/live', element: <RoleRoute roles={admin}><LivePresentPage /></RoleRoute> },
       { path: 'dev', element: <RoleRoute roles={dev}><LiveDashboardPage /></RoleRoute> },
       { path: 'dev/tasks', element: <RoleRoute roles={dev}><LiveTasksPage /></RoleRoute> },
       { path: 'dev/chat', element: <RoleRoute roles={dev}><LiveConsultPage /></RoleRoute> },
