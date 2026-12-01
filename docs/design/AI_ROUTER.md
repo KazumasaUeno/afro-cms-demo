@@ -38,3 +38,9 @@ verifiedAt: **2026-12-01**（ai-engineer。公開ページを WebFetch / curl �
 - エンドポイント `https://stitch.googleapis.com/mcp`、`X-Goog-Api-Key`。鍵はこのホストにだけ送る
 - 生成物の配信 URL のホスト・鍵の要否は **live run 待ち**（PRESENT_STITCH_SPIKE.md L-1）
 - 既知の不安定さ（非公式）: API キーで `generate_screen_from_text` が認証エラーになるという利用者報告あり（https://discuss.ai.google.dev/t/mcp-generate-screen-from-text-rejects-all-credentials-api-key-and-oauth-both-fail-management-tools-work/174160）。前回プロト（2026-12-01）は API キーで生成できた記録がコードに残る
+
+### Stitch の料金（追記 2026-12-01、web 調査）
+- 無料（有料プラン・クレジット買い足しなし）[FACT: Google 社員 discuss.ai.google.dev/t/about-increasing-stitch-credits/106684（2025-10-03）／REPORTED: FAQ 文言 "currently provided free of charge"（uithings.com/google-stitch-pricing、2026-11-24。公式 FAQ は JS 描画で未取得）]
+- 上限は 1 アカウント 1 日のクレジット。約 400/日・00:00 UTC リセット [REPORTED、公式の数値なし]。消費: Rapid 1・Pro 3・Redesign 3/画面 [REPORTED: @stitchbygoogle 2025-12-03]。MCP も同じ枠 [REPORTED]
+- 超えたら翌日まで生成不可。費用で回避する手段なし。Labs の実験サービスで SLA なし・枠は予告なく変わってきた
+- 見積もりへの反映: 当面 Stitch は 0 円。費用の上限より「1 日のクレジット」が実際の制約（Pro 3 案 = 9 クレジット/回 → 1 日 約 44 回）
