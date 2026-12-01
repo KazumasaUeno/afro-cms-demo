@@ -239,13 +239,15 @@ function LiveFrame({ session, pathname, open, setOpen, signOut }: {
             home={ROLE_HOME[account.role]}
             homeLabel={`アフロCMS ${area.label}のホーム`}
             navLabel={`${area.label}のメニュー`}
-            footer={<AccountButtonView area={area}><AccountCard account={account} /></AccountButtonView>}
+            footer={<>
+              {/* 営業プレゼンモード（2026-12-01 ユーザー指示「管理者画面にプレゼンボタンを追加」「プレゼンは下に」）。メニューの並びではなくレールの下、アカウントの上 */}
+              {account.role === 'admin' && <RailItem to="/present" label="プレゼン" icon={Presentation} hint="顧客に見せる全画面のプレゼン表示" active={false} />}
+              <AccountButtonView area={area}><AccountCard account={account} /></AccountButtonView>
+            </>}
           >
             {items.map((item) => (
               <RailItem key={item.to} to={item.to} label={item.label} icon={item.icon} hint={item.hint} active={isActive(item, pathname)} color={area.color} count={count(item.to)} mark={mark(item.to)} />
             ))}
-            {/* 営業プレゼンモード（demo の管理者画面のレールと同じ。2026-12-01 ユーザー指示） */}
-            {account.role === 'admin' && <RailItem to="/present" label="プレゼン" icon={Presentation} hint="顧客に見せる全画面のプレゼン表示" active={false} />}
           </ShellRail>
           <ShellDrawer open={open} onClose={close}>
             <DrawerColumn>
