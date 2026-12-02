@@ -38,10 +38,11 @@ export const STITCH_RPC_MAX_BYTES = 1024 * 1024;
 export const STITCH_POLL_INTERVAL_MS = 15_000;
 /**
  * スクリーンショットの復号後の上限（縮小前。これを超える包みは復号しない）。
- * [FACT live run 2026-12-02 L-5] DESKTOP 2560px 幅で復号後 4.6〜8.7 MB・スマホ 780px 幅で 2.4 MB まで。契約の上限 PRESENT_SIZE_LIMITS.imageBytes（4 MiB）とは別
+ * [FACT live run 2026-12-02 L-5] DESKTOP 2560px 幅で復号後 4.6〜8.7 MB・スマホ 780px 幅で 2.4 MB まで。契約の上限 PRESENT_SIZE_LIMITS.imageBytes（4 MiB）とは別。
+ * [FACT 本番の 1 回目 2026-12-02] 包みの本文が旧上限（12 MiB → 取得約 16 MiB）を超える縦長の DESKTOP があった → 32 MiB（0.57.1）
  */
-export const STITCH_SHOT_DECODED_MAX_BYTES = 12 * 1024 * 1024;
-/** スクリーンショットの取得の上限（{imageMetadata,dataString} の包み込み。base64 で 4/3 倍 + JSON の分。実測の最大は 11.6 MB） */
+export const STITCH_SHOT_DECODED_MAX_BYTES = 32 * 1024 * 1024;
+/** スクリーンショットの取得の上限（{imageMetadata,dataString} の包み込み。base64 で 4/3 倍 + JSON の分 ≈ 42.7 MiB） */
 export const STITCH_SHOT_DOWNLOAD_MAX_BYTES = Math.ceil(STITCH_SHOT_DECODED_MAX_BYTES / 3) * 4 + 64 * 1024;
 /** 縮小に回す残り時間の下限。これ未満なら縮小せず ai-timeout（step resize-budget）にする */
 export const STITCH_RESIZE_MIN_REMAINING_MS = 2_000;

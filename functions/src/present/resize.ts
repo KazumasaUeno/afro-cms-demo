@@ -4,7 +4,7 @@
  * - 幅 > 1280 なら幅 1280 へ縮小（縦横比を保つ・拡大しない）。live の DESKTOP は 2560 × 6600〜10600 → 約 1280 × 3300〜5300
  * - 縮小後の高さ > 8000 なら上 8000 px だけ残して切る（warn で残す）
  * - JPEG（quality 80・mozjpeg）。メタデータは付けない（sharp の既定: withMetadata を呼ばない＝EXIF・ICC 等を落とす）
- * - 入力の画素数は limitInputPixels（2560 × 12000）で守る。締め切りは min(RESIZE_TIMEOUT_MS, 呼ぶ側の残り時間 opts.timeoutMs)。超えたら失敗（呼ぶ側が step screenshot-resize にする）
+ * - 入力の画素数は limitInputPixels（2560 × 24000。0.57.1 で 12000 から）で守る。sequentialRead で上から順に読み、メモリを抑える。締め切りは min(RESIZE_TIMEOUT_MS, 呼ぶ側の残り時間 opts.timeoutMs)。超えたら失敗（呼ぶ側が step screenshot-resize にする）
  * - sharp の処理は途中で止められない（m5 受け入れ）。締め切りは「待つのをやめる」だけで、裏の処理は終わるまで走る（worker は concurrency 1）
  * - 失敗は例外を投げるだけ（文言は呼ぶ側で捨てる。sharp のエラー文をログ・結果に出さない）
  */
@@ -14,7 +14,7 @@ import type { PresentImageMime } from '../ai/shared/presentContract';
 export const RESIZE_MAX_WIDTH = 1280;
 export const RESIZE_MAX_HEIGHT = 8000;
 export const RESIZE_JPEG_QUALITY = 80;
-export const RESIZE_LIMIT_INPUT_PIXELS = 2560 * 12000;
+export const RESIZE_LIMIT_INPUT_PIXELS = 2560 * 24000;
 /** 1 枚の縮小の締め切りの上限（呼ぶ側の残り時間が短ければそちら。ローカル実測 2560×10600 PNG で約 0.6 秒） */
 export const RESIZE_TIMEOUT_MS = 30_000;
 
@@ -36,7 +36,7 @@ interface SharpChain {
   toBuffer(): Promise<Buffer>;
 }
 interface SharpModule {
-  (input: Uint8Array, opts: { limitInputPixels: number; failOn: 'error' }): SharpChain;
+  (input: Uint8Array, opts: { limitInputPixels: number; failOn: 'error'; sequentialRead: boolean }): SharpChain;
   cache(on: boolean): unknown;
 }
 let sharpMod: SharpModule | null = null;
@@ -58,7 +58,7 @@ export function createImageResizer(deps: { logger?: AiLogger; timeoutMs?: number
     const work = (async () => {
       // 初回の require は同期でここ（work の中）で走る。締め切りでは止められないが、失敗はこの Promise の reject＝screenshot-resize になる
       const sharp = loadSharp();
-      const opts = { limitInputPixels: RESIZE_LIMIT_INPUT_PIXELS, failOn: 'error' as const };
+      const opts = { limitInputPixels: RESIZE_LIMIT_INPUT_PIXELS, failOn: 'error' as const, sequentialRead: true };
       const meta = (await sharp(bytes, opts).metadata()) as { width?: number; height?: number; orientation?: number };
       // rotate() は EXIF の向き（5〜8 は 90° 回転）を反映する → 縦横は回転後の値で計算する（向きつき JPEG を歪ませない）
       const turned = typeof meta.orientation === 'number' && meta.orientation >= 5 && meta.orientation <= 8;

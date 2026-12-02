@@ -9,8 +9,8 @@ import { fileURLToPath } from 'node:url';
 
 const req = createRequire(import.meta.url);
 const libDir = process.env.PRESENT_TEST_LIB_DIR ? resolve(process.env.PRESENT_TEST_LIB_DIR) : join(fileURLToPath(new URL('../../functions/lib', import.meta.url)));
-const { createClaudeAdapter, validateBrief } = req(join(libDir, 'present/claude.js'));
-const { createStitchGenerator, keyAllowedFor, unwrapHtml, unwrapImage, stitchDeviceType, STITCH_DOWNLOAD_HOSTS, STITCH_SHOT_DOWNLOAD_MAX_BYTES } = req(join(libDir, 'present/stitch.js'));
+const { createClaudeAdapter, validateBrief, validateCheck, notableNumbersIn, PRESENT_CHECK_NUMBER_FACTS_MAX } = req(join(libDir, 'present/claude.js'));
+const { createStitchGenerator, keyAllowedFor, unwrapHtml, unwrapImage, stitchDeviceType, STITCH_DOWNLOAD_HOSTS, STITCH_SHOT_DOWNLOAD_MAX_BYTES, STITCH_SHOT_DECODED_MAX_BYTES } = req(join(libDir, 'present/stitch.js'));
 const { sanitizeStitchHtml, PRESENT_STITCH_CSP, visibleTextOf } = req(join(libDir, 'present/stitchHtml.js'));
 const { buildStitchPrompt } = req(join(libDir, 'present/prompts.js'));
 
@@ -131,6 +131,40 @@ test('claude: check adds unknown numbers/contacts by rule', async () => {
   assert.ok(r.value.unknownFacts.includes('数字 50'));
   assert.ok(r.value.unknownFacts.includes('電話番号'));
   assert.ok(!r.value.unknownFacts.includes('数字 7'));
+});
+
+test('0.57.1 check: 裸の短い数字・年・番号付けは出さず、金額・主張・長い数字は残す', () => {
+  const t = '01 ご挨拶 02 メニュー 1 2 24 ©2024 2025年 新メニュー 創業 50 年 ¥980 1,200円 3万円 満足度 98% 24時間営業 03-1234-5678 品番 4567';
+  const got = notableNumbersIn(t);
+  for (const n of ['01', '02', '1', '2', '24', '2024', '2025', '03']) assert.ok(!got.includes(n) || n === '24', n);
+  assert.equal(got.filter((n) => n === '24').length, 1); // 「24時間営業」の 24 だけ（裸の 24 は落ちる）
+  for (const n of ['50', '980', '1200', '3', '98', '1234', '5678', '4567']) assert.ok(got.includes(n), n);
+});
+
+test('0.57.1 check: 主張の年（1985年創業）と No.1・第1位は残し、裸の 2024年 は落とす', () => {
+  assert.deepEqual(notableNumbersIn('1985年創業'), ['1985']);
+  assert.deepEqual(notableNumbersIn('設立 2003 年'), ['2003']);
+  assert.deepEqual(notableNumbersIn('since 1999'), ['1999']);
+  assert.deepEqual(notableNumbersIn('業界No.1'), ['1']);
+  assert.deepEqual(notableNumbersIn('満足度 No. 1'), ['1']);
+  assert.deepEqual(notableNumbersIn('ランキング第1位'), ['1']);
+  assert.deepEqual(notableNumbersIn('2024年'), []);
+  assert.deepEqual(notableNumbersIn('© 2024 example'), []);
+});
+
+test('0.57.1 check: ルールの数字は 1 案あたり最大 5 件・連絡先の印と AI の指摘は残る', () => {
+  const v = validateCheck({ reflects: 'ok', concerns: [], unknownFacts: ['受賞歴'] }, '101 202 303 404 505 606 707 [電話] 01 02', '');
+  const nums = v.unknownFacts.filter((x) => x.startsWith('数字 '));
+  assert.equal(PRESENT_CHECK_NUMBER_FACTS_MAX, 5);
+  assert.deepEqual(nums, ['数字 101', '数字 202', '数字 303', '数字 404', '数字 505']);
+  assert.ok(v.unknownFacts.includes('電話番号'));
+  assert.ok(v.unknownFacts.includes('受賞歴'));
+  assert.ok(!v.unknownFacts.includes('数字 01'));
+});
+
+test('0.57.1 stitch: 画像の復号後の上限は 32 MiB・取得の上限はその包み分', () => {
+  assert.equal(STITCH_SHOT_DECODED_MAX_BYTES, 32 * 1024 * 1024);
+  assert.ok(STITCH_SHOT_DOWNLOAD_MAX_BYTES >= Math.ceil(STITCH_SHOT_DECODED_MAX_BYTES / 3) * 4);
 });
 
 test('claude: worstCase matches plan caps', () => {

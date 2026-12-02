@@ -68,12 +68,24 @@ test('F5 resize: 縮小後の高さ > 8000 は上 8000 px で切って warn', as
   assert.ok(lines.some((l) => l.level === 'warn' && l.msg === 'present stitch screenshot cropped' && l.fields.keptHeight === 8000));
 });
 
+test('0.57.1 resize: 旧上限（2560×12000）を超える縦長 2560×20000 も縮小できる → 1280 幅・上 8000 px', async () => {
+  const tall = await sharp({ create: { width: 2560, height: 20000, channels: 3, background: '#f0f0f0' } }).png().toBuffer();
+  const { lines, logger } = spyLogger();
+  const r = await createImageResizer({ logger })(new Uint8Array(tall), 'image/png');
+  const m = await dims(r.bytes);
+  assert.equal(r.mime, 'image/jpeg');
+  assert.equal(m.width, 1280);
+  assert.equal(m.height, RESIZE_MAX_HEIGHT);
+  assert.ok(r.bytes.length <= PRESENT_SIZE_LIMITS.imageBytes);
+  assert.ok(lines.some((l) => l.msg === 'present stitch screenshot cropped'));
+});
+
 test('F5 resize: 壊れた入力・画素数の上限超えは例外（文言は外へ出さない前提）', async () => {
   const resize = createImageResizer();
   const broken = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4, 5, 6, 7, 8]);
   await assert.rejects(resize(broken, 'image/png'));
-  // 2560×12000 を超える（limitInputPixels）
-  const tooMany = await sharp({ create: { width: 2600, height: 12000, channels: 3, background: '#ffffff' } }).png().toBuffer();
+  // 2560×24000 を超える（limitInputPixels。0.57.1 で 12000 → 24000）
+  const tooMany = await sharp({ create: { width: 2600, height: 24000, channels: 3, background: '#ffffff' } }).png().toBuffer();
   await assert.rejects(resize(new Uint8Array(tooMany), 'image/png'));
 });
 

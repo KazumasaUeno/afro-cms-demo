@@ -18,7 +18,7 @@ import {
   type PresentCheck,
   type PresentOutline,
 } from '../ai/shared/presentContract';
-import { numbersIn } from '../ai/shared/numbersIn';
+import { numbersIn, toHalfDigits } from '../ai/shared/numbersIn';
 import type { ClaudeAdapter, ClaudeResult } from './ports';
 import {
   ANALYZE_SYSTEM,
@@ -152,8 +152,49 @@ const CONTACT_MARKS: Array<[string, string]> = [
   ['[郵便番号]', '郵便番号'],
 ];
 
+/** 「入力に無い数字」として出す数字の上限（1 案あたり。0.57.1: 01 / 02 / 2024 などが並んで読めなかった） */
+export const PRESENT_CHECK_NUMBER_FACTS_MAX = 5;
+
+/** 2 桁以下でも主張になる単位（「創業 50 年」「満足度 98%」「24 時間営業」） */
+const CLAIM_UNIT_AFTER = /^\s?(?:円|万|億|%|％|年|周年|名|人|件|社|店|倍|位|冠|時間|か月|ヶ月|カ月|坪|kg|km)/;
+
+/** 年を主張として残す語（前後 6 字以内） */
+const YEAR_CLAIM = /創業|設立|創立|開業|since/i;
+/** 2 桁以下でも主張になる前置き（「No.1」「No. 1」「第1位」） */
+const CLAIM_PREFIX_BEFORE = /(?:No\.?\s?|NO\.?\s?|no\.\s?|№\s?|第)$/;
+
 /**
- * check の検査 + ルール層: 見える文字にあって入力（knownText）に無い数字・連絡先を unknownFacts に足す（numbersIn。§7）。
+ * 見える文字から「気にする価値のある数字」だけを取り出す（0.57.1 本番の 1 回目で 01 / 02 / 1 / 24 / 2024 … が並んだため）。
+ * - 金額（¥ が前・円 / 万円 が後）は桁数によらず残す
+ * - 年（19xx / 20xx）は落とす（金額でなければ）。ただし前後 6 字に 創業・設立・創立・開業・since があれば主張として残す（「1985年創業」）
+ * - 2 桁以下は主張の単位（CLAIM_UNIT_AFTER）が続くか、前が No. / 第 のとき（「業界No.1」「第1位」）だけ残す（番号付けの 01 / 02、裸の 1 / 24 を落とす）
+ * - 3 桁以上（価格・件数・郵便番号や電話の残り）は残す。電話・郵便番号の多くは redact 済みで [電話] 等の印になっている
+ */
+export function notableNumbersIn(s: string): string[] {
+  const t = toHalfDigits(s);
+  const out: string[] = [];
+  for (const m of t.matchAll(/\d+(?:[.,]\d+)*/g)) {
+    const at = m.index ?? 0;
+    const n = m[0].replace(/,/g, '');
+    const after = t.slice(at + m[0].length, at + m[0].length + 4);
+    const before = t.slice(Math.max(0, at - 2), at);
+    if (/^\s?(?:円|万円)/.test(after) || /[¥￥]\s?$/.test(before)) {
+      out.push(n);
+      continue;
+    }
+    if (/^(?:19|20)\d{2}$/.test(n)) {
+      const around = t.slice(Math.max(0, at - 6), at) + ' ' + t.slice(at + m[0].length, at + m[0].length + 6);
+      if (YEAR_CLAIM.test(around)) out.push(n);
+      continue;
+    }
+    if (n.replace(/\D/g, '').length <= 2 && !CLAIM_UNIT_AFTER.test(after) && !CLAIM_PREFIX_BEFORE.test(t.slice(Math.max(0, at - 4), at))) continue;
+    out.push(n);
+  }
+  return out;
+}
+
+/**
+ * check の検査 + ルール層: 見える文字にあって入力（knownText）に無い数字（notableNumbersIn・最大 PRESENT_CHECK_NUMBER_FACTS_MAX 件）・連絡先を unknownFacts に足す（§7）。
  * 見える文字は redact 済みなので、連絡先は印（[電話] 等）で判定する
  */
 export function validateCheck(raw: unknown, visibleText: string, knownText: string): PresentCheck | null {
@@ -161,7 +202,10 @@ export function validateCheck(raw: unknown, visibleText: string, knownText: stri
   if (!oneOf(raw.reflects, ['ok', 'partial'] as const) || !isStrArr(raw.concerns) || !isStrArr(raw.unknownFacts)) return null;
   const known = new Set(numbersIn(knownText));
   const ruleFacts: string[] = [];
-  for (const n of numbersIn(visibleText)) if (!known.has(n) && !ruleFacts.includes(`数字 ${n}`)) ruleFacts.push(`数字 ${n}`);
+  for (const n of notableNumbersIn(visibleText)) {
+    if (ruleFacts.length >= PRESENT_CHECK_NUMBER_FACTS_MAX) break;
+    if (!known.has(n) && !ruleFacts.includes(`数字 ${n}`)) ruleFacts.push(`数字 ${n}`);
+  }
   for (const [mark, label] of CONTACT_MARKS) if (visibleText.includes(mark) && !knownText.includes(mark)) ruleFacts.push(label);
   const aiFacts = cleanList(raw.unknownFacts, 10, 80);
   return {

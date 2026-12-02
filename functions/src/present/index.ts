@@ -31,7 +31,12 @@ import { createStitchGenerator, type StitchGeneratorDeps } from './stitch';
 import { handlePresentTask, livePricing, mockPricing, type PresentRuntime } from './task';
 
 export const PRESENT_TASK_FUNCTION = 'presentRunTask';
-export const PRESENT_WORKER = { timeoutSeconds: 540, memory: '512MiB', maxInstances: 4, dispatchDeadlineSeconds: 600 } as const;
+/**
+ * memory 1GiB（0.57.1。512MiB から）: 縦長の DESKTOP の画像 1 枚の最悪 約 700 MB = 取得（塊 + 連結）43×2 + 文字列化・JSON 43×2 + base64 復号（Buffer + Uint8Array の写し）32×2
+ *   + sharp の展開（2560×24000 RGBA で最大約 245 MB）+ 基礎 約 200 MB。512MiB では足りない（GC の時期によっては写しが同時に残る）。
+ * concurrency 1・1 タスク 1 案なので 1 インスタンスで縮小は同時に 1 枚
+ */
+export const PRESENT_WORKER = { timeoutSeconds: 540, memory: '1GiB', maxInstances: 4, dispatchDeadlineSeconds: 600 } as const;
 
 const SECRETS = presentWorkerSecretNames(process.env).map((n) => defineSecret(n));
 const secretValue = (name: string): string => SECRETS.find((s) => s.name === name)?.value() ?? '';
