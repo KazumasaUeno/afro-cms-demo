@@ -279,7 +279,10 @@ Rules は番号（`seq` = 文書 ID `000001`〜`005000`）の重複を「上書�
   3. **worker の invoker は空で出た（未対応）**: 他の worker と同じく `afro-cms-functions@` にだけ `roles/run.invoker` を付ける（下のコマンド）。付けるまで mock の run も worker が呼ばれず失敗する
   4. Hosting 版 `86d2acee701c57de`（03:18:25Z。前 `86514d75056ed3f5`）。`/`・`/present`・`/login` 200、build-meta internal/off/off、X-Frame-Options DENY
   5. TTL policy 5 件（`expireAt`）ACTIVE 03:23:01Z（`gcloud firestore fields ttls list --project afro-cms-4a6ff`）
-  - 未実施: Secret `STITCH_API_KEY`（ユーザーが新しいキーで作る）・accessor・mode on・live での mock の 1 回（L2 Smoke）
+  - 同日 ユーザー: invoker を付与（`afro-cms-functions@` だけ）・`STITCH_API_KEY` v1 を作成（03:32）・accessor を `afro-cms-ai-worker@` だけに付与
+  6. **mode on**（f5c1426。NC-1 の値 `PRESENT_JPY_PER_USD=160`・`PRESENT_STITCH_JPY_PER_SCREEN=50`）: 関門の出力 `PRESENT_AI_MODE=on PRESENT_RUN_TTL_HOURS=48（params・Secret・TTL policy・法務の関門を通過）`・test:functions 637/637 → 20 本 Successful。worker `presentruntask-00002-jaq` に Secret `ANTHROPIC_API_KEY`(v3)・`STITCH_API_KEY`(v1)（名前と版だけ確認）。callable `startpresentrun-00002-juk` は Secret なし。既存のフラグ internal/off/off 不変。Hosting は変更不要（present の画面フラグは無い）
+  - 未実施: live での最初の実行（管理者のブラウザでユーザーが行う）
+  - 最初の実行のログ: `gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name=("presentruntask" OR "startpresentrun" OR "submitpresenthearing" OR "retrypresentstage")' --project afro-cms-4a6ff --freshness=10m --limit=50 --format="table(timestamp,severity,resource.labels.service_name,jsonPayload.event,jsonPayload.code)"`
   - invoker: `gcloud run services add-iam-policy-binding presentruntask --region asia-northeast1 --member serviceAccount:afro-cms-functions@afro-cms-4a6ff.iam.gserviceaccount.com --role roles/run.invoker --project afro-cms-4a6ff`（戻し: remove-iam-policy-binding）
   - 戻し: functions は mode off で再デプロイ（§11.3）または 46270b9 相当で 5 本を削除（削除はユーザー判断）・Hosting は `86514d75056ed3f5` へ・Rules は `373e8f1a` へ（present の読み取りが消えるだけ）・TTL は `--disable-ttl`
 
