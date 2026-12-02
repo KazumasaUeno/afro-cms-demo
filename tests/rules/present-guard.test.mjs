@@ -190,10 +190,11 @@ test('on: gcloud に渡せない形の project ID は gcloud を呼ばずに拒�
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('本番の functions/.env.afro-cms-4a6ff は PRESENT_AI_MODE=mock（2026-12-02 NC-4 の段 2。on へ変えるのはユーザー GO 後。mock は gcloud を呼ばない）', () => {
+test('本番の functions/.env.afro-cms-4a6ff は PRESENT_AI_MODE=on（2026-12-02 NC-4 の段 6・NC-1 の値）。on は Secret と TTL を gcloud で 1 回ずつ確かめる', () => {
   const f = fakeExec();
-  assert.equal(checkPresentGuard('afro-cms-4a6ff', { exec: f.exec }), 'mock');
-  assert.equal(f.calls.length, 0);
+  assert.equal(checkPresentGuard('afro-cms-4a6ff', { exec: f.exec }), 'on');
+  assert.equal(f.calls.length, 2);
+  assert.ok(f.calls.every((a) => a.includes('afro-cms-4a6ff')));
 });
 
 test('main(): checkPresentGuard はビルド・テストの前（早く止める）で 1 回だけ、ログに mode を出す', () => {
