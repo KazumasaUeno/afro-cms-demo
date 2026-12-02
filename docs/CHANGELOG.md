@@ -1033,7 +1033,9 @@
 
 - demo・live: 制作の画面（サイトマップ・デザイン要件定義・デザインスタジオ）の上の段階ナビを「サイトマップ → デザイン要件定義 → デザイン構築」に変更（2026-11-30 ユーザー指示）。要件定義・スケジュールはこのナビから外した（画面とルートは残す。それぞれの段階・案件詳細から開く）。「デザイン要件定義」は `/ai-studio/design/requirements`（開発者は `/dev/design/requirements`）へ移り、印は必須（A）の回答がそろったか（demo は `designReady`、live は `designReqDone`。サイトマップの画面は回答を読まないので、案の版があるかで代える。新しい読み取りなし）。「デザイン構築」はデザインスタジオ（承認済みの印は従来どおり）。選択中は開いている段だけ（以前は「デザイン・構築」の段がデザイン要件定義でも選択中だった）
 
-## 0.57.0 — 2026-12-01（live の管理者画面に営業プレゼンモード。未リリース）
+## 0.57.0 — 2026-12-02（live の管理者画面に営業プレゼンモード。本番反映: PRESENT_AI_MODE=mock まで）
+
+- 本番（2026-12-02。main bb45b87）: Rules ruleset `b61644ff-5a8c-4551-bb61-c3769b140c93`（03:00:25Z。前 `373e8f1a`）・Index presentRuns（by + createdAt desc）READY（03:04:30Z）→ functions 20 本（新規 5: `startPresentRun`・`submitPresentHearing`・`retryPresentStage`・`deletePresentRun`・worker `presentRunTask`（`presentruntask-00001-xub`・afro-cms-ai-worker@・Secret なし）。更新 15。`PRESENT_AI_MODE=mock`・TTL 48 時間・費用の params は空）→ Hosting 版 `86d2acee701c57de`（03:18:25Z。前 `86514d75056ed3f5`。build-meta internal/off/off 不変）→ TTL policy 5 件 ACTIVE（03:23:01Z）。Secret `STITCH_API_KEY` は未作成・mode on は未実施。法務の記録 `docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md`（`AI-SCOPE: present` のみ）。記録は `docs/operations/RUNBOOK_FIREBASE.md` §11.4
 
 - live: 管理者画面に「営業プレゼンモード」を追加（2026-12-01 ユーザー指示「管理者画面にプレゼンボタンを追加して、内容も一旦一緒で」）。PC はレールの一番下（アカウントの上）の「プレゼン」、スマホ・タブレットはメニュー（ドロワー）下の「営業プレゼンモード」から `/present` を全画面で開く（admin だけ。開発者・お客様には出さない）。スライド 7 枚の内容は demo と同じ（初期化した直後の demo と同じ見本データ。live の案件データは読まず、ブラウザにも保存しない）
 - live では次を出さない: 「プチ要件定義」（live に画面が無い）、最後のスライドの「デモを触る」（live の管理画面＝実案件へ移ってしまうため）と「デモデータを初期化」

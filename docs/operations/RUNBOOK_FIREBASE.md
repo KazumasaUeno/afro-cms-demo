@@ -270,3 +270,16 @@ Rules は番号（`seq` = 文書 ID `000001`〜`005000`）の重複を「上書�
 2. Stitch / Anthropic のキーを失効（呼び出しはすべて失敗。費用は止まる）
 3. データは TTL（既定 48 時間）で消える。急ぎは画面の削除（`deletePresentRun`。本人の run だけ）。`presentUsage` は月の数値だけで残す
 - 既知の制限: TTL が sweep より先に open の予約を消すと、月の `reservedJpy` が戻らず過大計上になる（安全側。`docs/TODO.md`）
+
+### 11.4 リリースの記録
+
+- **0.57.0（2026-12-02。ユーザー GO NC-4・法務 NC-3）**: main bb45b87（feat/live-present を fast-forward）。test:unit 549/549・test:rules 1374/1374・test:functions 637/637（deploy の中でも再実行して同数）
+  1. Rules + Index: ruleset `b61644ff-5a8c-4551-bb61-c3769b140c93`（03:00:25Z。前 `373e8f1a-ac69-401f-b4bd-53904f7e7e25`）。Index presentRuns（by + createdAt desc）READY 03:04:30Z
+  2. functions（mock）: 1 回目は firebase-tools の非対話モードが `PRESENT_JPY_PER_USD`・`PRESENT_STITCH_JPY_PER_SCREEN`（`defineString` の default ''）に値を求めて止まった（何も変わらず）。`.env.afro-cms-4a6ff` に**空の値**で明示（値なし＝AI を呼ばない・on の関門が止める。値はユーザー確認 NC-1 の後）して再実行 → 20 本 Successful（新規 5・更新 15）。worker `presentruntask-00001-xub`・SA afro-cms-ai-worker@・Secret なし・timeout 540・maxInstances 4・concurrency 1。キュー `presentRunTask` RUNNING（maxConcurrentDispatches 4・maxAttempts 1）
+  3. **worker の invoker は空で出た（未対応）**: 他の worker と同じく `afro-cms-functions@` にだけ `roles/run.invoker` を付ける（下のコマンド）。付けるまで mock の run も worker が呼ばれず失敗する
+  4. Hosting 版 `86d2acee701c57de`（03:18:25Z。前 `86514d75056ed3f5`）。`/`・`/present`・`/login` 200、build-meta internal/off/off、X-Frame-Options DENY
+  5. TTL policy 5 件（`expireAt`）ACTIVE 03:23:01Z（`gcloud firestore fields ttls list --project afro-cms-4a6ff`）
+  - 未実施: Secret `STITCH_API_KEY`（ユーザーが新しいキーで作る）・accessor・mode on・live での mock の 1 回（L2 Smoke）
+  - invoker: `gcloud run services add-iam-policy-binding presentruntask --region asia-northeast1 --member serviceAccount:afro-cms-functions@afro-cms-4a6ff.iam.gserviceaccount.com --role roles/run.invoker --project afro-cms-4a6ff`（戻し: remove-iam-policy-binding）
+  - 戻し: functions は mode off で再デプロイ（§11.3）または 46270b9 相当で 5 本を削除（削除はユーザー判断）・Hosting は `86514d75056ed3f5` へ・Rules は `373e8f1a` へ（present の読み取りが消えるだけ）・TTL は `--disable-ttl`
+
