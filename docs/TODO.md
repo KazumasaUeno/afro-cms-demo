@@ -2,6 +2,9 @@
 
 > 未完了の作業と、既知の制限。終わったら行を消す（経緯は `docs/CHANGELOG.md`）。
 
+- [ ] **deploy の関門にライブ営業プレゼンの IAM の事前確認が無い**（2026-12-02 本番 1 回目が enqueueVariant で permission-denied）: `PRESENT_AI_MODE=on` のとき `afro-cms-ai-worker@` の `roles/cloudtasks.enqueuer`（プロジェクト）・自身への `roles/iam.serviceAccountUser`・`presentruntask` の `roles/run.invoker`（ai-worker@ と functions@）を gcloud で確かめ、無い・確認できないなら止める（fail closed・テスト付き。`scripts/deploy-firebase.mjs` checkPresentGuard。backend-engineer）。記録は RUNBOOK §11.4 の 7
+- [ ] **live のデザインスタジオで AI の結果に demo 用の AiBadge のツールチップが出る**（`src/features/design/DesignStudioView.tsx:174`。2026-12-02）: live の AI 結果に合う説明へ分ける（frontend-engineer）
+- [ ] **プレゼンの「料金プラン（近日公開）」ボタンが disabled でキーボードのフォーカスを受けない**（`src/features/present/PresentPage.tsx:528`。2026-12-02）: 読み上げ・Tab で存在が分からない。aria-disabled＋フォーカス可、または説明文に置き換える（ui-ux-designer / frontend-engineer）
 - [ ] **deploy の関門 `checkAiLegalClearance` が法務の記録の「存在だけ」で `AI_REQUIREMENTS_MODE=on` を通す**（2026-12-02。`scripts/deploy-firebase.mjs` checkAiLegalClearance）: `docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md` はライブ営業プレゼン（`AI-SCOPE: present`）の判断の記録として作られたため、今のままでは要件定義書の AI もお客様公開の関門を通ってしまう。サイトマップ・デザインと同じく行 `AI-SCOPE: requirements` を要求するよう直す（backend-engineer。0.57.0 のリリースには含めない。それまで `AI_REQUIREMENTS_MODE` を on にしない）
 - [ ] **デザインの代理承認の履歴・CSV に選んだ案の名前が出ない**（セキュリティ監査 LOW-1・DS-11。2026-11-29 持ち越し）: `src/live/model.ts` approvalLogFrom と `approvalCsv.ts` に design の variant 名を足す
 - [ ] **サイトマップの保存: 応答消失の照合後の再書き込みも応答が消えると誤競合**（Codex R003 not_fixed・LOW 受容 2026-11-28。src/live/sitemap.ts:414。データは壊れない・まれ）。uncertain を再書き込みの失敗時にも記録する

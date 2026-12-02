@@ -1053,7 +1053,9 @@
   - 時間: 1 案の Stitch 予算 180 → 300 秒、案の lease 300 → 420 秒（worker 540 秒の内側）
   - Stitch のスクリーンショットの縮小（F5。2026-12-02 ユーザー承認で functions に依存 `sharp` 0.35.6 を追加）: 復号後 4 MiB を超える画像（DESKTOP 2560px 幅）は幅 1280 の JPEG（quality 80・mozjpeg・メタデータなし）へ縮小し、縮小後の高さが 8000 px を超えたら上 8000 px で切る。入力は 2560×12000 画素まで・締め切りは 30 秒と 1 案の残り時間の短い方（残り 2 秒未満なら縮小せず ai-timeout）。失敗は `screenshot-resize`。sharp は初回の縮小で読む（ほかの関数の起動に影響させない）
 
-## 0.57.1 — 2026-12-02（ライブ営業プレゼンの本番 1 回目の手直し。未デプロイ）
+## 0.57.1 — 2026-12-02（ライブ営業プレゼンの本番 1 回目の手直し。本番反映 2026-12-02）
+
+- 本番（2026-12-02。main a136620）: functions 20 本（worker `presentruntask-00003-toz` 1024Mi・前 `-00002-jaq`。PRESENT_AI_MODE=on・フラグ internal/off/off 不変・test:functions 642/642）→ Hosting 版 `cab2dea967aa450c`（05:02:21Z。前 `86d2acee701c57de`）。同日 lead-architect がユーザー OK で worker の IAM 3 件を追加（RUNBOOK §11.4 の 7）
 
 - functions: 縦長の DESKTOP の案でスクリーンショットが取れなかった（本番 1 回目の案 3。包みの本文が取得の上限 約 16 MiB を超えた）→ 復号後の上限 12 → 32 MiB（取得の上限は約 43 MiB）、縮小の入力上限 2560×12000 → 2560×24000 画素（sharp は sequentialRead）。縮小の形（幅 1280・高さ 8000 で切る・JPEG）は不変
 - functions: worker `presentRunTask` のメモリ 512MiB → 1GiB（大きい画像 1 枚の最悪 約 700 MB: 取得・文字列化・復号の写しと sharp の展開が同時に載るため。concurrency 1 は不変）。費用: GB 秒あたりの単価が 2 倍になる。使った分だけの課金なので、待機中の費用は増えない
