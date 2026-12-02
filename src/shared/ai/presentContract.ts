@@ -70,14 +70,17 @@ export const PRESENT_TEXT_LIMITS = {
 export const PRESENT_SIZE_LIMITS = {
   /** Firestore 1 文書に入れる塊（1 MiB 未満に余裕を持たせる） */
   chunkBytes: 900 * 1024,
-  /** Before の HTML 全体（超えたら outline カードにする） */
-  beforeTotalBytes: 1.5 * 1024 * 1024,
+  /** Before の HTML 全体（超えたら画像を後ろから外し、それでも超えたら outline カードにする）。
+   * 0.57.3: 1.5 MB → 4 MB（CSS・画像を全部 data: / <style> に埋め込むため）。書き込みは chunkUtf8 で ≤chunkBytes の塊を複数文書へ（request.ts）、画面は presentApi.loadBefore が順に連結する */
+  beforeTotalBytes: 4 * 1024 * 1024,
   /** 1 案の HTML（超えたらスクリーンショットだけ） */
   variantHtmlBytes: 300 * 1024,
   /** スクリーンショット 1 枚 */
   imageBytes: 4 * 1024 * 1024,
-  /** 同じホストの CSS の本数 */
-  cssFiles: 5,
+  /** 取り込む CSS の本数（0.57.3: 別ホスト・@import（1 段）を含めて 15。5 → 15） */
+  cssFiles: 15,
+  /** 取り込む CSS の合計（安全化の後の文字数で数える。超えた分の stylesheet は文書の後ろから外す） */
+  cssTotalBytes: 1.5 * 1024 * 1024,
 } as const;
 
 /** 「最近のライブ提案」の件数（AC9）と startPresentRun の sweep の件数（§4） */

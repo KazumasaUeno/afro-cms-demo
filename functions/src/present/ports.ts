@@ -37,7 +37,7 @@ export interface SiteSnapshot {
 export type SiteSnapshotResult = { ok: true; snapshot: SiteSnapshot } | { ok: false; code: Extract<PresentErrorCode, `url-${string}`>; elapsedMs: number };
 
 export interface SiteFetcher {
-  /** URL を取得して Before と outline を作る。全体の締め切りは PRESENT_TIMEOUTS.siteFetchMs（ページ + 同じホストの CSS ≤5 を並行） */
+  /** URL を取得して Before と outline を作る。全体の締め切りは PRESENT_TIMEOUTS.siteFetchMs（ページ + CSS ≤cssFiles（別ホスト・@import 1 段を含む）+ 画像を並行。Before は外部を読まない自己完結の HTML） */
   snapshot(url: string): Promise<SiteSnapshotResult>;
 }
 

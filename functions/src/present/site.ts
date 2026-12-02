@@ -1,35 +1,49 @@
 /**
  * U2 サイト取得（PRESENT_LIVE_PLAN §3・§7・§8 U2。ports.ts SiteFetcher の本物）。
- * - SSRF の守りは functions/src/ai/site/*（fetchFollow・fetchOnce・guardedLookup・isPublicAddress・parseSiteUrl）をそのまま使う（読み取りだけ）
- * - 全体の締め切り PRESENT_TIMEOUTS.siteFetchMs（ページ + CSS）。各リクエストの締め切りも残り時間に縮める
- * - CSS: 最終 URL と同じホストの stylesheet だけ・最大 PRESENT_SIZE_LIMITS.cssFiles 本を並行で取る。リダイレクトは毎回検査し、別ホストへ向かうものは追わずに捨てる。
- *   `@import` は追わない（cleanCss が消す）。text/css 以外は捨てる。CSS の失敗はページ全体の失敗にしない
+ * - SSRF の守りは functions/src/ai/site/*（fetchFollow: URL・ポート・認証情報・IP リテラルの検査、名前解決後の私設 IP の拒否、リダイレクトごとの再検査、https→http 禁止）をそのまま使う（読み取りだけ）
+ * - 全体の締め切り PRESENT_TIMEOUTS.siteFetchMs（ページ + CSS + 画像）。各リクエストの締め切りも残り時間と 1 本の上限（CSS_PER_FILE_MS / IMAGE_PER_FILE_MS）に縮める
  * - ページ: 2xx かつ HTML（text/html / application/xhtml+xml。型が無ければ先頭が <!doctype html / <html のときだけ）。2 MB 超は url-too-large
- * - outline は extract.ts（redactText 済み）から作る。Before は sanitize.ts で安全化 + CSP meta。1.5 MB を超えたら null（outline カード）
- * - Before の画像（§15 決定 C）: 安全化の後、<img> と CSS の url() の外部画像を fetchFollow（同じ SSRF の守り）で並行に取り、data: に置き換える。
- *   最大 10 枚・1 枚 300 KB・合計 2 MB・全体の締め切り内・先頭のバイトで PNG/JPEG/WebP。取れなかった外部の画像の参照は消す。1.5 MB を超えるなら後ろの画像から外す
+ * - outline は extract.ts（redactText 済み）から作る
+ * - Before は「外部を 1 つも読まない自己完結の HTML」にする（0.57.3。§15 決定 C: live の CSP は緩めない。srcdoc の iframe は img-src data: / style-src inline だけ）:
+ *   1. CSS: <link rel=stylesheet>（別ホストも）と <style> の @import を並行で取り、取れた stylesheet の @import（1 段だけ）を続けて取る。
+ *      合計 PRESENT_SIZE_LIMITS.cssFiles 本・安全化の後で cssTotalBytes まで（超える stylesheet は外す）。text/css 以外は捨てる。CSS の失敗はページ全体の失敗にしない
+ *   2. sanitize.ts で安全化（selfContained: 取れなかった link は消す・ルートだけを見せる上書きを足す）+ CSP meta
+ *   3. 画像: <img>（別ホストも）と CSS の背景を fetchFollow で取り、data: に置き換える。ロゴ・<header> の中・文書の順を優先。
+ *      最大 BEFORE_IMAGE_LIMITS.maxImages 枚・<img> 1 枚 maxBytes・CSS の背景 1 枚 cssMaxBytes・合計 totalBytes。型は先頭のバイトで PNG/JPEG/WebP、
+ *      SVG は sharp で PNG にしてから（生の SVG は入れない）。フォントは入れない。取れなかった外部の参照は消す
+ *   4. beforeTotalBytes を超えるなら優先の低い画像から外す（画像を全部外しても超えるなら null = outline カード）
  * - 例外を外へ投げない。失敗は url-* の種別だけ。ページの中身・例外の文言はログにも戻り値にも出さない（この関数は何も記録しない）
  */
 import { SITE_LIMITS } from '../ai/limits';
 import { PRESENT_SIZE_LIMITS, PRESENT_TEXT_LIMITS, PRESENT_TIMEOUTS, presentSiteErrorCode, sniffImageMime, type PresentOutline } from '../ai/shared/presentContract';
 import { siteErrorCode } from '../ai/site/checks';
 import { extractHtml } from '../ai/site/extract';
-import { fetchFollow, fetchOnce, type FetchDeps } from '../ai/site/fetch';
+import { fetchFollow, type FetchDeps } from '../ai/site/fetch';
 import { systemResolver } from '../ai/site/lookup';
-import { parseRedirect, parseSiteUrl } from '../ai/site/url';
 import type { SiteFetcher, SiteSnapshotResult } from './ports';
-import { BEFORE_IMAGE_LIMITS, beforeImageUrls, cleanCss, inlineBeforeImages, sanitizeBeforeHtml, stylesheetHrefs } from './sanitize';
+import {
+  BEFORE_IMAGE_LIMITS, beforeImageCandidates, cleanCss, cssImportUrls, inlineBeforeImages, sanitizeBeforeHtml, styleImportUrls, stylesheetHrefs,
+  type BeforeImageCandidate,
+} from './sanitize';
+import { looksLikeSvg, rasterizeSvg } from './svg';
 
 export interface SiteSnapshotDeps extends Omit<FetchDeps, 'now'> {
   now?: () => number;
   /** 全体の締め切り（既定 PRESENT_TIMEOUTS.siteFetchMs。テストで縮める） */
   deadlineMs?: number;
+  /** SVG → PNG（既定 svg.ts の rasterizeSvg。テストで差し替える） */
+  rasterizeSvg?: (svg: Uint8Array) => Promise<Uint8Array>;
 }
 
 type UrlCode = Extract<SiteSnapshotResult, { ok: false }>['code'];
 
-/** 残り時間がこれ未満なら CSS を取りに行かない（ミリ秒） */
-const CSS_MIN_REMAINING_MS = 300;
+/** 残り時間がこれ未満なら CSS・画像を取りに行かない（ミリ秒） */
+const MIN_REMAINING_MS = 300;
+/** CSS 1 本・画像 1 枚の締め切りの上限（残り時間が短ければそちら） */
+export const CSS_PER_FILE_MS = 5_000;
+export const IMAGE_PER_FILE_MS = 5_000;
+/** CSS の取得は、全体の締め切りのこの時間前までに終える（画像の時間を残す） */
+export const IMAGE_RESERVE_MS = 3_000;
 
 const TIMEOUT = Symbol('timeout');
 
@@ -62,27 +76,19 @@ function isHtml(contentType: string, body: Buffer): boolean {
   return /^\s*(<!doctype\s+html|<html\b)/i.test(body.subarray(0, 1024).toString('latin1').replace(/^﻿|^ï»¿/, ''));
 }
 
-/**
- * 同じホストの CSS を 1 本取る（取れなければ null。例外を投げない）。
- * 最初の URL も parseSiteUrl（スキーム・認証情報・ポート・IP リテラル・禁止名）を通す。リダイレクトは fetchOnce で 1 回ずつ追い、
- * 毎回 parseRedirect（URL の検査・https→http 禁止）と「host（ポートを含む）が同じか」を見る。別ホストなら追わない（SEC-LOW1）
- */
-async function fetchSameHostCss(start: URL, host: string, deps: FetchDeps): Promise<{ css: string; bytes: number } | null> {
+interface RawCss {
+  text: string;
+  /** リダイレクトの後の URL（CSS の中の相対 URL の基準） */
+  url: URL;
+  bytes: number;
+}
+
+/** CSS を 1 本取る（取れなければ null。例外を投げない）。fetchFollow の検査をそのまま通る（別ホストも可）。2xx の text/css だけ */
+async function fetchCss(url: string, deps: FetchDeps): Promise<RawCss | null> {
   try {
-    let url = parseSiteUrl(start.href);
-    for (let redirects = 0; ; redirects++) {
-      if (url.host !== host) return null;
-      const r = await fetchOnce(url, deps);
-      if (r.status >= 300 && r.status < 400) {
-        const loc = r.headers.location;
-        if (typeof loc !== 'string' || loc.length === 0 || redirects >= SITE_LIMITS.maxRedirects) return null;
-        url = parseRedirect(loc, url);
-        continue;
-      }
-      const type = String(r.headers['content-type'] ?? '').toLowerCase().split(';')[0].trim();
-      if (r.status < 200 || r.status >= 300 || type !== 'text/css') return null;
-      return { css: cleanCss(decodeHtml(r.body, String(r.headers['content-type'] ?? '')), url), bytes: r.bytes };
-    }
+    const r = await fetchFollow(url, deps);
+    if (r.status < 200 || r.status >= 300 || r.contentType.split(';')[0].trim() !== 'text/css') return null;
+    return { text: decodeHtml(r.body, r.contentType), url: r.url, bytes: r.bytes };
   } catch {
     return null;
   }
@@ -95,16 +101,21 @@ interface InlineImage {
 
 /**
  * Before に埋め込む画像を 1 枚取る（取れなければ null。例外を投げない）。
- * fetchFollow（URL・ポート・IP の検査、リダイレクトごとの再検査、https→http 禁止）をそのまま通る。maxBytes を超えたら fetchFollow が止める。
- * 型は Content-Type ではなく先頭のバイトで決める（PNG / JPEG / WebP だけ。SVG・GIF は使わない）
+ * fetchFollow（URL・ポート・IP の検査、リダイレクトごとの再検査、https→http 禁止）をそのまま通る。上限を超えたら fetchFollow が止める。
+ * 型は Content-Type ではなく先頭のバイトで決める（PNG / JPEG / WebP）。SVG は PNG に描いてから（描いた PNG も上限まで）。GIF 等は使わない
  */
-async function fetchInlineImage(url: string, deps: FetchDeps): Promise<InlineImage | null> {
+async function fetchInlineImage(url: string, maxBytes: number, deps: FetchDeps, rasterize: (svg: Uint8Array) => Promise<Uint8Array>): Promise<InlineImage | null> {
   try {
     const r = await fetchFollow(url, deps);
-    if (r.status < 200 || r.status >= 300 || r.body.length === 0 || r.body.length > BEFORE_IMAGE_LIMITS.maxBytes) return null;
-    const mime = sniffImageMime(r.body);
-    if (mime === null) return null;
-    return { dataUrl: `data:${mime};base64,${r.body.toString('base64')}`, bytes: r.body.length };
+    if (r.status < 200 || r.status >= 300 || r.body.length === 0 || r.body.length > maxBytes) return null;
+    let bytes: Uint8Array = r.body;
+    let mime = sniffImageMime(bytes);
+    if (mime === null && looksLikeSvg(bytes)) {
+      bytes = await rasterize(bytes);
+      mime = sniffImageMime(bytes) === 'image/png' ? 'image/png' : null;
+    }
+    if (mime === null || bytes.length === 0 || bytes.length > maxBytes) return null;
+    return { dataUrl: `data:${mime};base64,${Buffer.from(bytes).toString('base64')}`, bytes: bytes.length };
   } catch {
     return null;
   }
@@ -115,18 +126,23 @@ function outlineOf(html: string, base: URL): PresentOutline {
   return { title: e.title, headings: e.headings.map((h) => h.text), nav: e.navLinks, body: e.text };
 }
 
-/** URL を取得して Before（安全化 + CSP meta）と outline を作る（例外を投げない） */
+/** URL を取得して Before（自己完結の安全化 + CSP meta）と outline を作る（例外を投げない） */
 export async function snapshotSite(rawUrl: string, deps: SiteSnapshotDeps): Promise<SiteSnapshotResult> {
   const now = deps.now ?? Date.now;
   const t0 = now();
-  const deadline = t0 + (deps.deadlineMs ?? PRESENT_TIMEOUTS.siteFetchMs);
+  const totalMs = deps.deadlineMs ?? PRESENT_TIMEOUTS.siteFetchMs;
+  const deadline = t0 + totalMs;
   const remaining = () => deadline - now();
   const fail = (code: UrlCode): SiteSnapshotResult => ({ ok: false, code, elapsedMs: Math.max(0, now() - t0) });
   // SITE_LIMITS は as const（リテラル型）なので、残り時間に縮めた値は型の主張で渡す
-  const reqDeps = (): FetchDeps => ({
+  const reqDeps = (capMs: number = Number.POSITIVE_INFINITY, maxBytes?: number): FetchDeps => ({
     resolve: deps.resolve,
     route: deps.route,
-    limits: { ...(deps.limits ?? {}), totalMs: Math.max(1, Math.min(deps.limits?.totalMs ?? SITE_LIMITS.totalMs, remaining())) } as FetchDeps['limits'],
+    limits: {
+      ...(deps.limits ?? {}),
+      totalMs: Math.max(1, Math.min(deps.limits?.totalMs ?? SITE_LIMITS.totalMs, capMs, remaining())),
+      ...(maxBytes === undefined ? {} : { maxBytes }),
+    } as FetchDeps['limits'],
   });
 
   // ---- ページ ----
@@ -143,59 +159,103 @@ export async function snapshotSite(rawUrl: string, deps: SiteSnapshotDeps): Prom
   if (!isHtml(page.contentType, page.body)) return fail('url-not-html');
   const html = decodeHtml(page.body, page.contentType);
   const finalUrl = page.url;
-  /** 表示用のホスト名（finalHost） */
-  const hostname = finalUrl.hostname;
-  /** 同じホストの判定はポートを含む host で（SEC-LOW1） */
-  const host = finalUrl.host;
 
-  // ---- 同じホストの CSS（並行・最大 5 本・残り時間まで） ----
-  const targets = stylesheetHrefs(html, finalUrl)
-    .filter((u) => u.host === host)
-    .slice(0, PRESENT_SIZE_LIMITS.cssFiles);
-  const stylesheets = new Map<string, { css: string; bytes: number }>();
-  if (targets.length > 0 && remaining() >= CSS_MIN_REMAINING_MS) {
-    const d = reqDeps();
-    const jobs = targets.map(async (u) => {
-      const got = await fetchSameHostCss(u, host, d);
-      if (got !== null) stylesheets.set(u.href, got);
+  // ---- CSS（別ホストも・@import 1 段・合計 cssFiles 本・画像の時間を残して締め切る） ----
+  // 画像の時間を残す（全体が短いとき＝テストは全体の 1/5）
+  const reserveMs = Math.min(IMAGE_RESERVE_MS, Math.floor(totalMs / 5));
+  const cssRemaining = () => remaining() - reserveMs;
+  const raw = new Map<string, RawCss>();
+  const fetchRound = async (urls: string[]) => {
+    if (urls.length === 0 || cssRemaining() < MIN_REMAINING_MS) return;
+    const d = reqDeps(Math.min(CSS_PER_FILE_MS, cssRemaining()), PRESENT_SIZE_LIMITS.cssTotalBytes);
+    const jobs = urls.map(async (u) => {
+      const got = await fetchCss(u, d);
+      if (got !== null) raw.set(u, got);
     });
     // 締め切りに間に合ったものだけ使う（残りは各リクエストの締め切りで止まる）
-    await withDeadline(Promise.allSettled(jobs), remaining());
+    await withDeadline(Promise.allSettled(jobs), cssRemaining());
+  };
+  const sheetUrls = stylesheetHrefs(html, finalUrl).map((u) => u.href);
+  const styleImports = styleImportUrls(html, finalUrl);
+  const round1 = [...new Set([...sheetUrls, ...styleImports])].slice(0, PRESENT_SIZE_LIMITS.cssFiles);
+  await fetchRound(round1);
+  const afterRound1 = new Map(raw);
+  const sheetImports: string[] = [];
+  for (const u of sheetUrls) {
+    const got = afterRound1.get(u);
+    if (!got) continue;
+    for (const i of cssImportUrls(got.text, got.url)) if (!round1.includes(i) && !sheetImports.includes(i)) sheetImports.push(i);
   }
+  await fetchRound(sheetImports.slice(0, Math.max(0, PRESENT_SIZE_LIMITS.cssFiles - round1.length)));
   // 締め切り後に届いたものを混ぜない
-  const used = [...stylesheets];
-  const usedCss = new Map(used.map(([href, v]) => [href, v.css]));
-  const cssBytes = used.reduce((n, [, v]) => n + v.bytes, 0);
+  const gotCss = new Map(raw);
+
+  // 安全化（@import の中身は 1 段だけ。中身の @import は消える）。文書の順に合計 cssTotalBytes まで
+  const importBodies = new Map<string, { css: string }>();
+  for (const u of [...styleImports, ...sheetImports]) {
+    const got = gotCss.get(u);
+    if (got) importBodies.set(u, { css: cleanCss(got.text, got.url) });
+  }
+  const importCss = new Map([...importBodies].map(([u, v]) => [u, v.css]));
+  let cssChars = 0;
+  let cssFiles = 0;
+  const usedSheets = new Map<string, string>();
+  for (const u of sheetUrls) {
+    const got = gotCss.get(u);
+    if (!got) continue;
+    const css = cleanCss(got.text, got.url, importCss);
+    const size = Buffer.byteLength(css, 'utf8');
+    if (cssChars + size > PRESENT_SIZE_LIMITS.cssTotalBytes) continue;
+    cssChars += size;
+    cssFiles += 1 + cssImportUrls(got.text, got.url).filter((i) => importBodies.has(i)).length;
+    usedSheets.set(u, css);
+  }
+  const usedStyleImports = new Map<string, string>();
+  for (const u of styleImports) {
+    const got = importBodies.get(u);
+    if (!got) continue;
+    const size = Buffer.byteLength(got.css, 'utf8');
+    if (cssChars + size > PRESENT_SIZE_LIMITS.cssTotalBytes) continue;
+    cssChars += size;
+    cssFiles += 1;
+    usedStyleImports.set(u, got.css);
+  }
+  /** 受け取った CSS のバイト数（使わなかったものも含む） */
+  const cssBytes = [...gotCss.values()].reduce((n, v) => n + v.bytes, 0);
 
   const outline = outlineOf(html, finalUrl);
-  const safe = sanitizeBeforeHtml(html, { baseUrl: finalUrl, stylesheets: usedCss });
+  const safe = sanitizeBeforeHtml(html, { baseUrl: finalUrl, stylesheets: usedSheets, imports: usedStyleImports, selfContained: true });
 
-  // ---- 画像を data: に埋め込む（§15 決定 C。並行・最大 10 枚・1 枚 300 KB・残り時間まで。別ホストも可、毎回 fetchFollow の検査を通る） ----
-  const imageUrls = beforeImageUrls(safe).slice(0, BEFORE_IMAGE_LIMITS.maxImages);
+  // ---- 画像を data: に埋め込む（並行・優先の順に最大 maxImages 枚・残り時間まで。別ホストも可、毎回 fetchFollow の検査を通る） ----
+  const candidates: BeforeImageCandidate[] = beforeImageCandidates(safe).slice(0, BEFORE_IMAGE_LIMITS.maxImages);
+  const rasterize = deps.rasterizeSvg ?? rasterizeSvg;
   const images = new Map<string, InlineImage>();
-  if (imageUrls.length > 0 && remaining() >= CSS_MIN_REMAINING_MS) {
-    const base = reqDeps();
-    const d: FetchDeps = { ...base, limits: { ...base.limits, maxBytes: BEFORE_IMAGE_LIMITS.maxBytes } as FetchDeps['limits'] };
-    const jobs = imageUrls.map(async (u) => {
-      const got = await fetchInlineImage(u, d);
-      if (got !== null) images.set(u, got);
+  if (candidates.length > 0 && remaining() >= MIN_REMAINING_MS) {
+    const jobs = candidates.map(async (c) => {
+      const max = c.ref === 'img' ? BEFORE_IMAGE_LIMITS.maxBytes : BEFORE_IMAGE_LIMITS.cssMaxBytes;
+      const got = await fetchInlineImage(c.url, max, reqDeps(IMAGE_PER_FILE_MS, max), rasterize);
+      if (got !== null) images.set(c.url, got);
     });
     await withDeadline(Promise.allSettled(jobs), remaining());
   }
-  // 締め切り後に届いたものを混ぜない。文書の順に合計 2 MB まで
+  // 締め切り後に届いたものを混ぜない。優先の順に合計 totalBytes まで
   const gotImages = new Map(images);
   const inline: [string, string][] = [];
   let imageBytes = 0;
-  for (const u of imageUrls) {
-    const g = gotImages.get(u);
+  for (const c of candidates) {
+    const g = gotImages.get(c.url);
     if (!g || imageBytes + g.bytes > BEFORE_IMAGE_LIMITS.totalBytes) continue;
     imageBytes += g.bytes;
-    inline.push([u, g.dataUrl]);
+    inline.push([c.url, g.dataUrl]);
   }
-  // Before 全体の上限を超えるなら、後ろの画像から外す（画像を全部外しても超えるなら null = outline カード）
+  // Before 全体の上限を超えるなら、優先の低い画像から外す（画像を全部外しても超えるなら null = outline カード）
   const fits = (h: string) => Buffer.byteLength(h, 'utf8') <= PRESENT_SIZE_LIMITS.beforeTotalBytes;
+  const bare = inlineBeforeImages(safe, new Map());
+  const bareBytes = Buffer.byteLength(bare, 'utf8');
+  // 概算（1 つの URL が何度も出ることがあるので最後は実物で確かめる）
   let kept = inline.length;
-  let withImages = inlineBeforeImages(safe, new Map(inline));
+  while (kept > 0 && bareBytes + inline.slice(0, kept).reduce((n, [, d]) => n + d.length, 0) > PRESENT_SIZE_LIMITS.beforeTotalBytes) kept--;
+  let withImages = inlineBeforeImages(safe, new Map(inline.slice(0, kept)));
   while (kept > 0 && !fits(withImages)) {
     kept--;
     withImages = inlineBeforeImages(safe, new Map(inline.slice(0, kept)));
@@ -205,11 +265,11 @@ export async function snapshotSite(rawUrl: string, deps: SiteSnapshotDeps): Prom
   return {
     ok: true,
     snapshot: {
-      finalHost: hostname,
+      finalHost: finalUrl.hostname,
       outline,
       beforeHtml,
       bytes: page.bytes + cssBytes + receivedImageBytes,
-      cssFiles: usedCss.size,
+      cssFiles,
       elapsedMs: Math.max(0, now() - t0),
     },
   };

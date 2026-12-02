@@ -443,6 +443,14 @@ const URL_ERROR_OVERRIDES: Partial<Record<PresentErrorCode, string>> = {
 };
 export const liveErrorMessage = (code: PresentErrorCode): string => URL_ERROR_OVERRIDES[code] ?? presentErrorMessage(code);
 
+/** 全画面の前後（0.57.3）: 出せる案の並び list の中で cur から dir へ 1 つ動く（端は反対側へ回る）。list が空・cur が無ければ先頭 */
+export function cycleIndex<T>(list: readonly T[], cur: T | null, dir: 1 | -1): T | null {
+  if (list.length === 0) return null;
+  const at = cur === null ? -1 : list.indexOf(cur);
+  if (at < 0) return list[0];
+  return list[(at + dir + list.length) % list.length];
+}
+
 export const LIVE_TEXT = {
   introTitle: '今のページから、その場で3つのデザイン案を',
   introLead: 'URLを入れて10の質問に答えるだけ。AIが要件を整理し、デザインAIが3つの案をつくります。',

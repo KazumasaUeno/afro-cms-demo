@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 const req = createRequire(import.meta.url);
 const libDir = process.env.PRESENT_TEST_LIB_DIR ? resolve(process.env.PRESENT_TEST_LIB_DIR) : join(fileURLToPath(new URL('../../functions/lib', import.meta.url)));
 const { snapshotSite, createSiteFetcher, decodeHtml } = req(join(libDir, 'present/site.js'));
-const { sanitizeBeforeHtml, stylesheetHrefs, cleanCss, injectCspMeta, PRESENT_BEFORE_CSP, beforeImageUrls, inlineBeforeImages, BEFORE_IMAGE_LIMITS } = req(join(libDir, 'present/sanitize.js'));
+const { sanitizeBeforeHtml, stylesheetHrefs, cleanCss, cssImportUrls, injectCspMeta, PRESENT_BEFORE_CSP, beforeImageUrls, inlineBeforeImages, remoteRefCount, BEFORE_IMAGE_LIMITS, BEFORE_UNHIDE_CSS } = req(join(libDir, 'present/sanitize.js'));
 const { PRESENT_TIMEOUTS, PRESENT_SIZE_LIMITS } = req(join(libDir, 'ai/shared/presentContract.js'));
 
 const PUB4 = '93.184.216.34';
@@ -46,19 +46,20 @@ const hang = () => () => { /* 応答しない */ };
 const headOf = (h) => /<head\b[^>]*>([\s\S]*?)<\/head>/i.exec(h)?.[1] ?? '';
 
 // ---------- 正常 ----------
-test('ok: outline（redact 済み）・同じホストの CSS を取り込み・script を消し・CSP meta を head の先頭へ', async () => {
+test('ok: outline（redact 済み）・CSS を取り込み（@import は 1 段）・script を消し・CSP meta を head の先頭へ', async () => {
   routes.set('ok.example/', html(`<!doctype html><html><head><title>求人 | 例</title>
     <link rel="stylesheet" href="/a.css"><link rel="stylesheet" href="http://ok.example/sub/b.css">
     <script>alert(1)</script></head><body><nav><a href="/jobs">求人</a></nav><h1>はたらく</h1>
     <p>連絡は info@example.com まで</p><img src="/img/top.png" onerror="alert(2)"></body></html>`));
   routes.set('ok.example/a.css', css('@import url(/imp.css); body{color:red}'));
   routes.set('ok.example/sub/b.css', css('.h{background:url(bg.png)}'));
-  routes.set('ok.example/imp.css', css('x{}'));
+  routes.set('ok.example/imp.css', css('@import url(/deep.css); x{}'));
+  routes.set('ok.example/deep.css', css('.deep{}'));
   const r = await snapshotSite('http://ok.example/', deps());
   assert.equal(r.ok, true);
   const s = r.snapshot;
   assert.equal(s.finalHost, 'ok.example');
-  assert.equal(s.cssFiles, 2);
+  assert.equal(s.cssFiles, 3, 'a.css・b.css と a.css の @import（imp.css）');
   assert.equal(s.outline.title, '求人 | 例');
   assert.deepEqual(s.outline.headings, ['はたらく']);
   assert.deepEqual(s.outline.nav, ['求人']);
@@ -74,8 +75,11 @@ test('ok: outline（redact 済み）・同じホストの CSS を取り込み・
   assert.doesNotMatch(b, /top\.png|bg\.png/);
   assert.match(b, /<img>/, 'onerror と取れなかった外部の src は消える');
   assert.ok(headOf(b).startsWith(`<meta http-equiv="Content-Security-Policy" content="${PRESENT_BEFORE_CSP.replace(/'/g, "'")}">`), 'CSP meta が head の最初の子');
-  assert.equal(hit('ok.example/imp.css'), 0, '@import は追わない');
-  assert.doesNotMatch(b, /@import/i);
+  assert.equal(hit('ok.example/imp.css'), 1, '@import は 1 段だけ追う');
+  assert.equal(hit('ok.example/deep.css'), 0, '2 段目の @import は追わない');
+  assert.match(b, /<style> x\{\} body\{color:red\}<\/style>/, '@import の位置に中身を入れる');
+  assert.doesNotMatch(b, /@import|\.deep/i);
+  assert.equal(remoteRefCount(b), 0);
 });
 
 test('CSP: Before の CSP は計画 §7 の値（script-src なし・connect-src none・form-action none）', () => {
@@ -83,32 +87,50 @@ test('CSP: Before の CSP は計画 §7 の値（script-src なし・connect-src
   assert.doesNotMatch(PRESENT_BEFORE_CSP, /script-src/);
 });
 
-test('CSS: 同じホストの 7 本のうち 5 本だけを並行で取る', async () => {
+test('CSS: 17 本のうち 15 本（cssFiles）だけを並行で取り、取れなかった link は残さない', async () => {
   const counter = { now: 0, max: 0 };
-  const links = Array.from({ length: 7 }, (_, i) => `<link rel="stylesheet" href="/p${i}.css">`).join('');
+  const links = Array.from({ length: 17 }, (_, i) => `<link rel="stylesheet" href="/p${i}.css">`).join('');
   routes.set('par.example/', html(`<html><head>${links}</head><body>x</body></html>`));
-  for (let i = 0; i < 7; i++) routes.set(`par.example/p${i}.css`, css(`.c${i}{}`, 200, counter));
+  for (let i = 0; i < 17; i++) routes.set(`par.example/p${i}.css`, css(`.c${i}{}`, 200, counter));
   const t0 = Date.now();
   const r = await snapshotSite('http://par.example/', deps());
   const ms = Date.now() - t0;
   assert.equal(r.ok, true);
-  assert.equal(r.snapshot.cssFiles, PRESENT_SIZE_LIMITS.cssFiles);
-  assert.equal([0, 1, 2, 3, 4, 5, 6].reduce((n, i) => n + hit(`par.example/p${i}.css`), 0), 5);
-  assert.equal(hit('par.example/p5.css') + hit('par.example/p6.css'), 0);
-  assert.equal(counter.max, 5, '5 本が同時に取得中になる（並行）');
-  assert.ok(ms < 900, `並行なら 200ms 台（直列なら 1,000ms 超）: ${ms}ms`);
+  assert.equal(PRESENT_SIZE_LIMITS.cssFiles, 15);
+  assert.equal(r.snapshot.cssFiles, 15);
+  assert.equal(Array.from({ length: 17 }, (_, i) => hit(`par.example/p${i}.css`)).reduce((n, x) => n + x, 0), 15);
+  assert.equal(hit('par.example/p15.css') + hit('par.example/p16.css'), 0);
+  assert.equal(counter.max, 15, '15 本が同時に取得中になる（並行）');
+  assert.ok(ms < 1_500, `並行なら 200ms 台（直列なら 3,000ms 超）: ${ms}ms`);
+  assert.doesNotMatch(r.snapshot.beforeHtml, /<link|p15\.css|p16\.css/);
 });
 
-test('CSS: 別ホストの CSS は取らない（https なら link のまま残し、http は消す）', async () => {
-  routes.set('cross.example/', html('<html><head><link rel="stylesheet" href="http://other.example/x.css"><link rel="stylesheet" href="https://cdn.example/a.css"></head><body>x</body></html>'));
-  routes.set('other.example/x.css', css('x{}'));
+test('CSS: 合計 cssTotalBytes（1.5 MB）を超える stylesheet は外す（入るものは後ろでも入る）', async () => {
+  assert.equal(PRESENT_SIZE_LIMITS.cssTotalBytes, 1.5 * 1024 * 1024);
+  const big = (k) => `.${k}{}` + 'a{}'.repeat(200 * 1024);
+  routes.set('cssbig.example/', html('<html><head><link rel="stylesheet" href="/1.css"><link rel="stylesheet" href="/2.css"><link rel="stylesheet" href="/3.css"><link rel="stylesheet" href="/4.css"></head><body>x</body></html>'));
+  for (const k of ['1', '2', '3']) routes.set(`cssbig.example/${k}.css`, css(big(`s${k}`)));
+  routes.set('cssbig.example/4.css', css('.s4{}'));
+  const r = await snapshotSite('http://cssbig.example/', deps());
+  const b = r.snapshot.beforeHtml;
+  assert.match(b, /\.s1\{\}/);
+  assert.match(b, /\.s2\{\}/);
+  assert.doesNotMatch(b, /\.s3\{\}/, '3 本目（合計 1.8 MB）は入らない');
+  assert.match(b, /\.s4\{\}/, '後ろの小さいものは入る');
+  assert.equal(r.snapshot.cssFiles, 3);
+  assert.doesNotMatch(b, /<link/);
+});
+
+test('CSS: 別ホストの CSS も同じ検査で取り込む（0.57.3）。取れなかったもの（https の失敗）は link ごと消す', async () => {
+  routes.set('cross.example/', html('<html><head><link rel="stylesheet" href="http://other.example/x.css" media="print"><link rel="stylesheet" href="https://cdn.example/a.css"></head><body>x</body></html>'));
+  routes.set('other.example/x.css', css('.other{}'));
   const r = await snapshotSite('http://cross.example/', deps());
   assert.equal(r.ok, true);
-  assert.equal(r.snapshot.cssFiles, 0);
-  assert.equal(hit('other.example/x.css'), 0);
-  assert.equal(hit('cdn.example/a.css'), 0);
-  assert.match(r.snapshot.beforeHtml, /<link rel="stylesheet" href="https:\/\/cdn\.example\/a\.css">/);
-  assert.doesNotMatch(r.snapshot.beforeHtml, /other\.example/);
+  assert.equal(r.snapshot.cssFiles, 1);
+  assert.equal(hit('other.example/x.css'), 1);
+  assert.match(r.snapshot.beforeHtml, /<style media="print">\.other\{\}<\/style>/, 'link の media を引き継ぐ');
+  assert.doesNotMatch(r.snapshot.beforeHtml, /<link|cdn\.example|other\.example/);
+  assert.equal(remoteRefCount(r.snapshot.beforeHtml), 0);
 });
 
 test('CSS: 同じホスト名でもポート違い・認証情報つきの CSS は取らない（最初の URL も parseSiteUrl、host はポート込みで比べる。SEC-LOW1）', async () => {
@@ -125,18 +147,20 @@ test('CSS: 同じホスト名でもポート違い・認証情報つきの CSS �
   assert.doesNotMatch(r.snapshot.beforeHtml, /\.port|\.cred/);
 });
 
-test('CSS: 別ホストへのリダイレクトは追わずに捨てる（同じホストへのリダイレクトは追う）', async () => {
+test('CSS: リダイレクトは毎回検査して追う（別ホストも可・0.57.3）。@import の相対 URL はリダイレクト後の URL で解決', async () => {
   routes.set('cr.example/', html('<html><head><link rel="stylesheet" href="/r.css"><link rel="stylesheet" href="/same.css"></head><body>x</body></html>'));
-  routes.set('cr.example/r.css', redirect('http://other2.example/y.css'));
-  routes.set('other2.example/y.css', css('.evil{}'));
+  routes.set('cr.example/r.css', redirect('http://other2.example/sub/y.css'));
+  routes.set('other2.example/sub/y.css', css('@import "z.css"; .other2{}'));
+  routes.set('other2.example/sub/z.css', css('.z{}'));
   routes.set('cr.example/same.css', redirect('/real.css'));
   routes.set('cr.example/real.css', css('.real{}'));
   const r = await snapshotSite('http://cr.example/', deps());
   assert.equal(r.ok, true);
-  assert.equal(hit('other2.example/y.css'), 0);
-  assert.equal(r.snapshot.cssFiles, 1);
+  assert.equal(hit('other2.example/sub/y.css'), 1);
+  assert.equal(hit('other2.example/sub/z.css'), 1);
+  assert.equal(r.snapshot.cssFiles, 3);
   assert.match(r.snapshot.beforeHtml, /\.real\{\}/);
-  assert.doesNotMatch(r.snapshot.beforeHtml, /\.evil/);
+  assert.match(r.snapshot.beforeHtml, /\.z\{\} \.other2\{\}/);
 });
 
 test('CSS: text/css 以外・私設へのリダイレクトは捨てる（ページは成功のまま）', async () => {
@@ -206,8 +230,10 @@ test('拒否: 2 MB を超える → url-too-large', async () => {
 test('拒否: 404 → url-unreachable', async () => {
   assert.equal((await snapshotSite('http://none.example/missing', deps())).code, 'url-unreachable');
 });
-test('Before: 安全化後 1.5 MB を超えたら beforeHtml は null（outline は返す）', async () => {
-  routes.set('fat.example/', html(`<html><head><title>大きい</title></head><body><p>${'あ'.repeat(560_000)}</p></body></html>`));
+test('Before: 安全化後 4 MB（beforeTotalBytes）を超えたら beforeHtml は null（outline は返す）', async () => {
+  assert.equal(PRESENT_SIZE_LIMITS.beforeTotalBytes, 4 * 1024 * 1024);
+  // 属性の " は安全化で &quot;（6 バイト）になる: 1.9 MB のページ → 約 11 MB
+  routes.set('fat.example/', html(`<html><head><title>大きい</title></head><body><p title='${'"'.repeat(1_900_000)}'>x</p></body></html>`));
   const r = await snapshotSite('http://fat.example/', deps());
   assert.equal(r.ok, true);
   assert.equal(r.snapshot.beforeHtml, null);
@@ -242,41 +268,67 @@ test('画像: <img>・<style> と style 属性の url() を取得して data: �
   assert.ok(r.snapshot.bytes >= 40 + 50 + jpegBytes.length + webpBytes.length);
 });
 
-test('画像: 先頭のバイトが PNG/JPEG/WebP でなければ（SVG・GIF・偽の image/png）消す・404 も消す', async () => {
-  routes.set('bad.pic.example/', html(`<html><body><img src="/s.svg" alt="s"><img src="/g.gif" alt="g"><img src="/fake.png" alt="f"><img src="/none.png" alt="n"><img src="/ok.png" alt="o"></body></html>`));
-  routes.set('bad.pic.example/s.svg', img('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>', 'image/svg+xml'));
+test('画像: SVG は sharp で PNG にして入れる（生の SVG は入れない）。GIF・偽の image/png・壊れた SVG・404 は消す', async () => {
+  routes.set('bad.pic.example/', html(`<html><body><img src="/s.svg" alt="s"><img src="/g.gif" alt="g"><img src="/fake.png" alt="f"><img src="/none.png" alt="n"><img src="/ok.png" alt="o"><img src="/broken.svg" alt="b"></body></html>`));
+  routes.set('bad.pic.example/s.svg', img('<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20" onload="alert(1)"><rect width="40" height="20" fill="#06c"/><image href="http://lan.pic.example/x.png" width="10" height="10"/></svg>', 'image/svg+xml'));
   routes.set('bad.pic.example/g.gif', img(Buffer.from('GIF89a\x01\x00\x01\x00'), 'image/gif'));
   routes.set('bad.pic.example/fake.png', img('<html>not an image</html>', 'image/png'));
   routes.set('bad.pic.example/ok.png', img(pngBytes()));
+  routes.set('bad.pic.example/broken.svg', img('<svg xmlns="http://www.w3.org/2000/svg"><rect', 'image/svg+xml'));
   const b = (await snapshotSite('http://bad.pic.example/', deps())).snapshot.beforeHtml;
-  for (const a of ['s', 'g', 'f', 'n']) assert.match(b, new RegExp(`<img alt="${a}">`), a);
+  for (const a of ['g', 'f', 'n', 'b']) assert.match(b, new RegExp(`<img alt="${a}">`), a);
   assert.match(b, /<img src="data:image\/png;base64,[^"]+" alt="o">/);
-  assert.equal(dataUrlsIn(b).length, 1);
-  assert.doesNotMatch(b, /svg\+xml|image\/gif/);
+  const svgPng = /<img src="data:image\/png;base64,([^"]+)" alt="s">/.exec(b);
+  assert.ok(svgPng, 'SVG は PNG の data: になる');
+  const png = Buffer.from(svgPng[1], 'base64');
+  assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+  assert.equal(png.readUInt32BE(16), 80, 'density 144 で幅 2 倍（40 → 80）');
+  assert.equal(dataUrlsIn(b).length, 2);
+  assert.equal(hit('lan.pic.example/x.png'), 0, 'SVG の中の外部参照は読まない');
+  assert.doesNotMatch(b, /svg\+xml|image\/gif|onload/);
 });
 
-test('画像: 最大 10 枚だけ取る（<img> を文書の順に先）・1 枚 300 KB を超えるものは消す', async () => {
-  const tags = Array.from({ length: 12 }, (_, i) => `<img src="/i${i}.png" alt="${i}">`).join('');
-  routes.set('many.pic.example/', html(`<html><body><img src="/big.png" alt="big">${tags}</body></html>`));
+test('画像: SVG の PNG 化は差し替えられる（例外・PNG 以外を返したら消す）', async () => {
+  routes.set('rast.example/', html('<html><body><img src="/a.svg" alt="a"><img src="/b.svg" alt="b"></body></html>'));
+  routes.set('rast.example/a.svg', img('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>', 'image/svg+xml'));
+  routes.set('rast.example/b.svg', img('<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"/>', 'image/svg+xml'));
+  const rasterizeSvg = async (svg) => {
+    if (Buffer.from(svg).toString().includes('width="1"')) throw new Error('boom');
+    return Buffer.from('<svg/>');
+  };
+  const b = (await snapshotSite('http://rast.example/', deps(undefined, { rasterizeSvg }))).snapshot.beforeHtml;
+  assert.match(b, /<img alt="a">/);
+  assert.match(b, /<img alt="b">/);
+  assert.equal(remoteRefCount(b), 0);
+});
+
+test('画像: 最大 20 枚だけ取る（ロゴ・<header> の中を先に、あとは文書の順）・1 枚 300 KB を超えるものは消す', async () => {
+  const tags = Array.from({ length: 22 }, (_, i) => `<img src="/i${i}.png" alt="${i}">`).join('');
+  routes.set('many.pic.example/', html(`<html><body><img src="/big.png" alt="big">${tags}<header><img src="/h.png" alt="h"></header><footer><img src="/z/site-logo.png" alt="logo"></footer></body></html>`));
   routes.set('many.pic.example/big.png', img(pngBytes(BEFORE_IMAGE_LIMITS.maxBytes + 1)));
-  for (let i = 0; i < 12; i++) routes.set(`many.pic.example/i${i}.png`, img(pngBytes(16, i)));
+  routes.set('many.pic.example/h.png', img(pngBytes(16, 99)));
+  routes.set('many.pic.example/z/site-logo.png', img(pngBytes(16, 98)));
+  for (let i = 0; i < 22; i++) routes.set(`many.pic.example/i${i}.png`, img(pngBytes(16, i)));
   const b = (await snapshotSite('http://many.pic.example/', deps())).snapshot.beforeHtml;
-  assert.deepEqual([BEFORE_IMAGE_LIMITS.maxImages, BEFORE_IMAGE_LIMITS.maxBytes, BEFORE_IMAGE_LIMITS.totalBytes], [10, 300 * 1024, 2 * 1024 * 1024]);
+  assert.deepEqual([BEFORE_IMAGE_LIMITS.maxImages, BEFORE_IMAGE_LIMITS.maxBytes, BEFORE_IMAGE_LIMITS.cssMaxBytes, BEFORE_IMAGE_LIMITS.totalBytes], [20, 300 * 1024, 150 * 1024, 4 * 1024 * 1024]);
+  assert.match(b, /<img src="data:image\/png;base64,[^"]+" alt="logo">/, 'ロゴは最後にあっても取る');
+  assert.match(b, /<img src="data:image\/png;base64,[^"]+" alt="h">/, '<header> の中は先に取る');
   assert.equal(hit('many.pic.example/big.png'), 1);
   assert.match(b, /<img alt="big">/, '300 KB 超は消す');
-  for (let i = 0; i < 9; i++) assert.equal(hit(`many.pic.example/i${i}.png`), 1, `i${i}`);
-  for (const i of [9, 10, 11]) {
-    assert.equal(hit(`many.pic.example/i${i}.png`), 0, `11 枚目以降（i${i}）は取らない`);
+  for (let i = 0; i < 17; i++) assert.equal(hit(`many.pic.example/i${i}.png`), 1, `i${i}`);
+  for (const i of [17, 18, 19, 20, 21]) {
+    assert.equal(hit(`many.pic.example/i${i}.png`), 0, `21 枚目以降（i${i}）は取らない`);
     assert.match(b, new RegExp(`<img alt="${i}">`));
   }
-  assert.equal(dataUrlsIn(b).length, 9);
+  assert.equal(dataUrlsIn(b).length, 19);
+  assert.equal(remoteRefCount(b), 0);
 });
 
-test('画像: 合計 2 MB まで・Before 全体が 1.5 MB を超えるなら後ろの画像から外す（画像を外せば収まるなら null にしない）', async () => {
+test('画像: 合計 4 MB まで・Before 全体が 4 MB を超えるなら後ろの画像から外す（画像を外せば収まるなら null にしない）', async () => {
   const n = 290 * 1024;
-  const tags = Array.from({ length: 8 }, (_, i) => `<img src="/h${i}.png" alt="${i}">`).join('');
+  const tags = Array.from({ length: 16 }, (_, i) => `<img src="/h${i}.png" alt="${i}">`).join('');
   routes.set('heavy.pic.example/', html(`<html><head><title>重い</title></head><body>${tags}</body></html>`));
-  for (let i = 0; i < 8; i++) routes.set(`heavy.pic.example/h${i}.png`, img(pngBytes(n, i + 1)));
+  for (let i = 0; i < 16; i++) routes.set(`heavy.pic.example/h${i}.png`, img(pngBytes(n, i + 1)));
   const r = await snapshotSite('http://heavy.pic.example/', deps());
   const b = r.snapshot.beforeHtml;
   assert.notEqual(b, null);
@@ -284,7 +336,7 @@ test('画像: 合計 2 MB まで・Before 全体が 1.5 MB を超えるなら後
   const per = Math.ceil(n / 3) * 4;
   const expected = Math.floor((PRESENT_SIZE_LIMITS.beforeTotalBytes - 2_000) / per);
   assert.equal(dataUrlsIn(b).length, expected, '収まる枚数だけ残す');
-  for (let i = 0; i < 8; i++) assert.equal(new RegExp(`<img src="data:[^"]+" alt="${i}">`).test(b), i < expected, `先頭から残す（${i}）`);
+  for (let i = 0; i < 16; i++) assert.equal(new RegExp(`<img src="data:[^"]+" alt="${i}">`).test(b), i < expected, `先頭から残す（${i}）`);
   assert.ok(expected * n <= BEFORE_IMAGE_LIMITS.totalBytes);
 });
 
@@ -333,6 +385,72 @@ test('画像（純粋関数）: beforeImageUrls は <img> を先・CSS を後・
   assert.doesNotMatch(out, /p\.png|x\.example|t\.png|c\.png|b\.png/);
   assert.match(out, /<a href="https:\/\/site\.example\/">/, 'リンクは消さない');
   assert.ok(out.includes(`<meta http-equiv="Content-Security-Policy"`), 'CSP meta は残る');
+});
+
+// ---------- 自己完結の Before（0.57.3。aigran-recruit.net を模した形） ----------
+test('aigran 型: CSS 7 本 + 別ホスト 1 本 + @import・<style> の @import・隠れた body・別ホストの SVG ロゴ → 外部の参照が 0 で、ルートを見せる上書きが最後', async () => {
+  const links = Array.from({ length: 7 }, (_, i) => `<link rel="stylesheet" type="text/css" href="/jobfind-pc/css/c${i}.css?2026">`).join('\n');
+  routes.set('aig.example/jobfind-pc/', html(`<!doctype html><html><head><title>求人</title>${links}
+    <link rel="stylesheet" href="http://cdn.aig.example/x.css">
+    <style title="speedup">@import url("/jobfind-pc/css/inline-imp.css"); body:not(.fadein){height:auto} body::before{content:"";position:absolute;inset:0;background:#fff;z-index:1000000} body.fadein::before{content:none}</style>
+    </head><body id="pagetop"><div id="container"><header class="l-header"><a href="/"><img src="http://cdn.aig.example/logo.svg" alt="ロゴ"></a></header>
+    <main><h1 class="kv">保育士募集</h1><img src="/p.png" alt="写真"></main></div>
+    <div class="modal" style="visibility:hidden">m</div></body></html>`));
+  for (let i = 0; i < 7; i++) {
+    const body = i === 0 ? '@import url("../original/orig.css"); .c0{}' : i === 1 ? '@font-face{font-family:x;src:url(f.woff2) format("woff2"),url("f.ttf")} .c1{font-family:x;background:url(bg-small.png)}' : i === 2 ? '.l-header{opacity:0} .hero{background-image:url(/jobfind-pc/bg-big.jpg)} body{opacity:0}' : `.c${i}{}`;
+    routes.set(`aig.example/jobfind-pc/css/c${i}.css?2026`, css(body));
+  }
+  routes.set('aig.example/jobfind-pc/original/orig.css', css('.orig{color:#123}'));
+  routes.set('aig.example/jobfind-pc/css/inline-imp.css', css('.inlineimp{}'));
+  routes.set('cdn.aig.example/x.css', css('.cdn{}'));
+  routes.set('cdn.aig.example/logo.svg', img('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 170 40" width="170" height="40"><rect width="170" height="40" fill="#168cd6"/></svg>', 'image/svg+xml'));
+  routes.set('aig.example/jobfind-pc/css/bg-small.png', img(pngBytes(1000, 7)));
+  routes.set('aig.example/jobfind-pc/bg-big.jpg', img(Buffer.concat([jpegBytes, Buffer.alloc(BEFORE_IMAGE_LIMITS.cssMaxBytes)]), 'image/jpeg'));
+  routes.set('aig.example/p.png', img(pngBytes(64, 3)));
+  const r = await snapshotSite('http://aig.example/jobfind-pc/', deps());
+  assert.equal(r.ok, true);
+  const b = r.snapshot.beforeHtml;
+  assert.equal(r.snapshot.cssFiles, 10, '7 本 + 別ホスト 1 本 + @import 1 本 + <style> の @import 1 本');
+  for (const sel of ['.c0', '.c1', '.c3', '.c6', '.orig', '.inlineimp', '.cdn']) assert.ok(b.includes(sel + '{'), sel);
+  assert.equal(remoteRefCount(b), 0, '外部の参照が残らない');
+  assert.doesNotMatch(b, /<link|@import|@font-face|\.woff2|\.ttf|https?:\/\/[^"\s]*\.(css|svg|png|jpg)/i);
+  assert.match(b, /<img src="data:image\/png;base64,[^"]+" alt="ロゴ">/, '別ホストの SVG ロゴを PNG で入れる');
+  assert.match(b, /<img src="data:image\/png;base64,[^"]+" alt="写真">/);
+  assert.match(b, /url\("data:image\/png;base64,/, '150 KB 以下の背景は data:');
+  assert.match(b, /\.hero\{background-image:url\(\)\}/, '150 KB を超える背景は消す');
+  assert.equal(hit('aig.example/jobfind-pc/css/f.woff2') + hit('aig.example/jobfind-pc/css/f.ttf'), 0, 'フォントは取りに行かない');
+  assert.ok(b.endsWith(`<style>${BEFORE_UNHIDE_CSS}</style>`), 'ルートを見せる上書きが最後');
+  assert.match(BEFORE_UNHIDE_CSS, /html,body[^{]*\{opacity:1!important;visibility:visible!important\}/);
+  assert.match(BEFORE_UNHIDE_CSS, /body::before,body::after\{content:none!important\}/);
+  assert.match(BEFORE_UNHIDE_CSS, /header,main[^{]*\{opacity:1!important\}/);
+  assert.doesNotMatch(BEFORE_UNHIDE_CSS, /modal|menu|drawer|nav|dialog|body>\*/i, 'モーダル・メニュー・ドロワーは見せない');
+  assert.match(b, /<div class="modal" style="visibility:hidden">/, 'モーダルの隠しはそのまま');
+  assert.ok(headOf(b).startsWith('<meta http-equiv="Content-Security-Policy"'));
+});
+
+test('cleanCss / cssImportUrls: @import は imports にあるものだけ中身にする（media は @media で包む・危険な media は捨てる・中身は再処理しない）', () => {
+  const b = new URL('https://site.example/css/main.css');
+  assert.deepEqual(cssImportUrls('/* @import "c.css"; */ @import url(a.css) screen; @import "/b.css"; @import url(javascript:x);', b), ['https://site.example/css/a.css', 'https://site.example/b.css']);
+  const imports = new Map([['https://site.example/css/a.css', '.a{}'], ['https://site.example/b.css', '.b{}'], ['https://site.example/css/e.css', '.e{}']]);
+  const out = cleanCss('@import url(a.css) screen and (max-width: 600px); @import "/b.css"; @import "e.css" all}</style><script>; @import "missing.css"; .m{}', b, imports);
+  assert.match(out, /^@media screen and \(max-width: 600px\)\{\.a\{\}\} \.b\{\}/);
+  assert.doesNotMatch(out, /\.e\{\}|missing|@import|<\/style/);
+  assert.match(out, /\.m\{\}$/);
+  assert.equal(cleanCss('@import "a.css"; .x{}', b), ' .x{}', 'imports が無ければ従来どおり消す');
+});
+
+test('sanitize: selfContained でなければ https の link は残す（Stitch の HTML）・selfContained なら消して上書きを足す', () => {
+  const src = '<head><link rel="stylesheet" href="https://fonts.example/a.css"></head><body>x</body>';
+  assert.match(S(src), /<link rel="stylesheet" href="https:\/\/fonts\.example\/a\.css">/);
+  assert.doesNotMatch(S(src), /opacity:1!important/);
+  const sc = sanitizeBeforeHtml(src, { baseUrl: base, selfContained: true });
+  assert.doesNotMatch(sc, /<link/);
+  assert.ok(sc.endsWith(`<style>${BEFORE_UNHIDE_CSS}</style>`));
+});
+
+test('remoteRefCount: src・srcset・link の href・style の url()・<style> の url() と @import を数え、a の href・data: は数えない', () => {
+  assert.equal(remoteRefCount('<a href="https://x.example/">a</a><img src="data:image/png;base64,AA"><style>.a{background:url("data:image/png;base64,AA")}</style>'), 0);
+  assert.equal(remoteRefCount('<img src="https://x/a.png"><img srcset="//x/b.png 2x"><link rel="stylesheet" href="https://x/c.css"><div style="background:url(&quot;https://x/d.png&quot;)"></div><style>@import "e.css"; .a{background:url(https://x/f.png)}</style><video poster="http://x/p.png"></video>'), 7);
 });
 
 test('文字コード: Shift_JIS のページを読める（Content-Type の charset）', async () => {

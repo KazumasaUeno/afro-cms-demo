@@ -1,5 +1,5 @@
 import { Box, Button, ButtonBase, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, InputAdornment, Stack, TextField, Typography } from '@mui/material';
-import { ArrowRight, Check, Download, Globe, RefreshCw, Sparkles, Trash2, Upload, X, ZoomIn } from 'lucide-react';
+import { ArrowRight, Check, Download, Globe, Maximize2, RefreshCw, Sparkles, Trash2, Upload, X, ZoomIn } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { AiBadge, StatusPill, Surface } from '@/components/ui';
 import { ChipSelect } from '@/features/requirements/AnswerInput';
@@ -9,10 +9,11 @@ import {
   type PresentAnswers, type PresentCostView, type PresentErrorCode, type PresentQuestion, type PresentVariantDoc, type PresentVariantIndex,
 } from '@/shared/ai/presentContract';
 import { SlideFrame } from '../PresentPage';
+import { FullView } from './FullView';
 import { LiveFrame } from './LiveFrame';
 import type { PresentRunView } from './presentPort';
 import {
-  LIVE_TEXT, RUN_STATE_LABEL, liveErrorMessage, choiceLabels, missingRequired, questionsOf, setChoices, setFreeText,
+  LIVE_TEXT, RUN_STATE_LABEL, cycleIndex, liveErrorMessage, choiceLabels, missingRequired, questionsOf, setChoices, setFreeText,
   type ProgressRow, type VariantSummary,
 } from './presentLiveModel';
 
@@ -87,7 +88,7 @@ export function UrlStep({ busy, disabled, error, onSubmit }: { busy: boolean; di
 }
 
 /** 今のページ（Before）。HTML（画像はサーバーが data: に埋め込み済み）が無ければ outline のカード */
-function BeforeView({ run, beforeHtml, height }: { run: PresentRunView; beforeHtml: string | null; height: number | Record<string, number> }) {
+function BeforeView({ run, beforeHtml, height }: { run: PresentRunView; beforeHtml: string | null; height: number | string | Record<string, number> }) {
   if (beforeHtml) return <Box sx={{ height, borderRadius: 3, overflow: 'hidden', border: `1px solid ${c.border}` }}><LiveFrame html={beforeHtml} title="現在のページ" /></Box>;
   const o = run.outline;
   return (
@@ -230,6 +231,9 @@ export function DesignsStep({ variants, directions, shots, chosen, summary, canR
 }) {
   const [open, setOpen] = useState<PresentVariantIndex | null>(null);
   const openShot = open === null ? null : shots[open] ?? null;
+  // 全画面で前後に動けるのは画像のある案だけ
+  const viewable = summary.ready.filter((i) => !!shots[i]);
+  const step = viewable.length > 1 ? (dir: 1 | -1) => setOpen((cur) => cycleIndex(viewable, cur, dir)) : null;
   return (
     <SlideFrame eyebrow="④ デザイン案" title="要件から、3つのデザイン案" lead="レイアウト・書体・構成まで異なる3案。AIチェックの結果も並べています（クリックで選択）。">
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3, 1fr)' }, gap: 2.5 }}>
@@ -263,11 +267,9 @@ export function DesignsStep({ variants, directions, shots, chosen, summary, canR
         {summary.partial && <Button variant="outlined" startIcon={<RefreshCw size={16} />} onClick={onRetryVariants} disabled={!canRetry}>残りを作り直す</Button>}
         <Button variant="contained" size="large" endIcon={<ArrowRight size={18} />} onClick={onCompare} disabled={chosen === null || !summary.ready.includes(chosen)}>Before/Afterで比べる</Button>
       </Stack>
-      <Dialog open={!!openShot} onClose={() => setOpen(null)} fullWidth maxWidth="lg" aria-labelledby="live-shot-title">
-        <DialogTitle id="live-shot-title">案{(open ?? 0) + 1}</DialogTitle>
-        <DialogContent sx={{ height: { xs: '70vh', md: '76vh' }, p: 0 }}>{openShot && <ShotView v={variants.find((x) => x.index === open)} shot={openShot} title={`案${(open ?? 0) + 1}`} />}</DialogContent>
-        <DialogActions><Button onClick={() => setOpen(null)}>閉じる</Button></DialogActions>
-      </Dialog>
+      <FullView open={!!openShot} title={`案${(open ?? 0) + 1}${open !== null && directions[open] ? `：${directions[open]}` : ''}`} onClose={() => setOpen(null)} onPrev={step && (() => step(-1))} onNext={step && (() => step(1))}>
+        {openShot && <ShotView key={open} v={variants.find((x) => x.index === open)} shot={openShot} title={`案${(open ?? 0) + 1}`} />}
+      </FullView>
     </SlideFrame>
   );
 }
@@ -293,6 +295,14 @@ export function BeforeAfterStep({ run, beforeHtml, variants, shots, chosen, read
 }) {
   const v = variants.find((x) => x.index === chosen);
   const h = { xs: 360, md: 520 };
+  // 全画面（0.57.3）: 'before' か案の番号。After は前後の案へ動ける（選んでいる案は変えない）
+  const [full, setFull] = useState<'before' | PresentVariantIndex | null>(null);
+  const viewable = ready.filter((i) => !!shots[i]);
+  const fullShot = typeof full === 'number' ? shots[full] ?? null : null;
+  const step = typeof full === 'number' && viewable.length > 1 ? (dir: 1 | -1) => setFull((cur) => (typeof cur === 'number' ? cycleIndex(viewable, cur, dir) : cur)) : null;
+  const fullBtn = (label: string, onClick: () => void, disabled = false) => (
+    <Button size="small" variant="outlined" startIcon={<Maximize2 size={14} />} onClick={onClick} disabled={disabled} aria-label={label}>全画面</Button>
+  );
   return (
     <SlideFrame eyebrow="ビフォーアフター" title="今のページと、新しいデザインを並べて">
       <Box sx={{ mb: 2 }}>
@@ -301,11 +311,17 @@ export function BeforeAfterStep({ run, beforeHtml, variants, shots, chosen, read
       </Box>
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2.5 }}>
         <Box sx={{ p: 2.5, borderRadius: 4, bgcolor: c.bgSubtle, border: `1px solid ${c.border}` }}>
-          <StatusPill tone="neutral">Before：現在のページ</StatusPill>
+          <Stack direction="row" justifyContent="space-between" alignItems="center">
+            <StatusPill tone="neutral">Before：現在のページ</StatusPill>
+            {fullBtn('今のページを全画面で見る', () => setFull('before'))}
+          </Stack>
           <Box sx={{ mt: 2 }}><BeforeView run={run} beforeHtml={beforeHtml} height={h} /></Box>
         </Box>
         <Box sx={{ p: 2.5, borderRadius: 4, bgcolor: '#fff', border: `1px solid ${c.primary}` }}>
-          <StatusPill tone="primary">After：{chosen === null ? '案' : `案${chosen + 1}`}</StatusPill>
+          <Stack direction="row" justifyContent="space-between" alignItems="center">
+            <StatusPill tone="primary">After：{chosen === null ? '案' : `案${chosen + 1}`}</StatusPill>
+            {fullBtn('新しいデザインを全画面で見る', () => setFull(chosen), chosen === null || !shots[chosen])}
+          </Stack>
           <Box sx={{ mt: 2, height: h, borderRadius: 3, overflow: 'hidden', border: `1px solid ${c.border}` }}>
             <ShotView v={v} shot={chosen === null ? null : shots[chosen] ?? null} title={chosen === null ? 'After' : `案${chosen + 1}`} />
           </Box>
@@ -315,6 +331,11 @@ export function BeforeAfterStep({ run, beforeHtml, variants, shots, chosen, read
         <Button variant="outlined" onClick={onBack}>3案に戻る</Button>
         <Button variant="contained" size="large" endIcon={<ArrowRight size={18} />} onClick={onNext}>PDFにまとめる</Button>
       </Stack>
+      <FullView open={full === 'before' || !!fullShot} title={full === 'before' ? `Before：現在のページ${run.targetHost ? `（${run.targetHost}）` : ''}` : `After：案${(typeof full === 'number' ? full : 0) + 1}`}
+        onClose={() => setFull(null)} onPrev={step && (() => step(-1))} onNext={step && (() => step(1))}>
+        {full === 'before' && <BeforeView run={run} beforeHtml={beforeHtml} height="100%" />}
+        {typeof full === 'number' && fullShot && <ShotView key={full} v={variants.find((x) => x.index === full)} shot={fullShot} title={`案${full + 1}`} />}
+      </FullView>
     </SlideFrame>
   );
 }

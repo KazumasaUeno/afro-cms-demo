@@ -4,8 +4,9 @@
  * - 消す（中身ごと）: コメント・script（全部）・iframe / frame / frameset / object / applet / noembed / portal
  * - 消す（タグだけ）: embed / param / base / meta http-equiv（refresh・既存 CSP を含む）/ stylesheet 以外の link / https 以外の stylesheet link。noscript はタグだけ外して中身を残す
  * - 属性: on* / srcdoc / formaction / ping を消す。URL の属性はページの URL で絶対化し、http(s)・#・（a の）mailto/tel・（画像の）data:image 以外は消す
- * - CSS（style 要素・style 属性・取り込んだ CSS）: `@import` を消す（追わない）・expression / behavior / -moz-binding を消す・url() を絶対化（javascript: 等は空に）
- * - 同じホストから取った CSS（site.ts）は、その link を <style> に置き換える（url() は CSS 自身の URL で絶対化済み）
+ * - CSS（style 要素・style 属性・取り込んだ CSS）: `@import` は消す（site.ts が取った 1 段目だけ opts.imports から中身に置き換える）・expression / behavior / -moz-binding を消す・url() を絶対化（javascript: 等は空に）
+ * - site.ts が取った CSS は、その link を <style>（link の media を引き継ぐ）に置き換える（url() は CSS 自身の URL で絶対化済み）
+ * - selfContained（Before だけ。0.57.3 §15 決定 C）: 取り込めなかった stylesheet の link は消し、ルートだけを見せる上書き（BEFORE_UNHIDE_CSS）を最後に足す
  * - CSP meta を <head> の最初の子として入れる（PRESENT_BEFORE_CSP）
  * ページの中身はログに出さない（この関数は何も記録しない）
  */
@@ -70,12 +71,54 @@ export function safeUrl(value: string, base: URL, kind: 'link' | 'image' | 'othe
   }
 }
 
-/** CSS の安全化: @import を消す（追わない）・危険な構文を消す・url() を base で絶対化 */
-export function cleanCss(css: string, base: URL): string {
+const IMPORT_RE = /^@import\s*(?:url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*?))\s*\)|"([^"]*)"|'([^']*)')\s*([^;]*)/i;
+/** media の値として通す文字（CSS・HTML の外へ抜けない） */
+const SAFE_MEDIA_RE = /^[a-z0-9\s,():.-]*$/i;
+
+/** @import の media（layer・supports は落とす）。だめなら null */
+function importMedia(rest: string): string | null {
+  const m = rest.replace(/\blayer(\([^)]*\))?/gi, '').replace(/\bsupports\([^)]*\)/gi, '').trim();
+  return SAFE_MEDIA_RE.test(m) ? m : null;
+}
+
+/** @import 1 件（"@import ...;"）→ 絶対 URL（http(s)）と media（だめなら null） */
+function parseImport(rule: string, base: URL): { url: string; media: string } | null {
+  const m = IMPORT_RE.exec(rule.trim());
+  if (!m) return null;
+  const raw = (m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5] ?? '').trim();
+  const url = raw === '' ? null : safeUrl(raw, base);
+  const media = importMedia(m[6] ?? '');
+  if (url === null || url.startsWith('#') || media === null) return null;
+  return { url, media };
+}
+
+/** CSS（コメントを除く）の @import の絶対 URL（http(s) だけ・文書の順・重複なし）。site.ts が 1 段目を取りに行く */
+export function cssImportUrls(css: string, base: URL): string[] {
+  const out = new Set<string>();
+  for (const m of css.replace(/\/\*[\s\S]*?(\*\/|$)/g, '').matchAll(/@import\b[^;]*;?/gi)) {
+    const imp = parseImport(m[0], base);
+    if (imp) out.add(imp.url);
+  }
+  return [...out];
+}
+
+/**
+ * CSS の安全化: @import を消す・危険な構文を消す・url() を base で絶対化。
+ * imports（絶対 URL → cleanCss 済みの本文）にある @import だけ、その位置に中身を入れる（media は @media で包む）。
+ * 中身は安全化済みなので再処理しない（入れるのは最後。1 段だけ: 中身の @import は中身の cleanCss で消えている）
+ */
+export function cleanCss(css: string, base: URL, imports?: ReadonlyMap<string, string>): string {
+  const inserted: string[] = [];
   return css
     .replace(/\u0000/g, '')
     .replace(/\/\*[\s\S]*?(\*\/|$)/g, '')
-    .replace(/@import\b[^;]*;?/gi, '')
+    .replace(/@import\b[^;]*;?/gi, (rule: string) => {
+      const imp = imports ? parseImport(rule, base) : null;
+      const body = imp ? imports?.get(imp.url) : undefined;
+      if (!imp || body === undefined) return '';
+      inserted.push(imp.media === '' || /^all$/i.test(imp.media) ? body : `@media ${imp.media}{${body}}`);
+      return `\u0000I${inserted.length - 1}\u0000`;
+    })
     // エスケープで綴った at-rule（@\69mport 等）は丸ごと消す
     .replace(/@\\[^;{]*;?/g, '')
     .replace(/expression\s*\(/gi, 'x(')
@@ -86,7 +129,8 @@ export function cleanCss(css: string, base: URL): string {
       return u === null ? 'url()' : `url("${u.replace(/["\\\n\r]/g, (ch) => `\\${ch.charCodeAt(0).toString(16)} `)}")`;
     })
     // <style> の中から抜け出さない
-    .replace(/<\//g, '<\\/');
+    .replace(/<\//g, '<\\/')
+    .replace(/\u0000I(\d+)\u0000/g, (_m, i: string) => inserted[Number(i)]);
 }
 
 /** srcset の各 URL を絶対化（だめな候補は捨てる） */
@@ -136,6 +180,29 @@ export interface SanitizeBeforeOptions {
   baseUrl: URL;
   /** 取り込んだ CSS（絶対 URL → cleanCss 済みの本文）。該当する link を <style> に置き換える */
   stylesheets?: ReadonlyMap<string, string>;
+  /** <style> 要素の @import の中身（絶対 URL → cleanCss 済みの本文。1 段だけ） */
+  imports?: ReadonlyMap<string, string>;
+  /** Before（site.ts）: 取り込めなかった stylesheet の link を消し、BEFORE_UNHIDE_CSS を最後に足す。Stitch の HTML では使わない */
+  selfContained?: boolean;
+}
+
+/**
+ * Before のルートだけを見せる上書き（0.57.3）。JS で「読み込み後に見せる」ページ（body の opacity:0、body::before の白い幕など）は
+ * script を消すと何も見えない。html / body と、よくある最上位の包み（body 直下の #container 等）だけ visibility も戻す。
+ * header / main は opacity だけ（親が隠れていれば見えないまま）。モーダル・メニュー・ドロワーは対象にしない
+ */
+export const BEFORE_UNHIDE_CSS =
+  'html,body,body>#container,body>#wrapper,body>#wrap,body>#page,body>#app,body>#root,body>#__next,body>.wrapper,body>.wrap,body>.container{opacity:1!important;visibility:visible!important}' +
+  'body::before,body::after{content:none!important}' +
+  'header,main,[role="banner"],[role="main"]{opacity:1!important}';
+
+/** <style> 要素の @import の絶対 URL（コメント・script を除いた後。文書の順・重複なし） */
+export function styleImportUrls(html: string, base: URL): string[] {
+  const out = new Set<string>();
+  for (const m of stripDangerousBlocks(html).matchAll(/<style\b[^>]*>([\s\S]*?)(<\/style\s*>|$)/gi)) {
+    for (const u of cssImportUrls(m[1], base)) out.add(u);
+  }
+  return [...out];
 }
 
 function rewriteTag(close: string, rawName: string, attrStr: string, selfClose: string, opts: SanitizeBeforeOptions): string {
@@ -149,9 +216,13 @@ function rewriteTag(close: string, rawName: string, attrStr: string, selfClose: 
     if (!relTokens(attrs).includes('stylesheet')) return '';
     const href = attrs.find((a) => a.name === 'href')?.value;
     const abs = href ? safeUrl(href, base) : null;
-    if (abs !== null && opts.stylesheets?.has(abs)) return `<style>${opts.stylesheets.get(abs)}</style>`;
-    // 取り込まなかった CSS は https の絶対 URL のときだけ残す（CSP の style-src https: と同じ）
-    if (abs === null || !abs.startsWith('https:')) return '';
+    if (abs !== null && opts.stylesheets?.has(abs)) {
+      const media = (attrs.find((a) => a.name === 'media')?.value ?? '').trim();
+      const keepMedia = media !== '' && !/^all$/i.test(media) && SAFE_MEDIA_RE.test(media);
+      return `<style${keepMedia ? ` media="${escAttr(media)}"` : ''}>${opts.stylesheets.get(abs)}</style>`;
+    }
+    // 取り込まなかった CSS: Before（selfContained）では消す。それ以外は https の絶対 URL のときだけ残す（CSP の style-src https: と同じ）
+    if (opts.selfContained || abs === null || !abs.startsWith('https:')) return '';
     return `<link rel="stylesheet" href="${escAttr(abs)}">`;
   }
   // 遅延読み込みの画像: src が無い・data: のとき data-src を src に昇格（見た目を近づけるだけ）
@@ -197,49 +268,69 @@ export function injectCspMeta(html: string, csp: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// Before の画像の埋め込み（PRESENT_LIVE_PLAN §15 決定 C）
-// live の画面は meta CSP（img-src 'self' data: blob:）を持ち、srcdoc の iframe はそれを継承する。外部の画像は表示されないので、
-// site.ts がサーバーで取得して data: に置き換える。置き換えられなかった外部の画像（http/https）の参照は消す（壊れた画像・CSP 違反を出さない）。
-// 対象: <img src> と CSS の url()（<style> と style 属性。cleanCss の出力の形 url("...")）。srcset・poster・background 属性・svg の href は消す
+// Before の画像の埋め込み（PRESENT_LIVE_PLAN §15 決定 C。0.57.3 で「外部の参照を 1 つも残さない」へ）
+// live の画面は meta CSP（img-src 'self' data: blob:）を持ち、srcdoc の iframe はそれを継承する。外部の画像・CSS・フォントは読まれないので、
+// site.ts がサーバーで取得して data: に置き換える。置き換えられなかった外部の参照（http/https）は消す（壊れた画像・CSP 違反を出さない）。
+// 対象: <img src> と CSS の url()（<style> と style 属性。cleanCss の出力の形 url("...")）。
+// 消す: @font-face（フォントは埋め込まない）・フォントの url()・srcset・<img> 以外の src・a / area 以外の href（link・svg の image / use を含む）・poster・background 属性
 // ---------------------------------------------------------------------------
 
-/** 埋め込む画像の上限（§15: 最大 10 枚・1 枚 300 KB・合計 2 MB） */
-export const BEFORE_IMAGE_LIMITS = { maxImages: 10, maxBytes: 300 * 1024, totalBytes: 2 * 1024 * 1024 } as const;
+/** 埋め込む画像の上限（0.57.3: 最大 20 枚・<img> 1 枚 300 KB・CSS の背景 1 枚 150 KB・合計 4 MB。SVG は PNG にしてから数える） */
+export const BEFORE_IMAGE_LIMITS = { maxImages: 20, maxBytes: 300 * 1024, cssMaxBytes: 150 * 1024, totalBytes: 4 * 1024 * 1024 } as const;
 
 const isHttpUrl = (v: string): boolean => /^https?:\/\//i.test(v.trim());
 const CSS_URL_RE = /url\(\s*"([^"]*)"\s*\)/g;
 const STYLE_BLOCK_RE = /(<style\b[^>]*>)([\s\S]*?)(<\/style\s*>|$)/gi;
+/** @font-face の塊（中に {} を持たない） */
+const FONT_FACE_RE = /@font-face\s*\{[^}]*\}?/gi;
+const FONT_URL_RE = /\.(woff2?|ttf|otf|eot)(?:[?#]|$)/i;
+/** ロゴらしさ（src・alt・class・id のどれか） */
+const LOGO_RE = /logo|ロゴ/i;
 
 type ImageRef = 'img' | 'css';
+interface ImageCtx {
+  /** ロゴらしい（<img> の src / alt / class / id、CSS の URL） */
+  logo: boolean;
+  /** 最初の <header>…</header> の中の <img> */
+  inHeader: boolean;
+}
+type OnUrl = (url: string, ref: ImageRef, ctx: ImageCtx) => string | null;
 
-/** CSS の url("http...") を置き換える（null なら url()） */
-function mapCssUrls(css: string, onUrl: (url: string, ref: ImageRef) => string | null): string {
-  return css.replace(CSS_URL_RE, (m, u: string) => {
+/** CSS: @font-face を消し、url("http...") を置き換える（null なら url()。フォントの URL は常に url()） */
+function mapCssUrls(css: string, onUrl: OnUrl): string {
+  return css.replace(FONT_FACE_RE, '').replace(CSS_URL_RE, (m, u: string) => {
     if (!isHttpUrl(u)) return m;
-    const r = onUrl(u, 'css');
+    if (FONT_URL_RE.test(u)) return 'url()';
+    const r = onUrl(u, 'css', { logo: LOGO_RE.test(u), inHeader: false });
     return r === null ? 'url()' : `url("${r}")`;
   });
 }
 
-/** 安全化済みの HTML の画像の参照を書き換える（onUrl が null を返した外部の画像は消す）。安全化の出力（属性は "..." で escAttr 済み）を前提にする */
-function mapBeforeImages(html: string, onUrl: (url: string, ref: ImageRef) => string | null): string {
+/** 安全化済みの HTML の外部の参照を書き換える（onUrl が null を返した画像は消す）。安全化の出力（属性は "..." で escAttr 済み）を前提にする */
+function mapBeforeImages(html: string, onUrl: OnUrl): string {
   const styles: string[] = [];
   let h = html.replace(STYLE_BLOCK_RE, (_m, open: string, css: string, close: string) => {
     styles.push(`${open}${mapCssUrls(css, onUrl)}${close}`);
     return `\u0000S${styles.length - 1}\u0000`;
   });
-  h = h.replace(TAG_RE, (m, close: string, rawName: string, attrStr: string, selfClose: string) => {
+  const header = /<header\b[\s\S]*?(<\/header\s*>|$)/i.exec(h);
+  const inHeader = (at: number) => header !== null && at >= header.index && at < header.index + header[0].length;
+  h = h.replace(TAG_RE, (m, close: string, rawName: string, attrStr: string, selfClose: string, offset: number) => {
     if (close === '/' || attrStr === '') return m;
     const name = rawName.toLowerCase();
     const attrs = parseAttrs(attrStr);
+    const ctx: ImageCtx = {
+      logo: attrs.some((a) => (a.name === 'src' || a.name === 'alt' || a.name === 'class' || a.name === 'id') && a.value !== null && LOGO_RE.test(a.value)),
+      inHeader: inHeader(offset),
+    };
     let changed = false;
     const kept: string[] = [];
     for (const a of attrs) {
       let v = a.value;
       if (v !== null) {
         if (SRCSET_ATTRS.has(a.name)) v = null;
-        else if (a.name === 'src' && IMAGE_TAGS.has(name) && isHttpUrl(v)) v = name === 'img' ? onUrl(v, 'img') : null;
-        else if ((a.name === 'poster' || a.name === 'background' || a.name === 'href' || a.name === 'xlink:href') && name !== 'a' && name !== 'area' && name !== 'link' && isHttpUrl(v)) v = null;
+        else if (a.name === 'src' && isHttpUrl(v)) v = name === 'img' ? onUrl(v, 'img', ctx) : null;
+        else if ((a.name === 'poster' || a.name === 'background' || a.name === 'href' || a.name === 'xlink:href') && name !== 'a' && name !== 'area' && isHttpUrl(v)) v = null;
         else if (a.name === 'style') v = mapCssUrls(v, onUrl);
         if (v !== a.value) changed = true;
         if (v === null) continue;
@@ -254,20 +345,65 @@ function mapBeforeImages(html: string, onUrl: (url: string, ref: ImageRef) => st
   return h.replace(/\u0000S(\d+)\u0000/g, (_m, i: string) => styles[Number(i)]);
 }
 
-/** 埋め込みの候補（外部の画像の URL）。<img> を文書の順に先、CSS の url() を後。重複なし */
-export function beforeImageUrls(safeHtml: string): string[] {
-  const img: string[] = [];
-  const css: string[] = [];
-  mapBeforeImages(safeHtml, (u, ref) => {
-    (ref === 'img' ? img : css).push(u);
-    return u;
-  });
-  return [...new Set([...img, ...css])];
+export interface BeforeImageCandidate {
+  url: string;
+  /** img: <img> の画像（1 枚 maxBytes まで）・css: CSS の背景（1 枚 cssMaxBytes まで） */
+  ref: ImageRef;
 }
 
-/** 取得できた画像（URL → data: URL）に置き換え、それ以外の外部の画像の参照を消す（純粋関数） */
+/**
+ * 埋め込みの候補（外部の画像の URL。重複なし）。優先の順: ロゴらしい <img> → 最初の <header> の中の <img> → ほかの <img>（文書の順）
+ * → ロゴらしい CSS の背景 → ほかの CSS の背景。同じ URL が <img> と CSS の両方にあれば <img> として数える
+ */
+export function beforeImageCandidates(safeHtml: string): BeforeImageCandidate[] {
+  const found: { url: string; ref: ImageRef; rank: number; order: number }[] = [];
+  mapBeforeImages(safeHtml, (u, ref, ctx) => {
+    const rank = ref === 'img' ? (ctx.logo ? 0 : ctx.inHeader ? 1 : 2) : ctx.logo ? 3 : 4;
+    found.push({ url: u, ref, rank, order: found.length });
+    return u;
+  });
+  found.sort((a, b) => a.rank - b.rank || a.order - b.order);
+  const seen = new Set<string>();
+  const out: BeforeImageCandidate[] = [];
+  for (const f of found) {
+    if (seen.has(f.url)) continue;
+    seen.add(f.url);
+    out.push({ url: f.url, ref: f.ref });
+  }
+  return out;
+}
+
+/** 候補の URL だけ（beforeImageCandidates の順） */
+export function beforeImageUrls(safeHtml: string): string[] {
+  return beforeImageCandidates(safeHtml).map((c) => c.url);
+}
+
+/** 取得できた画像（URL → data: URL）に置き換え、それ以外の外部の参照を消す（純粋関数） */
 export function inlineBeforeImages(safeHtml: string, images: ReadonlyMap<string, string>): string {
   return mapBeforeImages(safeHtml, (u) => images.get(u) ?? null);
+}
+
+/** 外部（http/https・プロトコル相対）の参照の数（src / href（a・area 以外）/ srcset / poster / background / CSS の url() / @import）。Before の検査とテスト用 */
+export function remoteRefCount(html: string): number {
+  let n = 0;
+  for (const m of html.matchAll(TAG_RE)) {
+    if (m[1] === '/') continue;
+    const name = m[2].toLowerCase();
+    for (const a of parseAttrs(m[3])) {
+      if (a.value === null) continue;
+      const v = a.value.trim();
+      const remote = /^(https?:)?\/\//i.test(v);
+      if (SRCSET_ATTRS.has(a.name) && /(^|,)\s*(https?:)?\/\//i.test(v)) n++;
+      else if ((a.name === 'src' || a.name === 'poster' || a.name === 'background' || a.name === 'xlink:href') && remote) n++;
+      else if (a.name === 'href' && name !== 'a' && name !== 'area' && remote) n++;
+      else if (a.name === 'style' && /url\(\s*["']?\s*(https?:)?\/\//i.test(v)) n++;
+    }
+  }
+  for (const m of html.matchAll(STYLE_BLOCK_RE)) {
+    n += (m[2].match(/url\(\s*["']?\s*(https?:)?\/\//gi) ?? []).length;
+    n += (m[2].match(/@import\b/gi) ?? []).length;
+  }
+  return n;
 }
 
 /** Before の HTML を安全化して CSP meta を入れる（純粋関数） */
@@ -276,7 +412,7 @@ export function sanitizeBeforeHtml(html: string, opts: SanitizeBeforeOptions): s
   // style 要素の中身は先に退避して CSS として掃除する（タグの書き換えに巻き込まない）
   const styles: string[] = [];
   h = h.replace(/<style\b[^>]*>([\s\S]*?)(<\/style\s*>|$)/gi, (_m, css: string) => {
-    styles.push(cleanCss(css, opts.baseUrl));
+    styles.push(cleanCss(css, opts.baseUrl, opts.imports));
     return `\u0000S${styles.length - 1}\u0000`;
   });
   // 正しい形のタグは書き換え、形の壊れた危険なタグの始まり（引用符の閉じない <meta 等）は &lt; にする（同じ位置では前者が優先）
@@ -284,5 +420,7 @@ export function sanitizeBeforeHtml(html: string, opts: SanitizeBeforeOptions): s
     name === undefined ? '&lt;' : rewriteTag(close ?? '', name, attrs ?? '', self ?? '', opts),
   );
   h = h.replace(/\u0000S(\d+)\u0000/g, (_m, i: string) => `<style>${styles[Number(i)]}</style>`);
+  // 最後の <style> にして、ページの同じ詳細度の !important より後に効かせる
+  if (opts.selfContained) h += `<style>${BEFORE_UNHIDE_CSS}</style>`;
   return injectCspMeta(h, PRESENT_BEFORE_CSP);
 }

@@ -64,3 +64,24 @@ test('0.57.2: ライブ提案に「URLなしで進める」は無い（URL は�
   }
   assert.match(steps, /\{message \?\? liveErrorMessage\(code\)\}/);
 });
+
+test('0.57.3: 全画面の前後（cycleIndex）と配線', async () => {
+  const { cycleIndex } = await import('../../src/features/present/live/presentLiveModel.ts');
+  assert.equal(cycleIndex([0, 1, 2], 0, 1), 1);
+  assert.equal(cycleIndex([0, 1, 2], 2, 1), 0, '端は先頭へ回る');
+  assert.equal(cycleIndex([0, 1, 2], 0, -1), 2);
+  assert.equal(cycleIndex([0, 2], 2, -1), 0, '出せない案は飛ばす');
+  assert.equal(cycleIndex([], 0, 1), null);
+  assert.equal(cycleIndex([1, 2], null, 1), 1);
+  const full = read('src/features/present/live/FullView.tsx');
+  assert.match(full, /<Dialog open=\{open\} onClose=\{onClose\} fullScreen/);
+  assert.match(full, /aria-label="全画面を閉じる" autoFocus/);
+  assert.match(full, /ArrowLeft' && onPrev/);
+  assert.match(full, /ArrowRight' && onNext/);
+  const steps = read('src/features/present/live/LiveSteps.tsx');
+  assert.ok(!/maxWidth="lg" aria-labelledby="live-shot-title"/.test(steps), '小さいダイアログは使わない');
+  assert.equal((steps.match(/<FullView /g) ?? []).length, 2, '3案と Before/After の 2 か所');
+  assert.match(steps, /aria-label=\{label\}>全画面<\/Button>/);
+  assert.match(steps, /'今のページを全画面で見る'/);
+  assert.match(steps, /'新しいデザインを全画面で見る'/);
+});

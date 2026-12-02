@@ -1068,3 +1068,8 @@
 - 本番（2026-12-02。main f2187f2）: Hosting 版 `db8681d59a1eab41`（05:44:47Z。前 `cab2dea967aa450c`）。functions・Rules・Index は変更なし（`git diff --stat 6c78f22 f2187f2 -- functions firestore.rules firestore.indexes.json storage.rules` が空）。`/present`・`/login` 200・build-meta internal/off/off・配信中の JS 86 本に秘密なし（AIza は Firebase の公開 Web 設定 1 件）。「URLなしで進める」は配信中の `presentContract-*.js` の契約のエラー文 3 件（url-unreachable / url-timeout / url-too-large）にだけ残り、画面は `LivePresentPage` の上書き文で出す（ボタンとしては無い）。契約側の文言の整理は functions の変更が要る（次回）。戻し: Hosting を `cab2dea967aa450c` へ
 
 - ライブ提案の「URLなしで進める」を外した（URL の段のボタンとエラー時のボタン。URL なしの提案は意味がない — 2026-12-02 ユーザー指示）。URL の段のエラー文（接続できない・時間切れ・大きすぎる）からも「URLなしで進める」の案内を外した（画面側で上書き。サーバーと契約の文言は不変）。以前の URL なしの提案を開いたときの表示（「URLなし」・PDF の代わりの文）は残す
+
+## 0.57.3 — 2026-12-02（ライブ提案の全画面表示。未デプロイ）
+
+- ライブ提案: 「大きく見る」を画面いっぱいの全画面表示に（幅に合わせて縦にスクロール・← → と矢印ボタンで案を切替・Esc と × で閉じる・最初のフォーカスは「閉じる」）。Before/After の各側にも「全画面」ボタン（Before は同じ表示を全画面に。After は案を前後に切替でき、選んでいる案は変えない）。ブラウザの Fullscreen API は使わない
+- functions: ライブ提案の Before（今のページ）をサーバーで自己完結の HTML に（live の CSP は緩めない。§15 決定 C）。CSS は別ホスト・`@import`（1 段）も取り込み（最大 5 → 15 本・合計 1.5 MB。取れなかった link は消す・link の media を引き継ぐ）、`<img>` は別ホストも data: に（最大 10 → 20 枚・1 枚 300 KB・合計 2 → 4 MB・ロゴ / `<header>` の中を優先・SVG は sharp で PNG にしてから）、CSS の背景は 150 KB 以下だけ data:・フォントは入れない。外部の参照（src / srcset / a 以外の href / url() / @import）は残さない。JS で後から見せるページ向けに html / body / 最上位の包みだけを見せる上書きを最後に足す（モーダル・メニューは対象外）。Before 全体の上限 1.5 → 4 MB（Firestore の塊は従来どおり 900 KB ごとに複数文書）。aigran-recruit.net/jobfind-pc/ で Before が真っ白・digital.go.jp/recruitment でロゴが出ない不具合の修正
