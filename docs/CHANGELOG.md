@@ -1047,3 +1047,6 @@
   - deploy の関門: on は params・TTL 時間・法務の行「AI-SCOPE: present」・Secret の有効な版・TTL policy 5 件 ACTIVE を確認できなければ出さない（gcloud が無い・失敗も止める）
   - 表示は画像だけ（計画 §15）: 案は Stitch のスクリーンショット、Before はサーバーで画像を埋め込んだもの（アプリの CSP は緩めない）
   - mock モード: 外部へ送らない架空のサイトと 3 案（費用 0。12-08 の予備）
+  - Stitch の出口を live run 2026-12-02 の実測に合わせた（`functions/src/present/stitch.ts`。本番は未デプロイ）: スクリーンショットの本文 `{"imageMetadata":{"mimeType"},"dataString":"<base64>"}` を外して magic byte と申告の MIME を照合（このままでは全案が画像なしで失敗していた）／ `screenType` が `DESIGN` でない（写真 1 枚）ときは残り 120 秒以上なら同じ指示で 1 回だけ作り直す（指示文にも「Web ページの UI 画面で、写真・イラスト単体ではない」を追加）／ `get_screen` は URL がどちらも無いときだけ呼び、失敗しても止めない／ deviceType は mobile → MOBILE、pc・both → DESKTOP（2026-12-02 ユーザー決定）／ 復号後 4 MiB を超える画像は sharp で縮小（下の F5）。縮小できなければ `screenshot-resize`、縮小後も超えれば `screenshot-oversize` で失敗
+  - 時間: 1 案の Stitch 予算 180 → 300 秒、案の lease 300 → 420 秒（worker 540 秒の内側）
+  - Stitch のスクリーンショットの縮小（F5。2026-12-02 ユーザー承認で functions に依存 `sharp` 0.35.6 を追加）: 復号後 4 MiB を超える画像（DESKTOP 2560px 幅）は幅 1280 の JPEG（quality 80・mozjpeg・メタデータなし）へ縮小し、縮小後の高さが 8000 px を超えたら上 8000 px で切る。入力は 2560×12000 画素まで・締め切りは 30 秒と 1 案の残り時間の短い方（残り 2 秒未満なら縮小せず ai-timeout）。失敗は `screenshot-resize`。sharp は初回の縮小で読む（ほかの関数の起動に影響させない）

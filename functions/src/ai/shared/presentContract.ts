@@ -29,19 +29,19 @@ export const PRESENT_TIMEOUTS = {
   siteFetchMs: 15_000,
   /** 送信から「現在のページ」表示まで [TARGET]（書き込み・snapshot を含む） */
   displayMs: 20_000,
-  /** 1 案の Stitch 予算（生成 + poll + 取得） */
-  stitchPerVariantMs: 180_000,
+  /** 1 案の Stitch 予算（生成 + poll + 取得 + DESIGN でないときの作り直し 1 回）。live run 2026-12-02: generate 1 回 83〜116 秒 → 作り直し込みで 300 秒 */
+  stitchPerVariantMs: 300_000,
 } as const;
 
 /**
- * lease の長さ（AC20。ミリ秒）[TARGET: 根拠は §3 の worker 540 s と Stitch 180 s。実測で見直す]。
+ * lease の長さ（AC20。ミリ秒）[TARGET: 根拠は §3 の worker 540 s と Stitch 300 s（live run 2026-12-02 で 180 → 300）。実測で見直す]。
  * lease を過ぎた段は sweep / retry で failed（lease-expired）にし、open の予約を spent に変える
  */
 export const PRESENT_LEASE_MS = {
   analyze: 120_000,
   brief: 180_000,
-  /** Stitch 180 s + Claude チェック + 書き込み */
-  variant: 300_000,
+  /** Stitch 300 s + Claude チェック + 書き込み（worker 540 s 以内） */
+  variant: 420_000,
 } as const;
 
 /** 保持（AC8）。実際の時間は params PRESENT_RUN_TTL_HOURS（既定値をコードに置かない）。ここは許す範囲と推奨だけ */

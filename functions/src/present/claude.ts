@@ -43,7 +43,7 @@ export const PRESENT_CLAUDE_CONFIG = {
   model: DEFAULT_AI_CONFIG.model,
   effort: 'low' as const,
   maxTokens: { analyze: 2_000, brief: 4_000, check: 1_500 } satisfies Record<PresentClaudeCall, number>,
-  /** 1 回の締め切り（lease: analyze 120 s / brief 180 s / variant 300 s の内側） */
+  /** 1 回の締め切り（lease: analyze 120 s / brief 180 s / variant 420 s の内側。variant は Stitch 300 s + check） */
   timeoutMs: { analyze: 90_000, brief: 150_000, check: 60_000 } satisfies Record<PresentClaudeCall, number>,
 };
 

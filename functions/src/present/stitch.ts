@@ -3,7 +3,9 @@
  * SDK なし: MCP JSON-RPC（Streamable HTTP）を fetch で送る（U0 PRESENT_STITCH_SPIKE.md K-1〜K-6 と prototypes/present-stitch-spike/stitch-mcp.mjs の形）。
  *
  * §15（2026-12-01 決定）: 表示は**スクリーンショット画像が主**。画像が取れない案は stitch-failed（step no-screenshot）。HTML は副（PDF・将来用。安全化 + CSP は維持）
- * 1 案 = initialize → create_project → generate_screen_from_text →（画面が無ければ list_screens で回収）→（URL が無ければ get_screen）→ HTML・画像の取得。
+ * 1 案 = initialize → create_project → generate_screen_from_text →（画面が無ければ list_screens で回収）→（screenType が DESIGN でなければ 1 回だけ作り直し）
+ *   →（HTML・画像の URL がどちらも無いときだけ get_screen。失敗しても致命にしない）→ HTML・画像の取得（画像は {imageMetadata,dataString} の包みを外す）。
+ * - live run 2026-12-02（PRESENT_STITCH_SPIKE.md §6 L-1〜L-6）の事実に合わせた
  * - 予算は 1 案 PRESENT_TIMEOUTS.stitchPerVariantMs（取得・待ちを含む）。超えたら ai-timeout
  * - **tools/call を 1 回送る前に必ず hooks.reserveUnit**（AC10。ok でなければ送らずそのコードで終える）
  * - generate は再試行しない（K-4）。接続が切れたら list_screens で回収（案ごとに新しいプロジェクトなので、そのプロジェクトの画面＝この案）
@@ -24,8 +26,8 @@ export const MCP_PROTOCOL_VERSION = '2025-06-18';
 
 /**
  * ダウンロードしてよいホスト（完全一致）。
- * TODO(U0 live run L-1): 実測で htmlCode / screenshot の downloadUrl のホストを確かめてから足す（PRESENT_STITCH_SPIKE.md K-8）。
- * ここに足したホストへも**鍵は送らない**（鍵は keyAllowedFor = stitch.googleapis.com だけ）
+ * [FACT live run 2026-12-02 L-1] htmlCode / screenshot の downloadUrl はどちらも stitch.googleapis.com だけ（素の GET 401・鍵付き 200・application/json）。
+ * ほかのホストは足さない。足す場合もそのホストへ**鍵は送らない**（鍵は keyAllowedFor = stitch.googleapis.com だけ）
  */
 export const STITCH_DOWNLOAD_HOSTS: readonly string[] = Object.freeze([STITCH_HOST]);
 
@@ -34,6 +36,17 @@ export const STITCH_HTML_DOWNLOAD_MAX_BYTES = 2 * 1024 * 1024;
 /** 1 回の JSON-RPC 応答の上限 */
 export const STITCH_RPC_MAX_BYTES = 1024 * 1024;
 export const STITCH_POLL_INTERVAL_MS = 15_000;
+/**
+ * スクリーンショットの復号後の上限（縮小前。これを超える包みは復号しない）。
+ * [FACT live run 2026-12-02 L-5] DESKTOP 2560px 幅で復号後 4.6〜8.7 MB・スマホ 780px 幅で 2.4 MB まで。契約の上限 PRESENT_SIZE_LIMITS.imageBytes（4 MiB）とは別
+ */
+export const STITCH_SHOT_DECODED_MAX_BYTES = 12 * 1024 * 1024;
+/** スクリーンショットの取得の上限（{imageMetadata,dataString} の包み込み。base64 で 4/3 倍 + JSON の分。実測の最大は 11.6 MB） */
+export const STITCH_SHOT_DOWNLOAD_MAX_BYTES = Math.ceil(STITCH_SHOT_DECODED_MAX_BYTES / 3) * 4 + 64 * 1024;
+/** 縮小に回す残り時間の下限。これ未満なら縮小せず ai-timeout（step resize-budget）にする */
+export const STITCH_RESIZE_MIN_REMAINING_MS = 2_000;
+/** screenType が DESIGN でないときの作り直しに要る残り時間（generate 1 回の実測 83〜116 秒 + 取得） */
+export const STITCH_REGEN_MIN_REMAINING_MS = 120_000;
 
 /** true は https://stitch.googleapis.com/...（完全一致・ポートなし・userinfo なし）だけ */
 export function keyAllowedFor(url: string): boolean {
@@ -69,6 +82,12 @@ export interface StitchGeneratorDeps {
   /** テスト用（既定 PRESENT_TIMEOUTS.stitchPerVariantMs / STITCH_POLL_INTERVAL_MS） */
   budgetMs?: number;
   pollIntervalMs?: number;
+  /**
+   * 復号後 imageBytes を超える画像の縮小（F5。本番は resize.ts の createImageResizer＝sharp 0.35.6。index.ts の resolveLiveAdapters が渡す）。
+   * 渡さなければ imageBytes を超える画像は失敗（step screenshot-oversize）。opts.timeoutMs は 1 案の残り時間（縮小の締め切りはこれと自分の上限の小さい方）。
+   * 返した画像も magic byte と imageBytes で確かめ直す。失敗・締め切り超えは step screenshot-resize
+   */
+  resizeImage?: (bytes: Uint8Array, mime: PresentImageMime, opts?: { timeoutMs?: number }) => Promise<{ bytes: Uint8Array; mime: PresentImageMime }>;
 }
 
 type FailCode = Extract<StitchResult, { ok: false }>['code'];
@@ -206,6 +225,60 @@ export function unwrapHtml(body: string): string {
   return body;
 }
 
+/** imageMetadata.mimeType（"png" / "jpeg" / "image/png" など）→ 契約の MIME。分からない値は null */
+function metaMime(v: unknown): PresentImageMime | null {
+  const t = String(v).toLowerCase().replace(/^image\//, '');
+  if (t === 'png') return 'image/png';
+  if (t === 'jpeg' || t === 'jpg') return 'image/jpeg';
+  if (t === 'webp') return 'image/webp';
+  return null;
+}
+
+/** 標準と URL-safe の base64（Node の Buffer はどちらも読む。それ以外の文字は拒否） */
+const BASE64_RE = /^[A-Za-z0-9+/_-]*={0,2}$/;
+
+export type UnwrapImageResult =
+  | { ok: true; bytes: Uint8Array; mime: PresentImageMime }
+  | { ok: false; reason: 'wrap-parse' | 'wrap-base64' | 'wrap-oversize' | 'raw-oversize' | 'magic-bytes' | 'mime-mismatch' };
+
+/**
+ * 鍵付き取得の画像本文 {"imageMetadata":{"mimeType":"png"},"dataString":"<base64>"} を外す（live run 2026-12-02 L-5。包みが無ければ生の画像として扱う）。
+ * 失敗は理由の固定コードだけ（本文は持たない）。imageMetadata.mimeType がある場合は magic byte の判定と一致しなければ拒否する。
+ * 復号後（包みが無ければ生の本文）の大きさは maxDecoded で切る（契約 imageBytes との比較は呼ぶ側。縮小をその間に挟むため）
+ */
+export function unwrapImage(body: Uint8Array, maxDecoded: number = STITCH_SHOT_DECODED_MAX_BYTES): UnwrapImageResult {
+  let i = 0;
+  while (i < body.length && (body[i] === 0x20 || body[i] === 0x09 || body[i] === 0x0a || body[i] === 0x0d)) i++;
+  let bytes = body;
+  let declared: unknown = undefined;
+  if (body[i] === 0x7b /* "{" */) {
+    let j: { dataString?: unknown; imageMetadata?: { mimeType?: unknown } } | null;
+    try {
+      j = JSON.parse(new TextDecoder().decode(body));
+    } catch {
+      return { ok: false, reason: 'wrap-parse' };
+    }
+    if (!j || typeof j !== 'object' || typeof j.dataString !== 'string') return { ok: false, reason: 'wrap-parse' };
+    const b64 = j.dataString.replace(/\s+/g, '');
+    if (b64.length > Math.ceil(maxDecoded / 3) * 4) return { ok: false, reason: 'wrap-oversize' };
+    if (!b64.length || !BASE64_RE.test(b64) || b64.replace(/=+$/, '').length % 4 === 1) return { ok: false, reason: 'wrap-base64' };
+    bytes = new Uint8Array(Buffer.from(b64, 'base64'));
+    if (bytes.length > maxDecoded) return { ok: false, reason: 'wrap-oversize' };
+    declared = j.imageMetadata && typeof j.imageMetadata === 'object' ? j.imageMetadata.mimeType : undefined;
+  } else if (body.length > maxDecoded) {
+    return { ok: false, reason: 'raw-oversize' };
+  }
+  const mime = sniffImageMime(bytes);
+  if (!mime) return { ok: false, reason: 'magic-bytes' };
+  if (declared !== undefined && declared !== null && metaMime(declared) !== mime) return { ok: false, reason: 'mime-mismatch' };
+  return { ok: true, bytes, mime };
+}
+
+/** brief.device → generate の deviceType（F4。2026-12-02 ユーザー決定: mobile は MOBILE、pc・both は DESKTOP） */
+export function stitchDeviceType(device: StitchInput['brief']['device']): 'MOBILE' | 'DESKTOP' {
+  return device === 'mobile' ? 'MOBILE' : 'DESKTOP';
+}
+
 export function createStitchGenerator(deps: StitchGeneratorDeps): StitchGenerator {
   const fetchImpl: FetchLike = deps.fetchImpl ?? ((url, init) => fetch(url, init));
   const now = deps.now ?? Date.now;
@@ -326,42 +399,95 @@ export function createStitchGenerator(deps: StitchGeneratorDeps): StitchGenerato
 
       const prompt = buildStitchPrompt(input);
       const args: Record<string, unknown> = { projectId, prompt };
-      // K-7: DESKTOP 指定は画面なしで返ることがあった・modelId は invalid argument → スマホ重視のときだけ MOBILE を送る
-      if (input.brief.device === 'mobile') args.deviceType = 'MOBILE';
-      let screen: Screen | null = null;
-      try {
-        screen = screenFromGenerate(await tool('generate_screen_from_text', args, 'generate'));
-      } catch (e) {
-        // 予約の拒否・予算切れ・HTTP の失敗はそのまま（sent は tool() が決める: 先の create_project が出ていれば true のまま）。接続切れ・形の崩れは回収へ（K-4: 再試行しない）
-        if (!(e instanceof StitchStop) || e.step === 'reserve' || e.code === 'ai-timeout' || e.httpStatus !== null) throw e;
+      // F4（2026-12-02 ユーザー決定）: mobile → MOBILE、pc・both → DESKTOP。
+      // K-7 の「DESKTOP は画面なしで返ることがあった」は live run 2026-12-02 の DESKTOP 3 回では再現せず（画面なしで返っても list_screens で回収する）
+      args.deviceType = stitchDeviceType(input.brief.device);
+
+      /** generate 1 回 +（画面が無ければ）list_screens で回収。seen の画面（前の生成）は回収の対象にしない */
+      const seen = new Set<string>();
+      const generateOnce = async (): Promise<{ screen: Screen; screenId: string }> => {
+        let got: Screen | null = null;
+        try {
+          got = screenFromGenerate(await tool('generate_screen_from_text', args, 'generate'));
+        } catch (e) {
+          // 予約の拒否・予算切れ・HTTP の失敗はそのまま（sent は tool() が決める: 先の create_project が出ていれば true のまま）。接続切れ・形の崩れは回収へ（K-4: 再試行しない）
+          if (!(e instanceof StitchStop) || e.step === 'reserve' || e.code === 'ai-timeout' || e.httpStatus !== null) throw e;
+        }
+        let id = screenIdOf(got);
+        if (id && seen.has(id)) id = null;
+        while (!id) {
+          if (remaining() <= pollMs) throw new StitchStop('ai-timeout', null, 'poll');
+          await sleep(pollMs);
+          const listed = await tool('list_screens', { projectId }, 'list_screens');
+          const screens = Array.isArray(listed.screens) ? (listed.screens as Screen[]) : [];
+          got = screens.find((s) => {
+            const sid = screenIdOf(s);
+            return !!sid && !seen.has(sid);
+          }) ?? null;
+          id = screenIdOf(got);
+        }
+        seen.add(id);
+        return { screen: got as Screen, screenId: id };
+      };
+
+      // F2 [FACT live run 2026-12-02] screenType が "IMAGE"（写真 1 枚・htmlCode なし）の回が 6 回中 2 回 → 同じプロジェクト・同じ指示で 1 回だけ作り直す。
+      // 残り時間が STITCH_REGEN_MIN_REMAINING_MS 未満、または作り直しも DESIGN でなければ失敗（step not-design）。作り直しの tools/call も reserveUnit を通る
+      let { screen, screenId } = await generateOnce();
+      for (let regen = 0; typeof screen.screenType === 'string' && screen.screenType !== 'DESIGN'; regen++) {
+        if (regen >= 1 || remaining() < STITCH_REGEN_MIN_REMAINING_MS) throw new StitchStop('stitch-failed', null, 'not-design');
+        deps.logger?.warn('present stitch regenerate', { index: input.index, step: 'not-design', screenType: screen.screenType === 'IMAGE' ? 'IMAGE' : 'other', remainingMs: remaining() });
+        ({ screen, screenId } = await generateOnce());
       }
-      let screenId = screenIdOf(screen);
-      while (!screenId) {
-        if (remaining() <= pollMs) throw new StitchStop('ai-timeout', null, 'poll');
-        await sleep(pollMs);
-        const listed = await tool('list_screens', { projectId }, 'list_screens');
-        const screens = Array.isArray(listed.screens) ? (listed.screens as Screen[]) : [];
-        screen = screens.find((s) => screenIdOf(s)) ?? null;
-        screenId = screenIdOf(screen);
-      }
-      let htmlUrl = fileUrl(screen?.htmlCode);
-      let shotUrl = fileUrl(screen?.screenshot);
-      if (!htmlUrl) {
-        const got = await tool('get_screen', { name: `projects/${projectId}/screens/${screenId}`, projectId, screenId }, 'get_screen');
-        htmlUrl = fileUrl(got.htmlCode);
-        shotUrl = fileUrl(got.screenshot) ?? shotUrl;
+
+      let htmlUrl = fileUrl(screen.htmlCode);
+      let shotUrl = fileUrl(screen.screenshot);
+      // F3 [FACT live run 2026-12-02] 生成直後の get_screen は 9/9 回 INVALID_ARGUMENT → URL がどちらも無いときだけ呼び、ツールの失敗は致命にしない
+      // （予約の拒否・予算切れはそのまま止める。HTML が無いのは構わない: 表示は画像だけ §15）
+      if (!htmlUrl && !shotUrl) {
+        try {
+          const got = await tool('get_screen', { name: `projects/${projectId}/screens/${screenId}`, projectId, screenId }, 'get_screen');
+          htmlUrl = fileUrl(got.htmlCode);
+          shotUrl = fileUrl(got.screenshot);
+        } catch (e) {
+          if (!(e instanceof StitchStop) || e.step === 'reserve' || e.code === 'ai-timeout') throw e;
+          deps.logger?.warn('present stitch get_screen failed (ignored)', { index: input.index, step: e.step, httpStatus: e.httpStatus, rpcCode: e.rpcCode });
+        }
       }
 
       const htmlBytes = await download(htmlUrl, STITCH_HTML_DOWNLOAD_MAX_BYTES, 'html');
       const rawHtml = htmlBytes ? unwrapHtml(new TextDecoder().decode(htmlBytes)) : null;
       const html = rawHtml ? sanitizeStitchHtml(rawHtml) : null;
-      // TODO(U0 live run L-1/L-5): screenshot.downloadUrl は FIFE の base URL。大きさの指定（=w…）が要るかは実測で決める
-      const shotBytes = await download(shotUrl, PRESENT_SIZE_LIMITS.imageBytes, 'screenshot');
-      const mime: PresentImageMime | null = shotBytes ? sniffImageMime(shotBytes) : null;
-      if (shotBytes && !mime) deps.logger?.warn('present stitch screenshot rejected', { step: 'screenshot', reason: 'magic-bytes' });
+      // [FACT live run 2026-12-02 L-1/L-5] screenshot.downloadUrl も stitch.googleapis.com（鍵付きで {imageMetadata,dataString} の JSON）。大きさの指定は無い
+      const shotBody = await download(shotUrl, STITCH_SHOT_DOWNLOAD_MAX_BYTES, 'screenshot');
+      let shot: { mime: PresentImageMime; bytes: Uint8Array } | null = null;
+      if (shotBody) {
+        const u = unwrapImage(shotBody);
+        if (!u.ok) {
+          deps.logger?.warn('present stitch screenshot rejected', { step: 'screenshot', reason: u.reason });
+        } else {
+          shot = { mime: u.mime, bytes: u.bytes };
+          // F5 縮小（resize.ts・sharp）。締め切りは 1 案の残り時間まで。残りが少なすぎれば縮小せず ai-timeout。縮小後も magic byte と MIME を確かめ直す
+          if (shot.bytes.length > PRESENT_SIZE_LIMITS.imageBytes && deps.resizeImage) {
+            if (remaining() < STITCH_RESIZE_MIN_REMAINING_MS) throw new StitchStop('ai-timeout', null, 'resize-budget');
+            let r: { bytes: Uint8Array; mime: PresentImageMime } | null = null;
+            try {
+              r = await deps.resizeImage(shot.bytes, shot.mime, { timeoutMs: remaining() });
+            } catch {
+              r = null;
+            }
+            if (!r || !(r.bytes instanceof Uint8Array) || sniffImageMime(r.bytes) !== r.mime) throw new StitchStop('stitch-failed', null, 'screenshot-resize');
+            shot = { mime: r.mime, bytes: r.bytes };
+          }
+          if (shot.bytes.length > PRESENT_SIZE_LIMITS.imageBytes) {
+            // 黙って通さない（契約 imageBytes を超える画像は保存・表示の側で落ちる）
+            deps.logger?.warn('present stitch screenshot rejected', { step: 'screenshot-oversize', bytes: shot.bytes.length, limit: PRESENT_SIZE_LIMITS.imageBytes });
+            throw new StitchStop('stitch-failed', null, 'screenshot-oversize');
+          }
+        }
+      }
       const screenOut: StitchScreen = {
         html,
-        screenshot: shotBytes && mime ? { mime, bytes: shotBytes } : null,
+        screenshot: shot,
         visibleText: html ? visibleTextOf(html) : rawHtml ? visibleTextOf(rawHtml) : '',
       };
       // §15 [DECISION] live は画像だけで見せる: スクリーンショット（PNG/JPEG/WebP・magic byte 確認済み・上限内）が無い案は失敗（HTML 表示へ落とさない）

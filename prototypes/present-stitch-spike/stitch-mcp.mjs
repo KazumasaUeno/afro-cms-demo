@@ -176,7 +176,7 @@ export function scrub(text, secrets = []) {
  */
 export function createSession({ key, fetchImpl = globalThis.fetch, url = STITCH_MCP_URL, defaultTimeoutMs = 60_000 } = {}) {
   if (!keyAllowedFor(url)) throw new SpikeError('CONFIG', 'MCP url must be https://stitch.googleapis.com/...');
-  let sessionId = null, nextId = 1, ready = null;
+  let sessionId = null, nextId = 1, ready = null, lastBytes = null;
 
   async function post(body, timeoutMs) {
     let res;
@@ -196,7 +196,9 @@ export function createSession({ key, fetchImpl = globalThis.fetch, url = STITCH_
       const code = res.status === 401 ? 'AUTH_FAILED' : res.status === 403 ? 'PERMISSION_DENIED' : res.status === 429 ? 'RATE_LIMITED' : res.status === 404 ? 'NOT_FOUND' : 'HTTP_ERROR';
       throw new SpikeError(code, null, { httpStatus: res.status });
     }
-    return parseRpcBody(res.headers.get('content-type'), await res.text(), msg.id);
+    const text = await res.text();
+    lastBytes = Buffer.byteLength(text);
+    return parseRpcBody(res.headers.get('content-type'), text, msg.id);
   }
   async function init() {
     await rpc(initializeRequest(0), defaultTimeoutMs);
@@ -211,6 +213,7 @@ export function createSession({ key, fetchImpl = globalThis.fetch, url = STITCH_
   }
   return {
     get sessionId() { return sessionId; },
+    get lastResponseBytes() { return lastBytes; },
     createProject: (title, t) => call((id) => createProjectCall(id, title), t),
     generateScreen: (args, t) => call((id) => generateScreenCall(id, args), t),
     getScreen: (args, t) => call((id) => getScreenCall(id, args), t),

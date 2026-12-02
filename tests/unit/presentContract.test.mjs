@@ -25,7 +25,7 @@ test('caps / timeouts / ttl = plan §5・AC1・AC8・AC12・AC14', () => {
   assert.deepEqual({ ...PRESENT_CAPS }, { runJpy: 1000, monthJpy: 10000, stitchMonthUnits: 300, startsPerHour: 20 });
   assert.equal(PRESENT_TIMEOUTS.siteFetchMs, 15000);
   assert.equal(PRESENT_TIMEOUTS.displayMs, 20000);
-  assert.equal(PRESENT_TIMEOUTS.stitchPerVariantMs, 180000);
+  assert.equal(PRESENT_TIMEOUTS.stitchPerVariantMs, 300000);
   assert.deepEqual({ ...PRESENT_TTL_HOURS }, { min: 1, max: 72, recommended: 48 });
   assert.equal(PRESENT_TEXT_LIMITS.answerFreeText, 300);
 });

@@ -54,5 +54,25 @@ unset STITCH_API_KEY
 
 ## 5. 未検証
 
-- 実 API への疎通・生成・ダウンロード（L-1〜L-6）全部。鍵が無いため未実施
-- 前回プロトの観察（K-7）の再現
+- 3 並列 × 2 回（n=6）だけの観察。IMAGE の頻度・所要時間の分布・混雑時の挙動は n が小さい
+- DESKTOP 指定で画面なしで返る（K-7）は今回 3 回では再現しなかった（起きないとは言えない。回収は list_screens のまま）
+- 復号後 4 MiB を超える DESKTOP の画像は sharp 0.35.6 で幅 1280 の JPEG へ縮小する（F5。2026-12-02 決定）。本番の Cloud Functions（linux-x64・512MiB）での縮小時間とメモリは未計測（ローカルでは 2560×10600 PNG で約 0.6 秒・+133 MB）
+
+## 6. live run 2026-12-02 の結果（鍵はユーザーのシェルにだけ入れた。鍵・URL 本体・本文はどこにも記録していない）
+
+出所: `prototypes/present-stitch-spike/out/2026-12-02T01-24-53-180Z/result.json`（deviceType 指定なし）と `out/2026-12-02T01-31-51-520Z/result.json`（DESKTOP）。各 3 並列 × 1 回。
+
+| # | 結果 [FACT] | U3 への反映（`functions/src/present/stitch.ts`） |
+|---|---|---|
+| L-1 | `htmlCode.downloadUrl`・`screenshot.downloadUrl` のホストはどちらも `stitch.googleapis.com` だけ。素の GET は 401、`X-Goog-Api-Key` 付きは 200（`application/json`） | allowlist は `stitch.googleapis.com` のまま（K-8 は解消）。鍵の規則は変えない |
+| L-2 | `generate_screen_from_text` は 1 案 83〜116 秒（3 並列の壁時計 100〜108 秒）。全 6 案が画面を返した | 1 案の予算 180 → 300 秒（作り直し 1 回分）、案の lease 300 → 420 秒（worker 540 秒の内側） |
+| L-3 | 画面なし・接続切れは 0/6。応答 69〜87 KB。画面の項目: designSystem, deviceType, generatedBy, height, htmlCode, id, name, prompt, screenMetadata, screenType, screenshot, theme, title, width（width / height は文字列。例 "2560" / "8960"）。`screenType` は通常 `DESIGN`、**6 回中 2 回 `IMAGE`**（写真 1 枚。1024×1024 / 1376×768・htmlCode なし・screenshot だけ） | `DESIGN` でなければ同じプロジェクト・同じ指示で 1 回だけ作り直す（残り 120 秒以上のとき。各呼び出しは予約を通す）。だめなら step `not-design`。指示文に「単一の Web ページの UI 画面。写真・イラスト単体ではない」を追加 |
+| L-4 | 生成直後の `get_screen` は 9/9 回ツールエラー（INVALID_ARGUMENT。公式 SDK と同じ引数） | URL がどちらも無いときだけ呼び、失敗しても致命にしない（HTML が無いのは構わない。表示は画像だけ §15） |
+| L-5 | HTML の本文は `{"dataString":"<!DOCTYPE html>…"}`。画像の本文は `{"imageMetadata":{"mimeType":"png"\|"jpeg"},"dataString":"<base64>"}`（生の画像ではない）。復号後: スマホ相当 780px 幅で最大 2.4 MB、DESKTOP 2560px 幅で 4.6〜8.7 MB（包みの取得は最大 11.6 MB） | `unwrapImage` で包みを外し、magic byte と申告の MIME を照合。取得の上限は包みの分（約 16 MiB）、復号後の上限 12 MiB、契約 `imageBytes`（4 MiB）超えは `resize.ts`（sharp 0.35.6）で幅 1280 の JPEG へ縮小（失敗は `screenshot-resize`、縮小後も超えれば `screenshot-oversize`） |
+| L-6 | `Mcp-Session-Id` は発行されなかった | セッション ID なしでも動く今の作りのまま |
+
+deviceType は mobile → `MOBILE`、pc・both → `DESKTOP`（2026-12-02 ユーザー決定）。
+
+追加の観察（2026-12-02 の 2 回目以降・コーディネーターからの報告）:
+- [FACT] screenshot.downloadUrl に FIFE の `=w1280` を付けた取得は 6/6 回 404（鍵なし。404 は 401/403 ではないので鍵付きの取り直しはしていない）→ 縮小はサーバー側（sharp。F5）で行う
+- [FACT] 指示文の「Web ページの UI 画面で、写真・イラスト単体ではない」の 1 行だけでは IMAGE を防げない（その行ありで 1/6、通算 3/15）→ 作り直し 1 回を残す。2 回目のラウンドの所要時間は 208〜231 秒（混雑時は作り直しを含めると 300 秒の予算を超えうる）

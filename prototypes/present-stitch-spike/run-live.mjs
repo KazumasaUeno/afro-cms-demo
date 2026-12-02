@@ -4,7 +4,7 @@
 //
 //   node prototypes/present-stitch-spike/run-live.mjs --dry-run          ... print requests, no network, no key
 //   node prototypes/present-stitch-spike/run-live.mjs                    ... live (needs STITCH_API_KEY in the environment)
-//   options: --n 3  --rounds 1  --budget-ms 600000  --device MOBILE|DESKTOP|TABLET|AGNOSTIC  --model GEMINI_3_FLASH|GEMINI_3_1_PRO
+//   options: --web-only  --fife-width 1280  --n 3  --rounds 1  --budget-ms 600000  --device MOBILE|DESKTOP|TABLET|AGNOSTIC  --model GEMINI_3_FLASH|GEMINI_3_1_PRO
 //
 // The key is read ONLY from process.env.STITCH_API_KEY. It is never printed or written. Output: ./out/<timestamp>/ (gitignored).
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -25,8 +25,9 @@ export const SAMPLE = {
   page: 'トップページ',
   directions: ['落ち着いた王道（読みやすさ優先）', '写真を大きく使う大胆な構成', '手書き風の温かい雰囲気'],
 };
-export function samplePrompt(i, s = SAMPLE) {
+export function samplePrompt(i, s = SAMPLE, webOnly = false) {
   return [
+    ...(webOnly ? ['出力は Web ページ 1 画面の UI デザインにしてください（写真やイラスト 1 枚だけの画像は出力しないでください）。'] : []),
     `日本語の Web サイトの${s.page}を 1 画面デザインしてください。対象は${s.brand}です。`,
     `方向性: ${s.directions[i % s.directions.length]}。ブランド色は ${s.color}。`,
     '構成: ヘッダー（ロゴ文字・メニュー）、ヒーロー（キャッチコピー「毎朝、焼きたてを。」）、おすすめ商品 3 点のカード、',
@@ -44,14 +45,16 @@ function args(argv) {
   if (!Number.isFinite(budgetMs) || budgetMs < 30_000 || budgetMs > 900_000) throw new Error('--budget-ms 30000..900000');
   if (device && !DEVICE_TYPES.includes(device)) throw new Error(`--device ${DEVICE_TYPES.join('|')}`);
   if (model && !MODEL_IDS.includes(model)) throw new Error(`--model ${MODEL_IDS.join('|')}`);
-  return { n, rounds, budgetMs, device, model, dry: argv.includes('--dry-run') };
+  const fife = opt('--fife-width');
+  if (fife !== undefined && !/^[1-9][0-9]{2,3}$/.test(fife)) throw new Error('--fife-width 100..9999');
+  return { n, rounds, budgetMs, device, model, fife, webOnly: argv.includes('--web-only'), dry: argv.includes('--dry-run') };
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const errRow = (e) => ({ code: e instanceof SpikeError ? e.code : 'UNEXPECTED', httpStatus: e?.httpStatus ?? null, rpcCode: e?.rpcCode ?? null });
 
 /** One variant: generate (no retry: reference says do not retry on connection errors) -> recover via list_screens -> get_screen -> downloads. */
-async function runVariant({ key, projectId, i, prompt, device, model, budgetMs, outDir, tag }) {
+async function runVariant({ key, projectId, i, prompt, device, model, budgetMs, outDir, tag, fife }) {
   const t0 = Date.now();
   const row = { variant: i, promptChars: prompt.length, device: device ?? null, model: model ?? null };
   const s = createSession({ key });
@@ -60,7 +63,7 @@ async function runVariant({ key, projectId, i, prompt, device, model, budgetMs, 
     try {
       const raw = await s.generateScreen({ projectId, prompt, deviceType: device, modelId: model }, budgetMs);
       screen = screenFromGenerate(raw);
-      row.generate = { code: screen ? 'ok' : 'INCOMPLETE', ms: Date.now() - t0, topKeys: Object.keys(raw ?? {}).slice(0, 10) };
+      row.generate = { code: screen ? 'ok' : 'INCOMPLETE', ms: Date.now() - t0, topKeys: Object.keys(raw ?? {}).slice(0, 10), responseBytes: s.lastResponseBytes };
     } catch (e) {
       row.generate = { ...errRow(e), ms: Date.now() - t0 };
       if (!['TIMEOUT', 'NETWORK'].includes(row.generate.code)) throw e;
@@ -76,11 +79,17 @@ async function runVariant({ key, projectId, i, prompt, device, model, budgetMs, 
     row.screenMs = Date.now() - t0;
     row.withinPlanBudget = row.screenMs <= PLAN_BUDGET_MS;
     const screenId = screenIdOf(screen);
+    // Like the SDK (Screen.getHtml/getImage): prefer download URLs already in the generate response; get_screen is a fallback.
+    // 2026-12-02 live: get_screen right after generate returned TOOL_INVALID_ARGUMENT x3 -> record it, do not fail the variant.
+    row.generateScreenKeys = Object.keys(screen ?? {}).slice(0, 20);
+    row.screenType = typeof screen?.screenType === 'string' ? screen.screenType.slice(0, 40) : null;
+    row.deviceTypeOut = typeof screen?.deviceType === 'string' ? screen.deviceType.slice(0, 40) : null;
+    row.size = { width: screen?.width ?? null, height: screen?.height ?? null };
     const t1 = Date.now();
-    const full = await s.getScreen({ projectId, screenId }, 60_000);
+    const full = await s.getScreen({ projectId, screenId }, 60_000).catch((e) => { row.getScreen = errRow(e); return null; });
     row.getScreenMs = Date.now() - t1;
-    row.screenKeys = Object.keys(full ?? {}).slice(0, 20);
-    const files = screenFiles(full?.htmlCode || full?.screenshot ? full : screen);
+    if (full) row.getScreen = { code: 'ok', screenKeys: Object.keys(full).slice(0, 20) };
+    const files = screenFiles(screen?.htmlCode || screen?.screenshot ? screen : (full ?? screen));
     row.files = { html: { host: files.html.host, https: files.html.https, mimeType: files.html.mimeType, keyAllowed: files.html.keyAllowed }, screenshot: { host: files.screenshot.host, https: files.screenshot.https, mimeType: files.screenshot.mimeType, keyAllowed: files.screenshot.keyAllowed } };
     for (const kind of ['html', 'screenshot']) {
       const f = files[kind];
@@ -98,9 +107,21 @@ async function runVariant({ key, projectId, i, prompt, device, model, budgetMs, 
         row.htmlScriptTags = (html.match(/<script\b/gi) ?? []).length;
         writeFileSync(join(outDir, `${tag}-v${i}.html`), html);
       } else {
-        row.screenshotKind = imageKind(body);
-        row.screenshotBytes = body.length;
-        writeFileSync(join(outDir, `${tag}-v${i}.${row.screenshotKind ?? 'bin'}`), body);
+        let img = body;
+        try { const j = JSON.parse(new TextDecoder().decode(body)); if (typeof j?.dataString === 'string') { img = Buffer.from(j.dataString, 'base64'); row.screenshotWrapped = { mimeType: String(j?.imageMetadata?.mimeType ?? '').slice(0, 20) }; } } catch { /* raw image */ }
+        row.screenshotKind = imageKind(img);
+        row.screenshotBytes = img.length;
+        row.screenshotDownloadBytes = body.length;
+        // (a) FIFE sizing suffix like the SDK's buildFifeSuffix (=w1280). Same host -> same key rule.
+        if (fife) {
+          const pf = await probeDownload(`${f.url}=w${fife}`, { key });
+          const { body: fb, ...ff } = pf; row.fife = { width: Number(fife), ...ff };
+          if (fb) { let fi = fb; try { const j = JSON.parse(new TextDecoder().decode(fb)); if (typeof j?.dataString === 'string') fi = Buffer.from(j.dataString, 'base64'); } catch { /* raw */ }
+            row.fife.kind = imageKind(fi); row.fife.bytes = fi.length;
+            if (row.fife.kind === 'png' && fi.length > 24) row.fife.px = { w: fi.readUInt32BE(16), h: fi.readUInt32BE(20) };
+            writeFileSync(join(outDir, `${tag}-v${i}-w${fife}.${row.fife.kind ?? 'bin'}`), fi); }
+        }
+        writeFileSync(join(outDir, `${tag}-v${i}.${row.screenshotKind ?? 'bin'}`), img);
       }
     }
     row.code = 'ok';
@@ -113,7 +134,7 @@ async function runVariant({ key, projectId, i, prompt, device, model, budgetMs, 
 
 async function main() {
   const o = args(process.argv.slice(2));
-  const prompts = Array.from({ length: o.n }, (_, i) => samplePrompt(i));
+  const prompts = Array.from({ length: o.n }, (_, i) => samplePrompt(i, SAMPLE, o.webOnly));
   if (o.dry) {
     const projectTitle = 'present-spike (sample)';
     console.log(JSON.stringify({
@@ -145,7 +166,7 @@ async function main() {
       round.createProjectMs = Date.now() - t0;
       round.sessionIdIssued = Boolean(s.sessionId);
       const tg = Date.now();
-      const settled = await Promise.allSettled(prompts.map((prompt, i) => runVariant({ key, projectId, i, prompt, device: o.device, model: o.model, budgetMs: o.budgetMs, outDir, tag: `r${r}` })));
+      const settled = await Promise.allSettled(prompts.map((prompt, i) => runVariant({ key, projectId, i, prompt, device: o.device, model: o.model, budgetMs: o.budgetMs, outDir, tag: `r${r}`, fife: o.fife })));
       round.parallelWallMs = Date.now() - tg;
       round.variants = settled.map((x) => (x.status === 'fulfilled' ? x.value : { code: 'UNEXPECTED' }));
       result.rounds.push(round);

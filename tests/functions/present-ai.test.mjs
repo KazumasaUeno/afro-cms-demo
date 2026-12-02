@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 const req = createRequire(import.meta.url);
 const libDir = process.env.PRESENT_TEST_LIB_DIR ? resolve(process.env.PRESENT_TEST_LIB_DIR) : join(fileURLToPath(new URL('../../functions/lib', import.meta.url)));
 const { createClaudeAdapter, validateBrief } = req(join(libDir, 'present/claude.js'));
-const { createStitchGenerator, keyAllowedFor, unwrapHtml, STITCH_DOWNLOAD_HOSTS } = req(join(libDir, 'present/stitch.js'));
+const { createStitchGenerator, keyAllowedFor, unwrapHtml, unwrapImage, stitchDeviceType, STITCH_DOWNLOAD_HOSTS, STITCH_SHOT_DOWNLOAD_MAX_BYTES } = req(join(libDir, 'present/stitch.js'));
 const { sanitizeStitchHtml, PRESENT_STITCH_CSP, visibleTextOf } = req(join(libDir, 'present/stitchHtml.js'));
 const { buildStitchPrompt } = req(join(libDir, 'present/prompts.js'));
 
@@ -171,7 +171,18 @@ function fakeStitch(opts = {}) {
       if (body.method === 'notifications/initialized') return new Response(null, { status: 202 });
       const name = body.params.name;
       if (name === 'create_project') return toolResult(body.id, { name: 'projects/123' });
-      if (name === 'generate_screen_from_text') return toolResult(body.id, { outputComponents: [{ design: { screens: [{ id: 's1', htmlCode: { downloadUrl: htmlUrl }, screenshot: { downloadUrl: shotUrl } }] } }] });
+      if (name === 'generate_screen_from_text') {
+        log[log.length - 1].args = body.params.arguments;
+        const n = log.filter((l) => l.args).length;
+        // opts.genScreens: 生成ごとの画面の上書き（screenType など）。既定は htmlCode・screenshot つきの 1 画面（screenType なし）
+        const extra = opts.genScreens ? opts.genScreens[Math.min(n, opts.genScreens.length) - 1] : {};
+        // null = 画面なしで返る（接続切れ相当。list_screens で回収させる）
+        if (extra === null) return toolResult(body.id, { outputComponents: [] });
+        const sc = { id: `s${n}`, htmlCode: { downloadUrl: htmlUrl }, screenshot: { downloadUrl: shotUrl }, ...extra };
+        return toolResult(body.id, { outputComponents: [{ design: { screens: [sc] } }] });
+      }
+      if (name === 'list_screens' && opts.listScreens) return toolResult(body.id, { screens: opts.listScreens(htmlUrl, shotUrl) });
+      if (name === 'get_screen' && opts.getScreenError) return json({ jsonrpc: '2.0', id: body.id, result: { isError: true, content: [{ type: 'text', text: CANARY }] } });
       return toolResult(body.id, {});
     }
     if (url === htmlUrl) {
@@ -183,6 +194,11 @@ function fakeStitch(opts = {}) {
       if (opts.noShot) return new Response('', { status: 404 });
       if (opts.svgShot) return new Response('<svg xmlns="http://www.w3.org/2000/svg"></svg>', { status: 200 });
       if (opts.shotOversize) return new Response(new Uint8Array(5 * 1024 * 1024), { status: 200 });
+      if (opts.shotBody !== undefined) {
+        // live run 2026-12-02: 素の GET は 401、鍵付きは {imageMetadata,dataString} の JSON
+        if (!init.headers['X-Goog-Api-Key']) return new Response('', { status: 401 });
+        return new Response(opts.shotBody, { status: 200, headers: { 'content-type': 'application/json' } });
+      }
       return new Response(PNG, { status: 200 });
     }
     return new Response('', { status: 404 });
@@ -312,6 +328,226 @@ test('stitch prompt: built only from brief fields; content is data, no URL/host'
   assert.equal((p.match(/<\/content>/g) ?? []).length, 1);
   assert.ok(!p.includes('evil.example'));
   assert.ok(p.includes('#1E88E5'));
+});
+
+// ---------------------------------------------------------------------------
+// Stitch live run 2026-12-02 の事実（F1〜F4）
+// ---------------------------------------------------------------------------
+
+const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46, 9, 9]);
+const wrapImg = (bytes, mimeType) => JSON.stringify({ ...(mimeType === undefined ? {} : { imageMetadata: { mimeType } }), dataString: Buffer.from(bytes).toString('base64') });
+const enc = (t) => new TextEncoder().encode(t);
+const IN0 = { index: 0, brief: BRIEF, outlineText: '' };
+
+test('F1 unwrapImage: wrapped png / jpeg (imageMetadata 一致) と生の画像', () => {
+  let r = unwrapImage(enc(wrapImg(PNG, 'png')));
+  assert.equal(r.ok, true);
+  assert.equal(r.mime, 'image/png');
+  assert.deepEqual([...r.bytes], [...PNG]);
+  r = unwrapImage(enc(wrapImg(JPEG, 'jpeg')));
+  assert.equal(r.ok, true);
+  assert.equal(r.mime, 'image/jpeg');
+  assert.deepEqual([...r.bytes], [...JPEG]);
+  r = unwrapImage(enc(wrapImg(PNG))); // imageMetadata なし → magic byte だけで判定
+  assert.equal(r.mime, 'image/png');
+  r = unwrapImage(PNG); // 包みなし
+  assert.equal(r.ok, true);
+  assert.equal(r.mime, 'image/png');
+});
+
+test('F1 unwrapImage: mime 不一致・壊れた base64・SVG・壊れた JSON・復号後の上限超えは拒否', () => {
+  assert.deepEqual(unwrapImage(enc(wrapImg(PNG, 'jpeg'))), { ok: false, reason: 'mime-mismatch' });
+  assert.deepEqual(unwrapImage(enc(wrapImg(PNG, 'gif'))), { ok: false, reason: 'mime-mismatch' });
+  assert.deepEqual(unwrapImage(enc(JSON.stringify({ dataString: 'iVBO<script>' }))), { ok: false, reason: 'wrap-base64' });
+  assert.deepEqual(unwrapImage(enc(JSON.stringify({ dataString: 'A' }))), { ok: false, reason: 'wrap-base64' });
+  assert.deepEqual(unwrapImage(enc(JSON.stringify({ dataString: '' }))), { ok: false, reason: 'wrap-base64' });
+  assert.deepEqual(unwrapImage(enc(wrapImg(enc('<svg onload=x>'), 'png'))), { ok: false, reason: 'magic-bytes' });
+  assert.deepEqual(unwrapImage(enc('{"dataString":')), { ok: false, reason: 'wrap-parse' });
+  assert.deepEqual(unwrapImage(enc('{"other":1}')), { ok: false, reason: 'wrap-parse' });
+  assert.deepEqual(unwrapImage(enc(wrapImg(new Uint8Array(64), 'png')), 32), { ok: false, reason: 'wrap-oversize' });
+});
+
+test('F1 stitch: 包まれたスクリーンショット（鍵付き取得）を復号して ok', async () => {
+  for (const [bytes, mt, mime] of [[PNG, 'png', 'image/png'], [JPEG, 'jpeg', 'image/jpeg']]) {
+    const f = fakeStitch({ shotBody: wrapImg(bytes, mt) });
+    const r = await gen(f).generate(IN0, okReserve());
+    assert.equal(r.ok, true, mt);
+    assert.equal(r.screen.screenshot.mime, mime);
+    assert.deepEqual([...r.screen.screenshot.bytes], [...bytes]);
+    const shotReqs = f.log.filter((l) => l.url.endsWith('/dl/shot'));
+    assert.equal(shotReqs.length, 2); // 素の GET 401 → 鍵付き
+    assert.equal(shotReqs[1].headers['X-Goog-Api-Key'], KEY);
+  }
+});
+
+test('F1 stitch: mime 不一致・壊れた base64 → stitch-failed（理由だけをログ。本文は出さない）', async () => {
+  for (const body of [wrapImg(PNG, 'jpeg'), JSON.stringify({ imageMetadata: { mimeType: 'png' }, dataString: `${CANARY}!!` })]) {
+    const { lines, logger } = spyLogger();
+    const r = await gen(fakeStitch({ shotBody: body }), { logger }).generate(IN0, okReserve());
+    assert.equal(r.ok, false);
+    assert.equal(r.code, 'stitch-failed');
+    assert.ok(lines.some((l) => l.msg === 'present stitch screenshot rejected'));
+    assert.ok(!JSON.stringify([r, lines]).includes(CANARY));
+  }
+});
+
+test('F1 stitch: 包みの取得が上限超え → 失敗（取得をやめる）', async () => {
+  const f = fakeStitch();
+  const fetchImpl = async (url, init) => (url.endsWith('/dl/shot') ? new Response('{}', { status: 200, headers: { 'content-length': String(STITCH_SHOT_DOWNLOAD_MAX_BYTES + 1) } }) : f.fetchImpl(url, init));
+  const { lines, logger } = spyLogger();
+  const r = await gen({ fetchImpl }, { logger }).generate(IN0, okReserve());
+  assert.equal(r.ok, false);
+  assert.equal(r.code, 'stitch-failed');
+  assert.ok(lines.some((l) => l.msg === 'present stitch download failed' && l.fields.step === 'screenshot'));
+  assert.ok(lines.some((l) => l.msg === 'present stitch failed' && l.fields.step === 'no-screenshot'));
+});
+
+test('F1 stitch: 復号後が imageBytes（4 MiB）超え・縮小の口なし → step screenshot-oversize（黙って通さない）', async () => {
+  const big = new Uint8Array(4 * 1024 * 1024 + 1);
+  big.set(PNG);
+  const { lines, logger } = spyLogger();
+  const r = await gen(fakeStitch({ shotBody: wrapImg(big, 'png') }), { logger }).generate(IN0, okReserve());
+  assert.equal(r.ok, false);
+  assert.equal(r.code, 'stitch-failed');
+  assert.ok(lines.some((l) => l.msg === 'present stitch failed' && l.fields.step === 'screenshot-oversize'));
+  // 縮小の口があれば、その結果（magic byte を確かめ直す）を使う
+  const calls = [];
+  const resizeImage = async (bytes, mime) => { calls.push([bytes.length, mime]); return { bytes: JPEG, mime: 'image/jpeg' }; };
+  const ok = await gen(fakeStitch({ shotBody: wrapImg(big, 'png') }), { resizeImage }).generate(IN0, okReserve());
+  assert.equal(ok.ok, true);
+  assert.equal(ok.screen.screenshot.mime, 'image/jpeg');
+  assert.deepEqual(calls, [[big.length, 'image/png']]);
+  // 縮小の結果が偽の画像なら失敗
+  const bad = await gen(fakeStitch({ shotBody: wrapImg(big, 'png') }), { resizeImage: async () => ({ bytes: enc('<svg>'), mime: 'image/png' }) }).generate(IN0, okReserve());
+  assert.equal(bad.ok, false);
+});
+
+test('F2 stitch: IMAGE → 作り直しで DESIGN → ok（作り直しも予約を通して数える）', async () => {
+  const f = fakeStitch({ genScreens: [{ screenType: 'IMAGE', htmlCode: undefined }, { screenType: 'DESIGN' }] });
+  const r0 = okReserve();
+  const { lines, logger } = spyLogger();
+  const r = await gen(f, { logger }).generate(IN0, r0);
+  assert.equal(r.ok, true);
+  assert.equal(r.units, 3); // create_project + generate × 2
+  assert.deepEqual(r0.calls, [0, 1, 2]);
+  const gens = f.log.filter((l) => l.args);
+  assert.equal(gens.length, 2);
+  assert.deepEqual(gens[0].args, gens[1].args); // 同じプロジェクト・同じ指示
+  assert.ok(lines.some((l) => l.msg === 'present stitch regenerate'));
+});
+
+test('F2 stitch: IMAGE で残り時間が 120 秒未満 → 作り直さず not-design', async () => {
+  const f = fakeStitch({ genScreens: [{ screenType: 'IMAGE' }] });
+  const { lines, logger } = spyLogger();
+  const r = await gen(f, { logger, budgetMs: 100_000 }).generate(IN0, okReserve());
+  assert.equal(r.ok, false);
+  assert.equal(r.code, 'stitch-failed');
+  assert.equal(r.sent, true);
+  assert.equal(r.units, 2);
+  assert.equal(f.log.filter((l) => l.args).length, 1);
+  assert.ok(lines.some((l) => l.msg === 'present stitch failed' && l.fields.step === 'not-design'));
+});
+
+test('F2 stitch: IMAGE が 2 回続く → not-design（作り直しは 1 回だけ）', async () => {
+  const f = fakeStitch({ genScreens: [{ screenType: 'IMAGE' }, { screenType: 'IMAGE' }] });
+  const { lines, logger } = spyLogger();
+  const r = await gen(f, { logger }).generate(IN0, okReserve());
+  assert.equal(r.ok, false);
+  assert.equal(r.units, 3);
+  assert.equal(f.log.filter((l) => l.args).length, 2);
+  assert.ok(lines.some((l) => l.msg === 'present stitch failed' && l.fields.step === 'not-design'));
+});
+
+test('F2 stitch: 作り直しの予約が拒否 → そのコードで止まる', async () => {
+  const f = fakeStitch({ genScreens: [{ screenType: 'IMAGE' }] });
+  const r = await gen(f).generate(IN0, { reserveUnit: async (n) => (n < 2 ? { ok: true, reused: false } : { ok: false, code: 'cap-run' }) });
+  assert.equal(r.code, 'cap-run');
+  assert.equal(r.units, 2);
+  assert.equal(r.sent, true);
+});
+
+test('F2 stitch: 作り直しが画面なしで返る → list_screens の回収は前の IMAGE 画面を飛ばして新しい画面を取る', async () => {
+  const f = fakeStitch({
+    genScreens: [{ screenType: 'IMAGE', htmlCode: undefined }, null],
+    // 一覧の先頭は前の IMAGE（s1）。新しい DESIGN（s9）だけが htmlCode を持つ
+    listScreens: (htmlUrl, shotUrl) => [
+      { id: 's1', screenType: 'IMAGE', screenshot: { downloadUrl: shotUrl } },
+      { id: 's9', screenType: 'DESIGN', htmlCode: { downloadUrl: htmlUrl }, screenshot: { downloadUrl: shotUrl } },
+    ],
+  });
+  const r = await gen(f).generate(IN0, okReserve());
+  assert.equal(r.ok, true);
+  assert.ok(r.screen.html && r.screen.html.includes('<h1>焼きたて</h1>'), 'picked s9 (has html), not s1');
+  assert.equal(r.units, 4); // create_project + generate × 2 + list_screens
+  assert.equal(f.log.filter((l) => l.method === 'tools/call').length, 4);
+});
+
+test('m4 stitch: 縮小の締め切りは 1 案の残り時間まで／残り 2 秒未満なら縮小せず ai-timeout（step resize-budget）', async () => {
+  const big = new Uint8Array(4 * 1024 * 1024 + 1);
+  big.set(PNG);
+  const seen = [];
+  const resizeImage = async (_b, _m, o) => { seen.push(o.timeoutMs); return { bytes: JPEG, mime: 'image/jpeg' }; };
+  const ok = await gen(fakeStitch({ shotBody: wrapImg(big, 'png') }), { resizeImage, budgetMs: 60_000 }).generate(IN0, okReserve());
+  assert.equal(ok.ok, true);
+  assert.ok(seen[0] > 0 && seen[0] <= 60_000, String(seen[0]));
+  let t = 0;
+  const now = () => t;
+  // 取得まで進んだ時点で残り 1 秒にする
+  const f = fakeStitch({ shotBody: wrapImg(big, 'png') });
+  const fetchImpl = async (url, init) => { const res = await f.fetchImpl(url, init); if (url.endsWith('/dl/shot') && init.headers['X-Goog-Api-Key']) t = 59_000; return res; };
+  const { lines, logger } = spyLogger();
+  const called = [];
+  const r = await gen({ fetchImpl }, { now, logger, budgetMs: 60_000, resizeImage: async () => { called.push(1); return { bytes: JPEG, mime: 'image/jpeg' }; } }).generate(IN0, okReserve());
+  assert.equal(r.ok, false);
+  assert.equal(r.code, 'ai-timeout');
+  assert.equal(called.length, 0);
+  assert.ok(lines.some((l) => l.msg === 'present stitch failed' && l.fields.step === 'resize-budget'));
+});
+
+test('F1 unwrapImage: 包みの無い生の画像にも復号後の上限を当てる', () => {
+  const raw = new Uint8Array(64);
+  raw.set(PNG);
+  assert.deepEqual(unwrapImage(raw, 32), { ok: false, reason: 'raw-oversize' });
+});
+
+test('F3 stitch: 画像 URL がある（HTML なし）→ get_screen を呼ばずに ok', async () => {
+  const f = fakeStitch({ genScreens: [{ htmlCode: undefined }], getScreenError: true });
+  const r = await gen(f).generate(IN0, okReserve());
+  assert.equal(r.ok, true);
+  assert.equal(r.screen.html, null);
+  assert.equal(r.units, 2);
+  assert.equal(f.log.filter((l) => l.method === 'tools/call').length, 2);
+});
+
+test('F3 stitch: URL がどちらも無く get_screen がツールエラー → 致命にせず no-screenshot（本文は出さない）', async () => {
+  const f = fakeStitch({ genScreens: [{ htmlCode: undefined, screenshot: undefined }], getScreenError: true });
+  const { lines, logger } = spyLogger();
+  const r = await gen(f, { logger }).generate(IN0, okReserve());
+  assert.equal(r.ok, false);
+  assert.equal(r.code, 'stitch-failed');
+  assert.equal(r.units, 3);
+  assert.ok(lines.some((l) => l.msg === 'present stitch get_screen failed (ignored)' && l.fields.step === 'tool-error'));
+  assert.ok(lines.some((l) => l.msg === 'present stitch failed' && l.fields.step === 'no-screenshot'));
+  assert.ok(!JSON.stringify([r, lines]).includes(CANARY));
+});
+
+test('F4 stitch: deviceType は mobile → MOBILE、pc・both → DESKTOP', async () => {
+  assert.equal(stitchDeviceType('mobile'), 'MOBILE');
+  assert.equal(stitchDeviceType('pc'), 'DESKTOP');
+  assert.equal(stitchDeviceType('both'), 'DESKTOP');
+  for (const [device, want] of [['mobile', 'MOBILE'], ['pc', 'DESKTOP'], ['both', 'DESKTOP']]) {
+    const f = fakeStitch();
+    await gen(f).generate({ index: 0, brief: { ...BRIEF, device }, outlineText: '' }, okReserve());
+    const g = f.log.find((l) => l.args);
+    assert.equal(g.args.deviceType, want, device);
+    assert.equal(g.args.projectId, '123');
+  }
+});
+
+test('F2 stitch prompt: 写真・イラスト単体ではなく Web ページの UI 画面を指示する', () => {
+  const p = buildStitchPrompt({ index: 0, brief: BRIEF, outlineText: '' });
+  assert.ok(p.includes('single web page UI design screen'));
+  assert.ok(p.includes('not a standalone photo or illustration'));
 });
 
 // ---------------------------------------------------------------------------

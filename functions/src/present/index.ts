@@ -26,6 +26,7 @@ import { createMockClaude, createMockSiteFetcher, createMockStitch } from './moc
 import type { ClaudeAdapter, PresentTaskQueue, StitchGenerator } from './ports';
 import { handleRetryPresentStage, handleStartPresentRun, handleSubmitPresentHearing, type PresentCallableDeps } from './request';
 import { createSiteFetcher } from './site';
+import { createImageResizer } from './resize';
 import { createStitchGenerator, type StitchGeneratorDeps } from './stitch';
 import { handlePresentTask, livePricing, mockPricing, type PresentRuntime } from './task';
 
@@ -42,7 +43,8 @@ const secretValue = (name: string): string => SECRETS.find((s) => s.name === nam
 export function resolveLiveAdapters(keys: { anthropic: string; stitch: string }, costParams: PresentCostParams, log: AiLogger): { claude: ClaudeAdapter; stitch: StitchGenerator } | null {
   if (!keys.anthropic || !keys.stitch) return null;
   const claudeDeps: ClaudeAdapterDeps = { apiKey: keys.anthropic, logger: log };
-  const stitchDeps: StitchGeneratorDeps = { apiKey: keys.stitch, costParams, logger: log };
+  // F5: 復号後 4 MiB を超えるスクリーンショット（DESKTOP 2560px 幅）は sharp で幅 1280 の JPEG へ縮小（resize.ts）。mock は画像が小さいので使わない
+  const stitchDeps: StitchGeneratorDeps = { apiKey: keys.stitch, costParams, logger: log, resizeImage: createImageResizer({ logger: log }) };
   return { claude: createClaudeAdapter(claudeDeps), stitch: createStitchGenerator(stitchDeps) };
 }
 
