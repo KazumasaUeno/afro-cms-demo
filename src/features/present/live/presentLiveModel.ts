@@ -443,4 +443,7 @@ export const LIVE_TEXT = {
   closingLead: '公開したあとも、AIが4か月ごとにサイトを診断して改善案をお届けします。',
   notReady: 'まだ作成中です',
   noShot: '画像を用意できませんでした',
+  /** 今のページの気づきは実際の AI の結果（既定の AiBadge は「デモ用に事前に用意した結果」の説明なので live では使わない。0.57.1） */
+  insightsBadge: 'AI分析',
+  insightsBadgeTooltip: 'AIが今のページを分析した結果です（要確認）',
 } as const;

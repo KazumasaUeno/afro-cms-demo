@@ -126,7 +126,7 @@ export function HearingStep({ run, beforeHtml, answers, onChange, canSubmit, bus
         <Surface padding={{ xs: 2, md: 2.5 }} aria-live="polite">
           <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
             <Typography sx={{ fontWeight: 700 }}>今のページの気づき</Typography>
-            <AiBadge />
+            <AiBadge label={LIVE_TEXT.insightsBadge} tooltip={LIVE_TEXT.insightsBadgeTooltip} />
           </Stack>
           {run.insightsStatus === 'pending' && <Stack direction="row" spacing={1} alignItems="center"><CircularProgress size={16} /><Typography variant="body2" color="text.secondary">分析しています（回答を先に進めて大丈夫です）</Typography></Stack>}
           {run.insightsStatus === 'failed' && (
