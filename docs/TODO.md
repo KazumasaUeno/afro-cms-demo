@@ -2,6 +2,7 @@
 
 > 未完了の作業と、既知の制限。終わったら行を消す（経緯は `docs/CHANGELOG.md`）。
 
+- [ ] **deploy の関門 `checkAiLegalClearance` が法務の記録の「存在だけ」で `AI_REQUIREMENTS_MODE=on` を通す**（2026-12-02。`scripts/deploy-firebase.mjs` checkAiLegalClearance）: `docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md` はライブ営業プレゼン（`AI-SCOPE: present`）の判断の記録として作られたため、今のままでは要件定義書の AI もお客様公開の関門を通ってしまう。サイトマップ・デザインと同じく行 `AI-SCOPE: requirements` を要求するよう直す（backend-engineer。0.57.0 のリリースには含めない。それまで `AI_REQUIREMENTS_MODE` を on にしない）
 - [ ] **デザインの代理承認の履歴・CSV に選んだ案の名前が出ない**（セキュリティ監査 LOW-1・DS-11。2026-11-29 持ち越し）: `src/live/model.ts` approvalLogFrom と `approvalCsv.ts` に design の variant 名を足す
 - [ ] **サイトマップの保存: 応答消失の照合後の再書き込みも応答が消えると誤競合**（Codex R003 not_fixed・LOW 受容 2026-11-28。src/live/sitemap.ts:414。データは壊れない・まれ）。uncertain を再書き込みの失敗時にも記録する
 - [ ] **AddPageDialog の MUI out-of-range 警告 9 件**（QA O-5・P3。AddPageDialog.tsx:30/35）
