@@ -11,6 +11,7 @@ import {
   PRESENT_VARIANT_INDEXES,
   isPresentCapError,
   isPresentErrorCode,
+  presentErrorMessage,
   sniffImageMime,
   validateAnswers,
   type PresentAnswers,
@@ -431,11 +432,21 @@ export function buildPdfInput(
 // 文言（おわりに。AC7）
 // ---------------------------------------------------------------------------
 
+/**
+ * URL の段のエラー文（0.57.2: 「URLなしで進める」を外した。URL なしの提案は意味がない — 2026-12-02 ユーザー指示）。
+ * 契約の文言（src/shared/ai/presentContract.ts は functions から生成）には「URLなしで進める」が残るので、画面ではこちらで上書きする
+ */
+const URL_ERROR_OVERRIDES: Partial<Record<PresentErrorCode, string>> = {
+  'url-unreachable': 'ページに接続できませんでした。URLを確認してください',
+  'url-timeout': 'ページの読み込みに時間がかかりすぎました。もう一度試すか、別のページのURLを入力してください',
+  'url-too-large': 'ページが大きすぎるため読み込めませんでした。別のページのURLを入力してください',
+};
+export const liveErrorMessage = (code: PresentErrorCode): string => URL_ERROR_OVERRIDES[code] ?? presentErrorMessage(code);
+
 export const LIVE_TEXT = {
   introTitle: '今のページから、その場で3つのデザイン案を',
   introLead: 'URLを入れて10の質問に答えるだけ。AIが要件を整理し、デザインAIが3つの案をつくります。',
   start: 'ライブ提案を始める',
-  noUrl: 'URLなしで進める',
   deleteConfirm: '提案データを削除して終了しますか',
   deleteNote: '削除すると、この提案（今のページ・回答・デザイン案）はこのシステムから消えます。PDFはお手元に残ります。',
   closingTitle: '4か月ごとに、自動で改善提案。',

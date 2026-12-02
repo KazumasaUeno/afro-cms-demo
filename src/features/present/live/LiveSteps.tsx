@@ -12,7 +12,7 @@ import { SlideFrame } from '../PresentPage';
 import { LiveFrame } from './LiveFrame';
 import type { PresentRunView } from './presentPort';
 import {
-  LIVE_TEXT, RUN_STATE_LABEL, choiceLabels, missingRequired, questionsOf, setChoices, setFreeText,
+  LIVE_TEXT, RUN_STATE_LABEL, liveErrorMessage, choiceLabels, missingRequired, questionsOf, setChoices, setFreeText,
   type ProgressRow, type VariantSummary,
 } from './presentLiveModel';
 
@@ -23,7 +23,7 @@ export function ErrorBanner({ code, cost, message, children }: { code: PresentEr
   return (
     <Box role="alert" sx={{ p: 2, borderRadius: 3, bgcolor: c.dangerSoft, color: c.dangerInk, border: `1px solid ${c.dangerLine}`, display: 'flex', flexWrap: 'wrap', gap: 1.5, alignItems: 'center' }}>
       <Box sx={{ flex: 1, minWidth: 200 }}>
-        <Typography sx={{ fontWeight: 700 }}>{message ?? presentErrorMessage(code)}</Typography>
+        <Typography sx={{ fontWeight: 700 }}>{message ?? liveErrorMessage(code)}</Typography>
         {cost && <Typography variant="body2" sx={{ mt: 0.5 }}>{presentCostLine(cost)}</Typography>}
       </Box>
       {children}
@@ -65,7 +65,7 @@ export function IntroStep({ recent, disabled, onStart, onOpen }: { recent: Prese
 }
 
 /* ① URL（AC1・AC13） */
-export function UrlStep({ busy, disabled, error, onSubmit, onNoUrl }: { busy: boolean; disabled: boolean; error: ReactNode; onSubmit: (url: string) => void; onNoUrl: () => void }) {
+export function UrlStep({ busy, disabled, error, onSubmit }: { busy: boolean; disabled: boolean; error: ReactNode; onSubmit: (url: string) => void }) {
   const [url, setUrl] = useState('');
   return (
     <SlideFrame eyebrow="① 今のページ" title="提案したいページのURLを入力" lead="ページを読み込んで、AIが今のページの気づきをまとめます（20秒ほど）。">
@@ -80,7 +80,6 @@ export function UrlStep({ busy, disabled, error, onSubmit, onNoUrl }: { busy: bo
           <Button type="submit" variant="contained" size="large" disabled={disabled || !url.trim()} startIcon={busy ? <CircularProgress size={16} color="inherit" /> : <ArrowRight size={18} />}>
             {busy ? '読み込み中…' : 'ページを読み込む'}
           </Button>
-          <Button variant="outlined" size="large" onClick={onNoUrl} disabled={disabled}>{LIVE_TEXT.noUrl}</Button>
         </Stack>
       </Box>
     </SlideFrame>
@@ -182,7 +181,7 @@ export function GeneratingStep({ rows, cost, summary, error, canRetry, onRetryVa
               {ROW_ICON[r.status]}
               <Typography sx={{ fontWeight: 700, minWidth: 88 }}>{r.label}</Typography>
               <Typography variant="body2" sx={{ flex: 1, color: r.status === 'failed' ? c.dangerInk : c.muted }}>
-                {r.status === 'failed' && r.errorCode ? presentErrorMessage(r.errorCode) : ROW_TEXT[r.status]}
+                {r.status === 'failed' && r.errorCode ? liveErrorMessage(r.errorCode) : ROW_TEXT[r.status]}
               </Typography>
               {r.status === 'failed' && r.index !== undefined && (
                 <Button size="small" startIcon={<RefreshCw size={14} />} onClick={onRetryVariants} disabled={!canRetry}>作り直す</Button>

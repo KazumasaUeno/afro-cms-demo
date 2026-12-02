@@ -47,3 +47,20 @@ test('ライブ提案の気づきの AI バッジは live の文言（既定の�
   assert.equal(LIVE_TEXT.insightsBadgeTooltip, 'AIが今のページを分析した結果です（要確認）');
   assert.ok(!LIVE_TEXT.insightsBadgeTooltip.includes('事前に用意'));
 });
+
+test('0.57.2: ライブ提案に「URLなしで進める」は無い（URL は必須）・URL のエラー文も案内しない', async () => {
+  const { liveErrorMessage } = await import('../../src/features/present/live/presentLiveModel.ts');
+  const steps = read('src/features/present/live/LiveSteps.tsx');
+  const pageLive = read('src/features/present/live/LivePresentPage.tsx');
+  for (const [name, code] of [['LiveSteps', steps], ['LivePresentPage', pageLive]]) {
+    assert.ok(!code.includes('URLなしで進める'), name);
+    assert.ok(!/onNoUrl|start\(null\)/.test(code), name);
+  }
+  assert.equal(LIVE_TEXT.noUrl, undefined);
+  assert.match(pageLive, /const start = \(input: string\) => \{\n[^]*?checkUrlInput\(input\)/, 'URL は必ず検査する');
+  assert.match(steps, /disabled=\{disabled \|\| !url\.trim\(\)\}/, '空の URL では読み込めない');
+  for (const c of ['url-invalid', 'url-blocked', 'url-unreachable', 'url-timeout', 'url-not-html', 'url-too-large', 'url-too-many-redirects']) {
+    assert.ok(!liveErrorMessage(c).includes('URLなし'), c);
+  }
+  assert.match(steps, /\{message \?\? liveErrorMessage\(code\)\}/);
+});

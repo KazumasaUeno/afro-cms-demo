@@ -7,7 +7,7 @@ import { useLiveSession } from '@/live/session';
 import { useForceLightMode } from '@/theme/ThemeMode';
 import { tokens } from '@/theme/tokens';
 import { LANDSCAPE_PHONE } from '@/theme/media';
-import { isPresentUrlError, presentErrorMessage, presentMonthKey, sniffImageMime, type PresentAnswers, type PresentErrorCode, type PresentRetryTarget, type PresentUsageDoc, type PresentVariantDoc, type PresentVariantIndex } from '@/shared/ai/presentContract';
+import { presentErrorMessage, presentMonthKey, sniffImageMime, type PresentAnswers, type PresentErrorCode, type PresentRetryTarget, type PresentUsageDoc, type PresentVariantDoc, type PresentVariantIndex } from '@/shared/ai/presentContract';
 import { exportPresentPdf, PRESENT_PDF_ERROR_MESSAGE } from './pdf';
 import type { PresentLivePort, PresentRunView } from './presentPort';
 import {
@@ -170,13 +170,12 @@ export default function LivePresentPage() {
     }
   }, [s.busy]);
 
-  const start = (url: string | null) => {
+  // URL は必須（0.57.2 で URL を入れずに進む選択肢を外した。2026-12-02 ユーザー指示）
+  const start = (input: string) => {
     if (!port) return;
-    if (url !== null) {
-      const chk = checkUrlInput(url);
-      if (!chk.ok) { dispatch({ type: 'failed', code: chk.code }); return; }
-      url = chk.url;
-    }
+    const chk = checkUrlInput(input);
+    if (!chk.ok) { dispatch({ type: 'failed', code: chk.code }); return; }
+    const url = chk.url;
     const requestId = newRequestId(randomBytes);
     void act(() => port.start({ requestId, url })).then((r) => {
       if (r) { setAnswers({}); dispatch({ type: 'started', runId: r.runId }); }
@@ -230,7 +229,6 @@ export default function LivePresentPage() {
 
   const error = s.error ? (
     <ErrorBanner code={s.error} cost={s.errorCost}>
-      {s.step === 'url' && isPresentUrlError(s.error) && <Button variant="outlined" onClick={() => start(null)} disabled={!callable}>URLなしで進める</Button>}
       <Button onClick={() => dispatch({ type: 'clearError' })}>閉じる</Button>
     </ErrorBanner>
   ) : null;
@@ -273,7 +271,7 @@ export default function LivePresentPage() {
             <IntroStep recent={recent} disabled={!port} onStart={() => dispatch({ type: 'begin' })} onOpen={(r) => dispatch({ type: 'reopen', runId: r.id, state: r.state })} />
           </>
         )}
-        {s.step === 'url' && <UrlStep busy={s.busy} disabled={!callable || !port} error={error} onSubmit={(u) => start(u)} onNoUrl={() => start(null)} />}
+        {s.step === 'url' && <UrlStep busy={s.busy} disabled={!callable || !port} error={error} onSubmit={(u) => start(u)} />}
         {s.step === 'hearing' && run && (
           <HearingStep
             run={run} beforeHtml={beforeHtml} answers={answers} onChange={setAnswers} busy={s.busy} error={stageError(['analyze'])}
