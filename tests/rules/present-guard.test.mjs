@@ -190,9 +190,9 @@ test('on: gcloud に渡せない形の project ID は gcloud を呼ばずに拒�
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('本番の functions/.env.afro-cms-4a6ff は PRESENT_AI_MODE 未設定＝off（今は関門を通る・gcloud を呼ばない）', () => {
+test('本番の functions/.env.afro-cms-4a6ff は PRESENT_AI_MODE=mock（2026-12-02 NC-4 の段 2。on へ変えるのはユーザー GO 後。mock は gcloud を呼ばない）', () => {
   const f = fakeExec();
-  assert.equal(checkPresentGuard('afro-cms-4a6ff', { exec: f.exec }), 'off');
+  assert.equal(checkPresentGuard('afro-cms-4a6ff', { exec: f.exec }), 'mock');
   assert.equal(f.calls.length, 0);
 });
 
