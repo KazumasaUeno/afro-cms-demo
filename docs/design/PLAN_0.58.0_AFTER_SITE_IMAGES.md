@@ -1,6 +1,7 @@
 # Implementation Plan: 0.58.0 After に今のサイトの画像を使う（After keeps the site's own images）
 
 - **作成**: 2026-12-03 / backend-engineer（計画のみ。実装は Plan Review 後）
+- **状態（2026-12-03）**: **実装済み・レビュー完了・リリース待ち**。U0・U1・U1c・U2 を実装（HEAD 3d1f4d0）。Plan r1（lead・security）APPROVED WITH CHANGES → 実装後 security APPROVED WITH CONDITIONS（HIGH 0・F2/F3/F4 修正）・code-reviewer の Major（F1）修正・Codex DEEP 4 回目 PASS（未解決 0）。未実施: 本番デプロイ（ユーザーの GO・12-06 夕方）・12-07 リハーサルの本番 run・acceptance-auditor。U3・U4 は未実装（`docs/CHANGELOG.md` 0.58.0・`docs/TODO.md`）
 - **規模**: **XL**（外部 AI への送信内容の変更・第三者サイトのデータ・functions のメモリ/時間・iframe の CSP/sandbox・新規依存）
 - **対象アプリ**: afro-cms（/present ライブ営業プレゼン。本番 0.57.4）
 - **ブランチ**: `feat/present-after-images`（origin/main 852b06d から）

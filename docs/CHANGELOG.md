@@ -1084,3 +1084,13 @@
 - ライブ提案: Before の手動の補いを 2 つ追加（2026-12-03 ユーザー判断: サーバーで組み直した Before は本物と完全には一致しない）。① 「本物のページを開く」（ヒアリングの「現在のページ」の見出しの右・ビフォーアフターの Before 欄・Before の全画面の見出し）。新しいタブで開く（`noopener noreferrer`）。サーバーは host だけを保存しているため、この画面で入力した http(s) の URL を使い、「最近のライブ提案」から開き直した run では出さない ② 「スクリーンショットを使う」（ビフォーアフターの Before 欄。Ctrl+V の画像貼り付けも可）。選ぶと Before の欄・全画面・ヒアリングの欄を iframe の代わりにその画像で出す（幅に合わせ縦スクロール。blob: URL は替えるとき・離れるときに revoke）。「HTML表示に戻す」で外す。PDF の Before にも同じ画像を使う。PNG/JPEG/WebP・4MB まで（先頭のバイトで確認。使えない画像は選び済みの画像を消さずに知らせる）。端末の中だけで使い、サーバーへは送らない。別の run を開くと外す（`presentLiveModel.ts` `LiveSteps.tsx` `FullView.tsx` `LivePresentPage.tsx`、テスト `tests/unit/presentBeforeManual.test.mjs`）
 - code-review の反映: class に anim を含むものは opacity だけ戻す（transform・visibility は触らない）。スクリーンショットの読み込み中に run が替わったら捨てる。削除・もう一度のときに端末の中のスクリーンショットと入力した URL も消す
 - 本番（2026-12-03。main 8182c1c）: functions 20 本・Hosting 版 `39a87e850255109d`（前 `b512b96f004c549c`）。関門 test:functions 656/656。`/present`・`/login` 200。本番で aigran を新規に始めてヒアリングの Before を確認: パソコン幅の縮小表示で重なりなし・求人一覧の中身（中途 / 新卒 / パート・現在地から探す等）表示・「本物のページを開く」ボタン表示。鳥のイラストと「＋」（Web フォント）は欠けたまま。スクショ貼り付けと Ctrl+V は本番で未確認。戻し: Hosting を `b512b96f004c549c`・functions は 0579a4d を出し直す
+
+## 0.58.0 — 未リリース（ライブ提案の After に今のサイトの画像を使う）
+
+- ライブ提案: After（Stitch の案）を、今のサイト自身の画像（ロゴ・イラスト・写真）を残したままデザインだけ変えた表示に（2026-12-03 ユーザー決定 U-1）。ヘッドレス Chromium は使わず、サーバーで Stitch の案の HTML から静的 CSS（tailwindcss 3・postcss 8.5.34 exact）を作り、script・外部参照を消して画像の枠に割り当てだけを付ける。画面は Before で取り込んだ画像（data:）を枠に差し替えて After の CSP の下で表示する。お客様の画像は外部 AI へ送らない（Stitch のプロンプトへは画像の件数と縦横の区分だけ。STC-001@1.1.0）。設計は `docs/design/PLAN_0.58.0_AFTER_SITE_IMAGES.md`
+- 0.58.0 より前の run は tailwind の設定を保存していないため、従来どおりスクリーンショットを出す
+- コミット: U0 8033126（契約）・U1 da8cfb8（サーバー）・U1c 20791eb（プロンプト。単独で戻せる）・U2 2500dbc（画面）・ea85b2b（統合）・レビュー反映 73f07d0（画面）・8ece4a1（サーバー）・2382187 / 3d1f4d0（Codex 2・3 回目）
+- 検証（3d1f4d0）: typecheck 0 件・functions tsc 0 件・gen-ai-shared ok・test:unit 593 件中 592 pass / 1 fail / 0 skip（fail は既存の presentSlides「0.57.2 URL は必須」。この Windows の checkout の CRLF による）・test:functions 679/679・0 skip・build ok
+- レビュー: Plan r1 は lead-architect・security-engineer とも APPROVED WITH CHANGES。実装後 security-engineer APPROVED WITH CONDITIONS（HIGH 0・MEDIUM 2 件を F2 / F3、LOW を F4 で修正）・code-reviewer の Major 1 件（ロゴの選び方）を F1 で修正・Minor も修正。Codex DEEP（2026-12-03-base-origin_main-8n6c）4 回目 PASS・未解決 0
+- 実データでの統合確認（リポジトリの外。顧客データはコミットしない）: aigran の Stitch 出力 3 件 → サーバー ok（71〜471 ms）→ 画面で差し替え 9/9・8/8・5/5 → After の CSP の下で表示。F1 後はヘッダーのロゴが正しい
+- 未実施: 本番デプロイ（ユーザーの GO。12-06 夕方に functions ＋ hosting の予定）・本番での実行（12-07 リハーサル）・acceptance-auditor（リリース前）。U3（PDF）・U4（カード）は未実装（Should。12-06 正午までに緑でなければ対象外）
