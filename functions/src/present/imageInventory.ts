@@ -169,13 +169,11 @@ export function stripPresentAttrs(html: string): string {
 }
 
 /**
- * 属性の値の書き出し。parseAttrs が解けなかった実体参照（&copy; 等）の & は二重にしない（12-03 レビュー F6: &amp;copy; になっていた）。
- * " < > は常に逃がす（属性を閉じさせない）
+ * 属性の値の書き出し。parseAttrs で 1 回だけ復号した値を、書き出しで & " < > をすべて逃がす（12-03 Codex round 2: 復号済みの &copy; 等を再び有効にしない）。
+ * decodeEntities の表に無い名前付き実体（例 &unknownent;）は文字のまま残る＝ブラウザーの表示（未知の実体は文字のまま）と同じ。alt は画面に出ない
  */
-const escAttrOnce = (v: string) => escAttr(v).replace(/&amp;(?=(?:#x[0-9a-f]{1,6}|#\d{1,7}|[a-z][a-z0-9]{1,31});)/gi, '&');
-
 export function rebuildTag(name: string, attrs: readonly { name: string; value: string | null }[], selfClose: string): string {
-  const kept = attrs.map((a) => (a.value === null ? a.name : `${a.name}="${escAttrOnce(a.value)}"`));
+  const kept = attrs.map((a) => (a.value === null ? a.name : `${a.name}="${escAttr(a.value)}"`));
   return `<${name}${kept.length ? ' ' + kept.join(' ') : ''}${selfClose ? ' /' : ''}>`;
 }
 
