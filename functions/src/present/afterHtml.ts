@@ -21,7 +21,7 @@ import {
   presentUsableImageIds,
   type PresentBeforeImage,
 } from '../ai/shared/presentContract';
-import { rebuildTag } from './imageInventory';
+import { parseAttrsKeep, rebuildTag } from './imageInventory';
 import { LOGO_RE, TAG_RE, cleanCss, injectCspMeta, parseAttrs, type Attr } from './sanitize';
 
 // ---------------------------------------------------------------------------
@@ -497,7 +497,7 @@ export async function buildAfterHtml(
       const name = rawName.toLowerCase();
       if (name === 'link' || name === 'script' || (name === 'meta' && /http-equiv/i.test(attrStr))) return '';
       if (close === '/') return m;
-      let attrs = parseAttrs(attrStr);
+      let attrs = parseAttrsKeep(attrStr);
       // L5: 元からある data-pid / data-pimg / data-pbg を消す。srcset 等の外部参照・フォームの送り先も消す
       attrs = dropAttr(attrs, PRESENT_AFTER_ATTRS.pid, PRESENT_AFTER_ATTRS.pimg, PRESENT_AFTER_ATTRS.pbg, 'srcset', 'imagesrcset', 'poster', 'background', 'action', 'formaction', 'ping', 'srcdoc');
       attrs = attrs.filter((a) => !a.name.startsWith('on'));

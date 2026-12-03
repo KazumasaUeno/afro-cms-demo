@@ -29,7 +29,7 @@ const IMAGE_TAGS = new Set(['img', 'source', 'picture', 'image', 'input', 'video
 /** タグ 1 つ（属性は "…" / '…' / 引用なし）。imageInventory.ts・afterHtml.ts も使う */
 export const TAG_RE = /<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)((?:\s+[^\s"'>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?)*)\s*(\/?)>/g;
 const REWRITE_RE = new RegExp(`${TAG_RE.source}|<(?=/?(?:script|iframe|frame|frameset|object|applet|embed|base|meta|link|style|noscript)\\b)`, 'gi');
-const ATTR_RE = /([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
+export const ATTR_RE = /([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
 
 export interface Attr {
   name: string;

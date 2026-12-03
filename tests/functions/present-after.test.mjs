@@ -288,11 +288,12 @@ test('F5 L4: 本物の Tailwind のクラス約 1,400 語は上限の中で CSS 
   assert.match(r.html, /\.md\\:bg-sky-500/);
 });
 
-test('F6: 属性は 1 回だけ復号して書き出しで全部逃がす（&amp;copy; は文字の「&copy;」のまま・" は &quot;）', () => {
+test('F6: 値を変えない属性は元の文字列のまま（&copy; は「©」、&amp;copy; は文字の「&copy;」のまま。表に無い実体も壊さない）', () => {
   const a = png(640, 420);
-  const r = annotateBeforeImages(`<body><img alt="&amp;copy; 2026 &quot;Sample&quot; &amp; Co" title="&unknownent;" src="${a}"></body>`);
-  assert.ok(r.html.includes('alt="&amp;copy; 2026 &quot;Sample&quot; &amp; Co"'), r.html.slice(0, 200));
-  // 未知の実体は文字のまま（表示は「&unknownent;」で元と同じ）
-  assert.ok(r.html.includes('title="&amp;unknownent;"'), r.html.slice(0, 200));
+  const r = annotateBeforeImages(`<body><img alt="&copy; 2026 &quot;Sample&quot; &amp; Co" title="&amp;copy; &unknownent;" data-x='say "hi" <b>' src="${a}"></body>`);
+  assert.ok(r.html.includes('alt="&copy; 2026 &quot;Sample&quot; &amp; Co"'), r.html.slice(0, 300));
+  assert.ok(r.html.includes('title="&amp;copy; &unknownent;"'), r.html.slice(0, 300));
+  // ' で囲まれていた値は " で囲み直す（" < > は同じ意味の参照へ）
+  assert.ok(r.html.includes('data-x="say &quot;hi&quot; &lt;b&gt;"'), r.html.slice(0, 300));
   assert.ok(!/&amp;(?:quot|amp);/.test(r.html));
 });

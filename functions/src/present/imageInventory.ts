@@ -15,7 +15,7 @@ import {
   type PresentBeforeImage,
   type PresentImageRole,
 } from '../ai/shared/presentContract';
-import { LOGO_RE, STYLE_BLOCK_RE, TAG_RE, escAttr, parseAttrs } from './sanitize';
+import { ATTR_RE, LOGO_RE, STYLE_BLOCK_RE, TAG_RE, escAttr, parseAttrs } from './sanitize';
 
 /** 寸法の解析で復号する base64 の文字数の上限（JPEG の SOF は EXIF の後ろにある。Before の 1 枚は 300 KB まで） */
 const DIM_SCAN_CHARS = 512 * 1024;
@@ -163,17 +163,38 @@ const P_ATTRS: ReadonlySet<string> = new Set(Object.values(PRESENT_AFTER_ATTRS))
 export function stripPresentAttrs(html: string): string {
   return html.replace(TAG_RE, (m, close: string, rawName: string, attrStr: string, selfClose: string) => {
     if (close === '/' || !/data-p(?:id|img|bg)/i.test(attrStr)) return m;
-    const attrs = parseAttrs(attrStr).filter((a) => !P_ATTRS.has(a.name));
+    const attrs = parseAttrsKeep(attrStr).filter((a) => !P_ATTRS.has(a.name));
     return rebuildTag(rawName.toLowerCase(), attrs, selfClose);
   });
 }
 
+/** 元の属性の文字列（引用符の中身そのまま）と、読んだときの復号済みの値。値を変えていなければ元の文字列で書き戻す */
+export interface KeptAttr {
+  name: string;
+  value: string | null;
+  raw?: string;
+  orig?: string | null;
+}
+
 /**
- * 属性の値の書き出し。parseAttrs で 1 回だけ復号した値を、書き出しで & " < > をすべて逃がす（12-03 Codex round 2: 復号済みの &copy; 等を再び有効にしない）。
- * decodeEntities の表に無い名前付き実体（例 &unknownent;）は文字のまま残る＝ブラウザーの表示（未知の実体は文字のまま）と同じ。alt は画面に出ない
+ * parseAttrs に元の文字列を添える（12-03 Codex round 2/3: decodeEntities の表に無い &copy; 等を、復号→逃がすで壊さない）。
+ * 値を変えた属性（a.value !== a.orig）や新しく足した属性だけ escAttr で書く
  */
-export function rebuildTag(name: string, attrs: readonly { name: string; value: string | null }[], selfClose: string): string {
-  const kept = attrs.map((a) => (a.value === null ? a.name : `${a.name}="${escAttr(a.value)}"`));
+export function parseAttrsKeep(s: string): KeptAttr[] {
+  const dec = parseAttrs(s);
+  const raws = [...s.matchAll(ATTR_RE)].map((m) => m[2] ?? m[3] ?? m[4]);
+  return dec.map((a, i) => ({ ...a, raw: raws[i], orig: a.value }));
+}
+
+/** 元の文字列は " で囲んで書く: & はそのまま（実体参照の意味を保つ）、" < > は同じ意味の参照へ */
+const rawToDq = (raw: string) => raw.replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+export function rebuildTag(name: string, attrs: readonly KeptAttr[], selfClose: string): string {
+  const kept = attrs.map((a) => {
+    if (a.value === null) return a.name;
+    const v = a.raw !== undefined && a.value === a.orig ? rawToDq(a.raw) : escAttr(a.value);
+    return `${a.name}="${v}"`;
+  });
   return `<${name}${kept.length ? ' ' + kept.join(' ') : ''}${selfClose ? ' /' : ''}>`;
 }
 
@@ -210,7 +231,7 @@ export function annotateBeforeImages(html: string, logoHints: ReadonlySet<string
     if (close === '/' || attrStr === '') return m;
     const hadP = /data-p(?:id|img|bg)/i.test(attrStr);
     if (name !== 'img' && !hadP) return m;
-    const attrs = parseAttrs(attrStr).filter((a) => !P_ATTRS.has(a.name));
+    const attrs = parseAttrsKeep(attrStr).filter((a) => !P_ATTRS.has(a.name));
     if (name !== 'img') return rebuildTag(name, attrs, selfClose);
     const src = attrs.find((a) => a.name === 'src')?.value ?? null;
     let f = src !== null ? bySrc.get(src) : undefined;
