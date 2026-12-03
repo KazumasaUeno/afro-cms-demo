@@ -6,9 +6,9 @@
  * | PRM-PRES-ANL-001 | 1.0.0 | 今のページの気づき 3〜5 件 | outline（≤12,000 字・redact 済み） | claude.ts ANALYZE_SCHEMA | PRESENT_CLAUDE_CONFIG（Sonnet 5.5・effort low・max_tokens 2,000） |
  * | PRM-PRES-BRF-001 | 1.0.0 | ヒアリング回答 + outline → 要件整理（brief） | outline（≤12,000）+ 回答（≤3,000・redact 済み） | claude.ts BRIEF_SCHEMA | 同（max_tokens 4,000） |
  * | PRM-PRES-CHK-001 | 1.0.0 | 1 案の見える文字を brief と照らす | brief（≤4,000）+ 見える文字（≤4,000） | claude.ts CHECK_SCHEMA | 同（max_tokens 1,500） |
- * | PRM-PRES-STC-001 | 1.0.0 | Stitch 生成の指示文（検査済み brief の項目だけで組む） | brief + outline の一部（≤6,000） | Stitch の画面 | Stitch 既定（modelId・deviceType は送らない。SPIKE K-7） |
+ * | PRM-PRES-STC-001 | 1.1.0 | Stitch 生成の指示文（検査済み brief の項目だけで組む） | brief + outline の一部（≤6,000） | Stitch の画面 | Stitch 既定（modelId・deviceType は送らない。SPIKE K-7） |
  *
- * - 変更理由: 新規（2026-12-01 ai-engineer。U3）
+ * - 変更理由: 新規（2026-12-01 ai-engineer。U3）。STC-001@1.1.0（2026-12-03 0.58.0 U1c）: 今のサイトの画像の件数（presentImageSummary・数字と固定語だけ）を 2 行足す。悪ければこのコミットを revert
  * - 評価結果: **未実施**（[n=0]）。評価セット・合否基準は prototype-engineer へ渡す評価設計で決める。版を上げたら同じセットを回し直す
  * - 有効期間 / Status: CURRENT（verifiedAt は評価の実施日に入れる）／ Owner: ai-engineer
  * - 構造分離（§7 プロンプトインジェクション）: ページ由来の文字は `<untrusted_page>` 等のデータ欄に JSON で入れ、`<` を < にしてタグを閉じられないようにする。
@@ -20,6 +20,7 @@ import {
   presentAnswerText,
   type PresentAnswers,
   type PresentBrief,
+  type PresentImageSummary,
   type PresentOutline,
   type PresentVariantIndex,
 } from '../ai/shared/presentContract';
@@ -29,7 +30,7 @@ export const PRESENT_PROMPT_VERSIONS = {
   analyze: 'PRM-PRES-ANL-001@1.0.0',
   brief: 'PRM-PRES-BRF-001@1.0.0',
   check: 'PRM-PRES-CHK-001@1.0.0',
-  stitch: 'PRM-PRES-STC-001@1.0.0',
+  stitch: 'PRM-PRES-STC-001@1.1.0',
 } as const;
 
 /** 入力の文字の上限（§5 の最悪値の計算と同じ数。ここを超える入力は送らない） */
@@ -199,7 +200,27 @@ const IMAGERY_EN: Record<PresentBrief['imagery'], string> = { photo: 'photo-cent
 const DENSITY_EN: Record<PresentBrief['density'], string> = { rich: 'rich explanatory copy', glance: 'short copy that reads at a glance' };
 const DEVICE_EN: Record<PresentBrief['device'], string> = { mobile: 'mobile-first', pc: 'desktop-first', both: 'responsive for mobile and desktop' };
 
-export function buildStitchPrompt(input: { index: PresentVariantIndex; brief: PresentBrief; outlineText: string }): string {
+/** 0〜20 の整数に丸める（S6: 件数の型の値だけを数字として出す） */
+const count20 = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? Math.min(20, Math.max(0, Math.floor(v))) : 0);
+
+/**
+ * 0.58.0（@1.1.0）今のサイトの画像の節。入力は件数だけの型（presentImageSummary）。数字と固定語だけで組む（画像・alt・URL・寸法は入らない）。
+ * 画像が 1 枚も無ければ空（節を出さない）
+ */
+export function stitchImageLines(s: PresentImageSummary | null | undefined): string[] {
+  if (!s) return [];
+  const logo = count20(s.logo) > 0 ? 1 : 0;
+  const l = count20(s.photos?.landscape), p = count20(s.photos?.portrait), q = count20(s.photos?.square);
+  const ill = count20(s.illustrations);
+  const photos = Math.min(20, l + p + q);
+  if (logo + photos + ill === 0) return [];
+  return [
+    `Current site images: logo ${logo}, photos ${photos} (landscape ${l}, portrait ${p}, square ${q}), illustrations ${ill}.`,
+    'Place photos with <img> elements and put one <img alt="logo"> in the header for the logo.',
+  ];
+}
+
+export function buildStitchPrompt(input: { index: PresentVariantIndex; brief: PresentBrief; outlineText: string; images?: PresentImageSummary }): string {
   const b = input.brief;
   const line = (s: string, max: number) => cleanText(s, max).replace(/\s+/g, ' ');
   const list = (xs: string[], n: number, max: number) => xs.slice(0, n).map((x) => line(x, max)).filter(Boolean);
@@ -221,6 +242,7 @@ export function buildStitchPrompt(input: { index: PresentVariantIndex; brief: Pr
     `Sections in order: ${list(b.sections, 10, 24).join(' / ')}`,
     `Must keep: ${list(b.mustKeep, 8, 48).join(' / ')}`,
     `Summary: ${line(b.summary, 240)}`,
+    ...stitchImageLines(input.images),
     '',
     `<content>${outline.replace(/</g, '＜')}</content>`,
   ];

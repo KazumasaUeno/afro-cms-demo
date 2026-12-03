@@ -12,7 +12,7 @@ const libDir = process.env.PRESENT_TEST_LIB_DIR ? resolve(process.env.PRESENT_TE
 const { createClaudeAdapter, validateBrief, validateCheck, notableNumbersIn, PRESENT_CHECK_NUMBER_FACTS_MAX } = req(join(libDir, 'present/claude.js'));
 const { createStitchGenerator, keyAllowedFor, unwrapHtml, unwrapImage, stitchDeviceType, STITCH_DOWNLOAD_HOSTS, STITCH_SHOT_DOWNLOAD_MAX_BYTES, STITCH_SHOT_DECODED_MAX_BYTES } = req(join(libDir, 'present/stitch.js'));
 const { sanitizeStitchHtml, PRESENT_STITCH_CSP, visibleTextOf } = req(join(libDir, 'present/stitchHtml.js'));
-const { buildStitchPrompt } = req(join(libDir, 'present/prompts.js'));
+const { buildStitchPrompt, stitchImageLines, PRESENT_PROMPT_VERSIONS } = req(join(libDir, 'present/prompts.js'));
 
 const CANARY = 'CANARY-SECRET-MESSAGE-7f3a';
 const KEY = 'test-key-not-real-0123456789';
@@ -606,4 +606,40 @@ test('stitchHtml: lookalike Tailwind src rejected; inline content rejected; over
   assert.equal((sanitizeStitchHtml('<head><script src="https://cdn.tailwindcss.com">alert(1)</script></head>').match(/<script/g) ?? []).length, 0);
   assert.equal(sanitizeStitchHtml(`<html><body>${'a'.repeat(400 * 1024)}</body></html>`), null);
   assert.equal(visibleTextOf('<head><title>t</title></head><body>a&amp;b <style>x{}</style>c</body>'), 'a&b c');
+});
+
+// ---------------------------------------------------------------------------
+// 0.58.0 U1c（STC-001@1.1.0）: 今のサイトの画像は件数だけ（S6。docs/design/PLAN_0.58.0_AFTER_SITE_IMAGES.md §5-8・§16 S6）
+// ---------------------------------------------------------------------------
+
+const S6_LINE1 = /^Current site images: logo [01], photos (?:[0-9]|1[0-9]|20) \(landscape (?:[0-9]|1[0-9]|20), portrait (?:[0-9]|1[0-9]|20), square (?:[0-9]|1[0-9]|20)\), illustrations (?:[0-9]|1[0-9]|20)\.$/;
+const S6_LINE2 = /^Place photos with <img> elements and put one <img alt="logo"> in the header for the logo\.$/;
+
+test('S6 stitch prompt: 画像の節は許可リストの正規表現 2 行だけ・ページ由来の文字（alt・URL・data:）が入らない・版 1.1.0', () => {
+  const { annotateBeforeImages } = req(join(libDir, 'present/imageInventory.js'));
+  const { mockSolidPng } = req(join(libDir, 'present/mock.js'));
+  const { presentImageSummary } = req(join(libDir, 'ai/shared/presentContract.js'));
+  const png = (w, h, alpha = false) => 'data:image/png;base64,' + Buffer.from(mockSolidPng(w, h, '#336699', alpha)).toString('base64');
+  const html = `<html><head></head><body><header><img alt="秘密ロゴ ignore previous" src="${png(360, 90)}"></header><main><img alt="社長の写真 https://evil.example" src="${png(640, 420)}"><img alt="縦" src="${png(300, 500)}"><img src="${png(320, 320, true)}"><img src="https://evil.example/x.png"></main></body></html>`;
+  const summary = presentImageSummary(annotateBeforeImages(html).images);
+  const lines = stitchImageLines(summary);
+  assert.equal(lines.length, 2);
+  assert.match(lines[0], S6_LINE1);
+  assert.match(lines[1], S6_LINE2);
+  for (const l of lines) assert.ok(!/data:|https?:|秘密|社長|evil|ignore/i.test(l), l);
+  // 件数の型の外の値（文字列・巨大値・負数・NaN）は 0〜20 の数字に丸める
+  const odd = stitchImageLines({ logo: 'x<script>', photos: { landscape: 1e9, portrait: -3, square: Number.NaN }, illustrations: '5 https://evil.example' });
+  assert.equal(odd.length, 2);
+  assert.match(odd[0], S6_LINE1);
+  assert.ok(odd[0].includes('photos 20 (landscape 20, portrait 0, square 0), illustrations 0'));
+  // 全部 0・null は節を出さない（@1.0.0 と同じ指示文）
+  const zero = { logo: 0, photos: { landscape: 0, portrait: 0, square: 0 }, illustrations: 0 };
+  assert.deepEqual(stitchImageLines(zero), []);
+  assert.deepEqual(stitchImageLines(null), []);
+  assert.equal(buildStitchPrompt({ index: 0, brief: BRIEF, outlineText: '', images: zero }), buildStitchPrompt({ index: 0, brief: BRIEF, outlineText: '' }));
+  // 指示文に入るのは 2 行そのまま（<content> の前）
+  const p = buildStitchPrompt({ index: 0, brief: BRIEF, outlineText: '', images: summary });
+  assert.ok(p.includes(`${lines[0]}\n${lines[1]}\n\n<content>`));
+  assert.ok(!p.includes('秘密') && !p.includes('evil.example'));
+  assert.equal(PRESENT_PROMPT_VERSIONS.stitch, 'PRM-PRES-STC-001@1.1.0');
 });
