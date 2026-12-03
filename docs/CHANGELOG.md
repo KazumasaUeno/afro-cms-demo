@@ -1085,7 +1085,7 @@
 - code-review の反映: class に anim を含むものは opacity だけ戻す（transform・visibility は触らない）。スクリーンショットの読み込み中に run が替わったら捨てる。削除・もう一度のときに端末の中のスクリーンショットと入力した URL も消す
 - 本番（2026-12-03。main 8182c1c）: functions 20 本・Hosting 版 `39a87e850255109d`（前 `b512b96f004c549c`）。関門 test:functions 656/656。`/present`・`/login` 200。本番で aigran を新規に始めてヒアリングの Before を確認: パソコン幅の縮小表示で重なりなし・求人一覧の中身（中途 / 新卒 / パート・現在地から探す等）表示・「本物のページを開く」ボタン表示。鳥のイラストと「＋」（Web フォント）は欠けたまま。スクショ貼り付けと Ctrl+V は本番で未確認。戻し: Hosting を `b512b96f004c549c`・functions は 0579a4d を出し直す
 
-## 0.58.0 — 未リリース（ライブ提案の After に今のサイトの画像を使う）
+## 0.58.0 — 2026-12-03（ライブ提案の After に今のサイトの画像を使う）
 
 - ライブ提案: After（Stitch の案）を、今のサイト自身の画像（ロゴ・イラスト・写真）を残したままデザインだけ変えた表示に（2026-12-03 ユーザー決定 U-1）。ヘッドレス Chromium は使わず、サーバーで Stitch の案の HTML から静的 CSS（tailwindcss 3・postcss 8.5.34 exact）を作り、script・外部参照を消して画像の枠に割り当てだけを付ける。画面は Before で取り込んだ画像（data:）を枠に差し替えて After の CSP の下で表示する。お客様の画像は外部 AI へ送らない（Stitch のプロンプトへは画像の件数と縦横の区分だけ。STC-001@1.1.0）。設計は `docs/design/PLAN_0.58.0_AFTER_SITE_IMAGES.md`
 - 0.58.0 より前の run は tailwind の設定を保存していないため、従来どおりスクリーンショットを出す
@@ -1093,4 +1093,5 @@
 - 検証（3d1f4d0）: typecheck 0 件・functions tsc 0 件・gen-ai-shared ok・test:unit 593 件中 592 pass / 1 fail / 0 skip（fail は既存の presentSlides「0.57.2 URL は必須」。この Windows の checkout の CRLF による）・test:functions 679/679・0 skip・build ok
 - レビュー: Plan r1 は lead-architect・security-engineer とも APPROVED WITH CHANGES。実装後 security-engineer APPROVED WITH CONDITIONS（HIGH 0・MEDIUM 2 件を F2 / F3、LOW を F4 で修正）・code-reviewer の Major 1 件（ロゴの選び方）を F1 で修正・Minor も修正。Codex DEEP（2026-12-03-base-origin_main-8n6c）4 回目 PASS・未解決 0
 - 実データでの統合確認（リポジトリの外。顧客データはコミットしない）: aigran の Stitch 出力 3 件 → サーバー ok（71〜471 ms）→ 画面で差し替え 9/9・8/8・5/5 → After の CSP の下で表示。F1 後はヘッダーのロゴが正しい
-- 未実施: 本番デプロイ（ユーザーの GO。12-06 夕方に functions ＋ hosting の予定）・本番での実行（12-07 リハーサル）・acceptance-auditor（リリース前）。U3（PDF）・U4（カード）は未実装（Should。12-06 正午までに緑でなければ対象外）
+- 本番（2026-12-03。ユーザーの GO「今日このまま出す」。main 47f6af4 = 852b06d ＋ feat/present-after-images 7fe3c2f の merge）: functions 20 本すべて更新（presentRunTask は revision `presentruntask-00006-xir`、前 `presentruntask-00005-sax`。1GiB・540s は変更なし）・Hosting 版 `18f429eed7b0a016`（前 `39a87e850255109d`）。merge 後の main で typecheck 0 件・test:unit 594 件中 593 pass / 1 fail（既存の presentSlides CRLF）/ 0 skip・関門 test:functions 679/679。`/`・`/present`・`/login` 200、新しいタブで `/present`（ログイン画面へ）console エラー 0。デプロイ後の Cloud Run の WARNING 以上 0 件。本番での AI 実行は未実施（ユーザーが行う）。PRESENT_AI_MODE は on のまま（変更なし）。監視は `present.after` の warn ログ。戻し: Hosting を `39a87e850255109d`・functions は 852b06d を出し直す
+- 未実施: 本番での実行（12-07 リハーサル）。acceptance-auditor は ACCEPT WITH CONDITIONS（`docs/reviews/2026-12-03-0.58.0-after-site-images-acceptance.md`）。U3（PDF）・U4（カード）は未実装（Should。12-06 正午までに緑でなければ対象外）
