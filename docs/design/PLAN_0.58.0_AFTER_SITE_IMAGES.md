@@ -305,3 +305,17 @@
 | S7 | LOW | `a href="#"` | §5-5 | AC5 |
 | S8 | LOW | 画面でも画素の上限を確かめる | §5-9 | AC5 |
 | S9 | LOW | npm audit・新しく入るパッケージ・postinstall を報告する | §5-4「依存」 | 実装報告 |
+
+#### U1 実装時の判断（lead 承認 12-03）
+
+| # | 判断 | 理由・確認 |
+|---|---|---|
+| D1 | postcss は 8.5.6 ではなく **8.5.34**（exact 固定）にする。トークンの絞り込みと `{from: undefined, map: false}` はそのまま残す | 8.5.6 に残る GHSA-6g55 / -r28c / -qx2v / -fxqj が直る。メジャーは変わらない。`npm ls postcss` は 1 本（8.5.34 deduped）。`npm audit` は high 1 件（websocket-driver。firebase-admin 経由の既存分で、今回の追加とは無関係） |
+| D2 | `worker_threads` は使わない。`PRESENT_AFTER_LIMITS.classCandidates` を 5,000 → **1,500** に下げる | 最悪の入力（300KB・任意値クラス 1,499 語）で新しいプロセス約 730ms・RSS +62MB（12-03 実測 3 回）。2 秒未満のため同じプロセスで動かす。スパイクの実の見本 7 件は 145〜305 語で、すべて ok |
+| a | Tailwind に渡す `darkMode` は見本の値によらず常に `'class'` | 発表 PC の OS がダークモードでも After だけ暗くならない（Stitch のスクリーンショットは明るい表示） |
+| b | `theme.X`（extend の外）は extend に畳み込む | 既定のユーティリティを消さない |
+| c | `__proto__` / `constructor` / `prototype` のキーは明示的に拒否する | Object.create(null) に加えた二重の守り |
+| d | 深さは 2 段で見る: 字句解析の入れ子が 12 を超えたら config 全体を捨てる（壊れた入力）。値の入れ子が configDepth（4）を超えたらその値だけ捨てる | 1 つの深い値のために色をすべて失わない |
+| e | ロゴが無いときはヘッダーのロゴ枠を隠す | プレースホルダーの灰色の箱を出さない |
+| f | `data-pid` は中身を見て png / jpeg / webp と分かった画像だけに付ける。最大 20 件 | GIF・SVG・壊れた画像を使わない。目録の上限 |
+| g | バックスラッシュは CSS の宣言の中だけで消す | セレクタのエスケープ（`.md\:flex` など）を壊さない |

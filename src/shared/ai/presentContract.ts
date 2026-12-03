@@ -587,7 +587,7 @@ export const PRESENT_AFTER_LIMITS = {
   configKeys: 200,
   configStringChars: 200,
   /** Tailwind に渡すクラスの候補数と、出力の CSS（S3） */
-  classCandidates: 5_000,
+  classCandidates: 1_500,
   cssBytes: 200 * 1024,
   /** 静的 CSS を作る締め切り（ミリ秒） */
   cssTimeoutMs: 10_000,

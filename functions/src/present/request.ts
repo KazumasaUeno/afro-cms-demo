@@ -142,6 +142,8 @@ export function handleStartPresentRun(req: { auth?: AuthLike | null; data: unkno
         targetHost: snap?.finalHost ?? null, outline: snap?.outline ?? null, insights: snap ? null : [], insightsStatus: snap ? 'pending' : 'ok',
         answers: null, brief: null, spentJpy: 0, reservedJpy: 0, execToken: null, leaseUntil: null,
         analyzeGen: 0, analyzeToken: null, analyzeLeaseUntil: snap ? t + PRESENT_LEASE_MS.analyze : null,
+        // 0.58.0: Before の画像の目録（役割・寸法だけ。Before HTML が無ければ null）
+        beforeImages: snap?.beforeHtml ? snap.beforeImages ?? null : null,
       };
       tx.create(ref, run);
       if (snap?.beforeHtml) {

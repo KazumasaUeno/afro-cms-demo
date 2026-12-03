@@ -281,7 +281,8 @@ test('画像: SVG は sharp で PNG にして入れる（生の SVG は入れな
   const b = (await snapshotSite('http://bad.pic.example/', deps())).snapshot.beforeHtml;
   for (const a of ['g', 'f', 'n', 'b']) assert.match(b, new RegExp(`<img alt="${a}">`), a);
   assert.match(b, /<img src="data:image\/png;base64,[^"]+" alt="o">/);
-  const svgPng = /<img src="data:image\/png;base64,([^"]+)" alt="s">/.exec(b);
+  // 0.58.0: 中身が png / jpeg / webp の Before 画像には data-pid が先に付く（imageInventory.ts）
+  const svgPng = /<img (?:data-pid="\d+" )?src="data:image\/png;base64,([^"]+)" alt="s">/.exec(b);
   assert.ok(svgPng, 'SVG は PNG の data: になる');
   const png = Buffer.from(svgPng[1], 'base64');
   assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
@@ -417,7 +418,7 @@ test('aigran 型: CSS 7 本 + 別ホスト 1 本 + @import・<style> の @import
   for (const sel of ['.c0', '.c1', '.c3', '.c6', '.orig', '.inlineimp', '.cdn']) assert.ok(b.includes(sel + '{'), sel);
   assert.equal(remoteRefCount(b), 0, '外部の参照が残らない');
   assert.doesNotMatch(b, /<link|@import|@font-face|\.woff2|\.ttf|https?:\/\/[^"\s]*\.(css|svg|png|jpg)/i);
-  assert.match(b, /<img src="data:image\/png;base64,[^"]+" alt="ロゴ">/, '別ホストの SVG ロゴを PNG で入れる');
+  assert.match(b, /<img (?:data-pid="\d+" )?src="data:image\/png;base64,[^"]+" alt="ロゴ">/,'別ホストの SVG ロゴを PNG で入れる');
   assert.match(b, /<img src="data:image\/png;base64,[^"]+" alt="写真">/);
   assert.match(b, /url\("data:image\/png;base64,/, '150 KB 以下の背景は data:');
   assert.match(b, /\.hero\{background-image:url\(\)\}/, '150 KB を超えて縮められない（JPEG として壊れている）背景は消す');
@@ -456,7 +457,7 @@ test('画像（縮小）: 300 KB を超える <img> の JPEG は sharp で幅 12
   routes.set('shrink.example/kv.png', img(alphaPng));
   const r = await snapshotSite('http://shrink.example/', deps());
   const b = r.snapshot.beforeHtml;
-  const jpg = dataUrlOf(b, /<img src="data:image\/jpeg;base64,([^"]+)" alt="mv">/);
+  const jpg = dataUrlOf(b, /<img (?:data-pid="\d+" )?src="data:image\/jpeg;base64,([^"]+)" alt="mv">/);
   assert.ok(jpg, '縮めた JPEG を入れる');
   assert.ok(jpg.length <= BEFORE_IMAGE_LIMITS.maxBytes);
   const m1 = await sharp(jpg).metadata();

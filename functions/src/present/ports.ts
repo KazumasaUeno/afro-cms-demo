@@ -8,14 +8,17 @@
  */
 import type {
   PresentAnswers,
+  PresentBeforeImage,
   PresentBrief,
   PresentCheck,
   PresentErrorCode,
   PresentImageMime,
+  PresentImageSummary,
   PresentOutline,
   PresentTaskPayload,
   PresentVariantIndex,
 } from '../ai/shared/presentContract';
+import type { TailwindConfigData } from './afterHtml';
 
 // ---------------------------------------------------------------------------
 // U2 サイト取得（SSRF 対策は functions/src/ai/site/* をそのまま使う。§7）
@@ -28,6 +31,8 @@ export interface SiteSnapshot {
   outline: PresentOutline;
   /** 安全化 + CSP meta 済みの Before HTML（1.5 MB を超えたら null = outline カード） */
   beforeHtml: string | null;
+  /** 0.58.0: Before の画像の目録（beforeHtml の <img data-pid> と同じ ID。beforeHtml が null なら null） */
+  beforeImages?: PresentBeforeImage[] | null;
   /** 取得したバイト数（ページ + CSS）と所要時間 */
   bytes: number;
   cssFiles: number;
@@ -75,6 +80,8 @@ export interface StitchInput {
   brief: PresentBrief;
   /** redact 済みの outline の一部（≤ PRESENT_TEXT_LIMITS.stitchOutlineChars） */
   outlineText: string;
+  /** 0.58.0: 今のサイトの画像の件数だけ（S6。画像・alt・URL・寸法は持たない） */
+  images?: PresentImageSummary;
 }
 
 export interface StitchScreen {
@@ -84,6 +91,8 @@ export interface StitchScreen {
   screenshot: { mime: PresentImageMime; bytes: Uint8Array } | null;
   /** 見える文字（Claude チェックへ。≤4,000 字・redact 済み） */
   visibleText: string;
+  /** 0.58.0: 生の HTML から sanitize の前に取った tailwind.config（検査済みのデータ。L1）。無ければ null */
+  tailwindConfig?: TailwindConfigData | null;
 }
 
 export type StitchResult =
