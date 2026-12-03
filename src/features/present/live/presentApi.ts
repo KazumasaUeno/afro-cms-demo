@@ -20,6 +20,7 @@ import {
   type PresentUsageDoc,
   type PresentVariantDoc,
 } from '@/shared/ai/presentContract';
+import { afterHtmlOf, beforeImagesOf } from './afterImages';
 import type { PresentLivePort, PresentRunView } from './presentPort';
 
 const PART_FIELD = 'html';
@@ -50,11 +51,15 @@ function ms(v: unknown): number {
 const msOrNull = (v: unknown): number | null => (v === null || v === undefined ? null : ms(v));
 
 function toRun(id: string, d: Record<string, unknown>): PresentRunView {
-  return { ...(d as unknown as PresentRunView), id, createdAt: ms(d.createdAt), expireAt: ms(d.expireAt), leaseUntil: msOrNull(d.leaseUntil), ...(d.analyzeLeaseUntil !== undefined ? { analyzeLeaseUntil: msOrNull(d.analyzeLeaseUntil) } : {}) };
+  return {
+    ...(d as unknown as PresentRunView), id, createdAt: ms(d.createdAt), expireAt: ms(d.expireAt), leaseUntil: msOrNull(d.leaseUntil),
+    ...(d.analyzeLeaseUntil !== undefined ? { analyzeLeaseUntil: msOrNull(d.analyzeLeaseUntil) } : {}),
+    beforeImages: beforeImagesOf(d.beforeImages),
+  };
 }
 
 function toVariant(d: Record<string, unknown>): PresentVariantDoc {
-  return { ...(d as unknown as PresentVariantDoc), expireAt: ms(d.expireAt), leaseUntil: msOrNull(d.leaseUntil) };
+  return { ...(d as unknown as PresentVariantDoc), expireAt: ms(d.expireAt), leaseUntil: msOrNull(d.leaseUntil), afterHtml: afterHtmlOf(d.afterHtml) };
 }
 
 /** 'before' → 0、'before-2' → 2（塊の順） */
