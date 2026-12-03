@@ -113,16 +113,31 @@ interface Found {
   /** alt・class・id・元の URL（hint）にロゴらしさ */
   logoCtx: boolean;
   inHeader: boolean;
+  /** 表示の寸法（<img> の width・height 属性。両方が正の数のときだけ。無ければ null＝画像の寸法で見る） */
+  shown?: { w: number; h: number } | null;
 }
 
-const isWideShort = (d: ImageDims | null) => d !== null && d.h > 0 && d.w / d.h >= 2 && d.h <= 120;
+/** ロゴの形の判定に使う横縦比（表示の寸法を優先。12-03 レビュー F1a: 695x208 の画像を width=170 height=40 で出すロゴ） */
+const shapeRatio = (f: Found): number => {
+  const s = f.shown ?? f.dims;
+  return s && s.w > 0 && s.h > 0 ? s.w / s.h : 0;
+};
 
-/** 役割（スパイクの規則）。ロゴは 1 枚だけ（ロゴの文脈かつ header → ロゴの文脈 → header の横長 → 横長の順） */
+/** 属性の寸法（"170" / "170px"）。正の整数でなければ null */
+const attrPx = (v: string | null | undefined): number | null => {
+  const m = /^\s*(\d{1,5})(?:px)?\s*$/i.exec(v ?? '');
+  const n = m ? Number(m[1]) : 0;
+  return n > 0 ? n : null;
+};
+
+/**
+ * 役割（スパイクの規則）。ロゴは 1 枚だけ: ロゴの文脈かつ header → ロゴの文脈 → header の中で文書の順に最初の横長（表示の横縦比 1.5 以上）。
+ * header の外の横長はロゴにしない（12-03 レビュー F1c: キービジュアルの横長の文字画像をロゴと取り違えた。間違ったロゴより、ロゴ無しのほうがよい）
+ */
 export function classifyImages(found: readonly Found[]): Map<number, PresentImageRole> {
   const roles = new Map<number, PresentImageRole>();
   const sized = found.filter((f) => f.dims !== null && f.dims.w > 0 && f.dims.h > 0 && f.dims.w * f.dims.h <= PRESENT_AFTER_LIMITS.maxPixels);
-  const logo =
-    sized.find((f) => f.logoCtx && f.inHeader) ?? sized.find((f) => f.logoCtx) ?? sized.find((f) => f.inHeader && isWideShort(f.dims)) ?? sized.find((f) => isWideShort(f.dims));
+  const logo = sized.find((f) => f.logoCtx && f.inHeader) ?? sized.find((f) => f.logoCtx) ?? sized.find((f) => f.inHeader && shapeRatio(f) >= 1.5);
   for (const f of found) {
     const d = f.dims;
     if (!sized.includes(f) || d === null) {
@@ -139,6 +154,9 @@ export function classifyImages(found: readonly Found[]): Map<number, PresentImag
   return roles;
 }
 
+/** 閉じタグを持たない要素（header の中の祖先の追跡に積まない） */
+const VOID_TAGS: ReadonlySet<string> = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
+
 const P_ATTRS: ReadonlySet<string> = new Set(Object.values(PRESENT_AFTER_ATTRS));
 
 /** 元からある data-pid / data-pimg / data-pbg を消したタグ（変えなければ元の文字列）。after 側でも使う */
@@ -150,8 +168,14 @@ export function stripPresentAttrs(html: string): string {
   });
 }
 
+/**
+ * 属性の値の書き出し。parseAttrs が解けなかった実体参照（&copy; 等）の & は二重にしない（12-03 レビュー F6: &amp;copy; になっていた）。
+ * " < > は常に逃がす（属性を閉じさせない）
+ */
+const escAttrOnce = (v: string) => escAttr(v).replace(/&amp;(?=(?:#x[0-9a-f]{1,6}|#\d{1,7}|[a-z][a-z0-9]{1,31});)/gi, '&');
+
 export function rebuildTag(name: string, attrs: readonly { name: string; value: string | null }[], selfClose: string): string {
-  const kept = attrs.map((a) => (a.value === null ? a.name : `${a.name}="${escAttr(a.value)}"`));
+  const kept = attrs.map((a) => (a.value === null ? a.name : `${a.name}="${escAttrOnce(a.value)}"`));
   return `<${name}${kept.length ? ' ' + kept.join(' ') : ''}${selfClose ? ' /' : ''}>`;
 }
 
@@ -173,9 +197,19 @@ export function annotateBeforeImages(html: string, logoHints: ReadonlySet<string
   const header = /<header\b[\s\S]*?(<\/header\s*>|$)/i.exec(h);
   const inHeader = (at: number) => header !== null && at >= header.index && at < header.index + header[0].length;
   const bySrc = new Map<string, Found>();
+  /** header の中の開いている要素（ロゴらしい class / id を持つか）。F1b: <h1 class="p-header__logo"><a><img></a></h1> */
+  const open: { name: string; logo: boolean }[] = [];
   h = h.replace(TAG_RE, (m, close: string, rawName: string, attrStr: string, selfClose: string, offset: number) => {
-    if (close === '/' || attrStr === '') return m;
     const name = rawName.toLowerCase();
+    if (inHeader(offset)) {
+      if (close === '/') {
+        const at = open.map((e) => e.name).lastIndexOf(name);
+        if (at >= 0) open.length = at;
+      } else if (!selfClose && !VOID_TAGS.has(name)) {
+        open.push({ name, logo: /\b(?:class|id)\s*=/i.test(attrStr) && parseAttrs(attrStr).some((a) => (a.name === 'class' || a.name === 'id') && a.value !== null && LOGO_RE.test(a.value)) });
+      }
+    } else if (open.length) open.length = 0;
+    if (close === '/' || attrStr === '') return m;
     const hadP = /data-p(?:id|img|bg)/i.test(attrStr);
     if (name !== 'img' && !hadP) return m;
     const attrs = parseAttrs(attrStr).filter((a) => !P_ATTRS.has(a.name));
@@ -185,14 +219,18 @@ export function annotateBeforeImages(html: string, logoHints: ReadonlySet<string
     if (src !== null && !f && bySrc.size < PRESENT_AFTER_LIMITS.maxImages && isPresentAfterDataUrl(src)) {
       const dims = dataUrlDims(src);
       if (dims !== null) {
-        const ctxLogo = attrs.some((a) => (a.name === 'alt' || a.name === 'class' || a.name === 'id') && a.value !== null && LOGO_RE.test(a.value));
-        f = { id: bySrc.size, src, dims, logoCtx: ctxLogo || logoHints.has(src), inHeader: inHeader(offset) };
+        const here = inHeader(offset);
+        const ctxLogo = attrs.some((a) => (a.name === 'alt' || a.name === 'class' || a.name === 'id') && a.value !== null && LOGO_RE.test(a.value)) || (here && open.some((e) => e.logo));
+        const sw = attrPx(attrs.find((a) => a.name === 'width')?.value);
+        const sh = attrPx(attrs.find((a) => a.name === 'height')?.value);
+        f = { id: bySrc.size, src, dims, logoCtx: ctxLogo || logoHints.has(src), inHeader: here, shown: sw !== null && sh !== null ? { w: sw, h: sh } : null };
         bySrc.set(src, f);
       }
     } else if (f && !f.logoCtx) {
       // 同じ画像の 2 つ目以降の <img> のロゴの文脈も数える
-      f.logoCtx = attrs.some((a) => (a.name === 'alt' || a.name === 'class' || a.name === 'id') && a.value !== null && LOGO_RE.test(a.value));
-      f.inHeader ||= inHeader(offset);
+      const here = inHeader(offset);
+      f.logoCtx = attrs.some((a) => (a.name === 'alt' || a.name === 'class' || a.name === 'id') && a.value !== null && LOGO_RE.test(a.value)) || (here && open.some((e) => e.logo));
+      f.inHeader ||= here;
     }
     if (!f) return hadP ? rebuildTag(name, attrs, selfClose) : m;
     // <img の直後に data-pid（属性の順は保つ）

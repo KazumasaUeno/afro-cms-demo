@@ -190,7 +190,30 @@ function cleanValue(v: Value, depth: number): Value {
   return undefined;
 }
 
-const SCRIPT_BLOCK_RE = /<script\b[^>]*>([\s\S]*?)(?:<\/script\s*>|$)/gi;
+/**
+ * <script …>の中身を文書の順に返す（indexOf で探す。12-03 レビュー F4: 正規表現 <script\b[^>]*> は閉じない <script が大量にあると二乗で 35 秒かかった）。
+ * 閉じない <script は末尾までを中身とする（以前の正規表現と同じ）
+ */
+function* scriptBlocks(html: string): Generator<string> {
+  const lower = html.toLowerCase();
+  let i = 0;
+  for (;;) {
+    const at = lower.indexOf('<script', i);
+    if (at < 0) return;
+    // \b 相当: <scripts 等は対象外
+    if (/[a-z0-9_]/.test(lower[at + 7] ?? '')) {
+      i = at + 7;
+      continue;
+    }
+    const gt = lower.indexOf('>', at + 7);
+    // この先に > が無ければ、後ろのどの <script も開かない
+    if (gt < 0) return;
+    const end = lower.indexOf('</script', gt + 1);
+    yield html.slice(gt + 1, end < 0 ? html.length : end);
+    if (end < 0) return;
+    i = end + 8;
+  }
+}
 
 /**
  * 生の Stitch HTML の inline の `tailwind.config = {…}` を検査済みのデータにする（eval しない）。
@@ -199,8 +222,7 @@ const SCRIPT_BLOCK_RE = /<script\b[^>]*>([\s\S]*?)(?:<\/script\s*>|$)/gi;
 export function parseTailwindConfig(rawHtml: string | null): TailwindConfigData | null {
   if (typeof rawHtml !== 'string' || rawHtml.length === 0) return null;
   let body: string | null = null;
-  for (const m of rawHtml.matchAll(SCRIPT_BLOCK_RE)) {
-    const inner = m[1];
+  for (const inner of scriptBlocks(rawHtml)) {
     const at = inner.indexOf('tailwind.config');
     if (at < 0 || inner.slice(0, at).trim() !== '') continue;
     body = inner.slice(at + 'tailwind.config'.length);
@@ -274,13 +296,26 @@ const dropRemoteUrls = (s: string) => mapCssUrlFns(s, (inner, whole) => (isPrese
 /** 宣言の中身: バックスラッシュ（u\72l( のように関数名を綴る手口）を外し、image-set(（文字列だけで URL を書ける）を無効にしてから url() を検査 */
 const cleanDeclarations = (s: string) => dropRemoteUrls(s.replace(/\\/g, '').replace(/(?:-webkit-)?image-set\(/gi, 'x('));
 
+/** CSS の文字列（"…" / '…'。エスケープを含む・改行で終わる） */
+const CSS_STRING_RE = /"(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*'/g;
+/**
+ * エスケープを含む関数名（u\72l( ・ image-s\65t( ・ \75rl( 等）。セレクタのエスケープ（.md\:flex・calc\(…\)）は ( が逃がしてあるので当たらない。
+ * いちばん内側の {…} の外（CSS の入れ子・壊れた波括弧）でも関数名を綴らせない（12-03 レビュー F2）
+ */
+// 名前の続き（末尾の ( は正規表現に含めない＝続きが ( で終わらなくても戻り読みしない。長い英字の連続でも線形）
+const ESCAPED_FN_RE = /(?:[a-zA-Z0-9_-]|\\[0-9a-fA-F]{1,6}[ \t\n\r\f]?|\\[^\n\r\f0-9a-fA-F])+/g;
+
 /**
  * S1: data:image（png・jpeg・webp の base64）以外の url() を丸ごと消し、@font-face を消す。宣言（いちばん内側の {…}・inline の style 全体）では
  * バックスラッシュを外し image-set を無効にする（セレクタのエスケープ .md\:flex は残す）。最後に cleanCss（@import・expression・behavior の削除・`</` のエスケープ。L7）
  */
 export function afterCss(css: string, inline = false): string {
-  let c = css.replace(/\u0000/g, '').replace(/\/\*[\s\S]*?(\*\/|$)/g, '').replace(FONT_FACE_BLOCK_RE, '');
+  let c = css.replace(/\u0000/g, '').replace(/\/\*[\s\S]*?(\*\/|$)/g, '');
+  // F2: 波括弧を含む文字列は空に（"}" でいちばん内側の {…} の判定がずれ、宣言のエスケープが残った）
+  c = c.replace(CSS_STRING_RE, (s) => (/[{}]/.test(s) ? '""' : s)).replace(FONT_FACE_BLOCK_RE, '');
   c = inline ? cleanDeclarations(c) : c.replace(/\{([^{}]*)\}/g, (_m, body: string) => `{${cleanDeclarations(body)}}`);
+  // 全体でも: エスケープで綴った関数名・image-set( を無効に（宣言の外に残ったもの）
+  c = c.replace(ESCAPED_FN_RE, (run: string, at: number, all: string) => (all[at + run.length] === '(' && run.includes('\\') ? 'x' : run)).replace(/(?:-webkit-)?image-set\(/gi, 'x(');
   return cleanCss(dropRemoteUrls(c), AFTER_CSS_BASE);
 }
 
@@ -410,6 +445,21 @@ export interface AfterBuildOptions {
 }
 
 const TIMEOUT = Symbol('timeout');
+/** タグ、またはタグとして読めない <（<!DOCTYPE は残す）。後者は rawName が undefined */
+const TAG_OR_LT_RE = new RegExp(`${TAG_RE.source}|<(?!!doctype\\b)`, 'gi');
+/**
+ * 組み立て後の検査（多重の防御）: タグとして読めない <・<script・on で始まる属性が 1 つでもあれば true。
+ * 正規表現の単純な一致（/\son\w+=/）は data URL の base64（…/onAb=）に誤って当たるため、タグを読んで属性名で見る
+ */
+export function unsafeAfterHtml(html: string): boolean {
+  for (const m of html.matchAll(TAG_OR_LT_RE)) {
+    if (m[2] === undefined) return true;
+    if (m[1] === '/') continue;
+    if (m[2].toLowerCase() === 'script') return true;
+    if (m[3] && parseAttrs(m[3]).some((a) => a.name.startsWith('on'))) return true;
+  }
+  return /<script\b/i.test(html);
+}
 
 /**
  * After の HTML（§5-5〜§5-7）。stitchHtml は sanitizeStitchHtml 済みのもの。失敗しても例外を投げない（html:null と status）
@@ -441,7 +491,9 @@ export async function buildAfterHtml(
     const header = /<header\b[\s\S]*?(<\/header\s*>|$)/i.exec(h);
     const inHeader = (at: number) => header !== null && at >= header.index && at < header.index + header[0].length;
     let logoDone = false;
-    h = h.replace(TAG_RE, (m, close: string, rawName: string, attrStr: string, selfClose: string, offset: number) => {
+    h = h.replace(TAG_OR_LT_RE, (m, close: string, rawName: string | undefined, attrStr: string, selfClose: string, offset: number) => {
+      // F3: タグとして読めない < は文字にする（<img/src=x onerror=…> 等をブラウザにタグとして読ませない）
+      if (rawName === undefined) return '&lt;';
       const name = rawName.toLowerCase();
       if (name === 'link' || name === 'script' || (name === 'meta' && /http-equiv/i.test(attrStr))) return '';
       if (close === '/') return m;
@@ -570,6 +622,8 @@ export async function buildAfterHtml(
     const metaEnd = h.indexOf('>', h.indexOf('<meta http-equiv="Content-Security-Policy"')) + 1;
     h = h.slice(0, metaEnd) + `<style>${css}</style>` + h.slice(metaEnd);
     if (Buffer.byteLength(h, 'utf8') > PRESENT_SIZE_LIMITS.variantHtmlBytes) return done('too-large');
+    // 多重の防御（F3）: script・イベント属性が残っていれば使わない（画面はスクリーンショットで表示する）
+    if (unsafeAfterHtml(h)) return done('error');
     return done('ok', h);
   } catch {
     return done('error');

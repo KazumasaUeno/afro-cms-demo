@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const req = createRequire(import.meta.url);
 const libDir = process.env.PRESENT_TEST_LIB_DIR ? resolve(process.env.PRESENT_TEST_LIB_DIR) : join(fileURLToPath(new URL('../../functions/lib', import.meta.url)));
-const { parseTailwindConfig, afterCss, buildAfterHtml, classTokens } = req(join(libDir, 'present/afterHtml.js'));
+const { parseTailwindConfig, afterCss, buildAfterHtml, classTokens, unsafeAfterHtml } = req(join(libDir, 'present/afterHtml.js'));
 const { annotateBeforeImages, dataUrlDims } = req(join(libDir, 'present/imageInventory.js'));
 const { sanitizeStitchHtml } = req(join(libDir, 'present/stitchHtml.js'));
 const { remoteRefCount } = req(join(libDir, 'present/sanitize.js'));
@@ -183,6 +183,115 @@ test('Before の目録: data-pid（同じ src は同じ ID）・役割・GIF / S
 
 test('ロゴの手がかり（取り込む前の URL）・寸法の読めない画像は skip', () => {
   const a = png(500, 500);
-  const r = annotateBeforeImages(`<body><img src="${a}"></body>`, new Set([a]));
+  const bad = `data:image/png;base64,${Buffer.from('not a png at all').toString('base64')}`;
+  const r = annotateBeforeImages(`<body><img src="${bad}"><img src="${a}"></body>`, new Set([a, bad]));
+  assert.equal(r.images.length, 1, '寸法の読めない画像は目録に入れない');
   assert.equal(r.images[0].role, 'logo');
+  assert.ok(r.html.includes(`<img src="${bad}">`), '寸法の読めない画像には data-pid を付けない');
+});
+
+// ---- 12-03 レビューの修正（F1〜F6） ----
+
+test('F1 ロゴ: header の画像（695x208・width=170 height=40・alt は社名）がロゴ。header の外の 504x40 はロゴにしない', () => {
+  const logo = png(695, 208);
+  const banner = png(504, 40);
+  const html = `<body><header><div class="p-header__inner"><a href="#"><img src="${logo}" width="170" height="40" alt="株式会社サンプル"></a></div></header><section class="kv"><img src="${banner}" width="504" height="40" alt="毎日を、もっと"></section></body>`;
+  const r = annotateBeforeImages(html);
+  assert.deepEqual(r.images.map((i) => [i.w, i.h, i.role]), [[695, 208, 'logo'], [504, 40, 'skip']]);
+});
+
+test('F1 ロゴ: header の外の横長しか無ければロゴ無し（横長のどこでもの代わりは廃止）', () => {
+  const r = annotateBeforeImages(`<body><header><img src="${png(400, 400)}" width="40" height="40" alt="menu"></header><main><img src="${png(504, 40)}"></main></body>`);
+  assert.ok(!r.images.some((i) => i.role === 'logo'), JSON.stringify(r.images));
+});
+
+test('F1 ロゴ: header の中のロゴらしい class の祖先（p-header__logo）・表示寸法の横縦比で選ぶ', () => {
+  // 祖先: 画像の寸法は正方形・alt も社名でも、<h1 class="p-header__logo"> の中ならロゴ（先に来た header の横長より優先）
+  const wide = png(600, 100);
+  const sq = png(300, 300);
+  const r1 = annotateBeforeImages(`<body><header><nav><img src="${wide}"></nav><h1 class="p-header__logo"><a href="#"><img src="${sq}" alt="サンプル"></a></h1></header></body>`);
+  assert.deepEqual(r1.images.map((i) => i.role), ['skip', 'logo']);
+  // 祖先が閉じた後の画像はロゴの文脈にしない
+  const r2 = annotateBeforeImages(`<body><header><div id="site-logo"><span>x</span></div><img src="${sq}" alt="サンプル"></header></body>`);
+  assert.notEqual(r2.images[0].role, 'logo');
+  // 表示寸法: 画像は 300x300 でも width=150 height=50 なら横長（header の最初の横長）
+  const r3 = annotateBeforeImages(`<body><header><img src="${sq}" width="150" height="50" alt="サンプル"></header></body>`);
+  assert.equal(r3.images[0].role, 'logo');
+});
+
+test('F2 S1: CSS の文字列の } で宣言の判定をずらしても u\\72l( / image-s\\65t( は残らない', () => {
+  const input = '.a{content:"}";background:u\\72l(https://x.example/a)}';
+  const css = afterCss(input);
+  const remote = /(?:url|image-set)\(\s*["']?https?:/i;
+  assert.ok(!/\\/.test(css) && !remote.test(css), css);
+  const css2 = afterCss('.b{content:"{";background:image-s\\65t("https://x.example/b" 1x)}.c{background-image:image-s\\65t("https://x.example/c" 1x)}');
+  assert.ok(!/image-set\(|\\/.test(css2) && !remote.test(css2), css2);
+  // 入れ子の CSS（いちばん内側の {…} の外の宣言）でも綴らせない
+  const css3 = afterCss('.p{.q{color:red} background:\\75rl(https://x.example/d)}');
+  assert.ok(!/\\/.test(css3) && !remote.test(css3), css3);
+  // セレクタのエスケープ（( を逃がしたもの）は残る
+  const sel = '.w-\\[calc\\(100\\%-1rem\\)\\]{width:calc(100% - 1rem)}';
+  assert.ok(afterCss(sel).includes(sel), afterCss(sel));
+});
+
+test('F3 S1: <img/src=x onerror> などの読めないタグはタグにしない（AC5: afterHtml に on*= が 0 件）', async () => {
+  const hostile = [
+    '<img/src=x onerror=alert(1)>',
+    '<svg/onload=alert(1)>',
+    '<img src=x/onerror=alert(1)>',
+    '<a href="#"/onclick="alert(1)">x</a>',
+    '<img src="x" onerror = "alert(1)">',
+    '<div\nonclick=alert(1)>x</div>',
+    '<scr<script>ipt>alert(1)</script>',
+  ].join('');
+  const raw = `<!DOCTYPE html><html><head></head><body><header><img src="https://x.example/l" alt="logo"></header>${hostile}<p>a < b</p></body></html>`;
+  for (const input of [raw, sanitizeStitchHtml(raw)]) {
+    if (input === null) continue;
+    const r = await buildAfterHtml(input, null, [], { compileCss: async () => '' });
+    assert.equal(r.status, 'ok', r.status);
+    assert.equal(unsafeAfterHtml(r.html), false);
+    // タグの中の on*=（< から > まで）は 0 件
+    assert.deepEqual(r.html.match(/<[a-z][^>]*[\s/"']on[a-z]+\s*=/gi), null, r.html);
+    assert.ok(!/<script/i.test(r.html));
+    assert.ok(r.html.startsWith('<!DOCTYPE html>'), 'DOCTYPE は残す');
+  }
+  // 検査そのもの: 残っていれば true（buildAfterHtml は error で null）
+  assert.equal(unsafeAfterHtml('<p>x</p><img/src=x onerror=alert(1)>'), true);
+  assert.equal(unsafeAfterHtml('<div onclick="x">'), true);
+  assert.equal(unsafeAfterHtml('<img src="data:image/png;base64,AAAA/onAb=">'), false, 'base64 の /onAb= には当たらない');
+});
+
+test('F4 S4: 640KB の "<script " でも config の解析は 1 秒未満', () => {
+  const t = Date.now();
+  assert.equal(parseTailwindConfig('<script '.repeat(80000)), null);
+  assert.equal(parseTailwindConfig('<script>'.repeat(80000)), null);
+  assert.ok(Date.now() - t < 1000, `${Date.now() - t}ms`);
+  // 以前と同じく、閉じない script・<scripts は扱える
+  assert.equal(parseTailwindConfig('<scripts>tailwind.config = {darkMode:"class"}</scripts><script>tailwind.config = { darkMode: "media" }').darkMode, 'media');
+});
+
+test('F5 L4: 本物の Tailwind のクラス約 1,400 語は上限の中で CSS まで作れる（status ok）', async () => {
+  const colors = ['slate', 'gray', 'zinc', 'neutral', 'stone', 'red', 'orange', 'amber', 'yellow', 'lime', 'green', 'emerald', 'teal', 'cyan', 'sky', 'blue', 'indigo', 'violet', 'purple', 'fuchsia', 'pink', 'rose'];
+  const shades = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950];
+  const set = new Set();
+  for (const c of colors) for (const s of shades) for (const p of ['bg', 'text', 'border', 'md:bg', 'hover:text', 'hover:bg']) set.add(`${p}-${c}-${s}`);
+  for (const n of [0, 0.5, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24]) for (const p of ['p', 'px', 'py', 'm', 'mt', 'mb', 'gap']) set.add(`${p}-${n}`);
+  const classes = [...set].slice(0, 1400);
+  assert.ok(classes.length >= 1400 && classes.length <= PRESENT_AFTER_LIMITS.classCandidates, String(classes.length));
+  const divs = [];
+  for (let i = 0; i < classes.length; i += 20) divs.push(`<div class="${classes.slice(i, i + 20).join(' ')}">x</div>`);
+  const r = await buildAfterHtml(`<html><head></head><body>${divs.join('')}</body></html>`, null, []);
+  console.log(`[measure] real-classes status=${r.status} ms=${r.ms} bytes=${r.bytes}`);
+  assert.equal(r.status, 'ok', r.status);
+  assert.match(r.html, /\.bg-slate-50\s*\{/);
+  assert.match(r.html, /\.hover\\:bg-blue-950:hover/);
+  assert.match(r.html, /\.md\\:bg-sky-500/);
+});
+
+test('F6: 属性の実体参照を二重にしない（&copy; は &amp;copy; にしない・" は &quot; のまま）', () => {
+  const a = png(640, 420);
+  const r = annotateBeforeImages(`<body><img alt="&copy; 2026 &quot;Sample&quot; &amp; Co" title="&unknownent;" src="${a}"></body>`);
+  assert.ok(r.html.includes('alt="&copy; 2026 &quot;Sample&quot; &amp; Co"'), r.html.slice(0, 200));
+  assert.ok(r.html.includes('title="&unknownent;"'));
+  assert.ok(!/&amp;(?:quot|copy|amp);/.test(r.html));
 });
