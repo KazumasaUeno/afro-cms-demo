@@ -12,6 +12,8 @@ import {
   validateAnswers, presentAnswerText, presentErrorMessage, presentSiteErrorCode, isPresentUrlError, isPresentCapError,
   presentTaskKey, presentCallKey, isPresentTaskPayload, isStartPresentRunInput, isRetryPresentStageInput, isPresentId,
   presentMonthKey, presentHourKey, sniffImageMime, presentCostLine, presentWritable, presentVariantPath, presentReservationPath,
+  PRESENT_IMAGE_ROLES, PRESENT_AFTER_ATTRS, PRESENT_AFTER_PLACEHOLDER_SRC, PRESENT_AFTER_CSP, PRESENT_AFTER_LIMITS, PRESENT_AFTER_CONFIG_KEY_RE,
+  isPresentAfterDataUrl, isPresentBeforeImages, presentUsableImageIds, presentImageSummary,
 } from '../../src/shared/ai/presentContract.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -191,4 +193,77 @@ test('generated copy for functions is in sync and contract imports nothing outsi
   const ports = fs.readFileSync(path.join(root, 'functions/src/present/ports.ts'), 'utf8');
   assert.match(ports, /from '\.\.\/ai\/shared\/presentContract'/);
   assert.match(ports, /'not-found' \| 'deleting'/);
+});
+
+// ---------------------------------------------------------------------------
+// 0.58.0 After に今のサイトの画像を使う（PLAN_0.58.0_AFTER_SITE_IMAGES §5・Review r1 L5/S1/S4/S6/S8）
+// ---------------------------------------------------------------------------
+
+const img = (id, role, w, h, bytes = 1000) => ({ id, role, w, h, bytes });
+
+test('0.58.0 After: constants (attrs, CSP has no script / network, limits)', () => {
+  assert.deepEqual([...PRESENT_IMAGE_ROLES], ['logo', 'photo', 'illustration', 'skip']);
+  assert.deepEqual({ ...PRESENT_AFTER_ATTRS }, { pid: 'data-pid', pimg: 'data-pimg', pbg: 'data-pbg' });
+  assert.equal(PRESENT_AFTER_PLACEHOLDER_SRC, 'data:,');
+  assert.doesNotMatch(PRESENT_AFTER_CSP, /script-src|https?:|\*/);
+  assert.match(PRESENT_AFTER_CSP, /default-src 'none'/);
+  assert.match(PRESENT_AFTER_CSP, /img-src data:;/);
+  assert.match(PRESENT_AFTER_CSP, /connect-src 'none'/);
+  assert.match(PRESENT_AFTER_CSP, /form-action 'none'/);
+  assert.equal(PRESENT_AFTER_LIMITS.configBytes, 16 * 1024);
+  assert.equal(PRESENT_AFTER_LIMITS.configDepth, 4);
+  assert.equal(PRESENT_AFTER_LIMITS.configKeys, 200);
+  assert.equal(PRESENT_AFTER_LIMITS.configStringChars, 200);
+  assert.equal(PRESENT_AFTER_LIMITS.photoUses, 2);
+  assert.equal(PRESENT_AFTER_LIMITS.maxImages, 20);
+});
+
+test('0.58.0 After: config key regex (S4)', () => {
+  for (const k of ['primary', 'primary-container', 'on_surface', 'a1']) assert.ok(PRESENT_AFTER_CONFIG_KEY_RE.test(k), k);
+  for (const k of ['', '__proto__ ', 'a.b', 'a b', 'x'.repeat(41), '<x>', 'a"b']) assert.ok(!PRESENT_AFTER_CONFIG_KEY_RE.test(k), k);
+});
+
+test('0.58.0 After: isPresentAfterDataUrl accepts png/jpeg/webp base64 only (S1)', () => {
+  assert.ok(isPresentAfterDataUrl('data:image/png;base64,iVBORw0KGgo='));
+  assert.ok(isPresentAfterDataUrl('data:image/jpeg;base64,/9j/4AAQ'));
+  assert.ok(isPresentAfterDataUrl('data:image/webp;base64,UklGRg=='));
+  for (const v of [
+    'data:image/svg+xml;base64,PHN2Zz4=', 'data:image/gif;base64,R0lGOD==', 'data:image/png,raw', 'data:,', 'https://x.example/a.png',
+    'data:image/png;base64,abc" onerror="x', 'data:image/png;base64,abc)', 'data:image/png;base64,abc' + String.fromCharCode(10), ' data:image/png;base64,abc', null, 1,
+  ]) assert.equal(isPresentAfterDataUrl(v), false, String(v));
+  // 長い入力でも線形（破滅的なバックトラックなし）
+  const t = Date.now();
+  assert.equal(isPresentAfterDataUrl('data:image/png;base64,' + 'A'.repeat(4_000_000) + '!'), false);
+  assert.ok(Date.now() - t < 1000);
+});
+
+test('0.58.0 After: isPresentBeforeImages validates shape (client does not trust Firestore)', () => {
+  assert.ok(isPresentBeforeImages([]));
+  assert.ok(isPresentBeforeImages([img(0, 'logo', 300, 80), img(1, 'photo', 1200, 800)]));
+  for (const v of [
+    null, {}, [null], [img(0, 'hero', 1, 1)], [img(-1, 'photo', 1, 1)], [img(0.5, 'photo', 1, 1)], [img(0, 'photo', '1', 1)],
+    [img(0, 'photo', 1, 1), img(0, 'logo', 1, 1)], Array.from({ length: 21 }, (_, i) => img(i, 'photo', 1, 1)),
+  ]) assert.equal(isPresentBeforeImages(v), false, JSON.stringify(v));
+});
+
+test('0.58.0 After: presentUsableImageIds drops skip / unknown size / over maxPixels (L5/S8)', () => {
+  const ids = presentUsableImageIds([
+    img(0, 'logo', 300, 80), img(1, 'photo', 1200, 800), img(2, 'skip', 1200, 800), img(3, 'photo', 0, 800),
+    img(4, 'photo', 4000, 2001), img(5, 'illustration', 4000, 2000),
+  ]);
+  assert.deepEqual([...ids].sort(), [0, 1, 5]);
+  assert.equal(presentUsableImageIds(null).size, 0);
+  assert.equal(presentUsableImageIds(undefined).size, 0);
+});
+
+test('0.58.0 After: presentImageSummary has counts only (S6)', () => {
+  const s = presentImageSummary([
+    img(0, 'logo', 300, 80), img(1, 'photo', 1200, 800), img(2, 'photo', 800, 1200), img(3, 'photo', 1000, 1000),
+    img(4, 'photo', 1200, 600), img(5, 'illustration', 600, 600), img(6, 'skip', 2000, 2000), img(7, 'photo', 5000, 5000),
+  ]);
+  assert.deepEqual(s, { logo: 1, photos: { landscape: 2, portrait: 1, square: 1 }, illustrations: 1 });
+  assert.deepEqual(presentImageSummary(null), { logo: 0, photos: { landscape: 0, portrait: 0, square: 0 }, illustrations: 0 });
+  // 数値と固定のキーだけ（画像・alt・URL・寸法の生値を持たない）
+  assert.match(JSON.stringify(s), /^[{}":,0-9a-z]+$/);
+  assert.doesNotMatch(JSON.stringify(s), /1200|800|data:|http/);
 });

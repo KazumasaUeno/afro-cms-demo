@@ -482,6 +482,11 @@ export interface PresentRunDoc {
   reservedJpy: number;
   execToken: string | null;
   leaseUntil: number | null;
+  /**
+   * 0.58.0: Before の画像の目録（役割・寸法だけ。画像そのものは presentParts の Before HTML の中・各 <img> に data-pid）。
+   * 0.58.0 より前の run と、Before HTML が無い run には無い（undefined / null → After はスクリーンショット表示）
+   */
+  beforeImages?: PresentBeforeImage[] | null;
 }
 
 export interface PresentVariantDoc {
@@ -499,6 +504,11 @@ export interface PresentVariantDoc {
   check: PresentCheck | null;
   /** スクリーンショット（本体は presentBlobs/{i}-{n} の塊） */
   screenshot: { mime: PresentImageMime; bytes: number; chunks: number } | null;
+  /**
+   * 0.58.0: After 用の HTML（script なし・静的 CSS・PRESENT_AFTER_CSP の meta・画像枠に data-pimg / data-pbg）。画像は入っていない（ID だけ）。
+   * 作れなかった・300 KB 超・0.58.0 より前の案は無い（undefined / null → スクリーンショット表示）
+   */
+  afterHtml?: string | null;
 }
 
 export interface PresentReservationDoc {
@@ -531,6 +541,105 @@ export function sniffImageMime(b: Uint8Array): PresentImageMime | null {
   if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
   if (b.length >= 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return 'image/webp';
   return null;
+}
+
+// ---------------------------------------------------------------------------
+// After に今のサイトの画像を使う（0.58.0。docs/design/PLAN_0.58.0_AFTER_SITE_IMAGES.md）
+// サーバー（functions）が役割の判定と枠への割り当てを行い、画面は ID を Before の data URL に置き換えるだけ。
+// 画像そのものは外部 AI へ送らない（Stitch へは presentImageSummary の件数だけ）
+// ---------------------------------------------------------------------------
+
+export const PRESENT_IMAGE_ROLES = ['logo', 'photo', 'illustration', 'skip'] as const;
+export type PresentImageRole = (typeof PRESENT_IMAGE_ROLES)[number];
+
+/** Before の 1 枚（run.beforeImages。id は Before HTML の <img data-pid="id"> と同じ。w・h は画素、bytes は data URL の文字数） */
+export interface PresentBeforeImage {
+  id: number;
+  role: PresentImageRole;
+  w: number;
+  h: number;
+  bytes: number;
+}
+
+/** After の HTML に使う属性名（完全一致でだけ扱う。サーバーは付ける前に、元からある同名の属性を全部消す） */
+export const PRESENT_AFTER_ATTRS = { pid: 'data-pid', pimg: 'data-pimg', pbg: 'data-pbg' } as const;
+
+/** 画像の枠の仮の src（画面が Before の data URL に置き換える。置き換えられない枠はこのまま＝何も出ない） */
+export const PRESENT_AFTER_PLACEHOLDER_SRC = 'data:,';
+
+/** After の iframe の CSP（Before と同じ。script なし・外部通信なし・画像とフォントは data: だけ） */
+export const PRESENT_AFTER_CSP =
+  "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'";
+
+/** After の上限 */
+export const PRESENT_AFTER_LIMITS = {
+  /** run.beforeImages の件数（BEFORE_IMAGE_LIMITS.maxImages と同じ） */
+  maxImages: 20,
+  /** 差し替えに使う 1 枚の画素数（超えたら使わない。S8: 画面でも確かめる） */
+  maxPixels: 8_000_000,
+  /** 写真 1 枚を枠に使う回数の上限 */
+  photoUses: 2,
+  /** 画面で組み立てる srcdoc 全体（超えたら残りの枠はプレースホルダー） */
+  srcdocBytes: 12 * 1024 * 1024,
+  /** tailwind.config（S4） */
+  configBytes: 16 * 1024,
+  configDepth: 4,
+  configKeys: 200,
+  configStringChars: 200,
+  /** Tailwind に渡すクラスの候補数と、出力の CSS（S3） */
+  classCandidates: 5_000,
+  cssBytes: 200 * 1024,
+  /** 静的 CSS を作る締め切り（ミリ秒） */
+  cssTimeoutMs: 10_000,
+} as const;
+
+/** tailwind.config のキーに使える文字（S4） */
+export const PRESENT_AFTER_CONFIG_KEY_RE = /^[A-Za-z0-9_-]{1,40}$/;
+
+/** After に入れてよい data URL（png・jpeg・webp の base64 だけ。svg・gif・http は不可） */
+const AFTER_DATA_URL_RE = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+export const isPresentAfterDataUrl = (v: unknown): v is string => typeof v === 'string' && v.length <= PRESENT_AFTER_LIMITS.srcdocBytes && AFTER_DATA_URL_RE.test(v);
+
+/** run.beforeImages の形の検査（画面は Firestore から読んだ値を信用しない。形が違えば差し替えない） */
+export function isPresentBeforeImages(v: unknown): v is PresentBeforeImage[] {
+  if (!Array.isArray(v) || v.length > PRESENT_AFTER_LIMITS.maxImages) return false;
+  const ids = new Set<number>();
+  for (const x of v) {
+    if (typeof x !== 'object' || x === null) return false;
+    const o = x as Record<string, unknown>;
+    if (!isNonNegInt(o.id) || ids.has(o.id) || !(PRESENT_IMAGE_ROLES as readonly unknown[]).includes(o.role)) return false;
+    if (!isNonNegInt(o.w) || !isNonNegInt(o.h) || !isNonNegInt(o.bytes)) return false;
+    ids.add(o.id);
+  }
+  return true;
+}
+
+/** 差し替えに使ってよい ID（role が skip でない・寸法が分かる・画素の上限以内。L5/S8: サーバーと画面の両方で使う） */
+export function presentUsableImageIds(images: readonly PresentBeforeImage[] | null | undefined): Set<number> {
+  const out = new Set<number>();
+  for (const i of images ?? []) {
+    if (i.role !== 'skip' && i.w > 0 && i.h > 0 && i.w * i.h <= PRESENT_AFTER_LIMITS.maxPixels) out.add(i.id);
+  }
+  return out;
+}
+
+/** Stitch へ送る画像の要約（S6: 件数だけ。画像・alt・URL・寸法の生値は持たない） */
+export interface PresentImageSummary {
+  logo: 0 | 1;
+  photos: { landscape: number; portrait: number; square: number };
+  illustrations: number;
+}
+
+/** 横長（≥1.2）・縦長（≤0.83）・それ以外は正方形 */
+export function presentImageSummary(images: readonly PresentBeforeImage[] | null | undefined): PresentImageSummary {
+  const usable = presentUsableImageIds(images);
+  const used = (images ?? []).filter((i) => usable.has(i.id));
+  const photos = { landscape: 0, portrait: 0, square: 0 };
+  for (const p of used.filter((i) => i.role === 'photo')) {
+    const ar = p.w / p.h;
+    photos[ar >= 1.2 ? 'landscape' : ar <= 0.83 ? 'portrait' : 'square']++;
+  }
+  return { logo: used.some((i) => i.role === 'logo') ? 1 : 0, photos, illustrations: used.filter((i) => i.role === 'illustration').length };
 }
 
 // ---------------------------------------------------------------------------
