@@ -91,19 +91,32 @@
 2. [DECISION 提案] `afterHtml` は**新しいフィールド**にする（`html` の意味を変えない）。理由: 古い run と Claude チェックを壊さない・加算だけで戻せる。約 60KB の重複は TTL 48h で消える。→ data-backend-architect の確認事項（§13 U-6）。
 
 #### U1 サーバー（1.4d）
-3. **Before の画像の目録**（`imageInventory.ts`）: `site.ts` が組み立てた Before HTML の `<img src="data:image/…">` を、既存の `mapBeforeImages` の文脈（`ctx.logo`・`ctx.inHeader`）で走査。同じ src は同じ ID。`<img` の直後に ` data-pid="n"` を入れる。寸法は先頭バイト（PNG IHDR / JPEG SOF / GIF / WebP VP8・VP8L・VP8X）。役割はスパイクの規則: logo（ロゴの文脈 or 横長 ≥2:1 かつ高さ ≤120）／ illustration（透過あり・短辺 ≥200・縦横 0.5〜2）／ photo（短辺 ≥300・縦横 1/3〜3）／ 残りは skip。画素数が `PRESENT_AFTER_LIMITS.maxPixels` を超えるものは skip（TODO 0.57.3 (5) の巨大 PNG 対策を After 側で先に入れる）。CSS の background の画像は**今回は対象外**（Cut line）。
-4. **静的 CSS**（`afterHtml.ts`）: `parseTailwindConfig` はスパイクの字句解析（eval しない）に**許可リスト**を足す: `darkMode`（'class'|'media'）と `theme.extend` の `colors / fontFamily / fontSize / borderRadius / spacing / boxShadow` だけ。値は文字列・数値・配列・入れ子のオブジェクトで、`[<>{};\\]`・`url(`・`@`・`expression` を含む値は捨てる。`__proto__` / `constructor` / `prototype` のキーは捨てる。解析不能なら config なし（Tailwind の既定）で続行。`postcss([tailwindcss({ content:[{raw}], theme, darkMode, corePlugins は既定 })])`。出力を既存の `cleanCss` に通し、`</` を `<\/` にしてから `<style>` へ入れる。
-5. **HTML の組み立て**: 入力は `sanitizeStitchHtml` 済みの `html`（script は CDN の 1 本だけ）→ script 全削除・`<link>` 全削除・既存の CSP meta を `PRESENT_AFTER_CSP` に置き換え → Material Symbols / Material Icons の要素は中身を空にし `display:none`（[DECISION 提案] 12-07 は隠す。埋め込みは後）→ フォントは `body` に日本語のシステムフォントの並びを足す（Google Fonts は使えないため）。
+3. **Before の画像の目録**（`imageInventory.ts`）: `site.ts` が組み立てた Before HTML の `<img src="data:image/…">` を、既存の `mapBeforeImages` の文脈（`ctx.logo`・`ctx.inHeader`）で走査。同じ src は同じ ID。`<img` の直後に ` data-pid="n"` を入れる。寸法は先頭バイト（PNG IHDR / JPEG SOF / GIF / WebP VP8・VP8L・VP8X）。役割はスパイクの規則: logo（ロゴの文脈 or 横長 ≥2:1 かつ高さ ≤120）／ illustration（透過あり・短辺 ≥200・縦横 0.5〜2）／ photo（短辺 ≥300・縦横 1/3〜3）／ 残りは skip。画素数が `PRESENT_AFTER_LIMITS.maxPixels` を超えるものは skip（TODO 0.57.3 (5) の巨大 PNG 対策を After 側で先に入れる）。CSS の background の画像は**今回は対象外**（Cut line）。**属性の付け直し（L5/SEC5）**: 付ける前に、Before と Stitch の HTML にもともとある `data-pid` / `data-pimg` / `data-pbg` を全部消す（ページ側が同じ名前の属性を持ち込んでも、こちらの割り当てと混ざらない）。
+4. **静的 CSS**（`afterHtml.ts`）:
+   - **呼ぶ場所（L1）**: `parseTailwindConfig(rawHtml)` は **stitch.ts:459（`rawHtml` を作った直後）、:460 の `sanitizeStitchHtml` より前**に呼ぶ。理由は、sanitize で inline の `tailwind.config` script が消えるため [FACT stitch.ts:458-460・stitchHtml.ts:9]。結果（検査済みの config オブジェクト）だけを `StitchScreen.tailwindConfig` に載せ、生 HTML は外へ出さない。**古い run（aigran 12-03 など、0.57.4 で作ったもの）は config も afterHtml も持たないので、スクショ表示に戻る。**
+   - **config の上限（S4）**: config の文字列 ≤16KB・入れ子 ≤4・キー ≤200 個・文字列 1 つ ≤200 字。キーは `^[A-Za-z0-9_-]{1,40}$` だけ（`__proto__` などは自然に落ちる）。オブジェクトは `Object.create(null)` で組む。許可するのは `darkMode`（'class'|'media'）と `theme.extend` の `colors / fontFamily / fontSize / borderRadius / spacing / boxShadow` だけ。値に `[<>{};\\]`・`/*`・`"`・`url(`・`@`・`expression` が入っていたらその値を捨てる。字句解析は 1 文字ずつ進める走査にし、正規表現は破滅的なバックトラックが起きない形だけにする（長い悪意の文字列でテスト）。解析できなければ config なし（Tailwind の既定）で続ける。
+   - **Tailwind に渡す設定（S4）**: 毎回**新しいオブジェクト**を作り、渡すのは `{ content:[{ raw }], theme:{ extend }, darkMode }` だけ。plugins・presets・safelist・important は渡さない。
+   - **入力と出力の上限（S3/L4）**: クラスの候補数とCSS の出力の大きさに上限を置き、超えたら null にする。`Promise.race` は打ち切りとしては効かない（L4）ので、300KB・任意値クラスが大量に入った最悪の入力で ms と RSS を測る。遅すぎるときは `worker_threads` で動かし、締め切りで `terminate` する。
+   - **After 専用の CSS の検査（S1）**: Tailwind の出力・Stitch の `<style>`・inline の style の 3 か所すべてに通す。`url()` は `data:image/(png|jpeg|gif|webp);base64,…` だけ残し、svg・http(s)・それ以外は `url()` を丸ごと消す。`@font-face` も消す。その後で既存の `cleanCss` に**固定のダミーの base URL**（`STITCH_BASE`）を渡して通し（L7）、`</` を `<\/` にしてから `<style>` に入れる。L7 の確認: エスケープしたセレクタ（`.md\:flex`）と `--tw-*` の変数が cleanCss（sanitize.ts:134 のエスケープ at-rule 削除）を通っても残ること。
+   - **依存（DEC）**: `postcss` 8.5.6 は承認済み。exact で固定し、`npm ls postcss` で重複なく 1 本だけあることを確かめ、`npm audit` の件数を深刻度ごとに報告する。ライセンス（MIT）・新しく入るパッケージ・postinstall の有無も報告する（S9）。tailwindcss と postcss は **worker の経路でだけ遅延 `require`** し、callable からは読み込まない。
+5. **HTML の組み立て**: 入力は `sanitizeStitchHtml` 済みの `html`（script は CDN の 1 本だけ）→ script 全削除・`<link>` 全削除・既存の CSP meta を `PRESENT_AFTER_CSP` に置き換え → Material Symbols / Material Icons の要素は中身を空にし `display:none`（[DECISION 提案] 12-07 は隠す。埋め込みは後）→ フォントは `body` に日本語のシステムフォントの並びを足す（Google Fonts は使えないため）→ `<a href>` はすべて `href="#"` にする（S7）。
 6. **枠への割り当て**（スパイク `swapImages` の規則を `mapBeforeImages` の属性解析で書き直す。正規表現の HTML 解析はしない）: header 内の最初の非アバター img かロゴの alt → `data-pimg=<logoId>`・contain・高さ 40px／アバター（alt profile|avatar|user、`rounded-full w-8〜12`）→ `hidden`／その他の img と inline の `background-image` → 文書順に、写真を面積の大きい順に、尽きたらイラストを 1 回（contain）、その後は写真を使い回す（**1 枚 2 回まで**）、それも尽きたら**中立のプレースホルダー**（灰色・`data-pimg=""`）。ロゴ枠が無く header があれば header の最初のリンクの先頭へロゴを挿入。Stitch の外部 URL（lh3.googleusercontent.com 等）は**すべて消す**（`src="data:,"`）。Before に使える画像が 0 件なら afterHtml は作るが割り当てなし（画面はスクショを既定にする: §9）。
 7. 300KB 超・例外・締め切り超え → `afterHtml: null`、`log.warn('present.after', { status, runId, index, bytes, ms })`（中身はログに出さない）。案の status は変えない。
-8. **U1c プロンプト**（別コミット）: 「現在のサイトの画像: ロゴ 1（横長）、写真 6（横長 4・縦長 2）、イラスト 1。写真は `<img>` で置き、ヘッダーにロゴ用の `<img alt="logo">` を 1 つ置く」程度。数値と固定語だけ。
+8. **U1c プロンプト**（別コミット）: 「現在のサイトの画像: ロゴ 1（横長）、写真 6（横長 4・縦長 2）、イラスト 1。写真は `<img>` で置き、ヘッダーにロゴ用の `<img alt="logo">` を 1 つ置く」程度。数値と固定語だけ。**S6**: プロンプトへ渡すのは `PresentBeforeImage[]` ではなく、件数だけを持つ型付きのオブジェクト（`{ logo: 0|1; photos: { landscape; portrait; square }; illustrations }`、各値は 0〜20 の整数）にする。プロンプトに入る画像の節は、**数字と固定語だけを許す厳しい正規表現**に一致することをテストで固定する。U1c のコミットは security-engineer が見直す。**L3**: U1c は既知のリスクとして扱う。12-07 に出力が悪くなったら、その日のうちに U1c のコミットを revert して functions を再デプロイする。12-06 の有料の試しの run は、ユーザーの GO があるときだけ行う（任意）。
 
 #### U2 画面（0.9d）
-9. `afterSrcDoc(afterHtml, beforeHtml)`: Before HTML から `<img … data-pid="n" … src="…">` を集め、src が `^data:image/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$` を満たし、先頭バイトを `sniffImageMime` で確かめたものだけを表にする。afterHtml の `data-pimg="n"` の `src="data:,"` と `data-pbg="n"` の style を置き換え、`frameSrcDoc(…, 'after')` で CSP meta を先頭に入れる。合計が上限を超えたら残りはプレースホルダー。純関数（node の単体テストで回せる文字列処理）。
+9. `afterSrcDoc(afterHtml, beforeHtml)`: Before HTML から `<img … data-pid="n" … src="…">` を集め、src が `^data:image/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$` を満たし、先頭バイトを `sniffImageMime` で確かめたものだけを表にする。afterHtml の `data-pimg="n"` の `src="data:,"` と `data-pbg="n"` の style を置き換え、`frameSrcDoc(…, 'after')` で CSP meta を先頭に入れる。合計が上限を超えたら残りはプレースホルダー。**L5/S8**: 属性名は完全一致でだけ探す（`data-pid` / `data-pimg` / `data-pbg`）。使う ID は、`run.beforeImages` にあって role が skip でなく、`w*h ≤ PRESENT_AFTER_LIMITS.maxPixels` を満たすものだけ（sniff の検査に加えて）。純関数（node の単体テストで回せる文字列処理）。
 10. After 欄・全画面: srcdoc が作れれば `LiveFrame kind="after"`（sandbox=""、幅は device が mobile なら 390・それ以外 1280 [U-3]）、作れなければ今の `<img>`。トグル「元のデザイン（Stitch の画像）」⇔「今のサイトの画像」。差し替えた枚数が 0 のときは既定を「元のデザイン」にする。
 
 #### U3 PDF（Should・0.5d）
-11. 画面外に `sandbox="allow-same-origin"`（**allow-scripts なし**）の iframe を 1 枚作り srcdoc を入れ、load と img.decode を待って `html2canvas(iframe.contentDocument.documentElement)` → 上から PDF の枠の比率で切る → JPEG bytes → 既存の `PresentPdfVariant.screenshot` に入れる（`presentPdfDoc` は変更なし）。**最初の 0.1d で動くか確かめ**、動かなければ U3 は落とし、PDF は Stitch のスクショのまま（§13 U-4）。
+11. 画面外に `sandbox="allow-same-origin"`（**allow-scripts なし**）の iframe を 1 枚作り srcdoc を入れ、load と img.decode を待って `html2canvas(iframe.contentDocument.documentElement)` → 上から PDF の枠の比率で切る → JPEG bytes → 既存の `PresentPdfVariant.screenshot` に入れる（`presentPdfDoc` は変更なし）。**最初の 0.1d で動くか確かめ**、動かなければ U3 は落とし、PDF は Stitch のスクショのまま（§13 U-4）。**条件（L6/SEC2）**:
+   - sandbox は `"allow-same-origin"` だけにする。
+   - srcdoc を入れる前に、先頭が After の CSP meta であること、`<script` が 0 件、`on…=` が 0 件であることを検査し、満たさなければ使わない。
+   - html2canvas には `useCORS:false`・`allowTaint:false`・proxy なし・`foreignObjectRendering:false` を渡す。
+   - 高さに上限を置き、締め切りを設ける。超えたらその案は Stitch のスクショにする。
+   - iframe は `finally` で必ず削除する。
+   - これらの属性と option はテストで固定する。
+   - U3・U4 は、**12-06 正午までに緑にならなければ 12-06 のデプロイに入れない**。
 
 #### U4 3 案カード（Should・0.25d）
 12. カードの画像も縮小 iframe に（表示中のステップだけ組み立てる）。間に合わなければスクショのまま。
@@ -165,7 +178,7 @@
 | お客様の画像の行き先 | Before 取得時に我々の Firestore（TTL 48h）へ入るのは従来どおり。After では**画面の中でだけ**組み合わせる。新しい保存先・外部送信なし | afterHtml には画像を入れない（ID だけ） |
 | Stitch HTML 経由の XSS | After を初めて HTML で出す（§15 では画像のみだった） | ①サーバーで script 全削除・on*・javascript: 削除（既存）②`PRESENT_AFTER_CSP`（script-src なし・default-src 'none'）をサーバーと画面で二重に入れる ③iframe `sandbox=""`（スクリプト・同一オリジン・フォーム・遷移なし）④アプリの DOM には入れない ⑤親の live CSP も継承 |
 | PDF 用の iframe（U3） | `allow-same-origin` を付ける（親から DOM を読むため）。allow-scripts は付けない | script は ①②③で実行されない。画面外・`aria-hidden`・`pointer-events:none`・作ったら即削除。**security-engineer の可否判断が必要**（不可なら U3 は落とす） |
-| CSS インジェクション | tailwind.config の値・任意値クラス（`w-[…]`）が CSS になる | config は eval しない・許可リスト・危険文字を含む値は捨てる。出力に `cleanCss`、`</` のエスケープ。iframe 内は外部通信できない（connect-src 'none'・img-src data:）ので CSS による外部送信は起きない |
+| CSS インジェクション | tailwind.config の値・任意値クラス（`w-[…]`）が CSS になる | config は eval しない。§5-4 の上限（S4）と許可リストを通し、危険な値は捨てる。After 専用の CSS の検査（S1）で、data:image（png・jpeg・gif・webp）以外の `url()` と `@font-face` を Tailwind の出力・`<style>`・inline style の全部から消す。その後 `cleanCss` に通し、`</` をエスケープする。iframe の中は外部と通信できない（connect-src 'none'・img-src data:）ので、CSS を使った外部への送信は起きない |
 | tailwind の JIT に任意の入力 | Stitch の HTML（≤300KB の後に処理）を content にする | 入力は 300KB 上限・締め切り 10s・失敗は null |
 | data: 画像の大きさ | srcdoc が巨大化（使い回し）・巨大な寸法の PNG | 使い回し 2 回まで・srcdoc 上限・画素上限超えは使わない |
 | 保存の大きさ・期限 | afterHtml ≤300KB × 3 案 / run、`expireAt` は既存（48h）、削除は既存の deletePresentRun（variant 文書ごと消える） | 新しいコレクションなし |
@@ -185,7 +198,12 @@
 | AC2 外部へ画像を送らない | `buildStitchPrompt` の出力に `data:`・`http`・alt の文字列・数値の寸法が無い／要約だけ入る | Unit |
 | AC3 トグル | 切り替えで iframe ⇔ スクショ、0 枚なら既定は「元のデザイン」 | Unit（presentLiveUi）＋手動 |
 | AC4 フォールバック | afterHtml なし／Before HTML なし／画像 0 件／置き換え失敗 → スクショ表示・エラーなし | Unit |
-| AC5 安全 | afterHtml に `<script` 0・`on…=` 0・外部参照 0（既存 `remoteRefCount` = 0）・CSP meta が先頭。悪意の config（関数呼び出し・`</style>`・`url(javascript:)`・`__proto__`・巨大な入れ子）→ 捨てて続行。iframe の sandbox が `''` | Unit |
+| AC5 安全 | afterHtml の検査: `<script` が 0 件・`on…=` が 0 件・外部参照が 0 件（既存の `remoteRefCount` = 0）・**data: でない `url()` が 0 件**（S1。悪意のクラス `bg-[url(https://x)]`・`bg-[url(data:image/svg+xml,…)]`・Stitch の `<style>`・inline style で確かめる）・`@font-face` が 0 件・`a href` はすべて `#`・CSP meta が先頭。悪意の config（関数呼び出し・`</style>`・`/*`・`"`・`url(javascript:)`・`__proto__`・16KB 超・入れ子 5 段・キー 201 個・201 字の文字列・長い悪意の文字列で破滅的なバックトラックが起きないこと）→ 捨てて続ける。iframe の sandbox が `''`。もともとある `data-pid` / `data-pimg` / `data-pbg` が消えること、画面が skip・未登録・画素上限超えの ID を使わないこと（L5/S8） | Unit |
+| AC5-L1 config の解析の順 | **生の見本**（inline の tailwind.config 入り）で: `bg-primary-container` の CSS が出ること、かつ sanitize 後の html に config が無いこと | Unit（functions） |
+| AC5-L4/S3 最悪の入力 | 300KB・任意値クラスが大量の HTML で、上限・null・ms・RSS を測って報告 | Unit＋計測 |
+| AC5-L7 cleanCss | `.md\:flex`・`--tw-*` が残る | Unit |
+| AC6-S6 プロンプトの節 | 数字と固定語だけを許す正規表現に一致・入力は件数の型だけ | Unit |
+| AC9-L6 PDF の iframe | sandbox・CSP の事前検査・html2canvas の option・締め切り・finally での削除を固定 | Unit |
 | AC6 静的 CSS で Stitch の見た目 | 見本 4 件で主要クラス（grid・flex・config の色 `bg-primary` 等）が CSS に出る・config 解析に成功 | Unit ＋ 目視（スパイクの shoot.sh 相当をローカルで） |
 | AC7 アイコンの英単語が出ない | Material Symbols の要素が空・非表示 | Unit |
 | AC8 上限 | afterHtml >300KB → null／srcdoc 上限で残りをプレースホルダー／画素上限超えは skip | Unit |
@@ -216,7 +234,7 @@
 | # | 内容 | 分類 | 対応 |
 |---|---|---|---|
 | U-1 | 方式を「Chromium で撮り直し（852b06d）」から「静的 CSS ＋ 画面で差し替え」に変えること、12-07 までに出すこと | **NEED CONFIRMATION**（ユーザー） | handoff では合意済みと読める [INFERENCE: handoff N:2・DEC:12-03]。計画承認時にユーザーの一言で確定し、TODO を書き換える |
-| U-2 | `postcss` を直接の依存として足す（tailwindcss の実行に必須。tailwind 自身の依存でもある） | **NEED CONFIRMATION**（lead-architect。ユーザー承認は tailwindcss 3） | 承認されなければ tailwind の内部 API に依存することになるため推奨しない |
+| U-2 | `postcss` を直接の依存として足す | **解決済み**（[DECISION lead-architect r1] 承認。条件は §5-4「依存」） | — |
 | U-3 | Stitch の DESKTOP / MOBILE の描画幅（After の iframe 幅） | INVESTIGATION REQUIRED | 見本のスクショの幅と Stitch の device を突き合わせる（U2 の最初に） |
 | U-4 | html2canvas-pro が同一オリジンの iframe の文書を撮れるか、`allow-same-origin` の可否 | INVESTIGATION REQUIRED ＋ security-engineer 判断 | U3 の最初の 0.1d。不可なら U3 を落とす（Should） |
 | U-5 | Stitch が `?plugins=forms,container-queries` を出すか（静的 CSS に plugin が無い） | SAFE ASSUMPTION | 見本 4 件は plugin なし [FACT: grep]。出たら該当クラスが効かないだけ（見た目の小差）。plugin は足さない |
@@ -244,7 +262,9 @@
 - **Cut line（12-07 リハーサルに必須）**: U0 ＋ U1 ＋ U1c ＋ U2 ＋ レビュー ≒ **3.15d**（並行なら暦で約 2.3d）→ **12-06 夕方にユーザーの GO で functions ＋ hosting をデプロイ**。12-07 のリハーサルで本物の run を 1 回
 - **間に合えば（12-06 まで）**: U3 PDF、U4 カード。間に合わなければ PDF は Stitch のスクショのまま（画面のトグルと説明で補う）
 - **12-08 の後**: CSS の background 画像の差し替え、Material Symbols・日本語フォントの埋め込み、TODO 0.57.3 (5) の Before 側、Chromium による Before のスクショ（別件）
-- **保険**: 12-07 までに Must が出せない場合は、handoff の保険（スパイクで差し替え済みスクショをスライドに貼る）で 12-08 を行う
+- **保険の発動条件（L2）**: **12-05 の終わり**までに U0＋U1＋U2 が緑（unit・functions・typecheck・build）にならなければ、12-06 は保険（スパイクで差し替えたスクショをスライドに貼る）に切り替え、機能の作業を止める
+- **レビュー枠（L2）**: security-engineer と code-reviewer を並行で、それに加えて XL の別系統モデルレビュー → 修正は 1 回にまとめる
+- U3・U4 は 12-06 正午までに緑でなければデプロイに入れない（L6）
 
 ---
 
@@ -262,3 +282,26 @@
 | uekazu-420-2026-11-08-01 | 古いデータを読む経路ごとに攻撃者が書けたか | 新フィールドは functions だけが書く（Rules の write は false のまま §7）。画面は afterHtml を信用せず data URL を検査して置き換える（§5-9・§10）。古い run は新フィールドを持たずスクショ表示 |
 | kazumasaueno-2026-11-27-02 | 「無い」の検索範囲を書く | 上の検索範囲: 全リモート枝・12-03 時点の fetch・期間 11-30 以降。それ以前は handoff（12-03 開始）から対象外 |
 | kazumasaueno-2026-09-10-12 | 「ログインできたのに見えない」を認可の疑いに | 該当なし（認可・Rules を変えない §3） |
+
+---
+
+### 16. Review r1 対応表（2026-12-03。lead-architect・security-engineer はどちらも APPROVED WITH CHANGES。r2 は行わない）
+
+| # | 重さ | 指摘 | 計画の該当箇所 | テスト / 確認 |
+|---|---|---|---|---|
+| L1 | HIGH | config の解析は stitch.ts:459（:460 の sanitize より前）で行う。古い run はスクショに戻る | §5-4「呼ぶ場所」 | §11 AC5-L1（生の見本で `bg-primary-container` が出る・sanitize 後に config が無い）、AC4 |
+| L2 | HIGH | 12-05 の終わりまでに緑でなければ保険へ切り替える。レビュー枠の中身 | §14 | unit・functions・typecheck・build の件数 |
+| L3 | HIGH | U1c はリスクとして扱う。当日 revert して再デプロイ。有料 run はユーザーの GO があるときだけ | §5-8・§12 | 12-07 のリハーサルで判断 |
+| L4 | MED | Promise.race では打ち切れない。最悪の入力で計測する | §5-4「入力と出力の上限」 | AC5-L4/S3（ms・RSS を報告） |
+| L5/SEC5 | MED | 既存の data-p* 属性を消してから付ける。画面は完全一致・登録済みで skip でない ID だけを使う | §5-3・§5-9 | AC5 |
+| L6/SEC2 | MED | PDF の iframe の条件。12-06 正午までに緑でなければデプロイに入れない | §5-11・§14 | AC9-L6 |
+| L7 | LOW | cleanCss に固定のダミーの base を渡す。エスケープしたセレクタと `--tw-*` が残る | §5-4 | AC5-L7 |
+| L8 | — | U-1 のユーザー確認 | §13 U-1 | 親が対応 |
+| DEC | — | postcss 8.5.6 を承認（exact 固定・重複なし・audit・MIT・worker だけで遅延読み込み） | §5-4「依存」・§13 U-2 | `npm ls postcss`・`npm audit` の件数（実装報告） |
+| S1 | HIGH | data:image（png・jpeg・gif・webp）でない `url()` と `@font-face` を 3 か所すべてから消す | §5-4「After 専用の CSS の検査」・§10 | AC5（data: でない `url()` が 0 件・悪意のクラス） |
+| S3 | MED | クラスの候補数・CSS の出力に上限。遅ければ worker_threads ＋ terminate | §5-4 | AC5-L4/S3 |
+| S4 | MED | config の上限・キー・Object.create(null)・新しいオブジェクトで渡す・`/*` と `"` を捨てる・バックトラック | §5-4「config の上限」「Tailwind に渡す設定」 | AC5（悪意の config） |
+| S6 | MED | プロンプトへは件数の型だけ。正規表現で固定。U1c は security が再確認 | §5-8 | AC6-S6・AC2 |
+| S7 | LOW | `a href="#"` | §5-5 | AC5 |
+| S8 | LOW | 画面でも画素の上限を確かめる | §5-9 | AC5 |
+| S9 | LOW | npm audit・新しく入るパッケージ・postinstall を報告する | §5-4「依存」 | 実装報告 |
