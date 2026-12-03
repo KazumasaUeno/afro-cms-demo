@@ -11,8 +11,8 @@ import { presentErrorMessage, presentMonthKey, sniffImageMime, type PresentAnswe
 import { exportPresentPdf, PRESENT_PDF_ERROR_MESSAGE } from './pdf';
 import type { PresentLivePort, PresentRunView } from './presentPort';
 import {
-  LIVE_STEP_LABEL, buildPdfInput, canCall, canGenerate, checkUrlInput, costView, hearingReady, imageBlob, initialLiveState,
-  liveReducer, newRequestId, presentErrorFrom, progressRows, recentRuns, retryFailuresFrom, retryTargetFor, STALL_TICK_MS, stalledTarget, summarizeVariants,
+  LIVE_STEP_LABEL, acceptBeforeImage, buildPdfInput, canCall, canGenerate, checkUrlInput, costView, hearingReady, imageBlob, initialLiveState,
+  liveReducer, newRequestId, presentErrorFrom, progressRows, recentRuns, retryFailuresFrom, retryTargetFor, STALL_TICK_MS, stalledTarget, summarizeVariants, typedUrlFor,
 } from './presentLiveModel';
 import { BeforeAfterStep, ClosingStep, DesignsStep, ErrorBanner, GeneratingStep, HearingStep, IntroStep, OfflineBanner, PdfStep, UrlStep } from './LiveSteps';
 
@@ -62,7 +62,11 @@ export default function LivePresentPage() {
   const [answers, setAnswers] = useState<PresentAnswers>({});
   /** スクリーンショットの生のバイト（PDF へ）。表示は確かめた blob: URL（shotUrls） */
   const [shots, setShots] = useState<Partial<Record<PresentVariantIndex, Uint8Array | null>>>({});
+  /** Before のスクリーンショット（担当者が選ぶ・貼る。端末の中だけ・サーバーへ送らない）。Before の表示（0.57.4）と PDF の Before に使う */
   const [beforeImage, setBeforeImage] = useState<{ name: string; bytes: Uint8Array } | null>(null);
+  const [beforeImageError, setBeforeImageError] = useState(false);
+  /** この画面で入力した URL（「本物のページを開く」。サーバーは host しか持たないので、開き直した run では出さない。0.57.4） */
+  const [typedUrl, setTypedUrl] = useState<{ runId: string; url: string } | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [pdfError, setPdfError] = useState(false);
   /** retry で積めなかった案（応答に案ごとの失敗が入るとき。契約の文言で出す） */
@@ -95,6 +99,8 @@ export default function LivePresentPage() {
     setVariants([]);
     setBeforeHtml(null);
     setShots({});
+    setBeforeImage(null);
+    setBeforeImageError(false);
     loadedShots.current = new Set();
     const u1 = port.watchRun(id, (r) => { setRun(r); dispatch({ type: 'run', run: r }); }, (e) => dispatch({ type: 'failed', ...presentErrorFrom(e) }));
     const u2 = port.watchVariants(id, setVariants, () => undefined);
@@ -149,6 +155,16 @@ export default function LivePresentPage() {
     return () => { for (const u of made) URL.revokeObjectURL(u); };
   }, [shots]);
 
+  // Before のスクリーンショットの blob: URL（shotUrls と同じ作り。替えるとき・離れるときに revoke）
+  const [beforeShotUrl, setBeforeShotUrl] = useState<string | null>(null);
+  useEffect(() => {
+    const blob = imageBlob(beforeImage?.bytes);
+    const url = blob ? URL.createObjectURL(blob) : null;
+    setBeforeShotUrl(url);
+    return () => { if (url) URL.revokeObjectURL(url); };
+  }, [beforeImage]);
+  const pageUrl = typedUrlFor(typedUrl, s.runId);
+
   const summary = useMemo(() => summarizeVariants(variants), [variants]);
   const rows = useMemo(() => (run ? progressRows(run, variants) : []), [run, variants]);
   const stalled = useMemo(() => stalledTarget(run, variants, clock), [run, variants, clock]);
@@ -178,7 +194,7 @@ export default function LivePresentPage() {
     const url = chk.url;
     const requestId = newRequestId(randomBytes);
     void act(() => port.start({ requestId, url })).then((r) => {
-      if (r) { setAnswers({}); dispatch({ type: 'started', runId: r.runId }); }
+      if (r) { setAnswers({}); setTypedUrl({ runId: r.runId, url }); dispatch({ type: 'started', runId: r.runId }); }
     });
   };
   const submit = () => {
@@ -214,13 +230,17 @@ export default function LivePresentPage() {
       () => { setPdfBusy(false); setPdfError(true); },
     );
   };
-  const pickImage = (f: File | null) => {
+  const pickImage = useCallback((f: File | null) => {
     if (!f) return;
     void f.arrayBuffer().then((buf) => {
       const b = new Uint8Array(buf);
-      setBeforeImage(sniffImageMime(b) && b.length <= 4 * 1024 * 1024 ? { name: f.name, bytes: b } : null);
-    });
-  };
+      const ok = acceptBeforeImage(b);
+      // 使えない画像は、選び済みの画像を消さずに知らせるだけ
+      if (ok) setBeforeImage({ name: f.name || 'スクリーンショット', bytes: b });
+      setBeforeImageError(!ok);
+    }, () => setBeforeImageError(true));
+  }, []);
+  const clearImage = () => { setBeforeImage(null); setBeforeImageError(false); };
   const choose = (i: PresentVariantIndex) => dispatch({ type: 'choose', index: i });
   const toCompare = () => {
     if (s.chosen === null && summary.ready.length) choose(summary.ready[0]);
@@ -274,7 +294,7 @@ export default function LivePresentPage() {
         {s.step === 'url' && <UrlStep busy={s.busy} disabled={!callable || !port} error={error} onSubmit={(u) => start(u)} />}
         {s.step === 'hearing' && run && (
           <HearingStep
-            run={run} beforeHtml={beforeHtml} answers={answers} onChange={setAnswers} busy={s.busy} error={stageError(['analyze'])}
+            run={run} beforeHtml={beforeHtml} beforeShot={beforeShotUrl} pageUrl={pageUrl} answers={answers} onChange={setAnswers} busy={s.busy} error={stageError(['analyze'])}
             canSubmit={generatable && !!hearingReady(answers)} onSubmit={submit} onRetryAnalyze={() => retry('analyze')} canRetry={generatable}
           />
         )}
@@ -295,14 +315,15 @@ export default function LivePresentPage() {
         )}
         {s.step === 'beforeAfter' && run && (
           <BeforeAfterStep
-            run={run} beforeHtml={beforeHtml} variants={variants} shots={shotUrls} chosen={s.chosen} ready={summary.ready} onChoose={choose}
+            run={run} beforeHtml={beforeHtml} beforeShot={beforeShotUrl} pageUrl={pageUrl} beforeImageError={beforeImageError} onPickImage={pickImage} onClearImage={clearImage}
+            variants={variants} shots={shotUrls} chosen={s.chosen} ready={summary.ready} onChoose={choose}
             onNext={() => dispatch({ type: 'go', step: 'pdf' })} onBack={() => dispatch({ type: 'go', step: 'designs' })}
           />
         )}
         {s.step === 'pdf' && run && (
           <PdfStep
             busy={pdfBusy || s.busy} pdfDone={s.pdfDone} pdfError={pdfError} pdfErrorMessage={PRESENT_PDF_ERROR_MESSAGE} deleteError={error} canCall={callable}
-            beforeImageName={beforeImage?.name ?? null} onPickImage={pickImage} onPdf={pdf} onDelete={remove} onBack={() => dispatch({ type: 'go', step: 'beforeAfter' })}
+            beforeImageName={beforeImage?.name ?? null} beforeImageError={beforeImageError} onPickImage={pickImage} onPdf={pdf} onDelete={remove} onBack={() => dispatch({ type: 'go', step: 'beforeAfter' })}
           />
         )}
         {s.step === 'closing' && <ClosingStep onSlides={back} onAgain={() => dispatch({ type: 'reset' })} />}

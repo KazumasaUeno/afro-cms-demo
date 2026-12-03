@@ -1,5 +1,5 @@
 import { Box, Button, ButtonBase, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, InputAdornment, Stack, TextField, Typography } from '@mui/material';
-import { ArrowRight, Check, Download, Globe, Maximize2, RefreshCw, Sparkles, Trash2, Upload, X, ZoomIn } from 'lucide-react';
+import { ArrowRight, Check, Download, ExternalLink, Globe, Image as ImageIcon, Maximize2, RefreshCw, Sparkles, Trash2, Undo2, Upload, X, ZoomIn } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { AiBadge, StatusPill, Surface } from '@/components/ui';
 import { ChipSelect } from '@/features/requirements/AnswerInput';
@@ -13,11 +13,15 @@ import { FullView } from './FullView';
 import { LiveFrame } from './LiveFrame';
 import type { PresentRunView } from './presentPort';
 import {
-  LIVE_TEXT, RUN_STATE_LABEL, cycleIndex, liveErrorMessage, choiceLabels, missingRequired, questionsOf, setChoices, setFreeText,
+  LIVE_TEXT, RUN_STATE_LABEL, cycleIndex, firstImageFile, liveErrorMessage, choiceLabels, missingRequired, questionsOf, setChoices, setFreeText,
   type ProgressRow, type VariantSummary,
 } from './presentLiveModel';
 
 const c = tokens.color;
+
+/** Before のスクリーンショット（0.57.4 F2）の案内と、使えない画像のとき */
+export const LIVE_TEXT_BEFORE_SHOT_HINT = '本物のページのスクリーンショットを選ぶか、Ctrl+V で貼り付けると、Before に表示します（この端末の中だけで使い、サーバーへは送りません）。';
+export const LIVE_TEXT_BEFORE_SHOT_ERROR = 'PNG・JPEG・WebP の 4MB までの画像を選んでください。';
 
 /** エラー（種別のコードの日本語。cap は金額を添える。AC13〜AC18） */
 export function ErrorBanner({ code, cost, message, children }: { code: PresentErrorCode; cost?: PresentCostView | null; message?: string; children?: ReactNode }) {
@@ -87,8 +91,31 @@ export function UrlStep({ busy, disabled, error, onSubmit }: { busy: boolean; di
   );
 }
 
-/** 今のページ（Before）。HTML（画像はサーバーが data: に埋め込み済み）が無ければ outline のカード */
-function BeforeView({ run, beforeHtml, height }: { run: PresentRunView; beforeHtml: string | null; height: number | string | Record<string, number> }) {
+/**
+ * 本物のページを新しいタブで開く（0.57.4 F1）。url は openPageUrl で http(s) に限ったもの。無い（開き直した run）ときは出さない。
+ * noopener noreferrer: 開いたページから window.opener でこの画面に触れさせない・Referer を送らない
+ */
+export function OpenPageButton({ url }: { url: string | null | undefined }) {
+  if (!url) return null;
+  return (
+    <Button size="small" variant="outlined" component="a" href={url} target="_blank" rel="noopener noreferrer" startIcon={<ExternalLink size={14} />} aria-label="本物のページを新しいタブで開く" sx={{ flexShrink: 0 }}>
+      本物のページを開く
+    </Button>
+  );
+}
+
+/** 担当者のスクリーンショット（0.57.4 F2。blob: URL。幅に合わせ、縦はスクロール） */
+function BeforeShot({ src, height }: { src: string; height: number | string | Record<string, number> }) {
+  return (
+    <Box tabIndex={0} aria-label="現在のページのスクリーンショット（スクロールできます）" sx={{ height, overflowY: 'auto', bgcolor: '#fff', borderRadius: 3, border: `1px solid ${c.border}` }}>
+      <Box component="img" src={src} alt="現在のページのスクリーンショット" sx={{ width: '100%', height: 'auto', display: 'block' }} />
+    </Box>
+  );
+}
+
+/** 今のページ（Before）。スクリーンショット（担当者が選んだもの）→ HTML（画像はサーバーが data: に埋め込み済み）→ outline のカードの順 */
+function BeforeView({ run, beforeHtml, beforeShot, height }: { run: PresentRunView; beforeHtml: string | null; beforeShot?: string | null; height: number | string | Record<string, number> }) {
+  if (beforeShot) return <BeforeShot src={beforeShot} height={height} />;
   if (beforeHtml) return <Box sx={{ height, borderRadius: 3, overflow: 'hidden', border: `1px solid ${c.border}` }}><LiveFrame html={beforeHtml} title="現在のページ" /></Box>;
   const o = run.outline;
   return (
@@ -100,8 +127,8 @@ function BeforeView({ run, beforeHtml, height }: { run: PresentRunView; beforeHt
 }
 
 /* ② ヒアリング（AC2）。要件 5 問 + デザイン 5 問。気づきは届いたら出す（待たせない） */
-export function HearingStep({ run, beforeHtml, answers, onChange, canSubmit, busy, onSubmit, error, onRetryAnalyze, canRetry }: {
-  run: PresentRunView; beforeHtml: string | null; answers: PresentAnswers; onChange: (a: PresentAnswers) => void;
+export function HearingStep({ run, beforeHtml, beforeShot, pageUrl, answers, onChange, canSubmit, busy, onSubmit, error, onRetryAnalyze, canRetry }: {
+  run: PresentRunView; beforeHtml: string | null; beforeShot?: string | null; pageUrl?: string | null; answers: PresentAnswers; onChange: (a: PresentAnswers) => void;
   canSubmit: boolean; busy: boolean; onSubmit: () => void; error: ReactNode; onRetryAnalyze: () => void; canRetry: boolean;
 }) {
   const missing = missingRequired(answers);
@@ -120,8 +147,11 @@ export function HearingStep({ run, beforeHtml, answers, onChange, canSubmit, bus
     <SlideFrame eyebrow="② ヒアリング" title="10の質問で、要件とデザインの方向を決めます">
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1.2fr 1fr' }, gap: 2.5 }}>
         <Surface padding={{ xs: 2, md: 2.5 }}>
-          <Typography sx={{ fontWeight: 700, mb: 1 }}>現在のページ{run.targetHost ? `（${run.targetHost}）` : ''}</Typography>
-          <BeforeView run={run} beforeHtml={beforeHtml} height={{ xs: 240, md: 320 }} />
+          <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1} sx={{ mb: 1 }}>
+            <Typography sx={{ fontWeight: 700, minWidth: 0 }} noWrap>現在のページ{run.targetHost ? `（${run.targetHost}）` : ''}</Typography>
+            <OpenPageButton url={pageUrl} />
+          </Stack>
+          <BeforeView run={run} beforeHtml={beforeHtml} beforeShot={beforeShot} height={{ xs: 240, md: 320 }} />
         </Surface>
         <Surface padding={{ xs: 2, md: 2.5 }} aria-live="polite">
           <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
@@ -289,9 +319,11 @@ function CheckView({ v }: { v: PresentVariantDoc }) {
 }
 
 /* ⑤ ビフォーアフター（AC5。デモの BeforeAfter の見た目） */
-export function BeforeAfterStep({ run, beforeHtml, variants, shots, chosen, ready, onChoose, onNext, onBack }: {
+export function BeforeAfterStep({ run, beforeHtml, beforeShot, pageUrl, beforeImageError, onPickImage, onClearImage, variants, shots, chosen, ready, onChoose, onNext, onBack }: {
   run: PresentRunView; beforeHtml: string | null; variants: PresentVariantDoc[]; shots: Partial<Record<PresentVariantIndex, string | null>>;
   chosen: PresentVariantIndex | null; ready: PresentVariantIndex[]; onChoose: (i: PresentVariantIndex) => void; onNext: () => void; onBack: () => void;
+  /** 0.57.4: 担当者のスクリーンショット（blob: URL）・本物のページの URL・画像を選ぶ / 貼る / 外す */
+  beforeShot?: string | null; pageUrl?: string | null; beforeImageError?: boolean; onPickImage?: (f: File | null) => void; onClearImage?: () => void;
 }) {
   const v = variants.find((x) => x.index === chosen);
   const h = { xs: 360, md: 520 };
@@ -300,6 +332,20 @@ export function BeforeAfterStep({ run, beforeHtml, variants, shots, chosen, read
   const viewable = ready.filter((i) => !!shots[i]);
   const fullShot = typeof full === 'number' ? shots[full] ?? null : null;
   const step = typeof full === 'number' && viewable.length > 1 ? (dir: 1 | -1) => setFull((cur) => (typeof cur === 'number' ? cycleIndex(viewable, cur, dir) : cur)) : null;
+  // この段にいる間は Ctrl+V の画像を Before のスクリーンショットにする（入力欄への貼り付けは邪魔しない）
+  useEffect(() => {
+    if (!onPickImage) return;
+    const onPaste = (e: ClipboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA)$/.test(t.tagName))) return;
+      const f = firstImageFile(e.clipboardData?.files);
+      if (!f) return;
+      e.preventDefault();
+      onPickImage(f);
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [onPickImage]);
   const fullBtn = (label: string, onClick: () => void, disabled = false) => (
     <Button size="small" variant="outlined" startIcon={<Maximize2 size={14} />} onClick={onClick} disabled={disabled} aria-label={label}>全画面</Button>
   );
@@ -315,7 +361,21 @@ export function BeforeAfterStep({ run, beforeHtml, variants, shots, chosen, read
             <StatusPill tone="neutral">Before：現在のページ</StatusPill>
             {fullBtn('今のページを全画面で見る', () => setFull('before'))}
           </Stack>
-          <Box sx={{ mt: 2 }}><BeforeView run={run} beforeHtml={beforeHtml} height={h} /></Box>
+          {(pageUrl || onPickImage) && (
+            <Stack direction="row" alignItems="center" sx={{ mt: 1.5, flexWrap: 'wrap', gap: 1 }}>
+              <OpenPageButton url={pageUrl} />
+              {onPickImage && !beforeShot && (
+                <Button component="label" size="small" variant="outlined" startIcon={<ImageIcon size={14} />}>
+                  スクリーンショットを使う
+                  <input hidden type="file" accept="image/png,image/jpeg,image/webp" aria-label="Before に使うスクリーンショットを選ぶ" onChange={(e) => { onPickImage(e.target.files?.[0] ?? null); e.target.value = ''; }} />
+                </Button>
+              )}
+              {onClearImage && beforeShot && <Button size="small" variant="outlined" startIcon={<Undo2 size={14} />} onClick={onClearImage}>HTML表示に戻す</Button>}
+            </Stack>
+          )}
+          {onPickImage && !beforeShot && <Typography variant="caption" sx={{ display: 'block', mt: 0.75, color: c.muted }}>{LIVE_TEXT_BEFORE_SHOT_HINT}</Typography>}
+          {beforeImageError && <Typography variant="caption" role="alert" sx={{ display: 'block', mt: 0.75, color: c.dangerInk }}>{LIVE_TEXT_BEFORE_SHOT_ERROR}</Typography>}
+          <Box sx={{ mt: 2 }}><BeforeView run={run} beforeHtml={beforeHtml} beforeShot={beforeShot} height={h} /></Box>
         </Box>
         <Box sx={{ p: 2.5, borderRadius: 4, bgcolor: '#fff', border: `1px solid ${c.primary}` }}>
           <Stack direction="row" justifyContent="space-between" alignItems="center">
@@ -332,8 +392,8 @@ export function BeforeAfterStep({ run, beforeHtml, variants, shots, chosen, read
         <Button variant="contained" size="large" endIcon={<ArrowRight size={18} />} onClick={onNext}>PDFにまとめる</Button>
       </Stack>
       <FullView open={full === 'before' || !!fullShot} title={full === 'before' ? `Before：現在のページ${run.targetHost ? `（${run.targetHost}）` : ''}` : `After：案${(typeof full === 'number' ? full : 0) + 1}`}
-        onClose={() => setFull(null)} onPrev={step && (() => step(-1))} onNext={step && (() => step(1))}>
-        {full === 'before' && <BeforeView run={run} beforeHtml={beforeHtml} height="100%" />}
+        onClose={() => setFull(null)} onPrev={step && (() => step(-1))} onNext={step && (() => step(1))} actions={full === 'before' ? <OpenPageButton url={pageUrl} /> : null}>
+        {full === 'before' && <BeforeView run={run} beforeHtml={beforeHtml} beforeShot={beforeShot} height="100%" />}
         {typeof full === 'number' && fullShot && <ShotView key={full} v={variants.find((x) => x.index === full)} shot={fullShot} title={`案${full + 1}`} />}
       </FullView>
     </SlideFrame>
@@ -341,8 +401,8 @@ export function BeforeAfterStep({ run, beforeHtml, variants, shots, chosen, read
 }
 
 /* ⑥ PDF → 削除（AC6・AC7・AC18） */
-export function PdfStep({ busy, pdfDone, pdfError, pdfErrorMessage, deleteError, canCall, beforeImageName, onPickImage, onPdf, onDelete, onBack }: {
-  busy: boolean; pdfDone: boolean; pdfError: boolean; pdfErrorMessage: string; deleteError: ReactNode; canCall: boolean; beforeImageName: string | null;
+export function PdfStep({ busy, pdfDone, pdfError, pdfErrorMessage, deleteError, canCall, beforeImageName, beforeImageError, onPickImage, onPdf, onDelete, onBack }: {
+  busy: boolean; pdfDone: boolean; pdfError: boolean; pdfErrorMessage: string; deleteError: ReactNode; canCall: boolean; beforeImageName: string | null; beforeImageError?: boolean;
   onPickImage: (f: File | null) => void; onPdf: () => void; onDelete: () => void; onBack: () => void;
 }) {
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -355,9 +415,10 @@ export function PdfStep({ busy, pdfDone, pdfError, pdfErrorMessage, deleteError,
         <Typography variant="body2" sx={{ color: c.muted, mb: 1.5 }}>PDFのBeforeに使います。この端末の中だけで使い、サーバーへは送りません。無ければ概要のカードになります。</Typography>
         <Button component="label" variant="outlined" startIcon={<Upload size={16} />}>
           画像を選ぶ
-          <input hidden type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => onPickImage(e.target.files?.[0] ?? null)} />
+          <input hidden type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => { onPickImage(e.target.files?.[0] ?? null); e.target.value = ''; }} />
         </Button>
         {beforeImageName && <Typography variant="body2" sx={{ mt: 1 }}>{beforeImageName}</Typography>}
+        {beforeImageError && <Typography variant="body2" role="alert" sx={{ mt: 1, color: c.dangerInk }}>{LIVE_TEXT_BEFORE_SHOT_ERROR}</Typography>}
       </Surface>
       {pdfError && <Box sx={{ mt: 2, maxWidth: 760 }}><ErrorBanner code="pdf-failed" message={pdfErrorMessage}><Button variant="contained" onClick={onPdf} disabled={busy}>もう一度</Button></ErrorBanner></Box>}
       {deleteError && <Box sx={{ mt: 2, maxWidth: 760 }}>{deleteError}</Box>}

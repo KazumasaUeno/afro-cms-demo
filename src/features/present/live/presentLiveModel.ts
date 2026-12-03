@@ -410,6 +410,41 @@ export function imageBlob(bytes: Uint8Array | null | undefined): Blob | null {
 }
 
 // ---------------------------------------------------------------------------
+// Before の手動の補い（0.57.4。2026-12-03 ユーザー判断: サーバーで組み直した Before は本物と完全には一致しない）
+// F1 本物のページを新しいタブで開く ／ F2 担当者のスクリーンショットを Before として出す（端末の中だけ。サーバーへ送らない）
+// ---------------------------------------------------------------------------
+
+/** Before に使うスクリーンショットの上限（PDF の Before と同じ画像。4MB） */
+export const BEFORE_IMAGE_MAX_BYTES = 4 * 1024 * 1024;
+
+/** 担当者が選んだ・貼った画像を Before に使えるか（先頭のバイトで PNG/JPEG/WebP・上限以下。SVG 等は使わない） */
+export function acceptBeforeImage(bytes: Uint8Array): boolean {
+  return bytes.length > 0 && bytes.length <= BEFORE_IMAGE_MAX_BYTES && !!sniffImageMime(bytes);
+}
+
+/** クリップボードの中身から最初の画像ファイル（無ければ null。種類の最終判断は acceptBeforeImage） */
+export function firstImageFile<T extends { type: string }>(files: ArrayLike<T> | null | undefined): T | null {
+  if (!files) return null;
+  for (let i = 0; i < files.length; i++) if (/^image\//.test(files[i].type)) return files[i];
+  return null;
+}
+
+/**
+ * 「本物のページを開く」の行き先。http(s) の URL だけ（javascript: 等は null）。
+ * サーバーは host だけを保存する（targetHost。完全な URL は契約に無い）ので、この画面で入力した URL を使う（開き直した run では出さない）
+ */
+export function openPageUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const chk = checkUrlInput(raw);
+  return chk.ok ? new URL(chk.url).href : null;
+}
+
+/** この run を開始したときに入力した URL（別の run・開き直した run では null） */
+export function typedUrlFor(typed: { runId: string; url: string } | null, runId: string | null): string | null {
+  return typed && runId && typed.runId === runId ? openPageUrl(typed.url) : null;
+}
+
+// ---------------------------------------------------------------------------
 // PDF（U7 exportPresentPdf の入力。画像は生のバイト。U7 が先頭のバイトを確かめる）
 // ---------------------------------------------------------------------------
 
