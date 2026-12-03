@@ -8,9 +8,10 @@
  *   1. CSS: <link rel=stylesheet>（別ホストも）と <style> の @import を並行で取り、取れた stylesheet の @import（1 段だけ）を続けて取る。
  *      合計 PRESENT_SIZE_LIMITS.cssFiles 本・安全化の後で cssTotalBytes まで（超える stylesheet は外す）。text/css 以外は捨てる。CSS の失敗はページ全体の失敗にしない
  *   2. sanitize.ts で安全化（selfContained: 取れなかった link は消す・ルートだけを見せる上書きを足す）+ CSP meta
- *   3. 画像: <img>（別ホストも）と CSS の背景を fetchFollow で取り、data: に置き換える。ロゴ・<header> の中・文書の順を優先。
+ *   3. 画像: <img>（別ホストも）と CSS の背景を fetchFollow で取り、data: に置き換える。ロゴ・<header> の中・文書の順を優先（同時に IMAGE_CONCURRENCY 枚）。
  *      最大 BEFORE_IMAGE_LIMITS.maxImages 枚・<img> 1 枚 maxBytes・CSS の背景 1 枚 cssMaxBytes・合計 totalBytes。型は先頭のバイトで PNG/JPEG/WebP、
- *      SVG は sharp で PNG にしてから（生の SVG は入れない）。フォントは入れない。取れなかった外部の参照は消す
+ *      SVG は sharp で PNG にしてから（生の SVG は入れない）。受け取りは 1 枚 fetchMaxBytes（5 MB）まで、上限を超える写真は shrink.ts で縮めてから
+ *      （幅 1200 → 800・JPEG / 透過は WebP。縮めても超えるなら消す）。フォントは入れない。取れなかった外部の参照は消す
  *   4. beforeTotalBytes を超えるなら優先の低い画像から外す（画像を全部外しても超えるなら null = outline カード）
  * - 例外を外へ投げない。失敗は url-* の種別だけ。ページの中身・例外の文言はログにも戻り値にも出さない（この関数は何も記録しない）
  */
@@ -25,6 +26,7 @@ import {
   BEFORE_IMAGE_LIMITS, beforeImageCandidates, cleanCss, cssImportUrls, inlineBeforeImages, sanitizeBeforeHtml, styleImportUrls, stylesheetHrefs,
   type BeforeImageCandidate,
 } from './sanitize';
+import { shrinkImage } from './shrink';
 import { looksLikeSvg, rasterizeSvg } from './svg';
 
 export interface SiteSnapshotDeps extends Omit<FetchDeps, 'now'> {
@@ -33,6 +35,8 @@ export interface SiteSnapshotDeps extends Omit<FetchDeps, 'now'> {
   deadlineMs?: number;
   /** SVG → PNG（既定 svg.ts の rasterizeSvg。テストで差し替える） */
   rasterizeSvg?: (svg: Uint8Array) => Promise<Uint8Array>;
+  /** 上限を超えた PNG / JPEG / WebP を maxBytes 以下にする（既定 shrink.ts の shrinkImage。テストで差し替える。失敗は例外） */
+  shrinkImage?: (img: Uint8Array, maxBytes: number) => Promise<Uint8Array>;
 }
 
 type UrlCode = Extract<SiteSnapshotResult, { ok: false }>['code'];
@@ -44,6 +48,8 @@ export const CSS_PER_FILE_MS = 5_000;
 export const IMAGE_PER_FILE_MS = 5_000;
 /** CSS の取得は、全体の締め切りのこの時間前までに終える（画像の時間を残す） */
 export const IMAGE_RESERVE_MS = 3_000;
+/** 画像を同時に取る数（1 枚最大 fetchMaxBytes を持つので、受け取ったままのバイトを同時に 6 × 5 MB までに抑える。優先の順に取る） */
+export const IMAGE_CONCURRENCY = 6;
 
 const TIMEOUT = Symbol('timeout');
 
@@ -96,26 +102,41 @@ async function fetchCss(url: string, deps: FetchDeps): Promise<RawCss | null> {
 
 interface InlineImage {
   dataUrl: string;
+  /** 埋め込むバイト数（縮めた後） */
   bytes: number;
+  /** 受け取ったバイト数（縮める前） */
+  received: number;
 }
+
+type ImageCodecs = {
+  rasterize: (svg: Uint8Array) => Promise<Uint8Array>;
+  shrink: (img: Uint8Array, maxBytes: number) => Promise<Uint8Array>;
+};
 
 /**
  * Before に埋め込む画像を 1 枚取る（取れなければ null。例外を投げない）。
- * fetchFollow（URL・ポート・IP の検査、リダイレクトごとの再検査、https→http 禁止）をそのまま通る。上限を超えたら fetchFollow が止める。
- * 型は Content-Type ではなく先頭のバイトで決める（PNG / JPEG / WebP）。SVG は PNG に描いてから（描いた PNG も上限まで）。GIF 等は使わない
+ * fetchFollow（URL・ポート・IP の検査、リダイレクトごとの再検査、https→http 禁止）をそのまま通る。受け取りは BEFORE_IMAGE_LIMITS.fetchMaxBytes（5 MB）まで（超えたら fetchFollow が止める）。
+ * 型は Content-Type ではなく先頭のバイトで決める（PNG / JPEG / WebP）。SVG は元が maxBytes 以下のときだけ PNG に描く。GIF 等は使わない。
+ * maxBytes を超えたら shrink（sharp で幅 1200 → 800・JPEG / 透過は WebP）で縮める。縮めても超える・縮められないなら null
  */
-async function fetchInlineImage(url: string, maxBytes: number, deps: FetchDeps, rasterize: (svg: Uint8Array) => Promise<Uint8Array>): Promise<InlineImage | null> {
+async function fetchInlineImage(url: string, maxBytes: number, deps: FetchDeps, codecs: ImageCodecs): Promise<InlineImage | null> {
   try {
     const r = await fetchFollow(url, deps);
-    if (r.status < 200 || r.status >= 300 || r.body.length === 0 || r.body.length > maxBytes) return null;
+    if (r.status < 200 || r.status >= 300 || r.body.length === 0 || r.body.length > BEFORE_IMAGE_LIMITS.fetchMaxBytes) return null;
     let bytes: Uint8Array = r.body;
     let mime = sniffImageMime(bytes);
     if (mime === null && looksLikeSvg(bytes)) {
-      bytes = await rasterize(bytes);
+      if (bytes.length > maxBytes) return null;
+      bytes = await codecs.rasterize(bytes);
       mime = sniffImageMime(bytes) === 'image/png' ? 'image/png' : null;
     }
+    if (mime === null || bytes.length === 0) return null;
+    if (bytes.length > maxBytes) {
+      bytes = await codecs.shrink(bytes, maxBytes);
+      mime = bytes instanceof Uint8Array ? sniffImageMime(bytes) : null;
+    }
     if (mime === null || bytes.length === 0 || bytes.length > maxBytes) return null;
-    return { dataUrl: `data:${mime};base64,${Buffer.from(bytes).toString('base64')}`, bytes: bytes.length };
+    return { dataUrl: `data:${mime};base64,${Buffer.from(bytes).toString('base64')}`, bytes: bytes.length, received: r.body.length };
   } catch {
     return null;
   }
@@ -228,15 +249,20 @@ export async function snapshotSite(rawUrl: string, deps: SiteSnapshotDeps): Prom
 
   // ---- 画像を data: に埋め込む（並行・優先の順に最大 maxImages 枚・残り時間まで。別ホストも可、毎回 fetchFollow の検査を通る） ----
   const candidates: BeforeImageCandidate[] = beforeImageCandidates(safe).slice(0, BEFORE_IMAGE_LIMITS.maxImages);
-  const rasterize = deps.rasterizeSvg ?? rasterizeSvg;
+  const codecs: ImageCodecs = { rasterize: deps.rasterizeSvg ?? rasterizeSvg, shrink: deps.shrinkImage ?? shrinkImage };
   const images = new Map<string, InlineImage>();
   if (candidates.length > 0 && remaining() >= MIN_REMAINING_MS) {
-    const jobs = candidates.map(async (c) => {
-      const max = c.ref === 'img' ? BEFORE_IMAGE_LIMITS.maxBytes : BEFORE_IMAGE_LIMITS.cssMaxBytes;
-      const got = await fetchInlineImage(c.url, max, reqDeps(IMAGE_PER_FILE_MS, max), rasterize);
-      if (got !== null) images.set(c.url, got);
-    });
-    await withDeadline(Promise.allSettled(jobs), remaining());
+    // IMAGE_CONCURRENCY 本の取り手が優先の順に 1 枚ずつ取る（各リクエストの締め切りは取り始めの残り時間で決める）
+    let next = 0;
+    const worker = async () => {
+      while (next < candidates.length && remaining() >= MIN_REMAINING_MS) {
+        const c = candidates[next++];
+        const max = c.ref === 'img' ? BEFORE_IMAGE_LIMITS.maxBytes : BEFORE_IMAGE_LIMITS.cssMaxBytes;
+        const got = await fetchInlineImage(c.url, max, reqDeps(IMAGE_PER_FILE_MS, BEFORE_IMAGE_LIMITS.fetchMaxBytes), codecs);
+        if (got !== null) images.set(c.url, got);
+      }
+    };
+    await withDeadline(Promise.allSettled(Array.from({ length: Math.min(IMAGE_CONCURRENCY, candidates.length) }, worker)), remaining());
   }
   // 締め切り後に届いたものを混ぜない。優先の順に合計 totalBytes まで
   const gotImages = new Map(images);
@@ -261,7 +287,7 @@ export async function snapshotSite(rawUrl: string, deps: SiteSnapshotDeps): Prom
     withImages = inlineBeforeImages(safe, new Map(inline.slice(0, kept)));
   }
   const beforeHtml = fits(withImages) ? withImages : null;
-  const receivedImageBytes = [...gotImages.values()].reduce((n, g) => n + g.bytes, 0);
+  const receivedImageBytes = [...gotImages.values()].reduce((n, g) => n + g.received, 0);
   return {
     ok: true,
     snapshot: {

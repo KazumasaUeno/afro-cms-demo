@@ -80,7 +80,8 @@ export function makePresentFunctions(opts: { region: string; enforceAppCheck: bo
       site: (mode) => (mode === 'mock' ? createMockSiteFetcher() : createSiteFetcher()),
     };
   };
-  const startPresentRun = onCall({ ...callableOpts, timeoutSeconds: 60 }, (req) => handleStartPresentRun(req, deps()));
+  // 0.57.3: Before の自己完結化（画像 5 MB × 並行 6・sharp の縮小・CSS ≤1.5 MB・4 MB の HTML の作り直し）で 256MiB の余裕が測れていないため 512MiB（code-review Major。呼ばれるのは管理者のライブ提案の開始だけ）
+  const startPresentRun = onCall({ ...callableOpts, timeoutSeconds: 60, memory: '512MiB' }, (req) => handleStartPresentRun(req, deps()));
   const submitPresentHearing = onCall(callableOpts, (req) => handleSubmitPresentHearing(req, deps()));
   const retryPresentStage = onCall(callableOpts, (req) => handleRetryPresentStage(req, deps()));
   const deletePresentRun = onCall({ ...callableOpts, timeoutSeconds: 60 }, (req) => handleDeletePresentRun(req, deps()));

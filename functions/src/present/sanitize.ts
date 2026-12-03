@@ -6,7 +6,8 @@
  * - 属性: on* / srcdoc / formaction / ping を消す。URL の属性はページの URL で絶対化し、http(s)・#・（a の）mailto/tel・（画像の）data:image 以外は消す
  * - CSS（style 要素・style 属性・取り込んだ CSS）: `@import` は消す（site.ts が取った 1 段目だけ opts.imports から中身に置き換える）・expression / behavior / -moz-binding を消す・url() を絶対化（javascript: 等は空に）
  * - site.ts が取った CSS は、その link を <style>（link の media を引き継ぐ）に置き換える（url() は CSS 自身の URL で絶対化済み）
- * - selfContained（Before だけ。0.57.3 §15 決定 C）: 取り込めなかった stylesheet の link は消し、ルートだけを見せる上書き（BEFORE_UNHIDE_CSS）を最後に足す
+ * - selfContained（Before だけ。0.57.3 §15 決定 C）: 取り込めなかった stylesheet の link は消し、ルートとスクロール演出の「出す前」だけを見せる上書き
+ *   （BEFORE_UNHIDE_CSS。opacity / visibility / transform を戻す・display は隠す方向だけ（JS 前提のスライダーの 2 枚目以降）・モーダル / メニュー / ナビ等は除く。演出の目印がある header は戻す）を最後に足す
  * - CSP meta を <head> の最初の子として入れる（PRESENT_BEFORE_CSP）
  * ページの中身はログに出さない（この関数は何も記録しない）
  */
@@ -78,7 +79,17 @@ const SAFE_MEDIA_RE = /^[a-z0-9\s,():.-]*$/i;
 /** @import の media（layer・supports は落とす）。だめなら null */
 function importMedia(rest: string): string | null {
   const m = rest.replace(/\blayer(\([^)]*\))?/gi, '').replace(/\bsupports\([^)]*\)/gi, '').trim();
-  return SAFE_MEDIA_RE.test(m) ? m : null;
+  return SAFE_MEDIA_RE.test(m) && parensBalanced(m) ? m : null;
+}
+
+/** 括弧の対応が取れているか（閉じない `(` を @media に入れると、その <style> の残りが CSS として壊れる） */
+function parensBalanced(v: string): boolean {
+  let depth = 0;
+  for (const ch of v) {
+    if (ch === '(') depth++;
+    else if (ch === ')' && --depth < 0) return false;
+  }
+  return depth === 0;
 }
 
 /** @import 1 件（"@import ...;"）→ 絶対 URL（http(s)）と media（だめなら null） */
@@ -187,14 +198,52 @@ export interface SanitizeBeforeOptions {
 }
 
 /**
- * Before のルートだけを見せる上書き（0.57.3）。JS で「読み込み後に見せる」ページ（body の opacity:0、body::before の白い幕など）は
+ * スクロール・読み込みで出す演出の「出す前」とみなす目印（BEFORE_UNHIDE_CSS の 4 つ目の規則）。
+ * 属性: AOS（data-aos）・sal.js（data-sal）・data-inview。クラス: WOW.js（wow）・class の中の fadein / fade-in / fade_in / fadeup / fade-up /
+ * inview / in-view / js-fade、および js- と anim の両方を含むもの（aigran の js-mvAnimTarget2 等）。属性の値は大文字小文字を区別しない（i）
+ */
+export const BEFORE_REVEAL_SELECTORS = [
+  '[data-aos]', '[data-sal]', '[data-inview]', '.wow',
+  '[class*="fadein" i]', '[class*="fade-in" i]', '[class*="fade_in" i]', '[class*="fadeup" i]', '[class*="fade-up" i]',
+  '[class*="inview" i]', '[class*="in-view" i]', '[class*="js-fade" i]', '[class*="js-"][class*="anim" i]',
+] as const;
+/**
+ * 演出の目印があっても見せないもの（モーダル・メニュー・ドロワー・ダイアログ・ナビ・ポップアップ・覆い）。aria-hidden は除かない（飾りの絵に付くことが多い）。
+ * display は上書きしないので、display:none のもの（aigran の nav#spnavi.c-navi 等）はここに無くても隠れたまま
+ */
+export const BEFORE_REVEAL_EXCLUDE = [
+  'nav', 'dialog', '[role="dialog"]', '[role="alertdialog"]', '[role="menu"]', '[aria-modal]',
+  '[class*="modal" i]', '[class*="menu" i]', '[class*="drawer" i]', '[class*="dialog" i]', '[class*="nav" i]',
+  '[class*="popup" i]', '[class*="overlay" i]', '[class*="offcanvas" i]', '[class*="dropdown" i]', '[class*="tooltip" i]',
+  '[id*="modal" i]', '[id*="menu" i]', '[id*="drawer" i]', '[id*="nav" i]',
+] as const;
+
+/**
+ * JS で初期化するスライダーの入れ物（初期化前は全スライドが縦に積まれ、後ろの要素を大きく押し下げる。aigran の #kv-slider は 5 枚 × 約 1000px）。
+ * Before では最初の 1 枚だけを残し、残りは display:none（隠す方向だけ。見せる方向には display を変えない）。最初の 1 枚の画像は入れ物の幅に収める
+ */
+export const BEFORE_SLIDER_CONTAINERS = [
+  // ライブラリ固有の入れ物と、id が slider で終わるもの（aigran の #kv-slider）だけ。class の slider / slides は静的な一覧にも使われるので対象にしない（code-review Minor）。
+  // .slick-slider は初期化後の HTML だと最初の子が矢印になるので入れない
+  '.swiper-wrapper', '.slick-track', '.splide__list', '.glide__slides', '.flickity-slider', '[id$="slider" i]',
+] as const;
+
+/**
+ * Before のルートと演出の「出す前」だけを見せる上書き（0.57.3）。JS で「読み込み後に見せる」ページ（body の opacity:0、body::before の白い幕など）は
  * script を消すと何も見えない。html / body と、よくある最上位の包み（body 直下の #container 等）だけ visibility も戻す。
- * header / main は opacity だけ（親が隠れていれば見えないまま）。モーダル・メニュー・ドロワーは対象にしない
+ * header / main は opacity だけ（親が隠れていれば見えないまま）。
+ * スクロール・読み込みの演出（BEFORE_REVEAL_SELECTORS。aigran の .js-mvAnimTarget2 = translateY(-100px) の header、opacity:0 の kv-catch 等）は
+ * opacity・visibility・transform を戻す（BEFORE_REVEAL_EXCLUDE は除く）。見せる規則は display を変えない（display:none のものは隠れたまま）。display を変えるのはスライダーの 2 枚目以降を隠す規則だけ
  */
 export const BEFORE_UNHIDE_CSS =
   'html,body,body>#container,body>#wrapper,body>#wrap,body>#page,body>#app,body>#root,body>#__next,body>.wrapper,body>.wrap,body>.container{opacity:1!important;visibility:visible!important}' +
   'body::before,body::after{content:none!important}' +
-  'header,main,[role="banner"],[role="main"]{opacity:1!important}';
+  'header,main,[role="banner"],[role="main"]{opacity:1!important}' +
+  `:is(${BEFORE_REVEAL_SELECTORS.join(',')})${BEFORE_REVEAL_EXCLUDE.map((x) => `:not(${x})`).join('')}{opacity:1!important;visibility:visible!important;transform:none!important}` +
+  // ページの header（バナー）は、class に menu / nav 等を含んでいても演出の目印があれば戻す（aigran の header.l-header.js-mvAnimTarget2.FloatMenu）。ドロワーは header 要素ではない
+  `:is(header,[role="banner"]):is(${BEFORE_REVEAL_SELECTORS.join(',')}){opacity:1!important;visibility:visible!important;transform:none!important}` +
+  `:is(${BEFORE_SLIDER_CONTAINERS.join(',')})>:not(:first-child){display:none!important}` +
+  `:is(${BEFORE_SLIDER_CONTAINERS.join(',')})>:first-child img{max-width:100%!important;height:auto!important}`;
 
 /** <style> 要素の @import の絶対 URL（コメント・script を除いた後。文書の順・重複なし） */
 export function styleImportUrls(html: string, base: URL): string[] {
@@ -275,8 +324,11 @@ export function injectCspMeta(html: string, csp: string): string {
 // 消す: @font-face（フォントは埋め込まない）・フォントの url()・srcset・<img> 以外の src・a / area 以外の href（link・svg の image / use を含む）・poster・background 属性
 // ---------------------------------------------------------------------------
 
-/** 埋め込む画像の上限（0.57.3: 最大 20 枚・<img> 1 枚 300 KB・CSS の背景 1 枚 150 KB・合計 4 MB。SVG は PNG にしてから数える） */
-export const BEFORE_IMAGE_LIMITS = { maxImages: 20, maxBytes: 300 * 1024, cssMaxBytes: 150 * 1024, totalBytes: 4 * 1024 * 1024 } as const;
+/**
+ * 埋め込む画像の上限（0.57.3: 最大 20 枚・<img> 1 枚 300 KB・CSS の背景 1 枚 150 KB・合計 4 MB。SVG は PNG にしてから、写真は縮めてから数える）。
+ * fetchMaxBytes は受け取る 1 枚の上限（これを超える画像は取らない。maxBytes / cssMaxBytes を超えたものは site.ts が shrink.ts で縮める）
+ */
+export const BEFORE_IMAGE_LIMITS = { maxImages: 20, maxBytes: 300 * 1024, cssMaxBytes: 150 * 1024, totalBytes: 4 * 1024 * 1024, fetchMaxBytes: 5 * 1024 * 1024 } as const;
 
 const isHttpUrl = (v: string): boolean => /^https?:\/\//i.test(v.trim());
 const CSS_URL_RE = /url\(\s*"([^"]*)"\s*\)/g;

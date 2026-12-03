@@ -10,8 +10,11 @@ import { fileURLToPath } from 'node:url';
 
 const req = createRequire(import.meta.url);
 const libDir = process.env.PRESENT_TEST_LIB_DIR ? resolve(process.env.PRESENT_TEST_LIB_DIR) : join(fileURLToPath(new URL('../../functions/lib', import.meta.url)));
-const { snapshotSite, createSiteFetcher, decodeHtml } = req(join(libDir, 'present/site.js'));
-const { sanitizeBeforeHtml, stylesheetHrefs, cleanCss, cssImportUrls, injectCspMeta, PRESENT_BEFORE_CSP, beforeImageUrls, inlineBeforeImages, remoteRefCount, BEFORE_IMAGE_LIMITS, BEFORE_UNHIDE_CSS } = req(join(libDir, 'present/sanitize.js'));
+const { snapshotSite, createSiteFetcher, decodeHtml, IMAGE_CONCURRENCY } = req(join(libDir, 'present/site.js'));
+const { sanitizeBeforeHtml, stylesheetHrefs, cleanCss, cssImportUrls, injectCspMeta, PRESENT_BEFORE_CSP, beforeImageUrls, inlineBeforeImages, remoteRefCount, BEFORE_IMAGE_LIMITS, BEFORE_UNHIDE_CSS, BEFORE_REVEAL_SELECTORS, BEFORE_REVEAL_EXCLUDE, BEFORE_SLIDER_CONTAINERS } = req(join(libDir, 'present/sanitize.js'));
+const { SHRINK_STEPS } = req(join(libDir, 'present/shrink.js'));
+// テスト用の画像を作る（functions の依存の sharp。本番の縮小も同じもの）
+const sharp = createRequire(fileURLToPath(new URL('../../functions/package.json', import.meta.url)))('sharp');
 const { PRESENT_TIMEOUTS, PRESENT_SIZE_LIMITS } = req(join(libDir, 'ai/shared/presentContract.js'));
 
 const PUB4 = '93.184.216.34';
@@ -302,7 +305,7 @@ test('画像: SVG の PNG 化は差し替えられる（例外・PNG 以外を�
   assert.equal(remoteRefCount(b), 0);
 });
 
-test('画像: 最大 20 枚だけ取る（ロゴ・<header> の中を先に、あとは文書の順）・1 枚 300 KB を超えるものは消す', async () => {
+test('画像: 最大 20 枚だけ取る（ロゴ・<header> の中を先に、あとは文書の順）・1 枚 300 KB を超えて縮められない（壊れた）ものは消す', async () => {
   const tags = Array.from({ length: 22 }, (_, i) => `<img src="/i${i}.png" alt="${i}">`).join('');
   routes.set('many.pic.example/', html(`<html><body><img src="/big.png" alt="big">${tags}<header><img src="/h.png" alt="h"></header><footer><img src="/z/site-logo.png" alt="logo"></footer></body></html>`));
   routes.set('many.pic.example/big.png', img(pngBytes(BEFORE_IMAGE_LIMITS.maxBytes + 1)));
@@ -310,11 +313,11 @@ test('画像: 最大 20 枚だけ取る（ロゴ・<header> の中を先に、�
   routes.set('many.pic.example/z/site-logo.png', img(pngBytes(16, 98)));
   for (let i = 0; i < 22; i++) routes.set(`many.pic.example/i${i}.png`, img(pngBytes(16, i)));
   const b = (await snapshotSite('http://many.pic.example/', deps())).snapshot.beforeHtml;
-  assert.deepEqual([BEFORE_IMAGE_LIMITS.maxImages, BEFORE_IMAGE_LIMITS.maxBytes, BEFORE_IMAGE_LIMITS.cssMaxBytes, BEFORE_IMAGE_LIMITS.totalBytes], [20, 300 * 1024, 150 * 1024, 4 * 1024 * 1024]);
+  assert.deepEqual([BEFORE_IMAGE_LIMITS.maxImages, BEFORE_IMAGE_LIMITS.maxBytes, BEFORE_IMAGE_LIMITS.cssMaxBytes, BEFORE_IMAGE_LIMITS.totalBytes, BEFORE_IMAGE_LIMITS.fetchMaxBytes], [20, 300 * 1024, 150 * 1024, 4 * 1024 * 1024, 5 * 1024 * 1024]);
   assert.match(b, /<img src="data:image\/png;base64,[^"]+" alt="logo">/, 'ロゴは最後にあっても取る');
   assert.match(b, /<img src="data:image\/png;base64,[^"]+" alt="h">/, '<header> の中は先に取る');
   assert.equal(hit('many.pic.example/big.png'), 1);
-  assert.match(b, /<img alt="big">/, '300 KB 超は消す');
+  assert.match(b, /<img alt="big">/, '300 KB 超で縮められない（PNG として壊れている）ものは消す');
   for (let i = 0; i < 17; i++) assert.equal(hit(`many.pic.example/i${i}.png`), 1, `i${i}`);
   for (const i of [17, 18, 19, 20, 21]) {
     assert.equal(hit(`many.pic.example/i${i}.png`), 0, `21 枚目以降（i${i}）は取らない`);
@@ -417,15 +420,119 @@ test('aigran 型: CSS 7 本 + 別ホスト 1 本 + @import・<style> の @import
   assert.match(b, /<img src="data:image\/png;base64,[^"]+" alt="ロゴ">/, '別ホストの SVG ロゴを PNG で入れる');
   assert.match(b, /<img src="data:image\/png;base64,[^"]+" alt="写真">/);
   assert.match(b, /url\("data:image\/png;base64,/, '150 KB 以下の背景は data:');
-  assert.match(b, /\.hero\{background-image:url\(\)\}/, '150 KB を超える背景は消す');
+  assert.match(b, /\.hero\{background-image:url\(\)\}/, '150 KB を超えて縮められない（JPEG として壊れている）背景は消す');
   assert.equal(hit('aig.example/jobfind-pc/css/f.woff2') + hit('aig.example/jobfind-pc/css/f.ttf'), 0, 'フォントは取りに行かない');
   assert.ok(b.endsWith(`<style>${BEFORE_UNHIDE_CSS}</style>`), 'ルートを見せる上書きが最後');
   assert.match(BEFORE_UNHIDE_CSS, /html,body[^{]*\{opacity:1!important;visibility:visible!important\}/);
   assert.match(BEFORE_UNHIDE_CSS, /body::before,body::after\{content:none!important\}/);
   assert.match(BEFORE_UNHIDE_CSS, /header,main[^{]*\{opacity:1!important\}/);
-  assert.doesNotMatch(BEFORE_UNHIDE_CSS, /modal|menu|drawer|nav|dialog|body>\*/i, 'モーダル・メニュー・ドロワーは見せない');
+  // 見せる側のセレクタ（:not(...) を除いた部分）にモーダル・メニュー・ドロワー等が無い
+  assert.doesNotMatch(BEFORE_UNHIDE_CSS.replace(/:not\([^()]*\)/g, ''), /modal|menu|drawer|nav|dialog|body>\*/i, 'モーダル・メニュー・ドロワーは見せない');
   assert.match(b, /<div class="modal" style="visibility:hidden">/, 'モーダルの隠しはそのまま');
   assert.ok(headOf(b).startsWith('<meta http-equiv="Content-Security-Policy"'));
+});
+
+// ---------- 大きな写真の縮小（0.57.3 G1: aigran の img_mv01.jpg 909 KB・digital.go.jp の 3.4 MB が消えていた） ----------
+/** 縞と雑音の写真もどき（圧縮しにくい。channels 3 = 透過なし / 4 = 透過あり） */
+async function photo(width, height, channels, format, quality = 92) {
+  const raw = Buffer.alloc(width * height * channels);
+  let x = 12345;
+  for (let i = 0; i < raw.length; i++) {
+    x = (x * 1103515245 + 12345) & 0x7fffffff;
+    raw[i] = channels === 4 && i % 4 === 3 ? (i % 8 === 3 ? 255 : 128) : ((i % (width * channels)) + (x >> 20)) & 255;
+  }
+  const s = sharp(raw, { raw: { width, height, channels } });
+  return format === 'png' ? s.png().toBuffer() : s.jpeg({ quality }).toBuffer();
+}
+const dataUrlOf = (b, re) => { const m = re.exec(b); return m ? Buffer.from(m[1], 'base64') : null; };
+
+test('画像（縮小）: 300 KB を超える <img> の JPEG は sharp で幅 1200 の JPEG に縮めて入れる・透過のある CSS の背景 PNG は WebP にして 150 KB 以下で入れる', async () => {
+  const big = await photo(2400, 1600, 3, 'jpeg');
+  const alphaPng = await photo(1600, 600, 4, 'png');
+  assert.ok(big.length > BEFORE_IMAGE_LIMITS.maxBytes && big.length <= BEFORE_IMAGE_LIMITS.fetchMaxBytes, `前提: ${big.length}`);
+  assert.ok(alphaPng.length > BEFORE_IMAGE_LIMITS.cssMaxBytes && alphaPng.length <= BEFORE_IMAGE_LIMITS.fetchMaxBytes, `前提: ${alphaPng.length}`);
+  routes.set('shrink.example/', html('<html><head><style>.kv{background:url(/kv.png)}</style></head><body><img src="/mv.jpg" alt="mv"><div class="kv">x</div></body></html>'));
+  routes.set('shrink.example/mv.jpg', img(big, 'image/jpeg'));
+  routes.set('shrink.example/kv.png', img(alphaPng));
+  const r = await snapshotSite('http://shrink.example/', deps());
+  const b = r.snapshot.beforeHtml;
+  const jpg = dataUrlOf(b, /<img src="data:image\/jpeg;base64,([^"]+)" alt="mv">/);
+  assert.ok(jpg, '縮めた JPEG を入れる');
+  assert.ok(jpg.length <= BEFORE_IMAGE_LIMITS.maxBytes);
+  const m1 = await sharp(jpg).metadata();
+  assert.equal(m1.format, 'jpeg');
+  assert.ok(m1.width <= SHRINK_STEPS[0].width && m1.width >= SHRINK_STEPS[1].width, `幅 ${m1.width}`);
+  const webp = dataUrlOf(b, /url\("data:image\/webp;base64,([^"]+)"\)/);
+  assert.ok(webp, '透過ありは WebP');
+  assert.ok(webp.length <= BEFORE_IMAGE_LIMITS.cssMaxBytes);
+  const m2 = await sharp(webp).metadata();
+  assert.equal(m2.hasAlpha, true, '透過を保つ');
+  assert.ok(m2.width <= SHRINK_STEPS[0].width);
+  assert.equal(remoteRefCount(b), 0);
+  assert.ok(r.snapshot.bytes >= big.length + alphaPng.length, 'bytes は受け取ったバイト（縮める前）');
+});
+
+test('画像（縮小）: 縮小の失敗・縮めても上限を超える・画像でない結果は消す。上限以下は縮めない。5 MB を超える画像は縮めずに消す', async () => {
+  const over = pngBytes(BEFORE_IMAGE_LIMITS.maxBytes + 10, 5);
+  routes.set('shrinkx.example/', html('<html><body><img src="/fail.png" alt="fail"><img src="/still.png" alt="still"><img src="/junk.png" alt="junk"><img src="/ok.png" alt="ok"><img src="/small.png" alt="small"><img src="/huge.jpg" alt="huge"></body></html>'));
+  for (const n of ['fail', 'still', 'junk', 'ok']) routes.set(`shrinkx.example/${n}.png`, img(Buffer.concat([over, Buffer.from(n)])));
+  routes.set('shrinkx.example/small.png', img(pngBytes(100, 6)));
+  routes.set('shrinkx.example/huge.jpg', img(Buffer.concat([jpegBytes, Buffer.alloc(BEFORE_IMAGE_LIMITS.fetchMaxBytes)]), 'image/jpeg'));
+  const calls = [];
+  const shrinkImage = async (bytes, maxBytes) => {
+    const tag = Buffer.from(bytes.subarray(bytes.length - 5)).toString().replace(/^.*?(fail|still|junk|ok)$/, '$1');
+    calls.push([tag, maxBytes]);
+    if (tag === 'fail') throw new Error('boom');
+    if (tag === 'still') return pngBytes(maxBytes + 1, 7);
+    if (tag === 'junk') return Buffer.from('<html>');
+    return Buffer.concat([jpegBytes, Buffer.alloc(100)]);
+  };
+  const b = (await snapshotSite('http://shrinkx.example/', deps(undefined, { shrinkImage }))).snapshot.beforeHtml;
+  assert.deepEqual(calls.map((c) => c[0]).sort(), ['fail', 'junk', 'ok', 'still'], '上限を超えたものだけ縮める（small・5 MB 超は呼ばない）');
+  assert.ok(calls.every((c) => c[1] === BEFORE_IMAGE_LIMITS.maxBytes), '<img> の上限で縮める');
+  for (const a of ['fail', 'still', 'junk', 'huge']) assert.match(b, new RegExp(`<img alt="${a}">`), a);
+  assert.match(b, /<img src="data:image\/jpeg;base64,[^"]+" alt="ok">/, '縮めた結果の型は先頭のバイトで決める');
+  assert.match(b, /<img src="data:image\/png;base64,[^"]+" alt="small">/);
+  assert.equal(remoteRefCount(b), 0);
+});
+
+test('画像（縮小）: 本物の縮小でも、壊れた JPEG は消す（例外を外へ出さない）', async () => {
+  routes.set('shrinkbad.example/', html('<html><body><img src="/bad.jpg" alt="bad"></body></html>'));
+  routes.set('shrinkbad.example/bad.jpg', img(Buffer.concat([jpegBytes, Buffer.alloc(BEFORE_IMAGE_LIMITS.maxBytes)]), 'image/jpeg'));
+  const r = await snapshotSite('http://shrinkbad.example/', deps());
+  assert.equal(r.ok, true);
+  assert.match(r.snapshot.beforeHtml, /<img alt="bad">/);
+});
+
+test(`画像: 同時に取るのは 6 枚まで（受け取ったままのバイトを抑える）・優先の順に全部取る`, async () => {
+  const counter = { now: 0, max: 0 };
+  const slow = (body) => (_q, s) => { counter.now++; counter.max = Math.max(counter.max, counter.now); setTimeout(() => { counter.now--; s.writeHead(200, { 'Content-Type': 'image/png' }); s.end(body); }, 60); };
+  const tags = Array.from({ length: 14 }, (_, i) => `<img src="/c${i}.png" alt="${i}">`).join('');
+  routes.set('conc.pic.example/', html(`<html><body>${tags}</body></html>`));
+  for (let i = 0; i < 14; i++) routes.set(`conc.pic.example/c${i}.png`, slow(pngBytes(32, i + 1)));
+  const b = (await snapshotSite('http://conc.pic.example/', deps())).snapshot.beforeHtml;
+  assert.equal(IMAGE_CONCURRENCY, 6);
+  assert.ok(counter.max <= IMAGE_CONCURRENCY && counter.max >= 2, `同時 ${counter.max}`);
+  assert.equal(dataUrlsIn(b).length, 14);
+});
+
+// ---------- スクロール・読み込みの演出（0.57.3 G2: aigran の .js-mvAnimTarget2/3/7 が隠れたまま） ----------
+test('見せる上書き: 演出の「出す前」（AOS・WOW・fadein・inview・js-*anim*）は opacity / visibility / transform を戻す。モーダル・メニュー・ナビ等は除き、display は変えない', () => {
+  const rule = BEFORE_UNHIDE_CSS.split('}').find((r) => r.startsWith(':is('));
+  assert.ok(rule, '演出の規則がある');
+  assert.ok(rule.endsWith('{opacity:1!important;visibility:visible!important;transform:none!important'));
+  for (const sel of ['[data-aos]', '.wow', '[class*="fadein" i]', '[class*="inview" i]', '[class*="js-"][class*="anim" i]']) {
+    assert.ok(BEFORE_REVEAL_SELECTORS.includes(sel) && rule.includes(sel), sel);
+  }
+  for (const x of ['nav', 'dialog', '[role="dialog"]', '[aria-modal]', '[class*="modal" i]', '[class*="menu" i]', '[class*="drawer" i]', '[class*="nav" i]', '[class*="overlay" i]']) {
+    assert.ok(BEFORE_REVEAL_EXCLUDE.includes(x) && rule.includes(`:not(${x})`), x);
+  }
+  // display は「隠す方向」だけ（スライダーの 2 枚目以降の display:none）。見せる方向（display:block 等）には変えない
+  assert.deepEqual([...BEFORE_UNHIDE_CSS.matchAll(/display:([a-z-]+)/gi)].map((m) => m[1]), ['none'], 'display は none だけ（display:none の nav#spnavi.c-navi は隠れたまま）');
+  // aigran 型の Before で、上書きが最後・ナビの隠しはそのまま
+  const out = sanitizeBeforeHtml('<head></head><body><header class="l-header js-mvAnimTarget2">h</header><nav id="spnavi" class="c-navi" style="display:none">n</nav><p class="kv-catch js-mvAnimTarget3">c</p></body>', { baseUrl: base, selfContained: true });
+  assert.ok(out.endsWith(`<style>${BEFORE_UNHIDE_CSS}</style>`));
+  assert.match(out, /<nav id="spnavi" class="c-navi" style="display:none">/);
 });
 
 test('cleanCss / cssImportUrls: @import は imports にあるものだけ中身にする（media は @media で包む・危険な media は捨てる・中身は再処理しない）', () => {
@@ -547,4 +654,21 @@ test('CSP meta: head が無い・html も無いときは作って先頭に入れ
 test('stylesheetHrefs: コメント・script 内の link は数えない・重複を除く', () => {
   const list = stylesheetHrefs('<!-- <link rel="stylesheet" href="/c.css"> --><script>"<link rel=stylesheet href=/s.css>"</script><link rel="stylesheet" href="/a.css"><link rel="alternate stylesheet" href="/a.css"><link rel="stylesheet" href="javascript:x">', base);
   assert.deepEqual(list.map((u) => u.href), ['https://site.example/a.css']);
+});
+
+test('見せる上書き（0.57.3）: 演出の目印がある header は class に menu 等を含んでも戻す。JS 前提のスライダーは最初の 1 枚だけ・画像は入れ物の幅まで', () => {
+  const reveal = `:is(header,[role="banner"]):is(${BEFORE_REVEAL_SELECTORS.join(',')}){opacity:1!important;visibility:visible!important;transform:none!important}`;
+  assert.ok(BEFORE_UNHIDE_CSS.includes(reveal), 'aigran の header.l-header.js-mvAnimTarget2.FloatMenu を戻す');
+  for (const c of ['.swiper-wrapper', '.slick-track', '[id$="slider" i]']) assert.ok(BEFORE_SLIDER_CONTAINERS.includes(c), c);
+  for (const c of ['[class~="slider"]', '[class~="slides"]', '.slick-slider']) assert.ok(!BEFORE_SLIDER_CONTAINERS.includes(c), `静的な一覧・初期化後の矢印を巻き込まない: ${c}`);
+  const list = BEFORE_SLIDER_CONTAINERS.join(',');
+  assert.ok(BEFORE_UNHIDE_CSS.includes(`:is(${list})>:not(:first-child){display:none!important}`), '2 枚目以降は隠す');
+  assert.ok(BEFORE_UNHIDE_CSS.includes(`:is(${list})>:first-child img{max-width:100%!important;height:auto!important}`), '最初の 1 枚は入れ物の幅まで');
+  assert.doesNotMatch(list, /modal|menu|drawer|nav|dialog/i, 'スライダー以外の入れ物を対象にしない');
+});
+
+test('@import の media: 括弧の対応が取れないものは入れない（<style> の残りを壊さない）', () => {
+  const imports = new Map([['https://a.example/x.css', 'p{color:red}']]);
+  assert.equal(cleanCss('@import url(https://a.example/x.css) screen and (;b{color:blue}', base, imports), 'b{color:blue}');
+  assert.equal(cleanCss('@import url(https://a.example/x.css) screen and (min-width: 600px);', base, imports), '@media screen and (min-width: 600px){p{color:red}}');
 });
