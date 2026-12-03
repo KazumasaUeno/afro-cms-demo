@@ -18,6 +18,7 @@ import { PRESENT_SIZE_LIMITS, PRESENT_TIMEOUTS, sniffImageMime, type PresentImag
 import { stitchWorstJpyPerCall, type PresentCostParams } from './cost';
 import type { ReserveResult, StitchGenerator, StitchInput, StitchResult, StitchScreen } from './ports';
 import { buildStitchPrompt } from './prompts';
+import { parseTailwindConfig } from './afterHtml';
 import { sanitizeStitchHtml, visibleTextOf } from './stitchHtml';
 
 export const STITCH_HOST = 'stitch.googleapis.com';
@@ -457,6 +458,13 @@ export function createStitchGenerator(deps: StitchGeneratorDeps): StitchGenerato
 
       const htmlBytes = await download(htmlUrl, STITCH_HTML_DOWNLOAD_MAX_BYTES, 'html');
       const rawHtml = htmlBytes ? unwrapHtml(new TextDecoder().decode(htmlBytes)) : null;
+      // 0.58.0 L1: inline の tailwind.config は sanitize で消えるので、その前に検査済みのデータだけを取る（生 HTML は外へ出さない）
+      let tailwindConfig = null;
+      try {
+        tailwindConfig = parseTailwindConfig(rawHtml);
+      } catch {
+        tailwindConfig = null;
+      }
       const html = rawHtml ? sanitizeStitchHtml(rawHtml) : null;
       // [FACT live run 2026-12-02 L-1/L-5] screenshot.downloadUrl も stitch.googleapis.com（鍵付きで {imageMetadata,dataString} の JSON）。大きさの指定は無い
       const shotBody = await download(shotUrl, STITCH_SHOT_DOWNLOAD_MAX_BYTES, 'screenshot');
@@ -490,6 +498,7 @@ export function createStitchGenerator(deps: StitchGeneratorDeps): StitchGenerato
         html,
         screenshot: shot,
         visibleText: html ? visibleTextOf(html) : rawHtml ? visibleTextOf(rawHtml) : '',
+        tailwindConfig,
       };
       // §15 [DECISION] live は画像だけで見せる: スクリーンショット（PNG/JPEG/WebP・magic byte 確認済み・上限内）が無い案は失敗（HTML 表示へ落とさない）
       if (!screenOut.screenshot) throw new StitchStop('stitch-failed', null, 'no-screenshot');

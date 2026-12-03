@@ -87,7 +87,7 @@ test('配線: 入力した URL を run に結び、スクリーンショット�
   const steps = read('src/features/present/live/LiveSteps.tsx');
   assert.match(steps, /window\.addEventListener\('paste', onPaste\)/);
   assert.match(steps, /window\.removeEventListener\('paste', onPaste\)/);
-  assert.match(steps, /actions=\{full === 'before' \? <OpenPageButton url=\{pageUrl\} \/> : null\}/);
+  assert.match(steps, /actions=\{full === 'before' \? <OpenPageButton url=\{pageUrl\} \/> : fullView && fullShot \? <AfterToggle mode=\{fullMode\} onChange=\{setPref\} \/> : null\}/, '0.58.0: After の全画面は切り替えを出す');
   assert.match(read('src/features/present/live/FullView.tsx'), /\{actions\}/);
   assert.match(read('vite.config.ts'), /img-src 'self' data: blob:/, 'blob: の画像は live の CSP で許可済み');
 });

@@ -29,7 +29,7 @@ const ANSWERS = {
 };
 let monthSeq = 0;
 
-async function world({ mode = 'mock', fail = {}, pricing = {} } = {}) {
+async function world({ mode = 'mock', fail = {}, pricing = {}, compileAfterCss } = {}) {
   const i = monthSeq++;
   let clock = Date.UTC(2050 + Math.floor(i / 12), i % 12, 10, 3);
   await db.doc(`presentUsage/${presentMonthKey(clock)}`).delete();
@@ -47,7 +47,7 @@ async function world({ mode = 'mock', fail = {}, pricing = {} } = {}) {
   const o = { delayMs: 0, fail };
   let seq = 0;
   const tdeps = { db, now: () => clock, newToken: () => `tok${++seq}`, ledger, tasks, log,
-    runtime: async () => ({ mode: 'mock', claude: createMockClaude(o), stitch: createMockStitch(o), pricing: mockPricing(pricing) }) };
+    runtime: async () => ({ mode: 'mock', claude: createMockClaude(o), stitch: createMockStitch(o), pricing: mockPricing(pricing), ...(compileAfterCss ? { compileAfterCss } : {}) }) };
   const auth = (u) => ({ uid: u, token: { email: `${u}@x.example`, email_verified: true } });
   const drain = async () => { while (queue.length) await handlePresentTask(queue.shift(), tdeps); };
   return {
@@ -255,4 +255,38 @@ test('retry(variants): 積めなかった案は failed（unavailable）・1 つ�
   const vs = await variants(s.runId);
   assert.deepEqual([vs[1].status, vs[1].errorCode, vs[1].attempt], ['failed', 'unavailable', 1]);
   assert.equal((await run(s.runId)).state, 'ready');
+});
+
+test('0.58.0 mock e2e: run.beforeImages・Before の data-pid・各案の afterHtml（data-pimg / data-pbg・CSP が先頭・script なし）', async () => {
+  const w = await world();
+  const s = await w.start();
+  await w.drain();
+  await w.submit(s.runId);
+  await w.drain();
+  const r = await run(s.runId);
+  assert.deepEqual(r.beforeImages.map((i) => i.role), ['logo', 'photo', 'photo', 'illustration']);
+  const before = (await db.doc(`presentRuns/${s.runId}/presentParts/before`).get()).data().html;
+  assert.equal((before.match(/ data-pid="\d+"/g) ?? []).length, 4);
+  const vs = await variants(s.runId);
+  for (const v of vs) {
+    assert.equal(typeof v.afterHtml, 'string');
+    assert.match(v.afterHtml, /<head><meta http-equiv="Content-Security-Policy"/);
+    assert.ok(!/<script/i.test(v.afterHtml));
+    assert.match(v.afterHtml, /<header\b[^>]*>(?:(?!<\/header>)[\s\S])*data-pimg="0"/, 'logo in header');
+    assert.match(v.afterHtml, /data-pbg="\d"/);
+    assert.ok(v.html.includes('cdn.tailwindcss.com'), 'html フィールドは従来どおり（変更なし）');
+  }
+  assert.equal(w.logs.filter(([lv, m]) => lv === 'warn' && m === 'present.after').length, 0);
+  assert.ok(!JSON.stringify(w.logs.filter(([, m]) => m === 'present.after')).includes('data:'), 'ログに中身を出さない');
+});
+
+test('0.58.0 After の CSS が投げても案は ready・afterHtml は null・warn 1 件ずつ（AC12）', async () => {
+  const w = await world({ compileAfterCss: async () => { throw new Error('boom'); } });
+  const s = await w.start();
+  await w.drain();
+  await w.submit(s.runId);
+  await w.drain();
+  const vs = await variants(s.runId);
+  assert.deepEqual(vs.map((v) => [v.status, v.checkStatus, v.afterHtml]), [['ready', 'ok', null], ['ready', 'ok', null], ['ready', 'ok', null]]);
+  assert.equal(w.logs.filter(([lv, m, f]) => lv === 'warn' && m === 'present.after' && f.status === 'error').length, 3);
 });

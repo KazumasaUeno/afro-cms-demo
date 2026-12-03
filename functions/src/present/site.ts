@@ -23,9 +23,10 @@ import { fetchFollow, type FetchDeps } from '../ai/site/fetch';
 import { systemResolver } from '../ai/site/lookup';
 import type { SiteFetcher, SiteSnapshotResult } from './ports';
 import {
-  BEFORE_IMAGE_LIMITS, beforeImageCandidates, cleanCss, cssImportUrls, inlineBeforeImages, sanitizeBeforeHtml, styleImportUrls, stylesheetHrefs,
+  BEFORE_IMAGE_LIMITS, LOGO_RE, beforeImageCandidates, cleanCss, cssImportUrls, inlineBeforeImages, sanitizeBeforeHtml, styleImportUrls, stylesheetHrefs,
   type BeforeImageCandidate,
 } from './sanitize';
+import { annotateBeforeImages } from './imageInventory';
 import { shrinkImage } from './shrink';
 import { looksLikeSvg, rasterizeSvg } from './svg';
 
@@ -281,12 +282,15 @@ export async function snapshotSite(rawUrl: string, deps: SiteSnapshotDeps): Prom
   // 概算（1 つの URL が何度も出ることがあるので最後は実物で確かめる）
   let kept = inline.length;
   while (kept > 0 && bareBytes + inline.slice(0, kept).reduce((n, [, d]) => n + d.length, 0) > PRESENT_SIZE_LIMITS.beforeTotalBytes) kept--;
-  let withImages = inlineBeforeImages(safe, new Map(inline.slice(0, kept)));
-  while (kept > 0 && !fits(withImages)) {
+  // 0.58.0: 各 <img src="data:image/…"> に data-pid を付けてから大きさを確かめる（付けた分も上限に数える）。ロゴの手がかりは取り込む前の URL
+  const logoHints = new Set(inline.filter(([u]) => LOGO_RE.test(u)).map(([, d]) => d));
+  const build = (n: number) => annotateBeforeImages(inlineBeforeImages(safe, new Map(inline.slice(0, n))), logoHints);
+  let withImages = build(kept);
+  while (kept > 0 && !fits(withImages.html)) {
     kept--;
-    withImages = inlineBeforeImages(safe, new Map(inline.slice(0, kept)));
+    withImages = build(kept);
   }
-  const beforeHtml = fits(withImages) ? withImages : null;
+  const beforeHtml = fits(withImages.html) ? withImages.html : null;
   const receivedImageBytes = [...gotImages.values()].reduce((n, g) => n + g.received, 0);
   return {
     ok: true,
@@ -294,6 +298,7 @@ export async function snapshotSite(rawUrl: string, deps: SiteSnapshotDeps): Prom
       finalHost: finalUrl.hostname,
       outline,
       beforeHtml,
+      beforeImages: beforeHtml ? withImages.images : null,
       bytes: page.bytes + cssBytes + receivedImageBytes,
       cssFiles,
       elapsedMs: Math.max(0, now() - t0),

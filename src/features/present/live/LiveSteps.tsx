@@ -1,6 +1,6 @@
-import { Box, Button, ButtonBase, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, InputAdornment, Stack, TextField, Typography } from '@mui/material';
+import { Box, Button, ButtonBase, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, InputAdornment, Stack, TextField, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
 import { ArrowRight, Check, Download, ExternalLink, Globe, Image as ImageIcon, Maximize2, RefreshCw, Sparkles, Trash2, Undo2, Upload, X, ZoomIn } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AiBadge, StatusPill, Surface } from '@/components/ui';
 import { ChipSelect } from '@/features/requirements/AnswerInput';
 import { tokens } from '@/theme/tokens';
@@ -9,6 +9,7 @@ import {
   type PresentAnswers, type PresentCostView, type PresentErrorCode, type PresentQuestion, type PresentVariantDoc, type PresentVariantIndex,
 } from '@/shared/ai/presentContract';
 import { SlideFrame } from '../PresentPage';
+import { AFTER_MOBILE_WIDTH, AFTER_TEXT, afterMode, afterSrcDoc, hasAfterParts, type AfterMode, type AfterView } from './afterImages';
 import { FullView } from './FullView';
 import { LiveFrame } from './LiveFrame';
 import type { PresentRunView } from './presentPort';
@@ -254,15 +255,87 @@ function ShotView({ v, shot, title }: { v: PresentVariantDoc | undefined; shot: 
   );
 }
 
+/** 0.58.0: After の材料（run.beforeImages・Before HTML・描画幅）。どれか欠けても afterSrcDoc が null を返し、スクリーンショット表示になる */
+export interface AfterParts {
+  beforeHtml: string | null;
+  beforeImages: unknown;
+  device: 'mobile' | 'desktop';
+}
+
+export const afterPartsOf = (run: Pick<PresentRunView, 'beforeImages' | 'brief'>, beforeHtml: string | null): AfterParts => ({
+  beforeHtml, beforeImages: run.beforeImages ?? null, device: run.brief?.device === 'mobile' ? 'mobile' : 'desktop',
+});
+
+/** 表示する案だけ組み立てる（画像を埋めた HTML は数 MB になりうる。§4 画面のメモリ）。beforeImages は購読のたびに別の配列になるので中身で比べる */
+function useAfterView(v: PresentVariantDoc | undefined, parts: AfterParts | undefined): AfterView | null {
+  const afterHtml = v?.afterHtml;
+  const beforeHtml = parts?.beforeHtml ?? null;
+  const imagesKey = JSON.stringify(parts?.beforeImages ?? null);
+  return useMemo(() => afterSrcDoc(afterHtml, beforeHtml, parts?.beforeImages), [afterHtml, beforeHtml, imagesKey]);
+}
+
+/**
+ * After の HTML を実際に組み立てられる案の番号（afterSrcDoc が null でない案）。材料が欠けた・中身が検査に通らない案は入れない。
+ * 組み立てた HTML は持たずに捨てる（数 MB になりうる。表示する案は useAfterView が別に持つ）。材料が変わったときだけ数え直す
+ */
+function useAfterViewable(variants: PresentVariantDoc[], parts: AfterParts | undefined): ReadonlySet<PresentVariantIndex> {
+  const beforeHtml = parts?.beforeHtml ?? null;
+  const imagesKey = JSON.stringify(parts?.beforeImages ?? null);
+  // 案は 3 つまで（番号で固定の長さにする。文字列は値で比べられる）
+  const [h0, h1, h2] = ([0, 1, 2] as const).map((i) => variants.find((x) => x.index === i)?.afterHtml ?? null);
+  const hasParts = !!parts;
+  return useMemo(() => {
+    const out = new Set<PresentVariantIndex>();
+    if (!hasParts) return out;
+    const images = JSON.parse(imagesKey) as unknown;
+    ([h0, h1, h2] as const).forEach((h, i) => {
+      if (hasAfterParts(h, beforeHtml, images) && afterSrcDoc(h, beforeHtml, images) !== null) out.add(i as PresentVariantIndex);
+    });
+    return out;
+  }, [h0, h1, h2, beforeHtml, imagesKey, hasParts]);
+}
+
+/** その案を出せるか（スクリーンショットか、実際に組み立てられる After の HTML がある）。全画面が空にならないように、材料の有無ではなく組み立ての結果で決める */
+const canShowAfter = (i: PresentVariantIndex, shot: string | null | undefined, afterViewable: ReadonlySet<PresentVariantIndex>): boolean =>
+  !!shot || afterViewable.has(i);
+
+/** 0.58.0: 今のサイトの画像 ⇔ 元のデザイン（Stitch のスクリーンショット）の切り替え。両方あるときだけ出す */
+function AfterToggle({ mode, onChange }: { mode: AfterMode; onChange: (m: AfterMode) => void }) {
+  return (
+    <ToggleButtonGroup exclusive size="small" value={mode} onChange={(_, m: AfterMode | null) => m && onChange(m)} aria-label={AFTER_TEXT.toggleLabel} sx={{ flexShrink: 0 }}>
+      <ToggleButton value="site"><ImageIcon size={14} /><Box component="span" sx={{ ml: 0.75 }}>{AFTER_TEXT.site}</Box></ToggleButton>
+      <ToggleButton value="original"><Sparkles size={14} /><Box component="span" sx={{ ml: 0.75 }}>{AFTER_TEXT.original}</Box></ToggleButton>
+    </ToggleButtonGroup>
+  );
+}
+
+/** After の本体。site なら今のサイトの画像を入れた HTML の iframe（sandbox="" ＋ PRESENT_AFTER_CSP）、それ以外は今までのスクリーンショット */
+function AfterDesign({ v, shot, title, view, mode, device }: {
+  v: PresentVariantDoc | undefined; shot: string | null; title: string; view: AfterView | null; mode: AfterMode; device: AfterParts['device'];
+}) {
+  if (view && mode === 'site') {
+    return <LiveFrame kind="after" html={view.html} title={`${title}（${AFTER_TEXT.site}）`} fixedWidth={device === 'mobile' ? AFTER_MOBILE_WIDTH : undefined} />;
+  }
+  return <ShotView v={v} shot={shot} title={title} />;
+}
+
 /* ④ 3 案（AC3・AC4・AC14） */
-export function DesignsStep({ variants, directions, shots, chosen, summary, canRetry, onChoose, onRetryVariants, onCompare }: {
+export function DesignsStep({ variants, directions, shots, chosen, summary, canRetry, onChoose, onRetryVariants, onCompare, after }: {
   variants: PresentVariantDoc[]; directions: string[]; shots: Partial<Record<PresentVariantIndex, string | null>>; chosen: PresentVariantIndex | null;
   summary: VariantSummary; canRetry: boolean; onChoose: (i: PresentVariantIndex) => void; onRetryVariants: () => void; onCompare: () => void;
+  /** 0.58.0: 全画面で今のサイトの画像を入れた案を出す材料（無ければスクリーンショットだけ） */
+  after?: AfterParts;
 }) {
   const [open, setOpen] = useState<PresentVariantIndex | null>(null);
+  const [pref, setPref] = useState<AfterMode | null>(null);
   const openShot = open === null ? null : shots[open] ?? null;
-  // 全画面で前後に動けるのは画像のある案だけ
-  const viewable = summary.ready.filter((i) => !!shots[i]);
+  const openV = open === null ? undefined : variants.find((x) => x.index === open);
+  const openView = useAfterView(openV, after);
+  const openMode = afterMode(openView, !!openShot, pref);
+  const afterViewable = useAfterViewable(variants, after);
+  const showable = (i: PresentVariantIndex) => canShowAfter(i, shots[i], afterViewable);
+  // 全画面で前後に動けるのは出せる案（画像か After の HTML がある）だけ
+  const viewable = summary.ready.filter(showable);
   const step = viewable.length > 1 ? (dir: 1 | -1) => setOpen((cur) => cycleIndex(viewable, cur, dir)) : null;
   return (
     <SlideFrame eyebrow="④ デザイン案" title="要件から、3つのデザイン案" lead="レイアウト・書体・構成まで異なる3案。AIチェックの結果も並べています（クリックで選択）。">
@@ -285,7 +358,7 @@ export function DesignsStep({ variants, directions, shots, chosen, summary, canR
                 {ok && v && <CheckView v={v} />}
                 {v?.status === 'failed' && <Typography variant="body2" sx={{ mt: 1, color: c.dangerInk }}>{presentErrorMessage(v.errorCode ?? 'stitch-failed')}</Typography>}
                 <Stack direction="row" spacing={1} sx={{ mt: 1.5, flexWrap: 'wrap', gap: 1 }}>
-                  {ok && shots[i] && <Button size="small" variant="outlined" startIcon={<ZoomIn size={14} />} onClick={() => setOpen(i)}>大きく見る</Button>}
+                  {ok && showable(i) && <Button size="small" variant="outlined" startIcon={<ZoomIn size={14} />} onClick={() => setOpen(i)}>大きく見る</Button>}
                   {v?.status === 'failed' && <Button size="small" startIcon={<RefreshCw size={14} />} onClick={onRetryVariants} disabled={!canRetry}>作り直す</Button>}
                 </Stack>
               </Box>
@@ -297,8 +370,9 @@ export function DesignsStep({ variants, directions, shots, chosen, summary, canR
         {summary.partial && <Button variant="outlined" startIcon={<RefreshCw size={16} />} onClick={onRetryVariants} disabled={!canRetry}>残りを作り直す</Button>}
         <Button variant="contained" size="large" endIcon={<ArrowRight size={18} />} onClick={onCompare} disabled={chosen === null || !summary.ready.includes(chosen)}>Before/Afterで比べる</Button>
       </Stack>
-      <FullView open={!!openShot} title={`案${(open ?? 0) + 1}${open !== null && directions[open] ? `：${directions[open]}` : ''}`} onClose={() => setOpen(null)} onPrev={step && (() => step(-1))} onNext={step && (() => step(1))}>
-        {openShot && <ShotView key={open} v={variants.find((x) => x.index === open)} shot={openShot} title={`案${(open ?? 0) + 1}`} />}
+      <FullView open={open !== null && showable(open)} title={`案${(open ?? 0) + 1}${open !== null && directions[open] ? `：${directions[open]}` : ''}`} onClose={() => setOpen(null)} onPrev={step && (() => step(-1))} onNext={step && (() => step(1))}
+        actions={openView && openShot ? <AfterToggle mode={openMode} onChange={setPref} /> : null}>
+        {open !== null && <AfterDesign key={open} v={openV} shot={openShot} title={`案${open + 1}`} view={openView} mode={openMode} device={after?.device ?? 'desktop'} />}
       </FullView>
     </SlideFrame>
   );
@@ -329,8 +403,20 @@ export function BeforeAfterStep({ run, beforeHtml, beforeShot, pageUrl, beforeIm
   const h = { xs: 360, md: 520 };
   // 全画面（0.57.3）: 'before' か案の番号。After は前後の案へ動ける（選んでいる案は変えない）
   const [full, setFull] = useState<'before' | PresentVariantIndex | null>(null);
-  const viewable = ready.filter((i) => !!shots[i]);
+  // 0.58.0: After は今のサイトの画像を入れた HTML（作れれば）⇔ Stitch のスクリーンショット。選んだ表示は全画面・別の案でも続ける
+  const after = afterPartsOf(run, beforeHtml);
+  const [pref, setPref] = useState<AfterMode | null>(null);
+  const shot = chosen === null ? null : shots[chosen] ?? null;
+  const view = useAfterView(v, after);
+  const mode = afterMode(view, !!shot, pref);
+  const afterViewable = useAfterViewable(variants, after);
+  const showable = (i: PresentVariantIndex) => canShowAfter(i, shots[i], afterViewable);
+  const viewable = ready.filter(showable);
   const fullShot = typeof full === 'number' ? shots[full] ?? null : null;
+  const fullV = typeof full === 'number' ? variants.find((x) => x.index === full) : undefined;
+  const fullOwn = useAfterView(full === chosen ? undefined : fullV, after);
+  const fullView = full === chosen ? view : fullOwn;
+  const fullMode = afterMode(fullView, !!fullShot, pref);
   const step = typeof full === 'number' && viewable.length > 1 ? (dir: 1 | -1) => setFull((cur) => (typeof cur === 'number' ? cycleIndex(viewable, cur, dir) : cur)) : null;
   // この段にいる間は Ctrl+V の画像を Before のスクリーンショットにする（入力欄への貼り付けは邪魔しない）
   useEffect(() => {
@@ -380,10 +466,15 @@ export function BeforeAfterStep({ run, beforeHtml, beforeShot, pageUrl, beforeIm
         <Box sx={{ p: 2.5, borderRadius: 4, bgcolor: '#fff', border: `1px solid ${c.primary}` }}>
           <Stack direction="row" justifyContent="space-between" alignItems="center">
             <StatusPill tone="primary">After：{chosen === null ? '案' : `案${chosen + 1}`}</StatusPill>
-            {fullBtn('新しいデザインを全画面で見る', () => setFull(chosen), chosen === null || !shots[chosen])}
+            {fullBtn('新しいデザインを全画面で見る', () => setFull(chosen), chosen === null || !showable(chosen))}
           </Stack>
+          {view && shot && (
+            <Stack direction="row" alignItems="center" sx={{ mt: 1.5, flexWrap: 'wrap', gap: 1 }}>
+              <AfterToggle mode={mode} onChange={setPref} />
+            </Stack>
+          )}
           <Box sx={{ mt: 2, height: h, borderRadius: 3, overflow: 'hidden', border: `1px solid ${c.border}` }}>
-            <ShotView v={v} shot={chosen === null ? null : shots[chosen] ?? null} title={chosen === null ? 'After' : `案${chosen + 1}`} />
+            <AfterDesign v={v} shot={shot} title={chosen === null ? 'After' : `案${chosen + 1}`} view={view} mode={mode} device={after.device} />
           </Box>
         </Box>
       </Box>
@@ -391,10 +482,11 @@ export function BeforeAfterStep({ run, beforeHtml, beforeShot, pageUrl, beforeIm
         <Button variant="outlined" onClick={onBack}>3案に戻る</Button>
         <Button variant="contained" size="large" endIcon={<ArrowRight size={18} />} onClick={onNext}>PDFにまとめる</Button>
       </Stack>
-      <FullView open={full === 'before' || !!fullShot} title={full === 'before' ? `Before：現在のページ${run.targetHost ? `（${run.targetHost}）` : ''}` : `After：案${(typeof full === 'number' ? full : 0) + 1}`}
-        onClose={() => setFull(null)} onPrev={step && (() => step(-1))} onNext={step && (() => step(1))} actions={full === 'before' ? <OpenPageButton url={pageUrl} /> : null}>
+      <FullView open={full === 'before' || (typeof full === 'number' && showable(full))} title={full === 'before' ? `Before：現在のページ${run.targetHost ? `（${run.targetHost}）` : ''}` : `After：案${(typeof full === 'number' ? full : 0) + 1}`}
+        onClose={() => setFull(null)} onPrev={step && (() => step(-1))} onNext={step && (() => step(1))}
+        actions={full === 'before' ? <OpenPageButton url={pageUrl} /> : fullView && fullShot ? <AfterToggle mode={fullMode} onChange={setPref} /> : null}>
         {full === 'before' && <BeforeView run={run} beforeHtml={beforeHtml} beforeShot={beforeShot} height="100%" />}
-        {typeof full === 'number' && fullShot && <ShotView key={full} v={variants.find((x) => x.index === full)} shot={fullShot} title={`案${full + 1}`} />}
+        {typeof full === 'number' && <AfterDesign key={full} v={fullV} shot={fullShot} title={`案${full + 1}`} view={fullView} mode={fullMode} device={after.device} />}
       </FullView>
     </SlideFrame>
   );

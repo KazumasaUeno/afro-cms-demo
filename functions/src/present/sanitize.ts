@@ -26,16 +26,17 @@ const SRCSET_ATTRS = new Set(['srcset', 'imagesrcset']);
 const DROP_ATTRS = new Set(['srcdoc', 'formaction', 'ping']);
 const IMAGE_TAGS = new Set(['img', 'source', 'picture', 'image', 'input', 'video']);
 
-const TAG_RE = /<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)((?:\s+[^\s"'>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?)*)\s*(\/?)>/g;
+/** タグ 1 つ（属性は "…" / '…' / 引用なし）。imageInventory.ts・afterHtml.ts も使う */
+export const TAG_RE = /<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)((?:\s+[^\s"'>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?)*)\s*(\/?)>/g;
 const REWRITE_RE = new RegExp(`${TAG_RE.source}|<(?=/?(?:script|iframe|frame|frameset|object|applet|embed|base|meta|link|style|noscript)\\b)`, 'gi');
-const ATTR_RE = /([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
+export const ATTR_RE = /([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
 
-interface Attr {
+export interface Attr {
   name: string;
   value: string | null;
 }
 
-function parseAttrs(s: string): Attr[] {
+export function parseAttrs(s: string): Attr[] {
   const out: Attr[] = [];
   for (const m of s.matchAll(ATTR_RE)) {
     const raw = m[2] ?? m[3] ?? m[4];
@@ -44,7 +45,7 @@ function parseAttrs(s: string): Attr[] {
   return out;
 }
 
-const escAttr = (v: string) => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+export const escAttr = (v: string) => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /** スキームの判定用（空白・制御文字を除いて小文字） */
 const schemeOf = (v: string): string => {
@@ -337,12 +338,12 @@ export const BEFORE_IMAGE_LIMITS = { maxImages: 20, maxBytes: 300 * 1024, cssMax
 
 const isHttpUrl = (v: string): boolean => /^https?:\/\//i.test(v.trim());
 const CSS_URL_RE = /url\(\s*"([^"]*)"\s*\)/g;
-const STYLE_BLOCK_RE = /(<style\b[^>]*>)([\s\S]*?)(<\/style\s*>|$)/gi;
+export const STYLE_BLOCK_RE = /(<style\b[^>]*>)([\s\S]*?)(<\/style\s*>|$)/gi;
 /** @font-face の塊（中に {} を持たない） */
 const FONT_FACE_RE = /@font-face\s*\{[^}]*\}?/gi;
 const FONT_URL_RE = /\.(woff2?|ttf|otf|eot)(?:[?#]|$)/i;
 /** ロゴらしさ（src・alt・class・id のどれか） */
-const LOGO_RE = /logo|ロゴ/i;
+export const LOGO_RE = /logo|ロゴ/i;
 
 type ImageRef = 'img' | 'css';
 interface ImageCtx {

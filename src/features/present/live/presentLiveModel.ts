@@ -6,6 +6,7 @@
  * - iframe の sandbox と CSP（§7）。サーバ（U2・U3）が CSP meta を入れるが、画面でも先頭に同じ meta を足す（多重の CSP は両方が効く＝緩まない）
  */
 import {
+  PRESENT_AFTER_CSP,
   PRESENT_QUESTIONS,
   PRESENT_RECENT_LIMIT,
   PRESENT_VARIANT_INDEXES,
@@ -365,10 +366,11 @@ export const RUN_STATE_LABEL: Record<PresentRunState, string> = {
 };
 
 // ---------------------------------------------------------------------------
-// iframe（§7・§15）。iframe で出すのは Before だけ（sandbox="" でスクリプトも不可）。デザイン案はスクリーンショットの <img>
+// iframe（§7・§15）。sandbox="" でスクリプトも不可。Before と、0.58.0 の After（今のサイトの画像を入れたデザイン案。afterImages.ts）。
+// After の HTML が作れないときは、デザイン案は今までどおりスクリーンショットの <img>
 // ---------------------------------------------------------------------------
 
-export type FrameKind = 'before';
+export type FrameKind = 'before' | 'after';
 
 /**
  * Before の iframe の CSP。live の親 CSP（vite.config.ts。img-src 'self' data: blob: / font-src 'self' data:）を srcdoc が継承するので、
@@ -376,9 +378,11 @@ export type FrameKind = 'before';
  */
 export const FRAME_CSP: Record<FrameKind, string> = {
   before: "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; form-action 'none'",
+  /** 0.58.0: 契約の PRESENT_AFTER_CSP（サーバーも afterHtml に同じ meta を入れる。二重でも緩まない） */
+  after: PRESENT_AFTER_CSP,
 };
 
-export const FRAME_SANDBOX: Record<FrameKind, string> = { before: '' };
+export const FRAME_SANDBOX: Record<FrameKind, string> = { before: '', after: '' };
 
 const escAttr = (s: string): string => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
 

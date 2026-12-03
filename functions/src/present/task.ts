@@ -15,17 +15,20 @@ import {
   PRESENT_SIZE_LIMITS,
   PRESENT_TEXT_LIMITS,
   PRESENT_VARIANT_INDEXES,
+  isPresentBeforeImages,
   isPresentTaskPayload,
   presentAnalyzeTaskKey,
   presentBlobPath,
   presentBriefTaskKey,
   presentCallKey,
+  presentImageSummary,
   presentRunPath,
   presentTaskKey,
   presentVariantPath,
   presentVariantTaskKey,
   sniffImageMime,
   type PresentAnswers,
+  type PresentBeforeImage,
   type PresentBrief,
   type PresentCallName,
   type PresentErrorCode,
@@ -37,6 +40,7 @@ import {
   type PresentVariantStatus,
 } from '../ai/shared/presentContract';
 import { claudeWorstJpy, closeClaudeReservation, microUsdToJpy, stitchWorstJpyPerCall, type PresentCostParams, type PresentLedger } from './cost';
+import { buildAfterHtml, type CompileCss, type TailwindConfigData } from './afterHtml';
 import type { ClaudeAdapter, ClaudeResult, PresentTaskQueue, StitchGenerator, StitchResult } from './ports';
 
 // ---------------------------------------------------------------------------
@@ -78,6 +82,8 @@ export interface PresentRuntime {
   claude: ClaudeAdapter;
   stitch: StitchGenerator;
   pricing: PresentPricing;
+  /** 0.58.0: After の静的 CSS（既定は afterHtml.ts の compileTailwindCss。テストで投げる・遅い実装に差し替える） */
+  compileAfterCss?: CompileCss;
 }
 
 export interface PresentTaskDeps {
@@ -406,6 +412,25 @@ async function writeVariant(
   });
 }
 
+// ---------- 0.58.0 After 用の HTML（buildAfterHtml。例外を投げない・失敗は null と warn 1 件） ----------
+
+async function afterHtmlFor(
+  deps: PresentTaskDeps, rt: PresentRuntime, runId: string, index: PresentVariantIndex, html: string | null,
+  config: TailwindConfigData | null, beforeImages: PresentBeforeImage[] | null,
+): Promise<string | null> {
+  if (html === null) return null;
+  try {
+    const r = await buildAfterHtml(html, config, beforeImages, rt.compileAfterCss ? { compileCss: rt.compileAfterCss } : {});
+    // 中身（HTML・alt・URL）は出さない。件数・バイト・ms・status だけ
+    if (r.html === null) deps.log.warn('present.after', { event: 'present.after', status: r.status, runId, index, bytes: r.bytes, ms: r.ms });
+    else deps.log.info('present.after', { event: 'present.after', status: r.status, runId, index, bytes: r.bytes, ms: r.ms, ...r.slots });
+    return r.html;
+  } catch (e) {
+    deps.log.warn('present.after', { event: 'present.after', status: 'error', runId, index, errorCode: errorCodeOf(e) });
+    return null;
+  }
+}
+
 // ---------- 1 案（Stitch → 保存 → Claude チェック） ----------
 
 async function runVariant(p: Extract<PresentTaskPayload, { kind: 'variant' }>, taskKey: string, rt: PresentRuntime | null, deps: PresentTaskDeps): Promise<void> {
@@ -435,13 +460,15 @@ async function runVariant(p: Extract<PresentTaskPayload, { kind: 'variant' }>, t
   }
   const brief = claimed.brief as PresentBrief;
   const outline = (claimed.outline ?? null) as PresentOutline | null;
+  // 0.58.0: Before の画像の目録（形が違えば使わない）
+  const beforeImages = isPresentBeforeImages(claimed.beforeImages) ? claimed.beforeImages : null;
 
   // Stitch（呼ぶたびに先に 1 単位を予約。上限なら呼ばない）
   const reserved: string[] = [];
   let dropped = false;
   let st: StitchResult;
   try {
-    st = await rt.stitch.generate({ index: p.index, brief, outlineText: outlineText(outline) }, {
+    st = await rt.stitch.generate({ index: p.index, brief, outlineText: outlineText(outline), images: presentImageSummary(beforeImages) }, {
       reserveUnit: async (call) => {
         const r = await reserveFor(deps, p.runId, taskKey, `stitch-${call}`, rt.pricing.stitchJpyPerCall(), rt.pricing.stitchUnitsPerCall());
         if (r.ok) {
@@ -479,8 +506,10 @@ async function runVariant(p: Extract<PresentTaskPayload, { kind: 'variant' }>, t
     await failVariant('stitch-failed');
     return;
   }
+  // 0.58.0 After 用の HTML（失敗は null + warn。案は失敗にしない）
+  const afterHtml = await afterHtmlFor(deps, rt, p.runId, p.index, html, screen.tailwindConfig ?? null, beforeImages);
   const saved = await writeVariant(db, p, token, () => ({
-    status: 'checking', html, checkStatus: 'pending', check: null, errorCode: null,
+    status: 'checking', html, afterHtml, checkStatus: 'pending', check: null, errorCode: null,
     screenshot: imgOk ? { mime: imgOk.mime, bytes: imgOk.bytes.length, chunks } : null,
   }), (tx, run) => {
     if (!imgOk) return;

@@ -8,7 +8,10 @@ import { deflateSync } from 'node:zlib';
 import { parseSiteUrl } from '../ai/site/url';
 import { PRESENT_TEXT_LIMITS, type PresentAnswers, type PresentBrief, type PresentVariantIndex } from '../ai/shared/presentContract';
 import { MOCK_BEFORE_HTML, MOCK_BRIEF_BASE, MOCK_CHECK, MOCK_INSIGHTS, MOCK_OUTLINE, MOCK_TONES, mockVariantHtml, mockVisibleText } from './fixtures/mockData';
+import { parseTailwindConfig } from './afterHtml';
+import { annotateBeforeImages } from './imageInventory';
 import { injectCspMeta, PRESENT_BEFORE_CSP } from './sanitize';
+import { sanitizeStitchHtml } from './stitchHtml';
 import type { ClaudeAdapter, ClaudeResult, SiteFetcher, StitchGenerator, StitchResult } from './ports';
 
 export interface MockOptions {
@@ -34,12 +37,14 @@ export function createMockSiteFetcher(o: MockOptions = {}): SiteFetcher {
         return { ok: false, code: 'url-invalid', elapsedMs: 0 };
       }
       await wait(o, 200);
+      const before = annotateBeforeImages(injectCspMeta(mockBeforeHtmlWithImages(), PRESENT_BEFORE_CSP));
       return {
         ok: true,
         snapshot: {
           finalHost: host,
           outline: MOCK_OUTLINE,
-          beforeHtml: injectCspMeta(MOCK_BEFORE_HTML, PRESENT_BEFORE_CSP),
+          beforeHtml: before.html,
+          beforeImages: before.images,
           bytes: MOCK_BEFORE_HTML.length,
           cssFiles: 0,
           elapsedMs: Date.now() - started,
@@ -114,7 +119,8 @@ export function createMockStitch(o: MockOptions = {}): StitchGenerator {
         units: 1,
         durationMs: Date.now() - t,
         screen: {
-          html: injectCspMeta(mockVariantHtml(input.index), PRESENT_BEFORE_CSP),
+          html: sanitizeStitchHtml(mockVariantHtml(input.index)),
+          tailwindConfig: parseTailwindConfig(mockVariantHtml(input.index)),
           screenshot: { mime: 'image/png', bytes: mockScreenshotPng(input.index) },
           visibleText: mockVisibleText(input.index).slice(0, PRESENT_TEXT_LIMITS.checkVisibleChars),
         },
@@ -156,6 +162,33 @@ function chunk(type: string, data: Buffer): Buffer {
 }
 
 const hexRgb = (hex: string): [number, number, number] => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number];
+
+/** 単色の PNG（w×h。alpha なら RGBA で端を透明に。0.58.0 の mock の Before の画像） */
+export function mockSolidPng(w: number, h: number, hex: string, alpha = false): Uint8Array {
+  const [r, g, b] = hexRgb(hex);
+  const bpp = alpha ? 4 : 3;
+  const raw = Buffer.alloc((w * bpp + 1) * h);
+  for (let y = 0; y < h; y++) {
+    const row = y * (w * bpp + 1);
+    for (let x = 0; x < w; x++) raw.set(alpha ? [r, g, b, x < 8 || y < 8 ? 0 : 255] : [r, g, b], row + 1 + x * bpp);
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8;
+  ihdr[9] = alpha ? 6 : 2;
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  return new Uint8Array(Buffer.concat([sig, chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]));
+}
+
+const pngUrl = (b: Uint8Array) => 'data:image/png;base64,' + Buffer.from(b).toString('base64');
+
+/** mock の Before（架空のサイト）に合成の画像を入れたもの: header のロゴ（横長）・写真 2 枚・透過のイラスト 1 枚 */
+export function mockBeforeHtmlWithImages(): string {
+  return MOCK_BEFORE_HTML
+    .replace('<header>', '<header><img alt="ロゴ" src="' + pngUrl(mockSolidPng(360, 90, '#557a3c')) + '">')
+    .replace('<h1>園のご案内</h1>', '<h1>園のご案内</h1><img alt="園庭" src="' + pngUrl(mockSolidPng(640, 420, '#86a873')) + '"><img alt="教室" src="' + pngUrl(mockSolidPng(480, 640, '#c9b28a')) + '"><img alt="キャラクター" src="' + pngUrl(mockSolidPng(320, 320, '#f2a33a', true)) + '">');
+}
 
 /** 320×200 の RGB PNG（決定的。magic byte は sniffImageMime が image/png と判定する） */
 export function mockScreenshotPng(index: number): Uint8Array {

@@ -11,7 +11,7 @@ import {
   stalledTarget, retryFailuresFrom, STALL_GRACE_MS, STALL_TICK_MS,
 } from '../../src/features/present/live/presentLiveModel.ts';
 import { createMockPresentPort } from '../../src/features/present/live/mockPresentPort.ts';
-import { PRESENT_QUESTIONS, isPresentId, presentErrorMessage } from '../../src/shared/ai/presentContract.ts';
+import { PRESENT_AFTER_CSP, PRESENT_QUESTIONS, isPresentId, presentErrorMessage } from '../../src/shared/ai/presentContract.ts';
 import { importTsxSource } from './tsxBundle.mjs';
 
 const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
@@ -215,9 +215,12 @@ test('費用の表示（AC11）と最近のライブ提案（AC9）', () => {
   assert.deepEqual(recentRuns(runs.slice(0, 3), 100).map((r) => r.id), ['b'], '期限切れと削除中は出さない');
 });
 
-test('iframe sandbox attrs（§7・§15）: iframe は Before だけ。sandbox は空（スクリプト・same-origin・forms・popups なし）', () => {
-  assert.deepEqual(Object.keys(FRAME_SANDBOX), ['before'], 'デザイン案（Stitch）の iframe は無い');
+test('iframe sandbox attrs（§7・§15・0.58.0）: iframe は Before と After（今のサイトの画像）だけ。sandbox は空（スクリプト・same-origin・forms・popups なし）', () => {
+  assert.deepEqual(Object.keys(FRAME_SANDBOX), ['before', 'after'], 'Stitch の生 HTML の iframe は無い');
   assert.equal(FRAME_SANDBOX.before, '');
+  assert.equal(FRAME_SANDBOX.after, '', '0.58.0: After も sandbox=""');
+  assert.equal(FRAME_CSP.after, PRESENT_AFTER_CSP, 'After の CSP は契約の PRESENT_AFTER_CSP');
+  assert.equal(frameAttrs('after', '<p>x</p>', 't').sandbox, '');
   const a = frameAttrs('before', '<p>x</p>', 't');
   assert.equal(a.sandbox, '');
   assert.equal(a.referrerPolicy, 'no-referrer');
@@ -251,10 +254,12 @@ test('LiveFrame（Before）を描くと sandbox="" と srcdoc の CSP が付く�
   assert.doesNotMatch(iframes[0], /\ssrc="/, 'src で外部を開かない');
 });
 
-test('デザイン案は画像だけ（§15 決定 C）: 画面に Stitch の iframe・HTML の表示が無く、スクリーンショットは blob: URL で出して revoke する', () => {
+test('デザイン案の生 HTML は出さない（§15 決定 C）: iframe は Before と 0.58.0 の After（afterSrcDoc を通したもの）だけ。スクリーンショットは blob: URL で出して revoke する', () => {
   const steps = read('src/features/present/live/LiveSteps.tsx');
-  assert.doesNotMatch(steps, /kind="stitch"|v\?\.html|openV\?\.html/, 'デザイン案の HTML を iframe で出さない');
-  assert.equal((steps.match(/<LiveFrame\b/g) ?? []).length, 1, 'LiveFrame は Before の 1 か所だけ');
+  assert.doesNotMatch(steps, /kind="stitch"|v\?\.html|openV\?\.html/, 'デザイン案の html（Claude チェック用）を iframe で出さない');
+  assert.equal((steps.match(/<LiveFrame\b/g) ?? []).length, 2, 'LiveFrame は Before と After の 2 か所');
+  assert.match(steps, /<LiveFrame kind="after" html=\{view\.html\}/, 'After は afterSrcDoc の結果（view.html）だけ');
+  assert.match(steps, /useMemo\(\(\) => afterSrcDoc\(afterHtml, beforeHtml, parts\?\.beforeImages\)/, '表示する案だけ組み立てる');
   assert.doesNotMatch(read('src/features/present/live/LiveFrame.tsx'), /allow-scripts|'stitch'/);
   const page = read('src/features/present/live/LivePresentPage.tsx');
   assert.match(page, /URL\.createObjectURL\(blob\)/);

@@ -14,7 +14,7 @@ import {
   LIVE_STEP_LABEL, acceptBeforeImage, buildPdfInput, canCall, canGenerate, checkUrlInput, costView, hearingReady, imageBlob, initialLiveState,
   liveReducer, newRequestId, presentErrorFrom, progressRows, recentRuns, retryFailuresFrom, retryTargetFor, STALL_TICK_MS, stalledTarget, summarizeVariants, typedUrlFor,
 } from './presentLiveModel';
-import { BeforeAfterStep, ClosingStep, DesignsStep, ErrorBanner, GeneratingStep, HearingStep, IntroStep, OfflineBanner, PdfStep, UrlStep } from './LiveSteps';
+import { afterPartsOf, BeforeAfterStep, ClosingStep, DesignsStep, ErrorBanner, GeneratingStep, HearingStep, IntroStep, OfflineBanner, PdfStep, UrlStep } from './LiveSteps';
 
 const c = tokens.color;
 
@@ -318,7 +318,7 @@ export default function LivePresentPage() {
             {stageError(['variants']) && <Box sx={{ maxWidth: 1120, mx: 'auto', mb: 2 }}>{stageError(['variants'])}</Box>}
             <DesignsStep
               variants={variants} directions={run.brief?.directions ?? []} shots={shotUrls} chosen={s.chosen} summary={summary} canRetry={generatable}
-              onChoose={choose} onRetryVariants={() => retry('variants')} onCompare={toCompare}
+              onChoose={choose} onRetryVariants={() => retry('variants')} onCompare={toCompare} after={afterPartsOf(run, beforeHtml)}
             />
           </>
         )}
