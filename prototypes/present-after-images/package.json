@@ -1,0 +1,1 @@
+{ "name": "present-after-images-spike", "private": true, "type": "module", "devDependencies": { "tailwindcss": "3.4.19", "postcss": "8.5.6" } }

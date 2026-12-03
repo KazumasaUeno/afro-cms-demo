@@ -1,0 +1,3 @@
+# out/ holds customer (current-page) images and renders. Never commit.
+out/
+node_modules/
