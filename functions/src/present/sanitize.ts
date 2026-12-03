@@ -206,6 +206,8 @@ export const BEFORE_REVEAL_SELECTORS = [
   '[data-aos]', '[data-sal]', '[data-inview]', '.wow',
   '[class*="fadein" i]', '[class*="fade-in" i]', '[class*="fade_in" i]', '[class*="fadeup" i]', '[class*="fade-up" i]',
   '[class*="inview" i]', '[class*="in-view" i]', '[class*="js-fade" i]', '[class*="js-"][class*="anim" i]',
+  // 0.57.4: class に anim を含むもの全般（aigran の求人一覧の中身 .c-contentAnim が js- 無しで opacity:0 のまま残った）。読み込み中の表示は EXCLUDE で外す
+  '[class*="anim" i]',
 ] as const;
 /**
  * 演出の目印があっても見せないもの（モーダル・メニュー・ドロワー・ダイアログ・ナビ・ポップアップ・覆い）。aria-hidden は除かない（飾りの絵に付くことが多い）。
@@ -216,6 +218,8 @@ export const BEFORE_REVEAL_EXCLUDE = [
   '[class*="modal" i]', '[class*="menu" i]', '[class*="drawer" i]', '[class*="dialog" i]', '[class*="nav" i]',
   '[class*="popup" i]', '[class*="overlay" i]', '[class*="offcanvas" i]', '[class*="dropdown" i]', '[class*="tooltip" i]',
   '[id*="modal" i]', '[id*="menu" i]', '[id*="drawer" i]', '[id*="nav" i]',
+  // 読み込み中の表示（anim を含んでも出さない）
+  '[class*="loading" i]', '[class*="loader" i]', '[class*="spinner" i]', '[id*="loading" i]', '[id*="loader" i]',
 ] as const;
 
 /**

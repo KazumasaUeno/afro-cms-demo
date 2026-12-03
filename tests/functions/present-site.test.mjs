@@ -672,3 +672,10 @@ test('@import の media: 括弧の対応が取れないものは入れない（<
   assert.equal(cleanCss('@import url(https://a.example/x.css) screen and (;b{color:blue}', base, imports), 'b{color:blue}');
   assert.equal(cleanCss('@import url(https://a.example/x.css) screen and (min-width: 600px);', base, imports), '@media screen and (min-width: 600px){p{color:red}}');
 });
+
+test('0.57.4: class に anim を含むもの（aigran の .c-contentAnim）も見せる。読み込み中の表示（loading / loader / spinner）は見せない', () => {
+  assert.ok(BEFORE_REVEAL_SELECTORS.includes('[class*="anim" i]'));
+  for (const x of ['[class*="loading" i]', '[class*="loader" i]', '[class*="spinner" i]']) assert.ok(BEFORE_REVEAL_EXCLUDE.includes(x), x);
+  const rule = BEFORE_UNHIDE_CSS.split('}').find((r) => r.startsWith(':is('));
+  assert.ok(rule.includes('[class*="anim" i]') && rule.includes(':not([class*="spinner" i])'));
+});
