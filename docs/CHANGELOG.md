@@ -1069,9 +1069,10 @@
 
 - ライブ提案の「URLなしで進める」を外した（URL の段のボタンとエラー時のボタン。URL なしの提案は意味がない — 2026-12-02 ユーザー指示）。URL の段のエラー文（接続できない・時間切れ・大きすぎる）からも「URLなしで進める」の案内を外した（画面側で上書き。サーバーと契約の文言は不変）。以前の URL なしの提案を開いたときの表示（「URLなし」・PDF の代わりの文）は残す
 
-## 0.57.3 — 2026-12-02（ライブ提案の全画面表示。未デプロイ）
+## 0.57.3 — 2026-12-03（ライブ提案の全画面表示・Before を本物に近づける）
 
 - ライブ提案: 「大きく見る」を画面いっぱいの全画面表示に（幅に合わせて縦にスクロール・← → と矢印ボタンで案を切替・Esc と × で閉じる・最初のフォーカスは「閉じる」）。Before/After の各側にも「全画面」ボタン（Before は同じ表示を全画面に。After は案を前後に切替でき、選んでいる案は変えない）。ブラウザの Fullscreen API は使わない
 - functions: ライブ提案の Before（今のページ）をサーバーで自己完結の HTML に（live の CSP は緩めない。§15 決定 C）。CSS は別ホスト・`@import`（1 段）も取り込み（最大 5 → 15 本・合計 1.5 MB。取れなかった link は消す・link の media を引き継ぐ）、`<img>` は別ホストも data: に（最大 10 → 20 枚・1 枚 300 KB・合計 2 → 4 MB・ロゴ / `<header>` の中を優先・SVG は sharp で PNG にしてから）、CSS の背景は 1 枚 150 KB まで・フォントは入れない。上限を超える写真（1 枚 5 MB まで受け取る・同時に 6 枚）は sharp で幅 1200 → 800 に縮めて JPEG（透過ありは WebP）にしてから入れる（縮めても超える・壊れているなら消す）。外部の参照（src / srcset / a 以外の href / url() / @import）は残さない。JS で後から見せるページ向けに html / body / 最上位の包みと、スクロール・読み込みの演出の「出す前」（AOS・WOW・fadein / inview・js-*anim* 等）の opacity / visibility / transform を戻す上書きを最後に足す（display は変えない・モーダル / メニュー / ナビ / ドロワーは対象外）。Before 全体の上限 1.5 → 4 MB（Firestore の塊は従来どおり 900 KB ごとに複数文書）。aigran-recruit.net/jobfind-pc/ で Before が真っ白・メインの写真（909 KB）とヘッダー・キャッチが出ない、digital.go.jp/recruitment でロゴとメインの写真（3.4 MB）が出ない不具合の修正
 - functions: Before の見せる上書きに 2 つ追加。演出の目印（js-*anim* 等）がある `<header>` は class に menu / nav を含んでも戻す（aigran の header.FloatMenu が上に隠れたまま）。JS で初期化するスライダー（swiper / slick / splide / glide / flickity・id が slider で終わる・class が slider / slides）は最初の 1 枚だけ見せ、画像は入れ物の幅まで（aigran の #kv-slider の 5 枚が縦に積まれ、キャッチとキャラが約 4,000px 下へ押し出されていた）
 - functions: `startPresentRun` のメモリを 256MiB → 512MiB（Before の画像の取得・縮小の最悪の同時量が 256MiB に収まるか未計測のため。code-review Major）。スライダーの規則はライブラリ固有の入れ物と id が slider で終わるものだけ（class の slider は静的な一覧にも使われるため外した）。`@import` の media は括弧の対応が取れないものを入れない
+- 本番（2026-12-03。main 0579a4d）: functions 20 本を更新（startPresentRun 512Mi を gcloud で確認）・Hosting 版 ``（前 `db8681d59a1eab41`）。`/present`・`/login` 200・build-meta live/internal/off/off。デプロイの関門: test:functions 655/655・PRESENT_AI_MODE=on TTL 48h（params・Secret・TTL policy・法務）。本番での Before の見た目（aigran・デジタル庁）は未確認（ログインが要るため 12-07 のリハーサル前に確認）。戻し: Hosting を `db8681d59a1eab41`・functions は f94eab1 を出し直す
