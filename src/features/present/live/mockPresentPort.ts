@@ -5,10 +5,12 @@
  * 架空のサイト・架空の文言だけ（実在の会社・個人のデータを入れない。§9）
  */
 import {
+  PRESENT_AFTER_CSP,
   PRESENT_VARIANT_INDEXES,
   isPresentId,
   presentMonthKey,
   validateAnswers,
+  type PresentBeforeImage,
   type PresentErrorCode,
   type PresentUsageDoc,
   type PresentVariantDoc,
@@ -30,9 +32,33 @@ function fail(code: PresentErrorCode): never {
   throw Object.assign(new Error(code), { code: `functions/failed-precondition`, details: { code } });
 }
 
+/** 0.58.0: 見本の Before の画像（合成した PNG。架空のロゴ・写真。実在のサイトの画像ではない） */
+const MOCK_IMG = {
+  logo: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAKAAAAAoCAIAAAD2TmbPAAAAe0lEQVR42u3awQ0AEBBE0e1GiYpVDE2YbML7cZyTdxO1xmw/W7EKMGDAgAEDBgxYgAVYgAFn7h0wYAEWYAEGDBhwAtjm7gYwYMCAAQN26YBtANsAtgEMGDBgwIC9RXuLBgxYgAUYMOD/gP2LBgwYMGDAGAALsAADBvxaB1ccB1ak6xzXAAAAAElFTkSuQmCC',
+  photo1: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAeAAAAEsCAIAAACUnPcNAAAGQElEQVR42u3U100dABBEUaqjCCpxzjjiHHA2DiVsTVuHW3g/oNHoSKeAq11pjq7NAhDoyAkADDQABhqgYKCvzwIQyEADGGgADDRAw0DfmAUgkIEGMNAAGGiAhoG+OQtAIAMNYKABMNAADQN9axaAQAYawEADYKABGgb69iwAgQw0gIEGwEADNAz0nVkAAhloAAMNgIEGaBjou7MABDLQAAYaAAMN0DDQ92YBCGSgAQw0AAYaoGGg788CEMhAAxhoAAw0QMNAP5gFIJCBBjDQABhogIaBfjgLQCADDWCgATDQAA0D/WgWgEAGGsBAA2CgARoG+nQWgEAGGsBAA2CgARoG+vEsAIEMNICBBsBAAzQM9JNZAAIZaAADDYCBBmgY6KezAAQy0AAGGgADDdAw0M9mAQhkoAEMNAAGGqBhoJ/PAhDIQAMYaAAMNEDDQL+YBSCQgQYw0AAYaICGgT6bBSCQgQYw0AAYaICGgX45C0AgAw1goAEw0AANA/1qFoBABhrAQANgoAEaBvr1LACBDDSAgQbAQAM0DPSbWQACGWgAAw2AgQZoGOi3swAEMtAABhoAAw3QMNDvZgEIZKABDDQABhqgYaDfzwIQyEADGGgADDRAw0B/mAUgkIEGMNAAGGiAhoH+OAtAIAMNYKABMNAADQP9aRaAQAYawEADYKABGgb6fBaAQAYawEADYKABGgb68ywAgQw0gIEGwEADNAz0l1kAAhloAAMNgIEGaBjor7MABDLQAAYaAAMN0DDQ32YBCGSgAQw0AAYaoGGgv88CEMhAAxhoAAw0QMNA/5gFIJCBBjDQABhogIaB/jkLQCADDWCgATDQAA0D/WsWgEAGGsBAA2CgARoG+mIWgEAGGsBAA2CgARoG+vcsAIEMNICBBsBAAzQM9J9ZAAIZaAADDYCBBmgY6L+zAAQy0AAGGgADDdAw0P9mAQhkoAEMNAAGGqBhoE8uTi7V8dnxpdKvX7/+1n4DrV+/fv0G2oP169ev30Dr169fv4H2YP369es30B6sX79+A+1A+vXr12+gPVi/fv36DbR+/fr1G2gP1q9fv34D7cH69es30B6sX79+/Vc/0B6gX79+/Zn9Blq/fv36DbQH69evX7+B1q9fv34D7cH69evXb6A9WL9+/QbagfTr16/fQHuwfv369Rto/fr16zfQHqxfv379BtqD9evXb6A9WL9+/foNtAfr169fv4HWr1+/fgPtwfr169dvoPXr16/fQHuwfv369RtoD9avX7+BdiD9+vXrN9AerF+/fv0GWr9+/foNtAfr169fv4H2YP369RtoD9avX79+A+3B+vXr12+g9evXr99Ae7B+/fr1G2j9+vXrN9AerF+/fv0G2oP169dvoB1Iv379+g20B+vXr1//YQPtAfr169ef2W+g9evXr99Ae7B+/fr1G2j9+vXrN9AerF+/fv0G2oP169dvoB1Iv379+g20B+vXr1+/gdavX79+A+3B+vXr12+gPVi/fv0G2oP169ev30B7sH79+vUbaP369es30B6sX79+/QZav379+g20B+vXr1+/gfZg/fr1G2gH0q9fv34D7cH69evXb6D169ev30B7sH79+vUbaA/Wr1+/gfZg/fr16zfQHqxfv379Blq/fv36DbQH69evX7+B1q9fv34D7cH69evXb6A9WL9+/QbagfTr16/fQHuwfv369R820B6gX79+/Zn9Blq/fv36DbQH69evX7+B1q9fv34D7cH69evXb6A9WL9+/QbagfTr16/fQHuwfv369Rto/fr16zfQHqxfv379BtqD9evXb6A9WL9+/foNtAfr169fv4HWr1+/fgPtwfr169dvoPXr16/fQHuwfv369RtoD9avX7+BdiD9+vXrN9AerF+/fv0GWr9+/foNtAfr169fv4H2YP369RtoD9avX79+A+3B+vXr12+g9evXr99Ae7B+/fr1G2j9+vXrN9AerF+/fv0G2oP169dvoB1Iv379+g20B+vXr1//YQPtAfr169ef2W+g9evXr99Ae7B+/fr1G2j9+vXrN9AerF+/fv0G2oP169dvoB1Iv379+g20B+vXr1+/gdavX79+A+3B+vXr12+gPVi/fv0G2oP169ev/8r7/wOG606Z9hCiKQAAAABJRU5ErkJggg==',
+  photo2: 'data:image/png;base64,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',
+};
+
+/** Before の目録（サーバーの imageInventory と同じ形。3 は skip＝After に使わない） */
+const MOCK_BEFORE_IMAGES: PresentBeforeImage[] = [
+  { id: 0, role: 'logo', w: 160, h: 40, bytes: MOCK_IMG.logo.length },
+  { id: 1, role: 'photo', w: 480, h: 300, bytes: MOCK_IMG.photo1.length },
+  { id: 2, role: 'photo', w: 400, h: 300, bytes: MOCK_IMG.photo2.length },
+  { id: 3, role: 'skip', w: 160, h: 40, bytes: MOCK_IMG.logo.length },
+];
+
 const MOCK_BEFORE = `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>さくら歯科（架空）</title>
-<style>body{font-family:sans-serif;margin:0;color:#333;background:#f4f4f4}header{background:#2b5d8a;color:#fff;padding:12px 16px}main{padding:16px}.box{background:#fff;border:1px solid #ccc;padding:12px;margin-bottom:12px}</style></head>
-<body><header>さくら歯科クリニック（架空のサイト）</header><main><div class="box"><h1>診療のご案内</h1><p>月〜土 9:00-18:00</p></div><div class="box"><h2>お知らせ</h2><p>年末年始の休診について</p></div></main></body></html>`;
+<style>body{font-family:sans-serif;margin:0;color:#333;background:#f4f4f4}header{background:#2b5d8a;color:#fff;padding:12px 16px;display:flex;align-items:center;gap:12px}main{padding:16px}.box{background:#fff;border:1px solid #ccc;padding:12px;margin-bottom:12px}.box img{max-width:100%;height:auto;display:block}</style></head>
+<body><header><img data-pid="0" src="${MOCK_IMG.logo}" alt="さくら歯科">さくら歯科クリニック（架空のサイト）</header><main><div class="box"><h1>診療のご案内</h1><img data-pid="1" src="${MOCK_IMG.photo1}" alt="院内"><p>月〜土 9:00-18:00</p></div><div class="box"><h2>お知らせ</h2><img data-pid="2" src="${MOCK_IMG.photo2}" alt="待合室"><p>年末年始の休診について</p><img data-pid="3" src="${MOCK_IMG.logo}" alt="バナー"></div></main></body></html>`;
+
+/**
+ * 0.58.0: 見本の After の HTML（サーバーの afterHtml と同じ形: script なし・CSP meta・画像の枠は data-pimg と src="data:,"）。
+ * 3 は skip、"" は割り当てなし（どちらもプレースホルダーのまま）。案3 は afterHtml なし（0.58.0 より前の案と同じ＝スクリーンショット表示）
+ */
+const afterHtmlOf = (i: number, tone: string): string | null => (i === 2 ? null : `<!DOCTYPE html><html lang="ja"><head><meta http-equiv="Content-Security-Policy" content="${PRESENT_AFTER_CSP}"><meta charset="utf-8"><title>案${i + 1}</title>
+<style>body{margin:0;font-family:sans-serif;color:#1f2937}header{display:flex;align-items:center;gap:12px;padding:12px 24px;border-bottom:1px solid #e5e7eb}header img{height:40px;width:auto;object-fit:contain}.hero{display:grid;grid-template-columns:1fr 1fr;gap:24px;align-items:center;padding:40px 24px;background:${tone};color:#fff}.hero h1{margin:0 0 8px;font-size:28px}.hero img{width:100%;aspect-ratio:16/10;object-fit:cover;border-radius:16px;background:#e5e7eb}.cta{display:inline-block;margin-top:16px;padding:12px 20px;border-radius:999px;background:#fff;color:${tone};font-weight:700}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;padding:24px}.card{border:1px solid #e5e7eb;border-radius:12px;padding:16px}.card img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:8px;background:#e5e7eb;display:block;margin-bottom:8px}</style></head>
+<body><header><img data-pimg="0" src="data:," alt="logo"><a href="#">ご予約</a></header><section class="hero"><div><h1>やさしい歯科医療を、毎日の近くに。</h1><p>架空のデザイン案 ${i + 1}（今のサイトの画像）</p><a class="cta" href="#">Web予約</a></div><img data-pimg="1" src="data:," alt=""></section>
+<div class="grid"><div class="card"><img data-pimg="2" src="data:," alt="">診療案内</div><div class="card"><img data-pimg="1" src="data:," alt="">はじめての方へ</div><div class="card"><img data-pimg="3" src="data:," alt="">アクセス</div><div class="card"><img data-pimg="" src="data:," alt="">お知らせ</div></div></body></html>`);
 
 const variantHtml = (i: number, tone: string): string => `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>案${i + 1}</title>
 <style>body{margin:0;font-family:sans-serif;color:#1f2937}.hero{padding:40px 24px;background:${tone};color:#fff}.hero h1{margin:0 0 8px;font-size:28px}.cta{display:inline-block;margin-top:16px;padding:12px 20px;border-radius:999px;background:#fff;color:${tone};font-weight:700}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;padding:24px}.card{border:1px solid #e5e7eb;border-radius:12px;padding:16px}</style></head>
@@ -103,7 +129,7 @@ export function createMockPresentPort(opt: MockOptions = {}): PresentLivePort {
       schedule(() => {
         spend(id, 6);
         setVariant(id, {
-          ...base, status: 'ready', html: variantHtml(i, TONES[i]), checkStatus: 'ok', screenshot: { mime: 'image/png', bytes: mockShot(i).length, chunks: 1 },
+          ...base, status: 'ready', html: variantHtml(i, TONES[i]), afterHtml: afterHtmlOf(i, TONES[i]), checkStatus: 'ok', screenshot: { mime: 'image/png', bytes: mockShot(i).length, chunks: 1 },
           check: { reflects: i === 1 ? 'partial' : 'ok', concerns: i === 1 ? ['予約ボタンが画面の下の方にあります'] : [], unknownFacts: i === 2 ? ['「創業30年」は入力にありません'] : [] },
         });
         settle(id);
@@ -149,6 +175,7 @@ export function createMockPresentPort(opt: MockOptions = {}): PresentLivePort {
         id, by: uid, requestId, createdAt: t, expireAt: t + 48 * 3600_000, state: 'hearing', stage: 'analyze', gen: 0, errorCode: null, targetHost: host,
         outline: { title: 'さくら歯科クリニック（架空）', headings: ['診療のご案内', 'お知らせ'], nav: ['ホーム', '診療案内', 'アクセス'], body: '' },
         insights: null, insightsStatus: 'pending', answers: null, brief: null, spentJpy: 0, reservedJpy: 0, execToken: null, leaseUntil: null,
+        beforeImages: host ? MOCK_BEFORE_IMAGES : null,
       });
       byRequest.set(requestId, id);
       usage = { ...usage, runs: usage.runs + 1 };
