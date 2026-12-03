@@ -5,11 +5,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  afterSrcDoc, afterMode, beforeImageTable, hasAfterParts, sniffDataUrl, beforeImagesOf, afterHtmlOf, AFTER_MOBILE_WIDTH, AFTER_TEXT,
+  afterSrcDoc, afterMode, beforeImageTable, AFTER_PLACEHOLDER_IMG_SRC, AFTER_PLACEHOLDER_BG, placeholderStyleAttr, hasAfterParts, sniffDataUrl, beforeImagesOf, afterHtmlOf, AFTER_MOBILE_WIDTH, AFTER_TEXT,
 } from '../../src/features/present/live/afterImages.ts';
 import { frameAttrs } from '../../src/features/present/live/presentLiveModel.ts';
 import { createMockPresentPort } from '../../src/features/present/live/mockPresentPort.ts';
-import { PRESENT_AFTER_CSP, PRESENT_AFTER_LIMITS, PRESENT_AFTER_PLACEHOLDER_SRC } from '../../src/shared/ai/presentContract.ts';
+import { PRESENT_AFTER_CSP, PRESENT_AFTER_LIMITS, PRESENT_AFTER_PLACEHOLDER_SRC, isPresentAfterDataUrl } from '../../src/shared/ai/presentContract.ts';
 import { importTsxSource } from './tsxBundle.mjs';
 
 // 先頭のバイトが本物の形の data URL（中身はテスト用。PNG / JPEG / WebP の署名＋埋め草）
@@ -42,7 +42,7 @@ const srcs = (html) => [...html.matchAll(/<img\b[^>]*>/g)].map((m) => (/\ssrc="(
 test('AC1: data-pimg の枠に Before の画像（ID が同じもの）が入る・余った枠はプレースホルダー', () => {
   const v = afterSrcDoc(AFTER('<header><img data-pimg="0" src="data:," alt="logo"></header><img data-pimg="1" src="data:,"><img data-pimg="2" src="data:,"/><img data-pimg="5" src="data:,"><img data-pimg="" src="data:,">'), BEFORE, IMAGES);
   assert.ok(v);
-  assert.deepEqual(srcs(v.html), [LOGO, P1, P2, WEBP, PRESENT_AFTER_PLACEHOLDER_SRC]);
+  assert.deepEqual(srcs(v.html), [LOGO, P1, P2, WEBP, AFTER_PLACEHOLDER_IMG_SRC]);
   assert.equal(v.swapped, 4);
   assert.equal(v.slots, 5);
   assert.match(v.html, /<img data-pimg="2"  src="[^"]+"\/>/, '自己終了タグの形を保つ');
@@ -76,16 +76,34 @@ test('C2: data-pbg の style の実体参照を二重にしない（&quot; は &
   assert.doesNotMatch(v.html, /&amp;quot;/);
 });
 
+test('C1（受入）: プレースホルダーの枠は透明な PNG ＋ 灰色の背景（data:, は読み込みに失敗して Chrome が壊れた画像のアイコンを出す）', () => {
+  assert.notEqual(AFTER_PLACEHOLDER_IMG_SRC, PRESENT_AFTER_PLACEHOLDER_SRC);
+  assert.equal(isPresentAfterDataUrl(AFTER_PLACEHOLDER_IMG_SRC), true);
+  assert.equal(sniffDataUrl(AFTER_PLACEHOLDER_IMG_SRC), true, '先頭のバイトも PNG');
+  assert.equal(AFTER_PLACEHOLDER_BG, 'background-color:#e5e7eb');
+  const v = afterSrcDoc(AFTER(`<img data-pimg="0" src="data:," style="width:40px"><img data-pimg="9" src="data:,"><img data-pimg="" src="data:," style='font-family:&quot;X&quot;'><img data-pimg="7" style=height:3px src="data:,"/>`), BEFORE, IMAGES);
+  assert.equal(v.swapped, 1);
+  assert.equal(v.slots, 4);
+  assert.deepEqual(srcs(v.html), [LOGO, AFTER_PLACEHOLDER_IMG_SRC, AFTER_PLACEHOLDER_IMG_SRC, AFTER_PLACEHOLDER_IMG_SRC]);
+  assert.doesNotMatch(v.html, /src="data:,"/);
+  assert.ok(v.html.includes('<img data-pimg="0"  style="width:40px" src="'), '置き換えた枠の style はそのまま');
+  assert.ok(v.html.includes(`<img data-pimg="9"  src="${AFTER_PLACEHOLDER_IMG_SRC}" style="${AFTER_PLACEHOLDER_BG}">`), 'style が無ければ足す');
+  assert.ok(v.html.includes(`style='font-family:&quot;X&quot;;${AFTER_PLACEHOLDER_BG}'`), '既存の style の末尾に足す・実体参照を二重にしない（C2 と同じ）');
+  assert.ok(v.html.includes(`style="height:3px;${AFTER_PLACEHOLDER_BG}"`), '引用符なしの style は二重引用符で囲む');
+  assert.doesNotMatch(v.html, /&amp;quot;/);
+  assert.equal(placeholderStyleAttr('color:red;', '"'), `style="color:red;${AFTER_PLACEHOLDER_BG}"`);
+});
+
 test('AC8: 写真 1 枚を使うのは PRESENT_AFTER_LIMITS.photoUses 回まで（超えたらプレースホルダー）', () => {
   const v = afterSrcDoc(AFTER('<img data-pimg="1" src="data:,"><img data-pimg="1" src="data:,"><img data-pimg="1" src="data:,">'), BEFORE, IMAGES);
   assert.equal(PRESENT_AFTER_LIMITS.photoUses, 2);
-  assert.deepEqual(srcs(v.html), [P1, P1, PRESENT_AFTER_PLACEHOLDER_SRC]);
+  assert.deepEqual(srcs(v.html), [P1, P1, AFTER_PLACEHOLDER_IMG_SRC]);
   assert.equal(v.swapped, 2);
 });
 
 test('AC5（L5/S8）: skip・未登録・画素の上限超えの ID は使わない', () => {
   const v = afterSrcDoc(AFTER('<img data-pimg="3" src="data:,"><img data-pimg="4" src="data:,"><img data-pimg="7" src="data:,"><img data-pimg="9" src="data:,"><img data-pimg="01x" src="data:,">'), BEFORE, IMAGES);
-  assert.deepEqual(srcs(v.html), Array(5).fill(PRESENT_AFTER_PLACEHOLDER_SRC));
+  assert.deepEqual(srcs(v.html), Array(5).fill(AFTER_PLACEHOLDER_IMG_SRC));
   assert.equal(v.swapped, 0);
   assert.equal(v.slots, 5);
   assert.equal(beforeImageTable(BEFORE, new Set([0, 1, 2, 3, 4, 5, 9])).has(9), false, '<style> の中の文字列の <img> は拾わない');
@@ -120,7 +138,7 @@ test('AC5: 同じ ID に違う src があれば、その ID は使わない（�
 test('枠の src・srcset・sizes を消してから入れる（Stitch の外部 URL を残さない・srcset が src より優先されるのを防ぐ）', () => {
   const v = afterSrcDoc(AFTER('<img src="https://lh3.googleusercontent.com/x" srcset="https://a 1x, https://b 2x" sizes="100vw" data-pimg="0" alt="logo"><img data-pimg="" src="https://lh3.googleusercontent.com/y">'), BEFORE, IMAGES);
   assert.doesNotMatch(v.html, /googleusercontent|srcset|sizes=/);
-  assert.deepEqual(srcs(v.html), [LOGO, PRESENT_AFTER_PLACEHOLDER_SRC]);
+  assert.deepEqual(srcs(v.html), [LOGO, AFTER_PLACEHOLDER_IMG_SRC]);
   assert.match(v.html, /alt="logo"/);
 });
 
@@ -153,7 +171,7 @@ test('AC8: srcdoc の上限（PRESENT_AFTER_LIMITS.srcdocBytes）を超える分
   const before = `<img data-pid="0" src="${A}"><img data-pid="1" src="${B}">`;
   const v = afterSrcDoc(AFTER('<img data-pimg="0" src="data:,"><img data-pimg="1" src="data:,"><img data-pimg="0" src="data:,">'), before, images);
   assert.equal(v.swapped, 2);
-  assert.equal(srcs(v.html)[2], PRESENT_AFTER_PLACEHOLDER_SRC);
+  assert.equal(srcs(v.html)[2], AFTER_PLACEHOLDER_IMG_SRC);
   assert.ok(v.html.length <= PRESENT_AFTER_LIMITS.srcdocBytes);
 });
 
@@ -296,6 +314,7 @@ test('見本の通信口: run に beforeImages、案1・案2 に afterHtml（案
   assert.equal(vars[2].afterHtml, null);
   const v = afterSrcDoc(vars[0].afterHtml, before, run.beforeImages);
   assert.ok(v && v.swapped >= 3, `swapped=${v?.swapped}`);
-  assert.ok(v.html.includes(PRESENT_AFTER_PLACEHOLDER_SRC), 'skip と割り当てなしの枠はプレースホルダー');
+  assert.ok(v.html.includes(AFTER_PLACEHOLDER_IMG_SRC), 'skip と割り当てなしの枠はプレースホルダー');
+  assert.doesNotMatch(v.html, /src="data:,"/, '壊れた画像のアイコンになる印 data:, は srcdoc に残さない（受入 C1）');
   assert.doesNotMatch(vars[0].afterHtml, /<script|https?:\/\//);
 });

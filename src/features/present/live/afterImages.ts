@@ -10,7 +10,6 @@
 import {
   PRESENT_AFTER_ATTRS,
   PRESENT_AFTER_LIMITS,
-  PRESENT_AFTER_PLACEHOLDER_SRC,
   isPresentAfterDataUrl,
   isPresentBeforeImages,
   presentUsableImageIds,
@@ -206,8 +205,28 @@ export function pbgStyleAttr(raw: string | undefined, quote: '"' | "'" | '', src
 }
 
 /**
+ * 画面に出すプレースホルダーの src（1x1 の透明な PNG）。
+ * サーバーの印 PRESENT_AFTER_PLACEHOLDER_SRC（data:,）は読み込みに失敗するため、Chrome が壊れた画像のアイコンを出す（0.58.0 受入 C1）。
+ * isPresentAfterDataUrl と sniffImageMime を満たす（tests/unit/presentAfterImages.test.mjs）
+ */
+export const AFTER_PLACEHOLDER_IMG_SRC =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNgAAIAAAUAAen63NgAAAAASUVORK5CYII=';
+/** プレースホルダーの枠の背景（サーバーの CSS img[data-pimg][src="data:,"] と同じ色。src を変えるとその CSS が当たらないため style に入れる） */
+export const AFTER_PLACEHOLDER_BG = 'background-color:#e5e7eb';
+
+/**
+ * プレースホルダーの img の style の新しい属性。値は生の文字列のまま（実体参照は解かない。C2 と同じ扱い）、末尾に背景色を足す
+ */
+export function placeholderStyleAttr(raw: string | undefined, quote: '"' | "'" | ''): string {
+  const prev = (raw ?? '').trim();
+  const q = quote || '"';
+  return `style=${q}${prev}${needsSemicolon(prev) ? ';' : ''}${AFTER_PLACEHOLDER_BG}${q}`;
+}
+
+/**
  * After の HTML に Before の画像を入れる（§5-9）。
- * - `<img data-pimg="n">`: 表にあれば src を data URL に、無ければ PRESENT_AFTER_PLACEHOLDER_SRC。srcset / sizes は消す（src より優先されるため）
+ * - `<img data-pimg="n">`: 表にあれば src を data URL に、無ければ（`data-pimg=""` も）AFTER_PLACEHOLDER_IMG_SRC ＋ style に AFTER_PLACEHOLDER_BG。
+ *   srcset / sizes は消す（src より優先されるため）。afterHtml の印 data:, は srcdoc に残さない（壊れた画像のアイコンが出る）
  * - `data-pbg="n"`（CSS の背景）: 表にあれば style の印 url(data:,) だけを画像に置き換える（グラデーション等の層は残す。印が無ければ末尾に足す）。`data-pbg=""` は触らない
  * - 1 枚を使う回数は PRESENT_AFTER_LIMITS.photoUses まで、全体が srcdocBytes を超えるなら残りの枠はプレースホルダー
  * 何か欠けたら null（スクリーンショット表示）。afterHtml に `<script` があれば使わない（サーバーで消しているはず。多重の防御）
@@ -240,9 +259,14 @@ export function afterSrcDoc(afterHtml: unknown, beforeHtml: unknown, beforeImage
     const pbg = attrOf(t, PRESENT_AFTER_ATTRS.pbg);
     if (t.name === 'img' && pimg) {
       slots++;
-      const src = take(idOf(pimg.value)) ?? PRESENT_AFTER_PLACEHOLDER_SRC;
+      const site = take(idOf(pimg.value));
       for (const a of t.attrs) if (a.name === 'src' || a.name === 'srcset' || a.name === 'sizes') edits.push({ start: a.start, end: a.end, text: '' });
-      edits.push({ start: t.insertAt, end: t.insertAt, text: ` src="${src}"` });
+      edits.push({ start: t.insertAt, end: t.insertAt, text: ` src="${site ?? AFTER_PLACEHOLDER_IMG_SRC}"` });
+      if (!site) {
+        const style = attrOf(t, 'style');
+        if (style) edits.push({ start: style.start, end: style.end, text: placeholderStyleAttr(style.value, style.quote) });
+        else edits.push({ start: t.insertAt, end: t.insertAt, text: ` ${placeholderStyleAttr(undefined, '')}` });
+      }
     } else if (pbg) {
       slots++;
       const src = take(idOf(pbg.value));
