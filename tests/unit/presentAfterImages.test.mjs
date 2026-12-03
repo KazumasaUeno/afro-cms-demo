@@ -52,8 +52,28 @@ test('AC1: data-pimg の枠に Before の画像（ID が同じもの）が入る
 test('AC1: data-pbg（CSS の背景）にも入れる・既存の style は残す（12-08 は対象外だがサーバーが付けたら動く）', () => {
   const v = afterSrcDoc(AFTER('<div data-pbg="1" style="color:red;">a</div><section data-pbg="3">b</section>'), BEFORE, IMAGES);
   assert.equal(v.swapped, 1);
-  assert.match(v.html, new RegExp(`<div data-pbg="1"  style="color:red;background-image:url\\('${P1.replace(/[+/]/g, '\\$&')}'\\)">a</div>`));
+  assert.ok(v.html.includes(`<div data-pbg="1" style="color:red;background-image:url(&quot;${P1}&quot;)">a</div>`), '印が無い古い形は末尾に足す');
   assert.match(v.html, /<section data-pbg="3">b<\/section>/, 'skip の ID は何もしない');
+});
+
+test('C1: data-pbg の印 url(data:,) だけを画像に置き換える（サーバーのグラデーション・background-size 等は残す）。data-pbg="" は触らない', () => {
+  const grad = 'background-image:linear-gradient(rgba(0,0,0,.4), rgba(0,0,0,.4)), url(data:,);background-size:cover;background-position:center;background-repeat:no-repeat';
+  const empty = '<div data-pbg="" style="background-image:none;background:#e5e7eb">e</div>';
+  const v = afterSrcDoc(AFTER(`<section data-pbg="1" style="${grad}">a</section>${empty}<p data-pbg='2' style='${grad}'>c</p>`), BEFORE, IMAGES);
+  assert.equal(v.swapped, 2);
+  const kept = (src) => `background-image:linear-gradient(rgba(0,0,0,.4), rgba(0,0,0,.4)), url(&quot;${src}&quot;);background-size:cover;background-position:center;background-repeat:no-repeat`;
+  assert.ok(v.html.includes(`<section data-pbg="1" style="${kept(P1)}">a</section>`), 'グラデーションは残り、印だけが画像になる');
+  assert.ok(v.html.includes(`<p data-pbg='2' style='${kept(P2)}'>c</p>`), '一重引用符の属性もそのまま');
+  assert.ok(v.html.includes(empty), 'data-pbg="" は元のまま');
+  assert.doesNotMatch(v.html, /url\(data:,\)/, '置き換えた枠に印は残らない');
+});
+
+test('C2: data-pbg の style の実体参照を二重にしない（&quot; は &amp;quot; にならない）', () => {
+  const v = afterSrcDoc(AFTER('<div data-pbg="1" style="font-family:&quot;Example Font&quot;;background-image:url(data:,)">a</div><div data-pbg="2" style="font-family:&quot;Example Font&quot;">b</div>'), BEFORE, IMAGES);
+  assert.equal(v.swapped, 2);
+  assert.ok(v.html.includes(`style="font-family:&quot;Example Font&quot;;background-image:url(&quot;${P1}&quot;)"`), '印を置き換える形');
+  assert.ok(v.html.includes(`style="font-family:&quot;Example Font&quot;;background-image:url(&quot;${P2}&quot;)"`), '印が無い形も同じ');
+  assert.doesNotMatch(v.html, /&amp;quot;/);
 });
 
 test('AC8: 写真 1 枚を使うのは PRESENT_AFTER_LIMITS.photoUses 回まで（超えたらプレースホルダー）', () => {
@@ -241,6 +261,18 @@ test('全画面（3 案・Before/After）: After の HTML だけの案（スク�
   const html = await renderBA({ run: runOf(), variants: variantsOf(SITE_AFTER, null), shots: {} });
   assert.match(html, /aria-label="新しいデザインを全画面で見る"(?![^>]*disabled)/, 'スクショが無くても After の HTML があれば全画面を押せる');
   assert.doesNotMatch(html, new RegExp(`aria-label="${AFTER_TEXT.toggleLabel}"`), 'スクショが無ければ切り替えは出さない');
+});
+
+test('C3: After の HTML が組み立てられない案（afterSrcDoc が null）でスクリーンショットも無ければ、全画面を押せない', async () => {
+  const bad = AFTER('<script>x</script><img data-pimg="1" src="data:,">');
+  assert.equal(hasAfterParts(bad, BEFORE, IMAGES), true, '材料はそろっている');
+  assert.equal(afterSrcDoc(bad, BEFORE, IMAGES), null, 'でも組み立てられない');
+  const html = await renderBA({ run: runOf(), variants: variantsOf(bad, null), shots: {} });
+  assert.match(html, /<[^>]*aria-label="新しいデザインを全画面で見る"[^>]*>/);
+  const btn = html.match(/<[^>]*aria-label="新しいデザインを全画面で見る"[^>]*>/)[0];
+  assert.match(btn, /disabled/, '空の全画面を開かない');
+  const ok = await renderBA({ run: runOf(), variants: variantsOf(SITE_AFTER, null), shots: {} });
+  assert.doesNotMatch(ok.match(/<[^>]*aria-label="新しいデザインを全画面で見る"[^>]*>/)[0], /disabled/);
 });
 
 test('見本の通信口: run に beforeImages、案1・案2 に afterHtml（案3 は無し＝古い案と同じ）。Before と組み合わせると画像が入る', async () => {

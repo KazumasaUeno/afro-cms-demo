@@ -28,6 +28,8 @@ interface Attr {
   /** 小文字にした属性名 */
   name: string;
   value: string;
+  /** 値の引用符（引用符なし・値なしは ''） */
+  quote: '"' | "'" | '';
   /** 属性全体（名前の先頭〜値の終わり）の位置 */
   start: number;
   end: number;
@@ -88,6 +90,7 @@ function* scanTags(html: string): Generator<Tag> {
       let q = p;
       while (q < n && isSpace(html[q])) q++;
       let value = '';
+      let aQuote: Attr['quote'] = '';
       if (html[q] === '=') {
         q++;
         while (q < n && isSpace(html[q])) q++;
@@ -96,6 +99,7 @@ function* scanTags(html: string): Generator<Tag> {
           const e = html.indexOf(quote, q + 1);
           if (e < 0) return;
           value = html.slice(q + 1, e);
+          aQuote = quote;
           p = e + 1;
         } else {
           const vs = q;
@@ -104,7 +108,7 @@ function* scanTags(html: string): Generator<Tag> {
           p = q;
         }
       }
-      attrs.push({ name: aName, value, start: aStart, end: p });
+      attrs.push({ name: aName, value, quote: aQuote, start: aStart, end: p });
     }
     if (insertAt < 0) return;
     yield { name, start: lt, end: p, attrs, insertAt };
@@ -178,12 +182,33 @@ export interface AfterView {
   slots: number;
 }
 
-const escAttr = (s: string): string => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+/** サーバーが背景の画像の位置に置く印（functions/src/present/afterHtml.ts の PBG_TOKEN。グラデーション等の他の層はそのまま） */
+const PBG_PLACEHOLDER_RE = /url\(\s*data:,\s*\)/gi;
+
+/** 末尾に宣言を足すとき ; が要るか（末尾の ; が &quot; 等の実体参照の一部なら要る） */
+const needsSemicolon = (style: string): boolean => style.length > 0 && (!style.endsWith(';') || /&#?[A-Za-z0-9]+;$/.test(style));
+
+/**
+ * data-pbg の style の新しい属性。値は生の文字列（実体参照は解かない＝ &quot; 等をそのまま残す）のまま、
+ * 印 url(data:,) だけを画像に置き換える（印が無い古い形は末尾に background-image を足す）。
+ * 入れる url は &quot; で囲む（二重・一重どちらの引用符の属性でも閉じない。data URL は検査済みで引用符・& を含まない）
+ */
+export function pbgStyleAttr(raw: string | undefined, quote: '"' | "'" | '', src: string): string {
+  const url = `url(&quot;${src}&quot;)`;
+  const prev = (raw ?? '').trim();
+  PBG_PLACEHOLDER_RE.lastIndex = 0;
+  const value = PBG_PLACEHOLDER_RE.test(prev)
+    ? prev.replace(PBG_PLACEHOLDER_RE, () => url)
+    : `${prev}${needsSemicolon(prev) ? ';' : ''}background-image:${url}`;
+  // 引用符なしの値には引用符が無いので、二重引用符で囲んでよい
+  const q = quote || '"';
+  return `style=${q}${value}${q}`;
+}
 
 /**
  * After の HTML に Before の画像を入れる（§5-9）。
  * - `<img data-pimg="n">`: 表にあれば src を data URL に、無ければ PRESENT_AFTER_PLACEHOLDER_SRC。srcset / sizes は消す（src より優先されるため）
- * - `data-pbg="n"`（CSS の背景。12-08 は対象外だがサーバーが付けたら入れる）: 表にあれば style の末尾に background-image を足す
+ * - `data-pbg="n"`（CSS の背景）: 表にあれば style の印 url(data:,) だけを画像に置き換える（グラデーション等の層は残す。印が無ければ末尾に足す）。`data-pbg=""` は触らない
  * - 1 枚を使う回数は PRESENT_AFTER_LIMITS.photoUses まで、全体が srcdocBytes を超えるなら残りの枠はプレースホルダー
  * 何か欠けたら null（スクリーンショット表示）。afterHtml に `<script` があれば使わない（サーバーで消しているはず。多重の防御）
  */
@@ -223,10 +248,9 @@ export function afterSrcDoc(afterHtml: unknown, beforeHtml: unknown, beforeImage
       const src = take(idOf(pbg.value));
       if (!src) continue;
       const style = attrOf(t, 'style');
-      const prev = style ? style.value.trim().replace(/;+$/, '') : '';
-      const text = ` style="${escAttr(`${prev ? `${prev};` : ''}background-image:url('${src}')`)}"`;
-      if (style) edits.push({ start: style.start, end: style.end, text: '' });
-      edits.push({ start: t.insertAt, end: t.insertAt, text });
+      // style はその場で置き換える（他の層・background-size 等と、元の実体参照をそのまま残す）
+      if (style) edits.push({ start: style.start, end: style.end, text: pbgStyleAttr(style.value, style.quote, src) });
+      else edits.push({ start: t.insertAt, end: t.insertAt, text: ` ${pbgStyleAttr(undefined, '', src)}` });
     }
   }
   if (slots === 0) return { html: afterHtml, swapped: 0, slots: 0 };

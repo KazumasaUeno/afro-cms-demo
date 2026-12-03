@@ -274,9 +274,30 @@ function useAfterView(v: PresentVariantDoc | undefined, parts: AfterParts | unde
   return useMemo(() => afterSrcDoc(afterHtml, beforeHtml, parts?.beforeImages), [afterHtml, beforeHtml, imagesKey]);
 }
 
-/** その案を出せるか（スクリーンショットか、After の HTML の材料がある）。組み立てずに判定する */
-const canShowAfter = (v: PresentVariantDoc | undefined, shot: string | null | undefined, parts: AfterParts | undefined): boolean =>
-  !!shot || (!!v && !!parts && hasAfterParts(v.afterHtml, parts.beforeHtml, parts.beforeImages));
+/**
+ * After の HTML を実際に組み立てられる案の番号（afterSrcDoc が null でない案）。材料が欠けた・中身が検査に通らない案は入れない。
+ * 組み立てた HTML は持たずに捨てる（数 MB になりうる。表示する案は useAfterView が別に持つ）。材料が変わったときだけ数え直す
+ */
+function useAfterViewable(variants: PresentVariantDoc[], parts: AfterParts | undefined): ReadonlySet<PresentVariantIndex> {
+  const beforeHtml = parts?.beforeHtml ?? null;
+  const imagesKey = JSON.stringify(parts?.beforeImages ?? null);
+  // 案は 3 つまで（番号で固定の長さにする。文字列は値で比べられる）
+  const [h0, h1, h2] = ([0, 1, 2] as const).map((i) => variants.find((x) => x.index === i)?.afterHtml ?? null);
+  const hasParts = !!parts;
+  return useMemo(() => {
+    const out = new Set<PresentVariantIndex>();
+    if (!hasParts) return out;
+    const images = JSON.parse(imagesKey) as unknown;
+    ([h0, h1, h2] as const).forEach((h, i) => {
+      if (hasAfterParts(h, beforeHtml, images) && afterSrcDoc(h, beforeHtml, images) !== null) out.add(i as PresentVariantIndex);
+    });
+    return out;
+  }, [h0, h1, h2, beforeHtml, imagesKey, hasParts]);
+}
+
+/** その案を出せるか（スクリーンショットか、実際に組み立てられる After の HTML がある）。全画面が空にならないように、材料の有無ではなく組み立ての結果で決める */
+const canShowAfter = (i: PresentVariantIndex, shot: string | null | undefined, afterViewable: ReadonlySet<PresentVariantIndex>): boolean =>
+  !!shot || afterViewable.has(i);
 
 /** 0.58.0: 今のサイトの画像 ⇔ 元のデザイン（Stitch のスクリーンショット）の切り替え。両方あるときだけ出す */
 function AfterToggle({ mode, onChange }: { mode: AfterMode; onChange: (m: AfterMode) => void }) {
@@ -311,7 +332,8 @@ export function DesignsStep({ variants, directions, shots, chosen, summary, canR
   const openV = open === null ? undefined : variants.find((x) => x.index === open);
   const openView = useAfterView(openV, after);
   const openMode = afterMode(openView, !!openShot, pref);
-  const showable = (i: PresentVariantIndex) => canShowAfter(variants.find((x) => x.index === i), shots[i], after);
+  const afterViewable = useAfterViewable(variants, after);
+  const showable = (i: PresentVariantIndex) => canShowAfter(i, shots[i], afterViewable);
   // 全画面で前後に動けるのは出せる案（画像か After の HTML がある）だけ
   const viewable = summary.ready.filter(showable);
   const step = viewable.length > 1 ? (dir: 1 | -1) => setOpen((cur) => cycleIndex(viewable, cur, dir)) : null;
@@ -387,7 +409,8 @@ export function BeforeAfterStep({ run, beforeHtml, beforeShot, pageUrl, beforeIm
   const shot = chosen === null ? null : shots[chosen] ?? null;
   const view = useAfterView(v, after);
   const mode = afterMode(view, !!shot, pref);
-  const showable = (i: PresentVariantIndex) => canShowAfter(variants.find((x) => x.index === i), shots[i], after);
+  const afterViewable = useAfterViewable(variants, after);
+  const showable = (i: PresentVariantIndex) => canShowAfter(i, shots[i], afterViewable);
   const viewable = ready.filter(showable);
   const fullShot = typeof full === 'number' ? shots[full] ?? null : null;
   const fullV = typeof full === 'number' ? variants.find((x) => x.index === full) : undefined;
