@@ -674,8 +674,10 @@ test('@import の media: 括弧の対応が取れないものは入れない（<
 });
 
 test('0.57.4: class に anim を含むもの（aigran の .c-contentAnim）も見せる。読み込み中の表示（loading / loader / spinner）は見せない', () => {
-  assert.ok(BEFORE_REVEAL_SELECTORS.includes('[class*="anim" i]'));
+  assert.ok(!BEFORE_REVEAL_SELECTORS.includes('[class*="anim" i]'), '広い目印は強い規則に入れない');
   for (const x of ['[class*="loading" i]', '[class*="loader" i]', '[class*="spinner" i]']) assert.ok(BEFORE_REVEAL_EXCLUDE.includes(x), x);
-  const rule = BEFORE_UNHIDE_CSS.split('}').find((r) => r.startsWith(':is('));
-  assert.ok(rule.includes('[class*="anim" i]') && rule.includes(':not([class*="spinner" i])'));
+  const soft = BEFORE_UNHIDE_CSS.split('}').find((r) => r.startsWith('[class*="anim" i]'));
+  assert.ok(soft, 'anim の規則がある');
+  assert.ok(soft.includes(':not([class*="spinner" i])') && soft.includes(':not([class*="modal" i])'));
+  assert.ok(soft.endsWith('{opacity:1!important'), 'opacity だけ（transform・visibility は触らない）');
 });

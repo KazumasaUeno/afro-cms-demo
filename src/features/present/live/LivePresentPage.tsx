@@ -230,9 +230,14 @@ export default function LivePresentPage() {
       () => { setPdfBusy(false); setPdfError(true); },
     );
   };
+  // 読み込みの途中で run が替わったら、前の run の画像を新しい run に入れない（code-review Minor 2）
+  const runIdRef = useRef<string | null>(s.runId);
+  runIdRef.current = s.runId;
   const pickImage = useCallback((f: File | null) => {
     if (!f) return;
+    const forRun = runIdRef.current;
     void f.arrayBuffer().then((buf) => {
+      if (runIdRef.current !== forRun) return;
       const b = new Uint8Array(buf);
       const ok = acceptBeforeImage(b);
       // 使えない画像は、選び済みの画像を消さずに知らせるだけ
@@ -241,6 +246,10 @@ export default function LivePresentPage() {
     }, () => setBeforeImageError(true));
   }, []);
   const clearImage = () => { setBeforeImage(null); setBeforeImageError(false); };
+  // 削除・もう一度のときは、端末の中のスクリーンショットと入力した URL も消す（code-review Minor 3）
+  useEffect(() => {
+    if (s.runId === null) { setBeforeImage(null); setBeforeImageError(false); setTypedUrl(null); }
+  }, [s.runId]);
   const choose = (i: PresentVariantIndex) => dispatch({ type: 'choose', index: i });
   const toCompare = () => {
     if (s.chosen === null && summary.ready.length) choose(summary.ready[0]);

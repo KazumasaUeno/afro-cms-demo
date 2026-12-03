@@ -206,8 +206,6 @@ export const BEFORE_REVEAL_SELECTORS = [
   '[data-aos]', '[data-sal]', '[data-inview]', '.wow',
   '[class*="fadein" i]', '[class*="fade-in" i]', '[class*="fade_in" i]', '[class*="fadeup" i]', '[class*="fade-up" i]',
   '[class*="inview" i]', '[class*="in-view" i]', '[class*="js-fade" i]', '[class*="js-"][class*="anim" i]',
-  // 0.57.4: class に anim を含むもの全般（aigran の求人一覧の中身 .c-contentAnim が js- 無しで opacity:0 のまま残った）。読み込み中の表示は EXCLUDE で外す
-  '[class*="anim" i]',
 ] as const;
 /**
  * 演出の目印があっても見せないもの（モーダル・メニュー・ドロワー・ダイアログ・ナビ・ポップアップ・覆い）。aria-hidden は除かない（飾りの絵に付くことが多い）。
@@ -246,6 +244,9 @@ export const BEFORE_UNHIDE_CSS =
   `:is(${BEFORE_REVEAL_SELECTORS.join(',')})${BEFORE_REVEAL_EXCLUDE.map((x) => `:not(${x})`).join('')}{opacity:1!important;visibility:visible!important;transform:none!important}` +
   // ページの header（バナー）は、class に menu / nav 等を含んでいても演出の目印があれば戻す（aigran の header.l-header.js-mvAnimTarget2.FloatMenu）。ドロワーは header 要素ではない
   `:is(header,[role="banner"]):is(${BEFORE_REVEAL_SELECTORS.join(',')}){opacity:1!important;visibility:visible!important;transform:none!important}` +
+  // 0.57.4: class に anim を含むもの全般（aigran の求人一覧の中身 .c-contentAnim）は opacity だけ戻す。位置（transform）と visibility は触らない
+  // （中央寄せの translate・操作で出す要素を崩さない。code-review Minor 1）。EXCLUDE（モーダル・メニュー・読み込み中など）は除く
+  `[class*="anim" i]${BEFORE_REVEAL_EXCLUDE.map((x) => `:not(${x})`).join('')}{opacity:1!important}` +
   `:is(${BEFORE_SLIDER_CONTAINERS.join(',')})>:not(:first-child){display:none!important}` +
   `:is(${BEFORE_SLIDER_CONTAINERS.join(',')})>:first-child img{max-width:100%!important;height:auto!important}`;
 
