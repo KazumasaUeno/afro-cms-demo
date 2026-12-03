@@ -1077,9 +1077,10 @@
 - functions: `startPresentRun` のメモリを 256MiB → 512MiB（Before の画像の取得・縮小の最悪の同時量が 256MiB に収まるか未計測のため。code-review Major）。スライダーの規則はライブラリ固有の入れ物と id が slider で終わるものだけ（class の slider は静的な一覧にも使われるため外した）。`@import` の media は括弧の対応が取れないものを入れない
 - 本番（2026-12-03。main 0579a4d）: functions 20 本を更新（startPresentRun 512Mi を gcloud で確認）・Hosting 版 `b512b96f004c549c`（前 `db8681d59a1eab41`）。`/present`・`/login` 200・build-meta live/internal/off/off。デプロイの関門: test:functions 655/655・PRESENT_AI_MODE=on TTL 48h（params・Secret・TTL policy・法務）。本番での Before の見た目（aigran・デジタル庁）は未確認（ログインが要るため 12-07 のリハーサル前に確認）。戻し: Hosting を `db8681d59a1eab41`・functions は f94eab1 を出し直す
 
-## 0.57.4 — 2026-12-03（ライブ提案の Before をパソコン幅で表示）
+## 0.57.4 — 2026-12-03（ライブ提案の Before をパソコン幅で表示・本物を開く・スクショを使う）
 
 - ライブ提案: Before（今のページ）の欄を、パソコン幅（1280px）で描いてから欄の幅に縮小するように（`LiveFrame.tsx`）。欄の幅（約 470px）のまま描くとページのスマホ用レイアウトになり、JS で位置を決めるページ（aigran）ではキャッチとキャラの見出しが重なって崩れていた（2026-12-03 ユーザー指摘）。After（パソコン幅のスクリーンショット）と同じ幅で比べられる。全画面（欄が 1280px 以上）は等倍で欄いっぱい
 - functions: Before の見せる上書きの対象に「class に anim を含むもの」を追加（aigran の求人一覧の中身 `.c-contentAnim` がスクロールで出す作りのため、全画面でも中身が出ていなかった。2026-12-03 ユーザー指摘）。読み込み中の表示（class / id に loading・loader・spinner）は除外
 - ライブ提案: Before の手動の補いを 2 つ追加（2026-12-03 ユーザー判断: サーバーで組み直した Before は本物と完全には一致しない）。① 「本物のページを開く」（ヒアリングの「現在のページ」の見出しの右・ビフォーアフターの Before 欄・Before の全画面の見出し）。新しいタブで開く（`noopener noreferrer`）。サーバーは host だけを保存しているため、この画面で入力した http(s) の URL を使い、「最近のライブ提案」から開き直した run では出さない ② 「スクリーンショットを使う」（ビフォーアフターの Before 欄。Ctrl+V の画像貼り付けも可）。選ぶと Before の欄・全画面・ヒアリングの欄を iframe の代わりにその画像で出す（幅に合わせ縦スクロール。blob: URL は替えるとき・離れるときに revoke）。「HTML表示に戻す」で外す。PDF の Before にも同じ画像を使う。PNG/JPEG/WebP・4MB まで（先頭のバイトで確認。使えない画像は選び済みの画像を消さずに知らせる）。端末の中だけで使い、サーバーへは送らない。別の run を開くと外す（`presentLiveModel.ts` `LiveSteps.tsx` `FullView.tsx` `LivePresentPage.tsx`、テスト `tests/unit/presentBeforeManual.test.mjs`）
 - code-review の反映: class に anim を含むものは opacity だけ戻す（transform・visibility は触らない）。スクリーンショットの読み込み中に run が替わったら捨てる。削除・もう一度のときに端末の中のスクリーンショットと入力した URL も消す
+- 本番（2026-12-03。main 8182c1c）: functions 20 本・Hosting 版 `39a87e850255109d`（前 `b512b96f004c549c`）。関門 test:functions 656/656。`/present`・`/login` 200。本番で aigran を新規に始めてヒアリングの Before を確認: パソコン幅の縮小表示で重なりなし・求人一覧の中身（中途 / 新卒 / パート・現在地から探す等）表示・「本物のページを開く」ボタン表示。鳥のイラストと「＋」（Web フォント）は欠けたまま。スクショ貼り付けと Ctrl+V は本番で未確認。戻し: Hosting を `b512b96f004c549c`・functions は 0579a4d を出し直す
