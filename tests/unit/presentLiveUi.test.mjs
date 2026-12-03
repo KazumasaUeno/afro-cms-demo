@@ -370,3 +370,14 @@ test('見本の通信口: 開始（同じ requestId は同じ run）→ ヒア�
   assert.equal(run, null);
   await assert.rejects(port.remove({ runId: a.runId }), (e) => presentErrorFrom(e).code === 'not-found');
 });
+
+test('0.57.4: Before はパソコン幅（1280px）で描いて欄の幅に縮小する（狭い欄でスマホ用レイアウトにしない）', async () => {
+  const { beforeFrameScale, BEFORE_DESKTOP_WIDTH } = await importTsxSource('export { beforeFrameScale, BEFORE_DESKTOP_WIDTH } from "@/features/present/live/LiveFrame";');
+  assert.equal(BEFORE_DESKTOP_WIDTH, 1280);
+  assert.deepEqual(beforeFrameScale(640), { width: 1280, scale: 0.5 }, '狭い欄は 1280px で描いて縮小');
+  assert.deepEqual(beforeFrameScale(1600), { width: 1600, scale: 1 }, '広い欄（全画面）は等倍で欄いっぱい');
+  assert.deepEqual(beforeFrameScale(0), { width: 1280, scale: 1 }, '測る前');
+  const src = read('src/features/present/live/LiveFrame.tsx');
+  assert.match(src, /new ResizeObserver\(measure\)/);
+  assert.match(src, /transformOrigin: '0 0'/);
+});

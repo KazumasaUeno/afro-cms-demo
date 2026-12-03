@@ -1076,3 +1076,7 @@
 - functions: Before の見せる上書きに 2 つ追加。演出の目印（js-*anim* 等）がある `<header>` は class に menu / nav を含んでも戻す（aigran の header.FloatMenu が上に隠れたまま）。JS で初期化するスライダー（swiper / slick / splide / glide / flickity・id が slider で終わる・class が slider / slides）は最初の 1 枚だけ見せ、画像は入れ物の幅まで（aigran の #kv-slider の 5 枚が縦に積まれ、キャッチとキャラが約 4,000px 下へ押し出されていた）
 - functions: `startPresentRun` のメモリを 256MiB → 512MiB（Before の画像の取得・縮小の最悪の同時量が 256MiB に収まるか未計測のため。code-review Major）。スライダーの規則はライブラリ固有の入れ物と id が slider で終わるものだけ（class の slider は静的な一覧にも使われるため外した）。`@import` の media は括弧の対応が取れないものを入れない
 - 本番（2026-12-03。main 0579a4d）: functions 20 本を更新（startPresentRun 512Mi を gcloud で確認）・Hosting 版 `b512b96f004c549c`（前 `db8681d59a1eab41`）。`/present`・`/login` 200・build-meta live/internal/off/off。デプロイの関門: test:functions 655/655・PRESENT_AI_MODE=on TTL 48h（params・Secret・TTL policy・法務）。本番での Before の見た目（aigran・デジタル庁）は未確認（ログインが要るため 12-07 のリハーサル前に確認）。戻し: Hosting を `db8681d59a1eab41`・functions は f94eab1 を出し直す
+
+## 0.57.4 — 2026-12-03（ライブ提案の Before をパソコン幅で表示）
+
+- ライブ提案: Before（今のページ）の欄を、パソコン幅（1280px）で描いてから欄の幅に縮小するように（`LiveFrame.tsx`）。欄の幅（約 470px）のまま描くとページのスマホ用レイアウトになり、JS で位置を決めるページ（aigran）ではキャッチとキャラの見出しが重なって崩れていた（2026-12-03 ユーザー指摘）。After（パソコン幅のスクリーンショット）と同じ幅で比べられる。全画面（欄が 1280px 以上）は等倍で欄いっぱい
