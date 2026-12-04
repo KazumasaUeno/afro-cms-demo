@@ -18,6 +18,7 @@ import {
   PRESENT_AFTER_PLACEHOLDER_SRC,
   PRESENT_SIZE_LIMITS,
   isPresentAfterDataUrl,
+  type PresentMotionLevel,
   presentUsableImageIds,
   type PresentBeforeImage,
 } from '../ai/shared/presentContract';
@@ -373,6 +374,34 @@ const AFTER_BASE_CSS =
   '[class*="material-symbols"],[class*="material-icons"]{display:none!important}' +
   // 置き換えられていない枠（src="data:,"）は灰色の面にする（壊れた画像のアイコンを出さない。alt は "" にしてある。url() は使わない）
   'img[data-pimg][src="data:,"]{background-color:#e5e7eb;color:transparent}';
+/**
+ * 0.59.0 コード所有の動きの層（PLAN_0.59.0_RESEMBLANCE §5.4・lead r1 F1）。Stitch が動きを書かなくても After で必ず動く。
+ * - 読み込み時の段差つきの動きだけ（animation-timeline・スクロール連動は使わない。12-08 後の TODO）
+ * - すべて prefers-reduced-motion: no-preference の中。セレクタは :where() で詳細度 0（Stitch が自分で書いた動きが常に勝つ）
+ * - 透明は @keyframes の from だけ・fill-mode は backwards（遅れの間だけ from、終われば宣言の既定値＝見える）。要素の宣言に opacity を書かない
+ * - lively の遅れは 0.08 s 刻みで最大 0.4 s・長さ 0.6 s → 読み込みから 1.0 s 以内にすべて最終状態
+ * - 定数の文字列。url(・@import・バックスラッシュを含まない（テストで固定。afterCss を通さずに head へ入れるため）
+ */
+const MOTION_HERO =
+  '@keyframes pmotion-fade{from{opacity:0}}' +
+  ':where(body > header,body > main > section:first-child,body > section:first-of-type){animation:pmotion-fade .6s ease-out backwards}' +
+  ':where(a[class*="bg-"],button){transition:transform .2s ease,box-shadow .2s ease}' +
+  ':where(a[class*="bg-"]:hover,button:hover){transform:translateY(-1px)}';
+const MOTION_SECTIONS =
+  '@keyframes pmotion-up{from{opacity:0;transform:translateY(16px)}}' +
+  ':where(section){animation:pmotion-up .6s ease-out backwards}' +
+  ':where(section:nth-of-type(2)){animation-delay:.08s}' +
+  ':where(section:nth-of-type(3)){animation-delay:.16s}' +
+  ':where(section:nth-of-type(4)){animation-delay:.24s}' +
+  ':where(section:nth-of-type(5)){animation-delay:.32s}' +
+  ':where(section:nth-of-type(n+6)){animation-delay:.4s}';
+const reducedMotionOk = (css: string) => `@media (prefers-reduced-motion: no-preference){${css}}`;
+export const AFTER_MOTION_CSS: Readonly<Record<Exclude<PresentMotionLevel, 'none'>, string>> = Object.freeze({
+  subtle: reducedMotionOk(MOTION_HERO),
+  // 段差（section）を先に、hero を後に（同じ詳細度 0 なので後が勝つ → 最初の section は遅れ 0 の fade）
+  lively: reducedMotionOk(MOTION_SECTIONS + MOTION_HERO),
+});
+
 const LOGO_STYLE = 'height:40px;width:auto;max-width:220px;object-fit:contain;border-radius:0';
 const NEUTRAL_IMG_STYLE = 'background:#e5e7eb;object-fit:cover';
 const NEUTRAL_BG_STYLE = 'background-color:#e5e7eb';
@@ -442,6 +471,8 @@ export interface AfterBuildOptions {
   compileCss?: CompileCss;
   now?: () => number;
   timeoutMs?: number;
+  /** 0.59.0 コード所有の動きの層（既定 none = 付けない。PDF 等の静止画用）。task.ts は presentMotionLevel(index) を渡す */
+  motion?: PresentMotionLevel;
 }
 
 const TIMEOUT = Symbol('timeout');
@@ -615,7 +646,8 @@ export async function buildAfterHtml(
     ]).finally(() => clearTimeout(timer));
     if (raced === TIMEOUT) return done('timeout');
     if (Buffer.byteLength(raced, 'utf8') > PRESENT_AFTER_LIMITS.cssBytes) return done('css-too-large');
-    const css = [AFTER_BASE_CSS, afterCss(raced), ...styles.map((s) => afterCss(s))].join('\n');
+    const motion = opts.motion && opts.motion !== 'none' ? [AFTER_MOTION_CSS[opts.motion]] : [];
+    const css = [AFTER_BASE_CSS, ...motion, afterCss(raced), ...styles.map((s) => afterCss(s))].join('\n');
 
     // 5. CSP meta を head の最初の子に、その直後に <style>
     h = injectCspMeta(h, PRESENT_AFTER_CSP);

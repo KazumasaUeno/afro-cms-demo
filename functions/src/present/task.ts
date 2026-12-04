@@ -22,6 +22,7 @@ import {
   presentBriefTaskKey,
   presentCallKey,
   presentImageSummary,
+  presentMotionLevel,
   presentRunPath,
   presentTaskKey,
   presentVariantPath,
@@ -420,7 +421,8 @@ async function afterHtmlFor(
 ): Promise<string | null> {
   if (html === null) return null;
   try {
-    const r = await buildAfterHtml(html, config, beforeImages, rt.compileAfterCss ? { compileCss: rt.compileAfterCss } : {});
+    const motion = presentMotionLevel(index);
+    const r = await buildAfterHtml(html, config, beforeImages, rt.compileAfterCss ? { compileCss: rt.compileAfterCss, motion } : { motion });
     // 中身（HTML・alt・URL）は出さない。件数・バイト・ms・status だけ
     if (r.html === null) deps.log.warn('present.after', { event: 'present.after', status: r.status, runId, index, bytes: r.bytes, ms: r.ms });
     else deps.log.info('present.after', { event: 'present.after', status: r.status, runId, index, bytes: r.bytes, ms: r.ms, ...r.slots });
