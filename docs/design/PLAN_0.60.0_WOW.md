@@ -173,7 +173,12 @@ User Request（12-04 チャット。すべてユーザーが決定済み）:
 | ~~B1~~ | **見送り（r1 F1）** | — |
 | B2 | STC-001@1.3.0（案3 の Mood 行と色の行） | 案3 の Stitch への文が 0.59.0 に戻る（パックは keyword の性格で付く） |
 | C1 | ④ の段をなくす（model・page・steps・テスト） | ④ の段が戻る（A・B と独立） |
+| A3 | `a10fe93` マスコットを 1 画面目（hero の文字の列）へ・入りの動きを 1 回に | 案ごとのマスコットの位置が A2 の時点（section の間だけ）に戻る |
+| T | `daf04d8` 統合テスト（A＋B＋C） | テストだけ消える。**A・B・C を revert する前に最初に戻す**（統合テストが A・B・C の全部を前提にしている） |
+| F | `8d5d5aa` `fix(present): 0.60.0 review fixes`（Codex P2 ×2・CR Minor・SE Low の修正 1 回） | A3 の上の修正。A を戻すときはこれを先に戻す |
 | D | docs（CHANGELOG・PRESENT_LIVE_PLAN・本書の結果） | — |
+
+**実際のコミットの順**（統合後）: A1 `1e5c11c` → C1 `94d71a1` → A2 `28bb676` → B2 `643a976` → A3 `a10fe93` → 統合（merge）→ T `daf04d8` → D `22b7ecf` → F `8d5d5aa` → D（本節の更新）。
 
 各コミットの前に `git diff --cached --stat` で上の範囲に収まることを確かめる。
 
@@ -291,7 +296,8 @@ User Request（12-04 チャット。すべてユーザーが決定済み）:
 
 ### 12. Rollback 方法
 
-- コード: §5.5 のコミットを逆順に revert（D → C1 → B2 → A2 → A1 → C0）。**当日の速い戻し**: `AFTER_WOW_PACKS = false`（1 行）で 0.59.0 の動き＋写真の選び方に戻る（functions の再デプロイ）。④ の段だけ戻すなら C1 を revert（hosting の再デプロイ）
+- コード: §5.5 のコミットを逆順に revert（D → F → **T `daf04d8`（最初に戻すコード）** → **A3 `a10fe93`（A2 より先）** → B2 → A2 → C1 → A1 → C0）。**当日の速い戻し**: `AFTER_WOW_PACKS = false`（1 行）で 0.59.0 の動き＋写真の選び方に戻る（functions の再デプロイ）。④ の段だけ戻すなら C1 を revert（hosting の再デプロイ）
+- `AFTER_WOW_PACKS = false` にしたとき**同じコミットで反転するテスト**（パックが付く前提で書いてある）: `tests/functions/present-after-flow.test.mjs` の T-A-9（`assert.equal(AFTER_WOW_PACKS, true)` と `presentAfterBuildOptions` が `pack` を返す行）／`tests/functions/present-flow.test.mjs:328`（`<body class="pw-root pw-vN ` と `pmotion-` なし → `pmotion-` ありへ）／`tests/functions/present-integrate-060.test.mjs`（案3 の afterHtml が storybook のパック → pack なしの出力へ）。`present-after-wow.test.mjs` は `buildAfterHtml` に `pack` を直接渡すので変えない
 - データ: なし（保存する項目は増えない）
 - 設定 / 環境変数: なし
 - 想定所要時間: 定数の切り替え＋functions デプロイ 約 10 分／hosting だけ 約 5 分／前の hosting 版への rollback（Firebase の版の切り替え）約 2 分
