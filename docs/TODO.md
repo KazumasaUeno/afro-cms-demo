@@ -2,6 +2,10 @@
 
 > 未完了の作業と、既知の制限。終わったら行を消す（経緯は `docs/CHANGELOG.md`）。
 
+- [ ] **ライブ提案のスクロールに合わせた動き（`animation-timeline: view()`）は 12-08 の後**（0.59.0 は読み込み時の段差の動きだけ。`docs/design/PLAN_0.59.0_RESEMBLANCE.md` §5.4・§14・lead F1）: スクロールしないと透明のまま残る要素を作らない条件（keyframes の外に opacity 0 を置かない・`backwards`・対応しないブラウザで見える）を満たす設計とテストを付けて入れる（frontend-engineer / ai-engineer）
+- [ ] **Stitch が自分で書いた opacity 0（スクロールで出す前提の要素）をコードで検査していない**（0.59.0。コード所有の動きの層 `AFTER_MOTION_CSS` は検査済みだが、Stitch の出力の CSS の中の初期 opacity 0 は見ていない）: 今は評価 E6 の目視だけが頼り。After のサーバー処理で、keyframes の外にある `opacity: 0` を検出して記録する（直すかは別判断）か、E6 を毎回のリハーサルの手順に残す（ai-engineer / backend-engineer）
+- [ ] **12-07 リハーサルで発表に使うブラウザを確かめる**（0.59.0 の動きは CSS だけ。`prefers-reduced-motion` の設定・ブラウザの版で動きが出ない／出すぎることがある）: 当日の端末・ブラウザ・OS の「視差効果を減らす」設定で After の動きと全要素が見えることを確認する（ユーザー／qa-engineer）
+
 - [ ] **deploy の関門にライブ営業プレゼンの IAM の事前確認が無い**（2026-12-02 本番 1 回目が enqueueVariant で permission-denied）: `PRESENT_AI_MODE=on` のとき `afro-cms-ai-worker@` の `roles/cloudtasks.enqueuer`（プロジェクト）・自身への `roles/iam.serviceAccountUser`・`presentruntask` の `roles/run.invoker`（ai-worker@ と functions@）を gcloud で確かめ、無い・確認できないなら止める（fail closed・テスト付き。`scripts/deploy-firebase.mjs` checkPresentGuard。backend-engineer）。記録は RUNBOOK §11.4 の 7
 - [ ] **live のデザインスタジオで AI の結果に demo 用の AiBadge のツールチップが出る**（`src/features/design/DesignStudioView.tsx:174`。2026-12-02）: live の AI 結果に合う説明へ分ける（frontend-engineer）
 - [ ] **プレゼンの「料金プラン（近日公開）」ボタンが disabled でキーボードのフォーカスを受けない**（`src/features/present/PresentPage.tsx:528`。2026-12-02）: 読み上げ・Tab で存在が分からない。aria-disabled＋フォーカス可、または説明文に置き換える（ui-ux-designer / frontend-engineer）

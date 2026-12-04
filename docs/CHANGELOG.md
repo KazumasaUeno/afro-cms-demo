@@ -1095,3 +1095,15 @@
 - 実データでの統合確認（リポジトリの外。顧客データはコミットしない）: aigran の Stitch 出力 3 件 → サーバー ok（71〜471 ms）→ 画面で差し替え 9/9・8/8・5/5 → After の CSP の下で表示。F1 後はヘッダーのロゴが正しい
 - 本番（2026-12-03。ユーザーの GO「今日このまま出す」。main 47f6af4 = 852b06d ＋ feat/present-after-images 7fe3c2f の merge）: functions 20 本すべて更新（presentRunTask は revision `presentruntask-00006-xir`、前 `presentruntask-00005-sax`。1GiB・540s は変更なし）・Hosting 版 `18f429eed7b0a016`（前 `39a87e850255109d`）。merge 後の main で typecheck 0 件・test:unit 594 件中 593 pass / 1 fail（既存の presentSlides CRLF）/ 0 skip・関門 test:functions 679/679。`/`・`/present`・`/login` 200、新しいタブで `/present`（ログイン画面へ）console エラー 0。デプロイ後の Cloud Run の WARNING 以上 0 件。本番での AI 実行は未実施（ユーザーが行う）。PRESENT_AI_MODE は on のまま（変更なし）。監視は `present.after` の warn ログ。戻し: Hosting を `39a87e850255109d`・functions は 852b06d を出し直す
 - 未実施: 本番での実行（12-07 リハーサル）。acceptance-auditor は ACCEPT WITH CONDITIONS（`docs/reviews/2026-12-03-0.58.0-after-site-images-acceptance.md`）。U3（PDF）・U4（カード）は未実装（Should。12-06 正午までに緑でなければ対象外）
+
+## 0.59.0 — 2026-12-04（ライブ提案の 3 案を今のサイトに似せる。未リリース）
+
+- ライブ提案: Stitch の 3 案の役割をコードで固定した（2026-12-04 ユーザー決定）。**案1「面影」**は今のサイトの見た目と雰囲気をそのまま残して余白・文字の大きさ・揃えだけを整える、**案2「中間」**は色と雰囲気を残して目的に合わせて構成を組み替える、**案3「思いっきり」**は今のサイトからはっきり違う大胆な案。ヒアリングで「色を変えてよい」と答えても案1 は今の色のまま
+- 今のサイトの色（背景・文字・主色・差し色の 4 色）と書体の種類（ゴシック / 明朝 / 丸ゴシック）を、取り込んだ CSS の宣言から規則で取り出し（AI を使わない・新しい通信なし）、**案1・案2 で今の色を残す**（お客様が口で色を指定したときは案2 の主色だけをその色に）。案3 には今の色を送らない。色が取れないサイトは今までの色の指示に戻る
+- 案1 は**今のサイトの見出しの順**（最大 10 件）をそのまま残すよう Stitch に伝える
+- After の表示に、**読み込み時の CSS だけの動き**（上から順にふわっと出る。1 秒以内・動きを減らす設定では出さない）を足した。スクロールに合わせた動きは 12-08 の後
+- プロンプトの版: Stitch の指示文 **PRM-PRES-STC-001@1.2.0**・要件整理 **PRM-PRES-BRF-001@1.1.0**（directions の説明文だけ。形式・件数は変えない）
+- 外部 AI へ送るものの追加（Stitch へ）: 色の hex と書体の種類（案1・案2）、見出し最大 10 件 × 24 字（案1）。判断は `docs/design/AI_SEND_REDACTION_POLICY.md` §4 の [DECISION SE 2026-12-04]
+- 設計は `docs/design/PLAN_0.59.0_RESEMBLANCE.md`。戻すときはプロンプトを e4c230b → C4（218da88）→ C3（2a8f0fb）の順に revert。動き（C1 918d45a）と色の抽出（C2 12ed797・review 修正 3a7bf55）は単独で戻せる
+- コミット: C0 8798ad2（契約）・C1 918d45a（動き）・C2 12ed797（色の抽出）・C3 2a8f0fb（STC-001@1.2.0）・C4 218da88（BRF-001@1.1.0）・e4c230b（統合）・3a7bf55（review 修正: コメント・url の引用符・@media print / prefers-color-scheme を数えない・main を入れ物から外す・ログに抽出の状態）
+- 未実施: 本番へのデプロイ・本番での有料実行（評価 E5〜E7）・12-07 リハーサル

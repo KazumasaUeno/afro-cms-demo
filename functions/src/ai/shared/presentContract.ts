@@ -490,7 +490,9 @@ export interface PresentRunDoc {
   beforeImages?: PresentBeforeImage[] | null;
   /**
    * 0.59.0: 今のサイトの色と書体の種類（CSS の宣言から規則で取った値だけ。取れなければ null）。
-   * 0.59.0 より前の run には無い（undefined → 案1・案2 は従来の色の行）。読む側は必ず isPresentSiteStyle を通す
+   * 0.59.0 より前の run には無い（undefined）。null・undefined・primary が null のとき: 案1 = 落ち着いた固定の行（calm, neutral palette）／
+   * 案2 = 0.58.0 までの行（brandColor → Primary brand color、無ければ colorPolicy keep → calm・change → fresh）／案3 は今の色を使わないので変わらない。
+   * bg は入れ物（#container 等）の背景 → body の背景の順。@media print / prefers-color-scheme の中の色は数えない（PLAN_0.59.0 §5.2）。読む側は必ず isPresentSiteStyle を通す
    */
   siteStyle?: PresentSiteStyle | null;
 }

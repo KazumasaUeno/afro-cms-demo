@@ -95,7 +95,11 @@
 - `brief.directions[i]` は「Additional nuance (must not override the role above): …」として役割の後ろに置く（120 字で切る。今と同じ `line()`）
 - `brandColor`（お客様が口で指定した色）は**案2・案3 だけ**に効く。案1 は常に今の色 [DECISION lead-architect 2026-12-04 Plan Review r1 F2・U-2 受理]
 - d2-color で「変えてよい」（colorPolicy='change'）でも役割は変えない（案1 は今の色のまま）[DECISION lead-architect 2026-12-04 U-2 受理]
-- 抽出に失敗した（`siteStyle` が null か primary が null）・または §5.6 の色の行を切った: 案1・案2 は今の固定文（calm, neutral palette…）に戻す。案1 の構成（見出しの順）は色が無くても効く
+- 抽出に失敗した（`siteStyle` が null か primary が null）・または §5.6 の色の行を切ったときの色の行 [実装に合わせて 2026-12-04 review で訂正]:
+  - 案1: 落ち着いた固定文（`Use a calm, neutral palette with one accent color.`）。`brandColor`・colorPolicy は見ない
+  - 案2: 0.58.0 までの行（`brandColor` があれば `Primary brand color: …`、無ければ colorPolicy=keep → calm の固定文／change → `Choose a fresh palette that fits the impression.`）
+  - 案3: もともと今の色を使わないので変わらない（`brandColor` があればその色＋大胆な残り、無ければ bold, fresh palette）
+  - 案1 の構成（見出しの順）は色が無くても効く
 - **お客様の色をコードに書かない**（aigran の hex を定数・テストの期待値・fixture に入れない。fixture は合成の色）[DECISION lead-architect r1 F5]
 
 #### 5.2 色と書体の抽出（`siteStyle.ts`。規則だけ・LLM を使わない）
@@ -109,11 +113,12 @@ LLM 以外で決まる（CSS の宣言を数えるだけ）ので規則で行う
 5. 値の正規化: `#rgb` / `#rrggbb` / `#rrggbbaa`（α ≥ 0.5）/ `rgb()` / `rgba()` / `hsl()` / `hsla()`（α ≥ 0.5）→ **大文字の `#RRGGBB`**。`rgb`/`hsl` の数の正規表現は量指定子に上限を付ける（例 `\d{1,3}(?:\.\d{1,4})?%?`・空白 `\s{0,4}`）[SE C2]。`var()`・`currentColor`・名前色（`white`・`black` 以外）は数えない
 6. 重み: セレクタに `body` / `html` / `:root` → 3、`header` / `nav` / `.btn` / `button` / `.cta` / `h1` / `h2` / `a` → 2、それ以外 1
 7. 決め方:
-   - `bg` = `body`/`html` の背景（無ければ `#FFFFFF`）。`text` = `body`/`html` の `color`（無ければ明度の低い無彩色で最多）
+   - `bg` = ページ全体を覆う入れ物（`#container` / `#wrapper` / `#wrap` / `#page` / `#app` / `#root`。`div#…`・`body > #…` も可。項目がちょうどこれのときだけ）の背景 → 無ければ `body`/`html` の背景 → 無ければ `#FFFFFF`。入れ物を body より優先するのは、aigran のように body が灰色で `#container` がクリームを塗って見えているサイトがあるため。`main` / `#main` は本文の枠でページ全体ではないので含めない [0.59.0 review]。`text` = `body`/`html` の `color`（無ければ明度の低い無彩色で最多）
    - `primary` = 彩度 ≥ 0.25 かつ明度 0.15〜0.85 の色（HSL）で重みの合計が最大のもの
    - `accent` = 同じ条件で、primary と色相が 30° 以上離れた次点（無ければ null）
 8. 書体: `font-family` の先頭の名前から **`fontKind` だけ**を決める（総称 serif / 名前に `Mincho` / `明朝` / `Serif` → serif、`Rounded` / `丸ゴ` / `Maru` → rounded、他 → sans）。**書体名は持たない・送らない**（許可リストも作らない）[DECISION lead-architect r1 F4。security の「fontName 可」より優先]
-9. 例外は null（`snapshotSite` は例外を投げない方針のまま）。結果は**値だけ**（セレクタ・URL・CSS の断片は持たない）。返す前に `isPresentSiteStyle` を通す
+9. 数えないもの [0.59.0 review]: コメント（`/* … */`。セレクタと宣言から外す＝コメントの前置きで body を見失わず、コメントの中の色も数えない）／`url(` の引用符の中の `)`（対応する `)` まで読み飛ばす）／**`@media` の条件に `print` か `prefers-color-scheme`（値は問わない）を含むブロックの中の色**（印刷用・ダークモード用の色は画面の今の色ではない。入れ子にも効く。書体は数える。`min-width` 等ほかの `@media` の中は数える）。色の種類は 5,000 まで（上限の後に初めて出た色は数えない。既に数えた色の重みは足す）
+10. 例外は null（`snapshotSite` は例外を投げない方針のまま）。結果は**値だけ**（セレクタ・URL・CSS の断片は持たない）。返す前に `isPresentSiteStyle` を通す
 
 #### 5.3 PRM-PRES-STC-001@1.2.0 の組み立て
 
@@ -167,6 +172,8 @@ LLM 以外で決まる（CSS の宣言を数えるだけ）ので規則で行う
 | C4 | **BRF-001@1.1.0**（directions の説明文） | B | 1.0.0 に戻る。役割は C3 で保証される |
 | C5 | （条件つき）**色の行を切る**: `STC_SITE_COLORS = false`・STC-001@1.2.1。§11.2-1 の手元確認で aigran の primary が見た目と違ったときだけ作る。役割・構成・動きは残す | B | 色の行が戻る |
 | C6 | docs（AI_SEND_REDACTION_POLICY §4 の [DECISION SE]・CHANGELOG・TODO（view() は 12-08 後）・レジストリの評価欄） | 統合 | — |
+
+**revert の順** [2026-12-04 統合後]: 統合のテストコミット（`e4c230b`）が C3・C4 のテストを持つので、プロンプトを戻すときは **`e4c230b` → C4 → C3** の順に revert する。C1・C2 はそれぞれ単独で revert できる（C2 を戻すときは、その後の review 修正コミット `fix(present): 0.59.0 review fixes (siteStyle parsing)`（3a7bf55）を先に戻す）。
 
 **切りの規則** [DECISION lead r1 F5]: 手元確認（§11.2-1）で aigran の primary が見た目の主色と違ったら、**色の行だけを外して**（C5）役割＋構成＋動きで出す。抽出の規則をお客様に合わせて書き換えたり、お客様の色をコードに書いたりしない。
 
@@ -367,3 +374,12 @@ LLM 以外で決まる（CSS の宣言を数えるだけ）ので規則で行う
 | SE（動きの層） | `AFTER_MOTION_CSS` に `url(`・`@import`・`\` が無い | §5.4 | AC-8 |
 | SE（方針の記録） | [DECISION SE] 色と書体の種類は CSS の宣言から取った値で画像ではない → `AI_SEND_REDACTION_POLICY.md` §4 | §10・§5.6 C6 | 統合時の docs の差分で確認 |
 | coordinator（分け方） | U0 のあと書き込み範囲の重ならない 2 ユニット | §5.7 | 統合時に `git diff --stat` で各ユニットが自分のファイルだけを触ったことを確認 |
+| review（Codex P2・code-review Major） | コメントの中の色を数える／コメントの前置きで body を見失う | §5.2-9 | コメントの fixture 5 件 |
+| review（Codex P2・SE #3） | `url("x)…")` の引用符の中の `)` で url を閉じる | §5.2-4・§5.2-9 | `url("x);color:#FF0000;/*")` で赤を数えない |
+| review（SE #2） | 閉じない文字列の走査で改行を毎回 indexOf | 実装のみ | 敵対 fixture（unclosed-string）が締め切りの内 |
+| review（code-review Major） | `@media print` / `prefers-color-scheme` の色を今の色として数える | §5.2-9 | ダークモードの fixture・print の `#wrapper` の fixture |
+| review（code-review Major） | 抽出の状態（partial 等）がログに出ない | §5.7（site.ts は `extractSiteStyleWithStatus`） | present.site ログの `siteStyleStatus`（ok / partial / empty / error / none。色は出さない） |
+| review | 入れ物の背景に `main` / `#main` を含めていた | §5.2-7 | `main` / `#main` は bg にしない・`#container` 等は bg |
+| review | 色の種類の上限 5,000 の挙動が未検査 | §5.2-9 | 上限のテスト（上限の後に初めて出た色は数えない） |
+| review | 案2 の siteStyle なしの行を colorPolicy ごとに検査していない | §5.1 | brand / keep / change を別々に検査 |
+| review（見送り） | `isPresentSiteStyle` の前の hex の再検査は重複（SE が多層防御として残す）／`$` が `\n` の前で一致する（JS では一致しない。`/^#[0-9A-F]{6}$/.test('#123456\n') === false` を確認） | — | 変更なし |
