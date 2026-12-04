@@ -15,6 +15,7 @@ import {
   PRESENT_IMAGE_ROLES, PRESENT_AFTER_ATTRS, PRESENT_AFTER_PLACEHOLDER_SRC, PRESENT_AFTER_CSP, PRESENT_AFTER_LIMITS, PRESENT_AFTER_CONFIG_KEY_RE,
   isPresentAfterDataUrl, isPresentBeforeImages, presentUsableImageIds, presentImageSummary,
   PRESENT_VARIANT_ROLES, presentVariantRole, presentMotionLevel, PRESENT_FONT_KINDS, PRESENT_SITE_STYLE_HEX_RE, PRESENT_SITE_STYLE_LIMITS, isPresentSiteStyle,
+  PRESENT_PERSONAS, isPresentPersona, PRESENT_PERSONA_KEYWORDS, choosePresentPersona, PRESENT_PERSONA_PACK, PRESENT_AFTER_PACK_KEYS, presentAfterPackKey, presentMascotPick,
 } from '../../src/shared/ai/presentContract.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -301,4 +302,80 @@ test('0.59.0 isPresentSiteStyle: exact keys, uppercase hex or null, fixed fontKi
     { ...ok, primary: 0xffffff },
   ];
   for (const b of bad) assert.equal(isPresentSiteStyle(b), false, JSON.stringify(b));
+});
+
+// ---------------------------------------------------------------------------
+// 0.60.0 U0 演出パックの契約（PLAN_0.60.0_WOW §5.1・§11.1 T-U0-1〜4）
+// ---------------------------------------------------------------------------
+
+const brief = (o) => ({ impressions: [], audience: '', goal: '', summary: '', ...o });
+
+test('T-U0-1: choosePresentPersona は brief の語だけで決める（決定的）', () => {
+  assert.deepEqual([...PRESENT_PERSONAS], ['dynamic', 'storybook', 'natural', 'luxe']);
+  for (const p of PRESENT_PERSONAS) assert.ok(PRESENT_PERSONA_KEYWORDS[p].length > 0, p);
+  const cases = [
+    [brief({ impressions: ['信頼', 'あたたかい'], audience: '保育士を目指す人', goal: '求人への応募を増やす' }), 'storybook', 'keywords'],
+    [brief({ impressions: ['清潔', '安心'], audience: '地域の患者', goal: '予約' }), 'natural', 'keywords'],
+    [brief({ impressions: ['上質', '洗練'], audience: '旅行者', goal: '予約' }), 'luxe', 'keywords'],
+    [brief({ impressions: ['挑戦', 'スピード'], audience: 'エンジニア', goal: '応募' }), 'dynamic', 'keywords'],
+    [brief({ impressions: ['わかりやすい'] }), 'natural', 'default'],
+    [null, 'natural', 'default'],
+    [undefined, 'natural', 'default'],
+    [{ impressions: 'not-array', audience: 1, goal: null, summary: undefined }, 'natural', 'default'],
+  ];
+  for (const [b, persona, source] of cases) {
+    const r = choosePresentPersona(b);
+    assert.equal(r.persona, persona, JSON.stringify(b));
+    assert.equal(r.source, source, JSON.stringify(b));
+    assert.deepEqual(choosePresentPersona(b), r, '同じ入力 → 同じ答え');
+  }
+  // personality の項目があっても見ない（r1 F1。BRF に聞かない）
+  assert.equal(choosePresentPersona({ ...brief({ impressions: ['元気'] }), personality: 'luxe' }).persona, 'dynamic');
+  // 同点は natural > storybook > luxe > dynamic
+  assert.equal(choosePresentPersona(brief({ impressions: ['元気', '安心'] })).persona, 'natural');
+  assert.equal(choosePresentPersona(brief({ impressions: ['元気', '家族'] })).persona, 'storybook');
+  // impressions は重み 2
+  assert.equal(choosePresentPersona(brief({ impressions: ['元気'], audience: '家族' })).persona, 'dynamic');
+  assert.equal(isPresentPersona('luxe'), true);
+  assert.equal(isPresentPersona('LUXE'), false);
+  assert.equal(isPresentPersona(null), false);
+});
+
+test('T-U0-2: presentMascotPick は使えるイラストの面積最大（2 番目は飾り）', () => {
+  const img = (id, role, w, h) => ({ id, role, w, h, bytes: 1000 });
+  assert.deepEqual(presentMascotPick(null), { mascotId: null, decoId: null });
+  assert.deepEqual(presentMascotPick([img(0, 'logo', 300, 80), img(1, 'photo', 1200, 800)]), { mascotId: null, decoId: null });
+  assert.deepEqual(presentMascotPick([img(3, 'illustration', 200, 200)]), { mascotId: 3, decoId: null });
+  // aigran と同じ形（1: 765x665・13: 438x324）
+  assert.deepEqual(presentMascotPick([img(0, 'logo', 695, 208), img(13, 'illustration', 438, 324), img(1, 'illustration', 765, 665), img(3, 'photo', 1200, 1013)]), { mascotId: 1, decoId: 13 });
+  // skip・寸法 0 は使わない
+  assert.deepEqual(presentMascotPick([img(5, 'skip', 900, 900), img(6, 'illustration', 0, 100), img(7, 'illustration', 100, 100)]), { mascotId: 7, decoId: null });
+  // 同面積は id の小さい方
+  assert.deepEqual(presentMascotPick([img(9, 'illustration', 100, 200), img(4, 'illustration', 200, 100)]), { mascotId: 4, decoId: 9 });
+});
+
+test('T-U0-3: presentAfterPackKey と luxe → natural', () => {
+  assert.equal(PRESENT_PERSONA_PACK.luxe, 'natural');
+  assert.equal(presentAfterPackKey(0, 'dynamic'), 'v1');
+  assert.equal(presentAfterPackKey(1, 'storybook'), 'v2');
+  assert.equal(presentAfterPackKey(2, 'dynamic'), 'v3-dynamic');
+  assert.equal(presentAfterPackKey(2, 'storybook'), 'v3-storybook');
+  assert.equal(presentAfterPackKey(2, 'natural'), 'v3-natural');
+  assert.equal(presentAfterPackKey(2, 'luxe'), 'v3-natural');
+  for (const i of [0, 1, 2]) for (const p of PRESENT_PERSONAS) assert.ok(PRESENT_AFTER_PACK_KEYS.includes(presentAfterPackKey(i, p)));
+});
+
+test('T-U0-4（r1 F4）: 合成の S1 brief（あたたかい・保育の求人）は dynamic にならない（期待 storybook）', () => {
+  const s1 = {
+    summary: '保育園の求人ページを、あたたかく親しみのある雰囲気で作り直し、保育士の応募を増やす',
+    goal: '保育士の求人への応募を増やす',
+    audience: '保育士を目指す人・経験のある保育士',
+    mustKeep: ['募集要項', '園の紹介'],
+    impressions: ['あたたかい', '信頼', '楽しい'],
+    colorPolicy: 'keep', brandColor: null, imagery: 'photo', density: 'rich', device: 'both',
+    sections: ['ヒーロー', '園の紹介', '募集要項', '応募'], directions: ['a', 'b', 'c'],
+  };
+  const r = choosePresentPersona(s1);
+  assert.notEqual(r.persona, 'dynamic');
+  assert.equal(r.persona, 'storybook');
 });

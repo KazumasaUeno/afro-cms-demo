@@ -709,6 +709,75 @@ export function isPresentSiteStyle(v: unknown): v is PresentSiteStyle {
 }
 
 // ---------------------------------------------------------------------------
+// 0.60.0 After の演出パック（docs/design/PLAN_0.60.0_WOW.md §5.1）。案3 の性格・パックの鍵・マスコット
+// 性格は保存しない・BRF に聞かない（r1 F1）。brief の語から毎回 choosePresentPersona で決める（決定的）
+// ---------------------------------------------------------------------------
+
+/** 案3 の性格（Stitch の Mood 行と After のパックの両方がこの答えを使う） */
+export const PRESENT_PERSONAS = ['dynamic', 'storybook', 'natural', 'luxe'] as const;
+export type PresentPersona = (typeof PRESENT_PERSONAS)[number];
+export const isPresentPersona = (v: unknown): v is PresentPersona => (PRESENT_PERSONAS as readonly unknown[]).includes(v);
+
+/** 語 → 性格（impressions は重み 2、audience・goal・summary は 1。部分一致） */
+export const PRESENT_PERSONA_KEYWORDS: Readonly<Record<PresentPersona, readonly string[]>> = Object.freeze({
+  storybook: ['あたたか', '温か', 'やさし', '優し', '親しみ', 'かわい', '可愛', 'ほっと', '楽し', '遊び', '子ども', '子供', 'こども', '保育', '幼稚園', '絵本', 'キッズ', 'ファミリー', '家族'],
+  natural: ['自然', 'ナチュラル', 'さわやか', '爽やか', '清潔', '透明感', '健康', '安心', '信頼', '誠実', 'シンプル', 'オーガニック', '緑', '医療', '介護', '福祉'],
+  luxe: ['高級', '上質', '洗練', 'エレガント', 'プレミアム', '格式', '品格', '本格', 'ラグジュアリー', 'ブランド', 'ホテル', 'ブライダル'],
+  dynamic: ['元気', '活気', 'エネルギッシュ', '挑戦', 'スピード', '革新', 'スポーツ', '勢い', '大胆', '情熱', 'ワクワク', '最先端', 'IT', 'ベンチャー'],
+});
+
+/** 同点のときの順（迷ったら控えめな方へ） */
+const PERSONA_TIE_ORDER: readonly PresentPersona[] = ['natural', 'storybook', 'luxe', 'dynamic'];
+
+export interface PresentPersonaChoice {
+  persona: PresentPersona;
+  /** keywords = 語で決まった／default = 語が無く natural */
+  source: 'keywords' | 'default';
+  score: Record<PresentPersona, number>;
+}
+
+/** brief の語から案3 の性格を決める（純粋関数・決定的）。語が無ければ natural */
+export function choosePresentPersona(brief: Pick<PresentBrief, 'impressions' | 'audience' | 'goal' | 'summary'> | null | undefined): PresentPersonaChoice {
+  const score: Record<PresentPersona, number> = { dynamic: 0, storybook: 0, natural: 0, luxe: 0 };
+  const scan = (text: unknown, w: number) => {
+    if (typeof text !== 'string') return;
+    for (const p of PRESENT_PERSONAS) for (const k of PRESENT_PERSONA_KEYWORDS[p]) if (text.includes(k)) score[p] += w;
+  };
+  const impressions: unknown = brief?.impressions;
+  if (Array.isArray(impressions)) for (const i of impressions) scan(i, 2);
+  scan(brief?.audience, 1);
+  scan(brief?.goal, 1);
+  scan(brief?.summary, 1);
+  const best = PERSONA_TIE_ORDER.reduce((a, b) => (score[b] > score[a] ? b : a));
+  return score[best] > 0 ? { persona: best, source: 'keywords', score } : { persona: 'natural', source: 'default', score };
+}
+
+/** 性格 → After のパック（luxe のパックは 12-08 には作らない → natural。§5.1 DECISION） */
+export const PRESENT_PERSONA_PACK: Readonly<Record<PresentPersona, 'dynamic' | 'storybook' | 'natural'>> = Object.freeze({
+  dynamic: 'dynamic',
+  storybook: 'storybook',
+  natural: 'natural',
+  luxe: 'natural',
+});
+
+export const PRESENT_AFTER_PACK_KEYS = ['v1', 'v2', 'v3-dynamic', 'v3-storybook', 'v3-natural'] as const;
+export type PresentAfterPackKey = (typeof PRESENT_AFTER_PACK_KEYS)[number];
+
+/** 案の番号と性格 → パックの鍵（案1 = 上品・案2 = ポップ・案3 = 性格） */
+export function presentAfterPackKey(index: PresentVariantIndex, persona: PresentPersona): PresentAfterPackKey {
+  if (index === 0) return 'v1';
+  if (index === 1) return 'v2';
+  return `v3-${PRESENT_PERSONA_PACK[persona]}`;
+}
+
+/** マスコット = 使えるイラストのうち面積最大、飾り = 2 番目（同面積は id の小さい方）。photoPicker と飾りの両方が使う */
+export function presentMascotPick(images: readonly PresentBeforeImage[] | null | undefined): { mascotId: number | null; decoId: number | null } {
+  const usable = presentUsableImageIds(images);
+  const ill = (images ?? []).filter((i) => usable.has(i.id) && i.role === 'illustration').sort((a, b) => b.w * b.h - a.w * a.h || a.id - b.id);
+  return { mascotId: ill[0]?.id ?? null, decoId: ill[1]?.id ?? null };
+}
+
+// ---------------------------------------------------------------------------
 // callable の入出力（§3・§8 U5）。エラーは HttpsError の details に { code: PresentErrorCode, cost? }
 // ---------------------------------------------------------------------------
 
