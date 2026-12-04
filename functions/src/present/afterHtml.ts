@@ -658,7 +658,7 @@ export async function buildAfterHtml(
 
     // 3b. 0.60.0 演出パックの飾り（大きさの上限・unsafeAfterHtml は飾りを含めて検査される）
     if (pack) {
-      const d = decorateAfterHtml(h, images, pack, PRESENT_AFTER_LIMITS.photoUses);
+      const d = decorateAfterHtml(h, images, pack, PRESENT_AFTER_LIMITS.photoUses, config);
       h = d.html;
       packInfo = { key: d.stats.key, mascotSlots: d.stats.mascotSlots };
     }

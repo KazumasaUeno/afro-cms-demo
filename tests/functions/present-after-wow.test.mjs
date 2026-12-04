@@ -367,7 +367,7 @@ test('Codex P2: 濃い地＋白い文字の section（bg-primary text-white）�
   }
   const { html } = decorateAfterHtml(`<main><section><h1>A</h1></section><section class="bg-slate-800"><h2>x</h2></section><section class="dark:bg-gray-900 bg-white"><h2>y</h2></section></main>`, [], { index: 2, persona: 'natural' });
   assert.match(html, /class="pw-sec pw-keep bg-slate-800"/);
-  assert.match(html, /class="pw-sec pw-keep dark:bg-gray-900 bg-white"/, '自分の地（bg-white）がある section も塗らない（lead r2 の規則 (a)）');
+  assert.match(html, /class="pw-sec dark:bg-gray-900 bg-white"/, '明るい地（bg-white）は塗る（lead r3: 輝度で決める）');
   assert.match(decorateAfterHtml('<main><section><h1>A</h1></section><section class="dark:bg-gray-900 py-8"><h2>y</h2></section></main>', [], { index: 2, persona: 'natural' }).html,
     /class="pw-sec dark:bg-gray-900 py-8"/, 'dark: の変化形だけでは keep にしない');
 });
@@ -391,6 +391,13 @@ test('Codex P2 r2: 作者の地と文字の組（カード・inline style・明�
   // Codex r3: rgb() の百分率の白い文字（bg-black の section の中のカード）
   const pct = deco('<section class="bg-black"><div class="grid"><div style="color:rgb(100% 100% 100%)">白</div></div></section>');
   assert.match(pct, /<div style="color:rgb\(100% 100% 100%\)" class="pw-keep">白/);
+  // lead r3: 設定で明るいと分かる地（bg-surface）は塗る・設定に無い色の語は塗らない（安全側）
+  const cfg = CONFIGS[1];
+  const light = decorateAfterHtml('<main><section><h1>A</h1></section><section class="py-8 bg-surface"><div class="grid"><div class="bg-surface p-4 text-on-surface">c</div></div></section></main>', [], pack, 2, cfg).html;
+  assert.match(light, /<section class="pw-sec py-8 bg-surface">/, 'bg-surface（#fffaf3）の section は塗る');
+  assert.match(light, /<div class="bg-surface p-4 text-on-surface">c/, '明るい地のカードも塗る');
+  assert.match(decorateAfterHtml('<main><section><h1>A</h1></section><section class="bg-surface"><h2>x</h2></section></main>', [], pack).html, /class="pw-sec pw-keep bg-surface"/, '設定が無ければ色を読めない → 塗らない');
+  assert.match(decorateAfterHtml('<main><section><h1>A</h1></section><section class="bg-primary/10"><h2>x</h2></section></main>', [], pack, 2, cfg).html, /class="pw-sec bg-primary\/10"/, '薄い重ね（/10）は明るい');
   // inline の暗い文字・透明の地は塗る
   const dark = deco('<section style="color:#222;background:transparent"><div class="grid"><div>x</div></div></section>');
   assert.match(dark, /<section style="color:#222;background:transparent" class="pw-sec">/);

@@ -426,8 +426,11 @@ const addClass = (tag: string, cls: string): string => {
  */
 /** 色でない bg-* の道具（大きさ・位置・繰り返し・透明・不透明度） */
 const BG_NOT_COLOR_RE = /^bg-(?:transparent|none|auto|cover|contain|center|top|bottom|left|right|left-top|left-bottom|right-top|right-bottom|no-repeat|repeat(?:-[xy]|-round|-space)?|fixed|local|scroll|clip-[\w-]+|origin-[\w-]+|blend-[\w-]+|opacity-[\w-]+)$/i;
-const LIGHT_TEXT_RE = /^text-(?:white|on-(?:primary|secondary|tertiary|error)|inverse-[\w-]+|surface(?:-[\w-]+)?|background|[a-z]+-(?:50|100|200))(?:\/\d+)?$/i;
+/** 明るい文字の役割の語（設定に無くても明るいと決める） */
+const LIGHT_TEXT_RE = /^text-(?:white|on-(?:primary|secondary|tertiary|error)|inverse-[\w-]+)(?:\/\d+)?$/i;
 const baseTokens = (cls: string): string[] => cls.split(/\s+/).filter((t) => t !== '' && !t.includes(':'));
+const LIGHT_BG = 0.6;
+const LIGHT_TEXT = 0.5;
 
 /** inline style の 1 つの宣言の値（最後の宣言が勝つ） */
 function styleDecl(style: string, prop: string): string | null {
@@ -438,46 +441,98 @@ function styleDecl(style: string, prop: string): string | null {
   }
   return v;
 }
-/** 明るい色か（#hex・rgb()・white。読めない色は明るい側に倒す＝塗らない） */
-function lightColor(v: string): boolean {
+/** 色の文字列 → [r,g,b]（0〜255）。読めなければ null（#hex・rgb()/rgba() の数値と百分率・white・black） */
+function parseColor(v: string): number[] | null {
   const s = v.replace(/!important/i, '').trim().toLowerCase();
-  if (s === '' || s === 'inherit' || s === 'currentcolor' || s === 'initial' || s === 'unset') return false;
-  let rgb: number[] | null = null;
+  if (s === 'white') return [255, 255, 255];
+  if (s === 'black') return [0, 0, 0];
   const hex = /^#([0-9a-f]{3,8})$/.exec(s);
   if (hex) {
     const x = hex[1].length <= 4 ? [...hex[1].slice(0, 3)].map((c) => c + c) : [hex[1].slice(0, 2), hex[1].slice(2, 4), hex[1].slice(4, 6)];
-    rgb = x.map((p) => parseInt(p, 16));
-  } else if (/^rgba?\(/.test(s)) rgb = (s.match(/[\d.]+%?/g) ?? []).slice(0, 3).map((p) => (p.endsWith('%') ? (parseFloat(p) * 255) / 100 : Number(p)));
-  else if (s === 'black') return false;
-  if (!rgb || rgb.length < 3 || rgb.some((n) => Number.isNaN(n))) return true;
-  return (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255 > 0.6;
+    return x.map((p) => parseInt(p, 16));
+  }
+  if (/^rgba?\(/.test(s)) {
+    const rgb = (s.match(/[\d.]+%?/g) ?? []).slice(0, 3).map((p) => (p.endsWith('%') ? (parseFloat(p) * 255) / 100 : Number(p)));
+    return rgb.length === 3 && rgb.every((n) => !Number.isNaN(n)) ? rgb : null;
+  }
+  return null;
+}
+/** 相対輝度（WCAG） */
+const luminance = (rgb: readonly number[]): number =>
+  rgb.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+/** 不透明度（/30 等）は白の上に重ねた色で見る */
+const overWhite = (rgb: readonly number[], alpha: number): number[] => rgb.map((v) => v * alpha + 255 * (1 - alpha));
+
+/** 色の名前 → #hex（検査済みの tailwind.config の色・white / black・Tailwind の既定の 50〜200 は明るい・600〜950 は暗い） */
+export type ColorMap = ReadonlyMap<string, number[]>;
+export function configColorMap(config: ColorSource | null | undefined): ColorMap {
+  const map = new Map<string, number[]>([['white', [255, 255, 255]], ['black', [0, 0, 0]]]);
+  const ext = config?.extend;
+  const colors = ext && typeof ext === 'object' ? (ext as Record<string, unknown>).colors : undefined;
+  const walk = (o: unknown, prefix: string) => {
+    if (!o || typeof o !== 'object') return;
+    for (const [k, v] of Object.entries(o as Record<string, unknown>)) {
+      const name = k === 'DEFAULT' ? prefix : prefix ? `${prefix}-${k}` : k;
+      if (typeof v === 'string') { const c = parseColor(v); if (c && name) map.set(name.toLowerCase(), c); } else walk(v, name);
+    }
+  };
+  walk(colors, '');
+  return map;
+}
+/** bg-* / text-* の色の語 → [r,g,b]。読めない語は null */
+function tokenColor(name: string, colors: ColorMap): number[] | null {
+  const m = /^(.*?)(?:\/(\d{1,3}))?$/.exec(name);
+  const base = m?.[1] ?? name;
+  const alpha = m?.[2] !== undefined ? Math.min(100, Number(m[2])) / 100 : 1;
+  const arb = /^\[(.+)\]$/.exec(base);
+  let rgb = arb ? parseColor(arb[1]) : colors.get(base.toLowerCase()) ?? null;
+  if (!rgb) {
+    const tw = /^[a-z]+-(\d{2,3})$/.exec(base);
+    if (tw && Number(tw[1]) <= 200) rgb = [245, 245, 245];
+    else if (tw && Number(tw[1]) >= 600) rgb = [40, 40, 40];
+  }
+  return rgb ? overWhite(rgb, alpha) : null;
 }
 
-interface Paint { ownBg: boolean; lightText: boolean; grid: boolean }
-/** 開始タグの (a)(b) の判定と、.grid（子がカード）か */
-function paintOf(tag: string): Paint {
+interface Paint { keep: boolean; dark: boolean; grid: boolean }
+/**
+ * 開始タグの判定（lead r3: 輝度で決める）。塗ってよい = 地が無いか明るい（≥ 0.6）・文字が明るくない（< 0.5 か指定なし）。
+ * 読めない色（設定に無い bg-*・from-*・inline の url / var 等）は塗らない側。dark = 中の要素へ継ぐ「暗い地・明るい文字」
+ */
+function paintOf(tag: string, colors: ColorMap): Paint {
   const m = new RegExp(`^${TAG_RE.source}`, 'i').exec(tag);
   const attrs = m ? parseAttrs(m[3]) : [];
   const get = (n: string) => attrs.find((a) => a.name.toLowerCase() === n)?.value ?? '';
   const toks = baseTokens(get('class'));
   const style = get('style');
+  const bgs: (number[] | null)[] = [];
+  for (const t of toks) {
+    if (/^(?:from|via|to)-/i.test(t) || /^bg-gradient-/i.test(t)) bgs.push(null);
+    else if (/^bg-/i.test(t) && !BG_NOT_COLOR_RE.test(t)) bgs.push(tokenColor(t.slice(3), colors));
+  }
   const bgDecl = styleDecl(style, 'background-color') ?? styleDecl(style, 'background');
-  const ownBg = toks.some((t) => (/^bg-/i.test(t) && !BG_NOT_COLOR_RE.test(t)) || /^from-/i.test(t)) || (bgDecl !== null && !/^(?:none|transparent)$/i.test(bgDecl));
+  if (bgDecl !== null && !/^(?:none|transparent)$/i.test(bgDecl)) bgs.push(parseColor(bgDecl));
+  const unknownBg = bgs.some((c) => c === null);
+  const darkBg = bgs.some((c) => c !== null && luminance(c) < LIGHT_BG);
+  let lightText = toks.some((t) => LIGHT_TEXT_RE.test(t));
+  for (const t of toks) {
+    if (!/^text-/i.test(t) || LIGHT_TEXT_RE.test(t)) continue;
+    const c = tokenColor(t.slice(5), colors);
+    if (c && luminance(c) >= LIGHT_TEXT) lightText = true;
+  }
   const color = styleDecl(style, 'color');
-  const lightText = toks.some((t) => LIGHT_TEXT_RE.test(t)) || (color !== null && lightColor(color));
-  return { ownBg, lightText, grid: toks.includes('grid') };
+  if (color !== null && !/^(?:inherit|currentcolor|initial|unset)$/i.test(color)) {
+    const c = parseColor(color);
+    if (!c || luminance(c) >= LIGHT_TEXT) lightText = true;
+  }
+  return { keep: unknownBg || darkBg || lightText, dark: unknownBg || darkBg || lightText, grid: toks.includes('grid') };
 }
-export const keepsOwnPaint = (tag: string): boolean => {
-  const p = paintOf(tag);
-  return p.ownBg || p.lightText;
-};
 
 /**
- * section の中のカード（.grid の直接の子）のうち、(a)(b)(c) を満たさないものに pw-keep を付ける。
- * sectionLight = section 自身が明るい文字（(c) の起点）
+ * section の中のカード（.grid の直接の子）のうち、塗れないもの・塗れない祖先（同じ section）の下にあるものに pw-keep を付ける
  */
-function markKeptCards(body: string, sectionLight: boolean): string {
-  const stack: { name: string; light: boolean; grid: boolean }[] = [];
+function markKeptCards(body: string, sectionDark: boolean, colors: ColorMap): string {
+  const stack: { name: string; dark: boolean; grid: boolean }[] = [];
   const edits: { at: number; len: number; tag: string }[] = [];
   for (const m of body.matchAll(tagRe())) {
     const n = m[2].toLowerCase();
@@ -487,10 +542,10 @@ function markKeptCards(body: string, sectionLight: boolean): string {
       continue;
     }
     const top = stack[stack.length - 1];
-    const inheritedLight = top ? top.light : sectionLight;
-    const p = paintOf(m[0]);
-    if (top?.grid && (p.ownBg || p.lightText || inheritedLight)) edits.push({ at: m.index, len: m[0].length, tag: addClass(m[0], 'pw-keep') });
-    if (!VOID_TAGS.has(n) && !m[4]) stack.push({ name: n, light: inheritedLight || p.lightText, grid: p.grid });
+    const inherited = top ? top.dark : sectionDark;
+    const p = paintOf(m[0], colors);
+    if (top?.grid && (p.keep || inherited)) edits.push({ at: m.index, len: m[0].length, tag: addClass(m[0], 'pw-keep') });
+    if (!VOID_TAGS.has(n) && !m[4]) stack.push({ name: n, dark: inherited || p.dark, grid: p.grid });
   }
   for (const e of edits.reverse()) body = body.slice(0, e.at) + e.tag + body.slice(e.at + e.len);
   return body;
@@ -644,7 +699,8 @@ export interface AfterDecorateStats {
  * - dynamic: hero の後にキーワードの帯（1 本）
  * section が無ければ body の印だけ（形を失うだけで壊さない）
  */
-export function decorateAfterHtml(html: string, images: readonly PresentBeforeImage[], pack: AfterPackOption, photoUses = 2): { html: string; stats: AfterDecorateStats } {
+export function decorateAfterHtml(html: string, images: readonly PresentBeforeImage[], pack: AfterPackOption, photoUses = 2, config?: ColorSource | null): { html: string; stats: AfterDecorateStats } {
+  const colors = configColorMap(config);
   const key = presentAfterPackKey(pack.index, pack.persona);
   const v = key.slice(0, 2);
   const stats: AfterDecorateStats = { key, mascotSlots: 0, lines: 0, band: 0 };
@@ -658,9 +714,9 @@ export function decorateAfterHtml(html: string, images: readonly PresentBeforeIm
     let body = h.slice(s.openEnd, s.closeStart);
     if (i > 0) body = withFirstOpen(body, 'h2', (t) => addClass(t, 'pw-h'));
     const openTag = h.slice(s.start, s.openEnd);
-    const paint = paintOf(openTag);
-    if (i > 0) body = markKeptCards(body, paint.lightText);
-    const open = addClass(openTag, i === 0 ? 'pw-hero' : paint.ownBg || paint.lightText ? 'pw-sec pw-keep' : 'pw-sec');
+    const paint = paintOf(openTag, colors);
+    if (i > 0) body = markKeptCards(body, paint.dark, colors);
+    const open = addClass(openTag, i === 0 ? 'pw-hero' : paint.keep ? 'pw-sec pw-keep' : 'pw-sec');
     h = h.slice(0, s.start) + open + body + h.slice(s.closeStart);
   }
   secs = topSections(h, mainAt);
