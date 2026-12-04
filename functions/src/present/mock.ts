@@ -51,6 +51,7 @@ export function createMockSiteFetcher(o: MockOptions = {}): SiteFetcher {
           bytes: MOCK_BEFORE_HTML.length,
           cssFiles: 0,
           siteStyle: { ...MOCK_SITE_STYLE },
+          siteStyleStatus: 'ok',
           elapsedMs: Date.now() - started,
         },
       };

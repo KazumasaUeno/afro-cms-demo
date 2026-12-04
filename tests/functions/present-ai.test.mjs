@@ -702,6 +702,26 @@ test('AC-1: 色の行 index 0/1/2 × siteStyle あり/なし × brandColor あ�
   }
 });
 
+test('AC-1: 案2 で siteStyle が null（古い run）は今までの色の行を colorPolicy ごとに出す（brand / keep / change）', () => {
+  const v2 = (brief) => buildStitchPrompt({ index: 1, brief, outlineText: '', siteStyle: null });
+  const brand = v2({ ...BRIEF, colorPolicy: 'keep' });
+  assert.ok(brand.includes(`Primary brand color: ${BRAND}.`), 'brandColor があれば colorPolicy によらず brand の行');
+  assert.ok(v2({ ...BRIEF, colorPolicy: 'change' }).includes(`Primary brand color: ${BRAND}.`));
+  const keep = v2({ ...NO_BRAND, colorPolicy: 'keep' });
+  assert.ok(keep.includes('Use a calm, neutral palette with one accent color.'), 'keep → 落ち着いた色');
+  assert.ok(!keep.includes('Choose a fresh palette'));
+  const change = v2({ ...NO_BRAND, colorPolicy: 'change' });
+  assert.ok(change.includes('Choose a fresh palette that fits the impression.'), 'change → 新しい色');
+  assert.ok(!change.includes('Use a calm, neutral palette'));
+  for (const p of [brand, keep, change]) for (const h of SS_HEXES) assert.ok(!p.includes(h));
+  // 案1 は siteStyle が null なら colorPolicy・brandColor によらず落ち着いた固定の行
+  for (const b of [{ ...BRIEF, colorPolicy: 'change' }, { ...NO_BRAND, colorPolicy: 'change' }, { ...NO_BRAND, colorPolicy: 'keep' }]) {
+    const p = buildStitchPrompt({ index: 0, brief: b, outlineText: '', siteStyle: null });
+    assert.ok(p.includes('Use a calm, neutral palette with one accent color.'));
+    assert.ok(!p.includes(BRAND));
+  }
+});
+
 test('AC-1: primary が null・検査に外れた siteStyle（小文字 hex・余分なキー・</content>）は色の行を出さない／書体は fontKind の固定語だけ', () => {
   const noPrimary = sp(0, { siteStyle: { ...SS, primary: null } });
   assert.ok(!noPrimary.includes("current page's colors exactly"));

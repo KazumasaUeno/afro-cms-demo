@@ -104,7 +104,58 @@ test('url(...) の中（data: の SVG の fill・; を含む引用符なしの u
   assert.equal(ex('.a{background:url(x.png) #1a5fb4 no-repeat}').primary, '#1A5FB4', 'url の外の色は数える');
 });
 
+test('url(...) の引用符の中の ) で url を閉じない（SE #3。中の色・; を数えない）', () => {
+  assert.equal(ex('.a{background:url("x);color:#FF0000;/*")}'), null);
+  assert.equal(ex(".a{background:url('x)}body{background:#ff0000}')} .b{color:#111}").primary, null);
+  assert.equal(ex('.a{background:url("x)") #1a5fb4}').primary, '#1A5FB4', 'url の外の色は数える');
+});
+
+// ---------- コメント（0.59.0 review: Codex P2・code-review Major） ----------
+test('コメントはセレクタと宣言から外す（コメントの前置きで body を見失わない・コメントの中の色を数えない）', () => {
+  assert.equal(ex('/* base */\nbody{background:#FDFAF0}').bg, '#FDFAF0');
+  assert.equal(ex('body{/*x*/background:#123456}').bg, '#123456');
+  const s = ex('a{color:/* #FF0000 */#222222}');
+  assert.equal(s.primary, null, 'コメントの中の赤は数えない');
+  assert.equal(s.text, '#222222');
+  assert.equal(ex('body/* c */,html{background:#FDFAF0}').bg, '#FDFAF0');
+  assert.equal(ex('.t{content:"/*"} body{background:#FDFAF0} .u{content:"*/"}').bg, '#FDFAF0', '引用符の中の /* はコメントではない');
+});
+
+// ---------- @media（0.59.0 review: code-review Major） ----------
+test('@media print / prefers-color-scheme の中の色は数えない（min-width 等の @media の中は数える。書体は数える）', () => {
+  const dark = ex('body{background:#FDFAF0;color:#222222} a{color:#1a5fb4} @media (prefers-color-scheme: dark){body{background:#111111;color:#EEEEEE} a{color:#c2410c} header{color:#c2410c}}');
+  assert.deepEqual(dark, { bg: '#FDFAF0', text: '#222222', primary: '#1A5FB4', accent: null, fontKind: null });
+  assert.equal(ex('body{background:#FDFAF0} @media (prefers-color-scheme: light){body{background:#000080}}').bg, '#FDFAF0', '値は問わない');
+  const print = ex('body{background:#F3F3F3} #wrapper{background:#FDFAF0} @media print{#wrapper{background:#FFFFFF} body{background:#FFFFFF}}');
+  assert.equal(print.bg, '#FDFAF0');
+  assert.equal(ex('body{background:#FDFAF0} @media only print and (min-width:1px){@supports (x:y){body{background:#ffffff}}}').bg, '#FDFAF0', '入れ子にも効く');
+  assert.equal(ex('@media print{body{font-family:serif}} a{margin:0}').fontKind, 'serif', '書体は数える');
+  assert.equal(ex('body{background:#FFFFFF} @media (min-width:768px){body{background:#FDFAF0}}').bg, '#FDFAF0', 'min-width の中は数える');
+  assert.equal(ex('@media screen{a{color:#1a5fb4}}').primary, '#1A5FB4');
+});
+
+test('入れ物の背景は #container 等だけ（main / #main は本文の枠なので bg にしない）', () => {
+  assert.equal(ex('body{background:#F3F3F3} main{background:#FFFFFF}').bg, '#F3F3F3');
+  assert.equal(ex('body{background:#F3F3F3} #main{background:#FFFFFF}').bg, '#F3F3F3');
+  assert.equal(ex('body{background:#F3F3F3} #container{background:#FBF3E4}').bg, '#FBF3E4');
+  for (const sel of ['#wrapper', '#wrap', '#page', '#app', '#root', 'div#container', 'body > #container']) {
+    assert.equal(ex(`body{background:#F3F3F3} ${sel}{background:#FBF3E4}`).bg, '#FBF3E4', sel);
+  }
+});
+
 // ---------- 上限（SE C2） ----------
+test(`色の種類は ${5000} まで: 上限の後に初めて出た色は数えない（上限の前に数えた色の重みは足す）`, () => {
+  const fill = Array.from({ length: 4999 }, (_, i) => `.f${i}{border-color:#${(0x808000 + i).toString(16).toUpperCase()}}`).join('');
+  // 4999 + 先頭の 1 色 = 5000 種類。後ろの header / nav は上限の後
+  const css = 'a{color:#c2410c}' + fill + 'header{color:#1a5fb4}'.repeat(200) + 'nav{color:#c2410c}'.repeat(100);
+  const r = extractSiteStyleWithStatus({ html: '', cssTexts: [css] });
+  assert.equal(r.status, 'ok');
+  assert.ok(r.style === null || isPresentSiteStyle(r.style));
+  assert.equal(r.style.primary, '#C2410C', '上限の前に数えた色は重みを足し続ける');
+  assert.notEqual(r.style.accent, '#1A5FB4', '上限の後に初めて出た色は数えない');
+  assert.ok(!Object.values(r.style).includes('#1A5FB4'));
+});
+
 test('合計 cssTotalBytes を超える分（<style>・style 属性を含む）は読まない', () => {
   const filler = `.f{margin:0}${' '.repeat(MB15 - 12)}`;
   assert.equal(Buffer.byteLength(filler), MB15);
@@ -137,6 +188,9 @@ const hostile = {
   'semicolons': 'a{' + ';'.repeat(MB15 - 3) + '}',
   'unclosed-string': 'a{content:"' + '\\"'.repeat(Math.floor(MB15 / 2) - 6),
   'url-unclosed': 'a{background:' + 'url('.repeat(Math.floor(MB15 / 4) - 4),
+  'url-quoted': 'a{background:' + 'url("'.repeat(Math.floor(MB15 / 5) - 4),
+  'comments': 'a{color:' + '/*#f00*/'.repeat(Math.floor(MB15 / 8) - 2) + '}',
+  'comment-selectors': '/**/a{}'.repeat(Math.floor(MB15 / 7)),
   'hex-flood': Array.from({ length: Math.floor(MB15 / 16) }, (_, i) => `b{color:#${(i * 2654435761 >>> 8).toString(16).padStart(6, '0').slice(0, 6)}}`).join('').slice(0, MB15),
 };
 const worst = {};
@@ -211,5 +265,7 @@ test('run 文書: mock の siteStyle を保存し、型ガードを通らない 
 
   const siteLogs = logs.filter(([, m]) => m === 'present.site').map(([, , f]) => f.siteStyle);
   assert.deepEqual(siteLogs, ['ok', 'none']);
+  // 抽出の状態（ok / partial / empty / error / none）も出す。mock は ok
+  assert.deepEqual(logs.filter(([, m]) => m === 'present.site').map(([, , f]) => f.siteStyleStatus), ['ok', 'ok']);
   assert.doesNotMatch(JSON.stringify(logs), /#[0-9A-Fa-f]{6}/, 'ログに色の値を出さない');
 });

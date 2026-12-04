@@ -19,6 +19,7 @@ import type {
   PresentTaskPayload,
   PresentVariantIndex,
 } from '../ai/shared/presentContract';
+import type { SiteStyleStatus } from './siteStyle';
 import type { TailwindConfigData } from './afterHtml';
 
 // ---------------------------------------------------------------------------
@@ -36,6 +37,8 @@ export interface SiteSnapshot {
   beforeImages?: PresentBeforeImage[] | null;
   /** 0.59.0: 今のサイトの色と書体の種類（siteStyle.ts の extractSiteStyle。取れなければ null。値だけで CSS の断片は持たない） */
   siteStyle?: PresentSiteStyle | null;
+  /** 0.59.0: siteStyle の抽出の状態（ok / partial / empty / error。ログ用。色の値は持たない。無ければ request.ts のログは none） */
+  siteStyleStatus?: SiteStyleStatus;
   /** 取得したバイト数（ページ + CSS）と所要時間 */
   bytes: number;
   cssFiles: number;

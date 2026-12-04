@@ -126,9 +126,11 @@ export function handleStartPresentRun(req: { auth?: AuthLike | null; data: unkno
     let snap = null;
     if (input.url !== null) {
       const r = await deps.site(cfg.mode).snapshot(input.url);
-      // 0.59.0: siteStyle は状態だけを出す（色の値は出さない）
+      // 0.59.0: siteStyle は状態だけを出す（色の値は出さない）。siteStyle = 型ガードの結果（ok / no-primary / none）、
+      // siteStyleStatus = 抽出の状態（ok / partial / empty / error。snapshot が持たない・取得失敗は none）
       const siteStyle = !r.ok ? null : isPresentSiteStyle(r.snapshot.siteStyle) ? (r.snapshot.siteStyle.primary ? 'ok' : 'no-primary') : 'none';
-      log.info('present.site', { event: 'present.site', runId, ok: r.ok, code: r.ok ? null : r.code, elapsedMs: r.ok ? r.snapshot.elapsedMs : r.elapsedMs, siteStyle });
+      const siteStyleStatus = r.ok ? r.snapshot.siteStyleStatus ?? 'none' : 'none';
+      log.info('present.site', { event: 'present.site', runId, ok: r.ok, code: r.ok ? null : r.code, elapsedMs: r.ok ? r.snapshot.elapsedMs : r.elapsedMs, siteStyle, siteStyleStatus });
       if (!r.ok) throw presentError(r.code);
       snap = r.snapshot;
     }

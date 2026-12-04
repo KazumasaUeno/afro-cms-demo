@@ -13,7 +13,7 @@
  *      SVG は sharp で PNG にしてから（生の SVG は入れない）。受け取りは 1 枚 fetchMaxBytes（5 MB）まで、上限を超える写真は shrink.ts で縮めてから
  *      （幅 1200 → 800・JPEG / 透過は WebP。縮めても超えるなら消す）。フォントは入れない。取れなかった外部の参照は消す
  *   4. beforeTotalBytes を超えるなら優先の低い画像から外す（画像を全部外しても超えるなら null = outline カード）
- *   5. 0.59.0: 取得・安全化済みの CSS と HTML の <style>・style 属性から siteStyle.ts の extractSiteStyle で色と書体の種類を決める（新しい通信なし。失敗は null で snapshot は失敗にしない）
+ *   5. 0.59.0: 取得・安全化済みの CSS と HTML の <style>・style 属性から siteStyle.ts の extractSiteStyleWithStatus で色と書体の種類（と抽出の状態）を決める（新しい通信なし。失敗は null で snapshot は失敗にしない）
  * - 例外を外へ投げない。失敗は url-* の種別だけ。ページの中身・例外の文言はログにも戻り値にも出さない（この関数は何も記録しない）
  */
 import { SITE_LIMITS } from '../ai/limits';
@@ -30,7 +30,7 @@ import {
 import { annotateBeforeImages } from './imageInventory';
 import { shrinkImage } from './shrink';
 import { looksLikeSvg, rasterizeSvg } from './svg';
-import { extractSiteStyle } from './siteStyle';
+import { extractSiteStyleWithStatus } from './siteStyle';
 
 export interface SiteSnapshotDeps extends Omit<FetchDeps, 'now'> {
   now?: () => number;
@@ -248,7 +248,7 @@ export async function snapshotSite(rawUrl: string, deps: SiteSnapshotDeps): Prom
   const cssBytes = [...gotCss.values()].reduce((n, v) => n + v.bytes, 0);
 
   // 0.59.0 C2: 今のサイトの色と書体の種類（読んだ CSS と HTML だけ。締め切りは抽出の中で見る。例外を投げない）
-  const siteStyle = extractSiteStyle({ html, cssTexts: [...usedSheets.values(), ...usedStyleImports.values()] });
+  const { style: siteStyle, status: siteStyleStatus } = extractSiteStyleWithStatus({ html, cssTexts: [...usedSheets.values(), ...usedStyleImports.values()] });
   const outline = outlineOf(html, finalUrl);
   const safe = sanitizeBeforeHtml(html, { baseUrl: finalUrl, stylesheets: usedSheets, imports: usedStyleImports, selfContained: true });
 
@@ -306,6 +306,7 @@ export async function snapshotSite(rawUrl: string, deps: SiteSnapshotDeps): Prom
       bytes: page.bytes + cssBytes + receivedImageBytes,
       cssFiles,
       siteStyle,
+      siteStyleStatus,
       elapsedMs: Math.max(0, now() - t0),
     },
   };

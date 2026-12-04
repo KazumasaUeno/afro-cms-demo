@@ -4,7 +4,11 @@
  *   この順に、合計 PRESENT_SIZE_LIMITS.cssTotalBytes までだけ読む（<style> と style 属性も数える。超えた分は読まない。SE C2）
  * - 走査は添字で切る（{ } ; の位置からセレクタと宣言を slice する。セレクタを捕まえる正規表現は使わない。SE C2）
  * - ループの中で毎回 now() を見る（PRESENT_SITE_STYLE_LIMITS.deadlineMs。超えたらそこまでの集計で決める。SE C2）
- * - url(...) の中は丸ごと読み飛ばす（data: の SVG の fill 等を数えない。SE C3）。var(...) の中も数えない
+ * - url(...) の中は丸ごと読み飛ばす（引用符の中の ) も含めて対応する ) まで。data: の SVG の fill 等を数えない。SE C3）。var(...) の中も数えない
+ * - コメント（/* … *\/）はセレクタと宣言から外す（コメントの中の色を数えない。0.59.0 review）
+ * - @media の条件に print か prefers-color-scheme（値は問わない）を含むブロックの中の色は数えない（印刷用・ダークモード用の色は画面の今の色ではない）。
+ *   書体と、min-width 等ほかの @media の中は数える
+ * - 色の種類は MAX_DISTINCT_COLORS まで。上限の後に初めて出た色は数えない（既に数えた色の重みは足す）
  * - 色は大文字の #RRGGBB だけを返す（PRESENT_SITE_STYLE_HEX_RE。返す前に isPresentSiteStyle を通す。SE C4）
  * - 書体は fontKind（sans / serif / rounded）だけ。書体名は持たない（Plan Review r1 F4）
  * - 例外を外へ投げない（失敗は null）。値だけを返し、セレクタ・URL・CSS の断片は持たない。この関数は何も記録しない
@@ -204,8 +208,11 @@ const ROOT_SEL_RE = /(?:^|[\s,>+~(])(?:body|html)(?![\w-])|:root/;
 const KEY_SEL_RE = /(?:^|[\s,>+~(])(?:header|nav|button|h1|h2|a)(?![\w-])|\.(?:btn|cta)(?![\w])/;
 /** セレクタの 1 項目がちょうど body / html（body::before・body p 等は含めない） */
 const BODY_ITEM_RE = /^(?:html|body|html\s{1,4}body|html\s{0,4}>\s{0,4}body)$/;
-/** ページ全体を覆う入れ物（項目がちょうどこれ。子孫・疑似要素は含めない） */
-const WRAP_ITEM_RE = /^(?:(?:body\s{0,4}>\s{0,4})?(?:div)?#(?:container|wrapper|wrap|page|main|app|root)|main)$/;
+/**
+ * ページ全体を覆う入れ物（項目がちょうどこれ。子孫・疑似要素は含めない）。
+ * main / #main は本文の枠でページ全体ではないので含めない（0.59.0 review）。#container は残す（aigran は body が灰色で #container がクリームを塗る）
+ */
+const WRAP_ITEM_RE = /^(?:body\s{0,4}>\s{0,4})?(?:div)?#(?:container|wrapper|wrap|page|app|root)$/;
 const COLOR_PROPS = new Set(['color', 'background', 'background-color', 'fill']);
 const BORDER_COLOR_RE = /^border(?:-(?:top|right|bottom|left|block|inline|block-start|block-end|inline-start|inline-end))?-color$/;
 /** 中の宣言を数えない at-rule（@media / @supports / @layer の中は数える） */
@@ -215,6 +222,34 @@ interface Block {
   /** 小文字のセレクタ（at-rule は null） */
   sel: string | null;
   skip: boolean;
+  /** 色を数えない（@media print / prefers-color-scheme の中。入れ子に引き継ぐ） */
+  noColor: boolean;
+}
+
+/** 色を数えない @media（条件に print か prefers-color-scheme を含む。値は問わない） */
+const NO_COLOR_MEDIA_RE = /\bprint\b|prefers-color-scheme/;
+const isNoColorMedia = (raw: string) => raw.startsWith('@media') && NO_COLOR_MEDIA_RE.test(raw);
+
+/** コメント（/* … *\/）を空白 1 つにする（引用符の中は触らない。閉じないコメントは末尾まで外す） */
+function stripComments(x: string): string {
+  if (!x.includes('/*')) return x;
+  let out = '';
+  let pos = 0;
+  for (let i = 0; i < x.length; i++) {
+    const c = x.charCodeAt(i);
+    if (c === 34 || c === 39) {
+      const q = x.indexOf(x[i], i + 1);
+      if (q < 0) break;
+      i = q;
+    } else if (c === 47 && x.charCodeAt(i + 1) === 42) {
+      const e = x.indexOf('*/', i + 2);
+      out += x.slice(pos, i) + ' ';
+      if (e < 0) return out;
+      pos = e + 2;
+      i = e + 1;
+    }
+  }
+  return out + x.slice(pos);
 }
 
 function addTally(m: Map<string, number>, c: string, w: number): void {
@@ -223,8 +258,9 @@ function addTally(m: Map<string, number>, c: string, w: number): void {
   else if (m.size < MAX_DISTINCT_COLORS) m.set(c, w);
 }
 
-function processDecl(decl: string, sel: string, t: Tally): void {
-  if (decl.length > MAX_VALUE_CHARS + 128) return;
+function processDecl(raw: string, sel: string, noColor: boolean, t: Tally): void {
+  if (raw.length > MAX_VALUE_CHARS + 128) return;
+  const decl = stripComments(raw);
   const colon = decl.indexOf(':');
   if (colon < 0 || colon > 128) return;
   const prop = decl.slice(0, colon).trim().toLowerCase();
@@ -241,7 +277,7 @@ function processDecl(decl: string, sel: string, t: Tally): void {
     return;
   }
   const custom = prop.startsWith('--');
-  if (!custom && !COLOR_PROPS.has(prop) && !BORDER_COLOR_RE.test(prop)) return;
+  if (noColor || (!custom && !COLOR_PROPS.has(prop) && !BORDER_COLOR_RE.test(prop))) return;
   const colors = colorsInValue(value);
   if (colors.length === 0) return;
   t.decls++;
@@ -250,7 +286,7 @@ function processDecl(decl: string, sel: string, t: Tally): void {
   if (prop === 'color') addTally(t.text, colors[0], w);
   // body / html の背景と文字の色（後に書かれたものが勝つ。:root の変数は含めない）
   const isBg = prop === 'background' || prop === 'background-color';
-  if ((isBg || prop === 'color') && (isRoot || sel.includes('#') || sel.includes('main'))) {
+  if ((isBg || prop === 'color') && (isRoot || sel.includes('#'))) {
     const items = sel.split(',').map((x) => x.trim());
     if (items.some((x) => BODY_ITEM_RE.test(x))) {
       if (isBg) t.bodyBg = colors[colors.length - 1];
@@ -280,10 +316,11 @@ function scanCss(s: string, t: Tally, check: () => void): void {
     if (ch === '"' || ch === "'") {
       // 文字列は閉じる引用符か改行まで（不正な文字列は改行で終わる）
       let j = i + 1;
+      // 改行の位置は 1 回だけ探す（j は進むだけで、続けるのは q < nl のときだけ＝同じ nl をそのまま使える。SE #2）
+      const nl = s.indexOf('\n', j);
       for (;;) {
         check();
         const q = s.indexOf(ch, j);
-        const nl = s.indexOf('\n', j);
         if (q < 0 && nl < 0) return;
         if (nl >= 0 && (q < 0 || nl < q)) { next = nl + 1; break; }
         let bs = 0;
@@ -298,25 +335,26 @@ function scanCss(s: string, t: Tally, check: () => void): void {
         next = e + 2;
       }
     } else if (ch === '(') {
-      // url( の中は丸ごと読み飛ばす（中の ; { } を区切りとして扱わない。SE C3）
-      if (i >= 3 && s.slice(i - 3, i).toLowerCase() === 'url') {
-        const e = s.indexOf(')', i + 1);
-        if (e < 0) return;
-        next = e + 1;
-      }
+      // url( の中は丸ごと読み飛ばす（中の ; { } と、引用符の中の ) を区切りとして扱わない。SE C3・SE #3）
+      if (i >= 3 && s.slice(i - 3, i).toLowerCase() === 'url') next = skipParens(s, i);
     } else if (ch === '{') {
       const parentSkip = depth > 0 && (depth > MAX_DEPTH || stack[depth - 1].skip);
+      const parentNoColor = depth > 0 && depth <= MAX_DEPTH && stack[depth - 1].noColor;
       if (depth < MAX_DEPTH) {
-        const raw = s.slice(Math.max(boundary, i - MAX_SELECTOR_CHARS), i).trim().toLowerCase();
+        const raw = stripComments(s.slice(Math.max(boundary, i - MAX_SELECTOR_CHARS), i)).trim().toLowerCase();
         const at = raw.startsWith('@');
-        stack[depth] = { sel: at ? null : raw, skip: parentSkip || (at && SKIP_AT_RE.test(raw)) };
+        stack[depth] = {
+          sel: at ? null : raw,
+          skip: parentSkip || (at && SKIP_AT_RE.test(raw)),
+          noColor: parentNoColor || (at && isNoColorMedia(raw)),
+        };
       }
       depth++;
       boundary = i + 1;
     } else if (ch === ';' || ch === '}') {
       if (depth > 0 && depth <= MAX_DEPTH) {
         const b = stack[depth - 1];
-        if (!b.skip && b.sel !== null && i > boundary) processDecl(s.slice(boundary, i), b.sel, t);
+        if (!b.skip && b.sel !== null && i > boundary) processDecl(s.slice(boundary, i), b.sel, b.noColor, t);
       }
       if (ch === '}' && depth > 0) depth--;
       boundary = i + 1;
@@ -409,7 +447,9 @@ function decide(t: Tally): PresentSiteStyle {
 }
 
 /**
- * 色 4 つと書体の種類を決める（状態つき。site.ts はログのために状態も受け取る）。
+ * 色 4 つと書体の種類を決める（状態つき）。site.ts がこれを呼び、状態を snapshot.siteStyleStatus に入れる。
+ * request.ts の present.site ログは siteStyleStatus（ok / partial / empty / error / none）を出す。色の値はログに出さない。
+ * - ok: 最後まで読んで決めた
  * - empty: 色も書体も 1 つも取れない（CSS が無いときを含む。null）
  * - partial: 締め切りで止めた（そこまでの集計で決める）
  * - error: 例外（null）
