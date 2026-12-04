@@ -433,6 +433,21 @@ test('aigran 型: CSS 7 本 + 別ホスト 1 本 + @import・<style> の @import
   assert.ok(headOf(b).startsWith('<meta http-equiv="Content-Security-Policy"'));
 });
 
+// ---------- 0.59.0 C2 siteStyle（取得済みの CSS と HTML から。新しい通信なし。色は合成） ----------
+test('siteStyle: 取得した stylesheet・<style>・style 属性から色と書体の種類を決める（追加の取得なし）。CSS が無ければ null で成功のまま', async () => {
+  routes.set('style.example/', html(`<!doctype html><html><head><link rel="stylesheet" href="/s.css"><style>header{background:#0f766e}</style></head>
+    <body><h1 style="color:#b45309">見出し</h1></body></html>`));
+  routes.set('style.example/s.css', css('body{background:#fdfaf0;color:#222;font-family:"Noto Serif JP",serif} .bg{background:url(/nope.png)}'));
+  const r = await snapshotSite('http://style.example/', deps());
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.snapshot.siteStyle, { bg: '#FDFAF0', text: '#222222', primary: '#0F766E', accent: '#B45309', fontKind: 'serif' });
+  assert.equal(hit('style.example/s.css'), 1, 'CSS は 1 回だけ取る');
+  routes.set('nostyle.example/', html('<html><body><p>本文</p></body></html>'));
+  const n = await snapshotSite('http://nostyle.example/', deps());
+  assert.equal(n.ok, true);
+  assert.equal(n.snapshot.siteStyle, null);
+});
+
 // ---------- 大きな写真の縮小（0.57.3 G1: aigran の img_mv01.jpg 909 KB・digital.go.jp の 3.4 MB が消えていた） ----------
 /** 縞と雑音の写真もどき（圧縮しにくい。channels 3 = 透過なし / 4 = 透過あり） */
 async function photo(width, height, channels, format, quality = 92) {

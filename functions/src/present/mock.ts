@@ -6,7 +6,7 @@
  */
 import { deflateSync } from 'node:zlib';
 import { parseSiteUrl } from '../ai/site/url';
-import { PRESENT_TEXT_LIMITS, type PresentAnswers, type PresentBrief, type PresentVariantIndex } from '../ai/shared/presentContract';
+import { PRESENT_TEXT_LIMITS, type PresentAnswers, type PresentBrief, type PresentSiteStyle, type PresentVariantIndex } from '../ai/shared/presentContract';
 import { MOCK_BEFORE_HTML, MOCK_BRIEF_BASE, MOCK_CHECK, MOCK_INSIGHTS, MOCK_OUTLINE, MOCK_TONES, mockVariantHtml, mockVisibleText } from './fixtures/mockData';
 import { parseTailwindConfig } from './afterHtml';
 import { annotateBeforeImages } from './imageInventory';
@@ -24,6 +24,9 @@ export interface MockOptions {
 
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const wait = (o: MockOptions, ms: number) => (o.sleep ?? defaultSleep)(o.delayMs ?? ms);
+
+/** 0.59.0: mock のサイトの色と書体の種類（合成の色。お客様の色ではない） */
+export const MOCK_SITE_STYLE: PresentSiteStyle = { bg: '#FAF6EE', text: '#2B2B2B', primary: '#2F6DB5', accent: '#E0823A', fontKind: 'sans' };
 
 /** 架空のサイト（URL は形だけ確かめる。取得しない。表示用のホストは入力のホスト） */
 export function createMockSiteFetcher(o: MockOptions = {}): SiteFetcher {
@@ -47,6 +50,7 @@ export function createMockSiteFetcher(o: MockOptions = {}): SiteFetcher {
           beforeImages: before.images,
           bytes: MOCK_BEFORE_HTML.length,
           cssFiles: 0,
+          siteStyle: { ...MOCK_SITE_STYLE },
           elapsedMs: Date.now() - started,
         },
       };
