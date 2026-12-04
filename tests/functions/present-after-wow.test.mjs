@@ -388,6 +388,9 @@ test('Codex P2 r2: 作者の地と文字の組（カード・inline style・明�
   const nested = deco('<section class="text-white"><div class="wrap"><div class="grid"><article><p>白い文字</p></article></div></div></section>');
   assert.match(nested, /<section class="pw-sec pw-keep text-white">/);
   assert.match(nested, /<article class="pw-keep"><p>白い文字/);
+  // Codex r3: rgb() の百分率の白い文字（bg-black の section の中のカード）
+  const pct = deco('<section class="bg-black"><div class="grid"><div style="color:rgb(100% 100% 100%)">白</div></div></section>');
+  assert.match(pct, /<div style="color:rgb\(100% 100% 100%\)" class="pw-keep">白/);
   // inline の暗い文字・透明の地は塗る
   const dark = deco('<section style="color:#222;background:transparent"><div class="grid"><div>x</div></div></section>');
   assert.match(dark, /<section style="color:#222;background:transparent" class="pw-sec">/);

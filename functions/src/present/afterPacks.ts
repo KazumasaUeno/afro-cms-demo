@@ -447,7 +447,7 @@ function lightColor(v: string): boolean {
   if (hex) {
     const x = hex[1].length <= 4 ? [...hex[1].slice(0, 3)].map((c) => c + c) : [hex[1].slice(0, 2), hex[1].slice(2, 4), hex[1].slice(4, 6)];
     rgb = x.map((p) => parseInt(p, 16));
-  } else if (/^rgba?\(/.test(s)) rgb = (s.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
+  } else if (/^rgba?\(/.test(s)) rgb = (s.match(/[\d.]+%?/g) ?? []).slice(0, 3).map((p) => (p.endsWith('%') ? (parseFloat(p) * 255) / 100 : Number(p)));
   else if (s === 'black') return false;
   if (!rgb || rgb.length < 3 || rgb.some((n) => Number.isNaN(n))) return true;
   return (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255 > 0.6;
