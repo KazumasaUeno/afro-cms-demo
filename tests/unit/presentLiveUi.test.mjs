@@ -259,7 +259,7 @@ test('デザイン案の生 HTML は出さない（§15 決定 C）: iframe は 
   assert.doesNotMatch(steps, /kind="stitch"|v\?\.html|openV\?\.html/, 'デザイン案の html（Claude チェック用）を iframe で出さない');
   assert.equal((steps.match(/<LiveFrame\b/g) ?? []).length, 2, 'LiveFrame は Before と After の 2 か所');
   assert.match(steps, /<LiveFrame kind="after" html=\{view\.html\}/, 'After は afterSrcDoc の結果（view.html）だけ');
-  assert.match(steps, /useMemo\(\(\) => afterSrcDoc\(afterHtml, beforeHtml, parts\?\.beforeImages\)/, '表示する案だけ組み立てる');
+  assert.match(steps, /useMemo\(\(\) => shownAfterView\(afterSrcDoc\(afterHtml, beforeHtml, parts\?\.beforeImages\)\)/, '表示する案だけ組み立てる');
   assert.doesNotMatch(read('src/features/present/live/LiveFrame.tsx'), /allow-scripts|'stitch'/);
   const page = read('src/features/present/live/LivePresentPage.tsx');
   assert.match(page, /URL\.createObjectURL\(blob\)/);

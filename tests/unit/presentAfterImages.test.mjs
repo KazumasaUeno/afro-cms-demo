@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  afterSrcDoc, beforeImageTable, AFTER_PLACEHOLDER_IMG_SRC, AFTER_PLACEHOLDER_BG, placeholderStyleAttr, hasAfterParts, sniffDataUrl, beforeImagesOf, afterHtmlOf, AFTER_MOBILE_WIDTH, AFTER_TEXT,
+  afterSrcDoc, shownAfterView, beforeImageTable, AFTER_PLACEHOLDER_IMG_SRC, AFTER_PLACEHOLDER_BG, placeholderStyleAttr, hasAfterParts, sniffDataUrl, beforeImagesOf, afterHtmlOf, AFTER_MOBILE_WIDTH, AFTER_TEXT,
 } from '../../src/features/present/live/afterImages.ts';
 import { frameAttrs } from '../../src/features/present/live/presentLiveModel.ts';
 import { createMockPresentPort } from '../../src/features/present/live/mockPresentPort.ts';
@@ -234,11 +234,20 @@ test('AC4 画面: afterHtml が無い案・古い run（beforeImages なし）�
   }
 });
 
-test('0.59.0 画面: 置き換えた枚数が 0 の案も After の HTML を出す（スクリーンショットに切り替えない・切り替えも出さない）', async () => {
+test('0.59.0 shownAfterView: 組み立てられて 1 枚以上入れたときだけ HTML（0 枚・null はスクリーンショット）', () => {
+  assert.equal(shownAfterView(null), null);
+  assert.equal(shownAfterView({ html: '<p>a</p>', swapped: 0, slots: 2 }), null);
+  const v = { html: '<p>a</p>', swapped: 1, slots: 2 };
+  assert.equal(shownAfterView(v), v);
+});
+
+test('0.59.0 画面: 置き換えた枚数が 0 の案は Stitch のスクリーンショット（灰色の枠の HTML は出さない・切り替えも出さない）', async () => {
   const html = await renderBA({ run: runOf(), variants: variantsOf(AFTER('<img data-pimg="3" src="data:,">'), null) });
-  assert.equal((html.match(/<iframe/g) ?? []).length, 2, 'Before と After');
-  assert.doesNotMatch(html, /<img[^>]*src="blob:http:\/\/localhost\/s0"/);
-  assert.doesNotMatch(html, /元のデザイン|value="original"/);
+  assert.match(html, /<img[^>]*src="blob:http:\/\/localhost\/s0"/);
+  assert.equal((html.match(/<iframe/g) ?? []).length, 1, 'iframe は Before だけ');
+  assert.doesNotMatch(html, /今のサイトの画像|元のデザイン|value="original"/);
+  const noShot = await renderBA({ run: runOf(), variants: variantsOf(AFTER('<img data-pimg="3" src="data:,">'), null), shots: {} });
+  assert.match(noShot.match(/<[^>]*aria-label="新しいデザインを全画面で見る"[^>]*>/)[0], /disabled/, 'スクショも無ければ空の全画面を開かない');
 });
 
 test('U-3: brief.device が mobile の案は 390px で描く（パソコン向けは今までどおり 1280px から縮小）', async () => {

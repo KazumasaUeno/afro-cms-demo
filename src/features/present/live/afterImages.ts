@@ -297,6 +297,14 @@ export function hasAfterParts(afterHtml: unknown, beforeHtml: unknown, beforeIma
   return typeof afterHtml === 'string' && afterHtml.length > 0 && typeof beforeHtml === 'string' && beforeHtml.length > 0 && isPresentBeforeImages(beforeImages);
 }
 
+/**
+ * 画面の After に出す HTML（0.59.0。2026-12-04 lead 決定）: 組み立てられて、今のサイトの画像を 1 枚以上入れられたときだけ。
+ * 1 枚も入らない（swapped=0）案は灰色の枠だらけになるので出さず、Stitch のスクリーンショットにする
+ */
+export function shownAfterView(view: AfterView | null): AfterView | null {
+  return view && view.swapped > 0 ? view : null;
+}
+
 /** After の描画幅（U-3: brief.device が mobile なら Stitch は MOBILE で作る。stitch.ts stitchDeviceType） */
 export const AFTER_MOBILE_WIDTH = 390;
 

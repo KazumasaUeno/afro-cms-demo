@@ -9,7 +9,7 @@ import {
   type PresentAnswers, type PresentCostView, type PresentErrorCode, type PresentQuestion, type PresentVariantDoc, type PresentVariantIndex,
 } from '@/shared/ai/presentContract';
 import { SlideFrame } from '../PresentPage';
-import { AFTER_MOBILE_WIDTH, AFTER_TEXT, afterSrcDoc, hasAfterParts, type AfterView } from './afterImages';
+import { AFTER_MOBILE_WIDTH, AFTER_TEXT, afterSrcDoc, hasAfterParts, shownAfterView, type AfterView } from './afterImages';
 import { FullView } from './FullView';
 import { LiveFrame } from './LiveFrame';
 import type { PresentRunView } from './presentPort';
@@ -260,7 +260,7 @@ function useAfterView(v: PresentVariantDoc | undefined, parts: AfterParts | unde
   const afterHtml = v?.afterHtml;
   const beforeHtml = parts?.beforeHtml ?? null;
   const imagesKey = JSON.stringify(parts?.beforeImages ?? null);
-  return useMemo(() => afterSrcDoc(afterHtml, beforeHtml, parts?.beforeImages), [afterHtml, beforeHtml, imagesKey]);
+  return useMemo(() => shownAfterView(afterSrcDoc(afterHtml, beforeHtml, parts?.beforeImages)), [afterHtml, beforeHtml, imagesKey]);
 }
 
 /**
@@ -278,7 +278,7 @@ function useAfterViewable(variants: PresentVariantDoc[], parts: AfterParts | und
     if (!hasParts) return out;
     const images = JSON.parse(imagesKey) as unknown;
     ([h0, h1, h2] as const).forEach((h, i) => {
-      if (hasAfterParts(h, beforeHtml, images) && afterSrcDoc(h, beforeHtml, images) !== null) out.add(i as PresentVariantIndex);
+      if (hasAfterParts(h, beforeHtml, images) && shownAfterView(afterSrcDoc(h, beforeHtml, images)) !== null) out.add(i as PresentVariantIndex);
     });
     return out;
   }, [h0, h1, h2, beforeHtml, imagesKey, hasParts]);
@@ -289,7 +289,7 @@ const canShowAfter = (i: PresentVariantIndex, shot: string | null | undefined, a
   !!shot || afterViewable.has(i);
 
 /**
- * After の本体。組み立てられれば今のサイトの画像を入れた HTML の iframe（sandbox="" ＋ PRESENT_AFTER_CSP）、作れなければ今までのスクリーンショット。
+ * After の本体。組み立てられて画像を 1 枚以上入れられれば（shownAfterView）今のサイトの画像を入れた HTML の iframe（sandbox="" ＋ PRESENT_AFTER_CSP）、作れなければ今までのスクリーンショット。
  * 0.59.0: 「今のサイトの画像 ⇔ 元のデザイン」の切り替えはなくした（2026-12-04 ユーザー指示）
  */
 function AfterDesign({ v, shot, title, view, device }: {
