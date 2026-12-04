@@ -4,12 +4,13 @@
  * | ID | 版 | 用途 | 入力 | 出力 | モデル・パラメータ |
  * |---|---|---|---|---|---|
  * | PRM-PRES-ANL-001 | 1.0.0 | 今のページの気づき 3〜5 件 | outline（≤12,000 字・redact 済み） | claude.ts ANALYZE_SCHEMA | PRESENT_CLAUDE_CONFIG（Sonnet 5.5・effort low・max_tokens 2,000） |
- * | PRM-PRES-BRF-001 | 1.0.0 | ヒアリング回答 + outline → 要件整理（brief） | outline（≤12,000）+ 回答（≤3,000・redact 済み） | claude.ts BRIEF_SCHEMA | 同（max_tokens 4,000） |
+ * | PRM-PRES-BRF-001 | 1.1.0 | ヒアリング回答 + outline → 要件整理（brief） | outline（≤12,000）+ 回答（≤3,000・redact 済み） | claude.ts BRIEF_SCHEMA | 同（max_tokens 4,000） |
  * | PRM-PRES-CHK-001 | 1.0.0 | 1 案の見える文字を brief と照らす | brief（≤4,000）+ 見える文字（≤4,000） | claude.ts CHECK_SCHEMA | 同（max_tokens 1,500） |
  * | PRM-PRES-STC-001 | 1.2.0 | Stitch 生成の指示文（検査済み brief の項目・役割の固定文・今の色と書体の種類・今の見出しの順で組む） | brief + outline の一部（≤6,000）+ siteStyle + 見出し（≤10×24） | Stitch の画面 | Stitch 既定（modelId・deviceType は送らない。SPIKE K-7） |
  *
  * - 変更理由: 新規（2026-12-01 ai-engineer。U3）。STC-001@1.1.0（2026-12-03 0.58.0 U1c）: 今のサイトの画像の件数（presentImageSummary・数字と固定語だけ）を 2 行足す。悪ければこのコミットを revert。
- *   STC-001@1.2.0（2026-12-04 0.59.0 C3。PLAN_0.59.0_RESEMBLANCE §5.1・§5.3）: 「3 案が今のサイトに似ない」ため、案の役割をコードで固定（案1 面影／案2 中間／案3 大胆。directions はニュアンスだけ）・案1/案2 に今の色（STC_SITE_COLORS）と書体の種類・案1 は <current_sections> で今の見出しの順・CSS だけの動きの行。末尾は必ず </content>
+ *   STC-001@1.2.0（2026-12-04 0.59.0 C3。PLAN_0.59.0_RESEMBLANCE §5.1・§5.3）: 「3 案が今のサイトに似ない」ため、案の役割をコードで固定（案1 面影／案2 中間／案3 大胆。directions はニュアンスだけ）・案1/案2 に今の色（STC_SITE_COLORS）と書体の種類・案1 は <current_sections> で今の見出しの順・CSS だけの動きの行。末尾は必ず </content>。
+ *   BRF-001@1.1.0（2026-12-04 0.59.0 C4）: directions の説明文だけ（3 案の役割の中のニュアンス）。JSON Schema・件数・字数は変えない。役割は STC@1.2.0 のコードで保証するので、revert しても役割は残る
  * - 評価結果: **未実施**（[n=0]）。評価セット・合否基準は prototype-engineer へ渡す評価設計で決める。版を上げたら同じセットを回し直す
  * - 有効期間 / Status: CURRENT（verifiedAt は評価の実施日に入れる）／ Owner: ai-engineer
  * - 構造分離（§7 プロンプトインジェクション）: ページ由来の文字は `<untrusted_page>` 等のデータ欄に JSON で入れ、`<` を < にしてタグを閉じられないようにする。
@@ -38,7 +39,7 @@ import type { StitchInput } from './ports';
 
 export const PRESENT_PROMPT_VERSIONS = {
   analyze: 'PRM-PRES-ANL-001@1.0.0',
-  brief: 'PRM-PRES-BRF-001@1.0.0',
+  brief: 'PRM-PRES-BRF-001@1.1.0',
   check: 'PRM-PRES-CHK-001@1.0.0',
   stitch: 'PRM-PRES-STC-001@1.2.0',
 } as const;
@@ -151,7 +152,7 @@ export const BRIEF_SYSTEM = [
   '- colorPolicy: keep（今の色を残す）か change ／ brandColor: 回答に色の指定があれば "#RRGGBB"、無ければ null',
   '- imagery: photo / illustration / minimal ／ density: rich / glance ／ device: mobile / pc / both',
   '- sections: 作り直すページのセクション構成（上から順に 3〜10 件・各 20 字以内）',
-  '- directions: 3 案それぞれのデザインの方向性（ちょうど 3 件・各 100 字以内。3 案は互いに違う方向にする）',
+  '- directions: 3 案それぞれのニュアンス（ちょうど 3 件・各 100 字以内）。3 案の役割は決まっています: 案1 = 今の見た目を残して整える／案2 = 色と雰囲気を残して構成を変える／案3 = 色も構成も大胆に変える。各案はその役割の中で、goal と impressions に合わせた一言にする（役割と矛盾することを書かない）',
 ].join('\n');
 
 export const CHECK_SYSTEM = [

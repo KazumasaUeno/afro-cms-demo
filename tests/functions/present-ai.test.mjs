@@ -808,3 +808,16 @@ test('動きの行: 3 案とも CSS だけ・<style> に @keyframes（tailwind.c
     assert.equal(p.includes('staggered fade-up of sections on load'), i !== 0);
   }
 });
+
+// 0.59.0 C4 PRM-PRES-BRF-001@1.1.0（directions の説明文だけ。§5.5・AC-12）
+const { BRIEF_SYSTEM } = req(join(libDir, 'present/prompts.js'));
+
+test('AC-12 (C4): BRF-001 は 1.1.0・directions は 3 案の役割の中のニュアンス（件数・字数は同じ）', () => {
+  assert.equal(PRESENT_PROMPT_VERSIONS.brief, 'PRM-PRES-BRF-001@1.1.0');
+  assert.equal(PRESENT_PROMPT_VERSIONS.stitch, 'PRM-PRES-STC-001@1.2.0');
+  const d = BRIEF_SYSTEM.split('\n').find((l) => l.startsWith('- directions:'));
+  assert.ok(d.includes('ちょうど 3 件・各 100 字以内'));
+  assert.ok(d.includes('案1 = 今の見た目を残して整える') && d.includes('案2 = 色と雰囲気を残して構成を変える') && d.includes('案3 = 色も構成も大胆に変える'));
+  assert.ok(d.includes('goal と impressions'));
+  assert.ok(!BRIEF_SYSTEM.includes('3 案は互いに違う方向にする'));
+});
