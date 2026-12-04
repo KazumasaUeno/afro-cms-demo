@@ -1,0 +1,338 @@
+// 0.60.0 After の演出パック＋マスコット（functions/src/present/afterPacks.ts・afterHtml.ts の opts.pack。docs/design/PLAN_0.60.0_WOW.md §5.2・§11.1 T-A-1〜9・§16）。
+// エミュレータは使わない。顧客データは使わない（架空の Stitch 見本と合成の画像の表だけ）
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const req = createRequire(import.meta.url);
+const libDir = process.env.PRESENT_TEST_LIB_DIR ? resolve(process.env.PRESENT_TEST_LIB_DIR) : join(fileURLToPath(new URL('../../functions/lib', import.meta.url)));
+const { afterCss, buildAfterHtml, unsafeAfterHtml, parseTailwindConfig, AFTER_MOTION_CSS } = req(join(libDir, 'present/afterHtml.js'));
+const { afterPackCss, decorateAfterHtml, siteColors, AFTER_PACK_KEYS, AFTER_PACK_START_DELAY_S } = req(join(libDir, 'present/afterPacks.js'));
+const { sanitizeStitchHtml } = req(join(libDir, 'present/stitchHtml.js'));
+const { PRESENT_AFTER_CSP, PRESENT_AFTER_LIMITS, PRESENT_PERSONAS, presentAfterPackKey, presentMascotPick } = req(join(libDir, 'ai/shared/presentContract.js'));
+
+const CFG_RAW = '<script id="tailwind-config">tailwind.config = { theme: { extend: { colors: { primary: "#7a4f2c", "primary-container": "#f6c99a", surface: "#fffaf3", "on-surface": "#3d312a", "tertiary-container": "#c8e6c9" } } } }</script>';
+const CONFIGS = [null, parseTailwindConfig(`<html><head>${CFG_RAW}</head></html>`)];
+const PACK_OPTS = [
+  { index: 0, persona: 'natural' }, { index: 1, persona: 'natural' },
+  { index: 2, persona: 'dynamic' }, { index: 2, persona: 'storybook' }, { index: 2, persona: 'natural' }, { index: 2, persona: 'luxe' },
+];
+const compileCss = async () => '';
+
+/** 架空の Stitch 見本（保育園の求人のダミー。5 section・hero に写真と重ね・grid の写真） */
+const SEC = (i, extra = '') => `<section class="w-full py-20 ${extra}"><div class="max-w-7xl mx-auto"><h2 class="text-3xl">見出し${i}の言葉</h2><p>本文${i}</p>
+<div class="grid grid-cols-3 gap-6"><div class="rounded-xl"><div class="aspect-video"><img alt="写真" src="https://lh3.googleusercontent.com/s${i}a"></div><h3>小見出し${i}A</h3></div>
+<div class="rounded-xl"><div class="aspect-video"><img alt="写真" src="https://lh3.googleusercontent.com/s${i}b"></div><h3>小見出し${i}B</h3></div></div></div></section>`;
+const STITCH_RAW = `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><script src="https://cdn.tailwindcss.com"></script>${CFG_RAW}</head>
+<body class="bg-surface"><header class="flex"><img alt="logo" class="h-10" src="https://lh3.googleusercontent.com/logo"><nav><a href="#">ナビ項目</a><a href="#">採用情報</a></nav></header>
+<main><section class="relative min-h-[560px] overflow-hidden"><img alt="笑顔" class="absolute inset-0 w-full h-full object-cover" src="https://lh3.googleusercontent.com/hero">
+<div class="absolute inset-0 bg-gradient-to-r from-surface/95 via-surface/80 to-surface/20"></div><div class="relative z-10"><div class="max-w-xl"><h1 class="text-6xl">明日も来たくなる<br/>保育園へ</h1><p>リード文</p><a class="bg-primary" href="#">求人を探す</a></div></div></section>
+${SEC(2)}${SEC(3)}${SEC(4)}${SEC(5)}</main><footer><a href="#">フッター</a></footer></body></html>`;
+const IMAGES = [
+  { id: 0, role: 'logo', w: 360, h: 90, bytes: 100 },
+  { id: 1, role: 'photo', w: 1200, h: 800, bytes: 100 },
+  { id: 2, role: 'photo', w: 800, h: 600, bytes: 100 },
+  { id: 3, role: 'illustration', w: 600, h: 600, bytes: 100 },
+  { id: 4, role: 'illustration', w: 200, h: 200, bytes: 100 },
+  { id: 5, role: 'photo', w: 640, h: 480, bytes: 100 },
+];
+const MASCOT = presentMascotPick(IMAGES).mascotId;
+
+// ---------- CSS を読む小さな道具 ----------
+const KF_RE = /@keyframes ([\w-]+)\{((?:[^{}]*\{[^{}]*\})*)\}/g;
+const keyframes = (css) => new Map([...css.matchAll(KF_RE)].map((m) => [m[1], m[2]]));
+/** いちばん内側の規則（@keyframes を除く）: [selector, body] */
+const leafRules = (css) => [...css.replace(KF_RE, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => [m[1].trim(), m[2]]);
+/** トップレベルの文（{…} の対応で切る） */
+function topBlocks(css) {
+  const out = [];
+  let depth = 0, start = 0;
+  for (let i = 0; i < css.length; i++) {
+    if (css[i] === '{') depth++;
+    else if (css[i] === '}' && --depth === 0) {
+      out.push(css.slice(start, i + 1));
+      start = i + 1;
+    }
+  }
+  assert.equal(depth, 0, 'braces balanced');
+  assert.equal(css.slice(start).trim(), '', 'nothing after the last block');
+  return out;
+}
+const MOTION_HEAD = '@media (prefers-reduced-motion: no-preference){';
+const sec = (t) => (t.endsWith('ms') ? Number(t.slice(0, -2)) / 1000 : Number(t.slice(0, -1)));
+const isTime = (t) => /^-?[\d.]+m?s$/.test(t);
+/** animation の一覧（, で分ける。cubic-bezier( の中の , は分けない） */
+const splitList = (v) => v.split(/,(?![^(]*\))/).map((s) => s.trim()).filter(Boolean);
+const hides = (kf) => /opacity|clip-path/.test(kf);
+
+test('T-A-1: 全パック（5 鍵 × 色あり／なし）で afterCss 一致・url(・@import・バックスラッシュなし', () => {
+  assert.deepEqual([...AFTER_PACK_KEYS].sort(), ['v1', 'v2', 'v3-dynamic', 'v3-natural', 'v3-storybook']);
+  for (const key of AFTER_PACK_KEYS) {
+    for (const cfg of CONFIGS) {
+      const css = afterPackCss(key, cfg);
+      assert.equal(afterCss(css), css, `${key}: afterCss identity`);
+      assert.ok(!/url\(/i.test(css), key);
+      assert.ok(!/@import/i.test(css), key);
+      assert.ok(!css.includes('\\'), key);
+      assert.ok(!/<|javascript|expression\(/i.test(css), key);
+    }
+  }
+  // 色: #hex だけ使う（それ以外は既定の色）
+  const c = siteColors({ extend: { colors: { primary: 'var(--x)', surface: '#ABC', 'on-surface': 'red;}' } } });
+  assert.equal(c.primary, '#3b6fd8');
+  assert.equal(c.surface, '#abc');
+  assert.equal(c['on-surface'], '#1b1b1f');
+  assert.ok(afterPackCss('v1', CONFIGS[1]).includes('rgba(255,250,243,0.45)'), 'サイトの色が入る');
+});
+
+test('T-A-2: 動き（animation・transition・@keyframes）はすべて reduced-motion の中', () => {
+  for (const key of AFTER_PACK_KEYS) {
+    const css = afterPackCss(key, CONFIGS[1]);
+    const blocks = topBlocks(css);
+    const outside = blocks.filter((b) => !b.startsWith(MOTION_HEAD)).join('');
+    assert.ok(blocks.some((b) => b.startsWith(MOTION_HEAD)), key);
+    assert.ok(!/animation|transition|@keyframes/i.test(outside), `${key}: 外に動きが無い`);
+    // 形は動きを止めても残る（外に規則がある）
+    assert.ok(outside.length > 500, key);
+  }
+});
+
+test('T-A-3: opacity / clip-path は @keyframes の from だけ・fill は backwards/both・遅れ ≤ 1.6 s・2.0 s までに見える・infinite なし・繰り返し ≤ 2', () => {
+  for (const key of AFTER_PACK_KEYS) {
+    const css = afterPackCss(key, CONFIGS[1]);
+    assert.ok(!/infinite/i.test(css), `${key}: infinite なし`);
+    const kfs = keyframes(css);
+    for (const [name, body] of kfs) {
+      if (!hides(body)) continue;
+      assert.match(body, /^from\{/, `${key} ${name}: from から始まる`);
+      const rest = body.replace(/^from\{[^{}]*\}/, '');
+      assert.ok(!hides(rest), `${key} ${name}: 隠すのは from だけ`);
+    }
+    const rules = leafRules(css);
+    for (const [sel, body] of rules) {
+      assert.ok(!/opacity:0(?![.\d])/.test(body), `${key} ${sel}: 宣言に opacity:0 なし`);
+      for (const m of body.matchAll(/clip-path:([^;}]+)/g)) assert.match(m[1], /^polygon\(/, `${key} ${sel}: 宣言の clip-path は形だけ`);
+    }
+    const byName = new Map();
+    let hidingCount = 0;
+    for (const [sel, body] of rules) {
+      const a = /(?:^|;)animation:([^;}]+)/.exec(body);
+      if (!a || /animation-timeline/.test(body)) continue;
+      for (const item of splitList(a[1])) {
+        const toks = item.split(/\s+(?![^(]*\))/);
+        const name = toks[0];
+        assert.ok(kfs.has(name), `${key}: keyframes ${name}`);
+        const times = toks.filter(isTime).map(sec);
+        const [dur, delay = 0] = times;
+        const iter = toks.filter((t) => /^\d+(\.\d+)?$/.test(t)).map(Number);
+        for (const n of iter) assert.ok(n <= 2, `${key} ${name}: 繰り返し ${n}`);
+        if (/:hover/.test(sel)) continue;
+        assert.ok(delay >= AFTER_PACK_START_DELAY_S - 1e-9, `${key} ${sel} ${name}: 開始の遅れ込み ${delay}`);
+        if (hides(kfs.get(name))) {
+          hidingCount++;
+          assert.ok(toks.includes('backwards') || toks.includes('both'), `${key} ${name}: fill`);
+          assert.ok(delay <= 1.6 + 1e-9, `${key} ${sel} ${name}: delay ${delay}`);
+          assert.ok(dur + delay <= 2.0 + 1e-9, `${key} ${sel} ${name}: ends ${dur + delay}`);
+          byName.set(sel, dur);
+        }
+      }
+    }
+    assert.ok(hidingCount > 0, key);
+    // animation-delay の上書き（stagger・.pw-lN）も同じ上限
+    for (const [sel, body] of rules) {
+      const d = /animation-delay:([^;}]+)/.exec(body);
+      if (!d) continue;
+      for (const one of sel.split(',')) {
+        const base = one.trim().replace(/:nth-child\(\d+\)$/, '').replace(/\.pw-l\d$/, '.pw-line');
+        const dur = byName.get(base) ?? [...byName.entries()].find(([s]) => s.split(',').map((x) => x.trim()).includes(base))?.[1];
+        assert.ok(dur !== undefined, `${key}: base rule for ${one}`);
+        const delay = sec(d[1].trim());
+        assert.ok(delay >= AFTER_PACK_START_DELAY_S - 1e-9 && delay <= 1.6 + 1e-9, `${key} ${one}: delay ${delay}`);
+        assert.ok(dur + delay <= 2.0 + 1e-9, `${key} ${one}: ends ${dur + delay}`);
+      }
+    }
+  }
+  assert.equal(AFTER_PACK_START_DELAY_S, 0.6);
+});
+
+test('T-A-4: animation-timeline: view() の keyframes は translate / scale だけ・@supports の中', () => {
+  const SUP = '@supports (animation-timeline: view()){';
+  for (const key of AFTER_PACK_KEYS) {
+    const css = afterPackCss(key, CONFIGS[1]);
+    const kfs = keyframes(css);
+    const first = css.indexOf(SUP);
+    assert.ok(first > 0, key);
+    assert.ok(!css.slice(0, first).includes('animation-timeline'), `${key}: @supports の外に view() なし`);
+    let n = 0;
+    for (const [sel, body] of leafRules(css)) {
+      if (!/animation-timeline:view\(\)/.test(body)) continue;
+      n++;
+      const name = /animation:([\w-]+)/.exec(body)[1];
+      const kf = kfs.get(name);
+      assert.ok(kf, `${key} ${name}`);
+      for (const m of kf.matchAll(/([a-z-]+):/g)) assert.ok(['translate', 'scale'].includes(m[1]), `${key} ${sel} ${name}: ${m[1]}`);
+    }
+    assert.ok(n > 0, key);
+  }
+});
+
+async function build(pack, raw = STITCH_RAW, images = IMAGES) {
+  return buildAfterHtml(sanitizeStitchHtml(raw), parseTailwindConfig(raw), images, { compileCss, ...(pack ? { pack } : { motion: 'lively' }) });
+}
+
+test('T-A-5: 飾りの後の HTML が unsafeAfterHtml で false・CSP meta が head の先頭・パックの CSS がそのまま入る・pmotion なし', async () => {
+  for (const pack of PACK_OPTS) {
+    const r = await build(pack);
+    const key = presentAfterPackKey(pack.index, pack.persona);
+    assert.equal(r.status, 'ok', key);
+    assert.equal(unsafeAfterHtml(r.html), false, key);
+    assert.match(r.html, /<head><meta http-equiv="Content-Security-Policy"/, key);
+    assert.ok(r.html.includes(`content="${PRESENT_AFTER_CSP}"`), key);
+    assert.ok(r.html.includes(afterPackCss(key, parseTailwindConfig(STITCH_RAW))), `${key}: パックの CSS`);
+    assert.ok(!r.html.includes('pmotion-'), `${key}: 0.59.0 の動きの層の代わり`);
+    assert.match(r.html, new RegExp(`<body class="pw-root pw-${key.slice(0, 2)} pw-p-${key} `), key);
+    assert.deepEqual(r.pack, { key, mascotSlots: r.pack.mascotSlots });
+    assert.ok(r.bytes <= 2 * 1024 * 1024);
+  }
+  assert.equal(presentAfterPackKey(2, 'luxe'), 'v3-natural', 'luxe は natural のパック');
+  assert.deepEqual(PRESENT_PERSONAS.map((p) => presentAfterPackKey(2, p)).sort(), ['v3-dynamic', 'v3-natural', 'v3-natural', 'v3-storybook']);
+});
+
+const pimgCounts = (html) => {
+  const ids = {};
+  for (const m of html.matchAll(/data-p(?:img|bg)="(\d+)"/g)) ids[m[1]] = (ids[m[1]] ?? 0) + 1;
+  return ids;
+};
+
+test('T-A-6: マスコットの ID は写真の枠に入らない・枠は案ごとに 1〜2 個・ID ごとの使用 ≤ photoUses・イラスト 0 枚は枠 0 で ok', async () => {
+  assert.equal(MASCOT, 3);
+  const want = { v1: 1, v2: 2, 'v3-dynamic': 2, 'v3-storybook': 2, 'v3-natural': 2 };
+  for (const pack of PACK_OPTS) {
+    const r = await build(pack);
+    const key = r.pack.key;
+    assert.equal(r.pack.mascotSlots, want[key], key);
+    const mascotTags = [...r.html.matchAll(/<img\b[^>]*data-pimg="3"[^>]*>/g)].map((m) => m[0]);
+    assert.equal(mascotTags.length, want[key], key);
+    for (const t of mascotTags) assert.match(t, /class="pw-mascot pw-m-(hero|late|end)"/, key);
+    assert.ok(!/data-pbg="3"/.test(r.html), `${key}: 背景の枠にも入らない`);
+    for (const [id, n] of Object.entries(pimgCounts(r.html))) assert.ok(n <= PRESENT_AFTER_LIMITS.photoUses || id === '0', `${key}: id ${id} used ${n}`);
+    // イラスト 1 回の枠は 2 番目のイラスト（4）が使う
+    assert.equal(r.slots.illustration, 1, key);
+    assert.match(r.html, /data-pimg="4" src="data:," alt="" style="object-fit:contain"|data-pimg="4"[^>]*object-fit:contain/, key);
+  }
+  const noIll = IMAGES.filter((i) => i.role !== 'illustration');
+  for (const pack of PACK_OPTS) {
+    const r = await build(pack, STITCH_RAW, noIll);
+    assert.equal(r.status, 'ok');
+    assert.equal(r.pack.mascotSlots, 0);
+    assert.ok(!r.html.includes('class="pw-mrow'));
+  }
+});
+
+test('T-A-6b: マスコットは台（pw-plate）の上・写真の枠の中に置かない・767px 以下で非表示・1280 で 220px 以上・1 画面に 1 体', async () => {
+  for (const pack of PACK_OPTS) {
+    const r = await build(pack);
+    const key = r.pack.key;
+    const rows = [...r.html.matchAll(/<div class="pw-mrow[^"]*" aria-hidden="true"><div class="pw-plate"><img [^>]*class="pw-mascot [^"]*" \/><\/div><\/div>/g)];
+    assert.equal(rows.length, r.pack.mascotSlots, key);
+    // 置き場所は section の外（section の終わりの直後か、次の section の直前）
+    for (const m of rows) {
+      const before = r.html.slice(0, m.index);
+      const opens = (before.match(/<section\b/g) ?? []).length;
+      const closes = (before.match(/<\/section>/g) ?? []).length;
+      assert.equal(opens, closes, `${key}: section の外`);
+    }
+    // 2 体目との間に section が 2 つ以上
+    if (rows.length === 2) {
+      const between = r.html.slice(rows[0].index, rows[1].index);
+      assert.ok((between.match(/<section\b/g) ?? []).length >= 2, `${key}: 1 画面に 1 体`);
+    }
+    const css = afterPackCss(key, null);
+    assert.ok(css.includes('@media (max-width:767px){.pw-mrow{display:none}}'), key);
+    assert.match(css, /\.pw-plate \.pw-mascot\{[^}]*width:clamp\(220px,19vw,260px\)/, key);
+    assert.match(css, /\.pw-plate\{background:#fff;/, key);
+  }
+  // 次の section が上へ食い込む（-mt-12）なら hero の直後に置かない
+  const pulled = STITCH_RAW.replace('<section class="w-full py-20 ">', '<section class="relative z-20 -mt-12 w-full">');
+  assert.notEqual(pulled, STITCH_RAW);
+  const r = await build({ index: 0, persona: 'natural' }, pulled);
+  const at = r.html.indexOf('class="pw-mrow');
+  assert.ok(at > r.html.indexOf('-mt-12'), 'hero の後ではなく、食い込む section の後');
+});
+
+test('T-A-6b: dynamic の帯は 1 本・有限（≤ 5 s で止まる）・nav のラベルを使わない／UI M5・M7・M8', async () => {
+  const r = await build({ index: 2, persona: 'dynamic' });
+  assert.equal((r.html.match(/class="pw-band"/g) ?? []).length, 1);
+  const band = /<div class="pw-bands"[\s\S]*?<\/div><\/div><\/div>/.exec(r.html)[0];
+  assert.ok(!band.includes('ナビ項目') && !band.includes('採用情報') && !band.includes('フッター'), 'nav・footer の語なし');
+  assert.ok(band.includes('見出し2の言葉') && band.includes('小見出し2A'));
+  const css = afterPackCss('v3-dynamic', null);
+  const m = /\.pw-band \.pw-track\{animation:([^;}]+)\}/.exec(css);
+  const toks = m[1].split(/\s+(?![^(]*\))/);
+  assert.equal(toks.filter((t) => /^\d+$/.test(t)).join(), '1', '1 回');
+  assert.ok(sec(toks.find(isTime)) <= 5, '5 s 以内');
+  assert.equal((css.match(/@keyframes pw3-marquee/g) ?? []).length, 1);
+  // M5: 案1 の hero の重ねは 45% 以下
+  const v1 = afterPackCss('v1', null);
+  const over = [...v1.matchAll(/\.absolute\.inset-0:empty\{background:([^}]+)\}/g)];
+  assert.equal(over.length, 2);
+  for (const o of over) for (const a of o[1].matchAll(/rgba\([\d,]+,([\d.]+)\)/g)) assert.ok(Number(a[1]) <= 0.45, o[1]);
+  // M7: storybook の点々は不透明度 ≤ 0.35
+  const sb = afterPackCss('v3-storybook', null);
+  assert.match(sb, /\.pw-hero::after\{[^}]*opacity:\.3;/);
+  // M8: natural の h1 は太さ 500 以上・文節で折る・行をそろえる
+  const nt = afterPackCss('v3-natural', null);
+  const h1 = /\.pw-v3 \.pw-hero h1\{([^}]*)\}/.exec(nt)[1];
+  assert.ok(Number(/font-weight:(\d+)/.exec(h1)[1]) >= 500);
+  assert.match(h1, /word-break:auto-phrase/);
+  assert.match(h1, /text-wrap:balance/);
+  // hero の h1 は行に分かれる
+  assert.match(r.html, /<h1 class="text-6xl"><span class="pw-line pw-l1">明日も来たくなる<\/span><br \/><span class="pw-line pw-l2">保育園へ<\/span><\/h1>/);
+});
+
+test('T-A-7: 見出しの語に < > " & があっても帯は文字だけ・生の <script なし・unsafe false', async () => {
+  const raw = STITCH_RAW.replace('見出し2の言葉', '&lt;script&gt;alert(1)&lt;/script&gt; "引用" & <b>太字</b>')
+    .replace('<a href="#">ナビ項目</a>', '<a href="#">&lt;script&gt;x</a><a href="#" onclick="x()">"q" & r</a>');
+  const r = await build({ index: 2, persona: 'dynamic' }, raw);
+  assert.equal(r.status, 'ok');
+  assert.ok(!/<script/i.test(r.html));
+  assert.equal(unsafeAfterHtml(r.html), false);
+  const band = /<div class="pw-bands"[\s\S]*?<\/div><\/div><\/div>/.exec(r.html)[0];
+  const words = [...band.matchAll(/<span>([^<]*)<\/span>/g)].map((m) => m[1]);
+  assert.ok(words.length > 0);
+  for (const w of words) {
+    assert.ok(!/["<>]/.test(w), w);
+    assert.ok(!/&(?![a-z0-9#]+;)/i.test(w), `& is escaped: ${w}`);
+  }
+  assert.ok(!words.some((w) => w.includes('q')), 'nav の語なし');
+  // decorateAfterHtml を直接: h2 に生の < > " & があっても落ちる
+  const d = decorateAfterHtml('<body><main><section><h1>x</h1></section><section><h2>a "b" & c</h2></section></main></body>', IMAGES, { index: 2, persona: 'dynamic' });
+  assert.match(d.html, /<span>a b &amp; c<\/span>/);
+});
+
+test('T-A-8: section の無い HTML・main の無い HTML でも status ok（形だけ失う・壊れない）', async () => {
+  const noSec = '<!DOCTYPE html><html><head></head><body><header><nav><a href="#">x</a></nav></header><main><div><h1>見出し</h1><img src="https://x.example/a.jpg"></div></main></body></html>';
+  const noMain = '<!DOCTYPE html><html><head></head><body><section><h1>A<br>B</h1><img src="https://x.example/a.jpg"></section><section><h2>二</h2></section></body></html>';
+  const bare = '<p>本文だけ</p>';
+  for (const raw of [noSec, noMain, bare]) {
+    for (const pack of PACK_OPTS) {
+      const r = await build(pack, raw);
+      assert.equal(r.status, 'ok', `${raw.slice(0, 30)} ${pack.index}`);
+      assert.equal(unsafeAfterHtml(r.html), false);
+    }
+  }
+  assert.equal((await build({ index: 0, persona: 'natural' }, noSec)).pack.mascotSlots, 0);
+  assert.match((await build({ index: 1, persona: 'natural' }, noMain)).html, /<section class="pw-hero">/);
+});
+
+test('T-A-9: pack 未指定の出力は 0.59.0 のまま（pw- なし・motion の層・イラストは文書の最初の 1 枚）', async () => {
+  const r = await build(null);
+  assert.equal(r.status, 'ok');
+  assert.ok(!/pw-/.test(r.html), 'pack が無ければ飾りなし');
+  assert.ok(r.html.includes(AFTER_MOTION_CSS.lively));
+  assert.equal(r.pack, undefined);
+  assert.match(r.html, /data-pimg="3"/, '0.59.0: イラスト（3）が写真の枠に入る');
+  assert.ok(!/data-pimg="4"/.test(r.html));
+});

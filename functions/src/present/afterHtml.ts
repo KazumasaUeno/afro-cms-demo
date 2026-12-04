@@ -19,9 +19,13 @@ import {
   PRESENT_SIZE_LIMITS,
   isPresentAfterDataUrl,
   type PresentMotionLevel,
+  presentAfterPackKey,
+  presentMascotPick,
   presentUsableImageIds,
+  type PresentAfterPackKey,
   type PresentBeforeImage,
 } from '../ai/shared/presentContract';
+import { afterPackCss, decorateAfterHtml, type AfterPackOption } from './afterPacks';
 import { parseAttrsKeep, rebuildTag } from './imageInventory';
 import { LOGO_RE, TAG_RE, cleanCss, injectCspMeta, parseAttrs, type Attr } from './sanitize';
 
@@ -422,11 +426,17 @@ export interface AfterSlots {
   hidden: number;
 }
 
-/** 写真・イラストの割り当て（文書の順に呼ぶ）。写真は面積の大きい順 → イラスト 1 回 → 写真の使い回し（1 枚 photoUses 回まで）→ null */
-function photoPicker(images: readonly PresentBeforeImage[]) {
+/**
+ * 写真・イラストの割り当て（文書の順に呼ぶ）。写真は面積の大きい順 → イラスト 1 回 → 写真の使い回し（1 枚 photoUses 回まで）→ null。
+ * 0.60.0 withPack: マスコット（presentMascotPick の mascotId）は写真の枠に入れない。イラスト 1 回の枠は 2 番目のイラスト（decoId）が使う
+ */
+function photoPicker(images: readonly PresentBeforeImage[], withPack = false) {
   const usable = presentUsableImageIds(images);
   const photos = images.filter((i) => usable.has(i.id) && i.role === 'photo').sort((a, b) => b.w * b.h - a.w * a.h || b.bytes - a.bytes || a.id - b.id);
-  const illustration = images.find((i) => usable.has(i.id) && i.role === 'illustration');
+  const decoId = withPack ? presentMascotPick(images).decoId : null;
+  const illustration = withPack
+    ? images.find((i) => i.id === decoId)
+    : images.find((i) => usable.has(i.id) && i.role === 'illustration');
   const uses = new Map<number, number>();
   let illusDone = false;
   return (): { id: number; fit: 'cover' | 'contain'; kind: 'photo' | 'illustration' } | null => {
@@ -465,6 +475,8 @@ export interface AfterBuild {
   ms: number;
   bytes: number;
   slots: AfterSlots;
+  /** 0.60.0: opts.pack を渡したときだけ（パックの鍵とマスコットの枠の数。ログ用） */
+  pack?: { key: PresentAfterPackKey; mascotSlots: number };
 }
 
 export interface AfterBuildOptions {
@@ -473,6 +485,11 @@ export interface AfterBuildOptions {
   timeoutMs?: number;
   /** 0.59.0 コード所有の動きの層（既定 none = 付けない。PDF 等の静止画用）。task.ts は presentMotionLevel(index) を渡す */
   motion?: PresentMotionLevel;
+  /**
+   * 0.60.0 演出パック（PLAN_0.60.0_WOW §5.2）。あるとき: マスコットを写真の枠から外す・飾り（decorateAfterHtml）・motion の代わりにパックの CSS。
+   * 無いときは 0.59.0 と同じ出力。ここでは AFTER_WOW_PACKS を見ない（task.ts だけが決める。lead F2）
+   */
+  pack?: AfterPackOption;
 }
 
 const TIMEOUT = Symbol('timeout');
@@ -501,13 +518,17 @@ export async function buildAfterHtml(
   const now = opts.now ?? Date.now;
   const t0 = now();
   const slots: AfterSlots = { logo: 0, photo: 0, illustration: 0, placeholder: 0, hidden: 0 };
-  const done = (status: AfterBuild['status'], html: string | null = null): AfterBuild => ({ html, status, ms: Math.max(0, now() - t0), bytes: html ? Buffer.byteLength(html, 'utf8') : 0, slots });
+  let packInfo: AfterBuild['pack'];
+  const done = (status: AfterBuild['status'], html: string | null = null): AfterBuild => ({
+    html, status, ms: Math.max(0, now() - t0), bytes: html ? Buffer.byteLength(html, 'utf8') : 0, slots, ...(packInfo ? { pack: packInfo } : {}),
+  });
   if (typeof stitchHtml !== 'string' || stitchHtml.length === 0) return done('empty');
   try {
     const images = beforeImages ?? [];
     const usable = presentUsableImageIds(images);
     const logo = images.find((i) => usable.has(i.id) && i.role === 'logo') ?? null;
-    const nextPhoto = photoPicker(images);
+    const pack = opts.pack;
+    const nextPhoto = photoPicker(images, pack !== undefined);
 
     // 1. script・link・meta http-equiv を消し、<style> は退避（S1 を通して head に戻す）
     let h = stitchHtml.replace(/\u0000/g, '').replace(/<!--[\s\S]*?(-->|$)/g, '');
@@ -633,6 +654,13 @@ export async function buildAfterHtml(
       }
     }
 
+    // 3b. 0.60.0 演出パックの飾り（大きさの上限・unsafeAfterHtml は飾りを含めて検査される）
+    if (pack) {
+      const d = decorateAfterHtml(h, images, pack, PRESENT_AFTER_LIMITS.photoUses);
+      h = d.html;
+      packInfo = { key: d.stats.key, mascotSlots: d.stats.mascotSlots };
+    }
+
     // 4. 静的 CSS（候補数・出力の大きさ・締め切り）
     const classes = classTokens(h);
     if (classes === null) return done('too-many-classes');
@@ -646,7 +674,9 @@ export async function buildAfterHtml(
     ]).finally(() => clearTimeout(timer));
     if (raced === TIMEOUT) return done('timeout');
     if (Buffer.byteLength(raced, 'utf8') > PRESENT_AFTER_LIMITS.cssBytes) return done('css-too-large');
-    const motion = opts.motion && opts.motion !== 'none' ? [AFTER_MOTION_CSS[opts.motion]] : [];
+    const motion = pack
+      ? [afterPackCss(presentAfterPackKey(pack.index, pack.persona), config)]
+      : opts.motion && opts.motion !== 'none' ? [AFTER_MOTION_CSS[opts.motion]] : [];
     const css = [AFTER_BASE_CSS, ...motion, afterCss(raced), ...styles.map((s) => afterCss(s))].join('\n');
 
     // 5. CSP meta を head の最初の子に、その直後に <style>
