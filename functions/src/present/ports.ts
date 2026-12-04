@@ -87,6 +87,8 @@ export interface StitchInput {
   images?: PresentImageSummary;
   /** 0.59.0: run.siteStyle を isPresentSiteStyle で検査したもの（案1・案2 の色の行。案3 には使わない） */
   siteStyle?: PresentSiteStyle | null;
+  /** 0.59.0: redact 済みの outline.headings（案1 の <current_sections>。prompts.ts が cleanText で 10 件 × 24 字に切る） */
+  currentSections?: string[];
 }
 
 export interface StitchScreen {

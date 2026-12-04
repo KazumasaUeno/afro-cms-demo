@@ -16,6 +16,7 @@ import {
   PRESENT_TEXT_LIMITS,
   PRESENT_VARIANT_INDEXES,
   isPresentBeforeImages,
+  isPresentSiteStyle,
   isPresentTaskPayload,
   presentAnalyzeTaskKey,
   presentBlobPath,
@@ -470,7 +471,13 @@ async function runVariant(p: Extract<PresentTaskPayload, { kind: 'variant' }>, t
   let dropped = false;
   let st: StitchResult;
   try {
-    st = await rt.stitch.generate({ index: p.index, brief, outlineText: outlineText(outline), images: presentImageSummary(beforeImages) }, {
+    st = await rt.stitch.generate({
+      index: p.index, brief, outlineText: outlineText(outline), images: presentImageSummary(beforeImages),
+      // 0.59.0: 検査に通らない・無い（0.59.0 より前の run）→ null（従来の色の行）
+      siteStyle: isPresentSiteStyle(claimed.siteStyle) ? claimed.siteStyle : null,
+      // 0.59.0: site.ts で redact 済みの見出し（prompts.ts が cleanText で 10 × 24 に切る）
+      currentSections: Array.isArray(outline?.headings) ? outline.headings : [],
+    }, {
       reserveUnit: async (call) => {
         const r = await reserveFor(deps, p.runId, taskKey, `stitch-${call}`, rt.pricing.stitchJpyPerCall(), rt.pricing.stitchUnitsPerCall());
         if (r.ok) {
