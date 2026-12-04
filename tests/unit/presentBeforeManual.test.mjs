@@ -53,6 +53,7 @@ test('描画（0.59.0）: Before はいつも今のページの HTML・スクリ
   assert.equal((withUrl.match(/<iframe/g) ?? []).length, 1, 'Before は HTML の iframe');
   assert.match(withUrl, /<a[^>]*href="https:\/\/ex.example\/a"[^>]*target="_blank"[^>]*rel="noopener noreferrer"[^>]*>[\s\S]*?ページを開く<\/a>/);
   assert.doesNotMatch(withUrl, /本物のページを開く/, '0.59.0: 文言は「ページを開く」');
+  assert.match(withUrl, /aria-label="ページを開く（新しいタブ）"/, '0.59.0 a11y: aria-label は見える文言「ページを開く」を含む（WCAG 2.5.3）');
   assert.doesNotMatch(withUrl, /スクリーンショットを使う|HTML表示に戻す|Ctrl\+V|type="file"/, '0.59.0: Before のスクリーンショットの操作はない');
   const noUrl = renderToStaticMarkup(createElement(BeforeAfterStep, common));
   assert.doesNotMatch(noUrl, /ページを開く/, 'URL が無い（開き直した run）ときは出さない');

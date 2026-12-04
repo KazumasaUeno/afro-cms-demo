@@ -98,7 +98,7 @@ export function UrlStep({ busy, disabled, error, onSubmit }: { busy: boolean; di
 export function OpenPageButton({ url }: { url: string | null | undefined }) {
   if (!url) return null;
   return (
-    <Button size="small" variant="outlined" component="a" href={url} target="_blank" rel="noopener noreferrer" startIcon={<ExternalLink size={14} />} aria-label="今のページを新しいタブで開く" sx={{ flexShrink: 0 }}>
+    <Button size="small" variant="outlined" component="a" href={url} target="_blank" rel="noopener noreferrer" startIcon={<ExternalLink size={14} />} aria-label="ページを開く（新しいタブ）" sx={{ flexShrink: 0 }}>
       ページを開く
     </Button>
   );
