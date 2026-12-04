@@ -1,5 +1,5 @@
-import { Box, Button, ButtonBase, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, InputAdornment, Stack, TextField, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
-import { ArrowRight, Check, Download, ExternalLink, Globe, Image as ImageIcon, Maximize2, RefreshCw, Sparkles, Trash2, Undo2, Upload, X, ZoomIn } from 'lucide-react';
+import { Box, Button, ButtonBase, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, InputAdornment, Stack, TextField, Typography } from '@mui/material';
+import { ArrowRight, Check, Download, ExternalLink, Globe, Maximize2, RefreshCw, Sparkles, Trash2, Upload, X, ZoomIn } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AiBadge, StatusPill, Surface } from '@/components/ui';
 import { ChipSelect } from '@/features/requirements/AnswerInput';
@@ -9,19 +9,18 @@ import {
   type PresentAnswers, type PresentCostView, type PresentErrorCode, type PresentQuestion, type PresentVariantDoc, type PresentVariantIndex,
 } from '@/shared/ai/presentContract';
 import { SlideFrame } from '../PresentPage';
-import { AFTER_MOBILE_WIDTH, AFTER_TEXT, afterMode, afterSrcDoc, hasAfterParts, type AfterMode, type AfterView } from './afterImages';
+import { AFTER_MOBILE_WIDTH, AFTER_TEXT, afterSrcDoc, hasAfterParts, shownAfterView, type AfterView } from './afterImages';
 import { FullView } from './FullView';
 import { LiveFrame } from './LiveFrame';
 import type { PresentRunView } from './presentPort';
 import {
-  LIVE_TEXT, RUN_STATE_LABEL, cycleIndex, firstImageFile, liveErrorMessage, choiceLabels, missingRequired, questionsOf, setChoices, setFreeText,
+  LIVE_TEXT, RUN_STATE_LABEL, cycleIndex, liveErrorMessage, choiceLabels, missingRequired, questionsOf, setChoices, setFreeText,
   type ProgressRow, type VariantSummary,
 } from './presentLiveModel';
 
 const c = tokens.color;
 
-/** Before のスクリーンショット（0.57.4 F2）の案内と、使えない画像のとき */
-export const LIVE_TEXT_BEFORE_SHOT_HINT = '本物のページのスクリーンショットを選ぶか、Ctrl+V で貼り付けると、Before に表示します（この端末の中だけで使い、サーバーへは送りません）。';
+/** PDF の Before に使う画像（PdfStep）が使えないとき */
 export const LIVE_TEXT_BEFORE_SHOT_ERROR = 'PNG・JPEG・WebP の 4MB までの画像を選んでください。';
 
 /** エラー（種別のコードの日本語。cap は金額を添える。AC13〜AC18） */
@@ -93,30 +92,20 @@ export function UrlStep({ busy, disabled, error, onSubmit }: { busy: boolean; di
 }
 
 /**
- * 本物のページを新しいタブで開く（0.57.4 F1）。url は openPageUrl で http(s) に限ったもの。無い（開き直した run）ときは出さない。
+ * 今のページを新しいタブで開く（0.57.4 F1。0.59.0 で文言を「ページを開く」に）。url は openPageUrl で http(s) に限ったもの。無い（開き直した run）ときは出さない。
  * noopener noreferrer: 開いたページから window.opener でこの画面に触れさせない・Referer を送らない
  */
 export function OpenPageButton({ url }: { url: string | null | undefined }) {
   if (!url) return null;
   return (
-    <Button size="small" variant="outlined" component="a" href={url} target="_blank" rel="noopener noreferrer" startIcon={<ExternalLink size={14} />} aria-label="本物のページを新しいタブで開く" sx={{ flexShrink: 0 }}>
-      本物のページを開く
+    <Button size="small" variant="outlined" component="a" href={url} target="_blank" rel="noopener noreferrer" startIcon={<ExternalLink size={14} />} aria-label="ページを開く（新しいタブ）" sx={{ flexShrink: 0 }}>
+      ページを開く
     </Button>
   );
 }
 
-/** 担当者のスクリーンショット（0.57.4 F2。blob: URL。幅に合わせ、縦はスクロール） */
-function BeforeShot({ src, height }: { src: string; height: number | string | Record<string, number> }) {
-  return (
-    <Box tabIndex={0} aria-label="現在のページのスクリーンショット（スクロールできます）" sx={{ height, overflowY: 'auto', bgcolor: '#fff', borderRadius: 3, border: `1px solid ${c.border}` }}>
-      <Box component="img" src={src} alt="現在のページのスクリーンショット" sx={{ width: '100%', height: 'auto', display: 'block' }} />
-    </Box>
-  );
-}
-
-/** 今のページ（Before）。スクリーンショット（担当者が選んだもの）→ HTML（画像はサーバーが data: に埋め込み済み）→ outline のカードの順 */
-function BeforeView({ run, beforeHtml, beforeShot, height }: { run: PresentRunView; beforeHtml: string | null; beforeShot?: string | null; height: number | string | Record<string, number> }) {
-  if (beforeShot) return <BeforeShot src={beforeShot} height={height} />;
+/** 今のページ（Before）。HTML（画像はサーバーが data: に埋め込み済み）→ outline のカードの順（0.59.0: 担当者のスクリーンショットは Before に出さない） */
+function BeforeView({ run, beforeHtml, height }: { run: PresentRunView; beforeHtml: string | null; height: number | string | Record<string, number> }) {
   if (beforeHtml) return <Box sx={{ height, borderRadius: 3, overflow: 'hidden', border: `1px solid ${c.border}` }}><LiveFrame html={beforeHtml} title="現在のページ" /></Box>;
   const o = run.outline;
   return (
@@ -128,8 +117,8 @@ function BeforeView({ run, beforeHtml, beforeShot, height }: { run: PresentRunVi
 }
 
 /* ② ヒアリング（AC2）。要件 5 問 + デザイン 5 問。気づきは届いたら出す（待たせない） */
-export function HearingStep({ run, beforeHtml, beforeShot, pageUrl, answers, onChange, canSubmit, busy, onSubmit, error, onRetryAnalyze, canRetry }: {
-  run: PresentRunView; beforeHtml: string | null; beforeShot?: string | null; pageUrl?: string | null; answers: PresentAnswers; onChange: (a: PresentAnswers) => void;
+export function HearingStep({ run, beforeHtml, pageUrl, answers, onChange, canSubmit, busy, onSubmit, error, onRetryAnalyze, canRetry }: {
+  run: PresentRunView; beforeHtml: string | null; pageUrl?: string | null; answers: PresentAnswers; onChange: (a: PresentAnswers) => void;
   canSubmit: boolean; busy: boolean; onSubmit: () => void; error: ReactNode; onRetryAnalyze: () => void; canRetry: boolean;
 }) {
   const missing = missingRequired(answers);
@@ -152,7 +141,7 @@ export function HearingStep({ run, beforeHtml, beforeShot, pageUrl, answers, onC
             <Typography sx={{ fontWeight: 700, minWidth: 0 }} noWrap>現在のページ{run.targetHost ? `（${run.targetHost}）` : ''}</Typography>
             <OpenPageButton url={pageUrl} />
           </Stack>
-          <BeforeView run={run} beforeHtml={beforeHtml} beforeShot={beforeShot} height={{ xs: 240, md: 320 }} />
+          <BeforeView run={run} beforeHtml={beforeHtml} height={{ xs: 240, md: 320 }} />
         </Surface>
         <Surface padding={{ xs: 2, md: 2.5 }} aria-live="polite">
           <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
@@ -271,7 +260,7 @@ function useAfterView(v: PresentVariantDoc | undefined, parts: AfterParts | unde
   const afterHtml = v?.afterHtml;
   const beforeHtml = parts?.beforeHtml ?? null;
   const imagesKey = JSON.stringify(parts?.beforeImages ?? null);
-  return useMemo(() => afterSrcDoc(afterHtml, beforeHtml, parts?.beforeImages), [afterHtml, beforeHtml, imagesKey]);
+  return useMemo(() => shownAfterView(afterSrcDoc(afterHtml, beforeHtml, parts?.beforeImages)), [afterHtml, beforeHtml, imagesKey]);
 }
 
 /**
@@ -289,7 +278,7 @@ function useAfterViewable(variants: PresentVariantDoc[], parts: AfterParts | und
     if (!hasParts) return out;
     const images = JSON.parse(imagesKey) as unknown;
     ([h0, h1, h2] as const).forEach((h, i) => {
-      if (hasAfterParts(h, beforeHtml, images) && afterSrcDoc(h, beforeHtml, images) !== null) out.add(i as PresentVariantIndex);
+      if (hasAfterParts(h, beforeHtml, images) && shownAfterView(afterSrcDoc(h, beforeHtml, images)) !== null) out.add(i as PresentVariantIndex);
     });
     return out;
   }, [h0, h1, h2, beforeHtml, imagesKey, hasParts]);
@@ -299,21 +288,14 @@ function useAfterViewable(variants: PresentVariantDoc[], parts: AfterParts | und
 const canShowAfter = (i: PresentVariantIndex, shot: string | null | undefined, afterViewable: ReadonlySet<PresentVariantIndex>): boolean =>
   !!shot || afterViewable.has(i);
 
-/** 0.58.0: 今のサイトの画像 ⇔ 元のデザイン（Stitch のスクリーンショット）の切り替え。両方あるときだけ出す */
-function AfterToggle({ mode, onChange }: { mode: AfterMode; onChange: (m: AfterMode) => void }) {
-  return (
-    <ToggleButtonGroup exclusive size="small" value={mode} onChange={(_, m: AfterMode | null) => m && onChange(m)} aria-label={AFTER_TEXT.toggleLabel} sx={{ flexShrink: 0 }}>
-      <ToggleButton value="site"><ImageIcon size={14} /><Box component="span" sx={{ ml: 0.75 }}>{AFTER_TEXT.site}</Box></ToggleButton>
-      <ToggleButton value="original"><Sparkles size={14} /><Box component="span" sx={{ ml: 0.75 }}>{AFTER_TEXT.original}</Box></ToggleButton>
-    </ToggleButtonGroup>
-  );
-}
-
-/** After の本体。site なら今のサイトの画像を入れた HTML の iframe（sandbox="" ＋ PRESENT_AFTER_CSP）、それ以外は今までのスクリーンショット */
-function AfterDesign({ v, shot, title, view, mode, device }: {
-  v: PresentVariantDoc | undefined; shot: string | null; title: string; view: AfterView | null; mode: AfterMode; device: AfterParts['device'];
+/**
+ * After の本体。組み立てられて画像を 1 枚以上入れられれば（shownAfterView）今のサイトの画像を入れた HTML の iframe（sandbox="" ＋ PRESENT_AFTER_CSP）、作れなければ今までのスクリーンショット。
+ * 0.59.0: 「今のサイトの画像 ⇔ 元のデザイン」の切り替えはなくした（2026-12-04 ユーザー指示）
+ */
+function AfterDesign({ v, shot, title, view, device }: {
+  v: PresentVariantDoc | undefined; shot: string | null; title: string; view: AfterView | null; device: AfterParts['device'];
 }) {
-  if (view && mode === 'site') {
+  if (view) {
     return <LiveFrame kind="after" html={view.html} title={`${title}（${AFTER_TEXT.site}）`} fixedWidth={device === 'mobile' ? AFTER_MOBILE_WIDTH : undefined} />;
   }
   return <ShotView v={v} shot={shot} title={title} />;
@@ -327,11 +309,9 @@ export function DesignsStep({ variants, directions, shots, chosen, summary, canR
   after?: AfterParts;
 }) {
   const [open, setOpen] = useState<PresentVariantIndex | null>(null);
-  const [pref, setPref] = useState<AfterMode | null>(null);
   const openShot = open === null ? null : shots[open] ?? null;
   const openV = open === null ? undefined : variants.find((x) => x.index === open);
   const openView = useAfterView(openV, after);
-  const openMode = afterMode(openView, !!openShot, pref);
   const afterViewable = useAfterViewable(variants, after);
   const showable = (i: PresentVariantIndex) => canShowAfter(i, shots[i], afterViewable);
   // 全画面で前後に動けるのは出せる案（画像か After の HTML がある）だけ
@@ -370,9 +350,8 @@ export function DesignsStep({ variants, directions, shots, chosen, summary, canR
         {summary.partial && <Button variant="outlined" startIcon={<RefreshCw size={16} />} onClick={onRetryVariants} disabled={!canRetry}>残りを作り直す</Button>}
         <Button variant="contained" size="large" endIcon={<ArrowRight size={18} />} onClick={onCompare} disabled={chosen === null || !summary.ready.includes(chosen)}>Before/Afterで比べる</Button>
       </Stack>
-      <FullView open={open !== null && showable(open)} title={`案${(open ?? 0) + 1}${open !== null && directions[open] ? `：${directions[open]}` : ''}`} onClose={() => setOpen(null)} onPrev={step && (() => step(-1))} onNext={step && (() => step(1))}
-        actions={openView && openShot ? <AfterToggle mode={openMode} onChange={setPref} /> : null}>
-        {open !== null && <AfterDesign key={open} v={openV} shot={openShot} title={`案${open + 1}`} view={openView} mode={openMode} device={after?.device ?? 'desktop'} />}
+      <FullView open={open !== null && showable(open)} title={`案${(open ?? 0) + 1}${open !== null && directions[open] ? `：${directions[open]}` : ''}`} onClose={() => setOpen(null)} onPrev={step && (() => step(-1))} onNext={step && (() => step(1))}>
+        {open !== null && <AfterDesign key={open} v={openV} shot={openShot} title={`案${open + 1}`} view={openView} device={after?.device ?? 'desktop'} />}
       </FullView>
     </SlideFrame>
   );
@@ -393,22 +372,20 @@ function CheckView({ v }: { v: PresentVariantDoc }) {
 }
 
 /* ⑤ ビフォーアフター（AC5。デモの BeforeAfter の見た目） */
-export function BeforeAfterStep({ run, beforeHtml, beforeShot, pageUrl, beforeImageError, onPickImage, onClearImage, variants, shots, chosen, ready, onChoose, onNext, onBack }: {
+export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, chosen, ready, onChoose, onNext, onBack }: {
   run: PresentRunView; beforeHtml: string | null; variants: PresentVariantDoc[]; shots: Partial<Record<PresentVariantIndex, string | null>>;
   chosen: PresentVariantIndex | null; ready: PresentVariantIndex[]; onChoose: (i: PresentVariantIndex) => void; onNext: () => void; onBack: () => void;
-  /** 0.57.4: 担当者のスクリーンショット（blob: URL）・本物のページの URL・画像を選ぶ / 貼る / 外す */
-  beforeShot?: string | null; pageUrl?: string | null; beforeImageError?: boolean; onPickImage?: (f: File | null) => void; onClearImage?: () => void;
+  /** 0.57.4: 今のページの URL（「ページを開く」。この画面で入力した run だけ） */
+  pageUrl?: string | null;
 }) {
   const v = variants.find((x) => x.index === chosen);
   const h = { xs: 360, md: 520 };
   // 全画面（0.57.3）: 'before' か案の番号。After は前後の案へ動ける（選んでいる案は変えない）
   const [full, setFull] = useState<'before' | PresentVariantIndex | null>(null);
-  // 0.58.0: After は今のサイトの画像を入れた HTML（作れれば）⇔ Stitch のスクリーンショット。選んだ表示は全画面・別の案でも続ける
+  // 0.58.0: After は今のサイトの画像を入れた HTML（作れれば）。作れない案は Stitch のスクリーンショット（0.59.0: 切り替えはなし）
   const after = afterPartsOf(run, beforeHtml);
-  const [pref, setPref] = useState<AfterMode | null>(null);
   const shot = chosen === null ? null : shots[chosen] ?? null;
   const view = useAfterView(v, after);
-  const mode = afterMode(view, !!shot, pref);
   const afterViewable = useAfterViewable(variants, after);
   const showable = (i: PresentVariantIndex) => canShowAfter(i, shots[i], afterViewable);
   const viewable = ready.filter(showable);
@@ -416,22 +393,7 @@ export function BeforeAfterStep({ run, beforeHtml, beforeShot, pageUrl, beforeIm
   const fullV = typeof full === 'number' ? variants.find((x) => x.index === full) : undefined;
   const fullOwn = useAfterView(full === chosen ? undefined : fullV, after);
   const fullView = full === chosen ? view : fullOwn;
-  const fullMode = afterMode(fullView, !!fullShot, pref);
   const step = typeof full === 'number' && viewable.length > 1 ? (dir: 1 | -1) => setFull((cur) => (typeof cur === 'number' ? cycleIndex(viewable, cur, dir) : cur)) : null;
-  // この段にいる間は Ctrl+V の画像を Before のスクリーンショットにする（入力欄への貼り付けは邪魔しない）
-  useEffect(() => {
-    if (!onPickImage) return;
-    const onPaste = (e: ClipboardEvent) => {
-      const t = e.target as HTMLElement | null;
-      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA)$/.test(t.tagName))) return;
-      const f = firstImageFile(e.clipboardData?.files);
-      if (!f) return;
-      e.preventDefault();
-      onPickImage(f);
-    };
-    window.addEventListener('paste', onPaste);
-    return () => window.removeEventListener('paste', onPaste);
-  }, [onPickImage]);
   const fullBtn = (label: string, onClick: () => void, disabled = false) => (
     <Button size="small" variant="outlined" startIcon={<Maximize2 size={14} />} onClick={onClick} disabled={disabled} aria-label={label}>全画面</Button>
   );
@@ -447,34 +409,20 @@ export function BeforeAfterStep({ run, beforeHtml, beforeShot, pageUrl, beforeIm
             <StatusPill tone="neutral">Before：現在のページ</StatusPill>
             {fullBtn('今のページを全画面で見る', () => setFull('before'))}
           </Stack>
-          {(pageUrl || onPickImage) && (
+          {pageUrl && (
             <Stack direction="row" alignItems="center" sx={{ mt: 1.5, flexWrap: 'wrap', gap: 1 }}>
               <OpenPageButton url={pageUrl} />
-              {onPickImage && !beforeShot && (
-                <Button component="label" size="small" variant="outlined" startIcon={<ImageIcon size={14} />}>
-                  スクリーンショットを使う
-                  <input hidden type="file" accept="image/png,image/jpeg,image/webp" aria-label="Before に使うスクリーンショットを選ぶ" onChange={(e) => { onPickImage(e.target.files?.[0] ?? null); e.target.value = ''; }} />
-                </Button>
-              )}
-              {onClearImage && beforeShot && <Button size="small" variant="outlined" startIcon={<Undo2 size={14} />} onClick={onClearImage}>HTML表示に戻す</Button>}
             </Stack>
           )}
-          {onPickImage && !beforeShot && <Typography variant="caption" sx={{ display: 'block', mt: 0.75, color: c.muted }}>{LIVE_TEXT_BEFORE_SHOT_HINT}</Typography>}
-          {beforeImageError && <Typography variant="caption" role="alert" sx={{ display: 'block', mt: 0.75, color: c.dangerInk }}>{LIVE_TEXT_BEFORE_SHOT_ERROR}</Typography>}
-          <Box sx={{ mt: 2 }}><BeforeView run={run} beforeHtml={beforeHtml} beforeShot={beforeShot} height={h} /></Box>
+          <Box sx={{ mt: 2 }}><BeforeView run={run} beforeHtml={beforeHtml} height={h} /></Box>
         </Box>
         <Box sx={{ p: 2.5, borderRadius: 4, bgcolor: '#fff', border: `1px solid ${c.primary}` }}>
           <Stack direction="row" justifyContent="space-between" alignItems="center">
             <StatusPill tone="primary">After：{chosen === null ? '案' : `案${chosen + 1}`}</StatusPill>
             {fullBtn('新しいデザインを全画面で見る', () => setFull(chosen), chosen === null || !showable(chosen))}
           </Stack>
-          {view && shot && (
-            <Stack direction="row" alignItems="center" sx={{ mt: 1.5, flexWrap: 'wrap', gap: 1 }}>
-              <AfterToggle mode={mode} onChange={setPref} />
-            </Stack>
-          )}
           <Box sx={{ mt: 2, height: h, borderRadius: 3, overflow: 'hidden', border: `1px solid ${c.border}` }}>
-            <AfterDesign v={v} shot={shot} title={chosen === null ? 'After' : `案${chosen + 1}`} view={view} mode={mode} device={after.device} />
+            <AfterDesign v={v} shot={shot} title={chosen === null ? 'After' : `案${chosen + 1}`} view={view} device={after.device} />
           </Box>
         </Box>
       </Box>
@@ -484,9 +432,9 @@ export function BeforeAfterStep({ run, beforeHtml, beforeShot, pageUrl, beforeIm
       </Stack>
       <FullView open={full === 'before' || (typeof full === 'number' && showable(full))} title={full === 'before' ? `Before：現在のページ${run.targetHost ? `（${run.targetHost}）` : ''}` : `After：案${(typeof full === 'number' ? full : 0) + 1}`}
         onClose={() => setFull(null)} onPrev={step && (() => step(-1))} onNext={step && (() => step(1))}
-        actions={full === 'before' ? <OpenPageButton url={pageUrl} /> : fullView && fullShot ? <AfterToggle mode={fullMode} onChange={setPref} /> : null}>
-        {full === 'before' && <BeforeView run={run} beforeHtml={beforeHtml} beforeShot={beforeShot} height="100%" />}
-        {typeof full === 'number' && <AfterDesign key={full} v={fullV} shot={fullShot} title={`案${full + 1}`} view={fullView} mode={fullMode} device={after.device} />}
+        actions={full === 'before' ? <OpenPageButton url={pageUrl} /> : null}>
+        {full === 'before' && <BeforeView run={run} beforeHtml={beforeHtml} height="100%" />}
+        {typeof full === 'number' && <AfterDesign key={full} v={fullV} shot={fullShot} title={`案${full + 1}`} view={fullView} device={after.device} />}
       </FullView>
     </SlideFrame>
   );

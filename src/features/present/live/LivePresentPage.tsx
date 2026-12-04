@@ -62,10 +62,10 @@ export default function LivePresentPage() {
   const [answers, setAnswers] = useState<PresentAnswers>({});
   /** スクリーンショットの生のバイト（PDF へ）。表示は確かめた blob: URL（shotUrls） */
   const [shots, setShots] = useState<Partial<Record<PresentVariantIndex, Uint8Array | null>>>({});
-  /** Before のスクリーンショット（担当者が選ぶ・貼る。端末の中だけ・サーバーへ送らない）。Before の表示（0.57.4）と PDF の Before に使う */
+  /** PDF の Before に使うスクリーンショット（担当者が PDF の段で選ぶ。端末の中だけ・サーバーへ送らない。0.59.0 で画面の Before には出さない） */
   const [beforeImage, setBeforeImage] = useState<{ name: string; bytes: Uint8Array } | null>(null);
   const [beforeImageError, setBeforeImageError] = useState(false);
-  /** この画面で入力した URL（「本物のページを開く」。サーバーは host しか持たないので、開き直した run では出さない。0.57.4） */
+  /** この画面で入力した URL（「ページを開く」。サーバーは host しか持たないので、開き直した run では出さない。0.57.4） */
   const [typedUrl, setTypedUrl] = useState<{ runId: string; url: string } | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [pdfError, setPdfError] = useState(false);
@@ -155,14 +155,6 @@ export default function LivePresentPage() {
     return () => { for (const u of made) URL.revokeObjectURL(u); };
   }, [shots]);
 
-  // Before のスクリーンショットの blob: URL（shotUrls と同じ作り。替えるとき・離れるときに revoke）
-  const [beforeShotUrl, setBeforeShotUrl] = useState<string | null>(null);
-  useEffect(() => {
-    const blob = imageBlob(beforeImage?.bytes);
-    const url = blob ? URL.createObjectURL(blob) : null;
-    setBeforeShotUrl(url);
-    return () => { if (url) URL.revokeObjectURL(url); };
-  }, [beforeImage]);
   const pageUrl = typedUrlFor(typedUrl, s.runId);
 
   const summary = useMemo(() => summarizeVariants(variants), [variants]);
@@ -245,7 +237,6 @@ export default function LivePresentPage() {
       setBeforeImageError(!ok);
     }, () => setBeforeImageError(true));
   }, []);
-  const clearImage = () => { setBeforeImage(null); setBeforeImageError(false); };
   // 削除・もう一度のときは、端末の中のスクリーンショットと入力した URL も消す（code-review Minor 3）
   useEffect(() => {
     if (s.runId === null) { setBeforeImage(null); setBeforeImageError(false); setTypedUrl(null); }
@@ -303,7 +294,7 @@ export default function LivePresentPage() {
         {s.step === 'url' && <UrlStep busy={s.busy} disabled={!callable || !port} error={error} onSubmit={(u) => start(u)} />}
         {s.step === 'hearing' && run && (
           <HearingStep
-            run={run} beforeHtml={beforeHtml} beforeShot={beforeShotUrl} pageUrl={pageUrl} answers={answers} onChange={setAnswers} busy={s.busy} error={stageError(['analyze'])}
+            run={run} beforeHtml={beforeHtml} pageUrl={pageUrl} answers={answers} onChange={setAnswers} busy={s.busy} error={stageError(['analyze'])}
             canSubmit={generatable && !!hearingReady(answers)} onSubmit={submit} onRetryAnalyze={() => retry('analyze')} canRetry={generatable}
           />
         )}
@@ -324,7 +315,7 @@ export default function LivePresentPage() {
         )}
         {s.step === 'beforeAfter' && run && (
           <BeforeAfterStep
-            run={run} beforeHtml={beforeHtml} beforeShot={beforeShotUrl} pageUrl={pageUrl} beforeImageError={beforeImageError} onPickImage={pickImage} onClearImage={clearImage}
+            run={run} beforeHtml={beforeHtml} pageUrl={pageUrl}
             variants={variants} shots={shotUrls} chosen={s.chosen} ready={summary.ready} onChoose={choose}
             onNext={() => dispatch({ type: 'go', step: 'pdf' })} onBack={() => dispatch({ type: 'go', step: 'designs' })}
           />
