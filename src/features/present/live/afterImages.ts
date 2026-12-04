@@ -175,7 +175,7 @@ export function beforeImageTable(beforeHtml: string, usable: ReadonlySet<number>
 export interface AfterView {
   /** 画像を入れた After の HTML（CSP meta は LiveFrame kind="after" が frameSrcDoc で先頭に入れる） */
   html: string;
-  /** 今のサイトの画像に置き換えた枠の数（0 なら既定の表示は「元のデザイン」） */
+  /** 今のサイトの画像に置き換えた枠の数 */
   swapped: number;
   /** 画像の枠（data-pimg / data-pbg）の数 */
   slots: number;
@@ -297,25 +297,18 @@ export function hasAfterParts(afterHtml: unknown, beforeHtml: unknown, beforeIma
   return typeof afterHtml === 'string' && afterHtml.length > 0 && typeof beforeHtml === 'string' && beforeHtml.length > 0 && isPresentBeforeImages(beforeImages);
 }
 
-export type AfterMode = 'site' | 'original';
-
 /**
- * 表示するもの（§5-10）。site = 今のサイトの画像を入れた HTML、original = Stitch のスクリーンショット。
- * - HTML が作れない → original（今の表示のまま）
- * - スクリーンショットが無い → site
- * - 選んだもの（pref）があればそれ、無ければ置き換えた枚数が 0 のとき original・それ以外は site
+ * 画面の After に出す HTML（0.59.0。2026-12-04 lead 決定）: 組み立てられて、今のサイトの画像を 1 枚以上入れられたときだけ。
+ * 1 枚も入らない（swapped=0）案は灰色の枠だらけになるので出さず、Stitch のスクリーンショットにする
  */
-export function afterMode(view: Pick<AfterView, 'swapped'> | null, hasShot: boolean, pref: AfterMode | null): AfterMode {
-  if (!view) return 'original';
-  if (!hasShot) return 'site';
-  return pref ?? (view.swapped > 0 ? 'site' : 'original');
+export function shownAfterView(view: AfterView | null): AfterView | null {
+  return view && view.swapped > 0 ? view : null;
 }
 
 /** After の描画幅（U-3: brief.device が mobile なら Stitch は MOBILE で作る。stitch.ts stitchDeviceType） */
 export const AFTER_MOBILE_WIDTH = 390;
 
+/** After の iframe の title に添える語（0.59.0: 「元のデザイン」との切り替えはなくした。2026-12-04 ユーザー指示） */
 export const AFTER_TEXT = {
   site: '今のサイトの画像',
-  original: '元のデザイン（Stitch の画像）',
-  toggleLabel: 'After の画像の表示',
 } as const;

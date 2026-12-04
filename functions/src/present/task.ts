@@ -16,12 +16,14 @@ import {
   PRESENT_TEXT_LIMITS,
   PRESENT_VARIANT_INDEXES,
   isPresentBeforeImages,
+  isPresentSiteStyle,
   isPresentTaskPayload,
   presentAnalyzeTaskKey,
   presentBlobPath,
   presentBriefTaskKey,
   presentCallKey,
   presentImageSummary,
+  presentMotionLevel,
   presentRunPath,
   presentTaskKey,
   presentVariantPath,
@@ -420,7 +422,8 @@ async function afterHtmlFor(
 ): Promise<string | null> {
   if (html === null) return null;
   try {
-    const r = await buildAfterHtml(html, config, beforeImages, rt.compileAfterCss ? { compileCss: rt.compileAfterCss } : {});
+    const motion = presentMotionLevel(index);
+    const r = await buildAfterHtml(html, config, beforeImages, rt.compileAfterCss ? { compileCss: rt.compileAfterCss, motion } : { motion });
     // 中身（HTML・alt・URL）は出さない。件数・バイト・ms・status だけ
     if (r.html === null) deps.log.warn('present.after', { event: 'present.after', status: r.status, runId, index, bytes: r.bytes, ms: r.ms });
     else deps.log.info('present.after', { event: 'present.after', status: r.status, runId, index, bytes: r.bytes, ms: r.ms, ...r.slots });
@@ -468,7 +471,13 @@ async function runVariant(p: Extract<PresentTaskPayload, { kind: 'variant' }>, t
   let dropped = false;
   let st: StitchResult;
   try {
-    st = await rt.stitch.generate({ index: p.index, brief, outlineText: outlineText(outline), images: presentImageSummary(beforeImages) }, {
+    st = await rt.stitch.generate({
+      index: p.index, brief, outlineText: outlineText(outline), images: presentImageSummary(beforeImages),
+      // 0.59.0: 検査に通らない・無い（0.59.0 より前の run）→ null（従来の色の行）
+      siteStyle: isPresentSiteStyle(claimed.siteStyle) ? claimed.siteStyle : null,
+      // 0.59.0: site.ts で redact 済みの見出し（prompts.ts が cleanText で 10 × 24 に切る）
+      currentSections: Array.isArray(outline?.headings) ? outline.headings : [],
+    }, {
       reserveUnit: async (call) => {
         const r = await reserveFor(deps, p.runId, taskKey, `stitch-${call}`, rt.pricing.stitchJpyPerCall(), rt.pricing.stitchUnitsPerCall());
         if (r.ok) {

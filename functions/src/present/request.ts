@@ -11,7 +11,7 @@ import { resolveCaller, type AuthLike } from '../ai/authz';
 import { errorCodeOf, type AiLogger } from '../ai/log';
 import {
   PRESENT_BEFORE_PART_ID, PRESENT_CAPS, PRESENT_COLLECTIONS, PRESENT_LEASE_MS, PRESENT_RECENT_LIMIT, PRESENT_SIZE_LIMITS, PRESENT_SWEEP_LIMIT, PRESENT_TTL_FIELD,
-  isPresentErrorCode, isRetryPresentStageInput, isRunIdInput, isStartPresentRunInput, presentHourKey, presentMonthKey, presentUsagePath, validateAnswers,
+  isPresentErrorCode, isPresentSiteStyle, isRetryPresentStageInput, isRunIdInput, isStartPresentRunInput, presentHourKey, presentMonthKey, presentUsagePath, validateAnswers,
   type PresentErrorCode, type PresentVariantIndex, type RetryPresentStageOutput, type StartPresentRunOutput, type SubmitPresentHearingOutput,
 } from '../ai/shared/presentContract';
 import type { PresentLedger } from './cost';
@@ -126,7 +126,11 @@ export function handleStartPresentRun(req: { auth?: AuthLike | null; data: unkno
     let snap = null;
     if (input.url !== null) {
       const r = await deps.site(cfg.mode).snapshot(input.url);
-      log.info('present.site', { event: 'present.site', runId, ok: r.ok, code: r.ok ? null : r.code, elapsedMs: r.ok ? r.snapshot.elapsedMs : r.elapsedMs });
+      // 0.59.0: siteStyle は状態だけを出す（色の値は出さない）。siteStyle = 型ガードの結果（ok / no-primary / none）、
+      // siteStyleStatus = 抽出の状態（ok / partial / empty / error。snapshot が持たない・取得失敗は none）
+      const siteStyle = !r.ok ? null : isPresentSiteStyle(r.snapshot.siteStyle) ? (r.snapshot.siteStyle.primary ? 'ok' : 'no-primary') : 'none';
+      const siteStyleStatus = r.ok ? r.snapshot.siteStyleStatus ?? 'none' : 'none';
+      log.info('present.site', { event: 'present.site', runId, ok: r.ok, code: r.ok ? null : r.code, elapsedMs: r.ok ? r.snapshot.elapsedMs : r.elapsedMs, siteStyle, siteStyleStatus });
       if (!r.ok) throw presentError(r.code);
       snap = r.snapshot;
     }
@@ -144,6 +148,8 @@ export function handleStartPresentRun(req: { auth?: AuthLike | null; data: unkno
         analyzeGen: 0, analyzeToken: null, analyzeLeaseUntil: snap ? t + PRESENT_LEASE_MS.analyze : null,
         // 0.58.0: Before の画像の目録（役割・寸法だけ。Before HTML が無ければ null）
         beforeImages: snap?.beforeHtml ? snap.beforeImages ?? null : null,
+        // 0.59.0: 今のサイトの色と書体の種類（型ガードを通ったものだけ。無ければ null。読む側も isPresentSiteStyle を通す）
+        siteStyle: snap && isPresentSiteStyle(snap.siteStyle) ? snap.siteStyle : null,
       };
       tx.create(ref, run);
       if (snap?.beforeHtml) {

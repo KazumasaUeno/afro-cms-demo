@@ -8,12 +8,12 @@ import { fileURLToPath } from 'node:url';
 
 const req = createRequire(import.meta.url);
 const libDir = process.env.PRESENT_TEST_LIB_DIR ? resolve(process.env.PRESENT_TEST_LIB_DIR) : join(fileURLToPath(new URL('../../functions/lib', import.meta.url)));
-const { parseTailwindConfig, afterCss, buildAfterHtml, classTokens, unsafeAfterHtml } = req(join(libDir, 'present/afterHtml.js'));
+const { parseTailwindConfig, afterCss, buildAfterHtml, classTokens, unsafeAfterHtml, AFTER_MOTION_CSS } = req(join(libDir, 'present/afterHtml.js'));
 const { annotateBeforeImages, dataUrlDims } = req(join(libDir, 'present/imageInventory.js'));
 const { sanitizeStitchHtml } = req(join(libDir, 'present/stitchHtml.js'));
 const { remoteRefCount } = req(join(libDir, 'present/sanitize.js'));
 const { mockSolidPng } = req(join(libDir, 'present/mock.js'));
-const { PRESENT_AFTER_CSP, PRESENT_AFTER_LIMITS, presentImageSummary } = req(join(libDir, 'ai/shared/presentContract.js'));
+const { PRESENT_AFTER_CSP, PRESENT_AFTER_LIMITS, presentImageSummary, presentMotionLevel } = req(join(libDir, 'ai/shared/presentContract.js'));
 
 const png = (w, h, alpha = false) => 'data:image/png;base64,' + Buffer.from(mockSolidPng(w, h, '#336699', alpha)).toString('base64');
 const CFG = '<script id="tailwind-config">tailwind.config = { darkMode: "class", theme: { extend: { colors: { "primary-container": "#123456", primary: { DEFAULT: "#0a0b0c", 500: "#111111" } }, fontFamily: { display: ["Plus Jakarta Sans", "sans-serif"] } } } }</script>';
@@ -296,4 +296,91 @@ test('F6: 値を変えない属性は元の文字列のまま（&copy; は「©�
   // ' で囲まれていた値は " で囲み直す（" < > は同じ意味の参照へ）
   assert.ok(r.html.includes('data-x="say &quot;hi&quot; &lt;b&gt;"'), r.html.slice(0, 300));
   assert.ok(!/&amp;(?:quot|amp);/.test(r.html));
+});
+
+// ---------------------------------------------------------------------------
+// 0.59.0 C1 コード所有の動きの層（PLAN_0.59.0_RESEMBLANCE §5.4・§11.1 AC-8 / AC-9・lead r1 F1）
+// ---------------------------------------------------------------------------
+
+/** "@media (prefers-reduced-motion: no-preference){…}" の中身（括弧の対応で取る） */
+function mediaBody(css) {
+  const head = '@media (prefers-reduced-motion: no-preference){';
+  assert.ok(css.startsWith(head), css.slice(0, 80));
+  let depth = 1, i = head.length;
+  for (; i < css.length && depth > 0; i++) depth += css[i] === '{' ? 1 : css[i] === '}' ? -1 : 0;
+  assert.equal(i, css.length, 'メディアクエリの外に規則が無い');
+  return css.slice(head.length, i - 1);
+}
+/** @keyframes のブロックを除いた規則 */
+const withoutKeyframes = (body) => body.replace(/@keyframes [\w-]+\{(?:[^{}]*\{[^{}]*\})*\}/g, '');
+const sec = (v) => (v.startsWith('.') ? Number('0' + v.slice(0, -1)) : Number(v.slice(0, -1)));
+
+test('AC-8: 動きの層（subtle / lively）は reduced-motion の中・:where()・スクロール連動なし・opacity は keyframes だけ・backwards・1.0 s 以内・url(/@import/バックスラッシュなし', () => {
+  assert.deepEqual(Object.keys(AFTER_MOTION_CSS).sort(), ['lively', 'subtle']);
+  assert.equal(presentMotionLevel(0), 'subtle');
+  assert.equal(presentMotionLevel(1), 'lively');
+  assert.equal(presentMotionLevel(2), 'lively');
+  for (const [level, css] of Object.entries(AFTER_MOTION_CSS)) {
+    assert.ok(!css.includes('url('), level);
+    assert.ok(!/@import/i.test(css), level);
+    assert.ok(!css.includes('\\'), level);
+    assert.ok(!/animation-timeline|view\(|scroll\(/i.test(css), level);
+    assert.ok(!/<|javascript|expression\(/i.test(css), level);
+    const body = mediaBody(css);
+    assert.match(body, /@keyframes pmotion-/);
+    const rules = withoutKeyframes(body);
+    assert.ok(!/opacity/i.test(rules), `${level}: opacity は @keyframes の from の中だけ`);
+    assert.ok(!/@keyframes/.test(rules));
+    for (const kf of body.match(/@keyframes [\w-]+\{(?:[^{}]*\{[^{}]*\})*\}/g)) assert.match(kf, /^@keyframes pmotion-[a-z]+\{from\{[^{}]*\}\}$/, kf);
+    // セレクタはすべて :where( で始まる（詳細度 0）
+    for (const m of rules.matchAll(/([^{}]+)\{[^{}]*\}/g)) assert.ok(m[1].startsWith(':where('), m[1]);
+    // animation の宣言はすべて backwards・長さ + 遅れの最大 ≤ 1.0 s
+    const anims = [...rules.matchAll(/animation:([^;}]+)/g)].map((m) => m[1]);
+    assert.ok(anims.length > 0);
+    let maxDur = 0;
+    for (const a of anims) {
+      assert.match(a, /\bbackwards\b/, a);
+      assert.match(a, /^pmotion-[a-z]+ /, a);
+      maxDur = Math.max(maxDur, sec(a.split(' ')[1]));
+    }
+    const delays = [...rules.matchAll(/animation-delay:([\d.]+s)/g)].map((m) => sec(m[1]));
+    assert.ok(maxDur + Math.max(0, ...delays) <= 1.0 + 1e-9, `${level}: ${maxDur} + ${Math.max(0, ...delays)}`);
+  }
+  assert.ok(!AFTER_MOTION_CSS.subtle.includes('pmotion-up'), 'subtle は section の段差を付けない');
+  assert.match(AFTER_MOTION_CSS.lively, /section:nth-of-type\(n\+6\)\)\{animation-delay:\.4s\}/);
+});
+
+test('AC-8: motion=subtle / lively は pmotion- を head の <style> に入れ、none・未指定は入れない', async () => {
+  const html = '<html><head></head><body><header>h</header><main><section>a</section><section>b</section></main></body></html>';
+  for (const [motion, want] of [[undefined, false], ['none', false], ['subtle', true], ['lively', true]]) {
+    const r = await buildAfterHtml(html, null, [], { compileCss: async () => '', motion });
+    assert.equal(r.status, 'ok', String(motion));
+    assert.equal(r.html.includes('pmotion-'), want, String(motion));
+    if (want) assert.ok(r.html.includes(AFTER_MOTION_CSS[motion]), `${motion}: 定数のまま入る`);
+  }
+  const lively = (await buildAfterHtml(html, null, [], { compileCss: async () => '', motion: 'lively' })).html;
+  assert.ok(lively.includes('pmotion-up'));
+  assert.ok(!(await buildAfterHtml(html, null, [], { compileCss: async () => '', motion: 'subtle' })).html.includes('pmotion-up'));
+});
+
+/** 架空の Stitch 風の見本（自前の @keyframes を <style> に書き、Tailwind の動きのクラスを使う） */
+const STITCH_MOTION_RAW = `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><script src="https://cdn.tailwindcss.com"></script>
+<style>@media (prefers-reduced-motion: no-preference){@keyframes fadeUp{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}.fu{animation:fadeUp .6s ease-out both}}</style></head>
+<body><header class="flex">ヘッダー</header><main><section class="fu">ヒーロー</section>
+<a href="https://x.example/" class="bg-blue-600 transition duration-300 hover:-translate-y-1 animate-[fadeUp_.6s_ease-out_both]">相談する</a></main></body></html>`;
+
+test('AC-9: Stitch が <style> に書いた @keyframes と animation・Tailwind の transition / hover / 任意値の animate は After に残る（script なし）', async () => {
+  for (const motion of ['none', 'lively']) {
+    const r = await buildAfterHtml(sanitizeStitchHtml(STITCH_MOTION_RAW), parseTailwindConfig(STITCH_MOTION_RAW), [], { motion });
+    assert.equal(r.status, 'ok', `${motion}: ${r.status}`);
+    const h = r.html;
+    assert.ok(!/<script/i.test(h));
+    assert.match(h, /@keyframes fadeUp\{/);
+    assert.match(h, /\.fu\{animation:fadeUp \.6s ease-out both\}/);
+    assert.match(h, /\.transition\s*\{[^}]*transition-property/);
+    assert.match(h, /hover\\:-translate-y-1:hover/);
+    assert.match(h, /animate-\\\[fadeUp_\\\.6s_ease-out_both\\\]\s*\{[^}]*animation:\s*fadeUp \.6s ease-out both/);
+    // 動きの層は Stitch の <style> より前（同じ詳細度でも Stitch が後なので勝つ。:where は詳細度 0）
+    if (motion === 'lively') assert.ok(h.indexOf('pmotion-up') < h.indexOf('@keyframes fadeUp'));
+  }
 });

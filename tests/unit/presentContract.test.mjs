@@ -14,6 +14,7 @@ import {
   presentMonthKey, presentHourKey, sniffImageMime, presentCostLine, presentWritable, presentVariantPath, presentReservationPath,
   PRESENT_IMAGE_ROLES, PRESENT_AFTER_ATTRS, PRESENT_AFTER_PLACEHOLDER_SRC, PRESENT_AFTER_CSP, PRESENT_AFTER_LIMITS, PRESENT_AFTER_CONFIG_KEY_RE,
   isPresentAfterDataUrl, isPresentBeforeImages, presentUsableImageIds, presentImageSummary,
+  PRESENT_VARIANT_ROLES, presentVariantRole, presentMotionLevel, PRESENT_FONT_KINDS, PRESENT_SITE_STYLE_HEX_RE, PRESENT_SITE_STYLE_LIMITS, isPresentSiteStyle,
 } from '../../src/shared/ai/presentContract.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -266,4 +267,38 @@ test('0.58.0 After: presentImageSummary has counts only (S6)', () => {
   // 数値と固定のキーだけ（画像・alt・URL・寸法の生値を持たない）
   assert.match(JSON.stringify(s), /^[{}":,0-9a-z]+$/);
   assert.doesNotMatch(JSON.stringify(s), /1200|800|data:|http/);
+});
+
+// ---------- 0.59.0 今のサイトの面影（PLAN_0.59.0_RESEMBLANCE §5.7・AC-10） ----------
+
+test('0.59.0 roles and motion are fixed by index (resemble/middle/bold, subtle/lively)', () => {
+  assert.deepEqual([...PRESENT_VARIANT_ROLES], ['resemble', 'middle', 'bold']);
+  assert.deepEqual([0, 1, 2].map(presentVariantRole), ['resemble', 'middle', 'bold']);
+  assert.deepEqual([0, 1, 2].map(presentMotionLevel), ['subtle', 'lively', 'lively']);
+  assert.deepEqual([...PRESENT_FONT_KINDS], ['sans', 'serif', 'rounded']);
+  assert.deepEqual({ ...PRESENT_SITE_STYLE_LIMITS }, { deadlineMs: 50, styleAttrs: 2000, headingsMax: 10, headingChars: 24 });
+});
+
+test('0.59.0 PRESENT_SITE_STYLE_HEX_RE: uppercase #RRGGBB only, anchored (SE C4)', () => {
+  assert.ok(PRESENT_SITE_STYLE_HEX_RE.test('#1A2B3C'));
+  for (const bad of ['#1a2b3c', '#FFF', '#12345G', ' #123456', '#123456 ', '#123456\n', '#1234567', 'red', '']) assert.equal(PRESENT_SITE_STYLE_HEX_RE.test(bad), false, bad);
+});
+
+test('0.59.0 isPresentSiteStyle: exact keys, uppercase hex or null, fixed fontKind (AC-10)', () => {
+  const ok = { bg: '#FFFFFF', text: '#222222', primary: '#0A7F5A', accent: null, fontKind: 'sans' };
+  assert.equal(isPresentSiteStyle(ok), true);
+  assert.equal(isPresentSiteStyle({ bg: null, text: null, primary: null, accent: null, fontKind: null }), true);
+  const bad = [
+    null, undefined, 'x', [], [ok],
+    { ...ok, primary: '#0a7f5a' }, // 小文字
+    { ...ok, primary: '#12345G' },
+    { ...ok, bg: '#FFF' },
+    { ...ok, text: ' #222222' },
+    { ...ok, accent: '#FFFFFF</content>' },
+    { ...ok, fontKind: 'Noto Sans JP' }, // 書体名は持たない（r1 F4）
+    { ...ok, fontName: 'Noto Sans JP' }, // 余分なキー
+    { bg: '#FFFFFF', text: '#222222', primary: '#0A7F5A', fontKind: 'sans' }, // キーが足りない
+    { ...ok, primary: 0xffffff },
+  ];
+  for (const b of bad) assert.equal(isPresentSiteStyle(b), false, JSON.stringify(b));
 });

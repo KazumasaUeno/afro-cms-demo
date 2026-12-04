@@ -28,8 +28,10 @@ const ANSWERS = {
   'd4-density': { choices: ['glance'] }, 'd5-device': { choices: ['both'] },
 };
 let monthSeq = 0;
+/** 0.59.0: Stitch へ渡る入力（StitchInput）を記録する（inputs が無ければそのまま） */
+const spyStitch = (g, inputs) => (inputs ? { ...g, generate: (input, hooks) => { inputs.push(input); return g.generate(input, hooks); } } : g);
 
-async function world({ mode = 'mock', fail = {}, pricing = {}, compileAfterCss } = {}) {
+async function world({ mode = 'mock', fail = {}, pricing = {}, compileAfterCss, stitchInputs } = {}) {
   const i = monthSeq++;
   let clock = Date.UTC(2050 + Math.floor(i / 12), i % 12, 10, 3);
   await db.doc(`presentUsage/${presentMonthKey(clock)}`).delete();
@@ -47,7 +49,7 @@ async function world({ mode = 'mock', fail = {}, pricing = {}, compileAfterCss }
   const o = { delayMs: 0, fail };
   let seq = 0;
   const tdeps = { db, now: () => clock, newToken: () => `tok${++seq}`, ledger, tasks, log,
-    runtime: async () => ({ mode: 'mock', claude: createMockClaude(o), stitch: createMockStitch(o), pricing: mockPricing(pricing), ...(compileAfterCss ? { compileAfterCss } : {}) }) };
+    runtime: async () => ({ mode: 'mock', claude: createMockClaude(o), stitch: spyStitch(createMockStitch(o), stitchInputs), pricing: mockPricing(pricing), ...(compileAfterCss ? { compileAfterCss } : {}) }) };
   const auth = (u) => ({ uid: u, token: { email: `${u}@x.example`, email_verified: true } });
   const drain = async () => { while (queue.length) await handlePresentTask(queue.shift(), tdeps); };
   return {
@@ -289,4 +291,66 @@ test('0.58.0 After の CSS が投げても案は ready・afterHtml は null・wa
   const vs = await variants(s.runId);
   assert.deepEqual(vs.map((v) => [v.status, v.checkStatus, v.afterHtml]), [['ready', 'ok', null], ['ready', 'ok', null], ['ready', 'ok', null]]);
   assert.equal(w.logs.filter(([lv, m, f]) => lv === 'warn' && m === 'present.after' && f.status === 'error').length, 3);
+});
+
+// 0.59.0（PLAN_0.59.0_RESEMBLANCE §11.1 AC-11・AC-8）: run.siteStyle は fixture で直接置く（A の抽出を待たない）。色は合成の値だけ
+const { FieldValue } = freq('firebase-admin/firestore');
+const { buildStitchPrompt } = freq('./lib/present/prompts.js');
+const FLOW_SS = { bg: '#FAFAF7', text: '#222222', primary: '#2A7F62', accent: null, fontKind: 'rounded' };
+
+test('0.59.0 AC-11: run.siteStyle（検査済み）と redact 済みの見出しが Stitch に渡る・古い run / 壊れた siteStyle は null で案は ready・After に動きの層', async () => {
+  for (const [label, siteStyle, want] of [
+    ['valid', FLOW_SS, FLOW_SS],
+    ['old run (no field)', FieldValue.delete(), null],
+    ['broken', { bg: 'red', text: null, primary: '#2a7f62', accent: null, fontKind: 'sans', extra: 1 }, null],
+  ]) {
+    const inputs = [];
+    const w = await world({ stitchInputs: inputs });
+    const s = await w.start();
+    await w.drain();
+    await db.doc(`presentRuns/${s.runId}`).update({ siteStyle });
+    await w.submit(s.runId);
+    await w.drain();
+    const vs = await variants(s.runId);
+    assert.deepEqual(vs.map((v) => v.status), ['ready', 'ready', 'ready'], label);
+    assert.deepEqual(inputs.map((i) => i.index).sort(), [0, 1, 2], label);
+    const outline = (await run(s.runId)).outline;
+    for (const input of inputs) {
+      assert.deepEqual(input.siteStyle, want, label);
+      assert.deepEqual(input.currentSections, outline.headings, label);
+    }
+    const v1 = buildStitchPrompt(inputs.find((i) => i.index === 0));
+    assert.equal(v1.includes('#2A7F62'), want !== null, label);
+    assert.equal(v1.includes('Use a calm, neutral palette with one accent color.'), want === null, label);
+    assert.ok(v1.includes('Keep the current section order exactly as listed in <current_sections>.'), label);
+    // 古い run の案2 は今日の色の行（brandColor）
+    if (want === null) assert.ok(buildStitchPrompt(inputs.find((i) => i.index === 1)).includes('Primary brand color: #1E88E5.'), label);
+    assert.ok(vs[0].afterHtml.includes('pmotion-fade') && !vs[0].afterHtml.includes('pmotion-up'), `${label}: 案1 は subtle`);
+    for (const v of vs.slice(1)) assert.ok(v.afterHtml.includes('pmotion-up'), `${label}: 案2・案3 は lively`);
+    assert.ok(!JSON.stringify(w.logs).includes('#2A7F62'), 'ログに色を出さない');
+  }
+});
+
+// 0.59.0 統合（A+B）: mock の取得が返す siteStyle（MOCK_SITE_STYLE）が request.ts → run.siteStyle → task.ts → StitchInput → buildStitchPrompt まで届く（fixture で上書きしない）
+const { MOCK_SITE_STYLE } = freq('./lib/present/mock.js');
+
+test('0.59.0 A+B e2e: 取得時の siteStyle が run に残り、案1 の指示文に今の色が入り、案3 には入らない', async () => {
+  const inputs = [];
+  const w = await world({ stitchInputs: inputs });
+  const s = await w.start();
+  await w.drain();
+  assert.deepEqual((await run(s.runId)).siteStyle, MOCK_SITE_STYLE);
+  await w.submit(s.runId);
+  await w.drain();
+  assert.deepEqual((await variants(s.runId)).map((v) => v.status), ['ready', 'ready', 'ready']);
+  assert.deepEqual(inputs.map((i) => i.index).sort(), [0, 1, 2]);
+  for (const input of inputs) assert.deepEqual(input.siteStyle, MOCK_SITE_STYLE);
+  const hexes = [MOCK_SITE_STYLE.bg, MOCK_SITE_STYLE.text, MOCK_SITE_STYLE.primary, MOCK_SITE_STYLE.accent];
+  const v1 = buildStitchPrompt(inputs.find((i) => i.index === 0));
+  const v3 = buildStitchPrompt(inputs.find((i) => i.index === 2));
+  for (const h of hexes) assert.ok(v1.includes(h), `v1 に ${h}`);
+  for (const h of hexes) assert.ok(!v3.includes(h), `v3 に ${h} を入れない`);
+  assert.ok(v1.includes('Typeface: a sans-serif (gothic) Japanese font'));
+  assert.ok(!v3.includes('Typeface:'));
+  assert.ok(!JSON.stringify(w.logs).includes(MOCK_SITE_STYLE.primary), 'ログに色を出さない');
 });

@@ -2,6 +2,11 @@
 
 > 未完了の作業と、既知の制限。終わったら行を消す（経緯は `docs/CHANGELOG.md`）。
 
+- [ ] **ライブ提案のスクロールに合わせた動き（`animation-timeline: view()`）は 12-08 の後**（0.59.0 は読み込み時の段差の動きだけ。`docs/design/PLAN_0.59.0_RESEMBLANCE.md` §5.4・§14・lead F1）: スクロールしないと透明のまま残る要素を作らない条件（keyframes の外に opacity 0 を置かない・`backwards`・対応しないブラウザで見える）を満たす設計とテストを付けて入れる（frontend-engineer / ai-engineer）
+- [ ] **Stitch が自分で書いた opacity 0（スクロールで出す前提の要素）をコードで検査していない**（0.59.0。コード所有の動きの層 `AFTER_MOTION_CSS` は検査済みだが、Stitch の出力の CSS の中の初期 opacity 0 は見ていない）: 今は評価 E6 の目視だけが頼り。After のサーバー処理で、keyframes の外にある `opacity: 0` を検出して記録する（直すかは別判断）か、E6 を毎回のリハーサルの手順に残す（ai-engineer / backend-engineer）
+- [ ] **12-07 リハーサルで発表に使うブラウザを確かめる**（0.59.0 の動きは CSS だけ。`prefers-reduced-motion` の設定・ブラウザの版で動きが出ない／出すぎることがある）: 当日の端末・ブラウザ・OS の「視差効果を減らす」設定で After の動きと全要素が見えることを確認する（ユーザー／qa-engineer）
+- [ ] **test:unit の既存失敗 1 件: `tests/unit/presentSlides.test.mjs`「「URLなしで進める」は無い / URL は必ず検査する」**（0.58.0 の本番の時点で既に失敗。0.59.0 は `src/features` の該当箇所を変えていない）: この Windows の checkout の CRLF が原因と推定 [INFERENCE。未確認]。正規表現が LF 前提か、`.gitattributes` で LF 固定にするかを調べて直す（qa-engineer / frontend-engineer）。直るまで「1 fail は既知」と件数つきで報告する
+
 - [ ] **deploy の関門にライブ営業プレゼンの IAM の事前確認が無い**（2026-12-02 本番 1 回目が enqueueVariant で permission-denied）: `PRESENT_AI_MODE=on` のとき `afro-cms-ai-worker@` の `roles/cloudtasks.enqueuer`（プロジェクト）・自身への `roles/iam.serviceAccountUser`・`presentruntask` の `roles/run.invoker`（ai-worker@ と functions@）を gcloud で確かめ、無い・確認できないなら止める（fail closed・テスト付き。`scripts/deploy-firebase.mjs` checkPresentGuard。backend-engineer）。記録は RUNBOOK §11.4 の 7
 - [ ] **live のデザインスタジオで AI の結果に demo 用の AiBadge のツールチップが出る**（`src/features/design/DesignStudioView.tsx:174`。2026-12-02）: live の AI 結果に合う説明へ分ける（frontend-engineer）
 - [ ] **プレゼンの「料金プラン（近日公開）」ボタンが disabled でキーボードのフォーカスを受けない**（`src/features/present/PresentPage.tsx:528`。2026-12-02）: 読み上げ・Tab で存在が分からない。aria-disabled＋フォーカス可、または説明文に置き換える（ui-ux-designer / frontend-engineer）
@@ -150,7 +155,7 @@
 - [ ] 単体テストの初回 1 件の不安定（2026-11-30。再現せず・未特定）
 - ライブ提案（2026-12-01 段階末レビュー Minor・未対応）: (1) 開始の回数制限は run 作成前の別 transaction で数えるため、同じ requestId の二重押しで 2 回数える（request.ts:120 付近。過大計上側） (2) presentLiveModel.ts の retryFailuresFrom は、retry の応答に案ごとの失敗が無いため常に空（契約 RetryPresentStageOutput に項目を足すか削除する）
 - ライブ提案 0.57.3 Before（2026-12-03 code-review Minor・未対応）: (1) svg.ts serialSharp の列がインスタンス全体で共有。締め切りで待つのをやめた縮小が次の run に持ち越され、sharp が戻らないと列が止まる（run ごとの世代・1 件の締め切り） (2) `<style media=print>` の media を捨てている（sanitize.ts の style 退避。link と同じ扱いに） (3) `header,main{opacity:1}` が記事・カードの中の header にも効く（body>header 等へ絞る） (4) 文字列の `image-set("https://…")` は置き換え・数えの対象外（CSP で止まるので安全上は問題なし） (5) maxBytes 以下でも寸法が巨大な PNG はそのまま埋め込まれる（metadata で画素数の上限） (6) 256MiB の実測は未実施のため startPresentRun を 512MiB にした。本番で実メモリを見て戻すか判断（platform-engineer）
-- ライブ提案 0.57.4（2026-12-03）: (1) **Before をサーバーで本物のスクリーンショットにする**（ユーザー決定 12-03「両方」: 12-08 は手動＝本物を開く・スクショを貼る、その後に自動）。ヘッドレス Chromium（新しい依存・メモリ 1〜2GiB・他社サイトの JS をこちらで動かす）→ lead-architect の設計＋security-engineer の脅威分析（SSRF・ブラウザの外部通信の制限）を先に (2) 開き直した run で「本物のページを開く」を出すには契約に targetUrl を足す (3) スマホ幅では Before の縮小率が約 0.25 で読めない（ui-ux-designer） (4) `[class*="anim" i]` の巻き添えを aigran 以外の実サイト 1〜2 件の固定 HTML で確かめる（qa-engineer）
+- ライブ提案 0.57.4（2026-12-03）: (1) **Before をサーバーで本物のスクリーンショットにする**（ユーザー決定 12-03「両方」: 12-08 は手動＝ページを開く、その後に自動。画面の Before にスクショを貼る機能は 0.59.0 でなくした）。ヘッドレス Chromium（新しい依存・メモリ 1〜2GiB・他社サイトの JS をこちらで動かす）→ lead-architect の設計＋security-engineer の脅威分析（SSRF・ブラウザの外部通信の制限）を先に (2) 開き直した run で「ページを開く」を出すには契約に targetUrl を足す (3) スマホ幅では Before の縮小率が約 0.25 で読めない（ui-ux-designer） (4) `[class*="anim" i]` の巻き添えを aigran 以外の実サイト 1〜2 件の固定 HTML で確かめる（qa-engineer）
 - ライブ提案（2026-12-03 ユーザー決定 U-1。852b06d の項目を置き換え）: **After に今のページの画像を使う → 0.58.0 で実装済み（未リリース）**。方式はヘッドレス Chromium で撮り直す案から、**サーバーで静的 CSS（tailwindcss 3）＋ 画面で画像を差し替える**方式へ変更（12-03 のスパイクで再現できたため。設計 `docs/design/PLAN_0.58.0_AFTER_SITE_IMAGES.md`）。写真は外部 AI へ送らない。ヘッドレス Chromium は上の (1)「Before を本物のスクリーンショットに」だけの後日の選択肢として残す
 - [ ] 0.58.0 の残り: 本番デプロイ（ユーザーの GO・12-06 夕方に functions ＋ hosting）／12-07 リハーサルで本番の run を 1 回／リリース前の acceptance-auditor
 - [ ] 0.58.0 U3（PDF の After にも今のサイトの画像）・U4（カード）: 未実装（Should。12-06 正午までに緑でなければ 12-08 の後）

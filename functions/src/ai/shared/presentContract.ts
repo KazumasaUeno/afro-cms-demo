@@ -488,6 +488,13 @@ export interface PresentRunDoc {
    * 0.58.0 より前の run と、Before HTML が無い run には無い（undefined / null → After はスクリーンショット表示）
    */
   beforeImages?: PresentBeforeImage[] | null;
+  /**
+   * 0.59.0: 今のサイトの色と書体の種類（CSS の宣言から規則で取った値だけ。取れなければ null）。
+   * 0.59.0 より前の run には無い（undefined）。null・undefined・primary が null のとき: 案1 = 落ち着いた固定の行（calm, neutral palette）／
+   * 案2 = 0.58.0 までの行（brandColor → Primary brand color、無ければ colorPolicy keep → calm・change → fresh）／案3 は今の色を使わないので変わらない。
+   * bg は入れ物（#container 等）の背景 → body の背景の順。@media print / prefers-color-scheme の中の色は数えない（PLAN_0.59.0 §5.2）。読む側は必ず isPresentSiteStyle を通す
+   */
+  siteStyle?: PresentSiteStyle | null;
 }
 
 export interface PresentVariantDoc {
@@ -641,6 +648,65 @@ export function presentImageSummary(images: readonly PresentBeforeImage[] | null
     photos[ar >= 1.2 ? 'landscape' : ar <= 0.83 ? 'portrait' : 'square']++;
   }
   return { logo: used.some((i) => i.role === 'logo') ? 1 : 0, photos, illustrations: used.filter((i) => i.role === 'illustration').length };
+}
+
+// ---------------------------------------------------------------------------
+// 0.59.0 今のサイトの面影（docs/design/PLAN_0.59.0_RESEMBLANCE.md §5.7）。案の役割・動きの強さ・今のサイトの色と書体の種類
+// ---------------------------------------------------------------------------
+
+/** 案の役割（index 0/1/2。コードで固定し、brief の directions はニュアンスだけ。§5.1） */
+export const PRESENT_VARIANT_ROLES = ['resemble', 'middle', 'bold'] as const;
+export type PresentVariantRole = (typeof PRESENT_VARIANT_ROLES)[number];
+export const presentVariantRole = (index: PresentVariantIndex): PresentVariantRole => PRESENT_VARIANT_ROLES[index];
+
+/** After に付けるコード所有の動きの強さ（none = 付けない。PDF 等の静止画も none。§5.4） */
+export type PresentMotionLevel = 'none' | 'subtle' | 'lively';
+/** 案1（今の面影）は控えめ、案2・案3 はふつう */
+export const presentMotionLevel = (index: PresentVariantIndex): PresentMotionLevel => (index === 0 ? 'subtle' : 'lively');
+
+/** 書体の種類（書体名は持たない・送らない。Plan Review r1 F4） */
+export const PRESENT_FONT_KINDS = ['sans', 'serif', 'rounded'] as const;
+export type PresentFontKind = (typeof PRESENT_FONT_KINDS)[number];
+
+/**
+ * 今のサイトの CSS の宣言から規則で取った色と書体の種類（画像からは取らない。[DECISION SE 2026-12-04]）。
+ * 色は大文字の #RRGGBB か null。Stitch へ送るのは案1・案2 だけ（§5.1・§10）
+ */
+export interface PresentSiteStyle {
+  bg: string | null;
+  text: string | null;
+  primary: string | null;
+  accent: string | null;
+  fontKind: PresentFontKind | null;
+}
+
+/** 色の形（大文字・前後固定。型ガードと、プロンプトを組む直前の 2 か所で使う。SE C4） */
+export const PRESENT_SITE_STYLE_HEX_RE = /^#[0-9A-F]{6}$/;
+
+/** 抽出と送信の上限（SE C1・C2） */
+export const PRESENT_SITE_STYLE_LIMITS = {
+  /** 抽出のループの締め切り（ミリ秒。ループの中で now() を見る） */
+  deadlineMs: 50,
+  /** 読む style 属性の数（先頭から） */
+  styleAttrs: 2_000,
+  /** <current_sections> に入れる見出しの件数と 1 件の文字数 */
+  headingsMax: 10,
+  headingChars: 24,
+} as const;
+
+const SITE_STYLE_KEYS = ['bg', 'text', 'primary', 'accent', 'fontKind'] as const;
+
+/** run.siteStyle の検査（キーはちょうど 5 つ・色は大文字 #RRGGBB か null・fontKind は固定語か null） */
+export function isPresentSiteStyle(v: unknown): v is PresentSiteStyle {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return false;
+  const o = v as Record<string, unknown>;
+  const keys = Object.keys(o);
+  if (keys.length !== SITE_STYLE_KEYS.length || !SITE_STYLE_KEYS.every((k) => Object.prototype.hasOwnProperty.call(o, k))) return false;
+  for (const k of ['bg', 'text', 'primary', 'accent'] as const) {
+    const c = o[k];
+    if (c !== null && !(typeof c === 'string' && PRESENT_SITE_STYLE_HEX_RE.test(c))) return false;
+  }
+  return o.fontKind === null || (PRESENT_FONT_KINDS as readonly unknown[]).includes(o.fontKind);
 }
 
 // ---------------------------------------------------------------------------
