@@ -9,7 +9,8 @@ import {
 } from '../../src/features/present/live/presentLiveModel.ts';
 import { importTsxSource } from './tsxBundle.mjs';
 
-const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
+// Windows の autocrlf=true で作業ツリーが CRLF でも同じ判定（0.60.0 統合）
+const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 const noop = () => undefined;
 const base = { by: 'u', expireAt: 9, attempt: 0, errorCode: null, execToken: null, leaseUntil: null, html: null, screenshot: null, checkStatus: 'ok', check: { reflects: 'ok', concerns: [], unknownFacts: [] } };
 const V = (index, o = {}) => ({ ...base, index, status: 'ready', ...o });
