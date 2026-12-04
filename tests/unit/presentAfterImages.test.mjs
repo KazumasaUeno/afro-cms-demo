@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  afterSrcDoc, afterMode, beforeImageTable, AFTER_PLACEHOLDER_IMG_SRC, AFTER_PLACEHOLDER_BG, placeholderStyleAttr, hasAfterParts, sniffDataUrl, beforeImagesOf, afterHtmlOf, AFTER_MOBILE_WIDTH, AFTER_TEXT,
+  afterSrcDoc, beforeImageTable, AFTER_PLACEHOLDER_IMG_SRC, AFTER_PLACEHOLDER_BG, placeholderStyleAttr, hasAfterParts, sniffDataUrl, beforeImagesOf, afterHtmlOf, AFTER_MOBILE_WIDTH, AFTER_TEXT,
 } from '../../src/features/present/live/afterImages.ts';
 import { frameAttrs } from '../../src/features/present/live/presentLiveModel.ts';
 import { createMockPresentPort } from '../../src/features/present/live/mockPresentPort.ts';
@@ -175,16 +175,6 @@ test('AC8: srcdoc の上限（PRESENT_AFTER_LIMITS.srcdocBytes）を超える分
   assert.ok(v.html.length <= PRESENT_AFTER_LIMITS.srcdocBytes);
 });
 
-test('AC3: 表示の既定（作れなければスクショ・スクショが無ければ HTML・0 枚なら元のデザイン・選んだものを優先）', () => {
-  assert.equal(afterMode(null, true, 'site'), 'original');
-  assert.equal(afterMode(null, false, null), 'original');
-  assert.equal(afterMode({ swapped: 0 }, false, 'original'), 'site', 'スクショが無ければ HTML だけ');
-  assert.equal(afterMode({ swapped: 3 }, true, null), 'site');
-  assert.equal(afterMode({ swapped: 0 }, true, null), 'original', '置き換えた枚数が 0 なら元のデザインを既定に');
-  assert.equal(afterMode({ swapped: 3 }, true, 'original'), 'original');
-  assert.equal(afterMode({ swapped: 0 }, true, 'site'), 'site');
-});
-
 test('通信口（presentApi の toRun / toVariant）: beforeImages は形を確かめたものだけ・afterHtml は文字列で上限以内だけ', () => {
   assert.deepEqual(beforeImagesOf(IMAGES), IMAGES);
   for (const x of [undefined, null, 'x', [{ id: -1, role: 'logo', w: 1, h: 1, bytes: 1 }]]) assert.equal(beforeImagesOf(x), null);
@@ -216,7 +206,7 @@ async function renderBA(props) {
   return renderToStaticMarkup(createElement(BeforeAfterStep, { beforeHtml: BEFORE, shots, chosen: 0, ready: [0, 1], onChoose: noop, onNext: noop, onBack: noop, ...props }));
 }
 
-test('AC1・AC3 画面: After 欄は今のサイトの画像を入れた iframe（sandbox=""・CSP meta）と、切り替え（今のサイトの画像 ⇔ 元のデザイン）', async () => {
+test('AC1 画面: After 欄は今のサイトの画像を入れた iframe（sandbox=""・CSP meta）。0.59.0: 「元のデザイン」との切り替えは出さない', async () => {
   const html = await renderBA({ run: runOf(), variants: variantsOf(SITE_AFTER, null) });
   const iframes = html.match(/<iframe[^>]*>/g) ?? [];
   assert.equal(iframes.length, 2, 'Before と After');
@@ -226,11 +216,9 @@ test('AC1・AC3 画面: After 欄は今のサイトの画像を入れた iframe�
   assert.doesNotMatch(after, /allow-/);
   assert.match(after, /srcDoc="&lt;!DOCTYPE html&gt;&lt;meta http-equiv=&quot;Content-Security-Policy&quot; content=&quot;default-src &#x27;none&#x27;/);
   assert.doesNotMatch(after, /\ssrc="/);
-  assert.match(html, new RegExp(`aria-label="${AFTER_TEXT.toggleLabel}"`));
-  assert.match(html, new RegExp(AFTER_TEXT.site));
-  assert.match(html, /元のデザイン（Stitch の画像）/);
-  assert.match(html, /aria-pressed="true"[^>]*value="site"|value="site"[^>]*aria-pressed="true"/, '既定は今のサイトの画像');
-  assert.doesNotMatch(html, /<img[^>]*src="blob:http:\/\/localhost\/s0"/, '既定ではスクリーンショットを出さない');
+  assert.match(after, new RegExp(AFTER_TEXT.site));
+  assert.doesNotMatch(html, /元のデザイン|value="site"|value="original"/, '切り替えはない');
+  assert.doesNotMatch(html, /<img[^>]*src="blob:http:\/\/localhost\/s0"/, 'スクリーンショットを出さない');
 });
 
 test('AC4 画面: afterHtml が無い案・古い run（beforeImages なし）・Before HTML なしは、今のスクリーンショット表示（切り替えも出さない）', async () => {
@@ -246,10 +234,11 @@ test('AC4 画面: afterHtml が無い案・古い run（beforeImages なし）�
   }
 });
 
-test('AC3 画面: 置き換えた枚数が 0 の案は、既定を「元のデザイン」（スクリーンショット）にして切り替えを出す', async () => {
+test('0.59.0 画面: 置き換えた枚数が 0 の案も After の HTML を出す（スクリーンショットに切り替えない・切り替えも出さない）', async () => {
   const html = await renderBA({ run: runOf(), variants: variantsOf(AFTER('<img data-pimg="3" src="data:,">'), null) });
-  assert.match(html, /<img[^>]*src="blob:http:\/\/localhost\/s0"/);
-  assert.match(html, /aria-pressed="true"[^>]*value="original"|value="original"[^>]*aria-pressed="true"/);
+  assert.equal((html.match(/<iframe/g) ?? []).length, 2, 'Before と After');
+  assert.doesNotMatch(html, /<img[^>]*src="blob:http:\/\/localhost\/s0"/);
+  assert.doesNotMatch(html, /元のデザイン|value="original"/);
 });
 
 test('U-3: brief.device が mobile の案は 390px で描く（パソコン向けは今までどおり 1280px から縮小）', async () => {
@@ -278,7 +267,7 @@ test('全画面（3 案・Before/After）: After の HTML だけの案（スク�
   assert.match(api, /afterHtml: afterHtmlOf\(d\.afterHtml\)/);
   const html = await renderBA({ run: runOf(), variants: variantsOf(SITE_AFTER, null), shots: {} });
   assert.match(html, /aria-label="新しいデザインを全画面で見る"(?![^>]*disabled)/, 'スクショが無くても After の HTML があれば全画面を押せる');
-  assert.doesNotMatch(html, new RegExp(`aria-label="${AFTER_TEXT.toggleLabel}"`), 'スクショが無ければ切り替えは出さない');
+  assert.doesNotMatch(html, /元のデザイン/, '切り替えは出さない');
 });
 
 test('C3: After の HTML が組み立てられない案（afterSrcDoc が null）でスクリーンショットも無ければ、全画面を押せない', async () => {

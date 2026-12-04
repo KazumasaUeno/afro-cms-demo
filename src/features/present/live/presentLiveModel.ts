@@ -415,26 +415,20 @@ export function imageBlob(bytes: Uint8Array | null | undefined): Blob | null {
 
 // ---------------------------------------------------------------------------
 // Before の手動の補い（0.57.4。2026-12-03 ユーザー判断: サーバーで組み直した Before は本物と完全には一致しない）
-// F1 本物のページを新しいタブで開く ／ F2 担当者のスクリーンショットを Before として出す（端末の中だけ。サーバーへ送らない）
+// F1 今のページを新しいタブで開く ／ F2 担当者のスクリーンショットを PDF の Before に使う（端末の中だけ。サーバーへ送らない）
+// 0.59.0（2026-12-04 ユーザー指示）: 画面の Before にスクリーンショットを出す機能・Ctrl+V の貼り付けはなくした
 // ---------------------------------------------------------------------------
 
 /** Before に使うスクリーンショットの上限（PDF の Before と同じ画像。4MB） */
 export const BEFORE_IMAGE_MAX_BYTES = 4 * 1024 * 1024;
 
-/** 担当者が選んだ・貼った画像を Before に使えるか（先頭のバイトで PNG/JPEG/WebP・上限以下。SVG 等は使わない） */
+/** 担当者が選んだ画像を PDF の Before に使えるか（先頭のバイトで PNG/JPEG/WebP・上限以下。SVG 等は使わない） */
 export function acceptBeforeImage(bytes: Uint8Array): boolean {
   return bytes.length > 0 && bytes.length <= BEFORE_IMAGE_MAX_BYTES && !!sniffImageMime(bytes);
 }
 
-/** クリップボードの中身から最初の画像ファイル（無ければ null。種類の最終判断は acceptBeforeImage） */
-export function firstImageFile<T extends { type: string }>(files: ArrayLike<T> | null | undefined): T | null {
-  if (!files) return null;
-  for (let i = 0; i < files.length; i++) if (/^image\//.test(files[i].type)) return files[i];
-  return null;
-}
-
 /**
- * 「本物のページを開く」の行き先。http(s) の URL だけ（javascript: 等は null）。
+ * 「ページを開く」の行き先。http(s) の URL だけ（javascript: 等は null）。
  * サーバーは host だけを保存する（targetHost。完全な URL は契約に無い）ので、この画面で入力した URL を使う（開き直した run では出さない）
  */
 export function openPageUrl(raw: string | null | undefined): string | null {
