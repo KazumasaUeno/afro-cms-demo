@@ -398,6 +398,9 @@ test('Codex P2 r2: 作者の地と文字の組（カード・inline style・明�
   assert.match(light, /<div class="bg-surface p-4 text-on-surface">c/, '明るい地のカードも塗る');
   assert.match(decorateAfterHtml('<main><section><h1>A</h1></section><section class="bg-surface"><h2>x</h2></section></main>', [], pack).html, /class="pw-sec pw-keep bg-surface"/, '設定が無ければ色を読めない → 塗らない');
   assert.match(decorateAfterHtml('<main><section><h1>A</h1></section><section class="bg-primary/10"><h2>x</h2></section></main>', [], pack, 2, cfg).html, /class="pw-sec bg-primary\/10"/, '薄い重ね（/10）は明るい');
+  // Codex r5: 読めない色の役割の文字（設定なしの text-surface）は塗らない。大きさの語（text-3xl）は関係ない
+  assert.match(decorateAfterHtml('<main><section><h1>A</h1></section><section class="text-surface text-3xl"><h2>x</h2></section></main>', [], pack).html, /class="pw-sec pw-keep text-surface text-3xl"/);
+  assert.match(decorateAfterHtml('<main><section><h1>A</h1></section><section class="text-3xl text-center"><h2>x</h2></section></main>', [], pack).html, /class="pw-sec text-3xl text-center"/);
   // inline の暗い文字・透明の地は塗る
   const dark = deco('<section style="color:#222;background:transparent"><div class="grid"><div>x</div></div></section>');
   assert.match(dark, /<section style="color:#222;background:transparent" class="pw-sec">/);

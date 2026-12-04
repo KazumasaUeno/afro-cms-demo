@@ -519,6 +519,8 @@ function paintOf(tag: string, colors: ColorMap): Paint {
     if (!/^text-/i.test(t) || LIGHT_TEXT_RE.test(t)) continue;
     const c = tokenColor(t.slice(5), colors);
     if (c && luminance(c) >= LIGHT_TEXT) lightText = true;
+    // 色の役割の語なのに読めない（設定が無い・<style> で決めている）→ 明るいかもしれない＝塗らない（Codex r5）。大きさ・揃えの語は当たらない
+    else if (!c && /^(?:surface|background|inverse|on-|primary|secondary|tertiary|error|outline|\[(?:#|rgb)|[a-z]+-\d{2,3}(?:\/\d+)?$)/i.test(t.slice(5))) lightText = true;
   }
   const color = styleDecl(style, 'color');
   if (color !== null && !/^(?:inherit|currentcolor|initial|unset)$/i.test(color)) {
