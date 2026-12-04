@@ -1111,6 +1111,12 @@
 - 本番（2026-12-04。ユーザーの GO「終わったら本番に出して」。main 7d7558c = fb789d4 ＋ feat/present-resemblance 8ba806a の merge）: functions 20 本すべて更新（ガード付きの deploy スクリプトは `--only functions` 単位。presentRunTask は revision `presentruntask-00007-ciz`、前 `presentruntask-00006-xir`。1GiB・540s は変更なし。startPresentRun `-00007-vun`・submitPresentHearing `-00007-foj`・retryPresentStage `-00007-vef`・deletePresentRun `-00007-qag`）・Hosting 版 `8a714483ff0f89da`（前 `18f429eed7b0a016`）。merge 後の main で typecheck 0 件・test:unit 596 件中 595 pass / 1 fail（既存の presentSlides CRLF）/ 0 skip。merge 前の HEAD（同じ tree）で functions tsc 0 件・gen-ai-shared ok・test:functions 730/730・0 skip・build ok、デプロイの関門でも test:functions 730/730。`/`・`/present`・`/login` 200、本番のバンドルに「本物のページを開く」「スクリーンショットを使う」「元のデザイン（Stitch の画像）」は 0 件・「ページを開く（新しいタブ）」あり、ブラウザで `/present` を開いて console エラー 0。デプロイ後 10 分（02:55〜03:13Z）の ERROR 0 件・Cloud Run の WARNING 以上 0 件。PRESENT_AI_MODE=on・TTL 48h・費用の params は変更なし（デプロイ後の presentruntask の環境変数で確認）。本番での AI 実行は未実施（有料。別の GO）。戻し: Hosting は `npx firebase hosting:clone afro-cms-4a6ff@18f429eed7b0a016 afro-cms-4a6ff:live --project afro-cms-4a6ff`（または Console のリリース履歴から 18f429eed7b0a016 をロールバック）・functions は fb789d4 の worktree から `npm run deploy:firebase -- --project afro-cms-4a6ff --only functions`
 - 未実施: 本番での有料実行（評価 E5〜E7）・12-07 リハーサル
 
-## 0.59.1 — 2026-12-04（ライブ提案の画面で費用を出さない）
+## 0.60.0 — 未リリース（ライブ提案の After に案ごとの演出とマスコット・画面を Before/After だけに）
 
-- ライブ提案: 「AIが3つのデザイン案をつくっています」（③ 作成中）の下に出していた費用の行（「今回 ¥… / ¥1,000・今月 ¥… / ¥10,000」）を**出さない**ようにした（お客様の前で見せるため。2026-12-04 ユーザー指示）。費用の記録・上限の判定・サーバの集計は変更なし。画面で使わなくなった月の使用量の購読（`watchMonthUsage` の呼び出し）と `costView` を削除。- ライブ提案: 上限超過などのエラー表示（赤い帯）にも費用の行を**出さない**（同日ユーザー指示）。エラーの文言はそのまま。`ErrorBanner` の `cost` を削除（状態の `errorCost` は残す）
+- ライブ提案: After に**案ごとの演出（パック）**を付けた。案1 は上品、案2 はポップ、案3 はサイトの性格に合わせた演出（読み込み時の CSS の動き・見出しや写真の枠の飾り）。今のサイトにイラストがあれば、いちばん大きいイラストを**マスコット**としてヒーローなどに置く（画像は今のサイトのものを画面で差し替え。外部 AI へは送らない）。スマホ幅ではマスコットを出さない
+- 案3（思いっきり）の Stitch への指示に、サイトに合わせた**雰囲気の 1 行**を足した（プロンプト **PRM-PRES-STC-001@1.3.0**）。雰囲気は要件整理の語（印象・対象・目的・概要）から規則で決める 3 種類: 絵本のようなあたたかさ（storybook）・自然で清潔（natural）・元気で大胆（dynamic）。高級感（luxe）の語のサイトは、After の演出は当面 natural を使う。ブランド色の指定が無いときの色の指示も、その雰囲気に合う色に変えた。案1・案2 の指示文は 1.2.0 と同じ。After の演出も同じ判定の結果を使う
+- 画面: 「3 つのデザイン案」の一覧の段を**なくし**、**Before/After の段だけ**にした。案1・案2・案3 はボタンで切り替え（作成中・失敗はボタンに表示）、失敗したときだけ作り直しの行を出す。AI チェックの結果は After の見出しの**「確認メモ N件」**を押すと開く小窓に移した
+- ライブ提案: 「AIが3つのデザイン案をつくっています」（③ 作成中）の下に出していた費用の行（「今回 ¥… / ¥1,000・今月 ¥… / ¥10,000」）を**出さない**ようにした（お客様の前で見せるため。2026-12-04 ユーザー指示）。費用の記録・上限の判定・サーバの集計は変更なし。画面で使わなくなった月の使用量の購読（`watchMonthUsage` の呼び出し）と `costView` を削除。
+- ライブ提案: 上限超過などのエラー表示（赤い帯）にも費用の行を**出さない**（同日ユーザー指示）。エラーの文言はそのまま。`ErrorBanner` の `cost` を削除（状態の `errorCost` は残す）
+- 上の 2 行（画面で費用を出さない）は 0.59.1 として書いていたが、**0.59.1 は本番に出していない**ため 0.60.0 に含めた（0.59.1 という版は出ない）
+- 未実施: 12-07 リハーサルでの確認（演出・マスコットの位置）・本番での有料実行・本番反映
