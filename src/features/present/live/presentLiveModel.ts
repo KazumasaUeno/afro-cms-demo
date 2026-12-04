@@ -345,11 +345,6 @@ export function summarizeVariants(variants: PresentVariantDoc[]): VariantSummary
   return { ready, failed, pending, partial: ready.length > 0 && failed.length > 0 && pending.length === 0, allFailed: failed.length === PRESENT_VARIANT_INDEXES.length };
 }
 
-/** 費用の表示（AC11）。run と月はどちらも spent + reserved */
-export function costView(run: Pick<PresentRunDoc, 'spentJpy' | 'reservedJpy'> | null, month: { spentJpy: number; reservedJpy: number } | null): PresentCostView {
-  return { runJpy: (run?.spentJpy ?? 0) + (run?.reservedJpy ?? 0), monthJpy: (month?.spentJpy ?? 0) + (month?.reservedJpy ?? 0) };
-}
-
 // ---------------------------------------------------------------------------
 // 最近のライブ提案（AC9。自分の run・新しい順 5 件・期限切れと削除中を除く）
 // ---------------------------------------------------------------------------
