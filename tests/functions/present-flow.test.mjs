@@ -330,3 +330,27 @@ test('0.59.0 AC-11: run.siteStyle（検査済み）と redact 済みの見出し
     assert.ok(!JSON.stringify(w.logs).includes('#2A7F62'), 'ログに色を出さない');
   }
 });
+
+// 0.59.0 統合（A+B）: mock の取得が返す siteStyle（MOCK_SITE_STYLE）が request.ts → run.siteStyle → task.ts → StitchInput → buildStitchPrompt まで届く（fixture で上書きしない）
+const { MOCK_SITE_STYLE } = freq('./lib/present/mock.js');
+
+test('0.59.0 A+B e2e: 取得時の siteStyle が run に残り、案1 の指示文に今の色が入り、案3 には入らない', async () => {
+  const inputs = [];
+  const w = await world({ stitchInputs: inputs });
+  const s = await w.start();
+  await w.drain();
+  assert.deepEqual((await run(s.runId)).siteStyle, MOCK_SITE_STYLE);
+  await w.submit(s.runId);
+  await w.drain();
+  assert.deepEqual((await variants(s.runId)).map((v) => v.status), ['ready', 'ready', 'ready']);
+  assert.deepEqual(inputs.map((i) => i.index).sort(), [0, 1, 2]);
+  for (const input of inputs) assert.deepEqual(input.siteStyle, MOCK_SITE_STYLE);
+  const hexes = [MOCK_SITE_STYLE.bg, MOCK_SITE_STYLE.text, MOCK_SITE_STYLE.primary, MOCK_SITE_STYLE.accent];
+  const v1 = buildStitchPrompt(inputs.find((i) => i.index === 0));
+  const v3 = buildStitchPrompt(inputs.find((i) => i.index === 2));
+  for (const h of hexes) assert.ok(v1.includes(h), `v1 に ${h}`);
+  for (const h of hexes) assert.ok(!v3.includes(h), `v3 に ${h} を入れない`);
+  assert.ok(v1.includes('Typeface: a sans-serif (gothic) Japanese font'));
+  assert.ok(!v3.includes('Typeface:'));
+  assert.ok(!JSON.stringify(w.logs).includes(MOCK_SITE_STYLE.primary), 'ログに色を出さない');
+});
