@@ -235,8 +235,14 @@ test('T-A-6b: マスコットは台（pw-plate）の上・写真の枠の中に�
   for (const pack of PACK_OPTS) {
     const r = await build(pack);
     const key = r.pack.key;
+    // A3: hero のマスコットは hero の文字の列の末尾（h1・CTA の後、hero の </section> の前）・台つき
+    const heroPlates = [...r.html.matchAll(/<div class="pw-plate pw-hplate" aria-hidden="true"><img [^>]*class="pw-mascot pw-m-hero" \/><\/div>/g)];
+    assert.equal(heroPlates.length, 1, key);
+    const hp = heroPlates[0].index;
+    assert.ok(hp > r.html.indexOf('求人を探す') && hp < r.html.indexOf('</section>'), `${key}: hero の CTA の下`);
+    assert.ok(!/<img[^>]*class="pw-mascot pw-m-hero"/.test(r.html.slice(hp - 300, hp)), key);
     const rows = [...r.html.matchAll(/<div class="pw-mrow[^"]*" aria-hidden="true"><div class="pw-plate"><img [^>]*class="pw-mascot [^"]*" \/><\/div><\/div>/g)];
-    assert.equal(rows.length, r.pack.mascotSlots, key);
+    assert.equal(rows.length + 1, r.pack.mascotSlots, key);
     // 置き場所は section の外（section の終わりの直後か、次の section の直前）
     for (const m of rows) {
       const before = r.html.slice(0, m.index);
@@ -245,21 +251,25 @@ test('T-A-6b: マスコットは台（pw-plate）の上・写真の枠の中に�
       assert.equal(opens, closes, `${key}: section の外`);
     }
     // 2 体目との間に section が 2 つ以上
-    if (rows.length === 2) {
-      const between = r.html.slice(rows[0].index, rows[1].index);
+    if (rows.length === 1) {
+      const between = r.html.slice(hp, rows[0].index);
       assert.ok((between.match(/<section\b/g) ?? []).length >= 2, `${key}: 1 画面に 1 体`);
     }
     const css = afterPackCss(key, null);
-    assert.ok(css.includes('@media (max-width:767px){.pw-mrow{display:none}}'), key);
+    assert.ok(css.includes('@media (max-width:767px){.pw-mrow,.pw-hplate,.pw-m-fly{display:none}}'), key);
+    assert.match(css, /\.pw-hplate \.pw-mascot\{width:clamp\(220px,17vw,240px\)/, key);
     assert.match(css, /\.pw-plate \.pw-mascot\{[^}]*width:clamp\(220px,19vw,260px\)/, key);
     assert.match(css, /\.pw-plate\{background:#fff;/, key);
   }
-  // 次の section が上へ食い込む（-mt-12）なら hero の直後に置かない
-  const pulled = STITCH_RAW.replace('<section class="w-full py-20 ">', '<section class="relative z-20 -mt-12 w-full">');
-  assert.notEqual(pulled, STITCH_RAW);
-  const r = await build({ index: 0, persona: 'natural' }, pulled);
-  const at = r.html.indexOf('class="pw-mrow');
-  assert.ok(at > r.html.indexOf('-mt-12'), 'hero の後ではなく、食い込む section の後');
+  // storybook: 2 枚目のイラスト（4）が hero の空を 1 回だけ飛ぶ（使用は 2 回まで）
+  const sb = await build({ index: 2, persona: 'storybook' });
+  assert.match(sb.html, /<img data-pimg="4" [^>]*class="pw-mascot pw-deco pw-m-fly" \/><\/section>/);
+  assert.equal(pimgCounts(sb.html)['4'], 2);
+  // 一回だけの飾り（storybook の飛行・紙ふぶき、natural の葉、案2 の丸）は 1 回
+  assert.match(afterPackCss('v3-storybook', null), /animation:sb-fly 6s linear [\d.]+s 1 both/);
+  assert.match(afterPackCss('v3-storybook', null), /\.pw-hero::after\{animation:sb-confetti [^;}]* 1 backwards/);
+  assert.match(afterPackCss('v3-natural', null), /\.pw-sec::after\{animation:nt-leaf [^;}]* 1 backwards/);
+  assert.match(afterPackCss('v2', null), /::before\{animation:pw2-drift-in [^;}]* 1 backwards/);
 });
 
 test('T-A-6b: dynamic の帯は 1 本・有限（≤ 5 s で止まる）・nav のラベルを使わない／UI M5・M7・M8', async () => {
@@ -275,10 +285,11 @@ test('T-A-6b: dynamic の帯は 1 本・有限（≤ 5 s で止まる）・nav �
   assert.ok(sec(toks.find(isTime)) <= 5, '5 s 以内');
   assert.equal((css.match(/@keyframes pw3-marquee/g) ?? []).length, 1);
   // M5: 案1 の hero の重ねは 45% 以下
-  const v1 = afterPackCss('v1', null);
-  const over = [...v1.matchAll(/\.absolute\.inset-0:empty\{background:([^}]+)\}/g)];
-  assert.equal(over.length, 2);
-  for (const o of over) for (const a of o[1].matchAll(/rgba\([\d,]+,([\d.]+)\)/g)) assert.ok(Number(a[1]) <= 0.45, o[1]);
+  for (const k of ['v1', 'v2']) {
+    const over = [...afterPackCss(k, null).matchAll(/\.absolute\.inset-0:empty:not\(\[data-pbg\]\)\{background:([^}]+)\}/g)];
+    assert.equal(over.length, 2, k);
+    for (const o of over) for (const a of o[1].matchAll(/rgba\([\d,]+,([\d.]+)\)/g)) assert.ok(Number(a[1]) <= 0.45, o[1]);
+  }
   // M7: storybook の点々は不透明度 ≤ 0.35
   const sb = afterPackCss('v3-storybook', null);
   assert.match(sb, /\.pw-hero::after\{[^}]*opacity:\.3;/);

@@ -53,8 +53,9 @@ function mascotCheck() {
     const r = e.getBoundingClientRect();
     return { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height };
   };
-  const ms = [...document.querySelectorAll('img.pw-mascot')];
-  const photos = [...document.querySelectorAll('img[data-pimg]:not(.pw-mascot),[data-pbg]')].filter((e) => e.getClientRects().length > 0 && !e.closest('header')).map(box);
+  const ms = [...document.querySelectorAll('img.pw-mascot:not(.pw-deco)')];
+  // hero 全面の背景の写真（inset-0）は除く（台は文字の列の上＝背景の上。顔・中央の写真に重ならないかを見る）
+  const photos = [...document.querySelectorAll('img[data-pimg]:not(.pw-mascot),[data-pbg]')].filter((e) => e.getClientRects().length > 0 && !e.closest('header') && !/(?:^|\s)inset-0(?:\s|$)/.test(String(e.className))).map(box);
   let overlap = 0;
   const mascots = ms.map((m) => {
     const row = m.closest('.pw-mrow');
@@ -67,7 +68,7 @@ function mascotCheck() {
         overlap += ox * oy;
       }
     }
-    return { shown, w: Math.round(m.getBoundingClientRect().width), h: Math.round(m.getBoundingClientRect().height), loaded: m.naturalWidth > 0 };
+    return { shown, hero: m.classList.contains('pw-m-hero'), top: Math.round(m.getBoundingClientRect().top + scrollY), w: Math.round(m.getBoundingClientRect().width), h: Math.round(m.getBoundingClientRect().height), loaded: m.naturalWidth > 0 };
   });
   return { mascots, overlap: Math.round(overlap) };
 }

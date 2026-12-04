@@ -9,7 +9,7 @@
  * - afterCss(pack) === pack（url(・@import・バックスラッシュを含まない）
  * - animation-timeline: view() の keyframes は translate / scale だけ・@supports の中
  * - パックごとの目印の動きは 1 つ。繰り返しは 2 回まで（infinite なし。UI M9）
- * - マスコット: 写真の上に置かない。section と section の間の流れの中に、白いステッカーの台ごと置く（1280 で幅 220px 以上・767px 以下は非表示。UI B1・M6）
+ * - マスコット: 写真の上に置かない。白いステッカーの台ごと、hero は文字の列の末尾（1 画面目。A3）、2 体目は section の間に置く（1280 で幅 220px 以上・767px 以下は非表示。UI B1・M6）
  *
  * このファイルは AFTER_WOW_PACKS を見ない（切り替えは task.ts の 1 か所。lead F2）。buildAfterHtml は opts.pack の有無だけで決める。
  */
@@ -112,7 +112,12 @@ function common(c: PackColors): string {
     '.pw-mrow-l .pw-plate{rotate:2deg}',
     '.pw-mrow-c .pw-plate{rotate:0deg}',
     '.pw-plate .pw-mascot{display:block;width:clamp(220px,19vw,260px);max-width:none;height:auto;max-height:260px;object-fit:contain;background:none;pointer-events:none;user-select:none}',
-    '@media (max-width:767px){.pw-mrow{display:none}}',
+    // A3: hero のマスコットは文字の列の中（CTA の下）。1 画面目に見える・写真の顔の上に置かない
+    '.pw-hplate{display:block;width:fit-content;margin-top:28px;position:relative;z-index:2}',
+    '.text-center > .pw-hplate,.text-center .pw-hplate,.items-center > .pw-hplate{margin-inline:auto}',
+    '.pw-hplate .pw-mascot{width:clamp(220px,17vw,240px);max-height:220px}',
+    '.pw-m-fly{position:absolute;top:72px;left:0;width:clamp(90px,9vw,130px);height:auto;object-fit:contain;background:none;z-index:1;pointer-events:none;translate:115vw 0}',
+    '@media (max-width:767px){.pw-mrow,.pw-hplate,.pw-m-fly{display:none}}',
   ].join('');
 }
 
@@ -120,6 +125,17 @@ function common(c: PackColors): string {
 const hoverLift = (c: PackColors): string =>
   `.pw-root main .grid > *{transition:transform .5s cubic-bezier(.2,.7,.2,1),box-shadow .5s ease}` +
   `.pw-root main .grid > *:hover{transform:translateY(-6px);box-shadow:0 22px 40px -18px ${rgba(c['on-surface'], 0.35)}}`;
+
+/**
+ * UI M5（A3 で案2 にも）: hero の重ね（写真の上の空の面）は文字の列の後ろだけのグラデーション・不透明度 45% 以下。
+ * 写真そのもの（data-pbg）と白い文字の hero は触らない
+ */
+const heroScrim = (v: string, c: PackColors): string => {
+  const sel = '.absolute.inset-0:empty:not([data-pbg])';
+  const notWhite = ':not(:has(h1[class*="text-white"],h1[class*="text-on-primary"]))';
+  return `.pw-${v} .pw-hero${notWhite} ${sel}{background:linear-gradient(90deg,${rgba(c.surface, 0.45)} 0%,${rgba(c.surface, 0.4)} 38%,${rgba(c.surface, 0)} 62%)}` +
+    `.pw-${v} .pw-hero:has(h1.text-center,.text-center > h1)${notWhite} ${sel}{background:radial-gradient(ellipse 48% 55% at 50% 50%,${rgba(c.surface, 0.45)},${rgba(c.surface, 0)})}`;
+};
 
 // ---------------------------------------------------------------------------
 // 案1 上品・面影（目印: hero の写真のゆっくりしたズーム＝Ken Burns 1 回）
@@ -130,9 +146,9 @@ function packV1(c: PackColors): string {
     '.pw-v1 .pw-h{letter-spacing:.06em}',
     `.pw-v1 .pw-h::after{content:"";display:block;width:56px;height:2px;margin-top:18px;background:${c.primary};border-radius:2px}`,
     '.pw-v1 .text-center .pw-h::after,.pw-v1 .pw-h.text-center::after{margin-left:auto;margin-right:auto}',
-    // UI M5: hero の重ね（写真の上の空の面）は文字の列の後ろだけのグラデーション・不透明度 45% 以下（白い文字の hero は触らない）
-    `.pw-v1 .pw-hero:not(:has(h1[class*="text-white"],h1[class*="text-on-primary"])) .absolute.inset-0:empty{background:linear-gradient(90deg,${rgba(c.surface, 0.45)} 0%,${rgba(c.surface, 0.4)} 38%,${rgba(c.surface, 0)} 62%)}`,
-    `.pw-v1 .pw-hero:has(h1.text-center,.text-center > h1):not(:has(h1[class*="text-white"],h1[class*="text-on-primary"])) .absolute.inset-0:empty{background:radial-gradient(ellipse 48% 55% at 50% 50%,${rgba(c.surface, 0.45)},${rgba(c.surface, 0)})}`,
+    heroScrim('v1', c),
+    '.pw-v1 .pw-hplate{padding:8px 10px}',
+    '.pw-v1 .pw-hplate .pw-mascot{width:140px;max-height:140px}',
     // アーチと角丸の額縁＋細い線
     `${GRID_FRAME}{margin:14px 14px 4px;width:auto;border-radius:28px;outline:1px solid ${rgba(c.primary, 0.35)};outline-offset:5px}`,
     `.pw-v1 main .grid > :nth-child(odd) :has(> img[data-pimg]${NOT_M}){border-radius:999px 999px 24px 24px}`,
@@ -167,6 +183,7 @@ function packV2(c: PackColors): string {
   const blobB = '58% 42% 38% 62% / 55% 61% 39% 45%';
   const stat = [
     '.pw-v2 .pw-hero h1{font-weight:800}',
+    heroScrim('v2', c),
     `.pw-v2 .pw-h{text-decoration:underline wavy ${c['primary-container']};text-decoration-thickness:3px;text-underline-offset:12px;text-decoration-skip-ink:none}`,
     `${GRID_FRAME}{margin:14px 24px 26px 14px;width:auto;border-radius:${blobA};box-shadow:12px 12px 0 ${c['secondary-container']}}`,
     `.pw-v2 main .grid > :nth-child(3n+2) :has(> img[data-pimg]${NOT_M}){box-shadow:12px 12px 0 ${c['tertiary-container']}}`,
@@ -186,6 +203,8 @@ function packV2(c: PackColors): string {
     '@keyframes pw2-bounce{from{opacity:0;transform:translateY(120px) scale(.5) rotate(-12deg)}55%{transform:translateY(-22px) scale(1.06) rotate(4deg)}75%{transform:translateY(8px) scale(.97) rotate(-2deg)}to{transform:none}}',
     '@keyframes pw2-float{0%,100%{translate:0 0}50%{translate:0 -12px}}',
     '@keyframes pw2-word{from{opacity:0;transform:translateY(.6em) scale(.8)}}',
+    '@keyframes pw2-drift-in{from{translate:-80px 60px;scale:.4}}',
+    `.pw-v2 .pw-hero::before,.pw-v2 .pw-hero::after,.pw-v2 .pw-sec:nth-of-type(even)::before{animation:pw2-drift-in 1.8s cubic-bezier(.2,.8,.2,1) ${at(0)} 1 backwards}`,
     '@keyframes pw2-jelly{30%{transform:scale(1.12,.88)}50%{transform:scale(.92,1.08)}70%{transform:scale(1.04,.96)}}',
     `.pw-v2 .pw-hero .pw-line{animation:pw2-word .7s ${spring} ${at(0.1)} backwards}`,
     `.pw-v2 .pw-hero .pw-l2{animation-delay:${at(0.25)}}.pw-v2 .pw-hero .pw-l3,.pw-v2 .pw-hero .pw-l4{animation-delay:${at(0.4)}}`,
@@ -290,6 +309,10 @@ function packStorybook(c: PackColors): string {
     '@keyframes sb-in{from{opacity:0;transform:translateY(120px) scale(.6)}}',
     '@keyframes sb-wave{0%,100%{rotate:0deg}25%{rotate:-6deg}75%{rotate:6deg}}',
     '@keyframes sb-mark{from{background-size:0% 100%}}',
+    '@keyframes sb-fly{from{translate:-15vw 0;rotate:-4deg}50%{translate:45vw -24px;rotate:6deg}to{translate:115vw 0;rotate:-4deg}}',
+    '@keyframes sb-confetti{from{background-position:0 -300px,60px -240px,30px -200px}}',
+    `.pw-v3 .pw-m-fly{animation:sb-fly 6s linear ${at(0.6)} 1 both}`,
+    `.pw-v3 .pw-hero::after{animation:sb-confetti 3.2s cubic-bezier(.3,.6,.4,1) ${at(0)} 1 backwards}`,
     `.pw-v3 .pw-hero .pw-line{transform-origin:50% 100%;animation:sb-popup .7s ${spring} ${at(0.1)} backwards}`,
     `.pw-v3 .pw-hero .pw-l2{animation-delay:${at(0.25)}}.pw-v3 .pw-hero .pw-l3,.pw-v3 .pw-hero .pw-l4{animation-delay:${at(0.4)}}`,
     `.pw-v3 .pw-hero h1 ~ *{transform-origin:50% 100%;animation:sb-popup .7s ${spring} ${at(0.5)} backwards}`,
@@ -327,10 +350,15 @@ function packNatural(c: PackColors): string {
     `.pw-v3 .pw-hero::before{content:"";position:absolute;width:640px;height:520px;right:-120px;top:-60px;z-index:-1;pointer-events:none;border-radius:58% 42% 63% 37% / 45% 55% 45% 55%;background:${rgba(c['primary-fixed'], 0.55)}}`,
     `.pw-v3 .pw-hero::after{content:"";position:absolute;width:420px;height:420px;left:-140px;bottom:-160px;z-index:-1;pointer-events:none;border-radius:50%;border:1.5px solid ${rgba(c['primary-container'], 0.6)}}`,
     `.pw-v3 .pw-plate{border-radius:999px 999px 36px 36px;padding:18px 22px 14px}`,
+    // 葉（section の左上。1 回だけ舞い降りて止まる。文字の後ろ）
+    `.pw-v3 .pw-sec::after{content:"";position:absolute;top:40px;left:6%;width:22px;height:22px;z-index:-1;pointer-events:none;border-radius:${leaf};background:${rgba(c['primary-container'], 0.7)}}`,
+    `.pw-v3 .pw-sec:nth-of-type(even)::after{left:auto;right:8%;top:70px}`,
   ].join('');
   const ease = 'cubic-bezier(.22,.8,.3,1)';
   const anim = [
     '@keyframes nt-rise{from{opacity:0;filter:blur(10px);translate:0 22px}}',
+    '@keyframes nt-leaf{from{translate:-10vw -80px;rotate:-160deg}}',
+    `.pw-v3 .pw-sec::after{animation:nt-leaf 5s ease-out ${at(0.3)} 1 backwards}`,
     '@keyframes nt-sway{0%,100%{rotate:0deg}25%{rotate:-2.5deg}75%{rotate:2.5deg}}',
     `.pw-v3 .pw-hero .pw-line{animation:nt-rise .9s ${ease} ${at(0.05)} backwards}`,
     `.pw-v3 .pw-hero .pw-l2{animation-delay:${at(0.2)}}.pw-v3 .pw-hero .pw-l3,.pw-v3 .pw-hero .pw-l4{animation-delay:${at(0.35)}}`,
@@ -428,6 +456,42 @@ const MASCOT_PLACES: Readonly<Record<PresentAfterPackKey, readonly MascotPlace[]
   'v3-natural': ['hero', 'end'],
 });
 
+const heroPlate = (id: number): string =>
+  `<div class="pw-plate pw-hplate" aria-hidden="true"><img ${PRESENT_AFTER_ATTRS.pimg}="${id}" src="${PRESENT_AFTER_PLACEHOLDER_SRC}" alt="" aria-hidden="true" class="pw-mascot pw-m-hero" /></div>`;
+const flySlot = (id: number): string =>
+  `<img ${PRESENT_AFTER_ATTRS.pimg}="${id}" src="${PRESENT_AFTER_PLACEHOLDER_SRC}" alt="" aria-hidden="true" class="pw-mascot pw-deco pw-m-fly" />`;
+
+const VOID_TAGS = new Set(['img', 'br', 'input', 'meta', 'hr', 'source', 'link', 'wbr', 'area', 'col', 'embed', 'track', 'param', 'base']);
+/** hero の h1 の親（文字の列）の閉じタグの位置（CTA の下に台を置く）。見つからなければ -1 */
+function textColumnEnd(h: string, from: number, to: number): number {
+  const rel = h.slice(from, to).search(/<h1\b/i);
+  if (rel < 0) return -1;
+  const h1At = from + rel;
+  const re = /<(\/?)([a-z][a-z0-9-]*)\b[^>]*?(\/?)>/gi;
+  const stack: string[] = [];
+  re.lastIndex = from;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(h)) && m.index < h1At) {
+    const n = m[2].toLowerCase();
+    if (m[1] === '/') {
+      const k = stack.lastIndexOf(n);
+      if (k >= 0) stack.length = k;
+    } else if (!VOID_TAGS.has(n) && !m[3]) stack.push(n);
+  }
+  const parent = stack[stack.length - 1];
+  if (!parent) return -1;
+  re.lastIndex = h1At;
+  let depth = 0;
+  while ((m = re.exec(h)) && m.index < to) {
+    if (m[2].toLowerCase() !== parent) continue;
+    if (m[1] === '/') {
+      if (depth === 0) return m.index;
+      depth--;
+    } else if (!m[3]) depth++;
+  }
+  return -1;
+}
+
 /** 次の section が上へ食い込む（-mt-…）なら、その前には置かない（台が隠れる） */
 const pullsUp = (h: string, s: Sec | undefined): boolean => s !== undefined && /\s-mt-/.test(` ${/class="([^"]*)"/i.exec(h.slice(s.start, s.openEnd))?.[1] ?? ''}`);
 
@@ -479,7 +543,7 @@ export function decorateAfterHtml(html: string, images: readonly PresentBeforeIm
 
   // 3. 差し込み（後ろの位置から順に入れる＝前の位置はずれない）
   const inserts: { at: number; html: string }[] = [];
-  const { mascotId } = presentMascotPick(images);
+  const { mascotId, decoId } = presentMascotPick(images);
   let afterHero = '';
   if (key === 'v3-dynamic') {
     const words = bandWords(h, mainAt);
@@ -494,11 +558,10 @@ export function decorateAfterHtml(html: string, images: readonly PresentBeforeIm
     for (const place of MASCOT_PLACES[key]) {
       if (stats.mascotSlots >= photoUses) break;
       if (place === 'hero') {
-        // hero のすぐ後（次の section が食い込むなら 2 つ目の section の後）
-        const host = pullsUp(h, secs[1]) ? secs[1] : hero;
-        if (host === secs[1] && pullsUp(h, secs[2])) continue;
-        if (host === hero) afterHero += mascotRow(mascotId, 'hero');
-        else inserts.push({ at: host.end, html: mascotRow(mascotId, 'hero') });
+        // A3（lead）: 1 画面目に見える。hero の文字の列の末尾（CTA の下）・白い台つき。列が見つからなければ hero の直後の行
+        const colEnd = textColumnEnd(h, hero.start, hero.end);
+        if (colEnd >= 0) inserts.push({ at: colEnd, html: heroPlate(mascotId) });
+        else afterHero += mascotRow(mascotId, 'hero');
         stats.mascotSlots++;
       } else if (secs.length >= SECOND_MASCOT_MIN_SECTIONS) {
         const at = place === 'late' ? last.start : last.end;
@@ -508,6 +571,8 @@ export function decorateAfterHtml(html: string, images: readonly PresentBeforeIm
       }
     }
   }
+  // storybook: 2 枚目のイラストが hero の空を 1 回だけ飛ぶ（photoPicker の 1 回と合わせて 2 回まで）
+  if (key === 'v3-storybook' && decoId !== null && photoUses >= 2) inserts.push({ at: hero.closeStart, html: flySlot(decoId) });
   if (afterHero) inserts.push({ at: hero.end, html: afterHero });
   for (const ins of inserts.sort((a, b) => b.at - a.at)) h = h.slice(0, ins.at) + ins.html + h.slice(ins.at);
   return { html: h, stats };
