@@ -6,12 +6,15 @@
  * | PRM-PRES-ANL-001 | 1.0.0 | 今のページの気づき 3〜5 件 | outline（≤12,000 字・redact 済み） | claude.ts ANALYZE_SCHEMA | PRESENT_CLAUDE_CONFIG（Sonnet 5.5・effort low・max_tokens 2,000） |
  * | PRM-PRES-BRF-001 | 1.1.0 | ヒアリング回答 + outline → 要件整理（brief） | outline（≤12,000）+ 回答（≤3,000・redact 済み） | claude.ts BRIEF_SCHEMA | 同（max_tokens 4,000） |
  * | PRM-PRES-CHK-001 | 1.0.0 | 1 案の見える文字を brief と照らす | brief（≤4,000）+ 見える文字（≤4,000） | claude.ts CHECK_SCHEMA | 同（max_tokens 1,500） |
- * | PRM-PRES-STC-001 | 1.2.0 | Stitch 生成の指示文（検査済み brief の項目・役割の固定文・今の色と書体の種類・今の見出しの順で組む） | brief + outline の一部（≤6,000）+ siteStyle + 見出し（≤10×24） | Stitch の画面 | Stitch 既定（modelId・deviceType は送らない。SPIKE K-7） |
+ * | PRM-PRES-STC-001 | 1.3.0 | Stitch 生成の指示文（検査済み brief の項目・役割の固定文・今の色と書体の種類・今の見出しの順・案3 の Mood 行で組む） | brief + outline の一部（≤6,000）+ siteStyle + 見出し（≤10×24） | Stitch の画面 | Stitch 既定（modelId・deviceType は送らない。SPIKE K-7） |
  *
  * - 変更理由: 新規（2026-12-01 ai-engineer。U3）。STC-001@1.1.0（2026-12-03 0.58.0 U1c）: 今のサイトの画像の件数（presentImageSummary・数字と固定語だけ）を 2 行足す。悪ければこのコミットを revert。
  *   STC-001@1.2.0（2026-12-04 0.59.0 C3。PLAN_0.59.0_RESEMBLANCE §5.1・§5.3）: 「3 案が今のサイトに似ない」ため、案の役割をコードで固定（案1 面影／案2 中間／案3 大胆。directions はニュアンスだけ）・案1/案2 に今の色（STC_SITE_COLORS）と書体の種類・案1 は <current_sections> で今の見出しの順・CSS だけの動きの行。末尾は必ず </content>。
  *   BRF-001@1.1.0（2026-12-04 0.59.0 C4）: directions の説明文だけ（3 案の役割の中のニュアンス）。JSON Schema・件数・字数は変えない。役割は STC@1.2.0 のコードで保証するので、revert しても役割は残る
  *   revert の順（0.59.0）: 統合のテストコミット e4c230b → C4（BRF-001@1.1.0）→ C3（STC-001@1.2.0）。C1（動き）・C2（色の抽出）は単独で戻せる
+ *   STC-001@1.3.0（2026-12-04 0.60.0 B2。PLAN_0.60.0_WOW §5.3）: 案3（role bold）だけ、役割の行の直後に `Mood: …` の 1 行（STC_MOOD_EN。性格は choosePresentPersona(brief) の語の判定・固定の英文だけ）と、
+ *   brandColor が無いときの色の行を「上の Mood に合う・今のページとはっきり違う色」に替える（「bold, fresh」が natural / storybook と矛盾するため）。案1・案2 の文は 1.2.0 と 1 バイトも変えない（テストで縛る）。
+ *   revert の順（0.60.0）: B2 は単独で戻せる（案3 の文が 1.2.0 に戻る。After のパックは C0 の同じ関数で性格を決めるので残る）。C0（契約）を戻すなら B2・A の後
  * - 評価結果: **未実施**（[n=0]）。評価セット・合否基準は prototype-engineer へ渡す評価設計で決める。版を上げたら同じセットを回し直す
  * - 有効期間 / Status: CURRENT（verifiedAt は評価の実施日に入れる）／ Owner: ai-engineer
  * - 構造分離（§7 プロンプトインジェクション）: ページ由来の文字は `<untrusted_page>` 等のデータ欄に JSON で入れ、`<` を < にしてタグを閉じられないようにする。
@@ -24,6 +27,7 @@ import {
   type PresentAnswers,
   type PresentBrief,
   type PresentImageSummary,
+  type PresentPersona,
   type PresentOutline,
   type PresentFontKind,
   type PresentMotionLevel,
@@ -31,6 +35,7 @@ import {
   type PresentVariantRole,
   PRESENT_SITE_STYLE_HEX_RE,
   PRESENT_SITE_STYLE_LIMITS,
+  choosePresentPersona,
   isPresentSiteStyle,
   presentMotionLevel,
   presentVariantRole,
@@ -42,7 +47,7 @@ export const PRESENT_PROMPT_VERSIONS = {
   analyze: 'PRM-PRES-ANL-001@1.0.0',
   brief: 'PRM-PRES-BRF-001@1.1.0',
   check: 'PRM-PRES-CHK-001@1.0.0',
-  stitch: 'PRM-PRES-STC-001@1.2.0',
+  stitch: 'PRM-PRES-STC-001@1.3.0',
 } as const;
 
 /** 入力の文字の上限（§5 の最悪値の計算と同じ数。ここを超える入力は送らない） */
@@ -254,6 +259,18 @@ const MOTION_EN: Record<Exclude<PresentMotionLevel, 'none'>, string> = {
   lively: 'Use short staggered fade-up of sections on load (animation-delay) and hover lift on cards and buttons.',
 };
 const CALM_PALETTE = 'Use a calm, neutral palette with one accent color.';
+/**
+ * 0.60.0 案3 の性格の 1 行（STC-001@1.3.0。試作 present-wow/personality.cjs の MOOD_EN と同じ文）。
+ * 性格は brief の語から choosePresentPersona で決める（保存しない・LLM の文字は入らない。PLAN_0.60.0 §5.1 r1 F1）。After のパックも同じ関数の答えを使う
+ */
+export const STC_MOOD_EN: Readonly<Record<PresentPersona, string>> = Object.freeze({
+  dynamic: 'Mood: energetic and dynamic. Huge type, strong color blocks, diagonal compositions.',
+  storybook: 'Mood: warm, playful, hand-made picture-book feel. Rounded shapes, soft paper colors, friendly illustrations.',
+  natural: 'Mood: fresh, airy and organic. Generous whitespace, soft greens and neutrals, gentle rounded shapes.',
+  luxe: 'Mood: refined and high-end. Restrained palette, elegant serif headings, generous spacing, fine lines.',
+});
+/** 案3 の色の行（brandColor が無いとき。1.2.0 の「bold, fresh palette」は natural / storybook の Mood と矛盾する） */
+const MOOD_PALETTE = 'Choose a palette that fits the mood above and is clearly different from the current page.';
 
 /** 送る直前の色の検査（SE C4。大文字 #RRGGBB だけ） */
 const siteHex = (c: unknown): string | null => (typeof c === 'string' && PRESENT_SITE_STYLE_HEX_RE.test(c) ? c : null);
@@ -302,13 +319,15 @@ export function buildStitchPrompt(input: StitchInput): string {
     colorLine =
       siteColorLine(ss, "Keep these colors and mood of the current page", brand) ??
       (brand ? `Primary brand color: ${brand}.` : b.colorPolicy === 'keep' ? CALM_PALETTE : 'Choose a fresh palette that fits the impression.');
-  else colorLine = brand ? `Primary brand color: ${brand}. Choose the rest of the palette boldly.` : 'Choose a bold, fresh palette that is clearly different from the current page.';
+  else colorLine = brand ? `Primary brand color: ${brand}. Choose the rest of the palette boldly.` : MOOD_PALETTE;
   const fontLine = role !== 'bold' && ss?.fontKind ? `Typeface: a ${FONT_EN[ss.fontKind]} Japanese font similar to the current page.` : null;
 
   // 構成: 案1 は今の見出しの順（2 件未満なら brief.sections）
   const sectionsJson = role === 'resemble' ? currentSectionsJson(input.currentSections) : null;
   const sectionsLine = sectionsJson ? 'Keep the current section order exactly as listed in <current_sections>.' : `Sections in order: ${list(b.sections, 10, 24).join(' / ')}`;
   const nuance = line(b.directions[input.index] ?? '', 120);
+  // 0.60.0 案3 だけ: 性格の 1 行（固定の英文。案1・案2 には何も足さない）
+  const moodLine = role === 'bold' ? STC_MOOD_EN[choosePresentPersona(b).persona] : null;
 
   const head = [
     'Design one renewed web page in Japanese for a small business. All visible copy must be Japanese.',
@@ -318,6 +337,7 @@ export function buildStitchPrompt(input: StitchInput): string {
     'Do not include forms that submit data and do not include JavaScript other than Tailwind CSS.',
     '',
     `Role for this variant (${input.index + 1} of 3): ${ROLE_EN[role]}`,
+    ...(moodLine ? [moodLine] : []),
     ...(nuance ? [`Additional nuance (must not override the role above): ${nuance}`] : []),
     `Goal: ${line(b.goal, 80)}`,
     `Audience: ${line(b.audience, 80)}`,
