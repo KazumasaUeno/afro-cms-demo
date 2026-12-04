@@ -154,7 +154,7 @@ function packV2(c) {
 // ---------------------------------------------------------------------------
 // 案3 ダイナミック・思いっきり
 // ---------------------------------------------------------------------------
-function packV3(c) {
+function packDynamic(c) {
   const v = 'v3';
   const stat = [
     `.pw-${v} .pw-hero h1{font-size:clamp(2.4rem,4.6vw,4.4rem);line-height:1.12;font-weight:900;letter-spacing:-.03em;word-break:auto-phrase}`,
@@ -217,12 +217,157 @@ function packV3(c) {
   return COMMON + stat + motion(anim) + scrollMotion(scroll);
 }
 
-const PACKS = { v1: packV1, v2: packV2, v3: packV3 };
+/** 2 色を混ぜた不透明の #hex（t = b の割合） */
+function mix(a, b, t) {
+  const n = (hex) => {
+    let h = hex.slice(1);
+    if (h.length === 3) h = h.split('').map((x) => x + x).join('');
+    const v = parseInt(h, 16);
+    return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+  };
+  const [x, y] = [n(a), n(b)];
+  return '#' + x.map((ch, i) => Math.round(ch * (1 - t) + y[i] * t).toString(16).padStart(2, '0')).join('');
+}
+
+// ---------------------------------------------------------------------------
+// 案3 の性格: 絵本（あたたかい・手づくり・遊び心）
+// ---------------------------------------------------------------------------
+function packStorybook(c) {
+  const v = 'v3';
+  const S1 = mix(c['primary-container'], '#ffffff', 0.8);
+  const S2 = mix(c['tertiary-container'], '#fffaf0', 0.86);
+  const tape = c['tertiary-container'];
+  const scallop = (col) => `radial-gradient(circle at 50% 100%,${col} 12px,transparent 12.5px) 0 0/34px 18px repeat-x`;
+  const wobbly = '255px 18px 225px 18px / 18px 225px 18px 255px';
+  const stat = [
+    `body.pw-${v}{font-family:"Hiragino Maru Gothic ProN","BIZ UDPGothic","Yu Gothic UI","Meiryo",system-ui,sans-serif}`,
+    `.pw-${v} .pw-hero h1{font-weight:800;letter-spacing:.03em;line-height:1.35}`,
+    // section: 2 色の紙＋上の辺はスカラップ（波形）
+    `.pw-${v} .pw-sec:nth-of-type(odd){background:${S1}}`,
+    `.pw-${v} .pw-sec:nth-of-type(even){background:${S2}}`,
+    `.pw-${v} .pw-sec::before{content:"";position:absolute;left:0;right:0;top:-17px;height:18px;pointer-events:none;z-index:1}`,
+    `.pw-${v} .pw-sec:nth-of-type(odd)::before{background:${scallop(S1)}}`,
+    `.pw-${v} .pw-sec:nth-of-type(even)::before{background:${scallop(S2)}}`,
+    // 見出し: クレヨンの蛍光ペン
+    `.pw-${v} .pw-h{display:inline-block;padding:0 .2em;rotate:-1deg;background:linear-gradient(transparent 56%,${rgba(tape, 0.55)} 56%,${rgba(tape, 0.55)} 88%,transparent 88%) no-repeat 0 0/100% 100%}`,
+    // カード: 手描き風の点線と揺れた角、上にマスキングテープ
+    `.pw-${v} main .pw-sec .grid > *{position:relative;overflow:visible;background:#fff;border:2.5px dashed ${rgba(c.primary, 0.5)};border-radius:${wobbly}}`,
+    `.pw-${v} main .pw-sec .grid > *::before{content:"";position:absolute;top:-13px;left:50%;width:108px;height:26px;translate:-50% 0;rotate:-4deg;z-index:4;pointer-events:none;background:repeating-linear-gradient(45deg,${rgba(tape, 0.8)} 0 8px,${rgba('#ffffff', 0.6)} 8px 16px);box-shadow:0 1px 3px ${rgba(c['on-surface'], 0.18)}}`,
+    `.pw-${v} main .pw-sec .grid > :nth-child(even)::before{left:32%;rotate:5deg;background:repeating-linear-gradient(-45deg,${rgba(c['primary-container'], 0.75)} 0 7px,${rgba('#ffffff', 0.6)} 7px 14px)}`,
+    // 写真: 白い縁の写真を少し傾けて貼る
+    `${GRID_FRAME(v)}{margin:18px 16px 6px;width:auto;border:7px solid #fff;border-radius:14px;box-shadow:0 8px 16px -8px ${rgba(c['on-surface'], 0.4)}}`,
+    `.pw-${v} main .pw-sec .grid > :nth-child(odd) :has(> img[data-pimg]:not(.pw-mascot)){rotate:-1.6deg}`,
+    `.pw-${v} main .pw-sec .grid > :nth-child(even) :has(> img[data-pimg]:not(.pw-mascot)){rotate:1.4deg}`,
+    `.pw-${v} .pw-hero img[data-pimg]:not(.pw-mascot){border:10px solid #fff;border-radius:26px;rotate:2deg;box-shadow:0 22px 40px -18px ${rgba(c['on-surface'], 0.45)}}`,
+    `.pw-${v} a[class*="bg-primary"],.pw-${v} button[class*="bg-primary"]{border-radius:999px;box-shadow:0 5px 0 ${rgba(c['on-surface'], 0.25)}}`,
+    // 紙ふぶき（サイトの色の丸）
+    `.pw-${v} .pw-hero::after{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;opacity:.7;background:radial-gradient(circle,${c['primary-container']} 0 5px,transparent 6px) 0 0/150px 130px,radial-gradient(circle,${tape} 0 4px,transparent 5px) 60px 40px/170px 150px,radial-gradient(circle,${c['secondary-container']} 0 6px,transparent 7px) 30px 90px/120px 140px}`,
+    `.pw-${v} .pw-m-hero{position:absolute;right:3%;top:70px;width:clamp(150px,19vw,260px);z-index:20;transform-origin:50% 100%;filter:drop-shadow(0 10px 12px ${rgba(c['on-surface'], 0.22)})}`,
+    `.pw-${v} .pw-m-walk{position:absolute;bottom:-4px;left:0;width:clamp(90px,9vw,130px);z-index:2;transform-origin:50% 100%}`,
+    `.pw-${v} .pw-m-fly{position:absolute;top:84px;left:0;width:clamp(90px,10vw,140px);z-index:-1}`,
+    '@media (max-width:640px){.pw-v3 .pw-m-hero{width:110px;top:auto;bottom:12px}}',
+  ].join('');
+  const spring = 'cubic-bezier(.34,1.56,.64,1)';
+  const anim = [
+    `@keyframes sb-popup{from{opacity:0;transform:perspective(700px) rotateX(-80deg)}}`,
+    '@keyframes sb-page{from{opacity:0;transform:perspective(1400px) rotateY(-70deg)}}',
+    '@keyframes sb-in{from{opacity:0;transform:translateY(120px) scale(.6)}}',
+    '@keyframes sb-wave{0%,100%{rotate:0deg}25%{rotate:-6deg}75%{rotate:6deg}}',
+    '@keyframes sb-walk{from{translate:-12vw 0}to{translate:104vw 0}}',
+    '@keyframes sb-waddle{from{rotate:-5deg}to{rotate:5deg}}',
+    '@keyframes sb-fly{from{translate:-15vw 0;rotate:-4deg}50%{translate:45vw -30px;rotate:6deg}to{translate:110vw 10px;rotate:-4deg}}',
+    '@keyframes sb-confetti{to{background-position:0 130px,60px 190px,30px 230px}}',
+    '@keyframes sb-mark{from{background-size:0% 100%}}',
+    '@keyframes sb-wiggle{0%,100%{rotate:0deg}30%{rotate:-1.5deg}70%{rotate:1.5deg}}',
+    `.pw-${v} .pw-hero .pw-line{transform-origin:50% 100%;animation:sb-popup .8s ${spring} backwards}`,
+    `.pw-${v} .pw-hero .pw-l1{animation-delay:.1s}.pw-${v} .pw-hero .pw-l2{animation-delay:.3s}.pw-${v} .pw-hero .pw-l3{animation-delay:.5s}`,
+    `.pw-${v} .pw-hero h1 ~ *{transform-origin:50% 100%;animation:sb-popup .8s ${spring} .55s backwards}`,
+    `.pw-${v} .pw-hero img[data-pimg]:not(.pw-mascot){transform-origin:0 50%;animation:sb-page 1.1s cubic-bezier(.2,.8,.2,1) .2s backwards}`,
+    `.pw-${v} .pw-hero::after{animation:sb-confetti 14s linear infinite}`,
+    `.pw-${v} .pw-m-hero{animation:sb-in .9s ${spring} .5s backwards,sb-wave 2.4s ease-in-out 1.4s infinite}`,
+    `.pw-${v} .pw-m-walk{animation:sb-walk 20s linear infinite,sb-waddle .45s ease-in-out infinite alternate}`,
+    `.pw-${v} .pw-m-fly{animation:sb-fly 15s linear infinite}`,
+    `.pw-${v} .pw-h{animation:sb-mark .9s ease-out .3s backwards}`,
+    `.pw-${v} main .pw-sec .grid > *{transform-origin:50% 100%;animation:sb-popup .8s ${spring} backwards}`,
+    stagger(`.pw-${v} main .pw-sec .grid > *`, 6, 0.12, 0.4),
+    `.pw-${v} main .pw-sec .grid > *:hover{animation:sb-wiggle .5s ease-in-out}`,
+  ].join('');
+  const scroll = [
+    '@keyframes sb-settle{from{scale:1.2;rotate:-3deg}to{scale:1;rotate:0deg}}',
+    `.pw-${v} main .grid img[data-pimg]:not(.pw-mascot){animation:sb-settle linear both;animation-timeline:view();animation-range:entry 0% cover 40%}`,
+  ].join('');
+  return COMMON + stat + motion(anim) + scrollMotion(scroll);
+}
+
+// ---------------------------------------------------------------------------
+// 案3 の性格: ナチュラル（さわやか・余白・有機的）
+// ---------------------------------------------------------------------------
+function packNatural(c) {
+  const v = 'v3';
+  const N1 = mix(c['primary-container'], '#ffffff', 0.88);
+  const leaf = '0 70% 0 70%';
+  const stat = [
+    `.pw-${v} .pw-hero h1{font-weight:500;letter-spacing:.08em;line-height:1.55}`,
+    `.pw-${v} .pw-h{font-weight:500;letter-spacing:.12em}`,
+    `.pw-${v} .pw-h::before{content:"";display:inline-block;width:.7em;height:.7em;margin-right:.5em;background:${c['primary-container']};border-radius:${leaf};vertical-align:.02em}`,
+    // section: 白と淡い緑を交互に。淡い面は上が丸い丘
+    `.pw-${v} .pw-sec:nth-of-type(odd){background:${N1};border-top-left-radius:50% 70px;border-top-right-radius:50% 70px}`,
+    `.pw-${v} .pw-sec:nth-of-type(even){background:#fff}`,
+    // 写真: 葉の形とカプセルを交互に、やわらかい影
+    `${GRID_FRAME(v)}{margin:14px;width:auto;border-radius:${leaf};box-shadow:0 24px 40px -26px ${rgba(c['on-surface'], 0.55)}}`,
+    `.pw-${v} main .pw-sec .grid > :nth-child(even) :has(> img[data-pimg]:not(.pw-mascot)){border-radius:999px}`,
+    `.pw-${v} main .pw-sec .grid > *{border-radius:28px;box-shadow:none;background:${rgba('#ffffff', 0.7)}}`,
+    `.pw-${v} .pw-hero img[data-pimg]:not(.pw-mascot){border-radius:240px 240px 32px 32px;box-shadow:0 40px 60px -30px ${rgba(c['on-surface'], 0.4)}}`,
+    // ヒーローの背景: 大きな有機的な面と細い輪
+    `.pw-${v} .pw-hero::before{content:"";position:absolute;width:640px;height:520px;right:-120px;top:-60px;z-index:-1;pointer-events:none;border-radius:58% 42% 63% 37% / 45% 55% 45% 55%;background:${rgba(c['primary-fixed'], 0.55)}}`,
+    `.pw-${v} .pw-hero::after{content:"";position:absolute;width:420px;height:420px;left:-140px;bottom:-160px;z-index:-1;pointer-events:none;border-radius:50%;border:1.5px solid ${rgba(c['primary-container'], 0.6)}}`,
+    // 葉（偶数の section を漂う）
+    `.pw-${v} .pw-sec::after{content:"";position:absolute;top:40px;left:8%;width:22px;height:22px;z-index:-1;pointer-events:none;border-radius:${leaf};background:${rgba(c['primary-container'], 0.7)}}`,
+    `.pw-${v} .pw-m-hero{position:absolute;right:4%;bottom:24px;width:clamp(140px,17vw,230px);z-index:20;transform-origin:50% 100%;filter:drop-shadow(0 10px 14px ${rgba(c['on-surface'], 0.18)})}`,
+    `.pw-${v} .pw-m-cta{position:absolute;right:5%;top:-70px;width:clamp(100px,11vw,150px);z-index:3}`,
+    `.pw-${v} .pw-m-fly{position:absolute;top:24px;right:6%;width:clamp(90px,9vw,130px);z-index:-1}`,
+    '@media (max-width:640px){.pw-v3 .pw-m-hero{width:110px;bottom:10px}}',
+  ].join('');
+  const ease = 'cubic-bezier(.22,.8,.3,1)';
+  const anim = [
+    '@keyframes nt-rise{from{opacity:0;filter:blur(10px);translate:0 22px}}',
+    '@keyframes nt-sway{0%,100%{rotate:-2.5deg}50%{rotate:2.5deg}}',
+    '@keyframes nt-breathe{0%,100%{scale:1;rotate:0deg}50%{scale:1.06;rotate:6deg}}',
+    '@keyframes nt-spin{to{rotate:360deg}}',
+    '@keyframes nt-leaf{0%{translate:0 0;rotate:0deg}50%{translate:40vw 120px;rotate:200deg}100%{translate:80vw 0;rotate:400deg}}',
+    '@keyframes nt-float{0%,100%{translate:0 0}50%{translate:-16px -12px}}',
+    `.pw-${v} .pw-hero .pw-line{animation:nt-rise 1.2s ${ease} backwards}`,
+    `.pw-${v} .pw-hero .pw-l1{animation-delay:.1s}.pw-${v} .pw-hero .pw-l2{animation-delay:.35s}.pw-${v} .pw-hero .pw-l3{animation-delay:.6s}`,
+    `.pw-${v} .pw-hero h1 ~ *{animation:nt-rise 1.2s ${ease} .7s backwards}`,
+    `.pw-${v} .pw-hero img[data-pimg]:not(.pw-mascot){animation:nt-rise 1.4s ${ease} .2s backwards}`,
+    `.pw-${v} .pw-hero::before{animation:nt-breathe 12s ease-in-out infinite}`,
+    `.pw-${v} .pw-hero::after{animation:nt-spin 60s linear infinite}`,
+    `.pw-${v} .pw-sec::after{animation:nt-leaf 22s linear infinite}`,
+    `.pw-${v} .pw-sec:nth-of-type(even)::after{animation-duration:28s;animation-delay:-9s}`,
+    `.pw-${v} .pw-m-hero{animation:nt-rise 1.2s ${ease} .8s backwards,nt-sway 5s ease-in-out 2s infinite}`,
+    `.pw-${v} .pw-m-fly{animation:nt-float 6s ease-in-out infinite}`,
+    `.pw-${v} main section:not(.pw-hero){animation:nt-rise 1.1s ${ease} .3s backwards}`,
+  ].join('');
+  const scroll = [
+    '@keyframes nt-zoom{from{scale:1.15}to{scale:1}}',
+    '@keyframes nt-up{from{translate:0 60px}to{translate:0 0}}',
+    `.pw-${v} main .grid img[data-pimg]:not(.pw-mascot){animation:nt-zoom linear both;animation-timeline:view();animation-range:entry 0% cover 50%}`,
+    `.pw-${v} main .pw-sec .grid > *{animation:nt-up linear both;animation-timeline:view();animation-range:entry 0% cover 30%}`,
+    `.pw-${v} .pw-m-cta{animation:nt-up linear both;animation-timeline:view();animation-range:entry 0% cover 40%}`,
+  ].join('');
+  return COMMON + stat + motion(anim) + scrollMotion(scroll);
+}
+
+const { PERSONAS } = require('./personality.cjs');
+const PERSONA_PACKS = { dynamic: packDynamic, storybook: packStorybook, natural: packNatural };
+const PACKS = { v1: packV1, v2: packV2, v3: (c, persona = 'dynamic') => (PERSONA_PACKS[persona] ?? PERSONA_PACKS.natural)(c) };
 /** 案の番号（0,1,2）→ パック名 */
 const packName = (index) => ['v1', 'v2', 'v3'][index];
 
-function wowPackCss(index, config) {
-  return PACKS[packName(index)](siteColors(config));
+/** 案3 は性格（personality.cjs の列挙）でパックを選ぶ。luxe は未作成（試作では natural を使う） */
+function wowPackCss(index, config, persona = 'dynamic') {
+  if (!PERSONAS.includes(persona)) persona = 'natural';
+  return PACKS[packName(index)](siteColors(config), persona);
 }
 
 // ---------------------------------------------------------------------------
@@ -280,7 +425,9 @@ function keywords(h) {
  * - Stitch の写真枠に入ったイラスト（マスコット・飾り）は写真に付け替える（イラストを cover で切らない）
  * - マスコットの枠 <img data-pimg="マスコットID"> を案ごとの位置に置く（1 枚あたり photoUses=2 回まで）
  */
-function decorateAfterHtml(html, images, index, photoUses = 2) {
+function decorateAfterHtml(html, images, index, opts = {}) {
+  const photoUses = opts.photoUses ?? 2;
+  const persona = index === 2 ? (PERSONA_PACKS[opts.persona] ? opts.persona : 'natural') : null;
   const v = packName(index);
   const { mascot, deco } = pickIllustrations(images);
   let h = html;
@@ -312,7 +459,7 @@ function decorateAfterHtml(html, images, index, photoUses = 2) {
   });
 
   // 2. body・section・h2 の印
-  h = h.replace(/<body\b[^>]*>/i, (t) => addClass(t, `pw-root pw-${v}`));
+  h = h.replace(/<body\b[^>]*>/i, (t) => addClass(t, `pw-root pw-${v}${persona ? ` pw-p-${persona}` : ''}`));
   const mainAt = h.search(/<main\b/i);
   let secs = sections(h).filter((s) => s.start > mainAt && s.depth === Math.min(...sections(h).filter((x) => x.start > mainAt).map((x) => x.depth)));
   // 後ろから書き換える（位置がずれないように）。各 section の最初の h2 に pw-h、開始タグに pw-sec（最初は pw-hero）
@@ -344,6 +491,11 @@ function decorateAfterHtml(html, images, index, photoUses = 2) {
     heroHtml = put(heroHtml, heroClose, slot(mid, 'pw-m-hero'));
     stats.mascotSlots++;
   }
+  // 絵本: 2 枚目のイラストはヒーローの空を飛ぶ
+  if (persona === 'storybook' && deco) {
+    heroHtml = put(heroHtml, heroHtml.lastIndexOf('</section'), slot(deco.id, 'pw-m-fly'));
+    stats.decoSlots++;
+  }
   h = h.slice(0, hero.start) + heroHtml + h.slice(hero.end);
   secs = sections(h).filter((s) => s.start > mainAt && s.depth === Math.min(...sections(h).filter((x) => x.start > mainAt).map((x) => x.depth)));
 
@@ -358,7 +510,14 @@ function decorateAfterHtml(html, images, index, photoUses = 2) {
     if (mid !== undefined && insertInSection(2, slot(mid, 'pw-m-peek'))) stats.mascotSlots++;
     if (did !== undefined && insertInSection(3, slot(did, 'pw-m-fly'))) stats.decoSlots++;
   }
-  if (v === 'v3') {
+  if (persona === 'storybook') {
+    if (mid !== undefined && insertInSection(2, slot(mid, 'pw-m-walk'))) stats.mascotSlots++;
+  }
+  if (persona === 'natural') {
+    if (mid !== undefined && insertInSection(secs.length - 1, slot(mid, 'pw-m-cta'))) stats.mascotSlots++;
+    if (did !== undefined && insertInSection(3, slot(did, 'pw-m-fly'))) stats.decoSlots++;
+  }
+  if (persona === 'dynamic') {
     if (mid !== undefined && insertInSection(secs.length - 1, slot(mid, 'pw-m-cta'))) stats.mascotSlots++;
     // キーワード帯（ヒーローの直後）
     const words = keywords(h);
@@ -375,4 +534,4 @@ function decorateAfterHtml(html, images, index, photoUses = 2) {
   return { html: h, stats };
 }
 
-module.exports = { wowPackCss, decorateAfterHtml, siteColors, pickIllustrations, packName, PACKS };
+module.exports = { PERSONA_PACKS, wowPackCss, decorateAfterHtml, siteColors, pickIllustrations, packName, PACKS };

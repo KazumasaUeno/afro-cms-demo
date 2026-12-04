@@ -68,3 +68,11 @@ PLAYWRIGHT_DIR=<…/node_modules/playwright> node prototypes/present-wow/shoot.c
 
 ## ステータス / 次のアクション / 期限 / 担当
 検証中。次: 社内で index.html を見て採否（12-05、lead / ユーザー）→ 採用なら本番へ組み込む（12-07 の発表まで）。
+
+## 追記 12-04: 案3 の性格（personality.cjs）
+お客様の指摘「案3 はサイトに合ったイメージで自由に変えてほしい」を受けて、案3 を「ダイナミック」に固定せず、決まった列挙から 1 つ選ぶ形にした: dynamic / storybook / natural / luxe。luxe のパックは未作成で、試作では natural を使う。
+- 選び方: brief.personality を優先する（BRF が列挙で返す）。無い・不正なら impressions（重み 2）と audience・goal・summary（重み 1）の語で点数をつける。同点は natural > storybook > luxe > dynamic の順、0 点なら natural。例は `node personality.cjs` で確かめられる
+- Stitch の案3 には MOOD_EN の 1 行を足す
+- storybook: 色を交互にした紙＋上の辺がスカラップの section、手描き風の点線と揺れた角のカード、マスキングテープ、白い縁の写真を少し傾けて貼る、クレヨン風の蛍光ペン、紙ふぶき（サイトの色の丸）、飛び出す絵本風の出現、写真のページめくり、マスコットの手ふり、もう 1 体のマスコットが歩く、イラストが空を飛ぶ
+- natural: 有機的な形の面と細い輪、葉の形とカプセル形の写真、上が丸い丘の section、ぼかしてから浮かび上がる出現、漂う葉、マスコットがゆれる、スクロールで写真とカードが上がる
+- 案3 は `PERSONAS=dynamic,storybook,natural` の分だけ `wow-v3-<persona>.html` を作る。index.html の 2 段目で比べられる

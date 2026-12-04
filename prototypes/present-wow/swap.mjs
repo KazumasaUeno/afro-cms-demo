@@ -12,7 +12,7 @@ const before = fs.readFileSync(path.join(outDir, 'before.annotated.html'), 'utf8
 const imgs = JSON.parse(fs.readFileSync(path.join(outDir, 'beforeImages.json'), 'utf8'));
 const escAttr = (s) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
 const sandbox = frameAttrs('after', '<p></p>', 't').sandbox;
-const LABEL = { v1: '案1 上品・面影', v2: '案2 ポップ・親しみ', v3: '案3 ダイナミック' };
+const LABEL = { v1: '案1 上品・面影', v2: '案2 ポップ・親しみ', 'v3-dynamic': '案3 dynamic', 'v3-storybook': '案3 storybook（絵本）', 'v3-natural': '案3 natural' };
 
 const finals = {};
 for (const f of fs.readdirSync(outDir).filter((x) => x.endsWith('.after.html'))) {
@@ -44,7 +44,9 @@ fs.writeFileSync(
     '.vp{position:relative;width:620px;height:417px;overflow:hidden;border-radius:8px;background:#fff}' +
     '.vp iframe{position:absolute;top:0;left:0;width:1280px;height:860px;border:0;transform-origin:0 0;transform:scale(.484375)}' +
     '</style></head><body><h2>演出パック（wow）</h2><div class="row">' +
-    ['wow-v1', 'wow-v2', 'wow-v3'].map(cell).join('') +
+    ['wow-v1', 'wow-v2', 'wow-v3-storybook'].map(cell).join('') +
+    '</div><h2>案3 の性格の比較（同じ Stitch の HTML）</h2><div class="row">' +
+    ['wow-v3-storybook', 'wow-v3-natural', 'wow-v3-dynamic'].map(cell).join('') +
     '</div><h2>比較: 本番 0.59.0（同じ Stitch の HTML）</h2><div class="row">' +
     ['base-v1', 'base-v2', 'base-v3'].map(cell).join('') +
     '</div></body></html>',
