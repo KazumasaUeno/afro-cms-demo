@@ -80,7 +80,7 @@ test('0.57.3: 全画面の前後（cycleIndex）と配線', async () => {
   assert.match(full, /ArrowRight' && onNext/);
   const steps = read('src/features/present/live/LiveSteps.tsx');
   assert.ok(!/maxWidth="lg" aria-labelledby="live-shot-title"/.test(steps), '小さいダイアログは使わない');
-  assert.equal((steps.match(/<FullView /g) ?? []).length, 2, '3案と Before/After の 2 か所');
+  assert.equal((steps.match(/<FullView /g) ?? []).length, 1, 'Before/After の 1 か所（0.60.0 で 3 案の一覧はなし）');
   assert.match(steps, /aria-label=\{label\}>全画面<\/Button>/);
   assert.match(steps, /'今のページを全画面で見る'/);
   assert.match(steps, /'新しいデザインを全画面で見る'/);

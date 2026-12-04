@@ -1,0 +1,143 @@
+// 0.60.0 C1: ④ 3 案の一覧の段をなくし、Before/After だけにする（docs/design/PLAN_0.60.0_WOW.md §5.4・§11.1 T-C-1〜T-C-5・§16 UI M1〜M4・lead F3）。
+// 実行: npm run test:unit
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import {
+  LIVE_STEPS, LIVE_STEP_LABEL, initialLiveState, liveReducer, stepForRunState, summarizeVariants, buildPdfInput,
+  firstChoosable, variantButtonState, variantButtonLabel, checkMemoOf,
+} from '../../src/features/present/live/presentLiveModel.ts';
+import { importTsxSource } from './tsxBundle.mjs';
+
+const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
+const noop = () => undefined;
+const base = { by: 'u', expireAt: 9, attempt: 0, errorCode: null, execToken: null, leaseUntil: null, html: null, screenshot: null, checkStatus: 'ok', check: { reflects: 'ok', concerns: [], unknownFacts: [] } };
+const V = (index, o = {}) => ({ ...base, index, status: 'ready', ...o });
+const run = { targetHost: 'ex.example', outline: { title: 'T', headings: [], nav: [], body: '' }, brief: { directions: ['今の面影を残して整える', '色を残して構成を変える', '大胆に変える'] } };
+
+async function renderBA(props) {
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { createElement } = await import('react');
+  const { BeforeAfterStep } = await importTsxSource('export { BeforeAfterStep } from "@/features/present/live/LiveSteps";');
+  return renderToStaticMarkup(createElement(BeforeAfterStep, { run, beforeHtml: null, shots: {}, onChoose: noop, onNext: noop, ...props }));
+}
+/** 案ボタン（role=group「比べる案」の中の button）を順に取り出す */
+const variantButtons = (html) => {
+  const g = /<div[^>]*role="group"[^>]*aria-label="比べる案"[^>]*>([\s\S]*?)<\/div>/.exec(html);
+  assert.ok(g, '案ボタンの group');
+  return [...g[1].matchAll(/<button([^>]*)>([\s\S]*?)<\/button>/g)].map((m) => ({ attrs: m[1], text: m[2].replace(/<style[^>]*>[\s\S]*?<\/style>/g, '').replace(/<[^>]+>/g, '') }));
+};
+
+test('T-C-1: LIVE_STEPS に designs が無い・ready は beforeAfter・run の前進も beforeAfter', () => {
+  assert.ok(!LIVE_STEPS.includes('designs'));
+  assert.deepEqual([...LIVE_STEPS], ['intro', 'url', 'hearing', 'generating', 'beforeAfter', 'pdf', 'closing']);
+  assert.equal(LIVE_STEP_LABEL.designs, undefined);
+  assert.equal(stepForRunState('ready'), 'beforeAfter');
+  const s = liveReducer({ ...initialLiveState, step: 'generating', runId: 'run00001' }, { type: 'run', run: { state: 'ready' } });
+  assert.equal(s.step, 'beforeAfter');
+  assert.equal(liveReducer({ ...initialLiveState }, { type: 'reopen', runId: 'run00002', state: 'ready' }).step, 'beforeAfter');
+});
+
+test('T-C-2: 案1/2/3 のボタンは 3 つ・同じ順・作成中/失敗は disabled で文字つき・選択中に aria-pressed', async () => {
+  const variants = [V(0), V(1, { status: 'generating', checkStatus: 'pending', check: null }), V(2, { status: 'failed', errorCode: 'stitch-failed', checkStatus: 'pending', check: null })];
+  const html = await renderBA({ variants, chosen: 0, ready: [0] });
+  const bs = variantButtons(html);
+  assert.deepEqual(bs.map((b) => b.text), ['案1', '案2 作成中', '案3 失敗']);
+  assert.match(bs[0].attrs, /aria-pressed="true"/);
+  assert.doesNotMatch(bs[0].attrs, /disabled/);
+  for (const b of bs.slice(1)) { assert.match(b.attrs, /disabled/); assert.match(b.attrs, /aria-pressed="false"/); }
+  // 選んでいる案を変えても順と位置は同じ
+  const all = [V(0), V(1), V(2)];
+  const h2 = await renderBA({ variants: all, chosen: 2, ready: [0, 1, 2] });
+  const b2 = variantButtons(h2);
+  assert.deepEqual(b2.map((b) => b.text), ['案1', '案2', '案3']);
+  assert.deepEqual(b2.map((b) => /aria-pressed="true"/.test(b.attrs)), [false, false, true]);
+  assert.equal(variantButtonState(1, { ready: [0], failed: [2] }), 'pending');
+  assert.equal(variantButtonLabel(2, 'failed'), '案3 失敗');
+});
+
+test('T-C-2: 失敗のときだけ 1 行で「作り直す」・partial は「残りを作り直す」・「3案に戻る」は無い・作り直しは retry へ届く', async () => {
+  const ok = await renderBA({ variants: [V(0), V(1), V(2)], chosen: 0, ready: [0, 1, 2], canRetry: true, onRetryVariants: noop });
+  assert.doesNotMatch(ok, /作り直す/, '全部できたら出さない');
+  const pending = [V(0), V(1, { status: 'generating' }), V(2, { status: 'failed', errorCode: 'stitch-failed' })];
+  const h1 = await renderBA({ variants: pending, chosen: 0, ready: [0], canRetry: true, onRetryVariants: noop });
+  assert.match(h1, />作り直す<\/button>/);
+  assert.doesNotMatch(h1, /残りを作り直す/);
+  assert.match(h1, /案3: /, '失敗の文言');
+  const partial = [V(0), V(1, { status: 'failed', errorCode: 'stitch-failed' }), V(2, { status: 'failed', errorCode: 'stitch-failed' })];
+  const h2 = await renderBA({ variants: partial, chosen: 0, ready: [0], canRetry: true, onRetryVariants: noop });
+  assert.match(h2, />残りを作り直す<\/button>/);
+  assert.equal((h2.match(/作り直す<\/button>/g) ?? []).length, 1, '1 行だけ');
+  for (const h of [ok, h1, h2]) assert.doesNotMatch(h, /3案に戻る/);
+  const page = read('src/features/present/live/LivePresentPage.tsx');
+  assert.match(page, /canRetry=\{generatable\} onRetryVariants=\{\(\) => retry\('variants'\)\}/, 'Before/After から作り直せる');
+  assert.match(page, /onRetryVariants=\{\(\) => retry\('variants'\)\} onShow=/, '生成中の段の作り直しも残る');
+});
+
+test('T-C-2 (M1): directions は After の pill の横に 1 行・省略表示。After の枠の高さ（md 520）は変えない', async () => {
+  const html = await renderBA({ variants: [V(0), V(1)], chosen: 1, ready: [0, 1] });
+  assert.match(html, /After：案2/);
+  assert.match(html, /title="色を残して構成を変える"/);
+  const steps = read('src/features/present/live/LiveSteps.tsx');
+  assert.match(steps, /const h = \{ xs: 360, md: 520 \};/);
+  assert.match(steps, /\{direction && <Typography variant="body2" title=\{direction\} noWrap/);
+});
+
+test('T-C-3: firstChoosable は無効なときだけ動かす（有効な選択から飛ばない）', () => {
+  assert.equal(firstChoosable(null, [1, 2]), 1);
+  assert.equal(firstChoosable(0, [1, 2]), 1, '選んだ案が失敗・作成中なら最初にできた案');
+  assert.equal(firstChoosable(2, [0, 1, 2]), 2, '選んだ案が出せるならそのまま');
+  assert.equal(firstChoosable(1, [2, 1]), 1);
+  assert.equal(firstChoosable(null, [2, 0]), 0, '案1→2→3 の順で最初');
+  assert.equal(firstChoosable(null, []), null);
+  assert.equal(firstChoosable(1, []), null);
+  const page = read('src/features/present/live/LivePresentPage.tsx');
+  assert.match(page, /if \(s\.step !== 'beforeAfter'\) return;\n\s*const next = firstChoosable\(s\.chosen, summary\.ready\);\n\s*if \(next !== null && next !== s\.chosen\) dispatch/);
+  assert.match(page, /onShow=\{\(\) => dispatch\(\{ type: 'go', step: 'beforeAfter' \}\)\}/);
+});
+
+test('T-C-4: AIチェックは本文に出さず「確認メモ N件」のトグル（unknownFacts > 0 で warning）→ popover で ○/△・気になる点', async () => {
+  const check = { reflects: 'partial', concerns: ['見出しが長い'], unknownFacts: ['電話 03-0000'] };
+  const html = await renderBA({ variants: [V(0, { check })], chosen: 0, ready: [0] });
+  assert.match(html, /確認メモ 2件/);
+  assert.match(html, /<button[^>]*aria-haspopup="dialog"[^>]*aria-expanded="false"[^>]*data-warn="true"/);
+  assert.doesNotMatch(html, /要件の反映|気になる点：|入力に無い数字・連絡先：/, '本文に並べない（既定は閉じる）');
+  const calm = await renderBA({ variants: [V(0, { check: { reflects: 'ok', concerns: ['x'], unknownFacts: [] } })], chosen: 0, ready: [0] });
+  assert.match(calm, /確認メモ 1件/);
+  assert.doesNotMatch(calm, /data-warn/);
+  assert.deepEqual(checkMemoOf(V(0, { check })), { label: '確認メモ 2件', count: 2, warn: true });
+  assert.equal(checkMemoOf(V(0, { checkStatus: 'pending', check: null })).count, null);
+  assert.equal(checkMemoOf(V(0, { checkStatus: 'failed', check: null })).label, '確認メモ（未確認）');
+  // popover の中身（CheckView）
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { createElement } = await import('react');
+  const { CheckView } = await importTsxSource('export { CheckView } from "@/features/present/live/LiveSteps";');
+  const cv = renderToStaticMarkup(createElement(CheckView, { v: V(0, { check }) }));
+  assert.match(cv, /要件の反映 △/);
+  assert.match(cv, /気になる点：見出しが長い/);
+  assert.match(cv, /入力に無い数字・連絡先：電話 03-0000/);
+  const steps = read('src/features/present/live/LiveSteps.tsx');
+  assert.equal((steps.match(/<CheckView /g) ?? []).length, 1, 'CheckView は popover の中の 1 か所だけ');
+  assert.match(steps, /<Popover[\s\S]*?<CheckView v=\{v\} \/>[\s\S]*?<\/Popover>/);
+});
+
+test('T-C-5: PDF の対象は Before/After で選んだ案（chosenIndex）', () => {
+  const r = { targetHost: 'example.com', createdAt: 5, outline: null, insights: [], answers: {}, brief: null };
+  assert.equal(buildPdfInput(r, [V(0), V(1)], {}, 1, null).chosenIndex, 1);
+  const page = read('src/features/present/live/LivePresentPage.tsx');
+  assert.match(page, /buildPdfInput\(run, variants, shots, s\.chosen, /);
+});
+
+test('lead F3: DesignsStep・Thumb・ZoomIn・toCompare・onBack を消し、ShotView・AfterDesign・canShowAfter・useAfterViewable・cycleIndex・CheckView は残す', () => {
+  const steps = read('src/features/present/live/LiveSteps.tsx');
+  const page = read('src/features/present/live/LivePresentPage.tsx');
+  for (const gone of [/\bDesignsStep\b/, /\bfunction Thumb\b/, /\bZoomIn\b/, /大きく見る/, /3案に戻る/, /\bonBack: \(\) => void; \}\) \{\n  const v = variants/]) assert.doesNotMatch(steps, gone, String(gone));
+  for (const gone of [/\bDesignsStep\b/, /\btoCompare\b/, /'designs'/, /onBack=\{\(\) => dispatch\(\{ type: 'go', step: 'designs' \}\)\}/]) assert.doesNotMatch(page, gone, String(gone));
+  for (const kept of [/function ShotView\b/, /function AfterDesign\b/, /const canShowAfter\b/, /function useAfterViewable\b/, /\bcycleIndex\(/, /function CheckView\b/]) assert.match(steps, kept, String(kept));
+  assert.match(steps, /eyebrow="④ ビフォーアフター"/);
+  assert.match(page, /onBack=\{\(\) => dispatch\(\{ type: 'go', step: 'beforeAfter' \}\)\}/, 'PDF から Before/After へ戻れる');
+});
+
+test('summarizeVariants の ready は案1→2→3 の順（全画面の前後・案ボタンと同じ順）', () => {
+  assert.deepEqual(summarizeVariants([V(2), V(0), V(1, { status: 'failed' })]).ready, [0, 2]);
+});

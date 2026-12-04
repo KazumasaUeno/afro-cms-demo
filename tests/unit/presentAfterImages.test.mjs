@@ -262,15 +262,12 @@ test('U-3: brief.device が mobile の案は 390px で描く（パソコン向�
   assert.match(steps, /device: run\.brief\?\.device === 'mobile' \? 'mobile' : 'desktop'/);
 });
 
-test('全画面（3 案・Before/After）: After の HTML だけの案（スクリーンショットなし）も開ける・配線', async () => {
+test('全画面（Before/After。0.60.0 で 3 案の一覧はなし）: After の HTML だけの案（スクリーンショットなし）も開ける・配線', async () => {
   const { readFileSync } = await import('node:fs');
   const steps = readFileSync(new URL('../../src/features/present/live/LiveSteps.tsx', import.meta.url), 'utf8');
-  assert.match(steps, /const viewable = ready\.filter\(showable\)/);
-  assert.match(steps, /const viewable = summary\.ready\.filter\(showable\)/);
+  assert.match(steps, /const viewable = VARIANT_ORDER\.filter\(\(i\) => ready\.includes\(i\) && showable\(i\)\)/, '前後は案ボタンと同じ順（案1→2→3）');
   assert.match(steps, /<AfterDesign key=\{full\}/);
-  assert.match(steps, /<AfterDesign key=\{open\}/);
-  const page = readFileSync(new URL('../../src/features/present/live/LivePresentPage.tsx', import.meta.url), 'utf8');
-  assert.match(page, /after=\{afterPartsOf\(run, beforeHtml\)\}/);
+  assert.match(steps, /const after = afterPartsOf\(run, beforeHtml\)/);
   const api = readFileSync(new URL('../../src/features/present/live/presentApi.ts', import.meta.url), 'utf8');
   assert.match(api, /beforeImages: beforeImagesOf\(d\.beforeImages\)/);
   assert.match(api, /afterHtml: afterHtmlOf\(d\.afterHtml\)/);
