@@ -271,7 +271,7 @@ User Request（12-04 チャット。すべてユーザーが決定済み）:
 
 | 題材 | 入力 | 確かめたい性格 |
 |---|---|---|
-| S1 aigran 相当（**"aigran-like, spike prompt"**） | Stitch: `<wt-spike>/out/2026-12-03T05-42-40-900Z/r0-v{0,1,2}.html` を `<scratchpad>/eval-060/input/` へ写し sha256 を記録（下）。before: `wow-out/before.annotated.html`。brief: 合成の S1 fixture（あたたかい・保育の求人。T-U0-4） | storybook（keyword）。dynamic は出ないこと |
+| S1 aigran 相当（**"aigran-like, spike prompt"**） | Stitch: `<wt-spike>/prototypes/present-stitch-spike/out/2026-12-03T05-42-40-900Z/r0-v{0,1,2}.html`（lead の指定の `out/` は実際にはこの下）を `<scratchpad>/eval-060/input/` へ写した（2026-12-04。sha256: v0 `f63f39b4…ecbf8`・v1 `af5ce5c2…a47114`・v2 `531d2056…171be`。全桁は `eval-060/input/SHA256SUMS.txt`）。before: `wow-out/before.annotated.html`。brief: 合成の S1 fixture（あたたかい・保育の求人。T-U0-4） | storybook（keyword）。dynamic は出ないこと |
 | S2 合成: 医院（イラスト 0 枚・写真 3 枚） | 合成の before と、テストの Stitch fixture を元にした 3 案 | natural・マスコットの枠 0 で壊れない |
 | S3 合成: ホテル（section の無い構成・イラスト 1 枚） | 同上 | luxe → natural のパック・形だけ失う |
 
