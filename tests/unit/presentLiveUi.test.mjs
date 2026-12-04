@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   initialLiveState, liveReducer, stepForRunState, canCall, canGenerate, presentErrorFrom, retryTargetFor, checkUrlInput, newRequestId,
-  setChoices, setFreeText, choiceLabels, hearingReady, missingRequired, questionsOf, progressRows, summarizeVariants, costView, recentRuns,
+  setChoices, setFreeText, choiceLabels, hearingReady, missingRequired, questionsOf, progressRows, summarizeVariants, recentRuns,
   FRAME_CSP, FRAME_SANDBOX, frameSrcDoc, frameAttrs, imageBlob, buildPdfInput, LIVE_TEXT,
   stalledTarget, retryFailuresFrom, STALL_GRACE_MS, STALL_TICK_MS,
 } from '../../src/features/present/live/presentLiveModel.ts';
@@ -204,9 +204,7 @@ test('部分成功（AC14）: 1 つ以上できて残りが失敗なら「残り
   assert.equal(summarizeVariants([V(0, { status: 'failed' }), V(1, { status: 'failed' }), V(2, { status: 'failed' })]).allFailed, true);
 });
 
-test('費用の表示（AC11）と最近のライブ提案（AC9）', () => {
-  assert.deepEqual(costView({ spentJpy: 100, reservedJpy: 87 }, { spentJpy: 2000, reservedJpy: 187 }), { runJpy: 187, monthJpy: 2187 });
-  assert.deepEqual(costView(null, null), { runJpy: 0, monthJpy: 0 });
+test('最近のライブ提案（AC9）', () => {
   const runs = [
     { id: 'a', createdAt: 1, expireAt: 50, state: 'ready' }, { id: 'b', createdAt: 5, expireAt: 200, state: 'ready' },
     { id: 'c', createdAt: 9, expireAt: 200, state: 'deleting' }, ...[10, 11, 12, 13, 14].map((t) => ({ id: `r${t}`, createdAt: t, expireAt: 200, state: 'hearing' })),

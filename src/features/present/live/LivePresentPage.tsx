@@ -7,11 +7,11 @@ import { useLiveSession } from '@/live/session';
 import { useForceLightMode } from '@/theme/ThemeMode';
 import { tokens } from '@/theme/tokens';
 import { LANDSCAPE_PHONE } from '@/theme/media';
-import { presentErrorMessage, presentMonthKey, sniffImageMime, type PresentAnswers, type PresentErrorCode, type PresentRetryTarget, type PresentUsageDoc, type PresentVariantDoc, type PresentVariantIndex } from '@/shared/ai/presentContract';
+import { presentErrorMessage, sniffImageMime, type PresentAnswers, type PresentErrorCode, type PresentRetryTarget, type PresentVariantDoc, type PresentVariantIndex } from '@/shared/ai/presentContract';
 import { exportPresentPdf, PRESENT_PDF_ERROR_MESSAGE } from './pdf';
 import type { PresentLivePort, PresentRunView } from './presentPort';
 import {
-  LIVE_STEP_LABEL, acceptBeforeImage, buildPdfInput, canCall, canGenerate, checkUrlInput, costView, hearingReady, imageBlob, initialLiveState,
+  LIVE_STEP_LABEL, acceptBeforeImage, buildPdfInput, canCall, canGenerate, checkUrlInput, hearingReady, imageBlob, initialLiveState,
   liveReducer, newRequestId, presentErrorFrom, progressRows, recentRuns, retryFailuresFrom, retryTargetFor, STALL_TICK_MS, stalledTarget, summarizeVariants, typedUrlFor,
 } from './presentLiveModel';
 import { afterPartsOf, BeforeAfterStep, ClosingStep, DesignsStep, ErrorBanner, GeneratingStep, HearingStep, IntroStep, OfflineBanner, PdfStep, UrlStep } from './LiveSteps';
@@ -56,7 +56,6 @@ export default function LivePresentPage() {
   const [s, dispatch] = useReducer(liveReducer, initialLiveState);
   const [run, setRun] = useState<PresentRunView | null>(null);
   const [variants, setVariants] = useState<PresentVariantDoc[]>([]);
-  const [usage, setUsage] = useState<PresentUsageDoc | null>(null);
   const [recent, setRecent] = useState<PresentRunView[]>([]);
   const [beforeHtml, setBeforeHtml] = useState<string | null>(null);
   const [answers, setAnswers] = useState<PresentAnswers>({});
@@ -117,12 +116,6 @@ export default function LivePresentPage() {
   }, [s.runId]);
   useEffect(() => { setRetryFailures([]); }, [s.runId]);
 
-  // 月の使用量（AC11）
-  useEffect(() => {
-    if (!port) return;
-    return port.watchMonthUsage(presentMonthKey(Date.now()), setUsage, () => setUsage(null));
-  }, [port]);
-
   // スクリーンショット（できた案ごとに 1 回。先頭のバイトを確かめて表示。§7）
   useEffect(() => {
     if (!port || !s.runId) return;
@@ -160,7 +153,6 @@ export default function LivePresentPage() {
   const summary = useMemo(() => summarizeVariants(variants), [variants]);
   const rows = useMemo(() => (run ? progressRows(run, variants) : []), [run, variants]);
   const stalled = useMemo(() => stalledTarget(run, variants, clock), [run, variants, clock]);
-  const cost = costView(run, usage);
   const callable = canCall(online, s.busy);
   const generatable = canGenerate(online, s.busy, s.capped);
 
@@ -300,7 +292,7 @@ export default function LivePresentPage() {
         )}
         {s.step === 'generating' && run && (
           <GeneratingStep
-            rows={rows} cost={cost} summary={summary} canRetry={generatable} onRetryVariants={() => retry('variants')} onShow={() => dispatch({ type: 'go', step: 'designs' })}
+            rows={rows} summary={summary} canRetry={generatable} onRetryVariants={() => retry('variants')} onShow={() => dispatch({ type: 'go', step: 'designs' })}
             error={runError ? (error ?? runError) : stageError(['brief', 'variants'])}
           />
         )}

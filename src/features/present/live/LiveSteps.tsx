@@ -189,9 +189,9 @@ const ROW_ICON: Record<ProgressRow['status'], ReactNode> = {
 };
 const ROW_TEXT: Record<ProgressRow['status'], string> = { waiting: '待機中', running: '作成中…', done: '完了', failed: '失敗' };
 
-/* ③ 作成中（AC3・AC11・AC14・AC20） */
-export function GeneratingStep({ rows, cost, summary, error, canRetry, onRetryVariants, onShow }: {
-  rows: ProgressRow[]; cost: PresentCostView; summary: VariantSummary; error: ReactNode; canRetry: boolean; onRetryVariants: () => void; onShow: () => void;
+/* ③ 作成中（AC3・AC14・AC20）。0.59.1: 費用の行は出さない（お客様の前で見せるため。2026-12-04 ユーザー指示） */
+export function GeneratingStep({ rows, summary, error, canRetry, onRetryVariants, onShow }: {
+  rows: ProgressRow[]; summary: VariantSummary; error: ReactNode; canRetry: boolean; onRetryVariants: () => void; onShow: () => void;
 }) {
   return (
     <SlideFrame eyebrow="③ デザイン案を作成" title="AIが3つのデザイン案をつくっています" lead="要件を整理し、デザインAIが3案を同時に作ります。できた案から見られます（4分ほど）。">
@@ -210,7 +210,6 @@ export function GeneratingStep({ rows, cost, summary, error, canRetry, onRetryVa
             </Stack>
           ))}
         </Stack>
-        <Typography variant="body2" sx={{ mt: 2, color: c.muted, fontVariantNumeric: 'tabular-nums' }}>{presentCostLine(cost)}</Typography>
       </Surface>
       {error && <Box sx={{ mt: 2, maxWidth: 760 }}>{error}</Box>}
       {summary.ready.length > 0 && (
