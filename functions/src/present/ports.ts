@@ -15,6 +15,7 @@ import type {
   PresentImageMime,
   PresentImageSummary,
   PresentOutline,
+  PresentSiteStyle,
   PresentTaskPayload,
   PresentVariantIndex,
 } from '../ai/shared/presentContract';
@@ -33,6 +34,8 @@ export interface SiteSnapshot {
   beforeHtml: string | null;
   /** 0.58.0: Before の画像の目録（beforeHtml の <img data-pid> と同じ ID。beforeHtml が null なら null） */
   beforeImages?: PresentBeforeImage[] | null;
+  /** 0.59.0: 今のサイトの色と書体の種類（siteStyle.ts の extractSiteStyle。取れなければ null。値だけで CSS の断片は持たない） */
+  siteStyle?: PresentSiteStyle | null;
   /** 取得したバイト数（ページ + CSS）と所要時間 */
   bytes: number;
   cssFiles: number;
@@ -82,6 +85,8 @@ export interface StitchInput {
   outlineText: string;
   /** 0.58.0: 今のサイトの画像の件数だけ（S6。画像・alt・URL・寸法は持たない） */
   images?: PresentImageSummary;
+  /** 0.59.0: run.siteStyle を isPresentSiteStyle で検査したもの（案1・案2 の色の行。案3 には使わない） */
+  siteStyle?: PresentSiteStyle | null;
 }
 
 export interface StitchScreen {
