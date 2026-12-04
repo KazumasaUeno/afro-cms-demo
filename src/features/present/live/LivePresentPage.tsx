@@ -240,7 +240,7 @@ export default function LivePresentPage() {
   };
 
   const error = s.error ? (
-    <ErrorBanner code={s.error} cost={s.errorCost}>
+    <ErrorBanner code={s.error}>
       <Button onClick={() => dispatch({ type: 'clearError' })}>閉じる</Button>
     </ErrorBanner>
   ) : null;

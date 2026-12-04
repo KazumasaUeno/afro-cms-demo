@@ -5,8 +5,8 @@ import { AiBadge, StatusPill, Surface } from '@/components/ui';
 import { ChipSelect } from '@/features/requirements/AnswerInput';
 import { tokens } from '@/theme/tokens';
 import {
-  PRESENT_TEXT_LIMITS, presentCostLine, presentErrorMessage,
-  type PresentAnswers, type PresentCostView, type PresentErrorCode, type PresentQuestion, type PresentVariantDoc, type PresentVariantIndex,
+  PRESENT_TEXT_LIMITS, presentErrorMessage,
+  type PresentAnswers, type PresentErrorCode, type PresentQuestion, type PresentVariantDoc, type PresentVariantIndex,
 } from '@/shared/ai/presentContract';
 import { SlideFrame } from '../PresentPage';
 import { AFTER_MOBILE_WIDTH, AFTER_TEXT, afterSrcDoc, hasAfterParts, shownAfterView, type AfterView } from './afterImages';
@@ -23,13 +23,12 @@ const c = tokens.color;
 /** PDF の Before に使う画像（PdfStep）が使えないとき */
 export const LIVE_TEXT_BEFORE_SHOT_ERROR = 'PNG・JPEG・WebP の 4MB までの画像を選んでください。';
 
-/** エラー（種別のコードの日本語。cap は金額を添える。AC13〜AC18） */
-export function ErrorBanner({ code, cost, message, children }: { code: PresentErrorCode; cost?: PresentCostView | null; message?: string; children?: ReactNode }) {
+/** エラー（種別のコードの日本語。AC13〜AC18）。0.59.1: お客様の前で金額を出さない（cap でも金額は添えない） */
+export function ErrorBanner({ code, message, children }: { code: PresentErrorCode; message?: string; children?: ReactNode }) {
   return (
     <Box role="alert" sx={{ p: 2, borderRadius: 3, bgcolor: c.dangerSoft, color: c.dangerInk, border: `1px solid ${c.dangerLine}`, display: 'flex', flexWrap: 'wrap', gap: 1.5, alignItems: 'center' }}>
       <Box sx={{ flex: 1, minWidth: 200 }}>
         <Typography sx={{ fontWeight: 700 }}>{message ?? liveErrorMessage(code)}</Typography>
-        {cost && <Typography variant="body2" sx={{ mt: 0.5 }}>{presentCostLine(cost)}</Typography>}
       </Box>
       {children}
     </Box>
