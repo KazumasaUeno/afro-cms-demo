@@ -370,11 +370,12 @@ function CheckMemo({ v }: { v: PresentVariantDoc }) {
         sx={memo.warn ? { color: c.warningInk, bgcolor: c.warningSoft, borderColor: c.warningInk, '&:hover': { bgcolor: c.warningSoft, borderColor: c.warningInk } } : undefined}
       >
         {memo.label}
+        {memo.warn && <Box component="span" sx={{ ml: 0.75, fontWeight: 700 }}>要確認</Box>}
       </Button>
       <Popover
-        id={id} open={!!anchor} anchorEl={anchor} onClose={() => setAnchor(null)}
+        open={!!anchor} anchorEl={anchor} onClose={() => setAnchor(null)}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}
-        slotProps={{ paper: { role: 'dialog', 'aria-label': 'AIチェックの確認メモ', sx: { p: 2, maxWidth: 360, borderRadius: 3 } } }}
+        slotProps={{ paper: { id, role: 'dialog', 'aria-label': 'AIチェックの確認メモ', sx: { p: 2, maxWidth: 360, borderRadius: 3 } } }}
       >
         <Typography sx={{ fontWeight: 700, fontSize: 14 }}>AIチェック</Typography>
         <CheckView v={v} />
@@ -452,7 +453,7 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
         </Box>
       </Box>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} justifyContent="flex-end" sx={{ mt: 2.5 }}>
-        <Button variant="contained" size="large" endIcon={<ArrowRight size={18} />} onClick={onNext}>PDFにまとめる</Button>
+        <Button variant="contained" size="large" endIcon={<ArrowRight size={18} />} onClick={onNext} disabled={chosen === null || !ready.includes(chosen)}>PDFにまとめる</Button>
       </Stack>
       <FullView open={full === 'before' || (typeof full === 'number' && showable(full))} title={full === 'before' ? `Before：現在のページ${run.targetHost ? `（${run.targetHost}）` : ''}` : `After：案${(typeof full === 'number' ? full : 0) + 1}${typeof full === 'number' && directions[full] ? `：${directions[full]}` : ''}`}
         onClose={() => setFull(null)} onPrev={step && (() => step(-1))} onNext={step && (() => step(1))}

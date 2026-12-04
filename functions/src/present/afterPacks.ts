@@ -23,6 +23,8 @@ import {
   type PresentPersona,
   type PresentVariantIndex,
 } from '../ai/shared/presentContract';
+import { parseAttrsKeep, rebuildTag } from './imageInventory';
+import { TAG_RE, parseAttrs } from './sanitize';
 
 /** buildAfterHtml の opts.pack（task.ts が AFTER_WOW_PACKS のときだけ渡す） */
 export interface AfterPackOption {
@@ -162,7 +164,7 @@ function packV1(c: PackColors): string {
     '@keyframes pw1-breathe{0%,100%{translate:0 0}50%{translate:0 -6px}}',
     `.pw-v1 .pw-hero .pw-line{animation:pw1-line .75s cubic-bezier(.2,.7,.2,1) ${at(0)} backwards}`,
     `.pw-v1 .pw-hero .pw-l2{animation-delay:${at(0.15)}}.pw-v1 .pw-hero .pw-l3{animation-delay:${at(0.3)}}.pw-v1 .pw-hero .pw-l4{animation-delay:${at(0.4)}}`,
-    `.pw-v1 .pw-hero h1 ~ *{animation:pw1-up .7s ease-out ${at(0.45)} backwards}`,
+    `.pw-v1 .pw-hero h1 ~ :not(.pw-hplate){animation:pw1-up .7s ease-out ${at(0.45)} backwards}`,
     `.pw-v1 .pw-hero img[data-pimg]${NOT_M},.pw-v1 .pw-hero [data-pbg]{animation:pw1-kb 14s ease-out ${at(0)} 1 both}`,
     `.pw-v1 .pw-m-hero{animation:pw1-up .8s ease-out ${at(0.5)} backwards,pw1-breathe 4s ease-in-out ${at(1.4)} 2}`,
     `.pw-v1 main section:not(.pw-hero){animation:pw1-up .7s ease-out ${at(0.2)} backwards}`,
@@ -208,7 +210,7 @@ function packV2(c: PackColors): string {
     '@keyframes pw2-jelly{30%{transform:scale(1.12,.88)}50%{transform:scale(.92,1.08)}70%{transform:scale(1.04,.96)}}',
     `.pw-v2 .pw-hero .pw-line{animation:pw2-word .7s ${spring} ${at(0.1)} backwards}`,
     `.pw-v2 .pw-hero .pw-l2{animation-delay:${at(0.25)}}.pw-v2 .pw-hero .pw-l3,.pw-v2 .pw-hero .pw-l4{animation-delay:${at(0.4)}}`,
-    `.pw-v2 .pw-hero h1 ~ *{animation:pw2-pop .6s ${spring} ${at(0.5)} backwards}`,
+    `.pw-v2 .pw-hero h1 ~ :not(.pw-hplate){animation:pw2-pop .6s ${spring} ${at(0.5)} backwards}`,
     `.pw-v2 .pw-m-hero{animation:pw2-bounce 1s ${spring} ${at(0.3)} backwards,pw2-float 3s ease-in-out ${at(1.4)} 2}`,
     `.pw-v2 main .grid > *{animation:pw2-pop .6s ${spring} ${at(0.3)} backwards}`,
     stagger('.pw-v2 main .grid > *', 6, 0.08, 0.3),
@@ -255,7 +257,7 @@ function packDynamic(c: PackColors): string {
     '@keyframes pw3-up{from{opacity:0;translate:0 40px}}',
     `.pw-v3 .pw-hero .pw-line{animation:pw3-line .8s cubic-bezier(.16,1,.3,1) ${at(0.05)} backwards}`,
     `.pw-v3 .pw-hero .pw-l2{animation-delay:${at(0.2)}}.pw-v3 .pw-hero .pw-l3,.pw-v3 .pw-hero .pw-l4{animation-delay:${at(0.35)}}`,
-    `.pw-v3 .pw-hero h1 ~ *{animation:pw3-up .7s cubic-bezier(.16,1,.3,1) ${at(0.45)} backwards}`,
+    `.pw-v3 .pw-hero h1 ~ :not(.pw-hplate){animation:pw3-up .7s cubic-bezier(.16,1,.3,1) ${at(0.45)} backwards}`,
     `.pw-v3 .pw-hero::before{animation:pw3-slab .9s cubic-bezier(.16,1,.3,1) ${at(0)} backwards}`,
     `.pw-v3 .pw-hero img[data-pimg]${NOT_M}{animation:pw3-from-right 1s cubic-bezier(.16,1,.3,1) ${at(0.2)} backwards}`,
     `.pw-v3 .pw-band .pw-track{animation:pw3-marquee 4.5s cubic-bezier(.25,.6,.3,1) ${at(0.2)} 1 backwards}`,
@@ -284,13 +286,13 @@ function packStorybook(c: PackColors): string {
   const stat = [
     'body.pw-v3{font-family:"Hiragino Maru Gothic ProN","BIZ UDPGothic","Yu Gothic UI","Meiryo",system-ui,sans-serif}',
     '.pw-v3 .pw-hero h1{font-weight:800;letter-spacing:.03em;line-height:1.35}',
-    `.pw-v3 .pw-sec:nth-of-type(odd){background:${S1}}`,
-    `.pw-v3 .pw-sec:nth-of-type(even){background:${S2}}`,
+    `.pw-v3 .pw-sec:not(.pw-keep):nth-of-type(odd){background:${S1}}`,
+    `.pw-v3 .pw-sec:not(.pw-keep):nth-of-type(even){background:${S2}}`,
     '.pw-v3 .pw-sec::before{content:"";position:absolute;left:0;right:0;top:-17px;height:18px;pointer-events:none;z-index:1}',
-    `.pw-v3 .pw-sec:nth-of-type(odd)::before{background:${scallop(S1)}}`,
-    `.pw-v3 .pw-sec:nth-of-type(even)::before{background:${scallop(S2)}}`,
+    `.pw-v3 .pw-sec:not(.pw-keep):nth-of-type(odd)::before{background:${scallop(S1)}}`,
+    `.pw-v3 .pw-sec:not(.pw-keep):nth-of-type(even)::before{background:${scallop(S2)}}`,
     `.pw-v3 .pw-h{display:inline-block;padding:0 .2em;rotate:-1deg;background:linear-gradient(transparent 56%,${rgba(tape, 0.55)} 56%,${rgba(tape, 0.55)} 88%,transparent 88%) no-repeat 0 0/100% 100%}`,
-    `.pw-v3 main .pw-sec .grid > *{position:relative;overflow:visible;background:#fff;border:2.5px dashed ${rgba(c.primary, 0.5)};border-radius:${wobbly}}`,
+    `.pw-v3 main .pw-sec:not(.pw-keep) .grid > *{position:relative;overflow:visible;background:#fff;border:2.5px dashed ${rgba(c.primary, 0.5)};border-radius:${wobbly}}`,
     `.pw-v3 main .pw-sec .grid > *::before{content:"";position:absolute;top:-13px;left:50%;width:108px;height:26px;translate:-50% 0;rotate:-4deg;z-index:4;pointer-events:none;background:repeating-linear-gradient(45deg,${rgba(tape, 0.8)} 0 8px,${rgba('#ffffff', 0.6)} 8px 16px);box-shadow:0 1px 3px ${rgba(c['on-surface'], 0.18)}}`,
     `.pw-v3 main .pw-sec .grid > :nth-child(even)::before{left:32%;rotate:5deg;background:repeating-linear-gradient(-45deg,${rgba(c['primary-container'], 0.75)} 0 7px,${rgba('#ffffff', 0.6)} 7px 14px)}`,
     `${GRID_FRAME}{margin:18px 16px 6px;width:auto;border:7px solid #fff;border-radius:14px;box-shadow:0 8px 16px -8px ${rgba(c['on-surface'], 0.4)}}`,
@@ -315,7 +317,7 @@ function packStorybook(c: PackColors): string {
     `.pw-v3 .pw-hero::after{animation:sb-confetti 3.2s cubic-bezier(.3,.6,.4,1) ${at(0)} 1 backwards}`,
     `.pw-v3 .pw-hero .pw-line{transform-origin:50% 100%;animation:sb-popup .7s ${spring} ${at(0.1)} backwards}`,
     `.pw-v3 .pw-hero .pw-l2{animation-delay:${at(0.25)}}.pw-v3 .pw-hero .pw-l3,.pw-v3 .pw-hero .pw-l4{animation-delay:${at(0.4)}}`,
-    `.pw-v3 .pw-hero h1 ~ *{transform-origin:50% 100%;animation:sb-popup .7s ${spring} ${at(0.5)} backwards}`,
+    `.pw-v3 .pw-hero h1 ~ :not(.pw-hplate){transform-origin:50% 100%;animation:sb-popup .7s ${spring} ${at(0.5)} backwards}`,
     `.pw-v3 .pw-hero img[data-pimg]${NOT_M}{transform-origin:0 50%;animation:sb-page 1s cubic-bezier(.2,.8,.2,1) ${at(0.2)} backwards}`,
     `.pw-v3 .pw-m-hero{transform-origin:50% 100%;animation:sb-in .8s ${spring} ${at(0.45)} backwards,sb-wave 2.4s ease-in-out ${at(1.4)} 2}`,
     `.pw-v3 .pw-h{animation:sb-mark .9s ease-out ${at(0.3)} backwards}`,
@@ -341,11 +343,11 @@ function packNatural(c: PackColors): string {
     '.pw-v3 .pw-hero .pw-line{word-break:auto-phrase;text-wrap:balance}',
     '.pw-v3 .pw-h{font-weight:500;letter-spacing:.12em;word-break:auto-phrase;text-wrap:balance}',
     `.pw-v3 .pw-h::before{content:"";display:inline-block;width:.7em;height:.7em;margin-right:.5em;background:${c['primary-container']};border-radius:${leaf};vertical-align:.02em}`,
-    `.pw-v3 .pw-sec:nth-of-type(odd){background:${N1};border-top-left-radius:50% 70px;border-top-right-radius:50% 70px}`,
-    '.pw-v3 .pw-sec:nth-of-type(even){background:#fff}',
+    `.pw-v3 .pw-sec:not(.pw-keep):nth-of-type(odd){background:${N1};border-top-left-radius:50% 70px;border-top-right-radius:50% 70px}`,
+    '.pw-v3 .pw-sec:not(.pw-keep):nth-of-type(even){background:#fff}',
     `${GRID_FRAME}{margin:14px;width:auto;border-radius:${leaf};box-shadow:0 24px 40px -26px ${rgba(c['on-surface'], 0.55)}}`,
     `.pw-v3 main .pw-sec .grid > :nth-child(even) :has(> img[data-pimg]${NOT_M}){border-radius:999px}`,
-    `.pw-v3 main .pw-sec .grid > *{border-radius:28px;box-shadow:none;background:${rgba('#ffffff', 0.7)}}`,
+    `.pw-v3 main .pw-sec:not(.pw-keep) .grid > *{border-radius:28px;box-shadow:none;background:${rgba('#ffffff', 0.7)}}`,
     `.pw-v3 .pw-hero img[data-pimg]${NOT_M}{border-radius:240px 240px 32px 32px;box-shadow:0 40px 60px -30px ${rgba(c['on-surface'], 0.4)}}`,
     `.pw-v3 .pw-hero::before{content:"";position:absolute;width:640px;height:520px;right:-120px;top:-60px;z-index:-1;pointer-events:none;border-radius:58% 42% 63% 37% / 45% 55% 45% 55%;background:${rgba(c['primary-fixed'], 0.55)}}`,
     `.pw-v3 .pw-hero::after{content:"";position:absolute;width:420px;height:420px;left:-140px;bottom:-160px;z-index:-1;pointer-events:none;border-radius:50%;border:1.5px solid ${rgba(c['primary-container'], 0.6)}}`,
@@ -362,7 +364,7 @@ function packNatural(c: PackColors): string {
     '@keyframes nt-sway{0%,100%{rotate:0deg}25%{rotate:-2.5deg}75%{rotate:2.5deg}}',
     `.pw-v3 .pw-hero .pw-line{animation:nt-rise .9s ${ease} ${at(0.05)} backwards}`,
     `.pw-v3 .pw-hero .pw-l2{animation-delay:${at(0.2)}}.pw-v3 .pw-hero .pw-l3,.pw-v3 .pw-hero .pw-l4{animation-delay:${at(0.35)}}`,
-    `.pw-v3 .pw-hero h1 ~ *{animation:nt-rise .9s ${ease} ${at(0.4)} backwards}`,
+    `.pw-v3 .pw-hero h1 ~ :not(.pw-hplate){animation:nt-rise .9s ${ease} ${at(0.4)} backwards}`,
     `.pw-v3 .pw-hero img[data-pimg]${NOT_M}{animation:nt-rise 1s ${ease} ${at(0.2)} backwards}`,
     `.pw-v3 .pw-m-hero{transform-origin:50% 100%;animation:nt-rise .9s ${ease} ${at(0.4)} backwards,nt-sway 4s ease-in-out ${at(1.4)} 2}`,
     `.pw-v3 main section:not(.pw-hero){animation:nt-rise .9s ${ease} ${at(0.25)} backwards}`,
@@ -394,8 +396,33 @@ export function afterPackCss(key: PresentAfterPackKey, config: ColorSource | nul
 // HTML の飾り（コードが置く。Stitch の枠に頼らない）
 // ---------------------------------------------------------------------------
 
-const addClass = (tag: string, cls: string): string =>
-  /\sclass="/i.test(tag) ? tag.replace(/\sclass="/i, (m) => `${m}${cls} `) : tag.replace(/^<([a-z0-9]+)/i, `<$1 class="${cls}"`);
+/** タグ 1 つ（sanitize.ts の TAG_RE と同じ。属性の "…" / '…' の中の > で切れない。SE Low・CR Minor） */
+const tagRe = (): RegExp => new RegExp(TAG_RE.source, 'gi');
+
+/** 開始タグの class の値（"…" / '…' / 引用なし。無ければ ''） */
+const classOf = (tag: string): string => {
+  const m = new RegExp(`^${TAG_RE.source}`, 'i').exec(tag);
+  return (m ? parseAttrs(m[3]).find((a) => a.name.toLowerCase() === 'class')?.value : null) ?? '';
+};
+
+/** 開始タグに class を足す（属性の引用の形によらない。読めないタグはそのまま） */
+const addClass = (tag: string, cls: string): string => {
+  const m = new RegExp(`^${TAG_RE.source}$`, 'i').exec(tag);
+  if (!m || m[1] === '/') return tag;
+  const attrs = parseAttrsKeep(m[3]);
+  const at = attrs.find((a) => a.name.toLowerCase() === 'class');
+  if (at) at.value = at.value ? `${cls} ${at.value}` : cls;
+  else attrs.push({ name: 'class', value: cls, raw: undefined, orig: null });
+  return rebuildTag(m[2], attrs, m[4]);
+};
+
+/**
+ * 自分の地の色（濃い背景・明るい文字）を持つ section。パックの面の色で上書きしない（白地に白い文字を防ぐ。Codex P2）。
+ * 例: bg-primary text-white / bg-slate-800 / text-on-primary / bg-inverse-surface / dark
+ */
+const OWN_DARK_RE = /^(?:text-white|text-on-(?:primary|secondary|tertiary|error)|text-inverse-[\w-]+|bg-(?:primary|secondary|tertiary|error|black|on-surface|on-background|inverse-[\w-]+)|bg-[a-z]+-[6-9]00|dark|inverse)(?:\/\d+)?$/i;
+/** 変化形（hover: / dark: / md: …）の付いた語は見ない（既定の見た目だけで決める） */
+export const ownsDarkBg = (cls: string): boolean => cls.split(/\s+/).some((t) => t !== '' && !t.includes(':') && OWN_DARK_RE.test(t));
 /** 文字だけにする（< > " を落とし、実体参照でない & をエスケープ） */
 const escText = (s: string): string => s.replace(/&(?![a-z0-9#]+;)/gi, '&amp;').replace(/[<>"]/g, '');
 
@@ -410,17 +437,31 @@ interface Sec {
 /** <section の開始と対応する </section> の終わり（入れ子を数える）。from より後ろのいちばん浅いものだけ */
 function topSections(h: string, from: number): Sec[] {
   const all: Sec[] = [];
-  const re = /<(\/?)section\b[^>]*>/gi;
+  const re = tagRe();
   const stack: { start: number; openEnd: number; depth: number }[] = [];
+  /** header / footer の中（main が無いときに hero・段として扱わない。Codex P2） */
+  const chrome: { start: number; end: number }[] = [];
+  const chromeOpen: number[] = [];
   let m: RegExpExecArray | null;
   while ((m = re.exec(h))) {
+    const n = m[2].toLowerCase();
+    if (n === 'header' || n === 'footer') {
+      if (m[1] !== '/') { if (!m[4]) chromeOpen.push(m.index); }
+      else {
+        const s = chromeOpen.pop();
+        if (s !== undefined) chrome.push({ start: s, end: m.index + m[0].length });
+      }
+      continue;
+    }
+    if (n !== 'section') continue;
     if (m[1] !== '/') stack.push({ start: m.index, openEnd: m.index + m[0].length, depth: stack.length });
     else {
       const s = stack.pop();
       if (s) all.push({ ...s, closeStart: m.index, end: m.index + m[0].length });
     }
   }
-  const after = all.filter((s) => s.start > from);
+  const inChrome = (s: Sec) => chrome.some((c) => s.start >= c.start && s.end <= c.end);
+  const after = all.filter((s) => s.start > from && !(from < 0 && inChrome(s)));
   if (after.length === 0) return [];
   const min = Math.min(...after.map((s) => s.depth));
   return after.filter((s) => s.depth === min).sort((a, b) => a.start - b.start);
@@ -467,7 +508,7 @@ function textColumnEnd(h: string, from: number, to: number): number {
   const rel = h.slice(from, to).search(/<h1\b/i);
   if (rel < 0) return -1;
   const h1At = from + rel;
-  const re = /<(\/?)([a-z][a-z0-9-]*)\b[^>]*?(\/?)>/gi;
+  const re = tagRe();
   const stack: string[] = [];
   re.lastIndex = from;
   let m: RegExpExecArray | null;
@@ -476,10 +517,11 @@ function textColumnEnd(h: string, from: number, to: number): number {
     if (m[1] === '/') {
       const k = stack.lastIndexOf(n);
       if (k >= 0) stack.length = k;
-    } else if (!VOID_TAGS.has(n) && !m[3]) stack.push(n);
+    } else if (!VOID_TAGS.has(n) && !m[4]) stack.push(n);
   }
+  // h1 の親が hero の section そのもの（文字の列が無い）なら -1 → 呼び出し側は hero の直後の行へ（CR Minor）
+  if (stack.length <= 1) return -1;
   const parent = stack[stack.length - 1];
-  if (!parent) return -1;
   re.lastIndex = h1At;
   let depth = 0;
   while ((m = re.exec(h)) && m.index < to) {
@@ -487,13 +529,33 @@ function textColumnEnd(h: string, from: number, to: number): number {
     if (m[1] === '/') {
       if (depth === 0) return m.index;
       depth--;
-    } else if (!m[3]) depth++;
+    } else if (!m[4]) depth++;
   }
   return -1;
 }
 
 /** 次の section が上へ食い込む（-mt-…）なら、その前には置かない（台が隠れる） */
-const pullsUp = (h: string, s: Sec | undefined): boolean => s !== undefined && /\s-mt-/.test(` ${/class="([^"]*)"/i.exec(h.slice(s.start, s.openEnd))?.[1] ?? ''}`);
+const pullsUp = (h: string, s: Sec | undefined): boolean => s !== undefined && /(?:^|\s)-mt-/.test(classOf(h.slice(s.start, s.openEnd)));
+
+/** 最初の開始タグ name を fn で書き換える（TAG_RE で読む＝属性の中の > で切れない） */
+function withFirstOpen(h: string, name: string, fn: (tag: string) => string): string {
+  for (const m of h.matchAll(tagRe())) {
+    if (m[1] !== '/' && m[2].toLowerCase() === name) return h.slice(0, m.index) + fn(m[0]) + h.slice(m.index + m[0].length);
+  }
+  return h;
+}
+
+/**
+ * 飾りがマスコット・飛ぶイラストの枠を置くか（photoPicker が先に知る。Codex P2・CR Minor）。
+ * decorateAfterHtml と同じ判定: hero（いちばん浅い section）があり、使えるイラストがあり、photoUses > 0 ならマスコットを hero に置く。
+ * 置かないとき photoPicker は 0.59.0 と同じ（イラストを写真の枠に 1 回使う）
+ */
+export function afterDecorPlan(html: string, images: readonly PresentBeforeImage[], pack: AfterPackOption, photoUses = 2): { mascot: boolean; deco: boolean } {
+  const key = presentAfterPackKey(pack.index, pack.persona);
+  const { mascotId, decoId } = presentMascotPick(images);
+  const hasHero = topSections(html, html.search(/<main\b/i)).length > 0;
+  return { mascot: hasHero && mascotId !== null && photoUses > 0, deco: hasHero && key === 'v3-storybook' && decoId !== null && photoUses >= 2 };
+}
 
 export interface AfterDecorateStats {
   key: PresentAfterPackKey;
@@ -514,7 +576,7 @@ export function decorateAfterHtml(html: string, images: readonly PresentBeforeIm
   const key = presentAfterPackKey(pack.index, pack.persona);
   const v = key.slice(0, 2);
   const stats: AfterDecorateStats = { key, mascotSlots: 0, lines: 0, band: 0 };
-  let h = html.replace(/<body\b[^>]*>/i, (t) => addClass(t, `pw-root pw-${v} pw-p-${key}`));
+  let h = withFirstOpen(html, 'body', (t) => addClass(t, `pw-root pw-${v} pw-p-${key}`));
   const mainAt = h.search(/<main\b/i);
 
   // 1. section・h2 の印（後ろから書き換える＝位置がずれない）
@@ -522,8 +584,9 @@ export function decorateAfterHtml(html: string, images: readonly PresentBeforeIm
   for (let i = secs.length - 1; i >= 0; i--) {
     const s = secs[i];
     let body = h.slice(s.openEnd, s.closeStart);
-    if (i > 0) body = body.replace(/<h2\b[^>]*>/i, (t) => addClass(t, 'pw-h'));
-    const open = addClass(h.slice(s.start, s.openEnd), i === 0 ? 'pw-hero' : 'pw-sec');
+    if (i > 0) body = withFirstOpen(body, 'h2', (t) => addClass(t, 'pw-h'));
+    const openTag = h.slice(s.start, s.openEnd);
+    const open = addClass(openTag, i === 0 ? 'pw-hero' : ownsDarkBg(classOf(openTag)) ? 'pw-sec pw-keep' : 'pw-sec');
     h = h.slice(0, s.start) + open + body + h.slice(s.closeStart);
   }
   secs = topSections(h, mainAt);

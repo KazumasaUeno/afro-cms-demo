@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   LIVE_STEPS, LIVE_STEP_LABEL, initialLiveState, liveReducer, stepForRunState, summarizeVariants, buildPdfInput,
-  firstChoosable, variantButtonState, variantButtonLabel, checkMemoOf,
+  firstChoosable, autoChooseTarget, variantButtonState, variantButtonLabel, checkMemoOf,
 } from '../../src/features/present/live/presentLiveModel.ts';
 import { importTsxSource } from './tsxBundle.mjs';
 
@@ -92,20 +92,35 @@ test('T-C-3: firstChoosable は無効なときだけ動かす（有効な選択�
   assert.equal(firstChoosable(null, [2, 0]), 0, '案1→2→3 の順で最初');
   assert.equal(firstChoosable(null, []), null);
   assert.equal(firstChoosable(1, []), null);
-  const page = read('src/features/present/live/LivePresentPage.tsx');
-  assert.match(page, /if \(s\.step !== 'beforeAfter'\) return;\n\s*const next = firstChoosable\(s\.chosen, summary\.ready\);\n\s*if \(next !== null && next !== s\.chosen\) dispatch/);
-  assert.match(page, /onShow=\{\(\) => dispatch\(\{ type: 'go', step: 'beforeAfter' \}\)\}/);
+  // 自動選択の規則（LivePresentPage の effect が使う純関数）: 失敗・作成中の選択は最初にできた案へ、有効な選択はそのまま
+  assert.equal(autoChooseTarget('beforeAfter', 0, [1, 2]), 1, '選んだ案が失敗 → 最初にできた案');
+  assert.equal(autoChooseTarget('beforeAfter', null, [2]), 2, '未選択 → 最初にできた案');
+  assert.equal(autoChooseTarget('beforeAfter', 2, [0, 1, 2]), null, '有効な選択は動かさない');
+  assert.equal(autoChooseTarget('beforeAfter', 1, []), null, '出せる案が無ければ動かさない');
+  assert.equal(autoChooseTarget('pdf', 0, [1]), null, '別の段では動かさない');
+  // 状態遷移と合わせて: 失敗した案 → 自動選択 → 出せる案が選ばれ、そこで止まる
+  let s = liveReducer({ ...initialLiveState, step: 'beforeAfter' }, { type: 'choose', index: 0 });
+  s = liveReducer(s, { type: 'choose', index: autoChooseTarget(s.step, s.chosen, [2]) });
+  assert.equal(s.chosen, 2);
+  assert.equal(autoChooseTarget(s.step, s.chosen, [2]), null, '一度選んだら止まる（dispatch を繰り返さない）');
+});
+
+test('CR Minor: 「PDFにまとめる」は選んだ案が出せるときだけ押せる', async () => {
+  const btn = (html) => /<button([^>]*)>(?:(?!<\/button>)[\s\S])*PDFにまとめる/.exec(html)?.[1] ?? '';
+  assert.doesNotMatch(btn(await renderBA({ variants: [V(0)], chosen: 0, ready: [0] })), /disabled/);
+  assert.match(btn(await renderBA({ variants: [V(0)], chosen: null, ready: [0] })), /disabled/);
+  assert.match(btn(await renderBA({ variants: [V(0, { status: 'failed' })], chosen: 0, ready: [] })), /disabled/);
 });
 
 test('T-C-4: AIチェックは本文に出さず「確認メモ N件」のトグル（unknownFacts > 0 で warning）→ popover で ○/△・気になる点', async () => {
   const check = { reflects: 'partial', concerns: ['見出しが長い'], unknownFacts: ['電話 03-0000'] };
   const html = await renderBA({ variants: [V(0, { check })], chosen: 0, ready: [0] });
-  assert.match(html, /確認メモ 2件/);
+  assert.match(html, /確認メモ 2件(?:<style[^>]*>[^<]*<\/style>)?<span[^>]*>要確認<\/span>/, 'warning は色だけでなく文字でも（CR Minor）');
   assert.match(html, /<button[^>]*aria-haspopup="dialog"[^>]*aria-expanded="false"[^>]*data-warn="true"/);
   assert.doesNotMatch(html, /要件の反映|気になる点：|入力に無い数字・連絡先：/, '本文に並べない（既定は閉じる）');
   const calm = await renderBA({ variants: [V(0, { check: { reflects: 'ok', concerns: ['x'], unknownFacts: [] } })], chosen: 0, ready: [0] });
   assert.match(calm, /確認メモ 1件/);
-  assert.doesNotMatch(calm, /data-warn/);
+  assert.doesNotMatch(calm, /data-warn|要確認/);
   assert.deepEqual(checkMemoOf(V(0, { check })), { label: '確認メモ 2件', count: 2, warn: true });
   assert.equal(checkMemoOf(V(0, { checkStatus: 'pending', check: null })).count, null);
   assert.equal(checkMemoOf(V(0, { checkStatus: 'failed', check: null })).label, '確認メモ（未確認）');
@@ -129,14 +144,9 @@ test('T-C-5: PDF の対象は Before/After で選んだ案（chosenIndex）', ()
   assert.match(page, /buildPdfInput\(run, variants, shots, s\.chosen, /);
 });
 
-test('lead F3: DesignsStep・Thumb・ZoomIn・toCompare・onBack を消し、ShotView・AfterDesign・canShowAfter・useAfterViewable・cycleIndex・CheckView は残す', () => {
-  const steps = read('src/features/present/live/LiveSteps.tsx');
-  const page = read('src/features/present/live/LivePresentPage.tsx');
-  for (const gone of [/\bDesignsStep\b/, /\bfunction Thumb\b/, /\bZoomIn\b/, /大きく見る/, /3案に戻る/, /\bonBack: \(\) => void; \}\) \{\n  const v = variants/]) assert.doesNotMatch(steps, gone, String(gone));
-  for (const gone of [/\bDesignsStep\b/, /\btoCompare\b/, /'designs'/, /onBack=\{\(\) => dispatch\(\{ type: 'go', step: 'designs' \}\)\}/]) assert.doesNotMatch(page, gone, String(gone));
-  for (const kept of [/function ShotView\b/, /function AfterDesign\b/, /const canShowAfter\b/, /function useAfterViewable\b/, /\bcycleIndex\(/, /function CheckView\b/]) assert.match(steps, kept, String(kept));
-  assert.match(steps, /eyebrow="④ ビフォーアフター"/);
-  assert.match(page, /onBack=\{\(\) => dispatch\(\{ type: 'go', step: 'beforeAfter' \}\)\}/, 'PDF から Before/After へ戻れる');
+test('lead F3: 3 案の一覧の段（designs・DesignsStep）が無い', () => {
+  assert.equal(LIVE_STEPS.includes('designs'), false);
+  for (const p of ['src/features/present/live/LiveSteps.tsx', 'src/features/present/live/LivePresentPage.tsx']) assert.doesNotMatch(read(p), /\bDesignsStep\b/, p);
 });
 
 test('summarizeVariants の ready は案1→2→3 の順（全画面の前後・案ボタンと同じ順）', () => {

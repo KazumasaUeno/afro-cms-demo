@@ -11,7 +11,7 @@ import { presentErrorMessage, sniffImageMime, type PresentAnswers, type PresentE
 import { exportPresentPdf, PRESENT_PDF_ERROR_MESSAGE } from './pdf';
 import type { PresentLivePort, PresentRunView } from './presentPort';
 import {
-  LIVE_STEP_LABEL, acceptBeforeImage, buildPdfInput, canCall, canGenerate, checkUrlInput, firstChoosable, hearingReady, imageBlob, initialLiveState,
+  LIVE_STEP_LABEL, acceptBeforeImage, buildPdfInput, canCall, canGenerate, checkUrlInput, autoChooseTarget, hearingReady, imageBlob, initialLiveState,
   liveReducer, newRequestId, presentErrorFrom, progressRows, recentRuns, retryFailuresFrom, retryTargetFor, STALL_TICK_MS, stalledTarget, summarizeVariants, typedUrlFor,
 } from './presentLiveModel';
 import { BeforeAfterStep, ClosingStep, ErrorBanner, GeneratingStep, HearingStep, IntroStep, OfflineBanner, PdfStep, UrlStep } from './LiveSteps';
@@ -236,9 +236,8 @@ export default function LivePresentPage() {
   const choose = (i: PresentVariantIndex) => dispatch({ type: 'choose', index: i });
   // Before/After で比べる案（0.60.0 C1。UI r1 M4）: 選んでいないか、選んだ案が出せない（失敗・作成中）ときだけ最初にできた案へ。有効な選択からは動かさない
   useEffect(() => {
-    if (s.step !== 'beforeAfter') return;
-    const next = firstChoosable(s.chosen, summary.ready);
-    if (next !== null && next !== s.chosen) dispatch({ type: 'choose', index: next });
+    const next = autoChooseTarget(s.step, s.chosen, summary.ready);
+    if (next !== null) dispatch({ type: 'choose', index: next });
   }, [s.step, s.chosen, summary.ready]);
 
   const error = s.error ? (

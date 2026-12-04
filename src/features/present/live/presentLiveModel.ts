@@ -487,6 +487,13 @@ export function firstChoosable(chosen: PresentVariantIndex | null, ready: readon
   return PRESENT_VARIANT_INDEXES.find((i) => ready.includes(i)) ?? null;
 }
 
+/** ④ Before/After の自動選択（LivePresentPage の effect）: 選び直す案。動かさないときは null（有効な選択・別の段・出せる案が無い） */
+export function autoChooseTarget(step: LiveStep, chosen: PresentVariantIndex | null, ready: readonly PresentVariantIndex[]): PresentVariantIndex | null {
+  if (step !== 'beforeAfter') return null;
+  const next = firstChoosable(chosen, ready);
+  return next !== null && next !== chosen ? next : null;
+}
+
 /** 案ボタンの状態（0.60.0 C1。順と位置は案1→2→3 で固定。押せない案も文字で状態を出す） */
 export type VariantButtonState = 'ready' | 'failed' | 'pending';
 export const variantButtonState = (i: PresentVariantIndex, summary: Pick<VariantSummary, 'ready' | 'failed'>): VariantButtonState =>

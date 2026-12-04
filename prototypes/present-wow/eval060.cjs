@@ -35,6 +35,7 @@ const escAttr = (s) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
 // ---------- 枠の中で評価する関数（sandbox="" の frame） ----------
 function hiddenCheck() {
   const out = [];
+  const lowContrast = [];
   const all = document.body.querySelectorAll('*');
   for (const el of all) {
     const cs = getComputedStyle(el);
@@ -45,8 +46,25 @@ function hiddenCheck() {
     for (let e = el; e && e.nodeType === 1; e = e.parentElement) op *= Number(getComputedStyle(e).opacity);
     const clip = cs.clipPath !== 'none' ? cs.clipPath : '';
     if (op < 0.05 || cs.visibility === 'hidden' || clip) out.push({ tag: el.tagName, cls: String(el.className).slice(0, 50), op: Number(op.toFixed(2)), vis: cs.visibility, clip });
+    // 0.60.0 review（Codex P2）: 文字の色と、いちばん近い不透明な地の色がほぼ同じ（白地に白い文字）。背景画像のある地は見ない
+    if (el.tagName !== 'IMG') {
+      const rgb = (s) => (s.match(/[\d.]+/g) || []).map(Number);
+      const lum = ([r, g, b]) => [r, g, b].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+      let bg = null;
+      for (let e = el; e && e.nodeType === 1; e = e.parentElement) {
+        const ecs = getComputedStyle(e);
+        if (ecs.backgroundImage !== 'none') break;
+        const c = rgb(ecs.backgroundColor);
+        if (c.length >= 3 && (c[3] === undefined || c[3] > 0.9)) { bg = c; break; }
+      }
+      if (bg) {
+        const [a, b] = [lum(rgb(cs.color)), lum(bg)].sort((x, y) => y - x);
+        const ratio = (a + 0.05) / (b + 0.05);
+        if (ratio < 1.5) lowContrast.push({ tag: el.tagName, cls: String(el.className).slice(0, 50), color: cs.color, ratio: Number(ratio.toFixed(2)) });
+      }
+    }
   }
-  return { checked: all.length, problems: out };
+  return { checked: all.length, problems: out, lowContrast };
 }
 function mascotCheck() {
   const box = (e) => {
@@ -217,8 +235,9 @@ function orphanLines() {
     await until(o4.tLoad, 300);
     r.hiddenReduced = await o4.frame.evaluate(hiddenCheck);
     await c4.close();
-    console.log(name, JSON.stringify({ loadMs: r.loadMs, hidden2s: r.hidden2s.problems.length, hidden390: r.hidden2s390.problems.length, hiddenReduced: r.hiddenReduced.problems.length, m1280: r.mascot1280, m390: r.mascot390.mascots.map((m) => m.shown), h1: r.h1Lines1280, h1_390: r.h1Lines390 }));
+    console.log(name, JSON.stringify({ loadMs: r.loadMs, hidden2s: r.hidden2s.problems.length, lowContrast2s: r.hidden2s.lowContrast.length, hidden390: r.hidden2s390.problems.length, hiddenReduced: r.hiddenReduced.problems.length, m1280: r.mascot1280, m390: r.mascot390.mascots.map((m) => m.shown), h1: r.h1Lines1280, h1_390: r.h1Lines390 }));
     for (const p of r.hidden2s.problems.slice(0, 5)) console.log('   hidden', JSON.stringify(p));
+    for (const p of r.hidden2s.lowContrast.slice(0, 5)) console.log('   lowContrast', JSON.stringify(p));
   }
   // iframe を開いてから load までの時間 [n=5]（最初の案の 1280）
   const loads = [];

@@ -25,7 +25,7 @@ import {
   type PresentAfterPackKey,
   type PresentBeforeImage,
 } from '../ai/shared/presentContract';
-import { afterPackCss, decorateAfterHtml, type AfterPackOption } from './afterPacks';
+import { afterDecorPlan, afterPackCss, decorateAfterHtml, type AfterPackOption } from './afterPacks';
 import { parseAttrsKeep, rebuildTag } from './imageInventory';
 import { LOGO_RE, TAG_RE, cleanCss, injectCspMeta, parseAttrs, type Attr } from './sanitize';
 
@@ -428,13 +428,14 @@ export interface AfterSlots {
 
 /**
  * 写真・イラストの割り当て（文書の順に呼ぶ）。写真は面積の大きい順 → イラスト 1 回 → 写真の使い回し（1 枚 photoUses 回まで）→ null。
- * 0.60.0 withPack: マスコット（presentMascotPick の mascotId）は写真の枠に入れない。イラスト 1 回の枠は 2 番目のイラスト（decoId）が使う
+ * 0.60.0 mascotPlaced（afterDecorPlan で飾りがマスコットを置くと決まったときだけ）: マスコット（presentMascotPick の mascotId）は写真の枠に入れない。
+ * イラスト 1 回の枠は 2 番目のイラスト（decoId）が使う。置かない（section が無い等）なら 0.59.0 と同じ（Codex P2）
  */
-function photoPicker(images: readonly PresentBeforeImage[], withPack = false) {
+function photoPicker(images: readonly PresentBeforeImage[], mascotPlaced = false) {
   const usable = presentUsableImageIds(images);
   const photos = images.filter((i) => usable.has(i.id) && i.role === 'photo').sort((a, b) => b.w * b.h - a.w * a.h || b.bytes - a.bytes || a.id - b.id);
-  const decoId = withPack ? presentMascotPick(images).decoId : null;
-  const illustration = withPack
+  const decoId = mascotPlaced ? presentMascotPick(images).decoId : null;
+  const illustration = mascotPlaced
     ? images.find((i) => i.id === decoId)
     : images.find((i) => usable.has(i.id) && i.role === 'illustration');
   const uses = new Map<number, number>();
@@ -528,7 +529,6 @@ export async function buildAfterHtml(
     const usable = presentUsableImageIds(images);
     const logo = images.find((i) => usable.has(i.id) && i.role === 'logo') ?? null;
     const pack = opts.pack;
-    const nextPhoto = photoPicker(images, pack !== undefined);
 
     // 1. script・link・meta http-equiv を消し、<style> は退避（S1 を通して head に戻す）
     let h = stitchHtml.replace(/\u0000/g, '').replace(/<!--[\s\S]*?(-->|$)/g, '');
@@ -538,6 +538,8 @@ export async function buildAfterHtml(
       styles.push(css);
       return '';
     });
+    // 0.60.0: 飾りがマスコットを置くかを先に決めてから写真の枠を選ぶ（置かないならイラストは 0.59.0 と同じく写真の枠へ。Codex P2）
+    const nextPhoto = photoPicker(images, pack !== undefined && afterDecorPlan(h, images, pack, PRESENT_AFTER_LIMITS.photoUses).mascot);
 
     // 2. タグを 1 回だけ文書の順に書き換える
     const header = /<header\b[\s\S]*?(<\/header\s*>|$)/i.exec(h);

@@ -347,3 +347,66 @@ test('T-A-9: pack 未指定の出力は 0.59.0 のまま（pw- なし・motion �
   assert.match(r.html, /data-pimg="3"/, '0.59.0: イラスト（3）が写真の枠に入る');
   assert.ok(!/data-pimg="4"/.test(r.html));
 });
+
+// ---------- 0.60.0 review fixes（Codex P2 ×2・CR Minor・SE Low） ----------
+test('Codex P2: 濃い地＋白い文字の section（bg-primary text-white）はパックの面の色で上書きしない', async () => {
+  const dark = '<section class="bg-primary text-white py-16"><h2>濃い帯</h2><div class="grid"><div><p>白い文字</p></div></div></section>';
+  const raw = STITCH_RAW.replace('</main>', `${dark}</main>`);
+  for (const persona of ['storybook', 'natural']) {
+    const r = await build({ index: 2, persona }, raw);
+    assert.equal(r.status, 'ok');
+    assert.match(r.html, /<section class="pw-sec pw-keep bg-primary text-white py-16">/, persona);
+    assert.equal((r.html.match(/pw-keep/g) ?? []).length - (r.html.match(/:not\(\.pw-keep\)/g) ?? []).length, 1, '印は濃い帯の 1 つだけ');
+    const css = afterPackCss(presentAfterPackKey(2, persona), null);
+    for (const [sel, body] of leafRules(css)) {
+      // 面の色（section そのもの・その ::before の波・カードの地）。テープ（.grid > *::before）・葉（::after）は飾りなので対象外
+      if (/\.pw-sec\b/.test(sel) && /background:/.test(body) && (/\.pw-sec[^\s]*$/.test(sel) && !/::after$/.test(sel) || /\.grid > \*$/.test(sel))) assert.match(sel, /\.pw-sec:not\(\.pw-keep\)/, `${persona}: ${sel}`);
+    }
+  }
+  const { html } = decorateAfterHtml(`<main><section><h1>A</h1></section><section class="bg-slate-800"><h2>x</h2></section><section class="dark:bg-gray-900 bg-white"><h2>y</h2></section></main>`, [], { index: 2, persona: 'natural' });
+  assert.match(html, /class="pw-sec pw-keep bg-slate-800"/);
+  assert.match(html, /class="pw-sec dark:bg-gray-900 bg-white"/, 'dark: の変化形だけでは keep にしない');
+});
+
+test('Codex P2: section が無く飾りがマスコットを置かないなら、イラストは 0.59.0 と同じく写真の枠に残る', async () => {
+  const noSec = '<!DOCTYPE html><html><head></head><body><main><div><h1>見出し</h1><img src="https://x.example/a.jpg"></div></main></body></html>';
+  const r = await build({ index: 2, persona: 'storybook' }, noSec, [{ id: 7, role: 'illustration', w: 400, h: 400, bytes: 100 }]);
+  assert.equal(r.status, 'ok');
+  assert.equal(r.pack.mascotSlots, 0);
+  assert.match(r.html, /data-pimg="7"/, 'イラストを捨てない');
+  // マスコットを置く（section あり）なら写真の枠には入らない（T-A-6 と同じ）
+  const withSec = await build({ index: 2, persona: 'storybook' }, noSec.replace('<div><h1>見出し</h1><img src="https://x.example/a.jpg"></div>', '<section><div><h1>見出し</h1><p>x</p></div><img src="https://x.example/a.jpg"></section>'), [{ id: 7, role: 'illustration', w: 400, h: 400, bytes: 100 }]);
+  assert.equal(withSec.pack.mascotSlots, 1);
+  assert.equal((withSec.html.match(/data-pimg="7"/g) ?? []).length, 1, 'マスコットの台の 1 つだけ');
+});
+
+test('Codex P2: main が無いとき header / footer の中の section を hero・段にしない', () => {
+  const raw = '<body><header><section class="topbar"><a href="#">x</a></section></header><section><h1>本当の hero</h1></section><section><h2>二</h2></section><footer><section class="f"><p>f</p></section></footer></body>';
+  const { html } = decorateAfterHtml(raw, [], { index: 0, persona: 'natural' });
+  assert.match(html, /<section class="topbar">/);
+  assert.match(html, /<section class="f">/);
+  assert.match(html, /<section class="pw-hero"><h1>/);
+  assert.match(html, /<section class="pw-sec"><h2 class="pw-h">二/);
+});
+
+test('CR Minor・SE Low: 引用なし・単引用の class と属性の中の > でも壊さない／h1 の親が hero なら台は hero の直後の行', () => {
+  const raw = `<body class=bg-surface><main><section class='relative' data-x="a>b"><div class=col><h1>A</h1><a class=bg-primary href="#">CTA</a></div></section><section data-y='1>2' class=py-8><h2 class=t>二</h2></section></main></body>`;
+  const imgs = [{ id: 3, role: 'illustration', w: 600, h: 600, bytes: 100 }];
+  const { html, stats } = decorateAfterHtml(raw, imgs, { index: 0, persona: 'natural' });
+  assert.match(html, /<body class="pw-root pw-v1 pw-p-v1 bg-surface">/);
+  assert.match(html, /<section class="pw-hero relative" data-x="a&gt;b">/);
+  assert.match(html, /<section data-y="1&gt;2" class="pw-sec py-8"><h2 class="pw-h t">/);
+  assert.match(html, /CTA<\/a><div class="pw-plate pw-hplate"/, '文字の列（div.col）の末尾');
+  assert.equal(stats.mascotSlots, 1);
+  const flat = decorateAfterHtml('<main><section class="x"><h1>A</h1><p>b</p></section><section><h2>c</h2></section></main>', imgs, { index: 0, persona: 'natural' });
+  assert.doesNotMatch(flat.html, /pw-hplate/, 'h1 の親が section そのものなら台を section の中に置かない');
+  assert.match(flat.html, /<\/section><div class="pw-mrow" aria-hidden="true"><div class="pw-plate"><img [^>]*pw-m-hero/);
+});
+
+test('CR Nit: 入りの動き（h1 ~）は hero の台（pw-hplate）を二重に動かさない', () => {
+  for (const k of AFTER_PACK_KEYS) {
+    const css = afterPackCss(k, null);
+    assert.doesNotMatch(css, /h1 ~ \*/, k);
+    assert.match(css, /h1 ~ :not\(\.pw-hplate\)/, k);
+  }
+});
