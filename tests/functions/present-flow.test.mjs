@@ -325,8 +325,8 @@ test('0.59.0 AC-11: run.siteStyle（検査済み）と redact 済みの見出し
     assert.ok(v1.includes('Keep the current section order exactly as listed in <current_sections>.'), label);
     // 古い run の案2 は今日の色の行（brandColor）
     if (want === null) assert.ok(buildStitchPrompt(inputs.find((i) => i.index === 1)).includes('Primary brand color: #1E88E5.'), label);
-    assert.ok(vs[0].afterHtml.includes('pmotion-fade') && !vs[0].afterHtml.includes('pmotion-up'), `${label}: 案1 は subtle`);
-    for (const v of vs.slice(1)) assert.ok(v.afterHtml.includes('pmotion-up'), `${label}: 案2・案3 は lively`);
+    // 0.60.0 A2: AFTER_WOW_PACKS のときはパックの CSS が 0.59.0 の動きの層の代わり（pack 無しの出力は present-after-flow の T-A-9）
+    for (const v of vs) assert.ok(v.afterHtml.includes(`<body class="pw-root pw-v${v.index + 1} `) && !v.afterHtml.includes('pmotion-'), `${label}: 案${v.index + 1} は pw-root pw-v${v.index + 1}`);
     assert.ok(!JSON.stringify(w.logs).includes('#2A7F62'), 'ログに色を出さない');
   }
 });

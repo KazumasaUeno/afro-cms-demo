@@ -15,6 +15,7 @@ import {
   PRESENT_SIZE_LIMITS,
   PRESENT_TEXT_LIMITS,
   PRESENT_VARIANT_INDEXES,
+  choosePresentPersona,
   isPresentBeforeImages,
   isPresentSiteStyle,
   isPresentTaskPayload,
@@ -42,7 +43,7 @@ import {
   type PresentVariantStatus,
 } from '../ai/shared/presentContract';
 import { claudeWorstJpy, closeClaudeReservation, microUsdToJpy, stitchWorstJpyPerCall, type PresentCostParams, type PresentLedger } from './cost';
-import { buildAfterHtml, type CompileCss, type TailwindConfigData } from './afterHtml';
+import { buildAfterHtml, type AfterBuildOptions, type CompileCss, type TailwindConfigData } from './afterHtml';
 import type { ClaudeAdapter, ClaudeResult, PresentTaskQueue, StitchGenerator, StitchResult } from './ports';
 
 // ---------------------------------------------------------------------------
@@ -416,17 +417,29 @@ async function writeVariant(
 
 // ---------- 0.58.0 After 用の HTML（buildAfterHtml。例外を投げない・失敗は null と warn 1 件） ----------
 
+/**
+ * 0.60.0 After の演出パック＋マスコット（PLAN_0.60.0_WOW §5.2-4）の切り替え。**読むのはこのファイルだけ**（lead r1 F2）。
+ * false にすると pack を渡さない → マスコットの除外・飾り・パックの CSS が一緒に 0.59.0（presentMotionLevel の動きの層）へ戻る（functions の再デプロイ）
+ */
+export const AFTER_WOW_PACKS = true;
+
+/** buildAfterHtml の opts。wow のときだけ pack（案3 の性格は brief の語から毎回 choosePresentPersona。保存しない） */
+export function presentAfterBuildOptions(index: PresentVariantIndex, brief: PresentBrief | null, wow: boolean = AFTER_WOW_PACKS, compileCss?: CompileCss): AfterBuildOptions {
+  const opts: AfterBuildOptions = wow ? { pack: { index, persona: choosePresentPersona(brief).persona } } : { motion: presentMotionLevel(index) };
+  return compileCss ? { ...opts, compileCss } : opts;
+}
+
 async function afterHtmlFor(
   deps: PresentTaskDeps, rt: PresentRuntime, runId: string, index: PresentVariantIndex, html: string | null,
-  config: TailwindConfigData | null, beforeImages: PresentBeforeImage[] | null,
+  config: TailwindConfigData | null, beforeImages: PresentBeforeImage[] | null, brief: PresentBrief | null,
 ): Promise<string | null> {
   if (html === null) return null;
   try {
-    const motion = presentMotionLevel(index);
-    const r = await buildAfterHtml(html, config, beforeImages, rt.compileAfterCss ? { compileCss: rt.compileAfterCss, motion } : { motion });
-    // 中身（HTML・alt・URL）は出さない。件数・バイト・ms・status だけ
-    if (r.html === null) deps.log.warn('present.after', { event: 'present.after', status: r.status, runId, index, bytes: r.bytes, ms: r.ms });
-    else deps.log.info('present.after', { event: 'present.after', status: r.status, runId, index, bytes: r.bytes, ms: r.ms, ...r.slots });
+    const r = await buildAfterHtml(html, config, beforeImages, presentAfterBuildOptions(index, brief, AFTER_WOW_PACKS, rt.compileAfterCss));
+    // 中身（HTML・alt・URL・語）は出さない。件数・バイト・ms・status・パックの鍵（列挙）・マスコットの枠の数だけ
+    const pack = r.pack ? { pack: r.pack.key, mascotSlots: r.pack.mascotSlots } : {};
+    if (r.html === null) deps.log.warn('present.after', { event: 'present.after', status: r.status, runId, index, bytes: r.bytes, ms: r.ms, ...pack });
+    else deps.log.info('present.after', { event: 'present.after', status: r.status, runId, index, bytes: r.bytes, ms: r.ms, ...r.slots, ...pack });
     return r.html;
   } catch (e) {
     deps.log.warn('present.after', { event: 'present.after', status: 'error', runId, index, errorCode: errorCodeOf(e) });
@@ -516,7 +529,7 @@ async function runVariant(p: Extract<PresentTaskPayload, { kind: 'variant' }>, t
     return;
   }
   // 0.58.0 After 用の HTML（失敗は null + warn。案は失敗にしない）
-  const afterHtml = await afterHtmlFor(deps, rt, p.runId, p.index, html, screen.tailwindConfig ?? null, beforeImages);
+  const afterHtml = await afterHtmlFor(deps, rt, p.runId, p.index, html, screen.tailwindConfig ?? null, beforeImages, brief);
   const saved = await writeVariant(db, p, token, () => ({
     status: 'checking', html, afterHtml, checkStatus: 'pending', check: null, errorCode: null,
     screenshot: imgOk ? { mime: imgOk.mime, bytes: imgOk.bytes.length, chunks } : null,
