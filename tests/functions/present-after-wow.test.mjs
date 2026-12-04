@@ -352,20 +352,52 @@ test('T-A-9: pack 未指定の出力は 0.59.0 のまま（pw- なし・motion �
 test('Codex P2: 濃い地＋白い文字の section（bg-primary text-white）はパックの面の色で上書きしない', async () => {
   const dark = '<section class="bg-primary text-white py-16"><h2>濃い帯</h2><div class="grid"><div><p>白い文字</p></div></div></section>';
   const raw = STITCH_RAW.replace('</main>', `${dark}</main>`);
-  for (const persona of ['storybook', 'natural']) {
+  for (const persona of ['storybook', 'natural', 'dynamic']) {
     const r = await build({ index: 2, persona }, raw);
     assert.equal(r.status, 'ok');
     assert.match(r.html, /<section class="pw-sec pw-keep bg-primary text-white py-16">/, persona);
-    assert.equal((r.html.match(/pw-keep/g) ?? []).length - (r.html.match(/:not\(\.pw-keep\)/g) ?? []).length, 1, '印は濃い帯の 1 つだけ');
+    assert.equal((r.html.match(/pw-keep/g) ?? []).length - (r.html.match(/:not\(\.pw-keep\)/g) ?? []).length, 2, '印は濃い帯とその中のカードの 2 つだけ');
     const css = afterPackCss(presentAfterPackKey(2, persona), null);
     for (const [sel, body] of leafRules(css)) {
-      // 面の色（section そのもの・その ::before の波・カードの地）。テープ（.grid > *::before）・葉（::after）は飾りなので対象外
-      if (/\.pw-sec\b/.test(sel) && /background:/.test(body) && (/\.pw-sec[^\s]*$/.test(sel) && !/::after$/.test(sel) || /\.grid > \*$/.test(sel))) assert.match(sel, /\.pw-sec:not\(\.pw-keep\)/, `${persona}: ${sel}`);
+      // 面の色（section そのもの・その ::before の波）は .pw-sec:not(.pw-keep)、カード（.grid の子）は :not(.pw-keep) だけを塗る。葉（::after）は飾り
+      if (!/\.pw-sec\b/.test(sel) || !/background:/.test(body)) continue;
+      if (/\.grid > /.test(sel)) assert.match(sel, /\.grid > [^\s]*:not\(\.pw-keep\)/, `${persona}: ${sel}`);
+      else if (/\.pw-sec[^\s]*$/.test(sel) && !/::after$/.test(sel)) assert.match(sel, /\.pw-sec:not\(\.pw-keep\)/, `${persona}: ${sel}`);
     }
   }
   const { html } = decorateAfterHtml(`<main><section><h1>A</h1></section><section class="bg-slate-800"><h2>x</h2></section><section class="dark:bg-gray-900 bg-white"><h2>y</h2></section></main>`, [], { index: 2, persona: 'natural' });
   assert.match(html, /class="pw-sec pw-keep bg-slate-800"/);
-  assert.match(html, /class="pw-sec dark:bg-gray-900 bg-white"/, 'dark: の変化形だけでは keep にしない');
+  assert.match(html, /class="pw-sec pw-keep dark:bg-gray-900 bg-white"/, '自分の地（bg-white）がある section も塗らない（lead r2 の規則 (a)）');
+  assert.match(decorateAfterHtml('<main><section><h1>A</h1></section><section class="dark:bg-gray-900 py-8"><h2>y</h2></section></main>', [], { index: 2, persona: 'natural' }).html,
+    /class="pw-sec dark:bg-gray-900 py-8"/, 'dark: の変化形だけでは keep にしない');
+});
+
+test('Codex P2 r2: 作者の地と文字の組（カード・inline style・明るい文字の section の中の透明なカード）を上書きしない', () => {
+  const pack = { index: 2, persona: 'storybook' };
+  const deco = (sec) => decorateAfterHtml(`<main><section><h1>A</h1></section>${sec}</main>`, [], pack).html;
+  // 1. カード .grid > div.bg-primary.text-white
+  const card = deco('<section class="py-8"><div class="grid grid-cols-2"><div class="bg-primary text-white p-4">濃いカード</div><div class="p-4">透明なカード</div></div></section>');
+  assert.match(card, /<section class="pw-sec py-8">/, 'section は透明なので塗る');
+  assert.match(card, /<div class="pw-keep bg-primary text-white p-4">濃いカード/);
+  assert.match(card, /<div class="p-4">透明なカード/, '透明なカードは塗る');
+  // 2. inline の濃い地と白い文字の section（引用の形によらない）
+  const inline = deco(`<section style='background:#123;color:#fff'><div class=grid><div>中</div></div></section>`);
+  assert.match(inline, /<section style="background:#123;color:#fff" class="pw-sec pw-keep">/);
+  assert.match(inline, /<div class="pw-keep">中/, '白い文字を継ぐカードも塗らない');
+  // 3. 明るい文字（text-white）の section の中の透明なカード（入れ子の中でも継ぐ）
+  const nested = deco('<section class="text-white"><div class="wrap"><div class="grid"><article><p>白い文字</p></article></div></div></section>');
+  assert.match(nested, /<section class="pw-sec pw-keep text-white">/);
+  assert.match(nested, /<article class="pw-keep"><p>白い文字/);
+  // inline の暗い文字・透明の地は塗る
+  const dark = deco('<section style="color:#222;background:transparent"><div class="grid"><div>x</div></div></section>');
+  assert.match(dark, /<section style="color:#222;background:transparent" class="pw-sec">/);
+  assert.match(dark, /<div class="grid"><div>x/);
+  // CSS: パックはカードを無条件に塗らない（全パック）
+  for (const k of AFTER_PACK_KEYS) {
+    for (const [sel, body] of leafRules(afterPackCss(k, null))) {
+      if (/background:/.test(body) && /\.grid > \*(?:$|:)/.test(sel)) assert.fail(`${k}: ${sel} はカードを無条件に塗る`);
+    }
+  }
 });
 
 test('Codex P2: section が無く飾りがマスコットを置かないなら、イラストは 0.59.0 と同じく写真の枠に残る', async () => {

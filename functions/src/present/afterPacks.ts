@@ -239,7 +239,7 @@ function packDynamic(c: PackColors): string {
     `.pw-v3 main .grid > :nth-child(odd) :has(> img[data-pimg]${NOT_M}){rotate:-3deg}`,
     `.pw-v3 main .grid > :nth-child(even) :has(> img[data-pimg]${NOT_M}){rotate:2.5deg}`,
     '.pw-v3 main .grid > *{overflow:visible}',
-    `.pw-v3 .pw-sec:nth-of-type(even){background:${c['primary-fixed']}}`,
+    `.pw-v3 .pw-sec:not(.pw-keep):nth-of-type(even){background:${c['primary-fixed']}}`,
     // キーワードの帯（1 本）
     '.pw-v3 .pw-bands{position:relative;overflow-x:clip;padding:8px 0 20px}',
     `.pw-v3 .pw-band{position:relative;z-index:30;overflow:hidden;white-space:nowrap;padding:16px 0;font-weight:900;font-size:clamp(1.4rem,3vw,2.4rem);line-height:1.2;letter-spacing:.02em;background:${c['on-surface']};color:#fff;rotate:-2deg;margin:-14px -3% 0;box-shadow:0 12px 26px -10px ${rgba(c['on-surface'], 0.5)}}`,
@@ -292,9 +292,9 @@ function packStorybook(c: PackColors): string {
     `.pw-v3 .pw-sec:not(.pw-keep):nth-of-type(odd)::before{background:${scallop(S1)}}`,
     `.pw-v3 .pw-sec:not(.pw-keep):nth-of-type(even)::before{background:${scallop(S2)}}`,
     `.pw-v3 .pw-h{display:inline-block;padding:0 .2em;rotate:-1deg;background:linear-gradient(transparent 56%,${rgba(tape, 0.55)} 56%,${rgba(tape, 0.55)} 88%,transparent 88%) no-repeat 0 0/100% 100%}`,
-    `.pw-v3 main .pw-sec:not(.pw-keep) .grid > *{position:relative;overflow:visible;background:#fff;border:2.5px dashed ${rgba(c.primary, 0.5)};border-radius:${wobbly}}`,
-    `.pw-v3 main .pw-sec .grid > *::before{content:"";position:absolute;top:-13px;left:50%;width:108px;height:26px;translate:-50% 0;rotate:-4deg;z-index:4;pointer-events:none;background:repeating-linear-gradient(45deg,${rgba(tape, 0.8)} 0 8px,${rgba('#ffffff', 0.6)} 8px 16px);box-shadow:0 1px 3px ${rgba(c['on-surface'], 0.18)}}`,
-    `.pw-v3 main .pw-sec .grid > :nth-child(even)::before{left:32%;rotate:5deg;background:repeating-linear-gradient(-45deg,${rgba(c['primary-container'], 0.75)} 0 7px,${rgba('#ffffff', 0.6)} 7px 14px)}`,
+    `.pw-v3 main .pw-sec .grid > :not(.pw-keep){position:relative;overflow:visible;background:#fff;border:2.5px dashed ${rgba(c.primary, 0.5)};border-radius:${wobbly}}`,
+    `.pw-v3 main .pw-sec .grid > :not(.pw-keep)::before{content:"";position:absolute;top:-13px;left:50%;width:108px;height:26px;translate:-50% 0;rotate:-4deg;z-index:4;pointer-events:none;background:repeating-linear-gradient(45deg,${rgba(tape, 0.8)} 0 8px,${rgba('#ffffff', 0.6)} 8px 16px);box-shadow:0 1px 3px ${rgba(c['on-surface'], 0.18)}}`,
+    `.pw-v3 main .pw-sec .grid > :nth-child(even):not(.pw-keep)::before{left:32%;rotate:5deg;background:repeating-linear-gradient(-45deg,${rgba(c['primary-container'], 0.75)} 0 7px,${rgba('#ffffff', 0.6)} 7px 14px)}`,
     `${GRID_FRAME}{margin:18px 16px 6px;width:auto;border:7px solid #fff;border-radius:14px;box-shadow:0 8px 16px -8px ${rgba(c['on-surface'], 0.4)}}`,
     `.pw-v3 main .pw-sec .grid > :nth-child(odd) :has(> img[data-pimg]${NOT_M}){rotate:-1.6deg}`,
     `.pw-v3 main .pw-sec .grid > :nth-child(even) :has(> img[data-pimg]${NOT_M}){rotate:1.4deg}`,
@@ -347,7 +347,7 @@ function packNatural(c: PackColors): string {
     '.pw-v3 .pw-sec:not(.pw-keep):nth-of-type(even){background:#fff}',
     `${GRID_FRAME}{margin:14px;width:auto;border-radius:${leaf};box-shadow:0 24px 40px -26px ${rgba(c['on-surface'], 0.55)}}`,
     `.pw-v3 main .pw-sec .grid > :nth-child(even) :has(> img[data-pimg]${NOT_M}){border-radius:999px}`,
-    `.pw-v3 main .pw-sec:not(.pw-keep) .grid > *{border-radius:28px;box-shadow:none;background:${rgba('#ffffff', 0.7)}}`,
+    `.pw-v3 main .pw-sec .grid > :not(.pw-keep){border-radius:28px;box-shadow:none;background:${rgba('#ffffff', 0.7)}}`,
     `.pw-v3 .pw-hero img[data-pimg]${NOT_M}{border-radius:240px 240px 32px 32px;box-shadow:0 40px 60px -30px ${rgba(c['on-surface'], 0.4)}}`,
     `.pw-v3 .pw-hero::before{content:"";position:absolute;width:640px;height:520px;right:-120px;top:-60px;z-index:-1;pointer-events:none;border-radius:58% 42% 63% 37% / 45% 55% 45% 55%;background:${rgba(c['primary-fixed'], 0.55)}}`,
     `.pw-v3 .pw-hero::after{content:"";position:absolute;width:420px;height:420px;left:-140px;bottom:-160px;z-index:-1;pointer-events:none;border-radius:50%;border:1.5px solid ${rgba(c['primary-container'], 0.6)}}`,
@@ -416,13 +416,85 @@ const addClass = (tag: string, cls: string): string => {
   return rebuildTag(m[2], attrs, m[4]);
 };
 
-/**
- * 自分の地の色（濃い背景・明るい文字）を持つ section。パックの面の色で上書きしない（白地に白い文字を防ぐ。Codex P2）。
- * 例: bg-primary text-white / bg-slate-800 / text-on-primary / bg-inverse-surface / dark
+/*
+ * パックが地の色を塗ってよいのは、Stitch の設計で「透明」な要素だけ（Codex P2 r2・lead の 1 つの規則）:
+ * (a) 自分の地（bg-* / from-* / bg-[…] の class、inline の background / background-color）が無い
+ * (b) 明るい文字（text-white・text-on-primary 等の class、inline の明るい color）が無い
+ * (c) 同じ section の中で、明るい文字の祖先の下に無い（文字の色は継ぐので、白い地を塗ると白地に白い文字になる）
+ * 満たさない要素（section・カード）には飾りのときに pw-keep を付け、パックのセレクタは :not(.pw-keep) だけを塗る。
+ * 変化形（hover: / dark: / md: …）の付いた語は見ない（既定の見た目だけで決める）
  */
-const OWN_DARK_RE = /^(?:text-white|text-on-(?:primary|secondary|tertiary|error)|text-inverse-[\w-]+|bg-(?:primary|secondary|tertiary|error|black|on-surface|on-background|inverse-[\w-]+)|bg-[a-z]+-[6-9]00|dark|inverse)(?:\/\d+)?$/i;
-/** 変化形（hover: / dark: / md: …）の付いた語は見ない（既定の見た目だけで決める） */
-export const ownsDarkBg = (cls: string): boolean => cls.split(/\s+/).some((t) => t !== '' && !t.includes(':') && OWN_DARK_RE.test(t));
+/** 色でない bg-* の道具（大きさ・位置・繰り返し・透明・不透明度） */
+const BG_NOT_COLOR_RE = /^bg-(?:transparent|none|auto|cover|contain|center|top|bottom|left|right|left-top|left-bottom|right-top|right-bottom|no-repeat|repeat(?:-[xy]|-round|-space)?|fixed|local|scroll|clip-[\w-]+|origin-[\w-]+|blend-[\w-]+|opacity-[\w-]+)$/i;
+const LIGHT_TEXT_RE = /^text-(?:white|on-(?:primary|secondary|tertiary|error)|inverse-[\w-]+|surface(?:-[\w-]+)?|background|[a-z]+-(?:50|100|200))(?:\/\d+)?$/i;
+const baseTokens = (cls: string): string[] => cls.split(/\s+/).filter((t) => t !== '' && !t.includes(':'));
+
+/** inline style の 1 つの宣言の値（最後の宣言が勝つ） */
+function styleDecl(style: string, prop: string): string | null {
+  let v: string | null = null;
+  for (const d of style.split(';')) {
+    const k = d.indexOf(':');
+    if (k > 0 && d.slice(0, k).trim().toLowerCase() === prop) v = d.slice(k + 1).trim();
+  }
+  return v;
+}
+/** 明るい色か（#hex・rgb()・white。読めない色は明るい側に倒す＝塗らない） */
+function lightColor(v: string): boolean {
+  const s = v.replace(/!important/i, '').trim().toLowerCase();
+  if (s === '' || s === 'inherit' || s === 'currentcolor' || s === 'initial' || s === 'unset') return false;
+  let rgb: number[] | null = null;
+  const hex = /^#([0-9a-f]{3,8})$/.exec(s);
+  if (hex) {
+    const x = hex[1].length <= 4 ? [...hex[1].slice(0, 3)].map((c) => c + c) : [hex[1].slice(0, 2), hex[1].slice(2, 4), hex[1].slice(4, 6)];
+    rgb = x.map((p) => parseInt(p, 16));
+  } else if (/^rgba?\(/.test(s)) rgb = (s.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
+  else if (s === 'black') return false;
+  if (!rgb || rgb.length < 3 || rgb.some((n) => Number.isNaN(n))) return true;
+  return (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255 > 0.6;
+}
+
+interface Paint { ownBg: boolean; lightText: boolean; grid: boolean }
+/** 開始タグの (a)(b) の判定と、.grid（子がカード）か */
+function paintOf(tag: string): Paint {
+  const m = new RegExp(`^${TAG_RE.source}`, 'i').exec(tag);
+  const attrs = m ? parseAttrs(m[3]) : [];
+  const get = (n: string) => attrs.find((a) => a.name.toLowerCase() === n)?.value ?? '';
+  const toks = baseTokens(get('class'));
+  const style = get('style');
+  const bgDecl = styleDecl(style, 'background-color') ?? styleDecl(style, 'background');
+  const ownBg = toks.some((t) => (/^bg-/i.test(t) && !BG_NOT_COLOR_RE.test(t)) || /^from-/i.test(t)) || (bgDecl !== null && !/^(?:none|transparent)$/i.test(bgDecl));
+  const color = styleDecl(style, 'color');
+  const lightText = toks.some((t) => LIGHT_TEXT_RE.test(t)) || (color !== null && lightColor(color));
+  return { ownBg, lightText, grid: toks.includes('grid') };
+}
+export const keepsOwnPaint = (tag: string): boolean => {
+  const p = paintOf(tag);
+  return p.ownBg || p.lightText;
+};
+
+/**
+ * section の中のカード（.grid の直接の子）のうち、(a)(b)(c) を満たさないものに pw-keep を付ける。
+ * sectionLight = section 自身が明るい文字（(c) の起点）
+ */
+function markKeptCards(body: string, sectionLight: boolean): string {
+  const stack: { name: string; light: boolean; grid: boolean }[] = [];
+  const edits: { at: number; len: number; tag: string }[] = [];
+  for (const m of body.matchAll(tagRe())) {
+    const n = m[2].toLowerCase();
+    if (m[1] === '/') {
+      const k = stack.map((e) => e.name).lastIndexOf(n);
+      if (k >= 0) stack.length = k;
+      continue;
+    }
+    const top = stack[stack.length - 1];
+    const inheritedLight = top ? top.light : sectionLight;
+    const p = paintOf(m[0]);
+    if (top?.grid && (p.ownBg || p.lightText || inheritedLight)) edits.push({ at: m.index, len: m[0].length, tag: addClass(m[0], 'pw-keep') });
+    if (!VOID_TAGS.has(n) && !m[4]) stack.push({ name: n, light: inheritedLight || p.lightText, grid: p.grid });
+  }
+  for (const e of edits.reverse()) body = body.slice(0, e.at) + e.tag + body.slice(e.at + e.len);
+  return body;
+}
 /** 文字だけにする（< > " を落とし、実体参照でない & をエスケープ） */
 const escText = (s: string): string => s.replace(/&(?![a-z0-9#]+;)/gi, '&amp;').replace(/[<>"]/g, '');
 
@@ -586,7 +658,9 @@ export function decorateAfterHtml(html: string, images: readonly PresentBeforeIm
     let body = h.slice(s.openEnd, s.closeStart);
     if (i > 0) body = withFirstOpen(body, 'h2', (t) => addClass(t, 'pw-h'));
     const openTag = h.slice(s.start, s.openEnd);
-    const open = addClass(openTag, i === 0 ? 'pw-hero' : ownsDarkBg(classOf(openTag)) ? 'pw-sec pw-keep' : 'pw-sec');
+    const paint = paintOf(openTag);
+    if (i > 0) body = markKeptCards(body, paint.lightText);
+    const open = addClass(openTag, i === 0 ? 'pw-hero' : paint.ownBg || paint.lightText ? 'pw-sec pw-keep' : 'pw-sec');
     h = h.slice(0, s.start) + open + body + h.slice(s.closeStart);
   }
   secs = topSections(h, mainAt);
