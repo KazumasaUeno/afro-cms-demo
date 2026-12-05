@@ -1,6 +1,6 @@
 # 0.61.0 アートディレクション 評価 段階 0（mock・fixture・費用 0）
 
-- 生成: 2026-12-05T08:24:37.369Z・`node prototypes/present-art-eval/stage0.mjs --ref-lib <0.60.0 functions/lib>`
+- 生成: 2026-12-05T13:37:24.167Z・`node prototypes/present-art-eval/stage0.mjs --ref-lib <0.60.0 functions/lib>`
 - 対象: PRM-PRES-ART-001@1.0.0・PRM-PRES-STC-001@1.4.0・functions/lib（ビルド済み）・題材 5 本（すべて合成）・候補 26（good 4・adversarial 22）
 - 計画: docs/design/PLAN_0.61.0_ART_DIRECTION.md §11.3 段階 0・AC-2/4/7/12。段階 1・2（課金あり）は**実行していない**（ユーザーの OK が要る）
 - 結果: **PASS**（PASS 13・FAIL 0・UNVERIFIED 0）
@@ -219,5 +219,5 @@ Art direction for this variant. Every line above takes precedence over this bloc
 
 ## 実行していないこと
 
-- 段階 1（Claude 15 回・最悪 ¥165）・段階 2（Stitch 6 run・最悪 ¥2,730・54 単位）: ユーザーの OK の後（§13 #2）。`stage1.mjs`・`stage2.mjs` はガードだけ
+- 段階 1（Claude 15 回・最悪 ¥165）・段階 2（Stitch 6 画面・1 案ずつ・最悪 ¥930・18 単位）: ユーザーの OK の後（§13 #2）。`stage1.mjs`・`stage2.mjs` はガードだけ
 - T-* の自動テスト（`npm run test:functions`。エミュレータが要る）はこのハーネスでは回していない
