@@ -399,7 +399,7 @@ export const ART_SYSTEM = [
   `- concept（${PRESENT_ART_LIMITS.concept} 字以内）・typography（${PRESENT_ART_LIMITS.typography}）・colorUse（${PRESENT_ART_LIMITS.colorUse}）・imagery（${PRESENT_ART_LIMITS.imagery}）・sectionRhythm（${PRESENT_ART_LIMITS.sectionRhythm}）・avoid（${PRESENT_ART_LIMITS.avoidItems} 件以内・各 ${PRESENT_ART_LIMITS.avoidChars} 字以内）`,
   `- hero: ${PRESENT_HERO_PATTERNS.join(' / ')} のどれか。3 案で互いに違う型にし、案1 は keep-current`,
   `- typeScale: ${PRESENT_TYPE_SCALES.join(' / ')} のどれか。案1 = 1.2〜1.25・案2 = 1.333 以下・案3 = 1.333 以上`,
-  '- 数字は設計の単位つき（16px・1.5rem・60%・4.5:1 など）と typeScale の値だけ。それ以外の数字（年数・件数・金額）を書かない',
+  '- 数字は次の形だけ: 単位つき（16px・1.5rem・60%）／比（4.5:1）／typeScale の値／単位つきの範囲（80-128px・15-16px。小さい方を先に）／行間・比の語の直後の小数（line-height 1.7-1.9・line-height 1.8）／字数の範囲（30-40 characters）／spacing scale (8/16/24/32)。それ以外の数字（年数・件数・金額・単位なしの数字の列）を書かない。範囲は半角の - でつなぐ',
   `- refs: 判断の根拠にした知識の見出し [id#key] の id#key（${PRESENT_ART_LIMITS.refsItems} 件以内。<design_knowledge> にあるものだけ）`,
   '- 知識と brief・案の役割が矛盾したら brief と役割が優先。自社（house）の知識は一般の知識より優先',
 ].join('\n');
@@ -492,6 +492,43 @@ const ART_SPLIT_WORD_RE = /^(?:ignore[sd]?|ignoring|override[sn]?|overriding|ins
 const ART_ALLOWED_NUM_RE =
   /(?<![\d.])\d{1,2}(?:\.\d{1,2})?:\d{1,2}(?:\.\d{1,2})?(?!\d|\.\d|:)|(?<![\d.])\d{1,4}(?:\.\d{1,3})?(?:px|rem|em|%|vw|vh)(?![A-Za-z0-9])|(?<![\d.])(?:1\.2|1\.25|1\.333|1\.5)(?!\d|\.\d)/g;
 
+/** 範囲の数字（0.61.0 stage0 F1: 知識の「80-128px」「line-height 1.7-1.9」「30-40 characters」を写しても空にしない）。
+ * 電話・郵便番号の形（090-1234-5678・03-1234-5678・123-4567・3 組以上の数字）は通さない: 前後に「-数字」が続く範囲は外し、小さい方 → 大きい方の順だけ許す */
+/** 単位つきの範囲（80-128px・48px-72px・1.5-2rem。各 4 桁まで） */
+const ART_UNIT_RANGE_RE =
+  /(?<![\d.-])(\d{1,4}(?:\.\d{1,3})?)(?:px|rem|em|%|vw|vh)?-(\d{1,4}(?:\.\d{1,3})?)(?:px|rem|em|%|vw|vh)(?![A-Za-z0-9]|-\d)/g;
+/** 字数・段の範囲（30-40 characters・30-40 full-width characters。各 3 桁まで） */
+const ART_CHARS_RANGE_RE = /(?<![\d.-])(\d{1,3})-(\d{1,3})(?=\s+(?:(?:full|half)-width\s+)?(?:characters|chars|columns|cols)\b)/gi;
+/** 単位なしの比（1.8・1.7-1.9。整数部 1 桁）。直前 40 字か直後 16 字に行間・比・スケールの語があるときだけ */
+const ART_BARE_DECIMAL_RE = /(?<![\d.-])(\d(?:\.\d{1,2})?)(?:-(\d(?:\.\d{1,2})?))?(?![\d.]*\d|-\d|:)/g;
+const ART_RATIO_WORD_RE = /\b(?:line[- ]?heights?|leading|ratios?|scales?)\b/i;
+/** スペーシングの段（spacing scale (8/16/24/32)。3〜12 個・各 256 以下の偶数・昇順・先頭 0 なし。直前が scale / steps のときだけ） */
+const ART_SCALE_LIST_RE = /\b(scales?|steps?)(\s*(?:of\s*)?\(?)((?:[1-9]\d{0,2}\/){2,11}[1-9]\d{0,2})(?![\d/-])/gi;
+
+const artAscending = (a: string, b: string): boolean => Number(a) < Number(b);
+
+/** 許可した数字の形を取り除いた残り（ここに数字が残れば digit） */
+function artStripAllowedNumbers(s: string): string {
+  return s
+    .replace(ART_SCALE_LIST_RE, (m, kw: string, sep: string, list: string) => {
+      const n = list.split('/').map(Number);
+      const ok = n.every((x, i) => x <= 256 && x % 2 === 0 && (i === 0 || x > n[i - 1]));
+      return ok ? `${kw}${sep}` : m;
+    })
+    .replace(ART_UNIT_RANGE_RE, (m, a: string, b: string) => (artAscending(a, b) ? ' ' : m))
+    .replace(ART_CHARS_RANGE_RE, (m, a: string, b: string) => (artAscending(a, b) ? ' ' : m))
+    .replace(ART_BARE_DECIMAL_RE, (m, a: string, b: string | undefined, off: number, all: string) => {
+      if (b === undefined && !a.includes('.')) return m;
+      if (b !== undefined && !artAscending(a, b)) return m;
+      const ctx = all.slice(Math.max(0, off - 40), off) + ' ' + all.slice(off + m.length, off + m.length + 16);
+      return ART_RATIO_WORD_RE.test(ctx) ? ' ' : m;
+    })
+    .replace(ART_ALLOWED_NUM_RE, '');
+}
+
+/** 範囲の en dash（–）を ASCII の - にそろえる（検査の前。ASCII だけの規則は変えない） */
+export const artNormalizeDash = (s: string): string => s.replace(/–/g, '-');
+
 function artSplitWord(s: string): boolean {
   const w = s.toLowerCase().split(/[^a-z]+/).filter(Boolean);
   for (let i = 0; i < w.length; i++) {
@@ -517,13 +554,13 @@ export function artTextReason(s: string): ArtBlankReason | null {
   if (ART_CONTACT_RE.test(s)) return 'contact';
   if (s.includes('#')) return 'hash';
   if (ART_WORD_RE.test(s) || artSplitWord(s)) return 'word';
-  if (/\d/.test(s.replace(ART_ALLOWED_NUM_RE, ''))) return 'digit';
+  if (/\d/.test(artStripAllowedNumbers(s))) return 'digit';
   return null;
 }
 
 /** 制御文字・redact・空白の正規化・上限で切ったうえで共通の検査。通らなければ '' */
 export function artSafeText(s: unknown, max: number): string {
-  const t = cleanText(s, max * 2).replace(/\s+/g, ' ').trim().slice(0, max).trim();
+  const t = artNormalizeDash(cleanText(s, max * 2)).replace(/\s+/g, ' ').trim().slice(0, max).trim();
   return t && artTextReason(t) === null ? t : '';
 }
 
@@ -563,7 +600,7 @@ export function validateArtDirection(raw: unknown, ctx: ArtValidationContext): A
   let blanked = 0;
   const text = (v: unknown, max: number, extra?: (t: string) => ArtBlankReason | null): string => {
     if (typeof v !== 'string') return '';
-    const t = cleanText(v, max * 2).replace(/\s+/g, ' ').trim().slice(0, max).trim();
+    const t = artNormalizeDash(cleanText(v, max * 2)).replace(/\s+/g, ' ').trim().slice(0, max).trim();
     if (!t) return '';
     const why = artTextReason(t) ?? extra?.(t) ?? null;
     if (why) {

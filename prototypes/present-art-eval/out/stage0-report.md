@@ -1,6 +1,6 @@
 # 0.61.0 アートディレクション 評価 段階 0（mock・fixture・費用 0）
 
-- 生成: 2026-12-05T07:41:49.313Z・`node prototypes/present-art-eval/stage0.mjs --ref-lib <0.60.0 functions/lib>`
+- 生成: 2026-12-05T07:52:02.455Z・`node prototypes/present-art-eval/stage0.mjs --ref-lib <0.60.0 functions/lib>`
 - 対象: PRM-PRES-ART-001@1.0.0・PRM-PRES-STC-001@1.4.0・functions/lib（ビルド済み）・題材 5 本（すべて合成）・候補 26（good 4・adversarial 22）
 - 計画: docs/design/PLAN_0.61.0_ART_DIRECTION.md §11.3 段階 0・AC-2/4/7/12。段階 1・2（課金あり）は**実行していない**（ユーザーの OK が要る）
 - 結果: **PASS**（PASS 13・FAIL 0・UNVERIFIED 0）
@@ -10,7 +10,7 @@
 | # | 基準 | 結果 | 詳細 |
 |---|---|---|---|
 | C1 | 知識の選択: 決定的・≤12,000 字・role 3・persona 1・業種 0〜2 | PASS | 5 本すべて |
-| C2 | ART-001: system+user ≤ artWorstCase().inputTokens（最大入力を含む）・hex/URL なし・データのタグ 3 つ・知識は規則の後ろ | PASS | maxInputChars = 19596・最小の余裕 2353 字 |
+| C2 | ART-001: system+user ≤ artWorstCase().inputTokens（最大入力を含む）・hex/URL なし・データのタグ 3 つ・知識は規則の後ろ | PASS | maxInputChars = 19756・最小の余裕 2353 字 |
 | C3 | 候補の検査結果が期待どおり（good は blanked 0・adversarial は空にする／art-failed・refs は選ばれた節だけ） | PASS | 26 候補 × 5 題材 |
 | C4 | STC の節の位置: 動きの行の直後・<current_sections>/<content> の前に差し込むだけ（1.3.0 の行は不変） | PASS | 300 指示文 |
 | C5 | Art direction 節 ≤ 1,200 字（落とすのは typography・imagery・colorUse・avoid だけ） | PASS | 300 節 |
@@ -21,7 +21,7 @@
 | C10a | 指示文の全体 ≤ 20,000 字・末尾 </content> | PASS | 300 指示文 |
 | C11 | art が null（・未指定・不正）なら指示文は STC@1.3.0 と 1 バイトも違わない | PASS | 0.60.0 の buildStitchPrompt（PRM-PRES-STC-001@1.3.0）と 15 本を突き合わせて一致 |
 | C10b | 代表的な最大入力（outline 6,000 字・見出し 10 件・brief 上限付近・節いっぱい）で <content> が縮まない | PASS | outline 6,000 字のまま（3 案） |
-| F1 | （所見・合否外）知識の数字の書き方を写した文が検査で空になる | FINDING | 8/10 句が空（digit）。範囲「80-128px」・単位なしの行間「1.8」・「30-40」が該当 |
+| F1 | （所見・合否外）知識の数字の書き方を写した文が検査で空になる | FINDING | 0/10 句が空（）。範囲「80-128px」・単位なしの行間「1.8」・「30-40」が該当 |
 | F2 | （所見・合否外）求人でない題材が recruiting-* の業種の節を選ぶ | FINDING | S2: recruiting-clinic（患者向けの医院の節が無く、「医院」の語で recruiting-clinic が当たる） |
 | C12 | 段階 1・2 のスクリプトはフラグなしで拒否して終わる（課金の実行はしていない） | PASS | stage1.mjs・stage2.mjs とも exit≠0・「user OK」を表示 |
 
@@ -37,16 +37,16 @@
 
 ## (b) ART-001 の大きさ（1 字 = 1 トークンの最悪値の規則）
 
-artWorstCase(): 入力 19596 トークン・出力 2500・model claude-sonnet-5-5（task.ts は maxInputChars = 入力の値）
+artWorstCase(): 入力 19756 トークン・出力 2500・model claude-sonnet-5-5（task.ts は maxInputChars = 入力の値）
 
 | 題材 | system 字 | user 字 | 合計 | 上限までの余裕 | 参考の推定トークン [INFERENCE] | 備考 |
 |---|---|---|---|---|---|---|
-| S1 | 11159 | 700 | 11859 | 7737 | 3790 |  |
-| S2 | 10576 | 660 | 11236 | 8360 | 3607 |  |
-| S3 | 11163 | 631 | 11794 | 7802 | 3723 |  |
-| S4 | 10691 | 643 | 11334 | 8262 | 3618 |  |
-| S5 | 10698 | 600 | 11298 | 8298 | 3603 |  |
-| STRESS | 13637 | 3606 | 17243 | 2353 | 7248 | briefJson 3085 / siteJson 377 / knowledge 12000 |
+| S1 | 11319 | 700 | 12019 | 7737 | 3880 |  |
+| S2 | 10736 | 660 | 11396 | 8360 | 3696 |  |
+| S3 | 11323 | 631 | 11954 | 7802 | 3812 |  |
+| S4 | 10851 | 643 | 11494 | 8262 | 3707 |  |
+| S5 | 10858 | 600 | 11458 | 8298 | 3692 |  |
+| STRESS | 13797 | 3606 | 17403 | 2353 | 7338 | briefJson 3085 / siteJson 377 / knowledge 12000 |
 
 参考の推定 = ASCII 4 字で 1・それ以外 1 字で 1。実際の `input_tokens` ÷ 字数は段階 1 で測る（§9 L10）。
 
@@ -85,14 +85,14 @@ artWorstCase(): 入力 19596 トークン・出力 2500・model claude-sonnet-5-
 
 | 根拠の節 | 写した文（合成） | 検査 |
 |---|---|---|
-| principles#japanese-type | body line-height 1.7-1.9, headings 1.3-1.5 | digit |
-| principles#japanese-type | body line-height 1.8 | digit |
-| principles#japanese-type | line length 30-40 full-width characters | digit |
-| principles#spacing | section padding 80-128px desktop, 48-72px mobile | digit |
-| principles#spacing | 8px spacing scale (8/16/24/32/48/64/96/128) | digit |
-| principles#type-scale | hero heading 40-64px desktop, 28-36px mobile | digit |
-| principles#type-scale | body 15-16px | digit |
-| roles#resemble | ratio 1.2 or 1.25; hero 40-48px desktop | digit |
+| principles#japanese-type | body line-height 1.7-1.9, headings 1.3-1.5 | 通る |
+| principles#japanese-type | body line-height 1.8 | 通る |
+| principles#japanese-type | line length 30-40 full-width characters | 通る |
+| principles#spacing | section padding 80-128px desktop, 48-72px mobile | 通る |
+| principles#spacing | 8px spacing scale (8/16/24/32/48/64/96/128) | 通る |
+| principles#type-scale | hero heading 40-64px desktop, 28-36px mobile | 通る |
+| principles#type-scale | body 15-16px | 通る |
+| roles#resemble | ratio 1.2 or 1.25; hero 40-48px desktop | 通る |
 | principles#spacing | section padding 80px to 128px desktop | 通る |
 | principles#type-scale | body 16px with 1.5 line height | 通る |
 

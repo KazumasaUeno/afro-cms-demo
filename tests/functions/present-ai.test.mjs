@@ -936,7 +936,7 @@ test('T-B-4: Mood 行は固定の 4 文だけ（brief の文字・LLM の文字�
 // ---------------------------------------------------------------------------
 const { ART_SCHEMA, PRESENT_CLAUDE_CONFIG } = req(join(libDir, 'present/claude.js'));
 const {
-  ART_SYSTEM, buildArtSystem, buildArtMessage, siteSummaryForArt, validateArtDirection, artTextReason, artSiteIsEmpty, stitchArtLines, STC_ART_HEADER, briefForArt,
+  ART_SYSTEM, buildArtSystem, buildArtMessage, siteSummaryForArt, validateArtDirection, artTextReason, artNormalizeDash, artSiteIsEmpty, stitchArtLines, STC_ART_HEADER, briefForArt,
 } = req(join(libDir, 'present/prompts.js'));
 const { createMockClaude } = req(join(libDir, 'present/mock.js'));
 const { MOCK_ART_VARIANTS } = req(join(libDir, 'present/fixtures/mockData.js'));
@@ -1022,6 +1022,33 @@ test('T-P-2c (0.61.0 レビュー SE-M1・L2〜L4): Latin 拡張・語幹・割�
   // SE-L4: TLD を列挙しないドメインの形
   for (const s of ['Visit acme.studio today', 'see shop.tokyo', 'mail desk at brand.agency']) assert.equal(artTextReason(s), 'contact', s);
   for (const s of ['Soft corners, e.g rounded cards', 'Scale 1.25 between levels', 'Gaps of 1.5rem and 0.5em', 'Calm. Airy. Open.']) assert.equal(artTextReason(s), null, s);
+});
+
+test('T-P-2e (stage0 F1): 知識の範囲の書き方（80-128px・line-height 1.7-1.9・30-40 characters・spacing scale）は残る／電話・郵便・年・長い列は空', () => {
+  const knowledgePhrases = [
+    'body line-height 1.7-1.9, headings 1.3-1.5',
+    'body line-height 1.8',
+    'line length 30-40 full-width characters',
+    'section padding 80-128px desktop, 48-72px mobile',
+    '8px spacing scale (8/16/24/32/48/64/96/128)',
+    'hero heading 40-64px desktop, 28-36px mobile',
+    'body 15-16px',
+    'ratio 1.2 or 1.25; hero 40-48px desktop',
+    'section padding 80px to 128px desktop',
+    'body 16px with 1.5 line height',
+  ];
+  for (const s of knowledgePhrases) assert.equal(artTextReason(s), null, s);
+  for (const s of ['Gaps 48px-72px', 'Gap 1.5-2rem', 'Measure 30-40 characters per line', '1.8 line height for body']) assert.equal(artTextReason(s), null, s);
+  const blank = [
+    'Call 090-1234-5678', 'Tel 03-1234-5678', 'Since 1985', '1985', '0901234px 5678px', 'Zip 123-4567',
+    '090-1234-5678px', '03-1234-5678px wide', 'line-height 090-1234-5678', 'ratio 03-1234-5678', 'line-height 1.2-3.4-5.6',
+    'spacing scale (090/1234/5678)', 'spacing scale (3/5/7)', 'spacing scale (64/32/16)', 'padding 128-80px', '1-2-3px gaps',
+    '123-4567 characters', 'body 1.8 and 1.9', 'Founded 2001-2024', 'Open 9-18', '1234-5678',
+  ];
+  for (const s of blank) assert.equal(artTextReason(s), 'digit', s);
+  // en dash は検査の前に - へそろえる（artTextReason そのものは ASCII だけ）
+  assert.equal(artNormalizeDash('80–128px'), '80-128px');
+  assert.equal(artTextReason('80–128px'), 'non-latin');
 });
 
 test('T-P-2d (codex・SE-M1 e2e): validateArtDirection → stitchArtLines → buildStitchPrompt の最終文字列に ı/ï/Ŕ の注入が残らない', () => {
