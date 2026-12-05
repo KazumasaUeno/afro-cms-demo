@@ -35,7 +35,7 @@ export const DESIGN_KNOWLEDGE: readonly KnowledgeFile[] = [
   },
   {
     "id": "industries",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "scope": "industry",
     "priority": 60,
     "sendableTo": [
@@ -85,15 +85,40 @@ export const DESIGN_KNOWLEDGE: readonly KnowledgeFile[] = [
         "key": "recruiting-clinic",
         "heading": "Recruiting - clinic and medical",
         "keywords": [
-          "クリニック",
-          "医院",
-          "病院",
-          "歯科",
-          "看護",
-          "医療",
-          "診療"
+          "看護師",
+          "看護助手",
+          "歯科衛生士",
+          "歯科助手",
+          "医療事務",
+          "受付スタッフ",
+          "理学療法士",
+          "作業療法士",
+          "薬剤師",
+          "臨床検査技師",
+          "医療職",
+          "院内見学"
         ],
         "body": "- Audience: nurses, receptionists, therapists; patients also see the site. Values clarity and cleanliness.\n- Mood: clean, precise, reassuring. Persona fit: natural, luxe for aesthetic or dental clinics.\n- Color: white base, blue, teal or brand color, much whitespace; one warm accent against coldness.\n- Imagery: real interior, equipment in use, staff in uniform.\n- Avoid: Generic stock doctors, blue gradient waves, medical claims or outcome figures (regulated; use placeholders)."
+      },
+      {
+        "key": "clinic-patient",
+        "heading": "Clinic - patient-facing",
+        "keywords": [
+          "診療",
+          "診療時間",
+          "患者",
+          "受診",
+          "外来",
+          "初診",
+          "休診",
+          "医院",
+          "クリニック",
+          "内科",
+          "歯科",
+          "皮膚科",
+          "小児科"
+        ],
+        "body": "- Audience: patients and families, often unwell or worried, on mobile; need hours, access, booking.\n- Mood: calm, clean, reassuring. Persona fit: natural; luxe for aesthetic or dental.\n- Color: light base, one calm brand color, one warm accent; readable body 16-18px.\n- Imagery: real reception, rooms and staff; no gore or anxious faces.\n- Do: Hours table with closed days, booking or phone CTA, access, first-visit steps, departments, doctor intro near the top.\n- Avoid: Recruiting-style hero, medical claims, outcome figures or before-after (regulated), stock doctors."
       },
       {
         "key": "restaurant-cafe",

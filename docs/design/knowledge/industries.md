@@ -1,8 +1,8 @@
 ---
 id: industries
-version: 0.2.0
+version: 0.3.0
 scope: industry
-applies_to: [recruiting-page, recruiting-childcare, recruiting-care, recruiting-clinic, restaurant-cafe, hotel-luxury, it-btob, local-retail]
+applies_to: [recruiting-page, recruiting-childcare, recruiting-care, recruiting-clinic, clinic-patient, restaurant-cafe, hotel-luxury, it-btob, local-retail]
 source: "AFRO compiled 2026-12-05"
 token_estimate: 3600
 priority: 60
@@ -34,12 +34,21 @@ priority: 60
 - Avoid: Pity-oriented imagery, staged smiles, cold clinical white.
 
 ## Recruiting - clinic and medical
-<!-- key: recruiting-clinic | keywords: クリニック, 医院, 病院, 歯科, 看護, 医療, 診療 -->
+<!-- key: recruiting-clinic | keywords: 看護師, 看護助手, 歯科衛生士, 歯科助手, 医療事務, 受付スタッフ, 理学療法士, 作業療法士, 薬剤師, 臨床検査技師, 医療職, 院内見学 -->
 - Audience: nurses, receptionists, therapists; patients also see the site. Values clarity and cleanliness.
 - Mood: clean, precise, reassuring. Persona fit: natural, luxe for aesthetic or dental clinics.
 - Color: white base, blue, teal or brand color, much whitespace; one warm accent against coldness.
 - Imagery: real interior, equipment in use, staff in uniform.
 - Avoid: Generic stock doctors, blue gradient waves, medical claims or outcome figures (regulated; use placeholders).
+
+## Clinic - patient-facing
+<!-- key: clinic-patient | keywords: 診療, 診療時間, 患者, 受診, 外来, 初診, 休診, 医院, クリニック, 内科, 歯科, 皮膚科, 小児科 -->
+- Audience: patients and families, often unwell or worried, on mobile; need hours, access, booking.
+- Mood: calm, clean, reassuring. Persona fit: natural; luxe for aesthetic or dental.
+- Color: light base, one calm brand color, one warm accent; readable body 16-18px.
+- Imagery: real reception, rooms and staff; no gore or anxious faces.
+- Do: Hours table with closed days, booking or phone CTA, access, first-visit steps, departments, doctor intro near the top.
+- Avoid: Recruiting-style hero, medical claims, outcome figures or before-after (regulated), stock doctors.
 
 ## Restaurant and cafe
 <!-- key: restaurant-cafe | keywords: 飲食, レストラン, カフェ, 食堂, 居酒屋, ランチ, 料理 -->

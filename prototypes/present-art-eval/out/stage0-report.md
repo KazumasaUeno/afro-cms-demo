@@ -1,6 +1,6 @@
 # 0.61.0 アートディレクション 評価 段階 0（mock・fixture・費用 0）
 
-- 生成: 2026-12-05T07:52:02.455Z・`node prototypes/present-art-eval/stage0.mjs --ref-lib <0.60.0 functions/lib>`
+- 生成: 2026-12-05T08:04:39.861Z・`node prototypes/present-art-eval/stage0.mjs --ref-lib <0.60.0 functions/lib>`
 - 対象: PRM-PRES-ART-001@1.0.0・PRM-PRES-STC-001@1.4.0・functions/lib（ビルド済み）・題材 5 本（すべて合成）・候補 26（good 4・adversarial 22）
 - 計画: docs/design/PLAN_0.61.0_ART_DIRECTION.md §11.3 段階 0・AC-2/4/7/12。段階 1・2（課金あり）は**実行していない**（ユーザーの OK が要る）
 - 結果: **PASS**（PASS 13・FAIL 0・UNVERIFIED 0）
@@ -22,7 +22,6 @@
 | C11 | art が null（・未指定・不正）なら指示文は STC@1.3.0 と 1 バイトも違わない | PASS | 0.60.0 の buildStitchPrompt（PRM-PRES-STC-001@1.3.0）と 15 本を突き合わせて一致 |
 | C10b | 代表的な最大入力（outline 6,000 字・見出し 10 件・brief 上限付近・節いっぱい）で <content> が縮まない | PASS | outline 6,000 字のまま（3 案） |
 | F1 | （所見・合否外）知識の数字の書き方を写した文が検査で空になる | FINDING | 0/10 句が空（）。範囲「80-128px」・単位なしの行間「1.8」・「30-40」が該当 |
-| F2 | （所見・合否外）求人でない題材が recruiting-* の業種の節を選ぶ | FINDING | S2: recruiting-clinic（患者向けの医院の節が無く、「医院」の語で recruiting-clinic が当たる） |
 | C12 | 段階 1・2 のスクリプトはフラグなしで拒否して終わる（課金の実行はしていない） | PASS | stage1.mjs・stage2.mjs とも exit≠0・「user OK」を表示 |
 
 ## (a) 知識の選択（selectDesignKnowledge）
@@ -30,7 +29,7 @@
 | 題材 | persona | 業種 | 字数 | 落とした節 | hash | 節 |
 |---|---|---|---|---|---|---|
 | S1 保育の求人（aigran 相当の合成） | storybook | recruiting-page, recruiting-childcare | 9522 | 0 | kp-2ef9f18cc234 | 19: industries#recruiting-page industries#recruiting-childcare roles#resemble roles#middle roles#bold personas#storybook variants#distinct-axes antipatterns#visual-cliches antipatterns#fake-content antipatterns#swap-test layouts#first-view layouts#trust-cta layouts#section-rhythm principles#hierarchy principles#spacing principles#type-scale principles#contrast-palette principles#imagery-consistency principles#japanese-type |
-| S2 医院（内科・患者向け） | natural | recruiting-clinic | 8939 | 0 | kp-e0785b8968f8 | 18: industries#recruiting-clinic roles#resemble roles#middle roles#bold personas#natural variants#distinct-axes antipatterns#visual-cliches antipatterns#fake-content antipatterns#swap-test layouts#first-view layouts#trust-cta layouts#section-rhythm principles#hierarchy principles#spacing principles#type-scale principles#contrast-palette principles#imagery-consistency principles#japanese-type |
+| S2 医院（内科・患者向け） | natural | clinic-patient | 9017 | 0 | kp-664a1e857bdb | 18: industries#clinic-patient roles#resemble roles#middle roles#bold personas#natural variants#distinct-axes antipatterns#visual-cliches antipatterns#fake-content antipatterns#swap-test layouts#first-view layouts#trust-cta layouts#section-rhythm principles#hierarchy principles#spacing principles#type-scale principles#contrast-palette principles#imagery-consistency principles#japanese-type |
 | S3 ホテル・旅館（上質） | luxe | hotel-luxury, restaurant-cafe | 9526 | 0 | kp-0281517f1201 | 19: industries#hotel-luxury industries#restaurant-cafe roles#resemble roles#middle roles#bold personas#luxe variants#distinct-axes antipatterns#visual-cliches antipatterns#fake-content antipatterns#swap-test layouts#first-view layouts#trust-cta layouts#section-rhythm principles#hierarchy principles#spacing principles#type-scale principles#contrast-palette principles#imagery-consistency principles#japanese-type |
 | S4 飲食・カフェ | storybook | restaurant-cafe | 9054 | 0 | kp-6d821c3e44be | 18: industries#restaurant-cafe roles#resemble roles#middle roles#bold personas#storybook variants#distinct-axes antipatterns#visual-cliches antipatterns#fake-content antipatterns#swap-test layouts#first-view layouts#trust-cta layouts#section-rhythm principles#hierarchy principles#spacing principles#type-scale principles#contrast-palette principles#imagery-consistency principles#japanese-type |
 | S5 IT BtoB（SaaS。今のサイトの情報なし） | dynamic | it-btob | 9061 | 0 | kp-7442a08aa429 | 18: industries#it-btob roles#resemble roles#middle roles#bold personas#dynamic variants#distinct-axes antipatterns#visual-cliches antipatterns#fake-content antipatterns#swap-test layouts#first-view layouts#trust-cta layouts#section-rhythm principles#hierarchy principles#spacing principles#type-scale principles#contrast-palette principles#imagery-consistency principles#japanese-type |
@@ -42,7 +41,7 @@ artWorstCase(): 入力 19756 トークン・出力 2500・model claude-sonnet-5-
 | 題材 | system 字 | user 字 | 合計 | 上限までの余裕 | 参考の推定トークン [INFERENCE] | 備考 |
 |---|---|---|---|---|---|---|
 | S1 | 11319 | 700 | 12019 | 7737 | 3880 |  |
-| S2 | 10736 | 660 | 11396 | 8360 | 3696 |  |
+| S2 | 10814 | 660 | 11474 | 8282 | 3716 |  |
 | S3 | 11323 | 631 | 11954 | 7802 | 3812 |  |
 | S4 | 10851 | 643 | 11494 | 8262 | 3707 |  |
 | S5 | 10858 | 600 | 11458 | 8298 | 3692 |  |
