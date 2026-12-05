@@ -191,6 +191,9 @@ export const PRESENT_ERROR_CODES = [
   'brief-failed',
   'stitch-failed',
   'check-failed',
+  // 0.61.0 アートディレクション（run を失敗にしない。ログと予約の閉じ方だけに使い、画面には出ない）
+  'art-failed',
+  'art-too-large',
   'ai-timeout',
   'lease-expired',
   'unavailable',
@@ -224,6 +227,8 @@ export const PRESENT_ERROR_MESSAGES: Record<PresentErrorCode, string> = {
   'brief-failed': '要件の整理に失敗しました。もう一度お試しください',
   'stitch-failed': 'デザイン案を作れませんでした。もう一度お試しください',
   'check-failed': 'AIチェックができませんでした（デザイン案はそのまま見られます）',
+  'art-failed': 'デザインの方向づけができませんでした（デザイン案はそのまま作れます）',
+  'art-too-large': 'デザインの方向づけの入力が大きすぎました（デザイン案はそのまま作れます）',
   'ai-timeout': 'AIの応答に時間がかかりすぎました。もう一度お試しください',
   'lease-expired': '処理が止まったため中断しました。もう一度お試しください',
   unavailable: '一時的に混み合っています。しばらく待ってからもう一度お試しください',
@@ -494,6 +499,11 @@ export interface PresentRunDoc {
    * bg は入れ物（#container 等）の背景 → body の背景の順。@media print / prefers-color-scheme の中の色は数えない（PLAN_0.59.0 §5.2）。読む側は必ず isPresentSiteStyle を通す
    */
   siteStyle?: PresentSiteStyle | null;
+  /**
+   * 0.61.0: 3 案分のアートディレクション（brief の段で 1 回だけ作る。retry('variants') は呼び直さずこれを使う）。
+   * 0.61.0 より前の run には無い（undefined）。失敗・フラグ off は null。読む側は必ず isPresentArtDirection を通す
+   */
+  artDirection?: PresentArtDirection | null;
 }
 
 export interface PresentVariantDoc {
@@ -778,6 +788,127 @@ export function presentMascotPick(images: readonly PresentBeforeImage[] | null |
 }
 
 // ---------------------------------------------------------------------------
+// 0.61.0 アートディレクション（docs/design/PLAN_0.61.0_ART_DIRECTION.md §5.1）。brief の後に Claude を 1 回呼び、3 案分の指示を run に保存する。
+// 失敗・形違い・フラグ off は null（= 0.60.0 の経路）。画面には出さない
+// ---------------------------------------------------------------------------
+
+/** first view の型（layouts.md first-view の 4 型 ＋ 今のまま） */
+export const PRESENT_HERO_PATTERNS = ['keep-current', 'full-bleed-photo', 'split', 'editorial-type', 'mosaic'] as const;
+export type PresentHeroPattern = (typeof PRESENT_HERO_PATTERNS)[number];
+
+/** 文字の大きさの比（principles.md type-scale） */
+export const PRESENT_TYPE_SCALES = ['1.2', '1.25', '1.333', '1.5'] as const;
+export type PresentTypeScale = (typeof PRESENT_TYPE_SCALES)[number];
+
+/** 送る量・出力の字数・時間・保存の大きさの上限（K・P・T が共有する） */
+export const PRESENT_ART_LIMITS = {
+  /** 知識パックの合計（text.length。1 字 = 1 トークンで最悪値を数える） */
+  knowledgeChars: 12_000,
+  /** briefForPrompt の JSON */
+  briefJsonChars: 4_000,
+  /** siteSummaryForArt の JSON */
+  siteJsonChars: 1_500,
+  maxTokens: 2_500,
+  timeoutMs: 60_000,
+  /** brief 成功後・ディレクションの段の前に leaseUntil を now + この値へ */
+  leaseRenewMs: 90_000,
+  concept: 120,
+  typography: 120,
+  colorUse: 160,
+  imagery: 160,
+  sectionRhythm: 200,
+  avoidItems: 3,
+  avoidChars: 60,
+  refsItems: 6,
+  refChars: 60,
+  /** STC-001@1.4.0 の Art direction 節 */
+  stitchBlockChars: 1_200,
+  /** run.artDirection を JSON にしたときのバイト数 */
+  savedBytes: 6_144,
+} as const;
+
+/** 1 案分のディレクション（英語。ルール層で検査・補正済み。空にされた項目は ''） */
+export interface PresentArtVariant {
+  concept: string;
+  hero: PresentHeroPattern;
+  typeScale: PresentTypeScale;
+  typography: string;
+  colorUse: string;
+  imagery: string;
+  sectionRhythm: string;
+  avoid: string[];
+  /** 根拠の知識の `[id#key]`（評価用。Stitch へは送らない） */
+  refs: string[];
+}
+
+/** run.artDirection（≤ PRESENT_ART_LIMITS.savedBytes）。古い run には無い */
+export interface PresentArtDirection {
+  variants: [PresentArtVariant, PresentArtVariant, PresentArtVariant];
+  /** PRM-PRES-ART-001@x.y.z */
+  promptVersion: string;
+  pack: {
+    /** 選ばれた `id@version` の一覧 */
+    ids: string[];
+    /** `kp-` ＋ sha256 の先頭 12 桁 */
+    hash: string;
+    droppedSections: number;
+    /** 選ばれた業種の key（0〜2） */
+    industries: string[];
+  };
+  persona: PresentPersona;
+  /** ルール層で空にした項目の数 */
+  blanked: number;
+}
+
+const ART_VARIANT_KEYS = ['concept', 'hero', 'typeScale', 'typography', 'colorUse', 'imagery', 'sectionRhythm', 'avoid', 'refs'] as const;
+const ART_DIRECTION_KEYS = ['variants', 'promptVersion', 'pack', 'persona', 'blanked'] as const;
+const ART_PACK_KEYS = ['ids', 'hash', 'droppedSections', 'industries'] as const;
+const ART_PACK_HASH_RE = /^kp-[0-9a-f]{12}$/;
+/** pack の一覧の件数の上限（形の検査だけ。選び方の上限ではない） */
+const ART_PACK_IDS_MAX = 64;
+const ART_PACK_ID_CHARS = 80;
+
+const hasExactKeys = (o: Record<string, unknown>, keys: readonly string[]): boolean => {
+  const own = Object.keys(o);
+  return own.length === keys.length && keys.every((k) => Object.prototype.hasOwnProperty.call(o, k));
+};
+const isShortText = (v: unknown, max: number): v is string => typeof v === 'string' && v.length <= max;
+const isTextList = (v: unknown, maxItems: number, maxChars: number): v is string[] =>
+  Array.isArray(v) && v.length <= maxItems && v.every((s) => isShortText(s, maxChars));
+
+function isPresentArtVariant(v: unknown): v is PresentArtVariant {
+  if (!isPlainObject(v) || !hasExactKeys(v, ART_VARIANT_KEYS)) return false;
+  const L = PRESENT_ART_LIMITS;
+  return (
+    isShortText(v.concept, L.concept) && v.concept.trim().length > 0 &&
+    (PRESENT_HERO_PATTERNS as readonly unknown[]).includes(v.hero) &&
+    (PRESENT_TYPE_SCALES as readonly unknown[]).includes(v.typeScale) &&
+    isShortText(v.typography, L.typography) &&
+    isShortText(v.colorUse, L.colorUse) &&
+    isShortText(v.imagery, L.imagery) &&
+    isShortText(v.sectionRhythm, L.sectionRhythm) &&
+    isTextList(v.avoid, L.avoidItems, L.avoidChars) &&
+    isTextList(v.refs, L.refsItems, L.refChars)
+  );
+}
+
+/** run.artDirection の検査（形が違えば呼ぶ側は null 扱い＝0.60.0 の経路。大きさ ≤ savedBytes は保存する側が見る） */
+export function isPresentArtDirection(v: unknown): v is PresentArtDirection {
+  if (!isPlainObject(v) || !hasExactKeys(v, ART_DIRECTION_KEYS)) return false;
+  if (!Array.isArray(v.variants) || v.variants.length !== PRESENT_VARIANT_COUNT || !v.variants.every(isPresentArtVariant)) return false;
+  if (!(typeof v.promptVersion === 'string' && v.promptVersion.length > 0 && v.promptVersion.length <= 64)) return false;
+  if (!isPresentPersona(v.persona) || !isNonNegInt(v.blanked)) return false;
+  const pack = v.pack;
+  if (!isPlainObject(pack) || !hasExactKeys(pack, ART_PACK_KEYS)) return false;
+  return (
+    isTextList(pack.ids, ART_PACK_IDS_MAX, ART_PACK_ID_CHARS) &&
+    typeof pack.hash === 'string' && ART_PACK_HASH_RE.test(pack.hash) &&
+    isNonNegInt(pack.droppedSections) &&
+    isTextList(pack.industries, 2, ART_PACK_ID_CHARS)
+  );
+}
+
+// ---------------------------------------------------------------------------
 // callable の入出力（§3・§8 U5）。エラーは HttpsError の details に { code: PresentErrorCode, cost? }
 // ---------------------------------------------------------------------------
 
@@ -867,7 +998,7 @@ export function presentTaskKey(p: PresentTaskPayload): string {
 }
 
 /** 1 つのタスクの中の AI 呼び出しの名前（予約の callKey = タスク鍵 + 呼び出し名。同じ鍵の予約は使い回す） */
-export type PresentCallName = 'claude-analyze' | 'claude-brief' | 'claude-check' | `stitch-${number}`;
+export type PresentCallName = 'claude-analyze' | 'claude-brief' | 'claude-check' | 'claude-art' | `stitch-${number}`;
 /** Firestore の文書 ID に使えるよう ':' を '_' にする */
 export const presentCallKey = (taskKey: string, call: PresentCallName): string => `${taskKey}:${call}`.replace(/:/g, '_');
 

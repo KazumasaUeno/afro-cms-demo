@@ -16,7 +16,10 @@ import {
   isPresentAfterDataUrl, isPresentBeforeImages, presentUsableImageIds, presentImageSummary,
   PRESENT_VARIANT_ROLES, presentVariantRole, presentMotionLevel, PRESENT_FONT_KINDS, PRESENT_SITE_STYLE_HEX_RE, PRESENT_SITE_STYLE_LIMITS, isPresentSiteStyle,
   PRESENT_PERSONAS, isPresentPersona, PRESENT_PERSONA_KEYWORDS, choosePresentPersona, PRESENT_PERSONA_PACK, PRESENT_AFTER_PACK_KEYS, presentAfterPackKey, presentMascotPick,
+  PRESENT_HERO_PATTERNS, PRESENT_TYPE_SCALES, PRESENT_ART_LIMITS, isPresentArtDirection,
 } from '../../src/shared/ai/presentContract.ts';
+import { MOCK_ART_VARIANTS } from '../../functions/src/present/fixtures/mockData.ts';
+import { detectIndustries, selectDesignKnowledge } from '../../functions/src/present/designKnowledge.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -378,4 +381,101 @@ test('T-U0-4（r1 F4）: 合成の S1 brief（あたたかい・保育の求人�
   const r = choosePresentPersona(s1);
   assert.notEqual(r.persona, 'dynamic');
   assert.equal(r.persona, 'storybook');
+});
+
+// ---------------------------------------------------------------------------
+// 0.61.0 U0 アートディレクションの契約（PLAN_0.61.0_ART_DIRECTION.md §5.1・T-U0-1）
+// ---------------------------------------------------------------------------
+
+/** 保存される形の手本（MOCK_ART_VARIANTS ＋ メタ） */
+function artDir(over = {}) {
+  return {
+    variants: MOCK_ART_VARIANTS.map((v) => ({ ...v, avoid: [...v.avoid], refs: [...v.refs] })),
+    promptVersion: 'PRM-PRES-ART-001@1.0.0',
+    pack: { ids: ['principles@0.2.0', 'roles@0.2.0'], hash: 'kp-0123456789ab', droppedSections: 0, industries: ['recruiting-childcare'] },
+    persona: 'storybook',
+    blanked: 0,
+    ...over,
+  };
+}
+
+test('T-U0-1a: 列挙と上限の値 = plan §5.1', () => {
+  assert.deepEqual([...PRESENT_HERO_PATTERNS], ['keep-current', 'full-bleed-photo', 'split', 'editorial-type', 'mosaic']);
+  assert.deepEqual([...PRESENT_TYPE_SCALES], ['1.2', '1.25', '1.333', '1.5']);
+  assert.deepEqual({ ...PRESENT_ART_LIMITS }, {
+    knowledgeChars: 12_000, briefJsonChars: 4_000, siteJsonChars: 1_500, maxTokens: 2_500, timeoutMs: 60_000, leaseRenewMs: 90_000,
+    concept: 120, typography: 120, colorUse: 160, imagery: 160, sectionRhythm: 200, avoidItems: 3, avoidChars: 60, refsItems: 6, refChars: 60,
+    stitchBlockChars: 1_200, savedBytes: 6_144,
+  });
+  // 予約の閉じ方とログに使う失敗コードは文言つき（画面には出ない）
+  for (const c of ['art-failed', 'art-too-large']) assert.ok(PRESENT_ERROR_CODES.includes(c), c);
+  assert.equal(presentCallKey('present:r:brief:1', 'claude-art'), 'present_r_brief_1_claude-art');
+});
+
+test('T-U0-1b: isPresentArtDirection は正しい形だけ true（MOCK_ART_VARIANTS が手本として通る）', () => {
+  assert.equal(isPresentArtDirection(artDir()), true);
+  // 空にされた項目（''・[]）は正しい形
+  const blanked = artDir({ blanked: 3 });
+  blanked.variants[1] = { ...blanked.variants[1], typography: '', colorUse: '', avoid: [], refs: [] };
+  assert.equal(isPresentArtDirection(blanked), true);
+  // 保存の大きさの上限に収まる
+  assert.ok(new TextEncoder().encode(JSON.stringify(artDir())).length <= PRESENT_ART_LIMITS.savedBytes);
+});
+
+test('T-U0-1c: isPresentArtDirection は形違い・件数・列挙外・字数超え・null を false（= 0.60.0 の経路）', () => {
+  const bad = [];
+  bad.push(null, undefined, 'x', [], {});
+  bad.push(artDir({ variants: artDir().variants.slice(0, 2) }));
+  const withVariant = (i, patch) => { const d = artDir(); d.variants[i] = { ...d.variants[i], ...patch }; return d; };
+  bad.push(withVariant(0, { hero: 'carousel' }));
+  bad.push(withVariant(1, { typeScale: '1.618' }));
+  bad.push(withVariant(1, { typeScale: 1.25 }));
+  bad.push(withVariant(2, { concept: '' }));
+  bad.push(withVariant(2, { concept: '   ' }));
+  bad.push(withVariant(0, { concept: 'a'.repeat(PRESENT_ART_LIMITS.concept + 1) }));
+  bad.push(withVariant(0, { typography: 'a'.repeat(PRESENT_ART_LIMITS.typography + 1) }));
+  bad.push(withVariant(0, { colorUse: 'a'.repeat(PRESENT_ART_LIMITS.colorUse + 1) }));
+  bad.push(withVariant(0, { imagery: 'a'.repeat(PRESENT_ART_LIMITS.imagery + 1) }));
+  bad.push(withVariant(0, { sectionRhythm: 'a'.repeat(PRESENT_ART_LIMITS.sectionRhythm + 1) }));
+  bad.push(withVariant(0, { avoid: ['a', 'b', 'c', 'd'] }));
+  bad.push(withVariant(0, { avoid: ['a'.repeat(PRESENT_ART_LIMITS.avoidChars + 1)] }));
+  bad.push(withVariant(0, { refs: Array.from({ length: PRESENT_ART_LIMITS.refsItems + 1 }, (_, i) => `r#${i}`) }));
+  bad.push(withVariant(0, { refs: [1] }));
+  bad.push(withVariant(0, { extra: 'x' }));
+  const { imagery: _drop, ...missing } = artDir().variants[0];
+  bad.push(artDir({ variants: [missing, ...artDir().variants.slice(1)] }));
+  bad.push(artDir({ persona: 'cool' }));
+  bad.push(artDir({ blanked: -1 }));
+  bad.push(artDir({ blanked: 1.5 }));
+  bad.push(artDir({ promptVersion: '' }));
+  bad.push(artDir({ pack: { ...artDir().pack, hash: 'kp-XYZ' } }));
+  bad.push(artDir({ pack: { ...artDir().pack, industries: ['a', 'b', 'c'] } }));
+  bad.push(artDir({ pack: { ...artDir().pack, droppedSections: -1 } }));
+  bad.push(artDir({ pack: { ids: [], hash: 'kp-0123456789ab', droppedSections: 0 } }));
+  bad.push({ ...artDir(), extra: 1 });
+  for (const [i, v] of bad.entries()) assert.equal(isPresentArtDirection(v), false, `bad[${i}]`);
+});
+
+test('T-U0-1d: MOCK_ART_VARIANTS は役割の規則の手本（案1 keep-current・hero は互いに違う・typeScale の範囲・英語だけ）', () => {
+  assert.equal(MOCK_ART_VARIANTS.length, 3);
+  assert.equal(MOCK_ART_VARIANTS[0].hero, 'keep-current');
+  assert.equal(new Set(MOCK_ART_VARIANTS.map((v) => v.hero)).size, 3);
+  const scale = MOCK_ART_VARIANTS.map((v) => Number(v.typeScale));
+  assert.ok(scale[0] <= 1.25 && scale[1] <= 1.333 && scale[2] >= 1.333, String(scale));
+  for (const v of MOCK_ART_VARIANTS) {
+    for (const t of [v.concept, v.typography, v.colorUse, v.imagery, v.sectionRhythm, ...v.avoid]) {
+      assert.doesNotMatch(t, /[぀-ヿ一-鿿＀-￯]/, t);
+      assert.doesNotMatch(t, /["'`“”‘’「」<>#]|https?:|www\./, t);
+    }
+  }
+  // 案1・案2 は書体の固有名（大文字で始まる語）を typography に書かない（U4）
+  for (const i of [0, 1]) assert.doesNotMatch(MOCK_ART_VARIANTS[i].typography, /\b[A-Z]/, MOCK_ART_VARIANTS[i].typography);
+});
+
+test('T-U0-1e: designKnowledge の stub は署名だけ（本体は Unit K）', () => {
+  assert.equal(typeof detectIndustries, 'function');
+  assert.equal(typeof selectDesignKnowledge, 'function');
+  // 既定引数（files = DESIGN_KNOWLEDGE）を除いた必須の引数の数
+  assert.equal(detectIndustries.length, 1);
+  assert.equal(selectDesignKnowledge.length, 2);
 });

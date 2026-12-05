@@ -48,6 +48,7 @@ export const PRESENT_PROMPT_VERSIONS = {
   brief: 'PRM-PRES-BRF-001@1.1.0',
   check: 'PRM-PRES-CHK-001@1.0.0',
   stitch: 'PRM-PRES-STC-001@1.3.0',
+  art: 'PRM-PRES-ART-001@1.0.0',
 } as const;
 
 /** 入力の文字の上限（§5 の最悪値の計算と同じ数。ここを超える入力は送らない） */
