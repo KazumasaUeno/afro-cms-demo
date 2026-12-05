@@ -1,65 +1,78 @@
 ---
 id: industries
-version: 0.1.0
+version: 0.2.0
 scope: industry
-applies_to: [recruiting-childcare, recruiting-care, recruiting-clinic, restaurant-cafe, hotel-luxury, it-btob, local-retail]
+applies_to: [recruiting-page, recruiting-childcare, recruiting-care, recruiting-clinic, restaurant-cafe, hotel-luxury, it-btob, local-retail]
 source: "AFRO compiled 2026-12-05"
-token_estimate: 1300
+token_estimate: 3600
+priority: 60
 ---
-# 業種別の傾向（読み手・雰囲気・色・写真・避けること）
+# 業種別の傾向（傾向であって規則ではない。今のサイトと brief が優先）
 
-General: these are tendencies, not rules. The current site and brief override them.
+## Recruiting page structure
+<!-- key: recruiting-page | keywords: 採用, 求人, 応募, 募集, リクルート, エントリー -->
+- Do: Default order: hero (who we want + appeal + 応募する CTA + real staff photo), why us (2-4 concrete reasons), job list, conditions, staff voice, a day, selection flow, FAQ, entry CTA band.
+- Do: Jobs as rows (title, employment type, location, salary placeholder, tags such as 未経験可); conditions as a table; selection flow as 3-5 steps.
+- Avoid: Salary or conditions behind clicks; slogans before facts.
 
-## Recruiting - nursery / childcare (保育・幼稚園)
+## Recruiting - nursery and childcare
+<!-- key: recruiting-childcare | keywords: 保育, 幼稚園, こども園, 学童, 児童 -->
 - Audience: nursery teachers and students, often on mobile in the evening; anxious about workload and atmosphere.
 - Mood: warm, safe, cheerful but trustworthy. Persona fit: storybook, natural.
-- Color: soft warm base (cream, light peach, pale green/blue) + one clear accent; avoid neon and too many pastels at once.
-- Type: rounded gothic headings, plain gothic body.
-- Imagery: real staff with children (faces of children blurred/turned or permission-safe), hands, play scenes, bright daylight.
+- Color: soft warm base + one clear accent. Type: rounded gothic headings, plain gothic body.
+- Imagery: real staff with children (faces turned or permission-safe), hands, play scenes, daylight.
 - Do: Show workload facts (staff ratio, overtime, holidays) and staff voices early.
-- Avoid: Childish clip-art everywhere, crayon fonts for body text, rainbow palettes that hurt readability.
+- Avoid: Clip-art everywhere, crayon fonts for body, rainbow palettes.
 
-## Recruiting - care / welfare (介護・福祉)
+## Recruiting - care and welfare
+<!-- key: recruiting-care | keywords: 介護, 福祉, 老人ホーム, デイサービス, ヘルパー, 障がい -->
 - Audience: experienced and career-change workers, wide age range; values stability and respect.
 - Mood: calm, respectful, grounded. Persona fit: natural.
-- Color: muted greens, warm neutrals, soft navy accents. Large readable text (body 16-17px).
-- Imagery: staff and residents in natural interaction, team scenes; avoid staged smiles.
-- Do: Career path, qualifications support, shift examples. Avoid: pity-oriented imagery, cold clinical white.
+- Color: muted greens, warm neutrals, soft navy accents. Type: larger readable body.
+- Imagery: staff and residents in natural interaction, team scenes.
+- Do: Career path, qualification support, shift examples.
+- Avoid: Pity-oriented imagery, staged smiles, cold clinical white.
 
-## Recruiting - clinic / medical (クリニック・医療)
-- Audience: nurses, receptionists, therapists; also patients see the site. Values clarity and cleanliness.
-- Mood: clean, precise, reassuring. Persona fit: natural, luxe (for aesthetic/dental clinics).
-- Color: white base, blue/teal or brand color, plenty of whitespace; one warm accent to avoid coldness.
-- Imagery: real interior, equipment in use, staff in uniform. Avoid: generic stock doctors, blue gradient waves.
-- Avoid: Medical claims or outcome numbers (regulated; use placeholders).
+## Recruiting - clinic and medical
+<!-- key: recruiting-clinic | keywords: クリニック, 医院, 病院, 歯科, 看護, 医療, 診療 -->
+- Audience: nurses, receptionists, therapists; patients also see the site. Values clarity and cleanliness.
+- Mood: clean, precise, reassuring. Persona fit: natural, luxe for aesthetic or dental clinics.
+- Color: white base, blue, teal or brand color, much whitespace; one warm accent against coldness.
+- Imagery: real interior, equipment in use, staff in uniform.
+- Avoid: Generic stock doctors, blue gradient waves, medical claims or outcome figures (regulated; use placeholders).
 
-## Restaurant / cafe
+## Restaurant and cafe
+<!-- key: restaurant-cafe | keywords: 飲食, レストラン, カフェ, 食堂, 居酒屋, ランチ, 料理 -->
 - Audience: locals and visitors on mobile, deciding quickly (menu, price, hours, access, reservation).
 - Mood: appetite and atmosphere first. Persona fit: natural (cafe), dynamic (casual), luxe (fine dining).
 - Color: taken from the food and interior (wood, coffee browns, greens); dark themes suit bars and dinner.
-- Imagery: large, close, well-lit food photos; interior and people for atmosphere; consistent warm grading.
-- Do: Menu with prices, hours, map, reservation/phone CTA within one scroll on mobile.
+- Imagery: large, close, well-lit food photos; interior and people; one warm grading.
+- Do: Menu with prices, hours, map, reservation or phone CTA within one mobile scroll.
 - Avoid: PDF-only menus, tiny thumbnails, text over food photos.
 
-## Hotel / ryokan / luxury
+## Hotel, ryokan and luxury
+<!-- key: hotel-luxury | keywords: ホテル, 旅館, 宿泊, 高級, ラグジュアリー, スパ -->
 - Audience: travelers comparing options; expects calm and quality signals.
 - Mood: refined, spacious, quiet. Persona fit: luxe.
-- Color: restrained (off-white, charcoal, deep green/navy) + one metallic-like or earthy accent used sparingly.
-- Type: Mincho / serif headings, wide letter-spacing on short labels, large margins.
+- Color: off-white, charcoal, deep green or navy + one earthy accent used sparingly.
+- Type: Mincho headings, wide letter-spacing on short labels, large margins.
 - Imagery: full-bleed landscapes and rooms, slow details (textures, light). Few, large images.
-- Do: Booking CTA always reachable. Avoid: clutter, many badges, loud discounts, bright saturated colors.
+- Do: Booking CTA always reachable. Avoid: clutter, badges, loud discounts, saturated colors.
 
-## IT / BtoB / SaaS
-- Audience: decision makers and staff researching on desktop; need clear value, proof, and next step.
-- Mood: clear, confident, structured. Persona fit: dynamic (startups), natural/luxe (consulting).
-- Color: one strong brand color, neutral grays tinted to it; dark sections for contrast.
-- Imagery: real product UI screenshots, diagrams, team photos. Avoid: abstract 3D blobs, handshake stock.
-- Do: Problem -> solution -> how it works -> cases -> pricing/contact. Use tables for comparisons.
-- Avoid: Buzzword headlines, purple-blue gradients, invented customer logos or metrics.
+## IT, BtoB and SaaS
+<!-- key: it-btob | keywords: SaaS, BtoB, B2B, ソフトウェア, クラウド, DX, 法人向け -->
+- Audience: decision makers researching on desktop; need clear value, proof and next step.
+- Mood: clear, confident, structured. Persona fit: dynamic (startups), natural or luxe (consulting).
+- Color: one strong brand color, grays tinted to it; dark sections for contrast.
+- Imagery: real product UI, diagrams, team photos.
+- Do: Problem, solution, how it works, cases, pricing or contact. Tables for comparisons.
+- Avoid: Buzzword headlines, purple-blue gradients, abstract 3D blobs, handshake stock, invented logos or metrics.
 
-## Local retail / shop (地域の店舗)
-- Audience: neighbors, repeat visitors, mobile; need what/where/when.
-- Mood: friendly, local, honest. Persona fit: natural, storybook, dynamic (sales events).
-- Color: from the shop sign/products; one accent for news/sale.
+## Local retail and shop
+<!-- key: local-retail | keywords: 店舗, ショップ, 小売, 商店, 雑貨, 花屋, パン屋 -->
+- Audience: neighbors and repeat visitors on mobile; need what, where, when.
+- Mood: friendly, local, honest. Persona fit: natural, storybook, dynamic for sale events.
+- Color: from the shop sign and products; one accent for news or sale.
 - Imagery: storefront, owner, products in context, the neighborhood.
-- Do: News/sale, products, access, hours, SNS links near the top. Avoid: over-designed corporate look that hides the personality.
+- Do: News, products, access, hours and SNS links near the top.
+- Avoid: An over-designed corporate look that hides the personality.
