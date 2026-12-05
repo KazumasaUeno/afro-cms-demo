@@ -148,7 +148,7 @@ test(`色の種類は ${5000} まで: 上限の後に初めて出た色は数え
   const fill = Array.from({ length: 4999 }, (_, i) => `.f${i}{border-color:#${(0x808000 + i).toString(16).toUpperCase()}}`).join('');
   // 4999 + 先頭の 1 色 = 5000 種類。後ろの header / nav は上限の後
   const css = 'a{color:#c2410c}' + fill + 'header{color:#1a5fb4}'.repeat(200) + 'nav{color:#c2410c}'.repeat(100);
-  const r = extractSiteStyleWithStatus({ html: '', cssTexts: [css] });
+  const r = extractSiteStyleWithStatus({ html: '', cssTexts: [css], now: () => 0 }); // 色の上限を見るテスト。締め切りは止めた時計で外す（並行テストの負荷で partial になっていた。TODO 12-05）
   assert.equal(r.status, 'ok');
   assert.ok(r.style === null || isPresentSiteStyle(r.style));
   assert.equal(r.style.primary, '#C2410C', '上限の前に数えた色は重みを足し続ける');

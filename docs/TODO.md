@@ -167,4 +167,4 @@
 - [ ] 0.58.0 の後（12-08 の後）: After の CSS 背景画像・アイコン（Material Symbols は今は隠す）・Web フォントを今のサイトのものに寄せるか
 - [DECISION ユーザー 2026-12-01] AI の「読む量と回数の上限」は外す（アフロ社内で AI を回すため）: 本文 12,000 文字・リンク 50 件・「1 ページだけ」をやめてサイト全体を読めるようにする／案件・利用者ごとの回数制限（functions/src/ai/limits.ts の日 5・月 20・利用者 10・全体 200）も外す。**費用の上限（1 回 1,000 円・月 10,000 円・Stitch 月 300 回）と、壊れないための上限（AI の読み込み上限・時間・メモリ・2MB・SSRF）は残す**（超える分は分割して読ませる）。未着手。サイト全体の読み込みは新機能のため L 規模で計画から
 
-- [ ] (12-05) tests/functions/present-site-style.test.mjs:147 「色の種類は 5000 まで」が CPU 負荷の高いとき（並行テスト）に締め切り到達で status=partial になり落ちる。単独実行は pass。締め切りをテストから注入できるようにする（siteStyle.ts:486）
+- [x] (12-05 済: 止めた時計を渡す fix/sitestyle-deadline-test) tests/functions/present-site-style.test.mjs:147 「色の種類は 5000 まで」が CPU 負荷の高いとき（並行テスト）に締め切り到達で status=partial になり落ちる。単独実行は pass。締め切りをテストから注入できるようにする（siteStyle.ts:486）
