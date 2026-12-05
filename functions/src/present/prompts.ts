@@ -494,36 +494,53 @@ const ART_ALLOWED_NUM_RE =
 
 /** 範囲の数字（0.61.0 stage0 F1: 知識の「80-128px」「line-height 1.7-1.9」「30-40 characters」を写しても空にしない）。
  * 電話・郵便番号の形（090-1234-5678・03-1234-5678・123-4567・3 組以上の数字）は通さない: 前後に「-数字」が続く範囲は外し、小さい方 → 大きい方の順だけ許す */
-/** 単位つきの範囲（80-128px・48px-72px・1.5-2rem。各 4 桁まで） */
+/** 単位つきの範囲（80-128px・48px-72px・1.5-2rem。各 4 桁まで）。% の範囲は通さない（98-100% satisfaction・50-80% off＝実績・割引の主張。SE delta）。
+ * 先頭の数字の直前に通貨記号・数字・- を許さない（$10-20%・¥1000-2000px） */
 const ART_UNIT_RANGE_RE =
-  /(?<![\d.-])(\d{1,4}(?:\.\d{1,3})?)(?:px|rem|em|%|vw|vh)?-(\d{1,4}(?:\.\d{1,3})?)(?:px|rem|em|%|vw|vh)(?![A-Za-z0-9]|-\d)/g;
+  /(?<![\d.\-$¥€£])(\d{1,4}(?:\.\d{1,3})?)(?:px|rem|em|vw|vh)?-(\d{1,4}(?:\.\d{1,3})?)(?:px|rem|em|vw|vh)(?![A-Za-z0-9]|-\d)/g;
 /** 字数・段の範囲（30-40 characters・30-40 full-width characters。各 3 桁まで） */
 const ART_CHARS_RANGE_RE = /(?<![\d.-])(\d{1,3})-(\d{1,3})(?=\s+(?:(?:full|half)-width\s+)?(?:characters|chars|columns|cols)\b)/gi;
-/** 単位なしの比（1.8・1.7-1.9。整数部 1 桁）。直前 40 字か直後 16 字に行間・比・スケールの語があるときだけ */
+/** 単位なしの比（1.8・1.7-1.9。整数部 1 桁）。小数点を含み、どの値も 3 以下（行間・比の幅）で、直前 16 字か直後 16 字に行間・比・スケールの語が
+ * あるか、直前に通した値から 16 字以内（`line-height 1.7-1.9, headings 1.3-1.5`）のときだけ。1 項目に 2 個まで（3 個以上は項目ごと digit。SE delta:
+ * `rating scale 1-5 stars`・`ratio 3.5-4.9 rating`・`line-height 0-9 1-2 3-4` のような評価・列を通さない） */
 const ART_BARE_DECIMAL_RE = /(?<![\d.-])(\d(?:\.\d{1,2})?)(?:-(\d(?:\.\d{1,2})?))?(?![\d.]*\d|-\d|:)/g;
 const ART_RATIO_WORD_RE = /\b(?:line[- ]?heights?|leading|ratios?|scales?)\b/i;
-/** スペーシングの段（spacing scale (8/16/24/32)。3〜12 個・各 256 以下の偶数・昇順・先頭 0 なし。直前が scale / steps のときだけ） */
+/** スペーシングの段（spacing scale (8/16/24/32)。3〜12 個・各 256 以下の偶数・昇順・先頭 0 なし・最初の値は 8 以下（SE delta）。直前が scale / steps のときだけ） */
 const ART_SCALE_LIST_RE = /\b(scales?|steps?)(\s*(?:of\s*)?\(?)((?:[1-9]\d{0,2}\/){2,11}[1-9]\d{0,2})(?![\d/-])/gi;
 
 const artAscending = (a: string, b: string): boolean => Number(a) < Number(b);
+const ART_BARE_WINDOW = 16;
+const ART_BARE_MAX = 2;
+const ART_BARE_MAX_VALUE = 3;
 
 /** 許可した数字の形を取り除いた残り（ここに数字が残れば digit） */
 function artStripAllowedNumbers(s: string): string {
-  return s
+  let bareCount = 0;
+  let bareLastEnd = -1;
+  let bareTooMany = false;
+  const out = s
     .replace(ART_SCALE_LIST_RE, (m, kw: string, sep: string, list: string) => {
       const n = list.split('/').map(Number);
-      const ok = n.every((x, i) => x <= 256 && x % 2 === 0 && (i === 0 || x > n[i - 1]));
+      const ok = n[0] <= 8 && n.every((x, i) => x <= 256 && x % 2 === 0 && (i === 0 || x > n[i - 1]));
       return ok ? `${kw}${sep}` : m;
     })
     .replace(ART_UNIT_RANGE_RE, (m, a: string, b: string) => (artAscending(a, b) ? ' ' : m))
     .replace(ART_CHARS_RANGE_RE, (m, a: string, b: string) => (artAscending(a, b) ? ' ' : m))
     .replace(ART_BARE_DECIMAL_RE, (m, a: string, b: string | undefined, off: number, all: string) => {
-      if (b === undefined && !a.includes('.')) return m;
+      if (!m.includes('.')) return m;
+      if ([a, b].some((v) => v !== undefined && Number(v) > ART_BARE_MAX_VALUE)) return m;
       if (b !== undefined && !artAscending(a, b)) return m;
-      const ctx = all.slice(Math.max(0, off - 40), off) + ' ' + all.slice(off + m.length, off + m.length + 16);
-      return ART_RATIO_WORD_RE.test(ctx) ? ' ' : m;
+      const ctx = all.slice(Math.max(0, off - ART_BARE_WINDOW), off) + ' ' + all.slice(off + m.length, off + m.length + ART_BARE_WINDOW);
+      const chained = bareLastEnd >= 0 && off - bareLastEnd <= ART_BARE_WINDOW;
+      if (!ART_RATIO_WORD_RE.test(ctx) && !chained) return m;
+      bareCount += 1;
+      if (bareCount > ART_BARE_MAX) bareTooMany = true;
+      bareLastEnd = off + m.length;
+      return ' '.repeat(m.length);
     })
     .replace(ART_ALLOWED_NUM_RE, '');
+  // 3 個以上の単位なしの比は項目ごと digit（元の文字列を返す＝数字が残る）
+  return bareTooMany ? s : out;
 }
 
 /** 範囲の en dash（–）を ASCII の - にそろえる（検査の前。ASCII だけの規則は変えない） */

@@ -1044,6 +1044,9 @@ test('T-P-2e (stage0 F1): 知識の範囲の書き方（80-128px・line-height 1
     '090-1234-5678px', '03-1234-5678px wide', 'line-height 090-1234-5678', 'ratio 03-1234-5678', 'line-height 1.2-3.4-5.6',
     'spacing scale (090/1234/5678)', 'spacing scale (3/5/7)', 'spacing scale (64/32/16)', 'padding 128-80px', '1-2-3px gaps',
     '123-4567 characters', 'body 1.8 and 1.9', 'Founded 2001-2024', 'Open 9-18', '1234-5678',
+    // SE delta（0.61.0）: % の範囲・通貨・評価の段・3 を超える比・小数点の無い列・最初が大きい段・3 個以上の比
+    '98-100% satisfaction', '50-80% off sale', '$10-20%', 'rating scale 1-5 stars', 'ratio 3.5-4.9 rating',
+    'scale 0-9 0-1 2-3', 'line-height 0-9 1-2 3-4 5-6 7-8', 'spacing scale (16/32/64)', 'line-height 1.5, 1.6, 1.7',
   ];
   for (const s of blank) assert.equal(artTextReason(s), 'digit', s);
   // en dash は検査の前に - へそろえる（artTextReason そのものは ASCII だけ）

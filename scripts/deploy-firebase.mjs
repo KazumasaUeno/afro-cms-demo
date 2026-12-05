@@ -18,6 +18,7 @@
 //   gcloud が無い・失敗したら止める（PRESENT_LIVE_PLAN §4・§8 U5・NC-1・NC-3）
 // - hosting: VITE_FEATURE_AI_DESIGN も同じ（明示・build-meta.json の aiDesignFlag と一致。LIVE_DESIGN_IMPL_PLAN U-F2）
 // - functions: 送る前に functions をビルドし、test:functions（エミュレータ。1 件以上・失敗 0）を通す。Blaze でなければ firebase CLI が失敗する（課金の変更はユーザーが Console で行う）
+// - functions: 送る前に knowledge:check（docs の知識と functions に焼き込む知識の一致）を通す。通らなければ止める（0.61.0 Acceptance C3）
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import Module, { createRequire } from 'node:module';
@@ -547,6 +548,13 @@ function checkRulesBeforeDeploy() {
   if (t.status !== 0 || !c.tests || c.fail !== 0 || c.pass !== c.tests) throw new Error('test:rules が通りません（件数 0 件・失敗あり・終了コード 0 以外）');
 }
 
+/** デザインの知識（docs → functions/src に焼き込む生成物）が最新か。終了コード 0 以外・起動できないは止める（fail-closed。0.61.0 Acceptance C3） */
+export function checkKnowledgeBeforeDeploy(run = () => spawnSync(process.execPath, [join(root, 'scripts', 'gen-design-knowledge.mjs'), '--check'], { cwd: root, stdio: 'inherit' })) {
+  const r = run();
+  if (!r || r.error || r.status !== 0) throw new Error('knowledge:check が通りません（知識の生成物を作り直してから functions を出す）');
+  console.log('[deploy] knowledge:check ok');
+}
+
 /** Functions を送る前の確認（ビルド → エミュレータのテスト。どれか 1 つでも通らなければ送らない） */
 function checkFunctionsBeforeDeploy() {
   // test-functions.mjs が functions/ をビルドしてから試す（lib/ はこのビルドのものが送られる）
@@ -576,6 +584,7 @@ function main() {
     // ビルド前は src だけで早く止め（lib はまだ古い）、ビルドとテストの後に lib まで確かめる（Q-10）
     checkAiLegalClearance(project, { purgeWiring: false });
     const presentMode = checkPresentGuard(project);
+    checkKnowledgeBeforeDeploy();
     checkFunctionsBeforeDeploy();
     checkAiLegalClearance(project);
     const envOf = (key) => readFunctionsEnvValue(key, project) || '(未設定)';
