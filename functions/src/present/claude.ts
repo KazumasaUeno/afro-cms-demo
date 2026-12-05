@@ -11,50 +11,64 @@ import { DEFAULT_AI_CONFIG } from '../ai/generateDraft';
 import type { AiLogger } from '../ai/log';
 import { costMicroUsd, PRICED_MODELS } from '../ai/pricing';
 import {
+  PRESENT_ART_LIMITS,
+  PRESENT_HERO_PATTERNS,
   PRESENT_QUESTIONS,
+  PRESENT_TYPE_SCALES,
   PRESENT_TEXT_LIMITS,
   type PresentAnswers,
+  type PresentArtVariant,
   type PresentBrief,
   type PresentCheck,
   type PresentOutline,
 } from '../ai/shared/presentContract';
 import { numbersIn, toHalfDigits } from '../ai/shared/numbersIn';
-import type { ClaudeAdapter, ClaudeResult } from './ports';
+import type { ClaudeAdapter, ClaudeResult, PresentArtInput } from './ports';
 import {
   ANALYZE_SYSTEM,
+  ART_SYSTEM,
   BRIEF_SYSTEM,
   CHECK_SYSTEM,
   PRESENT_PROMPT_CAPS,
   answersForPrompt,
+  briefForArt,
   briefForPrompt,
+  buildArtMessage,
+  buildArtSystem,
   buildAnalyzeMessage,
   buildBriefMessage,
   buildCheckMessage,
   cleanText,
   dataJson,
   outlineForPrompt,
+  siteSummaryForArt,
   systemTokensOf,
+  validateArtDirection,
 } from './prompts';
 
-export type PresentClaudeCall = 'analyze' | 'brief' | 'check';
+export { validateArtDirection } from './prompts';
+
+export type PresentClaudeCall = 'analyze' | 'brief' | 'check' | 'art';
 
 /** [PENDING 評価] モデル・effort は既存の既定（Sonnet 5.5・effort low）。max_tokens は §5 の最悪値の前提 */
 export const PRESENT_CLAUDE_CONFIG = {
   model: DEFAULT_AI_CONFIG.model,
   effort: 'low' as const,
-  maxTokens: { analyze: 2_000, brief: 4_000, check: 1_500 } satisfies Record<PresentClaudeCall, number>,
+  maxTokens: { analyze: 2_000, brief: 4_000, check: 1_500, art: PRESENT_ART_LIMITS.maxTokens } satisfies Record<PresentClaudeCall, number>,
   /** 1 回の締め切り（lease: analyze 120 s / brief 180 s / variant 420 s の内側。variant は Stitch 300 s + check） */
-  timeoutMs: { analyze: 90_000, brief: 150_000, check: 60_000 } satisfies Record<PresentClaudeCall, number>,
+  timeoutMs: { analyze: 90_000, brief: 150_000, check: 60_000, art: PRESENT_ART_LIMITS.timeoutMs } satisfies Record<PresentClaudeCall, number>,
 };
 
-/** 入力の上限文字（§5: analyze 12,000 / brief 12,000 + 3,000 / check 4,000 + 4,000） */
+/** 入力の上限文字（§5: analyze 12,000 / brief 12,000 + 3,000 / check 4,000 + 4,000 / art 知識 12,000 + brief 4,000 + サイト 1,500） */
 const INPUT_CAP_CHARS: Record<PresentClaudeCall, number> = {
   analyze: PRESENT_PROMPT_CAPS.outlineJsonChars,
   brief: PRESENT_PROMPT_CAPS.outlineJsonChars + PRESENT_PROMPT_CAPS.answersJsonChars,
   check: PRESENT_PROMPT_CAPS.briefJsonChars + PRESENT_PROMPT_CAPS.visibleChars,
+  art: PRESENT_ART_LIMITS.knowledgeChars + PRESENT_ART_LIMITS.briefJsonChars + PRESENT_ART_LIMITS.siteJsonChars,
 };
-const SYSTEMS: Record<PresentClaudeCall, string> = { analyze: ANALYZE_SYSTEM, brief: BRIEF_SYSTEM, check: CHECK_SYSTEM };
-const FAIL_CODE = { analyze: 'analyze-failed', brief: 'brief-failed', check: 'check-failed' } as const;
+/** art の system は ART_SYSTEM（規則）＋ <design_knowledge>（呼び出しごと。buildArtSystem）。ここは規則の部分（最悪値の計算に使う） */
+const SYSTEMS: Record<PresentClaudeCall, string> = { analyze: ANALYZE_SYSTEM, brief: BRIEF_SYSTEM, check: CHECK_SYSTEM, art: ART_SYSTEM };
+const FAIL_CODE = { analyze: 'analyze-failed', brief: 'brief-failed', check: 'check-failed', art: 'art-failed' } as const satisfies Record<PresentClaudeCall, string>;
 
 // ---------------------------------------------------------------------------
 // 構造化出力の Schema（additionalProperties:false・全項目 required。長さ・件数はルール層で切る＝sitemapSchema と同じ考え）
@@ -80,6 +94,25 @@ export const BRIEF_SCHEMA: Record<string, unknown> = obj({
   directions: strArr,
 });
 export const CHECK_SCHEMA: Record<string, unknown> = obj({ reflects: { type: 'string', enum: ['ok', 'partial'] }, concerns: strArr, unknownFacts: strArr });
+/** PRM-PRES-ART-001: 3 案ちょうど（長さ・文字種・数字・役割の補正はルール層 validateArtDirection） */
+export const ART_SCHEMA: Record<string, unknown> = obj({
+  variants: {
+    type: 'array',
+    minItems: 3,
+    maxItems: 3,
+    items: obj({
+      concept: str,
+      hero: { type: 'string', enum: [...PRESENT_HERO_PATTERNS] },
+      typeScale: { type: 'string', enum: [...PRESENT_TYPE_SCALES] },
+      typography: str,
+      colorUse: str,
+      imagery: str,
+      sectionRhythm: str,
+      avoid: strArr,
+      refs: strArr,
+    }),
+  },
+});
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -252,12 +285,12 @@ export interface ClaudeAdapterDeps {
 }
 
 /** 送る要求（ツール・fallbacks を持たない。未知のモデルは throw＝設定の誤り＝送っていない） */
-export function buildPresentRequest(call: PresentClaudeCall, userMessage: string, schema: Record<string, unknown>): Anthropic.MessageStreamParams {
+export function buildPresentRequest(call: PresentClaudeCall, userMessage: string, schema: Record<string, unknown>, system: string = SYSTEMS[call]): Anthropic.MessageStreamParams {
   if (!PRICED_MODELS.includes(PRESENT_CLAUDE_CONFIG.model)) throw new Error('unknown model');
   return {
     model: PRESENT_CLAUDE_CONFIG.model,
     max_tokens: PRESENT_CLAUDE_CONFIG.maxTokens[call],
-    system: [{ type: 'text', text: SYSTEMS[call], cache_control: { type: 'ephemeral' } }],
+    system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
     messages: [{ role: 'user', content: userMessage }],
     thinking: { type: 'adaptive' },
     output_config: { effort: PRESENT_CLAUDE_CONFIG.effort, format: { type: 'json_schema', schema } },
@@ -266,12 +299,27 @@ export function buildPresentRequest(call: PresentClaudeCall, userMessage: string
 
 class TimeoutSignal extends Error {}
 
+/** 予約の最悪値（入力 = 上限文字 + system の最悪トークン。art の system は規則 ＋ 知識だが、知識は INPUT_CAP_CHARS.art に含める） */
+function worstCaseOf(call: PresentClaudeCall): { inputTokens: number; outputTokens: number; model: string } {
+  return {
+    inputTokens: INPUT_CAP_CHARS[call] + systemTokensOf(SYSTEMS[call]),
+    outputTokens: PRESENT_CLAUDE_CONFIG.maxTokens[call],
+    model: PRESENT_CLAUDE_CONFIG.model,
+  };
+}
+
 export function createClaudeAdapter(deps: ClaudeAdapterDeps): ClaudeAdapter {
   const now = deps.now ?? Date.now;
   let client: PresentClaudeClient | null = deps.client ?? null;
   const getClient = (): PresentClaudeClient => (client ??= createPresentAnthropicClient({ apiKey: deps.apiKey ?? '' }));
 
-  async function run<T>(call: PresentClaudeCall, userMessage: string, schema: Record<string, unknown>, validate: (raw: unknown) => T | null): Promise<ClaudeResult<T>> {
+  async function run<T>(
+    call: PresentClaudeCall,
+    userMessage: string,
+    schema: Record<string, unknown>,
+    validate: (raw: unknown) => T | null,
+    system?: string,
+  ): Promise<ClaudeResult<T>> {
     const started = now();
     const failed = (code: (typeof FAIL_CODE)[PresentClaudeCall] | 'ai-timeout', sent: boolean, httpStatus: number | null): ClaudeResult<T> => {
       const r = { ok: false as const, code, sent, httpStatus, durationMs: now() - started };
@@ -281,7 +329,7 @@ export function createClaudeAdapter(deps: ClaudeAdapterDeps): ClaudeAdapter {
     let params: Anthropic.MessageStreamParams;
     let c: PresentClaudeClient;
     try {
-      params = buildPresentRequest(call, userMessage, schema);
+      params = buildPresentRequest(call, userMessage, schema, system);
       c = getClient();
     } catch {
       return failed(FAIL_CODE[call], false, null);
@@ -342,12 +390,44 @@ export function createClaudeAdapter(deps: ClaudeAdapterDeps): ClaudeAdapter {
       }
       return run('check', buildCheckMessage(briefForPrompt(brief), vj), CHECK_SCHEMA, (raw) => validateCheck(raw, visible, knownText));
     },
+    async artDirection(input: PresentArtInput) {
+      const started = now();
+      let system: string;
+      let msg: string;
+      try {
+        system = buildArtSystem(input.knowledge);
+        msg = buildArtMessage(briefForArt(input.brief), siteSummaryForArt(input.site), input.persona);
+      } catch {
+        deps.logger?.warn('present claude failed', { call: 'art', code: 'art-failed', sent: false, httpStatus: null, durationMs: now() - started });
+        return { ok: false, code: 'art-failed', sent: false, httpStatus: null, durationMs: now() - started };
+      }
+      // 送る字数 ≤ 予約の入力の上限（r1 S7）。超えたら送らない（sent:false＝予約は release）
+      const max = typeof input.maxInputChars === 'number' && Number.isFinite(input.maxInputChars) ? input.maxInputChars : 0;
+      if (system.length + msg.length > max) {
+        deps.logger?.warn('present claude failed', { call: 'art', code: 'art-too-large', sent: false, httpStatus: null, durationMs: now() - started });
+        return { ok: false, code: 'art-too-large', sent: false, httpStatus: null, durationMs: now() - started };
+      }
+      const site = input.site ?? null;
+      const r = await run(
+        'art',
+        msg,
+        ART_SCHEMA,
+        (raw) => {
+          const v = validateArtDirection(raw, { site, knowledge: input.knowledge });
+          // 空にした数と理由の列挙だけ（値は出さない。AC-10・S8）
+          if (v && v.reasons.length) deps.logger?.info('present claude art rule', { call: 'art', blanked: v.blanked, reasons: [...new Set(v.reasons)].sort() });
+          return v;
+        },
+        system,
+      );
+      if (!r.ok) return r;
+      return { ...r, value: r.value.variants as PresentArtVariant[] };
+    },
+    artWorstCase() {
+      return worstCaseOf('art');
+    },
     worstCase(call) {
-      return {
-        inputTokens: INPUT_CAP_CHARS[call] + systemTokensOf(SYSTEMS[call]),
-        outputTokens: PRESENT_CLAUDE_CONFIG.maxTokens[call],
-        model: PRESENT_CLAUDE_CONFIG.model,
-      };
+      return worstCaseOf(call);
     },
   };
 }
