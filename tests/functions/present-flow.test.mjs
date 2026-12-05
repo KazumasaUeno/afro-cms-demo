@@ -146,6 +146,8 @@ test('上限: run の上限を超える予約は AI を呼ばずに failed（cap
 
 test('生成中の削除: 予約は最悪値で計上・月の reserved は 0・worker の書き込みは捨てる', async () => {
   const w = await world({ pricing: { stitchJpy: 50, stitchUnits: 1, claudeJpy: 10 } });
+  // 0.61.0: この test は削除と予約の数え方を見る。アートディレクションの段（mock に art があれば +10 円）は present-art-flow で見る
+  w.tdeps.art = { enabled: false };
   const s = await w.start();
   await w.drain();
   await w.submit(s.runId);

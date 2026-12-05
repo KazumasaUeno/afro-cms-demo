@@ -11,11 +11,13 @@
 import type { DocumentReference, Firestore, Timestamp, Transaction } from 'firebase-admin/firestore';
 import { errorCodeOf, type AiLogger } from '../ai/log';
 import {
+  PRESENT_ART_LIMITS,
   PRESENT_LEASE_MS,
   PRESENT_SIZE_LIMITS,
   PRESENT_TEXT_LIMITS,
   PRESENT_VARIANT_INDEXES,
   choosePresentPersona,
+  isPresentArtDirection,
   isPresentBeforeImages,
   isPresentSiteStyle,
   isPresentTaskPayload,
@@ -31,11 +33,14 @@ import {
   presentVariantTaskKey,
   sniffImageMime,
   type PresentAnswers,
+  type PresentArtDirection,
+  type PresentArtVariant,
   type PresentBeforeImage,
   type PresentBrief,
   type PresentCallName,
   type PresentErrorCode,
   type PresentOutline,
+  type PresentPersona,
   type PresentRunState,
   type PresentTaskPayload,
   type PresentVariantDoc,
@@ -44,7 +49,9 @@ import {
 } from '../ai/shared/presentContract';
 import { claudeWorstJpy, closeClaudeReservation, microUsdToJpy, stitchWorstJpyPerCall, type PresentCostParams, type PresentLedger } from './cost';
 import { buildAfterHtml, type AfterBuildOptions, type CompileCss, type TailwindConfigData } from './afterHtml';
-import type { ClaudeAdapter, ClaudeResult, PresentTaskQueue, StitchGenerator, StitchResult } from './ports';
+import type { AiUsage, ClaudeAdapter, ClaudeResult, PresentArtSite, PresentTaskQueue, StitchGenerator, StitchResult } from './ports';
+import { selectDesignKnowledge, type KnowledgeBriefInput, type KnowledgeSelection } from './designKnowledge';
+import { PRESENT_PROMPT_VERSIONS } from './prompts';
 
 // ---------------------------------------------------------------------------
 // 費用の単価（本物 = params + pricing.json、mock = 0。テストは円を注入する）
@@ -52,7 +59,7 @@ import type { ClaudeAdapter, ClaudeResult, PresentTaskQueue, StitchGenerator, St
 
 export interface PresentPricing {
   /** Claude 1 回の予約額（円） */
-  claudeWorstJpy(call: 'analyze' | 'brief' | 'check'): number;
+  claudeWorstJpy(call: ClaudeCall): number;
   /** Claude の実費（マイクロドル → 円） */
   claudeActualJpy(costMicroUsd: number): number;
   /** Stitch 1 回の呼び出しの予約額（円。実費が分からないので精算も同じ額） */
@@ -63,7 +70,12 @@ export interface PresentPricing {
 
 export function livePricing(claude: ClaudeAdapter, params: PresentCostParams): PresentPricing {
   return {
-    claudeWorstJpy: (call) => claudeWorstJpy(claude.worstCase(call), params),
+    claudeWorstJpy: (call) => {
+      if (call !== 'art') return claudeWorstJpy(claude.worstCase(call), params);
+      // 0.61.0: artWorstCase の無いアダプタには art の値段が無い（runBrief はその段に入らない。入ったら設定の誤り＝throw → 段は null）
+      if (!claude.artWorstCase) throw new Error('art-not-priced');
+      return claudeWorstJpy(claude.artWorstCase(), params);
+    },
     claudeActualJpy: (micro) => microUsdToJpy(micro, params),
     stitchJpyPerCall: () => stitchWorstJpyPerCall(params),
     stitchUnitsPerCall: () => 1,
@@ -98,7 +110,24 @@ export interface PresentTaskDeps {
   log: AiLogger;
   /** 'off' = 何もしない。null = 設定が不正・出口が無い（実行権を取った段を unavailable で失敗にする） */
   runtime: () => Promise<PresentRuntime | 'off' | null>;
+  /** 0.61.0: アートディレクションの段の差し替え口（テスト用。既定 = selectDesignKnowledge・PRESENT_ART_DIRECTION） */
+  art?: PresentArtDeps;
 }
+
+/**
+ * 0.61.0 アートディレクションの段（PLAN_0.61.0_ART_DIRECTION §5.4・AC-5・AC-9・§12）の切り替え。**読むのはこのファイルだけ**。
+ * false にすると: brief 段で呼ばない・予約しない・保存しない（null）、かつ variant 段は保存済みの artDirection があっても使わない（STC-001 は 1.3.0 と同じ文）
+ */
+export const PRESENT_ART_DIRECTION = true;
+
+export interface PresentArtDeps {
+  /** 知識パックの選び方（既定 selectDesignKnowledge。throw してよい＝段は null） */
+  select?: (brief: KnowledgeBriefInput, persona: PresentPersona) => KnowledgeSelection;
+  /** フラグの上書き（テスト用。既定 PRESENT_ART_DIRECTION） */
+  enabled?: boolean;
+}
+
+const artEnabled = (deps: Pick<PresentTaskDeps, 'art'>): boolean => deps.art?.enabled ?? PRESENT_ART_DIRECTION;
 
 // ---------------------------------------------------------------------------
 // 文書の読み方（Firestore の値を信じすぎない）
@@ -207,7 +236,8 @@ export async function enqueuePresentTask(tasks: PresentTaskQueue, payload: Prese
 // worker の本体
 // ---------------------------------------------------------------------------
 
-type ClaudeCall = 'analyze' | 'brief' | 'check';
+type ClaudeCall = 'analyze' | 'brief' | 'check' | 'art';
+const SAFE_FAIL_CODE = { analyze: 'analyze-failed', brief: 'brief-failed', check: 'check-failed', art: 'art-failed' } as const;
 
 /** outline を Stitch へ送る一部（≤ stitchOutlineChars。site.ts で redact 済み） */
 export function outlineText(o: PresentOutline | null): string {
@@ -227,7 +257,7 @@ async function safeClaude<T>(call: ClaudeCall, fn: () => Promise<ClaudeResult<T>
     return await fn();
   } catch {
     // 出口は投げない約束（ports.ts）。投げたら送信後の失敗として扱う（最悪値で計上。メッセージは捨てる）
-    return { ok: false, code: call === 'analyze' ? 'analyze-failed' : call === 'brief' ? 'brief-failed' : 'check-failed', sent: true, httpStatus: null, durationMs: Date.now() - started };
+    return { ok: false, code: SAFE_FAIL_CODE[call], sent: true, httpStatus: null, durationMs: Date.now() - started };
   }
 }
 
@@ -351,6 +381,24 @@ async function runBrief(p: Extract<PresentTaskPayload, { kind: 'brief' }>, taskK
     return;
   }
   const brief = r.value;
+  // 0.61.0: アートディレクションの段（失敗しても run は失敗にしない＝null で 0.60.0 の経路。AC-5）
+  let artDirection: PresentArtDirection | null = null;
+  if (artEnabled(deps) && rt.claude.artDirection && rt.claude.artWorstCase) {
+    // lease を now + 90 s に更新してから呼ぶ（r1 M4。brief の lease 180 s は変えない）。guard が通らなければ今と同じく何もしない
+    const renewed = await db.runTransaction(async (tx) => {
+      const run = (await tx.get(ref)).data() as RunData | undefined;
+      if (!guard(run)) return false;
+      tx.update(ref, { leaseUntil: deps.now() + PRESENT_ART_LIMITS.leaseRenewMs });
+      return true;
+    });
+    if (!renewed) {
+      deps.log.warn('present.task.dropped', { event: 'present.task', status: 'write-dropped', runId: p.runId, taskKey });
+      return;
+    }
+    const art = await runArtStage(deps, rt, p.runId, taskKey, brief, claimed);
+    if (art === 'drop') return;
+    artDirection = art;
+  }
   // 書く: brief・stage=variants・3 案（queued）。attempt は前の値 + 1（同じ鍵のタスク ID を作り直さない）
   const queued = await db.runTransaction(async (tx) => {
     const [runSnap, ...vSnaps] = await Promise.all([tx.get(ref), ...variantRefs(db, p.runId).map((v) => tx.get(v))]);
@@ -358,7 +406,7 @@ async function runBrief(p: Extract<PresentTaskPayload, { kind: 'brief' }>, taskK
     if (!guard(run)) return null;
     const now = deps.now();
     const attempts = vSnaps.map((s) => (s.exists ? num((s.data() as VariantData).attempt) + 1 : 0));
-    tx.update(ref, { brief, stage: 'variants', execToken: null, leaseUntil: null, errorCode: null });
+    tx.update(ref, { brief, artDirection, stage: 'variants', execToken: null, leaseUntil: null, errorCode: null });
     PRESENT_VARIANT_INDEXES.forEach((i, idx) => {
       const doc: PresentVariantDoc = {
         ...ownerFields(run), index: i, status: 'queued', attempt: attempts[idx], errorCode: null, execToken: null,
@@ -374,6 +422,100 @@ async function runBrief(p: Extract<PresentTaskPayload, { kind: 'brief' }>, taskK
   }
   for (const i of PRESENT_VARIANT_INDEXES) {
     await enqueueVariant(deps, { kind: 'variant', runId: p.runId, requestId: p.requestId, gen: p.gen, index: i, attempt: queued[i] });
+  }
+}
+
+// ---------- 0.61.0 アートディレクションの段（PLAN_0.61.0_ART_DIRECTION §5.4） ----------
+
+/** 文字の項目のうち空（ルール層が空にした・書かれなかった）のもの。ログには項目名の列挙と数だけ出す */
+const ART_TEXT_FIELDS = ['typography', 'colorUse', 'imagery', 'sectionRhythm'] as const;
+
+/** run から PresentArtSite（hex・URL・画像・outline の本文を持たない。AC-7）。形が違う値は無い扱い */
+export function presentArtSiteOf(run: RunData): PresentArtSite {
+  const style = isPresentSiteStyle(run.siteStyle) ? run.siteStyle : null;
+  const outline = (run.outline ?? null) as PresentOutline | null;
+  const headings = Array.isArray(outline?.headings) ? outline.headings.filter((h): h is string => typeof h === 'string') : [];
+  const beforeImages = isPresentBeforeImages(run.beforeImages) ? run.beforeImages : null;
+  return {
+    fontKind: style?.fontKind ?? null,
+    hasSiteColors: !!style && [style.bg, style.text, style.primary, style.accent].some((c) => c !== null),
+    headings,
+    images: beforeImages ? presentImageSummary(beforeImages) : null,
+  };
+}
+
+/**
+ * 段の全体を try で包む（r1 M5）。どこで throw しても null（run は失敗にしない）。予約の後で throw したら最悪値で計上（過小に数えない）。
+ * 'drop' = 予約が not-found / deleting / bad-state（今の callClaude の drop と同じ＝何も書かない）
+ * ログ present.ai.art は ok / code / 版 / パックの版 / 落とした節の数 / 業種の key / 空の項目の数と名前 / durationMs / トークン数だけ（AC-10。本文を出さない）
+ */
+async function runArtStage(
+  deps: PresentTaskDeps, rt: PresentRuntime, runId: string, taskKey: string, brief: PresentBrief, run: RunData,
+): Promise<PresentArtDirection | null | 'drop'> {
+  const started = deps.now();
+  const promptVersion = PRESENT_PROMPT_VERSIONS.art;
+  const base = { event: 'present.ai', call: 'art', runId, taskKey, promptVersion };
+  let stage = 'select';
+  let sel: KnowledgeSelection | null = null;
+  let callKey: string | null = null;
+  let closed = false;
+  const packFields = () => (sel ? { packHash: sel.hash, packIds: sel.ids.length, droppedSections: sel.droppedSections, industries: sel.industries } : {});
+  const failed = (code: string, extra: Record<string, unknown> = {}) => {
+    deps.log.warn('present.ai.art', { ...base, ok: false, code, stage, ...packFields(), ...extra, durationMs: deps.now() - started });
+    return null;
+  };
+  try {
+    const persona = choosePresentPersona(brief).persona;
+    sel = (deps.art?.select ?? selectDesignKnowledge)(brief, persona);
+    if (!sel || typeof sel.text !== 'string' || sel.text.length > PRESENT_ART_LIMITS.knowledgeChars) return failed('knowledge-invalid');
+    stage = 'site';
+    const site = presentArtSiteOf(run);
+    stage = 'size';
+    // 予約の入力の上限（1 字 = 1 トークンの最悪値と同じ数）。adapter は system + message がこれを超えたら送らない（art-too-large・sent:false。r1 S7）
+    const maxInputChars = rt.claude.artWorstCase!().inputTokens;
+    if (!Number.isInteger(maxInputChars) || maxInputChars <= 0) return failed('size-invalid');
+    const worstJpy = rt.pricing.claudeWorstJpy('art');
+    stage = 'reserve';
+    const res = await reserveFor(deps, runId, taskKey, 'claude-art', worstJpy, 0);
+    if (!res.ok) {
+      failed(res.code, { drop: res.drop });
+      return res.drop ? 'drop' : null;
+    }
+    callKey = res.callKey;
+    stage = 'call';
+    const r = await safeClaude('art', () => rt.claude.artDirection!({ brief, persona, site, knowledge: sel!.text, maxInputChars }));
+    stage = 'close';
+    await closeClaudeReservation(deps.ledger, { runId, callKey }, r, (micro) => rt.pricing.claudeActualJpy(micro));
+    closed = true;
+    if (!r.ok) return failed(r.code, { sent: r.sent, httpStatus: r.httpStatus });
+    stage = 'build';
+    const variants = r.value;
+    const blankedFields = Array.isArray(variants)
+      ? variants.flatMap((v, i) => ART_TEXT_FIELDS.filter((f) => typeof v?.[f] === 'string' && v[f].trim() === '').map((f) => `${i}.${f}`))
+      : [];
+    const usage: AiUsage = r.usage;
+    const dir = {
+      variants, promptVersion, persona, blanked: blankedFields.length,
+      pack: { ids: sel.ids, hash: sel.hash, droppedSections: sel.droppedSections, industries: sel.industries },
+    };
+    const tokens = { inputTokens: usage?.inputTokens ?? null, outputTokens: usage?.outputTokens ?? null };
+    if (!isPresentArtDirection(dir)) return failed('art-invalid', tokens);
+    const bytes = Buffer.byteLength(JSON.stringify(dir), 'utf8');
+    if (bytes > PRESENT_ART_LIMITS.savedBytes) return failed('art-too-big', { ...tokens, bytes });
+    deps.log.info('present.ai.art', {
+      ...base, ok: true, code: null, ...packFields(), blanked: dir.blanked, blankedFields, bytes, ...tokens, durationMs: deps.now() - started,
+    });
+    return dir;
+  } catch (e) {
+    // 予約の後・閉じる前に throw したら最悪値で計上（closeClaudeReservation の途中で投げても二重には数えない＝台帳は閉じた予約を動かさない）
+    if (callKey && !closed) {
+      try {
+        await deps.ledger.chargeWorst({ runId, callKey });
+      } catch (e2) {
+        deps.log.error('present.ai.art', { ...base, ok: false, code: 'charge-failed', stage, errorCode: errorCodeOf(e2) });
+      }
+    }
+    return failed('art-error', { errorCode: errorCodeOf(e) });
   }
 }
 
@@ -479,6 +621,9 @@ async function runVariant(p: Extract<PresentTaskPayload, { kind: 'variant' }>, t
   // 0.58.0: Before の画像の目録（形が違えば使わない）
   const beforeImages = isPresentBeforeImages(claimed.beforeImages) ? claimed.beforeImages : null;
 
+  const dir = isPresentArtDirection(claimed.artDirection) ? claimed.artDirection : null;
+  const art: PresentArtVariant | null = artEnabled(deps) ? dir?.variants[p.index] ?? null : null;
+
   // Stitch（呼ぶたびに先に 1 単位を予約。上限なら呼ばない）
   const reserved: string[] = [];
   let dropped = false;
@@ -490,6 +635,8 @@ async function runVariant(p: Extract<PresentTaskPayload, { kind: 'variant' }>, t
       siteStyle: isPresentSiteStyle(claimed.siteStyle) ? claimed.siteStyle : null,
       // 0.59.0: site.ts で redact 済みの見出し（prompts.ts が cleanText で 10 × 24 に切る）
       currentSections: Array.isArray(outline?.headings) ? outline.headings : [],
+      // 0.61.0: 保存済みのディレクション（形が違えば null）。フラグ false なら保存済みでも使わない（r1 H3・AC-9）
+      art,
     }, {
       reserveUnit: async (call) => {
         const r = await reserveFor(deps, p.runId, taskKey, `stitch-${call}`, rt.pricing.stitchJpyPerCall(), rt.pricing.stitchUnitsPerCall());
@@ -512,7 +659,7 @@ async function runVariant(p: Extract<PresentTaskPayload, { kind: 'variant' }>, t
     else if (wentOut) await deps.ledger.chargeWorst(key);
     else await deps.ledger.release(key);
   }
-  log.info('present.ai.stitch', { event: 'present.ai', call: 'stitch', runId: p.runId, taskKey, ok: st.ok, code: st.ok ? null : st.code, httpStatus: st.ok ? null : st.httpStatus, units: st.units, durationMs: st.durationMs });
+  log.info('present.ai.stitch', { event: 'present.ai', call: 'stitch', runId: p.runId, taskKey, ok: st.ok, code: st.ok ? null : st.code, httpStatus: st.ok ? null : st.httpStatus, units: st.units, art: art !== null, durationMs: st.durationMs });
   if (!st.ok) {
     if (!dropped && st.code !== 'deleting' && st.code !== 'not-found') await failVariant(st.code);
     return;
