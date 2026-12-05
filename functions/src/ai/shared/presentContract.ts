@@ -857,7 +857,7 @@ export interface PresentArtDirection {
     industries: string[];
   };
   persona: PresentPersona;
-  /** ルール層で空にした項目の数 */
+  /** 3 案の文字の項目 typography・colorUse・imagery・sectionRhythm のうち空のものの数（ルール層が空にした分と Claude が元から空で返した分の合計。concept・avoid は数えない。ルール層の空にした数そのものではない） */
   blanked: number;
 }
 

@@ -384,18 +384,17 @@ async function runBrief(p: Extract<PresentTaskPayload, { kind: 'brief' }>, taskK
   // 0.61.0: アートディレクションの段（失敗しても run は失敗にしない＝null で 0.60.0 の経路。AC-5）
   let artDirection: PresentArtDirection | null = null;
   if (artEnabled(deps) && rt.claude.artDirection && rt.claude.artWorstCase) {
-    // lease を max(今の lease, now + 90 s) に更新してから呼ぶ（r1 M4。延ばすだけ＝brief の lease 180 s の残りを縮めない）。guard が通らなければ今と同じく何もしない
-    const renewed = await db.runTransaction(async (tx) => {
+    // lease を max(今の lease, now + 90 s) に更新してから呼ぶ（r1 M4。延ばすだけ＝brief の lease 180 s の残りを縮めない）。
+    // 更新は runArtStage の try の中で行う（codex P2: Firestore が throw しても run を止めず art = null で brief を書く）。
+    // guard が通らない = 'drop'（今と同じく何も書かない）／lease が既に切れている = 'expired'（art を飛ばして brief を書く。書く側の guard が最後に決める）
+    const renewLease = () => db.runTransaction(async (tx): Promise<'ok' | 'drop' | 'expired'> => {
       const run = (await tx.get(ref)).data() as RunData | undefined;
-      if (!guard(run)) return false;
+      if (!guard(run)) return 'drop';
+      if (num(run.leaseUntil) <= deps.now()) return 'expired';
       tx.update(ref, { leaseUntil: Math.max(num(run.leaseUntil), deps.now() + PRESENT_ART_LIMITS.leaseRenewMs) });
-      return true;
+      return 'ok';
     });
-    if (!renewed) {
-      deps.log.warn('present.task.dropped', { event: 'present.task', status: 'write-dropped', runId: p.runId, taskKey });
-      return;
-    }
-    const art = await runArtStage(deps, rt, p.runId, taskKey, brief, claimed);
+    const art = await runArtStage(deps, rt, p.runId, taskKey, brief, claimed, renewLease);
     if (art === 'drop') return;
     artDirection = art;
   }
@@ -427,7 +426,7 @@ async function runBrief(p: Extract<PresentTaskPayload, { kind: 'brief' }>, taskK
 
 // ---------- 0.61.0 アートディレクションの段（PLAN_0.61.0_ART_DIRECTION §5.4） ----------
 
-/** 文字の項目のうち空（ルール層が空にした・書かれなかった）のもの。ログには項目名の列挙と数だけ出す */
+/** 空を数える文字の項目（ルール層が空にした・書かれなかった、の両方を数える。concept・avoid は対象外）。ログには項目名の列挙と数だけ出す */
 const ART_TEXT_FIELDS = ['typography', 'colorUse', 'imagery', 'sectionRhythm'] as const;
 
 /** run から PresentArtSite（hex・URL・画像・outline の本文を持たない。AC-7）。形が違う値は無い扱い */
@@ -446,16 +445,17 @@ export function presentArtSiteOf(run: RunData): PresentArtSite {
 
 /**
  * 段の全体を try で包む（r1 M5）。どこで throw しても null（run は失敗にしない）。予約の後で throw したら最悪値で計上（過小に数えない）。
- * 'drop' = 予約が not-found / deleting / bad-state（今の callClaude の drop と同じ＝何も書かない）
+ * 'drop' = lease の更新で guard が通らない、または予約が not-found / deleting / bad-state（今の callClaude の drop と同じ＝何も書かない）
  * ログ present.ai.art は ok / code / 版 / パックの版 / 落とした節の数 / 業種の key / 空の項目の数と名前 / durationMs / トークン数だけ（AC-10。本文を出さない）
  */
 async function runArtStage(
   deps: PresentTaskDeps, rt: PresentRuntime, runId: string, taskKey: string, brief: PresentBrief, run: RunData,
+  renewLease: () => Promise<'ok' | 'drop' | 'expired'>,
 ): Promise<PresentArtDirection | null | 'drop'> {
   const started = deps.now();
   const promptVersion = PRESENT_PROMPT_VERSIONS.art;
   const base = { event: 'present.ai', call: 'art', runId, taskKey, promptVersion };
-  let stage = 'select';
+  let stage = 'lease';
   let sel: KnowledgeSelection | null = null;
   let callKey: string | null = null;
   let closed = false;
@@ -465,6 +465,13 @@ async function runArtStage(
     return null;
   };
   try {
+    const lease = await renewLease();
+    if (lease === 'drop') {
+      deps.log.warn('present.task.dropped', { event: 'present.task', status: 'write-dropped', runId, taskKey });
+      return 'drop';
+    }
+    if (lease === 'expired') return failed('lease-expired');
+    stage = 'select';
     const persona = choosePresentPersona(brief).persona;
     sel = (deps.art?.select ?? selectDesignKnowledge)(brief, persona);
     if (!sel || typeof sel.text !== 'string' || sel.text.length > PRESENT_ART_LIMITS.knowledgeChars) return failed('knowledge-invalid');
@@ -490,6 +497,7 @@ async function runArtStage(
     if (!r.ok) return failed(r.code, { sent: r.sent, httpStatus: r.httpStatus });
     stage = 'build';
     const variants = r.value;
+    // blanked = 3 案の文字の項目 4 つのうち空のものの数（ルール層が空にした分＋Claude が元から空で返した分。concept・avoid は数えない）
     const blankedFields = Array.isArray(variants)
       ? variants.flatMap((v, i) => ART_TEXT_FIELDS.filter((f) => typeof v?.[f] === 'string' && v[f].trim() === '').map((f) => `${i}.${f}`))
       : [];

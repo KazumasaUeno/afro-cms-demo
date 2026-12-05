@@ -67,7 +67,7 @@ function slugOf(heading, n) {
   return s || `s${n}`;
 }
 
-/** denylist（1 行 1 語・# は注釈）。NFKC ＋ 小文字で比べる */
+/** denylist（1 行 1 語・# は注釈）。NFKC ＋ 小文字で比べる。ファイルが無ければ []（house があるときの欠けは collectKnowledge がエラーにする） */
 export function readDenylist(path) {
   if (!path || !existsSync(path)) return [];
   return readFileSync(path, 'utf8')
@@ -101,6 +101,16 @@ export function listKnowledgeFiles(dir) {
 export function parseKnowledgeFile(text, rel, denylist = []) {
   const errors = [];
   const err = (line, msg) => errors.push(`${rel}:${line}: ${msg}`);
+  /** 送るもの（id・節の key・見出し・本文）が denylist の語を含むか。NFKC ＋ 小文字。id・key は区切り（- _ : . 空白）を除いても比べる */
+  const denied = (s, collapse = false) => {
+    if (!denylist.length || typeof s !== 'string') return false;
+    const norm = s.normalize('NFKC').toLowerCase();
+    const flat = collapse ? norm.replace(/[\s\-_:.]+/g, '') : null;
+    return denylist.some((w) => norm.includes(w) || (flat !== null && flat.includes(w.replace(/[\s\-_:.]+/g, ''))));
+  };
+  const DENIED_MSG = 'お客様名・案件名の一覧（_denylist.txt）の語が入っています';
+  /** house の `industry:<key>` 節（collectKnowledge が業種の key の存在を確かめる） */
+  const industryRefs = [];
   const src = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
   const lines = src.split('\n');
   if (src.length > LIMITS.fileChars) err(1, `ファイルが ${src.length} 字（上限 ${LIMITS.fileChars}。分ける）`);
@@ -155,6 +165,10 @@ export function parseKnowledgeFile(text, rel, denylist = []) {
     if (!Array.isArray(fm.sendable_to)) err(fmLine.sendable_to, 'sendable_to は [a, b] の形');
     else sendableTo = fm.sendable_to;
   }
+  if (scope !== 'house' && fm.sendable_to !== undefined && SCOPES.includes(scope)) {
+    err(fmLine.sendable_to, 'sendable_to は house だけに書く（他の scope は常に anthropic・google-stitch へ送る。選ぶ側は見ない）');
+  }
+  if (scope === 'house' && denied(id, true)) err(fmLine.id ?? 1, DENIED_MSG);
   if (scope === 'house') {
     const ok = Array.isArray(fm.sendable_to) && REQUIRED_SENDABLE.every((s) => fm.sendable_to.includes(s));
     if (!ok) err(fmLine.sendable_to ?? 1, `house は sendable_to: [${REQUIRED_SENDABLE.join(', ')}] が必須（送ってよいことを確かめた印）`);
@@ -211,16 +225,15 @@ export function parseKnowledgeFile(text, rel, denylist = []) {
         const keyOk = scope === 'house' ? /^(?:industry:)?[a-z0-9]+(?:-[a-z0-9]+)*$/.test(cur.key) : ID_RE.test(cur.key);
         if (!keyOk) err(ln + 1, 'key は英小文字・数字・- だけ（house で業種に限る節は industry:<業種の key>）');
       }
+      if (scope === 'house' && denied(cur.key, true)) err(km ? ln + 1 : ln, DENIED_MSG);
+      if (scope === 'house' && cur.key.startsWith('industry:')) industryRefs.push({ key: cur.key.slice('industry:'.length), line: km ? ln + 1 : ln });
       if (scope !== 'industry') cur.keywords = [];
       if (keysSeen.has(cur.key)) err(ln, `key が同じファイルの ${keysSeen.get(cur.key)} 行目と重複しています`);
       else keysSeen.set(cur.key, ln);
       continue;
     }
     for (const why of forbiddenIn(l)) err(ln, why);
-    if (scope === 'house' && denylist.length) {
-      const norm = l.normalize('NFKC').toLowerCase();
-      if (denylist.some((w) => norm.includes(w))) err(ln, 'お客様名・案件名の一覧（_denylist.txt）の語が入っています');
-    }
+    if (scope === 'house' && denied(l)) err(ln, DENIED_MSG);
     if (cur) {
       cur.raw.push(l);
       cur.body.push(l);
@@ -229,30 +242,36 @@ export function parseKnowledgeFile(text, rel, denylist = []) {
     }
   }
   closeSection();
-  // house の見出し・題も denylist の対象
-  if (scope === 'house' && denylist.length) {
+  // house の見出しも denylist の対象（見出しは送る。slug の key もここから作る）
+  if (scope === 'house') {
     for (let i = fmEnd + 1; i < lines.length; i++) {
-      if (!lines[i].startsWith('## ')) continue;
-      const norm = lines[i].normalize('NFKC').toLowerCase();
-      if (denylist.some((w) => norm.includes(w))) err(i + 1, 'お客様名・案件名の一覧（_denylist.txt）の語が入っています');
+      if (lines[i].startsWith('## ') && denied(lines[i])) err(i + 1, DENIED_MSG);
     }
   }
   if (!sections.length) err(fmEnd + 2, '節（## ）が 1 つもありません');
   const file = { id, version, scope, priority, sendableTo, sections };
-  return { file: errors.length ? null : file, errors };
+  return { file: errors.length ? null : file, errors, industryRefs };
 }
 
 /** dir 全体を解析する。返り値 { files: KnowledgeFile[], errors: string[] } */
 export function collectKnowledge({ dir = DEFAULT_DIR, denylistPath } = {}) {
-  const denylist = readDenylist(denylistPath ?? join(dir, '_denylist.txt'));
+  const dlPath = denylistPath ?? join(dir, '_denylist.txt');
+  const denylist = readDenylist(dlPath);
+  /** house の `industry:<key>`（全ファイルを読んでから業種の key と突き合わせる） */
+  const houseRefs = [];
   const files = [];
   const errors = [];
   const idAt = new Map();
   const industryKeyAt = new Map();
   for (const p of listKnowledgeFiles(dir)) {
     const rel = relative(dir, p).split('\\').join('/');
+    // house があるのに denylist が無い → 検査できないのでエラー（黙って素通りさせない）
+    if (rel.split('/').includes('house') && !existsSync(dlPath)) {
+      errors.push(`${rel}:1: house の資料があるのに _denylist.txt（お客様名・案件名の一覧）がありません（空でもよいので置く）`);
+    }
     const r = parseKnowledgeFile(readFileSync(p, 'utf8'), rel, denylist);
     errors.push(...r.errors);
+    for (const x of r.industryRefs ?? []) houseRefs.push({ ...x, rel });
     if (!r.file) continue;
     if (idAt.has(r.file.id)) {
       errors.push(`${rel}:1: id が ${idAt.get(r.file.id)} と重複しています`);
@@ -266,6 +285,9 @@ export function collectKnowledge({ dir = DEFAULT_DIR, denylistPath } = {}) {
       }
     }
     files.push(r.file);
+  }
+  for (const x of houseRefs) {
+    if (!industryKeyAt.has(x.key)) errors.push(`${x.rel}:${x.line}: house の industry:<業種の key> の業種が industry の資料にありません`);
   }
   return { files, errors };
 }

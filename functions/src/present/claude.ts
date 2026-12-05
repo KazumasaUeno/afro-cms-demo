@@ -46,8 +46,6 @@ import {
   validateArtDirection,
 } from './prompts';
 
-export { validateArtDirection } from './prompts';
-
 export type PresentClaudeCall = 'analyze' | 'brief' | 'check' | 'art';
 
 /** [PENDING 評価] モデル・effort は既存の既定（Sonnet 5.5・effort low）。max_tokens は §5 の最悪値の前提 */

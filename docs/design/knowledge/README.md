@@ -32,7 +32,7 @@ source: "AFRO compiled 2026-12-05"           # 必須。出典（社内資料名
 token_estimate: 1300      # 任意。目安
 priority: 60              # 任意。0〜100。既定 general 50 / role 55 / persona 55 / industry 60 / house 80。予算を超えたら低い方から節ごと落とす
 status: active            # 任意。active（既定）| draft（読まない）
-sendable_to: [anthropic, google-stitch]  # house では必須（他は省略時この値）。「この 2 社へ送ってよい」ことを書いた人が確かめた印。house で欠ける・どちらかが無ければ生成でエラー
+sendable_to: [anthropic, google-stitch]  # house だけに書く（必須）。house 以外で書くと生成でエラー（他の scope は常にこの 2 社へ送る）。「この 2 社へ送ってよい」ことを書いた人が確かめた印。house で欠ける・どちらかが無ければ生成でエラー
 ---
 # 見出し（ファイルの題。送らない）
 
@@ -58,7 +58,7 @@ sendable_to: [anthropic, google-stitch]  # house では必須（他は省略時�
 
 ### 生成（`npm run knowledge:gen`）が拒否するもの
 
-`http` / `www.` / `@`（メール）/ 電話番号の形 / **節の本文（key の注釈の行を除く）の `<` と `>` すべて**（`<script`・`</design_knowledge>`・`</brief>`・`</current_site>`・`</persona>` などタグの偽装を含む。r1 S5）/ 画像（`![`）/ front matter の必須項目の欠け / 一意でない id・key / 上の字数超え / house の `sendable_to` 欠け / house でお客様名・案件名の一覧（`docs/design/knowledge/_denylist.txt`。リポジトリ外の秘密は置かない）に当たる語。
+`http` / `www.` / `@`（メール）/ 電話番号の形 / **節の本文（key の注釈の行を除く）の `<` と `>` すべて**（`<script`・`</design_knowledge>`・`</brief>`・`</current_site>`・`</persona>` などタグの偽装を含む。r1 S5）/ 画像（`![`）/ front matter の必須項目の欠け / 一意でない id・key / 上の字数超え / house の `sendable_to` 欠け / house の id・節の key・見出し・本文でお客様名・案件名の一覧（`docs/design/knowledge/_denylist.txt`。リポジトリ外の秘密は置かない）に当たる語（NFKC・大文字小文字を無視）/ house があるのに `_denylist.txt` が無い / house の `industry:<key>` の業種が industry の資料に無い。
 → エラーの行番号を出して止まる（黙って捨てない）。
 
 ## 3. 選ばれ方と予算（コードの規則。変えるのは ai-engineer）

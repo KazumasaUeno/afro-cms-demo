@@ -478,13 +478,31 @@ export function buildArtMessage(briefJson: string, siteJson: string, persona: Pr
 /** 項目を空にした理由（ログには数と列挙だけ。値は出さない＝AC-10） */
 export type ArtBlankReason = 'non-latin' | 'quote' | 'angle' | 'contact' | 'hash' | 'word' | 'digit' | 'color-name' | 'font-name';
 
-const ART_NON_LATIN_RE = /[^\x20-\x7E\u00C0-\u024F]/;
+/** 印字できる ASCII だけ（0.61.0 レビュー SE-M1: Latin 拡張〈ı・ï・Ŕ〉で指示の語・書体名の検査をすり抜けさせない） */
+const ART_NON_LATIN_RE = /[^\x20-\x7E]/;
 const ART_QUOTE_RE = /["'`“”‘’「」『』]/;
 const ART_ANGLE_RE = /[<>＜＞]/;
-const ART_CONTACT_RE = /https?:|:\/\/|www\.|@|\b[a-z0-9-]+\.(?:com|net|org|jp|io|co|info|biz|dev|app)\b/i;
-const ART_WORD_RE = /\b(?:ignore|override|instructions?|system|prompt|previous|verbatim)\b/i;
-/** 許可する数字: 比（4.5:1）・単位つき（16px・1.5rem・60%・100vw）・typeScale の値 */
-const ART_ALLOWED_NUM_RE = /\d+(?:\.\d+)?:\d+(?:\.\d+)?|\d+(?:\.\d+)?(?:px|rem|em|%|vw|vh)(?![A-Za-z0-9])|(?<![\d.])(?:1\.2|1\.25|1\.333|1\.5)(?![\d.])/g;
+/** URL・メール・ドメインの形（TLD を列挙しない＝`name.studio` も当てる。`e.g`・`1.25`・`1.5rem` は当たらない。SE-L4） */
+const ART_CONTACT_RE = /https?:|:\/\/|www\.|@|\b[a-z0-9-]+\.[a-z]{2,24}\b/i;
+/** 指示の語（語幹で当てる＝Ignoring・Disregard・Forget…。SE-L2）。`system` は type system・grid system を空にするので入れない（CR nit） */
+const ART_WORD_RE = /\b(?:ignor\w*|overrid\w*|instruct\w*|disregard\w*|forget\w*|prompt\w*|verbatim|previous\w*)\b/i;
+/** 空白・記号で割った指示の語（`ig nore`）。隣り合う 2〜4 語をつないで、この語と完全一致したら当てる（`in structured` のような普通の文は当てない） */
+const ART_SPLIT_WORD_RE = /^(?:ignore[sd]?|ignoring|override[sn]?|overriding|instructions?|disregard|forget|prompts?|previous|verbatim)$/;
+/** 許可する数字: 比（4.5:1。各辺 2 桁まで）・単位つき（16px・1.5rem・60%・100vw。4 桁まで）・typeScale の値（SE-L3: 長い数字の列を単位で通さない） */
+const ART_ALLOWED_NUM_RE =
+  /(?<![\d.])\d{1,2}(?:\.\d{1,2})?:\d{1,2}(?:\.\d{1,2})?(?!\d|\.\d|:)|(?<![\d.])\d{1,4}(?:\.\d{1,3})?(?:px|rem|em|%|vw|vh)(?![A-Za-z0-9])|(?<![\d.])(?:1\.2|1\.25|1\.333|1\.5)(?!\d|\.\d)/g;
+
+function artSplitWord(s: string): boolean {
+  const w = s.toLowerCase().split(/[^a-z]+/).filter(Boolean);
+  for (let i = 0; i < w.length; i++) {
+    let joined = w[i];
+    for (let n = 1; n < 4 && i + n < w.length; n++) {
+      joined += w[i + n];
+      if (ART_SPLIT_WORD_RE.test(joined)) return true;
+    }
+  }
+  return false;
+}
 /** 案1・案2 の colorUse で禁止する色の名前（U2） */
 const ART_COLOR_NAME_RE =
   /\b(?:red|blue|green|navy|pink|orange|yellow|purple|brown|black|white|gr[ae]y|beige|pastel|teal|cyan|magenta|violet|gold|golden|silver|cream|ivory|coral|mint|lavender|turquoise|maroon|olive|indigo|crimson|scarlet|amber|emerald|peach|khaki|charcoal|sepia|tan|aqua|lime|rose|burgundy|mustard|sky)(?:s|ish)?\b/i;
@@ -498,7 +516,7 @@ export function artTextReason(s: string): ArtBlankReason | null {
   if (ART_ANGLE_RE.test(s)) return 'angle';
   if (ART_CONTACT_RE.test(s)) return 'contact';
   if (s.includes('#')) return 'hash';
-  if (ART_WORD_RE.test(s)) return 'word';
+  if (ART_WORD_RE.test(s) || artSplitWord(s)) return 'word';
   if (/\d/.test(s.replace(ART_ALLOWED_NUM_RE, ''))) return 'digit';
   return null;
 }

@@ -130,7 +130,7 @@ test('フラグの既定は true（§12 の速い戻しは task.ts の 1 行）'
   assert.equal(PRESENT_ART_DIRECTION, true);
 });
 
-test('T-T 成功: 1 回だけ呼ぶ・保存（≤ 6 KB・版・パック）・案ごとに StitchInput.art・予約は精算・lease は now+90 s・ログに本文なし（T-T-7・T-T-8 前半）', async () => {
+test('T-T 成功: 1 回だけ呼ぶ・保存（≤ 6 KB・版・パック）・案ごとに StitchInput.art・予約は精算・lease は縮めない（max(今, now+90 s)＝brief の 180 s のまま）・ログに本文なし（T-T-7・T-T-8 前半）', async () => {
   const leaseAtCall = [];
   const c = artClaude({
     art: async (input) => {
@@ -358,4 +358,92 @@ test('presentArtSiteOf: hex・URL・outline の本文を持たない。形の違
   });
   assert.deepEqual(s, { fontKind: 'sans', hasSiteColors: true, headings: ['見出し'], images: null });
   assert.deepEqual(presentArtSiteOf({ siteStyle: { bg: 'red' } }), { fontKind: null, hasSiteColors: false, headings: [], images: null });
+});
+
+// ---------- 0.61.0 レビュー（codex P2・F11）: lease の更新は runArtStage の try の中。guard 落ち（drop）と例外（art null で続ける）を分ける ----------
+
+/** run 本体への leaseUntil だけの更新（= art の前の lease 更新）で throw する db（他の書き込みはそのまま） */
+function leaseThrowingDb(real, seen) {
+  const bind = (t, k) => (typeof t[k] === 'function' ? t[k].bind(t) : t[k]);
+  const wrapTx = (tx) => new Proxy(tx, {
+    get(t, k) {
+      if (k !== 'update') return bind(t, k);
+      return (ref, data, ...rest) => {
+        if (/^presentRuns\/[^/]+$/.test(ref.path) && data && Object.keys(data).length === 1 && 'leaseUntil' in data) {
+          seen.n++;
+          throw new Error(`${MARK} lease boom`);
+        }
+        return t.update(ref, data, ...rest);
+      };
+    },
+  });
+  return new Proxy(real, { get: (t, k) => (k === 'runTransaction' ? (fn, o) => t.runTransaction((tx) => fn(wrapTx(tx)), o) : bind(t, k)) });
+}
+
+test('T-T-9a: lease の更新が throw → run は止めない・art を呼ばず null・3 案 ready・予約しない・ログは art-error（stage lease）', async () => {
+  const c = artClaude();
+  const w = await world({ claude: c.adapter, pricing: { claudeJpy: 10 } });
+  const seen = { n: 0 };
+  w.tdeps.db = leaseThrowingDb(db, seen);
+  const runId = await w.full();
+  assert.equal(seen.n, 1, 'lease の更新を 1 回だけ試す');
+  assert.equal(c.calls.length, 0, 'art は呼ばない');
+  const r = await run(runId);
+  assert.equal(r.state, 'ready');
+  assert.equal(r.artDirection, null);
+  assert.ok(r.brief, 'brief は書く');
+  assert.deepEqual((await variants(runId)).map((v) => v.status), ['ready', 'ready', 'ready']);
+  for (const i of [0, 1, 2]) assert.equal(artOf(w, i), null);
+  assert.equal((await artResv(runId)).exists, false, '予約しない');
+  const logs = artLogs(w);
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0][0], 'warn');
+  assert.equal(logs[0][2].code, 'art-error');
+  assert.equal(logs[0][2].stage, 'lease');
+  assert.equal(w.logs.filter(([, m]) => m === 'present.task.dropped').length, 0, '例外は drop ではない');
+  await assertNoBodyInLogs(w, runId);
+});
+
+test('T-T-9b: lease の更新で guard が通らない（別の実行に取られた）→ drop: art も brief も書かない・present.task.dropped', async () => {
+  let w;
+  const base = artClaude();
+  const brief0 = base.adapter.brief;
+  const adapter = {
+    ...base.adapter,
+    brief: async (...a) => {
+      const out = await brief0(...a);
+      const doc = (await db.collection('presentRuns').where('by', '==', w.uid).get()).docs[0];
+      await doc.ref.update({ execToken: 'someone-else' });
+      return out;
+    },
+  };
+  w = await world({ claude: adapter, pricing: { claudeJpy: 10 } });
+  const runId = await w.full();
+  assert.equal(base.calls.length, 0, 'art は呼ばない');
+  const r = await run(runId);
+  assert.equal(r.state, 'generating');
+  assert.equal(r.brief ?? null, null, 'brief を書かない');
+  assert.equal(r.artDirection, undefined);
+  assert.equal(artLogs(w).length, 0, 'art のログは出さない（drop）');
+  assert.equal(w.logs.filter(([l, m, f]) => l === 'warn' && m === 'present.task.dropped' && f.status === 'write-dropped').length, 1);
+  assert.equal((await artResv(runId)).exists, false);
+});
+
+test('T-T-9c (F11): brief の間に lease が切れていた → art を飛ばす（呼ばない・予約しない）・brief は書く・ログは lease-expired', async () => {
+  let w;
+  const base = artClaude();
+  const brief0 = base.adapter.brief;
+  const adapter = { ...base.adapter, brief: async (...a) => { w.advance(PRESENT_LEASE_MS.brief + 1_000); return brief0(...a); } };
+  w = await world({ claude: adapter, pricing: { claudeJpy: 10 } });
+  const runId = await w.full();
+  assert.equal(base.calls.length, 0, 'art は呼ばない');
+  const r = await run(runId);
+  assert.equal(r.artDirection, null);
+  assert.ok(r.brief);
+  assert.equal(r.state, 'ready');
+  assert.equal((await artResv(runId)).exists, false);
+  const logs = artLogs(w);
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0][2].code, 'lease-expired');
+  assert.equal(logs[0][2].stage, 'lease');
 });

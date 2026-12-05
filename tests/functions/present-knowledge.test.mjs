@@ -98,6 +98,14 @@ const BROKEN = [
   ['house の sendable_to が片方だけ', 'house/h.md', `${FM('sendable_to: [anthropic]\n', 'house')}## A\n- Do: x\n`, 6, 'sendable_to'],
   ['house の denylist の語', 'house/h.md', `${FM('sendable_to: [anthropic, google-stitch]\n', 'house')}## A\n- Do: like FXCUSTOMER did\n`, 9, '_denylist'],
   ['house の外の scope: house', 'h.md', `${FM('sendable_to: [anthropic, google-stitch]\n', 'house')}## A\n- Do: x\n`, 4, 'house/'],
+  // 0.61.0 レビュー（codex P2・CR M2）: 送るものすべて（id・節の key・見出し・本文）に denylist を当てる。NFKC・大文字小文字・区切りを無視
+  ['house の id が denylist の語', 'house/h.md', `${FM('sendable_to: [anthropic, google-stitch]\n', 'house', 'fx-customer-house')}## A\n- Do: x\n`, 2, '_denylist'],
+  ['house の節の key が denylist の語', 'house/h.md', `${FM('sendable_to: [anthropic, google-stitch]\n', 'house', 'fx-h2')}## A\n<!-- key: fxcustomer-rule -->\n- Do: x\n`, 9, '_denylist'],
+  ['house の見出しが denylist の語（全角）', 'house/h.md', `${FM('sendable_to: [anthropic, google-stitch]\n', 'house', 'fx-h3')}## Notes for ＦＸＣＵＳＴＯＭＥＲ\n- Do: x\n`, 8, '_denylist'],
+  // CR M5: house の industry:<key> の業種が無い
+  ['house の industry:<key> が無い業種', 'house/h.md', `${FM('sendable_to: [anthropic, google-stitch]\n', 'house', 'fx-h4')}## A\n<!-- key: industry:fx-nowhere -->\n- Do: x\n`, 9, 'industry の資料にありません'],
+  // CR M4: sendable_to は house だけ（選ぶ側は見ないので、house 以外に書いても効かない値を許さない）
+  ['house 以外の sendable_to', 'bad.md', `${FM('sendable_to: [anthropic]\n')}## A\n- Do: x\n`, 6, 'sendable_to は house だけ'],
 ];
 
 for (const [name, rel, body, line, why] of BROKEN) {
@@ -121,6 +129,24 @@ for (const [name, rel, body, line, why] of BROKEN) {
     }
   });
 }
+
+test('T-K-2: house があるのに _denylist.txt が無い → exit 1（CR M3。house が無ければ要らない）', () => {
+  const dir = tmp();
+  try {
+    cpSync(VALID, dir, { recursive: true });
+    rmSync(join(dir, '_denylist.txt'));
+    const out = join(dir, 'out.ts');
+    const r = runGen(['--dir', dir, '--out', out]);
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /^house\/house\.md:1: .*_denylist\.txt/m);
+    assert.throws(() => readFileSync(out));
+    rmSync(join(dir, 'house'), { recursive: true, force: true });
+    const r2 = runGen(['--dir', dir, '--out', out]);
+    assert.equal(r2.status, 0, r2.stdout + r2.stderr);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test('T-K-2: key の注釈（見出しの直後）の < > は拒否しない／本文の電話番号でない数字（8/16/24・40-48px・1.333・4.5:1）は通す', () => {
   const r = gen.parseKnowledgeFile(`${FM()}## A\n<!-- key: a -->\n- Do: 8/16/24/32/48, hero 40-48px, ratio 1.333, contrast 4.5:1, 2-4 reasons, 3-5 steps.\n`, 'ok.md');
