@@ -16,7 +16,7 @@ const { handleStartPresentRun, handleSubmitPresentHearing, handleRetryPresentSta
 const { handlePresentTask, mockPricing, expireStale, presentArtSiteOf, PRESENT_ART_DIRECTION } = freq('./lib/present/task.js');
 const { createMockClaude, createMockSiteFetcher, createMockStitch } = freq('./lib/present/mock.js');
 const { createFirestoreLedger } = freq('./lib/present/cost.js');
-const { presentMonthKey, presentCallKey, presentBriefTaskKey, isPresentArtDirection, PRESENT_ART_LIMITS } = freq('./lib/ai/shared/presentContract.js');
+const { presentMonthKey, presentCallKey, presentBriefTaskKey, isPresentArtDirection, PRESENT_ART_LIMITS, PRESENT_LEASE_MS } = freq('./lib/ai/shared/presentContract.js');
 const { parsePresentConfig } = freq('./lib/present/flags.js');
 
 if (!getApps().length) initializeApp({ projectId: PROJECT });
@@ -64,6 +64,7 @@ function artClaude(o = {}) {
     ...(o.noWorst ? {} : { artWorstCase: o.artWorstCase ?? (() => ({ ...ART_WORST })) }),
   };
   if (o.noArt) delete adapter.artDirection;
+  if (o.noWorst) delete adapter.artWorstCase; // mock 自体も artWorstCase を持つ
   return { adapter, calls };
 }
 
@@ -148,7 +149,9 @@ test('T-T 成功: 1 回だけ呼ぶ・保存（≤ 6 KB・版・パック）・�
   assert.deepEqual(Object.keys(input.site).sort(), ['fontKind', 'hasSiteColors', 'headings', 'images']);
   assert.ok(!JSON.stringify(input.site).includes('#'), 'site に色の hex を入れない（AC-7）');
   assert.ok(!JSON.stringify(input.site).includes('http'), 'site に URL を入れない（AC-7）');
-  assert.deepEqual(leaseAtCall, [[leaseAtCall[0][1] + PRESENT_ART_LIMITS.leaseRenewMs, leaseAtCall[0][1]]], 'art の前に lease を now + 90 s に更新（M4）');
+  // 時計が止まっている（brief は 0 秒）ので brief の lease（now + 180 s）のまま＝縮めない（M4・統合 glue）
+  assert.equal(leaseAtCall.length, 1);
+  assert.equal(leaseAtCall[0][0], leaseAtCall[0][1] + PRESENT_LEASE_MS.brief, 'art の前の更新は lease を縮めない（max(今, now + 90 s)）');
 
   const r = await run(runId);
   assert.equal(r.state, 'ready');
@@ -303,7 +306,9 @@ test('T-T-8: art の途中で lease が切れ sweep が走る → run は failed
   let runIdSeen = null;
   const c = artClaude({
     art: async () => {
-      w.advance(PRESENT_ART_LIMITS.leaseRenewMs + 1_000);
+      const before = (await db.collection('presentRuns').where('by', '==', w.uid).get()).docs[0];
+      // lease は max(brief の 180 s, now + 90 s)。その先まで時計を進める
+      w.advance(before.data().leaseUntil - w.now() + 1_000);
       const snap = (await db.collection('presentRuns').where('by', '==', w.uid).get()).docs[0];
       runIdSeen = snap.id;
       const keys = await expireStale(db, w.ledger, snap.id, w.now(), w.tdeps.log);
@@ -323,6 +328,26 @@ test('T-T-8: art の途中で lease が切れ sweep が走る → run は failed
   assert.equal(r.reservedJpy, 0);
   assert.equal(r.spentJpy, 30 + 30 + 30, 'analyze + brief + art（最悪値）');
   assert.equal(w.queue.length, 0, '案を積まない');
+});
+
+test('T-T-8b: brief が長く lease の残りが 90 s 未満なら、art の前に now + 90 s へ延ばす（縮めはしない）', async () => {
+  const leaseAtCall = [];
+  let w;
+  const base = artClaude({
+    art: async (input) => {
+      const r = (await db.collection('presentRuns').where('by', '==', w.uid).get()).docs[0].data();
+      leaseAtCall.push([r.leaseUntil, w.now()]);
+      return { ok: true, value: VARIANTS(), usage: { inputTokens: 1, outputTokens: 1 }, costMicroUsd: 0, durationMs: 1 };
+    },
+  });
+  const brief0 = base.adapter.brief;
+  // brief に 150 s かかった（lease の残り 30 s）
+  const adapter = { ...base.adapter, brief: async (...a) => { w.advance(150_000); return brief0(...a); } };
+  w = await world({ claude: adapter, pricing: { claudeJpy: 10 } });
+  const runId = await w.full();
+  assert.equal(leaseAtCall.length, 1);
+  assert.equal(leaseAtCall[0][0], leaseAtCall[0][1] + PRESENT_ART_LIMITS.leaseRenewMs, '残り 30 s → now + 90 s に延ばす');
+  assert.equal((await run(runId)).state, 'ready');
 });
 
 test('presentArtSiteOf: hex・URL・outline の本文を持たない。形の違う値は無い扱い', () => {

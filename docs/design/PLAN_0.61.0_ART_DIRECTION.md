@@ -28,7 +28,7 @@
 
 | AC | 内容 |
 |---|---|
-| AC-1 知識パックの形式 | `docs/design/knowledge/**/*.md`（README.md・`_*`・`status: draft` を除く）を `npm run knowledge:gen` が検査して `functions/src/present/knowledge.generated.ts` を作る。形式違反（README §2 の拒否条件。本文の `<` `>` すべてを含む）は行番号つきでエラー終了。`knowledge:check` で生成物が最新か検査でき、`test:functions` とデプロイ前に実行する。**資料の追加は「ファイルを足す → knowledge:gen → 生成物もコミット → デプロイ」でコードの変更なし**（`house/` も同じ。house の変更は code-review を通す） |
+| AC-1 知識パックの形式 | `docs/design/knowledge/**/*.md`（README.md・`_*`・`status: draft` を除く）を `npm run knowledge:gen` が検査して `functions/src/present/knowledgeGenerated.ts` を作る。形式違反（README §2 の拒否条件。本文の `<` `>` すべてを含む）は行番号つきでエラー終了。`knowledge:check` で生成物が最新か検査でき、`test:functions` とデプロイ前に実行する。**資料の追加は「ファイルを足す → knowledge:gen → 生成物もコミット → デプロイ」でコードの変更なし**（`house/` も同じ。house の変更は code-review を通す） |
 | AC-2 選び方 | `selectDesignKnowledge(brief, persona)` は純粋関数で決定的。general・role（3 つ）・persona（1 つ）・業種（語の点数の上位 0〜2）・house を README §3 の規則で選び、**合計 ≤ 12,000 字**（節ごとに落とす）。パックの版（`id@version` の一覧 ＋ `kp-` ハッシュ）を返す |
 | AC-3 アートディレクションの呼び出し | brief の成功後に Claude を **1 run 1 回**だけ呼ぶ（PRM-PRES-ART-001@1.0.0・json_schema）。出力は 3 案分。ルール層（§5.3-4）で長さ・列挙・文字種・数字・禁止語を検査し、**hero と typeScale は役割の規則でコードが上書き・補正**する（案1 は keep-current か split、案2 と案3 は必ず違う型、typeScale の範囲） |
 | AC-4 Stitch への指示文 | STC-001@1.4.0: その案のディレクションがあるときだけ、**動きの行の後・`<current_sections>` の前**に `Art direction` の節（≤ 1,200 字）を足す。節の見出しは「上のすべての行が優先する」と書く。**ディレクションが無いときの指示文は 1.3.0 と 1 バイトも違わない**。末尾は `</content>`・全体 ≤ 20,000 字・代表的な outline（6,000 字）が節のせいで縮まない |
@@ -54,8 +54,8 @@
 | `functions/src/present/fixtures/mockData.ts` | `MOCK_ART_VARIANTS`（3 案の固定値。形の手本） | 変更 | U0 |
 | `tests/unit/presentContract.test.mjs` | T-U0-* | 変更 | U0 |
 | `docs/design/knowledge/README.md` | 形式と契約（作成済み・r1 反映済み） | 変更 | （済） |
-| `scripts/gen-design-knowledge.mjs`（新） | 検査 → `knowledge.generated.ts`。`--check` | 追加 | K |
-| `functions/src/present/knowledge.generated.ts`（生成物・コミットする） | `DESIGN_KNOWLEDGE` | 追加 | K |
+| `scripts/gen-design-knowledge.mjs`（新） | 検査 → `knowledgeGenerated.ts`。`--check` | 追加 | K |
+| `functions/src/present/knowledgeGenerated.ts`（生成物・コミットする） | `DESIGN_KNOWLEDGE` | 追加 | K |
 | `functions/src/present/designKnowledge.ts` | 本体（stub を置き換え。署名は変えない） | 変更 | K |
 | `package.json` | `knowledge:gen`・`knowledge:check` | 変更 | K |
 | `scripts/test-functions.mjs` | ビルドの前に `knowledge:check` 相当を呼ぶ（T-K-4。生成物が古ければ失敗） | 変更 | K |
@@ -116,7 +116,7 @@ stub（U0）: `designKnowledge.ts` の署名（本体は throw）・`PRESENT_PRO
 
 #### 5.2 Unit K: 知識パックの読み込みと選び方
 
-1. `scripts/gen-design-knowledge.mjs`: README §2 の front matter と節の規則を検査（YAML は `key: value` と `[a, b]` だけの小さな解析。**新しい依存を足さない**）→ `knowledge.generated.ts`。`--check` は差分があれば exit 1
+1. `scripts/gen-design-knowledge.mjs`: README §2 の front matter と節の規則を検査（YAML は `key: value` と `[a, b]` だけの小さな解析。**新しい依存を足さない**）→ `knowledgeGenerated.ts`。`--check` は差分があれば exit 1
 2. 拒否（README §2・r1 S5）: URL・メール・電話番号の形・**節の本文（key の注釈の行を除く）の `<` と `>` すべて**・画像・必須欠け・重複 id/key・字数超え・house の `sendable_to` 欠け・house でお客様名の一覧に当たる語。行番号つきで exit 1
 3. `detectIndustries(brief, files)`: industry の節の `keywords` の部分一致を数える（impressions・audience・goal・summary・mustKeep・sections）。上位から最大 2（同点は key の辞書順・0 点は除く）
 4. `selectDesignKnowledge(brief, persona, files = DESIGN_KNOWLEDGE)`: README §3 の順と予算。返り値 `{ text, ids, hash, droppedSections, industries }`。予算の数え方は `text.length`（1 字 = 1 トークンで最悪値を数える既存の規則と同じ [FACT `functions/src/present/cost.ts:80-85`]）
@@ -388,7 +388,7 @@ Regression として守る: 0.60.0 の AC（パック・マスコット・性格
 | Unit | 書き込み範囲（重ならない） | 内容 | 時間 |
 |---|---|---|---|
 | U0 | `src/shared/ai/presentContract.ts`・`functions/src/ai/shared/presentContract.ts`（生成）・`functions/src/present/ports.ts`・`designKnowledge.ts`（stub）・`prompts.ts`（版の 1 行）・`fixtures/mockData.ts`・`tests/unit/presentContract.test.mjs` | §5.1 | 1 h |
-| K | `scripts/gen-design-knowledge.mjs`・`scripts/test-functions.mjs`・`functions/src/present/knowledge.generated.ts`・`designKnowledge.ts`（本体）・`package.json`・`tests/functions/present-knowledge.test.mjs`・`tests/fixtures/design-knowledge/` | §5.2 ＋ T-K-* | 3 h |
+| K | `scripts/gen-design-knowledge.mjs`・`scripts/test-functions.mjs`・`functions/src/present/knowledgeGenerated.ts`・`designKnowledge.ts`（本体）・`package.json`・`tests/functions/present-knowledge.test.mjs`・`tests/fixtures/design-knowledge/` | §5.2 ＋ T-K-* | 3 h |
 | P | `functions/src/present/prompts.ts`（版の行以外）・`claude.ts`・`mock.ts`・`tests/functions/present-ai.test.mjs` | §5.3 ＋ T-P-*（検査の規則が増えた） | 4 h |
 | T | `functions/src/present/task.ts`・`tests/functions/present-flow.test.mjs`・`present-cost.test.mjs`・`present-art-flow.test.mjs`（新） | §5.4 ＋ T-T-*（lease 更新・try 全体・フラグ） | 3.5 h |
 | 親 | 統合（K → P → T）・E（段階 0）・レビュー 1 回・修正 1 回・SE の差分確認・verifying-work・docs | | 3.5 h |

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// デザイナー知識パック（docs/design/knowledge/**/*.md）を検査して functions/src/present/knowledge.generated.ts を作る
+// デザイナー知識パック（docs/design/knowledge/**/*.md）を検査して functions/src/present/knowledgeGenerated.ts を作る
 // （PLAN_0.61.0_ART_DIRECTION.md §5.2・AC-1・docs/design/knowledge/README.md §2）。新しい依存は足さない（YAML は小さな解析だけ）。
 //   node scripts/gen-design-knowledge.mjs          … 生成（npm run knowledge:gen）
 //   node scripts/gen-design-knowledge.mjs --check  … 生成物が最新でなければ exit 1（npm run knowledge:check。test:functions の前に走る）
@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const DEFAULT_DIR = join(root, 'docs', 'design', 'knowledge');
-export const DEFAULT_OUT = join(root, 'functions', 'src', 'present', 'knowledge.generated.ts');
+export const DEFAULT_OUT = join(root, 'functions', 'src', 'present', 'knowledgeGenerated.ts');
 
 export const SCOPES = ['general', 'industry', 'persona', 'role', 'house'];
 /** priority の既定（README §2） */

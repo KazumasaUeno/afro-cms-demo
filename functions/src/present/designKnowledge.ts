@@ -1,13 +1,13 @@
 /**
  * 0.61.0 デザイナー知識パックの選び方（docs/design/PLAN_0.61.0_ART_DIRECTION.md §5.2・docs/design/knowledge/README.md §2・§3）。
  * - 純粋関数・決定的（同じ入力 → 同じ text と hash）。Firestore・ネットワークを使わない
- * - files の既定は生成物 knowledge.generated.ts の DESIGN_KNOWLEDGE（scripts/gen-design-knowledge.mjs が検査済み）
+ * - files の既定は生成物 knowledgeGenerated.ts の DESIGN_KNOWLEDGE（scripts/gen-design-knowledge.mjs が検査済み）
  * - 例外は task.ts のディレクションの段の try が受けて artDirection = null（0.60.0 の経路）に落ちる（AC-5）
  */
 import { createHash } from 'node:crypto';
 import { PRESENT_ART_LIMITS } from '../ai/shared/presentContract';
 import type { PresentBrief, PresentPersona } from '../ai/shared/presentContract';
-import { DESIGN_KNOWLEDGE } from './knowledge.generated';
+import { DESIGN_KNOWLEDGE } from './knowledgeGenerated';
 
 /** front matter の scope（README §2） */
 export type KnowledgeScope = 'general' | 'industry' | 'persona' | 'role' | 'house';
@@ -24,7 +24,7 @@ export interface KnowledgeSection {
   body: string;
 }
 
-/** 1 ファイル（front matter ＋ 節）。knowledge.generated.ts の DESIGN_KNOWLEDGE の要素 */
+/** 1 ファイル（front matter ＋ 節）。knowledgeGenerated.ts の DESIGN_KNOWLEDGE の要素 */
 export interface KnowledgeFile {
   id: string;
   version: string;

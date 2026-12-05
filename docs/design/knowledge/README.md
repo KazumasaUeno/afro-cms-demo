@@ -14,7 +14,7 @@
 | 同上 | `role` | ui-ux-designer | 節ごと。案1/2/3 の役割（`resemble` / `middle` / `bold`）の節。3 案分すべて入る |
 | `docs/design/knowledge/house/*.md` | `house` | 自社のデザイナー | general と同じ（`industry` の鍵つきの節は industry と同じ規則）。**一般知識と食い違ったら house が優先** |
 
-- ファイルを足す・直すのに **コードの変更は要らない**。手順は ①ファイルを足す ②`npm run knowledge:gen` ③**生成物 `functions/src/present/knowledge.generated.ts` も一緒にコミット** ④functions を再デプロイ。デプロイの前に `npm run knowledge:check`（生成物が最新でなければ止まる。`test:functions` からも呼ぶ）（r1 L9）
+- ファイルを足す・直すのに **コードの変更は要らない**。手順は ①ファイルを足す ②`npm run knowledge:gen` ③**生成物 `functions/src/present/knowledgeGenerated.ts` も一緒にコミット** ④functions を再デプロイ。デプロイの前に `npm run knowledge:check`（生成物が最新でなければ止まる。`test:functions` からも呼ぶ）（r1 L9）
 - **`house/` の追加・変更は code-review を通す**（外部 AI へ送る文が変わるため。r1 S4）
 - `README.md` と `_` で始まるファイルは読まない（下書きは `_draft-*.md` か `status: draft`）
 

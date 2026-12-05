@@ -384,11 +384,11 @@ async function runBrief(p: Extract<PresentTaskPayload, { kind: 'brief' }>, taskK
   // 0.61.0: アートディレクションの段（失敗しても run は失敗にしない＝null で 0.60.0 の経路。AC-5）
   let artDirection: PresentArtDirection | null = null;
   if (artEnabled(deps) && rt.claude.artDirection && rt.claude.artWorstCase) {
-    // lease を now + 90 s に更新してから呼ぶ（r1 M4。brief の lease 180 s は変えない）。guard が通らなければ今と同じく何もしない
+    // lease を max(今の lease, now + 90 s) に更新してから呼ぶ（r1 M4。延ばすだけ＝brief の lease 180 s の残りを縮めない）。guard が通らなければ今と同じく何もしない
     const renewed = await db.runTransaction(async (tx) => {
       const run = (await tx.get(ref)).data() as RunData | undefined;
       if (!guard(run)) return false;
-      tx.update(ref, { leaseUntil: deps.now() + PRESENT_ART_LIMITS.leaseRenewMs });
+      tx.update(ref, { leaseUntil: Math.max(num(run.leaseUntil), deps.now() + PRESENT_ART_LIMITS.leaseRenewMs) });
       return true;
     });
     if (!renewed) {

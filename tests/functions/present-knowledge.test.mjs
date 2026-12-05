@@ -13,7 +13,7 @@ const req = createRequire(import.meta.url);
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const libDir = process.env.PRESENT_TEST_LIB_DIR ? resolve(process.env.PRESENT_TEST_LIB_DIR) : join(root, 'functions', 'lib');
 const { detectIndustries, selectDesignKnowledge } = req(join(libDir, 'present/designKnowledge.js'));
-const { DESIGN_KNOWLEDGE } = req(join(libDir, 'present/knowledge.generated.js'));
+const { DESIGN_KNOWLEDGE } = req(join(libDir, 'present/knowledgeGenerated.js'));
 const { PRESENT_ART_LIMITS, PRESENT_PERSONAS } = req(join(libDir, 'ai/shared/presentContract.js'));
 const gen = await import('../../scripts/gen-design-knowledge.mjs');
 const { checkDesignKnowledge } = await import('../../scripts/test-functions.mjs');
@@ -163,7 +163,7 @@ test('T-K-4: knowledge:check は今の docs/design/knowledge/ と生成物の一
     rmSync(dir, { recursive: true, force: true });
   }
   // test:functions の main がビルドの前にこの検査を呼ぶ
-  const src = readFileSync(join(root, 'scripts', 'test-functions.mjs'), 'utf8');
+  const src = readFileSync(join(root, 'scripts', 'test-functions.mjs'), 'utf8').replace(/\r\n/g, '\n'); // core.autocrlf=true の checkout でも同じ
   assert.ok(src.indexOf('await checkDesignKnowledge()') > 0 && src.indexOf('await checkDesignKnowledge()') < src.indexOf('buildFunctions();\n  const cli'));
 });
 

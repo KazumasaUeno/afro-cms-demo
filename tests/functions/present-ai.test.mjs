@@ -1248,7 +1248,9 @@ test('T-P-8: mock の artDirection は MOCK_ART_VARIANTS（費用 0・ルール�
   assert.equal(r.costMicroUsd, 0);
   assert.deepEqual(r.value, MOCK_ART_VARIANTS);
   assert.notEqual(r.value[0], MOCK_ART_VARIANTS[0], 'コピーを返す');
-  assert.deepEqual(m.artWorstCase(), { inputTokens: 0, outputTokens: 0, model: 'mock' });
+  assert.deepEqual(m.artWorstCase(), { inputTokens: 12_000 + 4_000 + 1_500, outputTokens: 0, model: 'mock' }, '入力の上限は本物と同じ字数（0 だと task.ts が size-invalid で段を飛ばす）');
+  const big = await m.artDirection(artInput({ maxInputChars: KNOW.length - 1 }));
+  assert.deepEqual([big.ok, big.code, big.sent], [false, 'art-too-large', false], '上限を超える入力は送らない（S7）');
   const v = validateArtDirection(rawOf(MOCK_ART_VARIANTS), { site: SITE, knowledge: KNOW });
   assert.equal(v.blanked, 0);
   assert.deepEqual(v.reasons, []);
