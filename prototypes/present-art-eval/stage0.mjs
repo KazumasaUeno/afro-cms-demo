@@ -331,7 +331,7 @@ if (sampleS1) {
   md.push('', '## STC@1.4.0 の全文（S1・候補 G1-good。合成のデータ）', '');
   sampleS1.forEach((s, i) => md.push(`<details><summary>案${i + 1}（${s.length} 字）</summary>`, '', '```text', s, '```', '', '</details>', ''));
 }
-md.push('## 実行していないこと', '', '- 段階 1（Claude 15 回・最悪 ¥165）・段階 2（Stitch 6 run・最悪 ¥2,730・54 単位）: ユーザーの OK の後（§13 #2）。`stage1.mjs`・`stage2.mjs` はガードだけ', '- T-* の自動テスト（`npm run test:functions`。エミュレータが要る）はこのハーネスでは回していない', '');
+md.push('## 実行していないこと', '', '- 段階 1（Claude 15 回・最悪 ¥165）・段階 2（Stitch 6 画面・1 案ずつ・最悪 ¥930・18 単位）: ユーザーの OK の後（§13 #2）。`stage1.mjs`・`stage2.mjs` はガードだけ', '- T-* の自動テスト（`npm run test:functions`。エミュレータが要る）はこのハーネスでは回していない', '');
 const outDir = path.join(here, 'out');
 fs.mkdirSync(outDir, { recursive: true });
 fs.writeFileSync(path.join(outDir, 'stage0-report.md'), md.join('\n'), 'utf8');
