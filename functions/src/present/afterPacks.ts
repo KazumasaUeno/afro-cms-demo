@@ -97,7 +97,8 @@ const NOT_M = ':not(.pw-mascot)';
 /** グリッドの中の画像の枠（img の親） */
 const GRID_FRAME = `.pw-root main .grid :has(> img[data-pimg]${NOT_M})`;
 const FRAME = `.pw-root main :not(.pw-hero):has(> img[data-pimg]${NOT_M})`;
-/** 写真の上に札（雇用形態など）が載っている枠。0.60.0 受入 G3: 札が切れないよう上の角は小さい丸にとどめる */
+/** 写真の上に札（雇用形態など）が載っている枠。0.60.0 受入 G3: 札が切れないよう上の角は小さい丸にとどめる。
+ *  前提: 札は枠の直下の子（img 以外の子が 1 つでもあれば当たる。重ねの div 等でも角が少し丸くなるだけで害はない）。札が枠の兄弟に置かれる HTML は検出できない */
 const LABELED_FRAME = `${GRID_FRAME}:has(> :not(img))`;
 
 /** 全案に共通（形だけ。動きは無し）＋マスコットの台 */
@@ -153,7 +154,7 @@ function packV1(c: PackColors): string {
     heroScrim('v1', c),
     // 0.60.0 受入 G1: 案1 も 1280 で描画幅 220px 以上（§11.3。控えめにするのは台の余白だけ）
     '.pw-v1 .pw-hplate{padding:8px 10px;margin-top:20px}',
-    '.pw-v1 .pw-hplate .pw-mascot{width:220px;max-height:200px}',
+    '.pw-v1 .pw-hplate .pw-mascot{width:220px;max-height:220px}',
     // アーチと角丸の額縁＋細い線
     `${GRID_FRAME}{margin:14px 14px 4px;width:auto;border-radius:28px;outline:1px solid ${rgba(c.primary, 0.35)};outline-offset:5px}`,
     `.pw-v1 main .grid > :nth-child(odd) :has(> img[data-pimg]${NOT_M}):not(:has(> :not(img))){border-radius:999px 999px 24px 24px}`,

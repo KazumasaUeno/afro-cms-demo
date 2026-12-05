@@ -272,7 +272,7 @@ test('T-A-6b: マスコットは台（pw-plate）の上・写真の枠の中に�
         assert.ok(min >= 220, `${key}: ${sel} width ${w[1]} < 220px`);
       }
       const mh = /(?:^|;)max-height:(\d+)px/.exec(decl);
-      if (mh) assert.ok(Number(mh[1]) >= 190, `${key}: ${sel} max-height ${mh[1]}px`);
+      if (mh) assert.ok(Number(mh[1]) >= 220, `${key}: ${sel} max-height ${mh[1]}px`);
     }
     assert.ok(widthRules >= 2, key);
   }

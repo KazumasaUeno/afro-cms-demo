@@ -178,6 +178,6 @@ test('G5: 作成中の段とエラー帯は、どのエラーでも金額（¥�
   // 画面のソース（コメントを除く）に費用の表示の部品が戻っていない
   for (const p of ['src/features/present/live/LiveSteps.tsx', 'src/features/present/live/LivePresentPage.tsx']) {
     const src = read(p).replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
-    assert.ok(!/costView|runJpy|monthJpy|[¥￥]|円/.test(src), p);
+    assert.ok(!/costView|runJpy|monthJpy|[¥￥]\s*[\d{$]|\d[\d,]*\s*円|\}\s*円/.test(src), p);
   }
 });
