@@ -152,3 +152,32 @@ test('lead F3: 3 案の一覧の段（designs・DesignsStep）が無い', () => 
 test('summarizeVariants の ready は案1→2→3 の順（全画面の前後・案ボタンと同じ順）', () => {
   assert.deepEqual(summarizeVariants([V(2), V(0), V(1, { status: 'failed' })]).ready, [0, 2]);
 });
+
+// 0.60.0 受入 G5: お客様の前の画面（③ 作成中・エラー帯）に金額・費用を出さない（0.59.1 ユーザー指示。costView のテストを外したあとの回帰の網）
+test('G5: 作成中の段とエラー帯は、どのエラーでも金額（¥・円・費用）を描かない', async () => {
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { createElement } = await import('react');
+  const { PRESENT_ERROR_CODES } = await import('../../src/shared/ai/presentContract.ts');
+  const { ErrorBanner, GeneratingStep } = await importTsxSource('export { ErrorBanner, GeneratingStep } from "@/features/present/live/LiveSteps";');
+  const MONEY = /[¥￥]|円|費用|Jpy/;
+  assert.ok(PRESENT_ERROR_CODES.length >= 5);
+  for (const code of PRESENT_ERROR_CODES) {
+    const banner = renderToStaticMarkup(createElement(ErrorBanner, { code }));
+    assert.ok(!MONEY.test(banner), `${code}: ${banner}`);
+    const rows = [
+      { key: 'brief', label: '要件整理', status: 'done', errorCode: null },
+      { key: 'v0', label: '案1', status: 'failed', index: 0, errorCode: code },
+      { key: 'v1', label: '案2', status: 'running', index: 1, errorCode: null },
+      { key: 'v2', label: '案3', status: 'waiting', index: 2, errorCode: null },
+    ];
+    const summary = summarizeVariants([V(0, { status: 'failed', errorCode: code }), V(1, { status: 'generating' }), V(2, { status: 'queued' })]);
+    const gen = renderToStaticMarkup(createElement(GeneratingStep, { rows, summary, error: createElement(ErrorBanner, { code }), canRetry: true, onRetryVariants: noop, onShow: noop }));
+    assert.ok(gen.includes('作成中'), 'GeneratingStep を描いた');
+    assert.ok(!MONEY.test(gen.replace(/<style[^>]*>[\s\S]*?<\/style>/g, '')), `${code}: ${gen.slice(0, 300)}`);
+  }
+  // 画面のソース（コメントを除く）に費用の表示の部品が戻っていない
+  for (const p of ['src/features/present/live/LiveSteps.tsx', 'src/features/present/live/LivePresentPage.tsx']) {
+    const src = read(p).replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+    assert.ok(!/costView|runJpy|monthJpy|[¥￥]|円/.test(src), p);
+  }
+});
