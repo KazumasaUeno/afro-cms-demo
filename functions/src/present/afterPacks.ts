@@ -97,6 +97,8 @@ const NOT_M = ':not(.pw-mascot)';
 /** グリッドの中の画像の枠（img の親） */
 const GRID_FRAME = `.pw-root main .grid :has(> img[data-pimg]${NOT_M})`;
 const FRAME = `.pw-root main :not(.pw-hero):has(> img[data-pimg]${NOT_M})`;
+/** 写真の上に札（雇用形態など）が載っている枠。0.60.0 受入 G3: 札が切れないよう上の角は小さい丸にとどめる */
+const LABELED_FRAME = `${GRID_FRAME}:has(> :not(img))`;
 
 /** 全案に共通（形だけ。動きは無し）＋マスコットの台 */
 function common(c: PackColors): string {
@@ -149,11 +151,12 @@ function packV1(c: PackColors): string {
     `.pw-v1 .pw-h::after{content:"";display:block;width:56px;height:2px;margin-top:18px;background:${c.primary};border-radius:2px}`,
     '.pw-v1 .text-center .pw-h::after,.pw-v1 .pw-h.text-center::after{margin-left:auto;margin-right:auto}',
     heroScrim('v1', c),
-    '.pw-v1 .pw-hplate{padding:8px 10px}',
-    '.pw-v1 .pw-hplate .pw-mascot{width:140px;max-height:140px}',
+    // 0.60.0 受入 G1: 案1 も 1280 で描画幅 220px 以上（§11.3。控えめにするのは台の余白だけ）
+    '.pw-v1 .pw-hplate{padding:8px 10px;margin-top:20px}',
+    '.pw-v1 .pw-hplate .pw-mascot{width:220px;max-height:200px}',
     // アーチと角丸の額縁＋細い線
     `${GRID_FRAME}{margin:14px 14px 4px;width:auto;border-radius:28px;outline:1px solid ${rgba(c.primary, 0.35)};outline-offset:5px}`,
-    `.pw-v1 main .grid > :nth-child(odd) :has(> img[data-pimg]${NOT_M}){border-radius:999px 999px 24px 24px}`,
+    `.pw-v1 main .grid > :nth-child(odd) :has(> img[data-pimg]${NOT_M}):not(:has(> :not(img))){border-radius:999px 999px 24px 24px}`,
     `${FRAME}{border-radius:28px}`,
     '@media (min-width:768px){.pw-v1 main .grid > :nth-child(even){translate:0 26px}}',
   ].join('');
@@ -191,12 +194,13 @@ function packV2(c: PackColors): string {
     `.pw-v2 main .grid > :nth-child(3n+2) :has(> img[data-pimg]${NOT_M}){box-shadow:12px 12px 0 ${c['tertiary-container']}}`,
     `.pw-v2 main .grid > :nth-child(3n) :has(> img[data-pimg]${NOT_M}){box-shadow:12px 12px 0 ${c['primary-container']}}`,
     `${FRAME}{border-radius:${blobB}}`,
+    `${LABELED_FRAME}{border-radius:28px 28px 63% 37% / 28px 28px 56% 59%}`,
     '.pw-v2 main .grid > *{border-radius:28px}',
     `.pw-v2 a[class*="bg-primary"],.pw-v2 button[class*="bg-primary"]{border-radius:999px;box-shadow:0 6px 0 ${rgba(c['on-surface'], 0.18)}}`,
-    // 背景のやわらかい丸（動かない）
+    // 背景のやわらかい丸（動かない）。0.60.0 受入 G2: hero の丸は写真の後ろ（z-index:-1）。全面写真の hero では写真に隠れ、人物の顔に重ならない
     '.pw-v2 .pw-hero::before,.pw-v2 .pw-hero::after,.pw-v2 .pw-sec:nth-of-type(even)::before{content:"";position:absolute;border-radius:50%;pointer-events:none}',
-    `.pw-v2 .pw-hero::before{width:280px;height:280px;left:-60px;top:18%;background:${rgba(c['primary-container'], 0.45)};z-index:1}`,
-    `.pw-v2 .pw-hero::after{width:180px;height:180px;right:24%;top:10%;background:${rgba(c['tertiary-container'], 0.45)};z-index:1}`,
+    `.pw-v2 .pw-hero::before{width:280px;height:280px;left:-60px;top:18%;background:${rgba(c['primary-container'], 0.45)};z-index:-1}`,
+    `.pw-v2 .pw-hero::after{width:180px;height:180px;right:24%;top:10%;background:${rgba(c['tertiary-container'], 0.45)};z-index:-1}`,
     `.pw-v2 .pw-sec:nth-of-type(even)::before{width:340px;height:340px;right:-90px;top:-70px;background:${rgba(c['secondary-container'], 0.55)};z-index:-1}`,
   ].join('');
   const spring = 'cubic-bezier(.34,1.56,.64,1)';

@@ -260,7 +260,29 @@ test('T-A-6b: マスコットは台（pw-plate）の上・写真の枠の中に�
     assert.match(css, /\.pw-hplate \.pw-mascot\{width:clamp\(220px,17vw,240px\)/, key);
     assert.match(css, /\.pw-plate \.pw-mascot\{[^}]*width:clamp\(220px,19vw,260px\)/, key);
     assert.match(css, /\.pw-plate\{background:#fff;/, key);
+    // 0.60.0 受入 G1: 案ごとの上書きも含め、マスコットに効く width の下限はすべて 220px 以上・max-height は 190px 以上
+    // （静的な正規表現 1 本だけだと案1 の 140px 上書きを見逃した。実描画は eval060 の m1280.w で確かめる）
+    const mascotRules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1].replace(/:not\(\.pw-mascot\)/g, '').includes('.pw-mascot'));
+    let widthRules = 0;
+    for (const [, sel, decl] of mascotRules) {
+      const w = /(?:^|;)width:([^;]+)/.exec(decl);
+      if (w) {
+        widthRules += 1;
+        const min = Number((/^clamp\((\d+)px/.exec(w[1]) ?? /^(\d+)px$/.exec(w[1]) ?? [])[1]);
+        assert.ok(min >= 220, `${key}: ${sel} width ${w[1]} < 220px`);
+      }
+      const mh = /(?:^|;)max-height:(\d+)px/.exec(decl);
+      if (mh) assert.ok(Number(mh[1]) >= 190, `${key}: ${sel} max-height ${mh[1]}px`);
+    }
+    assert.ok(widthRules >= 2, key);
   }
+  // 0.60.0 受入 G2: 案2 の hero の丸は写真の後ろ（顔に重ねない）。G3: 札の載った写真の枠は上の角を小さい丸に
+  const v2css = afterPackCss('v2', null);
+  assert.match(v2css, /\.pw-v2 \.pw-hero::before\{[^}]*z-index:-1\}/);
+  assert.match(v2css, /\.pw-v2 \.pw-hero::after\{[^}]*z-index:-1\}/);
+  assert.ok(!/\.pw-hero::(?:before|after)\{[^}]*z-index:[1-9]/.test(v2css));
+  assert.match(v2css, /:has\(> :not\(img\)\)\{border-radius:28px 28px /);
+  assert.match(afterPackCss('v1', null), /:nth-child\(odd\) [^{]*:not\(:has\(> :not\(img\)\)\)\{border-radius:999px/);
   // storybook: 2 枚目のイラスト（4）が hero の空を 1 回だけ飛ぶ（使用は 2 回まで）
   const sb = await build({ index: 2, persona: 'storybook' });
   assert.match(sb.html, /<img data-pimg="4" [^>]*class="pw-mascot pw-deco pw-m-fly" \/><\/section>/);
