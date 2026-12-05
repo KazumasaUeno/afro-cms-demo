@@ -17,6 +17,7 @@ const BEGIN = '    // <GENERATED:requirements>';
 const END = '    // </GENERATED:requirements>';
 
 // `@/x/y` → src/x/y.ts（無ければ src/x/y/index.ts）。拡張子なしの相対 import にも .ts を補う
+// 拡張子とみなすのは .js/.ts/.jsx/.tsx/.mjs/.cjs/.mts/.cts/.json だけ（tests/unit/register.mjs と同じ）
 const hook = `
 import { existsSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -30,7 +31,7 @@ export async function resolve(spec, ctx, next) {
     const f = pick(SRC + '/' + spec.slice(2));
     if (f) return { url: pathToFileURL(f).href, shortCircuit: true };
   }
-  if ((spec.startsWith('./') || spec.startsWith('../')) && ctx.parentURL && ctx.parentURL.endsWith('.ts') && !/\\.[a-z]+$/.test(spec)) {
+  if ((spec.startsWith('./') || spec.startsWith('../')) && ctx.parentURL && ctx.parentURL.endsWith('.ts') && !/\\.(?:[cm]?[jt]sx?|json)$/.test(spec)) {
     const f = pick(fileURLToPath(new URL(spec, ctx.parentURL)));
     if (f) return { url: pathToFileURL(f).href, shortCircuit: true };
   }
