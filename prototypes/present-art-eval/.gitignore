@@ -1,0 +1,4 @@
+# 段階 1・2 の生の出力（ディレクションの本文・Stitch の HTML・画像・盲検の答え）と dry run の出力。報告（out/stage*-report.md）だけをコミットする
+out/*.json
+out/stage2/
+out/dry-run/

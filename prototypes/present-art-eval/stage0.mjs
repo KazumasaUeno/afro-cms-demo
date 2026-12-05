@@ -15,6 +15,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { BRIEFS, stressInput } from './briefs.mjs';
 import { CANDIDATES } from './candidates.mjs';
+import { stcInput } from './common.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '../..');
@@ -51,17 +52,6 @@ const approxTokens = (s) => {
   for (const ch of s) (ch.charCodeAt(0) < 128 ? a++ : n++);
   return Math.ceil(a / 4) + n;
 };
-const siteStyleOf = (site) =>
-  site.hasSiteColors ? { bg: '#FFFFFF', text: '#333333', primary: '#3366CC', accent: '#FF9900', fontKind: site.fontKind } : site.fontKind ? { bg: null, text: null, primary: null, accent: null, fontKind: site.fontKind } : null;
-const stcInput = (b, i, art, outlineText = '園の一日と先輩の声。募集要項と見学の案内。') => ({
-  index: i,
-  brief: b.brief,
-  outlineText,
-  images: b.site.images ?? undefined,
-  siteStyle: siteStyleOf(b.site),
-  currentSections: b.site.headings,
-  ...(art === undefined ? {} : { art }),
-});
 const sectionKeys = (text) => [...text.matchAll(/^\[([A-Za-z0-9._-]+#[A-Za-z0-9:._-]+)\]/gm)].map((m) => m[1]);
 
 // ---------------------------------------------------------------------------
@@ -331,7 +321,7 @@ if (sampleS1) {
   md.push('', '## STC@1.4.0 の全文（S1・候補 G1-good。合成のデータ）', '');
   sampleS1.forEach((s, i) => md.push(`<details><summary>案${i + 1}（${s.length} 字）</summary>`, '', '```text', s, '```', '', '</details>', ''));
 }
-md.push('## 実行していないこと', '', '- 段階 1（Claude 15 回・最悪 ¥165）・段階 2（Stitch 6 画面・1 案ずつ・最悪 ¥930・18 単位）: ユーザーの OK の後（§13 #2）。`stage1.mjs`・`stage2.mjs` はガードだけ', '- T-* の自動テスト（`npm run test:functions`。エミュレータが要る）はこのハーネスでは回していない', '');
+md.push('## 実行していないこと', '', '- 段階 1（Claude 15 回・最悪 ¥165）・段階 2（Stitch 12 画面・2 案ずつ〈12-05 ユーザー判断〉・最悪 ¥1,800・36 単位）: ユーザーの OK の後（§13 #2）。`stage1.mjs`・`stage2.mjs` はフラグなしでは拒否する（`--dry-run` は mock で通しだけ確かめる。`run-paid.ps1` がユーザーの実行の入口）', '- T-* の自動テスト（`npm run test:functions`。エミュレータが要る）はこのハーネスでは回していない', '');
 const outDir = path.join(here, 'out');
 fs.mkdirSync(outDir, { recursive: true });
 fs.writeFileSync(path.join(outDir, 'stage0-report.md'), md.join('\n'), 'utf8');
