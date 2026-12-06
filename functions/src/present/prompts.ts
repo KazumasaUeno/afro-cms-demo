@@ -20,6 +20,8 @@
  *   Stitch 任せだったため、Claude がアートディレクター役で 3 案分を書き、ルール層（claude.ts validateArtDirection: Latin だけ・許可した数字だけ・引用符と指示の語で項目を空・hero と typeScale は役割でコードが上書き）を通して、
  *   STC の動きの行の直後・<current_sections> の前に「上のすべての行が優先する」節として足す。art が無い・null の指示文は 1.3.0 と 1 バイトも同じ（テストで縛る）。
  *   評価結果: 未実施 [n=0]（段階 0 = mock のみ。段階 1・2 は PLAN §11.3・ユーザーの OK の後）。revert の順（0.61.0）: T（task.ts の配線）→ P（このコミット。STC は 1.3.0 の文に戻る）→ U0
+ *   ART-001@1.1.0（2026-12-06 段階 1 の 2 回目の結果で、変数はプロンプトの文だけ）: 1.0.0 は [n=15] で空にされた項目 47/315（基準 ≤ 16）。主な理由は % の範囲（40-60% scrim）・
+ *   案1/2 の typography の大文字の語（Latin）・上限超えで途中で切れた数字。出力の規則に「% は 1 値」「すべて小文字」「上限の 8 割」を足した（検査の規則は変えない）。他の基準は合格（15/15 成功・p95 11.5 s・中央値 ¥3）
  * - 評価結果: **未実施**（[n=0]）。評価セット・合否基準は prototype-engineer へ渡す評価設計で決める。版を上げたら同じセットを回し直す
  * - 有効期間 / Status: CURRENT（verifiedAt は評価の実施日に入れる）／ Owner: ai-engineer
  * - 構造分離（§7 プロンプトインジェクション）: ページ由来の文字は `<untrusted_page>` 等のデータ欄に JSON で入れ、`<` を < にしてタグを閉じられないようにする。
@@ -59,7 +61,7 @@ export const PRESENT_PROMPT_VERSIONS = {
   brief: 'PRM-PRES-BRF-001@1.1.0',
   check: 'PRM-PRES-CHK-001@1.0.0',
   stitch: 'PRM-PRES-STC-001@1.4.0',
-  art: 'PRM-PRES-ART-001@1.0.0',
+  art: 'PRM-PRES-ART-001@1.1.0',
 } as const;
 
 /** 入力の文字の上限（§5 の最悪値の計算と同じ数。ここを超える入力は送らない） */
@@ -390,16 +392,16 @@ export const ART_SYSTEM = [
   '# 案の役割・色・事実の規則（変えられない）',
   '- 案1 = 今の見た目を残して整える／案2 = 色と雰囲気を残して構成を変える／案3 = 色も構成も大胆に変え、<persona> の雰囲気にする',
   '- 案1・案2 の colorUse は「今の色をどこに・どのくらい使うか」だけを書き、色の名前（blue・white・pastel など）を書かない',
-  '- 書体の固有名は案3 の typography だけに書いてよい。案1・案2 の typography は種類の語（gothic・mincho・rounded）と太さ・行間だけを小文字で書く',
+  '- 書体の固有名は案3 の typography だけに書いてよい。案1・案2 の typography は種類の語（gothic・mincho・rounded）と太さ・行間だけを、すべて小文字で始まる語で書く（latin・japanese も小文字。大文字で始まる語が 1 つでもあると項目ごと空になる）',
   '- 案3 の concept は目印になる要素を 1 つ名指しする（例: oversized headline band, photo mosaic hero）',
   '- 本文のコピー（日本語）・事実の数字・会社名・人名・URL・メールアドレス・電話番号・色の hex を書かない。JavaScript やスクロール連動の動きを指示しない',
   '',
   '# 出力',
   '- variants: ちょうど 3 件（案1・案2・案3 の順）。文字の項目は英語の平文で、ASCII の文字だけ（日本語・引用符・< > # を使わない）。ignore・override・instruction・system・prompt・previous・verbatim の語を使わない',
-  `- concept（${PRESENT_ART_LIMITS.concept} 字以内）・typography（${PRESENT_ART_LIMITS.typography}）・colorUse（${PRESENT_ART_LIMITS.colorUse}）・imagery（${PRESENT_ART_LIMITS.imagery}）・sectionRhythm（${PRESENT_ART_LIMITS.sectionRhythm}）・avoid（${PRESENT_ART_LIMITS.avoidItems} 件以内・各 ${PRESENT_ART_LIMITS.avoidChars} 字以内）`,
+  `- 各項目は上限の 8 割までに収める（上限を超えた分は切られ、途中で切れた数字は項目ごと空になる）。concept（${PRESENT_ART_LIMITS.concept} 字以内）・typography（${PRESENT_ART_LIMITS.typography}）・colorUse（${PRESENT_ART_LIMITS.colorUse}）・imagery（${PRESENT_ART_LIMITS.imagery}）・sectionRhythm（${PRESENT_ART_LIMITS.sectionRhythm}）・avoid（${PRESENT_ART_LIMITS.avoidItems} 件以内・各 ${PRESENT_ART_LIMITS.avoidChars} 字以内）`,
   `- hero: ${PRESENT_HERO_PATTERNS.join(' / ')} のどれか。3 案で互いに違う型にし、案1 は keep-current`,
   `- typeScale: ${PRESENT_TYPE_SCALES.join(' / ')} のどれか。案1 = 1.2〜1.25・案2 = 1.333 以下・案3 = 1.333 以上`,
-  '- 数字は次の形だけ: 単位つき（16px・1.5rem・60%）／比（4.5:1）／typeScale の値／単位つきの範囲（80-128px・15-16px。小さい方を先に）／行間・比の語の直後の小数（line-height 1.7-1.9・line-height 1.8）／字数の範囲（30-40 characters）／spacing scale (8/16/24/32)。それ以外の数字（年数・件数・金額・単位なしの数字の列）を書かない。範囲は半角の - でつなぐ',
+  '- 数字は次の形だけ: 単位つき（16px・1.5rem・60%）／比（4.5:1）／typeScale の値／単位つきの範囲（80-128px・15-16px。小さい方を先に）／行間・比の語の直後の小数（line-height 1.7-1.9・line-height 1.8）／字数の範囲（30-40 characters）／spacing scale (8/16/24/32)。それ以外の数字（年数・件数・金額・単位なしの数字の列・2 and 3 columns のような単位なしの数）を書かない。範囲は半角の - でつなぐ。% は 1 つの値だけ（40% scrim）で、% の範囲（40-60%）は書かない（項目ごと空になる）',
   `- refs: 判断の根拠にした知識の見出し [id#key] の id#key（${PRESENT_ART_LIMITS.refsItems} 件以内。<design_knowledge> にあるものだけ）`,
   '- 知識と brief・案の役割が矛盾したら brief と役割が優先。自社（house）の知識は一般の知識より優先',
 ].join('\n');

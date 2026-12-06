@@ -976,7 +976,7 @@ test('T-P-1: ART_SCHEMA は additionalProperties:false・全 required・列挙�
   assert.deepEqual(v.items.properties.typeScale.enum, [...PRESENT_TYPE_SCALES]);
   assert.equal(PRESENT_CLAUDE_CONFIG.maxTokens.art, 2_500);
   assert.equal(PRESENT_CLAUDE_CONFIG.timeoutMs.art, 60_000);
-  assert.equal(PRESENT_PROMPT_VERSIONS.art, 'PRM-PRES-ART-001@1.0.0');
+  assert.equal(PRESENT_PROMPT_VERSIONS.art, 'PRM-PRES-ART-001@1.1.0');
 });
 
 test('T-P-2: validateArtDirection は字数で切る・列挙外/件数違い/余分なキーは失敗・concept 空は失敗・refs は知識にある id だけ', () => {

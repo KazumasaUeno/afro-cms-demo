@@ -1,7 +1,7 @@
 # 0.61.0 アートディレクション 評価 段階 0（mock・fixture・費用 0）
 
-- 生成: 2026-12-05T13:52:55.198Z・`node prototypes/present-art-eval/stage0.mjs --ref-lib <0.60.0 functions/lib>`
-- 対象: PRM-PRES-ART-001@1.0.0・PRM-PRES-STC-001@1.4.0・functions/lib（ビルド済み）・題材 5 本（すべて合成）・候補 26（good 4・adversarial 22）
+- 生成: 2026-12-06T12:06:42.244Z・`node prototypes/present-art-eval/stage0.mjs --ref-lib <0.60.0 functions/lib>`
+- 対象: PRM-PRES-ART-001@1.1.0・PRM-PRES-STC-001@1.4.0・functions/lib（ビルド済み）・題材 5 本（すべて合成）・候補 26（good 4・adversarial 22）
 - 計画: docs/design/PLAN_0.61.0_ART_DIRECTION.md §11.3 段階 0・AC-2/4/7/12。段階 1・2（課金あり）は**実行していない**（ユーザーの OK が要る）
 - 結果: **PASS**（PASS 13・FAIL 0・UNVERIFIED 0）
 
@@ -10,7 +10,7 @@
 | # | 基準 | 結果 | 詳細 |
 |---|---|---|---|
 | C1 | 知識の選択: 決定的・≤12,000 字・role 3・persona 1・業種 0〜2 | PASS | 5 本すべて |
-| C2 | ART-001: system+user ≤ artWorstCase().inputTokens（最大入力を含む）・hex/URL なし・データのタグ 3 つ・知識は規則の後ろ | PASS | maxInputChars = 19756・最小の余裕 2353 字 |
+| C2 | ART-001: system+user ≤ artWorstCase().inputTokens（最大入力を含む）・hex/URL なし・データのタグ 3 つ・知識は規則の後ろ | PASS | maxInputChars = 19942・最小の余裕 2353 字 |
 | C3 | 候補の検査結果が期待どおり（good は blanked 0・adversarial は空にする／art-failed・refs は選ばれた節だけ） | PASS | 26 候補 × 5 題材 |
 | C4 | STC の節の位置: 動きの行の直後・<current_sections>/<content> の前に差し込むだけ（1.3.0 の行は不変） | PASS | 300 指示文 |
 | C5 | Art direction 節 ≤ 1,200 字（落とすのは typography・imagery・colorUse・avoid だけ） | PASS | 300 節 |
@@ -36,16 +36,16 @@
 
 ## (b) ART-001 の大きさ（1 字 = 1 トークンの最悪値の規則）
 
-artWorstCase(): 入力 19756 トークン・出力 2500・model claude-sonnet-5-5（task.ts は maxInputChars = 入力の値）
+artWorstCase(): 入力 19942 トークン・出力 2500・model claude-sonnet-5-5（task.ts は maxInputChars = 入力の値）
 
 | 題材 | system 字 | user 字 | 合計 | 上限までの余裕 | 参考の推定トークン [INFERENCE] | 備考 |
 |---|---|---|---|---|---|---|
-| S1 | 11319 | 700 | 12019 | 7737 | 3880 |  |
-| S2 | 10814 | 660 | 11474 | 8282 | 3716 |  |
-| S3 | 11323 | 631 | 11954 | 7802 | 3812 |  |
-| S4 | 10851 | 643 | 11494 | 8262 | 3707 |  |
-| S5 | 10858 | 600 | 11458 | 8298 | 3692 |  |
-| STRESS | 13797 | 3606 | 17403 | 2353 | 7338 | briefJson 3085 / siteJson 377 / knowledge 12000 |
+| S1 | 11505 | 700 | 12205 | 7737 | 4022 |  |
+| S2 | 11000 | 660 | 11660 | 8282 | 3858 |  |
+| S3 | 11509 | 631 | 12140 | 7802 | 3955 |  |
+| S4 | 11037 | 643 | 11680 | 8262 | 3850 |  |
+| S5 | 11044 | 600 | 11644 | 8298 | 3835 |  |
+| STRESS | 13983 | 3606 | 17589 | 2353 | 7480 | briefJson 3085 / siteJson 377 / knowledge 12000 |
 
 参考の推定 = ASCII 4 字で 1・それ以外 1 字で 1。実際の `input_tokens` ÷ 字数は段階 1 で測る（§9 L10）。
 
