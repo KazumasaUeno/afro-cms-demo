@@ -393,7 +393,7 @@ const { AFTER_JA_WRAP_CSS } = req(join(libDir, 'present/afterHtml.js'));
 test('Q1: AFTER_JA_WRAP_CSS は見出しを文節で折り（keep-all の代わり＋はみ出すときだけ折る・balance）、本文は auto-phrase と pretty・:where() で詳細度 0・定数', () => {
   assert.match(AFTER_JA_WRAP_CSS, /:where\(h1,h2,h3,h4,h5,h6\)\{word-break:keep-all;overflow-wrap:anywhere;text-wrap:balance\}/, 'CR Minor: 見出しは anywhere（狭い列でもはみ出さない）');
   assert.match(AFTER_JA_WRAP_CSS, /@supports \(word-break:auto-phrase\)\{:where\(h1,h2,h3,h4,h5,h6,p,li,dt,dd,figcaption,blockquote\)\{word-break:auto-phrase\}\}/);
-  assert.match(AFTER_JA_WRAP_CSS, /:where\(p,li,dd,figcaption,blockquote\)\{text-wrap:pretty\}/);
+  assert.match(AFTER_JA_WRAP_CSS, /:where\(p,li,dd,figcaption,blockquote\)\{overflow-wrap:anywhere;text-wrap:pretty\}/); // 本文も 1 句がカードからはみ出さない（12-07 目視の回帰）
   assert.ok(!/keep-all[^}]*\}[^@]*:where\(p/.test(AFTER_JA_WRAP_CSS.replace(/:where\(h1[^}]*\}/, '')), '本文に keep-all は付けない');
   // 選択子はすべて :where() の中（Stitch の break-* / text-* とパックが勝つ）
   for (const m of AFTER_JA_WRAP_CSS.replace(/@supports \([^)]*\)\{/, '').matchAll(/([^{}]+)\{[^{}]*\}/g)) assert.match(m[1].trim(), /^:where\([^)]*\)$/, m[1]);

@@ -380,7 +380,7 @@ export const compileTailwindCss: CompileCss = async (classes, config) => {
  */
 export const AFTER_JA_WRAP_CSS =
   ':where(h1,h2,h3,h4,h5,h6){word-break:keep-all;overflow-wrap:anywhere;text-wrap:balance}' +
-  ':where(p,li,dd,figcaption,blockquote){text-wrap:pretty}' +
+  ':where(p,li,dd,figcaption,blockquote){overflow-wrap:anywhere;text-wrap:pretty}' + // anywhere: auto-phrase の 1 句が狭い枠（カード）からはみ出さない（12-07 目視: 375 で「持ち帰りなし」が切れた）
   '@supports (word-break:auto-phrase){:where(h1,h2,h3,h4,h5,h6,p,li,dt,dd,figcaption,blockquote){word-break:auto-phrase}}';
 /** 日本語のシステムフォント（Google Fonts は読めない。U-10） */
 const AFTER_BASE_CSS =
