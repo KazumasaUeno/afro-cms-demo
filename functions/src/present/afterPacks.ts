@@ -111,7 +111,7 @@ function common(c: PackColors): string {
     // max-w の付いた main は端で切ると広い画面で円が途中で欠けるので除く（その場合も html/body の clip で横スクロールは出ない）
     'html{overflow-x:clip}',
     'body.pw-root{overflow-x:clip}',
-    '.pw-root main:not([class*="max-w"]){overflow-x:clip}',
+    '.pw-root main:not([class*="max-w"]):not(.container):not([class*="overflow-x-"]){overflow-x:clip}',
     '.pw-hero{position:relative;isolation:isolate}',
     '.pw-sec{position:relative;isolation:isolate}',
     '.pw-line{display:inline-block}',

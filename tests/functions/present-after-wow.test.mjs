@@ -538,7 +538,7 @@ test('0.62.0-quality 横はみ出し: 全パックで html・body.pw-root・main
       const rules = [...css.matchAll(/([^{}]+){([^{}]*)}/g)].map((m) => [m[1].trim(), m[2]]);
       assert.ok(rules.some(([s, d]) => s === 'html' && /(?:^|;)overflow-x:clip(?:;|$)/.test(d)), `${key}: html clip`);
       assert.ok(rules.some(([s, d]) => s === 'body.pw-root' && /(?:^|;)overflow-x:clip(?:;|$)/.test(d)), `${key}: body clip`);
-      assert.ok(rules.some(([s, d]) => s === '.pw-root main:not([class*="max-w"])' && /(?:^|;)overflow-x:clip(?:;|$)/.test(d)), `${key}: main clip（body.scrollWidth に残さない）`);
+      assert.ok(rules.some(([s, d]) => s === '.pw-root main:not([class*="max-w"]):not(.container):not([class*="overflow-x-"])' && /(?:^|;)overflow-x:clip(?:;|$)/.test(d)), `${key}: main clip（body.scrollWidth に残さない）`);
       for (const [s, d] of rules) {
         if (!/(?:^|,)\s*(?:html|body(?:\.[\w-]+)*|\.pw-root main(?::not\([^)]*\))?)\s*(?:,|$)/.test(s)) continue;
         assert.ok(!/overflow(?:-[xy])?:(?:hidden|auto|scroll)/.test(d), `${key}: ${s} にスクロールの箱を作る overflow`);
