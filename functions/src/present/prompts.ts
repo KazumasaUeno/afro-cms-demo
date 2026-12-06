@@ -22,6 +22,8 @@
  *   評価結果: 未実施 [n=0]（段階 0 = mock のみ。段階 1・2 は PLAN §11.3・ユーザーの OK の後）。revert の順（0.61.0）: T（task.ts の配線）→ P（このコミット。STC は 1.3.0 の文に戻る）→ U0
  *   ART-001@1.1.0（2026-12-06 段階 1 の 2 回目の結果で、変数はプロンプトの文だけ）: 1.0.0 は [n=15] で空にされた項目 47/315（基準 ≤ 16）。主な理由は % の範囲（40-60% scrim）・
  *   案1/2 の typography の大文字の語（Latin）・上限超えで途中で切れた数字。出力の規則に「% は 1 値」「すべて小文字」「上限の 8 割」を足した（検査の規則は変えない）。他の基準は合格（15/15 成功・p95 11.5 s・中央値 ¥3）
+ *   ART-001@1.2.0（2026-12-06 3 回目 [n=15]: 空 40/315。主因は上限超えで数字の途中で切れること＋weight 700）: 太さは語で書く 1 文を足した。あわせてルール層の切り方を句の区切りに変えた（artClip。
+ *   捨てるだけで検査は同じ）。手元の生の文 90 項目で試算すると空 14 → 4（残りは weight 700）。予算の都合で 2 つを同じ回で試す（1 変数の原則からの逸脱。ユーザー了承の上）
  * - 評価結果: **未実施**（[n=0]）。評価セット・合否基準は prototype-engineer へ渡す評価設計で決める。版を上げたら同じセットを回し直す
  * - 有効期間 / Status: CURRENT（verifiedAt は評価の実施日に入れる）／ Owner: ai-engineer
  * - 構造分離（§7 プロンプトインジェクション）: ページ由来の文字は `<untrusted_page>` 等のデータ欄に JSON で入れ、`<` を < にしてタグを閉じられないようにする。
@@ -61,7 +63,7 @@ export const PRESENT_PROMPT_VERSIONS = {
   brief: 'PRM-PRES-BRF-001@1.1.0',
   check: 'PRM-PRES-CHK-001@1.0.0',
   stitch: 'PRM-PRES-STC-001@1.4.0',
-  art: 'PRM-PRES-ART-001@1.1.0',
+  art: 'PRM-PRES-ART-001@1.2.0',
 } as const;
 
 /** 入力の文字の上限（§5 の最悪値の計算と同じ数。ここを超える入力は送らない） */
@@ -401,7 +403,7 @@ export const ART_SYSTEM = [
   `- 各項目は上限の 8 割までに収める（上限を超えた分は切られ、途中で切れた数字は項目ごと空になる）。concept（${PRESENT_ART_LIMITS.concept} 字以内）・typography（${PRESENT_ART_LIMITS.typography}）・colorUse（${PRESENT_ART_LIMITS.colorUse}）・imagery（${PRESENT_ART_LIMITS.imagery}）・sectionRhythm（${PRESENT_ART_LIMITS.sectionRhythm}）・avoid（${PRESENT_ART_LIMITS.avoidItems} 件以内・各 ${PRESENT_ART_LIMITS.avoidChars} 字以内）`,
   `- hero: ${PRESENT_HERO_PATTERNS.join(' / ')} のどれか。3 案で互いに違う型にし、案1 は keep-current`,
   `- typeScale: ${PRESENT_TYPE_SCALES.join(' / ')} のどれか。案1 = 1.2〜1.25・案2 = 1.333 以下・案3 = 1.333 以上`,
-  '- 数字は次の形だけ: 単位つき（16px・1.5rem・60%）／比（4.5:1）／typeScale の値／単位つきの範囲（80-128px・15-16px。小さい方を先に）／行間・比の語の直後の小数（line-height 1.7-1.9・line-height 1.8）／字数の範囲（30-40 characters）／spacing scale (8/16/24/32)。それ以外の数字（年数・件数・金額・単位なしの数字の列・2 and 3 columns のような単位なしの数）を書かない。範囲は半角の - でつなぐ。% は 1 つの値だけ（40% scrim）で、% の範囲（40-60%）は書かない（項目ごと空になる）',
+  '- 数字は次の形だけ: 単位つき（16px・1.5rem・60%）／比（4.5:1）／typeScale の値／単位つきの範囲（80-128px・15-16px。小さい方を先に）／行間・比の語の直後の小数（line-height 1.7-1.9・line-height 1.8）／字数の範囲（30-40 characters）／spacing scale (8/16/24/32)。それ以外の数字（年数・件数・金額・単位なしの数字の列・2 and 3 columns のような単位なしの数・weight 700 のような太さの数）を書かない。太さは regular・medium・bold の語で書く。範囲は半角の - でつなぐ。% は 1 つの値だけ（40% scrim）で、% の範囲（40-60%）は書かない（項目ごと空になる）',
   `- refs: 判断の根拠にした知識の見出し [id#key] の id#key（${PRESENT_ART_LIMITS.refsItems} 件以内。<design_knowledge> にあるものだけ）`,
   '- 知識と brief・案の役割が矛盾したら brief と役割が優先。自社（house）の知識は一般の知識より優先',
 ].join('\n');
@@ -565,6 +567,18 @@ const ART_COLOR_NAME_RE =
 /** 案1・案2 の typography で禁止する書体の固有名（大文字で始まる語。U4） */
 const ART_PROPER_RE = /\b[A-Z][A-Za-z]*/;
 
+/**
+ * 上限で切る。超えたら上限の内側の最後の句の区切り（`, ` `; ` `. `）で切り、後ろの句を捨てる（区切りが前半にしか無ければ上限で切る）。
+ * 数字の途中で切ると `4.5:1` → `4.` のように許可していない形が残り、項目ごと digit で空になるため（2026-12-06 段階 1: 空 40 件の主因）。
+ * 捨てるだけで文字を足さないので、検査（artTextReason）は切った後の文に今までどおりかかる
+ */
+export function artClip(s: string, max: number): string {
+  if (s.length <= max) return s;
+  const head = s.slice(0, max);
+  const i = Math.max(head.lastIndexOf(', '), head.lastIndexOf('; '), head.lastIndexOf('. '));
+  return (i > max * 0.5 ? head.slice(0, i) : head).replace(/[\s,;.]+$/, '').trim();
+}
+
 /** 文字の項目の共通の検査（null = 通る） */
 export function artTextReason(s: string): ArtBlankReason | null {
   if (ART_NON_LATIN_RE.test(s)) return 'non-latin';
@@ -619,7 +633,7 @@ export function validateArtDirection(raw: unknown, ctx: ArtValidationContext): A
   let blanked = 0;
   const text = (v: unknown, max: number, extra?: (t: string) => ArtBlankReason | null): string => {
     if (typeof v !== 'string') return '';
-    const t = artNormalizeDash(cleanText(v, max * 2)).replace(/\s+/g, ' ').trim().slice(0, max).trim();
+    const t = artClip(artNormalizeDash(cleanText(v, max * 2)).replace(/\s+/g, ' ').trim(), max);
     if (!t) return '';
     const why = artTextReason(t) ?? extra?.(t) ?? null;
     if (why) {

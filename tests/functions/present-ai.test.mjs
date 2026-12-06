@@ -976,7 +976,18 @@ test('T-P-1: ART_SCHEMA は additionalProperties:false・全 required・列挙�
   assert.deepEqual(v.items.properties.typeScale.enum, [...PRESENT_TYPE_SCALES]);
   assert.equal(PRESENT_CLAUDE_CONFIG.maxTokens.art, 2_500);
   assert.equal(PRESENT_CLAUDE_CONFIG.timeoutMs.art, 60_000);
-  assert.equal(PRESENT_PROMPT_VERSIONS.art, 'PRM-PRES-ART-001@1.1.0');
+  assert.equal(PRESENT_PROMPT_VERSIONS.art, 'PRM-PRES-ART-001@1.2.0');
+});
+
+test('T-P-2b: artClip は上限を超えたら句の区切りで切る（数字の途中で切らない）・上限内はそのまま', () => {
+  const { artClip } = req(join(libDir, 'present/prompts.js'));
+  assert.equal(artClip('short', 120), 'short');
+  const s = 'Use the brand color on the CTA and headings; tints for backgrounds, and fix any text that falls below 4.5:1.';
+  const c = artClip(s, 100);
+  assert.equal(c, 'Use the brand color on the CTA and headings; tints for backgrounds');
+  assert.equal(artTextReason(c), null);
+  assert.equal(artClip('a'.repeat(70) + ', ' + 'b'.repeat(100), 120).length, 70);
+  assert.equal(artClip('x, ' + 'b'.repeat(200), 120).length, 120); // 区切りが前半にしか無い → 上限で切る
 });
 
 test('T-P-2: validateArtDirection は字数で切る・列挙外/件数違い/余分なキーは失敗・concept 空は失敗・refs は知識にある id だけ', () => {

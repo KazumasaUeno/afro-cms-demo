@@ -157,7 +157,7 @@ test('T-T 成功: 1 回だけ呼ぶ・保存（≤ 6 KB・版・パック）・�
   assert.equal(r.state, 'ready');
   assert.ok(isPresentArtDirection(r.artDirection));
   assert.deepEqual(r.artDirection.variants, VARIANTS());
-  assert.equal(r.artDirection.promptVersion, 'PRM-PRES-ART-001@1.1.0');
+  assert.equal(r.artDirection.promptVersion, 'PRM-PRES-ART-001@1.2.0');
   assert.deepEqual(r.artDirection.pack, { ids: SELECTION().ids, hash: SELECTION().hash, droppedSections: 1, industries: ['recruiting-page'] });
   assert.equal(r.artDirection.persona, input.persona);
   assert.equal(r.artDirection.blanked, 1, '空の項目（案2 の typography）を数える');
