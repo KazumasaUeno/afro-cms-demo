@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { BRIEFS } from '../present-art-eval/briefs.mjs';
 import { lib, paidGuard, parseArgs, costParams, percentile, median, esc, htmlEsc } from '../present-art-eval/common.mjs';
 import * as S from './strategyCore.mjs';
+import { randomBytes as __rb } from 'node:crypto';
 import { createDryClient } from './dryClient.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -288,7 +289,7 @@ for (const b of BRIEFS) {
   const d1 = r.d1;
   const sets = [];
   // セットの左右（どちらが固定ありか）も伏せる
-  const modeOrder = S.shuffleKeyed(MODES, `${b.id}-modes`);
+  const modeOrder = __rb(1)[0] & 1 ? [...MODES].reverse() : [...MODES]; // 題材ごとに独立の乱数（固定の seed だと S1・S2・S3・S5 で fixed が常に X。seed に salt を足しても題材間で同じ並びになった。12-07）
   // ファイル名も中立の id（<題材>-x / -y）。通りの名前を入れると iframe の src で答えが見える
   for (const { mode, setName, file } of S.blindWireSets(b.id, modeOrder)) {
     const keys = S.shuffleKeyed(r.modes[mode].keys, `${b.id}-${mode}`);
