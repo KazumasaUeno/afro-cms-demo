@@ -88,7 +88,7 @@ async function world({ claude, art, pricing = {}, fail = {} } = {}) {
   let seq = 0;
   const tdeps = {
     db, now: () => clock, newToken: () => `tok${++seq}`, ledger, tasks, log,
-    art: { select: () => SELECTION(), ...art },
+    art: { enabled: true, select: () => SELECTION(), ...art }, // 既定のフラグは false（2026-12-06 評価で不合格）。段の挙動のテストは明示で on
     runtime: async () => ({
       mode: 'mock', claude: claude ?? artClaude().adapter, pricing: mockPricing(pricing),
       stitch: { ...stitch, generate: (input, hooks) => { stitchInputs.push(input); return stitch.generate(input, hooks); } },
@@ -126,8 +126,8 @@ async function assertNoBodyInLogs(w, runId) {
   if (brief?.summary) assert.ok(!all.includes(brief.summary), 'ログに brief の本文を出さない');
 }
 
-test('フラグの既定は true（§12 の速い戻しは task.ts の 1 行）', () => {
-  assert.equal(PRESENT_ART_DIRECTION, true);
+test('フラグの既定は false（2026-12-06 評価で不合格。§11.3 の事前の判定。戻すのは task.ts の 1 行）', () => {
+  assert.equal(PRESENT_ART_DIRECTION, false);
 });
 
 test('T-T 成功: 1 回だけ呼ぶ・保存（≤ 6 KB・版・パック）・案ごとに StitchInput.art・予約は精算・lease は縮めない（max(今, now+90 s)＝brief の 180 s のまま）・ログに本文なし（T-T-7・T-T-8 前半）', async () => {

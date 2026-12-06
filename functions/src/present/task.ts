@@ -118,7 +118,7 @@ export interface PresentTaskDeps {
  * 0.61.0 アートディレクションの段（PLAN_0.61.0_ART_DIRECTION §5.4・AC-5・AC-9・§12）の切り替え。**読むのはこのファイルだけ**。
  * false にすると: brief 段で呼ばない・予約しない・保存しない（null）、かつ variant 段は保存済みの artDirection があっても使わない（STC-001 は 1.3.0 と同じ文）
  */
-export const PRESENT_ART_DIRECTION = true;
+export const PRESENT_ART_DIRECTION = false; // 2026-12-06: 評価で不合格（盲検 3/6・段階 1 K1 24/315）。PLAN_0.61.0 §11.3 の事前の判定どおり false で出す
 
 export interface PresentArtDeps {
   /** 知識パックの選び方（既定 selectDesignKnowledge。throw してよい＝段は null） */
