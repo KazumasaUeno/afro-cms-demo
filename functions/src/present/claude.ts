@@ -92,12 +92,14 @@ export const BRIEF_SCHEMA: Record<string, unknown> = obj({
   directions: strArr,
 });
 export const CHECK_SCHEMA: Record<string, unknown> = obj({ reflects: { type: 'string', enum: ['ok', 'partial'] }, concerns: strArr, unknownFacts: strArr });
-/** PRM-PRES-ART-001: 3 案ちょうど（長さ・文字種・数字・役割の補正はルール層 validateArtDirection） */
+/**
+ * PRM-PRES-ART-001: 3 案ちょうど（件数・長さ・文字種・数字・役割の補正はルール層 validateArtDirection）。
+ * minItems / maxItems は書かない: 構造化出力は minItems 0/1 以外を受け付けず、2026-12-06 の段階 1 で 15 回すべて HTTP 400 になった
+ * （sitemapSchema・designCopySchema と同じく件数は Schema に頼らない）
+ */
 export const ART_SCHEMA: Record<string, unknown> = obj({
   variants: {
     type: 'array',
-    minItems: 3,
-    maxItems: 3,
     items: obj({
       concept: str,
       hero: { type: 'string', enum: [...PRESENT_HERO_PATTERNS] },

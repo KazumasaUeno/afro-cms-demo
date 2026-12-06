@@ -934,7 +934,7 @@ test('T-B-4: Mood 行は固定の 4 文だけ（brief の文字・LLM の文字�
 // ---------------------------------------------------------------------------
 // 0.61.0 P PRM-PRES-ART-001@1.0.0 ／ STC-001@1.4.0（docs/design/PLAN_0.61.0_ART_DIRECTION.md §5.3・§11.1 T-P-*）。通信は Stub。外部 AI は呼ばない
 // ---------------------------------------------------------------------------
-const { ART_SCHEMA, PRESENT_CLAUDE_CONFIG } = req(join(libDir, 'present/claude.js'));
+const { ART_SCHEMA, ANALYZE_SCHEMA, BRIEF_SCHEMA, CHECK_SCHEMA, PRESENT_CLAUDE_CONFIG } = req(join(libDir, 'present/claude.js'));
 const {
   ART_SYSTEM, buildArtSystem, buildArtMessage, siteSummaryForArt, validateArtDirection, artTextReason, artNormalizeDash, artSiteIsEmpty, stitchArtLines, STC_ART_HEADER, briefForArt,
 } = req(join(libDir, 'present/prompts.js'));
@@ -950,12 +950,26 @@ const goodRaw = () => rawOf(MOCK_ART_VARIANTS);
 const artAdapter = (respond, extra = {}) => { const s = stubClient(respond); return { ...s, a: createClaudeAdapter({ client: s.client, ...extra }) }; };
 const artInput = (o = {}) => ({ brief: BRIEF, persona: 'storybook', site: SITE, knowledge: KNOW, maxInputChars: 1_000_000, ...o });
 
-test('T-P-1: ART_SCHEMA は additionalProperties:false・全 required・variants ちょうど 3・列挙', () => {
+test('T-P-1: ART_SCHEMA は additionalProperties:false・全 required・列挙・件数の制約を Schema に書かない（3 件はルール層）', () => {
   assert.equal(ART_SCHEMA.additionalProperties, false);
   assert.deepEqual(ART_SCHEMA.required, ['variants']);
   const v = ART_SCHEMA.properties.variants;
-  assert.equal(v.minItems, 3);
-  assert.equal(v.maxItems, 3);
+  // 構造化出力は minItems 0/1 以外・maxItems を受け付けない（2026-12-06 段階 1: 15/15 が HTTP 400）
+  const bad = [];
+  const walk = (node, path) => {
+    if (!node || typeof node !== 'object') return;
+    if ('maxItems' in node) bad.push(`${path}.maxItems`);
+    if ('minItems' in node && node.minItems > 1) bad.push(`${path}.minItems=${node.minItems}`);
+    for (const [k, x] of Object.entries(node)) walk(x, `${path}.${k}`);
+  };
+  for (const [name, schema] of Object.entries({ ANALYZE_SCHEMA, BRIEF_SCHEMA, CHECK_SCHEMA, ART_SCHEMA })) walk(schema, name);
+  assert.deepEqual(bad, []);
+  const four = goodRaw();
+  four.variants.push({ ...four.variants[2] });
+  assert.equal(validateArtDirection(four, { site: SITE, knowledge: KNOW }), null);
+  const two = goodRaw();
+  two.variants.pop();
+  assert.equal(validateArtDirection(two, { site: SITE, knowledge: KNOW }), null);
   assert.equal(v.items.additionalProperties, false);
   assert.deepEqual([...v.items.required].sort(), ['avoid', 'colorUse', 'concept', 'hero', 'imagery', 'refs', 'sectionRhythm', 'typeScale', 'typography']);
   assert.deepEqual(v.items.properties.hero.enum, [...PRESENT_HERO_PATTERNS]);

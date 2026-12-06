@@ -60,10 +60,24 @@ const dryClient = {
 };
 const inner = dryRun ? dryClient : createPresentAnthropicClient({ apiKey: process.env.ANTHROPIC_API_KEY });
 let last = null;
+let lastErr = null;
+/** API の失敗理由（status・type・message の先頭 300 字。鍵は SDK のエラー文に入らないが、念のため sk- で始まる語を伏せる） */
+const errInfo = (e) => ({
+  status: typeof e?.status === 'number' ? e.status : null,
+  type: e?.error?.error?.type ?? e?.error?.type ?? e?.name ?? null,
+  message: String(e?.error?.error?.message ?? e?.message ?? '').replace(/sk-[A-Za-z0-9_-]+/g, 'sk-***').slice(0, 300),
+});
 const client = {
   async create(req, opts) {
     last = null;
-    const r = await inner.create(req, opts);
+    lastErr = null;
+    let r;
+    try {
+      r = await inner.create(req, opts);
+    } catch (e) {
+      lastErr = errInfo(e);
+      throw e;
+    }
     const m = r?.message;
     last = { text: (m?.content ?? []).map((b) => (b.type === 'text' ? b.text : '')).join(''), usage: m?.usage ?? null, stop: m?.stop_reason ?? null };
     return r;
@@ -82,6 +96,9 @@ const RUNS = 3;
 const state = { calls: 0, jpy: 0 };
 const rows = [];
 let capped = null;
+/** 同じ 4xx（429 以外）が 2 回続いたら止める（2026-12-06: 15/15 が 400 で ¥165 の枠を使い切った。送り方の誤りは何回送っても同じ） */
+const EARLY_STOP_SAME_4XX = 2;
+let sameFail = { key: null, n: 0 };
 outer: for (const b of BRIEFS) {
   for (let run = 1; run <= RUNS; run++) {
     if (!stage1Allows(state, worstJpy)) {
@@ -126,6 +143,7 @@ outer: for (const b of BRIEFS) {
       code: r.ok ? null : r.code,
       sent: r.ok ? true : r.sent,
       httpStatus: r.ok ? null : r.httpStatus,
+      apiError: r.ok ? null : lastErr,
       durationMs: r.durationMs,
       inputTokens: r.ok ? r.usage.inputTokens : (last?.usage?.input_tokens ?? null),
       outputTokens: r.ok ? r.usage.outputTokens : (last?.usage?.output_tokens ?? null),
@@ -149,7 +167,14 @@ outer: for (const b of BRIEFS) {
       // 段階 2 が使う最終のディレクション（ルール層を通した値）
       variants: r.ok ? r.value : null,
     });
-    console.log(`${b.id}#${run} ${r.ok ? 'ok' : r.code} ${r.durationMs}ms ¥${jpy} blanked=${v ? v.blanked : '-'} heroDistinct23=${heroDistinct23}`);
+    console.log(`${b.id}#${run} ${r.ok ? 'ok' : r.code} ${r.durationMs}ms ¥${jpy} blanked=${v ? v.blanked : '-'} heroDistinct23=${heroDistinct23}${lastErr && !r.ok ? ` api=${lastErr.status} ${lastErr.type}: ${lastErr.message}` : ''}`);
+    const st = r.ok ? null : r.httpStatus;
+    const key = st && st >= 400 && st < 500 && st !== 429 ? `${st}:${lastErr?.type ?? ''}` : null;
+    sameFail = key && key === sameFail.key ? { key, n: sameFail.n + 1 } : { key, n: key ? 1 : 0 };
+    if (sameFail.n >= EARLY_STOP_SAME_4XX) {
+      capped = `early stop after ${b.id}#${run}: same client error ${key} ${EARLY_STOP_SAME_4XX} times in a row (${lastErr?.message ?? ''})`;
+      break outer;
+    }
   }
 }
 function pick(x) {
@@ -219,7 +244,12 @@ const md = [];
 md.push(`# 0.61.0 アートディレクション 評価 段階 1（Claude だけ）${dryRun ? '— DRY RUN（mock の client・費用 0・結果は評価に使わない）' : ''}`, '');
 md.push(`- 生成: ${meta.generatedAt}・\`node prototypes/present-art-eval/stage1.mjs${dryRun ? ' --dry-run' : ''}\`${userOk ? `・ユーザーの OK: ${userOk}` : ''}`);
 md.push(`- 対象: ${P.PRESENT_PROMPT_VERSIONS.art}・model ${worst.model}・本番の createClaudeAdapter（functions/lib）・題材 ${BRIEFS.length} 本 × ${RUNS} 回（すべて合成）`);
-md.push(`- 上限: ${STAGE1_CAP.calls} 回・¥${STAGE1_CAP.jpy}（1 回の最悪値 ¥${worstJpy}＝入力 ${worst.inputTokens}・出力 ${worst.outputTokens} トークン）。実行 ${state.calls} 回・¥${state.jpy}${capped ? `・**上限で停止**: ${capped}` : ''}`);
+md.push(`- 上限: ${STAGE1_CAP.calls} 回・¥${STAGE1_CAP.jpy}（1 回の最悪値 ¥${worstJpy}＝入力 ${worst.inputTokens}・出力 ${worst.outputTokens} トークン）。実行 ${state.calls} 回・¥${state.jpy}${capped ? `・**停止**: ${capped}` : ''}`);
+{
+  const errs = [...new Set(rows.filter((r) => r.apiError).map((r) => `${r.apiError.status} ${r.apiError.type}: ${r.apiError.message}`))];
+  if (errs.length) md.push(`- API の失敗理由（重複を除く）: ${errs.map((x) => `\`${x.replace(/`/g, "'")}\``).join(' ／ ')}`);
+  md.push('- 円の注記: 失敗した回は最悪値で数える（保守側）。HTTP 400 など要求の誤りで断られた回は、実際には課金されない見込み [INFERENCE。コンソールの利用額で確かめる]');
+}
 md.push(`- 機械で判定できる基準: **${mechanicalPass ? 'PASS' : 'FAIL'}**（段階 2 はこれが PASS のときだけ動く）。役割違反は NEEDS_REVIEW`, '');
 md.push('## 合否（§11.3。事前に固定。結果に合わせて緩めない）', '', '| # | 基準 | 結果 | 詳細 |', '|---|---|---|---|');
 for (const c of crit) md.push(`| ${c.id} | ${c.title} | ${c.status} | ${esc(c.detail)} |`);
