@@ -530,3 +530,21 @@ test('CR Minor: pageIsDark は透明（transparent・#0000・#10101000・rgba(�
   assert.equal(pageIsDark('<body style="color:rgba(255,255,255,0)"></body>', none), false, '透明な白い文字');
   for (const bg of ['rgb(0,0,0)', '#000', 'rgba(0,0,0,0.9)', 'rgb(0 0 0 / 1)']) assert.equal(pageIsDark(`<body style="background:${bg}"></body>`, none), true, bg);
 });
+
+test('0.62.0-quality 横はみ出し: 全パックで html・body.pw-root・main に overflow-x:clip（body だけだと viewport へ移って切れない）・html/body に hidden を置かない（sticky を壊さない）', async () => {
+  for (const key of AFTER_PACK_KEYS) {
+    for (const cfg of [null, CONFIGS[1]]) {
+      const css = afterPackCss(key, cfg);
+      const rules = [...css.matchAll(/([^{}]+){([^{}]*)}/g)].map((m) => [m[1].trim(), m[2]]);
+      assert.ok(rules.some(([s, d]) => s === 'html' && /(?:^|;)overflow-x:clip(?:;|$)/.test(d)), `${key}: html clip`);
+      assert.ok(rules.some(([s, d]) => s === 'body.pw-root' && /(?:^|;)overflow-x:clip(?:;|$)/.test(d)), `${key}: body clip`);
+      assert.ok(rules.some(([s, d]) => s === '.pw-root main:not([class*="max-w"])' && /(?:^|;)overflow-x:clip(?:;|$)/.test(d)), `${key}: main clip（body.scrollWidth に残さない）`);
+      for (const [s, d] of rules) {
+        if (!/(?:^|,)\s*(?:html|body(?:\.[\w-]+)*|\.pw-root main(?::not\([^)]*\))?)\s*(?:,|$)/.test(s)) continue;
+        assert.ok(!/overflow(?:-[xy])?:(?:hidden|auto|scroll)/.test(d), `${key}: ${s} にスクロールの箱を作る overflow`);
+      }
+    }
+  }
+  const r = await build({ index: 1 });
+  assert.match(r.html, /<body class="pw-root /, 'clip が効く body の class');
+});

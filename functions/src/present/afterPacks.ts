@@ -104,7 +104,14 @@ const LABELED_FRAME = `${GRID_FRAME}:has(> :not(img))`;
 /** 全案に共通（形だけ。動きは無し）＋マスコットの台 */
 function common(c: PackColors): string {
   return [
+    // 横のはみ出し（飾りの円・blob の right/left 負値）を切る。body だけだと html が visible のとき body の overflow は viewport へ移り（clip→hidden 扱い）
+    // body 自身は切らない → ページ幅が 1280+90 / 375+90 等に広がっていた（12-07 目視）。html にも置くと body の clip が body に効く。
+    // hidden ではなく clip（スクロールの箱を作らない＝position:sticky を壊さない）。html の clip は viewport へ移るだけ（sticky の基準は viewport のまま）
+    // さらに main（飾りの hero / sec はすべて main の中）でも切る: body.scrollWidth にはみ出しが残らない（Playwright の fullPage 幅もこれで決まる）。
+    // max-w の付いた main は端で切ると広い画面で円が途中で欠けるので除く（その場合も html/body の clip で横スクロールは出ない）
+    'html{overflow-x:clip}',
     'body.pw-root{overflow-x:clip}',
+    '.pw-root main:not([class*="max-w"]){overflow-x:clip}',
     '.pw-hero{position:relative;isolation:isolate}',
     '.pw-sec{position:relative;isolation:isolate}',
     '.pw-line{display:inline-block}',
