@@ -1,0 +1,5 @@
+# 生の出力（戦略・ブループリントの本文）・ワイヤー・人の判定ページ・dry run。報告（out/stepA-report.md）だけをコミットする
+out/*.json
+out/wire/
+out/human-check.html
+out/dry-run/
