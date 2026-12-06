@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 const req = createRequire(import.meta.url);
 const libDir = process.env.PRESENT_TEST_LIB_DIR ? resolve(process.env.PRESENT_TEST_LIB_DIR) : join(fileURLToPath(new URL('../../functions/lib', import.meta.url)));
-const { createClaudeAdapter, validateBrief, validateCheck, notableNumbersIn, PRESENT_CHECK_NUMBER_FACTS_MAX, PRESENT_CHECK_SCHEDULE_FACTS_MAX, timesIn, weekdaysIn, datesIn, placeholdersIn } = req(join(libDir, 'present/claude.js'));
+const { createClaudeAdapter, validateBrief, validateCheck, notableNumbersIn, PRESENT_CHECK_NUMBER_FACTS_MAX, PRESENT_CHECK_SCHEDULE_FACTS_MAX, PRESENT_CHECK_FACTS_MAX, PRESENT_CHECK_AI_FACTS_MIN, knownHasWeekdays, timesIn, weekdaysIn, datesIn, placeholdersIn } = req(join(libDir, 'present/claude.js'));
 const { createStitchGenerator, keyAllowedFor, unwrapHtml, unwrapImage, stitchDeviceType, STITCH_DOWNLOAD_HOSTS, STITCH_SHOT_DOWNLOAD_MAX_BYTES, STITCH_SHOT_DECODED_MAX_BYTES } = req(join(libDir, 'present/stitch.js'));
 const { sanitizeStitchHtml, PRESENT_STITCH_CSP, visibleTextOf } = req(join(libDir, 'present/stitchHtml.js'));
 const { buildStitchPrompt, stitchImageLines, PRESENT_PROMPT_VERSIONS, PRESENT_PROMPT_CAPS, STC_SITE_COLORS, STC_FACT_LINES, STC_FACT_LINE_1_4_0 } = req(join(libDir, 'present/prompts.js'));
@@ -209,11 +209,44 @@ test('Q4 check: 入力に無い時刻・曜日の表・日付を unknownFacts �
 });
 
 test('Q2 placeholdersIn / check: [医院名]・［院長名］を「置き場所」に（連絡先の印・数字だけの [ ] は除く・入力にあれば出さない・最大 3 件）', () => {
-  assert.deepEqual(placeholdersIn('[医院名] の院長 ［院長名］ [電話] [メール] [1] [16/9] [住所] [医院名]'), ['[医院名]', '[院長名]', '[住所]']);
+  assert.deepEqual(placeholdersIn('[医院名] の院長 ［院長名］ [電話] [メール] [1] [16/9] [住所] [医院名]'), ['[医院名]', '[院長名]'], '[住所] は連絡先の印（CR Minor）');
   const v = validateCheck({ reflects: 'partial', concerns: [], unknownFacts: [] }, '[医院名]へようこそ 院長 [院長名] 最寄り [最寄り駅] [給与] [電話]', '');
   assert.equal(v.reflects, 'partial');
   assert.deepEqual(v.unknownFacts, ['電話番号', '置き場所 [医院名]', '置き場所 [院長名]', '置き場所 [最寄り駅]']);
   assert.deepEqual(validateCheck({ reflects: 'ok', concerns: [], unknownFacts: [] }, '[店名] のご案内', '見出しは [店名] のまま').unknownFacts, []);
+});
+
+test('CR Major 1: 枠 12 件でも連絡先の印は必ず残り、Claude の指摘は最低 3 件残る（時刻・日付・数字・置き場所が多くても）', () => {
+  assert.equal(PRESENT_CHECK_FACTS_MAX, 12);
+  assert.equal(PRESENT_CHECK_AI_FACTS_MIN, 3);
+  const visible = '月 火 水 木 金 土 9:00 10:00 11:00 12:00 2024.04.01 2024.05.01 2024.06.01 2024.07.01 101 202 303 404 505 606 [電話] [メール] [住所] [医院名] [院長名] [駅名] [給与]';
+  const v = validateCheck({ reflects: 'ok', concerns: [], unknownFacts: ['受賞歴', '創業の年', '口コミの件数', '四つ目'] }, visible, '');
+  assert.equal(v.unknownFacts.length, 12);
+  for (const x of ['電話番号', 'メールアドレス', '住所', '受賞歴', '創業の年', '口コミの件数']) assert.ok(v.unknownFacts.includes(x), x);
+  assert.deepEqual(v.unknownFacts.slice(0, 4), ['時刻 9:00', '時刻 10:00', '時刻 11:00', '曜日の表'], '時刻・曜日の表が先');
+  // Claude の指摘が 1 件なら、その 1 件と連絡先は残る
+  const one = validateCheck({ reflects: 'ok', concerns: [], unknownFacts: ['受賞歴'] }, visible, '');
+  for (const x of ['電話番号', 'メールアドレス', '受賞歴']) assert.ok(one.unknownFacts.includes(x), x);
+  assert.ok(one.unknownFacts.includes('置き場所 [医院名]') || one.unknownFacts.length === 12);
+});
+
+test('CR Major 2: 入力の曜日の範囲（月〜土・月曜-金曜）・続き（土日祝）があれば曜日の表を出さない／12月・生年月日 は曜日の情報にしない', () => {
+  const table = '月 火 水 木 金 土 診療';
+  for (const known of ['診療は月〜土', '月曜-金曜は夜まで', '土日祝は休み', '月～金']) {
+    assert.equal(knownHasWeekdays(known), true, known);
+    assert.ok(!validateCheck({ reflects: 'ok', concerns: [], unknownFacts: [] }, table, known).unknownFacts.includes('曜日の表'), known);
+  }
+  for (const known of ['12月〜3月は休み', '生年月日を記入', '12月10日', '地域のかかりつけ医']) {
+    assert.equal(knownHasWeekdays(known), false, known);
+    assert.ok(validateCheck({ reflects: 'ok', concerns: [], unknownFacts: [] }, table, known).unknownFacts.includes('曜日の表'), known);
+  }
+});
+
+test('CR Minor: 午前 / 午後 / AM / PM は 24 時間に（午後2時 = 14:00）・[PR] [NEW] は置き場所にしない・[住所] は連絡先の印', () => {
+  assert.deepEqual(timesIn('午後2時 午後2:30 午前9時 PM 6:00、7:00 pm、12:00 AM、午後12時'), ['14:00', '14:30', '9:00', '18:00', '19:00', '0:00', '12:00']);
+  assert.deepEqual(validateCheck({ reflects: 'ok', concerns: [], unknownFacts: [] }, '受付 14:00', '受付は午後2時から').unknownFacts, []);
+  assert.deepEqual(placeholdersIn('[PR] [NEW] [Info] [医院名]'), ['[医院名]']);
+  assert.deepEqual(validateCheck({ reflects: 'ok', concerns: [], unknownFacts: [] }, '[住所] [PR]', '').unknownFacts, ['住所']);
 });
 
 test('Q4・Q2 STC@1.5.0: 作らない一覧に時刻・曜日・日付・予定表・[ ] は連絡先だけ（3 案とも・<content> の前・1 回だけ）', () => {

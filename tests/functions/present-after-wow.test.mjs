@@ -521,3 +521,12 @@ test('Q3: 明るいページ・色の読めないページは 0.60.0 と同じ�
     for (const c of secs) assert.match(c, /^pw-sec (?!pw-keep)/, `${persona}: ${c}`);
   }
 });
+
+test('CR Minor: pageIsDark は透明（transparent・#0000・#10101000・rgba(…,0)・rgb(… / 0)）を暗い地にしない／黒（rgb(0,0,0)）は暗い', () => {
+  const none = configColorMap(null);
+  for (const bg of ['transparent', '#0000', '#10101000', 'rgba(0,0,0,0)', 'rgb(0 0 0 / 0)', 'rgba(16, 16, 16, 0%)']) {
+    assert.equal(pageIsDark(`<body style="background-color:${bg}"></body>`, none), false, bg);
+  }
+  assert.equal(pageIsDark('<body style="color:rgba(255,255,255,0)"></body>', none), false, '透明な白い文字');
+  for (const bg of ['rgb(0,0,0)', '#000', 'rgba(0,0,0,0.9)', 'rgb(0 0 0 / 1)']) assert.equal(pageIsDark(`<body style="background:${bg}"></body>`, none), true, bg);
+});

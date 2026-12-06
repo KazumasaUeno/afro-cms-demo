@@ -183,6 +183,8 @@ const CONTACT_MARKS: Array<[string, string]> = [
   ['[メール]', 'メールアドレス'],
   ['[URL]', 'URL'],
   ['[郵便番号]', '郵便番号'],
+  // 0.62.0-quality: STC@1.5.0 が連絡先の置き場所として許す [住所] も連絡先の印として数える（置き場所の印にしない）
+  ['[住所]', '住所'],
 ];
 
 /** 「入力に無い数字」として出す数字の上限（1 案あたり。0.57.1: 01 / 02 / 2024 などが並んで読めなかった） */
@@ -230,6 +232,9 @@ export function notableNumbersIn(s: string): string[] {
 
 /** 0.62.0-quality（Q4・Q2）: 時刻・日付・置き場所の印として出す件数の上限（1 案あたり・種類ごと） */
 export const PRESENT_CHECK_SCHEDULE_FACTS_MAX = 3;
+/** unknownFacts の件数の上限（0.57.1 から 12）と、その中で Claude の指摘に必ず残す件数（CR Major 1） */
+export const PRESENT_CHECK_FACTS_MAX = 12;
+export const PRESENT_CHECK_AI_FACTS_MIN = 3;
 
 /**
  * 0.62.0-quality（PLAN_0.62.0 §5 Q4）: 時刻（9:00・9：30・9時・9 時半・9時30分）を H:MM にそろえて取り出す。
@@ -238,9 +243,14 @@ export const PRESENT_CHECK_SCHEDULE_FACTS_MAX = 3;
 export function timesIn(s: string): string[] {
   const t = toHalfDigits(s).replace(/：/g, ':');
   const out: string[] = [];
-  for (const m of t.matchAll(/(?<![\d:.])(\d{1,2})\s?(?::(\d{2})(?!\d)|時(?!間)\s?(?:(\d{1,2})\s?分|(半))?)/g)) {
-    const h = Number(m[1]);
-    const mm = m[2] ?? (m[3] !== undefined ? m[3].padStart(2, '0') : m[4] ? '30' : '00');
+  // 午前 / 午後 / AM / PM（前置き）と am / pm（後ろ。すぐ後に数字が続くなら次の時刻の前置きとみなして付けない）は 24 時間にそろえる（午後2時 = 14:00・12 AM = 0:00）
+  for (const m of t.matchAll(/(午前|午後|AM|PM)?\s?(?<![\d:.])(\d{1,2})\s?(?::(\d{2})(?!\d)|時(?!間)\s?(?:(\d{1,2})\s?分|(半))?)(?:\s?([AaPp])\.?[Mm]\.?(?![A-Za-z])(?!\s?\d))?/g)) {
+    let h = Number(m[2]);
+    const mm = m[3] ?? (m[4] !== undefined ? m[4].padStart(2, '0') : m[5] ? '30' : '00');
+    const ap = m[1] ?? (m[6] ? m[6].toUpperCase() + 'M' : null);
+    if (ap !== null && h > 12) continue;
+    if ((ap === '午後' || ap === 'PM') && h < 12) h += 12;
+    if ((ap === '午前' || ap === 'AM') && h === 12) h = 0;
     if (h > 29 || Number(mm) > 59) continue;
     const v = `${h}:${mm}`;
     if (!out.includes(v)) out.push(v);
@@ -278,15 +288,23 @@ export function datesIn(s: string): string[] {
 
 /** 曜日が何種類あれば「曜日の表」とみなすか */
 const WEEKDAY_TABLE_MIN = 3;
+/** 入力に曜日の範囲（月〜土・月曜-金曜）か曜日の続き（土日祝。前が数字・年の 月日 は除く）がある＝営業日の情報が入力にある */
+const WEEKDAY_RANGE_RE = /(?<!\d\s?)[月火水木金土日](?:曜日?)?\s?[〜～~\-－–ー]\s?[月火水木金土日](?:曜日?)?/u;
+const WEEKDAY_RUN_RE = /(?<![\d年])[月火水木金土日]{2,}/u;
+/** 0.62.0-quality（Q4）: 入力（knownText）に曜日の情報があるか（あれば見える曜日の表は印にしない） */
+export function knownHasWeekdays(s: string): boolean {
+  const t = toHalfDigits(s);
+  return weekdaysIn(t).length >= WEEKDAY_TABLE_MIN || WEEKDAY_RANGE_RE.test(t) || WEEKDAY_RUN_RE.test(t);
+}
 
 /**
  * 0.62.0-quality（PLAN_0.62.0 §5 Q2）: 見える文字の [ ] / ［ ］ の置き場所（[医院名] など）。連絡先の印（CONTACT_MARKS）は別に数えるので除く。
- * 数字・記号だけ（[1]・[16/9]）は置き場所にしない
+ * 漢字・かなを含まないもの（[1]・[16/9]・[PR]・[NEW]）は置き場所にしない
  */
 export function placeholdersIn(s: string): string[] {
   const out: string[] = [];
   for (const m of s.matchAll(/[[［]([^[\]［］\s]{1,16})[\]］]/g)) {
-    if (!/[^\d.,/:%+\-]/.test(m[1])) continue;
+    if (!/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(m[1])) continue; // [PR]・[NEW]・[1] は置き場所にしない
     const v = `[${m[1]}]`;
     if (CONTACT_MARKS.some(([mark]) => mark === v) || out.includes(v)) continue;
     out.push(v);
@@ -303,26 +321,29 @@ export function validateCheck(raw: unknown, visibleText: string, knownText: stri
   if (!isObj(raw) || !hasExactKeys(raw, ['reflects', 'concerns', 'unknownFacts'])) return null;
   if (!oneOf(raw.reflects, ['ok', 'partial'] as const) || !isStrArr(raw.concerns) || !isStrArr(raw.unknownFacts)) return null;
   const known = new Set(numbersIn(knownText));
-  const ruleFacts: string[] = [];
-  // 0.62.0-quality（Q4）: 入力に無い時刻・曜日の表・日付（捏造の型なので数字より先に出す）
+  // 枠（12 件）: 連絡先の印は必ず残す（0.57.1）・Claude の指摘は最低 PRESENT_CHECK_AI_FACTS_MIN 件・残りを 時刻 → 曜日の表 → 日付 → 数字 → 置き場所 の順に分ける（CR Major 1）
+  const contacts = CONTACT_MARKS.filter(([mark]) => visibleText.includes(mark) && !knownText.includes(mark)).map(([, label]) => label);
+  const aiFacts = cleanList(raw.unknownFacts, 10, 80).filter((x, i, a) => a.indexOf(x) === i);
+  let room = PRESENT_CHECK_FACTS_MAX - contacts.length - Math.min(PRESENT_CHECK_AI_FACTS_MIN, aiFacts.length);
+  const take = (xs: string[]): string[] => {
+    const t = xs.slice(0, Math.max(0, room));
+    room -= t.length;
+    return t;
+  };
+  // 0.62.0-quality（Q4）: 入力に無い時刻・曜日の表・日付（捏造の型なので数字より先）
   const knownTimes = new Set(timesIn(knownText));
-  for (const v of timesIn(visibleText).filter((x) => !knownTimes.has(x)).slice(0, PRESENT_CHECK_SCHEDULE_FACTS_MAX)) ruleFacts.push(`時刻 ${v}`);
-  if (weekdaysIn(visibleText).length >= WEEKDAY_TABLE_MIN && weekdaysIn(knownText).length < WEEKDAY_TABLE_MIN) ruleFacts.push('曜日の表');
+  const times = take(timesIn(visibleText).filter((x) => !knownTimes.has(x)).slice(0, PRESENT_CHECK_SCHEDULE_FACTS_MAX).map((v) => `時刻 ${v}`));
+  const week = take(weekdaysIn(visibleText).length >= WEEKDAY_TABLE_MIN && !knownHasWeekdays(knownText) ? ['曜日の表'] : []);
   const knownDates = new Set(datesIn(knownText));
-  for (const v of datesIn(visibleText).filter((x) => !knownDates.has(x)).slice(0, PRESENT_CHECK_SCHEDULE_FACTS_MAX)) ruleFacts.push(`日付 ${v}`);
-  const numberFactsFrom = ruleFacts.length;
-  for (const n of notableNumbersIn(visibleText)) {
-    if (ruleFacts.length - numberFactsFrom >= PRESENT_CHECK_NUMBER_FACTS_MAX) break;
-    if (!known.has(n) && !ruleFacts.includes(`数字 ${n}`)) ruleFacts.push(`数字 ${n}`);
-  }
-  for (const [mark, label] of CONTACT_MARKS) if (visibleText.includes(mark) && !knownText.includes(mark)) ruleFacts.push(label);
-  // 0.62.0-quality（Q2）: 入力に無い置き場所（[医院名] など。Stitch が名前を作らずに [ ] で残したもの）
-  for (const v of placeholdersIn(visibleText).filter((x) => !knownText.includes(x)).slice(0, PRESENT_CHECK_SCHEDULE_FACTS_MAX)) ruleFacts.push(`置き場所 ${v}`);
-  const aiFacts = cleanList(raw.unknownFacts, 10, 80);
+  const dates = take(datesIn(visibleText).filter((x) => !knownDates.has(x)).slice(0, PRESENT_CHECK_SCHEDULE_FACTS_MAX).map((v) => `日付 ${v}`));
+  const nums = take(notableNumbersIn(visibleText).filter((n, i, a) => !known.has(n) && a.indexOf(n) === i).slice(0, PRESENT_CHECK_NUMBER_FACTS_MAX).map((n) => `数字 ${n}`));
+  // 0.62.0-quality（Q2）: 入力に無い置き場所（[医院名] など）
+  const marks = take(placeholdersIn(visibleText).filter((x) => !knownText.includes(x)).slice(0, PRESENT_CHECK_SCHEDULE_FACTS_MAX).map((v) => `置き場所 ${v}`));
+  const ruleFacts = [...times, ...week, ...dates, ...nums, ...contacts, ...marks];
   return {
     reflects: raw.reflects,
     concerns: cleanList(raw.concerns, 5, 120),
-    unknownFacts: [...ruleFacts, ...aiFacts].filter((x, i, a) => a.indexOf(x) === i).slice(0, 12),
+    unknownFacts: [...ruleFacts, ...aiFacts.filter((x) => !ruleFacts.includes(x))].slice(0, PRESENT_CHECK_FACTS_MAX),
   };
 }
 

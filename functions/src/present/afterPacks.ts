@@ -540,6 +540,20 @@ function paintOf(tag: string, colors: ColorMap): Paint {
  * ページ（最初の body と main の開始タグ）の地か文字の色が**読めて**、地が暗い（< LIGHT_BG）か文字が明るい（≥ LIGHT_TEXT・text-white 等）なら true。
  * 読めない色（設定が無い bg-surface 等）は false（0.60.0 と同じく塗る。section ごとの判定 paintOf はそのまま効く）。変化形（dark: 等）は見ない
  */
+/** 透明（transparent・#0000 / #rrggbb00・rgba(…, 0)・rgb(… / 0)）は地にならない → null（pageIsDark だけで使う。paintOf の判定は変えない） */
+function opaqueColor(v: string | null): number[] | null {
+  if (v === null) return null;
+  const s = v.replace(/!important/i, '').trim().toLowerCase();
+  if (s === 'transparent' || /^#(?:[0-9a-f]{3}0|[0-9a-f]{6}00)$/.test(s)) return null;
+  const fn = /^rgba?\((.*)\)$/.exec(s);
+  if (fn) {
+    const slash = fn[1].split('/');
+    const commas = fn[1].split(',');
+    const a = slash.length === 2 ? slash[1] : commas.length === 4 ? commas[3] : null;
+    if (a !== null && parseFloat(a) === 0) return null;
+  }
+  return parseColor(s);
+}
 export function pageIsDark(html: string, colors: ColorMap): boolean {
   for (const name of ['body', 'main']) {
     const at = new RegExp(`<${name}\\b`, 'i').exec(html);
@@ -559,10 +573,10 @@ export function pageIsDark(html: string, colors: ColorMap): boolean {
     }
     const style = get('style');
     const bg = styleDecl(style, 'background-color') ?? styleDecl(style, 'background');
-    const bgc = bg === null ? null : parseColor(bg);
+    const bgc = opaqueColor(bg);
     if (bgc && luminance(bgc) < LIGHT_BG) return true;
     const color = styleDecl(style, 'color');
-    const tc = color === null ? null : parseColor(color);
+    const tc = opaqueColor(color);
     if (tc && luminance(tc) >= LIGHT_TEXT) return true;
   }
   return false;

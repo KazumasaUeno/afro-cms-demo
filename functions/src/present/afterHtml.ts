@@ -374,12 +374,12 @@ export const compileTailwindCss: CompileCss = async (classes, config) => {
 
 /**
  * 0.62.0-quality（PLAN_0.62.0 §5 Q1）: 日本語の改行（助詞だけの行・語の途中の改行を減らす）。全案（パックの有無によらず）の After に入る。
- * - 見出し: 文節で折る（auto-phrase。lang="ja" のとき効く）。使えない描画系では keep-all（語の途中で切らない）＋はみ出すときだけ折る。行の長さをそろえる（balance）
+ * - 見出し: 文節で折る（auto-phrase。lang="ja" のとき効く）。使えない描画系では keep-all（語の途中で切らない）＋はみ出すときは anywhere で折る（狭い列でもはみ出さない）。行の長さをそろえる（balance）
  * - 本文: 文節で折る（使えなければ既定のまま。keep-all は長い段落で崩れるので使わない）・最後の行が 1 語だけにならない（pretty）
  * - :where() で詳細度 0（Stitch の break-* / text-* のクラスとパックの規則が常に勝つ）。定数の文字列（url(・@import・バックスラッシュなし）
  */
 export const AFTER_JA_WRAP_CSS =
-  ':where(h1,h2,h3,h4,h5,h6){word-break:keep-all;overflow-wrap:break-word;text-wrap:balance}' +
+  ':where(h1,h2,h3,h4,h5,h6){word-break:keep-all;overflow-wrap:anywhere;text-wrap:balance}' +
   ':where(p,li,dd,figcaption,blockquote){text-wrap:pretty}' +
   '@supports (word-break:auto-phrase){:where(h1,h2,h3,h4,h5,h6,p,li,dt,dd,figcaption,blockquote){word-break:auto-phrase}}';
 /** 日本語のシステムフォント（Google Fonts は読めない。U-10） */
