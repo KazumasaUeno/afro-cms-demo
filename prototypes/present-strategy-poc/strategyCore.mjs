@@ -610,3 +610,14 @@ export function shuffleKeyed(xs, seed) {
   }
   return a;
 }
+
+/**
+ * 人の判定のセット名とワイヤーのファイル名（盲検）。modeOrder は shuffleKeyed 済みの通り（fixed / free）の並び。
+ * ファイル名は中立の id（<題材>-x / -y）だけ。通りの名前を入れない（iframe の src・別タブの URL で評価者に見えるため）。
+ * 対応は戻り値の mode → stepA.json の wireKey に入れる（判定の後に開く）
+ */
+export function blindWireSets(subjectId, modeOrder) {
+  const ids = ['x', 'y'];
+  if (modeOrder.length > ids.length) throw new Error(`blindWireSets: at most ${ids.length} sets`);
+  return modeOrder.map((mode, i) => ({ mode, setName: `セット${ids[i].toUpperCase()}`, file: `${subjectId}-${ids[i]}.html` }));
+}

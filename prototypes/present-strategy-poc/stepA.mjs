@@ -50,6 +50,8 @@ const fns = { notableNumbersIn: CL.notableNumbersIn, numbersIn: NUM.numbersIn, t
 const params = costParams();
 const outDir = path.resolve(args.val('--out') ?? path.join(here, 'out', dryRun ? 'dry-run' : ''));
 fs.mkdirSync(path.join(outDir, 'wire'), { recursive: true });
+// 前の版の名前（<題材>-<fixed|free>.html）が残っていると答えが見える → 生成物の .html だけ消す（wire/ は gitignore の生成物）
+for (const f of fs.readdirSync(path.join(outDir, 'wire'))) if (f.endsWith('.html')) fs.rmSync(path.join(outDir, 'wire', f));
 
 const inner = dryRun ? createDryClient() : CL.createPresentAnthropicClient({ apiKey: process.env.ANTHROPIC_API_KEY });
 const model = CL.PRESENT_CLAUDE_CONFIG.model;
@@ -287,16 +289,15 @@ for (const b of BRIEFS) {
   const sets = [];
   // セットの左右（どちらが固定ありか）も伏せる
   const modeOrder = S.shuffleKeyed(MODES, `${b.id}-modes`);
-  modeOrder.forEach((mode, mi) => {
+  // ファイル名も中立の id（<題材>-x / -y）。通りの名前を入れると iframe の src で答えが見える
+  for (const { mode, setName, file } of S.blindWireSets(b.id, modeOrder)) {
     const keys = S.shuffleKeyed(r.modes[mode].keys, `${b.id}-${mode}`);
     const labels = ['A', 'B', 'C'];
     const cols = keys.map((k, i) => ({ label: labels[i], s: r.a1.strategies.find((s) => s.key === k), plan: r.a2.plans[k] }));
-    const file = `${b.id}-${mode}.html`;
-    const setName = `セット${mi === 0 ? 'X' : 'Y'}`;
     fs.writeFileSync(path.join(outDir, 'wire', file), S.wireframeHtml(`${b.id} ${setName}（${b.label}）`, cols, d1), 'utf8');
-    wireKey[`${b.id}/${setName}`] = { mode, columns: Object.fromEntries(cols.map((c) => [c.label, { key: c.s.key, name: c.s.name }])) };
+    wireKey[`${b.id}/${setName}`] = { mode, file, columns: Object.fromEntries(cols.map((c) => [c.label, { key: c.s.key, name: c.s.name }])) };
     sets.push({ setName, file });
-  });
+  }
   humanSubjects.push({ id: b.id, label: b.label, goal: b.brief.goal, mustKeep: b.brief.mustKeep, sets });
 }
 fs.writeFileSync(path.join(outDir, 'human-check.html'), humanCheckHtml(humanSubjects), 'utf8');

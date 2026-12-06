@@ -226,6 +226,19 @@ test('shuffleKeyed is deterministic and a permutation', () => {
   assert.deepEqual([...a].sort(), ['s-a', 's-b', 's-c']);
 });
 
+test('blind wire sets: file names are neutral ids (no mode in iframe src), mapping kept', () => {
+  for (const order of [['fixed', 'free'], ['free', 'fixed']]) {
+    const sets = S.blindWireSets('S1', order);
+    assert.deepEqual(sets.map((x) => x.file), ['S1-x.html', 'S1-y.html']);
+    assert.deepEqual(sets.map((x) => x.setName), ['セットX', 'セットY']);
+    assert.deepEqual(sets.map((x) => x.mode), order);
+    for (const x of sets) assert.doesNotMatch(x.file + x.setName, /fixed|free/i);
+  }
+  // 名前は通りの並びによらず同じ（名前から通りを推測できない）
+  assert.deepEqual(S.blindWireSets('S2', ['free', 'fixed']).map((x) => x.file), S.blindWireSets('S2', ['fixed', 'free']).map((x) => x.file));
+  assert.throws(() => S.blindWireSets('S1', ['a', 'b', 'c']));
+});
+
 test('human tally: split votes count as fail, per mode', () => {
   const wireKey = { 'S1/セットX': { mode: 'free' }, 'S1/セットY': { mode: 'fixed' } };
   const a = { 'S1/セットX/h1': true, 'S1/セットX/h2-A': true, 'S1/セットX/h2-B': true, 'S1/セットX/h3-A': true, 'S1/セットX/h3-B': true, 'S1/セットY/h1': true };

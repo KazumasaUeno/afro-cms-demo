@@ -44,7 +44,7 @@ node --test prototypes/present-strategy-poc/strategy.test.mjs
 powershell -ExecutionPolicy Bypass -File prototypes/present-strategy-poc/run-stepA.ps1
 ```
 
-出力: `out/stepA.json`（生・gitignore）・`out/stepA-report.md`（コミットする）・`out/wire/<題材>-<fixed|free>.html`・`out/human-check.html`。
+出力: `out/stepA.json`（生・gitignore）・`out/stepA-report.md`（コミットする）・`out/wire/<題材>-<x|y>.html`（中立の id。どちらが固定ありかは `stepA.json` の wireKey だけが持つ）・`out/human-check.html`。
 
 ## 人の判定（A-H1〜H3）
 
