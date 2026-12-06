@@ -536,6 +536,39 @@ function paintOf(tag: string, colors: ColorMap): Paint {
 }
 
 /**
+ * 0.62.0-quality（PLAN_0.62.0 §5 Q3。0.61.0 段階 2 の S3-v3: 暗い地 #131313・明るい文字 #e5e2e1 のページに natural のパックが明るい面 #f3ede9 / #fff を塗り、見出しが読めなかった）。
+ * ページ（最初の body と main の開始タグ）の地か文字の色が**読めて**、地が暗い（< LIGHT_BG）か文字が明るい（≥ LIGHT_TEXT・text-white 等）なら true。
+ * 読めない色（設定が無い bg-surface 等）は false（0.60.0 と同じく塗る。section ごとの判定 paintOf はそのまま効く）。変化形（dark: 等）は見ない
+ */
+export function pageIsDark(html: string, colors: ColorMap): boolean {
+  for (const name of ['body', 'main']) {
+    const at = new RegExp(`<${name}\\b`, 'i').exec(html);
+    if (!at) continue;
+    const m = new RegExp(`^${TAG_RE.source}`, 'i').exec(html.slice(at.index));
+    const attrs = m ? parseAttrs(m[3]) : [];
+    const get = (n: string) => attrs.find((a) => a.name.toLowerCase() === n)?.value ?? '';
+    for (const t of baseTokens(get('class'))) {
+      if (LIGHT_TEXT_RE.test(t)) return true;
+      if (/^bg-/i.test(t) && !BG_NOT_COLOR_RE.test(t) && !/^bg-gradient-/i.test(t)) {
+        const c = tokenColor(t.slice(3), colors);
+        if (c && luminance(c) < LIGHT_BG) return true;
+      } else if (/^text-/i.test(t)) {
+        const c = tokenColor(t.slice(5), colors);
+        if (c && luminance(c) >= LIGHT_TEXT) return true;
+      }
+    }
+    const style = get('style');
+    const bg = styleDecl(style, 'background-color') ?? styleDecl(style, 'background');
+    const bgc = bg === null ? null : parseColor(bg);
+    if (bgc && luminance(bgc) < LIGHT_BG) return true;
+    const color = styleDecl(style, 'color');
+    const tc = color === null ? null : parseColor(color);
+    if (tc && luminance(tc) >= LIGHT_TEXT) return true;
+  }
+  return false;
+}
+
+/**
  * section の中のカード（.grid の直接の子）のうち、塗れないもの・塗れない祖先（同じ section）の下にあるものに pw-keep を付ける
  */
 function markKeptCards(body: string, sectionDark: boolean, colors: ColorMap): string {
@@ -711,6 +744,8 @@ export function decorateAfterHtml(html: string, images: readonly PresentBeforeIm
   const key = presentAfterPackKey(pack.index, pack.persona);
   const v = key.slice(0, 2);
   const stats: AfterDecorateStats = { key, mascotSlots: 0, lines: 0, band: 0 };
+  // 0.62.0-quality（Q3 低コントラスト）: 暗い地・明るい文字のページ（body / main の色が読めて暗い）なら、section とカードを塗らない（全部 pw-keep）
+  const pageDark = pageIsDark(html, colors);
   let h = withFirstOpen(html, 'body', (t) => addClass(t, `pw-root pw-${v} pw-p-${key}`));
   const mainAt = h.search(/<main\b/i);
 
@@ -722,8 +757,8 @@ export function decorateAfterHtml(html: string, images: readonly PresentBeforeIm
     if (i > 0) body = withFirstOpen(body, 'h2', (t) => addClass(t, 'pw-h'));
     const openTag = h.slice(s.start, s.openEnd);
     const paint = paintOf(openTag, colors);
-    if (i > 0) body = markKeptCards(body, paint.dark, colors);
-    const open = addClass(openTag, i === 0 ? 'pw-hero' : paint.keep ? 'pw-sec pw-keep' : 'pw-sec');
+    if (i > 0) body = markKeptCards(body, paint.dark || pageDark, colors);
+    const open = addClass(openTag, i === 0 ? 'pw-hero' : paint.keep || pageDark ? 'pw-sec pw-keep' : 'pw-sec');
     h = h.slice(0, s.start) + open + body + h.slice(s.closeStart);
   }
   secs = topSections(h, mainAt);

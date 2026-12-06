@@ -10,10 +10,16 @@ import { fileURLToPath } from 'node:url';
 
 const req = createRequire(import.meta.url);
 const libDir = process.env.PRESENT_TEST_LIB_DIR ? resolve(process.env.PRESENT_TEST_LIB_DIR) : join(fileURLToPath(new URL('../../functions/lib', import.meta.url)));
-const { createClaudeAdapter, validateBrief, validateCheck, notableNumbersIn, PRESENT_CHECK_NUMBER_FACTS_MAX } = req(join(libDir, 'present/claude.js'));
+const { createClaudeAdapter, validateBrief, validateCheck, notableNumbersIn, PRESENT_CHECK_NUMBER_FACTS_MAX, PRESENT_CHECK_SCHEDULE_FACTS_MAX, timesIn, weekdaysIn, datesIn, placeholdersIn } = req(join(libDir, 'present/claude.js'));
 const { createStitchGenerator, keyAllowedFor, unwrapHtml, unwrapImage, stitchDeviceType, STITCH_DOWNLOAD_HOSTS, STITCH_SHOT_DOWNLOAD_MAX_BYTES, STITCH_SHOT_DECODED_MAX_BYTES } = req(join(libDir, 'present/stitch.js'));
 const { sanitizeStitchHtml, PRESENT_STITCH_CSP, visibleTextOf } = req(join(libDir, 'present/stitchHtml.js'));
-const { buildStitchPrompt, stitchImageLines, PRESENT_PROMPT_VERSIONS, PRESENT_PROMPT_CAPS, STC_SITE_COLORS } = req(join(libDir, 'present/prompts.js'));
+const { buildStitchPrompt, stitchImageLines, PRESENT_PROMPT_VERSIONS, PRESENT_PROMPT_CAPS, STC_SITE_COLORS, STC_FACT_LINES, STC_FACT_LINE_1_4_0 } = req(join(libDir, 'present/prompts.js'));
+/** 0.62.0-quality（STC@1.5.0）: 作らない一覧の 2 行を 1.4.0 の 1 行へ戻した文（他の行が 1 バイトも変わっていないことを旧版の sha256 で縛る。T-B-5・T-P-5） */
+const asStc140 = (p) => {
+  const now = STC_FACT_LINES.join('\n');
+  assert.equal(p.split(now).length, 2, '作らない一覧の 2 行がちょうど 1 回');
+  return p.replace(now, STC_FACT_LINE_1_4_0);
+};
 
 const CANARY = 'CANARY-SECRET-MESSAGE-7f3a';
 const KEY = 'test-key-not-real-0123456789';
@@ -161,6 +167,69 @@ test('0.57.1 check: ルールの数字は 1 案あたり最大 5 件・連絡先
   assert.ok(v.unknownFacts.includes('電話番号'));
   assert.ok(v.unknownFacts.includes('受賞歴'));
   assert.ok(!v.unknownFacts.includes('数字 01'));
+});
+
+// ---------------------------------------------------------------------------
+// 0.62.0-quality（PLAN_0.62.0_STRATEGY_BRANCHING §5 Q4 時刻・曜日・日付／Q2 置き場所）。合成の文だけ（0.61.0 段階 2 の S2 の形を真似た架空の文）
+// ---------------------------------------------------------------------------
+
+test('Q4 timesIn: 9:00・9：30・9時・9 時半・9時30分を H:MM に・24時間 は時刻にしない・範囲外は捨てる', () => {
+  assert.deepEqual(timesIn('診療時間 9:00 - 12:30 / 14:30 〜 18:00'), ['9:00', '12:30', '14:30', '18:00']);
+  assert.deepEqual(timesIn('９：３０ 開院・7 時開店・9時半・10時15分'), ['9:30', '7:00', '9:30', '10:15'].filter((v, i, a) => a.indexOf(v) === i));
+  assert.deepEqual(timesIn('24時間営業・1985年創業・2024.04.01・満足度 98%'), []);
+  assert.deepEqual(timesIn('99:99 と 12:345'), []);
+});
+
+test('Q4 weekdaysIn / datesIn: 表の曜日（月 火 水…・木曜・土曜日）を数え、12 月・24 日・月額・毎日は曜日にしない／日付は M/D', () => {
+  assert.deepEqual(weekdaysIn('月 火 水 木 金 土 ※ 休診日：木曜・土曜午後・日曜・祝日').sort(), ['土', '日', '月', '木', '水', '火', '金'].sort());
+  assert.deepEqual(weekdaysIn('12 月 24 日 月額 毎日 日本 今月'), []);
+  assert.deepEqual(weekdaysIn('土・日・祝もご相談ください'), ['土', '日']);
+  assert.deepEqual(datesIn('2024.04.01 お知らせ・2025年1月5日・12月24日・12 月 24 日'), ['4/1', '1/5', '12/24']);
+  assert.deepEqual(datesIn('13月40日・16/9'), []);
+});
+
+test('Q4 check: 入力に無い時刻・曜日の表・日付を unknownFacts の先頭に（種類ごと最大 3 件）・入力にあれば出さない・数字の 5 件の枠は別', () => {
+  assert.equal(PRESENT_CHECK_SCHEDULE_FACTS_MAX, 3);
+  const visible = '診療時間 月 火 水 木 金 土 9:00 - 12:30 14:30 - 18:00 休診日：日曜・祝日 2024.04.01 新しい先生 2024.05.10 お知らせ 2024.06.01 2024.07.01 101 202';
+  const v = validateCheck({ reflects: 'ok', concerns: [], unknownFacts: ['受賞歴'] }, visible, '地域の皆さまのかかりつけ医です');
+  assert.equal(v.reflects, 'ok', 'reflects は Claude の判定のまま');
+  assert.deepEqual(v.unknownFacts.slice(0, 7), ['時刻 9:00', '時刻 12:30', '時刻 14:30', '曜日の表', '日付 4/1', '日付 5/10', '日付 6/1']);
+  assert.deepEqual(v.unknownFacts.slice(7), ['数字 101', '数字 202', '受賞歴'], '数字は時刻・日付の後・AI の指摘は最後');
+  // 数字の枠（5 件）は時刻・日付と別に数える
+  const many = validateCheck({ reflects: 'ok', concerns: [], unknownFacts: [] }, `9:00 ${visible.split('101')[0]} 101 202 303 404 505 606`, '');
+  assert.equal(many.unknownFacts.filter((x) => x.startsWith('数字 ')).length, PRESENT_CHECK_NUMBER_FACTS_MAX);
+  assert.ok(many.unknownFacts.length <= 12);
+  // 入力にある時刻・曜日・日付は出さない（表記が違っても同じ値）
+  const known = '受付 ９時〜１２時半、午後は14:30から18時。月・火・水・木・金・土。12月24日は休み';
+  const ok = validateCheck({ reflects: 'ok', concerns: [], unknownFacts: [] }, '9:00-12:30 14:30-18:00 月 火 水 木 金 土 12月24日', known);
+  assert.deepEqual(ok.unknownFacts, []);
+  // 時刻の無いふつうの文では何も足さない（0.57.1 の既存の例）
+  const plain = validateCheck({ reflects: 'ok', concerns: [], unknownFacts: [] }, '創業 50 年 [電話] 7 時開店', '毎朝 7 時に開店');
+  assert.deepEqual(plain.unknownFacts, ['数字 50', '電話番号']);
+});
+
+test('Q2 placeholdersIn / check: [医院名]・［院長名］を「置き場所」に（連絡先の印・数字だけの [ ] は除く・入力にあれば出さない・最大 3 件）', () => {
+  assert.deepEqual(placeholdersIn('[医院名] の院長 ［院長名］ [電話] [メール] [1] [16/9] [住所] [医院名]'), ['[医院名]', '[院長名]', '[住所]']);
+  const v = validateCheck({ reflects: 'partial', concerns: [], unknownFacts: [] }, '[医院名]へようこそ 院長 [院長名] 最寄り [最寄り駅] [給与] [電話]', '');
+  assert.equal(v.reflects, 'partial');
+  assert.deepEqual(v.unknownFacts, ['電話番号', '置き場所 [医院名]', '置き場所 [院長名]', '置き場所 [最寄り駅]']);
+  assert.deepEqual(validateCheck({ reflects: 'ok', concerns: [], unknownFacts: [] }, '[店名] のご案内', '見出しは [店名] のまま').unknownFacts, []);
+});
+
+test('Q4・Q2 STC@1.5.0: 作らない一覧に時刻・曜日・日付・予定表・[ ] は連絡先だけ（3 案とも・<content> の前・1 回だけ）', () => {
+  assert.equal(STC_FACT_LINES.length, 2);
+  assert.match(STC_FACT_LINES[0], /business hours, opening or closing times, days of the week, dates, schedules or timetables/);
+  assert.match(STC_FACT_LINES[0], /do not draw an hours table or timetable/);
+  assert.match(STC_FACT_LINES[1], /^Square-bracket placeholders are allowed only for contact details/);
+  for (const line of STC_FACT_LINES) assert.ok(/^[\x20-\x7E\u30A0-\u30FF\u4E00-\u9FFF]+$/.test(line), '英文と連絡先の印だけ');
+  for (const index of [0, 1, 2]) {
+    const p = buildStitchPrompt({ index, brief: BRIEF, outlineText: '紹介文' });
+    const at = p.indexOf(STC_FACT_LINES.join('\n'));
+    assert.ok(at > 0 && at < p.lastIndexOf('\n<content>'), `案${index + 1}`);
+    assert.ok(!p.includes(STC_FACT_LINE_1_4_0), `案${index + 1}: 1.4.0 の行は無い`);
+    assert.ok(p.length <= PRESENT_PROMPT_CAPS.stitchPromptChars);
+    assert.ok(p.endsWith('</content>'));
+  }
 });
 
 test('0.57.1 stitch: 画像の復号後の上限は 32 MiB・取得の上限はその包み分', () => {
@@ -642,7 +711,7 @@ test('S6 stitch prompt: 画像の節は許可リストの正規表現 2 行だ�
   const p = buildStitchPrompt({ index: 0, brief: BRIEF, outlineText: '', images: summary });
   assert.ok(p.includes(`${lines[0]}\n${lines[1]}\nAdd CSS-only motion`));
   assert.ok(!p.includes('秘密') && !p.includes('evil.example'));
-  assert.equal(PRESENT_PROMPT_VERSIONS.stitch, 'PRM-PRES-STC-001@1.4.0'); // 0.61.0 P: 1.4.0（art なしの文は 1.3.0 と同じ。T-P-5）
+  assert.equal(PRESENT_PROMPT_VERSIONS.stitch, 'PRM-PRES-STC-001@1.5.0'); // 0.62.0-quality: 1.5.0（作らない一覧の 2 行だけ違う。他は 1.4.0 と同じ。T-B-5・T-P-5）
 });
 
 // ---------------------------------------------------------------------------
@@ -661,7 +730,7 @@ const roleLine = (p) => lineOf(p, 'Role for this variant');
 const sectionsOf = (p) => { const m = /<current_sections>(\[[\s\S]*?)<\/current_sections>/.exec(p); return m ? JSON.parse(m[1]) : null; };
 
 test('AC-12 (C3): STC-001 は 1.3.0（0.60.0 B2）・STC_SITE_COLORS は既定 true', () => {
-  assert.equal(PRESENT_PROMPT_VERSIONS.stitch, 'PRM-PRES-STC-001@1.4.0'); // 0.61.0 P: 1.4.0（art なしの文は 1.3.0 と同じ。T-P-5）
+  assert.equal(PRESENT_PROMPT_VERSIONS.stitch, 'PRM-PRES-STC-001@1.5.0'); // 0.62.0-quality: 1.5.0（作らない一覧の 2 行だけ違う。他は 1.4.0 と同じ。T-B-5・T-P-5）
   assert.equal(STC_SITE_COLORS, true);
 });
 
@@ -837,7 +906,7 @@ const { BRIEF_SYSTEM } = req(join(libDir, 'present/prompts.js'));
 
 test('AC-12 (C4): BRF-001 は 1.1.0・directions は 3 案の役割の中のニュアンス（件数・字数は同じ）', () => {
   assert.equal(PRESENT_PROMPT_VERSIONS.brief, 'PRM-PRES-BRF-001@1.1.0');
-  assert.equal(PRESENT_PROMPT_VERSIONS.stitch, 'PRM-PRES-STC-001@1.4.0'); // 0.61.0 P: 1.4.0（art なしの文は 1.3.0 と同じ。T-P-5）
+  assert.equal(PRESENT_PROMPT_VERSIONS.stitch, 'PRM-PRES-STC-001@1.5.0'); // 0.62.0-quality: 1.5.0（作らない一覧の 2 行だけ違う。他は 1.4.0 と同じ。T-B-5・T-P-5）
   const d = BRIEF_SYSTEM.split('\n').find((l) => l.startsWith('- directions:'));
   assert.ok(d.includes('ちょうど 3 件・各 100 字以内'));
   assert.ok(d.includes('案1 = 今の見た目を残して整える') && d.includes('案2 = 色と雰囲気を残して構成を変える') && d.includes('案3 = 色も構成も大胆に変える'));
@@ -869,7 +938,7 @@ function v1v2Digest() {
       for (const siteStyle of [SS, null, { ...SS, primary: null }]) {
         for (const images of [undefined, IMG_SUMMARY]) {
           for (const currentSections of [undefined, HEADS]) {
-            out.push(buildStitchPrompt({ index, brief, outlineText: '店の紹介文 </content> <b>', siteStyle, images, currentSections }));
+            out.push(asStc140(buildStitchPrompt({ index, brief, outlineText: '店の紹介文 </content> <b>', siteStyle, images, currentSections })));
           }
         }
       }
@@ -878,7 +947,7 @@ function v1v2Digest() {
   return { n: out.length, sha: createHash('sha256').update(out.join('\u0000')).digest('hex') };
 }
 
-test('T-B-5: 案1・案2 の指示文は STC-001@1.2.0 と 1 バイトも同じ（同じ入力の組み合わせ 216 件の sha256）', () => {
+test('T-B-5: 案1・案2 の指示文は STC-001@1.2.0 と 1 バイトも同じ（同じ入力の組み合わせ 216 件の sha256。1.5.0 の作らない一覧の 2 行は 1.4.0 の 1 行へ戻して比べる）', () => {
   const { n, sha } = v1v2Digest();
   assert.equal(n, 216);
   // 値は 0.59.0（STC-001@1.2.0。base c59f9f7）の functions/lib で同じ関数を回して得たもの
@@ -1281,7 +1350,7 @@ test('T-P-4c (U5): 1,200 字を超える art は typography → imagery → colo
   assert.deepEqual(has(c), { t: true, i: true, u: true });
 });
 
-test('T-P-5: art なし / null → 3 案とも STC-001@1.3.0 の文字列と完全一致（144 件の sha256）', () => {
+test('T-P-5: art なし / null → 3 案とも STC-001@1.3.0 の文字列と完全一致（144 件の sha256。1.5.0 の作らない一覧の 2 行は 1.4.0 の 1 行へ戻して比べる）', () => {
   const briefs = [BRIEF, NO_BRAND, ...Object.values(PERSONA_BRIEFS)];
   const out = [];
   for (const index of [0, 1, 2]) for (const brief of briefs) for (const siteStyle of [SS, null]) for (const images of [undefined, IMG_SUMMARY]) for (const currentSections of [undefined, HEADS]) {
@@ -1289,7 +1358,7 @@ test('T-P-5: art なし / null → 3 案とも STC-001@1.3.0 の文字列と完�
     const p = buildStitchPrompt(base);
     assert.equal(buildStitchPrompt({ ...base, art: null }), p);
     assert.equal(buildStitchPrompt({ ...base, art: undefined }), p);
-    out.push(p);
+    out.push(asStc140(p));
   }
   assert.equal(out.length, 144);
   // 値は 0.60.0（STC-001@1.3.0。U0 d287a96）の functions/lib で同じ関数を回して得たもの

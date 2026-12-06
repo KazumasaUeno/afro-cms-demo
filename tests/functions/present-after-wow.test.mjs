@@ -477,3 +477,47 @@ test('CR Nit: 入りの動き（h1 ~）は hero の台（pw-hplate）を二重�
     assert.match(css, /h1 ~ :not\(\.pw-hplate\)/, k);
   }
 });
+
+// ---------------------------------------------------------------------------
+// 0.62.0-quality（PLAN_0.62.0_STRATEGY_BRANCHING §5 Q3 低コントラスト）: 0.61.0 段階 2 の S3-v3 は暗い地（#131313）・明るい文字（#e5e2e1）のページで、
+// natural のパックが section に明るい面（#f3ede9 / #fff）を塗り、見出し（text-on-surface）が読めなかった。ページが暗いと読めたら section とカードを塗らない
+// ---------------------------------------------------------------------------
+const { pageIsDark, configColorMap } = req(join(libDir, 'present/afterPacks.js'));
+const DARK_CFG_RAW = '<script id="tailwind-config">tailwind.config = { darkMode: "class", theme: { extend: { colors: { primary: "#d6c3b9", "primary-container": "#9c6644", surface: "#131313", "on-surface": "#e5e2e1", "on-secondary": "#25332c" } } } }</script>';
+const DARK_RAW = STITCH_RAW.replace(CFG_RAW, DARK_CFG_RAW).replace('<html lang="ja">', '<html class="dark" lang="ja">').replace('<body class="bg-surface">', '<body class="bg-surface text-on-surface">').replace(/<h2 class="text-3xl">/g, '<h2 class="text-3xl text-on-surface">');
+
+test('Q3: 暗いページ（bg-surface #131313・text-on-surface #e5e2e1）では案3 の 3 パックとも section・カードを塗らない（全部 pw-keep）', async () => {
+  const dark = parseTailwindConfig(DARK_RAW);
+  assert.equal(pageIsDark(sanitizeStitchHtml(DARK_RAW), configColorMap(dark)), true);
+  for (const persona of ['natural', 'storybook', 'dynamic']) {
+    const r = await build({ index: 2, persona }, DARK_RAW);
+    assert.equal(r.status, 'ok', persona);
+    const secs = [...r.html.matchAll(/<section class="([^"]*)"/g)].map((m) => m[1]);
+    assert.ok(secs[0].startsWith('pw-hero'), persona);
+    assert.equal(secs.length, 5, persona);
+    for (const c of secs.slice(1)) assert.match(c, /^pw-sec pw-keep /, `${persona}: ${c}`);
+    // .grid の直接の子（カード）も塗らない
+    const cards = [...r.html.matchAll(/<div class="grid[^"]*">\s*<div class="([^"]*)"/g)].map((m) => m[1]);
+    assert.ok(cards.length >= 4, persona);
+    for (const c of cards) assert.match(c, /(?:^| )pw-keep(?: |$)/, `${persona}: card ${c}`);
+    assert.equal(unsafeAfterHtml(r.html), false);
+  }
+});
+
+test('Q3: 明るいページ・色の読めないページは 0.60.0 と同じく塗る（pageIsDark false）・inline の暗い地 / 明るい文字・text-white は暗い', async () => {
+  const light = parseTailwindConfig(STITCH_RAW);
+  assert.equal(pageIsDark(sanitizeStitchHtml(STITCH_RAW), configColorMap(light)), false, '#fffaf3 の地');
+  assert.equal(pageIsDark('<body class="bg-surface text-on-surface"><main></main></body>', configColorMap(null)), false, '設定が無い＝読めない → 塗る側（0.60.0 と同じ）');
+  assert.equal(pageIsDark('<body><main class="bg-black"></main></body>', configColorMap(null)), true, 'main の地');
+  assert.equal(pageIsDark('<body class="text-white"></body>', configColorMap(null)), true);
+  assert.equal(pageIsDark(`<body style='background-color:#101010'></body>`, configColorMap(null)), true);
+  assert.equal(pageIsDark('<body style="color:rgb(240,240,240)"></body>', configColorMap(null)), true);
+  assert.equal(pageIsDark('<body class="dark:bg-black md:text-white bg-white"></body>', configColorMap(null)), false, '変化形は見ない');
+  assert.equal(pageIsDark('<body class="bg-gradient-to-b from-black"></body>', configColorMap(null)), false, '読めない地は塗る側');
+  for (const persona of ['natural', 'storybook', 'dynamic']) {
+    const r = await build({ index: 2, persona });
+    const secs = [...r.html.matchAll(/<section class="([^"]*)"/g)].map((m) => m[1]).slice(1);
+    assert.equal(secs.length, 4, persona);
+    for (const c of secs) assert.match(c, /^pw-sec (?!pw-keep)/, `${persona}: ${c}`);
+  }
+});

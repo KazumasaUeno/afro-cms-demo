@@ -372,12 +372,23 @@ export const compileTailwindCss: CompileCss = async (classes, config) => {
 // HTML の組み立てと枠への割り当て（§5-5・§5-6）
 // ---------------------------------------------------------------------------
 
+/**
+ * 0.62.0-quality（PLAN_0.62.0 §5 Q1）: 日本語の改行（助詞だけの行・語の途中の改行を減らす）。全案（パックの有無によらず）の After に入る。
+ * - 見出し: 文節で折る（auto-phrase。lang="ja" のとき効く）。使えない描画系では keep-all（語の途中で切らない）＋はみ出すときだけ折る。行の長さをそろえる（balance）
+ * - 本文: 文節で折る（使えなければ既定のまま。keep-all は長い段落で崩れるので使わない）・最後の行が 1 語だけにならない（pretty）
+ * - :where() で詳細度 0（Stitch の break-* / text-* のクラスとパックの規則が常に勝つ）。定数の文字列（url(・@import・バックスラッシュなし）
+ */
+export const AFTER_JA_WRAP_CSS =
+  ':where(h1,h2,h3,h4,h5,h6){word-break:keep-all;overflow-wrap:break-word;text-wrap:balance}' +
+  ':where(p,li,dd,figcaption,blockquote){text-wrap:pretty}' +
+  '@supports (word-break:auto-phrase){:where(h1,h2,h3,h4,h5,h6,p,li,dt,dd,figcaption,blockquote){word-break:auto-phrase}}';
 /** 日本語のシステムフォント（Google Fonts は読めない。U-10） */
 const AFTER_BASE_CSS =
   'html,body{font-family:"Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic UI","Yu Gothic","Meiryo",system-ui,sans-serif}' +
   '[class*="material-symbols"],[class*="material-icons"]{display:none!important}' +
   // 置き換えられていない枠（src="data:,"）は灰色の面にする（壊れた画像のアイコンを出さない。alt は "" にしてある。url() は使わない）
-  'img[data-pimg][src="data:,"]{background-color:#e5e7eb;color:transparent}';
+  'img[data-pimg][src="data:,"]{background-color:#e5e7eb;color:transparent}' +
+  AFTER_JA_WRAP_CSS;
 /**
  * 0.59.0 コード所有の動きの層（PLAN_0.59.0_RESEMBLANCE §5.4・lead r1 F1）。Stitch が動きを書かなくても After で必ず動く。
  * - 読み込み時の段差つきの動きだけ（animation-timeline・スクロール連動は使わない。12-08 後の TODO）
