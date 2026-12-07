@@ -2,7 +2,7 @@
  * PRESENT_AI_MODE=mock の固定データ（PRESENT_LIVE_PLAN §9 案 1・AC19）。**架空のサイト・架空の文言だけ**（実在の会社・個人・お客様のデータを入れない）。
  * HTML は script を持たない。mock.ts が CSP meta（PRESENT_BEFORE_CSP。script 不可）を <head> の最初に入れてから返す
  */
-import type { PresentBrief, PresentCheck, PresentOutline } from '../../ai/shared/presentContract';
+import type { PresentArtVariant, PresentBrief, PresentCheck, PresentOutline } from '../../ai/shared/presentContract';
 
 export const MOCK_SITE_TITLE = 'みどり台こども園（架空のサイト）';
 
@@ -43,6 +43,46 @@ export const MOCK_CHECK: PresentCheck = {
   concerns: ['見本のため、写真は仮の画像です'],
   unknownFacts: [],
 };
+
+/**
+ * 0.61.0: 3 案分のアートディレクションの固定値（mock の artDirection が返す形の手本。ルール層を通る値だけ:
+ * 英語・CJK なし・許可外の数字なし・引用符なし・案1/案2 は色名と書体の固有名なし・hero は互いに違い案1 は keep-current・typeScale は役割の範囲）
+ */
+export const MOCK_ART_VARIANTS: [PresentArtVariant, PresentArtVariant, PresentArtVariant] = [
+  {
+    concept: 'Keep the familiar layout and make it calmer and easier to scan',
+    hero: 'keep-current',
+    typeScale: '1.2',
+    typography: 'rounded gothic for headings, plain gothic for body, generous line height',
+    colorUse: 'Use the current main color only for buttons and section labels on a light background',
+    imagery: 'Keep existing photos, crop them to a consistent ratio and add soft rounded corners',
+    sectionRhythm: 'Short sections with even 64px spacing and one clear call to action per section',
+    avoid: ['Dense text blocks', 'Too many competing buttons'],
+    refs: ['principles#type-scale', 'roles#resemble'],
+  },
+  {
+    concept: 'A warm split layout that puts the visit booking next to the main photo',
+    hero: 'split',
+    typeScale: '1.25',
+    typography: 'rounded gothic headings with a slightly larger weight contrast',
+    colorUse: 'Keep the current main color as a wide band behind key sections and on primary buttons',
+    imagery: 'Large photos of daily life paired with short captions',
+    sectionRhythm: 'Alternate image and text sections, wider spacing before the booking section',
+    avoid: ['Stock photos without people', 'Small tap targets under 44px'],
+    refs: ['layouts#first-view', 'roles#middle'],
+  },
+  {
+    concept: 'An oversized headline band with a playful photo mosaic below it',
+    hero: 'mosaic',
+    typeScale: '1.5',
+    typography: 'Zen Maru Gothic for headings with tight tracking, readable gothic for body',
+    colorUse: 'Fresh leaf green with a soft cream background and one sunny accent',
+    imagery: 'Mosaic of bright candid photos with hand drawn shapes as decoration',
+    sectionRhythm: 'Bold full width bands, then compact cards, ending with a large booking panel',
+    avoid: ['Thin low contrast text', 'Auto playing carousels'],
+    refs: ['layouts#first-view', 'roles#bold', 'personas#storybook'],
+  },
+];
 
 /** 1 案の HTML（script なし・外部の読み込みなし） */
 export function mockVariantHtml(index: number): string {

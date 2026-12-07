@@ -1,12 +1,12 @@
-import { Box, Button, ButtonBase, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, InputAdornment, Stack, TextField, Typography } from '@mui/material';
-import { ArrowRight, Check, Download, ExternalLink, Globe, Maximize2, RefreshCw, Sparkles, Trash2, Upload, X, ZoomIn } from 'lucide-react';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Box, Button, ButtonBase, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, InputAdornment, Popover, Stack, TextField, Typography } from '@mui/material';
+import { ArrowRight, Check, ClipboardList, Download, ExternalLink, Globe, Maximize2, RefreshCw, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { AiBadge, StatusPill, Surface } from '@/components/ui';
 import { ChipSelect } from '@/features/requirements/AnswerInput';
 import { tokens } from '@/theme/tokens';
 import {
-  PRESENT_TEXT_LIMITS, presentCostLine, presentErrorMessage,
-  type PresentAnswers, type PresentCostView, type PresentErrorCode, type PresentQuestion, type PresentVariantDoc, type PresentVariantIndex,
+  PRESENT_TEXT_LIMITS, presentErrorMessage,
+  type PresentAnswers, type PresentErrorCode, type PresentQuestion, type PresentVariantDoc, type PresentVariantIndex,
 } from '@/shared/ai/presentContract';
 import { SlideFrame } from '../PresentPage';
 import { AFTER_MOBILE_WIDTH, AFTER_TEXT, afterSrcDoc, hasAfterParts, shownAfterView, type AfterView } from './afterImages';
@@ -14,8 +14,8 @@ import { FullView } from './FullView';
 import { LiveFrame } from './LiveFrame';
 import type { PresentRunView } from './presentPort';
 import {
-  LIVE_TEXT, RUN_STATE_LABEL, cycleIndex, liveErrorMessage, choiceLabels, missingRequired, questionsOf, setChoices, setFreeText,
-  type ProgressRow, type VariantSummary,
+  LIVE_TEXT, RUN_STATE_LABEL, checkMemoOf, cycleIndex, liveErrorMessage, choiceLabels, missingRequired, questionsOf, setChoices, setFreeText, summarizeVariants,
+  variantButtonLabel, variantButtonState, type ProgressRow, type VariantSummary,
 } from './presentLiveModel';
 
 const c = tokens.color;
@@ -23,13 +23,12 @@ const c = tokens.color;
 /** PDF の Before に使う画像（PdfStep）が使えないとき */
 export const LIVE_TEXT_BEFORE_SHOT_ERROR = 'PNG・JPEG・WebP の 4MB までの画像を選んでください。';
 
-/** エラー（種別のコードの日本語。cap は金額を添える。AC13〜AC18） */
-export function ErrorBanner({ code, cost, message, children }: { code: PresentErrorCode; cost?: PresentCostView | null; message?: string; children?: ReactNode }) {
+/** エラー（種別のコードの日本語。AC13〜AC18）。0.59.1: お客様の前で金額を出さない（cap でも金額は添えない） */
+export function ErrorBanner({ code, message, children }: { code: PresentErrorCode; message?: string; children?: ReactNode }) {
   return (
     <Box role="alert" sx={{ p: 2, borderRadius: 3, bgcolor: c.dangerSoft, color: c.dangerInk, border: `1px solid ${c.dangerLine}`, display: 'flex', flexWrap: 'wrap', gap: 1.5, alignItems: 'center' }}>
       <Box sx={{ flex: 1, minWidth: 200 }}>
         <Typography sx={{ fontWeight: 700 }}>{message ?? liveErrorMessage(code)}</Typography>
-        {cost && <Typography variant="body2" sx={{ mt: 0.5 }}>{presentCostLine(cost)}</Typography>}
       </Box>
       {children}
     </Box>
@@ -189,9 +188,9 @@ const ROW_ICON: Record<ProgressRow['status'], ReactNode> = {
 };
 const ROW_TEXT: Record<ProgressRow['status'], string> = { waiting: '待機中', running: '作成中…', done: '完了', failed: '失敗' };
 
-/* ③ 作成中（AC3・AC11・AC14・AC20） */
-export function GeneratingStep({ rows, cost, summary, error, canRetry, onRetryVariants, onShow }: {
-  rows: ProgressRow[]; cost: PresentCostView; summary: VariantSummary; error: ReactNode; canRetry: boolean; onRetryVariants: () => void; onShow: () => void;
+/* ③ 作成中（AC3・AC14・AC20）。0.59.1: 費用の行は出さない（お客様の前で見せるため。2026-12-04 ユーザー指示） */
+export function GeneratingStep({ rows, summary, error, canRetry, onRetryVariants, onShow }: {
+  rows: ProgressRow[]; summary: VariantSummary; error: ReactNode; canRetry: boolean; onRetryVariants: () => void; onShow: () => void;
 }) {
   return (
     <SlideFrame eyebrow="③ デザイン案を作成" title="AIが3つのデザイン案をつくっています" lead="要件を整理し、デザインAIが3案を同時に作ります。できた案から見られます（4分ほど）。">
@@ -210,7 +209,6 @@ export function GeneratingStep({ rows, cost, summary, error, canRetry, onRetryVa
             </Stack>
           ))}
         </Stack>
-        <Typography variant="body2" sx={{ mt: 2, color: c.muted, fontVariantNumeric: 'tabular-nums' }}>{presentCostLine(cost)}</Typography>
       </Surface>
       {error && <Box sx={{ mt: 2, maxWidth: 760 }}>{error}</Box>}
       {summary.ready.length > 0 && (
@@ -226,12 +224,6 @@ export function GeneratingStep({ rows, cost, summary, error, canRetry, onRetryVa
 function ShotPlaceholder({ v }: { v: PresentVariantDoc | undefined }) {
   const text = v?.status === 'failed' ? '作成できませんでした' : v?.status === 'ready' && !v.screenshot ? LIVE_TEXT.noShot : LIVE_TEXT.notReady;
   return <Box sx={{ height: '100%', display: 'grid', placeItems: 'center', bgcolor: c.bgSubtle, color: c.muted, fontSize: 13 }}>{text}</Box>;
-}
-
-/** カードの縮小表示。デザイン案はスクリーンショット（blob: URL）だけで出す（§15 決定 C。HTML の iframe は使わない） */
-function Thumb({ v, shot, title }: { v: PresentVariantDoc | undefined; shot: string | null; title: string }) {
-  if (shot) return <Box component="img" src={shot} alt={title} sx={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'top', display: 'block' }} />;
-  return <ShotPlaceholder v={v} />;
 }
 
 /** 全体表示（縦に長いページはスクロールで見る） */
@@ -301,64 +293,8 @@ function AfterDesign({ v, shot, title, view, device }: {
   return <ShotView v={v} shot={shot} title={title} />;
 }
 
-/* ④ 3 案（AC3・AC4・AC14） */
-export function DesignsStep({ variants, directions, shots, chosen, summary, canRetry, onChoose, onRetryVariants, onCompare, after }: {
-  variants: PresentVariantDoc[]; directions: string[]; shots: Partial<Record<PresentVariantIndex, string | null>>; chosen: PresentVariantIndex | null;
-  summary: VariantSummary; canRetry: boolean; onChoose: (i: PresentVariantIndex) => void; onRetryVariants: () => void; onCompare: () => void;
-  /** 0.58.0: 全画面で今のサイトの画像を入れた案を出す材料（無ければスクリーンショットだけ） */
-  after?: AfterParts;
-}) {
-  const [open, setOpen] = useState<PresentVariantIndex | null>(null);
-  const openShot = open === null ? null : shots[open] ?? null;
-  const openV = open === null ? undefined : variants.find((x) => x.index === open);
-  const openView = useAfterView(openV, after);
-  const afterViewable = useAfterViewable(variants, after);
-  const showable = (i: PresentVariantIndex) => canShowAfter(i, shots[i], afterViewable);
-  // 全画面で前後に動けるのは出せる案（画像か After の HTML がある）だけ
-  const viewable = summary.ready.filter(showable);
-  const step = viewable.length > 1 ? (dir: 1 | -1) => setOpen((cur) => cycleIndex(viewable, cur, dir)) : null;
-  return (
-    <SlideFrame eyebrow="④ デザイン案" title="要件から、3つのデザイン案" lead="レイアウト・書体・構成まで異なる3案。AIチェックの結果も並べています（クリックで選択）。">
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3, 1fr)' }, gap: 2.5 }}>
-        {([0, 1, 2] as PresentVariantIndex[]).map((i) => {
-          const v = variants.find((x) => x.index === i);
-          const ok = summary.ready.includes(i);
-          const on = chosen === i;
-          const label = `案${i + 1}`;
-          return (
-            <Box key={i} sx={{ borderRadius: 4, border: `2px solid ${on ? c.primary : c.border}`, bgcolor: '#fff', overflow: 'hidden', boxShadow: on ? tokens.shadow.lg : tokens.shadow.sm, transform: on ? 'translateY(-4px)' : 'none', transition: `all .24s ${tokens.motion.easeCss}` }}>
-              <ButtonBase onClick={() => ok && onChoose(i)} disabled={!ok} aria-pressed={on} aria-label={`${label}を選ぶ`} sx={{ display: 'block', width: '100%', height: { xs: 180, md: 210 } }}>
-                <Thumb v={v} shot={shots[i] ?? null} title={label} />
-              </ButtonBase>
-              <Box sx={{ p: 2, borderTop: `1px solid ${c.border}` }}>
-                <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
-                  <Typography sx={{ fontWeight: 700, minWidth: 0 }} noWrap>{label}{directions[i] ? `：${directions[i]}` : ''}</Typography>
-                  {on && <StatusPill tone="primary">選択中</StatusPill>}
-                </Stack>
-                {ok && v && <CheckView v={v} />}
-                {v?.status === 'failed' && <Typography variant="body2" sx={{ mt: 1, color: c.dangerInk }}>{presentErrorMessage(v.errorCode ?? 'stitch-failed')}</Typography>}
-                <Stack direction="row" spacing={1} sx={{ mt: 1.5, flexWrap: 'wrap', gap: 1 }}>
-                  {ok && showable(i) && <Button size="small" variant="outlined" startIcon={<ZoomIn size={14} />} onClick={() => setOpen(i)}>大きく見る</Button>}
-                  {v?.status === 'failed' && <Button size="small" startIcon={<RefreshCw size={14} />} onClick={onRetryVariants} disabled={!canRetry}>作り直す</Button>}
-                </Stack>
-              </Box>
-            </Box>
-          );
-        })}
-      </Box>
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} justifyContent="flex-end" sx={{ mt: 2.5 }}>
-        {summary.partial && <Button variant="outlined" startIcon={<RefreshCw size={16} />} onClick={onRetryVariants} disabled={!canRetry}>残りを作り直す</Button>}
-        <Button variant="contained" size="large" endIcon={<ArrowRight size={18} />} onClick={onCompare} disabled={chosen === null || !summary.ready.includes(chosen)}>Before/Afterで比べる</Button>
-      </Stack>
-      <FullView open={open !== null && showable(open)} title={`案${(open ?? 0) + 1}${open !== null && directions[open] ? `：${directions[open]}` : ''}`} onClose={() => setOpen(null)} onPrev={step && (() => step(-1))} onNext={step && (() => step(1))}>
-        {open !== null && <AfterDesign key={open} v={openV} shot={openShot} title={`案${open + 1}`} view={openView} device={after?.device ?? 'desktop'} />}
-      </FullView>
-    </SlideFrame>
-  );
-}
-
-/** AIチェック（AC4。失敗しても案は出す） */
-function CheckView({ v }: { v: PresentVariantDoc }) {
+/** AIチェック（AC4。失敗しても案は出す）。0.60.0: 本文には並べず「確認メモ」の popover の中だけ（UI r1 M2・M3） */
+export function CheckView({ v }: { v: PresentVariantDoc }) {
   if (v.checkStatus === 'pending') return <Typography variant="caption" sx={{ display: 'block', mt: 1 }}>AIチェック中…</Typography>;
   if (v.checkStatus === 'failed' || !v.check) return <Typography variant="caption" sx={{ display: 'block', mt: 1 }}>{presentErrorMessage('check-failed')}</Typography>;
   const k = v.check;
@@ -371,15 +307,96 @@ function CheckView({ v }: { v: PresentVariantDoc }) {
   );
 }
 
-/* ⑤ ビフォーアフター（AC5。デモの BeforeAfter の見た目） */
-export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, chosen, ready, onChoose, onNext, onBack }: {
+const VARIANT_ORDER: readonly PresentVariantIndex[] = [0, 1, 2];
+
+/**
+ * 案1/案2/案3 のボタン（0.60.0 C1。UI r1 M4）: 順と位置は固定。押せない案も「案2 作成中」「案2 失敗」の文字で出す（地に対して 3:1 以上の色）。
+ * 選んでいる案に aria-pressed="true"
+ */
+function VariantButtons({ summary, chosen, onChoose }: { summary: Pick<VariantSummary, 'ready' | 'failed'>; chosen: PresentVariantIndex | null; onChoose: (i: PresentVariantIndex) => void }) {
+  return (
+    <Box role="group" aria-label="比べる案" sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+      {VARIANT_ORDER.map((i) => {
+        const state = variantButtonState(i, summary);
+        const ok = state === 'ready';
+        const on = ok && chosen === i;
+        return (
+          <ButtonBase
+            key={i} aria-pressed={on} disabled={!ok} onClick={() => ok && onChoose(i)}
+            sx={{
+              gap: 0.75, px: 1.75, minHeight: 44, minWidth: 88, borderRadius: '12px', fontSize: 14, fontWeight: 600,
+              border: `1px solid ${on ? c.primary : c.border}`,
+              bgcolor: on ? c.primarySoft : ok ? c.surface : c.bgSubtle,
+              color: on ? c.primary : state === 'failed' ? c.dangerInk : ok ? c.inkSoft : c.muted,
+              boxShadow: on ? `0 0 0 3px ${c.primarySoft}` : 'none',
+              transition: `all .16s ${tokens.motion.easeCss}`,
+              '&:hover': ok ? { borderColor: on ? c.primary : c.borderStrong } : undefined,
+            }}
+          >
+            {state === 'pending' && <CircularProgress size={12} color="inherit" aria-hidden />}
+            {on && <Check size={14} strokeWidth={3} aria-hidden />}
+            {variantButtonLabel(i, state)}
+          </ButtonBase>
+        );
+      })}
+    </Box>
+  );
+}
+
+/** 案ボタンの下の 1 行（失敗か partial のときだけ。UI r1 M1）。GeneratingStep と同じ retry('variants') */
+function VariantRetryRow({ variants, summary, canRetry, onRetryVariants }: { variants: PresentVariantDoc[]; summary: VariantSummary; canRetry: boolean; onRetryVariants: () => void }) {
+  if (summary.failed.length === 0) return null;
+  const text = summary.failed.map((i) => `案${i + 1}: ${liveErrorMessage(variants.find((x) => x.index === i)?.errorCode ?? 'stitch-failed')}`).join(' / ');
+  return (
+    <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1, minHeight: 36 }}>
+      <Typography variant="body2" role="status" title={text} noWrap sx={{ flex: 1, minWidth: 0, color: c.dangerInk, fontWeight: 600 }}>{text}</Typography>
+      <Button size="small" startIcon={<RefreshCw size={14} />} onClick={onRetryVariants} disabled={!canRetry} sx={{ flexShrink: 0 }}>
+        {summary.partial ? '残りを作り直す' : '作り直す'}
+      </Button>
+    </Stack>
+  );
+}
+
+/** After のヘッダーの「確認メモ N件」→ popover で AIチェック（UI r1 M2・M3。既定は閉じる。入力に無い数字・連絡先があれば warning の色） */
+function CheckMemo({ v }: { v: PresentVariantDoc }) {
+  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const id = useId();
+  const memo = checkMemoOf(v);
+  return (
+    <>
+      <Button
+        size="small" variant="outlined" startIcon={<ClipboardList size={14} />} onClick={(e) => setAnchor(e.currentTarget)}
+        aria-haspopup="dialog" aria-expanded={!!anchor} aria-controls={anchor ? id : undefined} data-warn={memo.warn ? 'true' : undefined}
+        sx={memo.warn ? { color: c.warningInk, bgcolor: c.warningSoft, borderColor: c.warningInk, '&:hover': { bgcolor: c.warningSoft, borderColor: c.warningInk } } : undefined}
+      >
+        {memo.label}
+        {memo.warn && <Box component="span" sx={{ ml: 0.75, fontWeight: 700 }}>要確認</Box>}
+      </Button>
+      <Popover
+        open={!!anchor} anchorEl={anchor} onClose={() => setAnchor(null)}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+        slotProps={{ paper: { id, role: 'dialog', 'aria-label': 'AIチェックの確認メモ', sx: { p: 2, maxWidth: 360, borderRadius: 3 } } }}
+      >
+        <Typography sx={{ fontWeight: 700, fontSize: 14 }}>AIチェック</Typography>
+        <CheckView v={v} />
+      </Popover>
+    </>
+  );
+}
+
+/* ④ ビフォーアフター（AC5。デモの BeforeAfter の見た目）。0.60.0 C1: 3 案の一覧の段の代わりに、ここで案1/2/3 を選ぶ */
+export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, chosen, ready, onChoose, onNext, canRetry = false, onRetryVariants }: {
   run: PresentRunView; beforeHtml: string | null; variants: PresentVariantDoc[]; shots: Partial<Record<PresentVariantIndex, string | null>>;
-  chosen: PresentVariantIndex | null; ready: PresentVariantIndex[]; onChoose: (i: PresentVariantIndex) => void; onNext: () => void; onBack: () => void;
+  chosen: PresentVariantIndex | null; ready: PresentVariantIndex[]; onChoose: (i: PresentVariantIndex) => void; onNext: () => void;
   /** 0.57.4: 今のページの URL（「ページを開く」。この画面で入力した run だけ） */
   pageUrl?: string | null;
+  /** 0.60.0: 失敗した案の作り直し（④ の段から移した。無ければ作り直しの行は出さない） */
+  canRetry?: boolean;
+  onRetryVariants?: () => void;
 }) {
   const v = variants.find((x) => x.index === chosen);
   const h = { xs: 360, md: 520 };
+  const summary = useMemo(() => summarizeVariants(variants), [variants]);
   // 全画面（0.57.3）: 'before' か案の番号。After は前後の案へ動ける（選んでいる案は変えない）
   const [full, setFull] = useState<'before' | PresentVariantIndex | null>(null);
   // 0.58.0: After は今のサイトの画像を入れた HTML（作れれば）。作れない案は Stitch のスクリーンショット（0.59.0: 切り替えはなし）
@@ -388,20 +405,23 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
   const view = useAfterView(v, after);
   const afterViewable = useAfterViewable(variants, after);
   const showable = (i: PresentVariantIndex) => canShowAfter(i, shots[i], afterViewable);
-  const viewable = ready.filter(showable);
+  // 全画面の前後は案ボタンと同じ順（案1→2→3。UI r1 M4）
+  const viewable = VARIANT_ORDER.filter((i) => ready.includes(i) && showable(i));
   const fullShot = typeof full === 'number' ? shots[full] ?? null : null;
   const fullV = typeof full === 'number' ? variants.find((x) => x.index === full) : undefined;
   const fullOwn = useAfterView(full === chosen ? undefined : fullV, after);
   const fullView = full === chosen ? view : fullOwn;
   const step = typeof full === 'number' && viewable.length > 1 ? (dir: 1 | -1) => setFull((cur) => (typeof cur === 'number' ? cycleIndex(viewable, cur, dir) : cur)) : null;
+  const directions = run.brief?.directions ?? [];
+  const direction = chosen === null ? '' : directions[chosen] ?? '';
   const fullBtn = (label: string, onClick: () => void, disabled = false) => (
     <Button size="small" variant="outlined" startIcon={<Maximize2 size={14} />} onClick={onClick} disabled={disabled} aria-label={label}>全画面</Button>
   );
   return (
-    <SlideFrame eyebrow="ビフォーアフター" title="今のページと、新しいデザインを並べて">
+    <SlideFrame eyebrow="④ ビフォーアフター" title="今のページと、新しいデザインを並べて">
       <Box sx={{ mb: 2 }}>
-        <ChipSelect label="比べる案" options={ready.map((i) => `案${i + 1}`)} value={chosen === null ? [] : [`案${chosen + 1}`]} multiple={false}
-          onChange={(x) => { const i = Number((x[0] ?? '').replace('案', '')) - 1; if (ready.includes(i as PresentVariantIndex)) onChoose(i as PresentVariantIndex); }} />
+        <VariantButtons summary={{ ready, failed: summary.failed }} chosen={chosen} onChoose={onChoose} />
+        {onRetryVariants && <VariantRetryRow variants={variants} summary={summary} canRetry={canRetry} onRetryVariants={onRetryVariants} />}
       </Box>
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2.5 }}>
         <Box sx={{ p: 2.5, borderRadius: 4, bgcolor: c.bgSubtle, border: `1px solid ${c.border}` }}>
@@ -417,20 +437,25 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
           <Box sx={{ mt: 2 }}><BeforeView run={run} beforeHtml={beforeHtml} height={h} /></Box>
         </Box>
         <Box sx={{ p: 2.5, borderRadius: 4, bgcolor: '#fff', border: `1px solid ${c.primary}` }}>
-          <Stack direction="row" justifyContent="space-between" alignItems="center">
-            <StatusPill tone="primary">After：{chosen === null ? '案' : `案${chosen + 1}`}</StatusPill>
-            {fullBtn('新しいデザインを全画面で見る', () => setFull(chosen), chosen === null || !showable(chosen))}
+          <Stack direction="row" alignItems="center" sx={{ flexWrap: 'wrap', gap: 1 }}>
+            <Stack direction="row" alignItems="center" spacing={1} sx={{ flex: '1 1 160px', minWidth: 0 }}>
+              <Box sx={{ flexShrink: 0 }}><StatusPill tone="primary">After：{chosen === null ? '案' : `案${chosen + 1}`}</StatusPill></Box>
+              {direction && <Typography variant="body2" title={direction} noWrap sx={{ minWidth: 0, color: c.inkSoft }}>{direction}</Typography>}
+            </Stack>
+            <Stack direction="row" spacing={1} sx={{ flexShrink: 0 }}>
+              {v && summary.ready.includes(v.index) && <CheckMemo key={v.index} v={v} />}
+              {fullBtn('新しいデザインを全画面で見る', () => setFull(chosen), chosen === null || !showable(chosen))}
+            </Stack>
           </Stack>
           <Box sx={{ mt: 2, height: h, borderRadius: 3, overflow: 'hidden', border: `1px solid ${c.border}` }}>
             <AfterDesign v={v} shot={shot} title={chosen === null ? 'After' : `案${chosen + 1}`} view={view} device={after.device} />
           </Box>
         </Box>
       </Box>
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} justifyContent="space-between" sx={{ mt: 2.5 }}>
-        <Button variant="outlined" onClick={onBack}>3案に戻る</Button>
-        <Button variant="contained" size="large" endIcon={<ArrowRight size={18} />} onClick={onNext}>PDFにまとめる</Button>
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} justifyContent="flex-end" sx={{ mt: 2.5 }}>
+        <Button variant="contained" size="large" endIcon={<ArrowRight size={18} />} onClick={onNext} disabled={chosen === null || !ready.includes(chosen)}>PDFにまとめる</Button>
       </Stack>
-      <FullView open={full === 'before' || (typeof full === 'number' && showable(full))} title={full === 'before' ? `Before：現在のページ${run.targetHost ? `（${run.targetHost}）` : ''}` : `After：案${(typeof full === 'number' ? full : 0) + 1}`}
+      <FullView open={full === 'before' || (typeof full === 'number' && showable(full))} title={full === 'before' ? `Before：現在のページ${run.targetHost ? `（${run.targetHost}）` : ''}` : `After：案${(typeof full === 'number' ? full : 0) + 1}${typeof full === 'number' && directions[full] ? `：${directions[full]}` : ''}`}
         onClose={() => setFull(null)} onPrev={step && (() => step(-1))} onNext={step && (() => step(1))}
         actions={full === 'before' ? <OpenPageButton url={pageUrl} /> : null}>
         {full === 'before' && <BeforeView run={run} beforeHtml={beforeHtml} height="100%" />}

@@ -28,10 +28,10 @@ import {
 import type { PresentPdfInput } from './pdf';
 
 // ---------------------------------------------------------------------------
-// 段（Intro → URL → Hearing → Generating → Designs → BeforeAfter → PDF → Closing）
+// 段（Intro → URL → Hearing → Generating → BeforeAfter → PDF → Closing）。0.60.0 C1: ④ 3 案の一覧の段（designs）はなくした（案は Before/After の案ボタンで選ぶ）
 // ---------------------------------------------------------------------------
 
-export const LIVE_STEPS = ['intro', 'url', 'hearing', 'generating', 'designs', 'beforeAfter', 'pdf', 'closing'] as const;
+export const LIVE_STEPS = ['intro', 'url', 'hearing', 'generating', 'beforeAfter', 'pdf', 'closing'] as const;
 export type LiveStep = (typeof LIVE_STEPS)[number];
 
 export const LIVE_STEP_LABEL: Record<LiveStep, string> = {
@@ -39,7 +39,6 @@ export const LIVE_STEP_LABEL: Record<LiveStep, string> = {
   url: '今のページ',
   hearing: 'ヒアリング',
   generating: 'AIが作成中',
-  designs: 'デザイン案',
   beforeAfter: 'ビフォーアフター',
   pdf: 'PDF',
   closing: 'おわりに',
@@ -82,7 +81,7 @@ export type LiveAction =
 export function stepForRunState(state: PresentRunState): LiveStep {
   if (state === 'fetched' || state === 'hearing') return 'hearing';
   if (state === 'generating' || state === 'failed') return 'generating';
-  if (state === 'ready') return 'designs';
+  if (state === 'ready') return 'beforeAfter';
   return 'intro';
 }
 
@@ -345,11 +344,6 @@ export function summarizeVariants(variants: PresentVariantDoc[]): VariantSummary
   return { ready, failed, pending, partial: ready.length > 0 && failed.length > 0 && pending.length === 0, allFailed: failed.length === PRESENT_VARIANT_INDEXES.length };
 }
 
-/** 費用の表示（AC11）。run と月はどちらも spent + reserved */
-export function costView(run: Pick<PresentRunDoc, 'spentJpy' | 'reservedJpy'> | null, month: { spentJpy: number; reservedJpy: number } | null): PresentCostView {
-  return { runJpy: (run?.spentJpy ?? 0) + (run?.reservedJpy ?? 0), monthJpy: (month?.spentJpy ?? 0) + (month?.reservedJpy ?? 0) };
-}
-
 // ---------------------------------------------------------------------------
 // 最近のライブ提案（AC9。自分の run・新しい順 5 件・期限切れと削除中を除く）
 // ---------------------------------------------------------------------------
@@ -482,6 +476,40 @@ export function cycleIndex<T>(list: readonly T[], cur: T | null, dir: 1 | -1): T
   const at = cur === null ? -1 : list.indexOf(cur);
   if (at < 0) return list[0];
   return list[(at + dir + list.length) % list.length];
+}
+
+/**
+ * Before/After で比べる案（0.60.0 C1。UI r1 M4）: 選んでいる案が出せる（ready）ならそのまま（有効な選択からは動かさない）。
+ * null・失敗・作成中なら ready のうち最初の案。ready が 0 なら null
+ */
+export function firstChoosable(chosen: PresentVariantIndex | null, ready: readonly PresentVariantIndex[]): PresentVariantIndex | null {
+  if (chosen !== null && ready.includes(chosen)) return chosen;
+  return PRESENT_VARIANT_INDEXES.find((i) => ready.includes(i)) ?? null;
+}
+
+/** ④ Before/After の自動選択（LivePresentPage の effect）: 選び直す案。動かさないときは null（有効な選択・別の段・出せる案が無い） */
+export function autoChooseTarget(step: LiveStep, chosen: PresentVariantIndex | null, ready: readonly PresentVariantIndex[]): PresentVariantIndex | null {
+  if (step !== 'beforeAfter') return null;
+  const next = firstChoosable(chosen, ready);
+  return next !== null && next !== chosen ? next : null;
+}
+
+/** 案ボタンの状態（0.60.0 C1。順と位置は案1→2→3 で固定。押せない案も文字で状態を出す） */
+export type VariantButtonState = 'ready' | 'failed' | 'pending';
+export const variantButtonState = (i: PresentVariantIndex, summary: Pick<VariantSummary, 'ready' | 'failed'>): VariantButtonState =>
+  summary.ready.includes(i) ? 'ready' : summary.failed.includes(i) ? 'failed' : 'pending';
+export const variantButtonLabel = (i: PresentVariantIndex, state: VariantButtonState): string =>
+  state === 'ready' ? `案${i + 1}` : `案${i + 1} ${state === 'failed' ? '失敗' : '作成中'}`;
+
+/**
+ * 「確認メモ」のトグル（0.60.0 C1。UI r1 M2・M3）: AIチェックを本文に並べず、After のヘッダーから開く。
+ * count = 気になる点 ＋ 入力に無い数字・連絡先。warn = 入力に無い数字・連絡先が 1 件以上。チェック中・失敗は count null
+ */
+export function checkMemoOf(v: Pick<PresentVariantDoc, 'checkStatus' | 'check'> | undefined): { label: string; count: number | null; warn: boolean } {
+  if (!v || v.checkStatus === 'pending') return { label: '確認メモ（確認中）', count: null, warn: false };
+  if (v.checkStatus === 'failed' || !v.check) return { label: '確認メモ（未確認）', count: null, warn: false };
+  const count = v.check.concerns.length + v.check.unknownFacts.length;
+  return { label: `確認メモ ${count}件`, count, warn: v.check.unknownFacts.length > 0 };
 }
 
 export const LIVE_TEXT = {

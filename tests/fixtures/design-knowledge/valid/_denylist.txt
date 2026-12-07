@@ -1,0 +1,3 @@
+# fixture denylist
+fxcustomer
+フィクスチャ商事

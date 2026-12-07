@@ -384,3 +384,29 @@ test('AC-9: Stitch が <style> に書いた @keyframes と animation・Tailwind 
     if (motion === 'lively') assert.ok(h.indexOf('pmotion-up') < h.indexOf('@keyframes fadeUp'));
   }
 });
+
+// ---------------------------------------------------------------------------
+// 0.62.0-quality Q1（PLAN_0.62.0_STRATEGY_BRANCHING §5 Q1）: 日本語の改行。全案（パックの有無によらず）の After に、詳細度 0 の文節折り（auto-phrase）・見出しの keep-all の代わり
+// ---------------------------------------------------------------------------
+const { AFTER_JA_WRAP_CSS } = req(join(libDir, 'present/afterHtml.js'));
+
+test('Q1: AFTER_JA_WRAP_CSS は見出しを文節で折り（keep-all の代わり＋はみ出すときだけ折る・balance）、本文は auto-phrase と pretty・:where() で詳細度 0・定数', () => {
+  assert.match(AFTER_JA_WRAP_CSS, /:where\(h1,h2,h3,h4,h5,h6\)\{word-break:keep-all;overflow-wrap:anywhere;text-wrap:balance\}/, 'CR Minor: 見出しは anywhere（狭い列でもはみ出さない）');
+  assert.match(AFTER_JA_WRAP_CSS, /@supports \(word-break:auto-phrase\)\{:where\(h1,h2,h3,h4,h5,h6,p,li,dt,dd,figcaption,blockquote\)\{word-break:auto-phrase\}\}/);
+  assert.match(AFTER_JA_WRAP_CSS, /:where\(p,li,dd,figcaption,blockquote\)\{overflow-wrap:anywhere;text-wrap:pretty\}/); // 本文も 1 句がカードからはみ出さない（12-07 目視の回帰）
+  assert.ok(!/keep-all[^}]*\}[^@]*:where\(p/.test(AFTER_JA_WRAP_CSS.replace(/:where\(h1[^}]*\}/, '')), '本文に keep-all は付けない');
+  // 選択子はすべて :where() の中（Stitch の break-* / text-* とパックが勝つ）
+  for (const m of AFTER_JA_WRAP_CSS.replace(/@supports \([^)]*\)\{/, '').matchAll(/([^{}]+)\{[^{}]*\}/g)) assert.match(m[1].trim(), /^:where\([^)]*\)$/, m[1]);
+  assert.ok(!/url\(|@import|\\/.test(AFTER_JA_WRAP_CSS));
+  assert.equal(afterCss(AFTER_JA_WRAP_CSS), AFTER_JA_WRAP_CSS, 'afterCss を通しても変わらない');
+});
+
+test('Q1: pack なし（motion あり・なし）でも After の <style> に AFTER_JA_WRAP_CSS が 1 回入る', async () => {
+  const html = '<html lang="ja"><head></head><body><main><section><h1>明日も来たくなる保育園へ</h1><p>本文と、助詞の行</p></section></main></body></html>';
+  for (const motion of [undefined, 'none', 'subtle', 'lively']) {
+    const r = await buildAfterHtml(html, null, [], { compileCss: async () => '', motion });
+    assert.equal(r.status, 'ok', String(motion));
+    assert.equal(r.html.split(AFTER_JA_WRAP_CSS).length, 2, String(motion));
+    assert.equal(unsafeAfterHtml(r.html), false);
+  }
+});

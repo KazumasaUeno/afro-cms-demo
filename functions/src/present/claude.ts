@@ -11,50 +11,62 @@ import { DEFAULT_AI_CONFIG } from '../ai/generateDraft';
 import type { AiLogger } from '../ai/log';
 import { costMicroUsd, PRICED_MODELS } from '../ai/pricing';
 import {
+  PRESENT_ART_LIMITS,
+  PRESENT_HERO_PATTERNS,
   PRESENT_QUESTIONS,
+  PRESENT_TYPE_SCALES,
   PRESENT_TEXT_LIMITS,
   type PresentAnswers,
+  type PresentArtVariant,
   type PresentBrief,
   type PresentCheck,
   type PresentOutline,
 } from '../ai/shared/presentContract';
 import { numbersIn, toHalfDigits } from '../ai/shared/numbersIn';
-import type { ClaudeAdapter, ClaudeResult } from './ports';
+import type { ClaudeAdapter, ClaudeResult, PresentArtInput } from './ports';
 import {
   ANALYZE_SYSTEM,
+  ART_SYSTEM,
   BRIEF_SYSTEM,
   CHECK_SYSTEM,
   PRESENT_PROMPT_CAPS,
   answersForPrompt,
+  briefForArt,
   briefForPrompt,
+  buildArtMessage,
+  buildArtSystem,
   buildAnalyzeMessage,
   buildBriefMessage,
   buildCheckMessage,
   cleanText,
   dataJson,
   outlineForPrompt,
+  siteSummaryForArt,
   systemTokensOf,
+  validateArtDirection,
 } from './prompts';
 
-export type PresentClaudeCall = 'analyze' | 'brief' | 'check';
+export type PresentClaudeCall = 'analyze' | 'brief' | 'check' | 'art';
 
 /** [PENDING 評価] モデル・effort は既存の既定（Sonnet 5.5・effort low）。max_tokens は §5 の最悪値の前提 */
 export const PRESENT_CLAUDE_CONFIG = {
   model: DEFAULT_AI_CONFIG.model,
   effort: 'low' as const,
-  maxTokens: { analyze: 2_000, brief: 4_000, check: 1_500 } satisfies Record<PresentClaudeCall, number>,
+  maxTokens: { analyze: 2_000, brief: 4_000, check: 1_500, art: PRESENT_ART_LIMITS.maxTokens } satisfies Record<PresentClaudeCall, number>,
   /** 1 回の締め切り（lease: analyze 120 s / brief 180 s / variant 420 s の内側。variant は Stitch 300 s + check） */
-  timeoutMs: { analyze: 90_000, brief: 150_000, check: 60_000 } satisfies Record<PresentClaudeCall, number>,
+  timeoutMs: { analyze: 90_000, brief: 150_000, check: 60_000, art: PRESENT_ART_LIMITS.timeoutMs } satisfies Record<PresentClaudeCall, number>,
 };
 
-/** 入力の上限文字（§5: analyze 12,000 / brief 12,000 + 3,000 / check 4,000 + 4,000） */
+/** 入力の上限文字（§5: analyze 12,000 / brief 12,000 + 3,000 / check 4,000 + 4,000 / art 知識 12,000 + brief 4,000 + サイト 1,500） */
 const INPUT_CAP_CHARS: Record<PresentClaudeCall, number> = {
   analyze: PRESENT_PROMPT_CAPS.outlineJsonChars,
   brief: PRESENT_PROMPT_CAPS.outlineJsonChars + PRESENT_PROMPT_CAPS.answersJsonChars,
   check: PRESENT_PROMPT_CAPS.briefJsonChars + PRESENT_PROMPT_CAPS.visibleChars,
+  art: PRESENT_ART_LIMITS.knowledgeChars + PRESENT_ART_LIMITS.briefJsonChars + PRESENT_ART_LIMITS.siteJsonChars,
 };
-const SYSTEMS: Record<PresentClaudeCall, string> = { analyze: ANALYZE_SYSTEM, brief: BRIEF_SYSTEM, check: CHECK_SYSTEM };
-const FAIL_CODE = { analyze: 'analyze-failed', brief: 'brief-failed', check: 'check-failed' } as const;
+/** art の system は ART_SYSTEM（規則）＋ <design_knowledge>（呼び出しごと。buildArtSystem）。ここは規則の部分（最悪値の計算に使う） */
+const SYSTEMS: Record<PresentClaudeCall, string> = { analyze: ANALYZE_SYSTEM, brief: BRIEF_SYSTEM, check: CHECK_SYSTEM, art: ART_SYSTEM };
+const FAIL_CODE = { analyze: 'analyze-failed', brief: 'brief-failed', check: 'check-failed', art: 'art-failed' } as const satisfies Record<PresentClaudeCall, string>;
 
 // ---------------------------------------------------------------------------
 // 構造化出力の Schema（additionalProperties:false・全項目 required。長さ・件数はルール層で切る＝sitemapSchema と同じ考え）
@@ -80,6 +92,27 @@ export const BRIEF_SCHEMA: Record<string, unknown> = obj({
   directions: strArr,
 });
 export const CHECK_SCHEMA: Record<string, unknown> = obj({ reflects: { type: 'string', enum: ['ok', 'partial'] }, concerns: strArr, unknownFacts: strArr });
+/**
+ * PRM-PRES-ART-001: 3 案ちょうど（件数・長さ・文字種・数字・役割の補正はルール層 validateArtDirection）。
+ * minItems / maxItems は書かない: 構造化出力は minItems 0/1 以外を受け付けず、2026-12-06 の段階 1 で 15 回すべて HTTP 400 になった
+ * （sitemapSchema・designCopySchema と同じく件数は Schema に頼らない）
+ */
+export const ART_SCHEMA: Record<string, unknown> = obj({
+  variants: {
+    type: 'array',
+    items: obj({
+      concept: str,
+      hero: { type: 'string', enum: [...PRESENT_HERO_PATTERNS] },
+      typeScale: { type: 'string', enum: [...PRESENT_TYPE_SCALES] },
+      typography: str,
+      colorUse: str,
+      imagery: str,
+      sectionRhythm: str,
+      avoid: strArr,
+      refs: strArr,
+    }),
+  },
+});
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -150,6 +183,8 @@ const CONTACT_MARKS: Array<[string, string]> = [
   ['[メール]', 'メールアドレス'],
   ['[URL]', 'URL'],
   ['[郵便番号]', '郵便番号'],
+  // 0.62.0-quality: STC@1.5.0 が連絡先の置き場所として許す [住所] も連絡先の印として数える（置き場所の印にしない）
+  ['[住所]', '住所'],
 ];
 
 /** 「入力に無い数字」として出す数字の上限（1 案あたり。0.57.1: 01 / 02 / 2024 などが並んで読めなかった） */
@@ -182,6 +217,8 @@ export function notableNumbersIn(s: string): string[] {
       out.push(n);
       continue;
     }
+    // 0.62.0-quality（Q4）: 2024.04.01 の形の日付は datesIn が「日付 4/1」として見る（数字として二重に出さない）
+    if (/^(?:19|20)\d{2}\.\d{1,2}\.\d{1,2}$/.test(n)) continue;
     if (/^(?:19|20)\d{2}$/.test(n)) {
       const around = t.slice(Math.max(0, at - 6), at) + ' ' + t.slice(at + m[0].length, at + m[0].length + 6);
       if (YEAR_CLAIM.test(around)) out.push(n);
@@ -193,25 +230,120 @@ export function notableNumbersIn(s: string): string[] {
   return out;
 }
 
+/** 0.62.0-quality（Q4・Q2）: 時刻・日付・置き場所の印として出す件数の上限（1 案あたり・種類ごと） */
+export const PRESENT_CHECK_SCHEDULE_FACTS_MAX = 3;
+/** unknownFacts の件数の上限（0.57.1 から 12）と、その中で Claude の指摘に必ず残す件数（CR Major 1） */
+export const PRESENT_CHECK_FACTS_MAX = 12;
+export const PRESENT_CHECK_AI_FACTS_MIN = 3;
+
+/**
+ * 0.62.0-quality（PLAN_0.62.0 §5 Q4）: 時刻（9:00・9：30・9時・9 時半・9時30分）を H:MM にそろえて取り出す。
+ * notableNumbersIn は 2 桁以下を落とすので、時刻は数字の検査では見えない（0.61.0 段階 2 の診療時間の表 9:00-12:30）。「24時間」の 時間 は時刻にしない
+ */
+export function timesIn(s: string): string[] {
+  const t = toHalfDigits(s).replace(/：/g, ':');
+  const out: string[] = [];
+  // 午前 / 午後 / AM / PM（前置き）と am / pm（後ろ。すぐ後に数字が続くなら次の時刻の前置きとみなして付けない）は 24 時間にそろえる（午後2時 = 14:00・12 AM = 0:00）
+  for (const m of t.matchAll(/(午前|午後|AM|PM)?\s?(?<![\d:.])(\d{1,2})\s?(?::(\d{2})(?!\d)|時(?!間)\s?(?:(\d{1,2})\s?分|(半))?)(?:\s?([AaPp])\.?[Mm]\.?(?![A-Za-z])(?!\s?\d))?/g)) {
+    let h = Number(m[2]);
+    const mm = m[3] ?? (m[4] !== undefined ? m[4].padStart(2, '0') : m[5] ? '30' : '00');
+    const ap = m[1] ?? (m[6] ? m[6].toUpperCase() + 'M' : null);
+    if (ap !== null && h > 12) continue;
+    if ((ap === '午後' || ap === 'PM') && h < 12) h += 12;
+    if ((ap === '午前' || ap === 'AM') && h === 12) h = 0;
+    if (h > 29 || Number(mm) > 59) continue;
+    const v = `${h}:${mm}`;
+    if (!out.includes(v)) out.push(v);
+  }
+  return out;
+}
+
+/** 1 字だけで立つ曜日（「月 火 水」「土・日」。前が数字（12 月・24 日）・前後にすぐ続く漢字かな（月額・日本・毎日）は曜日にしない）／「木曜」「土曜日」 */
+const WEEKDAY_ALONE_RE =
+  /(?<![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー])(?<!\d\s?)([月火水木金土日])(?:曜日?)?(?![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー])/gu;
+const WEEKDAY_YOU_RE = /(?<!\d\s?)([月火水木金土日])曜/gu;
+
+/** 0.62.0-quality（Q4）: 見える曜日の種類（月〜日の 7 種。祝は数えない） */
+export function weekdaysIn(s: string): string[] {
+  const t = toHalfDigits(s);
+  const out = new Set<string>();
+  for (const re of [WEEKDAY_ALONE_RE, WEEKDAY_YOU_RE]) for (const m of t.matchAll(re)) out.add(m[1]);
+  return [...out];
+}
+
+/** 0.62.0-quality（Q4）: 日付（12月24日・2024.4.1・2024/04/01・2024年4月1日）を M/D にそろえて取り出す */
+export function datesIn(s: string): string[] {
+  const t = toHalfDigits(s);
+  const out: string[] = [];
+  const push = (mo: string, d: string) => {
+    const [a, b] = [Number(mo), Number(d)];
+    if (a < 1 || a > 12 || b < 1 || b > 31) return;
+    const v = `${a}/${b}`;
+    if (!out.includes(v)) out.push(v);
+  };
+  for (const m of t.matchAll(/(?:19|20)\d{2}\s?[./年]\s?(\d{1,2})\s?[./月]\s?(\d{1,2})(?!\d)/g)) push(m[1], m[2]);
+  for (const m of t.matchAll(/(?<![\d./])(\d{1,2})\s?月\s?(\d{1,2})\s?日/g)) push(m[1], m[2]);
+  return out;
+}
+
+/** 曜日が何種類あれば「曜日の表」とみなすか */
+const WEEKDAY_TABLE_MIN = 3;
+/** 入力に曜日の範囲（月〜土・月曜-金曜）か曜日の続き（土日祝。前が数字・年の 月日 は除く）がある＝営業日の情報が入力にある */
+const WEEKDAY_RANGE_RE = /(?<!\d\s?)[月火水木金土日](?:曜日?)?\s?[〜～~\-－–ー]\s?[月火水木金土日](?:曜日?)?/u;
+const WEEKDAY_RUN_RE = /(?<![\d年])[月火水木金土日]{2,}/u;
+/** 0.62.0-quality（Q4）: 入力（knownText）に曜日の情報があるか（あれば見える曜日の表は印にしない） */
+export function knownHasWeekdays(s: string): boolean {
+  const t = toHalfDigits(s);
+  return weekdaysIn(t).length >= WEEKDAY_TABLE_MIN || WEEKDAY_RANGE_RE.test(t) || WEEKDAY_RUN_RE.test(t);
+}
+
+/**
+ * 0.62.0-quality（PLAN_0.62.0 §5 Q2）: 見える文字の [ ] / ［ ］ の置き場所（[医院名] など）。連絡先の印（CONTACT_MARKS）は別に数えるので除く。
+ * 漢字・かなを含まないもの（[1]・[16/9]・[PR]・[NEW]）は置き場所にしない
+ */
+export function placeholdersIn(s: string): string[] {
+  const out: string[] = [];
+  for (const m of s.matchAll(/[[［]([^[\]［］\s]{1,16})[\]］]/g)) {
+    if (!/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(m[1])) continue; // [PR]・[NEW]・[1] は置き場所にしない
+    const v = `[${m[1]}]`;
+    if (CONTACT_MARKS.some(([mark]) => mark === v) || out.includes(v)) continue;
+    out.push(v);
+  }
+  return out;
+}
+
 /**
  * check の検査 + ルール層: 見える文字にあって入力（knownText）に無い数字（notableNumbersIn・最大 PRESENT_CHECK_NUMBER_FACTS_MAX 件）・連絡先を unknownFacts に足す（§7）。
+ * 0.62.0-quality: 時刻・曜日の表・日付（Q4）と [ ] の置き場所（Q2）も足す（種類ごとに最大 PRESENT_CHECK_SCHEDULE_FACTS_MAX 件。reflects は変えない＝要件の反映の判定は Claude のまま）。
  * 見える文字は redact 済みなので、連絡先は印（[電話] 等）で判定する
  */
 export function validateCheck(raw: unknown, visibleText: string, knownText: string): PresentCheck | null {
   if (!isObj(raw) || !hasExactKeys(raw, ['reflects', 'concerns', 'unknownFacts'])) return null;
   if (!oneOf(raw.reflects, ['ok', 'partial'] as const) || !isStrArr(raw.concerns) || !isStrArr(raw.unknownFacts)) return null;
   const known = new Set(numbersIn(knownText));
-  const ruleFacts: string[] = [];
-  for (const n of notableNumbersIn(visibleText)) {
-    if (ruleFacts.length >= PRESENT_CHECK_NUMBER_FACTS_MAX) break;
-    if (!known.has(n) && !ruleFacts.includes(`数字 ${n}`)) ruleFacts.push(`数字 ${n}`);
-  }
-  for (const [mark, label] of CONTACT_MARKS) if (visibleText.includes(mark) && !knownText.includes(mark)) ruleFacts.push(label);
-  const aiFacts = cleanList(raw.unknownFacts, 10, 80);
+  // 枠（12 件）: 連絡先の印は必ず残す（0.57.1）・Claude の指摘は最低 PRESENT_CHECK_AI_FACTS_MIN 件・残りを 時刻 → 曜日の表 → 日付 → 数字 → 置き場所 の順に分ける（CR Major 1）
+  const contacts = CONTACT_MARKS.filter(([mark]) => visibleText.includes(mark) && !knownText.includes(mark)).map(([, label]) => label);
+  const aiFacts = cleanList(raw.unknownFacts, 10, 80).filter((x, i, a) => a.indexOf(x) === i);
+  let room = PRESENT_CHECK_FACTS_MAX - contacts.length - Math.min(PRESENT_CHECK_AI_FACTS_MIN, aiFacts.length);
+  const take = (xs: string[]): string[] => {
+    const t = xs.slice(0, Math.max(0, room));
+    room -= t.length;
+    return t;
+  };
+  // 0.62.0-quality（Q4）: 入力に無い時刻・曜日の表・日付（捏造の型なので数字より先）
+  const knownTimes = new Set(timesIn(knownText));
+  const times = take(timesIn(visibleText).filter((x) => !knownTimes.has(x)).slice(0, PRESENT_CHECK_SCHEDULE_FACTS_MAX).map((v) => `時刻 ${v}`));
+  const week = take(weekdaysIn(visibleText).length >= WEEKDAY_TABLE_MIN && !knownHasWeekdays(knownText) ? ['曜日の表'] : []);
+  const knownDates = new Set(datesIn(knownText));
+  const dates = take(datesIn(visibleText).filter((x) => !knownDates.has(x)).slice(0, PRESENT_CHECK_SCHEDULE_FACTS_MAX).map((v) => `日付 ${v}`));
+  const nums = take(notableNumbersIn(visibleText).filter((n, i, a) => !known.has(n) && a.indexOf(n) === i).slice(0, PRESENT_CHECK_NUMBER_FACTS_MAX).map((n) => `数字 ${n}`));
+  // 0.62.0-quality（Q2）: 入力に無い置き場所（[医院名] など）
+  const marks = take(placeholdersIn(visibleText).filter((x) => !knownText.includes(x)).slice(0, PRESENT_CHECK_SCHEDULE_FACTS_MAX).map((v) => `置き場所 ${v}`));
+  const ruleFacts = [...times, ...week, ...dates, ...nums, ...contacts, ...marks];
   return {
     reflects: raw.reflects,
     concerns: cleanList(raw.concerns, 5, 120),
-    unknownFacts: [...ruleFacts, ...aiFacts].filter((x, i, a) => a.indexOf(x) === i).slice(0, 12),
+    unknownFacts: [...ruleFacts, ...aiFacts.filter((x) => !ruleFacts.includes(x))].slice(0, PRESENT_CHECK_FACTS_MAX),
   };
 }
 
@@ -252,12 +384,12 @@ export interface ClaudeAdapterDeps {
 }
 
 /** 送る要求（ツール・fallbacks を持たない。未知のモデルは throw＝設定の誤り＝送っていない） */
-export function buildPresentRequest(call: PresentClaudeCall, userMessage: string, schema: Record<string, unknown>): Anthropic.MessageStreamParams {
+export function buildPresentRequest(call: PresentClaudeCall, userMessage: string, schema: Record<string, unknown>, system: string = SYSTEMS[call]): Anthropic.MessageStreamParams {
   if (!PRICED_MODELS.includes(PRESENT_CLAUDE_CONFIG.model)) throw new Error('unknown model');
   return {
     model: PRESENT_CLAUDE_CONFIG.model,
     max_tokens: PRESENT_CLAUDE_CONFIG.maxTokens[call],
-    system: [{ type: 'text', text: SYSTEMS[call], cache_control: { type: 'ephemeral' } }],
+    system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
     messages: [{ role: 'user', content: userMessage }],
     thinking: { type: 'adaptive' },
     output_config: { effort: PRESENT_CLAUDE_CONFIG.effort, format: { type: 'json_schema', schema } },
@@ -266,12 +398,27 @@ export function buildPresentRequest(call: PresentClaudeCall, userMessage: string
 
 class TimeoutSignal extends Error {}
 
+/** 予約の最悪値（入力 = 上限文字 + system の最悪トークン。art の system は規則 ＋ 知識だが、知識は INPUT_CAP_CHARS.art に含める） */
+function worstCaseOf(call: PresentClaudeCall): { inputTokens: number; outputTokens: number; model: string } {
+  return {
+    inputTokens: INPUT_CAP_CHARS[call] + systemTokensOf(SYSTEMS[call]),
+    outputTokens: PRESENT_CLAUDE_CONFIG.maxTokens[call],
+    model: PRESENT_CLAUDE_CONFIG.model,
+  };
+}
+
 export function createClaudeAdapter(deps: ClaudeAdapterDeps): ClaudeAdapter {
   const now = deps.now ?? Date.now;
   let client: PresentClaudeClient | null = deps.client ?? null;
   const getClient = (): PresentClaudeClient => (client ??= createPresentAnthropicClient({ apiKey: deps.apiKey ?? '' }));
 
-  async function run<T>(call: PresentClaudeCall, userMessage: string, schema: Record<string, unknown>, validate: (raw: unknown) => T | null): Promise<ClaudeResult<T>> {
+  async function run<T>(
+    call: PresentClaudeCall,
+    userMessage: string,
+    schema: Record<string, unknown>,
+    validate: (raw: unknown) => T | null,
+    system?: string,
+  ): Promise<ClaudeResult<T>> {
     const started = now();
     const failed = (code: (typeof FAIL_CODE)[PresentClaudeCall] | 'ai-timeout', sent: boolean, httpStatus: number | null): ClaudeResult<T> => {
       const r = { ok: false as const, code, sent, httpStatus, durationMs: now() - started };
@@ -281,7 +428,7 @@ export function createClaudeAdapter(deps: ClaudeAdapterDeps): ClaudeAdapter {
     let params: Anthropic.MessageStreamParams;
     let c: PresentClaudeClient;
     try {
-      params = buildPresentRequest(call, userMessage, schema);
+      params = buildPresentRequest(call, userMessage, schema, system);
       c = getClient();
     } catch {
       return failed(FAIL_CODE[call], false, null);
@@ -342,12 +489,44 @@ export function createClaudeAdapter(deps: ClaudeAdapterDeps): ClaudeAdapter {
       }
       return run('check', buildCheckMessage(briefForPrompt(brief), vj), CHECK_SCHEMA, (raw) => validateCheck(raw, visible, knownText));
     },
+    async artDirection(input: PresentArtInput) {
+      const started = now();
+      let system: string;
+      let msg: string;
+      try {
+        system = buildArtSystem(input.knowledge);
+        msg = buildArtMessage(briefForArt(input.brief), siteSummaryForArt(input.site), input.persona);
+      } catch {
+        deps.logger?.warn('present claude failed', { call: 'art', code: 'art-failed', sent: false, httpStatus: null, durationMs: now() - started });
+        return { ok: false, code: 'art-failed', sent: false, httpStatus: null, durationMs: now() - started };
+      }
+      // 送る字数 ≤ 予約の入力の上限（r1 S7）。超えたら送らない（sent:false＝予約は release）
+      const max = typeof input.maxInputChars === 'number' && Number.isFinite(input.maxInputChars) ? input.maxInputChars : 0;
+      if (system.length + msg.length > max) {
+        deps.logger?.warn('present claude failed', { call: 'art', code: 'art-too-large', sent: false, httpStatus: null, durationMs: now() - started });
+        return { ok: false, code: 'art-too-large', sent: false, httpStatus: null, durationMs: now() - started };
+      }
+      const site = input.site ?? null;
+      const r = await run(
+        'art',
+        msg,
+        ART_SCHEMA,
+        (raw) => {
+          const v = validateArtDirection(raw, { site, knowledge: input.knowledge });
+          // 空にした数と理由の列挙だけ（値は出さない。AC-10・S8）
+          if (v && v.reasons.length) deps.logger?.info('present claude art rule', { call: 'art', blanked: v.blanked, reasons: [...new Set(v.reasons)].sort() });
+          return v;
+        },
+        system,
+      );
+      if (!r.ok) return r;
+      return { ...r, value: r.value.variants as PresentArtVariant[] };
+    },
+    artWorstCase() {
+      return worstCaseOf('art');
+    },
     worstCase(call) {
-      return {
-        inputTokens: INPUT_CAP_CHARS[call] + systemTokensOf(SYSTEMS[call]),
-        outputTokens: PRESENT_CLAUDE_CONFIG.maxTokens[call],
-        model: PRESENT_CLAUDE_CONFIG.model,
-      };
+      return worstCaseOf(call);
     },
   };
 }

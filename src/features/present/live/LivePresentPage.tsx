@@ -7,14 +7,14 @@ import { useLiveSession } from '@/live/session';
 import { useForceLightMode } from '@/theme/ThemeMode';
 import { tokens } from '@/theme/tokens';
 import { LANDSCAPE_PHONE } from '@/theme/media';
-import { presentErrorMessage, presentMonthKey, sniffImageMime, type PresentAnswers, type PresentErrorCode, type PresentRetryTarget, type PresentUsageDoc, type PresentVariantDoc, type PresentVariantIndex } from '@/shared/ai/presentContract';
+import { presentErrorMessage, sniffImageMime, type PresentAnswers, type PresentErrorCode, type PresentRetryTarget, type PresentVariantDoc, type PresentVariantIndex } from '@/shared/ai/presentContract';
 import { exportPresentPdf, PRESENT_PDF_ERROR_MESSAGE } from './pdf';
 import type { PresentLivePort, PresentRunView } from './presentPort';
 import {
-  LIVE_STEP_LABEL, acceptBeforeImage, buildPdfInput, canCall, canGenerate, checkUrlInput, costView, hearingReady, imageBlob, initialLiveState,
+  LIVE_STEP_LABEL, acceptBeforeImage, buildPdfInput, canCall, canGenerate, checkUrlInput, autoChooseTarget, hearingReady, imageBlob, initialLiveState,
   liveReducer, newRequestId, presentErrorFrom, progressRows, recentRuns, retryFailuresFrom, retryTargetFor, STALL_TICK_MS, stalledTarget, summarizeVariants, typedUrlFor,
 } from './presentLiveModel';
-import { afterPartsOf, BeforeAfterStep, ClosingStep, DesignsStep, ErrorBanner, GeneratingStep, HearingStep, IntroStep, OfflineBanner, PdfStep, UrlStep } from './LiveSteps';
+import { BeforeAfterStep, ClosingStep, ErrorBanner, GeneratingStep, HearingStep, IntroStep, OfflineBanner, PdfStep, UrlStep } from './LiveSteps';
 
 const c = tokens.color;
 
@@ -44,7 +44,7 @@ const randomBytes = (n: number): Uint8Array => crypto.getRandomValues(new Uint8A
 
 /**
  * ライブ提案（/present/live。管理者だけ。PRESENT_LIVE_PLAN §2・§8 U6）。
- * Intro → URL → ヒアリング → 作成中 → 3 案 → ビフォーアフター → PDF → 削除 → おわりに。見た目は営業プレゼン（PresentPage）と同じ枠・部品。
+ * Intro → URL → ヒアリング → 作成中 → ビフォーアフター（案1/2/3 をここで選ぶ。0.60.0 で 3 案の一覧の段はなくした）→ PDF → 削除 → おわりに。見た目は営業プレゼン（PresentPage）と同じ枠・部品。
  * サーバの状態は onSnapshot で受け、段は liveReducer で進める（再接続すると続きから。AC17）
  */
 export default function LivePresentPage() {
@@ -56,7 +56,6 @@ export default function LivePresentPage() {
   const [s, dispatch] = useReducer(liveReducer, initialLiveState);
   const [run, setRun] = useState<PresentRunView | null>(null);
   const [variants, setVariants] = useState<PresentVariantDoc[]>([]);
-  const [usage, setUsage] = useState<PresentUsageDoc | null>(null);
   const [recent, setRecent] = useState<PresentRunView[]>([]);
   const [beforeHtml, setBeforeHtml] = useState<string | null>(null);
   const [answers, setAnswers] = useState<PresentAnswers>({});
@@ -117,12 +116,6 @@ export default function LivePresentPage() {
   }, [s.runId]);
   useEffect(() => { setRetryFailures([]); }, [s.runId]);
 
-  // 月の使用量（AC11）
-  useEffect(() => {
-    if (!port) return;
-    return port.watchMonthUsage(presentMonthKey(Date.now()), setUsage, () => setUsage(null));
-  }, [port]);
-
   // スクリーンショット（できた案ごとに 1 回。先頭のバイトを確かめて表示。§7）
   useEffect(() => {
     if (!port || !s.runId) return;
@@ -160,7 +153,6 @@ export default function LivePresentPage() {
   const summary = useMemo(() => summarizeVariants(variants), [variants]);
   const rows = useMemo(() => (run ? progressRows(run, variants) : []), [run, variants]);
   const stalled = useMemo(() => stalledTarget(run, variants, clock), [run, variants, clock]);
-  const cost = costView(run, usage);
   const callable = canCall(online, s.busy);
   const generatable = canGenerate(online, s.busy, s.capped);
 
@@ -242,13 +234,14 @@ export default function LivePresentPage() {
     if (s.runId === null) { setBeforeImage(null); setBeforeImageError(false); setTypedUrl(null); }
   }, [s.runId]);
   const choose = (i: PresentVariantIndex) => dispatch({ type: 'choose', index: i });
-  const toCompare = () => {
-    if (s.chosen === null && summary.ready.length) choose(summary.ready[0]);
-    dispatch({ type: 'go', step: 'beforeAfter' });
-  };
+  // Before/After で比べる案（0.60.0 C1。UI r1 M4）: 選んでいないか、選んだ案が出せない（失敗・作成中）ときだけ最初にできた案へ。有効な選択からは動かさない
+  useEffect(() => {
+    const next = autoChooseTarget(s.step, s.chosen, summary.ready);
+    if (next !== null) dispatch({ type: 'choose', index: next });
+  }, [s.step, s.chosen, summary.ready]);
 
   const error = s.error ? (
-    <ErrorBanner code={s.error} cost={s.errorCost}>
+    <ErrorBanner code={s.error}>
       <Button onClick={() => dispatch({ type: 'clearError' })}>閉じる</Button>
     </ErrorBanner>
   ) : null;
@@ -300,25 +293,20 @@ export default function LivePresentPage() {
         )}
         {s.step === 'generating' && run && (
           <GeneratingStep
-            rows={rows} cost={cost} summary={summary} canRetry={generatable} onRetryVariants={() => retry('variants')} onShow={() => dispatch({ type: 'go', step: 'designs' })}
+            rows={rows} summary={summary} canRetry={generatable} onRetryVariants={() => retry('variants')} onShow={() => dispatch({ type: 'go', step: 'beforeAfter' })}
             error={runError ? (error ?? runError) : stageError(['brief', 'variants'])}
           />
         )}
-        {s.step === 'designs' && run && (
+        {s.step === 'beforeAfter' && run && (
           <>
             {stageError(['variants']) && <Box sx={{ maxWidth: 1120, mx: 'auto', mb: 2 }}>{stageError(['variants'])}</Box>}
-            <DesignsStep
-              variants={variants} directions={run.brief?.directions ?? []} shots={shotUrls} chosen={s.chosen} summary={summary} canRetry={generatable}
-              onChoose={choose} onRetryVariants={() => retry('variants')} onCompare={toCompare} after={afterPartsOf(run, beforeHtml)}
+            <BeforeAfterStep
+              run={run} beforeHtml={beforeHtml} pageUrl={pageUrl}
+              variants={variants} shots={shotUrls} chosen={s.chosen} ready={summary.ready} onChoose={choose}
+              canRetry={generatable} onRetryVariants={() => retry('variants')}
+              onNext={() => dispatch({ type: 'go', step: 'pdf' })}
             />
           </>
-        )}
-        {s.step === 'beforeAfter' && run && (
-          <BeforeAfterStep
-            run={run} beforeHtml={beforeHtml} pageUrl={pageUrl}
-            variants={variants} shots={shotUrls} chosen={s.chosen} ready={summary.ready} onChoose={choose}
-            onNext={() => dispatch({ type: 'go', step: 'pdf' })} onBack={() => dispatch({ type: 'go', step: 'designs' })}
-          />
         )}
         {s.step === 'pdf' && run && (
           <PdfStep

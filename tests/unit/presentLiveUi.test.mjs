@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   initialLiveState, liveReducer, stepForRunState, canCall, canGenerate, presentErrorFrom, retryTargetFor, checkUrlInput, newRequestId,
-  setChoices, setFreeText, choiceLabels, hearingReady, missingRequired, questionsOf, progressRows, summarizeVariants, costView, recentRuns,
+  setChoices, setFreeText, choiceLabels, hearingReady, missingRequired, questionsOf, progressRows, summarizeVariants, recentRuns,
   FRAME_CSP, FRAME_SANDBOX, frameSrcDoc, frameAttrs, imageBlob, buildPdfInput, LIVE_TEXT,
   stalledTarget, retryFailuresFrom, STALL_GRACE_MS, STALL_TICK_MS,
 } from '../../src/features/present/live/presentLiveModel.ts';
@@ -17,7 +17,7 @@ import { importTsxSource } from './tsxBundle.mjs';
 const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
 const R = (o = {}) => ({ ...initialLiveState, ...o });
 
-test('reducer: Intro → URL → (started) Hearing → run generating → Generating → ready → Designs', () => {
+test('reducer: Intro → URL → (started) Hearing → run generating → Generating → ready → BeforeAfter（0.60.0: 3 案の一覧の段なし）', () => {
   let s = liveReducer(initialLiveState, { type: 'begin' });
   assert.equal(s.step, 'url');
   s = liveReducer(s, { type: 'request' });
@@ -30,11 +30,11 @@ test('reducer: Intro → URL → (started) Hearing → run generating → Genera
   s = liveReducer(s, { type: 'run', run: { state: 'generating' } });
   assert.equal(s.step, 'generating');
   s = liveReducer(s, { type: 'run', run: { state: 'ready' } });
-  assert.equal(s.step, 'designs');
+  assert.equal(s.step, 'beforeAfter');
 });
 
 test('reducer: サーバの状態で、画面で進めた段（ビフォーアフター・PDF）や戻った段を巻き戻さない', () => {
-  for (const step of ['designs', 'beforeAfter', 'pdf']) {
+  for (const step of ['beforeAfter', 'pdf']) {
     const s = R({ step, runId: 'run00001' });
     assert.equal(liveReducer(s, { type: 'run', run: { state: 'generating' } }).step, step);
     assert.equal(liveReducer(s, { type: 'run', run: { state: 'ready' } }).step, step);
@@ -42,7 +42,7 @@ test('reducer: サーバの状態で、画面で進めた段（ビフォーア�
 });
 
 test('reducer: run が消えた・削除中なら最初へ戻して文言を出す。おわりにでは何もしない', () => {
-  const s = R({ step: 'designs', runId: 'run00001' });
+  const s = R({ step: 'beforeAfter', runId: 'run00001' });
   assert.deepEqual([liveReducer(s, { type: 'run', run: null }).step, liveReducer(s, { type: 'run', run: null }).error], ['intro', 'not-found']);
   assert.equal(liveReducer(s, { type: 'run', run: { state: 'deleting' } }).error, 'deleting');
   const closing = R({ step: 'closing', runId: 'run00001' });
@@ -65,9 +65,9 @@ test('reopen（最近のライブ提案。AC9）: run の状態から段を決�
   assert.equal(stepForRunState('hearing'), 'hearing');
   assert.equal(stepForRunState('generating'), 'generating');
   assert.equal(stepForRunState('failed'), 'generating');
-  assert.equal(stepForRunState('ready'), 'designs');
+  assert.equal(stepForRunState('ready'), 'beforeAfter');
   const s = liveReducer(R({ capped: true }), { type: 'reopen', runId: 'run00002', state: 'ready' });
-  assert.deepEqual([s.step, s.runId], ['designs', 'run00002']);
+  assert.deepEqual([s.step, s.runId], ['beforeAfter', 'run00002']);
 });
 
 test('offline disables（AC17）: オフライン・応答待ちは callable を押せない。上限は生成だけ止める（AC15）', () => {
@@ -204,9 +204,7 @@ test('部分成功（AC14）: 1 つ以上できて残りが失敗なら「残り
   assert.equal(summarizeVariants([V(0, { status: 'failed' }), V(1, { status: 'failed' }), V(2, { status: 'failed' })]).allFailed, true);
 });
 
-test('費用の表示（AC11）と最近のライブ提案（AC9）', () => {
-  assert.deepEqual(costView({ spentJpy: 100, reservedJpy: 87 }, { spentJpy: 2000, reservedJpy: 187 }), { runJpy: 187, monthJpy: 2187 });
-  assert.deepEqual(costView(null, null), { runJpy: 0, monthJpy: 0 });
+test('最近のライブ提案（AC9）', () => {
   const runs = [
     { id: 'a', createdAt: 1, expireAt: 50, state: 'ready' }, { id: 'b', createdAt: 5, expireAt: 200, state: 'ready' },
     { id: 'c', createdAt: 9, expireAt: 200, state: 'deleting' }, ...[10, 11, 12, 13, 14].map((t) => ({ id: `r${t}`, createdAt: t, expireAt: 200, state: 'hearing' })),
@@ -283,7 +281,7 @@ test('スクリーンショット（§7・§15）: PNG/JPEG/WebP だけ Blob（�
 test('画像だけの表示（§15）: できた案はスクリーンショットの img、画像の無い案は文言（HTML があっても iframe にしない）', async () => {
   const { renderToStaticMarkup } = await import('react-dom/server');
   const { createElement } = await import('react');
-  const { DesignsStep, BeforeAfterStep } = await importTsxSource('export { DesignsStep, BeforeAfterStep } from "@/features/present/live/LiveSteps";');
+  const { BeforeAfterStep } = await importTsxSource('export { BeforeAfterStep } from "@/features/present/live/LiveSteps";');
   const base = { by: 'u', expireAt: 9, attempt: 0, errorCode: null, execToken: null, leaseUntil: null, checkStatus: 'ok', check: { reflects: 'ok', concerns: [], unknownFacts: [] } };
   const variants = [
     { ...base, index: 0, status: 'ready', html: '<p>A</p>', screenshot: { mime: 'image/png', bytes: 10, chunks: 1 } },
@@ -292,14 +290,12 @@ test('画像だけの表示（§15）: できた案はスクリーンショッ�
   ];
   const shots = { 0: 'blob:http://localhost/abc', 1: null };
   const noop = () => undefined;
-  const d = renderToStaticMarkup(createElement(DesignsStep, {
-    variants, directions: [], shots, chosen: 0, summary: summarizeVariants(variants), canRetry: true, onChoose: noop, onRetryVariants: noop, onCompare: noop,
-  }));
-  assert.doesNotMatch(d, /<iframe/i);
-  assert.match(d, /<img[^>]*src="blob:http:\/\/localhost\/abc"[^>]*alt="案1"/);
-  assert.match(d, new RegExp(LIVE_TEXT.noShot));
-  assert.match(d, /作成できませんでした/);
   const run = { targetHost: 'ex.example', outline: { title: 'T', headings: [], nav: [], body: '' } };
+  // 0.60.0: 3 案の一覧（DesignsStep）はなくした。画像の無い案は Before/After の After 欄で文言
+  const d = renderToStaticMarkup(createElement(BeforeAfterStep, { run, beforeHtml: null, variants, shots, chosen: 1, ready: [0, 1], onChoose: noop, onNext: noop }));
+  assert.doesNotMatch(d, /<iframe/i);
+  assert.match(d, new RegExp(LIVE_TEXT.noShot));
+  assert.match(d, /案3 失敗/);
   const ba = renderToStaticMarkup(createElement(BeforeAfterStep, {
     run, beforeHtml: null, variants, shots, chosen: 0, ready: [0, 1], onChoose: noop, onNext: noop, onBack: noop,
   }));

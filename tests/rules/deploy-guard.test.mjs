@@ -473,3 +473,17 @@ test('G-4: main() のログに AI_SITEMAP_MODE と保持日数（サイトマッ
   assert.match(logs, /AI_SITEMAP_RETENTION_DAYS/);
   assert.match(logs, /AI_DESIGN_RETENTION_DAYS/);
 });
+
+test('C3 (0.61.0): functions を出す前に knowledge:check を通す。終了コード 0 以外・起動失敗・結果なしは止める（fail-closed）', () => {
+  assert.doesNotThrow(() => guard.checkKnowledgeBeforeDeploy(() => ({ status: 0 })));
+  assert.throws(() => guard.checkKnowledgeBeforeDeploy(() => ({ status: 1 })), /knowledge:check/);
+  assert.throws(() => guard.checkKnowledgeBeforeDeploy(() => ({ status: null, error: new Error('ENOENT') })), /knowledge:check/);
+  assert.throws(() => guard.checkKnowledgeBeforeDeploy(() => undefined), /knowledge:check/);
+  // main() の functions の枝で test:functions より前に呼ぶ
+  const src = readFileSync(new URL('../../scripts/deploy-firebase.mjs', import.meta.url), 'utf8');
+  const main = guard.stripJsComments(src.slice(src.indexOf('function main()')));
+  const k = main.indexOf('checkKnowledgeBeforeDeploy()');
+  assert.ok(k > main.indexOf("targets.includes('functions')") && k < main.indexOf('checkFunctionsBeforeDeploy()'), 'functions の枝で test:functions の前');
+  // 既定の実行は本物の knowledge:check（今の生成物は最新）
+  assert.doesNotThrow(() => guard.checkKnowledgeBeforeDeploy());
+});

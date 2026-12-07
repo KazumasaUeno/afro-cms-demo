@@ -6,19 +6,19 @@
  */
 import { deflateSync } from 'node:zlib';
 import { parseSiteUrl } from '../ai/site/url';
-import { PRESENT_TEXT_LIMITS, type PresentAnswers, type PresentBrief, type PresentSiteStyle, type PresentVariantIndex } from '../ai/shared/presentContract';
-import { MOCK_BEFORE_HTML, MOCK_BRIEF_BASE, MOCK_CHECK, MOCK_INSIGHTS, MOCK_OUTLINE, MOCK_TONES, mockVariantHtml, mockVisibleText } from './fixtures/mockData';
+import { PRESENT_ART_LIMITS, PRESENT_TEXT_LIMITS, type PresentAnswers, type PresentBrief, type PresentSiteStyle, type PresentVariantIndex } from '../ai/shared/presentContract';
+import { MOCK_ART_VARIANTS, MOCK_BEFORE_HTML, MOCK_BRIEF_BASE, MOCK_CHECK, MOCK_INSIGHTS, MOCK_OUTLINE, MOCK_TONES, mockVariantHtml, mockVisibleText } from './fixtures/mockData';
 import { parseTailwindConfig } from './afterHtml';
 import { annotateBeforeImages } from './imageInventory';
 import { injectCspMeta, PRESENT_BEFORE_CSP } from './sanitize';
 import { sanitizeStitchHtml } from './stitchHtml';
-import type { ClaudeAdapter, ClaudeResult, SiteFetcher, StitchGenerator, StitchResult } from './ports';
+import type { ClaudeAdapter, ClaudeResult, PresentArtInput, SiteFetcher, StitchGenerator, StitchResult } from './ports';
 
 export interface MockOptions {
-  /** 1 回の待ち（ミリ秒）。既定は analyze 600 / brief 800 / check 400 / stitch 1500 */
+  /** 1 回の待ち（ミリ秒）。既定は analyze 600 / brief 800 / check 400 / art 600 / stitch 1500 */
   delayMs?: number;
   /** 失敗させる呼び出し（テスト用） */
-  fail?: { analyze?: boolean; brief?: boolean; check?: boolean; stitch?: PresentVariantIndex[] };
+  fail?: { analyze?: boolean; brief?: boolean; check?: boolean; art?: boolean; stitch?: PresentVariantIndex[] };
   sleep?: (ms: number) => Promise<void>;
 }
 
@@ -104,6 +104,19 @@ export function createMockClaude(o: MockOptions = {}): ClaudeAdapter {
       await wait(o, 400);
       if (o.fail?.check) return { ok: false, code: 'check-failed', sent: true, httpStatus: null, durationMs: Date.now() - t };
       return ok({ ...MOCK_CHECK, concerns: [...MOCK_CHECK.concerns], unknownFacts: [] }, t);
+    },
+    /** 0.61.0: 3 案分の固定値（MOCK_ART_VARIANTS。ルール層を通る形）。費用 0・外部へ送らない */
+    async artDirection(input: PresentArtInput) {
+      const t = Date.now();
+      // 本物と同じ約束: 入力（ここでは知識の本文）が予約の入力の上限を超えたら送らない（art-too-large・sent:false。r1 S7）
+      if (!(input.knowledge.length <= input.maxInputChars)) return { ok: false, code: 'art-too-large', sent: false, httpStatus: null, durationMs: 0 };
+      await wait(o, 600);
+      if (o.fail?.art) return { ok: false, code: 'art-failed', sent: true, httpStatus: null, durationMs: Date.now() - t };
+      return ok(MOCK_ART_VARIANTS.map((v) => ({ ...v, avoid: [...v.avoid], refs: [...v.refs] })), t);
+    },
+    artWorstCase() {
+      // 入力の上限は本物と同じ字数（task.ts は maxInputChars ≤ 0 を size-invalid で段を飛ばす。費用は mockPricing が 0）
+      return { inputTokens: PRESENT_ART_LIMITS.knowledgeChars + PRESENT_ART_LIMITS.briefJsonChars + PRESENT_ART_LIMITS.siteJsonChars, outputTokens: 0, model: 'mock' };
     },
     worstCase() {
       return { inputTokens: 0, outputTokens: 0, model: 'mock' };

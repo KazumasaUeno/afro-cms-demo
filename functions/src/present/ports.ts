@@ -8,13 +8,16 @@
  */
 import type {
   PresentAnswers,
+  PresentArtVariant,
   PresentBeforeImage,
   PresentBrief,
   PresentCheck,
   PresentErrorCode,
+  PresentFontKind,
   PresentImageMime,
   PresentImageSummary,
   PresentOutline,
+  PresentPersona,
   PresentSiteStyle,
   PresentTaskPayload,
   PresentVariantIndex,
@@ -64,7 +67,32 @@ export interface AiUsage {
 /** Claude 呼び出しの結果。value は schema 検査済み（検査で落ちたら ok:false・sent:true） */
 export type ClaudeResult<T> =
   | { ok: true; value: T; usage: AiUsage; costMicroUsd: number; durationMs: number }
-  | { ok: false; code: 'analyze-failed' | 'brief-failed' | 'check-failed' | 'ai-timeout'; sent: boolean; httpStatus: number | null; durationMs: number };
+  | { ok: false; code: 'analyze-failed' | 'brief-failed' | 'check-failed' | 'art-failed' | 'art-too-large' | 'ai-timeout'; sent: boolean; httpStatus: number | null; durationMs: number };
+
+/**
+ * 0.61.0: アートディレクションへ渡す今のサイトの生の値（T が run から組む。整形・字数の切りは P の adapter の siteSummaryForArt）。
+ * 色の hex・画像・URL・outline の本文は持たない（AC-7）
+ */
+export interface PresentArtSite {
+  fontKind: PresentFontKind | null;
+  /** run.siteStyle に色が 1 つでもあるか（hex は送らない） */
+  hasSiteColors: boolean;
+  /** redact 済みの outline.headings（adapter が 10 件 × 24 字に切る） */
+  headings: string[];
+  /** 画像の件数だけ（presentImageSummary） */
+  images: PresentImageSummary | null;
+}
+
+/** 0.61.0: artDirection の入力 */
+export interface PresentArtInput {
+  brief: PresentBrief;
+  persona: PresentPersona;
+  site: PresentArtSite;
+  /** selectDesignKnowledge の text（≤ PRESENT_ART_LIMITS.knowledgeChars） */
+  knowledge: string;
+  /** system ＋ message の字数の上限（予約の入力の上限。超えたら送らずに art-too-large・sent:false） */
+  maxInputChars: number;
+}
 
 export interface ClaudeAdapter {
   /** 今のページの気づき（3〜5 件） */
@@ -75,6 +103,13 @@ export interface ClaudeAdapter {
   check(input: { brief: PresentBrief; visibleText: string; knownText: string }): Promise<ClaudeResult<PresentCheck>>;
   /** 予約の最悪値（円）を出すための上限（入力文字・出力トークン）。cost.ts が pricing.json で円にする */
   worstCase(call: 'analyze' | 'brief' | 'check'): { inputTokens: number; outputTokens: number; model: string };
+  /**
+   * 0.61.0: 3 案分のアートディレクション（PRM-PRES-ART-001。ルール層で検査・補正済みの 3 件）。失敗コードは art-failed / art-too-large / ai-timeout。
+   * 任意（無いアダプタでは呼ばない＝予約もしない。PLAN_0.61.0 §5.1 DECISION）
+   */
+  artDirection?(input: PresentArtInput): Promise<ClaudeResult<PresentArtVariant[]>>;
+  /** 0.61.0: artDirection の予約の最悪値（artDirection と組で持つ） */
+  artWorstCase?(): { inputTokens: number; outputTokens: number; model: string };
 }
 
 // ---------------------------------------------------------------------------
@@ -92,6 +127,8 @@ export interface StitchInput {
   siteStyle?: PresentSiteStyle | null;
   /** 0.59.0: redact 済みの outline.headings（案1 の <current_sections>。prompts.ts が cleanText で 10 件 × 24 字に切る） */
   currentSections?: string[];
+  /** 0.61.0: この案のアートディレクション（STC-001@1.4.0 の Art direction 節）。無い・null なら 1.3.0 と同じ指示文 */
+  art?: PresentArtVariant | null;
 }
 
 export interface StitchScreen {
