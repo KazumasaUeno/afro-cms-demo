@@ -2,3 +2,4 @@
 out/*.json
 out/stage2/
 out/dry-run/
+out/quality/

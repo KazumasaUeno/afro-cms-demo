@@ -30,12 +30,13 @@ export const ARMS = Object.freeze(['0.60.0', '0.61.0']);
 // ---------------------------------------------------------------------------
 // ガード（課金あり。フラグ 2 つが無ければ拒否。stage0 C12 が「user OK」の文を確かめる）
 // ---------------------------------------------------------------------------
-export function paidGuard(stage) {
+/** expectedOk: この実行に対するユーザーの OK の日付（渡したときは完全一致だけ通す） */
+export function paidGuard(stage, expectedOk) {
   const paid = process.env.PRESENT_ART_EVAL_PAID === '1';
   const ok = process.env.PRESENT_ART_EVAL_USER_OK ?? '';
-  if (!paid || !/^\d{4}-\d{2}-\d{2}$/.test(ok)) {
+  if (!paid || !/^\d{4}-\d{2}-\d{2}$/.test(ok) || (expectedOk && ok !== expectedOk)) {
     console.error(
-      `REFUSED: stage ${stage} is a paid run and needs explicit user OK. Set PRESENT_ART_EVAL_PAID=1 and PRESENT_ART_EVAL_USER_OK=<YYYY-MM-DD of the user OK> only after the user approved it (or use --dry-run).`,
+      `REFUSED: stage ${stage} is a paid run and needs explicit user OK. Set PRESENT_ART_EVAL_PAID=1 and PRESENT_ART_EVAL_USER_OK=<YYYY-MM-DD of the user OK> only after the user approved it (or use --dry-run).${expectedOk ? ` This run needs PRESENT_ART_EVAL_USER_OK=${expectedOk}.` : ''}`,
     );
     process.exit(2);
   }
@@ -131,5 +132,81 @@ export function createUnitCap(cap = STAGE2_CAP, jpyPerUnit = 50) {
       state.variantUnits++;
       return { ok: true, reused: false };
     },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 撮影の測り（stage2・quality が使う。page.evaluate の中で動く）
+// ---------------------------------------------------------------------------
+/** ファーストビューの CTA の数と、読めない文字（地と文字のコントラスト < 1.5）の数（ページの中で動く） */
+export function probeFirstView() {
+  const vh = innerHeight;
+  const vis = (e) => {
+    const r = e.getBoundingClientRect();
+    const cs = getComputedStyle(e);
+    return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none';
+  };
+  const ctas = [...document.querySelectorAll('a,button')].filter((e) => vis(e) && e.getBoundingClientRect().top < vh && e.textContent.trim() !== '').length;
+  const rgb = (s) => (s.match(/[\d.]+/g) || []).map(Number);
+  const lum = ([r, g, b]) => [r, g, b].map((v) => ((v /= 255), v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0);
+  let low = 0;
+  for (const el of document.body.querySelectorAll('*')) {
+    if (!vis(el) || ![...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim() !== '')) continue;
+    let bg = null;
+    for (let e = el; e && e.nodeType === 1; e = e.parentElement) {
+      const ecs = getComputedStyle(e);
+      if (ecs.backgroundImage !== 'none') break;
+      const c = rgb(ecs.backgroundColor);
+      if (c.length >= 3 && (c[3] === undefined || c[3] > 0.9)) {
+        bg = c;
+        break;
+      }
+    }
+    if (!bg) continue;
+    const [a, b] = [lum(rgb(getComputedStyle(el).color)), lum(bg)].sort((x, y) => y - x);
+    if ((a + 0.05) / (b + 0.05) < 1.5) low++;
+  }
+  return { ctasInFirstView: ctas, lowContrastTexts: low };
+}
+
+// ---------------------------------------------------------------------------
+// dry run の擬似 Stitch（MCP の JSON-RPC と取得の URL。ネットワークなし）
+// ---------------------------------------------------------------------------
+/** opts.extraBody(prompt, n): 擬似の画面の本文の末尾に足す HTML（検査の dry run 用。既定なし） */
+export function fakeStitchFetch(opts = {}) {
+  const P = lib('present/prompts.js');
+  const { mockScreenshotPng } = lib('present/mock.js');
+  const host = 'https://stitch.googleapis.com';
+  const files = new Map();
+  let n = 0;
+  const json = (o, h = {}) => new Response(JSON.stringify(o), { status: 200, headers: { 'content-type': 'application/json', ...h } });
+  return async (url, init) => {
+    if (url === `${host}/mcp`) {
+      const body = JSON.parse(init.body);
+      if (body.method === 'initialize') return json({ jsonrpc: '2.0', id: body.id, result: {} }, { 'mcp-session-id': 'dry-session' });
+      if (body.method === 'notifications/initialized') return new Response(null, { status: 202 });
+      const name = body.params?.name;
+      const res = (sc) => json({ jsonrpc: '2.0', id: body.id, result: { structuredContent: sc } });
+      if (name === 'create_project') return res({ name: `projects/dry${n}` });
+      if (name === 'generate_screen_from_text') {
+        const id = `s${++n}`;
+        const prompt = String(body.params.arguments.prompt);
+        const withArt = prompt.includes(P.STC_ART_HEADER);
+        const content = prompt.slice(prompt.lastIndexOf('<content>') + 9).split('\n').filter(Boolean);
+        const h1 = content[0] ?? 'Title';
+        const color = withArt ? 'bg-emerald-700' : 'bg-sky-700';
+        const hero = withArt
+          ? `<section class="grid grid-cols-1 md:grid-cols-2 gap-8 p-12"><div><h1 class="text-5xl font-bold">${htmlEsc(h1)}</h1><a href="#" class="inline-block mt-6 px-6 py-3 rounded ${color} text-white">見学を申し込む</a></div><div class="h-64 bg-stone-300 rounded"></div></section>`
+          : `<section class="p-12 ${color} text-white"><h1 class="text-4xl font-bold">${htmlEsc(h1)}</h1><a href="#" class="inline-block mt-6 px-6 py-3 rounded bg-white text-sky-800">見学を申し込む</a></section>`;
+        const secs = content.slice(1, 6).map((t) => `<section class="p-10 border-b"><h2 class="text-2xl font-semibold">${htmlEsc(t.slice(0, 40))}</h2><p class="mt-2 text-stone-700">合成の本文です。</p></section>`).join('');
+        files.set(id, `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><script src="https://cdn.tailwindcss.com"></script></head><body class="bg-white text-stone-900">${hero}${secs}${opts.extraBody ? opts.extraBody(prompt, n) : ''}</body></html>`);
+        return res({ outputComponents: [{ design: { screens: [{ id, screenType: 'DESIGN', htmlCode: { downloadUrl: `${host}/dl/html/${id}` }, screenshot: { downloadUrl: `${host}/dl/shot/${id}` } }] } }] });
+      }
+      return res({});
+    }
+    const mm = /\/dl\/(html|shot)\/(s\d+)$/.exec(url);
+    if (mm && mm[1] === 'html') return new Response(JSON.stringify({ dataString: files.get(mm[2]) ?? '' }), { status: 200 });
+    if (mm && mm[1] === 'shot') return new Response(mockScreenshotPng(Number(mm[2].slice(1)) % 3), { status: 200 });
+    return new Response('', { status: 404 });
   };
 }
