@@ -197,7 +197,7 @@ function packV2(c: PackColors): string {
   const stat = [
     '.pw-v2 .pw-hero h1{font-weight:800}',
     heroScrim('v2', c),
-    `.pw-v2 .pw-h{text-decoration:underline wavy ${c['primary-container']};text-decoration-thickness:3px;text-underline-offset:12px;text-decoration-skip-ink:none}`,
+    `.pw-v2 .pw-h{text-decoration:underline wavy ${c['primary-container']};text-decoration-thickness:3px;text-underline-offset:6px;text-decoration-skip-ink:none;line-height:1.75}`,
     `${GRID_FRAME}{margin:14px 24px 26px 14px;width:auto;border-radius:${blobA};box-shadow:12px 12px 0 ${c['secondary-container']}}`,
     `.pw-v2 main .grid > :nth-child(3n+2) :has(> img[data-pimg]${NOT_M}){box-shadow:12px 12px 0 ${c['tertiary-container']}}`,
     `.pw-v2 main .grid > :nth-child(3n) :has(> img[data-pimg]${NOT_M}){box-shadow:12px 12px 0 ${c['primary-container']}}`,
