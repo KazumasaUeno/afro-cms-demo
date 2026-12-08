@@ -110,3 +110,28 @@
 |---|---|---|---|
 | product-manager | B-1 の新設の 3 案の役割の既定案・H-6 の部分成功の表示・H-4 の告知文 | （未判定。PM が記入） | |
 | lead-architect | H-2・H-3 を §5 から外す判断、PDF の枝との順番、規模の再判定（H-4） | （未判定。lead が記入） | |
+
+---
+
+## Re-review 1（2026-12-08・改訂 @d0cc6b3・feat/present-pdf-after-only a930a1b の上）
+
+**判定: APPROVE WITH CONDITIONS**（BLOCKER 0・HIGH 0。下の条件は実装後に確認する）
+
+| 指摘 | 状態 | 根拠（改訂版の計画の行） |
+|---|---|---|
+| B-1 新設の役割 | 解消 | §4.3 の役割表（案1 は参考の primary を「近い色」として・"exactly" にしない・d2=keep かつ styleFound のときだけ／案3 は参考の色を使わない）、AC5（見出し・文章は保存も送信もしない）、§4.2 の Stitch で currentSections は空。役割は SAFE ASSUMPTION として明記 |
+| H-1 設問のラベル | 解消 | AC7（r2 の新しい選択肢 id を明記・「質問 ID」は不変）、§4.1 presentQuestionsFor / validateAnswers(kind)、§4.2 submit の検査順の並べ替え、§4.4 で L261・L287 |
+| H-2 After の表示 | 判断で閉じた | AC9・§9: 新設は Stitch のスクリーンショット表示（画面と PDF で同じ）。lead の判断として受け入れる。§5 の「afterImages を変えない」と矛盾しない |
+| H-3 PDF | 解消 | after-only の枝の上に載せ替え。[FACT] 今の `presentPdfDoc.ts` には設問・気づき・Before のページが無い（grep の結果は `:190` のファイル名だけ）。ファイル名は AC10 で対応 |
+| H-4 外部 AI への送信 | 解消 | AC4 の注意書き、§4.2「追加情報の原文は Stitch へ送らない」、規模 XL、実装後に security の確認 |
+| H-5 デプロイ順・キー | 解消 | AC12（functions を先・未知のキーを拒否）。url:null・newSite なしは §3 で「今まで通り受け付ける」と明示（判断として受け入れる） |
+| H-6 部分成功 | 解消 | AC6（2/3 件の表示）、§4.1 references `{host,url,ok}[]`・styleFound |
+| H-7 ヒアリング画面の左側 | 解消 | AC10（種類・参考一覧・冒頭 120 字・気づきカードは出さない・全画面の見出しも） |
+| M-1〜M-8 | 解消 | M-1 は §4.2 STITCH、M-2 は §4.2 ART、M-3 は §6（info は 1 か所）、M-4 は §6・§4.4（origin+pathname・noopener）、M-5 は AC3・AC4・§7、M-6 は AC7 の補足文、M-7 は AC5（見出しを送らない）、M-8 は §4.2 の見積り。M-9 は §8 に候補を列挙（BRIEF への起票は PM） |
+
+### 実装後に確認する条件（新しい指摘。いずれも MEDIUM 以下）
+
+1. **MEDIUM（品質）**: 追加情報の原文を Stitch へ送らないので、Stitch が受け取る「載せる内容」は brief の summary（≤240 字）・mustKeep（8 件 × 48 字）・sections だけになり、`<content>` は空になる（[FACT] `task.ts:641` の outlineText は outline=null で ''）。採用ページの募集要項のように中身の多い入力が薄い案になりうる。L1 の画面確認で、求人の概要（数百字）を入れた run の 3 案に主な項目が出るかを見る。足りなければ brief の mustKeep の件数・字数を new だけ増やす（Stitch へ送るのは検査済みの brief 項目のまま）
+2. **LOW（計画の古い記述）**: §4.4「PDF の設問ラベル（L141 付近）」は、載せ替え後のコードには無い（[FACT] grep で 0 件）。この記述は削るだけでよい
+3. **LOW（実装後に確認）**: ROLE_EN（`prompts.ts:266-271`）・BRIEF_SYSTEM の directions（`:181`）の文を new 用に差し替えること。§4.3 の表だけでは Stitch の「Role for this variant」の行の英文が決まっていない。§7 の「prompts new に役割表」のテストで縛る
+4. **確認の条件**: check の knownText は outline=null のため newSite.info だけが根拠になる（§4.2）。test「info にある数字は unknownFacts にならない／無い数字はなる」を 1 件

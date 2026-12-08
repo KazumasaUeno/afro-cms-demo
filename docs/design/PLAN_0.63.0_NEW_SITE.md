@@ -82,7 +82,7 @@ newSite?: { siteType: PresentSiteType; info: string /* redactText 後。正は�
 - ①: 種別選択 → UrlStep（不変）／ NewSiteStep（種類チップ・URL 3 行・追加情報＋文字数＋注意書き・開始）。検査は validateNewSiteInput
 - ヒアリング: `presentQuestionsFor(presentRunKind(run))`。左側パネル（L112・L140-160 付近）は AC10
 - 比較: new なら Before 枠に参考サイト一覧（ok のものに「ページを開く」。http(s) を再検査・`rel="noopener noreferrer"`）
-- 最近の一覧・全画面の見出し・PDF ファイル名（presentPdfDoc.ts presentPdfFileName）・PDF の設問ラベル（L141 付近）を kind 対応
+- 最近の一覧・全画面の見出し・PDF ファイル名（presentPdfDoc.ts presentPdfFileName）を kind 対応
 - presentLiveModel.ts（L261・L287 の設問参照、L426 のコメント「host だけ保存」を「new は origin+pathname も保存」に更新）、presentApi.ts toRun、mockPresentPort.ts
 
 ## 5. 変更しない部分
