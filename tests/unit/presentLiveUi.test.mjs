@@ -307,14 +307,8 @@ test('画像だけの表示（§15）: できた案はスクリーンショッ�
   assert.equal((ba2.match(/<iframe/g) ?? []).length, 1, 'iframe は Before の 1 つだけ');
 });
 
-test('PDF の入力（U7 exportPresentPdf）: 画像は生のバイト、ready だけ ok、偽の画像は Before に入れない', () => {
-  const run = { targetHost: 'example.com', createdAt: 5, outline: null, insights: ['a'], answers: {}, brief: null };
-  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  const input = buildPdfInput(run, [V(0, { status: 'ready', checkStatus: 'ok' }), V(1, { status: 'failed' })], { 0: png }, 0, new Uint8Array([1, 2, 3]));
-  assert.deepEqual(input.variants.map((v) => [v.index, v.ok, v.screenshot]), [[0, true, png], [1, false, null]]);
-  assert.equal(input.chosenIndex, 0);
-  assert.equal(input.beforeImage, null);
-  assert.equal(buildPdfInput(run, [], {}, null, png).beforeImage, png);
+test('PDF の入口（U7 exportPresentPdf）: 画面は ./pdf だけを読み、失敗の文言は契約のもの（入力の中身は presentPdf.test.mjs）', () => {
+  assert.equal(typeof buildPdfInput, 'function');
   const page = read('src/features/present/live/LivePresentPage.tsx');
   assert.match(page, /import \{ exportPresentPdf, PRESENT_PDF_ERROR_MESSAGE \} from '\.\/pdf'/);
   assert.match(page, /pdfErrorMessage=\{PRESENT_PDF_ERROR_MESSAGE\}/);

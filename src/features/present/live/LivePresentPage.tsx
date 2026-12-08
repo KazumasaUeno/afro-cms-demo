@@ -11,10 +11,10 @@ import { presentErrorMessage, sniffImageMime, type PresentAnswers, type PresentE
 import { exportPresentPdf, PRESENT_PDF_ERROR_MESSAGE } from './pdf';
 import type { PresentLivePort, PresentRunView } from './presentPort';
 import {
-  LIVE_STEP_LABEL, acceptBeforeImage, buildPdfInput, canCall, canGenerate, checkUrlInput, autoChooseTarget, hearingReady, imageBlob, initialLiveState,
+  LIVE_STEP_LABEL, buildPdfInput, canCall, canGenerate, checkUrlInput, autoChooseTarget, hearingReady, imageBlob, initialLiveState,
   liveReducer, newRequestId, presentErrorFrom, progressRows, recentRuns, retryFailuresFrom, retryTargetFor, STALL_TICK_MS, stalledTarget, summarizeVariants, typedUrlFor,
 } from './presentLiveModel';
-import { BeforeAfterStep, ClosingStep, ErrorBanner, GeneratingStep, HearingStep, IntroStep, OfflineBanner, PdfStep, UrlStep } from './LiveSteps';
+import { BeforeAfterStep, ClosingStep, ErrorBanner, GeneratingStep, HearingStep, IntroStep, OfflineBanner, PdfStep, UrlStep, afterPartsOf } from './LiveSteps';
 
 const c = tokens.color;
 
@@ -61,9 +61,6 @@ export default function LivePresentPage() {
   const [answers, setAnswers] = useState<PresentAnswers>({});
   /** スクリーンショットの生のバイト（PDF へ）。表示は確かめた blob: URL（shotUrls） */
   const [shots, setShots] = useState<Partial<Record<PresentVariantIndex, Uint8Array | null>>>({});
-  /** PDF の Before に使うスクリーンショット（担当者が PDF の段で選ぶ。端末の中だけ・サーバーへ送らない。0.59.0 で画面の Before には出さない） */
-  const [beforeImage, setBeforeImage] = useState<{ name: string; bytes: Uint8Array } | null>(null);
-  const [beforeImageError, setBeforeImageError] = useState(false);
   /** この画面で入力した URL（「ページを開く」。サーバーは host しか持たないので、開き直した run では出さない。0.57.4） */
   const [typedUrl, setTypedUrl] = useState<{ runId: string; url: string } | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
@@ -98,8 +95,6 @@ export default function LivePresentPage() {
     setVariants([]);
     setBeforeHtml(null);
     setShots({});
-    setBeforeImage(null);
-    setBeforeImageError(false);
     loadedShots.current = new Set();
     const u1 = port.watchRun(id, (r) => { setRun(r); dispatch({ type: 'run', run: r }); }, (e) => dispatch({ type: 'failed', ...presentErrorFrom(e) }));
     const u2 = port.watchVariants(id, setVariants, () => undefined);
@@ -209,29 +204,15 @@ export default function LivePresentPage() {
     if (!run || pdfBusy) return;
     setPdfBusy(true);
     setPdfError(false);
-    exportPresentPdf(buildPdfInput(run, variants, shots, s.chosen, beforeImage?.bytes ?? null)).then(
+    // 2026-12-08: PDF は 3 案の After だけ（画面と同じ材料で組み立てる）
+    exportPresentPdf(buildPdfInput(run, variants, shots, afterPartsOf(run, beforeHtml))).then(
       () => { setPdfBusy(false); dispatch({ type: 'pdfDone' }); },
       () => { setPdfBusy(false); setPdfError(true); },
     );
   };
-  // 読み込みの途中で run が替わったら、前の run の画像を新しい run に入れない（code-review Minor 2）
-  const runIdRef = useRef<string | null>(s.runId);
-  runIdRef.current = s.runId;
-  const pickImage = useCallback((f: File | null) => {
-    if (!f) return;
-    const forRun = runIdRef.current;
-    void f.arrayBuffer().then((buf) => {
-      if (runIdRef.current !== forRun) return;
-      const b = new Uint8Array(buf);
-      const ok = acceptBeforeImage(b);
-      // 使えない画像は、選び済みの画像を消さずに知らせるだけ
-      if (ok) setBeforeImage({ name: f.name || 'スクリーンショット', bytes: b });
-      setBeforeImageError(!ok);
-    }, () => setBeforeImageError(true));
-  }, []);
-  // 削除・もう一度のときは、端末の中のスクリーンショットと入力した URL も消す（code-review Minor 3）
+  // 削除・もう一度のときは、入力した URL も消す（code-review Minor 3）
   useEffect(() => {
-    if (s.runId === null) { setBeforeImage(null); setBeforeImageError(false); setTypedUrl(null); }
+    if (s.runId === null) setTypedUrl(null);
   }, [s.runId]);
   const choose = (i: PresentVariantIndex) => dispatch({ type: 'choose', index: i });
   // Before/After で比べる案（0.60.0 C1。UI r1 M4）: 選んでいないか、選んだ案が出せない（失敗・作成中）ときだけ最初にできた案へ。有効な選択からは動かさない
@@ -311,7 +292,7 @@ export default function LivePresentPage() {
         {s.step === 'pdf' && run && (
           <PdfStep
             busy={pdfBusy || s.busy} pdfDone={s.pdfDone} pdfError={pdfError} pdfErrorMessage={PRESENT_PDF_ERROR_MESSAGE} deleteError={error} canCall={callable}
-            beforeImageName={beforeImage?.name ?? null} beforeImageError={beforeImageError} onPickImage={pickImage} onPdf={pdf} onDelete={remove} onBack={() => dispatch({ type: 'go', step: 'beforeAfter' })}
+            onPdf={pdf} onDelete={remove} onBack={() => dispatch({ type: 'go', step: 'beforeAfter' })}
           />
         )}
         {s.step === 'closing' && <ClosingStep onSlides={back} onAgain={() => dispatch({ type: 'reset' })} />}

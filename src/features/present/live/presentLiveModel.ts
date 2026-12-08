@@ -409,17 +409,8 @@ export function imageBlob(bytes: Uint8Array | null | undefined): Blob | null {
 
 // ---------------------------------------------------------------------------
 // Before の手動の補い（0.57.4。2026-12-03 ユーザー判断: サーバーで組み直した Before は本物と完全には一致しない）
-// F1 今のページを新しいタブで開く ／ F2 担当者のスクリーンショットを PDF の Before に使う（端末の中だけ。サーバーへ送らない）
-// 0.59.0（2026-12-04 ユーザー指示）: 画面の Before にスクリーンショットを出す機能・Ctrl+V の貼り付けはなくした
+// F1 今のページを新しいタブで開く。F2（担当者のスクリーンショットを PDF の Before に使う）は 2026-12-08 に PDF が After だけになりなくした
 // ---------------------------------------------------------------------------
-
-/** Before に使うスクリーンショットの上限（PDF の Before と同じ画像。4MB） */
-export const BEFORE_IMAGE_MAX_BYTES = 4 * 1024 * 1024;
-
-/** 担当者が選んだ画像を PDF の Before に使えるか（先頭のバイトで PNG/JPEG/WebP・上限以下。SVG 等は使わない） */
-export function acceptBeforeImage(bytes: Uint8Array): boolean {
-  return bytes.length > 0 && bytes.length <= BEFORE_IMAGE_MAX_BYTES && !!sniffImageMime(bytes);
-}
 
 /**
  * 「ページを開く」の行き先。http(s) の URL だけ（javascript: 等は null）。
@@ -437,21 +428,19 @@ export function typedUrlFor(typed: { runId: string; url: string } | null, runId:
 }
 
 // ---------------------------------------------------------------------------
-// PDF（U7 exportPresentPdf の入力。画像は生のバイト。U7 が先頭のバイトを確かめる）
+// PDF（U7 exportPresentPdf の入力。2026-12-08: 3 案の After だけ。画像は生のバイト。U7 が先頭のバイトを確かめる）
 // ---------------------------------------------------------------------------
 
 export function buildPdfInput(
-  run: Pick<PresentRunDoc, 'targetHost' | 'createdAt' | 'outline' | 'insights' | 'answers' | 'brief'>,
+  run: Pick<PresentRunDoc, 'targetHost' | 'createdAt'>,
   variants: PresentVariantDoc[],
   shots: Partial<Record<PresentVariantIndex, Uint8Array | null>>,
-  chosen: PresentVariantIndex | null,
-  beforeImage: Uint8Array | null,
+  /** 画面の After と同じ材料（LiveSteps の afterPartsOf） */
+  after: { beforeHtml: string | null; beforeImages: unknown; device: 'mobile' | 'desktop' },
 ): PresentPdfInput {
   return {
-    targetHost: run.targetHost, createdAt: run.createdAt, outline: run.outline, insights: run.insights, answers: run.answers, brief: run.brief,
-    variants: variants.map((v) => ({ index: v.index, ok: v.status === 'ready', screenshot: shots[v.index] ?? null, checkStatus: v.checkStatus, check: v.check })),
-    chosenIndex: chosen,
-    beforeImage: beforeImage && sniffImageMime(beforeImage) ? beforeImage : null,
+    targetHost: run.targetHost, createdAt: run.createdAt, device: after.device, beforeHtml: after.beforeHtml, beforeImages: after.beforeImages,
+    variants: variants.map((v) => ({ index: v.index, ok: v.status === 'ready', afterHtml: v.afterHtml ?? null, screenshot: shots[v.index] ?? null })),
   };
 }
 
@@ -523,6 +512,8 @@ export const LIVE_TEXT = {
   closingLead: '公開したあとも、AIが4か月ごとにサイトを診断して改善案をお届けします。',
   notReady: 'まだ作成中です',
   noShot: '画像を用意できませんでした',
+  /** PDF の段の説明（2026-12-08: PDF は 3 案の After だけ） */
+  pdfLead: '3案のデザイン（今のサイトの画像を入れたもの）を、画面と同じ見た目で1つのPDFにします。縦に長い案は複数のページに分けます。',
   /** 今のページの気づきは実際の AI の結果（既定の AiBadge は「デモ用に事前に用意した結果」の説明なので live では使わない。0.57.1） */
   insightsBadge: 'AI分析',
   insightsBadgeTooltip: 'AIが今のページを分析した結果です（要確認）',

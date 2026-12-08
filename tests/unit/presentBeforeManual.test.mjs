@@ -1,13 +1,13 @@
 // ライブ提案の Before の手動の補い（0.57.4。2026-12-03 ユーザー判断）:
 // F1「ページを開く」（この画面で入力した http(s) の URL だけ・新しいタブ・noopener noreferrer。0.59.0 で文言を変更）
-// F2 担当者のスクリーンショットは PDF の Before にだけ使う（PNG/JPEG/WebP・4MB まで・端末の中だけ）。
+// F2 担当者のスクリーンショット（PDF の Before）は 2026-12-08 に PDF が After だけになりなくした。
 // 0.59.0（2026-12-04 ユーザー指示）: 画面の Before のスクリーンショット（選ぶ・Ctrl+V・HTML表示に戻す）はなくした
 // 実行: npm run test:unit
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  acceptBeforeImage, openPageUrl, typedUrlFor, BEFORE_IMAGE_MAX_BYTES,
+  openPageUrl, typedUrlFor,
 } from '../../src/features/present/live/presentLiveModel.ts';
 import { importTsxSource } from './tsxBundle.mjs';
 
@@ -31,17 +31,6 @@ test('typedUrlFor: 入力した run のときだけ URL（開き直した run・
   assert.equal(typedUrlFor({ runId: 'run00001', url: 'javascript:alert(1)' }, 'run00001'), null);
 });
 
-test('acceptBeforeImage: 先頭のバイトで PNG/JPEG/WebP・4MB まで（SVG・空・超過は不可）', () => {
-  assert.equal(BEFORE_IMAGE_MAX_BYTES, 4 * 1024 * 1024);
-  assert.equal(acceptBeforeImage(png), true);
-  assert.equal(acceptBeforeImage(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])), true);
-  assert.equal(acceptBeforeImage(new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>')), false);
-  assert.equal(acceptBeforeImage(new Uint8Array()), false);
-  const big = new Uint8Array(BEFORE_IMAGE_MAX_BYTES + 1);
-  big.set(png);
-  assert.equal(acceptBeforeImage(big), false);
-});
-
 test('描画（0.59.0）: Before はいつも今のページの HTML・スクリーンショットの操作なし・「ページを開く」は新しいタブ', async () => {
   const { renderToStaticMarkup } = await import('react-dom/server');
   const { createElement } = await import('react');
@@ -63,17 +52,17 @@ test('描画（0.59.0）: Before はいつも今のページの HTML・スクリ
   assert.match(h, /<a[^>]*href="https:\/\/ex.example\/a"[^>]*target="_blank"[^>]*rel="noopener noreferrer"/);
 });
 
-test('配線: 入力した URL を run に結ぶ・スクリーンショットは PDF にだけ使う（画面に出さない・Ctrl+V なし）・全画面にも開くボタン', () => {
+test('配線: 入力した URL を run に結ぶ・スクリーンショットを選ぶ欄はない（2026-12-08）・Ctrl+V なし・全画面にも開くボタン', () => {
   const page = read('src/features/present/live/LivePresentPage.tsx');
   assert.match(page, /setTypedUrl\(\{ runId: r\.runId, url \}\)/);
   assert.match(page, /const pageUrl = typedUrlFor\(typedUrl, s\.runId\)/);
-  assert.match(page, /acceptBeforeImage\(b\)/);
+  assert.doesNotMatch(page, /acceptBeforeImage|beforeImage|pickImage/, '2026-12-08: PDF は After だけ。Before のスクリーンショットは選ばない');
   assert.doesNotMatch(page, /beforeShot|imageBlob\(beforeImage/, '0.59.0: Before のスクリーンショットを画面に出さない');
   assert.match(page, /run=\{run\} beforeHtml=\{beforeHtml\} pageUrl=\{pageUrl\}/);
-  assert.match(page, /beforeImage\?\.bytes \?\? null/, 'PDF は同じ画像');
   assert.doesNotMatch(page, /fetch\(|httpsCallable/, 'スクリーンショットをサーバーへ送らない');
   const steps = read('src/features/present/live/LiveSteps.tsx');
   assert.doesNotMatch(steps, /addEventListener\('paste'/, '0.59.0: Ctrl+V の貼り付けはなし');
+  assert.doesNotMatch(steps, /type="file"|onPickImage/, '2026-12-08: PDF の段に画像を選ぶ欄はない');
   assert.match(steps, /actions=\{full === 'before' \? <OpenPageButton url=\{pageUrl\} \/> : null\}/, '0.59.0: After の全画面に切り替えは出さない');
   assert.match(read('src/features/present/live/FullView.tsx'), /\{actions\}/);
   assert.match(read('vite.config.ts'), /img-src 'self' data: blob:/, 'blob: の画像は live の CSP で許可済み');

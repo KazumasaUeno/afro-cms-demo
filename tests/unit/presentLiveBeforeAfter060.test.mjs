@@ -137,11 +137,13 @@ test('T-C-4: AIチェックは本文に出さず「確認メモ N件」のトグ
   assert.match(steps, /<Popover[\s\S]*?<CheckView v=\{v\} \/>[\s\S]*?<\/Popover>/);
 });
 
-test('T-C-5: PDF の対象は Before/After で選んだ案（chosenIndex）', () => {
-  const r = { targetHost: 'example.com', createdAt: 5, outline: null, insights: [], answers: {}, brief: null };
-  assert.equal(buildPdfInput(r, [V(0), V(1)], {}, 1, null).chosenIndex, 1);
+test('T-C-5（2026-12-08 改）: PDF は選んだ案によらず 3 案の After（画面と同じ材料 afterPartsOf）', () => {
+  const r = { targetHost: 'example.com', createdAt: 5 };
+  const input = buildPdfInput(r, [V(0), V(1)], {}, { beforeHtml: null, beforeImages: null, device: 'desktop' });
+  assert.deepEqual(input.variants.map((v) => v.index), [0, 1]);
+  assert.equal('chosenIndex' in input, false);
   const page = read('src/features/present/live/LivePresentPage.tsx');
-  assert.match(page, /buildPdfInput\(run, variants, shots, s\.chosen, /);
+  assert.match(page, /buildPdfInput\(run, variants, shots, afterPartsOf\(run, beforeHtml\)\)/);
 });
 
 test('lead F3: 3 案の一覧の段（designs・DesignsStep）が無い', () => {

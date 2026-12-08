@@ -1,5 +1,6 @@
-// ライブ提案の PDF の中身（PRESENT_LIVE_PLAN AC6・AC18・§7・§8 U7）。
-// ページの順・画像は先頭バイト確認後だけ data URL・スクリーンショットが無ければ概要カード・文字の esc・失敗案の表示・ファイル名・入口が重い部品を静的に読まないこと。
+// ライブ提案の PDF（PRESENT_LIVE_PLAN AC6・AC18・§7。2026-12-08 ユーザー決定: 3 案の After だけ・画面と同じ After・長いページは複数ページ）。
+// 入れる案の順・失敗した案は飛ばす・画面と同じ HTML（afterSrcDoc → shownAfterView → frameSrcDoc）・無ければスクリーンショット・ページの分け方・割り付け・
+// 描画は script を動かさない iframe（sandbox に allow-scripts なし）で CSP を残す・入口が重い部品を静的に読まないこと。
 // 実行: npm run test:unit
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -7,44 +8,74 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  buildPresentPdfPages, buildPresentPdfHtml, imageDataUrl, bytesToBase64, presentPdfFileName, PRESENT_PDF_CSS, PRESENT_PDF_ERROR_MESSAGE,
+  presentPdfSources, presentPdfLayout, pageSliceHeight, pageOverlap, splitPages, presentPdfPageLabel, imageDataUrl, bytesToBase64, presentPdfFileName,
+  PRESENT_PDF_ERROR_MESSAGE, PRESENT_PDF_MAX_PAGES_PER_VARIANT, PRESENT_PDF_OVERLAP_PX, PDF_DESKTOP_WIDTH,
 } from '../../src/features/present/live/pdf/presentPdfDoc.ts';
-import { PRESENT_SIZE_LIMITS } from '../../src/shared/ai/presentContract.ts';
+import { afterSrcDoc, shownAfterView, AFTER_MOBILE_WIDTH } from '../../src/features/present/live/afterImages.ts';
+import { frameSrcDoc, buildPdfInput } from '../../src/features/present/live/presentLiveModel.ts';
+import { PRESENT_AFTER_CSP, PRESENT_SIZE_LIMITS } from '../../src/shared/ai/presentContract.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 9]);
 const SVG = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
 
-const brief = {
-  summary: '応募を増やす', goal: '応募', audience: '求職者', mustKeep: [], impressions: [], colorPolicy: 'keep', brandColor: null,
-  imagery: 'photo', density: 'glance', device: 'both', sections: [], directions: ['信頼感', 'にぎやか', 'シンプル'],
-};
-const check = (reflects) => ({ reflects, concerns: ['見出しが長い'], unknownFacts: ['03-0000-0000'] });
+// 今のサイトの画像（presentAfterImages.test.mjs と同じ形の見本）
+const LOGO = `data:image/png;base64,iVBORw0KGgoAAAANSUhEUg${'L'.repeat(8)}`;
+const P1 = `data:image/png;base64,iVBORw0KGgoAAAANSUhEUg${'P'.repeat(8)}`;
+const IMAGES = [
+  { id: 0, role: 'logo', w: 160, h: 40, bytes: LOGO.length },
+  { id: 1, role: 'photo', w: 1200, h: 800, bytes: P1.length },
+];
+const BEFORE = `<!DOCTYPE html><html><body><img data-pid="0" src="${LOGO}"><img data-pid="1" src="${P1}"></body></html>`;
+const AFTER = (body) => `<!DOCTYPE html><html><head><meta http-equiv="Content-Security-Policy" content="${PRESENT_AFTER_CSP}"></head><body>${body}</body></html>`;
+const SITE_AFTER = AFTER('<header><img data-pimg="0" src="data:,"></header><img data-pimg="1" src="data:,"><p>案</p>');
+const NO_SWAP_AFTER = AFTER('<img data-pimg="" src="data:,">'); // 画像が 1 枚も入らない → 画面はスクリーンショット
 
 function input(over = {}) {
   return {
-    targetHost: 'example.com', createdAt: Date.UTC(2026, 11, 8, 3), insights: ['ボタンが小さい'],
-    outline: { title: '採用情報', headings: ['募集要項', '<b>福利厚生</b>'], nav: ['ホーム', '採用'], body: '' },
-    answers: { 'r1-action': { choices: ['apply'], text: '<img src=x onerror=alert(1)>' } },
-    brief,
+    targetHost: 'example.com', createdAt: Date.UTC(2026, 11, 8, 3), device: 'desktop', beforeHtml: BEFORE, beforeImages: IMAGES,
     variants: [
-      { index: 0, ok: true, screenshot: PNG, checkStatus: 'ok', check: check('ok') },
-      { index: 1, ok: true, screenshot: null, checkStatus: 'failed', check: null },
-      { index: 2, ok: false, screenshot: null, checkStatus: 'pending', check: null },
+      { index: 0, ok: true, afterHtml: SITE_AFTER, screenshot: PNG },
+      { index: 1, ok: true, afterHtml: SITE_AFTER, screenshot: PNG },
+      { index: 2, ok: true, afterHtml: SITE_AFTER, screenshot: PNG },
     ],
-    chosenIndex: 0, beforeImage: null,
     ...over,
   };
 }
 
-test('ページは AC6 の順で 9 枚（表紙・ヒアリング・気づき・案1〜3・Before/After・AIチェック・次の一歩）、通し番号つき', () => {
-  const pages = buildPresentPdfPages(input());
-  assert.equal(pages.length, 9);
-  const want = ['Webサイト改善のご提案', 'ヒアリング要約', '今のページの気づき', '案1', '案2', '案3', 'BEFORE / AFTER', 'AIチェック', '次の一歩'];
-  want.forEach((w, i) => assert.ok(pages[i].includes(w), `page ${i + 1} has ${w}`));
-  pages.forEach((p, i) => assert.ok(p.includes(`${i + 1} / 9`)));
-  assert.ok(pages[8].includes('4か月ごとに自動で改善提案'));
+test('AC1: 入るのは案1→案3 の After だけ（順は index。並びが逆でも）', () => {
+  const v = input().variants;
+  const s = presentPdfSources(input({ variants: [v[2], v[0], v[1]] }));
+  assert.deepEqual(s.map((x) => [x.index, x.kind]), [[0, 'html'], [1, 'html'], [2, 'html']]);
+});
+
+test('AC1: 作成できなかった案・無い案は飛ばす（空のページを作らない）。0 案なら空', () => {
+  const v = input().variants;
+  assert.deepEqual(presentPdfSources(input({ variants: [v[0], { ...v[1], ok: false }] })).map((x) => x.index), [0]);
+  assert.deepEqual(presentPdfSources(input({ variants: [] })), []);
+  assert.deepEqual(presentPdfSources(input({ variants: [{ ...v[0], ok: false }] })), []);
+});
+
+test('AC2: After は画面と同じ HTML（afterSrcDoc → shownAfterView → frameSrcDoc の CSP meta）。今のサイトの画像が入っている', () => {
+  const [s] = presentPdfSources(input());
+  const view = shownAfterView(afterSrcDoc(SITE_AFTER, BEFORE, IMAGES));
+  assert.equal(s.kind, 'html');
+  assert.equal(s.srcdoc, frameSrcDoc(view.html, 'after'), 'LiveFrame kind="after" と同じ srcdoc');
+  assert.ok(s.srcdoc.includes(LOGO) && s.srcdoc.includes(P1), 'ロゴと写真');
+  assert.ok(s.srcdoc.startsWith('<!DOCTYPE html><meta http-equiv="Content-Security-Policy"'), 'CSP は先頭');
+});
+
+test('AC2: 画面がスクリーンショットに戻る案（afterHtml なし・画像が 1 枚も入らない・材料なし）は PDF もスクリーンショット。どちらも無い案は飛ばす', () => {
+  const v = input().variants;
+  const s = presentPdfSources(input({ variants: [{ ...v[0], afterHtml: null }, { ...v[1], afterHtml: NO_SWAP_AFTER, screenshot: JPEG }, { ...v[2], afterHtml: null, screenshot: null }] }));
+  assert.deepEqual(s.map((x) => [x.index, x.kind]), [[0, 'image'], [1, 'image']]);
+  assert.equal(s[0].dataUrl, `data:image/png;base64,${Buffer.from(PNG).toString('base64')}`);
+  assert.ok(s[1].dataUrl.startsWith('data:image/jpeg;base64,'));
+  assert.deepEqual(presentPdfSources(input({ beforeImages: null })).map((x) => x.kind), ['image', 'image', 'image'], '古い run（beforeImages なし）');
+  assert.deepEqual(presentPdfSources(input({ beforeHtml: null })).map((x) => x.kind), ['image', 'image', 'image'], 'Before の HTML なし');
+  assert.deepEqual(presentPdfSources(input({ variants: [{ ...v[0], afterHtml: null, screenshot: SVG }] })), [], 'SVG は画像にしない');
 });
 
 test('画像は PNG / JPEG / WebP の先頭バイトのときだけ data URL（SVG・空・上限超・非 Uint8Array は null）', () => {
@@ -63,63 +94,44 @@ test('bytesToBase64 は塊の境目をまたいでも Buffer と同じ', () => {
   assert.equal(bytesToBase64(b), Buffer.from(b).toString('base64'));
 });
 
-test('スクリーンショットが無い案・SVG を渡された案は img を出さず概要カード。作成できなかった案はその旨', () => {
-  const pages = buildPresentPdfPages(input({ variants: [{ index: 0, ok: true, screenshot: SVG, checkStatus: 'ok', check: check('partial') }] }));
-  assert.ok(!pages[3].includes('<img'), 'SVG not embedded');
-  assert.ok(pages[3].includes('要件の反映 △'));
-  assert.ok(pages[4].includes('作成できませんでした'));
-  const p2 = buildPresentPdfPages(input());
-  assert.ok(p2[3].includes('<img src="data:image/png;base64,'));
-  assert.ok(!p2[4].includes('<img') && p2[4].includes('にぎやか') && p2[4].includes('AIチェックできませんでした'));
-  assert.ok(p2[5].includes('この案は作成できませんでした'));
+test('AC3 割り付け: スマホ向けは A4 縦・390px を 105mm、パソコン向けは A4 横・1280px を 277mm（画面と同じ描画幅）', () => {
+  const m = presentPdfLayout('mobile');
+  assert.equal(m.orientation, 'portrait');
+  assert.equal(m.renderWidth, AFTER_MOBILE_WIDTH);
+  assert.ok(m.contentX + m.contentW <= m.pageW && m.contentY + m.contentH <= m.pageH && m.labelY + m.labelH <= m.contentY);
+  // 16px の本文が 10pt 以上（1pt = 0.3528mm）
+  assert.ok((16 * m.contentW) / m.renderWidth / 0.3528 >= 10);
+  const d = presentPdfLayout('desktop');
+  assert.equal(d.orientation, 'landscape');
+  assert.equal(d.renderWidth, PDF_DESKTOP_WIDTH);
+  assert.ok(d.contentX + d.contentW <= d.pageW && d.contentY + d.contentH <= d.pageH && d.labelY + d.labelH <= d.contentY);
+  assert.ok((16 * d.contentW) / d.renderWidth / 0.3528 >= 9);
+  assert.match(read('src/features/present/live/LiveFrame.tsx'), new RegExp(`BEFORE_DESKTOP_WIDTH = ${PDF_DESKTOP_WIDTH};`), '画面のパソコン幅と同じ');
+  assert.equal(pageSliceHeight(m, 390), Math.floor((m.contentH / m.contentW) * 390));
+  assert.ok(Math.abs(pageSliceHeight(d, 2560) - 2 * pageSliceHeight(d, 1280)) <= 1, 'スクリーンショットは幅に比例');
 });
 
-test('Before はアップロード画像があれば画像、無ければ outline の概要カード、URL なしなら案内文', () => {
-  const withImg = buildPresentPdfPages(input({ beforeImage: JPEG }))[6];
-  assert.ok(withImg.includes('data:image/jpeg;base64,'));
-  const card = buildPresentPdfPages(input())[6];
-  assert.ok(card.includes('採用情報') && card.includes('募集要項'));
-  assert.ok(card.includes('After（案1）') && card.includes('data:image/png'));
-  const none = buildPresentPdfPages(input({ outline: null, targetHost: null }))[6];
-  assert.ok(none.includes('URLなしで進めた'));
+test('AC3 ページの分け方（純粋関数）: 縮めずに切る・最後は残りだけ・重なり・上限・不正値', () => {
+  assert.deepEqual(splitPages(2500, 1000), [{ y: 0, h: 1000 }, { y: 1000, h: 1000 }, { y: 2000, h: 500 }]);
+  assert.deepEqual(splitPages(1000, 1000), [{ y: 0, h: 1000 }]);
+  assert.deepEqual(splitPages(400, 1000), [{ y: 0, h: 400 }]);
+  assert.deepEqual(splitPages(2000, 1000, 32), [{ y: 0, h: 1000 }, { y: 968, h: 1000 }, { y: 1936, h: 64 }]);
+  assert.deepEqual(splitPages(1968, 1000, 32), [{ y: 0, h: 1000 }, { y: 968, h: 1000 }], '重なりで収まれば余分なページを作らない');
+  assert.deepEqual(splitPages(3000, 100, 80).slice(0, 2), [{ y: 0, h: 100 }, { y: 50, h: 100 }], '重なりはページの半分まで');
+  assert.equal(splitPages(1e7, 1000).length, PRESENT_PDF_MAX_PAGES_PER_VARIANT);
+  for (const [t, s] of [[0, 1000], [-5, 1000], [NaN, 1000], [1000, 0], [1000, NaN]]) assert.deepEqual(splitPages(t, s), [], `${t}/${s}`);
+  // 全部のページで切れ目なく覆う（重なりあり）
+  const pages = splitPages(7777, 1006, 32);
+  assert.equal(pages[0].y, 0);
+  assert.equal(pages.at(-1).y + pages.at(-1).h, 7777);
+  for (let i = 1; i < pages.length; i++) assert.ok(pages[i].y <= pages[i - 1].y + pages[i - 1].h);
+  assert.equal(pageOverlap(presentPdfLayout('mobile'), 390), PRESENT_PDF_OVERLAP_PX);
+  assert.equal(pageOverlap(presentPdfLayout('mobile'), 780), PRESENT_PDF_OVERLAP_PX * 2);
 });
 
-test('選んだ案が無い・作成できていないときは作成できた最初の案。1 案も無ければ「作成できた案がありません」', () => {
-  const v = input().variants;
-  assert.ok(buildPresentPdfPages(input({ chosenIndex: null, variants: [v[2], v[1]] }))[6].includes('After（案2）'));
-  assert.ok(buildPresentPdfPages(input({ chosenIndex: 2 }))[6].includes('After（案1）'));
-  assert.ok(buildPresentPdfPages(input({ variants: [v[2]] }))[6].includes('作成できた案がありません'));
-});
-
-test('AIチェックのページは 3 案それぞれの判定・気になる点・入力に無い数字', () => {
-  const p = buildPresentPdfPages(input())[7];
-  assert.ok(p.includes('要件の反映 ○') && p.includes('見出しが長い') && p.includes('03-0000-0000'));
-  assert.ok(p.includes('AIチェックできませんでした') && p.includes('作成できませんでした'));
-});
-
-test('文字はすべて esc（回答・見出し・ホスト名に HTML を入れても要素にならない）', () => {
-  const html = buildPresentPdfHtml(input({ targetHost: '<script>x</script>', insights: ['"><svg onload=1>'] }));
-  assert.ok(!/<script/i.test(html.replace(/<style>[\s\S]*?<\/style>/, '')));
-  assert.ok(!html.includes('<img src=x'));
-  assert.ok(!html.includes('<b>福利厚生'));
-  assert.ok(!html.includes('<svg'));
-  assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'));
-  // 画像の src は data: だけ（外部 URL を読まない）
-  for (const m of html.matchAll(/src="([^"]*)"/g)) assert.match(m[1], /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/);
-});
-
-test('ヒアリングは 10 問すべてを要件・デザインに分けて出し、未回答はその旨', () => {
-  const p = buildPresentPdfPages(input())[1];
-  assert.ok(p.includes('応募'));
-  assert.equal((p.match(/未回答/g) ?? []).length, 9);
-  assert.ok(p.includes('AIによる要件整理'));
-  assert.ok(!buildPresentPdfPages(input({ brief: null }))[1].includes('AIによる要件整理'));
-});
-
-test('CSS は .ppdf-root の中だけに効く（アプリの他の画面へ漏らさない）', () => {
-  for (const rule of PRESENT_PDF_CSS.split('\n').filter((l) => l.includes('{'))) assert.ok(rule.startsWith('.ppdf-root'), rule);
-  assert.ok(PRESENT_PDF_CSS.includes('Noto Sans JP'));
-  assert.ok(!/var\(--/.test(PRESENT_PDF_CSS), 'raw token values (PDF does not use CSS variables)');
+test('ラベルは「案N　p / q」', () => {
+  assert.equal(presentPdfPageLabel(0, 1, 3), '案1　1 / 3');
+  assert.equal(presentPdfPageLabel(2, 4, 4), '案3　4 / 4');
 });
 
 test('ファイル名は OS で使えない文字を _ に、URL なしは「URLなし」', () => {
@@ -128,11 +140,35 @@ test('ファイル名は OS で使えない文字を _ に、URL なしは「URL
   assert.ok(PRESENT_PDF_ERROR_MESSAGE.includes('もう一度'));
 });
 
+test('buildPdfInput: 画面の After と同じ材料（afterPartsOf）・ready だけ ok・スクリーンショットは生のバイト', () => {
+  const run = { targetHost: 'example.com', createdAt: 5 };
+  const V = (index, o) => ({ index, status: 'ready', afterHtml: SITE_AFTER, ...o });
+  const input2 = buildPdfInput(run, [V(0), V(1, { status: 'failed', afterHtml: undefined })], { 0: PNG }, { beforeHtml: BEFORE, beforeImages: IMAGES, device: 'mobile' });
+  assert.deepEqual(input2.variants.map((v) => [v.index, v.ok, v.afterHtml, v.screenshot]), [[0, true, SITE_AFTER, PNG], [1, false, null, null]]);
+  assert.equal(input2.device, 'mobile');
+  assert.equal(input2.beforeHtml, BEFORE);
+  assert.equal(input2.beforeImages, IMAGES);
+  const page = read('src/features/present/live/LivePresentPage.tsx');
+  assert.match(page, /buildPdfInput\(run, variants, shots, afterPartsOf\(run, beforeHtml\)\)/, '画面の After と同じ afterPartsOf');
+});
+
+test('AC4 描画: script を動かさない（sandbox は allow-same-origin だけ）・CSP の meta を残す・data: 以外の画像は消す・外部へ読みに行かない', () => {
+  const render = read('src/features/present/live/pdf/presentPdfRender.ts');
+  assert.match(render, /setAttribute\('sandbox', 'allow-same-origin'\)/);
+  assert.equal((render.match(/setAttribute\('sandbox'/g) ?? []).length, 1, 'sandbox を付けるのは 1 か所');
+  assert.doesNotMatch(render, /'sandbox', '[^']*allow-scripts/);
+  assert.match(render, /cspMetaOf\(srcdoc\)/, 'frameSrcDoc の CSP meta を入れ直す');
+  assert.match(render, /new DOMParser\(\)\.parseFromString/);
+  assert.match(render, /useCORS: false, allowTaint: false/);
+  assert.doesNotMatch(render, /proxy:/);
+  assert.match(render, /frame\.remove\(\)/, '後片付け');
+  assert.match(render, /if \(!sources\.length\) throw/, '0 案は例外（画面が AC18 の文言）');
+  assert.doesNotMatch(render, /innerHTML/, 'アプリの DOM に After の HTML を入れない');
+});
+
 test('入口 index.ts は jspdf / html2canvas-pro を静的に読まず、連打は同じ処理を待つ', () => {
-  const idx = fs.readFileSync(path.join(root, 'src/features/present/live/pdf/index.ts'), 'utf8');
+  const idx = read('src/features/present/live/pdf/index.ts');
   assert.ok(!/from ['"](jspdf|html2canvas-pro)['"]/.test(idx));
   assert.ok(idx.includes("import('./presentPdfRender')"));
   assert.ok(/if \(inFlight\) return inFlight/.test(idx));
-  const render = fs.readFileSync(path.join(root, 'src/features/present/live/pdf/presentPdfRender.ts'), 'utf8');
-  assert.ok(/finally\s*\{\s*root\.remove\(\)/.test(render), 'offscreen root removed on failure');
 });

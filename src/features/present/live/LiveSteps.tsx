@@ -1,5 +1,5 @@
 import { Box, Button, ButtonBase, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, InputAdornment, Popover, Stack, TextField, Typography } from '@mui/material';
-import { ArrowRight, Check, ClipboardList, Download, ExternalLink, Globe, Maximize2, RefreshCw, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { ArrowRight, Check, ClipboardList, Download, ExternalLink, Globe, Maximize2, RefreshCw, Sparkles, Trash2, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { AiBadge, StatusPill, Surface } from '@/components/ui';
 import { ChipSelect } from '@/features/requirements/AnswerInput';
@@ -19,9 +19,6 @@ import {
 } from './presentLiveModel';
 
 const c = tokens.color;
-
-/** PDF の Before に使う画像（PdfStep）が使えないとき */
-export const LIVE_TEXT_BEFORE_SHOT_ERROR = 'PNG・JPEG・WebP の 4MB までの画像を選んでください。';
 
 /** エラー（種別のコードの日本語。AC13〜AC18）。0.59.1: お客様の前で金額を出さない（cap でも金額は添えない） */
 export function ErrorBanner({ code, message, children }: { code: PresentErrorCode; message?: string; children?: ReactNode }) {
@@ -465,26 +462,16 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
   );
 }
 
-/* ⑥ PDF → 削除（AC6・AC7・AC18） */
-export function PdfStep({ busy, pdfDone, pdfError, pdfErrorMessage, deleteError, canCall, beforeImageName, beforeImageError, onPickImage, onPdf, onDelete, onBack }: {
-  busy: boolean; pdfDone: boolean; pdfError: boolean; pdfErrorMessage: string; deleteError: ReactNode; canCall: boolean; beforeImageName: string | null; beforeImageError?: boolean;
-  onPickImage: (f: File | null) => void; onPdf: () => void; onDelete: () => void; onBack: () => void;
+/* ⑥ PDF → 削除（AC6・AC7・AC18）。2026-12-08: PDF は 3 案の After だけ（今のページのスクリーンショットを選ぶ欄はなくした） */
+export function PdfStep({ busy, pdfDone, pdfError, pdfErrorMessage, deleteError, canCall, onPdf, onDelete, onBack }: {
+  busy: boolean; pdfDone: boolean; pdfError: boolean; pdfErrorMessage: string; deleteError: ReactNode; canCall: boolean;
+  onPdf: () => void; onDelete: () => void; onBack: () => void;
 }) {
   const [confirmOpen, setConfirmOpen] = useState(false);
   // PDF ができたら削除の確認を開く（AC7。既定は削除）
   useEffect(() => { if (pdfDone) setConfirmOpen(true); }, [pdfDone]);
   return (
-    <SlideFrame eyebrow="PDF" title="提案をPDFにまとめる" lead="表紙・ヒアリング要約・今のページの気づき・3案・ビフォーアフター・AIチェック・次の一歩を1つのPDFにします。">
-      <Surface padding={{ xs: 2, md: 2.5 }} sx={{ maxWidth: 760 }}>
-        <Typography sx={{ fontWeight: 700, mb: 0.5 }}>今のページのスクリーンショット（任意）</Typography>
-        <Typography variant="body2" sx={{ color: c.muted, mb: 1.5 }}>PDFのBeforeに使います。この端末の中だけで使い、サーバーへは送りません。無ければ概要のカードになります。</Typography>
-        <Button component="label" variant="outlined" startIcon={<Upload size={16} />}>
-          画像を選ぶ
-          <input hidden type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => { onPickImage(e.target.files?.[0] ?? null); e.target.value = ''; }} />
-        </Button>
-        {beforeImageName && <Typography variant="body2" sx={{ mt: 1 }}>{beforeImageName}</Typography>}
-        {beforeImageError && <Typography variant="body2" role="alert" sx={{ mt: 1, color: c.dangerInk }}>{LIVE_TEXT_BEFORE_SHOT_ERROR}</Typography>}
-      </Surface>
+    <SlideFrame eyebrow="PDF" title="提案をPDFにまとめる" lead={LIVE_TEXT.pdfLead}>
       {pdfError && <Box sx={{ mt: 2, maxWidth: 760 }}><ErrorBanner code="pdf-failed" message={pdfErrorMessage}><Button variant="contained" onClick={onPdf} disabled={busy}>もう一度</Button></ErrorBanner></Box>}
       {deleteError && <Box sx={{ mt: 2, maxWidth: 760 }}>{deleteError}</Box>}
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ mt: 2.5 }} alignItems={{ sm: 'center' }}>

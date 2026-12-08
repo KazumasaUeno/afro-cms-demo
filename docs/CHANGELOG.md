@@ -1144,3 +1144,11 @@
 - 有料確認（12-07・12-08 の形 = アートディレクション OFF・STC 1.5.0・合成の題材 3 画面・¥350）: 入力に無い時刻・曜日・日付 0 件、連絡先以外の [ ] 0 件、375/1280 の横のはみ出し 0、低コントラストの文字 0（`prototypes/present-art-eval/quality.mjs`。[n=1]/画面）
 - 本番（2026-12-07 23:3x〜23:5x JST。ユーザーの GO「いまから」。main a40f858 = f946881 ＋ fix/present-quality d6b47fd の merge。0.60.0・0.61.0（art OFF）・0.62.0-quality を同時に出した。12-05 の「0.61.0 は 12-08 の後」は 12-07 ユーザーの判断で変更（品質修正が 0.61.0 の上にあるため）。feat/present-062-poc（StepA）は含まない）: merge 後の tree は fix/present-quality と同一。typecheck 0 件・test:unit 617 件中 616 pass / 1 fail（既存の presentSlides CRLF）/ 0 skip・web build ok・knowledge:check ok・デプロイの関門で test:functions 839/839・0 skip。functions 20 本すべて更新（presentRunTask `presentruntask-00008-qik`、前 `-00007-ciz`）。Hosting は 2 回出した: 1 回目のビルドは index.html が CRLF の作業ツリーで、CSP の sha256 がインラインの配色スクリプトと合わず、ブラウザで CSP エラー 1 件（配色の初期化だけが止まる）→ LF にしてビルドし直し、2 回目で console エラー 0。`/`・`/present`・`/login` 200、本番のバンドルはビルドと一致。デプロイ後の WARNING 以上のログ 0 件（14:30Z〜）。PRESENT_AI_MODE=on・TTL 48h・費用の params は変更なし。本番での AI 実行は未実施（12-08 リハーサル・本番デモで行う）。戻し: Hosting は `npx firebase hosting:clone afro-cms-4a6ff@8a714483ff0f89da afro-cms-4a6ff:live --project afro-cms-4a6ff`（Console のリリース履歴からでも可）・functions は f946881 の worktree から `npm run deploy:firebase -- --project afro-cms-4a6ff --only functions`
 - 再発防止: `.gitattributes` で index.html を `eol=lf` にした（Windows の autocrlf でも CSP の sha256 がずれない）
+
+## Unreleased — 2026-12-08（ライブ提案の PDF を 3 案の After だけに）
+
+- ライブ提案の「PDFをダウンロード」で作る PDF を、3 案のデザイン（After）だけにしました。表紙・ヒアリング要約・今のページの気づき・ビフォーアフター・AIチェック・次の一歩のページは入りません
+- PDF の After は画面と同じもの（今のサイトのロゴ・写真を入れたデザイン）です。画面で今までのスクリーンショットを出している案は、PDF もスクリーンショットです。作成できなかった案は入れません
+- 縦に長い案は縮めずに、A4 の複数のページに分けます（スマホ向けの案は A4 縦、パソコン向けの案は A4 横）。ページの境目は少し重ねて、文字の行が切れても読めるようにしました。各ページの左上に「案1　1 / 5」のような小さな表示が付きます
+- PDF の段の「今のページのスクリーンショット（任意）」の欄はなくしました（PDF に Before のページが無くなったため）
+- PDF を作るときも、デザイン案の中のプログラムは動かさず、外部への通信もしません（画面と同じ制限をかけたまま画像にしています）
