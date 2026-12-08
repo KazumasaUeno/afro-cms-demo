@@ -326,7 +326,7 @@ test('1208: STC-001@1.7.0 の文の sha256（意図して固定。文を変え�
     out.push(sp(index, a, extra, {}));
   }
   assert.equal(out.length, 18);
-  assert.equal(createHash('sha256').update(out.join('\u0000')).digest('hex'), 'ccd47e0f9addc6e20ad2935fe7b6ab4d194cc6feb5a7c8f02b38851bde3fc60b');
+  assert.equal(createHash('sha256').update(out.join('\u0000')).digest('hex'), '9837518f297f0026c57f570dea3815e6f90e2986a8644f719a20d9de7c4cdbc5');
 });
 
 test('1208: mock の brief（回答から作る見本）でも同じ（再現に使った経路）', () => {

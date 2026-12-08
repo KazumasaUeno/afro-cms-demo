@@ -613,7 +613,7 @@ export const STC_ANSWER_RESEMBLE_NOTE_NEW =
  */
 export const STC_MOOD_ANSWER_EN: Readonly<Record<PresentPersona, string>> = Object.freeze({
   dynamic: 'Mood: energetic and dynamic. Strong color blocks and diagonal compositions.',
-  storybook: 'Mood: warm, playful, hand-made picture-book feel. Friendly illustrations and a cozy rhythm.',
+  storybook: 'Mood: warm, playful, hand-made picture-book feel. Soft hand-drawn accents and a cozy rhythm (photos or illustrations follow the Imagery line).',
   natural: 'Mood: fresh, airy and organic. Generous whitespace and calm, natural accents.',
   luxe: 'Mood: refined and high-end. Restrained accents, generous spacing and fine lines.',
 });
