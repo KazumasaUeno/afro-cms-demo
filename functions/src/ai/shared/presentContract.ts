@@ -375,7 +375,7 @@ export const PRESENT_QUESTIONS: PresentQuestion[] = [
 
 export type PresentRunKind = 'renewal' | 'new';
 /** run の kind（無い・知らない値は renewal＝0.63.0 より前の run と同じ） */
-export const presentRunKind = (run: { kind?: unknown } | null | undefined): PresentRunKind => (run?.kind === 'new' ? 'new' : 'renewal');
+export const presentRunKind = (run: object | null | undefined): PresentRunKind => ((run as { kind?: unknown } | null | undefined)?.kind === 'new' ? 'new' : 'renewal');
 
 /**
  * 新設のヒアリング（AC7）。質問 ID・順番・選択の数は同じ。r2 の文言と選択肢・d2 の文言と選択肢の文言だけ違う

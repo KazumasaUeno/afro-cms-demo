@@ -20,7 +20,9 @@ import {
   isPresentArtDirection,
   isPresentBeforeImages,
   isPresentSiteStyle,
+  isPresentSiteType,
   isPresentTaskPayload,
+  presentRunKind,
   presentAnalyzeTaskKey,
   presentBlobPath,
   presentBriefTaskKey,
@@ -42,6 +44,7 @@ import {
   type PresentOutline,
   type PresentPersona,
   type PresentRunState,
+  type PresentSiteType,
   type PresentTaskPayload,
   type PresentVariantDoc,
   type PresentVariantIndex,
@@ -245,10 +248,21 @@ export function outlineText(o: PresentOutline | null): string {
   return [o.title, ...o.headings, ...o.nav, o.body].filter(Boolean).join('\n').slice(0, PRESENT_TEXT_LIMITS.stitchOutlineChars);
 }
 
-/** Claude チェックの「入力にあった文字」（outline・回答の自由記述・brief。数字・連絡先の照合用） */
-function knownText(o: PresentOutline | null, answers: PresentAnswers | null, brief: PresentBrief): string {
+/**
+ * Claude チェックの「入力にあった文字」（outline・回答の自由記述・brief。数字・連絡先の照合用）。
+ * 0.63.0: 新設は outline が無いので、追加情報（newSite.info・redact 済み）を根拠に含める（AC8・Re-review 1 条件 4）
+ */
+export function knownText(o: PresentOutline | null, answers: PresentAnswers | null, brief: PresentBrief, newSiteInfo: string | null = null): string {
   const a = answers ? Object.values(answers).map((x) => x.text ?? '').filter(Boolean) : [];
-  return [outlineText(o), ...a, brief.summary, ...brief.mustKeep, ...brief.sections].join('\n');
+  return [outlineText(o), ...(newSiteInfo ? [newSiteInfo] : []), ...a, brief.summary, ...brief.mustKeep, ...brief.sections].join('\n');
+}
+
+/** 0.63.0: 新設の run の newSite（kind が new で形が合うものだけ。種類と追加情報だけ取り出す）。リニューアル・形が違えば null */
+export function newSiteOf(run: RunData): { siteType: PresentSiteType; info: string } | null {
+  if (presentRunKind(run) !== 'new') return null;
+  const ns = run.newSite as { siteType?: unknown; info?: unknown } | null | undefined;
+  if (!ns || !isPresentSiteType(ns.siteType) || typeof ns.info !== 'string') return null;
+  return { siteType: ns.siteType, info: ns.info };
 }
 
 async function safeClaude<T>(call: ClaudeCall, fn: () => Promise<ClaudeResult<T>>): Promise<ClaudeResult<T>> {
@@ -375,7 +389,9 @@ async function runBrief(p: Extract<PresentTaskPayload, { kind: 'brief' }>, taskK
     return;
   }
   const outline = (claimed.outline ?? null) as PresentOutline | null;
-  const r = await callClaude(deps, rt, p.runId, taskKey, 'brief', () => rt.claude.brief({ outline, answers }));
+  // 0.63.0: 新設は newSite（種類と redact 済みの追加情報）を渡す。リニューアルは今まで通り（キーを足さない）
+  const ns = newSiteOf(claimed);
+  const r = await callClaude(deps, rt, p.runId, taskKey, 'brief', () => rt.claude.brief(ns ? { outline, answers, newSite: ns } : { outline, answers }));
   if (!r.ok) {
     if (!r.drop) await fail(r.code);
     return;
@@ -431,6 +447,8 @@ const ART_TEXT_FIELDS = ['typography', 'colorUse', 'imagery', 'sectionRhythm'] a
 
 /** run から PresentArtSite（hex・URL・画像・outline の本文を持たない。AC-7）。形が違う値は無い扱い */
 export function presentArtSiteOf(run: RunData): PresentArtSite {
+  // 0.63.0 新設: 今のサイトは無い（空＝artSiteIsEmpty。案1 を keep-current にしない）
+  if (presentRunKind(run) === 'new') return { fontKind: null, hasSiteColors: false, headings: [], images: null };
   const style = isPresentSiteStyle(run.siteStyle) ? run.siteStyle : null;
   const outline = (run.outline ?? null) as PresentOutline | null;
   const headings = Array.isArray(outline?.headings) ? outline.headings.filter((h): h is string => typeof h === 'string') : [];
@@ -630,6 +648,7 @@ async function runVariant(p: Extract<PresentTaskPayload, { kind: 'variant' }>, t
   const beforeImages = isPresentBeforeImages(claimed.beforeImages) ? claimed.beforeImages : null;
 
   const dir = isPresentArtDirection(claimed.artDirection) ? claimed.artDirection : null;
+  const newSite = newSiteOf(claimed);
   const art: PresentArtVariant | null = artEnabled(deps) ? dir?.variants[p.index] ?? null : null;
 
   // Stitch（呼ぶたびに先に 1 単位を予約。上限なら呼ばない）
@@ -645,6 +664,8 @@ async function runVariant(p: Extract<PresentTaskPayload, { kind: 'variant' }>, t
       currentSections: Array.isArray(outline?.headings) ? outline.headings : [],
       // 0.61.0: 保存済みのディレクション（形が違えば null）。フラグ false なら保存済みでも使わない（r1 H3・AC-9）
       art,
+      // 0.63.0: 新設だけ（種類だけ。追加情報の原文は Stitch へ送らない）。リニューアルはキーを足さない
+      ...(newSite ? { newSite: { siteType: newSite.siteType } } : {}),
     }, {
       reserveUnit: async (call) => {
         const r = await reserveFor(deps, p.runId, taskKey, `stitch-${call}`, rt.pricing.stitchJpyPerCall(), rt.pricing.stitchUnitsPerCall());
@@ -703,7 +724,7 @@ async function runVariant(p: Extract<PresentTaskPayload, { kind: 'variant' }>, t
   // Claude チェック（失敗しても案は ready のまま見せる。AC4）
   const visible = screen.visibleText.slice(0, PRESENT_TEXT_LIMITS.checkVisibleChars);
   const answers = (claimed.answers ?? null) as PresentAnswers | null;
-  const c = await callClaude(deps, rt, p.runId, taskKey, 'check', () => rt.claude.check({ brief, visibleText: visible, knownText: knownText(outline, answers, brief) }));
+  const c = await callClaude(deps, rt, p.runId, taskKey, 'check', () => rt.claude.check({ brief, visibleText: visible, knownText: knownText(outline, answers, brief, newSite?.info ?? null) }));
   if (!c.ok && c.drop) return;
   const done = await writeVariant(db, p, token, () => ({
     status: 'ready', execToken: null, leaseUntil: null,

@@ -11,9 +11,12 @@ import { resolveCaller, type AuthLike } from '../ai/authz';
 import { errorCodeOf, type AiLogger } from '../ai/log';
 import {
   PRESENT_BEFORE_PART_ID, PRESENT_CAPS, PRESENT_COLLECTIONS, PRESENT_LEASE_MS, PRESENT_RECENT_LIMIT, PRESENT_SIZE_LIMITS, PRESENT_SWEEP_LIMIT, PRESENT_TTL_FIELD,
-  isPresentErrorCode, isPresentSiteStyle, isRetryPresentStageInput, isRunIdInput, isStartPresentRunInput, presentHourKey, presentMonthKey, presentUsagePath, validateAnswers,
-  type PresentErrorCode, type PresentVariantIndex, type RetryPresentStageOutput, type StartPresentRunOutput, type SubmitPresentHearingOutput,
+  isPresentErrorCode, isPresentSiteStyle, isRetryPresentStageInput, isRunIdInput, isStartPresentRunInput, presentHourKey, presentMonthKey, presentReferenceUrl,
+  presentRunKind, presentUsagePath, validateAnswers, validateNewSiteInput,
+  type PresentErrorCode, type PresentNewSiteDoc, type PresentNewSiteInput, type PresentSiteStyle, type PresentVariantIndex, type RetryPresentStageOutput,
+  type StartPresentRunOutput, type SubmitPresentHearingOutput,
 } from '../ai/shared/presentContract';
+import { redactText } from '../ai/shared/redact';
 import type { PresentLedger } from './cost';
 import type { PresentConfig } from './flags';
 import type { PresentTaskQueue, SiteFetcher } from './ports';
@@ -104,9 +107,48 @@ async function sweep(deps: PresentCallableDeps, uid: string): Promise<void> {
   }
 }
 
+/**
+ * 0.63.0 新設: 参考サイトを並行に取る（images:false＝HTML ＋ CSS だけ）。使うのは「読めたか」と色・書体の種類（siteStyle）だけ。
+ * 参考サイトの文章・見出し・画像・ホストの中身は保存しない（host と origin+pathname だけ）。1 件も読めなければ refs-unreachable。
+ * siteStyle = 最初に primary を持つ参考の siteStyle（無ければ null・styleFound=false）。ログは件数だけ（URL・本文を出さない）
+ */
+async function fetchReferences(deps: PresentCallableDeps, mode: 'mock' | 'on', runId: string, input: PresentNewSiteInput): Promise<{ newSite: PresentNewSiteDoc; siteStyle: PresentSiteStyle | null }> {
+  const site = deps.site(mode);
+  const results = await Promise.all(input.references.map(async (href) => {
+    try {
+      return await site.snapshot(href, { images: false });
+    } catch {
+      // SiteFetcher は投げない約束。投げても 1 件の失敗として数える
+      return { ok: false as const, code: 'url-unreachable' as const, elapsedMs: 0 };
+    }
+  }));
+  const okCount = results.filter((r) => r.ok).length;
+  let siteStyle: PresentSiteStyle | null = null;
+  for (const r of results) {
+    if (r.ok && isPresentSiteStyle(r.snapshot.siteStyle) && r.snapshot.siteStyle.primary) {
+      siteStyle = r.snapshot.siteStyle;
+      break;
+    }
+  }
+  deps.log.info('present.refs', { event: 'present.refs', runId, refs: results.length, ok: okCount, styleFound: siteStyle !== null });
+  if (okCount === 0) throw presentError('refs-unreachable');
+  const references = input.references.map((href, i) => {
+    const ref = presentReferenceUrl(href);
+    return { host: ref?.host ?? '', url: ref?.url ?? '', ok: results[i].ok && ref !== null };
+  });
+  return { newSite: { siteType: input.siteType, info: redactText(input.info), references, styleFound: siteStyle !== null }, siteStyle };
+}
+
 export function handleStartPresentRun(req: { auth?: AuthLike | null; data: unknown }, deps: PresentCallableDeps): Promise<StartPresentRunOutput> {
   return guarded(deps, 'start', async () => {
     const { cfg, uid, input } = await presentGate(req, deps, 'start', isStartPresentRunInput);
+    // 0.63.0 新設: 中身の検査（画面と同じ validateNewSiteInput。正規化した値を使う）
+    let newSiteInput: PresentNewSiteInput | null = null;
+    if (input.newSite !== undefined) {
+      const v = validateNewSiteInput(input.newSite);
+      if (!v.ok) throw presentError('bad-request');
+      newSiteInput = v.value;
+    }
     const { db, now, log } = deps;
     const runId = presentRunIdFor(uid, input.requestId);
     const ref = runRef(db, runId);
@@ -124,6 +166,8 @@ export function handleStartPresentRun(req: { auth?: AuthLike | null; data: unkno
       tx.set(usageRef, { startsByUidHour: { [hourKey]: FieldValue.increment(1) } }, { merge: true });
     });
     let snap = null;
+    // 0.63.0 新設: 参考の取得も開始 1 回（回数制限は上で数えた。AI 費用なし）
+    const fresh = newSiteInput ? await fetchReferences(deps, cfg.mode, runId, newSiteInput) : null;
     if (input.url !== null) {
       const r = await deps.site(cfg.mode).snapshot(input.url);
       // 0.59.0: siteStyle は状態だけを出す（色の値は出さない）。siteStyle = 型ガードの結果（ok / no-primary / none）、
@@ -141,7 +185,14 @@ export function handleStartPresentRun(req: { auth?: AuthLike | null; data: unkno
       if (runSnap.exists) return false;
       // state は作った時点で hearing（サイト取得は開始の中で同期に済んでいる。契約 fetched|hearing のうち hearing だけを書く＝画面の mock と同じ。
       // submit は古い文書のため fetched も受け付ける）
-      const run = {
+      // 0.63.0 新設: outline・Before・気づきは無し（insights は空で ok＝analyze を積まない）。kind・newSite を足す。リニューアルの文書の形は変えない
+      const run = fresh ? {
+        by: uid, requestId: input.requestId, createdAt: t, expireAt, state: 'hearing', stage: 'analyze', gen: 0, errorCode: null,
+        targetHost: null, outline: null, insights: [], insightsStatus: 'ok',
+        answers: null, brief: null, spentJpy: 0, reservedJpy: 0, execToken: null, leaseUntil: null,
+        analyzeGen: 0, analyzeToken: null, analyzeLeaseUntil: null,
+        beforeImages: null, siteStyle: fresh.siteStyle, kind: 'new', newSite: fresh.newSite,
+      } : {
         by: uid, requestId: input.requestId, createdAt: t, expireAt, state: 'hearing', stage: 'analyze', gen: 0, errorCode: null,
         targetHost: snap?.finalHost ?? null, outline: snap?.outline ?? null, insights: snap ? null : [], insightsStatus: snap ? 'pending' : 'ok',
         answers: null, brief: null, spentJpy: 0, reservedJpy: 0, execToken: null, leaseUntil: null,
@@ -172,7 +223,7 @@ export function handleStartPresentRun(req: { auth?: AuthLike | null; data: unkno
         await ref.update({ insightsStatus: 'failed', analyzeLeaseUntil: null });
       }
     }
-    log.info('present.start', { event: 'present.start', runId, uid, mode: cfg.mode, url: input.url !== null, durationMs: now() - t0 });
+    log.info('present.start', { event: 'present.start', runId, uid, mode: cfg.mode, url: input.url !== null, ...(fresh ? { kind: 'new' } : {}), durationMs: now() - t0 });
     return { runId, state: 'hearing', created: true };
   });
 }
@@ -183,14 +234,15 @@ const isSubmitInput = (v: unknown): v is { runId: string; answers: unknown } =>
 export function handleSubmitPresentHearing(req: { auth?: AuthLike | null; data: unknown }, deps: PresentCallableDeps): Promise<SubmitPresentHearingOutput> {
   return guarded(deps, 'submit', async () => {
     const { uid, input } = await presentGate(req, deps, 'submit', isSubmitInput);
-    const v = validateAnswers(input.answers);
-    if (!v.ok) throw presentError('bad-answers');
     const { db, now, log } = deps;
     const ref = runRef(db, input.runId);
     const out = await db.runTransaction(async (tx) => {
       const run = (await tx.get(ref)).data() as RunData | undefined;
       if (!run || run.by !== uid) throw presentError('not-found');
       if (run.state === 'deleting') throw presentError('deleting');
+      // 0.63.0: run の kind の設問で検査する（run を読んでから。新設は r2 の選択肢が違う）
+      const v = validateAnswers(input.answers, presentRunKind(run));
+      if (!v.ok) throw presentError('bad-answers');
       if (run.state !== 'fetched' && run.state !== 'hearing') {
         // 二重送信（同じ回答）は同じ gen を返す。違う回答は古い画面
         if (JSON.stringify(run.answers) === JSON.stringify(v.answers)) return { gen: num(run.gen), fresh: false, requestId: String(run.requestId) };

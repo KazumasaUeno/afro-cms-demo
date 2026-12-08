@@ -21,6 +21,7 @@ import type {
   PresentSiteStyle,
   PresentTaskPayload,
   PresentVariantIndex,
+  PresentSiteType,
 } from '../ai/shared/presentContract';
 import type { SiteStyleStatus } from './siteStyle';
 import type { TailwindConfigData } from './afterHtml';
@@ -99,11 +100,17 @@ export interface PresentArtInput {
   maxInputChars: number;
 }
 
+/** 0.63.0: 新設の brief の入力（run.newSite の種類と redact 済みの追加情報だけ。参考サイトの情報は持たない） */
+export interface PresentNewSiteBriefInput {
+  siteType: PresentSiteType;
+  info: string;
+}
+
 export interface ClaudeAdapter {
   /** 今のページの気づき（3〜5 件） */
   analyze(input: { outline: PresentOutline }): Promise<ClaudeResult<string[]>>;
   /** ヒアリング回答（検査済み）と outline から要件整理 */
-  brief(input: { outline: PresentOutline | null; answers: PresentAnswers }): Promise<ClaudeResult<PresentBrief>>;
+  brief(input: { outline: PresentOutline | null; answers: PresentAnswers; newSite?: PresentNewSiteBriefInput | null }): Promise<ClaudeResult<PresentBrief>>;
   /** 1 案の見える文字（≤ PRESENT_TEXT_LIMITS.checkVisibleChars）を brief と照らす */
   check(input: { brief: PresentBrief; visibleText: string; knownText: string }): Promise<ClaudeResult<PresentCheck>>;
   /** 予約の最悪値（円）を出すための上限（入力文字・出力トークン）。cost.ts が pricing.json で円にする */
@@ -134,6 +141,8 @@ export interface StitchInput {
   currentSections?: string[];
   /** 0.61.0: この案のアートディレクション（STC-001@1.4.0 の Art direction 節）。無い・null なら 1.3.0 と同じ指示文 */
   art?: PresentArtVariant | null;
+  /** 0.63.0: 新設の run だけ（サイトの種類だけ。追加情報の原文は持たない）。無い・null＝リニューアルの指示文。siteStyle は参考サイトの色・書体の種類 */
+  newSite?: { siteType: PresentSiteType } | null;
 }
 
 export interface StitchScreen {
