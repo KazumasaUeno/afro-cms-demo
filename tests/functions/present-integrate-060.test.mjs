@@ -16,7 +16,7 @@ const { handleStartPresentRun, handleSubmitPresentHearing } = freq('./lib/presen
 const { handlePresentTask, mockPricing } = freq('./lib/present/task.js');
 const { createMockClaude, createMockSiteFetcher, createMockStitch } = freq('./lib/present/mock.js');
 const { createFirestoreLedger } = freq('./lib/present/cost.js');
-const { buildStitchPrompt, STC_MOOD_EN, STC_VARIANT_MOOD_EN } = freq('./lib/present/prompts.js');
+const { buildStitchPrompt, STC_MOOD_EN, STC_VARIANT_MOOD_EN, STC_VARIANT_TONE_EN } = freq('./lib/present/prompts.js');
 const { presentMonthKey, choosePresentPersona } = freq('./lib/ai/shared/presentContract.js');
 const { parsePresentConfig } = freq('./lib/present/flags.js');
 
@@ -61,9 +61,14 @@ test('0.60.0 統合: あたたかい保育園の brief → 案3 の指示文は 
   assert.equal(prompts.size, 3, 'Stitch は 3 案');
   assert.ok(prompts.get(2).includes(STC_MOOD_EN.storybook), '案3 の指示文は storybook の Mood');
   for (const k of ['natural', 'dynamic', 'luxe']) assert.ok(!prompts.get(2).includes(STC_MOOD_EN[k]), `案3 に ${k} の Mood は無い`);
-  // 1208 U4（STC-001@1.6.0。2026-12-08 ユーザー決定）: 案1・案2 は固定の Mood 行（性格の行ではない）。フラグ off の 0.60.0 の文は present-ai.test.mjs の sha256 が縛る
+  // 1208 U4（STC-001@1.6.0）: 案1・案2 は固定の Mood 行（性格の行ではない）。
+  // 1208 回答の反映（STC-001@1.7.0。回答がある run）: 案1・案2 の固定の Mood は明るさだけの Tone 行に替わる（1.6.0 の文は present-answers.test.mjs の sha256 が縛る）
   for (const i of [0, 1]) {
-    assert.equal(prompts.get(i).split('\n').filter((l) => l.startsWith('Mood:')).join(), STC_VARIANT_MOOD_EN[i === 0 ? 'resemble' : 'middle'], `案${i + 1} は固定の Mood 行`);
+    const role = i === 0 ? 'resemble' : 'middle';
+    assert.equal(prompts.get(i).split('\n').filter((l) => l.startsWith('Mood:')).join(), '', `案${i + 1} に Mood 行は無い（1.7.0）`);
+    assert.ok(prompts.get(i).split('\n').includes(STC_VARIANT_TONE_EN[role]), `案${i + 1} は Tone 行`);
+    assert.ok(prompts.get(i).includes('Client hearing directives'), `案${i + 1} に回答の指示の節（task.ts → StitchInput.answers の配線）`);
+    assert.ok(!prompts.get(i).includes(STC_VARIANT_MOOD_EN[role]), `案${i + 1} に 1.6.0 の固定の Mood は無い`);
     for (const k of Object.keys(STC_MOOD_EN)) assert.ok(!prompts.get(i).includes(STC_MOOD_EN[k]), `案${i + 1} に性格の Mood は無い`);
   }
 
