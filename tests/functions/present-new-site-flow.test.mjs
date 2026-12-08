@@ -74,7 +74,7 @@ async function world(byHost = {}) {
 }
 const code = (c) => (e) => { assert.equal(e.details?.code, c, `got ${e.details?.code}`); return true; };
 const run = async (id) => (await db.doc(`presentRuns/${id}`).get()).data();
-const newSite = (o = {}) => ({ siteType: 'recruit', references: ['https://a.example/jobs?x=1#f', 'https://user:pw@b.example/top', 'https://c.example/'], info: INFO, ...o });
+const newSite = (o = {}) => ({ siteType: 'recruit', references: ['https://a.example/jobs?x=1#f', 'https://b.example/top', 'https://c.example/'], info: INFO, ...o });
 
 test('0.63.0 start(newSite): 2/3 件読めれば進む・siteStyle は最初に primary を持つ参考・images:false・analyze を積まない・info は redact 後・参考の文字は保存しない・ログは件数だけ', async () => {
   const w = await world({ 'a.example': { siteStyle: STYLE_A }, 'c.example': { siteStyle: STYLE_B } });
@@ -124,6 +124,9 @@ test('0.63.0 start: newSite の中身が違えば bad-request（取得しない�
   const w = await world({ 'a.example': { siteStyle: STYLE_B } });
   await assert.rejects(w.start({ newSite: newSite({ info: '短い' }) }), code('bad-request'));
   await assert.rejects(w.start({ newSite: newSite({ references: ['javascript:alert(1)'] }) }), code('bad-request'));
+  // 認証情報・ポート指定は取得の前に拒否（SEC L-3）
+  await assert.rejects(w.start({ newSite: newSite({ references: ['https://user:pw@b.example/top'] }) }), code('bad-request'));
+  await assert.rejects(w.start({ newSite: newSite({ references: ['https://b.example:8443/'] }) }), code('bad-request'));
   await assert.rejects(w.start({ url: 'https://a.example/', newSite: newSite() }), code('bad-request'));
   await assert.rejects(w.start({ url: 'https://a.example/', extra: 1 }), code('bad-request'));
   assert.equal(w.calls.length, 0);
