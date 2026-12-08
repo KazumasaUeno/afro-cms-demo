@@ -50,9 +50,14 @@ export interface SiteSnapshot {
 
 export type SiteSnapshotResult = { ok: true; snapshot: SiteSnapshot } | { ok: false; code: Extract<PresentErrorCode, `url-${string}`>; elapsedMs: number };
 
+/** 0.63.0: snapshot の任意の指定（images: false = 画像を取らない。既定 true） */
+export interface SiteSnapshotOptions {
+  images?: boolean;
+}
+
 export interface SiteFetcher {
   /** URL を取得して Before と outline を作る。全体の締め切りは PRESENT_TIMEOUTS.siteFetchMs（ページ + CSS ≤cssFiles（別ホスト・@import 1 段を含む）+ 画像を並行。Before は外部を読まない自己完結の HTML） */
-  snapshot(url: string): Promise<SiteSnapshotResult>;
+  snapshot(url: string, opts?: SiteSnapshotOptions): Promise<SiteSnapshotResult>;
 }
 
 // ---------------------------------------------------------------------------

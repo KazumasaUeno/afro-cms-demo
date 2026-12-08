@@ -22,7 +22,7 @@ import { siteErrorCode } from '../ai/site/checks';
 import { extractHtml } from '../ai/site/extract';
 import { fetchFollow, type FetchDeps } from '../ai/site/fetch';
 import { systemResolver } from '../ai/site/lookup';
-import type { SiteFetcher, SiteSnapshotResult } from './ports';
+import type { SiteFetcher, SiteSnapshotOptions, SiteSnapshotResult } from './ports';
 import {
   BEFORE_IMAGE_LIMITS, LOGO_RE, beforeImageCandidates, cleanCss, cssImportUrls, inlineBeforeImages, sanitizeBeforeHtml, styleImportUrls, stylesheetHrefs,
   type BeforeImageCandidate,
@@ -150,8 +150,11 @@ function outlineOf(html: string, base: URL): PresentOutline {
   return { title: e.title, headings: e.headings.map((h) => h.text), nav: e.navLinks, body: e.text };
 }
 
-/** URL を取得して Before（自己完結の安全化 + CSP meta）と outline を作る（例外を投げない） */
-export async function snapshotSite(rawUrl: string, deps: SiteSnapshotDeps): Promise<SiteSnapshotResult> {
+/**
+ * URL を取得して Before（自己完結の安全化 + CSP meta）と outline を作る（例外を投げない）。
+ * 0.63.0: opts.images=false なら画像を取りに行かない（HTML ＋ CSS だけ。新設の参考サイトは色と書体の種類しか使わない）。既定 true（今まで通り）
+ */
+export async function snapshotSite(rawUrl: string, deps: SiteSnapshotDeps, opts: SiteSnapshotOptions = {}): Promise<SiteSnapshotResult> {
   const now = deps.now ?? Date.now;
   const t0 = now();
   const totalMs = deps.deadlineMs ?? PRESENT_TIMEOUTS.siteFetchMs;
@@ -253,7 +256,7 @@ export async function snapshotSite(rawUrl: string, deps: SiteSnapshotDeps): Prom
   const safe = sanitizeBeforeHtml(html, { baseUrl: finalUrl, stylesheets: usedSheets, imports: usedStyleImports, selfContained: true });
 
   // ---- 画像を data: に埋め込む（並行・優先の順に最大 maxImages 枚・残り時間まで。別ホストも可、毎回 fetchFollow の検査を通る） ----
-  const candidates: BeforeImageCandidate[] = beforeImageCandidates(safe).slice(0, BEFORE_IMAGE_LIMITS.maxImages);
+  const candidates: BeforeImageCandidate[] = opts.images === false ? [] : beforeImageCandidates(safe).slice(0, BEFORE_IMAGE_LIMITS.maxImages);
   const codecs: ImageCodecs = { rasterize: deps.rasterizeSvg ?? rasterizeSvg, shrink: deps.shrinkImage ?? shrinkImage };
   const images = new Map<string, InlineImage>();
   if (candidates.length > 0 && remaining() >= MIN_REMAINING_MS) {
@@ -315,5 +318,5 @@ export async function snapshotSite(rawUrl: string, deps: SiteSnapshotDeps): Prom
 /** 本番の SiteFetcher（名前解決は systemResolver。route は渡さない） */
 export function createSiteFetcher(deps: Partial<SiteSnapshotDeps> = {}): SiteFetcher {
   const d: SiteSnapshotDeps = { resolve: systemResolver, ...deps };
-  return { snapshot: (url: string) => snapshotSite(url, d) };
+  return { snapshot: (url: string, opts?: SiteSnapshotOptions) => snapshotSite(url, d, opts) };
 }
