@@ -7,18 +7,27 @@
  */
 import {
   PRESENT_AFTER_CSP,
-  PRESENT_QUESTIONS,
+  PRESENT_NEW_SITE_LIMITS,
   PRESENT_RECENT_LIMIT,
+  PRESENT_SITE_TYPE_LABELS,
   PRESENT_VARIANT_INDEXES,
   isPresentCapError,
   isPresentErrorCode,
+  isPresentSiteType,
   presentErrorMessage,
+  presentQuestionsFor,
+  presentRunKind,
   sniffImageMime,
   validateAnswers,
+  validateNewSiteInput,
   type PresentAnswers,
   type PresentCostView,
   type PresentErrorCode,
+  type PresentNewSiteDoc,
+  type PresentNewSiteReference,
   type PresentQuestion,
+  type PresentRunKind,
+  type PresentSiteType,
   type PresentRetryTarget,
   type PresentRunDoc,
   type PresentRunState,
@@ -36,7 +45,8 @@ export type LiveStep = (typeof LIVE_STEPS)[number];
 
 export const LIVE_STEP_LABEL: Record<LiveStep, string> = {
   intro: 'はじめに',
-  url: '今のページ',
+  // 0.63.0: ①はリニューアル（今のページ）と新設（参考サイト）の両方
+  url: 'サイトの入力',
   hearing: 'ヒアリング',
   generating: 'AIが作成中',
   beforeAfter: 'ビフォーアフター',
@@ -258,7 +268,8 @@ export function newRequestId(rand: (n: number) => Uint8Array): string {
 // ヒアリング（§6・AC2）。チップは label で表示し、id で持つ
 // ---------------------------------------------------------------------------
 
-export const questionsOf = (group: PresentQuestion['group']): PresentQuestion[] => PRESENT_QUESTIONS.filter((q) => q.group === group);
+/** 0.63.0: kind の設問（新設は r2・d2 の文言と選択肢が違う。契約の presentQuestionsFor） */
+export const questionsOf = (group: PresentQuestion['group'], kind: PresentRunKind = 'renewal'): PresentQuestion[] => presentQuestionsFor(kind).filter((q) => q.group === group);
 
 /** チップの選択（ChipSelect は label の配列を返す → id へ。multi は maxSelect を超えたら変えない） */
 export function setChoices(answers: PresentAnswers, q: PresentQuestion, labels: string[]): PresentAnswers {
@@ -277,14 +288,14 @@ export const choiceLabels = (answers: PresentAnswers, q: PresentQuestion): strin
   (answers[q.id]?.choices ?? []).map((id) => q.options.find((o) => o.id === id)?.label ?? '').filter(Boolean);
 
 /** 送ってよいか（契約の validateAnswers と同じ判定。通れば正規化した回答） */
-export function hearingReady(answers: PresentAnswers): PresentAnswers | null {
-  const r = validateAnswers(answers);
+export function hearingReady(answers: PresentAnswers, kind: PresentRunKind = 'renewal'): PresentAnswers | null {
+  const r = validateAnswers(answers, kind);
   return r.ok ? r.answers : null;
 }
 
 /** まだ答えていない必須の問いの数（ボタンの横に出す） */
-export const missingRequired = (answers: PresentAnswers): number =>
-  PRESENT_QUESTIONS.filter((q) => q.required && !(answers[q.id]?.choices.length)).length;
+export const missingRequired = (answers: PresentAnswers, kind: PresentRunKind = 'renewal'): number =>
+  presentQuestionsFor(kind).filter((q) => q.required && !(answers[q.id]?.choices.length)).length;
 
 // ---------------------------------------------------------------------------
 // 進み具合（AC3: 要件整理 / 案1 / 案2 / 案3 / AIチェック）
@@ -414,7 +425,8 @@ export function imageBlob(bytes: Uint8Array | null | undefined): Blob | null {
 
 /**
  * 「ページを開く」の行き先。http(s) の URL だけ（javascript: 等は null）。
- * サーバーは host だけを保存する（targetHost。完全な URL は契約に無い）ので、この画面で入力した URL を使う（開き直した run では出さない）
+ * リニューアルの run はサーバーが host だけを保存する（targetHost。完全な URL は契約に無い）ので、この画面で入力した URL を使う（開き直した run では出さない）。
+ * 0.63.0: 新設の run は参考サイトの origin+pathname も保存する（newSite.references[].url。referenceLink が同じ検査を通す）
  */
 export function openPageUrl(raw: string | null | undefined): string | null {
   if (!raw) return null;
@@ -440,13 +452,16 @@ export function pendingShots(variants: PresentVariantDoc[], shots: Partial<Recor
 export const PDF_SHOT_WAIT_MS = 10_000;
 
 export function buildPdfInput(
-  run: Pick<PresentRunDoc, 'targetHost' | 'createdAt'>,
+  run: Pick<PresentRunDoc, 'targetHost' | 'createdAt' | 'kind' | 'newSite'>,
   variants: PresentVariantDoc[],
   shots: Partial<Record<PresentVariantIndex, Uint8Array | null>>,
   /** 画面の After と同じ材料（LiveSteps の afterPartsOf） */
   after: { beforeHtml: string | null; beforeImages: unknown; device: 'mobile' | 'desktop' },
 ): PresentPdfInput {
+  // 0.63.0: 新設はファイル名を「新設-{種類}」にする（リニューアルの入力は今までと同じ形）
+  const ns = presentRunKind(run) === 'new' ? { kind: 'new' as const, siteType: newSiteOf(run.newSite)?.siteType ?? null } : {};
   return {
+    ...ns,
     targetHost: run.targetHost, createdAt: run.createdAt, device: after.device, beforeHtml: after.beforeHtml, beforeImages: after.beforeImages,
     variants: variants.map((v) => ({ index: v.index, ok: v.status === 'ready', afterHtml: v.afterHtml ?? null, screenshot: shots[v.index] ?? null })),
   };
@@ -466,6 +481,90 @@ const URL_ERROR_OVERRIDES: Partial<Record<PresentErrorCode, string>> = {
   'url-too-large': 'ページが大きすぎるため読み込めませんでした。別のページのURLを入力してください',
 };
 export const liveErrorMessage = (code: PresentErrorCode): string => URL_ERROR_OVERRIDES[code] ?? presentErrorMessage(code);
+
+// ---------------------------------------------------------------------------
+// 0.63.0 新設サイト（PLAN_0.63.0_NEW_SITE §4.4・AC1〜AC4・AC6・AC9・AC10）
+// ---------------------------------------------------------------------------
+
+/** ①の最初の選択（AC1） */
+export type StartKind = PresentRunKind;
+export const START_KIND_TEXT: Record<StartKind, { title: string; sub: string; lead: string }> = {
+  renewal: { title: 'リニューアル', sub: '今のサイトがある', lead: '今のページのURLから始めます' },
+  new: { title: '新設', sub: 'サイトがまだない', lead: 'サイトの種類・参考サイト・追加情報から始めます' },
+};
+
+type NewSiteReason = Extract<ReturnType<typeof validateNewSiteInput>, { ok: false }>['reason'];
+/** 新設の入力の検査（契約の validateNewSiteInput の reason）の日本語 */
+export const NEW_SITE_ERROR_TEXT: Record<NewSiteReason, string> = {
+  shape: '入力の内容を読み取れませんでした。もう一度入力してください',
+  'site-type': 'サイトの種類を1つ選んでください',
+  'refs-count': `参考サイトのURLを${PRESENT_NEW_SITE_LIMITS.refsMin}〜${PRESENT_NEW_SITE_LIMITS.refsMax}件入力してください`,
+  'url-invalid': '参考サイトのURLは http:// か https:// から始まる形で入力してください（1件2,048文字まで）',
+  'url-duplicate': '同じ参考サイトのURLが2回入っています',
+  'info-length': `追加情報は${PRESENT_NEW_SITE_LIMITS.infoMin}〜${PRESENT_NEW_SITE_LIMITS.infoMax.toLocaleString('en-US')}文字で入力してください`,
+  'control-char': '追加情報に使えない文字（制御文字）が含まれています',
+};
+
+/** 新設の入力欄の値（URL は 3 行。空の行は送らない） */
+export interface NewSiteForm {
+  siteType: PresentSiteType | null;
+  references: string[];
+  info: string;
+}
+export const emptyNewSiteForm = (): NewSiteForm => ({ siteType: null, references: Array.from({ length: PRESENT_NEW_SITE_LIMITS.refsMax }, () => ''), info: '' });
+
+/** 入力欄 → 契約の検査（validateNewSiteInput。サーバーと同じ関数）。空の URL の行は落とす */
+export function checkNewSiteForm(form: NewSiteForm): ReturnType<typeof validateNewSiteInput> {
+  return validateNewSiteInput({ siteType: form.siteType, references: form.references.map((r) => r.trim()).filter(Boolean), info: form.info });
+}
+
+/** 追加情報の文字数（契約と同じ数え方: 改行・タブをそろえて trim した後のコードポイント） */
+export const newSiteInfoLength = (info: string): number => [...info.replace(/\r\n?/g, '\n').replace(/\t/g, ' ').trim()].length;
+
+/**
+ * run の newSite を読む（Firestore から来た値の形を確かめる。形が違えば null。参考は形の正しいものだけ・最大 refsMax 件）。
+ * presentApi の toRun と画面が使う
+ */
+export function newSiteOf(v: unknown): PresentNewSiteDoc | null {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  if (!isPresentSiteType(o.siteType) || typeof o.info !== 'string' || !Array.isArray(o.references)) return null;
+  const references: PresentNewSiteReference[] = [];
+  for (const r of o.references) {
+    if (typeof r !== 'object' || r === null) continue;
+    const { host, url, ok } = r as Record<string, unknown>;
+    if (typeof host === 'string' && typeof url === 'string' && typeof ok === 'boolean') references.push({ host, url, ok });
+  }
+  return { siteType: o.siteType, info: o.info, references: references.slice(0, PRESENT_NEW_SITE_LIMITS.refsMax), styleFound: o.styleFound === true };
+}
+
+/** 新設の見出し（「新設・採用」。種類が読めなければ「新設」） */
+export function newSiteTitle(newSite: unknown): string {
+  const ns = newSiteOf(newSite);
+  return ns ? `新設・${PRESENT_SITE_TYPE_LABELS[ns.siteType]}` : '新設';
+}
+
+/** run の呼び名（AC10。最近の一覧・全画面の見出し）: 新設は「新設・{種類}」、リニューアルはホスト名（無ければ null） */
+export function runLabel(run: { kind?: unknown; newSite?: unknown; targetHost: string | null }): string | null {
+  return presentRunKind(run) === 'new' ? newSiteTitle(run.newSite) : run.targetHost;
+}
+
+/** 参考サイトの「ページを開く」の行き先（読めた参考だけ。http(s) を検査し直す） */
+export const referenceLink = (ref: Pick<PresentNewSiteReference, 'url' | 'ok'>): string | null => (ref.ok ? openPageUrl(ref.url) : null);
+
+/** 「参考サイト 2/3 件を読み込みました」（AC6） */
+export const referencesLoadedText = (refs: readonly Pick<PresentNewSiteReference, 'ok'>[]): string =>
+  `参考サイト ${refs.filter((r) => r.ok).length}/${refs.length} 件を読み込みました`;
+
+/** 追加情報の冒頭（AC10。コードポイントで max 字まで。超えたら …） */
+export function infoExcerpt(info: string, max = 120): string {
+  const cps = [...info.trim()];
+  return cps.length > max ? `${cps.slice(0, max).join('')}…` : cps.join('');
+}
+
+/** d2 の下に補足を出すか（AC7。新設で参考サイトから色が取れなかった run） */
+export const showNoStyleNote = (q: Pick<PresentQuestion, 'id'>, run: { kind?: unknown; newSite?: unknown }): boolean =>
+  q.id === 'd2-color' && presentRunKind(run) === 'new' && newSiteOf(run.newSite)?.styleFound === false;
 
 /** 全画面の前後（0.57.3）: 出せる案の並び list の中で cur から dir へ 1 つ動く（端は反対側へ回る）。list が空・cur が無ければ先頭 */
 export function cycleIndex<T>(list: readonly T[], cur: T | null, dir: 1 | -1): T | null {
@@ -514,7 +613,7 @@ export const LIVE_TEXT = {
   introLead: 'URLを入れて10の質問に答えるだけ。AIが要件を整理し、デザインAIが3つの案をつくります。',
   start: 'ライブ提案を始める',
   deleteConfirm: '提案データを削除して終了しますか',
-  deleteNote: '削除すると、この提案（今のページ・回答・デザイン案）はこのシステムから消えます。PDFはお手元に残ります。',
+  deleteNote: '削除すると、この提案（読み込んだページ・回答・デザイン案）はこのシステムから消えます。PDFはお手元に残ります。',
   closingTitle: '4か月ごとに、自動で改善提案。',
   closingTitle2: '「育てる」Webサイトへ。',
   closingLead: '公開したあとも、AIが4か月ごとにサイトを診断して改善案をお届けします。',

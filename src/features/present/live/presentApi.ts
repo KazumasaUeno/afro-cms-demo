@@ -15,12 +15,14 @@ import {
   PRESENT_COLLECTIONS,
   PRESENT_RECENT_LIMIT,
   presentBlobPath,
+  presentRunKind,
   presentRunPath,
   presentUsagePath,
   type PresentUsageDoc,
   type PresentVariantDoc,
 } from '@/shared/ai/presentContract';
 import { afterHtmlOf, beforeImagesOf } from './afterImages';
+import { newSiteOf } from './presentLiveModel';
 import type { PresentLivePort, PresentRunView } from './presentPort';
 
 const PART_FIELD = 'html';
@@ -55,6 +57,8 @@ function toRun(id: string, d: Record<string, unknown>): PresentRunView {
     ...(d as unknown as PresentRunView), id, createdAt: ms(d.createdAt), expireAt: ms(d.expireAt), leaseUntil: msOrNull(d.leaseUntil),
     ...(d.analyzeLeaseUntil !== undefined ? { analyzeLeaseUntil: msOrNull(d.analyzeLeaseUntil) } : {}),
     beforeImages: beforeImagesOf(d.beforeImages),
+    // 0.63.0: kind（無い・知らない値は renewal）と新設の入力（形を確かめる。違えば null）
+    kind: presentRunKind(d), newSite: newSiteOf(d.newSite),
   };
 }
 
