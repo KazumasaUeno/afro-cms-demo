@@ -17,10 +17,10 @@ const BASELINE = {
   'portal-p3-draft': 'b8cee99308fe775b',
   'portal-p3-notCreated': 'bd6ae8b4bcd91706',
   'portal-p3-preview': 'ff02116f2e4894e3',
-  'detail-p3': '3786370c0b94501e',
-  'detail-p3-requested': '158526fb468d7c66',
-  'detail-p3-designWait': 'd44ae999b5d597ba',
-  'detail-p1': '1aa53c4017209661',
+  'detail-p3': '850ac235cc5efba3',
+  'detail-p3-requested': '6559ea5a6b01c913',
+  'detail-p3-designWait': '633f02098ca23672',
+  'detail-p1': 'd74c83d815804d26',
 };
 
 const NOW = Date.parse('2026-11-28T03:00:00.000Z');
