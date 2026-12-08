@@ -562,6 +562,11 @@ export interface PresentRunDoc {
    * info は redactText 後の追加情報（正はここだけ。outline には入れない）
    */
   newSite?: PresentNewSiteDoc | null;
+  /**
+   * 1208 U4: ヒアリングで担当者が選んだ主の色とスタイルの補足（submit の design。styleNote は redactText 済み）。
+   * 無い＝design なしで送った run・それより前の run（読む側は必ず isPresentDesignPickDoc を通す）。retry('variants') もこれを使う
+   */
+  designPick?: PresentDesignPickDoc | null;
 }
 
 export interface PresentVariantDoc {
@@ -1092,9 +1097,62 @@ export interface StartPresentRunOutput {
   created: boolean;
 }
 
+/**
+ * 1208 U4: ヒアリング d2 の「主の色」と「スタイルの補足」（担当者がその場で選ぶ。無い＝今まで通り）。
+ * primaryColor: 大文字の #RRGGBB か null（「指定なし」）。styleNote: 案1 だけに使う見た目の好み（≤80 字・1 行）
+ */
+export interface PresentDesignPick {
+  primaryColor: string | null;
+  styleNote?: string;
+}
+/** run に保存する形（styleNote は redactText 済み。無ければ null。書くのは functions だけ） */
+export interface PresentDesignPickDoc {
+  primaryColor: string | null;
+  styleNote: string | null;
+}
+export const PRESENT_DESIGN_LIMITS = { styleNoteMax: 80 } as const;
+
+export type ValidatePresentDesignResult =
+  | { ok: true; value: PresentDesignPick }
+  | { ok: false; reason: 'shape' | 'unknown-key' | 'color' | 'note-type' | 'note-too-long' | 'control-char' };
+
+/**
+ * design の検査（画面と callable が同じ関数を使う）。色は toUpperCase してから /^#[0-9A-F]{6}$/。
+ * 補足は改行・制御文字・見えない文字を拒否 → trim → ≤80 字。空なら styleNote を持たない
+ */
+export function validatePresentDesign(v: unknown): ValidatePresentDesignResult {
+  if (!isPlainObject(v)) return { ok: false, reason: 'shape' };
+  if (Object.keys(v).some((k) => k !== 'primaryColor' && k !== 'styleNote') || !('primaryColor' in v)) return { ok: false, reason: 'unknown-key' };
+  let primaryColor: string | null = null;
+  if (v.primaryColor !== null) {
+    if (typeof v.primaryColor !== 'string') return { ok: false, reason: 'color' };
+    const up = v.primaryColor.toUpperCase();
+    if (!PRESENT_SITE_STYLE_HEX_RE.test(up)) return { ok: false, reason: 'color' };
+    primaryColor = up;
+  }
+  if (v.styleNote === undefined) return { ok: true, value: { primaryColor } };
+  if (typeof v.styleNote !== 'string') return { ok: false, reason: 'note-type' };
+  if (CONTROL.test(v.styleNote) || /\n/.test(v.styleNote) || NEW_SITE_INVISIBLE.test(v.styleNote)) return { ok: false, reason: 'control-char' };
+  const note = v.styleNote.trim();
+  if (note.length > PRESENT_DESIGN_LIMITS.styleNoteMax) return { ok: false, reason: 'note-too-long' };
+  return { ok: true, value: note ? { primaryColor, styleNote: note } : { primaryColor } };
+}
+
+/** 保存済みの designPick の検査（形が違えば使わない＝今まで通りの指示文） */
+export function isPresentDesignPickDoc(v: unknown): v is PresentDesignPickDoc {
+  if (!isPlainObject(v)) return false;
+  const keys = Object.keys(v);
+  if (keys.length !== 2 || !('primaryColor' in v) || !('styleNote' in v)) return false;
+  const colorOk = v.primaryColor === null || (typeof v.primaryColor === 'string' && PRESENT_SITE_STYLE_HEX_RE.test(v.primaryColor));
+  const noteOk = v.styleNote === null || (typeof v.styleNote === 'string' && v.styleNote.length <= PRESENT_DESIGN_LIMITS.styleNoteMax * 2);
+  return colorOk && noteOk;
+}
+
 export interface SubmitPresentHearingInput {
   runId: string;
   answers: PresentAnswers;
+  /** 1208 U4: 無い＝今まで通り（designPick を書かない）。知らない 0.63 以前のサーバーは bad-request にするので functions を先にデプロイする */
+  design?: PresentDesignPick;
 }
 export interface SubmitPresentHearingOutput {
   runId: string;

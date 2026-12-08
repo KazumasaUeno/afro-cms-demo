@@ -79,11 +79,23 @@ export const MOCK_ART_VARIANTS: [PresentArtVariant, PresentArtVariant, PresentAr
 ];
 
 /** 1 案の HTML（script なし・外部の読み込みなし） */
-export function mockVariantHtml(index: number): string {
-  const tone = MOCK_TONES[index % MOCK_TONES.length];
+/** 1208 U4: mock の 1 案の配色（prompts.ts stitchVariantPalette と同じ値。無ければ MOCK_TONES の見本の色） */
+export interface MockVariantPalette {
+  background: string;
+  text: string;
+  primary: string;
+  onPrimary: string;
+}
+
+export function mockVariantHtml(index: number, palette: MockVariantPalette | null = null): string {
+  const tone = palette?.primary ?? MOCK_TONES[index % MOCK_TONES.length];
+  const heroBg = palette?.background ?? tone;
+  const heroInk = palette?.text ?? '#fff';
+  const ctaBg = palette ? palette.primary : '#fff';
+  const ctaInk = palette ? palette.onPrimary : tone;
   return `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>案${index + 1}（見本）</title>
 <script src="https://cdn.tailwindcss.com"></script><script id="tailwind-config">tailwind.config = { darkMode: "class", theme: { extend: { colors: { primary: "${tone}", "surface-container": "#f3f4f6" }, borderRadius: { DEFAULT: "0.5rem" } } } }</script>
-<style>body{margin:0;font-family:sans-serif;color:#1f2937}.hero{padding:40px 24px;background:${tone};color:#fff}.hero h1{margin:0 0 8px;font-size:28px}.cta{display:inline-block;margin-top:16px;padding:12px 20px;border-radius:999px;background:#fff;color:${tone};font-weight:700}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;padding:24px}.card{border:1px solid #e5e7eb;border-radius:12px;padding:16px}</style></head>
+<style>body{margin:0;font-family:sans-serif;color:#1f2937}.hero{padding:40px 24px;background:${heroBg};color:${heroInk}}.hero h1{margin:0 0 8px;font-size:28px}.cta{display:inline-block;margin-top:16px;padding:12px 20px;border-radius:999px;background:${ctaBg};color:${ctaInk};font-weight:700}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;padding:24px}.card{border:1px solid #e5e7eb;border-radius:12px;padding:16px}</style></head>
 <body><header class="flex items-center gap-3 px-6 py-3 bg-surface-container"><img alt="logo" class="h-10 w-10" src="https://lh3.googleusercontent.com/mock-logo"><span class="material-symbols-outlined">menu</span></header><section class="hero"><img alt="園庭の写真" class="w-full h-64 object-cover rounded" src="https://lh3.googleusercontent.com/mock-hero"><h1>のびのび、自然の中で育つ毎日。</h1><p>${MOCK_DIRECTIONS[index % 3]}（架空の見本 案${index + 1}）</p><a class="cta">見学を予約する</a></section>
 <div class="grid"><div class="card h-40 bg-cover" style="background-image: url('https://lh3.googleusercontent.com/mock-bg')">園の特長</div><div class="card">一日の流れ</div><div class="card">入園説明会</div><div class="card">アクセス</div></div></body></html>`;
 }

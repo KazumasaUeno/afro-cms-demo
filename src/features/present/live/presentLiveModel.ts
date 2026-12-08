@@ -20,8 +20,10 @@ import {
   sniffImageMime,
   validateAnswers,
   validateNewSiteInput,
+  validatePresentDesign,
   type PresentAnswers,
   type PresentCostView,
+  type PresentDesignPick,
   type PresentErrorCode,
   type PresentNewSiteDoc,
   type PresentNewSiteReference,
@@ -566,6 +568,37 @@ export function infoExcerpt(info: string, max = 120): string {
 /** d2 の下に補足を出すか（AC7。新設で参考サイトから色が取れなかった run） */
 export const showNoStyleNote = (q: Pick<PresentQuestion, 'id'>, run: { kind?: unknown; newSite?: unknown }): boolean =>
   q.id === 'd2-color' && presentRunKind(run) === 'new' && newSiteOf(run.newSite)?.styleFound === false;
+
+// ---------------------------------------------------------------------------
+// 1208 U4: d2 の主の色とスタイルの補足（担当者がその場で選ぶ）
+// ---------------------------------------------------------------------------
+
+/** 画面の入力の状態（primaryColor は大文字の #RRGGBB か null＝指定なし。customText は「その他の色」の入力欄そのまま） */
+export interface DesignPickForm {
+  primaryColor: string | null;
+  customText: string;
+  styleNote: string;
+}
+export const emptyDesignPick = (): DesignPickForm => ({ primaryColor: null, customText: '', styleNote: '' });
+
+/** 「その他の色」の入力を #RRGGBB（大文字）にする（# は省略可）。形が違えば null */
+export function customHexOf(text: string): string | null {
+  const t = text.trim();
+  const h = (t.startsWith('#') ? t : `#${t}`).toUpperCase();
+  return /^#[0-9A-F]{6}$/.test(h) ? h : null;
+}
+
+/**
+ * submit に付ける design。色も補足も無ければ undefined（今まで通りの送信＝designPick を書かない）。
+ * 契約の validatePresentDesign に通らなければ null（送らない。ボタンを押せないようにする）
+ */
+export function designForSubmit(f: DesignPickForm): PresentDesignPick | undefined | null {
+  const note = f.styleNote.trim();
+  if (f.primaryColor === null && !note) return f.customText.trim() && customHexOf(f.customText) === null ? null : undefined;
+  if (f.customText.trim() && customHexOf(f.customText) === null) return null;
+  const v = validatePresentDesign(note ? { primaryColor: f.primaryColor, styleNote: note } : { primaryColor: f.primaryColor });
+  return v.ok ? v.value : null;
+}
 
 /** 全画面の前後（0.57.3）: 出せる案の並び list の中で cur から dir へ 1 つ動く（端は反対側へ回る）。list が空・cur が無ければ先頭 */
 export function cycleIndex<T>(list: readonly T[], cur: T | null, dir: 1 | -1): T | null {
