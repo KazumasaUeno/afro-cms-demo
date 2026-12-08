@@ -248,6 +248,31 @@ test('N-1: 危ない CSS はほどいた文字列をそのまま返さない（C
   assert.match(render, /doc\.fonts instanceof W\.FontFaceSet/);
 });
 
+test('セキュリティ LOW: 16 進のエスケープの後の \\r\\n は 1 つの空白（CSS の構文）。\\r\\n をはさんでも url( / </style> を見逃さず、戻しても安全', () => {
+  const BS = String.fromCharCode(92);
+  // ブラウザと同じほどき方（前処理で CRLF・CR・FF を LF にしてから、16 進の後の空白を 1 つ食う）
+  const cssDecode = (s) => s.replace(/\r\n?|\f/g, '\n').replace(new RegExp(BS + BS + '([0-9a-f]{1,6})[ \\t\\n]?|' + BS + BS + '(.)', 'gis'), (_, h, c) => (h ? String.fromCodePoint(parseInt(h, 16)) : c));
+  const URL_LIVE = /(^|[^-\w])url\(\s*(?!['"]?\s*data:)/i;
+  for (const ws of ['\r\n', '\n', '\r', '\f', '\t', ' ']) {
+    const hidden = `.a{background:${BS}75${ws}rl(https://x.example/a.png)}`;
+    assert.match(cssDecode(hidden), URL_LIVE, `見本の前提: ブラウザでは url( になる (${JSON.stringify(ws)})`);
+    const out = neutralizeCss(hidden);
+    assert.notEqual(out, hidden, `検出する (${JSON.stringify(ws)})`);
+    assert.doesNotMatch(cssDecode(out), URL_LIVE, `${JSON.stringify(ws)} -> ${out}`);
+    assert.match(cssDecode(out), /blocked-url\(/);
+  }
+  const breakout = `.a{background:url(https://x.example/a.png)} ${BS}3c\r\n/style${BS}3e\r\n<img name=images>`;
+  const out = neutralizeCss(breakout);
+  assert.doesNotMatch(out, /[<>]/, out);
+  assert.doesNotMatch(out, /<\/style/i, 'HTML として読み直しても </style> にならない');
+  assert.match(cssDecode(out), /blocked-url\(/);
+  // 16 進の後の CRLF だけを食い、続く文字は食わない
+  assert.match(cssDecode(neutralizeCss(`.a{background:url(https://x.example/a.png)} ${BS}3c\r\nab`)), /<ab/);
+  // 危なくない CSS は元のまま（CRLF も元のまま）
+  const ok = `.a{content:"${BS}3c\r\n"}`;
+  assert.equal(neutralizeCss(ok), ok);
+});
+
 // ---------------------------------------------------------------------------
 // 2026-12-08 ユーザー決定: 各案の 1 ページ目に、その案の説明（brief.directions[index]）を全文
 // ---------------------------------------------------------------------------

@@ -246,9 +246,13 @@ export function presentPdfPageLabel(index: PresentVariantIndex, page: number, pa
   return `案${index + 1}　${page} / ${pages}${truncated && page === pages ? '（以降省略）' : ''}`;
 }
 
-/** CSS のエスケープ（\75rl( 等）をほどく。危ないものを見つけるためだけに使う */
+/**
+ * CSS のエスケープ（\75rl( 等）をほどく。危ないものを見つけるためだけに使う。
+ * CSS の構文どおり、16 進のエスケープの後の空白は 1 つだけ食う（\r\n は 1 つの空白。\s? だと \r だけ食べて \n が残り、
+ * `\75` ＋ \r\n ＋ `rl(` を url( と判定できない）
+ */
 const unescapeCss = (css: string) =>
-  css.replace(/\\([0-9a-f]{1,6})\s?/gi, (_, h: string) => String.fromCodePoint(Math.min(parseInt(h, 16), 0x10ffff) || 0xfffd)).replace(/\\(.)/g, '$1');
+  css.replace(/\\([0-9a-f]{1,6})(?:\r\n|[ \t\r\n\f])?/gi, (_, h: string) => String.fromCodePoint(Math.min(parseInt(h, 16), 0x10ffff) || 0xfffd)).replace(/\\(.)/g, '$1');
 /** data: 以外の url( ／ image-set( ／ @import（エスケープをほどいた後で判定） */
 const CSS_RISK = /url\(\s*(?!['"]?\s*data:)|image-set\(|@import/i;
 /**
