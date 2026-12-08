@@ -94,9 +94,17 @@ const stagger = (sel: string, n: number, step: number, base: number): string =>
   Array.from({ length: n }, (_, i) => `${sel}:nth-child(${i + 1}){animation-delay:${at(base + i * step)}}`).join('');
 
 const NOT_M = ':not(.pw-mascot)';
+/**
+ * 12-08 本番（aigran 案2）: 写真と文字（見出し・本文・ボタン）が同じ箱の直下にある HTML では、その箱が「画像の枠」に当たり、
+ * blob の角丸＋overflow:hidden で h1 の角が切れていた。枠の形（角丸・回転・余白・縁）は文字を含まない箱だけに付ける。
+ * 札（span / div の短い語）は文字の要素に数えない（LABELED_FRAME はそのまま当たる）。div だけで書かれた本文は検出できない
+ */
+const NO_TEXT = ':not(:has(:is(h1,h2,h3,h4,h5,h6,p,ul,ol,dl,table,form,button,input,select,textarea)))';
+/** 画像の枠（img の親で、文字の要素を含まない箱） */
+const IMG_HOLDER = `:has(> img[data-pimg]${NOT_M})${NO_TEXT}`;
 /** グリッドの中の画像の枠（img の親） */
-const GRID_FRAME = `.pw-root main .grid :has(> img[data-pimg]${NOT_M})`;
-const FRAME = `.pw-root main :not(.pw-hero):has(> img[data-pimg]${NOT_M})`;
+const GRID_FRAME = `.pw-root main .grid ${IMG_HOLDER}`;
+const FRAME = `.pw-root main :not(.pw-hero)${IMG_HOLDER}`;
 /** 写真の上に札（雇用形態など）が載っている枠。0.60.0 受入 G3: 札が切れないよう上の角は小さい丸にとどめる。
  *  前提: 札は枠の直下の子（img 以外の子が 1 つでもあれば当たる。重ねの div 等でも角が少し丸くなるだけで害はない）。札が枠の兄弟に置かれる HTML は検出できない */
 const LABELED_FRAME = `${GRID_FRAME}:has(> :not(img))`;
@@ -164,7 +172,7 @@ function packV1(c: PackColors): string {
     '.pw-v1 .pw-hplate .pw-mascot{width:220px;max-height:220px}',
     // アーチと角丸の額縁＋細い線
     `${GRID_FRAME}{margin:14px 14px 4px;width:auto;border-radius:28px;outline:1px solid ${rgba(c.primary, 0.35)};outline-offset:5px}`,
-    `.pw-v1 main .grid > :nth-child(odd) :has(> img[data-pimg]${NOT_M}):not(:has(> :not(img))){border-radius:999px 999px 24px 24px}`,
+    `.pw-v1 main .grid > :nth-child(odd) ${IMG_HOLDER}:not(:has(> :not(img))){border-radius:999px 999px 24px 24px}`,
     `${FRAME}{border-radius:28px}`,
     '@media (min-width:768px){.pw-v1 main .grid > :nth-child(even){translate:0 26px}}',
   ].join('');
@@ -199,8 +207,8 @@ function packV2(c: PackColors): string {
     heroScrim('v2', c),
     `.pw-v2 .pw-h{text-decoration:underline wavy ${c['primary-container']};text-decoration-thickness:3px;text-underline-offset:6px;text-decoration-skip-ink:none;line-height:1.75}`,
     `${GRID_FRAME}{margin:14px 24px 26px 14px;width:auto;border-radius:${blobA};box-shadow:12px 12px 0 ${c['secondary-container']}}`,
-    `.pw-v2 main .grid > :nth-child(3n+2) :has(> img[data-pimg]${NOT_M}){box-shadow:12px 12px 0 ${c['tertiary-container']}}`,
-    `.pw-v2 main .grid > :nth-child(3n) :has(> img[data-pimg]${NOT_M}){box-shadow:12px 12px 0 ${c['primary-container']}}`,
+    `.pw-v2 main .grid > :nth-child(3n+2) ${IMG_HOLDER}{box-shadow:12px 12px 0 ${c['tertiary-container']}}`,
+    `.pw-v2 main .grid > :nth-child(3n) ${IMG_HOLDER}{box-shadow:12px 12px 0 ${c['primary-container']}}`,
     `${FRAME}{border-radius:${blobB}}`,
     `${LABELED_FRAME}{border-radius:28px 28px 63% 37% / 28px 28px 56% 59%}`,
     '.pw-v2 main .grid > *{border-radius:28px}',
@@ -209,7 +217,9 @@ function packV2(c: PackColors): string {
     '.pw-v2 .pw-hero::before,.pw-v2 .pw-hero::after,.pw-v2 .pw-sec:nth-of-type(even)::before{content:"";position:absolute;border-radius:50%;pointer-events:none}',
     `.pw-v2 .pw-hero::before{width:280px;height:280px;left:-60px;top:18%;background:${rgba(c['primary-container'], 0.45)};z-index:-1}`,
     `.pw-v2 .pw-hero::after{width:180px;height:180px;right:24%;top:10%;background:${rgba(c['tertiary-container'], 0.45)};z-index:-1}`,
-    `.pw-v2 .pw-sec:nth-of-type(even)::before{width:340px;height:340px;right:-90px;top:-70px;background:${rgba(c['secondary-container'], 0.55)};z-index:-1}`,
+    // 12-08: 上へはみ出す丸（top 負値）は、後に描かれる section の層ごと前の section（hero の見出し・検索の箱）の上に乗る（isolation:isolate の z-index:-1 は自分の section の中でしか効かない）。
+    // 上端は section の中に収める（下へのはみ出しは次の section が上に描かれるので文字に乗らない）
+    `.pw-v2 .pw-sec:nth-of-type(even)::before{width:340px;height:340px;right:-90px;top:0;background:${rgba(c['secondary-container'], 0.55)};z-index:-1}`,
   ].join('');
   const spring = 'cubic-bezier(.34,1.56,.64,1)';
   const anim = [
@@ -248,8 +258,8 @@ function packDynamic(c: PackColors): string {
     `.pw-v3 .pw-hero img[data-pimg]${NOT_M}{box-shadow:0 30px 60px -20px ${rgba(c['on-surface'], 0.45)}}`,
     // ポラロイド（白い余白・下が広い・交互に傾く）
     `${GRID_FRAME}{margin:16px;width:auto;background:#fff;padding:10px 10px 34px;box-shadow:0 18px 30px -14px ${rgba(c['on-surface'], 0.5)};border-radius:4px}`,
-    `.pw-v3 main .grid > :nth-child(odd) :has(> img[data-pimg]${NOT_M}){rotate:-3deg}`,
-    `.pw-v3 main .grid > :nth-child(even) :has(> img[data-pimg]${NOT_M}){rotate:2.5deg}`,
+    `.pw-v3 main .grid > :nth-child(odd) ${IMG_HOLDER}{rotate:-3deg}`,
+    `.pw-v3 main .grid > :nth-child(even) ${IMG_HOLDER}{rotate:2.5deg}`,
     '.pw-v3 main .grid > *{overflow:visible}',
     `.pw-v3 .pw-sec:not(.pw-keep):nth-of-type(even){background:${c['primary-fixed']}}`,
     // キーワードの帯（1 本）
@@ -301,6 +311,9 @@ function packStorybook(c: PackColors): string {
     `.pw-v3 .pw-sec:not(.pw-keep):nth-of-type(odd){background:${S1}}`,
     `.pw-v3 .pw-sec:not(.pw-keep):nth-of-type(even){background:${S2}}`,
     '.pw-v3 .pw-sec::before{content:"";position:absolute;left:0;right:0;top:-17px;height:18px;pointer-events:none;z-index:1}',
+    // 12-08 本番（aigran 案3）: 上下の余白が無い section（親の space-y だけで間を空ける HTML）では、塗った地の上端に見出しが接し、
+    // 波（上の 18px・z-index:1）が見出しの上に重なっていた。余白の class が無いときだけ上下に余白を足す（:where = 詳細度 0。Tailwind の p-/pt-/py- が勝つ）
+    ':where(.pw-v3 .pw-sec:not(.pw-keep)){padding-top:28px;padding-bottom:20px}',
     `.pw-v3 .pw-sec:not(.pw-keep):nth-of-type(odd)::before{background:${scallop(S1)}}`,
     `.pw-v3 .pw-sec:not(.pw-keep):nth-of-type(even)::before{background:${scallop(S2)}}`,
     `.pw-v3 .pw-h{display:inline-block;padding:0 .2em;rotate:-1deg;background:linear-gradient(transparent 56%,${rgba(tape, 0.55)} 56%,${rgba(tape, 0.55)} 88%,transparent 88%) no-repeat 0 0/100% 100%}`,
@@ -308,8 +321,8 @@ function packStorybook(c: PackColors): string {
     `.pw-v3 main .pw-sec .grid > :not(.pw-keep)::before{content:"";position:absolute;top:-13px;left:50%;width:108px;height:26px;translate:-50% 0;rotate:-4deg;z-index:4;pointer-events:none;background:repeating-linear-gradient(45deg,${rgba(tape, 0.8)} 0 8px,${rgba('#ffffff', 0.6)} 8px 16px);box-shadow:0 1px 3px ${rgba(c['on-surface'], 0.18)}}`,
     `.pw-v3 main .pw-sec .grid > :nth-child(even):not(.pw-keep)::before{left:32%;rotate:5deg;background:repeating-linear-gradient(-45deg,${rgba(c['primary-container'], 0.75)} 0 7px,${rgba('#ffffff', 0.6)} 7px 14px)}`,
     `${GRID_FRAME}{margin:18px 16px 6px;width:auto;border:7px solid #fff;border-radius:14px;box-shadow:0 8px 16px -8px ${rgba(c['on-surface'], 0.4)}}`,
-    `.pw-v3 main .pw-sec .grid > :nth-child(odd) :has(> img[data-pimg]${NOT_M}){rotate:-1.6deg}`,
-    `.pw-v3 main .pw-sec .grid > :nth-child(even) :has(> img[data-pimg]${NOT_M}){rotate:1.4deg}`,
+    `.pw-v3 main .pw-sec .grid > :nth-child(odd) ${IMG_HOLDER}{rotate:-1.6deg}`,
+    `.pw-v3 main .pw-sec .grid > :nth-child(even) ${IMG_HOLDER}{rotate:1.4deg}`,
     `.pw-v3 .pw-hero img[data-pimg]${NOT_M}{border:10px solid #fff;border-radius:26px;box-shadow:0 22px 40px -18px ${rgba(c['on-surface'], 0.45)}}`,
     `.pw-v3 a[class*="bg-primary"],.pw-v3 button[class*="bg-primary"]{border-radius:999px;box-shadow:0 5px 0 ${rgba(c['on-surface'], 0.25)}}`,
     // 紙ふぶき（サイトの色の点々。UI M7: 不透明度 0.3・動かない）
@@ -358,7 +371,7 @@ function packNatural(c: PackColors): string {
     `.pw-v3 .pw-sec:not(.pw-keep):nth-of-type(odd){background:${N1};border-top-left-radius:50% 70px;border-top-right-radius:50% 70px}`,
     '.pw-v3 .pw-sec:not(.pw-keep):nth-of-type(even){background:#fff}',
     `${GRID_FRAME}{margin:14px;width:auto;border-radius:${leaf};box-shadow:0 24px 40px -26px ${rgba(c['on-surface'], 0.55)}}`,
-    `.pw-v3 main .pw-sec .grid > :nth-child(even) :has(> img[data-pimg]${NOT_M}){border-radius:999px}`,
+    `.pw-v3 main .pw-sec .grid > :nth-child(even) ${IMG_HOLDER}{border-radius:999px}`,
     `.pw-v3 main .pw-sec .grid > :not(.pw-keep){border-radius:28px;box-shadow:none;background:${rgba('#ffffff', 0.7)}}`,
     `.pw-v3 .pw-hero img[data-pimg]${NOT_M}{border-radius:240px 240px 32px 32px;box-shadow:0 40px 60px -30px ${rgba(c['on-surface'], 0.4)}}`,
     `.pw-v3 .pw-hero::before{content:"";position:absolute;width:640px;height:520px;right:-120px;top:-60px;z-index:-1;pointer-events:none;border-radius:58% 42% 63% 37% / 45% 55% 45% 55%;background:${rgba(c['primary-fixed'], 0.55)}}`,

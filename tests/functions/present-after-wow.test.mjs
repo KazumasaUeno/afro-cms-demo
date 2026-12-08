@@ -548,3 +548,58 @@ test('0.62.0-quality 横はみ出し: 全パックで html・body.pw-root・main
   const r = await build({ index: 1 });
   assert.match(r.html, /<body class="pw-root /, 'clip が効く body の class');
 });
+
+// ---- 12-08 本番（aigran-recruit.net）: 案2 hero の見出しの角が切れる・案3 の波が見出しに重なる ----
+const IMG_HAS = ':has(> img[data-pimg]:not(.pw-mascot))';
+const NO_TEXT_HEAD = ':not(:has(:is(h1,';
+
+test('12-08 案2: 画像の枠の形（角丸・回転・余白・縁・影）は文字の要素を含まない箱だけ（写真と h1 が同じ箱の直下でも h1 の角を切らない）', () => {
+  for (const key of AFTER_PACK_KEYS) {
+    for (const cfg of [null, CONFIGS[1]]) {
+      let shaped = 0;
+      for (const [s, d] of leafRules(afterPackCss(key, cfg))) {
+        if (!s.includes(IMG_HAS)) continue;
+        if (/^overflow:hidden$/.test(d)) continue; // 共通の overflow（形を付けない。写真の拡大を枠に収める）
+        let at = -1;
+        while ((at = s.indexOf(IMG_HAS, at + 1)) >= 0) {
+          assert.ok(s.startsWith(NO_TEXT_HEAD, at + IMG_HAS.length), `${key}: ${s.slice(0, 120)} {${d.slice(0, 40)}}`);
+          shaped++;
+        }
+      }
+      assert.ok(shaped > 0, `${key}: 枠の形の規則がある`);
+    }
+  }
+});
+
+test('12-08 案3 storybook: 余白の class が無い section だけ上下に余白（:where で詳細度 0＝Tailwind の p-/pt-/py- が勝つ）', () => {
+  const rules = leafRules(afterPackCss('v3-storybook', CONFIGS[1]));
+  const pad = rules.find(([s]) => s === ':where(.pw-v3 .pw-sec:not(.pw-keep))');
+  assert.ok(pad, 'padding の既定がある');
+  assert.match(pad[1], /padding-top:(?:2[4-9]|[3-9]\d)px/, '波（18px）と見出しの間が 24px 以上');
+  for (const key of AFTER_PACK_KEYS.filter((k) => k !== 'v3-storybook')) {
+    assert.ok(!afterPackCss(key, CONFIGS[1]).includes(':where(.pw-v3 .pw-sec'), `${key} には付けない`);
+  }
+});
+
+test('12-08 案2: section の飾りの丸は上へはみ出さない（後の section の層ごと前の section の見出しに乗るため）', () => {
+  for (const cfg of [null, CONFIGS[1]]) {
+    const circle = leafRules(afterPackCss('v2', cfg)).filter(([s, d]) => /\.pw-sec:nth-of-type\(even\)::before$/.test(s) && /width:/.test(d));
+    assert.equal(circle.length, 1);
+    assert.doesNotMatch(circle[0][1], /(?:^|;)top:-/, circle[0][1]);
+  }
+});
+
+test('12-08 回帰: 写真と見出しが同じ箱にあるスマホ型の hero でも全パックで ok・unsafeAfterHtml false', async () => {
+  const raw = `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><script src="https://cdn.tailwindcss.com"></script>${CFG_RAW}</head>
+<body class="bg-surface"><header class="p-4"><img alt="logo" class="h-10" src="https://lh3.googleusercontent.com/logo"></header>
+<main class="px-5 space-y-8"><section class="pt-6"><div class="flex flex-col gap-4"><img alt="笑顔" class="w-full h-56 object-cover rounded-3xl" src="https://lh3.googleusercontent.com/hero">
+<p class="text-xs">ラベルの言葉</p><h1 class="text-3xl">見出しの一行目<br/>見出しの二行目</h1></div></section>
+<section class="space-y-4"><h2 class="text-2xl">見出し2の言葉</h2><div class="grid grid-cols-1 gap-4"><div class="rounded-xl bg-white"><img alt="写真" src="https://lh3.googleusercontent.com/c1"><h3>小見出し</h3><p>本文</p></div></div></section>
+<section class="space-y-4"><h2 class="text-2xl">見出し3の言葉</h2><p>本文3</p></section></main></body></html>`;
+  for (const pack of PACK_OPTS) {
+    const r = await build(pack, raw);
+    assert.equal(r.status, 'ok', JSON.stringify(pack));
+    assert.equal(unsafeAfterHtml(r.html), false, JSON.stringify(pack));
+    assert.match(r.html, /<section class="pw-hero /, 'hero の印');
+  }
+});
