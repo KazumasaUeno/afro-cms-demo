@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  presentPdfSources, presentPdfLayout, pageSliceHeight, pageOverlap, splitPages, presentPdfPageLabel, isTruncated, neutralizeCss, imageDataUrl, bytesToBase64, presentPdfFileName,
+  presentPdfSources, presentPdfLayout, pageSliceHeight, pageOverlap, splitPages, presentPdfPageLabel, isTruncated, neutralizeCss, listenersRunIn, imageDataUrl, bytesToBase64, presentPdfFileName,
   PRESENT_PDF_ERROR_MESSAGE, PRESENT_PDF_MAX_PAGES_PER_VARIANT, PRESENT_PDF_OVERLAP_PX, PDF_DESKTOP_WIDTH,
 } from '../../src/features/present/live/pdf/presentPdfDoc.ts';
 import { afterSrcDoc, shownAfterView, AFTER_MOBILE_WIDTH } from '../../src/features/present/live/afterImages.ts';
@@ -219,4 +219,14 @@ test('入口 index.ts は jspdf / html2canvas-pro を静的に読まず、連打
   assert.ok(!/from ['"](jspdf|html2canvas-pro)['"]/.test(idx));
   assert.ok(idx.includes("import('./presentPdfRender')"));
   assert.ok(/if \(inFlight\) return inFlight/.test(idx));
+});
+
+test('WebKit: 描く文書で listener が呼ばれなければ描かずにスクリーンショットへ（sandbox は緩めない）', () => {
+  assert.equal(listenersRunIn({ createElement: () => new EventTarget() }), true);
+  const dead = { createElement: () => ({ addEventListener() {}, dispatchEvent() { return true; } }) };
+  assert.equal(listenersRunIn(dead), false);
+  const render = read('src/features/present/live/pdf/presentPdfRender.ts');
+  assert.match(render, /if \(!listenersRunIn\(doc\)\) throw/);
+  assert.ok(render.indexOf('listenersRunIn(doc)') > render.indexOf('frame document tampered'), 'clobbering の確認の後');
+  assert.ok(render.indexOf('listenersRunIn(doc)') < render.indexOf('await html2canvas('), 'html2canvas の前');
 });

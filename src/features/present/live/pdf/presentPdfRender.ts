@@ -1,7 +1,7 @@
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas-pro';
 import {
-  isTruncated, neutralizeCss, pageOverlap, pageSliceHeight, presentPdfFileName, presentPdfLayout, presentPdfPageLabel, presentPdfSources, splitPages,
+  isTruncated, listenersRunIn, neutralizeCss, pageOverlap, pageSliceHeight, presentPdfFileName, presentPdfLayout, presentPdfPageLabel, presentPdfSources, splitPages,
   type PresentPdfInput, type PresentPdfLayout, type PresentPdfSource,
 } from './presentPdfDoc';
 
@@ -17,6 +17,8 @@ import {
  *   （img-src data: / font-src data: / connect-src 'none'）と sandbox を受け継ぐ。外部への通信は起きない
  * - 長いページは canvas の上限（iPad の Safari は 16.7M 画素）を超えないよう、数ページ分ずつ描いて 1 ページずつ切り出す
  * - 画面がスクリーンショットに戻る案は、スクリーンショットをそのまま同じ割り付けで切り分ける
+ * - WebKit（iPad の Safari）は sandbox で script を止めた文書の中の listener を呼ばず、html2canvas-pro が止まる。描く前に確かめ、
+ *   呼ばれなければその案はスクリーンショットにする（listenersRunIn。sandbox を緩めて描かせることはしない）
  * - ラベル（案N p / q）は jsPDF に日本語の書体が無いので canvas に描いて画像で置く
  * - 失敗は例外で返す（画面が「もう一度」を出す。AC18）。後片付けは必ず行う
  */
@@ -103,6 +105,8 @@ async function rasterHtml(srcdoc: string, layout: PresentPdfLayout, device: Pres
     if (!doc || !doc.documentElement || !win) throw new Error('present pdf: frame not readable');
     // 名前付きアクセスで document の性質が差し替えられていない（clobbering）ことを確かめてから描く
     if (doc.defaultView !== win || !(doc.images instanceof (win as unknown as typeof globalThis).HTMLCollection)) throw new Error('present pdf: frame document tampered');
+    // WebKit は script を止めた文書で listener を呼ばない → html2canvas-pro が待ち続ける。描かずにスクリーンショットへ（renderPresentPdf の catch）
+    if (!listenersRunIn(doc)) throw new Error('present pdf: frame events disabled');
     await Promise.all([...doc.images].map((img) => img.decode().catch(() => undefined)));
     await doc.fonts?.ready;
     const heightPx = Math.max(1, Math.ceil(Math.max(doc.documentElement.scrollHeight, doc.body?.scrollHeight ?? 0)));

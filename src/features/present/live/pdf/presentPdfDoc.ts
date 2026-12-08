@@ -166,6 +166,20 @@ export function neutralizeCss(css: string): string {
     .replace(/url\(\s*(?!['"]?\s*data:)/gi, 'blocked-url(');
 }
 
+/**
+ * その文書の中の要素で、イベントの listener が呼ばれるか（親が付けたものでも）。
+ * WebKit（Safari）は script を止めた文書（sandbox に allow-scripts なし）では listener を一切呼ばない（Playwright WebKit で確認 2026-12-08）。
+ * html2canvas-pro は複製用 iframe の load と画像の load を listener で待つので、そこで止まって PDF 全体が締め切りまで待たされる。
+ * 呼ばれなければ描かずにスクリーンショットへ回す（presentPdfRender.ts）
+ */
+export function listenersRunIn(doc: Pick<Document, 'createElement'>): boolean {
+  const el = doc.createElement('span');
+  let ran = false;
+  el.addEventListener('present-pdf-probe', () => { ran = true; });
+  el.dispatchEvent(new Event('present-pdf-probe'));
+  return ran;
+}
+
 /** ファイル名（ライブ提案_ホスト_yyyy-mm-dd.pdf。OS で使えない文字は _） */
 export function presentPdfFileName(input: Pick<PresentPdfInput, 'targetHost' | 'createdAt'>): string {
   const d = new Date(input.createdAt).toLocaleDateString('sv-SE');
