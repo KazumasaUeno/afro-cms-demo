@@ -399,6 +399,7 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
       <Box sx={{ mb: 2 }}>
         <VariantButtons summary={{ ready, failed: summary.failed }} chosen={chosen} onChoose={onChoose} />
         {onRetryVariants && <VariantRetryRow variants={variants} summary={summary} canRetry={canRetry} onRetryVariants={onRetryVariants} />}
+        <Typography variant="caption" sx={{ display: 'block', mt: 1, color: c.muted }}>{LIVE_TEXT.remakeNote}</Typography>
       </Box>
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2.5 }}>
         <Box sx={{ p: 2.5, borderRadius: 4, bgcolor: c.bgSubtle, border: `1px solid ${c.border}` }}>

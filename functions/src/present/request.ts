@@ -186,9 +186,9 @@ export function handleSubmitPresentHearing(req: { auth?: AuthLike | null; data: 
       if (!run || run.by !== uid) throw presentError('not-found');
       if (run.state === 'deleting') throw presentError('deleting');
       if (run.state !== 'fetched' && run.state !== 'hearing') {
-        // 二重送信（同じ回答）は同じ gen を返す。違う回答は古い画面
+        // 二重送信（同じ回答）は同じ gen を返す。違う回答は作り直さない（2026-12-08 ユーザー決定: 新しいライブ提案から。answers-locked）
         if (JSON.stringify(run.answers) === JSON.stringify(v.answers)) return { gen: num(run.gen), fresh: false, requestId: String(run.requestId) };
-        throw presentError('bad-state');
+        throw presentError('answers-locked');
       }
       const gen = num(run.gen) + 1;
       tx.update(ref, { state: 'generating', stage: 'brief', gen, answers: v.answers, brief: null, errorCode: null, execToken: null, leaseUntil: now() + PRESENT_LEASE_MS.brief });

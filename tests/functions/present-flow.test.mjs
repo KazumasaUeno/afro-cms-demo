@@ -87,6 +87,24 @@ test('mock e2e: start → hearing → brief → 3 案 ready（画像の塊・Bef
   assert.ok(!JSON.stringify(w.logs).includes('のびのび'), 'ログに本文を出さない');
 });
 
+test('2026-12-08 answers-locked: 案ができた後、同じ回答は同じ gen（積まない）・違う回答は answers-locked（bad-state ではない）・run は変わらない', async () => {
+  const w = await world();
+  const s = await w.start();
+  await w.submit(s.runId);
+  await w.drain();
+  const before = await run(s.runId);
+  assert.equal(before.state, 'ready');
+  const same = await w.submit(s.runId);
+  assert.equal(same.gen, before.gen);
+  assert.equal(w.queue.length, 0, '同じ回答は積まない');
+  const other = { ...ANSWERS, 'd1-impression': { choices: ['friendly'] } };
+  await assert.rejects(handleSubmitPresentHearing({ auth: { uid: w.uid, token: { email: `${w.uid}@x.example`, email_verified: true } }, data: { runId: s.runId, answers: other } }, w.deps),
+    (e) => { assert.equal(e.details?.code, 'answers-locked'); assert.equal(e.code, 'failed-precondition'); return true; });
+  const after = await run(s.runId);
+  assert.deepEqual([after.state, after.gen, after.answers], [before.state, before.gen, before.answers]);
+  assert.equal(w.queue.length, 0);
+});
+
 test('同じ requestId（二重押し）⇒ 同じ run・回数は 1', async () => {
   const w = await world();
   const [a, b] = await Promise.all([w.start(), w.start()]);

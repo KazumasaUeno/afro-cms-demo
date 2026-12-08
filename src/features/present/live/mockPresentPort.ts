@@ -185,9 +185,13 @@ export function createMockPresentPort(opt: MockOptions = {}): PresentLivePort {
     },
     async submitHearing({ runId, answers }) {
       const r = own(runId);
-      if (r.state !== 'hearing' && r.state !== 'fetched') fail('bad-state');
       const v = validateAnswers(answers);
       if (!v.ok) fail('bad-answers');
+      // サーバと同じ: 案を作った後は同じ回答なら何もしない（同じ gen）・違う回答は answers-locked（2026-12-08）
+      if (r.state !== 'hearing' && r.state !== 'fetched') {
+        if (JSON.stringify(r.answers) === JSON.stringify(v.answers)) return { runId, gen: r.gen };
+        fail('answers-locked');
+      }
       const gen = r.gen + 1;
       patch(runId, { state: 'generating', stage: 'brief', gen, answers: v.answers });
       schedule(() => {
