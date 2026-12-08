@@ -1,5 +1,5 @@
 // 0.57.1: 営業プレゼン（/present）のスライド構成（2026-12-02 ユーザーの修正指示 CMSプレゼンページ.pptx）と、
-// ライブ提案の「今のページの気づき」の AI バッジ（実際の AI の結果なので、デモ用の既定の説明を出さない）
+// ライブ提案の「今のページの気づき」は 2026-12-08 に画面から外した（既定の AiBadge も使わない）
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -39,13 +39,13 @@ test('料金プランは後日: 押せないボタン「料金プラン（近日
   assert.ok(closing.indexOf('料金プラン（近日公開）') < closing.indexOf('{!live && <>'), '料金プランは live の条件の外');
 });
 
-test('ライブ提案の気づきの AI バッジは live の文言（既定の「AIシミュレーション」を使わない）', () => {
+test('ライブ提案（2026-12-08）: 「今のページの気づき」は画面に出さない（ヒアリングは分析の結果によらず答えられる）・既定の AiBadge も使わない', () => {
   const steps = read('src/features/present/live/LiveSteps.tsx');
   assert.ok(!/<AiBadge \/>/.test(steps), 'LiveSteps に既定の AiBadge が残っている');
-  assert.match(steps, /<AiBadge label=\{LIVE_TEXT\.insightsBadge\} tooltip=\{LIVE_TEXT\.insightsBadgeTooltip\} \/>/);
-  assert.equal(LIVE_TEXT.insightsBadge, 'AI分析');
-  assert.equal(LIVE_TEXT.insightsBadgeTooltip, 'AIが今のページを分析した結果です（要確認）');
-  assert.ok(!LIVE_TEXT.insightsBadgeTooltip.includes('事前に用意'));
+  assert.doesNotMatch(steps, /今のページの気づき|insightsStatus|insightsBadge|onRetryAnalyze/);
+  assert.match(steps, /lead="ページを読み込みます（20秒ほど）。"/);
+  assert.equal('insightsBadge' in LIVE_TEXT, false);
+  assert.doesNotMatch(read('src/features/present/live/LivePresentPage.tsx'), /onRetryAnalyze/);
 });
 
 test('0.57.2: ライブ提案に「URLなしで進める」は無い（URL は必須）・URL のエラー文も案内しない', async () => {

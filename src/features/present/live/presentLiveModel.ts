@@ -514,7 +514,4 @@ export const LIVE_TEXT = {
   noShot: '画像を用意できませんでした',
   /** PDF の段の説明（2026-12-08: PDF は 3 案の After だけ） */
   pdfLead: '3案のデザイン（今のサイトの画像を入れたもの）を、画面と同じ見た目で1つのPDFにします。縦に長い案は複数のページに分けます。',
-  /** 今のページの気づきは実際の AI の結果（既定の AiBadge は「デモ用に事前に用意した結果」の説明なので live では使わない。0.57.1） */
-  insightsBadge: 'AI分析',
-  insightsBadgeTooltip: 'AIが今のページを分析した結果です（要確認）',
 } as const;

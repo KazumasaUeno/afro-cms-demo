@@ -1,7 +1,7 @@
 import { Box, Button, ButtonBase, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, InputAdornment, Popover, Stack, TextField, Typography } from '@mui/material';
 import { ArrowRight, Check, ClipboardList, Download, ExternalLink, Globe, Maximize2, RefreshCw, Sparkles, Trash2, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
-import { AiBadge, StatusPill, Surface } from '@/components/ui';
+import { StatusPill, Surface } from '@/components/ui';
 import { ChipSelect } from '@/features/requirements/AnswerInput';
 import { tokens } from '@/theme/tokens';
 import {
@@ -69,7 +69,7 @@ export function IntroStep({ recent, disabled, onStart, onOpen }: { recent: Prese
 export function UrlStep({ busy, disabled, error, onSubmit }: { busy: boolean; disabled: boolean; error: ReactNode; onSubmit: (url: string) => void }) {
   const [url, setUrl] = useState('');
   return (
-    <SlideFrame eyebrow="① 今のページ" title="提案したいページのURLを入力" lead="ページを読み込んで、AIが今のページの気づきをまとめます（20秒ほど）。">
+    <SlideFrame eyebrow="① 今のページ" title="提案したいページのURLを入力" lead="ページを読み込みます（20秒ほど）。">
       <Box component="form" noValidate onSubmit={(e) => { e.preventDefault(); if (!disabled) onSubmit(url); }} sx={{ maxWidth: 760 }}>
         <TextField
           label="ページのURL" type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://example.co.jp/recruit" fullWidth autoFocus
@@ -112,10 +112,10 @@ function BeforeView({ run, beforeHtml, height }: { run: PresentRunView; beforeHt
   );
 }
 
-/* ② ヒアリング（AC2）。要件 5 問 + デザイン 5 問。気づきは届いたら出す（待たせない） */
-export function HearingStep({ run, beforeHtml, pageUrl, answers, onChange, canSubmit, busy, onSubmit, error, onRetryAnalyze, canRetry }: {
+/* ② ヒアリング（AC2）。要件 5 問 + デザイン 5 問。2026-12-08: AI による今のページの分析結果（気づき）は画面に出さない（分析の結果に関係なく答えられる） */
+export function HearingStep({ run, beforeHtml, pageUrl, answers, onChange, canSubmit, busy, onSubmit, error }: {
   run: PresentRunView; beforeHtml: string | null; pageUrl?: string | null; answers: PresentAnswers; onChange: (a: PresentAnswers) => void;
-  canSubmit: boolean; busy: boolean; onSubmit: () => void; error: ReactNode; onRetryAnalyze: () => void; canRetry: boolean;
+  canSubmit: boolean; busy: boolean; onSubmit: () => void; error: ReactNode;
 }) {
   const missing = missingRequired(answers);
   // 部品（<Q />）にすると描画のたびに作り直されて入力のフォーカスが外れるので、関数として呼ぶ
@@ -131,33 +131,13 @@ export function HearingStep({ run, beforeHtml, pageUrl, answers, onChange, canSu
   );
   return (
     <SlideFrame eyebrow="② ヒアリング" title="10の質問で、要件とデザインの方向を決めます">
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1.2fr 1fr' }, gap: 2.5 }}>
-        <Surface padding={{ xs: 2, md: 2.5 }}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2.5 }}>
+        <Surface padding={{ xs: 2, md: 2.5 }} sx={{ gridColumn: { md: '1 / -1' } }}>
           <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1} sx={{ mb: 1 }}>
             <Typography sx={{ fontWeight: 700, minWidth: 0 }} noWrap>現在のページ{run.targetHost ? `（${run.targetHost}）` : ''}</Typography>
             <OpenPageButton url={pageUrl} />
           </Stack>
           <BeforeView run={run} beforeHtml={beforeHtml} height={{ xs: 240, md: 320 }} />
-        </Surface>
-        <Surface padding={{ xs: 2, md: 2.5 }} aria-live="polite">
-          <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
-            <Typography sx={{ fontWeight: 700 }}>今のページの気づき</Typography>
-            <AiBadge label={LIVE_TEXT.insightsBadge} tooltip={LIVE_TEXT.insightsBadgeTooltip} />
-          </Stack>
-          {run.insightsStatus === 'pending' && <Stack direction="row" spacing={1} alignItems="center"><CircularProgress size={16} /><Typography variant="body2" color="text.secondary">分析しています（回答を先に進めて大丈夫です）</Typography></Stack>}
-          {run.insightsStatus === 'failed' && (
-            <Stack spacing={1} alignItems="flex-start">
-              <Typography variant="body2" sx={{ color: c.dangerInk }}>{presentErrorMessage('analyze-failed')}</Typography>
-              <Button size="small" startIcon={<RefreshCw size={14} />} onClick={onRetryAnalyze} disabled={!canRetry}>もう一度</Button>
-            </Stack>
-          )}
-          {run.insightsStatus === 'ok' && (
-            <Stack spacing={1}>
-              {(run.insights ?? []).map((t) => (
-                <Box key={t} sx={{ p: 1.5, borderRadius: 3, bgcolor: '#fff', border: `1px solid ${c.border}` }}><Typography variant="body2" sx={{ fontWeight: 600 }}>{t}</Typography></Box>
-              ))}
-            </Stack>
-          )}
         </Surface>
         <Surface padding={{ xs: 2, md: 2.5 }}>
           <Typography variant="overline" sx={{ display: 'block', mb: 1 }}>要件</Typography>

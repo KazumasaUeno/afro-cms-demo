@@ -47,7 +47,7 @@ test('描画（0.59.0）: Before はいつも今のページの HTML・スクリ
   const noUrl = renderToStaticMarkup(createElement(BeforeAfterStep, common));
   assert.doesNotMatch(noUrl, /ページを開く/, 'URL が無い（開き直した run）ときは出さない');
   const h = renderToStaticMarkup(createElement(HearingStep, {
-    run, beforeHtml: null, pageUrl: 'https://ex.example/a', answers: {}, onChange: noop, canSubmit: false, busy: false, onSubmit: noop, error: null, onRetryAnalyze: noop, canRetry: false,
+    run, beforeHtml: null, pageUrl: 'https://ex.example/a', answers: {}, onChange: noop, canSubmit: false, busy: false, onSubmit: noop, error: null,
   }));
   assert.match(h, /<a[^>]*href="https:\/\/ex.example\/a"[^>]*target="_blank"[^>]*rel="noopener noreferrer"/);
 });

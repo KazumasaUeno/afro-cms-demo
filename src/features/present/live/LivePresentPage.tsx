@@ -269,7 +269,7 @@ export default function LivePresentPage() {
         {s.step === 'hearing' && run && (
           <HearingStep
             run={run} beforeHtml={beforeHtml} pageUrl={pageUrl} answers={answers} onChange={setAnswers} busy={s.busy} error={stageError(['analyze'])}
-            canSubmit={generatable && !!hearingReady(answers)} onSubmit={submit} onRetryAnalyze={() => retry('analyze')} canRetry={generatable}
+            canSubmit={generatable && !!hearingReady(answers)} onSubmit={submit}
           />
         )}
         {s.step === 'generating' && run && (
