@@ -20,12 +20,6 @@ export const MOCK_BEFORE_HTML = `<!DOCTYPE html><html lang="ja"><head><meta char
 <div class="box"><h2>入園説明会のお知らせ</h2><p>毎月第2土曜日に行っています。見学のご予約はお問い合わせフォームから。</p></div>
 <div class="box"><h2>アクセス</h2><p>（架空の住所）</p></div></main></body></html>`;
 
-export const MOCK_INSIGHTS: string[] = [
-  '見学の予約の入口がページの下の方にあり、見つけにくい',
-  'スマホでは文字が小さく、メニューが横にはみ出している',
-  '園の雰囲気が伝わる写真が少なく、文字だけの印象になっている',
-];
-
 /** 3 案の色と方向（案1〜3） */
 export const MOCK_TONES = ['#2563eb', '#0f766e', '#c2410c'] as const;
 export const MOCK_DIRECTIONS: [string, string, string] = ['清潔感のあるブルーで信頼を伝える', '自然を感じるグリーンで安心を伝える', 'あたたかいオレンジで親しみを伝える'];

@@ -141,11 +141,13 @@ export function handleStartPresentRun(req: { auth?: AuthLike | null; data: unkno
       if (runSnap.exists) return false;
       // state は作った時点で hearing（サイト取得は開始の中で同期に済んでいる。契約 fetched|hearing のうち hearing だけを書く＝画面の mock と同じ。
       // submit は古い文書のため fetched も受け付ける）
+      // 2026-12-08: 今のページの気づき（analyze）は廃止。insights / insightsStatus / analyze* は契約の互換のため固定値で残す
+      // （古い run 文書・開いたままの古い画面が読む。insightsStatus 'ok' ＝ 画面は待たず、retry も出さない）
       const run = {
         by: uid, requestId: input.requestId, createdAt: t, expireAt, state: 'hearing', stage: 'analyze', gen: 0, errorCode: null,
-        targetHost: snap?.finalHost ?? null, outline: snap?.outline ?? null, insights: snap ? null : [], insightsStatus: snap ? 'pending' : 'ok',
+        targetHost: snap?.finalHost ?? null, outline: snap?.outline ?? null, insights: [], insightsStatus: 'ok',
         answers: null, brief: null, spentJpy: 0, reservedJpy: 0, execToken: null, leaseUntil: null,
-        analyzeGen: 0, analyzeToken: null, analyzeLeaseUntil: snap ? t + PRESENT_LEASE_MS.analyze : null,
+        analyzeGen: 0, analyzeToken: null, analyzeLeaseUntil: null,
         // 0.58.0: Before の画像の目録（役割・寸法だけ。Before HTML が無ければ null）
         beforeImages: snap?.beforeHtml ? snap.beforeImages ?? null : null,
         // 0.59.0: 今のサイトの色と書体の種類（型ガードを通ったものだけ。無ければ null。読む側も isPresentSiteStyle を通す）
@@ -163,14 +165,6 @@ export function handleStartPresentRun(req: { auth?: AuthLike | null; data: unkno
     if (!created) {
       const again = (await ref.get()).data() as RunData | undefined;
       return { runId, state: again?.state ?? 'hearing', created: false };
-    }
-    if (snap) {
-      try {
-        await enqueuePresentTask(deps.tasks, { kind: 'analyze', runId, requestId: input.requestId, gen: 0 }, log);
-      } catch (e) {
-        log.error('present.task.enqueue-failed', { event: 'present.task', status: 'enqueue-failed', runId, kind: 'analyze', errorCode: errorCodeOf(e) });
-        await ref.update({ insightsStatus: 'failed', analyzeLeaseUntil: null });
-      }
     }
     log.info('present.start', { event: 'present.start', runId, uid, mode: cfg.mode, url: input.url !== null, durationMs: now() - t0 });
     return { runId, state: 'hearing', created: true };
@@ -241,41 +235,39 @@ export function handleRetryPresentStage(req: { auth?: AuthLike | null; data: unk
       if (run.state === 'deleting') throw presentError('deleting');
       const t = now();
       const requestId = String(run.requestId);
+      // 2026-12-08: analyze は廃止。開いたままの古い画面が target 'analyze' を送っても積まない（AI も予約もしない）。
+      // 古い文書の failed / 止まった pending は ok（気づき 0 件）にして閉じ、成功として返す（古い画面の再試行の表示を消す）
       if (input.target === 'analyze') {
-        if (!run.outline || run.insightsStatus !== 'failed') throw presentError('bad-state');
-        const g = num(run.analyzeGen) + 1;
-        tx.update(ref, { analyzeGen: g, insightsStatus: 'pending', analyzeToken: null, analyzeLeaseUntil: t + PRESENT_LEASE_MS.analyze });
-        return { kind: 'analyze' as const, gen: num(run.gen), g, requestId, variants: [] as PresentVariantIndex[] };
+        if (run.insightsStatus !== 'ok') tx.update(ref, { insightsStatus: 'ok', insights: [], analyzeToken: null, analyzeLeaseUntil: null });
+        return { kind: 'analyze' as const, gen: num(run.gen), requestId, variants: [] as PresentVariantIndex[] };
       }
       if (input.target === 'brief') {
         if (run.state !== 'failed' || run.stage !== 'brief' || !run.answers) throw presentError('bad-state');
         const gen = num(run.gen) + 1;
         tx.update(ref, { state: 'generating', gen, errorCode: null, execToken: null, leaseUntil: t + PRESENT_LEASE_MS.brief });
-        return { kind: 'brief' as const, gen, g: 0, requestId, variants: [] as PresentVariantIndex[] };
+        return { kind: 'brief' as const, gen, requestId, variants: [] as PresentVariantIndex[] };
       }
       if (run.stage !== 'variants' || !run.brief) throw presentError('bad-state');
       const failed = vSnaps.map((s, i) => ({ s, i: i as PresentVariantIndex, v: s.data() as VariantData | undefined })).filter((x) => x.v?.status === 'failed');
       if (failed.length === 0) {
         // lease 切れの案が checking（画像はできている）だった ⇒ ready（チェック失敗）で回復済み。作り直すものは無いが成功として返す
-        if (expired.some((k) => /:v\d+:\d+$/.test(k))) return { kind: 'variants' as const, gen: num(run.gen), g: 0, requestId, variants: [] as PresentVariantIndex[], attempts: [] as number[] };
+        if (expired.some((k) => /:v\d+:\d+$/.test(k))) return { kind: 'variants' as const, gen: num(run.gen), requestId, variants: [] as PresentVariantIndex[], attempts: [] as number[] };
         throw presentError('bad-state');
       }
       for (const f of failed) {
         tx.update(f.s.ref, { ...ownerFields(run), status: 'queued', attempt: num(f.v?.attempt) + 1, errorCode: null, execToken: null, leaseUntil: t + PRESENT_LEASE_MS.variant, html: null, checkStatus: 'pending', check: null, screenshot: null });
       }
       tx.update(ref, { state: 'generating', errorCode: null });
-      return { kind: 'variants' as const, gen: num(run.gen), g: 0, requestId, variants: failed.map((f) => f.i), attempts: failed.map((f) => num(f.v?.attempt) + 1) };
+      return { kind: 'variants' as const, gen: num(run.gen), requestId, variants: failed.map((f) => f.i), attempts: failed.map((f) => num(f.v?.attempt) + 1) };
     });
-    if (plan.kind === 'analyze' || plan.kind === 'brief') {
-      const payload = plan.kind === 'analyze'
-        ? { kind: 'analyze' as const, runId: input.runId, requestId: plan.requestId, gen: plan.g }
-        : { kind: 'brief' as const, runId: input.runId, requestId: plan.requestId, gen: plan.gen };
+    if (plan.kind === 'analyze') {
+      log.warn('present.retry.analyze-removed', { event: 'present.retry', status: 'analyze-removed', runId: input.runId, target: input.target });
+    } else if (plan.kind === 'brief') {
       try {
-        await enqueuePresentTask(deps.tasks, payload, log);
+        await enqueuePresentTask(deps.tasks, { kind: 'brief', runId: input.runId, requestId: plan.requestId, gen: plan.gen }, log);
       } catch (e) {
         log.error('present.task.enqueue-failed', { event: 'present.task', status: 'enqueue-failed', runId: input.runId, kind: plan.kind, errorCode: errorCodeOf(e) });
-        if (plan.kind === 'brief') await failStage(db, input.runId, plan.gen, 'brief');
-        else await ref.update({ insightsStatus: 'failed', analyzeLeaseUntil: null });
+        await failStage(db, input.runId, plan.gen, 'brief');
         throw presentError('unavailable');
       }
     } else {

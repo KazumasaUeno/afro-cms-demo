@@ -49,7 +49,7 @@
 
 Normal flow
 - AC1 Admin opens `/present` → intro slides (existing Title/Flow look) → "ライブ提案を始める". Enters target page URL (http/https). Site fetch has overall deadline 15 s (page + CSS in parallel); "現在のページ" (sanitized Before) + title/headings shown within 20 s of submit (incl. write + snapshot).
-- AC2 Hearing = fixed 5 requirement Qs + 5 design Qs (§6), chips + optional free text (≤300 chars). Claude analysis ("今のページの気づき" 3–5 bullets) appears when ready (non-blocking).
+- AC2 Hearing = fixed 5 requirement Qs + 5 design Qs (§6), chips + optional free text (≤300 chars). ~~Claude analysis ("今のページの気づき" 3–5 bullets) appears when ready (non-blocking).~~ **Superseded 2026-12-08 (user decision): analyze removed** — no Claude call (PRM-PRES-ANL-001 deleted), no reservation/cost; start writes `insights: []`, `insightsStatus: 'ok'`, `analyzeLeaseUntil: null` (contract fields kept for old docs/clients). Leftover analyze tasks / retry(analyze) / stale pending close to ok without AI. Insights were display-only (brief/Stitch never read them).
 - AC3 Submit hearing → Claude brief → 3 variant tasks in parallel (each: Stitch screen + download + Claude check) → 3 cards (screenshot image; "大きく見る" enlarges the image — images only per §15, no live HTML). Per-stage progress (要件整理 / 案1 / 案2 / 案3 / AIチェック). Target p90 ≤ 4 min end-to-end [TARGET].
 - AC4 Claude check per variant (要件の反映 ○/△, 気になる点, 入力に無い数字・連絡先). Check failure does not hide the design.
 - AC5 Before/After: choose 1 of 3 → side-by-side (demo BeforeAfter look).
@@ -78,10 +78,10 @@ Exceptions
 ```
 Browser --startPresentRun{requestId,url}--> fn (SA functions@, no Secret, 60s)
    rate-limit + sweep expired (≤20) ; guarded GET page + ≤5 same-host CSS (parallel, 15s overall)
-   write presentRuns/{runId}{state:hearing,gen:0}, presentParts/before ; enqueue present:{runId}:analyze:0
+   write presentRuns/{runId}{state:hearing,gen:0}, presentParts/before (analyze no longer enqueued — 2026-12-08)
    (rate limit counts the start attempt before the page fetch; month/day/hour keys all from the accept time t0. state `fetched` is legacy-only: submit still accepts it)
 worker presentRunTask (SA ai-worker@, Secrets ANTHROPIC_API_KEY+STITCH_API_KEY, maxInstances 4, concurrency 1)
-   kind analyze : reserve→Claude(outline)→settle→run.insights
+   kind analyze : REMOVED 2026-12-08 — leftover task closes pending → ok/[] without AI or reservation (warn present.task.skip analyze-removed)
 Browser --submitPresentHearing{runId,answers}--> fn: tx hearing→generating once, gen++ ; enqueue present:{runId}:brief:{gen}
    kind brief   : reserve→Claude brief→settle ; enqueue present:{runId}:v{i}:{attempt} for i=0..2
    kind variant : (own execToken+lease in presentVariants/{i}) reserve→Stitch generate(+poll)→get_screen→download html+screenshot→settle

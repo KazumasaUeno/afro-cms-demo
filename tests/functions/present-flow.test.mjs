@@ -64,15 +64,14 @@ const code = (c) => (e) => { assert.equal(e.details?.code, c, `got ${e.details?.
 const run = async (id) => (await db.doc(`presentRuns/${id}`).get()).data();
 const variants = async (id) => (await db.collection(`presentRuns/${id}/presentVariants`).get()).docs.map((d) => d.data()).sort((a, b) => a.index - b.index);
 
-test('mock e2e: start → analyze → hearing → brief → 3 案 ready（画像の塊・Before の塊・費用 0）', async () => {
+test('mock e2e: start → hearing → brief → 3 案 ready（画像の塊・Before の塊・費用 0）', async () => {
   const w = await world();
   const s = await w.start();
   assert.equal(s.created, true);
   assert.equal(s.state, 'hearing');
   assert.equal((await run(s.runId)).state, 'hearing', 'server writes hearing (same as the UI mock)');
   assert.equal((await db.doc(`presentRuns/${s.runId}/presentParts/before`).get()).data().by, w.uid);
-  await w.drain();
-  assert.equal((await run(s.runId)).insightsStatus, 'ok');
+  assert.equal(w.queue.length, 0, '2026-12-08: start は analyze を積まない');
   const sub = await w.submit(s.runId);
   assert.equal(sub.gen, 1);
   await w.drain();
@@ -112,11 +111,57 @@ test('非管理者・他の管理者は拒否、mode off は feature-disabled', 
 test('二重配信のタスクは実行権が取れず捨てる（warn）', async () => {
   const w = await world();
   const s = await w.start();
+  await w.submit(s.runId);
   const p = w.queue[0];
-  w.queue.push({ ...p });
-  await w.drain();
-  assert.ok(w.logs.some(([l, m, f]) => l === 'warn' && m === 'present.task.skip' && f.taskKey.endsWith(':analyze:0')));
-  assert.equal((await run(s.runId)).insightsStatus, 'ok');
+  assert.equal(p.kind, 'brief');
+  await handlePresentTask(p, w.tdeps);
+  await handlePresentTask({ ...p }, w.tdeps);
+  assert.ok(w.logs.some(([l, m, f]) => l === 'warn' && m === 'present.task.skip' && f.taskKey.endsWith(':brief:1')));
+  assert.equal((await run(s.runId)).stage, 'variants');
+});
+
+test('2026-12-08 analyze 廃止: start は insights [] / ok・analyze を積まない・予約も費用も 0', async () => {
+  const w = await world({ pricing: { claudeJpy: 10 } });
+  const s = await w.start();
+  const r = await run(s.runId);
+  assert.deepEqual([r.insights, r.insightsStatus, r.analyzeLeaseUntil, r.analyzeGen], [[], 'ok', null, 0]);
+  assert.equal(w.queue.length, 0);
+  assert.equal(r.spentJpy, 0);
+  assert.equal(r.reservedJpy, 0);
+  assert.equal((await db.collection(`presentRuns/${s.runId}/presentReservations`).get()).size, 0);
+});
+
+test('2026-12-08 analyze 廃止（古い文書・古い画面）: 残った analyze タスクは AI を呼ばず ok で閉じる・retry(analyze) は積まずに ok で閉じる・lease 切れも ok', async () => {
+  const w = await world({ pricing: { claudeJpy: 10 } });
+  let calls = 0;
+  const rt = await w.tdeps.runtime();
+  w.tdeps.runtime = async () => ({ ...rt, claude: new Proxy(rt.claude, { get: (t, k) => { if (typeof t[k] === 'function') return (...a) => { calls++; return t[k](...a); }; return t[k]; } }) });
+  const old = { insights: null, insightsStatus: 'pending', analyzeGen: 0, analyzeToken: null };
+  // 1) デプロイ前に積まれた analyze タスク
+  const a = await w.start(w.uid, { requestId: 'req-old00001' });
+  await db.doc(`presentRuns/${a.runId}`).update({ ...old, analyzeLeaseUntil: w.deps.now() + PRESENT_LEASE_MS.analyze });
+  await handlePresentTask({ kind: 'analyze', runId: a.runId, requestId: 'req-old00001', gen: 0 }, w.tdeps);
+  const ra = await run(a.runId);
+  assert.deepEqual([ra.insights, ra.insightsStatus, ra.analyzeLeaseUntil, ra.spentJpy], [[], 'ok', null, 0]);
+  assert.equal(calls, 0, 'AI を呼ばない');
+  assert.ok(w.logs.some(([l, m, f]) => l === 'warn' && m === 'present.task.skip' && f.status === 'analyze-removed' && f.closed === true));
+  // 2) 古い画面の retry(analyze)（failed の文書）
+  const b = await w.start(w.uid, { requestId: 'req-old00002' });
+  await db.doc(`presentRuns/${b.runId}`).update({ ...old, insightsStatus: 'failed', analyzeLeaseUntil: null });
+  const out = await w.retry(b.runId, 'analyze');
+  assert.deepEqual(out.variants, []);
+  assert.equal(w.queue.length, 0, '積まない');
+  const rb = await run(b.runId);
+  assert.deepEqual([rb.insights, rb.insightsStatus, rb.reservedJpy], [[], 'ok', 0]);
+  assert.ok(w.logs.some(([l, m]) => l === 'warn' && m === 'present.retry.analyze-removed'));
+  // 3) pending のまま lease 切れ → retry の前の掃除で ok
+  const c = await w.start(w.uid, { requestId: 'req-old00003' });
+  await db.doc(`presentRuns/${c.runId}`).update({ ...old, analyzeLeaseUntil: w.deps.now() + 1 });
+  w.advance(10_000);
+  await w.retry(c.runId, 'analyze');
+  const rc = await run(c.runId);
+  assert.deepEqual([rc.insights, rc.insightsStatus, rc.analyzeLeaseUntil], [[], 'ok', null]);
+  assert.equal(calls, 0);
 });
 
 test('一部の案が失敗 → ready、作り直しは失敗した案だけ（attempt+1）', async () => {
@@ -133,15 +178,16 @@ test('一部の案が失敗 → ready、作り直しは失敗した案だけ（a
 });
 
 test('上限: run の上限を超える予約は AI を呼ばずに failed（cap-run）', async () => {
-  const w = await world({ pricing: { claudeJpy: 600 } });
+  // 2026-12-08: analyze が無くなったので、brief 1 回の予約だけで run の上限（¥1,000）を超える値にする
+  const w = await world({ pricing: { claudeJpy: PRESENT_CAPS.runJpy + 1 } });
   const s = await w.start();
-  await w.drain(); // analyze 600 円
   await w.submit(s.runId);
-  await w.drain(); // brief 600 円 → 1,200 > 1,000
+  await w.drain();
   const r = await run(s.runId);
   assert.equal(r.state, 'failed');
   assert.equal(r.errorCode, 'cap-run');
-  assert.equal(r.spentJpy, 600);
+  assert.equal(r.spentJpy, 0);
+  assert.equal(r.brief ?? null, null);
 });
 
 test('生成中の削除: 予約は最悪値で計上・月の reserved は 0・worker の書き込みは捨てる', async () => {
@@ -160,7 +206,7 @@ test('生成中の削除: 予約は最悪値で計上・月の reserved は 0・
   assert.equal(await run(s.runId), undefined);
   const u = (await db.doc(`presentUsage/${presentMonthKey(w.deps.now())}`).get()).data();
   assert.equal(u.reservedJpy, 0);
-  assert.equal(u.spentJpy, 10 + 10 + 50);
+  assert.equal(u.spentJpy, 10 + 50, 'brief + Stitch 1 単位（2026-12-08: analyze は無い）');
   assert.equal((await db.collection(`presentRuns/${s.runId}/presentVariants`).get()).size, 0);
 });
 

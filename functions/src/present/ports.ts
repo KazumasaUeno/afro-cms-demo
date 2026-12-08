@@ -67,7 +67,7 @@ export interface AiUsage {
 /** Claude 呼び出しの結果。value は schema 検査済み（検査で落ちたら ok:false・sent:true） */
 export type ClaudeResult<T> =
   | { ok: true; value: T; usage: AiUsage; costMicroUsd: number; durationMs: number }
-  | { ok: false; code: 'analyze-failed' | 'brief-failed' | 'check-failed' | 'art-failed' | 'art-too-large' | 'ai-timeout'; sent: boolean; httpStatus: number | null; durationMs: number };
+  | { ok: false; code: 'brief-failed' | 'check-failed' | 'art-failed' | 'art-too-large' | 'ai-timeout'; sent: boolean; httpStatus: number | null; durationMs: number };
 
 /**
  * 0.61.0: アートディレクションへ渡す今のサイトの生の値（T が run から組む。整形・字数の切りは P の adapter の siteSummaryForArt）。
@@ -95,14 +95,12 @@ export interface PresentArtInput {
 }
 
 export interface ClaudeAdapter {
-  /** 今のページの気づき（3〜5 件） */
-  analyze(input: { outline: PresentOutline }): Promise<ClaudeResult<string[]>>;
   /** ヒアリング回答（検査済み）と outline から要件整理 */
   brief(input: { outline: PresentOutline | null; answers: PresentAnswers }): Promise<ClaudeResult<PresentBrief>>;
   /** 1 案の見える文字（≤ PRESENT_TEXT_LIMITS.checkVisibleChars）を brief と照らす */
   check(input: { brief: PresentBrief; visibleText: string; knownText: string }): Promise<ClaudeResult<PresentCheck>>;
   /** 予約の最悪値（円）を出すための上限（入力文字・出力トークン）。cost.ts が pricing.json で円にする */
-  worstCase(call: 'analyze' | 'brief' | 'check'): { inputTokens: number; outputTokens: number; model: string };
+  worstCase(call: 'brief' | 'check'): { inputTokens: number; outputTokens: number; model: string };
   /**
    * 0.61.0: 3 案分のアートディレクション（PRM-PRES-ART-001。ルール層で検査・補正済みの 3 件）。失敗コードは art-failed / art-too-large / ai-timeout。
    * 任意（無いアダプタでは呼ばない＝予約もしない。PLAN_0.61.0 §5.1 DECISION）

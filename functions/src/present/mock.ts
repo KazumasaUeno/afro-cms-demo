@@ -7,7 +7,7 @@
 import { deflateSync } from 'node:zlib';
 import { parseSiteUrl } from '../ai/site/url';
 import { PRESENT_ART_LIMITS, PRESENT_TEXT_LIMITS, type PresentAnswers, type PresentBrief, type PresentSiteStyle, type PresentVariantIndex } from '../ai/shared/presentContract';
-import { MOCK_ART_VARIANTS, MOCK_BEFORE_HTML, MOCK_BRIEF_BASE, MOCK_CHECK, MOCK_INSIGHTS, MOCK_OUTLINE, MOCK_TONES, mockVariantHtml, mockVisibleText } from './fixtures/mockData';
+import { MOCK_ART_VARIANTS, MOCK_BEFORE_HTML, MOCK_BRIEF_BASE, MOCK_CHECK, MOCK_OUTLINE, MOCK_TONES, mockVariantHtml, mockVisibleText } from './fixtures/mockData';
 import { parseTailwindConfig } from './afterHtml';
 import { annotateBeforeImages } from './imageInventory';
 import { injectCspMeta, PRESENT_BEFORE_CSP } from './sanitize';
@@ -15,10 +15,10 @@ import { sanitizeStitchHtml } from './stitchHtml';
 import type { ClaudeAdapter, ClaudeResult, PresentArtInput, SiteFetcher, StitchGenerator, StitchResult } from './ports';
 
 export interface MockOptions {
-  /** 1 回の待ち（ミリ秒）。既定は analyze 600 / brief 800 / check 400 / art 600 / stitch 1500 */
+  /** 1 回の待ち（ミリ秒）。既定は brief 800 / check 400 / art 600 / stitch 1500 */
   delayMs?: number;
   /** 失敗させる呼び出し（テスト用） */
-  fail?: { analyze?: boolean; brief?: boolean; check?: boolean; art?: boolean; stitch?: PresentVariantIndex[] };
+  fail?: { brief?: boolean; check?: boolean; art?: boolean; stitch?: PresentVariantIndex[] };
   sleep?: (ms: number) => Promise<void>;
 }
 
@@ -87,12 +87,6 @@ export function createMockClaude(o: MockOptions = {}): ClaudeAdapter {
   // 実費は 0（円の予約・精算の額は task.ts の PresentPricing が決める。テストはそちらで円を入れる）
   const ok = <T>(value: T, started: number): ClaudeResult<T> => ({ ok: true, value, usage: { inputTokens: 0, outputTokens: 0 }, costMicroUsd: 0, durationMs: Date.now() - started });
   return {
-    async analyze() {
-      const t = Date.now();
-      await wait(o, 600);
-      if (o.fail?.analyze) return { ok: false, code: 'analyze-failed', sent: true, httpStatus: null, durationMs: Date.now() - t };
-      return ok([...MOCK_INSIGHTS], t);
-    },
     async brief({ answers }) {
       const t = Date.now();
       await wait(o, 800);

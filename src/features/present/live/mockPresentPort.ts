@@ -174,16 +174,13 @@ export function createMockPresentPort(opt: MockOptions = {}): PresentLivePort {
       runs.set(id, {
         id, by: uid, requestId, createdAt: t, expireAt: t + 48 * 3600_000, state: 'hearing', stage: 'analyze', gen: 0, errorCode: null, targetHost: host,
         outline: { title: 'さくら歯科クリニック（架空）', headings: ['診療のご案内', 'お知らせ'], nav: ['ホーム', '診療案内', 'アクセス'], body: '' },
-        insights: null, insightsStatus: 'pending', answers: null, brief: null, spentJpy: 0, reservedJpy: 0, execToken: null, leaseUntil: null,
+        // 2026-12-08: 今のページの気づき（analyze）は廃止。サーバと同じく insights [] / ok を最初から入れる（AI も費用も無し）
+        insights: [], insightsStatus: 'ok', answers: null, brief: null, spentJpy: 0, reservedJpy: 0, execToken: null, leaseUntil: null,
         beforeImages: host ? MOCK_BEFORE_IMAGES : null,
       });
       byRequest.set(requestId, id);
       usage = { ...usage, runs: usage.runs + 1 };
       emitUsage();
-      schedule(() => {
-        spend(id, 8);
-        patch(id, { insightsStatus: 'ok', insights: ['予約の入口がページの下の方にあり、見つけにくい', 'スマホで文字が小さく、横に動かさないと読めない', 'お知らせが古いまま上に残っている'] });
-      }, 800);
       return { runId: id, state: 'hearing', created: true };
     },
     async submitHearing({ runId, answers }) {
@@ -217,7 +214,8 @@ export function createMockPresentPort(opt: MockOptions = {}): PresentLivePort {
         return { runId, gen: r.gen, variants: failed.map((v) => v.index) };
       }
       if (target === 'analyze') {
-        patch(runId, { insightsStatus: 'pending' });
+        // サーバと同じ: 積まずに ok（気づき 0 件）で閉じる
+        if (r.insightsStatus !== 'ok') patch(runId, { insightsStatus: 'ok', insights: [] });
         return { runId, gen: r.gen, variants: [] };
       }
       fail('bad-state');
