@@ -78,8 +78,8 @@ import {
   type PresentVariantRole,
   PRESENT_SITE_STYLE_HEX_RE,
   PRESENT_SITE_STYLE_LIMITS,
-  choosePresentPersona,
-  presentAnswerPersona,
+  presentLeadImpression,
+  resolvePresentPersona,
   isPresentPersona,
   isPresentSiteStyle,
   presentMotionLevel,
@@ -502,7 +502,7 @@ function answersOf(input: StitchInput, opts: StitchPromptOptions): PresentAnswer
   return on && typeof a === 'object' && a !== null && !Array.isArray(a) ? (a as PresentAnswers) : null;
 }
 
-/** 検査済みのチップの id（文字列だけ・表にあるものだけ。順番は回答の順） */
+/** 検査済みのチップの id（文字列だけ・表にあるものだけ。順番は answers の配列の順＝validateAnswers 済みなら選択肢の定義の順） */
 function chipsOf(answers: PresentAnswers, qid: string, table: Readonly<Record<string, string>>): string[] {
   const c: unknown = answers[qid]?.choices;
   if (!Array.isArray(c)) return [];
@@ -538,24 +538,48 @@ export const STC_ANSWER_AUDIENCE_EN: Readonly<Record<string, string>> = Object.f
   business: 'Audience: business clients. Formal, concise polite Japanese (no casual expressions); focus on services, strengths and the process; restrained decoration.',
   local: 'Audience: local residents. Approachable, community-minded copy; emphasize the neighborhood, access and a familiar local feel.',
 });
-/** d1: 与えたい印象 → 書体・形・余白（チップごとに 1 行。3 つまで） */
-export const STC_ANSWER_IMPRESSION_EN: Readonly<Record<string, string>> = Object.freeze({
-  trust: 'Impression "trust": a steady grid, clear hierarchy, small corner radius, solid gothic headings and plain factual section titles.',
-  warm: 'Impression "warm": soft large corner radius, gentle shadows, a rounded gothic typeface and cozy, inviting headings.',
-  bright: 'Impression "bright": cheerful accent highlights, generous whitespace, lively icons and an upbeat, open composition.',
-  modern: 'Impression "modern": crisp geometric gothic type, oversized bold headlines, sharp edges or pill buttons, an asymmetric grid and thin dividers.',
-  elegant: 'Impression "elegant": mincho (serif) headings, wide letter spacing, thin rules, very generous whitespace and restrained use of the accent color.',
-  friendly: 'Impression "friendly": rounded shapes, pill buttons, conversational headings and small icons or illustrations next to items.',
+/**
+ * d1: 与えたい印象（1208 lead M3）。書体と角の丸みは「性格を決めたチップ」（presentLeadImpression）の 1 つだけが決め、
+ * ほかに選んだチップは矛盾しない特徴（余白・アクセント・見出しの調子）だけを足す。1 行にまとめる（矛盾する行を並べない）
+ */
+export const STC_ANSWER_TYPEFACE_EN: Readonly<Record<string, string>> = Object.freeze({
+  trust: 'solid gothic headings',
+  warm: 'a rounded gothic typeface',
+  bright: 'a clean, open gothic typeface',
+  modern: 'a crisp geometric gothic typeface with oversized bold headlines',
+  elegant: 'mincho (serif) headings with wide letter spacing',
+  friendly: 'a rounded gothic typeface',
 });
-/** d2: 今の色を残すか → 色の使い方（hex は Palette の行だけが決める） */
-export const STC_ANSWER_COLOR_EN: Readonly<Record<string, string>> = Object.freeze({
-  keep: 'Color use: keep the brand color recognizable and use it in the same places as the current page (header, headings and buttons); keep large areas calm.',
-  change: 'Color use: the client welcomes a new look. Use the palette boldly: colored section backgrounds, large color blocks behind headlines and a colored footer.',
+export const STC_ANSWER_SHAPE_EN: Readonly<Record<string, string>> = Object.freeze({
+  trust: 'a small corner radius',
+  warm: 'a soft, large corner radius',
+  bright: 'a medium corner radius',
+  modern: 'sharp edges',
+  elegant: 'a small corner radius and thin rules',
+  friendly: 'rounded shapes and pill-shaped buttons',
 });
-/** d2（新設）: 参考サイトの色に寄せるか */
-export const STC_ANSWER_COLOR_NEW_EN: Readonly<Record<string, string>> = Object.freeze({
-  keep: 'Color use: calm and close to the reference color tendency; use the primary color for headings and buttons and keep large areas light.',
-  change: 'Color use: a fresh look of its own. Use the palette boldly: colored section backgrounds, large color blocks behind headlines and a colored footer.',
+export const STC_ANSWER_TRAIT_EN: Readonly<Record<string, string>> = Object.freeze({
+  trust: 'a steady grid, clear hierarchy and plain factual section titles',
+  warm: 'gentle shadows and cozy, inviting headings',
+  bright: 'cheerful accent highlights and an upbeat, open composition',
+  modern: 'an asymmetric grid and thin dividers',
+  elegant: 'very generous whitespace and restrained accents',
+  friendly: 'conversational headings and small icons next to items',
+});
+/** d2（1208 lead M2）: 案1 だけ色の置き場所（リニューアル）。hex は Palette の行だけが決める */
+export const STC_ANSWER_COLOR_PLACE_EN: Readonly<Record<string, string>> = Object.freeze({
+  keep: 'Color use: put the primary color where the current page uses it (header, headings and buttons) and keep large areas calm.',
+  change: 'Color use: put the primary color in the header, headings and buttons, and add bold color blocks behind headlines.',
+});
+/** d2（新設の案1） */
+export const STC_ANSWER_COLOR_PLACE_NEW_EN: Readonly<Record<string, string>> = Object.freeze({
+  keep: 'Color use: use the primary color for headings and buttons and keep large areas calm.',
+  change: 'Color use: put the primary color in the header, headings and buttons, and add bold color blocks behind headlines.',
+});
+/** d2（案2・案3。リニューアル・新設とも）: 強さだけ（U4 の案2 暗い＋補色・案3 近い色相の配色と争わない） */
+export const STC_ANSWER_COLOR_INTENSITY_EN: Readonly<Record<string, string>> = Object.freeze({
+  keep: 'Color intensity: restrained; use the accent color sparingly.',
+  change: 'Color intensity: bold; use colored section backgrounds and large color blocks behind headlines.',
 });
 /** d3: 写真・イラスト */
 export const STC_ANSWER_IMAGERY_EN: Readonly<Record<PresentBrief['imagery'], string>> = Object.freeze({
@@ -575,12 +599,24 @@ export const STC_ANSWER_DEVICE_EN: Readonly<Record<PresentBrief['device'], strin
   both: 'Device priority: both. A responsive layout that changes from multiple columns on desktop to a single column on mobile.',
 });
 export const STC_ANSWER_HEADER =
-  'Client hearing directives (chosen by the client; follow every line). The role decides how much of the current page to keep and the palette decides the colors; these lines decide typography, shapes, imagery, copy tone, text density, layout and calls to action:';
+  'Client hearing directives (chosen by the client). Apply these; when two lines conflict, the first one wins. The role decides how much of the current page to keep and the palette decides the colors; these lines decide typography, shapes, imagery, copy tone, text density, layout and calls to action:';
 export const STC_ANSWER_HEADER_NEW =
-  'Client hearing directives (chosen by the client; follow every line). The role decides the structure and the palette decides the colors; these lines decide typography, shapes, imagery, copy tone, text density, layout and calls to action:';
-/** 案1（今の見た目を残す）では、書体と段組みを変えずに指示を表す */
+  'Client hearing directives (chosen by the client). Apply these; when two lines conflict, the first one wins. The role decides the structure and the palette decides the colors; these lines decide typography, shapes, imagery, copy tone, text density, layout and calls to action:';
+/** 案1（今の見た目を残す）では、書体と段組みを変えずに指示を表す（印象の行も書体を言わない） */
 export const STC_ANSWER_RESEMBLE_NOTE =
   'For this variant, keep the current layout and typeface and express these lines through spacing, shapes, accents, imagery, copy and buttons.';
+/** 新設の案1: 参考サイトからは雰囲気だけ・書体は印象の行が決める（1208 lead minor） */
+export const STC_ANSWER_RESEMBLE_NOTE_NEW =
+  'For this variant, take only the general feel of the reference sites; the impression line below decides the typeface.';
+/**
+ * 1.7.0 の案3 の Mood 行（回答があるとき）。書体・形・色の語を外した（書体と角は印象の行・色は Palette の行が決める。1208 lead M3）
+ */
+export const STC_MOOD_ANSWER_EN: Readonly<Record<PresentPersona, string>> = Object.freeze({
+  dynamic: 'Mood: energetic and dynamic. Strong color blocks and diagonal compositions.',
+  storybook: 'Mood: warm, playful, hand-made picture-book feel. Friendly illustrations and a cozy rhythm.',
+  natural: 'Mood: fresh, airy and organic. Generous whitespace and calm, natural accents.',
+  luxe: 'Mood: refined and high-end. Restrained accents, generous spacing and fine lines.',
+});
 /** 1.7.0 の案1・案2 の雰囲気の行（1.6.0 の Mood の「trustworthy」等の固定の印象を外し、明るさだけを決める。印象は回答の行が決める） */
 export const STC_VARIANT_TONE_EN: Readonly<Record<'resemble' | 'middle', string>> = Object.freeze({
   resemble: 'Tone of this variant: light. Bright background and an open feel.',
@@ -592,34 +628,46 @@ function single<T extends string>(answers: PresentAnswers, qid: string, table: R
   return (chipsOf(answers, qid, table)[0] as T | undefined) ?? fallback;
 }
 
-/** 回答の指示の節（行の配列。answers が無ければ空）。kind で r2・d2 の表を替える */
-export function stitchAnswerDirectiveLines(answers: PresentAnswers | null, brief: PresentBrief, role: PresentVariantRole, kind: PresentRunKind): string[] {
+/** d1 の 1 行（性格を決めたチップが書体と角・ほかは特徴だけ）。案1（リニューアル）は書体を言わない。チップが無ければ null */
+function impressionLine(answers: PresentAnswers, persona: PresentPersona, keepTypeface: boolean): string | null {
+  const chips = chipsOf(answers, 'd1-impression', STC_ANSWER_TRAIT_EN).slice(0, 3);
+  if (!chips.length) return null;
+  const lead = presentLeadImpression({ 'd1-impression': { choices: chips } }, persona) ?? chips[0];
+  const head = keepTypeface ? STC_ANSWER_SHAPE_EN[lead] : `${STC_ANSWER_TYPEFACE_EN[lead]}, ${STC_ANSWER_SHAPE_EN[lead]}`;
+  const traits = [lead, ...chips.filter((c) => c !== lead)].map((c) => STC_ANSWER_TRAIT_EN[c]);
+  return `- Impression (${[lead, ...chips.filter((c) => c !== lead)].join(', ')}): ${head}; ${traits.join('; ')}.`;
+}
+
+/** 回答の指示の節（行の配列。answers が無ければ空）。kind で r2・d2 の表を替える。persona は resolvePresentPersona の答え */
+export function stitchAnswerDirectiveLines(answers: PresentAnswers | null, brief: PresentBrief, role: PresentVariantRole, kind: PresentRunKind, persona: PresentPersona = resolvePresentPersona(brief, answers)): string[] {
   if (!answers) return [];
   const pick = (qid: string, table: Readonly<Record<string, string>>, max: number) => chipsOf(answers, qid, table).slice(0, max).map((id) => `- ${table[id]}`);
+  const colorTable = role !== 'resemble' ? STC_ANSWER_COLOR_INTENSITY_EN : kind === 'new' ? STC_ANSWER_COLOR_PLACE_NEW_EN : STC_ANSWER_COLOR_PLACE_EN;
+  const imp = impressionLine(answers, persona, role === 'resemble' && kind === 'renewal');
   const lines = [
     ...pick('r1-action', STC_ANSWER_ACTION_EN, 1),
     ...pick('r2-pain', kind === 'new' ? STC_ANSWER_WISH_NEW_EN : STC_ANSWER_PAIN_EN, 4),
     ...pick('r3-audience', STC_ANSWER_AUDIENCE_EN, 1),
-    ...pick('d1-impression', STC_ANSWER_IMPRESSION_EN, 3),
-    ...pick('d2-color', kind === 'new' ? STC_ANSWER_COLOR_NEW_EN : STC_ANSWER_COLOR_EN, 1),
+    ...(imp ? [imp] : []),
+    ...pick('d2-color', colorTable, 1),
     `- ${STC_ANSWER_IMAGERY_EN[single(answers, 'd3-imagery', STC_ANSWER_IMAGERY_EN, brief.imagery)] ?? STC_ANSWER_IMAGERY_EN.photo}`,
     `- ${STC_ANSWER_DENSITY_EN[single(answers, 'd4-density', STC_ANSWER_DENSITY_EN, brief.density)] ?? STC_ANSWER_DENSITY_EN.glance}`,
     `- ${STC_ANSWER_DEVICE_EN[single(answers, 'd5-device', STC_ANSWER_DEVICE_EN, brief.device)] ?? STC_ANSWER_DEVICE_EN.both}`,
   ];
-  return [kind === 'new' ? STC_ANSWER_HEADER_NEW : STC_ANSWER_HEADER, ...(role === 'resemble' && kind === 'renewal' ? [STC_ANSWER_RESEMBLE_NOTE] : []), ...lines];
+  const note = role !== 'resemble' ? [] : kind === 'renewal' ? [STC_ANSWER_RESEMBLE_NOTE] : [STC_ANSWER_RESEMBLE_NOTE_NEW];
+  return [kind === 'new' ? STC_ANSWER_HEADER_NEW : STC_ANSWER_HEADER, ...note, ...lines];
 }
 
-/** 案3 の性格（1.7.0 は d1 のチップを先に見る。無ければ従来どおり brief の語） */
-export function stitchPersona(brief: PresentBrief, answers: PresentAnswers | null): PresentPersona {
-  return (answers ? presentAnswerPersona(answers) : null) ?? choosePresentPersona(brief).persona;
-}
-
-/** 案ごとの Mood / Tone の行（vp = U4・ans = 1.7.0） */
+/** 案ごとの Mood / Tone の行（vp = U4・ans = 1.7.0）。性格は resolvePresentPersona だけが決める（1208 lead M1） */
 function moodLineOf(role: PresentVariantRole, brief: PresentBrief, vp: boolean, ans: PresentAnswers | null): string | null {
-  if (role === 'bold') return vp || ans ? STC_MOOD_EN[stitchPersona(brief, ans)] : STC_MOOD_EN[choosePresentPersona(brief).persona];
+  if (role === 'bold') return (ans ? STC_MOOD_ANSWER_EN : STC_MOOD_EN)[resolvePresentPersona(brief, ans)];
   if (!vp) return null;
   return ans ? STC_VARIANT_TONE_EN[role] : STC_VARIANT_MOOD_EN[role];
 }
+
+/** 1.7.0 の役割の文（回答があるとき、案1・案2 は「mood」ではなく「tone」の行。1208 lead nit） */
+const roleText = (table: Readonly<Record<PresentVariantRole, string>>, role: PresentVariantRole, ans: PresentAnswers | null): string =>
+  ans && role !== 'bold' ? table[role].replace('Use the palette and mood below.', 'Use the palette and tone below.') : table[role];
 
 // ---- 0.63.0 新設の Stitch の文（PLAN_0.63.0_NEW_SITE §4.3。Re-review 1 条件 3 の英文はテストで縛る） ----
 
@@ -663,7 +711,8 @@ function buildNewSiteStitchPrompt(input: StitchInput, siteType: PresentSiteType,
   else colorLine = brand ? `Primary brand color: ${brand}. Choose the rest of the palette boldly.` : 'Choose a palette that fits the mood above.';
   // 1208 U4（1.6.0）: 色は案ごとの Palette の行だけ（上の 1.5.0 の色の行は使わない）
   if (vp) colorLine = paletteLine(input, role);
-  const fontLine = role === 'resemble' && ss?.fontKind ? `Typeface: a ${FONT_EN[ss.fontKind]} Japanese font, similar in style to the reference sites.` : null;
+  // 1.7.0（回答あり）: 書体は印象の行が決める（参考サイトの書体の行は出さない。STC_ANSWER_RESEMBLE_NOTE_NEW）
+  const fontLine = !ans && role === 'resemble' && ss?.fontKind ? `Typeface: a ${FONT_EN[ss.fontKind]} Japanese font, similar in style to the reference sites.` : null;
   const nuance = line(b.directions[input.index] ?? '', 120);
   const moodLine = moodLineOf(role, b, vp, ans);
   const noteJson = vp ? styleNoteJson(input) : null;
@@ -676,7 +725,7 @@ function buildNewSiteStitchPrompt(input: StitchInput, siteType: PresentSiteType,
     'Do not include forms that submit data and do not include JavaScript other than Tailwind CSS.',
     '',
     `Site type: ${SITE_TYPE_EN[siteType]}.`,
-    `Role for this variant (${input.index + 1} of 3): ${(vp ? ROLE_EN_NEW_PALETTE : ROLE_EN_NEW)[role]}`,
+    `Role for this variant (${input.index + 1} of 3): ${vp ? roleText(ROLE_EN_NEW_PALETTE, role, ans) : ROLE_EN_NEW[role]}`,
     ...(moodLine ? [moodLine] : []),
     ...(nuance ? [`Additional nuance (must not override the role above): ${nuance}`] : []),
     `Goal: ${line(b.goal, 80)}`,
@@ -745,7 +794,7 @@ export function buildStitchPrompt(input: StitchInput, opts: StitchPromptOptions 
     ...STC_FACT_LINES,
     'Do not include forms that submit data and do not include JavaScript other than Tailwind CSS.',
     '',
-    `Role for this variant (${input.index + 1} of 3): ${(vp ? ROLE_EN_PALETTE : ROLE_EN)[role]}`,
+    `Role for this variant (${input.index + 1} of 3): ${vp ? roleText(ROLE_EN_PALETTE, role, ans) : ROLE_EN[role]}`,
     ...(moodLine ? [moodLine] : []),
     ...(nuance ? [`Additional nuance (must not override the role above): ${nuance}`] : []),
     `Goal: ${line(b.goal, 80)}`,

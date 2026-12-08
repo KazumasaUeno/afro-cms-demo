@@ -860,6 +860,24 @@ export function presentAnswerPersona(answers: PresentAnswers | null | undefined)
   return PRESENT_ANSWER_PERSONA_ORDER.reduce((a, b) => (score[b] > score[a] ? b : a));
 }
 
+/**
+ * 案3 の性格の唯一の決め方（1208 lead M1）: 回答の d1 のチップ（presentAnswerPersona）→ 無ければ brief の語（choosePresentPersona）。
+ * Stitch の Mood 行・After のパック・アートディレクション（ART-001 と知識パックの選択）がすべてこれを使う。answers が null なら従来と同じ答え
+ */
+export function resolvePresentPersona(brief: Pick<PresentBrief, 'impressions' | 'audience' | 'goal' | 'summary'> | null | undefined, answers: PresentAnswers | null | undefined): PresentPersona {
+  return (answers ? presentAnswerPersona(answers) : null) ?? choosePresentPersona(brief).persona;
+}
+
+/** d1 で性格を決めたチップ（選んだチップのうち、性格に対応する最初のもの＝定義の順）。書体と角の丸みはこのチップの行だけが決める（1208 lead M3） */
+export function presentLeadImpression(answers: PresentAnswers | null | undefined, persona: PresentPersona): string | null {
+  const choices: unknown = answers?.['d1-impression']?.choices;
+  if (!Array.isArray(choices)) return null;
+  const order = PRESENT_IMPRESSION_ORDER.filter((id) => choices.includes(id));
+  return order.find((id) => PRESENT_IMPRESSION_PERSONA[id] === persona) ?? order[0] ?? null;
+}
+/** d1 の選択肢の定義の順（PRESENT_QUESTIONS が正） */
+const PRESENT_IMPRESSION_ORDER: readonly string[] = (PRESENT_QUESTIONS.find((q) => q.id === 'd1-impression')?.options ?? []).map((o) => o.id);
+
 /** 性格 → After のパック（luxe のパックは 12-08 には作らない → natural。§5.1 DECISION） */
 export const PRESENT_PERSONA_PACK: Readonly<Record<PresentPersona, 'dynamic' | 'storybook' | 'natural'>> = Object.freeze({
   dynamic: 'dynamic',

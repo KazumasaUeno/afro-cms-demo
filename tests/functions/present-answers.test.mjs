@@ -17,10 +17,10 @@ const T = req(join(libDir, 'present/task.js'));
 const { mockBrief } = req(join(libDir, 'present/mock.js'));
 const {
   buildStitchPrompt, STC_ANSWER_DIRECTIVES, PRESENT_PROMPT_VERSIONS, PRESENT_PROMPT_CAPS, STC_ANSWER_ACTION_EN, STC_ANSWER_PAIN_EN, STC_ANSWER_WISH_NEW_EN,
-  STC_ANSWER_AUDIENCE_EN, STC_ANSWER_IMPRESSION_EN, STC_ANSWER_COLOR_EN, STC_ANSWER_COLOR_NEW_EN, STC_ANSWER_IMAGERY_EN, STC_ANSWER_DENSITY_EN, STC_ANSWER_DEVICE_EN,
-  STC_ANSWER_HEADER, STC_ANSWER_HEADER_NEW, STC_ANSWER_RESEMBLE_NOTE, STC_VARIANT_TONE_EN, STC_VARIANT_MOOD_EN, STC_MOOD_EN,
+  STC_ANSWER_AUDIENCE_EN, STC_ANSWER_TYPEFACE_EN, STC_ANSWER_SHAPE_EN, STC_ANSWER_TRAIT_EN, STC_ANSWER_COLOR_PLACE_EN, STC_ANSWER_COLOR_PLACE_NEW_EN, STC_ANSWER_COLOR_INTENSITY_EN, STC_ANSWER_IMAGERY_EN, STC_ANSWER_DENSITY_EN, STC_ANSWER_DEVICE_EN,
+  STC_ANSWER_HEADER, STC_ANSWER_HEADER_NEW, STC_ANSWER_RESEMBLE_NOTE, STC_ANSWER_RESEMBLE_NOTE_NEW, STC_VARIANT_TONE_EN, STC_VARIANT_MOOD_EN, STC_MOOD_EN, STC_MOOD_ANSWER_EN,
 } = P;
-const { presentQuestionsFor, presentAnswerPersona, PRESENT_IMPRESSION_PERSONA, validateAnswers } = C;
+const { presentQuestionsFor, presentAnswerPersona, resolvePresentPersona, PRESENT_IMPRESSION_PERSONA, validateAnswers } = C;
 
 const SS = { bg: '#FAFAF7', text: '#222222', primary: '#2A7F62', accent: '#D9822B', fontKind: 'serif' };
 const BRIEF = {
@@ -43,12 +43,12 @@ const sp = (index, answers, extra = {}, opts = {}) =>
 const lines = (p) => p.split('\n');
 
 /** 問い → チップ → 指示の 1 行（kind で r2・d2 の表が違う） */
-const TABLES = (kind) => ({
+/** d1 は 1 行にまとめる（別のテスト）。d2 は案1 が置き場所・案2/3 が強さだけ（lead M2） */
+const TABLES = (kind, index = 1) => ({
   'r1-action': STC_ANSWER_ACTION_EN,
   'r2-pain': kind === 'new' ? STC_ANSWER_WISH_NEW_EN : STC_ANSWER_PAIN_EN,
   'r3-audience': STC_ANSWER_AUDIENCE_EN,
-  'd1-impression': STC_ANSWER_IMPRESSION_EN,
-  'd2-color': kind === 'new' ? STC_ANSWER_COLOR_NEW_EN : STC_ANSWER_COLOR_EN,
+  'd2-color': index !== 0 ? STC_ANSWER_COLOR_INTENSITY_EN : kind === 'new' ? STC_ANSWER_COLOR_PLACE_NEW_EN : STC_ANSWER_COLOR_PLACE_EN,
   'd3-imagery': STC_ANSWER_IMAGERY_EN,
   'd4-density': STC_ANSWER_DENSITY_EN,
   'd5-device': STC_ANSWER_DEVICE_EN,
@@ -70,12 +70,20 @@ test('1208: 基準の回答は validateAnswers を通る（テストの前提）
 test('1208: 表はすべてのチップを覆う（デザインに関係する 8 問。r4 は自由記述・r5 は時期で対象外）・知らない id を持たない', () => {
   for (const { kind } of KINDS) {
     const qs = presentQuestionsFor(kind);
-    for (const [qid, table] of Object.entries(TABLES(kind))) {
+    // 1 行の文の表は 20 字超。d1 は 1 行を組み立てる部品（'sharp edges' 等の短い句）なので、長さではなく「空でない・チップごとに別の句」で縛る（lead M3）
+    const fragments = [['d1-impression', STC_ANSWER_TYPEFACE_EN], ['d1-impression', STC_ANSWER_SHAPE_EN], ['d1-impression', STC_ANSWER_TRAIT_EN]];
+    for (const [qid, table] of [...Object.entries(TABLES(kind, 0)), ...Object.entries(TABLES(kind, 1)), ...fragments]) {
       const ids = qs.find((q) => q.id === qid).options.map((o) => o.id);
       const need = ids.filter((id) => id !== 'other' || qid === 'r1-action');
-      for (const id of need) assert.ok(typeof table[id] === 'string' && table[id].length > 20, `${kind} ${qid}:${id} の指示がない`);
+      const isFragment = fragments.some(([, t]) => t === table);
+      for (const id of need) assert.ok(typeof table[id] === 'string' && (isFragment ? table[id].trim().length > 0 : table[id].length > 20), `${kind} ${qid}:${id} の指示がない`);
       for (const k of Object.keys(table)) assert.ok(ids.includes(k), `${kind} ${qid} の表に知らない id ${k}`);
     }
+    // 角・特徴はチップごとに別の句。書体だけは warm と friendly が同じ丸ゴシックを意図して共有する（それ以外は別）
+    assert.equal(new Set(Object.values(STC_ANSWER_SHAPE_EN)).size, Object.keys(STC_ANSWER_SHAPE_EN).length);
+    assert.equal(new Set(Object.values(STC_ANSWER_TRAIT_EN)).size, Object.keys(STC_ANSWER_TRAIT_EN).length);
+    assert.equal(STC_ANSWER_TYPEFACE_EN.warm, STC_ANSWER_TYPEFACE_EN.friendly);
+    assert.equal(new Set(Object.values(STC_ANSWER_TYPEFACE_EN)).size, Object.keys(STC_ANSWER_TYPEFACE_EN).length - 1);
   }
 });
 
@@ -83,13 +91,14 @@ test('1208: 1 問のチップだけを変えると、その問いの指示の行
   let n = 0;
   for (const { kind, base, extra } of KINDS) {
     const qs = presentQuestionsFor(kind);
-    for (const [qid, table] of Object.entries(TABLES(kind))) {
+    for (const qid of Object.keys(TABLES(kind))) {
       const q = qs.find((x) => x.id === qid);
       for (const o of q.options) {
-        if (!table[o.id]) continue; // r2 の other（自由記述は brief へ）
+        if (!TABLES(kind)[qid][o.id]) continue; // r2 の other（自由記述は brief へ）
         const answers = { ...base, [qid]: { choices: [o.id] } };
         assert.equal(validateAnswers(answers, kind).ok, true);
         for (const index of [0, 1, 2]) {
+          const table = TABLES(kind, index)[qid];
           const p = sp(index, answers, extra);
           assert.ok(lines(p).includes(`- ${table[o.id]}`), `${kind} v${index + 1} ${qid}:${o.id} の行が無い`);
           for (const [other, text] of Object.entries(table)) {
@@ -100,20 +109,43 @@ test('1208: 1 問のチップだけを変えると、その問いの指示の行
           // 基準の回答との差は、この問いの行（と案3 の Mood 行＝d1 のとき）だけ
           const before = new Set(lines(sp(index, base, extra)));
           const changed = lines(p).filter((l) => !before.has(l));
-          for (const l of changed) assert.ok(l === `- ${table[o.id]}` || (qid === 'd1-impression' && index === 2 && l.startsWith('Mood:')), `${kind} v${index + 1} ${qid}:${o.id} で関係ない行が変わった: ${l}`);
+          for (const l of changed) assert.ok(l === `- ${table[o.id]}`, `${kind} v${index + 1} ${qid}:${o.id} で関係ない行が変わった: ${l}`);
           n++;
         }
       }
     }
   }
-  assert.ok(n >= 150, `組み合わせ ${n}`);
+  // d1 は 1 行にまとめる（lead M3）: 単一チップなら「書体（リニューアルの案1 は無し）, 角; 特徴」の 1 行と案3 の Mood 行だけが変わる
+  for (const { kind, base, extra } of KINDS) {
+    for (const o of presentQuestionsFor(kind).find((x) => x.id === 'd1-impression').options) {
+      const answers = { ...base, 'd1-impression': { choices: [o.id] } };
+      assert.equal(validateAnswers(answers, kind).ok, true);
+      for (const index of [0, 1, 2]) {
+        const keepFace = index === 0 && kind === 'renewal';
+        const want = `- Impression (${o.id}): ${keepFace ? '' : `${STC_ANSWER_TYPEFACE_EN[o.id]}, `}${STC_ANSWER_SHAPE_EN[o.id]}; ${STC_ANSWER_TRAIT_EN[o.id]}.`;
+        const p = sp(index, answers, extra);
+        assert.ok(lines(p).includes(want), `${kind} v${index + 1} d1:${o.id} の行が無い`);
+        const before = new Set(lines(sp(index, base, extra)));
+        for (const l of lines(p).filter((x) => !before.has(x))) assert.ok(l === want || (index === 2 && l.startsWith('Mood:')), `${kind} v${index + 1} d1:${o.id} で関係ない行が変わった: ${l}`);
+        n++;
+      }
+    }
+  }
+  // 件数は表から数える（固定の数ではなく「全チップ × 3 案 × 2 種」を 1 つも飛ばしていないこと）
+  let expected = 0;
+  for (const { kind } of KINDS) {
+    const qs = presentQuestionsFor(kind);
+    for (const [qid, table] of Object.entries(TABLES(kind))) expected += qs.find((x) => x.id === qid).options.filter((o) => table[o.id]).length * 3;
+    expected += qs.find((x) => x.id === 'd1-impression').options.length * 3;
+  }
+  assert.equal(n, expected, `組み合わせ ${n}`);
 });
 
 test('1208: 複数選択（r2 は 4 つまで・d1 は 3 つまで）はすべて行になる', () => {
   const a = { ...BASE, 'r2-pain': { choices: ['hard-to-find', 'mobile', 'dated', 'few-actions'] }, 'd1-impression': { choices: ['warm', 'modern', 'elegant'] } };
   const p = sp(1, a);
   for (const id of ['hard-to-find', 'mobile', 'dated', 'few-actions']) assert.ok(p.includes(STC_ANSWER_PAIN_EN[id]));
-  for (const id of ['warm', 'modern', 'elegant']) assert.ok(p.includes(STC_ANSWER_IMPRESSION_EN[id]));
+  for (const id of ['warm', 'modern', 'elegant']) assert.ok(p.includes(STC_ANSWER_TRAIT_EN[id]));
 });
 
 const SETS = {
@@ -163,13 +195,20 @@ test('1208: 3 案は互いに違う（役割・Tone/Mood・Palette）・案1/案
       assert.equal(pick(ps[0], 'Tone of this variant'), STC_VARIANT_TONE_EN.resemble);
       assert.equal(pick(ps[1], 'Tone of this variant'), STC_VARIANT_TONE_EN.middle);
       assert.equal(pick(ps[2], 'Tone of this variant'), null);
-      assert.ok(Object.values(STC_MOOD_EN).includes(pick(ps[2], 'Mood:')));
+      assert.ok(Object.values(STC_MOOD_ANSWER_EN).includes(pick(ps[2], 'Mood:')));
       // 1.6.0 の固定の Mood（trustworthy 等）は回答があるときは出ない
       for (const p of ps) for (const m of Object.values(STC_VARIANT_MOOD_EN)) assert.ok(!p.includes(m));
-      // 回答の節は 3 案とも同じ（回答はどの案にも効く）
-      const block = (p) => lines(p).filter((l) => l.startsWith('- ')).join('\n');
+      // 回答の節は 3 案とも同じ（回答はどの案にも効く）。印象（案1 リニューアルは書体を言わない・M3）と色（案1 は置き場所・案2/3 は強さ・M2）の行だけは案で意図して違う
+      const varies = (l) => l.startsWith('- Impression') || l.startsWith('- Color');
+      const block = (p) => lines(p).filter((l) => l.startsWith('- ') && !varies(l)).join('\n');
       assert.equal(block(ps[0]), block(ps[1]));
       assert.equal(block(ps[1]), block(ps[2]));
+      // 外した行も、案2 と案3 は同じ（どちらも書体を言う・強さだけ）・案1 の色は置き場所の文（案2 と違う）
+      const only = (p, prefix) => lines(p).filter((l) => l.startsWith(prefix));
+      assert.deepEqual(only(ps[1], '- Impression'), only(ps[2], '- Impression'));
+      assert.deepEqual(only(ps[1], '- Color'), only(ps[2], '- Color'));
+      assert.equal(only(ps[1], '- Color intensity:').length, 1);
+      assert.equal(only(ps[0], '- Color use:').length, 1);
     }
   }
 });
@@ -184,6 +223,12 @@ test('1208: 案1（リニューアル）だけ「今の段組みと書体のま�
   const np = sp(0, NEW_BASE, { newSite: { siteType: 'recruit' } });
   assert.ok(lines(np).includes(STC_ANSWER_HEADER_NEW));
   assert.ok(!np.includes(STC_ANSWER_RESEMBLE_NOTE));
+  // 新設の案1: 参考サイトの書体の行は出さず、印象の行が書体を決める（lead minor）
+  assert.ok(lines(np).includes(STC_ANSWER_RESEMBLE_NOTE_NEW));
+  assert.ok(!np.includes('Typeface:'));
+  assert.ok(np.includes(STC_ANSWER_TYPEFACE_EN.trust));
+  // リニューアルの案1 の印象の行は書体を言わない（今の書体を残す）・案2 は言う
+  assert.ok(!ps[0].includes(STC_ANSWER_TYPEFACE_EN.trust) && ps[1].includes(STC_ANSWER_TYPEFACE_EN.trust));
 });
 
 test('1208: 回答があるときは旧来の「Imagery: …-centric」1 行は出ない（d3〜d5 の行に置き換え）', () => {
@@ -203,7 +248,8 @@ test('1208: 案3 の性格は d1 のチップから（brief の語に頼らな�
   for (const [choices, want] of cases) {
     const a = { ...BASE, 'd1-impression': { choices } };
     assert.equal(presentAnswerPersona(a), want, choices.join('+'));
-    assert.ok(lines(sp(2, a)).includes(STC_MOOD_EN[want]), choices.join('+'));
+    assert.ok(lines(sp(2, a)).includes(STC_MOOD_ANSWER_EN[want]), choices.join('+'));
+    assert.equal(resolvePresentPersona(BRIEF, a), want);
     assert.equal(T.presentAfterBuildOptions(2, BRIEF, true, undefined, a).pack.persona, want);
   }
   assert.equal(presentAnswerPersona(null), null);
@@ -214,7 +260,12 @@ test('1208: 案3 の性格は d1 のチップから（brief の語に頼らな�
 });
 
 test('1208: answersForDesign — フラグ off・無い・検査に通らない回答は null（1.6.0 の文に戻る）', () => {
-  assert.deepEqual(T.answersForDesign({ answers: BASE }), validateAnswers(BASE, 'renewal').answers);
+  // 自由記述は落とす（security LOW-1）。チップだけ
+  const want = Object.fromEntries(Object.entries(validateAnswers(BASE, 'renewal').answers).filter(([, a]) => a.choices.length).map(([k, a]) => [k, { choices: a.choices }]));
+  assert.deepEqual(T.answersForDesign({ answers: BASE }), want);
+  assert.ok(!JSON.stringify(T.answersForDesign({ answers: BASE })).includes('アクセス'));
+  assert.deepEqual(T.answersForDesignResult({ answers: { 'r1-action': { choices: ['nope'] } } }), { answers: null, invalid: { qid: 'r1-action', reason: 'unknown-choice' } });
+  assert.deepEqual(T.answersForDesignResult({}), { answers: null, invalid: null });
   assert.equal(T.answersForDesign({ answers: BASE }, false), null);
   assert.equal(T.answersForDesign({}), null);
   assert.equal(T.answersForDesign({ answers: { 'r1-action': { choices: ['nope'] } } }), null);
@@ -275,7 +326,7 @@ test('1208: STC-001@1.7.0 の文の sha256（意図して固定。文を変え�
     out.push(sp(index, a, extra, {}));
   }
   assert.equal(out.length, 18);
-  assert.equal(createHash('sha256').update(out.join('\u0000')).digest('hex'), 'f0c0ff2de9badfec52777a79a15a12ba7ac63c4a090a032b394990824d5ef05f');
+  assert.equal(createHash('sha256').update(out.join('\u0000')).digest('hex'), 'ccd47e0f9addc6e20ad2935fe7b6ab4d194cc6feb5a7c8f02b38851bde3fc60b');
 });
 
 test('1208: mock の brief（回答から作る見本）でも同じ（再現に使った経路）', () => {
@@ -283,4 +334,57 @@ test('1208: mock の brief（回答から作る見本）でも同じ（再現に
   const pb = buildStitchPrompt({ index: 1, brief: mockBrief(SETS.formal), outlineText: '店の紹介文', siteStyle: SS, answers: SETS.formal });
   const block = (p) => lines(p).filter((l) => l.startsWith('- '));
   assert.deepEqual(block(pa), block(pb), '節は brief ではなく回答で決まる');
+});
+
+test('1208 lead M3: 矛盾する印象の組でも書体と角の丸みは 1 つだけ（性格を決めたチップ）・見出しは「先の行が勝つ」', () => {
+  const typefaces = Object.values(STC_ANSWER_TYPEFACE_EN), shapes = Object.values(STC_ANSWER_SHAPE_EN);
+  const combos = [['warm', 'modern', 'elegant'], ['trust', 'elegant'], ['bright', 'friendly', 'warm'], ['trust', 'modern'], ['warm', 'modern'], ['bright', 'elegant']];
+  for (const choices of combos) for (const { kind, base, extra } of KINDS) for (const i of [0, 1, 2]) {
+    const a = { ...base, 'd1-impression': { choices } };
+    const p = sp(i, a, extra);
+    const imp = lines(p).filter((l) => l.startsWith('- Impression'));
+    assert.equal(imp.length, 1, '印象は 1 行');
+    const keepFace = i === 0 && kind === 'renewal';
+    const persona = resolvePresentPersona(BRIEF, a);
+    const lead = imp[0].match(/^- Impression \(([a-z]+)/)[1];
+    assert.equal(PRESENT_IMPRESSION_PERSONA[lead], persona, '書体を決めるチップは性格を決めたチップ');
+    // 書体と角は先頭の句（lead のもの）だけ。warm/friendly は同じ書体を共有し、elegant の角は trust の角を含むので、数ではなく句を完全一致で見る
+    const [head, ...rest] = imp[0].slice(imp[0].indexOf('): ') + 3).split('; ');
+    assert.equal(head, keepFace ? STC_ANSWER_SHAPE_EN[lead] : `${STC_ANSWER_TYPEFACE_EN[lead]}, ${STC_ANSWER_SHAPE_EN[lead]}`, `${choices} v${i + 1} 書体${keepFace ? 'なし' : ' 1 つ'}・角 1 つ`);
+    const tail = rest.join('; ');
+    for (const t of [...new Set(typefaces), ...new Set(shapes)]) assert.ok(!tail.includes(t), `${choices} v${i + 1} 特徴の部分に書体・角の句 ${t}`);
+    // 案3 の Mood は書体・形・色の語を持たない（印象の行と矛盾しない）
+    if (i === 2) assert.ok(!/serif|rounded shapes|soft paper colors|soft greens|Huge type/.test(lines(p).find((l) => l.startsWith('Mood:'))));
+    assert.ok(p.includes('when two lines conflict, the first one wins') && !p.includes('follow every line'));
+  }
+});
+
+test('1208 lead M2: d2 の置き場所の文は案1 だけ・案2/案3 は強さだけ（今の色を残す・同じ場所の文なし）', () => {
+  for (const { kind, base, extra } of KINDS) for (const c of ['keep', 'change']) {
+    const a = { ...base, 'd2-color': { choices: [c] } };
+    const ps = [0, 1, 2].map((i) => sp(i, a, extra));
+    assert.ok(ps[0].includes((kind === 'new' ? STC_ANSWER_COLOR_PLACE_NEW_EN : STC_ANSWER_COLOR_PLACE_EN)[c]));
+    for (const p of ps.slice(1)) {
+      assert.ok(p.includes(STC_ANSWER_COLOR_INTENSITY_EN[c]));
+      assert.ok(!/header, headings and buttons|current page uses it|keep the brand color|keep colors/i.test(p.split('<content>')[0].split('Client hearing directives')[1]));
+    }
+  }
+});
+
+test('1208 lead M1: 性格の決め方は resolvePresentPersona の 1 か所（Stitch の Mood・After のパック・ART）', async () => {
+  const { readFileSync } = await import('node:fs');
+  const task = readFileSync(join(libDir, 'present/task.js'), 'utf8');
+  const prompts = readFileSync(join(libDir, 'present/prompts.js'), 'utf8');
+  // tsc の呼び出しの形 `(0, presentContract_1.f)(` だけを見る（コメント中の choosePresentPersona(brief) は呼び出しではない）
+  const calls = (src, f) => (src.match(new RegExp(`\\.${f}\\)\\(`, 'g')) ?? []).length;
+  assert.equal(calls(task, 'choosePresentPersona'), 0, 'task.js は choosePresentPersona を直接呼ばない');
+  assert.equal(calls(prompts, 'choosePresentPersona'), 0, 'prompts.js は choosePresentPersona を直接呼ばない');
+  assert.equal(calls(task, 'resolvePresentPersona'), 2, 'task.js は ART と After で resolvePresentPersona');
+  assert.ok(calls(prompts, 'resolvePresentPersona') >= 1);
+  for (const choices of [['modern'], ['elegant'], ['warm', 'trust']]) {
+    const a = { ...BASE, 'd1-impression': { choices } };
+    const want = resolvePresentPersona(BRIEF, a);
+    assert.equal(T.presentAfterBuildOptions(2, BRIEF, true, undefined, a).pack.persona, want);
+    assert.ok(lines(sp(2, a)).includes(STC_MOOD_ANSWER_EN[want]));
+  }
 });
