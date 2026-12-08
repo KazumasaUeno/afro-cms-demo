@@ -230,3 +230,24 @@ test('WebKit: 描く文書で listener が呼ばれなければ描かずにス�
   assert.ok(render.indexOf('listenersRunIn(doc)') > render.indexOf('frame document tampered'), 'clobbering の確認の後');
   assert.ok(render.indexOf('listenersRunIn(doc)') < render.indexOf('await html2canvas('), 'html2canvas の前');
 });
+
+test('N-1: 危ない CSS はほどいた文字列をそのまま返さない（CSS のエスケープで </style> を作らせない・二重のエスケープで url( を戻させない）', () => {
+  const BS = String.fromCharCode(92);
+  // ブラウザと同じ 1 回だけのほどき方
+  const cssDecode = (s) => s.replace(new RegExp(BS + BS + '([0-9a-f]{1,6})\\s?|' + BS + BS + '(.)', 'gis'), (_, h, c) => (h ? String.fromCodePoint(parseInt(h, 16)) : c));
+  const breakout = `.a{background:url(https://x.example/a.png)} ${BS}3c /style${BS}3e<img name=images>`;
+  const out = neutralizeCss(breakout);
+  assert.doesNotMatch(out, /[<>]/, out);
+  assert.doesNotMatch(out, /<\/style/i);
+  assert.match(cssDecode(out), /blocked-url\(/);
+  const double = `.a{background:url(https://x.example/a.png)} .b{background:${BS}5c${BS}5c 75rl(https://x.example/b.png)}`;
+  assert.doesNotMatch(cssDecode(neutralizeCss(double)), /(^|[^-\w])url\(\s*(?!['"]?\s*data:)/i, neutralizeCss(double));
+  // 危なくない CSS は元のまま（エスケープも元のまま）
+  const ok = `.a{content:"${BS}3c"}`;
+  assert.equal(neutralizeCss(ok), ok);
+  const render = read('src/features/present/live/pdf/presentPdfRender.ts');
+  assert.match(render, /assertCleanFrame\(doc, win\);\n/, '読み込んだ文書を描く前に確かめる');
+  assert.match(render, /\[name\],\[form\],\$\{STRIP_SELECTOR\}/);
+  assert.match(render, /doc\.body instanceof W\.HTMLBodyElement/);
+  assert.match(render, /doc\.fonts instanceof W\.FontFaceSet/);
+});

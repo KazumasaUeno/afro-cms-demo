@@ -70,6 +70,22 @@ function waitLoad(frame: HTMLIFrameElement): { done: Promise<void>; cancel: () =
   return { done, cancel: () => window.clearTimeout(t) };
 }
 
+/**
+ * 読み込んだ文書を描く前に確かめる（掃除が読み直しで崩れていないか。N-1 の二重の守り）。だめなら例外 → その案はスクリーンショット。
+ * - 名前付きアクセスで document の性質が差し替えられていない（clobbering）: defaultView・images・documentElement・body・fonts が iframe の realm のもの
+ * - 掃除で消したもの（[name]・[form]・STRIP_SELECTOR）が無い。残ってよいのは先頭に入れ直した CSP の meta 1 つだけ
+ */
+function assertCleanFrame(doc: Document, win: Window): void {
+  const W = win as unknown as typeof globalThis;
+  if (doc.defaultView !== win || !(doc.images instanceof (win as unknown as typeof globalThis).HTMLCollection)
+    || !(doc.documentElement instanceof W.HTMLHtmlElement) || !(doc.body instanceof W.HTMLBodyElement)
+    || (doc.fonts && !(typeof W.FontFaceSet === 'function' && doc.fonts instanceof W.FontFaceSet))) throw new Error('present pdf: frame document tampered');
+  const left = [...doc.querySelectorAll(`[name],[form],${STRIP_SELECTOR}`)];
+  const csp = doc.head?.firstElementChild;
+  const cspOk = !!csp && csp.localName === 'meta' && csp.getAttribute('http-equiv')?.toLowerCase() === 'content-security-policy';
+  if (!cspOk || left.length !== 1 || left[0] !== csp) throw new Error('present pdf: frame document not clean');
+}
+
 /** srcdoc の先頭にある CSP の meta（frameSrcDoc が入れたもの）を取り出す */
 function cspMetaOf(srcdoc: string): string {
   const m = /<meta http-equiv="Content-Security-Policy" content="[^"]*">/i.exec(srcdoc);
@@ -103,8 +119,7 @@ async function rasterHtml(srcdoc: string, layout: PresentPdfLayout, device: Pres
     const doc = frame.contentDocument;
     const win = frame.contentWindow;
     if (!doc || !doc.documentElement || !win) throw new Error('present pdf: frame not readable');
-    // 名前付きアクセスで document の性質が差し替えられていない（clobbering）ことを確かめてから描く
-    if (doc.defaultView !== win || !(doc.images instanceof (win as unknown as typeof globalThis).HTMLCollection)) throw new Error('present pdf: frame document tampered');
+    assertCleanFrame(doc, win);
     // WebKit は script を止めた文書で listener を呼ばない → html2canvas-pro が待ち続ける。描かずにスクリーンショットへ（renderPresentPdf の catch）
     if (!listenersRunIn(doc)) throw new Error('present pdf: frame events disabled');
     await Promise.all([...doc.images].map((img) => img.decode().catch(() => undefined)));

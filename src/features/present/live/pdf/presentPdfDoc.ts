@@ -155,7 +155,10 @@ const unescapeCss = (css: string) =>
 const CSS_RISK = /url\(\s*(?!['"]?\s*data:)|image-set\(|@import/i;
 /**
  * CSS の外部参照を無効にする（CSP でも止まるが、描く前に外す二重の守り）。危ないものが無ければそのまま。
- * あればエスケープをほどいた文字列で url( / image-set( を未知の関数名に変えて宣言ごと無効にし、@import も無効にする
+ * あればエスケープをほどいた文字列で url( / image-set( を未知の関数名に変えて宣言ごと無効にし、@import も無効にする。
+ * ほどいた文字列をそのまま返さない（N-1）: `\3c /style\3e` が `</style>` になり、outerHTML → srcdoc で HTML として読み直されて
+ * 消したはずの要素が戻る。返す前に `\` `<` `>` を CSS のエスケープに戻す（ブラウザがほどくと無効にした文字列と同じになり、
+ * `</style` も新しいエスケープも作れない）
  */
 export function neutralizeCss(css: string): string {
   const plain = unescapeCss(css);
@@ -163,7 +166,8 @@ export function neutralizeCss(css: string): string {
   return plain
     .replace(/@import/gi, '@blocked-import')
     .replace(/(?:-webkit-)?image-set\(/gi, 'blocked-image-set(')
-    .replace(/url\(\s*(?!['"]?\s*data:)/gi, 'blocked-url(');
+    .replace(/url\(\s*(?!['"]?\s*data:)/gi, 'blocked-url(')
+    .replace(/[\\<>]/g, (c) => `\\${c.charCodeAt(0).toString(16)} `);
 }
 
 /**
