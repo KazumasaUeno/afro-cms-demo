@@ -29,19 +29,20 @@ export const PRESENT_TIMEOUTS = {
   siteFetchMs: 15_000,
   /** 送信から「現在のページ」表示まで [TARGET]（書き込み・snapshot を含む） */
   displayMs: 20_000,
-  /** 1 案の Stitch 予算（生成 + poll + 取得 + DESIGN でないときの作り直し 1 回）。live run 2026-12-02: generate 1 回 83〜116 秒 → 作り直し込みで 300 秒 */
-  stitchPerVariantMs: 300_000,
+  /** 1 案の Stitch 予算（生成 + poll + 取得 + DESIGN でないときの作り直し 1 回）。live run 2026-12-02: generate 1 回 83〜116 秒 → 作り直し込みで 300 秒。
+   * 0.63.1（2026-12-08）: 本番 7 日の成功 42 件で最大 297 秒、300 秒の ai-timeout（step poll）が 12-03・12-08 に各 1 件 → 480 秒（worker 720 s の内側） */
+  stitchPerVariantMs: 480_000,
 } as const;
 
 /**
- * lease の長さ（AC20。ミリ秒）[TARGET: 根拠は §3 の worker 540 s と Stitch 300 s（live run 2026-12-02 で 180 → 300）。実測で見直す]。
+ * lease の長さ（AC20。ミリ秒）[TARGET: 根拠は §3 の worker 720 s と Stitch 480 s（live run 2026-12-02 で 180 → 300、0.63.1 本番の ai-timeout で 300 → 480）。実測で見直す]。
  * lease を過ぎた段は sweep / retry で failed（lease-expired）にし、open の予約を spent に変える
  */
 export const PRESENT_LEASE_MS = {
   analyze: 120_000,
   brief: 180_000,
-  /** Stitch 300 s + Claude チェック + 書き込み（worker 540 s 以内） */
-  variant: 420_000,
+  /** Stitch 480 s + Claude チェック + 書き込み（worker 720 s 以内） */
+  variant: 600_000,
 } as const;
 
 /** 保持（AC8）。実際の時間は params PRESENT_RUN_TTL_HOURS（既定値をコードに置かない）。ここは許す範囲と推奨だけ */

@@ -65,7 +65,7 @@ Cost
 
 Exceptions
 - AC13 URL unreachable / invalid / private IP / non-HTML / >2MB / timeout / too many redirects → Japanese message by code, stays on URL step, no AI, no cost. Option "URLなしで進める" (Before = outline card).
-- AC14 Brief fail → `failed:brief` + "もう一度" (new gen, within caps). Each variant independent: ≥1 ok → show + "残りを作り直す" (re-enqueue only failed variants); 0 ok → `failed:stitch`. Per-variant Stitch budget incl. polling and one regeneration ≤300 s; variant lease 420 s (live run 2026-12-02; was 180 s / 300 s).
+- AC14 Brief fail → `failed:brief` + "もう一度" (new gen, within caps). Each variant independent: ≥1 ok → show + "残りを作り直す" (re-enqueue only failed variants); 0 ok → `failed:stitch`. Per-variant Stitch budget incl. polling and one regeneration ≤480 s; variant lease 600 s; worker 720 s / dispatch 780 s (0.63.1 2026-12-08: prod ai-timeout step poll at 300 s; was 300 s / 420 s / 540 s; live run 2026-12-02 was 180 s / 300 s).
 - AC15 Cap exceeded → "今回（または今月）のAI利用上限に達しました" + amounts; generate disabled; results + PDF still work.
 - AC16 Non-admin: route hidden + `RoleRoute`; callables `permission-denied` unless role=admin & active; Rules deny `presentRuns/**` except owner admin; `presentUsage` admin read.
 - AC17 Offline: banner "通信が切れました。再接続すると続きから表示します"; server continues; onSnapshot resumes; callable buttons disabled offline.
