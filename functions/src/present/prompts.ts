@@ -5,7 +5,7 @@
  * |---|---|---|---|---|---|
  * | PRM-PRES-BRF-001 | 1.1.0 | ヒアリング回答 + outline → 要件整理（brief） | outline（≤12,000）+ 回答（≤3,000・redact 済み） | claude.ts BRIEF_SCHEMA | 同（max_tokens 4,000） |
  * | PRM-PRES-CHK-001 | 1.0.0 | 1 案の見える文字を brief と照らす | brief（≤4,000）+ 見える文字（≤4,000） | claude.ts CHECK_SCHEMA | 同（max_tokens 1,500） |
- * | PRM-PRES-STC-001 | 1.6.0 | Stitch 生成の指示文（検査済み brief の項目・役割の固定文・作らない一覧と置き場所の規則・案ごとの配色（Palette）と Mood 行・書体の種類・今の見出しの順・案1 のスタイルの補足（<style_note>）・その案の Art direction 節で組む） | brief + outline の一部（≤6,000）+ siteStyle + designPick（色・補足 ≤80）+ 見出し（≤10×24）+ art（≤1,200） | Stitch の画面 | Stitch 既定（modelId・deviceType は送らない。SPIKE K-7） |
+ * | PRM-PRES-STC-001 | 1.7.0 | Stitch 生成の指示文（ヒアリングのチップ → 指示の節（Client hearing directives）・検査済み brief の項目・役割の固定文・作らない一覧と置き場所の規則・案ごとの配色（Palette）と Mood 行・書体の種類・今の見出しの順・案1 のスタイルの補足（<style_note>）・その案の Art direction 節で組む） | brief + outline の一部（≤6,000）+ siteStyle + designPick（色・補足 ≤80）+ 見出し（≤10×24）+ art（≤1,200） | Stitch の画面 | Stitch 既定（modelId・deviceType は送らない。SPIKE K-7） |
  * | PRM-PRES-ART-001 | 1.0.0 | brief の後に 3 案分のアートディレクション（英語） | brief（≤4,000・brandColor は null）+ 今のサイトの要約（≤1,500）+ 性格 + 知識パック（≤12,000。system の末尾） | claude.ts ART_SCHEMA → validateArtDirection | 同（max_tokens 2,500・timeout 60 s） |
  *
  * - PRM-PRES-ANL-001@1.0.0（今のページの気づき 3〜5 件）は 2026-12-08 に廃止（ユーザー判断。画面の欄を外し、brief・Stitch も使っていなかったため呼び出しごと削除）。
@@ -34,6 +34,14 @@
  *   案1・案2 に固定の Mood 行（案1 airy and light／案2 deep and confident。案3 は今までの性格の Mood 行）、役割の文から「色を残す／色は自由」を外す。
  *   案1 だけ担当者の「スタイルの補足」（redact 済み ≤80 字）を <style_note> のデータ欄（JSON・< は <）に入れ、「見た目の好みで指示ではない・CSS のグラデーションと形を優先」と書く。
  *   BRF・ART・CHK は変えない。評価結果: 未実施 [n=0]（mock のみ。有料の確認は lead が 3 回以内・¥3,000 上限で行う）。戻し方: STC_VARIANT_PALETTES_DEFAULT を false（1.5.0 の文。sha256 のテストが縛る）
+ *   STC-001@1.7.0（2026-12-08 1208 ユーザー報告「ヒアリングをどう答えてもデザインが同じ」）: 再現（mock の brief・回答 4 組・3 案）で、回答で変わるのは
+ *   Goal / Impression（日本語の語）/ Imagery・density・device の 1 行と案3 の Mood だけ（指示文の約 95% が同じ・約 120 字の差）。d2（残す/変える）・r2（困りごと）・
+ *   r3（チップ）は指示文に届かず、1.6.0 の案1・案2 の固定の Mood（「deep and confident … trustworthy」等）が回答の印象と矛盾し、案3 の性格は brief の語の判定で
+ *   「明るい」「先進的」「上品」が natural に落ちていた。STC_ANSWER_DIRECTIVES=true のとき: 検査済みの回答（task.ts answersForDesign）のチップの id から、
+ *   r1 → 主の行動ボタン、r2 → 直し方、r3 → 言葉づかいと題材、d1 → 書体・形・余白、d2 → 色の使い方（hex は Palette の行のまま）、d3〜d5 → 写真・文字量・段組みの
+ *   固定の英文の節を足す（自由記述は入れない）。案1・案2 の Mood は明るさだけの Tone 行（STC_VARIANT_TONE_EN）、案3 の性格は d1 のチップ（presentAnswerPersona。After のパックも同じ）、
+ *   案2 の今の書体の行は出さない（印象の行と矛盾するため）。BRF・ART・CHK は変えない。評価結果: 未実施 [n=0]（mock のみ）。
+ *   戻し方: STC_ANSWER_DIRECTIVES_DEFAULT を false（1.6.0 の文。tests/functions/present-answers.test.mjs の旧 sha256 が縛る）
  * - 0.63.0 新設（PLAN_0.63.0_NEW_SITE §4.2・§4.3）: 新設の run（kind='new'）だけ別の文を使う。リニューアルの文・版は 1 バイトも変えない（tests/functions/present-new-site.test.mjs の sha256 で縛る）。
  *   BRF-NEW-001@1.0.0（BRIEF_SYSTEM_NEW・buildNewSiteBriefMessage。<new_site> = サイトの種類＋追加情報（redact 済み）。参考サイトの情報は入らない）／
  *   STC-001 の新設の枝（buildStitchPrompt の input.newSite。ROLE_EN_NEW・SITE_TYPE_EN。<content> は検査済み brief の summary と mustKeep だけ＝追加情報の原文は送らない）。
@@ -71,6 +79,7 @@ import {
   PRESENT_SITE_STYLE_HEX_RE,
   PRESENT_SITE_STYLE_LIMITS,
   choosePresentPersona,
+  presentAnswerPersona,
   isPresentPersona,
   isPresentSiteStyle,
   presentMotionLevel,
@@ -87,11 +96,19 @@ import type { PresentArtSite, StitchInput } from './ports';
 const STC_VARIANT_PALETTES_DEFAULT = true;
 export const STC_VARIANT_PALETTES: boolean = STC_VARIANT_PALETTES_DEFAULT;
 
+/**
+ * 1208 回答の反映（STC-001@1.7.0。2026-12-08 ユーザー報告「どう答えてもデザインが同じ」）: ヒアリングのチップ（r1・r2・r3・d1〜d5）を、案ごとの具体的な指示の節
+ * （書体・形・余白・写真・言葉づかい・文字量・段組み・行動ボタン）に置き換えて Stitch へ送る。コードの定数（環境変数ではない）。
+ * false にすると input.answers を見ない＝1.6.0 の文と 1 バイトも同じ（tests/functions/present-answers.test.mjs の sha256 で縛る）
+ */
+const STC_ANSWER_DIRECTIVES_DEFAULT = true;
+export const STC_ANSWER_DIRECTIVES: boolean = STC_ANSWER_DIRECTIVES_DEFAULT;
+
 export const PRESENT_PROMPT_VERSIONS = {
   brief: 'PRM-PRES-BRF-001@1.1.0',
   check: 'PRM-PRES-CHK-001@1.0.0',
-  /** 1208 U4: STC_VARIANT_PALETTES が true なら 1.6.0（3 案の配色と Mood の行）。false なら 1.5.0 の文に戻る */
-  stitch: STC_VARIANT_PALETTES_DEFAULT ? 'PRM-PRES-STC-001@1.6.0' : 'PRM-PRES-STC-001@1.5.0',
+  /** 1208: STC_ANSWER_DIRECTIVES が true なら 1.7.0（回答の指示の節）。false なら U4 の 1.6.0（3 案の配色と Mood の行）。それも false なら 1.5.0 の文に戻る */
+  stitch: STC_ANSWER_DIRECTIVES_DEFAULT ? 'PRM-PRES-STC-001@1.7.0' : STC_VARIANT_PALETTES_DEFAULT ? 'PRM-PRES-STC-001@1.6.0' : 'PRM-PRES-STC-001@1.5.0',
   art: 'PRM-PRES-ART-001@1.2.0',
   /** 0.63.0 新設の brief（リニューアルは brief の版のまま） */
   briefNew: 'PRM-PRES-BRF-NEW-001@1.0.0',
@@ -406,6 +423,8 @@ export const STC_FACT_LINES: readonly string[] = Object.freeze([
 /** 指示文の組み方の切り替え（テストだけが variantPalettes を渡す。本番は STC_VARIANT_PALETTES） */
 export interface StitchPromptOptions {
   variantPalettes?: boolean;
+  /** 1208（1.7.0）: input.answers を指示の節にするか（既定 STC_ANSWER_DIRECTIVES） */
+  answerDirectives?: boolean;
 }
 
 /** 1.6.0 の役割の文（リニューアル）。色の扱いは下の Palette の行だけが決める（「今の色を残す」「色は自由」を外した） */
@@ -463,9 +482,6 @@ function paletteLine(input: StitchInput, role: PresentVariantRole): string {
   return `Palette: background ${bg}, text ${text}, primary ${primary} (text on primary ${onPrimary}), accent ${accent}. Tints and shades of these are fine. ${STC_PALETTE_PRIORITY}`;
 }
 
-const variantMoodLine = (role: PresentVariantRole, brief: PresentBrief): string =>
-  role === 'bold' ? STC_MOOD_EN[choosePresentPersona(brief).persona] : STC_VARIANT_MOOD_EN[role];
-
 /** 案1 の <style_note>（redact 済みを cleanText でもう一度 ≤80 字・JSON・< は <）。無ければ null */
 export function styleNoteJson(input: StitchInput): string | null {
   if (presentVariantRole(input.index) !== 'resemble') return null;
@@ -473,6 +489,136 @@ export function styleNoteJson(input: StitchInput): string | null {
   // NFKC は検査（validatePresentDesign）でも済んでいるが、保存値を信用せずもう一度（全角の記号・互換文字を寄せてから 80 字で切る）
   const note = cleanText(typeof raw === 'string' ? raw.normalize('NFKC') : '', PRESENT_DESIGN_LIMITS.styleNoteMax).replace(/\s+/g, ' ');
   return note ? dataJson(note) : null;
+}
+
+// ---- 1208 回答の反映（STC-001@1.7.0）: チップ → 具体的な指示（固定の英文だけ。自由記述・LLM の文字は入らない） ----
+// [DECISION ai-engineer 1208 SAFE ASSUMPTION] 対応表の文は仮置き（product-manager / ui-ux-designer が直してよい。キーはチップの id で変えない）。
+// r4（自由記述）は従来どおり brief.mustKeep・r5（時期）はデザインに関係しないので指示にしない
+
+/** 回答の指示を使うか（テストだけが answerDirectives を渡す。本番は STC_ANSWER_DIRECTIVES） */
+function answersOf(input: StitchInput, opts: StitchPromptOptions): PresentAnswers | null {
+  const on = opts.answerDirectives ?? STC_ANSWER_DIRECTIVES;
+  const a: unknown = input.answers;
+  return on && typeof a === 'object' && a !== null && !Array.isArray(a) ? (a as PresentAnswers) : null;
+}
+
+/** 検査済みのチップの id（文字列だけ・表にあるものだけ。順番は回答の順） */
+function chipsOf(answers: PresentAnswers, qid: string, table: Readonly<Record<string, string>>): string[] {
+  const c: unknown = answers[qid]?.choices;
+  if (!Array.isArray(c)) return [];
+  return [...new Set(c.filter((x): x is string => typeof x === 'string' && Object.prototype.hasOwnProperty.call(table, x)))];
+}
+
+/** r1: 一番増やしたい行動 → 主の行動ボタン（ボタンの文言は日本語） */
+export const STC_ANSWER_ACTION_EN: Readonly<Record<string, string>> = Object.freeze({
+  apply: 'Primary call to action: an "応募する" button. Put it in the first view, repeat it after the job details and at the end of the page, and make it the most prominent button.',
+  contact: 'Primary call to action: a "お問い合わせ" button. Put it in the first view, repeat it after the key sections and at the end of the page, and make it the most prominent button.',
+  reserve: 'Primary call to action: a "予約する" button. Put it in the first view, repeat it after the key sections and at the end of the page, and make it the most prominent button.',
+  brochure: 'Primary call to action: a "資料請求" button. Put it in the first view, repeat it after the service details and at the end of the page, and make it the most prominent button.',
+  other: 'Primary call to action: the goal above. Put one clear button for it in the first view and at the end of the page.',
+});
+/** r2（リニューアル）: 今のページの困りごと → 直し方 */
+export const STC_ANSWER_PAIN_EN: Readonly<Record<string, string>> = Object.freeze({
+  'hard-to-find': 'Findability: a clear global navigation with at most six items, a short section index near the top, and descriptive section headings.',
+  mobile: 'Mobile readability: single column on small screens, body text at least 16px, tap targets at least 44px, no horizontal scrolling.',
+  dated: 'Freshness: contemporary spacing, larger type and card layouts; avoid dated elements such as bevels, tiny dense text and table-based layouts.',
+  'few-actions': 'More action points: a call-to-action button in the first view, after each key section and at the end of the page.',
+});
+/** r2（新設）: 実現したいこと */
+export const STC_ANSWER_WISH_NEW_EN: Readonly<Record<string, string>> = Object.freeze({
+  awareness: 'Introduce the business first: a strong first-view headline and a short story of who the business is and what it offers.',
+  'more-actions': 'More action points: a call-to-action button in the first view, after each key section and at the end of the page.',
+  trust: 'Trust: dedicate a section to the business commitments, the process and an FAQ (only facts from <content>; never invent numbers, awards or testimonials).',
+  mobile: 'Mobile readability: single column on small screens, body text at least 16px, tap targets at least 44px, no horizontal scrolling.',
+});
+/** r3: 見てほしい人 → 言葉づかいと写真・絵の題材 */
+export const STC_ANSWER_AUDIENCE_EN: Readonly<Record<string, string>> = Object.freeze({
+  'job-seeker': 'Audience: job seekers. Encouraging, friendly copy; show the workplace atmosphere and the team; make job details and how to apply easy to find.',
+  consumer: 'Audience: individual customers. Plain, warm everyday Japanese; focus on benefits and how to use the service; friendly visuals of people using it.',
+  business: 'Audience: business clients. Formal, concise polite Japanese (no casual expressions); focus on services, strengths and the process; restrained decoration.',
+  local: 'Audience: local residents. Approachable, community-minded copy; emphasize the neighborhood, access and a familiar local feel.',
+});
+/** d1: 与えたい印象 → 書体・形・余白（チップごとに 1 行。3 つまで） */
+export const STC_ANSWER_IMPRESSION_EN: Readonly<Record<string, string>> = Object.freeze({
+  trust: 'Impression "trust": a steady grid, clear hierarchy, small corner radius, solid gothic headings and plain factual section titles.',
+  warm: 'Impression "warm": soft large corner radius, gentle shadows, a rounded gothic typeface and cozy, inviting headings.',
+  bright: 'Impression "bright": cheerful accent highlights, generous whitespace, lively icons and an upbeat, open composition.',
+  modern: 'Impression "modern": crisp geometric gothic type, oversized bold headlines, sharp edges or pill buttons, an asymmetric grid and thin dividers.',
+  elegant: 'Impression "elegant": mincho (serif) headings, wide letter spacing, thin rules, very generous whitespace and restrained use of the accent color.',
+  friendly: 'Impression "friendly": rounded shapes, pill buttons, conversational headings and small icons or illustrations next to items.',
+});
+/** d2: 今の色を残すか → 色の使い方（hex は Palette の行だけが決める） */
+export const STC_ANSWER_COLOR_EN: Readonly<Record<string, string>> = Object.freeze({
+  keep: 'Color use: keep the brand color recognizable and use it in the same places as the current page (header, headings and buttons); keep large areas calm.',
+  change: 'Color use: the client welcomes a new look. Use the palette boldly: colored section backgrounds, large color blocks behind headlines and a colored footer.',
+});
+/** d2（新設）: 参考サイトの色に寄せるか */
+export const STC_ANSWER_COLOR_NEW_EN: Readonly<Record<string, string>> = Object.freeze({
+  keep: 'Color use: calm and close to the reference color tendency; use the primary color for headings and buttons and keep large areas light.',
+  change: 'Color use: a fresh look of its own. Use the palette boldly: colored section backgrounds, large color blocks behind headlines and a colored footer.',
+});
+/** d3: 写真・イラスト */
+export const STC_ANSWER_IMAGERY_EN: Readonly<Record<PresentBrief['imagery'], string>> = Object.freeze({
+  photo: 'Imagery: photo-led. Large photographs in the first view and in the key sections; no clip-art illustrations.',
+  illustration: 'Imagery: illustration-led. Flat, friendly illustrations and icons are the main visuals instead of photographs.',
+  minimal: 'Imagery: minimal. Few or no pictures; carry the design with typography, color blocks and whitespace.',
+});
+/** d4: 文字量 */
+export const STC_ANSWER_DENSITY_EN: Readonly<Record<PresentBrief['density'], string>> = Object.freeze({
+  rich: 'Text density: rich. Fuller explanatory paragraphs (two to four sentences per item) and detail sections such as an FAQ or step-by-step explanation.',
+  glance: 'Text density: at a glance. Short headlines, one-line descriptions, icon-and-label cards and bullet points; no long paragraphs.',
+});
+/** d5: 重視する画面 */
+export const STC_ANSWER_DEVICE_EN: Readonly<Record<PresentBrief['device'], string>> = Object.freeze({
+  mobile: 'Device priority: smartphone. Design the mobile view first: single column, large tap targets and a fixed bottom call-to-action bar on small screens.',
+  pc: 'Device priority: desktop. A wide multi-column desktop layout (two or three columns), a horizontal global navigation and a wide first view.',
+  both: 'Device priority: both. A responsive layout that changes from multiple columns on desktop to a single column on mobile.',
+});
+export const STC_ANSWER_HEADER =
+  'Client hearing directives (chosen by the client; follow every line). The role decides how much of the current page to keep and the palette decides the colors; these lines decide typography, shapes, imagery, copy tone, text density, layout and calls to action:';
+export const STC_ANSWER_HEADER_NEW =
+  'Client hearing directives (chosen by the client; follow every line). The role decides the structure and the palette decides the colors; these lines decide typography, shapes, imagery, copy tone, text density, layout and calls to action:';
+/** 案1（今の見た目を残す）では、書体と段組みを変えずに指示を表す */
+export const STC_ANSWER_RESEMBLE_NOTE =
+  'For this variant, keep the current layout and typeface and express these lines through spacing, shapes, accents, imagery, copy and buttons.';
+/** 1.7.0 の案1・案2 の雰囲気の行（1.6.0 の Mood の「trustworthy」等の固定の印象を外し、明るさだけを決める。印象は回答の行が決める） */
+export const STC_VARIANT_TONE_EN: Readonly<Record<'resemble' | 'middle', string>> = Object.freeze({
+  resemble: 'Tone of this variant: light. Bright background and an open feel.',
+  middle: 'Tone of this variant: dark. Dark background with strong contrast.',
+});
+
+/** 選択式の 1 問（single）の値。回答が無ければ brief の値（brief は json_schema で検査済み） */
+function single<T extends string>(answers: PresentAnswers, qid: string, table: Readonly<Record<T, string>>, fallback: T): T {
+  return (chipsOf(answers, qid, table)[0] as T | undefined) ?? fallback;
+}
+
+/** 回答の指示の節（行の配列。answers が無ければ空）。kind で r2・d2 の表を替える */
+export function stitchAnswerDirectiveLines(answers: PresentAnswers | null, brief: PresentBrief, role: PresentVariantRole, kind: PresentRunKind): string[] {
+  if (!answers) return [];
+  const pick = (qid: string, table: Readonly<Record<string, string>>, max: number) => chipsOf(answers, qid, table).slice(0, max).map((id) => `- ${table[id]}`);
+  const lines = [
+    ...pick('r1-action', STC_ANSWER_ACTION_EN, 1),
+    ...pick('r2-pain', kind === 'new' ? STC_ANSWER_WISH_NEW_EN : STC_ANSWER_PAIN_EN, 4),
+    ...pick('r3-audience', STC_ANSWER_AUDIENCE_EN, 1),
+    ...pick('d1-impression', STC_ANSWER_IMPRESSION_EN, 3),
+    ...pick('d2-color', kind === 'new' ? STC_ANSWER_COLOR_NEW_EN : STC_ANSWER_COLOR_EN, 1),
+    `- ${STC_ANSWER_IMAGERY_EN[single(answers, 'd3-imagery', STC_ANSWER_IMAGERY_EN, brief.imagery)] ?? STC_ANSWER_IMAGERY_EN.photo}`,
+    `- ${STC_ANSWER_DENSITY_EN[single(answers, 'd4-density', STC_ANSWER_DENSITY_EN, brief.density)] ?? STC_ANSWER_DENSITY_EN.glance}`,
+    `- ${STC_ANSWER_DEVICE_EN[single(answers, 'd5-device', STC_ANSWER_DEVICE_EN, brief.device)] ?? STC_ANSWER_DEVICE_EN.both}`,
+  ];
+  return [kind === 'new' ? STC_ANSWER_HEADER_NEW : STC_ANSWER_HEADER, ...(role === 'resemble' && kind === 'renewal' ? [STC_ANSWER_RESEMBLE_NOTE] : []), ...lines];
+}
+
+/** 案3 の性格（1.7.0 は d1 のチップを先に見る。無ければ従来どおり brief の語） */
+export function stitchPersona(brief: PresentBrief, answers: PresentAnswers | null): PresentPersona {
+  return (answers ? presentAnswerPersona(answers) : null) ?? choosePresentPersona(brief).persona;
+}
+
+/** 案ごとの Mood / Tone の行（vp = U4・ans = 1.7.0） */
+function moodLineOf(role: PresentVariantRole, brief: PresentBrief, vp: boolean, ans: PresentAnswers | null): string | null {
+  if (role === 'bold') return vp || ans ? STC_MOOD_EN[stitchPersona(brief, ans)] : STC_MOOD_EN[choosePresentPersona(brief).persona];
+  if (!vp) return null;
+  return ans ? STC_VARIANT_TONE_EN[role] : STC_VARIANT_MOOD_EN[role];
 }
 
 // ---- 0.63.0 新設の Stitch の文（PLAN_0.63.0_NEW_SITE §4.3。Re-review 1 条件 3 の英文はテストで縛る） ----
@@ -500,7 +646,7 @@ function referenceColorLine(ss: PresentSiteStyle | null): string | null {
 }
 
 /** 新設の指示文（kind='new'。<content> は検査済み brief の summary と mustKeep だけ＝追加情報の原文は入れない） */
-function buildNewSiteStitchPrompt(input: StitchInput, siteType: PresentSiteType, vp: boolean): string {
+function buildNewSiteStitchPrompt(input: StitchInput, siteType: PresentSiteType, vp: boolean, ans: PresentAnswers | null): string {
   const b = input.brief;
   const role = presentVariantRole(input.index);
   const motion = presentMotionLevel(input.index);
@@ -519,8 +665,9 @@ function buildNewSiteStitchPrompt(input: StitchInput, siteType: PresentSiteType,
   if (vp) colorLine = paletteLine(input, role);
   const fontLine = role === 'resemble' && ss?.fontKind ? `Typeface: a ${FONT_EN[ss.fontKind]} Japanese font, similar in style to the reference sites.` : null;
   const nuance = line(b.directions[input.index] ?? '', 120);
-  const moodLine = vp ? variantMoodLine(role, b) : role === 'bold' ? STC_MOOD_EN[choosePresentPersona(b).persona] : null;
+  const moodLine = moodLineOf(role, b, vp, ans);
   const noteJson = vp ? styleNoteJson(input) : null;
+  const answerLines = stitchAnswerDirectiveLines(ans, b, role, 'new');
   const head = [
     'Design one new web page in Japanese for a small business that does not have a website yet. All visible copy must be Japanese.',
     'Output must be a single web page UI design screen (layout, navigation, sections and text), not a standalone photo or illustration.',
@@ -535,10 +682,12 @@ function buildNewSiteStitchPrompt(input: StitchInput, siteType: PresentSiteType,
     `Goal: ${line(b.goal, 80)}`,
     `Audience: ${line(b.audience, 80)}`,
     `Impression: ${list(b.impressions, 3, 16).join(', ')}`,
-    `Imagery: ${IMAGERY_EN[b.imagery]}. Text density: ${DENSITY_EN[b.density]}. Layout: ${DEVICE_EN[b.device]}.`,
+    // 1208（1.7.0）: 回答の指示の節があるときは、この 1 行は節の d3・d4・d5 の行に置き換える
+    ...(answerLines.length ? [] : [`Imagery: ${IMAGERY_EN[b.imagery]}. Text density: ${DENSITY_EN[b.density]}. Layout: ${DEVICE_EN[b.device]}.`]),
     colorLine,
     ...(noteJson ? [STC_STYLE_NOTE_LINE] : []),
     ...(fontLine ? [fontLine] : []),
+    ...answerLines,
     `Sections in order: ${list(b.sections, 10, 24).join(' / ')}`,
     `Must keep: ${list(b.mustKeep, PRESENT_NEW_SITE_MUST_KEEP_MAX, 60).join(' / ')}`,
     `Summary: ${line(b.summary, 240)}`,
@@ -555,8 +704,9 @@ function buildNewSiteStitchPrompt(input: StitchInput, siteType: PresentSiteType,
 
 export function buildStitchPrompt(input: StitchInput, opts: StitchPromptOptions = {}): string {
   const vp = opts.variantPalettes ?? STC_VARIANT_PALETTES;
+  const ans = answersOf(input, opts);
   // 0.63.0: 新設の run だけ別の文（newSite が無い＝リニューアルは下の文）
-  if (input.newSite) return buildNewSiteStitchPrompt(input, isPresentSiteType(input.newSite.siteType) ? input.newSite.siteType : 'other', vp);
+  if (input.newSite) return buildNewSiteStitchPrompt(input, isPresentSiteType(input.newSite.siteType) ? input.newSite.siteType : 'other', vp, ans);
   const b = input.brief;
   const role = presentVariantRole(input.index);
   const motion = presentMotionLevel(input.index);
@@ -575,15 +725,18 @@ export function buildStitchPrompt(input: StitchInput, opts: StitchPromptOptions 
   else colorLine = brand ? `Primary brand color: ${brand}. Choose the rest of the palette boldly.` : MOOD_PALETTE;
   // 1208 U4（1.6.0）: 色は案ごとの Palette の行だけ（2026-12-08 ユーザー決定で「案2 は今の色を残す」を取り消し）
   if (vp) colorLine = paletteLine(input, role);
-  const fontLine = role !== 'bold' && ss?.fontKind ? `Typeface: a ${FONT_EN[ss.fontKind]} Japanese font similar to the current page.` : null;
+  // 1.7.0（回答あり）: 案2 の書体は d1 の印象の行が決める（今の書体の行は案1 だけ。行が矛盾しないように）
+  const fontLine = (ans ? role === 'resemble' : role !== 'bold') && ss?.fontKind ? `Typeface: a ${FONT_EN[ss.fontKind]} Japanese font similar to the current page.` : null;
 
   // 構成: 案1 は今の見出しの順（2 件未満なら brief.sections）
   const sectionsJson = role === 'resemble' ? currentSectionsJson(input.currentSections) : null;
   const sectionsLine = sectionsJson ? 'Keep the current section order exactly as listed in <current_sections>.' : `Sections in order: ${list(b.sections, 10, 24).join(' / ')}`;
   const nuance = line(b.directions[input.index] ?? '', 120);
   // 0.60.0 案3 だけ: 性格の 1 行（固定の英文。案1・案2 には何も足さない）。1.6.0: 案1・案2 にも固定の Mood 行
-  const moodLine = vp ? variantMoodLine(role, b) : role === 'bold' ? STC_MOOD_EN[choosePresentPersona(b).persona] : null;
+  // 1.7.0: 案1・案2 は明るさだけの Tone 行・案3 の性格は d1 のチップから（回答が無ければ 1.6.0 と同じ）
+  const moodLine = moodLineOf(role, b, vp, ans);
   const noteJson = vp ? styleNoteJson(input) : null;
+  const answerLines = stitchAnswerDirectiveLines(ans, b, role, 'renewal');
 
   const head = [
     'Design one renewed web page in Japanese for a small business. All visible copy must be Japanese.',
@@ -598,10 +751,12 @@ export function buildStitchPrompt(input: StitchInput, opts: StitchPromptOptions 
     `Goal: ${line(b.goal, 80)}`,
     `Audience: ${line(b.audience, 80)}`,
     `Impression: ${list(b.impressions, 3, 16).join(', ')}`,
-    `Imagery: ${IMAGERY_EN[b.imagery]}. Text density: ${DENSITY_EN[b.density]}. Layout: ${DEVICE_EN[b.device]}.`,
+    // 1208（1.7.0）: 回答の指示の節があるときは、この 1 行は節の d3・d4・d5 の行に置き換える
+    ...(answerLines.length ? [] : [`Imagery: ${IMAGERY_EN[b.imagery]}. Text density: ${DENSITY_EN[b.density]}. Layout: ${DEVICE_EN[b.device]}.`]),
     colorLine,
     ...(noteJson ? [STC_STYLE_NOTE_LINE] : []),
     ...(fontLine ? [fontLine] : []),
+    ...answerLines,
     sectionsLine,
     `Must keep: ${list(b.mustKeep, 8, 48).join(' / ')}`,
     `Summary: ${line(b.summary, 240)}`,

@@ -24,6 +24,8 @@ import {
   isPresentSiteType,
   isPresentTaskPayload,
   presentRunKind,
+  presentAnswerPersona,
+  validateAnswers,
   presentAnalyzeTaskKey,
   presentBlobPath,
   presentBriefTaskKey,
@@ -55,7 +57,7 @@ import { claudeWorstJpy, closeClaudeReservation, microUsdToJpy, stitchWorstJpyPe
 import { buildAfterHtml, type AfterBuildOptions, type CompileCss, type TailwindConfigData } from './afterHtml';
 import type { AiUsage, ClaudeAdapter, ClaudeResult, PresentArtSite, PresentTaskQueue, StitchGenerator, StitchResult } from './ports';
 import { selectDesignKnowledge, type KnowledgeBriefInput, type KnowledgeSelection } from './designKnowledge';
-import { PRESENT_PROMPT_VERSIONS } from './prompts';
+import { PRESENT_PROMPT_VERSIONS, STC_ANSWER_DIRECTIVES } from './prompts';
 
 // ---------------------------------------------------------------------------
 // 費用の単価（本物 = params + pricing.json、mock = 0。テストは円を注入する）
@@ -574,19 +576,32 @@ async function writeVariant(
  */
 export const AFTER_WOW_PACKS = true;
 
-/** buildAfterHtml の opts。wow のときだけ pack（案3 の性格は brief の語から毎回 choosePresentPersona。保存しない） */
-export function presentAfterBuildOptions(index: PresentVariantIndex, brief: PresentBrief | null, wow: boolean = AFTER_WOW_PACKS, compileCss?: CompileCss): AfterBuildOptions {
-  const opts: AfterBuildOptions = wow ? { pack: { index, persona: choosePresentPersona(brief).persona } } : { motion: presentMotionLevel(index) };
+/**
+ * buildAfterHtml の opts。wow のときだけ pack（案3 の性格は brief の語から毎回 choosePresentPersona。保存しない）。
+ * 1208: answers（answersForDesign の値）があれば d1 のチップの性格を先に使う（Stitch の Mood 行と同じ答え。prompts.ts stitchPersona）
+ */
+export function presentAfterBuildOptions(
+  index: PresentVariantIndex, brief: PresentBrief | null, wow: boolean = AFTER_WOW_PACKS, compileCss?: CompileCss, answers: PresentAnswers | null = null,
+): AfterBuildOptions {
+  const persona = (answers ? presentAnswerPersona(answers) : null) ?? choosePresentPersona(brief).persona;
+  const opts: AfterBuildOptions = wow ? { pack: { index, persona } } : { motion: presentMotionLevel(index) };
   return compileCss ? { ...opts, compileCss } : opts;
+}
+
+/** 1208: デザインに使う回答（STC_ANSWER_DIRECTIVES が false・無い・検査に通らない → null）。flag はテスト用 */
+export function answersForDesign(run: RunData, flag: boolean = STC_ANSWER_DIRECTIVES): PresentAnswers | null {
+  if (!flag || !run.answers) return null;
+  const v = validateAnswers(run.answers, presentRunKind(run));
+  return v.ok ? v.answers : null;
 }
 
 async function afterHtmlFor(
   deps: PresentTaskDeps, rt: PresentRuntime, runId: string, index: PresentVariantIndex, html: string | null,
-  config: TailwindConfigData | null, beforeImages: PresentBeforeImage[] | null, brief: PresentBrief | null,
+  config: TailwindConfigData | null, beforeImages: PresentBeforeImage[] | null, brief: PresentBrief | null, answers: PresentAnswers | null = null,
 ): Promise<string | null> {
   if (html === null) return null;
   try {
-    const r = await buildAfterHtml(html, config, beforeImages, presentAfterBuildOptions(index, brief, AFTER_WOW_PACKS, rt.compileAfterCss));
+    const r = await buildAfterHtml(html, config, beforeImages, presentAfterBuildOptions(index, brief, AFTER_WOW_PACKS, rt.compileAfterCss, answers));
     // 中身（HTML・alt・URL・語）は出さない。件数・バイト・ms・status・パックの鍵（列挙）・マスコットの枠の数だけ
     const pack = r.pack ? { pack: r.pack.key, mascotSlots: r.pack.mascotSlots } : {};
     if (r.html === null) deps.log.warn('present.after', { event: 'present.after', status: r.status, runId, index, bytes: r.bytes, ms: r.ms, ...pack });
@@ -633,6 +648,8 @@ async function runVariant(p: Extract<PresentTaskPayload, { kind: 'variant' }>, t
   const dir = isPresentArtDirection(claimed.artDirection) ? claimed.artDirection : null;
   const newSite = newSiteOf(claimed);
   const art: PresentArtVariant | null = artEnabled(deps) ? dir?.variants[p.index] ?? null : null;
+  // 1208（STC-001@1.7.0）: 回答のチップを Stitch の指示の節と案3 の性格に使う（保存値を信用せず検査し直す。通らなければ使わない＝1.6.0 の文）
+  const designAnswers = answersForDesign(claimed);
 
   // Stitch（呼ぶたびに先に 1 単位を予約。上限なら呼ばない）
   const reserved: string[] = [];
@@ -651,6 +668,8 @@ async function runVariant(p: Extract<PresentTaskPayload, { kind: 'variant' }>, t
       ...(newSite ? { newSite: { siteType: newSite.siteType } } : {}),
       // 1208 U4: 保存済みの designPick（submit で書いた値。retry もこれを読む）。無い・形が違えばキーを足さない
       ...(isPresentDesignPickDoc(claimed.designPick) ? { design: claimed.designPick } : {}),
+      // 1208: 検査済みの回答（フラグ off・検査に通らないときはキーを足さない）
+      ...(designAnswers ? { answers: designAnswers } : {}),
     }, {
       reserveUnit: async (call) => {
         const r = await reserveFor(deps, p.runId, taskKey, `stitch-${call}`, rt.pricing.stitchJpyPerCall(), rt.pricing.stitchUnitsPerCall());
@@ -690,7 +709,7 @@ async function runVariant(p: Extract<PresentTaskPayload, { kind: 'variant' }>, t
     return;
   }
   // 0.58.0 After 用の HTML（失敗は null + warn。案は失敗にしない）
-  const afterHtml = await afterHtmlFor(deps, rt, p.runId, p.index, html, screen.tailwindConfig ?? null, beforeImages, brief);
+  const afterHtml = await afterHtmlFor(deps, rt, p.runId, p.index, html, screen.tailwindConfig ?? null, beforeImages, brief, designAnswers);
   const saved = await writeVariant(db, p, token, () => ({
     status: 'checking', html, afterHtml, checkStatus: 'pending', check: null, errorCode: null,
     screenshot: imgOk ? { mime: imgOk.mime, bytes: imgOk.bytes.length, chunks } : null,

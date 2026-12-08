@@ -824,6 +824,42 @@ export function choosePresentPersona(brief: Pick<PresentBrief, 'impressions' | '
   return score[best] > 0 ? { persona: best, source: 'keywords', score } : { persona: 'natural', source: 'default', score };
 }
 
+/**
+ * 1208 回答の反映（STC-001@1.7.0）: d1（与えたい印象）のチップ → 案3 の性格。AI の brief の語に頼らない（「明るい」「先進的」「上品」は語の判定で natural に落ちていた）。
+ * [DECISION ai-engineer 1208 SAFE ASSUMPTION] bright・modern → dynamic ／ elegant → luxe ／ warm・friendly → storybook ／ trust → natural。product-manager が直してよい
+ */
+export const PRESENT_IMPRESSION_PERSONA: Readonly<Record<string, PresentPersona>> = Object.freeze({
+  trust: 'natural',
+  warm: 'storybook',
+  friendly: 'storybook',
+  bright: 'dynamic',
+  modern: 'dynamic',
+  elegant: 'luxe',
+});
+
+/**
+ * 回答の性格の同点の順。natural（trust だけ）は「ほかに印象の指定が無いとき」だけ選ぶ（trust＋elegant → luxe・trust＋warm → storybook。
+ * 指定した印象が案3 に効くように）。具体の性格どうしの同点は落ち着いた方（luxe → storybook → dynamic）
+ */
+const PRESENT_ANSWER_PERSONA_ORDER: readonly PresentPersona[] = ['luxe', 'storybook', 'dynamic', 'natural'];
+
+/** d1 のチップから性格（数の多い方。同点は PRESENT_ANSWER_PERSONA_ORDER）。d1 が無い・知らないチップだけなら null（呼ぶ側が choosePresentPersona(brief) へ） */
+export function presentAnswerPersona(answers: PresentAnswers | null | undefined): PresentPersona | null {
+  const choices: unknown = answers?.['d1-impression']?.choices;
+  if (!Array.isArray(choices)) return null;
+  const score: Record<PresentPersona, number> = { dynamic: 0, storybook: 0, natural: 0, luxe: 0 };
+  let any = false;
+  for (const c of choices) {
+    const p = typeof c === 'string' && Object.prototype.hasOwnProperty.call(PRESENT_IMPRESSION_PERSONA, c) ? PRESENT_IMPRESSION_PERSONA[c] : null;
+    if (p) {
+      score[p] += 1;
+      any = true;
+    }
+  }
+  if (!any) return null;
+  return PRESENT_ANSWER_PERSONA_ORDER.reduce((a, b) => (score[b] > score[a] ? b : a));
+}
+
 /** 性格 → After のパック（luxe のパックは 12-08 には作らない → natural。§5.1 DECISION） */
 export const PRESENT_PERSONA_PACK: Readonly<Record<PresentPersona, 'dynamic' | 'storybook' | 'natural'>> = Object.freeze({
   dynamic: 'dynamic',

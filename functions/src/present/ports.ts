@@ -147,6 +147,11 @@ export interface StitchInput {
    * 無い・null＝選んでいない（P は brief.brandColor → siteStyle.primary の順。prompts.ts stitchVariantPalette）。styleNote は案1 だけ
    */
   design?: PresentDesignPickDoc | null;
+  /**
+   * 1208 回答の反映（STC-001@1.7.0）: run.answers を validateAnswers で検査し直したもの（チップの id だけを使う。自由記述は Stitch へ送らない）。
+   * 無い・null＝1.6.0 の指示文（STC_ANSWER_DIRECTIVES=false のときも使わない）
+   */
+  answers?: PresentAnswers | null;
 }
 
 export interface StitchScreen {

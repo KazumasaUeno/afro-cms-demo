@@ -26,7 +26,7 @@ const sp = (index, o = {}) => buildStitchPrompt({ index, brief: BRIEF, outlineTe
 
 test('U4: フラグは既定 true・版は 1.6.0', () => {
   assert.equal(STC_VARIANT_PALETTES, true);
-  assert.equal(PRESENT_PROMPT_VERSIONS.stitch, 'PRM-PRES-STC-001@1.6.0');
+  assert.equal(PRESENT_PROMPT_VERSIONS.stitch, 'PRM-PRES-STC-001@1.7.0', '1208: 回答の指示の節（STC_ANSWER_DIRECTIVES）。回答を渡さない文は 1.6.0 のまま（下の sha256）');
   assert.equal(PRESENT_PROMPT_VERSIONS.brief, 'PRM-PRES-BRF-001@1.1.0', 'BRF は変えない');
   assert.equal(PRESENT_PROMPT_VERSIONS.art, 'PRM-PRES-ART-001@1.2.0', 'ART は変えない');
 });
