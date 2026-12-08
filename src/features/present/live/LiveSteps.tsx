@@ -301,7 +301,8 @@ export function HearingStep({ run, beforeHtml, pageUrl, answers, onChange, canSu
                 <Typography sx={{ fontWeight: 700, minWidth: 0 }} noWrap>現在のページ{run.targetHost ? `（${run.targetHost}）` : ''}</Typography>
                 <OpenPageButton url={pageUrl} />
               </Stack>
-              <BeforeView run={run} beforeHtml={beforeHtml} height={{ xs: 240, md: 320 }} />
+              {/* 2026-12-08 ユーザー決定: 今のページの表示を約 1.5 倍の高さに（240/320 → 360/480） */}
+              <BeforeView run={run} beforeHtml={beforeHtml} height={{ xs: 360, md: 480 }} />
             </>
           )}
         </Surface>
