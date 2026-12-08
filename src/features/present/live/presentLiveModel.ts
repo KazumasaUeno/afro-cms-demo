@@ -451,8 +451,9 @@ export function pendingShots(variants: PresentVariantDoc[], shots: Partial<Recor
 /** スクリーンショットの読み込みを待つ上限（ミリ秒）。過ぎたらある分で作る */
 export const PDF_SHOT_WAIT_MS = 10_000;
 
+/** 各案の説明は brief.directions[index]（画面の After の見出しと同じ。PDF の各案の 1 ページ目に入れる。brief が無い run は null） */
 export function buildPdfInput(
-  run: Pick<PresentRunDoc, 'targetHost' | 'createdAt' | 'kind' | 'newSite'>,
+  run: Pick<PresentRunDoc, 'targetHost' | 'createdAt' | 'kind' | 'newSite'> & { brief?: { directions?: readonly string[] } | null },
   variants: PresentVariantDoc[],
   shots: Partial<Record<PresentVariantIndex, Uint8Array | null>>,
   /** 画面の After と同じ材料（LiveSteps の afterPartsOf） */
@@ -463,7 +464,7 @@ export function buildPdfInput(
   return {
     ...ns,
     targetHost: run.targetHost, createdAt: run.createdAt, device: after.device, beforeHtml: after.beforeHtml, beforeImages: after.beforeImages,
-    variants: variants.map((v) => ({ index: v.index, ok: v.status === 'ready', afterHtml: v.afterHtml ?? null, screenshot: shots[v.index] ?? null })),
+    variants: variants.map((v) => ({ index: v.index, ok: v.status === 'ready', afterHtml: v.afterHtml ?? null, screenshot: shots[v.index] ?? null, description: run.brief?.directions?.[v.index] ?? null })),
   };
 }
 
@@ -621,4 +622,6 @@ export const LIVE_TEXT = {
   noShot: '画像を用意できませんでした',
   /** PDF の段の説明（2026-12-08: PDF は 3 案の After だけ。スクリーンショットで出している案もあるので「画面と同じ」とだけ書く） */
   pdfLead: '3案のデザインを、画面に出ているものと同じ見た目で1つのPDFにします。縦に長い案は複数のページに分けます。',
+  /** ビフォーアフターの案ボタンの下（2026-12-08 ユーザー決定: 案ができた後に回答を変えて作り直さない。案内だけ） */
+  remakeNote: '回答を変えたいときは「新しいライブ提案」から始めてください（この提案の案は残ります）',
 } as const;

@@ -4,6 +4,7 @@
  * - After は画面と同じもの: 今のサイトの画像を入れた HTML（afterImages.ts の afterSrcDoc → shownAfterView → frameSrcDoc の CSP meta）。
  *   画面がスクリーンショットに戻る案（shownAfterView が null）は PDF も Stitch のスクリーンショット。どちらも無い案は飛ばす
  * - 縦に長い After は縮めずに A4 の複数ページに分ける（読める大きさ）。スマホ向けは A4 縦・パソコン向けは A4 横
+ * - 各案の 1 ページ目の上に、その案の説明（brief.directions[index]。画面の「After：案N」の横と同じ文）を省略せずに入れ、その分 After を下げる
  * - 描画（隔離した iframe → html2canvas-pro → jsPDF）は presentPdfRender.ts。ここは DOM を使わないので単体テストできる
  */
 import { PRESENT_SITE_TYPE_LABELS, PRESENT_SIZE_LIMITS, isPresentSiteType, sniffImageMime, type PresentRunKind, type PresentSiteType, type PresentVariantIndex } from '@/shared/ai/presentContract';
@@ -22,6 +23,8 @@ export interface PresentPdfVariant {
   afterHtml: string | null;
   /** スクリーンショットの生のバイト（塊をつないだもの）。After の HTML が出せないときに使う */
   screenshot: Uint8Array | null;
+  /** その案の説明（brief.directions[index]。画面の After の見出しと同じ文）。無ければ null */
+  description: string | null;
 }
 
 export interface PresentPdfInput {
@@ -45,8 +48,8 @@ export interface PresentPdfInput {
 /** PDF の 1 案の元（画面の After と同じ HTML か、スクリーンショット） */
 export type PresentPdfSource =
   /** fallbackDataUrl: HTML を描けなかったときに使うその案のスクリーンショット（無ければ飛ばす） */
-  | { index: PresentVariantIndex; kind: 'html'; srcdoc: string; fallbackDataUrl: string | null }
-  | { index: PresentVariantIndex; kind: 'image'; dataUrl: string };
+  | { index: PresentVariantIndex; kind: 'html'; srcdoc: string; fallbackDataUrl: string | null; description: string }
+  | { index: PresentVariantIndex; kind: 'image'; dataUrl: string; description: string };
 
 /** PDF が作れなかったときの文言（AC18。画面は「もう一度」と並べる） */
 export const PRESENT_PDF_ERROR_MESSAGE = 'PDFを作成できませんでした。もう一度お試しください。';
@@ -80,8 +83,9 @@ export function presentPdfSources(input: PresentPdfInput): PresentPdfSource[] {
     if (!v || !v.ok) continue;
     const view = shownAfterView(afterSrcDoc(v.afterHtml, input.beforeHtml, input.beforeImages));
     const dataUrl = imageDataUrl(v.screenshot);
-    if (view) out.push({ index: i, kind: 'html', srcdoc: frameSrcDoc(view.html, 'after'), fallbackDataUrl: dataUrl });
-    else if (dataUrl) out.push({ index: i, kind: 'image', dataUrl });
+    const description = typeof v.description === 'string' ? v.description.trim() : '';
+    if (view) out.push({ index: i, kind: 'html', srcdoc: frameSrcDoc(view.html, 'after'), fallbackDataUrl: dataUrl, description });
+    else if (dataUrl) out.push({ index: i, kind: 'image', dataUrl, description });
   }
   return out;
 }
@@ -126,19 +130,96 @@ export function pageOverlap(layout: Pick<PresentPdfLayout, 'renderWidth'>, width
 
 /**
  * 高さ totalPx の画像を 1 ページ slicePx ずつに分ける。2 ページ目からは overlapPx だけ前のページと重ねる（最後のページは残りだけ）。
+ * 1 ページ目だけ firstSlicePx（説明の分だけ低い）にできる。重なりは各ページの高さの半分まで。
  * maxPages を超える分は入れない。例: (2500, 1000, 0) → [{y:0,h:1000},{y:1000,h:1000},{y:2000,h:500}]
  */
-export function splitPages(totalPx: number, slicePx: number, overlapPx = 0, maxPages = PRESENT_PDF_MAX_PAGES_PER_VARIANT): { y: number; h: number }[] {
+export function splitPages(totalPx: number, slicePx: number, overlapPx = 0, maxPages = PRESENT_PDF_MAX_PAGES_PER_VARIANT, firstSlicePx = slicePx): { y: number; h: number }[] {
   const total = Math.floor(totalPx);
   const slice = Math.floor(slicePx);
   if (!(total > 0) || !(slice > 0)) return [];
-  const overlap = Math.min(Math.max(0, Math.floor(overlapPx) || 0), Math.floor(slice / 2));
+  const first = Math.floor(firstSlicePx) > 0 ? Math.min(Math.floor(firstSlicePx), slice) : slice;
+  const want = Math.max(0, Math.floor(overlapPx) || 0);
   const out: { y: number; h: number }[] = [];
-  for (let y = 0; out.length < maxPages; y += slice - overlap) {
-    out.push({ y, h: Math.min(slice, total - y) });
-    if (y + slice >= total) break;
+  for (let y = 0, s = first; out.length < maxPages; s = slice) {
+    out.push({ y, h: Math.min(s, total - y) });
+    if (y + s >= total) break;
+    y += s - Math.min(want, Math.floor(s / 2));
   }
   return out;
+}
+
+/** 1pt（mm） */
+export const PT_MM = 25.4 / 72;
+/** 説明の文字（11pt。長くて After が狭くなりすぎるときは 8pt まで小さくする。省略はしない） */
+export const PRESENT_PDF_DESC = { fontPt: 11, minFontPt: 8, lineRatio: 1.6, gapMm: 4, minAfterMm: 60 } as const;
+
+/** 行の頭に来てはいけない文字（句読点・閉じ括弧など。前の行の末にぶら下げる） */
+const NO_LINE_START = new Set([...'、。，．,.・：；:;！？!?）)］]｝}」』】〉》〕”’ゝゞーぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ…‥']);
+
+/**
+ * 説明を幅 maxW に収まる行に分ける（日本語は 1 文字ずつ折り返す。英数字の語は途中で切らない（1 語が幅を超えるときだけ切る）。
+ * 改行はそのまま行の区切り。句読点・閉じ括弧は行の頭に来ないよう前の行の末に残す）。measure は文字列の幅（maxW と同じ単位）。
+ * DOM を使わないので単体テストできる（描画では canvas の measureText を渡す）
+ */
+export function wrapLines(text: string, maxW: number, measure: (s: string) => number): string[] {
+  const out: string[] = [];
+  for (const para of text.replace(/\r\n?/g, '\n').split('\n')) {
+    // 英数字の語（と直後の空白）・それ以外は 1 文字ずつ
+    const tokens = para.match(/[A-Za-z0-9][A-Za-z0-9'’\-_/.%&+#@]*\s*|[\s\S]/gu) ?? [];
+    let line = '';
+    const push = () => { out.push(line.trimEnd()); line = ''; };
+    for (const tk of tokens) {
+      if (!line && /^\s+$/.test(tk)) continue;
+      if (measure(line + tk.trimEnd()) <= maxW || (line && NO_LINE_START.has(tk[0]))) { line += tk; continue; }
+      if (line) push();
+      if (/^\s+$/.test(tk)) continue;
+      if (measure(tk.trimEnd()) <= maxW) { line = tk; continue; }
+      // 1 語が幅より長い: 1 文字ずつ
+      for (const ch of tk) {
+        if (line && measure(line + ch) > maxW && !NO_LINE_START.has(ch)) push();
+        line += ch;
+      }
+    }
+    if (line || !para.trim()) push();
+  }
+  while (out.length && out[out.length - 1] === '') out.pop();
+  return out;
+}
+
+/** 1 ページ目の説明の置き方（mm）と、その下に入る After の位置と高さ */
+export interface PresentPdfDescBlock {
+  lines: string[];
+  fontMm: number;
+  lineMm: number;
+  /** 説明の位置と高さ（幅は layout.contentW） */
+  y: number;
+  h: number;
+  /** 1 ページ目の After の位置と高さ（2 ページ目からは layout.contentY / contentH） */
+  contentY: number;
+  contentH: number;
+}
+
+/**
+ * 説明を 1 ページ目のラベルの下に置く。11pt で After が PRESENT_PDF_DESC.minAfterMm より狭くなるなら 1pt ずつ小さくする（8pt まで。それでも収まらなければ
+ * 8pt のまま全文を出し、After は残りの高さ）。説明が空なら null（After の位置は変えない）。measure(s, fontMm) は文字の幅（mm）
+ */
+export function presentPdfDescBlock(text: string, layout: Pick<PresentPdfLayout, 'contentW' | 'contentY' | 'contentH'>, measure: (s: string, fontMm: number) => number): PresentPdfDescBlock | null {
+  const t = text.trim();
+  if (!t) return null;
+  const { fontPt, minFontPt, lineRatio, gapMm, minAfterMm } = PRESENT_PDF_DESC;
+  let block: PresentPdfDescBlock | null = null;
+  for (let pt = fontPt; pt >= minFontPt; pt -= 1) {
+    const fontMm = pt * PT_MM;
+    const lineMm = fontMm * lineRatio;
+    // 句読点のぶら下げ（1 文字）が画像の右端で切れないよう、1 文字分狭く折り返す
+    const lines = wrapLines(t, layout.contentW - fontMm, (s) => measure(s, fontMm));
+    const h = lines.length * lineMm;
+    // 説明と After の間は gapMm。After は最低 10mm（説明が極端に長くても 0 にしない）
+    const contentH = Math.max(10, layout.contentH - h - gapMm);
+    block = { lines, fontMm, lineMm, y: layout.contentY, h, contentY: layout.contentY + h + gapMm, contentH };
+    if (layout.contentH - h - gapMm >= minAfterMm) break;
+  }
+  return block;
 }
 
 /** 上限（maxPages）で途中までしか入らなかったか */

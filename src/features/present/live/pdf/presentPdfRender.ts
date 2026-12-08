@@ -1,8 +1,8 @@
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas-pro';
 import {
-  isTruncated, listenersRunIn, neutralizeCss, pageOverlap, pageSliceHeight, presentPdfFileName, presentPdfLayout, presentPdfPageLabel, presentPdfSources, splitPages,
-  type PresentPdfInput, type PresentPdfLayout, type PresentPdfSource,
+  isTruncated, listenersRunIn, neutralizeCss, pageOverlap, pageSliceHeight, presentPdfDescBlock, presentPdfFileName, presentPdfLayout, presentPdfPageLabel, presentPdfSources, splitPages,
+  PRESENT_PDF_MAX_PAGES_PER_VARIANT, type PresentPdfDescBlock, type PresentPdfInput, type PresentPdfLayout, type PresentPdfSource,
 } from './presentPdfDoc';
 
 /**
@@ -19,7 +19,8 @@ import {
  * - 画面がスクリーンショットに戻る案は、スクリーンショットをそのまま同じ割り付けで切り分ける
  * - WebKit（iPad の Safari）は sandbox で script を止めた文書の中の listener を呼ばず、html2canvas-pro が止まる。描く前に確かめ、
  *   呼ばれなければその案はスクリーンショットにする（listenersRunIn。sandbox を緩めて描かせることはしない）
- * - ラベル（案N p / q）は jsPDF に日本語の書体が無いので canvas に描いて画像で置く
+ * - ラベル（案N p / q）と 1 ページ目の説明（brief.directions[index]）は jsPDF に日本語の書体が無いので canvas に描いて画像で置く。
+ *   説明は省略せずに折り返し（presentPdfDescBlock）、その高さだけ 1 ページ目の After を下げて短くする（HTML もスクリーンショットも同じ）
  * - 失敗は例外で返す（画面が「もう一度」を出す。AC18）。後片付けは必ず行う
  */
 const SCALE_MAX = 2;
@@ -186,9 +187,48 @@ function crop(src: CanvasImageSource, sx: number, sy: number, sw: number, sh: nu
   return c;
 }
 
+const TEXT_PX_PER_MM = 8;
+const TEXT_FONT = (weight: number, px: number) => `${weight} ${px}px "Noto Sans JP", sans-serif`;
+
+/**
+ * 説明の文字の書体を読み込む（Noto Sans JP は文字の範囲ごとに分かれていて、canvas では使う前に読み込まれない。
+ * 読み込み前に測ると幅が狭く出て、描くときに右端で切れる（WebKit で確認 2026-12-08）。失敗しても続ける
+ */
+async function loadTextFont(text: string): Promise<void> {
+  try { await document.fonts?.load(TEXT_FONT(400, 16), text); } catch { /* 代わりの書体で測って描く（同じ書体なので切れない） */ }
+}
+
+/** canvas で測った文字の幅（mm） */
+function measureMm(): (s: string, fontMm: number) => number {
+  const ctx = document.createElement('canvas').getContext('2d');
+  if (!ctx) throw new Error('present pdf: no 2d context');
+  return (s, fontMm) => {
+    ctx.font = TEXT_FONT(400, fontMm * TEXT_PX_PER_MM);
+    return ctx.measureText(s).width / TEXT_PX_PER_MM;
+  };
+}
+
+/** 説明の画像（幅 widthMm × block.h。1 行ずつ描く） */
+function descImage(block: PresentPdfDescBlock, widthMm: number): string {
+  const c = document.createElement('canvas');
+  c.width = Math.round(widthMm * TEXT_PX_PER_MM);
+  c.height = Math.max(1, Math.round(block.h * TEXT_PX_PER_MM));
+  const ctx = c.getContext('2d');
+  if (!ctx) throw new Error('present pdf: no 2d context');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.fillStyle = '#202124';
+  ctx.font = TEXT_FONT(400, block.fontMm * TEXT_PX_PER_MM);
+  ctx.textBaseline = 'middle';
+  const lineH = block.lineMm * TEXT_PX_PER_MM;
+  // 最大幅を渡す（測ったときと書体がずれても右端で切れない。縮めて全文を出す）
+  block.lines.forEach((line, i) => ctx.fillText(line, 0, lineH * i + lineH / 2, c.width));
+  return c.toDataURL('image/png');
+}
+
 /** ラベルの画像（日本語の書体はアプリが読み込んだ Noto Sans JP） */
 function labelImage(text: string, widthMm: number, heightMm: number): string {
-  const pxPerMm = 8;
+  const pxPerMm = TEXT_PX_PER_MM;
   const c = document.createElement('canvas');
   c.width = Math.round(widthMm * pxPerMm);
   c.height = Math.round(heightMm * pxPerMm);
@@ -203,20 +243,26 @@ function labelImage(text: string, widthMm: number, heightMm: number): string {
   return c.toDataURL('image/png');
 }
 
-/** 1 案のページ（JPEG の data URL と高さ mm）。先に全部作ってから PDF に入れる（途中で失敗した案を半端に入れない） */
+/** 1 案のページ（JPEG の data URL と位置・高さ mm）。先に全部作ってから PDF に入れる（途中で失敗した案を半端に入れない）。1 ページ目は説明の分だけ After を下げる */
 async function variantPages(source: PresentPdfSource, layout: PresentPdfLayout, device: PresentPdfInput['device'], check: () => void) {
+  if (source.description) await loadTextFont(source.description);
+  const desc = presentPdfDescBlock(source.description, layout, measureMm());
   const r = source.kind === 'html' ? await rasterHtml(source.srcdoc, layout, device) : await rasterImage(source.dataUrl);
   try {
-    const pages = splitPages(r.heightPx, pageSliceHeight(layout, r.widthPx), pageOverlap(layout, r.widthPx));
+    const slice = pageSliceHeight(layout, r.widthPx);
+    const firstSlice = desc ? pageSliceHeight({ contentW: layout.contentW, contentH: desc.contentH }, r.widthPx) : slice;
+    const pages = splitPages(r.heightPx, slice, pageOverlap(layout, r.widthPx), PRESENT_PDF_MAX_PAGES_PER_VARIANT, firstSlice);
     const truncated = isTruncated(r.heightPx, pages);
-    const out: { jpeg: string; hMm: number; label: string }[] = [];
+    const out: { jpeg: string; yMm: number; hMm: number; label: string; desc: { png: string; yMm: number; hMm: number } | null }[] = [];
     for (const [n, pg] of pages.entries()) {
       check();
       const canvas = await r.slice(pg.y, pg.h);
       out.push({
         jpeg: canvas.toDataURL('image/jpeg', JPEG_QUALITY),
+        yMm: n === 0 && desc ? desc.contentY : layout.contentY,
         hMm: (pg.h / r.widthPx) * layout.contentW,
         label: presentPdfPageLabel(source.index, n + 1, pages.length, truncated),
+        desc: n === 0 && desc ? { png: descImage(desc, layout.contentW), yMm: desc.y, hMm: desc.h } : null,
       });
       canvas.width = 0;
       canvas.height = 0;
@@ -253,14 +299,15 @@ export async function renderPresentPdf(input: PresentPdfInput): Promise<void> {
       } catch (e) {
         if (timedOut) throw e;
         const shot = source.kind === 'html' ? source.fallbackDataUrl : null;
-        if (shot) pages = await variantPages({ index: source.index, kind: 'image', dataUrl: shot }, layout, input.device, check).catch(() => []);
+        if (shot) pages = await variantPages({ index: source.index, kind: 'image', dataUrl: shot, description: source.description }, layout, input.device, check).catch(() => []);
       }
       for (const pg of pages) {
         check();
         if (count > 0) pdf.addPage('a4', layout.orientation);
         count += 1;
-        pdf.addImage(pg.jpeg, 'JPEG', layout.contentX, layout.contentY, layout.contentW, pg.hMm);
+        pdf.addImage(pg.jpeg, 'JPEG', layout.contentX, pg.yMm, layout.contentW, pg.hMm);
         pdf.addImage(labelImage(pg.label, layout.contentW, layout.labelH), 'PNG', layout.contentX, layout.labelY, layout.contentW, layout.labelH);
+        if (pg.desc) pdf.addImage(pg.desc.png, 'PNG', layout.contentX, pg.desc.yMm, layout.contentW, pg.desc.hMm);
       }
     }
     if (count === 0) throw new Error('present pdf: no pages');

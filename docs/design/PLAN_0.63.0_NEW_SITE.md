@@ -25,7 +25,7 @@
 10. ヒアリング画面の左側は「新設・{種類}」と参考サイト一覧・追加情報の冒頭 120 字。気づきカードは出さない。全画面表示の見出しも同様。「最近のライブ提案」は「新設・{種類}」、PDF のファイル名は `ライブ提案_新設-{種類}_{日付}.pdf`
 11. 費用: 参考取得は AI 費用なし。上限（run ¥1,000・月・時間あたり開始回数）は今のまま（参考 3 件の取得も開始 1 回）
 12. 後方互換: kind の無い run はリニューアル。既存テスト全通過。**デプロイは functions を先**（古いサーバーへ newSite が届かない順）。`isStartPresentRunInput` は未知のキーを拒否する
-13. analyze の再試行は新設 run では `bad-state`
+13. ~~analyze の再試行は新設 run では `bad-state`~~ → 2026-12-08 main で analyze 廃止。retry analyze は kind によらず積まずに ok（main に合わせた）
 
 ## 3. 対象外
 
@@ -59,7 +59,7 @@ newSite?: { siteType: PresentSiteType; info: string /* redactText 後。正は�
 - **request.ts start**: newSite のとき validateNewSiteInput → 参考を並行に `snapshot(url, { images: false })`（site.ts に既定 true のオプション。既存呼び出しは不変。images:false なら HTML ＋ CSS（≤1.5MB/件）だけ → 3 件並行で数 MB、512MiB に余裕 [INFERENCE]）
   - ok が 0 件 → refs-unreachable。siteStyle = 最初に primary を持つ参考の siteStyle（無ければ null。styleFound=false）
   - run: `kind:'new'`, `targetHost:null`, `outline:null`, `insights:[]`, `insightsStatus:'ok'`, `beforeImages:null`, `newSite`。info は `redactText` 後を保存。analyze は enqueue しない。ログは件数と ok 数だけ（URL・本文を出さない）
-- **request.ts submit**: run を読んでから `validateAnswers(answers, presentRunKind(run))`（今は run を読む前に検査している L186 付近を並べ替え）。**retry analyze** は new で bad-state
+- **request.ts submit**: run を読んでから `validateAnswers(answers, presentRunKind(run))`（今は run を読む前に検査している L186 付近を並べ替え）。~~retry analyze は new で bad-state~~（2026-12-08 analyze 廃止で main の挙動＝積まずに ok に従う）
 - **prompts.ts / claude.ts**（renewal の出力は 1 バイトも変えない。既存の sha256 / スナップショットのテストで縛る）
   - 設問ラベル（L125 付近・QUESTION_LIST L163）は `presentQuestionsFor(kind)` から
   - BRIEF（new）: 「今のページ」の節の代わりに「新設サイト: 種類／載せる内容（追加情報＝redact 済み）」。参考サイトについては「色・書体の傾向だけを使う。参考サイトの社名・文言・構成を使わない」。役割表は §4.3
@@ -100,7 +100,7 @@ newSite?: { siteType: PresentSiteType; info: string /* redactText 後。正は�
 ## 7. 検証
 
 - unit（契約）: validateNewSiteInput の境界（info 19/20/4000/4001・空白だけ・制御文字、refs 0/1/3/4・大文字 host/末尾 / の重複・javascript: 拒否）、isStartPresentRunInput（url と newSite 同時・未知キー）、presentQuestionsFor（renewal は同一参照）、validateAnswers(kind)
-- unit（functions）: start new（1/3 成功で進む・styleFound・全失敗で refs-unreachable・images:false が渡る・info は redact 後・analyze を enqueue しない）、submit が kind の設問で検査、retry analyze → bad-state、prompts new に禁止文と役割表・Stitch に info 原文が入らない、renewal のプロンプトは不変
+- unit（functions）: start new（1/3 成功で進む・styleFound・全失敗で refs-unreachable・images:false が渡る・info は redact 後・analyze を enqueue しない）、submit が kind の設問で検査、retry analyze → 積まずに ok（analyze 廃止後）、prompts new に禁止文と役割表・Stitch に info 原文が入らない、renewal のプロンプトは不変
 - 既存 unit・functions テスト・tsc・build（root と functions）
 - L1 Focused: mock モードの画面で 新設 → ヒアリング → 3 案 → 比較 → PDF（スクショ）。L2 Smoke: エミュレータで start(newSite) 1 回。L3: DEFERRED_TO_RELEASE_GATE
 - 実 API（Claude・Stitch）での 1 run と本番反映はユーザー確認

@@ -1,6 +1,6 @@
 /**
  * ライブ営業プレゼンの worker presentRunTask の本体（PRESENT_LIVE_PLAN §3・§4・§5・§8 U5・AC3・AC4・AC10・AC14・AC20）。
- * - 1 タスク = 1 つの仕事（analyze / brief / 1 案）。鍵は presentTaskKey（Cloud Tasks の id はその sha256。index.ts）
+ * - 1 タスク = 1 つの仕事（brief / 1 案。analyze は 2026-12-08 に廃止＝残ったタスクを閉じるだけ）。鍵は presentTaskKey（Cloud Tasks の id はその sha256。index.ts）
  * - 始めに「実行権」を取る（transaction: 状態・gen / attempt・execToken が空 → 自分の token と lease を書く）。取れなければ何もしない
  *   （同じタスクの二重配信・古い世代・削除中は捨てる。warn で鍵を出す）
  * - 書き込みの transaction はすべて「run がある・deleting でない・token が一致」を確かめる（presentWritable。§4 DB-H4）
@@ -175,7 +175,7 @@ export function finalizePatch(run: RunData, variants: (VariantData | undefined)[
 
 /**
  * lease を過ぎた段を failed（lease-expired）にし、その段のタスクの open の予約を最悪値で計上する。変えた段のタスク鍵を返す。
- * - analyze: insightsStatus=failed（ヒアリングは続けられる）
+ * - analyze（廃止前の古い文書だけ）: insightsStatus=ok・insights=[]（気づき 0 件で閉じる。open の予約は他の段と同じく計上）
  * - brief: run を failed（stage brief）
  * - 案: queued / generating は failed。checking（HTML はできている）は ready + checkStatus failed（AC4: 案は隠さない）
  */
@@ -188,7 +188,7 @@ export async function expireStale(db: Firestore, ledger: PresentLedger, runId: s
     const keys: string[] = [];
     const runPatch: Record<string, unknown> = {};
     if (run.insightsStatus === 'pending' && num(run.analyzeLeaseUntil) > 0 && num(run.analyzeLeaseUntil) < now) {
-      Object.assign(runPatch, { insightsStatus: 'failed', analyzeToken: null, analyzeLeaseUntil: null });
+      Object.assign(runPatch, { insightsStatus: 'ok', insights: [], analyzeToken: null, analyzeLeaseUntil: null });
       keys.push(presentAnalyzeTaskKey(runId, num(run.analyzeGen)));
     }
     if (run.state === 'generating' && run.stage === 'brief' && num(run.leaseUntil) > 0 && num(run.leaseUntil) < now) {
@@ -239,8 +239,8 @@ export async function enqueuePresentTask(tasks: PresentTaskQueue, payload: Prese
 // worker の本体
 // ---------------------------------------------------------------------------
 
-type ClaudeCall = 'analyze' | 'brief' | 'check' | 'art';
-const SAFE_FAIL_CODE = { analyze: 'analyze-failed', brief: 'brief-failed', check: 'check-failed', art: 'art-failed' } as const;
+type ClaudeCall = 'brief' | 'check' | 'art';
+const SAFE_FAIL_CODE = { brief: 'brief-failed', check: 'check-failed', art: 'art-failed' } as const;
 
 /** outline を Stitch へ送る一部（≤ stitchOutlineChars。site.ts で redact 済み） */
 export function outlineText(o: PresentOutline | null): string {
@@ -291,7 +291,7 @@ export async function handlePresentTask(data: unknown, deps: PresentTaskDeps): P
     return;
   }
   try {
-    if (p.kind === 'analyze') await runAnalyze(p, taskKey, rt, deps);
+    if (p.kind === 'analyze') await dropAnalyze(p, taskKey, deps);
     else if (p.kind === 'brief') await runBrief(p, taskKey, rt, deps);
     else await runVariant(p, taskKey, rt, deps);
     log.info('present.task.done', { ...base, status: 'done', durationMs: deps.now() - started });
@@ -323,39 +323,21 @@ async function callClaude<T>(deps: PresentTaskDeps, rt: PresentRuntime, runId: s
   return r.ok ? { ok: true, value: r.value } : { ok: false, code: r.code, drop: false };
 }
 
-// ---------- analyze（今のページの気づき。失敗してもヒアリングは続く） ----------
+// ---------- analyze（廃止。2026-12-08 ユーザー判断） ----------
 
-async function runAnalyze(p: Extract<PresentTaskPayload, { kind: 'analyze' }>, taskKey: string, rt: PresentRuntime | null, deps: PresentTaskDeps): Promise<void> {
-  const { db } = deps;
-  const ref = runRef(db, p.runId);
-  const token = deps.newToken();
-  const claimed = await db.runTransaction(async (tx) => {
+/**
+ * 今のページの気づき（PRM-PRES-ANL-001）は廃止。新しい run は積まない（request.ts）。デプロイ前に積まれて残ったタスクだけがここへ来る:
+ * AI は呼ばず予約もしない。まだ誰も取っていない pending なら ok（気づき 0 件）で閉じる。握り潰しは warn で残す
+ */
+async function dropAnalyze(p: Extract<PresentTaskPayload, { kind: 'analyze' }>, taskKey: string, deps: PresentTaskDeps): Promise<void> {
+  const ref = runRef(deps.db, p.runId);
+  const closed = await deps.db.runTransaction(async (tx) => {
     const run = (await tx.get(ref)).data() as RunData | undefined;
-    if (!runAlive(run) || num(run.analyzeGen) !== p.gen || run.insightsStatus !== 'pending' || str(run.analyzeToken)) return null;
-    tx.update(ref, { analyzeToken: token, analyzeLeaseUntil: deps.now() + PRESENT_LEASE_MS.analyze });
-    return run;
-  });
-  if (!claimed) {
-    deps.log.warn('present.task.skip', { event: 'present.task', status: 'not-claimed', runId: p.runId, taskKey });
-    return;
-  }
-  const write = (patch: Record<string, unknown>) => db.runTransaction(async (tx) => {
-    const run = (await tx.get(ref)).data() as RunData | undefined;
-    if (!runAlive(run) || run.analyzeToken !== token || num(run.analyzeGen) !== p.gen) return false;
-    tx.update(ref, { ...patch, analyzeToken: null, analyzeLeaseUntil: null });
+    if (!runAlive(run) || num(run.analyzeGen) !== p.gen || run.insightsStatus !== 'pending' || str(run.analyzeToken)) return false;
+    tx.update(ref, { insightsStatus: 'ok', insights: [], analyzeToken: null, analyzeLeaseUntil: null });
     return true;
   });
-  const outline = (claimed.outline ?? null) as PresentOutline | null;
-  if (!rt || !outline) {
-    await write(outline ? { insightsStatus: 'failed' } : { insightsStatus: 'ok', insights: [] });
-    if (!rt) deps.log.error('present.task.unavailable', { event: 'present.task', runId: p.runId, taskKey });
-    return;
-  }
-  const r = await callClaude(deps, rt, p.runId, taskKey, 'analyze', () => rt.claude.analyze({ outline }));
-  if (!r.ok && r.drop) return;
-  const insights = r.ok ? r.value.slice(0, PRESENT_TEXT_LIMITS.insightsMax) : null;
-  const ok = await write(insights ? { insightsStatus: 'ok', insights } : { insightsStatus: 'failed' });
-  if (!ok) deps.log.warn('present.task.dropped', { event: 'present.task', status: 'write-dropped', runId: p.runId, taskKey });
+  deps.log.warn('present.task.skip', { event: 'present.task', status: 'analyze-removed', runId: p.runId, taskKey, closed });
 }
 
 // ---------- brief（要件整理 → 3 案を積む） ----------

@@ -179,7 +179,7 @@ function BrandSlide({ reduced }: { reduced: boolean }) {
     { k: '写真', v: <Typography variant="body2" sx={{ fontWeight: 600 }}>商品と店内の写真を大きく、余白を広めに</Typography> },
   ];
   return (
-    <SlideFrame eyebrow="④ 制作 — デザインヒアリング" title="貴社ブランドのデザインを整理" lead="好みの雰囲気や参考サイトを入力するだけ。AIが色・書体・トーンを整理し、デザイン案の土台にします。">
+    <SlideFrame eyebrow="④ 制作 — デザインヒアリング ｜ サンプル（ライブ提案とは連動しません）" title="貴社ブランドのデザインを整理" lead="好みの雰囲気や参考サイトを入力するだけ。AIが色・書体・トーンを整理し、デザイン案の土台にします。">
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1.2fr' }, gap: 3 }}>
         <InputWindow title="デザインに関するヒアリング" action={<RunButton done={done} reduced={reduced} onClick={replay} idle="もう一度整理" busy="整理しています…" />}>
           <Box>

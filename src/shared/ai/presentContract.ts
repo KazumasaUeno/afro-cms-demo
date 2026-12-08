@@ -186,6 +186,8 @@ export const PRESENT_ERROR_CODES = [
   'bad-request',
   'bad-answers',
   'bad-state',
+  // 2026-12-08: デザイン案を作った後に違う回答を送った（作り直さない。ユーザー決定。古い画面の bad-state と分ける）
+  'answers-locked',
   // 生成（AC14・AC20）
   'analyze-failed',
   'brief-failed',
@@ -225,6 +227,7 @@ export const PRESENT_ERROR_MESSAGES: Record<PresentErrorCode, string> = {
   'bad-request': '入力内容を確認してください',
   'bad-answers': 'ヒアリングの回答を確認してください',
   'bad-state': '画面が古くなっています。表示を更新してください',
+  'answers-locked': 'デザイン案を作ったあとは回答を変えられません。新しいライブ提案から始めてください。',
   'analyze-failed': '今のページの分析ができませんでした（デザインの作成は続けられます）',
   'brief-failed': '要件の整理に失敗しました。もう一度お試しください',
   'stitch-failed': 'デザイン案を作れませんでした。もう一度お試しください',

@@ -15,7 +15,6 @@ import {
   PRESENT_HERO_PATTERNS,
   PRESENT_QUESTIONS,
   PRESENT_TYPE_SCALES,
-  PRESENT_TEXT_LIMITS,
   type PresentAnswers,
   type PresentArtVariant,
   type PresentBrief,
@@ -25,7 +24,6 @@ import {
 import { numbersIn, toHalfDigits } from '../ai/shared/numbersIn';
 import type { ClaudeAdapter, ClaudeResult, PresentArtInput, PresentNewSiteBriefInput } from './ports';
 import {
-  ANALYZE_SYSTEM,
   ART_SYSTEM,
   BRIEF_SYSTEM,
   BRIEF_SYSTEM_NEW,
@@ -39,7 +37,6 @@ import {
   briefForPrompt,
   buildArtMessage,
   buildArtSystem,
-  buildAnalyzeMessage,
   buildBriefMessage,
   buildCheckMessage,
   cleanText,
@@ -50,27 +47,27 @@ import {
   validateArtDirection,
 } from './prompts';
 
-export type PresentClaudeCall = 'analyze' | 'brief' | 'check' | 'art';
+// 2026-12-08: analyze（PRM-PRES-ANL-001・今のページの気づき）は廃止（ユーザー判断。画面に出さず、brief・Stitch も使っていなかった）
+export type PresentClaudeCall = 'brief' | 'check' | 'art';
 
 /** [PENDING 評価] モデル・effort は既存の既定（Sonnet 5.5・effort low）。max_tokens は §5 の最悪値の前提 */
 export const PRESENT_CLAUDE_CONFIG = {
   model: DEFAULT_AI_CONFIG.model,
   effort: 'low' as const,
-  maxTokens: { analyze: 2_000, brief: 4_000, check: 1_500, art: PRESENT_ART_LIMITS.maxTokens } satisfies Record<PresentClaudeCall, number>,
-  /** 1 回の締め切り（lease: analyze 120 s / brief 180 s / variant 420 s の内側。variant は Stitch 300 s + check） */
-  timeoutMs: { analyze: 90_000, brief: 150_000, check: 60_000, art: PRESENT_ART_LIMITS.timeoutMs } satisfies Record<PresentClaudeCall, number>,
+  maxTokens: { brief: 4_000, check: 1_500, art: PRESENT_ART_LIMITS.maxTokens } satisfies Record<PresentClaudeCall, number>,
+  /** 1 回の締め切り（lease: brief 180 s / variant 420 s の内側。variant は Stitch 300 s + check） */
+  timeoutMs: { brief: 150_000, check: 60_000, art: PRESENT_ART_LIMITS.timeoutMs } satisfies Record<PresentClaudeCall, number>,
 };
 
-/** 入力の上限文字（§5: analyze 12,000 / brief 12,000 + 3,000 / check 4,000 + 4,000 / art 知識 12,000 + brief 4,000 + サイト 1,500） */
+/** 入力の上限文字（§5: brief 12,000 + 3,000 / check 4,000 + 4,000 / art 知識 12,000 + brief 4,000 + サイト 1,500） */
 const INPUT_CAP_CHARS: Record<PresentClaudeCall, number> = {
-  analyze: PRESENT_PROMPT_CAPS.outlineJsonChars,
   brief: PRESENT_PROMPT_CAPS.outlineJsonChars + PRESENT_PROMPT_CAPS.answersJsonChars,
   check: PRESENT_PROMPT_CAPS.briefJsonChars + PRESENT_PROMPT_CAPS.visibleChars,
   art: PRESENT_ART_LIMITS.knowledgeChars + PRESENT_ART_LIMITS.briefJsonChars + PRESENT_ART_LIMITS.siteJsonChars,
 };
 /** art の system は ART_SYSTEM（規則）＋ <design_knowledge>（呼び出しごと。buildArtSystem）。ここは規則の部分（最悪値の計算に使う） */
-const SYSTEMS: Record<PresentClaudeCall, string> = { analyze: ANALYZE_SYSTEM, brief: BRIEF_SYSTEM, check: CHECK_SYSTEM, art: ART_SYSTEM };
-const FAIL_CODE = { analyze: 'analyze-failed', brief: 'brief-failed', check: 'check-failed', art: 'art-failed' } as const satisfies Record<PresentClaudeCall, string>;
+const SYSTEMS: Record<PresentClaudeCall, string> = { brief: BRIEF_SYSTEM, check: CHECK_SYSTEM, art: ART_SYSTEM };
+const FAIL_CODE = { brief: 'brief-failed', check: 'check-failed', art: 'art-failed' } as const satisfies Record<PresentClaudeCall, string>;
 
 // ---------------------------------------------------------------------------
 // 構造化出力の Schema（additionalProperties:false・全項目 required。長さ・件数はルール層で切る＝sitemapSchema と同じ考え）
@@ -80,7 +77,6 @@ const str = { type: 'string' } as const;
 const strArr = { type: 'array', items: str } as const;
 const obj = (properties: Record<string, unknown>) => ({ type: 'object', additionalProperties: false, required: Object.keys(properties), properties });
 
-export const ANALYZE_SCHEMA: Record<string, unknown> = obj({ insights: strArr });
 export const BRIEF_SCHEMA: Record<string, unknown> = obj({
   summary: str,
   goal: str,
@@ -124,13 +120,6 @@ const hasExactKeys = (v: Obj, keys: string[]) => Object.keys(v).length === keys.
 const isStrArr = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
 const oneOf = <T extends string>(v: unknown, xs: readonly T[]): v is T => typeof v === 'string' && (xs as readonly string[]).includes(v);
 const cleanList = (xs: string[], n: number, max: number) => xs.map((x) => cleanText(x, max)).filter(Boolean).slice(0, n);
-
-/** analyze の検査（3〜5 件に満たなければ null） */
-export function validateAnalyze(raw: unknown): string[] | null {
-  if (!isObj(raw) || !hasExactKeys(raw, ['insights']) || !isStrArr(raw.insights)) return null;
-  const list = cleanList(raw.insights, PRESENT_TEXT_LIMITS.insightsMax, 120);
-  return list.length >= PRESENT_TEXT_LIMITS.insightsMin ? list : null;
-}
 
 const HEX_RE = /#[0-9A-Fa-f]{6}\b/;
 const choiceOf = (answers: PresentAnswers, qid: string): string | undefined => answers[qid]?.choices[0];
@@ -477,9 +466,6 @@ export function createClaudeAdapter(deps: ClaudeAdapterDeps): ClaudeAdapter {
   }
 
   return {
-    analyze({ outline }: { outline: PresentOutline }) {
-      return run('analyze', buildAnalyzeMessage(outlineForPrompt(outline).json), ANALYZE_SCHEMA, validateAnalyze);
-    },
     brief({ outline, answers, newSite }: { outline: PresentOutline | null; answers: PresentAnswers; newSite?: PresentNewSiteBriefInput | null }) {
       // 0.63.0 新設: <new_site>（種類＋redact 済みの追加情報）と新設の設問の文言・新設の system（リニューアルは下の今の文のまま）
       if (newSite) {

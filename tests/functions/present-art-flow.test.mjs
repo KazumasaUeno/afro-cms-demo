@@ -102,7 +102,7 @@ async function world({ claude, art, pricing = {}, fail = {} } = {}) {
     submit: (runId) => handleSubmitPresentHearing({ auth, data: { runId, answers: ANSWERS } }, deps),
     retry: (runId, target) => handleRetryPresentStage({ auth, data: { runId, target } }, deps),
   };
-  /** start → analyze → hearing → brief（＋art）→ 3 案まで */
+  /** start → hearing → brief（＋art）→ 3 案まで（2026-12-08: analyze は廃止） */
   w.full = async () => {
     const s = await w.start();
     await w.drain();
@@ -238,9 +238,9 @@ test('T-T-3: art-too-large（送信前）は予約を戻す・run の上限な�
   assert.equal(r.state, 'ready');
   assert.equal(artLogs(w)[0][2].code, 'art-too-large');
 
-  // analyze 400 + brief 400 = 800、art 400 で 1,200 > 1,000 → cap-run（呼ばない）
+  // brief 600、art 600 で 1,200 > 1,000 → cap-run（呼ばない）（2026-12-08: analyze 廃止で brief + art の 2 回で上限を超える値に）
   const capped = artClaude();
-  const w2 = await world({ claude: capped.adapter, pricing: { claudeJpy: 400 } });
+  const w2 = await world({ claude: capped.adapter, pricing: { claudeJpy: 600 } });
   const runId2 = await w2.full();
   assert.equal(capped.calls.length, 0, '上限なら呼ばない');
   const r2 = await run(runId2);
@@ -326,7 +326,7 @@ test('T-T-8: art の途中で lease が切れ sweep が走る → run は failed
   assert.equal(r.artDirection, undefined, 'artDirection も書かない');
   assert.equal((await artResv(runId)).data().state, 'charged', 'open の claude-art を最悪値で計上');
   assert.equal(r.reservedJpy, 0);
-  assert.equal(r.spentJpy, 30 + 30 + 30, 'analyze + brief + art（最悪値）');
+  assert.equal(r.spentJpy, 30 + 30, 'brief + art（最悪値）');
   assert.equal(w.queue.length, 0, '案を積まない');
 });
 

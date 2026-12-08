@@ -373,7 +373,7 @@ test('lease 切れ: chargeOpen(runId, {taskKey}) はそのタスクの open だ�
 const { livePricing } = freq('./lib/present/task.js');
 const { createClaudeAdapter } = freq('./lib/present/claude.js');
 
-test('T-T-4: run の最悪値（analyze + brief + art + check×3 + Stitch 9 単位）< ¥1,000・art は artWorstCase の無いアダプタでは値段が無い（throw）', () => {
+test('T-T-4: run の最悪値（brief + art + check×3 + Stitch 9 単位。analyze は 2026-12-08 廃止）< ¥1,000・art は artWorstCase の無いアダプタでは値段が無い（throw）', () => {
   const real = createClaudeAdapter({ client: { create: async () => { throw new Error('no network in tests'); } } });
   // Unit P の artWorstCase があればそれを、無ければ計画 §9 の最悪値（入力 12,000 + 4,000 + 1,500 + system 3,000・出力 2,500）
   const artWorst = real.artWorstCase ? real.artWorstCase() : { inputTokens: 20_500, outputTokens: 2_500, model: 'claude-sonnet-5-5' };
@@ -382,7 +382,7 @@ test('T-T-4: run の最悪値（analyze + brief + art + check×3 + Stitch 9 単�
   const art = p.claudeWorstJpy('art');
   assert.equal(art, claudeWorstJpy(artWorst, PARAMS));
   assert.ok(art > 0 && art <= 15, `art の最悪値 ¥${art}（§9 ≈ ¥11）`);
-  const total = p.claudeWorstJpy('analyze') + p.claudeWorstJpy('brief') + art + 3 * p.claudeWorstJpy('check') + 9 * p.stitchJpyPerCall();
+  const total = p.claudeWorstJpy('brief') + art + 3 * p.claudeWorstJpy('check') + 9 * p.stitchJpyPerCall();
   assert.ok(total < PRESENT_CAPS.runJpy, `run の最悪値 ¥${total} < ¥${PRESENT_CAPS.runJpy}`);
   const noArt = livePricing({ ...real, artWorstCase: undefined }, PARAMS);
   assert.throws(() => noArt.claudeWorstJpy('art'), /art-not-priced/);

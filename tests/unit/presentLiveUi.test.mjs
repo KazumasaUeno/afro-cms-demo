@@ -348,6 +348,10 @@ test('見本の通信口: 開始（同じ requestId は同じ run）→ ヒア�
   port.watchVariants(a.runId, (v) => { vars = v; });
   flush();
   assert.equal(run.insightsStatus, 'ok');
+  // 2026-12-08: analyze 廃止。最初から insights [] / ok・費用 0、retry(analyze) は積まずに成功（サーバと同じ）
+  assert.deepEqual(run.insights, []);
+  assert.equal(run.spentJpy, 0);
+  assert.deepEqual((await port.retry({ runId: a.runId, target: 'analyze' })).variants, []);
   await assert.rejects(port.submitHearing({ runId: a.runId, answers: {} }), (e) => presentErrorFrom(e).code === 'bad-answers');
   let all = {};
   for (const qq of PRESENT_QUESTIONS) if (qq.required) all = setChoices(all, qq, [qq.options[0].label]);

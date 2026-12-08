@@ -11,7 +11,7 @@ const req = createRequire(import.meta.url);
 const libDir = process.env.PRESENT_TEST_LIB_DIR ? resolve(process.env.PRESENT_TEST_LIB_DIR) : join(fileURLToPath(new URL('../../functions/lib', import.meta.url)));
 const prompts = req(join(libDir, 'present/prompts.js'));
 const { createClaudeAdapter, validateBrief } = req(join(libDir, 'present/claude.js'));
-const { ANALYZE_SYSTEM, BRIEF_SYSTEM, CHECK_SYSTEM, ART_SYSTEM, buildStitchPrompt, buildArtMessage, briefForArt, siteSummaryForArt } = prompts;
+const { BRIEF_SYSTEM, CHECK_SYSTEM, ART_SYSTEM, buildStitchPrompt, buildArtMessage, briefForArt, siteSummaryForArt } = prompts;
 
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 
@@ -62,7 +62,7 @@ async function renewalDigests() {
   for (const index of [0, 1, 2]) for (const siteStyle of [SS, null]) stitch.push(buildStitchPrompt({ index, brief: BRIEF, outlineText: '紹介文', siteStyle, currentSections: OUTLINE.headings }));
   const art = buildArtMessage(briefForArt(BRIEF), siteSummaryForArt({ fontKind: 'serif', hasSiteColors: true, headings: OUTLINE.headings, images: null }), 'natural');
   return {
-    systems: sha([ANALYZE_SYSTEM, BRIEF_SYSTEM, CHECK_SYSTEM, ART_SYSTEM].join('\u0000')),
+    systems: sha([BRIEF_SYSTEM, CHECK_SYSTEM, ART_SYSTEM].join('\u0000')),
     brief: sha(b.calls.map(sent).join('\u0000')),
     check: sha(c.calls.map(sent).join('\u0000')),
     stitch: sha(stitch.join('\u0000')),
@@ -73,7 +73,8 @@ async function renewalDigests() {
 test('0.63.0 AC1: リニューアルの system・brief / check の要求・Stitch の指示文・ART のメッセージは 0.63.0 の前と 1 バイトも同じ', async () => {
   const d = await renewalDigests();
   assert.deepEqual(d, {
-    systems: '48e05558fae6c10b1ebb49d801ed4c7067971b6f65acf241f65dc47d95ea423b',
+    // systems: 2026-12-08 main で ANALYZE_SYSTEM 廃止 → 3 本で計算（値は origin/main 5f7b809 の functions/lib から。他 4 つは変わらず）
+    systems: '33f536ca0021839e946aef736a3fa25b2f1773714ecb14e5b7373a4c9c2eb471',
     brief: '6deb60731c06c289d09e8443e980b480beb570119f72d3bb763970b3aef6ad61',
     check: 'd8d66b18440f45b660891862ec7c683408f8e8d0c2b9f84be7b60e87d5b8d253',
     stitch: '11b3372a4807b3067fb47e47b61e02951da5063de0993ddde1c0c84ab84712f3',

@@ -138,11 +138,14 @@ test('0.63.0 start: newSite の中身が違えば bad-request（取得しない�
   assert.equal(w.calls.length, 0);
 });
 
-test('0.63.0 submit は run の kind の設問で検査・retry analyze は bad-state・3 案は newSite（種類だけ）を Stitch へ・info の原文は送らない', async () => {
+test('0.63.0 submit は run の kind の設問で検査・retry analyze は積まずに ok（2026-12-08 analyze 廃止に合わせる）・3 案は newSite（種類だけ）を Stitch へ・info の原文は送らない', async () => {
   const w = await world({ 'a.example': { siteStyle: STYLE_B } });
   const s = await w.start({ newSite: newSite() });
   await assert.rejects(w.submit(s.runId, RENEWAL_ANSWERS), code('bad-answers'));
-  await assert.rejects(w.retry(s.runId, 'analyze'), code('bad-state'));
+  const ra = await w.retry(s.runId, 'analyze');
+  assert.deepEqual(ra.variants, [], 'analyze は廃止: 何も積まない');
+  assert.equal(w.queue.length, 0, 'analyze を積まない');
+  assert.equal((await run(s.runId)).insightsStatus, 'ok');
   const sub = await w.submit(s.runId, NEW_ANSWERS);
   assert.equal(sub.gen, 1);
   await w.drain();

@@ -136,7 +136,9 @@ test('0.63.0 見本の通信口: 新設で開始 → kind new・参考の読め�
   assert.deepEqual(run.newSite.references, [{ host: 'a.example', url: 'https://a.example/p', ok: true }, { host: 'unreachable.example', url: 'https://unreachable.example/', ok: false }, { host: 'unreachable2.example', url: 'https://unreachable2.example/', ok: false }]);
   assert.equal(run.newSite.styleFound, true);
   assert.equal(await port.loadBefore(a.runId), null, '新設に Before は無い');
-  await assert.rejects(port.retry({ runId: a.runId, target: 'analyze' }), (e) => presentErrorFrom(e).code === 'bad-state');
+  // 2026-12-08 analyze 廃止（main）: 新設でも retry(analyze) は積まずに ok で閉じる
+  assert.deepEqual((await port.retry({ runId: a.runId, target: 'analyze' })).variants, []);
+  assert.equal(run.insightsStatus, 'ok');
   await assert.rejects(port.submitHearing({ runId: a.runId, answers: hearingReady(allRequired('renewal')) }), (e) => presentErrorFrom(e).code === 'bad-answers', 'リニューアルの r2 の選択肢は新設では通らない');
   await port.submitHearing({ runId: a.runId, answers: hearingReady(allRequired('new'), 'new') });
   flush();
