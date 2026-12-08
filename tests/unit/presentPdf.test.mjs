@@ -163,11 +163,6 @@ test('C-2: 読み込み中のスクリーンショットは待つ（上限つき
   assert.match(read('src/features/present/live/LivePresentPage.tsx'), /pendingShots\(latest\.current\.variants, latest\.current\.shots\)\.length && Date\.now\(\) < until/);
 });
 
-test('C-4: PDF の段の説明はスクリーンショットの案にも当てはまる（「今のサイトの画像」と言い切らない）', () => {
-  assert.match(LIVE_TEXT.pdfLead, /画面に出ているものと同じ見た目/);
-  assert.doesNotMatch(LIVE_TEXT.pdfLead, /今のサイトの画像/);
-});
-
 test('S-2: CSS の外部参照はエスケープ・image-set・@import も無効にする。data: と危なくない CSS はそのまま', () => {
   const ok = '.a{color:red;background:url(data:image/png;base64,AAAA)}';
   assert.equal(neutralizeCss(ok), ok);

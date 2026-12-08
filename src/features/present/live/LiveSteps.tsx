@@ -361,8 +361,15 @@ function CheckMemo({ v }: { v: PresentVariantDoc }) {
   );
 }
 
-/* ④ ビフォーアフター（AC5。デモの BeforeAfter の見た目）。0.60.0 C1: 3 案の一覧の段の代わりに、ここで案1/2/3 を選ぶ */
-export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, chosen, ready, onChoose, onNext, canRetry = false, onRetryVariants }: {
+/** ④ の PDF と削除（2026-12-08 ユーザー決定: PDF の段をなくし、ビフォーアフターから直接ダウンロードする。AC6・AC7・AC18） */
+export interface BeforeAfterPdfProps {
+  busy: boolean; done: boolean; error: boolean; errorMessage: string; canCall: boolean;
+  onPdf: () => void; onDelete: () => void;
+}
+
+/* ④ ビフォーアフター（AC5。デモの BeforeAfter の見た目）。0.60.0 C1: 3 案の一覧の段の代わりに、ここで案1/2/3 を選ぶ。
+   2026-12-08: 「PDFをダウンロード」はこの段に置き、「次へ」はおわりにへ（PDF の段はなくした） */
+export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, chosen, ready, onChoose, onNext, canRetry = false, onRetryVariants, pdf }: {
   run: PresentRunView; beforeHtml: string | null; variants: PresentVariantDoc[]; shots: Partial<Record<PresentVariantIndex, string | null>>;
   chosen: PresentVariantIndex | null; ready: PresentVariantIndex[]; onChoose: (i: PresentVariantIndex) => void; onNext: () => void;
   /** 0.57.4: 今のページの URL（「ページを開く」。この画面で入力した run だけ） */
@@ -370,8 +377,14 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
   /** 0.60.0: 失敗した案の作り直し（④ の段から移した。無ければ作り直しの行は出さない） */
   canRetry?: boolean;
   onRetryVariants?: () => void;
+  /** 2026-12-08: PDF のダウンロードと提案データの削除（無ければ出さない） */
+  pdf?: BeforeAfterPdfProps;
 }) {
   const v = variants.find((x) => x.index === chosen);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  // PDF ができたら削除の確認を開く（AC7。既定は削除。PDF の段にあった動きをそのまま移した）
+  const pdfDone = pdf?.done ?? false;
+  useEffect(() => { if (pdfDone) setConfirmOpen(true); }, [pdfDone]);
   const h = { xs: 360, md: 520 };
   const summary = useMemo(() => summarizeVariants(variants), [variants]);
   // 全画面（0.57.3）: 'before' か案の番号。After は前後の案へ動ける（選んでいる案は変えない）
@@ -401,7 +414,16 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
       lead={direction ? <Box component="span" data-testid="ba-direction" sx={{ display: 'block', color: c.ink, fontSize: { xs: 17, md: 21 }, fontWeight: 500, lineHeight: 1.6, overflowWrap: 'anywhere' }}>{direction}</Box> : undefined}
     >
       <Box sx={{ mb: 2 }}>
-        <VariantButtons summary={{ ready, failed: summary.failed }} chosen={chosen} onChoose={onChoose} />
+        <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ flexWrap: 'wrap', gap: 1.5 }}>
+          <VariantButtons summary={{ ready, failed: summary.failed }} chosen={chosen} onChoose={onChoose} />
+          {pdf && (
+            <Button
+              variant="outlined" startIcon={pdf.busy ? <CircularProgress size={16} color="inherit" /> : <Download size={18} />}
+              onClick={pdf.onPdf} disabled={pdf.busy || ready.length === 0} sx={{ minHeight: 44 }}
+            >PDFをダウンロード</Button>
+          )}
+        </Stack>
+        {pdf?.error && <Box sx={{ mt: 1.5 }}><ErrorBanner code="pdf-failed" message={pdf.errorMessage}><Button variant="contained" onClick={pdf.onPdf} disabled={pdf.busy}>もう一度</Button></ErrorBanner></Box>}
         {onRetryVariants && <VariantRetryRow variants={variants} summary={summary} canRetry={canRetry} onRetryVariants={onRetryVariants} />}
         <Typography variant="caption" sx={{ display: 'block', mt: 1, color: c.muted }}>{LIVE_TEXT.remakeNote}</Typography>
       </Box>
@@ -431,43 +453,20 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
           </Box>
         </Box>
       </Box>
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} justifyContent="flex-end" sx={{ mt: 2.5 }}>
-        <Button variant="contained" size="large" endIcon={<ArrowRight size={18} />} onClick={onNext} disabled={chosen === null || !ready.includes(chosen)}>PDFにまとめる</Button>
+      <Stack direction={{ xs: 'column-reverse', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }} sx={{ mt: 2.5 }}>
+        {pdf && (pdf.done
+          ? <Button color="error" startIcon={<Trash2 size={18} />} onClick={() => setConfirmOpen(true)} disabled={!pdf.canCall || pdf.busy}>提案データを削除して終了</Button>
+          : <Button color="error" onClick={() => setConfirmOpen(true)} disabled={!pdf.canCall || pdf.busy}>保存せず削除</Button>)}
+        <Box sx={{ flex: 1 }} />
+        <Button variant="contained" size="large" endIcon={<ArrowRight size={18} />} onClick={onNext} disabled={pdf?.busy}>次へ</Button>
       </Stack>
+      {pdf && <DeleteDialog open={confirmOpen} pdfDone={pdfDone} busy={pdf.busy} onClose={() => setConfirmOpen(false)} onDelete={() => { setConfirmOpen(false); pdf.onDelete(); }} />}
       <FullView open={full === 'before' || (typeof full === 'number' && showable(full))} title={full === 'before' ? `Before：現在のページ${run.targetHost ? `（${run.targetHost}）` : ''}` : `After：案${(typeof full === 'number' ? full : 0) + 1}${typeof full === 'number' && directions[full] ? `：${directions[full]}` : ''}`}
         onClose={() => setFull(null)} onPrev={step && (() => step(-1))} onNext={step && (() => step(1))}
         actions={full === 'before' ? <OpenPageButton url={pageUrl} /> : null}>
         {full === 'before' && <BeforeView run={run} beforeHtml={beforeHtml} height="100%" />}
         {typeof full === 'number' && <AfterDesign key={full} v={fullV} shot={fullShot} title={`案${full + 1}`} view={fullView} device={after.device} />}
       </FullView>
-    </SlideFrame>
-  );
-}
-
-/* ⑥ PDF → 削除（AC6・AC7・AC18）。2026-12-08: PDF は 3 案の After だけ（今のページのスクリーンショットを選ぶ欄はなくした）。
-   「次へ」でおわりにへ（削除はしない。2026-12-08 ユーザー決定） */
-export function PdfStep({ busy, pdfDone, pdfError, pdfErrorMessage, deleteError, canCall, onPdf, onDelete, onBack, onNext }: {
-  busy: boolean; pdfDone: boolean; pdfError: boolean; pdfErrorMessage: string; deleteError: ReactNode; canCall: boolean;
-  onPdf: () => void; onDelete: () => void; onBack: () => void; onNext: () => void;
-}) {
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  // PDF ができたら削除の確認を開く（AC7。既定は削除）
-  useEffect(() => { if (pdfDone) setConfirmOpen(true); }, [pdfDone]);
-  return (
-    <SlideFrame eyebrow="PDF" title="提案をPDFにまとめる" lead={LIVE_TEXT.pdfLead}>
-      {pdfError && <Box sx={{ mt: 2, maxWidth: 760 }}><ErrorBanner code="pdf-failed" message={pdfErrorMessage}><Button variant="contained" onClick={onPdf} disabled={busy}>もう一度</Button></ErrorBanner></Box>}
-      {deleteError && <Box sx={{ mt: 2, maxWidth: 760 }}>{deleteError}</Box>}
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ mt: 2.5 }} alignItems={{ sm: 'center' }}>
-        <Button variant="contained" size="large" startIcon={busy ? <CircularProgress size={16} color="inherit" /> : <Download size={18} />} onClick={onPdf} disabled={busy}>PDFをダウンロード</Button>
-        {pdfDone && <Button variant="contained" color="error" size="large" startIcon={<Trash2 size={18} />} onClick={() => setConfirmOpen(true)} disabled={!canCall}>提案データを削除して終了</Button>}
-        {!pdfDone && <Button color="error" onClick={() => setConfirmOpen(true)} disabled={!canCall}>保存せず削除</Button>}
-        <Box sx={{ flex: 1 }} />
-        <Button onClick={onBack}>ビフォーアフターに戻る</Button>
-      </Stack>
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} justifyContent="flex-end" sx={{ mt: 2.5 }}>
-        <Button variant="contained" size="large" endIcon={<ArrowRight size={18} />} onClick={onNext} disabled={busy}>次へ</Button>
-      </Stack>
-      <DeleteDialog open={confirmOpen} pdfDone={pdfDone} busy={busy} onClose={() => setConfirmOpen(false)} onDelete={() => { setConfirmOpen(false); onDelete(); }} />
     </SlideFrame>
   );
 }

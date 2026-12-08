@@ -31,7 +31,7 @@ const variantButtons = (html) => {
 
 test('T-C-1: LIVE_STEPS に designs が無い・ready は beforeAfter・run の前進も beforeAfter', () => {
   assert.ok(!LIVE_STEPS.includes('designs'));
-  assert.deepEqual([...LIVE_STEPS], ['intro', 'url', 'hearing', 'generating', 'beforeAfter', 'pdf', 'closing']);
+  assert.deepEqual([...LIVE_STEPS], ['intro', 'url', 'hearing', 'generating', 'beforeAfter', 'closing']);
   assert.equal(LIVE_STEP_LABEL.designs, undefined);
   assert.equal(stepForRunState('ready'), 'beforeAfter');
   const s = liveReducer({ ...initialLiveState, step: 'generating', runId: 'run00001' }, { type: 'run', run: { state: 'ready' } });
@@ -101,16 +101,42 @@ test('T-C-2（2026-12-08 改2）: directions は見出しのすぐ下に大き�
   assert.doesNotMatch(read('src/features/present/live/FullView.tsx'), /noWrap/);
 });
 
-test('2026-12-08: PDF の段に「次へ」（おわりにへ。削除はしない）。「PDFをダウンロード」は残す', () => {
+test('2026-12-08: PDF の段は無い。④ に「PDFをダウンロード」（PDF の処理・失敗の文言は同じ）・「次へ」はおわりにへ（削除はしない）', async () => {
+  assert.ok(!LIVE_STEPS.includes('pdf'));
+  assert.equal(LIVE_STEP_LABEL.pdf, undefined);
   const steps = read('src/features/present/live/LiveSteps.tsx');
-  const pdf = steps.slice(steps.indexOf('export function PdfStep'), steps.indexOf('function DeleteDialog'));
-  assert.match(pdf, /PDFをダウンロード/);
-  assert.match(pdf, /<Button variant="contained" size="large" endIcon=\{<ArrowRight size=\{18\} \/>\} onClick=\{onNext\} disabled=\{busy\}>次へ<\/Button>/);
-  assert.match(read('src/features/present/live/LivePresentPage.tsx'), /onNext=\{\(\) => dispatch\(\{ type: 'go', step: 'closing' \}\)\}/);
-  const s = { ...initialLiveState, step: 'pdf', runId: 'run00001', chosen: 0 };
-  const next = liveReducer(s, { type: 'go', step: 'closing' });
+  assert.doesNotMatch(steps, /PdfStep|提案をPDFにまとめる|PDFにまとめる/);
+  const page = read('src/features/present/live/LivePresentPage.tsx');
+  assert.doesNotMatch(page, /step: 'pdf'|PdfStep/);
+  const ba = page.slice(page.indexOf('<BeforeAfterStep'), page.indexOf('/>', page.indexOf('<BeforeAfterStep')));
+  assert.match(ba, /onNext=\{\(\) => dispatch\(\{ type: 'go', step: 'closing' \}\)\}/);
+  assert.match(ba, /pdf=\{\{ busy: pdfBusy \|\| s\.busy, done: s\.pdfDone, error: pdfError, errorMessage: PRESENT_PDF_ERROR_MESSAGE, canCall: callable, onPdf: pdf, onDelete: remove \}\}/);
+  // 画面: PDF ボタン（案ボタンと同じ段）・次へ・保存せず削除
+  let pdfCalls = 0;
+  const P = (o = {}) => ({ busy: false, done: false, error: false, errorMessage: 'PDF失敗の文言', canCall: true, onPdf: () => { pdfCalls++; }, onDelete: noop, ...o });
+  const html = await renderBA({ variants: [V(0), V(1)], chosen: 0, ready: [0, 1], pdf: P() });
+  assert.match(html, />PDFをダウンロード<\/button>/);
+  assert.ok(html.indexOf('PDFをダウンロード') < html.indexOf('Before：現在のページ'), 'PDF は案ボタンの段（Before/After の枠より上）');
+  assert.match(html, />次へ/);
+  assert.match(html, /保存せず削除/);
+  assert.doesNotMatch(html, /role="alert"/);
+  // 作成中は spinner・押せない。失敗は契約の文言と「もう一度」
+  const busy = await renderBA({ variants: [V(0)], chosen: 0, ready: [0], pdf: P({ busy: true }) });
+  assert.match(busy, /<button[^>]*disabled=""[^>]*>(?:(?!<\/button>)[\s\S])*MuiCircularProgress(?:(?!<\/button>)[\s\S])*PDFをダウンロード<\/button>/);
+  const err = await renderBA({ variants: [V(0)], chosen: 0, ready: [0], pdf: P({ error: true }) });
+  assert.match(err, /role="alert"[\s\S]*PDF失敗の文言[\s\S]*もう一度/);
+  // PDF 後は「提案データを削除して終了」
+  assert.match(await renderBA({ variants: [V(0)], chosen: 0, ready: [0], pdf: P({ done: true }) }), /提案データを削除して終了/);
+  // 出せる案が無ければ PDF は押せない
+  assert.match(await renderBA({ variants: [V(0, { status: 'generating' })], chosen: null, ready: [], pdf: P() }), /<button[^>]*disabled=""[^>]*>(?:(?!<\/button>)[\s\S])*PDFをダウンロード<\/button>/);
+  // pdf を渡さない描画（見本など）では出さない
+  assert.doesNotMatch(await renderBA({ variants: [V(0)], chosen: 0, ready: [0] }), /PDFをダウンロード|保存せず削除/);
+  // reducer: ④ → おわりに。run は残す（削除しない）
+  const next = liveReducer({ ...initialLiveState, step: 'beforeAfter', runId: 'run00001', chosen: 0 }, { type: 'go', step: 'closing' });
   assert.equal(next.step, 'closing');
   assert.equal(next.runId, 'run00001', '削除しない（run は残す）');
+  // 開き直し: どの状態からも pdf の段には出ない
+  for (const st of ['fetched', 'hearing', 'generating', 'failed', 'ready', 'deleting']) assert.notEqual(liveReducer(initialLiveState, { type: 'reopen', runId: 'run00002', state: st }).step, 'pdf');
 });
 
 test('T-C-3: firstChoosable は無効なときだけ動かす（有効な選択から飛ばない）', () => {
@@ -126,7 +152,7 @@ test('T-C-3: firstChoosable は無効なときだけ動かす（有効な選択�
   assert.equal(autoChooseTarget('beforeAfter', null, [2]), 2, '未選択 → 最初にできた案');
   assert.equal(autoChooseTarget('beforeAfter', 2, [0, 1, 2]), null, '有効な選択は動かさない');
   assert.equal(autoChooseTarget('beforeAfter', 1, []), null, '出せる案が無ければ動かさない');
-  assert.equal(autoChooseTarget('pdf', 0, [1]), null, '別の段では動かさない');
+  assert.equal(autoChooseTarget('closing', 0, [1]), null, '別の段では動かさない');
   // 状態遷移と合わせて: 失敗した案 → 自動選択 → 出せる案が選ばれ、そこで止まる
   let s = liveReducer({ ...initialLiveState, step: 'beforeAfter' }, { type: 'choose', index: 0 });
   s = liveReducer(s, { type: 'choose', index: autoChooseTarget(s.step, s.chosen, [2]) });
@@ -134,11 +160,14 @@ test('T-C-3: firstChoosable は無効なときだけ動かす（有効な選択�
   assert.equal(autoChooseTarget(s.step, s.chosen, [2]), null, '一度選んだら止まる（dispatch を繰り返さない）');
 });
 
-test('CR Minor: 「PDFにまとめる」は選んだ案が出せるときだけ押せる', async () => {
-  const btn = (html) => /<button([^>]*)>(?:(?!<\/button>)[\s\S])*PDFにまとめる/.exec(html)?.[1] ?? '';
-  assert.doesNotMatch(btn(await renderBA({ variants: [V(0)], chosen: 0, ready: [0] })), /disabled/);
-  assert.match(btn(await renderBA({ variants: [V(0)], chosen: null, ready: [0] })), /disabled/);
-  assert.match(btn(await renderBA({ variants: [V(0, { status: 'failed' })], chosen: 0, ready: [] })), /disabled/);
+test('CR Minor（2026-12-08 改）: 「PDFをダウンロード」はできた案が 1 つでもあれば押せる（PDF は 3 案の After。選んだ案によらない）・「次へ」は作成中以外いつでも押せる', async () => {
+  const P = { busy: false, done: false, error: false, errorMessage: 'x', canCall: true, onPdf: noop, onDelete: noop };
+  const btn = (html, label) => new RegExp(String.raw`<button([^>]*)>(?:(?!<\/button>)[\s\S])*` + label).exec(html)?.[1] ?? '';
+  assert.doesNotMatch(btn(await renderBA({ variants: [V(0)], chosen: 0, ready: [0], pdf: P }), 'PDFをダウンロード'), /disabled/);
+  assert.doesNotMatch(btn(await renderBA({ variants: [V(0)], chosen: null, ready: [0], pdf: P }), 'PDFをダウンロード'), /disabled/);
+  assert.match(btn(await renderBA({ variants: [V(0, { status: 'failed' })], chosen: 0, ready: [], pdf: P }), 'PDFをダウンロード'), /disabled/);
+  assert.doesNotMatch(btn(await renderBA({ variants: [V(0, { status: 'failed' })], chosen: 0, ready: [], pdf: P }), '次へ'), /disabled/);
+  assert.match(btn(await renderBA({ variants: [V(0)], chosen: 0, ready: [0], pdf: { ...P, busy: true } }), '次へ'), /disabled/);
 });
 
 test('T-C-4: AIチェックは本文に出さず「確認メモ N件」のトグル（unknownFacts > 0 で warning）→ popover で ○/△・気になる点', async () => {
