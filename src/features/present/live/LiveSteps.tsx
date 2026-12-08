@@ -395,7 +395,11 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
     <Button size="small" variant="outlined" startIcon={<Maximize2 size={14} />} onClick={onClick} disabled={disabled} aria-label={label}>全画面</Button>
   );
   return (
-    <SlideFrame eyebrow="④ ビフォーアフター" title="今のページと、新しいデザインを並べて">
+    <SlideFrame
+      eyebrow="④ ビフォーアフター" title="今のページと、新しいデザインを並べて"
+      // 2026-12-08 ユーザー決定: 選んでいる案の説明は見出しのすぐ下に大きめで全文（案1/2/3 で切り替わる。After の枠の中には出さない）
+      lead={direction ? <Box component="span" data-testid="ba-direction" sx={{ display: 'block', color: c.ink, fontSize: { xs: 17, md: 21 }, fontWeight: 500, lineHeight: 1.6, overflowWrap: 'anywhere' }}>{direction}</Box> : undefined}
+    >
       <Box sx={{ mb: 2 }}>
         <VariantButtons summary={{ ready, failed: summary.failed }} chosen={chosen} onChoose={onChoose} />
         {onRetryVariants && <VariantRetryRow variants={variants} summary={summary} canRetry={canRetry} onRetryVariants={onRetryVariants} />}
@@ -422,8 +426,6 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
               {fullBtn('新しいデザインを全画面で見る', () => setFull(chosen), chosen === null || !showable(chosen))}
             </Stack>
           </Stack>
-          {/* 2026-12-08 ユーザー決定: 案の説明は省略せず全文（見出しの下で折り返す） */}
-          {direction && <Typography variant="body2" sx={{ mt: 1.5, color: c.inkSoft, overflowWrap: 'anywhere' }}>{direction}</Typography>}
           <Box sx={{ mt: 2, height: h, borderRadius: 3, overflow: 'hidden', border: `1px solid ${c.border}` }}>
             <AfterDesign v={v} shot={shot} title={chosen === null ? 'After' : `案${chosen + 1}`} view={view} device={after.device} />
           </Box>

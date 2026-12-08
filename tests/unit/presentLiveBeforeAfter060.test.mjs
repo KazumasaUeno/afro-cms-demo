@@ -75,13 +75,27 @@ test('T-C-2: 失敗のときだけ 1 行で「作り直す」・partial は「�
   assert.match(page, /onRetryVariants=\{\(\) => retry\('variants'\)\} onShow=/, '生成中の段の作り直しも残る');
 });
 
-test('T-C-2（2026-12-08 改）: directions は After の見出しの下に全文（省略しない・折り返す）。After の枠の高さ（md 520）は変えない', async () => {
+test('T-C-2（2026-12-08 改2）: directions は見出しのすぐ下に大きめで全文（案で切り替わる）。After の枠の中には出さない・枠の高さ（md 520）は変えない', async () => {
   const html = await renderBA({ variants: [V(0), V(1)], chosen: 1, ready: [0, 1] });
   assert.match(html, /After：案2/);
-  assert.match(html, />色を残して構成を変える</);
+  // 見出し（h2）の直後の lead に選んだ案の説明が 1 回だけ出る
+  const h2 = html.indexOf('今のページと、新しいデザインを並べて</h2>');
+  const desc = html.indexOf('data-testid="ba-direction"');
+  const pill = html.indexOf('After：案2');
+  assert.ok(h2 > 0 && desc > h2 && desc < html.indexOf('比べる案'), '説明は見出しの下・案ボタンより上');
+  assert.ok(desc < pill, 'After の枠より上');
+  assert.equal(html.split('色を残して構成を変える').length - 1, 1, '説明は 1 回だけ（After の枠に重複しない）');
+  assert.match(html, /data-testid="ba-direction"[^>]*>色を残して構成を変える</);
+  // 案を変えると説明も変わる
+  const html0 = await renderBA({ variants: [V(0), V(1)], chosen: 0, ready: [0, 1] });
+  assert.match(html0, /data-testid="ba-direction"[^>]*>今の面影を残して整える</);
+  assert.doesNotMatch(html0, /色を残して構成を変える/);
+  // 未選択・説明が空なら出さない
+  assert.doesNotMatch(await renderBA({ variants: [V(0)], chosen: null, ready: [] }), /ba-direction/);
+  assert.doesNotMatch(await renderBA({ variants: [V(0)], chosen: 0, ready: [0], run: { ...run, brief: { directions: ['', '', ''] } } }), /ba-direction/);
   const steps = read('src/features/present/live/LiveSteps.tsx');
   assert.match(steps, /const h = \{ xs: 360, md: 520 \};/);
-  assert.match(steps, /\{direction && <Typography variant="body2" sx=\{\{ mt: 1\.5, color: c\.inkSoft, overflowWrap: 'anywhere' \}\}>\{direction\}<\/Typography>\}/);
+  assert.match(steps, /overflowWrap: 'anywhere' \}\}>\{direction\}<\/Box>/, '長い説明は折り返す');
   assert.doesNotMatch(steps, /title=\{direction\}|\{direction\}[^\n]*noWrap|noWrap[^\n]*\{direction\}/, '省略表示に戻さない');
   // 全画面の見出しも省略しない
   assert.doesNotMatch(read('src/features/present/live/FullView.tsx'), /noWrap/);
