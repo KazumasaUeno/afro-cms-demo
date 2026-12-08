@@ -14,7 +14,7 @@ import {
   LIVE_STEP_LABEL, PDF_SHOT_WAIT_MS, buildPdfInput, pendingShots, canCall, canGenerate, checkUrlInput, autoChooseTarget, hearingReady, imageBlob, initialLiveState,
   liveReducer, newRequestId, presentErrorFrom, progressRows, recentRuns, retryFailuresFrom, retryTargetFor, STALL_TICK_MS, stalledTarget, summarizeVariants, typedUrlFor,
 } from './presentLiveModel';
-import { BeforeAfterStep, ClosingStep, ErrorBanner, GeneratingStep, HearingStep, IntroStep, OfflineBanner, PdfStep, UrlStep, afterPartsOf } from './LiveSteps';
+import { BeforeAfterStep, ClosingStep, ErrorBanner, GeneratingStep, HearingStep, IntroStep, OfflineBanner, UrlStep, afterPartsOf } from './LiveSteps';
 
 const c = tokens.color;
 
@@ -44,7 +44,7 @@ const randomBytes = (n: number): Uint8Array => crypto.getRandomValues(new Uint8A
 
 /**
  * ライブ提案（/present/live。管理者だけ。PRESENT_LIVE_PLAN §2・§8 U6）。
- * Intro → URL → ヒアリング → 作成中 → ビフォーアフター（案1/2/3 をここで選ぶ。0.60.0 で 3 案の一覧の段はなくした）→ PDF → 削除 → おわりに。見た目は営業プレゼン（PresentPage）と同じ枠・部品。
+ * Intro → URL → ヒアリング → 作成中 → ビフォーアフター（案1/2/3 をここで選ぶ。0.60.0 で 3 案の一覧の段はなくした。PDF のダウンロードと削除もここ。2026-12-08 で PDF の段はなくした）→ おわりに。見た目は営業プレゼン（PresentPage）と同じ枠・部品。
  * サーバの状態は onSnapshot で受け、段は liveReducer で進める（再接続すると続きから。AC17）
  */
 export default function LivePresentPage() {
@@ -293,15 +293,10 @@ export default function LivePresentPage() {
               run={run} beforeHtml={beforeHtml} pageUrl={pageUrl}
               variants={variants} shots={shotUrls} chosen={s.chosen} ready={summary.ready} onChoose={choose}
               canRetry={generatable} onRetryVariants={() => retry('variants')}
-              onNext={() => dispatch({ type: 'go', step: 'pdf' })}
+              onNext={() => dispatch({ type: 'go', step: 'closing' })}
+              pdf={{ busy: pdfBusy || s.busy, done: s.pdfDone, error: pdfError, errorMessage: PRESENT_PDF_ERROR_MESSAGE, canCall: callable, onPdf: pdf, onDelete: remove }}
             />
           </>
-        )}
-        {s.step === 'pdf' && run && (
-          <PdfStep
-            busy={pdfBusy || s.busy} pdfDone={s.pdfDone} pdfError={pdfError} pdfErrorMessage={PRESENT_PDF_ERROR_MESSAGE} deleteError={error} canCall={callable}
-            onPdf={pdf} onDelete={remove} onBack={() => dispatch({ type: 'go', step: 'beforeAfter' })} onNext={() => dispatch({ type: 'go', step: 'closing' })}
-          />
         )}
         {s.step === 'closing' && <ClosingStep onSlides={back} onAgain={() => dispatch({ type: 'reset' })} />}
         {s.runId && !run && s.step !== 'closing' && s.step !== 'intro' && s.step !== 'url' && (
