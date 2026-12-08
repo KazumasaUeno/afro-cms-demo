@@ -982,8 +982,8 @@ export const PRESENT_SITE_TYPE_LABELS: Readonly<Record<PresentSiteType, string>>
 });
 export const isPresentSiteType = (v: unknown): v is PresentSiteType => (PRESENT_SITE_TYPES as readonly unknown[]).includes(v);
 
-/** 参考サイト 1〜3 件・追加情報 trim 後 20〜4,000 コードポイント・URL 1 件 2,048 字 */
-export const PRESENT_NEW_SITE_LIMITS = { refsMin: 1, refsMax: 3, infoMin: 20, infoMax: 4000, urlMax: 2048 } as const;
+/** 参考サイト 3 件（2026-12-08 ユーザー指示: 新設は 3 つ選ぶ）・追加情報 trim 後 20〜4,000 コードポイント・URL 1 件 2,048 字 */
+export const PRESENT_NEW_SITE_LIMITS = { refsMin: 3, refsMax: 3, infoMin: 20, infoMax: 4000, urlMax: 2048 } as const;
 
 /** 追加情報の入力欄の下の注意書き（AC4） */
 export const PRESENT_NEW_SITE_INFO_NOTICE = '入力した内容は提案の作成のため AI（Anthropic・Google）へ送られます。個人の氏名・電話番号・メールアドレスや社外秘の情報は入れないでください';
@@ -1030,7 +1030,7 @@ export function presentReferenceUrl(href: string): { host: string; url: string }
 /**
  * 新設の入力の検査と正規化（純粋関数）。
  * - siteType は PRESENT_SITE_TYPES のどれか
- * - references は 1〜3 件。trim 後 2,048 字以内・new URL() で読める・http(s) だけ・href で重複不可（大文字のホスト・末尾 / の有無は href で同じになる）
+ * - references は 3 件ちょうど。trim 後 2,048 字以内・new URL() で読める・http(s) だけ・href で重複不可（大文字のホスト・末尾 / の有無は href で同じになる）
  * - info は改行（\r\n・\r）を \n に、タブを空白にそろえてから trim。20〜4,000 コードポイント。それ以外の制御文字・双方向制御は拒否
  *   （[DECISION backend-engineer 0.63.0] 貼り付けの \r\n とタブは拒否せずそろえる＝Excel・Word からの貼り付けで止めない）
  * - 知らないキーは拒否

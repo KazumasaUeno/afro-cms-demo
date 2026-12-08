@@ -133,7 +133,7 @@ export function StartStep({ busy, disabled, error, errorCode, onSubmitUrl, onSub
 const SITE_TYPE_OPTIONS = PRESENT_SITE_TYPES.map((t) => PRESENT_SITE_TYPE_LABELS[t]);
 
 /**
- * ① 新設（0.63.0 AC2〜AC4）: サイトの種類（必須）・参考サイトの URL 3 行（1 件は必須）・追加情報（20〜4,000 字・文字数・注意書き）。
+ * ① 新設（0.63.0 AC2〜AC4）: サイトの種類（必須）・参考サイトの URL 3 行（3 件とも必須）・追加情報（20〜4,000 字・文字数・注意書き）。
  * 検査は契約の validateNewSiteInput（サーバーと同じ）。押したときに通らなければ理由を出して送らない。
  * 開始のエラー（refs-unreachable 等。isPresentStartStepError）は URL の欄を赤くし、error（ErrorBanner）で文言を出す
  */
@@ -168,11 +168,11 @@ export function NewSiteStep({ busy, disabled, error, errorCode, onSubmit, onBack
             />
           </Box>
           <Box>
-            <Typography component="div" sx={{ fontWeight: 700, fontSize: 14, mb: 0.75 }}>参考サイトのURL（1〜{refsMax}件）</Typography>
+            <Typography component="div" sx={{ fontWeight: 700, fontSize: 14, mb: 0.75 }}>参考サイトのURL（{refsMax}件）</Typography>
             <Stack spacing={1.5}>
               {form.references.map((r, i) => (
                 <TextField
-                  key={i} label={`参考サイト${i + 1}${i === 0 ? '（必須）' : '（任意）'}`} type="url" value={r} placeholder="https://example.co.jp/" fullWidth error={refsError}
+                  key={i} label={`参考サイト${i + 1}（必須）`} type="url" value={r} placeholder="https://example.co.jp/" fullWidth error={refsError}
                   onChange={(e) => set({ references: form.references.map((x, j) => (j === i ? e.target.value : x)) })}
                   inputProps={{ maxLength: urlMax, inputMode: 'url', autoComplete: 'off' }}
                   InputProps={{ startAdornment: <InputAdornment position="start"><Globe size={16} /></InputAdornment> }}

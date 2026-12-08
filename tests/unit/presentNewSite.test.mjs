@@ -9,7 +9,9 @@ import {
 } from '../../src/shared/ai/presentContract.ts';
 
 const INFO = '保育士の求人です。月給と勤務時間を載せたい'; // 20 字以上
-const base = (o = {}) => ({ siteType: 'recruit', references: ['https://example.jp/'], info: INFO, ...o });
+/** 参考は 3 件ちょうど（2026-12-08 ユーザー指示）。足りない分は別ホストで埋める */
+const refs = (...xs) => [...xs, 'https://r2.example/', 'https://r3.example/', 'https://r4.example/'].slice(0, 3);
+const base = (o = {}) => ({ siteType: 'recruit', references: refs('https://example.jp/'), info: INFO, ...o });
 const reason = (v) => {
   const r = validateNewSiteInput(v);
   assert.equal(r.ok, false);
@@ -17,9 +19,9 @@ const reason = (v) => {
 };
 
 test('validateNewSiteInput: 正常・正規化（href・trim・改行とタブ）', () => {
-  const r = validateNewSiteInput(base({ references: ['  https://Example.JP  ', 'http://a.example.com/x?q=1#f'], info: `  ${INFO}\r\n2行目\tタブ  ` }));
+  const r = validateNewSiteInput(base({ references: ['  https://Example.JP  ', 'http://a.example.com/x?q=1#f', 'https://r3.example/'], info: `  ${INFO}\r\n2行目\tタブ  ` }));
   assert.equal(r.ok, true);
-  assert.deepEqual(r.value.references, ['https://example.jp/', 'http://a.example.com/x?q=1#f']);
+  assert.deepEqual(r.value.references, ['https://example.jp/', 'http://a.example.com/x?q=1#f', 'https://r3.example/']);
   assert.equal(r.value.info, `${INFO}\n2行目 タブ`);
   assert.equal(r.value.siteType, 'recruit');
 });
@@ -52,25 +54,26 @@ test('validateNewSiteInput: info の境界（trim 後のコードポイント 19
   assert.equal(reason(base({ info: 1 })), 'shape');
 });
 
-test('validateNewSiteInput: references 0/1/3/4・重複（大文字のホスト・末尾 /）・javascript: 拒否・2,048 字', () => {
+test('validateNewSiteInput: references 0/1/2/3/4（3 件ちょうど）・重複（大文字のホスト・末尾 /）・javascript: 拒否・2,048 字', () => {
   assert.equal(reason(base({ references: [] })), 'refs-count');
-  assert.equal(validateNewSiteInput(base({ references: ['https://a.jp/'] })).ok, true);
+  assert.equal(reason(base({ references: ['https://a.jp/'] })), 'refs-count');
+  assert.equal(reason(base({ references: ['https://a.jp/', 'https://b.jp/'] })), 'refs-count');
   assert.equal(validateNewSiteInput(base({ references: ['https://a.jp/', 'https://b.jp/', 'https://c.jp/'] })).ok, true);
   assert.equal(reason(base({ references: ['https://a.jp/', 'https://b.jp/', 'https://c.jp/', 'https://d.jp/'] })), 'refs-count');
-  assert.equal(reason(base({ references: ['https://EXAMPLE.jp', 'https://example.jp/'] })), 'url-duplicate');
+  assert.equal(reason(base({ references: refs('https://EXAMPLE.jp', 'https://example.jp/') })), 'url-duplicate');
   // 認証情報・ポート指定は送る前に拒否（SEC L-3）
-  assert.equal(reason(base({ references: ['https://user:pw@a.jp/'] })), 'url-invalid');
-  assert.equal(reason(base({ references: ['https://a.jp:8443/'] })), 'url-invalid');
-  assert.equal(reason(base({ references: ['javascript:alert(1)'] })), 'url-invalid');
-  assert.equal(reason(base({ references: ['ftp://a.jp/'] })), 'url-invalid');
-  assert.equal(reason(base({ references: ['data:text/html,x'] })), 'url-invalid');
-  assert.equal(reason(base({ references: ['example.jp'] })), 'url-invalid');
-  assert.equal(reason(base({ references: [''] })), 'url-invalid');
+  assert.equal(reason(base({ references: refs('https://user:pw@a.jp/') })), 'url-invalid');
+  assert.equal(reason(base({ references: refs('https://a.jp:8443/') })), 'url-invalid');
+  assert.equal(reason(base({ references: refs('javascript:alert(1)') })), 'url-invalid');
+  assert.equal(reason(base({ references: refs('ftp://a.jp/') })), 'url-invalid');
+  assert.equal(reason(base({ references: refs('data:text/html,x') })), 'url-invalid');
+  assert.equal(reason(base({ references: refs('example.jp') })), 'url-invalid');
+  assert.equal(reason(base({ references: refs('') })), 'url-invalid');
   const long = (n) => `https://a.jp/${'x'.repeat(n - 'https://a.jp/'.length)}`;
-  assert.equal(validateNewSiteInput(base({ references: [long(2048)] })).ok, true);
-  assert.equal(reason(base({ references: [long(2049)] })), 'url-invalid');
+  assert.equal(validateNewSiteInput(base({ references: refs(long(2048)) })).ok, true);
+  assert.equal(reason(base({ references: refs(long(2049)) })), 'url-invalid');
   assert.equal(reason(base({ references: 'https://a.jp/' })), 'shape');
-  assert.equal(reason(base({ references: [1] })), 'shape');
+  assert.equal(reason(base({ references: refs(1) })), 'shape');
 });
 
 test('validateNewSiteInput: 形（知らないキー・配列・null）', () => {

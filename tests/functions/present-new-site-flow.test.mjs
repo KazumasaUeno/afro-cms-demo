@@ -113,20 +113,26 @@ test('0.63.0 start(newSite): 全部読めなければ refs-unreachable（run を
   const w = await world({ __all: true });
   await assert.rejects(w.start({ requestId: 'req-allfail1', newSite: newSite() }), code('refs-unreachable'));
   const w2 = await world({ 'a.example': { siteStyle: STYLE_A } });
-  const s = await w2.start({ newSite: newSite({ references: ['https://a.example/'] }) });
+  const s = await w2.start({ newSite: newSite({ references: ['https://a.example/', 'https://b.example/', 'https://c.example/'] }) });
   const r = await run(s.runId);
   assert.equal(r.siteStyle, null);
   assert.equal(r.newSite.styleFound, false);
-  assert.deepEqual(r.newSite.references, [{ host: 'a.example', url: 'https://a.example/', ok: true }]);
+  assert.deepEqual(r.newSite.references, [
+    { host: 'a.example', url: 'https://a.example/', ok: true },
+    { host: 'b.example', url: 'https://b.example/', ok: false },
+    { host: 'c.example', url: 'https://c.example/', ok: false },
+  ]);
 });
 
 test('0.63.0 start: newSite の中身が違えば bad-request（取得しない）・url と newSite の同時・知らないキー', async () => {
   const w = await world({ 'a.example': { siteStyle: STYLE_B } });
   await assert.rejects(w.start({ newSite: newSite({ info: '短い' }) }), code('bad-request'));
-  await assert.rejects(w.start({ newSite: newSite({ references: ['javascript:alert(1)'] }) }), code('bad-request'));
+  // 参考は 3 件ちょうど（2026-12-08 ユーザー指示）
+  await assert.rejects(w.start({ newSite: newSite({ references: ['https://a.example/'] }) }), code('bad-request'));
+  await assert.rejects(w.start({ newSite: newSite({ references: ['javascript:alert(1)', 'https://b.example/', 'https://c.example/'] }) }), code('bad-request'));
   // 認証情報・ポート指定は取得の前に拒否（SEC L-3）
-  await assert.rejects(w.start({ newSite: newSite({ references: ['https://user:pw@b.example/top'] }) }), code('bad-request'));
-  await assert.rejects(w.start({ newSite: newSite({ references: ['https://b.example:8443/'] }) }), code('bad-request'));
+  await assert.rejects(w.start({ newSite: newSite({ references: ['https://user:pw@b.example/top', 'https://a.example/', 'https://c.example/'] }) }), code('bad-request'));
+  await assert.rejects(w.start({ newSite: newSite({ references: ['https://b.example:8443/', 'https://a.example/', 'https://c.example/'] }) }), code('bad-request'));
   await assert.rejects(w.start({ url: 'https://a.example/', newSite: newSite() }), code('bad-request'));
   await assert.rejects(w.start({ url: 'https://a.example/', extra: 1 }), code('bad-request'));
   assert.equal(w.calls.length, 0);
@@ -134,7 +140,7 @@ test('0.63.0 start: newSite の中身が違えば bad-request（取得しない�
 
 test('0.63.0 submit は run の kind の設問で検査・retry analyze は bad-state・3 案は newSite（種類だけ）を Stitch へ・info の原文は送らない', async () => {
   const w = await world({ 'a.example': { siteStyle: STYLE_B } });
-  const s = await w.start({ newSite: newSite({ references: ['https://a.example/'] }) });
+  const s = await w.start({ newSite: newSite() });
   await assert.rejects(w.submit(s.runId, RENEWAL_ANSWERS), code('bad-answers'));
   await assert.rejects(w.retry(s.runId, 'analyze'), code('bad-state'));
   const sub = await w.submit(s.runId, NEW_ANSWERS);

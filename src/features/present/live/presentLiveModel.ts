@@ -498,7 +498,7 @@ type NewSiteReason = Extract<ReturnType<typeof validateNewSiteInput>, { ok: fals
 export const NEW_SITE_ERROR_TEXT: Record<NewSiteReason, string> = {
   shape: '入力の内容を読み取れませんでした。もう一度入力してください',
   'site-type': 'サイトの種類を1つ選んでください',
-  'refs-count': `参考サイトのURLを${PRESENT_NEW_SITE_LIMITS.refsMin}〜${PRESENT_NEW_SITE_LIMITS.refsMax}件入力してください`,
+  'refs-count': `参考サイトのURLを${PRESENT_NEW_SITE_LIMITS.refsMax}件入力してください`,
   'url-invalid': '参考サイトのURLは http:// か https:// から始まる形で入力してください（1件2,048文字まで）',
   'url-duplicate': '同じ参考サイトのURLが2回入っています',
   'info-length': `追加情報は${PRESENT_NEW_SITE_LIMITS.infoMin}〜${PRESENT_NEW_SITE_LIMITS.infoMax.toLocaleString('en-US')}文字で入力してください`,

@@ -71,12 +71,14 @@ test('0.63.0 入力の検査: 空の URL 行は送らない・理由ごとの日
   assert.equal(f.references.length, 3);
   assert.equal(checkNewSiteForm(f).reason, 'site-type');
   assert.equal(checkNewSiteForm({ ...f, siteType: 'recruit' }).reason, 'refs-count');
-  assert.equal(checkNewSiteForm({ ...f, siteType: 'recruit', references: ['', 'ftp://x.example', ''], info: INFO }).reason, 'url-invalid');
-  assert.equal(checkNewSiteForm({ ...f, siteType: 'recruit', references: ['https://A.example', 'https://a.example/', ''], info: INFO }).reason, 'url-duplicate');
-  assert.equal(checkNewSiteForm({ ...f, siteType: 'recruit', references: ['https://a.example', '', ''], info: '短い' }).reason, 'info-length');
-  const ok = checkNewSiteForm({ siteType: 'recruit', references: ['', ' https://a.example ', ''], info: ` ${INFO} ` });
+  assert.equal(checkNewSiteForm({ ...f, siteType: 'recruit', references: ['https://a.example', 'ftp://x.example', 'https://c.example'], info: INFO }).reason, 'url-invalid');
+  assert.equal(checkNewSiteForm({ ...f, siteType: 'recruit', references: ['https://A.example', 'https://a.example/', 'https://c.example'], info: INFO }).reason, 'url-duplicate');
+  assert.equal(checkNewSiteForm({ ...f, siteType: 'recruit', references: ['https://a.example', 'https://b.example', 'https://c.example'], info: '短い' }).reason, 'info-length');
+  // 3 件ちょうど（2026-12-08 ユーザー指示）: 1 行でも空なら refs-count
+  assert.equal(checkNewSiteForm({ ...f, siteType: 'recruit', references: ['https://a.example', '', 'https://c.example'], info: INFO }).reason, 'refs-count');
+  const ok = checkNewSiteForm({ siteType: 'recruit', references: [' https://a.example ', 'https://b.example', 'https://c.example'], info: ` ${INFO} ` });
   assert.equal(ok.ok, true);
-  assert.deepEqual(ok.value, { siteType: 'recruit', references: ['https://a.example/'], info: INFO });
+  assert.deepEqual(ok.value, { siteType: 'recruit', references: ['https://a.example/', 'https://b.example/', 'https://c.example/'], info: INFO });
   for (const reason of ['shape', 'site-type', 'refs-count', 'url-invalid', 'url-duplicate', 'info-length', 'control-char']) {
     assert.ok(NEW_SITE_ERROR_TEXT[reason] && !/[a-z]-[a-z]/.test(NEW_SITE_ERROR_TEXT[reason]), reason);
   }
@@ -120,10 +122,10 @@ test('0.63.0 見本の通信口: 新設で開始 → kind new・参考の読め�
   const flush = () => { while (q.length) q.shift()(); };
   const port = createMockPresentPort({ schedule: (fn) => q.push(fn), now: () => 1_000 });
   const ns = (references, info = INFO) => ({ siteType: 'recruit', references, info });
-  await assert.rejects(port.start({ requestId: 'req100001', url: null, newSite: ns(['https://unreachable.example/', 'https://x.unreachable.example/']) }), (e) => presentErrorFrom(e).code === 'refs-unreachable');
-  await assert.rejects(port.start({ requestId: 'req100002', url: null, newSite: ns(['https://a.example/'], '短い') }), (e) => presentErrorFrom(e).code === 'bad-request');
-  await assert.rejects(port.start({ requestId: 'req100003', url: 'https://a.example/', newSite: ns(['https://a.example/']) }), (e) => presentErrorFrom(e).code === 'bad-request');
-  const a = await port.start({ requestId: 'req100004', url: null, newSite: ns(['https://a.example/p?q=1#f', 'https://unreachable.example/']) });
+  await assert.rejects(port.start({ requestId: 'req100001', url: null, newSite: ns(['https://unreachable.example/', 'https://x.unreachable.example/', 'https://y.unreachable.example/']) }), (e) => presentErrorFrom(e).code === 'refs-unreachable');
+  await assert.rejects(port.start({ requestId: 'req100002', url: null, newSite: ns(['https://a.example/', 'https://b.example/', 'https://c.example/'], '短い') }), (e) => presentErrorFrom(e).code === 'bad-request');
+  await assert.rejects(port.start({ requestId: 'req100003', url: 'https://a.example/', newSite: ns(['https://a.example/', 'https://b.example/', 'https://c.example/']) }), (e) => presentErrorFrom(e).code === 'bad-request');
+  const a = await port.start({ requestId: 'req100004', url: null, newSite: ns(['https://a.example/p?q=1#f', 'https://unreachable.example/', 'https://unreachable2.example/']) });
   let run = null;
   let vars = [];
   port.watchRun(a.runId, (r) => { run = r; });
@@ -131,7 +133,7 @@ test('0.63.0 見本の通信口: 新設で開始 → kind new・参考の読め�
   flush();
   assert.equal(run.kind, 'new');
   assert.equal(run.targetHost, null);
-  assert.deepEqual(run.newSite.references, [{ host: 'a.example', url: 'https://a.example/p', ok: true }, { host: 'unreachable.example', url: 'https://unreachable.example/', ok: false }]);
+  assert.deepEqual(run.newSite.references, [{ host: 'a.example', url: 'https://a.example/p', ok: true }, { host: 'unreachable.example', url: 'https://unreachable.example/', ok: false }, { host: 'unreachable2.example', url: 'https://unreachable2.example/', ok: false }]);
   assert.equal(run.newSite.styleFound, true);
   assert.equal(await port.loadBefore(a.runId), null, '新設に Before は無い');
   await assert.rejects(port.retry({ runId: a.runId, target: 'analyze' }), (e) => presentErrorFrom(e).code === 'bad-state');
@@ -140,7 +142,7 @@ test('0.63.0 見本の通信口: 新設で開始 → kind new・参考の読め�
   flush();
   assert.equal(run.state, 'ready');
   assert.equal(vars.length, 3);
-  const b = await port.start({ requestId: 'req100005', url: null, newSite: ns(['https://nostyle.example/']) });
+  const b = await port.start({ requestId: 'req100005', url: null, newSite: ns(['https://nostyle.example/', 'https://nostyle2.example/', 'https://nostyle3.example/']) });
   port.watchRun(b.runId, (r) => { run = r; });
   flush();
   assert.equal(run.newSite.styleFound, false);
