@@ -40,7 +40,7 @@ export function ReqDocShell({ projectId, ...rest }: { projectId: string; section
 
 /** ヒアリング項目の節の目印（目次の「ヒアリング項目」の移動先。3 画面で共通） */
 export function ReqDocHearingAnchor({ children }: { children: ReactNode }) {
-  return <Box id={TOC_ANCHOR.hearing} tabIndex={-1} sx={{ outline: 'none' }}>{children}</Box>;
+  return <Box id={TOC_ANCHOR.hearing} tabIndex={-1} sx={{ outline: 'none', scrollMarginTop: tokens.layout.topbar + 16 }}>{children}</Box>;
 }
 
 function ReqDocShellInner({ section, onSection, children }: { section: string; onSection: (tab: TocTab) => void; children: ReactNode }) {
