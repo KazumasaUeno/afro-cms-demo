@@ -12,17 +12,17 @@ const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8')
 
 test('契約: answers-locked の文言（bad-state とは別）', () => {
   assert.ok(PRESENT_ERROR_CODES.includes('answers-locked'));
-  assert.equal(presentErrorMessage('answers-locked'), 'デザイン案を作ったあとは回答を変えられません。新しいライブ提案から始めてください。');
+  assert.equal(presentErrorMessage('answers-locked'), 'デザイン案を作り始めたあとは回答を変えられません。新しいライブ提案から始めてください。');
   assert.notEqual(presentErrorMessage('answers-locked'), presentErrorMessage('bad-state'));
   const fn = read('functions/src/ai/shared/presentContract.ts');
-  assert.ok(fn.includes("'answers-locked': 'デザイン案を作ったあとは回答を変えられません。新しいライブ提案から始めてください。'"), 'functions の写しも同じ');
+  assert.ok(fn.includes("'answers-locked': 'デザイン案を作り始めたあとは回答を変えられません。新しいライブ提案から始めてください。'"), 'functions の写しも同じ');
 });
 
 test('画面のエラー変換: callable の details.code が answers-locked ならそのまま', () => {
   assert.equal(presentErrorFrom({ code: 'functions/failed-precondition', details: { code: 'answers-locked' } }).code, 'answers-locked');
 });
 
-test('見本の通信口: 案ができた後、同じ回答は同じ gen（何もしない）・違う回答は answers-locked', async () => {
+test('見本の通信口: 案を作り始めた後（生成中・失敗・完成）、同じ回答は同じ gen（何もしない）・違う回答は answers-locked', async () => {
   const q = [];
   const flush = () => { while (q.length) q.shift()(); };
   const port = createMockPresentPort({ schedule: (fn) => q.push(fn), now: () => 1_000 });
@@ -31,6 +31,10 @@ test('見本の通信口: 案ができた後、同じ回答は同じ gen（何�
   for (const qq of PRESENT_QUESTIONS) if (qq.required) all = setChoices(all, qq, [qq.options[0].label]);
   const answers = hearingReady(all);
   const first = await port.submitHearing({ runId: a.runId, answers });
+  // 生成中（まだ案ができていない）でも違う回答は answers-locked（文言は「作り始めたあと」）
+  let other0 = {};
+  for (const qq of PRESENT_QUESTIONS) if (qq.required) other0 = setChoices(other0, qq, [qq.options.at(-1).label]);
+  await assert.rejects(port.submitHearing({ runId: a.runId, answers: hearingReady(other0) }), (e) => presentErrorFrom(e).code === 'answers-locked');
   flush();
   let run = null;
   port.watchRun(a.runId, (r) => { run = r; });
