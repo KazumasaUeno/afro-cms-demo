@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  PRESENT_CAPS, PRESENT_TIMEOUTS, PRESENT_TTL_HOURS, PRESENT_TTL_GROUPS, PRESENT_COLLECTIONS, PRESENT_TEXT_LIMITS,
+  PRESENT_CAPS, PRESENT_TIMEOUTS, PRESENT_LEASE_MS, PRESENT_TTL_HOURS, PRESENT_TTL_GROUPS, PRESENT_COLLECTIONS, PRESENT_TEXT_LIMITS,
   PRESENT_QUESTIONS, PRESENT_ERROR_CODES, PRESENT_ERROR_MESSAGES, PRESENT_RUN_STATES,
   validateAnswers, presentAnswerText, presentErrorMessage, presentSiteErrorCode, isPresentUrlError, isPresentCapError,
   presentTaskKey, presentCallKey, isPresentTaskPayload, isStartPresentRunInput, isRetryPresentStageInput, isPresentId,
@@ -32,7 +32,11 @@ test('caps / timeouts / ttl = plan §5・AC1・AC8・AC12・AC14', () => {
   assert.deepEqual({ ...PRESENT_CAPS }, { runJpy: 1000, monthJpy: 10000, stitchMonthUnits: 300, startsPerHour: 20 });
   assert.equal(PRESENT_TIMEOUTS.siteFetchMs, 15000);
   assert.equal(PRESENT_TIMEOUTS.displayMs, 20000);
-  assert.equal(PRESENT_TIMEOUTS.stitchPerVariantMs, 300000);
+  assert.equal(PRESENT_TIMEOUTS.stitchPerVariantMs, 480000);
+  // 0.63.1: 案の lease は Stitch 予算 + チェック・書き込み 120 s。worker の timeout（functions/src/present/index.ts PRESENT_WORKER 720 s）の内側
+  assert.equal(PRESENT_LEASE_MS.variant, 600000);
+  assert.ok(PRESENT_LEASE_MS.variant - PRESENT_TIMEOUTS.stitchPerVariantMs >= 120000);
+  assert.ok(PRESENT_LEASE_MS.variant <= 720000);
   assert.deepEqual({ ...PRESENT_TTL_HOURS }, { min: 1, max: 72, recommended: 48 });
   assert.equal(PRESENT_TEXT_LIMITS.answerFreeText, 300);
 });
