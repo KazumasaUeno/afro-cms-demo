@@ -9,8 +9,12 @@ import {
   PRESENT_VARIANT_INDEXES,
   isPresentId,
   presentMonthKey,
+  presentReferenceUrl,
+  presentRunKind,
   validateAnswers,
+  validateNewSiteInput,
   type PresentBeforeImage,
+  type PresentNewSiteDoc,
   type PresentErrorCode,
   type PresentUsageDoc,
   type PresentVariantDoc,
@@ -152,10 +156,33 @@ export function createMockPresentPort(opt: MockOptions = {}): PresentLivePort {
   };
 
   return {
-    async start({ requestId, url }) {
+    async start({ requestId, url, newSite }) {
       if (!isPresentId(requestId)) fail('bad-request');
       const prev = byRequest.get(requestId);
       if (prev) return { runId: prev, state: runs.get(prev)?.state ?? 'fetched', created: false };
+      // 0.63.0 新設: URL に "unreachable" を含む参考は読めない扱い（全部読めなければ refs-unreachable）・"nostyle" を含めば色が取れない扱い
+      if (newSite !== undefined) {
+        if (url !== null) fail('bad-request');
+        const chk = validateNewSiteInput(newSite);
+        if (!chk.ok) fail('bad-request');
+        const references = chk.value.references.flatMap((href) => {
+          const r = presentReferenceUrl(href);
+          return r ? [{ ...r, ok: !href.includes('unreachable') }] : [];
+        });
+        if (!references.some((r) => r.ok)) fail('refs-unreachable');
+        const doc: PresentNewSiteDoc = { siteType: chk.value.siteType, info: chk.value.info, references, styleFound: !chk.value.references.some((h) => h.includes('nostyle')) };
+        const id = `mockrun${String(++seq).padStart(4, '0')}`;
+        const t = now();
+        runs.set(id, {
+          id, by: uid, requestId, createdAt: t, expireAt: t + 48 * 3600_000, state: 'hearing', stage: 'analyze', gen: 0, errorCode: null, targetHost: null,
+          outline: null, insights: [], insightsStatus: 'ok', answers: null, brief: null, spentJpy: 0, reservedJpy: 0, execToken: null, leaseUntil: null,
+          beforeImages: null, kind: 'new', newSite: doc,
+        });
+        byRequest.set(requestId, id);
+        usage = { ...usage, runs: usage.runs + 1 };
+        emitUsage();
+        return { runId: id, state: 'hearing', created: true };
+      }
       let host: string | null = null;
       if (url !== null) {
         let u: URL;
@@ -185,7 +212,7 @@ export function createMockPresentPort(opt: MockOptions = {}): PresentLivePort {
     },
     async submitHearing({ runId, answers }) {
       const r = own(runId);
-      const v = validateAnswers(answers);
+      const v = validateAnswers(answers, presentRunKind(r));
       if (!v.ok) fail('bad-answers');
       // サーバと同じ: 案を作った後は同じ回答なら何もしない（同じ gen）・違う回答は answers-locked（2026-12-08）
       if (r.state !== 'hearing' && r.state !== 'fetched') {

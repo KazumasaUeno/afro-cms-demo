@@ -1,11 +1,12 @@
 import { Box, Button, ButtonBase, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, InputAdornment, Popover, Stack, TextField, Typography } from '@mui/material';
-import { ArrowRight, Check, ClipboardList, Download, ExternalLink, Globe, Maximize2, RefreshCw, Sparkles, Trash2, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, ClipboardList, Download, ExternalLink, FilePlus2, Globe, Maximize2, RefreshCw, Sparkles, Trash2, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { StatusPill, Surface } from '@/components/ui';
 import { ChipSelect } from '@/features/requirements/AnswerInput';
 import { tokens } from '@/theme/tokens';
 import {
-  PRESENT_TEXT_LIMITS, presentErrorMessage,
+  PRESENT_D2_NO_STYLE_NOTE, PRESENT_NEW_SITE_INFO_NOTICE, PRESENT_NEW_SITE_LIMITS, PRESENT_SITE_TYPES, PRESENT_SITE_TYPE_LABELS, PRESENT_TEXT_LIMITS,
+  isPresentStartStepError, presentErrorMessage, presentRunKind,
   type PresentAnswers, type PresentErrorCode, type PresentQuestion, type PresentVariantDoc, type PresentVariantIndex,
 } from '@/shared/ai/presentContract';
 import { SlideFrame } from '../PresentPage';
@@ -14,8 +15,9 @@ import { FullView } from './FullView';
 import { LiveFrame } from './LiveFrame';
 import type { PresentRunView } from './presentPort';
 import {
-  LIVE_TEXT, RUN_STATE_LABEL, checkMemoOf, cycleIndex, liveErrorMessage, choiceLabels, missingRequired, questionsOf, setChoices, setFreeText, summarizeVariants,
-  variantButtonLabel, variantButtonState, type ProgressRow, type VariantSummary,
+  LIVE_TEXT, NEW_SITE_ERROR_TEXT, RUN_STATE_LABEL, START_KIND_TEXT, checkMemoOf, checkNewSiteForm, cycleIndex, emptyNewSiteForm, infoExcerpt, liveErrorMessage, choiceLabels,
+  missingRequired, newSiteInfoLength, newSiteOf, newSiteTitle, questionsOf, referenceLink, referencesLoadedText, runLabel, setChoices, setFreeText, showNoStyleNote,
+  summarizeVariants, variantButtonLabel, variantButtonState, type NewSiteForm, type ProgressRow, type StartKind, type VariantSummary,
 } from './presentLiveModel';
 
 const c = tokens.color;
@@ -53,7 +55,7 @@ export function IntroStep({ recent, disabled, onStart, onOpen }: { recent: Prese
           <Stack spacing={1}>
             {recent.map((r) => (
               <Stack key={r.id} direction="row" spacing={1.5} alignItems="center" sx={{ minHeight: 44 }}>
-                <Typography variant="body2" sx={{ fontWeight: 600, flex: 1, minWidth: 0 }} noWrap>{r.targetHost ?? 'URLなし'}・{fmtTime(r.createdAt)}</Typography>
+                <Typography variant="body2" sx={{ fontWeight: 600, flex: 1, minWidth: 0 }} noWrap>{runLabel(r) ?? 'URLなし'}・{fmtTime(r.createdAt)}</Typography>
                 <StatusPill tone={r.state === 'ready' ? 'success' : r.state === 'failed' ? 'danger' : 'neutral'}>{RUN_STATE_LABEL[r.state]}</StatusPill>
                 <Button size="small" variant="outlined" onClick={() => onOpen(r)}>開く</Button>
               </Stack>
@@ -66,7 +68,7 @@ export function IntroStep({ recent, disabled, onStart, onOpen }: { recent: Prese
 }
 
 /* ① URL（AC1・AC13） */
-export function UrlStep({ busy, disabled, error, onSubmit }: { busy: boolean; disabled: boolean; error: ReactNode; onSubmit: (url: string) => void }) {
+export function UrlStep({ busy, disabled, error, onSubmit, onBack }: { busy: boolean; disabled: boolean; error: ReactNode; onSubmit: (url: string) => void; onBack?: () => void }) {
   const [url, setUrl] = useState('');
   return (
     <SlideFrame eyebrow="① 今のページ" title="提案したいページのURLを入力" lead="ページを読み込みます（20秒ほど）。">
@@ -81,6 +83,124 @@ export function UrlStep({ busy, disabled, error, onSubmit }: { busy: boolean; di
           <Button type="submit" variant="contained" size="large" disabled={disabled || !url.trim()} startIcon={busy ? <CircularProgress size={16} color="inherit" /> : <ArrowRight size={18} />}>
             {busy ? '読み込み中…' : 'ページを読み込む'}
           </Button>
+          {onBack && <Button startIcon={<ArrowLeft size={16} />} onClick={onBack} disabled={busy}>{CHOOSE_AGAIN}</Button>}
+        </Stack>
+      </Box>
+    </SlideFrame>
+  );
+}
+
+const CHOOSE_AGAIN = 'リニューアル／新設を選び直す';
+
+/**
+ * ①（0.63.0 AC1）: 最初に「リニューアル（今のサイトがある）」「新設（サイトがまだない）」を選ぶ。
+ * リニューアル → UrlStep（今までと同じ）／新設 → NewSiteStep。選び直すと onKindChange（前のエラーを消す）
+ */
+export function StartStep({ busy, disabled, error, errorCode, onSubmitUrl, onSubmitNew, onKindChange }: {
+  busy: boolean; disabled: boolean; error: ReactNode; errorCode: PresentErrorCode | null;
+  onSubmitUrl: (url: string) => void; onSubmitNew: (form: NewSiteForm) => void; onKindChange?: () => void;
+}) {
+  const [kind, setKind] = useState<StartKind | null>(null);
+  const pick = (k: StartKind | null) => { setKind(k); onKindChange?.(); };
+  if (kind === 'renewal') return <UrlStep busy={busy} disabled={disabled} error={error} onSubmit={onSubmitUrl} onBack={() => pick(null)} />;
+  if (kind === 'new') return <NewSiteStep busy={busy} disabled={disabled} error={error} errorCode={errorCode} onSubmit={onSubmitNew} onBack={() => pick(null)} />;
+  return (
+    <SlideFrame eyebrow="① はじめに" title="どちらの提案をしますか" lead="今のサイトを新しくするか、これから新しく作るかを選びます。">
+      <Box role="group" aria-label="提案の種類" sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2, maxWidth: 760 }}>
+        {(['renewal', 'new'] as const).map((k) => (
+          <ButtonBase
+            key={k} onClick={() => pick(k)}
+            sx={{
+              display: 'flex', flexDirection: 'column', alignItems: 'flex-start', textAlign: 'left', gap: 1, p: { xs: 2, md: 2.5 }, minHeight: 132, borderRadius: 4,
+              border: `1px solid ${c.border}`, bgcolor: c.surface, boxShadow: tokens.shadow.xs, transition: `all .16s ${tokens.motion.easeCss}`,
+              '&:hover': { borderColor: c.primary, transform: 'translateY(-1px)' },
+              '&.Mui-focusVisible': { outline: `2px solid ${c.primary}`, outlineOffset: 2 },
+            }}
+          >
+            <Box sx={{ width: 40, height: 40, borderRadius: 3, display: 'grid', placeItems: 'center', bgcolor: c.primarySoft, color: c.primary }} aria-hidden>
+              {k === 'renewal' ? <RefreshCw size={20} /> : <FilePlus2 size={20} />}
+            </Box>
+            <Typography component="span" sx={{ fontWeight: 700, fontSize: 18 }}>{START_KIND_TEXT[k].title}（{START_KIND_TEXT[k].sub}）</Typography>
+            <Typography component="span" variant="body2" sx={{ color: c.muted }}>{START_KIND_TEXT[k].lead}</Typography>
+          </ButtonBase>
+        ))}
+      </Box>
+      {error && <Box sx={{ mt: 2, maxWidth: 760 }}>{error}</Box>}
+    </SlideFrame>
+  );
+}
+
+const SITE_TYPE_OPTIONS = PRESENT_SITE_TYPES.map((t) => PRESENT_SITE_TYPE_LABELS[t]);
+
+/**
+ * ① 新設（0.63.0 AC2〜AC4）: サイトの種類（必須）・参考サイトの URL 3 行（3 件とも必須）・追加情報（20〜4,000 字・文字数・注意書き）。
+ * 検査は契約の validateNewSiteInput（サーバーと同じ）。押したときに通らなければ理由を出して送らない。
+ * 開始のエラー（refs-unreachable 等。isPresentStartStepError）は URL の欄を赤くし、error（ErrorBanner）で文言を出す
+ */
+export function NewSiteStep({ busy, disabled, error, errorCode, onSubmit, onBack }: {
+  busy: boolean; disabled: boolean; error: ReactNode; errorCode: PresentErrorCode | null; onSubmit: (form: NewSiteForm) => void; onBack?: () => void;
+}) {
+  const [form, setForm] = useState<NewSiteForm>(emptyNewSiteForm);
+  const [invalid, setInvalid] = useState<keyof typeof NEW_SITE_ERROR_TEXT | null>(null);
+  const baseId = useId();
+  const { infoMin, infoMax, urlMax, refsMax } = PRESENT_NEW_SITE_LIMITS;
+  const n = newSiteInfoLength(form.info);
+  const countBad = n > infoMax || (n > 0 && n < infoMin);
+  const set = (p: Partial<NewSiteForm>) => { setForm((f) => ({ ...f, ...p })); setInvalid(null); };
+  const refsError = (errorCode !== null && isPresentStartStepError(errorCode)) || invalid === 'refs-count' || invalid === 'url-invalid' || invalid === 'url-duplicate';
+  const infoError = invalid === 'info-length' || invalid === 'control-char';
+  const submit = () => {
+    if (disabled) return;
+    const chk = checkNewSiteForm(form);
+    if (!chk.ok) { setInvalid(chk.reason); return; }
+    setInvalid(null);
+    onSubmit(form);
+  };
+  return (
+    <SlideFrame eyebrow="① 新設" title="新しいサイトの内容を入力" lead="参考サイトからは色と書体の種類だけを使います（文章・画像は使いません）。読み込みに20秒ほどかかります。">
+      <Box component="form" noValidate onSubmit={(e) => { e.preventDefault(); submit(); }} sx={{ maxWidth: 760 }}>
+        <Stack spacing={3}>
+          <Box>
+            <Typography component="div" sx={{ fontWeight: 700, fontSize: 14, mb: 0.75 }}>サイトの種類（必須）</Typography>
+            <ChipSelect
+              label="サイトの種類" options={SITE_TYPE_OPTIONS} multiple={false} value={form.siteType ? [PRESENT_SITE_TYPE_LABELS[form.siteType]] : []}
+              onChange={(v) => set({ siteType: PRESENT_SITE_TYPES.find((t) => PRESENT_SITE_TYPE_LABELS[t] === v[v.length - 1]) ?? null })}
+            />
+          </Box>
+          <Box>
+            <Typography component="div" sx={{ fontWeight: 700, fontSize: 14, mb: 0.75 }}>参考サイトのURL（{refsMax}件）</Typography>
+            <Stack spacing={1.5}>
+              {form.references.map((r, i) => (
+                <TextField
+                  key={i} label={`参考サイト${i + 1}（必須）`} type="url" value={r} placeholder="https://example.co.jp/" fullWidth error={refsError}
+                  onChange={(e) => set({ references: form.references.map((x, j) => (j === i ? e.target.value : x)) })}
+                  inputProps={{ maxLength: urlMax, inputMode: 'url', autoComplete: 'off' }}
+                  InputProps={{ startAdornment: <InputAdornment position="start"><Globe size={16} /></InputAdornment> }}
+                />
+              ))}
+            </Stack>
+          </Box>
+          <Box>
+            <TextField
+              label="追加情報（必須）" multiline minRows={5} fullWidth value={form.info} error={infoError} onChange={(e) => set({ info: e.target.value })}
+              placeholder="例：求人の概要（職種・勤務地・働き方）、製品・サービスの特徴、会社の特徴など"
+              inputProps={{ maxLength: infoMax * 2, 'aria-describedby': `${baseId}-count ${baseId}-notice` }}
+            />
+            <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" sx={{ mt: 0.75, gap: 0.5 }}>
+              <Typography id={`${baseId}-notice`} variant="caption" sx={{ color: c.muted }}>{PRESENT_NEW_SITE_INFO_NOTICE}</Typography>
+              <Typography id={`${baseId}-count`} variant="caption" sx={{ flexShrink: 0, fontWeight: 600, color: countBad ? c.dangerInk : c.muted }}>
+                {n.toLocaleString('ja-JP')} / {infoMax.toLocaleString('ja-JP')}文字（{infoMin}文字以上）
+              </Typography>
+            </Stack>
+          </Box>
+        </Stack>
+        {invalid && <Box sx={{ mt: 2 }}><ErrorBanner code="bad-request" message={NEW_SITE_ERROR_TEXT[invalid]} /></Box>}
+        {error && <Box sx={{ mt: 2 }}>{error}</Box>}
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ mt: 2.5 }}>
+          <Button type="submit" variant="contained" size="large" disabled={disabled} startIcon={busy ? <CircularProgress size={16} color="inherit" /> : <ArrowRight size={18} />}>
+            {busy ? '読み込み中…' : '参考サイトを読み込んで始める'}
+          </Button>
+          {onBack && <Button startIcon={<ArrowLeft size={16} />} onClick={onBack} disabled={busy}>{CHOOSE_AGAIN}</Button>}
         </Stack>
       </Box>
     </SlideFrame>
@@ -91,10 +211,10 @@ export function UrlStep({ busy, disabled, error, onSubmit }: { busy: boolean; di
  * 今のページを新しいタブで開く（0.57.4 F1。0.59.0 で文言を「ページを開く」に）。url は openPageUrl で http(s) に限ったもの。無い（開き直した run）ときは出さない。
  * noopener noreferrer: 開いたページから window.opener でこの画面に触れさせない・Referer を送らない
  */
-export function OpenPageButton({ url }: { url: string | null | undefined }) {
+export function OpenPageButton({ url, ariaLabel }: { url: string | null | undefined; ariaLabel?: string }) {
   if (!url) return null;
   return (
-    <Button size="small" variant="outlined" component="a" href={url} target="_blank" rel="noopener noreferrer" startIcon={<ExternalLink size={14} />} aria-label="ページを開く（新しいタブ）" sx={{ flexShrink: 0 }}>
+    <Button size="small" variant="outlined" component="a" href={url} target="_blank" rel="noopener noreferrer" startIcon={<ExternalLink size={14} />} aria-label={ariaLabel ?? 'ページを開く（新しいタブ）'} sx={{ flexShrink: 0 }}>
       ページを開く
     </Button>
   );
@@ -112,12 +232,48 @@ function BeforeView({ run, beforeHtml, height }: { run: PresentRunView; beforeHt
   );
 }
 
+/**
+ * 0.63.0 新設の run の参考サイトと追加情報（ヒアリングの左側・比較の Before の枠。AC6・AC9・AC10）。
+ * 参考サイトはホスト名＋（読めたものだけ）「ページを開く」。行き先は referenceLink で http(s) を検査し直す。追加情報は冒頭 120 字
+ */
+function NewSiteSummary({ run, height }: { run: PresentRunView; height?: number | string | Record<string, number> }) {
+  const ns = newSiteOf(run.newSite);
+  const refs = ns?.references ?? [];
+  return (
+    <Box sx={{ height, overflowY: 'auto', p: 2, borderRadius: 3, bgcolor: c.bgSubtle, border: `1px solid ${c.border}` }}>
+      <Typography variant="body2" sx={{ fontWeight: 700 }}>{referencesLoadedText(refs)}</Typography>
+      <Box component="ul" aria-label="参考サイト" sx={{ listStyle: 'none', p: 0, m: 0, mt: 1 }}>
+        {refs.map((r, i) => {
+          const link = referenceLink(r);
+          return (
+            <Stack component="li" key={`${i}:${r.url}`} direction="row" alignItems="center" spacing={1} sx={{ minHeight: 44 }}>
+              <Box component="span" aria-hidden sx={{ display: 'grid', color: c.muted }}><Globe size={16} /></Box>
+              <Typography variant="body2" title={r.host} noWrap sx={{ fontWeight: 600, flex: 1, minWidth: 0 }}>{r.host}</Typography>
+              {link
+                ? <OpenPageButton url={link} ariaLabel={`${r.host} のページを開く（新しいタブ）`} />
+                : <Typography variant="caption" sx={{ color: c.dangerInk, fontWeight: 600, flexShrink: 0 }}>{r.ok ? '' : '読み込めませんでした'}</Typography>}
+            </Stack>
+          );
+        })}
+      </Box>
+      {ns?.info && (
+        <Box sx={{ mt: 1.5 }}>
+          <Typography variant="overline" sx={{ display: 'block' }}>追加情報</Typography>
+          <Typography variant="body2" sx={{ color: c.inkSoft, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{infoExcerpt(ns.info)}</Typography>
+        </Box>
+      )}
+    </Box>
+  );
+}
+
 /* ② ヒアリング（AC2）。要件 5 問 + デザイン 5 問。2026-12-08: AI による今のページの分析結果（気づき）は画面に出さない（分析の結果に関係なく答えられる） */
 export function HearingStep({ run, beforeHtml, pageUrl, answers, onChange, canSubmit, busy, onSubmit, error }: {
   run: PresentRunView; beforeHtml: string | null; pageUrl?: string | null; answers: PresentAnswers; onChange: (a: PresentAnswers) => void;
   canSubmit: boolean; busy: boolean; onSubmit: () => void; error: ReactNode;
 }) {
-  const missing = missingRequired(answers);
+  // 0.63.0: 新設は r2・d2 の文言と選択肢が違う（契約の presentQuestionsFor）。左側は参考サイトと追加情報（AC10。気づきは出さない）
+  const kind = presentRunKind(run);
+  const missing = missingRequired(answers, kind);
   // 部品（<Q />）にすると描画のたびに作り直されて入力のフォーカスが外れるので、関数として呼ぶ
   const renderQ = (q: PresentQuestion) => (
     <Box key={q.id}>
@@ -127,25 +283,35 @@ export function HearingStep({ run, beforeHtml, pageUrl, answers, onChange, canSu
         size="small" fullWidth value={answers[q.id]?.text ?? ''} onChange={(e) => onChange(setFreeText(answers, q, e.target.value))} placeholder={q.freeTextHint}
         inputProps={{ maxLength: PRESENT_TEXT_LIMITS.answerFreeText, 'aria-label': `${q.text}（自由記述）` }} sx={{ mt: q.kind === 'text' ? 0 : 1 }} multiline={q.kind === 'text'} minRows={q.kind === 'text' ? 2 : 1}
       />
+      {showNoStyleNote(q, run) && <Typography variant="caption" sx={{ display: 'block', mt: 0.75, color: c.muted }}>{PRESENT_D2_NO_STYLE_NOTE}</Typography>}
     </Box>
   );
   return (
     <SlideFrame eyebrow="② ヒアリング" title="10の質問で、要件とデザインの方向を決めます">
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2.5 }}>
         <Surface padding={{ xs: 2, md: 2.5 }} sx={{ gridColumn: { md: '1 / -1' } }}>
-          <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1} sx={{ mb: 1 }}>
-            <Typography sx={{ fontWeight: 700, minWidth: 0 }} noWrap>現在のページ{run.targetHost ? `（${run.targetHost}）` : ''}</Typography>
-            <OpenPageButton url={pageUrl} />
-          </Stack>
-          <BeforeView run={run} beforeHtml={beforeHtml} height={{ xs: 240, md: 320 }} />
+          {kind === 'new' ? (
+            <>
+              <Typography sx={{ fontWeight: 700, minWidth: 0, mb: 1 }} noWrap>{newSiteTitle(run.newSite)}</Typography>
+              <NewSiteSummary run={run} />
+            </>
+          ) : (
+            <>
+              <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1} sx={{ mb: 1 }}>
+                <Typography sx={{ fontWeight: 700, minWidth: 0 }} noWrap>現在のページ{run.targetHost ? `（${run.targetHost}）` : ''}</Typography>
+                <OpenPageButton url={pageUrl} />
+              </Stack>
+              <BeforeView run={run} beforeHtml={beforeHtml} height={{ xs: 240, md: 320 }} />
+            </>
+          )}
         </Surface>
         <Surface padding={{ xs: 2, md: 2.5 }}>
           <Typography variant="overline" sx={{ display: 'block', mb: 1 }}>要件</Typography>
-          <Stack spacing={2.5}>{questionsOf('requirements').map(renderQ)}</Stack>
+          <Stack spacing={2.5}>{questionsOf('requirements', kind).map(renderQ)}</Stack>
         </Surface>
         <Surface padding={{ xs: 2, md: 2.5 }}>
           <Typography variant="overline" sx={{ display: 'block', mb: 1 }}>デザイン</Typography>
-          <Stack spacing={2.5}>{questionsOf('design').map(renderQ)}</Stack>
+          <Stack spacing={2.5}>{questionsOf('design', kind).map(renderQ)}</Stack>
         </Surface>
       </Box>
       {error && <Box sx={{ mt: 2 }}>{error}</Box>}
@@ -391,11 +557,14 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
   const step = typeof full === 'number' && viewable.length > 1 ? (dir: 1 | -1) => setFull((cur) => (typeof cur === 'number' ? cycleIndex(viewable, cur, dir) : cur)) : null;
   const directions = run.brief?.directions ?? [];
   const direction = chosen === null ? '' : directions[chosen] ?? '';
+  // 0.63.0 新設: Before の枠は参考サイトの一覧（After は Before の画像が無いのでスクリーンショット表示＝afterSrcDoc が null）
+  const isNew = presentRunKind(run) === 'new';
+  const beforeTitle = isNew ? `参考サイト（${runLabel(run)}）` : `Before：現在のページ${run.targetHost ? `（${run.targetHost}）` : ''}`;
   const fullBtn = (label: string, onClick: () => void, disabled = false) => (
     <Button size="small" variant="outlined" startIcon={<Maximize2 size={14} />} onClick={onClick} disabled={disabled} aria-label={label}>全画面</Button>
   );
   return (
-    <SlideFrame eyebrow="④ ビフォーアフター" title="今のページと、新しいデザインを並べて">
+    <SlideFrame eyebrow="④ ビフォーアフター" title={isNew ? '参考サイトと、新しいデザインを並べて' : '今のページと、新しいデザインを並べて'}>
       <Box sx={{ mb: 2 }}>
         <VariantButtons summary={{ ready, failed: summary.failed }} chosen={chosen} onChoose={onChoose} />
         {onRetryVariants && <VariantRetryRow variants={variants} summary={summary} canRetry={canRetry} onRetryVariants={onRetryVariants} />}
@@ -404,15 +573,15 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2.5 }}>
         <Box sx={{ p: 2.5, borderRadius: 4, bgcolor: c.bgSubtle, border: `1px solid ${c.border}` }}>
           <Stack direction="row" justifyContent="space-between" alignItems="center">
-            <StatusPill tone="neutral">Before：現在のページ</StatusPill>
-            {fullBtn('今のページを全画面で見る', () => setFull('before'))}
+            <StatusPill tone="neutral">{isNew ? '参考サイト' : 'Before：現在のページ'}</StatusPill>
+            {fullBtn(isNew ? '参考サイトを全画面で見る' : '今のページを全画面で見る', () => setFull('before'))}
           </Stack>
-          {pageUrl && (
+          {pageUrl && !isNew && (
             <Stack direction="row" alignItems="center" sx={{ mt: 1.5, flexWrap: 'wrap', gap: 1 }}>
               <OpenPageButton url={pageUrl} />
             </Stack>
           )}
-          <Box sx={{ mt: 2 }}><BeforeView run={run} beforeHtml={beforeHtml} height={h} /></Box>
+          <Box sx={{ mt: 2 }}>{isNew ? <NewSiteSummary run={run} height={h} /> : <BeforeView run={run} beforeHtml={beforeHtml} height={h} />}</Box>
         </Box>
         <Box sx={{ p: 2.5, borderRadius: 4, bgcolor: '#fff', border: `1px solid ${c.primary}` }}>
           <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ flexWrap: 'wrap', gap: 1 }}>
@@ -432,10 +601,10 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} justifyContent="flex-end" sx={{ mt: 2.5 }}>
         <Button variant="contained" size="large" endIcon={<ArrowRight size={18} />} onClick={onNext} disabled={chosen === null || !ready.includes(chosen)}>PDFにまとめる</Button>
       </Stack>
-      <FullView open={full === 'before' || (typeof full === 'number' && showable(full))} title={full === 'before' ? `Before：現在のページ${run.targetHost ? `（${run.targetHost}）` : ''}` : `After：案${(typeof full === 'number' ? full : 0) + 1}${typeof full === 'number' && directions[full] ? `：${directions[full]}` : ''}`}
+      <FullView open={full === 'before' || (typeof full === 'number' && showable(full))} title={full === 'before' ? beforeTitle : `After：案${(typeof full === 'number' ? full : 0) + 1}${typeof full === 'number' && directions[full] ? `：${directions[full]}` : ''}`}
         onClose={() => setFull(null)} onPrev={step && (() => step(-1))} onNext={step && (() => step(1))}
-        actions={full === 'before' ? <OpenPageButton url={pageUrl} /> : null}>
-        {full === 'before' && <BeforeView run={run} beforeHtml={beforeHtml} height="100%" />}
+        actions={full === 'before' && !isNew ? <OpenPageButton url={pageUrl} /> : null}>
+        {full === 'before' && (isNew ? <NewSiteSummary run={run} height="100%" /> : <BeforeView run={run} beforeHtml={beforeHtml} height="100%" />)}
         {typeof full === 'number' && <AfterDesign key={full} v={fullV} shot={fullShot} title={`案${full + 1}`} view={fullView} device={after.device} />}
       </FullView>
     </SlideFrame>
@@ -474,7 +643,7 @@ function DeleteDialog({ open, pdfDone, busy, onClose, onDelete }: { open: boolea
   return (
     <Dialog open={open} onClose={onClose} aria-labelledby="live-delete-title">
       <DialogTitle id="live-delete-title">{pdfDone ? LIVE_TEXT.deleteConfirm : 'PDFを保存せずに削除しますか'}</DialogTitle>
-      <DialogContent><Typography variant="body2">{pdfDone ? LIVE_TEXT.deleteNote : '削除すると、この提案（今のページ・回答・デザイン案）は戻せません。'}</Typography></DialogContent>
+      <DialogContent><Typography variant="body2">{pdfDone ? LIVE_TEXT.deleteNote : '削除すると、この提案（読み込んだページ・回答・デザイン案）は戻せません。'}</Typography></DialogContent>
       <DialogActions>
         <Button onClick={onClose}>{pdfDone ? '残しておく' : 'やめる'}</Button>
         <Button variant="contained" color="error" onClick={onDelete} disabled={busy} autoFocus>削除して終了</Button>

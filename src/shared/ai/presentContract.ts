@@ -203,6 +203,8 @@ export const PRESENT_ERROR_CODES = [
   // 画面だけ（AC17・AC18）
   'offline',
   'pdf-failed',
+  // 0.63.0 新設: 参考サイトが 1 件も読めなかった（AI を呼ばない・費用なし・①に留まる。isPresentStartStepError）
+  'refs-unreachable',
 ] as const;
 export type PresentErrorCode = (typeof PRESENT_ERROR_CODES)[number];
 
@@ -238,6 +240,7 @@ export const PRESENT_ERROR_MESSAGES: Record<PresentErrorCode, string> = {
   internal: 'エラーが発生しました。もう一度お試しください',
   offline: '通信が切れました。再接続すると続きから表示します',
   'pdf-failed': 'PDFを作れませんでした。もう一度お試しください',
+  'refs-unreachable': '参考サイトを読み込めませんでした。URL を確認するか、別のサイトを入れてください',
 };
 
 export const isPresentErrorCode = (v: unknown): v is PresentErrorCode => typeof v === 'string' && (PRESENT_ERROR_CODES as readonly string[]).includes(v);
@@ -249,6 +252,8 @@ export function presentErrorMessage(code: unknown): string {
 
 /** URL の段に留まるエラー（AC13）か */
 export const isPresentUrlError = (code: PresentErrorCode): boolean => code.startsWith('url-');
+/** 0.63.0: ①（開始の段）に留まるエラー（URL の段のエラー＋新設の refs-unreachable） */
+export const isPresentStartStepError = (code: PresentErrorCode): boolean => isPresentUrlError(code) || code === 'refs-unreachable';
 /** 上限のエラー（AC15。生成ボタンを止める。結果と PDF は使える） */
 export const isPresentCapError = (code: PresentErrorCode): boolean => code === 'cap-run' || code === 'cap-month' || code === 'cap-stitch-month';
 
@@ -366,6 +371,45 @@ export const PRESENT_QUESTIONS: PresentQuestion[] = [
   },
 ];
 
+// ---------------------------------------------------------------------------
+// 0.63.0 新設サイト（PLAN_0.63.0_NEW_SITE §4.1。run の kind。無い＝renewal）
+// ---------------------------------------------------------------------------
+
+export type PresentRunKind = 'renewal' | 'new';
+/** run の kind（無い・知らない値は renewal＝0.63.0 より前の run と同じ） */
+export const presentRunKind = (run: object | null | undefined): PresentRunKind => ((run as { kind?: unknown } | null | undefined)?.kind === 'new' ? 'new' : 'renewal');
+
+/**
+ * 新設のヒアリング（AC7）。質問 ID・順番・選択の数は同じ。r2 の文言と選択肢・d2 の文言と選択肢の文言だけ違う
+ * （[DECISION backend-engineer 0.63.0] r2 の問いの文・r2 の freeTextHint は仮置き。文言は product-manager が直してよい。id と構造は変えない）
+ */
+const NEW_SITE_QUESTION_PATCH: Readonly<Record<string, Pick<PresentQuestion, 'text' | 'options' | 'freeTextHint'>>> = {
+  'r1-action': {
+    text: '新しいサイトで一番増やしたい行動は？',
+    options: [opt('apply', '応募'), opt('contact', '問い合わせ'), opt('reserve', '予約'), opt('brochure', '資料請求'), opt('other', 'その他')],
+    freeTextHint: '補足があれば',
+  },
+  'r2-pain': {
+    text: '新しいサイトで実現したいことは？',
+    options: [opt('awareness', '知ってもらいたい'), opt('more-actions', '応募・問い合わせを増やしたい'), opt('trust', '信頼を伝えたい'), opt('mobile', 'スマホで見やすく'), opt('other', 'その他')],
+    freeTextHint: '具体的に実現したいこと',
+  },
+  'd2-color': {
+    text: '参考サイトの色に寄せますか？',
+    options: [opt('keep', '寄せる'), opt('change', '新しく決める')],
+    freeTextHint: '使いたい色（例：#1E88E5、明るい緑）',
+  },
+};
+const PRESENT_QUESTIONS_NEW: PresentQuestion[] = PRESENT_QUESTIONS.map((q) => (NEW_SITE_QUESTION_PATCH[q.id] ? { ...q, ...NEW_SITE_QUESTION_PATCH[q.id] } : q));
+
+/** d2 の補足（新設で参考サイトの色が 1 件も取れなかった run＝newSite.styleFound が false のとき、d2 の下に出す） */
+export const PRESENT_D2_NO_STYLE_NOTE = '参考サイトから色を読み取れなかったため、寄せる場合は落ち着いた配色になります';
+
+/** kind の設問（renewal は PRESENT_QUESTIONS そのもの＝同じ参照）。検査・ブリーフ・PDF・画面のすべてでこれを使う */
+export function presentQuestionsFor(kind: PresentRunKind): PresentQuestion[] {
+  return kind === 'new' ? PRESENT_QUESTIONS_NEW : PRESENT_QUESTIONS;
+}
+
 export interface PresentAnswer {
   /** 選んだチップの id（PRESENT_QUESTIONS の options の順に並べ直す） */
   choices: string[];
@@ -390,13 +434,15 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> =>
  * 知らない問い・知らないチップ・選びすぎ・重複・必須の未選択・自由記述 300 字超（trim 後）・制御文字（改行は可）を拒否する。
  * 通ったものは正規化して返す（チップは定義の順・自由記述は trim・空は落とす・未回答の任意問は落とす）
  */
-export function validateAnswers(raw: unknown): ValidateAnswersResult {
+export function validateAnswers(raw: unknown, kind: PresentRunKind = 'renewal'): ValidateAnswersResult {
   const fail = (qid: string | null, reason: Extract<ValidateAnswersResult, { ok: false }>['reason']): ValidateAnswersResult => ({ ok: false, code: 'bad-answers', qid, reason });
   if (!isPlainObject(raw)) return fail(null, 'shape');
-  const known = new Map(PRESENT_QUESTIONS.map((q) => [q.id, q]));
+  // 0.63.0: kind の設問で検査する（新設は r2 の選択肢が違う）
+  const questions = presentQuestionsFor(kind);
+  const known = new Map(questions.map((q) => [q.id, q]));
   for (const k of Object.keys(raw)) if (!known.has(k)) return fail(k, 'unknown-question');
   const out: PresentAnswers = {};
-  for (const q of PRESENT_QUESTIONS) {
+  for (const q of questions) {
     const v = raw[q.id];
     if (v === undefined) {
       if (q.required) return fail(q.id, 'required');
@@ -507,6 +553,13 @@ export interface PresentRunDoc {
    * 0.61.0 より前の run には無い（undefined）。失敗・フラグ off は null。読む側は必ず isPresentArtDirection を通す
    */
   artDirection?: PresentArtDirection | null;
+  /** 0.63.0: 無い＝renewal（読む側は presentRunKind を通す） */
+  kind?: PresentRunKind;
+  /**
+   * 0.63.0: 新設の入力（kind が 'new' の run だけ）。参考サイトの文章・見出し・画像は持たない（色と書体の種類は siteStyle の方）。
+   * info は redactText 後の追加情報（正はここだけ。outline には入れない）
+   */
+  newSite?: PresentNewSiteDoc | null;
 }
 
 export interface PresentVariantDoc {
@@ -919,11 +972,116 @@ export function isPresentArtDirection(v: unknown): v is PresentArtDirection {
 const ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 export const isPresentId = (v: unknown): v is string => typeof v === 'string' && ID_RE.test(v);
 
+// ---- 0.63.0 新設サイトの入力（PLAN_0.63.0_NEW_SITE §4.1・AC2〜AC4。画面とサーバーが同じ validateNewSiteInput を使う） ----
+
+export const PRESENT_SITE_TYPES = ['recruit', 'brand', 'product', 'store', 'other'] as const;
+export type PresentSiteType = (typeof PRESENT_SITE_TYPES)[number];
+export const PRESENT_SITE_TYPE_LABELS: Readonly<Record<PresentSiteType, string>> = Object.freeze({
+  recruit: '採用',
+  brand: 'ブランド・会社紹介',
+  product: '製品・サービス',
+  store: '店舗・施設',
+  other: 'その他',
+});
+export const isPresentSiteType = (v: unknown): v is PresentSiteType => (PRESENT_SITE_TYPES as readonly unknown[]).includes(v);
+
+/** 参考サイト 3 件（2026-12-08 ユーザー指示: 新設は 3 つ選ぶ）・追加情報 trim 後 20〜4,000 コードポイント・URL 1 件 2,048 字 */
+export const PRESENT_NEW_SITE_LIMITS = { refsMin: 3, refsMax: 3, infoMin: 20, infoMax: 4000, urlMax: 2048 } as const;
+
+/** 追加情報の入力欄の下の注意書き（AC4） */
+export const PRESENT_NEW_SITE_INFO_NOTICE = '入力した内容は提案の作成のため AI（Anthropic・Google）へ送られます。個人の氏名・電話番号・メールアドレスや社外秘の情報は入れないでください';
+
+export interface PresentNewSiteInput {
+  siteType: PresentSiteType;
+  /** 参考サイトの URL（validateNewSiteInput の後は new URL() の href・重複なし） */
+  references: string[];
+  /** 追加情報（validateNewSiteInput の後は改行を \n にそろえて trim 済み） */
+  info: string;
+}
+
+/** run に保存する参考サイト（url は origin + pathname だけ。query・fragment・userinfo は落とす） */
+export interface PresentNewSiteReference {
+  host: string;
+  url: string;
+  /** 読めたか（色が取れたかではない） */
+  ok: boolean;
+}
+export interface PresentNewSiteDoc {
+  siteType: PresentSiteType;
+  /** redactText 後の追加情報（Claude の brief と check の照合にだけ使う。Stitch へ原文は送らない） */
+  info: string;
+  references: PresentNewSiteReference[];
+  /** 参考サイトから主色が取れたか（false なら run.siteStyle は null） */
+  styleFound: boolean;
+}
+
+export type ValidateNewSiteResult =
+  | { ok: true; value: PresentNewSiteInput }
+  | { ok: false; reason: 'shape' | 'site-type' | 'refs-count' | 'url-invalid' | 'url-duplicate' | 'info-length' | 'control-char' };
+
+/** 参考 URL の保存形（origin + pathname）。http(s) でなければ null */
+export function presentReferenceUrl(href: string): { host: string; url: string } | null {
+  try {
+    const u = new URL(href);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+    return { host: u.hostname, url: `${u.origin}${u.pathname}` };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 新設の入力の検査と正規化（純粋関数）。
+ * - siteType は PRESENT_SITE_TYPES のどれか
+ * - references は 3 件ちょうど。trim 後 2,048 字以内・new URL() で読める・http(s) だけ・href で重複不可（大文字のホスト・末尾 / の有無は href で同じになる）
+ * - info は改行（\r\n・\r）を \n に、タブを空白にそろえてから trim。20〜4,000 コードポイント。それ以外の制御文字・双方向制御は拒否
+ *   （[DECISION backend-engineer 0.63.0] 貼り付けの \r\n とタブは拒否せずそろえる＝Excel・Word からの貼り付けで止めない）
+ * - 知らないキーは拒否
+ */
+/** 追加情報だけで追加で拒否する見えない文字（ゼロ幅・方向制御・行/段落区切り・BOM。0.63.0 SEC L-1。回答の CONTROL は変えない） */
+const NEW_SITE_INVISIBLE = /[\u200B-\u200F\u061C\u2028\u2029\uFEFF]/;
+
+export function validateNewSiteInput(v: unknown): ValidateNewSiteResult {
+  const fail = (reason: Extract<ValidateNewSiteResult, { ok: false }>['reason']): ValidateNewSiteResult => ({ ok: false, reason });
+  if (!isPlainObject(v)) return fail('shape');
+  if (Object.keys(v).some((k) => k !== 'siteType' && k !== 'references' && k !== 'info')) return fail('shape');
+  if (!isPresentSiteType(v.siteType)) return fail('site-type');
+  if (!Array.isArray(v.references) || v.references.some((r) => typeof r !== 'string')) return fail('shape');
+  if (typeof v.info !== 'string') return fail('shape');
+  const { refsMin, refsMax, infoMin, infoMax, urlMax } = PRESENT_NEW_SITE_LIMITS;
+  const refs = (v.references as string[]).map((r) => r.trim());
+  if (refs.length < refsMin || refs.length > refsMax) return fail('refs-count');
+  const references: string[] = [];
+  for (const r of refs) {
+    if (r.length === 0 || r.length > urlMax) return fail('url-invalid');
+    let href: string;
+    try {
+      const u = new URL(r);
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') return fail('url-invalid');
+      // 認証情報・ポート指定は受け付けない（取得側 parseSiteUrl でも拒否されるが、送る前に止める。0.63.0 SEC L-3）
+      if (u.username || u.password || u.port) return fail('url-invalid');
+      href = u.href;
+    } catch {
+      return fail('url-invalid');
+    }
+    if (href.length > urlMax) return fail('url-invalid');
+    if (references.includes(href)) return fail('url-duplicate');
+    references.push(href);
+  }
+  const info = v.info.replace(/\r\n?/g, '\n').replace(/\t/g, ' ').trim();
+  if (CONTROL.test(info) || NEW_SITE_INVISIBLE.test(info)) return fail('control-char');
+  const cps = [...info].length;
+  if (cps < infoMin || cps > infoMax) return fail('info-length');
+  return { ok: true, value: { siteType: v.siteType, references, info } };
+}
+
 export interface StartPresentRunInput {
   /** 押下ごとの ID（同じ requestId ⇒ 同じ run・費用は 1 回） */
   requestId: string;
-  /** null = 「URLなしで進める」（Before は outline カード） */
+  /** null = 「URLなしで進める」（Before は outline カード）／新設（newSite あり）も null */
   url: string | null;
+  /** 0.63.0 新設（あるときは url === null。中身の検査は startPresentRun が validateNewSiteInput で行う） */
+  newSite?: PresentNewSiteInput;
 }
 export interface StartPresentRunOutput {
   runId: string;
@@ -970,6 +1128,9 @@ export interface PresentErrorDetails {
 /** callable の入力の形の検査（中身の検査は各 callable。返すのは bad-request かどうかだけ） */
 export function isStartPresentRunInput(v: unknown): v is StartPresentRunInput {
   if (!isPlainObject(v) || !isPresentId(v.requestId)) return false;
+  // 0.63.0: 知らないキーは拒否（AC12。この先キーを足したとき、古いサーバーが黙って別の run を作らない。newSite を知らない 0.62 以前のサーバーは受け付けてしまうので functions を先にデプロイする）
+  if (Object.keys(v).some((k) => k !== 'requestId' && k !== 'url' && k !== 'newSite')) return false;
+  if (v.newSite !== undefined) return v.url === null && isPlainObject(v.newSite);
   return v.url === null || (typeof v.url === 'string' && v.url.length > 0 && v.url.length <= 2_048);
 }
 export function isRunIdInput(v: unknown): v is { runId: string } {

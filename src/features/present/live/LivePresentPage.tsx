@@ -7,14 +7,15 @@ import { useLiveSession } from '@/live/session';
 import { useForceLightMode } from '@/theme/ThemeMode';
 import { tokens } from '@/theme/tokens';
 import { LANDSCAPE_PHONE } from '@/theme/media';
-import { presentErrorMessage, sniffImageMime, type PresentAnswers, type PresentErrorCode, type PresentRetryTarget, type PresentVariantDoc, type PresentVariantIndex } from '@/shared/ai/presentContract';
+import { presentErrorMessage, presentRunKind, sniffImageMime, type PresentAnswers, type PresentErrorCode, type PresentRetryTarget, type PresentVariantDoc, type PresentVariantIndex } from '@/shared/ai/presentContract';
 import { exportPresentPdf, PRESENT_PDF_ERROR_MESSAGE } from './pdf';
 import type { PresentLivePort, PresentRunView } from './presentPort';
 import {
-  LIVE_STEP_LABEL, PDF_SHOT_WAIT_MS, buildPdfInput, pendingShots, canCall, canGenerate, checkUrlInput, autoChooseTarget, hearingReady, imageBlob, initialLiveState,
+  LIVE_STEP_LABEL, PDF_SHOT_WAIT_MS, buildPdfInput, pendingShots, canCall, canGenerate, checkNewSiteForm, checkUrlInput, autoChooseTarget, hearingReady, imageBlob, initialLiveState,
   liveReducer, newRequestId, presentErrorFrom, progressRows, recentRuns, retryFailuresFrom, retryTargetFor, STALL_TICK_MS, stalledTarget, summarizeVariants, typedUrlFor,
+  type NewSiteForm,
 } from './presentLiveModel';
-import { BeforeAfterStep, ClosingStep, ErrorBanner, GeneratingStep, HearingStep, IntroStep, OfflineBanner, PdfStep, UrlStep, afterPartsOf } from './LiveSteps';
+import { BeforeAfterStep, ClosingStep, ErrorBanner, GeneratingStep, HearingStep, IntroStep, OfflineBanner, PdfStep, StartStep, afterPartsOf } from './LiveSteps';
 
 const c = tokens.color;
 
@@ -176,8 +177,24 @@ export default function LivePresentPage() {
       if (r) { setAnswers({}); setTypedUrl({ runId: r.runId, url }); dispatch({ type: 'started', runId: r.runId }); }
     });
   };
+  /**
+   * 0.63.0 新設（AC1〜AC4）: URL なしで始める経路はこれだけ（url: null ＋ newSite。0.57.2 で外した「URL を入れずに進む」は戻さない）。
+   * 検査は契約の validateNewSiteInput（サーバーも同じ関数で検査する）
+   */
+  const startNew = (form: NewSiteForm) => {
+    if (!port) return;
+    const chk = checkNewSiteForm(form);
+    if (!chk.ok) { dispatch({ type: 'failed', code: 'bad-request' }); return; }
+    const newSite = chk.value;
+    const requestId = newRequestId(randomBytes);
+    void act(() => port.start({ requestId, url: null, newSite })).then((r) => {
+      if (r) { setAnswers({}); dispatch({ type: 'started', runId: r.runId }); }
+    });
+  };
+  // 0.63.0: 新設の run は設問が違う（r2・d2）。kind が無い run はリニューアル
+  const kind = presentRunKind(run);
   const submit = () => {
-    const ok = hearingReady(answers);
+    const ok = hearingReady(answers, kind);
     if (!port || !s.runId || !ok) return;
     const runId = s.runId;
     void act(() => port.submitHearing({ runId, answers: ok }));
@@ -273,11 +290,16 @@ export default function LivePresentPage() {
             <IntroStep recent={recent} disabled={!port} onStart={() => dispatch({ type: 'begin' })} onOpen={(r) => dispatch({ type: 'reopen', runId: r.id, state: r.state })} />
           </>
         )}
-        {s.step === 'url' && <UrlStep busy={s.busy} disabled={!callable || !port} error={error} onSubmit={(u) => start(u)} />}
+        {s.step === 'url' && (
+          <StartStep
+            busy={s.busy} disabled={!callable || !port} error={error} errorCode={s.error}
+            onSubmitUrl={(u) => start(u)} onSubmitNew={startNew} onKindChange={() => dispatch({ type: 'clearError' })}
+          />
+        )}
         {s.step === 'hearing' && run && (
           <HearingStep
             run={run} beforeHtml={beforeHtml} pageUrl={pageUrl} answers={answers} onChange={setAnswers} busy={s.busy} error={stageError([])}
-            canSubmit={generatable && !!hearingReady(answers)} onSubmit={submit}
+            canSubmit={generatable && !!hearingReady(answers, kind)} onSubmit={submit}
           />
         )}
         {s.step === 'generating' && run && (

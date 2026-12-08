@@ -1145,6 +1145,16 @@
 - 本番（2026-12-07 23:3x〜23:5x JST。ユーザーの GO「いまから」。main a40f858 = f946881 ＋ fix/present-quality d6b47fd の merge。0.60.0・0.61.0（art OFF）・0.62.0-quality を同時に出した。12-05 の「0.61.0 は 12-08 の後」は 12-07 ユーザーの判断で変更（品質修正が 0.61.0 の上にあるため）。feat/present-062-poc（StepA）は含まない）: merge 後の tree は fix/present-quality と同一。typecheck 0 件・test:unit 617 件中 616 pass / 1 fail（既存の presentSlides CRLF）/ 0 skip・web build ok・knowledge:check ok・デプロイの関門で test:functions 839/839・0 skip。functions 20 本すべて更新（presentRunTask `presentruntask-00008-qik`、前 `-00007-ciz`）。Hosting は 2 回出した: 1 回目のビルドは index.html が CRLF の作業ツリーで、CSP の sha256 がインラインの配色スクリプトと合わず、ブラウザで CSP エラー 1 件（配色の初期化だけが止まる）→ LF にしてビルドし直し、2 回目で console エラー 0。`/`・`/present`・`/login` 200、本番のバンドルはビルドと一致。デプロイ後の WARNING 以上のログ 0 件（14:30Z〜）。PRESENT_AI_MODE=on・TTL 48h・費用の params は変更なし。本番での AI 実行は未実施（12-08 リハーサル・本番デモで行う）。戻し: Hosting は `npx firebase hosting:clone afro-cms-4a6ff@8a714483ff0f89da afro-cms-4a6ff:live --project afro-cms-4a6ff`（Console のリリース履歴からでも可）・functions は f946881 の worktree から `npm run deploy:firebase -- --project afro-cms-4a6ff --only functions`
 - 再発防止: `.gitattributes` で index.html を `eol=lf` にした（Windows の autocrlf でも CSP の sha256 がずれない）
 
+## Unreleased — 0.63.0 2026-12-08（ライブ提案の新設サイト対応。branch feat/present-new-site。本番未反映）
+
+- ライブ提案の最初に「リニューアル（今のサイトがある）」「新設（サイトがまだない）」を選べるようにしました。リニューアルは今までと同じです
+- 新設では、サイトの種類（採用／ブランド・会社紹介／製品・サービス／店舗・施設／その他）、参考サイトの URL（3 件。すべて必須）、追加情報（求人の概要・製品チラシの内容・会社の特徴など。20〜4,000 字）を入れて始めます。入力欄の下に、AI へ送られることと、個人の連絡先や社外秘の情報を入れないお願いを出します
+- 参考サイトからは色と書体の種類だけを使います（文章・見出し・画像・ロゴは使いません）。読めなかった参考サイトがあっても 1 件読めれば進み、「参考サイト 2/3 件を読み込みました」と出します。1 件も読めなければ最初の画面に留まります
+- ヒアリングの 10 問は同じです。新設では 3 問の文言を変えます（一番増やしたい行動／新しいサイトで実現したいこと／参考サイトの色に寄せるか）
+- 新設の 3 案は「参考サイトの雰囲気に寄せる」「サイトの種類の王道」「印象を大胆に」です。追加情報の原文は Stitch へ送らず、AI がまとめた要約と必ず載せる情報だけを渡します
+- 比較の画面では Before の代わりに参考サイトの一覧を出します。新設の After はデザイン案のスクリーンショットです。PDF の名前は「ライブ提案_新設-採用_日付.pdf」の形です
+- 画面の段の名前を「URL」から「サイトの入力」に、削除の説明を「読み込んだページ」に変えました（リニューアルでも同じ表示になります）
+
 ## Unreleased — 2026-12-08（ライブ提案の PDF を 3 案の After だけに・ヒアリングの「今のページの気づき」をなくす）
 
 - ライブ提案の「PDFをダウンロード」で作る PDF を、3 案のデザイン（After）だけにしました。表紙・ヒアリング要約・今のページの気づき・ビフォーアフター・AIチェック・次の一歩のページは入りません

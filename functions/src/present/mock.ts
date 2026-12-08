@@ -6,7 +6,7 @@
  */
 import { deflateSync } from 'node:zlib';
 import { parseSiteUrl } from '../ai/site/url';
-import { PRESENT_ART_LIMITS, PRESENT_TEXT_LIMITS, type PresentAnswers, type PresentBrief, type PresentSiteStyle, type PresentVariantIndex } from '../ai/shared/presentContract';
+import { PRESENT_ART_LIMITS, PRESENT_SITE_TYPE_LABELS, PRESENT_TEXT_LIMITS, type PresentAnswers, type PresentBrief, type PresentSiteStyle, type PresentVariantIndex } from '../ai/shared/presentContract';
 import { MOCK_ART_VARIANTS, MOCK_BEFORE_HTML, MOCK_BRIEF_BASE, MOCK_CHECK, MOCK_OUTLINE, MOCK_TONES, mockVariantHtml, mockVisibleText } from './fixtures/mockData';
 import { parseTailwindConfig } from './afterHtml';
 import { annotateBeforeImages } from './imageInventory';
@@ -87,11 +87,13 @@ export function createMockClaude(o: MockOptions = {}): ClaudeAdapter {
   // 実費は 0（円の予約・精算の額は task.ts の PresentPricing が決める。テストはそちらで円を入れる）
   const ok = <T>(value: T, started: number): ClaudeResult<T> => ({ ok: true, value, usage: { inputTokens: 0, outputTokens: 0 }, costMicroUsd: 0, durationMs: Date.now() - started });
   return {
-    async brief({ answers }) {
+    async brief({ answers, newSite }) {
       const t = Date.now();
       await wait(o, 800);
       if (o.fail?.brief) return { ok: false, code: 'brief-failed', sent: true, httpStatus: null, durationMs: Date.now() - t };
-      return ok(mockBrief(answers), t);
+      // 0.63.0 新設: 要約だけ種類に合わせる（追加情報の文は入れない）
+      const b = mockBrief(answers);
+      return ok(newSite ? { ...b, summary: `新設・${PRESENT_SITE_TYPE_LABELS[newSite.siteType] ?? 'その他'}のページ（見本）` } : b, t);
     },
     async check() {
       const t = Date.now();

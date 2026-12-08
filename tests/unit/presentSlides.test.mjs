@@ -48,7 +48,7 @@ test('ライブ提案（2026-12-08）: 「今のページの気づき」は画�
   assert.doesNotMatch(read('src/features/present/live/LivePresentPage.tsx'), /onRetryAnalyze/);
 });
 
-test('0.57.2: ライブ提案に「URLなしで進める」は無い（URL は必須）・URL のエラー文も案内しない', async () => {
+test('0.57.2: ライブ提案に「URLなしで進める」は無い（URL は必須）・URL のエラー文も案内しない／0.63.0: URL なしで始めるのは新設（url: null ＋ newSite）だけ', async () => {
   const { liveErrorMessage } = await import('../../src/features/present/live/presentLiveModel.ts');
   const steps = read('src/features/present/live/LiveSteps.tsx');
   const pageLive = read('src/features/present/live/LivePresentPage.tsx');
@@ -57,7 +57,13 @@ test('0.57.2: ライブ提案に「URLなしで進める」は無い（URL は�
     assert.ok(!/onNoUrl|start\(null\)/.test(code), name);
   }
   assert.equal(LIVE_TEXT.noUrl, undefined);
-  assert.match(pageLive, /const start = \(input: string\) => \{\n[^]*?checkUrlInput\(input\)/, 'URL は必ず検査する');
+  // 改行は CRLF の作業ツリー（Windows の core.autocrlf）でも通るように \r?\n
+  assert.match(pageLive, /const start = \(input: string\) => \{\r?\n[^]*?checkUrlInput\(input\)/, 'URL は必ず検査する');
+  // 0.63.0: url: null で start を呼ぶのは新設の 1 か所だけ（newSite を必ず添える・送る前に契約の validateNewSiteInput＝checkNewSiteForm で検査）
+  const nullStarts = pageLive.match(/port\.start\(\{[^}]*url: null[^}]*\}\)/g) ?? [];
+  assert.equal(nullStarts.length, 1, 'URL なしの開始は 1 か所だけ');
+  assert.match(nullStarts[0], /newSite/, 'URL なしの開始には newSite が要る');
+  assert.match(pageLive, /const startNew = \(form: NewSiteForm\) => \{\r?\n[^]*?checkNewSiteForm\(form\)/, '新設の入力は必ず検査する');
   assert.match(steps, /disabled=\{disabled \|\| !url\.trim\(\)\}/, '空の URL では読み込めない');
   for (const c of ['url-invalid', 'url-blocked', 'url-unreachable', 'url-timeout', 'url-not-html', 'url-too-large', 'url-too-many-redirects']) {
     assert.ok(!liveErrorMessage(c).includes('URLなし'), c);

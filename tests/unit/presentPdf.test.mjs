@@ -247,7 +247,7 @@ test('N-1: 危ない CSS はほどいた文字列をそのまま返さない（C
   const ok = `.a{content:"${BS}3c"}`;
   assert.equal(neutralizeCss(ok), ok);
   const render = read('src/features/present/live/pdf/presentPdfRender.ts');
-  assert.match(render, /assertCleanFrame\(doc, win\);\n/, '読み込んだ文書を描く前に確かめる');
+  assert.match(render, /assertCleanFrame\(doc, win\);\r?\n/, '読み込んだ文書を描く前に確かめる');
   assert.match(render, /\[name\],\[form\],\$\{STRIP_SELECTOR\}/);
   assert.match(render, /doc\.body instanceof W\.HTMLBodyElement/);
   assert.match(render, /doc\.fonts instanceof W\.FontFaceSet/);

@@ -21,6 +21,7 @@ import type {
   PresentSiteStyle,
   PresentTaskPayload,
   PresentVariantIndex,
+  PresentSiteType,
 } from '../ai/shared/presentContract';
 import type { SiteStyleStatus } from './siteStyle';
 import type { TailwindConfigData } from './afterHtml';
@@ -50,9 +51,14 @@ export interface SiteSnapshot {
 
 export type SiteSnapshotResult = { ok: true; snapshot: SiteSnapshot } | { ok: false; code: Extract<PresentErrorCode, `url-${string}`>; elapsedMs: number };
 
+/** 0.63.0: snapshot の任意の指定（images: false = 画像を取らない。既定 true） */
+export interface SiteSnapshotOptions {
+  images?: boolean;
+}
+
 export interface SiteFetcher {
   /** URL を取得して Before と outline を作る。全体の締め切りは PRESENT_TIMEOUTS.siteFetchMs（ページ + CSS ≤cssFiles（別ホスト・@import 1 段を含む）+ 画像を並行。Before は外部を読まない自己完結の HTML） */
-  snapshot(url: string): Promise<SiteSnapshotResult>;
+  snapshot(url: string, opts?: SiteSnapshotOptions): Promise<SiteSnapshotResult>;
 }
 
 // ---------------------------------------------------------------------------
@@ -94,9 +100,15 @@ export interface PresentArtInput {
   maxInputChars: number;
 }
 
+/** 0.63.0: 新設の brief の入力（run.newSite の種類と redact 済みの追加情報だけ。参考サイトの情報は持たない） */
+export interface PresentNewSiteBriefInput {
+  siteType: PresentSiteType;
+  info: string;
+}
+
 export interface ClaudeAdapter {
   /** ヒアリング回答（検査済み）と outline から要件整理 */
-  brief(input: { outline: PresentOutline | null; answers: PresentAnswers }): Promise<ClaudeResult<PresentBrief>>;
+  brief(input: { outline: PresentOutline | null; answers: PresentAnswers; newSite?: PresentNewSiteBriefInput | null }): Promise<ClaudeResult<PresentBrief>>;
   /** 1 案の見える文字（≤ PRESENT_TEXT_LIMITS.checkVisibleChars）を brief と照らす */
   check(input: { brief: PresentBrief; visibleText: string; knownText: string }): Promise<ClaudeResult<PresentCheck>>;
   /** 予約の最悪値（円）を出すための上限（入力文字・出力トークン）。cost.ts が pricing.json で円にする */
@@ -127,6 +139,8 @@ export interface StitchInput {
   currentSections?: string[];
   /** 0.61.0: この案のアートディレクション（STC-001@1.4.0 の Art direction 節）。無い・null なら 1.3.0 と同じ指示文 */
   art?: PresentArtVariant | null;
+  /** 0.63.0: 新設の run だけ（サイトの種類だけ。追加情報の原文は持たない）。無い・null＝リニューアルの指示文。siteStyle は参考サイトの色・書体の種類 */
+  newSite?: { siteType: PresentSiteType } | null;
 }
 
 export interface StitchScreen {

@@ -7,7 +7,7 @@
  * - 各案の 1 ページ目の上に、その案の説明（brief.directions[index]。画面の「After：案N」の横と同じ文）を省略せずに入れ、その分 After を下げる
  * - 描画（隔離した iframe → html2canvas-pro → jsPDF）は presentPdfRender.ts。ここは DOM を使わないので単体テストできる
  */
-import { PRESENT_SIZE_LIMITS, sniffImageMime, type PresentVariantIndex } from '@/shared/ai/presentContract';
+import { PRESENT_SITE_TYPE_LABELS, PRESENT_SIZE_LIMITS, isPresentSiteType, sniffImageMime, type PresentRunKind, type PresentSiteType, type PresentVariantIndex } from '@/shared/ai/presentContract';
 import { AFTER_MOBILE_WIDTH, afterSrcDoc, shownAfterView } from '../afterImages';
 import { frameSrcDoc } from '../presentLiveModel';
 
@@ -39,6 +39,10 @@ export interface PresentPdfInput {
   beforeImages: unknown;
   /** 3 案（index の順でなくてよい） */
   variants: PresentPdfVariant[];
+  /** 0.63.0: 新設の run だけ 'new'（無い＝リニューアル。ファイル名を「新設-{種類}」にする） */
+  kind?: PresentRunKind;
+  /** 0.63.0: 新設のサイトの種類（ファイル名） */
+  siteType?: PresentSiteType | null;
 }
 
 /** PDF の 1 案の元（画面の After と同じ HTML か、スクリーンショット） */
@@ -265,8 +269,9 @@ export function listenersRunIn(doc: Pick<Document, 'createElement'>): boolean {
   return ran;
 }
 
-/** ファイル名（ライブ提案_ホスト_yyyy-mm-dd.pdf。OS で使えない文字は _） */
-export function presentPdfFileName(input: Pick<PresentPdfInput, 'targetHost' | 'createdAt'>): string {
+/** ファイル名（ライブ提案_ホスト_yyyy-mm-dd.pdf。0.63.0 新設は ライブ提案_新設-{種類}_yyyy-mm-dd.pdf。OS で使えない文字は _） */
+export function presentPdfFileName(input: Pick<PresentPdfInput, 'targetHost' | 'createdAt' | 'kind' | 'siteType'>): string {
   const d = new Date(input.createdAt).toLocaleDateString('sv-SE');
-  return `ライブ提案_${input.targetHost ?? 'URLなし'}_${d}.pdf`.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_');
+  const name = input.kind === 'new' ? (isPresentSiteType(input.siteType) ? `新設-${PRESENT_SITE_TYPE_LABELS[input.siteType]}` : '新設') : input.targetHost ?? 'URLなし';
+  return `ライブ提案_${name}_${d}.pdf`.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_');
 }

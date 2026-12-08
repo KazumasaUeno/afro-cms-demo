@@ -63,7 +63,8 @@ test('配線: 入力した URL を run に結ぶ・スクリーンショット�
   const steps = read('src/features/present/live/LiveSteps.tsx');
   assert.doesNotMatch(steps, /addEventListener\('paste'/, '0.59.0: Ctrl+V の貼り付けはなし');
   assert.doesNotMatch(steps, /type="file"|onPickImage/, '2026-12-08: PDF の段に画像を選ぶ欄はない');
-  assert.match(steps, /actions=\{full === 'before' \? <OpenPageButton url=\{pageUrl\} \/> : null\}/, '0.59.0: After の全画面に切り替えは出さない');
+  // 0.63.0: 新設の Before（参考サイトの一覧）は一覧の中に「ページを開く」があるので、見出しには出さない
+  assert.match(steps, /actions=\{full === 'before' && !isNew \? <OpenPageButton url=\{pageUrl\} \/> : null\}/, '0.59.0: After の全画面に切り替えは出さない');
   assert.match(read('src/features/present/live/FullView.tsx'), /\{actions\}/);
   assert.match(read('vite.config.ts'), /img-src 'self' data: blob:/, 'blob: の画像は live の CSP で許可済み');
 });

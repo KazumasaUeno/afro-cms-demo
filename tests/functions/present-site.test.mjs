@@ -697,3 +697,21 @@ test('0.57.4: class に anim を含むもの（aigran の .c-contentAnim）も�
   assert.ok(soft.includes(':not([class*="spinner" i])') && soft.includes(':not([class*="modal" i])'));
   assert.ok(soft.endsWith('{opacity:1!important'), 'opacity だけ（transform・visibility は触らない）');
 });
+
+// ---------- 0.63.0 新設の参考サイト: images:false（HTML ＋ CSS だけ。画像は取りに行かない・既定は今まで通り） ----------
+test('0.63.0: images:false は画像を 1 枚も取りに行かない（CSS は取り・siteStyle は出る）。createSiteFetcher も opts を渡す・既定は取りに行く', async () => {
+  routes.set('noimg.example/', html(`<!doctype html><html><head><title>t</title><link rel="stylesheet" href="/s.css"></head>
+    <body><header><img src="/logo.png" alt="logo"></header><h1>見出し</h1><div class="h">x</div></body></html>`));
+  routes.set('noimg.example/s.css', css('body{background:#ffffff;color:#222222}a,.btn{background:#2a7f62;color:#ffffff}.h{background:url(/bg.png)}'));
+  const r = await snapshotSite('http://noimg.example/', deps(), { images: false });
+  assert.equal(r.ok, true);
+  assert.equal(hit('noimg.example/s.css'), 1);
+  assert.equal(hit('noimg.example/logo.png'), 0);
+  assert.equal(hit('noimg.example/bg.png'), 0);
+  assert.equal(r.snapshot.cssFiles, 1);
+  const f = await createSiteFetcher(deps()).snapshot('http://noimg.example/', { images: false });
+  assert.equal(f.ok, true);
+  assert.equal(hit('noimg.example/logo.png'), 0, 'createSiteFetcher も images:false を渡す');
+  await snapshotSite('http://noimg.example/', deps());
+  assert.equal(hit('noimg.example/logo.png'), 1, '既定（opts なし）は今まで通り画像を取りに行く');
+});

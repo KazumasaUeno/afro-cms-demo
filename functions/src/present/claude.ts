@@ -22,10 +22,14 @@ import {
   type PresentOutline,
 } from '../ai/shared/presentContract';
 import { numbersIn, toHalfDigits } from '../ai/shared/numbersIn';
-import type { ClaudeAdapter, ClaudeResult, PresentArtInput } from './ports';
+import type { ClaudeAdapter, ClaudeResult, PresentArtInput, PresentNewSiteBriefInput } from './ports';
 import {
   ART_SYSTEM,
   BRIEF_SYSTEM,
+  BRIEF_SYSTEM_NEW,
+  PRESENT_NEW_SITE_MUST_KEEP_MAX,
+  buildNewSiteBriefMessage,
+  newSiteForPrompt,
   CHECK_SYSTEM,
   PRESENT_PROMPT_CAPS,
   answersForPrompt,
@@ -124,7 +128,7 @@ const choiceOf = (answers: PresentAnswers, qid: string): string | undefined => a
  * brief の検査 + ルール層。回答で決まるもの（色の方針・画像・文字量・画面・印象）は回答で上書きする（LLM に決めさせない。ai-engineer §1）。
  * 色は回答の自由記述の #RRGGBB を優先。Claude の値は形が正しく方針が change のときだけ使う
  */
-export function validateBrief(raw: unknown, answers: PresentAnswers): PresentBrief | null {
+export function validateBrief(raw: unknown, answers: PresentAnswers, kind: 'renewal' | 'new' = 'renewal'): PresentBrief | null {
   const keys = ['summary', 'goal', 'audience', 'mustKeep', 'impressions', 'colorPolicy', 'brandColor', 'imagery', 'density', 'device', 'sections', 'directions'];
   if (!isObj(raw) || !hasExactKeys(raw, keys)) return null;
   const r = raw;
@@ -155,7 +159,8 @@ export function validateBrief(raw: unknown, answers: PresentAnswers): PresentBri
     summary,
     goal,
     audience,
-    mustKeep: cleanList(r.mustKeep, 8, 80),
+    // 0.63.0: 新設は mustKeep を少し多く残す（Stitch へ送る中身が brief だけになるため。Re-review 1 条件 1）
+    mustKeep: cleanList(r.mustKeep, kind === 'new' ? PRESENT_NEW_SITE_MUST_KEEP_MAX : 8, 80),
     impressions: impressionLabels.length ? impressionLabels.slice(0, 3) : cleanList(r.impressions, 3, 20),
     colorPolicy,
     brandColor,
@@ -390,7 +395,8 @@ class TimeoutSignal extends Error {}
 /** 予約の最悪値（入力 = 上限文字 + system の最悪トークン。art の system は規則 ＋ 知識だが、知識は INPUT_CAP_CHARS.art に含める） */
 function worstCaseOf(call: PresentClaudeCall): { inputTokens: number; outputTokens: number; model: string } {
   return {
-    inputTokens: INPUT_CAP_CHARS[call] + systemTokensOf(SYSTEMS[call]),
+    // 0.63.0: brief は新設の system も同じ予約で送る（大きい方。今の文の長さでは両方 2,000 で同じ）
+    inputTokens: INPUT_CAP_CHARS[call] + (call === 'brief' ? Math.max(systemTokensOf(BRIEF_SYSTEM), systemTokensOf(BRIEF_SYSTEM_NEW)) : systemTokensOf(SYSTEMS[call])),
     outputTokens: PRESENT_CLAUDE_CONFIG.maxTokens[call],
     model: PRESENT_CLAUDE_CONFIG.model,
   };
@@ -460,7 +466,12 @@ export function createClaudeAdapter(deps: ClaudeAdapterDeps): ClaudeAdapter {
   }
 
   return {
-    brief({ outline, answers }: { outline: PresentOutline | null; answers: PresentAnswers }) {
+    brief({ outline, answers, newSite }: { outline: PresentOutline | null; answers: PresentAnswers; newSite?: PresentNewSiteBriefInput | null }) {
+      // 0.63.0 新設: <new_site>（種類＋redact 済みの追加情報）と新設の設問の文言・新設の system（リニューアルは下の今の文のまま）
+      if (newSite) {
+        const msg = buildNewSiteBriefMessage(newSiteForPrompt(newSite), answersForPrompt(answers, 'new').json);
+        return run('brief', msg, BRIEF_SCHEMA, (raw) => validateBrief(raw, answers, 'new'), BRIEF_SYSTEM_NEW);
+      }
       const o = outline ? outlineForPrompt(outline).json : null;
       return run('brief', buildBriefMessage(o, answersForPrompt(answers).json), BRIEF_SCHEMA, (raw) => validateBrief(raw, answers));
     },
