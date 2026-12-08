@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   presentPdfSources, presentPdfLayout, pageSliceHeight, pageOverlap, splitPages, presentPdfPageLabel, isTruncated, neutralizeCss, listenersRunIn, imageDataUrl, bytesToBase64, presentPdfFileName,
+  wrapLines, presentPdfDescBlock, PRESENT_PDF_DESC, PT_MM,
   PRESENT_PDF_ERROR_MESSAGE, PRESENT_PDF_MAX_PAGES_PER_VARIANT, PRESENT_PDF_OVERLAP_PX, PDF_DESKTOP_WIDTH,
 } from '../../src/features/present/live/pdf/presentPdfDoc.ts';
 import { afterSrcDoc, shownAfterView, AFTER_MOBILE_WIDTH } from '../../src/features/present/live/afterImages.ts';
@@ -250,4 +251,80 @@ test('N-1: 危ない CSS はほどいた文字列をそのまま返さない（C
   assert.match(render, /\[name\],\[form\],\$\{STRIP_SELECTOR\}/);
   assert.match(render, /doc\.body instanceof W\.HTMLBodyElement/);
   assert.match(render, /doc\.fonts instanceof W\.FontFaceSet/);
+});
+
+// ---------------------------------------------------------------------------
+// 2026-12-08 ユーザー決定: 各案の 1 ページ目に、その案の説明（brief.directions[index]）を全文
+// ---------------------------------------------------------------------------
+
+const DIR = '今の見た目を残し、求人検索と応募ボタンを上部に整理。写真はそのまま大きく使い、スマホでも迷わず応募できる構成にします。';
+/** 1 文字 = 1 単位の幅（等幅の見本） */
+const mono = (s) => [...s].length;
+
+test('説明: buildPdfInput は brief.directions[index] を各案に渡す。brief が無い run は null。source にも入る（前後の空白を除く）', () => {
+  const V = (index) => ({ index, status: 'ready', afterHtml: null, screenshot: null });
+  const withBrief = buildPdfInput({ targetHost: 'a', createdAt: 1, brief: { directions: ['一', '二', '三'] } }, [V(2), V(0)], {}, { beforeHtml: null, beforeImages: null, device: 'desktop' });
+  assert.deepEqual(withBrief.variants.map((v) => v.description), ['三', '一']);
+  const none = buildPdfInput({ targetHost: 'a', createdAt: 1 }, [V(0)], {}, { beforeHtml: null, beforeImages: null, device: 'desktop' });
+  assert.equal(none.variants[0].description, null);
+  const v = input().variants;
+  const s = presentPdfSources(input({ variants: [{ ...v[0], description: `  ${DIR} ` }, { ...v[1], afterHtml: null, description: null }] }));
+  assert.deepEqual(s.map((x) => [x.kind, x.description]), [['html', DIR], ['image', '']]);
+  const render = read('src/features/present/live/pdf/presentPdfRender.ts');
+  assert.match(render, /kind: 'image', dataUrl: shot, description: source\.description/, 'スクリーンショットに戻した案も説明を入れる');
+});
+
+test('説明の折り返し（純粋関数）: 省略しない・幅を超えない・句読点を行頭に置かない・英単語を切らない・改行を保つ', () => {
+  const lines = wrapLines(DIR, 20, mono);
+  assert.equal(lines.join(''), DIR, '全文（1 文字も落とさない）');
+  for (const l of lines) assert.ok(mono(l) <= 21, `幅（句読点のぶら下げ 1 文字まで）: ${l}`);
+  for (const l of lines.slice(1)) assert.doesNotMatch(l, /^[、。）」]/, `行頭: ${l}`);
+  assert.deepEqual(wrapLines('あいう。えお', 3, mono), ['あいう。', 'えお'], '句点は前の行の末');
+  assert.deepEqual(wrapLines('応募 button を上に', 9, mono), ['応募 button', 'を上に'], '英単語は切らない');
+  assert.deepEqual(wrapLines('supercalifragilistic', 8, mono), ['supercal', 'ifragili', 'stic'], '幅より長い 1 語だけ切る');
+  assert.deepEqual(wrapLines('一行目\n二行目', 10, mono), ['一行目', '二行目']);
+  assert.deepEqual(wrapLines('短い', 10, mono), ['短い']);
+  assert.deepEqual(wrapLines('', 10, mono), []);
+});
+
+test('説明の割り付け（純粋関数）: ラベルの下に 11pt・その分 After を下げて短くする（重ならない）。空なら null', () => {
+  for (const device of ['mobile', 'desktop']) {
+    const L = presentPdfLayout(device);
+    // 全角 1 文字 = 文字の大きさの幅
+    const measure = (s, fontMm) => mono(s) * fontMm;
+    const b = presentPdfDescBlock(DIR, L, measure);
+    assert.ok(b, device);
+    assert.equal(b.fontMm, PRESENT_PDF_DESC.fontPt * PT_MM, `${device}: 11pt`);
+    assert.ok(b.fontMm / PT_MM >= 11 - 1e-9 && b.fontMm / PT_MM <= 12);
+    assert.equal(b.lines.join(''), DIR, `${device}: 全文`);
+    for (const l of b.lines) assert.ok(measure(l, b.fontMm) <= L.contentW + 1e-9, `${device}: 句読点のぶら下げを含めて画像の幅に収まる`);
+    assert.ok(b.y >= L.labelY + L.labelH, `${device}: ラベルの下`);
+    assert.ok(b.y + b.h <= b.contentY, `${device}: 説明と After が重ならない`);
+    assert.ok(Math.abs(b.contentY + b.contentH - (L.contentY + L.contentH)) < 1e-9, `${device}: After の下端は 2 ページ目以降と同じ（ページからはみ出さない）`);
+    assert.ok(b.contentH >= PRESENT_PDF_DESC.minAfterMm);
+  }
+  const L = presentPdfLayout('mobile');
+  assert.equal(presentPdfDescBlock('', L, () => 1), null);
+  assert.equal(presentPdfDescBlock('   ', L, () => 1), null);
+  // 極端に長い説明: 8pt まで小さくして全文を出す（省略しない）
+  const long = DIR.repeat(30);
+  const b = presentPdfDescBlock(long, L, (s, f) => mono(s) * f);
+  assert.equal(b.lines.join(''), long);
+  assert.ok(b.fontMm >= PRESENT_PDF_DESC.minFontPt * PT_MM - 1e-9 && b.fontMm < PRESENT_PDF_DESC.fontPt * PT_MM);
+});
+
+test('説明のある 1 ページ目は After が短い（splitPages の firstSlicePx）。2 ページ目から通常の高さ・覆い漏れなし', () => {
+  assert.deepEqual(splitPages(2500, 1000, 0, 20, 600), [{ y: 0, h: 600 }, { y: 600, h: 1000 }, { y: 1600, h: 900 }]);
+  assert.deepEqual(splitPages(500, 1000, 32, 20, 600), [{ y: 0, h: 500 }]);
+  assert.deepEqual(splitPages(2000, 1000, 32, 20, 600), [{ y: 0, h: 600 }, { y: 568, h: 1000 }, { y: 1536, h: 464 }]);
+  assert.deepEqual(splitPages(2500, 1000, 0, 20, 0), splitPages(2500, 1000), '不正な 1 ページ目は通常の高さ');
+  assert.deepEqual(splitPages(2500, 1000, 0, 20, 5000), splitPages(2500, 1000), '1 ページ目は通常より高くしない');
+  const L = presentPdfLayout('desktop');
+  const b = presentPdfDescBlock(DIR, L, (s, f) => mono(s) * f);
+  const first = pageSliceHeight({ contentW: L.contentW, contentH: b.contentH }, 1280);
+  const pages = splitPages(9000, pageSliceHeight(L, 1280), 32, 20, first);
+  assert.equal(pages[0].h, first);
+  assert.ok(first < pageSliceHeight(L, 1280));
+  assert.equal(pages.at(-1).y + pages.at(-1).h, 9000);
+  for (let i = 1; i < pages.length; i++) assert.ok(pages[i].y <= pages[i - 1].y + pages[i - 1].h);
 });

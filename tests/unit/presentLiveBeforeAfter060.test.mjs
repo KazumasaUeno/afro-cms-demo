@@ -75,13 +75,28 @@ test('T-C-2: 失敗のときだけ 1 行で「作り直す」・partial は「�
   assert.match(page, /onRetryVariants=\{\(\) => retry\('variants'\)\} onShow=/, '生成中の段の作り直しも残る');
 });
 
-test('T-C-2 (M1): directions は After の pill の横に 1 行・省略表示。After の枠の高さ（md 520）は変えない', async () => {
+test('T-C-2（2026-12-08 改）: directions は After の見出しの下に全文（省略しない・折り返す）。After の枠の高さ（md 520）は変えない', async () => {
   const html = await renderBA({ variants: [V(0), V(1)], chosen: 1, ready: [0, 1] });
   assert.match(html, /After：案2/);
-  assert.match(html, /title="色を残して構成を変える"/);
+  assert.match(html, />色を残して構成を変える</);
   const steps = read('src/features/present/live/LiveSteps.tsx');
   assert.match(steps, /const h = \{ xs: 360, md: 520 \};/);
-  assert.match(steps, /\{direction && <Typography variant="body2" title=\{direction\} noWrap/);
+  assert.match(steps, /\{direction && <Typography variant="body2" sx=\{\{ mt: 1\.5, color: c\.inkSoft, overflowWrap: 'anywhere' \}\}>\{direction\}<\/Typography>\}/);
+  assert.doesNotMatch(steps, /title=\{direction\}|\{direction\}[^\n]*noWrap|noWrap[^\n]*\{direction\}/, '省略表示に戻さない');
+  // 全画面の見出しも省略しない
+  assert.doesNotMatch(read('src/features/present/live/FullView.tsx'), /noWrap/);
+});
+
+test('2026-12-08: PDF の段に「次へ」（おわりにへ。削除はしない）。「PDFをダウンロード」は残す', () => {
+  const steps = read('src/features/present/live/LiveSteps.tsx');
+  const pdf = steps.slice(steps.indexOf('export function PdfStep'), steps.indexOf('function DeleteDialog'));
+  assert.match(pdf, /PDFをダウンロード/);
+  assert.match(pdf, /<Button variant="contained" size="large" endIcon=\{<ArrowRight size=\{18\} \/>\} onClick=\{onNext\} disabled=\{busy\}>次へ<\/Button>/);
+  assert.match(read('src/features/present/live/LivePresentPage.tsx'), /onNext=\{\(\) => dispatch\(\{ type: 'go', step: 'closing' \}\)\}/);
+  const s = { ...initialLiveState, step: 'pdf', runId: 'run00001', chosen: 0 };
+  const next = liveReducer(s, { type: 'go', step: 'closing' });
+  assert.equal(next.step, 'closing');
+  assert.equal(next.runId, 'run00001', '削除しない（run は残す）');
 });
 
 test('T-C-3: firstChoosable は無効なときだけ動かす（有効な選択から飛ばない）', () => {

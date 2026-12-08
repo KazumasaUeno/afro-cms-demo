@@ -414,16 +414,15 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
           <Box sx={{ mt: 2 }}><BeforeView run={run} beforeHtml={beforeHtml} height={h} /></Box>
         </Box>
         <Box sx={{ p: 2.5, borderRadius: 4, bgcolor: '#fff', border: `1px solid ${c.primary}` }}>
-          <Stack direction="row" alignItems="center" sx={{ flexWrap: 'wrap', gap: 1 }}>
-            <Stack direction="row" alignItems="center" spacing={1} sx={{ flex: '1 1 160px', minWidth: 0 }}>
-              <Box sx={{ flexShrink: 0 }}><StatusPill tone="primary">After：{chosen === null ? '案' : `案${chosen + 1}`}</StatusPill></Box>
-              {direction && <Typography variant="body2" title={direction} noWrap sx={{ minWidth: 0, color: c.inkSoft }}>{direction}</Typography>}
-            </Stack>
+          <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ flexWrap: 'wrap', gap: 1 }}>
+            <Box sx={{ flexShrink: 0 }}><StatusPill tone="primary">After：{chosen === null ? '案' : `案${chosen + 1}`}</StatusPill></Box>
             <Stack direction="row" spacing={1} sx={{ flexShrink: 0 }}>
               {v && summary.ready.includes(v.index) && <CheckMemo key={v.index} v={v} />}
               {fullBtn('新しいデザインを全画面で見る', () => setFull(chosen), chosen === null || !showable(chosen))}
             </Stack>
           </Stack>
+          {/* 2026-12-08 ユーザー決定: 案の説明は省略せず全文（見出しの下で折り返す） */}
+          {direction && <Typography variant="body2" sx={{ mt: 1.5, color: c.inkSoft, overflowWrap: 'anywhere' }}>{direction}</Typography>}
           <Box sx={{ mt: 2, height: h, borderRadius: 3, overflow: 'hidden', border: `1px solid ${c.border}` }}>
             <AfterDesign v={v} shot={shot} title={chosen === null ? 'After' : `案${chosen + 1}`} view={view} device={after.device} />
           </Box>
@@ -442,10 +441,11 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
   );
 }
 
-/* ⑥ PDF → 削除（AC6・AC7・AC18）。2026-12-08: PDF は 3 案の After だけ（今のページのスクリーンショットを選ぶ欄はなくした） */
-export function PdfStep({ busy, pdfDone, pdfError, pdfErrorMessage, deleteError, canCall, onPdf, onDelete, onBack }: {
+/* ⑥ PDF → 削除（AC6・AC7・AC18）。2026-12-08: PDF は 3 案の After だけ（今のページのスクリーンショットを選ぶ欄はなくした）。
+   「次へ」でおわりにへ（削除はしない。2026-12-08 ユーザー決定） */
+export function PdfStep({ busy, pdfDone, pdfError, pdfErrorMessage, deleteError, canCall, onPdf, onDelete, onBack, onNext }: {
   busy: boolean; pdfDone: boolean; pdfError: boolean; pdfErrorMessage: string; deleteError: ReactNode; canCall: boolean;
-  onPdf: () => void; onDelete: () => void; onBack: () => void;
+  onPdf: () => void; onDelete: () => void; onBack: () => void; onNext: () => void;
 }) {
   const [confirmOpen, setConfirmOpen] = useState(false);
   // PDF ができたら削除の確認を開く（AC7。既定は削除）
@@ -460,6 +460,9 @@ export function PdfStep({ busy, pdfDone, pdfError, pdfErrorMessage, deleteError,
         {!pdfDone && <Button color="error" onClick={() => setConfirmOpen(true)} disabled={!canCall}>保存せず削除</Button>}
         <Box sx={{ flex: 1 }} />
         <Button onClick={onBack}>ビフォーアフターに戻る</Button>
+      </Stack>
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} justifyContent="flex-end" sx={{ mt: 2.5 }}>
+        <Button variant="contained" size="large" endIcon={<ArrowRight size={18} />} onClick={onNext} disabled={busy}>次へ</Button>
       </Stack>
       <DeleteDialog open={confirmOpen} pdfDone={pdfDone} busy={busy} onClose={() => setConfirmOpen(false)} onDelete={() => { setConfirmOpen(false); onDelete(); }} />
     </SlideFrame>

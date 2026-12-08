@@ -300,7 +300,7 @@ export default function LivePresentPage() {
         {s.step === 'pdf' && run && (
           <PdfStep
             busy={pdfBusy || s.busy} pdfDone={s.pdfDone} pdfError={pdfError} pdfErrorMessage={PRESENT_PDF_ERROR_MESSAGE} deleteError={error} canCall={callable}
-            onPdf={pdf} onDelete={remove} onBack={() => dispatch({ type: 'go', step: 'beforeAfter' })}
+            onPdf={pdf} onDelete={remove} onBack={() => dispatch({ type: 'go', step: 'beforeAfter' })} onNext={() => dispatch({ type: 'go', step: 'closing' })}
           />
         )}
         {s.step === 'closing' && <ClosingStep onSlides={back} onAgain={() => dispatch({ type: 'reset' })} />}

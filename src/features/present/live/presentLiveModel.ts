@@ -439,8 +439,9 @@ export function pendingShots(variants: PresentVariantDoc[], shots: Partial<Recor
 /** スクリーンショットの読み込みを待つ上限（ミリ秒）。過ぎたらある分で作る */
 export const PDF_SHOT_WAIT_MS = 10_000;
 
+/** 各案の説明は brief.directions[index]（画面の After の見出しと同じ。PDF の各案の 1 ページ目に入れる。brief が無い run は null） */
 export function buildPdfInput(
-  run: Pick<PresentRunDoc, 'targetHost' | 'createdAt'>,
+  run: Pick<PresentRunDoc, 'targetHost' | 'createdAt'> & { brief?: { directions?: readonly string[] } | null },
   variants: PresentVariantDoc[],
   shots: Partial<Record<PresentVariantIndex, Uint8Array | null>>,
   /** 画面の After と同じ材料（LiveSteps の afterPartsOf） */
@@ -448,7 +449,7 @@ export function buildPdfInput(
 ): PresentPdfInput {
   return {
     targetHost: run.targetHost, createdAt: run.createdAt, device: after.device, beforeHtml: after.beforeHtml, beforeImages: after.beforeImages,
-    variants: variants.map((v) => ({ index: v.index, ok: v.status === 'ready', afterHtml: v.afterHtml ?? null, screenshot: shots[v.index] ?? null })),
+    variants: variants.map((v) => ({ index: v.index, ok: v.status === 'ready', afterHtml: v.afterHtml ?? null, screenshot: shots[v.index] ?? null, description: run.brief?.directions?.[v.index] ?? null })),
   };
 }
 
