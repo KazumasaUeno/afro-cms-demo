@@ -33,8 +33,8 @@ test('reducer: Intro → URL → (started) Hearing → run generating → Genera
   assert.equal(s.step, 'beforeAfter');
 });
 
-test('reducer: サーバの状態で、画面で進めた段（ビフォーアフター・PDF）や戻った段を巻き戻さない', () => {
-  for (const step of ['beforeAfter', 'pdf']) {
+test('reducer: サーバの状態で、画面で進めた段（ビフォーアフター）や戻った段を巻き戻さない', () => {
+  for (const step of ['beforeAfter']) {
     const s = R({ step, runId: 'run00001' });
     assert.equal(liveReducer(s, { type: 'run', run: { state: 'generating' } }).step, step);
     assert.equal(liveReducer(s, { type: 'run', run: { state: 'ready' } }).step, step);
@@ -311,7 +311,7 @@ test('PDF の入口（U7 exportPresentPdf）: 画面は ./pdf だけを読み、
   assert.equal(typeof buildPdfInput, 'function');
   const page = read('src/features/present/live/LivePresentPage.tsx');
   assert.match(page, /import \{ exportPresentPdf, PRESENT_PDF_ERROR_MESSAGE \} from '\.\/pdf'/);
-  assert.match(page, /pdfErrorMessage=\{PRESENT_PDF_ERROR_MESSAGE\}/);
+  assert.match(page, /errorMessage: PRESENT_PDF_ERROR_MESSAGE/);
 });
 
 test('おわりに（AC7）は 4 か月ごとの改善、削除の確認文言', () => {

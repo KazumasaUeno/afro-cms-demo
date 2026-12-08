@@ -37,10 +37,11 @@ import {
 import type { PresentPdfInput } from './pdf';
 
 // ---------------------------------------------------------------------------
-// 段（Intro → URL → Hearing → Generating → BeforeAfter → PDF → Closing）。0.60.0 C1: ④ 3 案の一覧の段（designs）はなくした（案は Before/After の案ボタンで選ぶ）
+// 段（Intro → URL → Hearing → Generating → BeforeAfter → Closing）。0.60.0 C1: ④ 3 案の一覧の段（designs）はなくした（案は Before/After の案ボタンで選ぶ）。
+// 2026-12-08: PDF の段もなくした（PDF のダウンロードと削除は BeforeAfter で行う）
 // ---------------------------------------------------------------------------
 
-export const LIVE_STEPS = ['intro', 'url', 'hearing', 'generating', 'beforeAfter', 'pdf', 'closing'] as const;
+export const LIVE_STEPS = ['intro', 'url', 'hearing', 'generating', 'beforeAfter', 'closing'] as const;
 export type LiveStep = (typeof LIVE_STEPS)[number];
 
 export const LIVE_STEP_LABEL: Record<LiveStep, string> = {
@@ -50,7 +51,6 @@ export const LIVE_STEP_LABEL: Record<LiveStep, string> = {
   hearing: 'ヒアリング',
   generating: 'AIが作成中',
   beforeAfter: 'ビフォーアフター',
-  pdf: 'PDF',
   closing: 'おわりに',
 };
 
@@ -620,8 +620,6 @@ export const LIVE_TEXT = {
   closingLead: '公開したあとも、AIが4か月ごとにサイトを診断して改善案をお届けします。',
   notReady: 'まだ作成中です',
   noShot: '画像を用意できませんでした',
-  /** PDF の段の説明（2026-12-08: PDF は 3 案の After だけ。スクリーンショットで出している案もあるので「画面と同じ」とだけ書く） */
-  pdfLead: '3案のデザインを、画面に出ているものと同じ見た目で1つのPDFにします。縦に長い案は複数のページに分けます。',
   /** ビフォーアフターの案ボタンの下（2026-12-08 ユーザー決定: 案ができた後に回答を変えて作り直さない。案内だけ） */
   remakeNote: '回答を変えたいときは「新しいライブ提案」から始めてください（この提案の案は残ります）',
 } as const;
