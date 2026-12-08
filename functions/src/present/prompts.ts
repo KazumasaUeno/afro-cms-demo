@@ -46,6 +46,7 @@
 import {
   PRESENT_ART_LIMITS,
   PRESENT_DESIGN_LIMITS,
+  PRESENT_INVISIBLE_CHAR_STRIP_RE,
   PRESENT_HERO_PATTERNS,
   PRESENT_TYPE_SCALES,
   PRESENT_QUESTIONS,
@@ -76,7 +77,7 @@ import {
   presentVariantRole,
 } from '../ai/shared/presentContract';
 import { redactText } from '../ai/shared/redact';
-import { presentVariantPalettes, type PresentVariantPalette } from '../ai/shared/presentPalette';
+import { PRESENT_SITE_COLORS, resolvePresentVariantPalettes, type PresentVariantPalette } from '../ai/shared/presentPalette';
 import type { PresentArtSite, StitchInput } from './ports';
 
 /**
@@ -120,7 +121,8 @@ const CONTROL_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F‪-‮⁦-⁩]
 /** 制御文字・双方向制御を消し、redact して、上限で切る */
 export function cleanText(s: unknown, max: number): string {
   if (typeof s !== 'string') return '';
-  return redactText(s.replace(CONTROL_RE, '')).trim().slice(0, max);
+  // 1208 U4（SE LOW-1）: 書式・見えない文字（\p{Cf}・異体字セレクタ・TAG 文字など）も消す
+  return redactText(s.replace(CONTROL_RE, '').replace(PRESENT_INVISIBLE_CHAR_STRIP_RE, '')).trim().slice(0, max);
 }
 
 /** データ欄の JSON（`<` を < にして、データからタグを閉じられないようにする。PRM-SMAP-001 と同じ規則） */
@@ -323,7 +325,7 @@ export function stitchImageLines(s: PresentImageSummary | null | undefined): str
 /**
  * 0.59.0 色の行を出すか（コードの定数。環境変数ではない）。手元確認で今のサイトの主色が見た目と違ったら false にして STC-001@1.2.1 にする（C5。役割・構成・動きは残す）
  */
-export const STC_SITE_COLORS: boolean = true;
+export const STC_SITE_COLORS: boolean = PRESENT_SITE_COLORS;
 
 /** 案の役割（コードで固定。brief.directions はこの後ろのニュアンスだけ。PLAN_0.59.0 §5.1） */
 const ROLE_EN: Record<PresentVariantRole, string> = {
@@ -441,11 +443,14 @@ export const STC_STYLE_NOTE_LINE =
  * mock（mock.ts）もこの関数で同じ色を使う
  */
 export function stitchVariantPalette(input: StitchInput): PresentVariantPalette | null {
-  const pickRaw = input.design?.primaryColor ?? null;
-  const pick = typeof pickRaw === 'string' && PRESENT_SITE_STYLE_HEX_RE.test(pickRaw) ? pickRaw : null;
-  const brand = input.brief?.brandColor && /^#[0-9A-Fa-f]{6}$/.test(input.brief.brandColor) ? input.brief.brandColor.toUpperCase() : null;
-  const ss = STC_SITE_COLORS && isPresentSiteStyle(input.siteStyle) ? input.siteStyle : null;
-  const set = presentVariantPalettes(pick ?? brand, ss, input.newSite ? 'new' : 'renewal');
+  // 順番（担当者の色 → brief.brandColor → siteStyle.primary）と STC_SITE_COLORS の扱いは共有の resolvePresentVariantPalettes だけが決める（画面の見本・mock も同じ関数）
+  const set = resolvePresentVariantPalettes({
+    pick: input.design?.primaryColor ?? null,
+    brandColor: input.brief?.brandColor ?? null,
+    siteStyle: input.siteStyle,
+    kind: input.newSite ? 'new' : 'renewal',
+    siteColors: STC_SITE_COLORS,
+  });
   return set ? set.palettes[input.index] ?? null : null;
 }
 
@@ -464,7 +469,9 @@ const variantMoodLine = (role: PresentVariantRole, brief: PresentBrief): string 
 /** 案1 の <style_note>（redact 済みを cleanText でもう一度 ≤80 字・JSON・< は <）。無ければ null */
 export function styleNoteJson(input: StitchInput): string | null {
   if (presentVariantRole(input.index) !== 'resemble') return null;
-  const note = cleanText(input.design?.styleNote ?? '', PRESENT_DESIGN_LIMITS.styleNoteMax).replace(/\s+/g, ' ');
+  const raw = input.design?.styleNote;
+  // NFKC は検査（validatePresentDesign）でも済んでいるが、保存値を信用せずもう一度（全角の記号・互換文字を寄せてから 80 字で切る）
+  const note = cleanText(typeof raw === 'string' ? raw.normalize('NFKC') : '', PRESENT_DESIGN_LIMITS.styleNoteMax).replace(/\s+/g, ' ');
   return note ? dataJson(note) : null;
 }
 

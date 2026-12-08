@@ -12,7 +12,6 @@ import {
   presentReferenceUrl,
   presentRunKind,
   isPresentDesignPickDoc,
-  isPresentSiteStyle,
   validateAnswers,
   validateNewSiteInput,
   validatePresentDesign,
@@ -24,7 +23,7 @@ import {
   type PresentVariantDoc,
   type PresentVariantIndex,
 } from '@/shared/ai/presentContract';
-import { presentVariantPalettes, type PresentVariantPalette } from '@/shared/ai/presentPalette';
+import { presentAnswerHex, resolvePresentVariantPalettes, type PresentVariantPalette } from '@/shared/ai/presentPalette';
 import { redactText } from '@/shared/ai/redact';
 import type { PresentLivePort, PresentRunView } from './presentPort';
 
@@ -135,10 +134,10 @@ export function createMockPresentPort(opt: MockOptions = {}): PresentLivePort {
         return;
       }
       spend(id, 50);
-      // 1208 U4: サーバ（prompts.ts stitchVariantPalette）と同じ考え方の配色（担当者の色 → 今のサイトの主色。無ければ見本の色）
+      // 1208 U4: サーバ（prompts.ts stitchVariantPalette）と同じ resolvePresentVariantPalettes（担当者の色 → brief.brandColor → 今のサイトの主色。無ければ見本の色）
       const r = runs.get(id);
       const pick = isPresentDesignPickDoc(r?.designPick) ? r.designPick.primaryColor : null;
-      const pal = presentVariantPalettes(pick, isPresentSiteStyle(r?.siteStyle) ? r.siteStyle : null, presentRunKind(r))?.palettes[i] ?? null;
+      const pal = resolvePresentVariantPalettes({ pick, brandColor: r?.brief?.brandColor ?? null, siteStyle: r?.siteStyle, kind: presentRunKind(r) })?.palettes[i] ?? null;
       const tone = pal?.primary ?? TONES[i];
       setVariant(id, { ...base, status: 'checking', html: variantHtml(i, tone, pal) });
       schedule(() => {
@@ -246,7 +245,7 @@ export function createMockPresentPort(opt: MockOptions = {}): PresentLivePort {
           stage: 'variants',
           brief: {
             summary: '予約を増やすための、やさしく信頼できるトップページ', goal: '予約', audience: '近くに住む家族', mustKeep: ['診療時間', 'アクセス'],
-            impressions: ['信頼', 'あたたかい'], colorPolicy: 'change', brandColor: null, imagery: 'photo', density: 'glance', device: 'both',
+            impressions: ['信頼', 'あたたかい'], colorPolicy: 'change', brandColor: presentAnswerHex(v.answers['d2-color']?.text), imagery: 'photo', density: 'glance', device: 'both',
             sections: ['ヒーロー', '診療案内', 'はじめての方へ', 'アクセス'], directions: ['清潔感のあるブルー', '落ち着いたグリーン', '親しみのあるローズ'],
           },
         });

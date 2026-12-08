@@ -6,17 +6,17 @@ import { ChipSelect } from '@/features/requirements/AnswerInput';
 import { tokens } from '@/theme/tokens';
 import {
   PRESENT_D2_NO_STYLE_NOTE, PRESENT_NEW_SITE_INFO_NOTICE, PRESENT_NEW_SITE_LIMITS, PRESENT_SITE_TYPES, PRESENT_SITE_TYPE_LABELS, PRESENT_TEXT_LIMITS,
-  PRESENT_DESIGN_LIMITS, isPresentSiteStyle, isPresentStartStepError, presentErrorMessage, presentRunKind,
+  PRESENT_DESIGN_LIMITS, isPresentStartStepError, presentErrorMessage, presentRunKind, validatePresentDesign,
   type PresentAnswers, type PresentErrorCode, type PresentQuestion, type PresentVariantDoc, type PresentVariantIndex,
 } from '@/shared/ai/presentContract';
-import { PRESENT_PRIMARY_SWATCHES, presentVariantPalettes } from '@/shared/ai/presentPalette';
+import { PRESENT_PRIMARY_SWATCHES } from '@/shared/ai/presentPalette';
 import { SlideFrame } from '../PresentPage';
 import { AFTER_MOBILE_WIDTH, AFTER_TEXT, afterSrcDoc, hasAfterParts, shownAfterView, type AfterView } from './afterImages';
 import { FullView } from './FullView';
 import { LiveFrame } from './LiveFrame';
 import type { PresentRunView } from './presentPort';
 import {
-  LIVE_TEXT, NEW_SITE_ERROR_TEXT, RUN_STATE_LABEL, START_KIND_TEXT, checkMemoOf, checkNewSiteForm, customHexOf, cycleIndex, emptyNewSiteForm, infoExcerpt, liveErrorMessage, choiceLabels,
+  LIVE_TEXT, NEW_SITE_ERROR_TEXT, RUN_STATE_LABEL, START_KIND_TEXT, checkMemoOf, checkNewSiteForm, customHexOf, cycleIndex, designPreviewOf, emptyNewSiteForm, infoExcerpt, liveErrorMessage, choiceLabels,
   missingRequired, newSiteInfoLength, newSiteOf, newSiteTitle, questionsOf, referenceLink, referencesLoadedText, runLabel, setChoices, setFreeText, showNoStyleNote,
   summarizeVariants, variantButtonLabel, variantButtonState, type DesignPickForm, type NewSiteForm, type ProgressRow, type StartKind, type VariantSummary,
 } from './presentLiveModel';
@@ -271,13 +271,14 @@ const VARIANT_MOOD_LABEL = ['明るく軽い', '深く力強い', 'やわらか�
 
 /**
  * 1208 U4: d2 の下の「主の色」と「スタイルの補足」（2026-12-08 ユーザー決定）。
- * 色は 8 色の見本・その他（#RRGGBB）・指定なし。選んだ色から 3 案の配色を小さな見本で出す（サーバと同じ presentVariantPalettes）
+ * 色は 8 色の見本・その他（#RRGGBB）・指定なし。3 案の配色の見本はサーバと同じ resolvePresentVariantPalettes（presentLiveModel designPreviewOf。
+ * 担当者の色 → d2 の回答の色 → 今のサイトの色。AI が選ぶ色は submit の後に決まるので、そのときは一言で伝える）
  */
-function DesignPicker({ run, value, onChange }: { run: PresentRunView; value: DesignPickForm; onChange: (v: DesignPickForm) => void }) {
-  const kind = presentRunKind(run);
-  const siteStyle = isPresentSiteStyle(run.siteStyle) ? run.siteStyle : null;
-  const set = presentVariantPalettes(value.primaryColor, siteStyle, kind);
+function DesignPicker({ run, answers, value, onChange }: { run: PresentRunView; answers: PresentAnswers; value: DesignPickForm; onChange: (v: DesignPickForm) => void }) {
+  const { set, note } = designPreviewOf(value, answers, run);
   const customBad = value.customText.trim() !== '' && customHexOf(value.customText) === null;
+  // 見えない文字・NFKC で 80 字を超える補足は送れない（designForSubmit が null → 送信ボタンが押せない）ので、理由を出す
+  const noteBad = value.styleNote.trim() !== '' && !validatePresentDesign({ primaryColor: null, styleNote: value.styleNote }).ok;
   const swatch = (hex: string | null, label: string) => {
     const selected = value.primaryColor === hex && (hex !== null || value.customText.trim() === '');
     return (
@@ -286,7 +287,11 @@ function DesignPicker({ run, value, onChange }: { run: PresentRunView; value: De
         onClick={() => onChange({ ...value, primaryColor: hex, customText: '' })}
         sx={{ minWidth: 44, minHeight: 44, px: hex ? 0 : 1.25, borderRadius: 2, border: `2px solid ${selected ? c.ink : c.border}`, bgcolor: hex ?? c.bgSubtle, fontSize: 12, fontWeight: 700, color: c.inkSoft }}
       >
-        {hex ? (selected ? <Check size={16} color="#fff" style={{ filter: 'drop-shadow(0 0 1px #000)' }} /> : null) : label}
+        {hex
+          ? (selected
+            ? <Box component="span" aria-hidden sx={{ width: 22, height: 22, borderRadius: '50%', bgcolor: c.surface, color: c.ink, border: `1px solid ${c.borderStrong}`, display: 'grid', placeItems: 'center' }}><Check size={14} strokeWidth={3} /></Box>
+            : null)
+          : label}
       </ButtonBase>
     );
   };
@@ -304,19 +309,20 @@ function DesignPicker({ run, value, onChange }: { run: PresentRunView; value: De
       />
       <Box aria-label="3案の配色の見本" sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
         {set
-          ? set.palettes.map((p, i) => (
+          && set.palettes.map((p, i) => (
             <Box key={i} title={`案${i + 1}：背景 ${p.background}・文字 ${p.text}・主 ${p.primary}・差し色 ${p.accent}`}
               sx={{ display: 'flex', alignItems: 'center', gap: 0.75, px: 1, py: 0.5, borderRadius: 2, bgcolor: p.background, color: p.text, border: `1px solid ${c.border}`, fontSize: 12, fontWeight: 700 }}>
               案{i + 1} {VARIANT_MOOD_LABEL[i]}
               <Box component="span" aria-hidden sx={{ width: 12, height: 12, borderRadius: '50%', bgcolor: p.primary }} />
               <Box component="span" aria-hidden sx={{ width: 12, height: 12, borderRadius: '50%', bgcolor: p.accent }} />
             </Box>
-          ))
-          : <Typography variant="caption" sx={{ color: c.muted }}>色の指定が無いため、3案は「明るく軽い／深く力強い／やわらかい」の雰囲気で分けます</Typography>}
+          ))}
       </Box>
+      {note && <Typography variant="caption" sx={{ display: 'block', mt: 0.5, color: c.muted }}>{note}</Typography>}
       <TextField
         size="small" fullWidth value={value.styleNote} onChange={(e) => onChange({ ...value, styleNote: e.target.value.replace(/[\r\n]/g, ' ') })}
-        placeholder="スタイルの補足（例：背景は青空のように）" helperText="案1 だけに反映します（80字まで）"
+        placeholder="スタイルの補足（例：背景は青空のように）" error={noteBad}
+        helperText={noteBad ? '使えない文字が含まれているか、長すぎます' : '案1 だけに反映します（80字まで）。名前・連絡先は書かない'}
         inputProps={{ maxLength: PRESENT_DESIGN_LIMITS.styleNoteMax, 'aria-label': 'スタイルの補足（案1 だけ）' }} sx={{ mt: 1.5 }}
       />
     </Box>
@@ -343,7 +349,7 @@ export function HearingStep({ run, beforeHtml, pageUrl, answers, onChange, desig
         inputProps={{ maxLength: PRESENT_TEXT_LIMITS.answerFreeText, 'aria-label': `${q.text}（自由記述）` }} sx={{ mt: q.kind === 'text' ? 0 : 1 }} multiline={q.kind === 'text'} minRows={q.kind === 'text' ? 2 : 1}
       />
       {showNoStyleNote(q, run) && <Typography variant="caption" sx={{ display: 'block', mt: 0.75, color: c.muted }}>{PRESENT_D2_NO_STYLE_NOTE}</Typography>}
-      {q.id === 'd2-color' && design && onDesignChange && <DesignPicker run={run} value={design} onChange={onDesignChange} />}
+      {q.id === 'd2-color' && design && onDesignChange && <DesignPicker run={run} answers={answers} value={design} onChange={onDesignChange} />}
     </Box>
   );
   return (

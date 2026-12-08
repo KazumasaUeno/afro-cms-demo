@@ -9,7 +9,7 @@
  * 文字と背景のコントラストは必ず 4.5:1 以上（WCAG AA）。primary・accent は背景に対して 3:1 以上（UI 部品）。
  * 正はこのファイル。functions へは scripts/gen-ai-shared.mjs が写す（functions/src/ai/shared/。手で直さない）
  */
-import { PRESENT_SITE_STYLE_HEX_RE, type PresentRunKind, type PresentSiteStyle } from './presentContract';
+import { PRESENT_SITE_STYLE_HEX_RE, isPresentSiteStyle, type PresentRunKind, type PresentSiteStyle } from './presentContract';
 
 /** 1 案の配色（すべて大文字の #RRGGBB） */
 export interface PresentVariantPalette {
@@ -23,7 +23,8 @@ export interface PresentVariantPalette {
 
 /** 3 案分（index 0/1/2）と、P がどこから来たか */
 export interface PresentVariantPalettes {
-  source: 'pick' | 'site';
+  /** pick = 担当者の色 / brand = brief.brandColor（d2 の回答の色、または AI が選んだ色） / site = run.siteStyle.primary */
+  source: 'pick' | 'brand' | 'site';
   base: string;
   palettes: [PresentVariantPalette, PresentVariantPalette, PresentVariantPalette];
 }
@@ -186,4 +187,43 @@ export function presentVariantPalettes(pick: string | null | undefined, siteStyl
   if (base === null) return null;
   const siteText = kind === 'renewal' && siteStyle && presentHexOk(siteStyle.text) ? siteStyle.text : null;
   return { source: picked ? 'pick' : 'site', base, palettes: presentPalettesFromBase(base, siteText) };
+}
+
+/**
+ * 0.59.0 今のサイト（参考サイト）の色を使うか（コードの定数。環境変数ではない）。functions の prompts.ts STC_SITE_COLORS はこれを指す。
+ * false のときは siteStyle を P の元にも、案1 の文字色にも使わない（サーバ・画面の見本・mock で同じ。resolvePresentVariantPalettes）
+ */
+export const PRESENT_SITE_COLORS: boolean = true;
+
+/** d2 の自由記述の最初の #RRGGBB（大文字）。functions claude.ts の brief.brandColor の第一候補と同じ規則（/#[0-9A-Fa-f]{6}\b/） */
+export function presentAnswerHex(text: unknown): string | null {
+  if (typeof text !== 'string') return null;
+  return /#[0-9A-Fa-f]{6}\b/.exec(text)?.[0].toUpperCase() ?? null;
+}
+
+export interface ResolvePresentPaletteInput {
+  /** 担当者が選んだ色（大文字の #RRGGBB だけ使う） */
+  pick?: unknown;
+  /** brief.brandColor（大小どちらの #RRGGBB も可。大文字にして使う）。画面では submit 前なので presentAnswerHex(d2 の自由記述) を渡す */
+  brandColor?: unknown;
+  /** run.siteStyle（isPresentSiteStyle を通らなければ使わない） */
+  siteStyle?: unknown;
+  kind: PresentRunKind;
+  /** 既定 PRESENT_SITE_COLORS。false なら siteStyle を使わない */
+  siteColors?: boolean;
+}
+
+/**
+ * 3 案の配色の正（1208 U4。lead 決定 12-08: 1.5.0 の優先順を保つ）: P = pick → brandColor → siteStyle.primary。どれも無ければ null（hex を出さない）。
+ * サーバ（prompts.ts stitchVariantPalette）・画面の見本（LiveSteps DesignPicker）・mock（mockPresentPort）がこの関数だけを使う
+ */
+export function resolvePresentVariantPalettes(input: ResolvePresentPaletteInput): PresentVariantPalettes | null {
+  const pick = presentHexOk(input.pick) ? input.pick : null;
+  const brandUp = typeof input.brandColor === 'string' ? input.brandColor.toUpperCase() : null;
+  const brand = presentHexOk(brandUp) ? brandUp : null;
+  const useSite = input.siteColors ?? PRESENT_SITE_COLORS;
+  const ss = useSite && isPresentSiteStyle(input.siteStyle) ? input.siteStyle : null;
+  const set = presentVariantPalettes(pick ?? brand, ss, input.kind);
+  if (set === null) return null;
+  return { ...set, source: pick ? 'pick' : brand ? 'brand' : 'site' };
 }

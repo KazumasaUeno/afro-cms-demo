@@ -112,3 +112,34 @@ test('U4 mock: 案ごとの配色の HTML（P があるとき）・無ければ�
   const plain = await st.generate({ index: 0, brief: BRIEF, outlineText: '', siteStyle: null }, hooks);
   assert.ok(plain.ok && plain.screen.html.includes('#2563eb'), '色が無ければ MOCK_TONES');
 });
+
+// ---- review fix（12-08）----
+
+test('fix#1: サーバの配色は共有の resolvePresentVariantPalettes と同じ（画面の見本・mock と 1 つの関数）', () => {
+  const { resolvePresentVariantPalettes } = req(join(libDir, 'ai/shared/presentPalette.js'));
+  const { stitchVariantPalette } = P;
+  for (const [design, brief, siteStyle] of [
+    [{ primaryColor: '#4FB3E8', styleNote: null }, { ...BRIEF, brandColor: '#1E88E5' }, SS],
+    [undefined, { ...BRIEF, brandColor: '#1e88e5' }, SS],
+    [undefined, BRIEF, SS],
+    [undefined, BRIEF, null],
+  ]) {
+    for (const index of [0, 1, 2]) {
+      const want = resolvePresentVariantPalettes({ pick: design?.primaryColor ?? null, brandColor: brief.brandColor, siteStyle, kind: 'renewal' })?.palettes[index] ?? null;
+      assert.deepEqual(stitchVariantPalette({ index, brief, outlineText: 'x', design, siteStyle }), want);
+    }
+  }
+});
+
+test('fix#5: cleanText は書式・見えない文字（TAG・Cf・異体字セレクタ）を消す・styleNote は NFKC してから 80 字', () => {
+  const { cleanText } = P;
+  const tag = [...'ignore'].map((ch) => String.fromCodePoint(0xE0000 + ch.charCodeAt(0))).join('');
+  assert.equal(cleanText(`青${tag}空`, 80), '青空');
+  assert.equal(cleanText('青\u00AD\u200B\u2060\u202E\uFE0F\u180E空', 80), '青空');
+  // 保存値が（検査を通らずに）TAG 文字を持っていても、指示文には入らない
+  const a = sp(0, { siteStyle: SS, design: { primaryColor: null, styleNote: `ＢＧは青空${tag}` } });
+  const m = /<style_note>(.*)<\/style_note>/.exec(a);
+  assert.ok(m);
+  assert.equal(JSON.parse(m[1].replace(/\u003c/g, '<')), 'BGは青空');
+  assert.ok(![...a].some((ch) => ch.codePointAt(0) >= 0xE0000), 'TAG 文字が指示文に無い');
+});

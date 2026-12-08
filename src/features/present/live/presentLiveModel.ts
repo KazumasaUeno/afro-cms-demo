@@ -36,6 +36,7 @@ import {
   type PresentVariantDoc,
   type PresentVariantIndex,
 } from '@/shared/ai/presentContract';
+import { presentAnswerHex, resolvePresentVariantPalettes, type PresentVariantPalettes } from '@/shared/ai/presentPalette';
 import type { PresentPdfInput } from './pdf';
 
 // ---------------------------------------------------------------------------
@@ -598,6 +599,38 @@ export function designForSubmit(f: DesignPickForm): PresentDesignPick | undefine
   if (f.customText.trim() && customHexOf(f.customText) === null) return null;
   const v = validatePresentDesign(note ? { primaryColor: f.primaryColor, styleNote: note } : { primaryColor: f.primaryColor });
   return v.ok ? v.value : null;
+}
+
+/** 主の色が指定なしで、AI が色を選ぶかもしれないとき（brief.brandColor は submit の後で AI が決める＝画面では分からない） */
+export const DESIGN_PREVIEW_AI_NOTE = '指定なしの場合、回答の色または AI が選ぶ色を使います';
+
+/**
+ * 3 案の配色の見本と、その下の一言（サーバと同じ resolvePresentVariantPalettes。P = 担当者の色 → brief.brandColor → siteStyle.primary）。
+ * brief.brandColor は submit の後に決まるので、画面では d2 の自由記述の #RRGGBB（brandColor の第一候補。functions claude.ts）だけを使う。
+ * 自由記述に色が無く d2 が「残す／寄せる」でないとき、サーバは AI が選んだ色を使いうる → 見本が当たらないことを一言で伝える（嘘の断定をしない）
+ */
+export function designPreviewOf(
+  value: Pick<DesignPickForm, 'primaryColor'>,
+  answers: PresentAnswers,
+  run: { kind?: unknown; siteStyle?: unknown },
+): { set: PresentVariantPalettes | null; note: string | null } {
+  const kind = presentRunKind(run);
+  const d2 = answers['d2-color'];
+  const answerHex = presentAnswerHex(d2?.text);
+  const set = resolvePresentVariantPalettes({ pick: value.primaryColor, brandColor: answerHex, siteStyle: run.siteStyle, kind });
+  if (set?.source === 'pick') return { set, note: null };
+  if (set?.source === 'brand') return { set, note: `主の色が指定なしのため、回答の色（${set.base}）を使います` };
+  const siteWord = kind === 'new' ? '参考サイトの色' : '今のサイトの色';
+  // d2 が keep のとき AI の色は使われない（claude.ts: brandColor は colorPolicy が change のときだけ AI の色）
+  if (d2?.choices[0] === 'keep') {
+    return { set, note: set ? `主の色が指定なしのため、${siteWord}を元にします` : '色の指定が無いため、3案は「明るく軽い／深く力強い／やわらかい」の雰囲気で分けます' };
+  }
+  return {
+    set,
+    note: set
+      ? `${DESIGN_PREVIEW_AI_NOTE}（AI が選ばないときは、${siteWord}を元にしたこの見本の配色）`
+      : `${DESIGN_PREVIEW_AI_NOTE}（AI が選ばないときは、3案を雰囲気で分けます）`,
+  };
 }
 
 /** 全画面の前後（0.57.3）: 出せる案の並び list の中で cur から dir へ 1 つ動く（端は反対側へ回る）。list が空・cur が無ければ先頭 */
