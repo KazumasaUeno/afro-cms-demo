@@ -150,7 +150,7 @@ export function splitPages(totalPx: number, slicePx: number, overlapPx = 0, maxP
 
 /** 1pt（mm） */
 export const PT_MM = 25.4 / 72;
-/** 説明の文字（11pt。長くて After が狭くなりすぎるときは 8pt まで小さくする。省略はしない） */
+/** 説明の文字（11pt。長くて After が狭くなりすぎるときは 8pt まで小さくする。8pt でも収まらない極端に長い説明だけ、入る行まで出して末尾を「…」にする） */
 export const PRESENT_PDF_DESC = { fontPt: 11, minFontPt: 8, lineRatio: 1.6, gapMm: 4, minAfterMm: 60 } as const;
 
 /** 行の頭に来てはいけない文字（句読点・閉じ括弧など。前の行の末にぶら下げる） */
@@ -197,11 +197,14 @@ export interface PresentPdfDescBlock {
   /** 1 ページ目の After の位置と高さ（2 ページ目からは layout.contentY / contentH） */
   contentY: number;
   contentH: number;
+  /** 8pt でも After が minAfterMm を下回るため、入る行までで切って末尾を「…」にしたか */
+  truncated: boolean;
 }
 
 /**
- * 説明を 1 ページ目のラベルの下に置く。11pt で After が PRESENT_PDF_DESC.minAfterMm より狭くなるなら 1pt ずつ小さくする（8pt まで。それでも収まらなければ
- * 8pt のまま全文を出し、After は残りの高さ）。説明が空なら null（After の位置は変えない）。measure(s, fontMm) は文字の幅（mm）
+ * 説明を 1 ページ目のラベルの下に置く。11pt で After が PRESENT_PDF_DESC.minAfterMm より狭くなるなら 1pt ずつ小さくする（8pt まで）。
+ * 8pt でも収まらない極端に長い説明（目安 2,000 字超）は、After が minAfterMm 残る行数までで切り、最後の行の末尾を「…」にする（1 行は必ず出す。
+ * 1 ページ目からはみ出さない）。説明が空なら null（After の位置は変えない）。measure(s, fontMm) は文字の幅（mm）
  */
 export function presentPdfDescBlock(text: string, layout: Pick<PresentPdfLayout, 'contentW' | 'contentY' | 'contentH'>, measure: (s: string, fontMm: number) => number): PresentPdfDescBlock | null {
   const t = text.trim();
@@ -216,10 +219,20 @@ export function presentPdfDescBlock(text: string, layout: Pick<PresentPdfLayout,
     const h = lines.length * lineMm;
     // 説明と After の間は gapMm。After は最低 10mm（説明が極端に長くても 0 にしない）
     const contentH = Math.max(10, layout.contentH - h - gapMm);
-    block = { lines, fontMm, lineMm, y: layout.contentY, h, contentY: layout.contentY + h + gapMm, contentH };
-    if (layout.contentH - h - gapMm >= minAfterMm) break;
+    block = { lines, fontMm, lineMm, y: layout.contentY, h, contentY: layout.contentY + h + gapMm, contentH, truncated: false };
+    if (layout.contentH - h - gapMm >= minAfterMm) return block;
   }
-  return block;
+  if (!block) return null;
+  // 8pt でも After が minAfterMm を下回る: 入る行数まで（最低 1 行）で切る
+  const { fontMm, lineMm } = block;
+  const maxLines = Math.max(1, Math.floor((layout.contentH - gapMm - minAfterMm) / lineMm + 1e-9));
+  if (block.lines.length <= maxLines) return block;
+  const maxW = layout.contentW - fontMm;
+  const chars = [...block.lines[maxLines - 1]];
+  while (chars.length && measure(chars.join('').trimEnd() + '…', fontMm) > maxW) chars.pop();
+  const lines = [...block.lines.slice(0, maxLines - 1), chars.join('').trimEnd() + '…'];
+  const h = lines.length * lineMm;
+  return { lines, fontMm, lineMm, y: layout.contentY, h, contentY: layout.contentY + h + gapMm, contentH: Math.max(10, layout.contentH - h - gapMm), truncated: true };
 }
 
 /** 上限（maxPages）で途中までしか入らなかったか */

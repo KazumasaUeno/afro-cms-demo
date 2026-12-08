@@ -301,11 +301,39 @@ test('説明の割り付け（純粋関数）: ラベルの下に 11pt・その�
   const L = presentPdfLayout('mobile');
   assert.equal(presentPdfDescBlock('', L, () => 1), null);
   assert.equal(presentPdfDescBlock('   ', L, () => 1), null);
-  // 極端に長い説明: 8pt まで小さくして全文を出す（省略しない）
-  const long = DIR.repeat(30);
-  const b = presentPdfDescBlock(long, L, (s, f) => mono(s) * f);
-  assert.equal(b.lines.join(''), long);
+  // 長い説明: 8pt まで小さくして全文を出す（収まるうちは省略しない）
+  const mid = DIR.repeat(20);
+  const b = presentPdfDescBlock(mid, L, (s, f) => mono(s) * f);
+  assert.equal(b.lines.join(''), mid);
+  assert.equal(b.truncated, false);
   assert.ok(b.fontMm >= PRESENT_PDF_DESC.minFontPt * PT_MM - 1e-9 && b.fontMm < PRESENT_PDF_DESC.fontPt * PT_MM);
+});
+
+test('説明の上限（純粋関数）: 8pt でも After が minAfterMm を下回る極端に長い説明は、入る行までで切って末尾を「…」（1 ページ目からはみ出さない）', () => {
+  for (const device of ['mobile', 'desktop']) {
+    const L = presentPdfLayout(device);
+    const measure = (s, f) => mono(s) * f;
+    for (const long of [DIR.repeat(60), 'あ'.repeat(5000), '応募 button を上に。'.repeat(400), `${DIR}\n`.repeat(200)]) {
+      const b = presentPdfDescBlock(long, L, measure);
+      const tag = `${device}/${long.length}`;
+      assert.equal(b.truncated, true, tag);
+      assert.ok(Math.abs(b.fontMm - PRESENT_PDF_DESC.minFontPt * PT_MM) < 1e-9, `${tag}: 8pt`);
+      assert.ok(b.lines.at(-1).endsWith('…'), `${tag}: 末尾は「…」`);
+      const noWs = (x) => x.replace(/\s+/g, '');
+      assert.ok(noWs(long).startsWith(noWs(b.lines.join('').slice(0, -1))), `${tag}: 先頭から順に（途中を飛ばさない）`);
+      for (const l of b.lines) assert.ok(measure(l, b.fontMm) <= L.contentW + 1e-9, `${tag}: 幅に収まる: ${l}`);
+      assert.equal(b.h, b.lines.length * b.lineMm, tag);
+      assert.ok(b.contentH >= PRESENT_PDF_DESC.minAfterMm - 1e-9, `${tag}: After は minAfterMm 以上`);
+      assert.ok(b.y + b.h <= b.contentY, `${tag}: 重ならない`);
+      assert.ok(Math.abs(b.contentY + b.contentH - (L.contentY + L.contentH)) < 1e-9, `${tag}: ページからはみ出さない`);
+      // 1 行増やすと minAfterMm を割る（入るだけ出している）
+      assert.ok(L.contentH - (b.lines.length + 1) * b.lineMm - PRESENT_PDF_DESC.gapMm < PRESENT_PDF_DESC.minAfterMm, `${tag}: 入る行まで出す`);
+    }
+  }
+  // ページが極端に低くても 1 行は出す
+  const tiny = presentPdfDescBlock(DIR.repeat(30), { contentW: 100, contentY: 10, contentH: 40 }, (s, f) => mono(s) * f);
+  assert.equal(tiny.lines.length, 1);
+  assert.ok(tiny.lines[0].endsWith('…'));
 });
 
 test('説明のある 1 ページ目は After が短い（splitPages の firstSlicePx）。2 ページ目から通常の高さ・覆い漏れなし', () => {

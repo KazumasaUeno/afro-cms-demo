@@ -20,7 +20,7 @@ import {
  * - WebKit（iPad の Safari）は sandbox で script を止めた文書の中の listener を呼ばず、html2canvas-pro が止まる。描く前に確かめ、
  *   呼ばれなければその案はスクリーンショットにする（listenersRunIn。sandbox を緩めて描かせることはしない）
  * - ラベル（案N p / q）と 1 ページ目の説明（brief.directions[index]）は jsPDF に日本語の書体が無いので canvas に描いて画像で置く。
- *   説明は省略せずに折り返し（presentPdfDescBlock）、その高さだけ 1 ページ目の After を下げて短くする（HTML もスクリーンショットも同じ）
+ *   説明は折り返し（presentPdfDescBlock。8pt でも収まらない極端に長い説明だけ末尾を「…」）、その高さだけ 1 ページ目の After を下げて短くする（HTML もスクリーンショットも同じ）
  * - 失敗は例外で返す（画面が「もう一度」を出す。AC18）。後片付けは必ず行う
  */
 const SCALE_MAX = 2;
