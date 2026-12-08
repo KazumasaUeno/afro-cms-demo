@@ -146,9 +146,17 @@ test('0.63.0 STC 新設（Re-review 1 条件 3）: 役割・種類の英文は�
     assert.equal(p.includes('#2A7F62'), index === 0);
     assert.equal(p.includes('similar in style to the reference sites'), index === 0);
   }
-  // 案1: d2=change・参考の色なしなら印象から
+  // 案1: 参考の色は「近い色」で、リニューアルの「他の色を足さない」は付けない（CR Minor-4）
+  const v1keep = buildStitchPrompt({ index: 0, brief: { ...BRIEF, colorPolicy: 'keep', brandColor: null }, outlineText: '', siteStyle: SS, newSite: { siteType: 'store' } });
+  assert.ok(v1keep.includes('Adjust them freely to fit this page.'));
+  assert.ok(!v1keep.includes('Do not introduce other hues'));
+  // 案1: d2=change なら印象から
   assert.ok(buildStitchPrompt({ index: 0, brief: { ...BRIEF, colorPolicy: 'change', brandColor: null }, outlineText: '', siteStyle: SS, newSite: { siteType: 'store' } }).includes('Choose a palette that fits the impression.'));
-  assert.ok(buildStitchPrompt({ index: 0, brief: { ...BRIEF, colorPolicy: 'keep', brandColor: null }, outlineText: '', siteStyle: null, newSite: { siteType: 'store' } }).includes('Choose a palette that fits the impression.'));
+  // 案1: d2=keep で参考の色が取れていない（styleFound=false）なら、画面の補足どおり落ち着いた配色（CR Minor-3）。brandColor があればそれ
+  const v1noStyle = buildStitchPrompt({ index: 0, brief: { ...BRIEF, colorPolicy: 'keep', brandColor: null }, outlineText: '', siteStyle: null, newSite: { siteType: 'store' } });
+  assert.ok(v1noStyle.includes('Use a calm, neutral palette with one accent color.'));
+  assert.ok(!v1noStyle.includes('Choose a palette that fits the impression.'));
+  assert.ok(buildStitchPrompt({ index: 0, brief: { ...BRIEF, colorPolicy: 'keep', brandColor: '#1E88E5' }, outlineText: '', siteStyle: null, newSite: { siteType: 'store' } }).includes('Primary brand color: #1E88E5.'));
   // newSite が無い・null ならリニューアルの文（上の sha256 のテストと同じ関数）
   assert.equal(buildStitchPrompt({ index: 1, brief: BRIEF, outlineText: 'x', newSite: null }), buildStitchPrompt({ index: 1, brief: BRIEF, outlineText: 'x' }));
 });

@@ -986,7 +986,7 @@ export const isPresentSiteType = (v: unknown): v is PresentSiteType => (PRESENT_
 export const PRESENT_NEW_SITE_LIMITS = { refsMin: 1, refsMax: 3, infoMin: 20, infoMax: 4000, urlMax: 2048 } as const;
 
 /** 追加情報の入力欄の下の注意書き（AC4） */
-export const PRESENT_NEW_SITE_INFO_NOTICE = '入力した内容は提案の作成のため AI（Anthropic・Google）へ送られます。個人の氏名・電話番号・メールアドレスは入れないでください';
+export const PRESENT_NEW_SITE_INFO_NOTICE = '入力した内容は提案の作成のため AI（Anthropic・Google）へ送られます。個人の氏名・電話番号・メールアドレスや社外秘の情報は入れないでください';
 
 export interface PresentNewSiteInput {
   siteType: PresentSiteType;
@@ -1035,6 +1035,9 @@ export function presentReferenceUrl(href: string): { host: string; url: string }
  *   （[DECISION backend-engineer 0.63.0] 貼り付けの \r\n とタブは拒否せずそろえる＝Excel・Word からの貼り付けで止めない）
  * - 知らないキーは拒否
  */
+/** 追加情報だけで追加で拒否する見えない文字（ゼロ幅・方向制御・行/段落区切り・BOM。0.63.0 SEC L-1。回答の CONTROL は変えない） */
+const NEW_SITE_INVISIBLE = /[\u200B-\u200F\u061C\u2028\u2029\uFEFF]/;
+
 export function validateNewSiteInput(v: unknown): ValidateNewSiteResult {
   const fail = (reason: Extract<ValidateNewSiteResult, { ok: false }>['reason']): ValidateNewSiteResult => ({ ok: false, reason });
   if (!isPlainObject(v)) return fail('shape');
@@ -1052,6 +1055,8 @@ export function validateNewSiteInput(v: unknown): ValidateNewSiteResult {
     try {
       const u = new URL(r);
       if (u.protocol !== 'http:' && u.protocol !== 'https:') return fail('url-invalid');
+      // 認証情報・ポート指定は受け付けない（取得側 parseSiteUrl でも拒否されるが、送る前に止める。0.63.0 SEC L-3）
+      if (u.username || u.password || u.port) return fail('url-invalid');
       href = u.href;
     } catch {
       return fail('url-invalid');
@@ -1061,7 +1066,7 @@ export function validateNewSiteInput(v: unknown): ValidateNewSiteResult {
     references.push(href);
   }
   const info = v.info.replace(/\r\n?/g, '\n').replace(/\t/g, ' ').trim();
-  if (CONTROL.test(info)) return fail('control-char');
+  if (CONTROL.test(info) || NEW_SITE_INVISIBLE.test(info)) return fail('control-char');
   const cps = [...info].length;
   if (cps < infoMin || cps > infoMax) return fail('info-length');
   return { ok: true, value: { siteType: v.siteType, references, info } };

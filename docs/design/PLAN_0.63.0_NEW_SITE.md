@@ -118,3 +118,13 @@ newSite?: { siteType: PresentSiteType; info: string /* redactText 後。正は�
 | SAFE ASSUMPTION | 注意書きで外部 AI 送信を告知（12-08 会議で追加情報を AI に取り込む方針は合意済み） |
 | NEED CONFIRMATION（デプロイ前） | 実 API での確認 run・本番反映の時期 |
 | 待ち | 先方の要件定義・デザイン資料 |
+
+## 10. 実装で計画から変えたこと（2026-12-08 lead-architect）
+
+- AC7: **r1 の文言も新設で変える**（「このページで一番増やしたい行動は？」→「新しいサイトで一番増やしたい行動は？」。選択肢・ID は同じ）。新設に「このページ」は無いため
+- §5 の例外: 段の名前「URL」→「サイトの入力」、削除の説明「今のページ」→「読み込んだページ」は**リニューアルでも変わる**（表示の文言だけ）
+- 新設・d2=寄せる で参考の色が取れなかったときは落ち着いた配色（画面の補足 PRESENT_D2_NO_STYLE_NOTE と一致させた）。brandColor の指定があればそれ
+- 新設の mustKeep は 12 件・Stitch では各 60 字（Re-review 条件 1。内容が薄くならないように）
+- 追加情報の検査は回答の CONTROL に加えてゼロ幅・行区切り・BOM を拒否、参考 URL は認証情報・ポート指定を拒否（SEC L-1・L-3）
+- 注意書きに「社外秘の情報」を追加（SEC M-1）。法務の論点は docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md §1.1（未判断）
+- レビュー: code Approve with comments（Minor 1〜4 は上で対応）／ security APPROVED WITH CONDITIONS（C-1 法務 §1.1 起票済み・判断待ち、C-2 エミュレータのテスト）

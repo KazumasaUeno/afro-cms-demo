@@ -47,6 +47,8 @@ test('validateNewSiteInput: info の境界（trim 後のコードポイント 19
   assert.equal(reason(base({ info: ' \n\t '.repeat(30) })), 'info-length');
   assert.equal(reason(base({ info: `${INFO}\u0007` })), 'control-char');
   assert.equal(reason(base({ info: `${INFO}‮` })), 'control-char');
+  // ゼロ幅・行区切り・BOM も拒否（SEC L-1。追加情報だけ）
+  for (const ch of ['​', '‏', '؜', ' ', ' ', '﻿']) assert.equal(reason(base({ info: `${INFO}${ch}${INFO}` })), 'control-char', ch.codePointAt(0).toString(16));
   assert.equal(reason(base({ info: 1 })), 'shape');
 });
 
@@ -56,6 +58,9 @@ test('validateNewSiteInput: references 0/1/3/4・重複（大文字のホスト�
   assert.equal(validateNewSiteInput(base({ references: ['https://a.jp/', 'https://b.jp/', 'https://c.jp/'] })).ok, true);
   assert.equal(reason(base({ references: ['https://a.jp/', 'https://b.jp/', 'https://c.jp/', 'https://d.jp/'] })), 'refs-count');
   assert.equal(reason(base({ references: ['https://EXAMPLE.jp', 'https://example.jp/'] })), 'url-duplicate');
+  // 認証情報・ポート指定は送る前に拒否（SEC L-3）
+  assert.equal(reason(base({ references: ['https://user:pw@a.jp/'] })), 'url-invalid');
+  assert.equal(reason(base({ references: ['https://a.jp:8443/'] })), 'url-invalid');
   assert.equal(reason(base({ references: ['javascript:alert(1)'] })), 'url-invalid');
   assert.equal(reason(base({ references: ['ftp://a.jp/'] })), 'url-invalid');
   assert.equal(reason(base({ references: ['data:text/html,x'] })), 'url-invalid');

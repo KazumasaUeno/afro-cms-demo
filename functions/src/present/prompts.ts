@@ -434,7 +434,8 @@ function buildNewSiteStitchPrompt(input: StitchInput, siteType: PresentSiteType)
   // 色（§4.3）: 案1 = d2=keep かつ参考の主色があれば「近い色」／案2 = brandColor か印象から／案3 = 参考の色を使わない
   let colorLine: string;
   const own = brand ? `Primary brand color: ${brand}.` : NEW_IMPRESSION_PALETTE;
-  if (role === 'resemble') colorLine = (b.colorPolicy === 'keep' ? referenceColorLine(ss) : null) ?? own;
+  // keep で参考の色が取れていない（styleFound=false）ときは、画面の補足 PRESENT_D2_NO_STYLE_NOTE どおり落ち着いた配色（brandColor があればそれを優先）
+  if (role === 'resemble') colorLine = b.colorPolicy === 'keep' ? referenceColorLine(ss) ?? (brand ? own : CALM_PALETTE) : own;
   else if (role === 'middle') colorLine = own;
   else colorLine = brand ? `Primary brand color: ${brand}. Choose the rest of the palette boldly.` : 'Choose a palette that fits the mood above.';
   const fontLine = role === 'resemble' && ss?.fontKind ? `Typeface: a ${FONT_EN[ss.fontKind]} Japanese font, similar in style to the reference sites.` : null;
