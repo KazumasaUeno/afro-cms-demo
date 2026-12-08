@@ -431,6 +431,14 @@ export function typedUrlFor(typed: { runId: string; url: string } | null, runId:
 // PDF（U7 exportPresentPdf の入力。2026-12-08: 3 案の After だけ。画像は生のバイト。U7 が先頭のバイトを確かめる）
 // ---------------------------------------------------------------------------
 
+/** PDF を作る前に待つ案: 作成できた案のうち、スクリーンショットの読み込みがまだ終わっていない（成功も失敗も記録されていない）もの */
+export function pendingShots(variants: PresentVariantDoc[], shots: Partial<Record<PresentVariantIndex, Uint8Array | null>>): PresentVariantIndex[] {
+  return variants.filter((v) => v.status === 'ready' && v.screenshot && !(v.index in shots)).map((v) => v.index);
+}
+
+/** スクリーンショットの読み込みを待つ上限（ミリ秒）。過ぎたらある分で作る */
+export const PDF_SHOT_WAIT_MS = 10_000;
+
 export function buildPdfInput(
   run: Pick<PresentRunDoc, 'targetHost' | 'createdAt'>,
   variants: PresentVariantDoc[],
@@ -512,6 +520,6 @@ export const LIVE_TEXT = {
   closingLead: '公開したあとも、AIが4か月ごとにサイトを診断して改善案をお届けします。',
   notReady: 'まだ作成中です',
   noShot: '画像を用意できませんでした',
-  /** PDF の段の説明（2026-12-08: PDF は 3 案の After だけ） */
-  pdfLead: '3案のデザイン（今のサイトの画像を入れたもの）を、画面と同じ見た目で1つのPDFにします。縦に長い案は複数のページに分けます。',
+  /** PDF の段の説明（2026-12-08: PDF は 3 案の After だけ。スクリーンショットで出している案もあるので「画面と同じ」とだけ書く） */
+  pdfLead: '3案のデザインを、画面に出ているものと同じ見た目で1つのPDFにします。縦に長い案は複数のページに分けます。',
 } as const;

@@ -1,7 +1,7 @@
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas-pro';
 import {
-  pageOverlap, pageSliceHeight, presentPdfFileName, presentPdfLayout, presentPdfPageLabel, presentPdfSources, splitPages,
+  isTruncated, neutralizeCss, pageOverlap, pageSliceHeight, presentPdfFileName, presentPdfLayout, presentPdfPageLabel, presentPdfSources, splitPages,
   type PresentPdfInput, type PresentPdfLayout, type PresentPdfSource,
 } from './presentPdfDoc';
 
@@ -26,36 +26,46 @@ const MAX_CANVAS_AREA = 12_000_000;
 /** 画面の高さ（vh を画面と同じくらいに解釈させる。iframe をページ全体の高さにすると 100vh の要素が伸びる） */
 const VIEWPORT_H = { mobile: 844, desktop: 800 } as const;
 const LOAD_TIMEOUT_MS = 15_000;
+/** PDF 全体の締め切り（超えたら AC18 の文言。描画が止まったまま待たせない） */
+const TOTAL_TIMEOUT_MS = 60_000;
 const JPEG_QUALITY = 0.88;
 
 const STRIP_SELECTOR = 'script,noscript,iframe,frame,frameset,object,embed,applet,link,base,meta[http-equiv],portal,template';
 const isDataUrl = (v: string | null) => !!v && /^\s*data:/i.test(v);
-/** CSS の url(...) のうち data: 以外と @import を消す（CSP でも止まるが、描く前に外す） */
-const CSS_URL = /url\(\s*(?!['"]?\s*data:)[^)]*\)/gi;
-const stripCssUrls = (css: string) => css.replace(/@import[^;]*;?/gi, '').replace(CSS_URL, 'none');
+/** 消す属性（on* は別に判定）。name・form は document の名前付きアクセスを上書きさせない（clobbering） */
+const STRIP_ATTRS = new Set(['srcset', 'ping', 'name', 'form', 'background', 'formaction', 'action']);
+/** href を持つと外部を読みうる要素（svg の use・feImage・image、a）。data: でも消す（image だけは data: を残す） */
+const HREF_TAGS = new Set(['use', 'feimage', 'image', 'a']);
 
-/** 描く前の掃除（DOMParser の文書は script を動かさず、画像なども読み込まない） */
+/**
+ * 描く前の掃除（DOMParser の文書は script を動かさず、画像なども読み込まない）。
+ * 注意: 描画用の iframe に allow-scripts を足すと、同一オリジンの文書で任意のコードが動く（Critical）。足さないこと
+ */
 export function rasterSafeHtml(srcdoc: string, cspMeta: string): string {
   const doc = new DOMParser().parseFromString(srcdoc, 'text/html');
   doc.querySelectorAll(STRIP_SELECTOR).forEach((el) => el.remove());
-  doc.querySelectorAll('style').forEach((el) => { el.textContent = stripCssUrls(el.textContent ?? ''); });
+  doc.querySelectorAll('style').forEach((el) => { el.textContent = neutralizeCss(el.textContent ?? ''); });
   doc.querySelectorAll('*').forEach((el) => {
+    const tag = el.localName.toLowerCase();
     for (const a of [...el.attributes]) {
       const n = a.name.toLowerCase();
-      if (n.startsWith('on') || n === 'srcset' || n === 'ping') el.removeAttribute(a.name);
-      else if (n === 'style') el.setAttribute('style', stripCssUrls(a.value));
-      else if ((n === 'src' || n === 'poster' || n === 'data' || n === 'xlink:href' || (n === 'href' && el.tagName.toLowerCase() === 'image')) && !isDataUrl(a.value)) el.removeAttribute(a.name);
+      if (n.startsWith('on') || STRIP_ATTRS.has(n)) el.removeAttribute(a.name);
+      else if (n === 'style') el.setAttribute('style', neutralizeCss(a.value));
+      else if ((n === 'href' || n === 'xlink:href') && HREF_TAGS.has(tag) && !(tag === 'image' && isDataUrl(a.value))) el.removeAttribute(a.name);
+      else if ((n === 'src' || n === 'poster' || n === 'data' || n === 'xlink:href') && !isDataUrl(a.value)) el.removeAttribute(a.name);
     }
   });
   doc.head.insertAdjacentHTML('afterbegin', cspMeta);
   return `<!DOCTYPE html>${doc.documentElement.outerHTML}`;
 }
 
-function waitLoad(frame: HTMLIFrameElement): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const t = window.setTimeout(() => reject(new Error('present pdf: frame load timeout')), LOAD_TIMEOUT_MS);
+function waitLoad(frame: HTMLIFrameElement): { done: Promise<void>; cancel: () => void } {
+  let t = 0;
+  const done = new Promise<void>((resolve, reject) => {
+    t = window.setTimeout(() => reject(new Error('present pdf: frame load timeout')), LOAD_TIMEOUT_MS);
     frame.addEventListener('load', () => { window.clearTimeout(t); resolve(); }, { once: true });
   });
+  return { done, cancel: () => window.clearTimeout(t) };
 }
 
 /** srcdoc の先頭にある CSP の meta（frameSrcDoc が入れたもの）を取り出す */
@@ -84,12 +94,15 @@ async function rasterHtml(srcdoc: string, layout: PresentPdfLayout, device: Pres
   const vh = VIEWPORT_H[device];
   Object.assign(frame.style, { position: 'fixed', left: '-30000px', top: '0', width: `${w}px`, height: `${vh}px`, border: '0', pointerEvents: 'none' });
   const loaded = waitLoad(frame);
-  frame.srcdoc = rasterSafeHtml(srcdoc, cspMetaOf(srcdoc));
-  document.body.appendChild(frame);
   try {
-    await loaded;
+    frame.srcdoc = rasterSafeHtml(srcdoc, cspMetaOf(srcdoc));
+    document.body.appendChild(frame);
+    await loaded.done;
     const doc = frame.contentDocument;
-    if (!doc || !doc.documentElement) throw new Error('present pdf: frame not readable');
+    const win = frame.contentWindow;
+    if (!doc || !doc.documentElement || !win) throw new Error('present pdf: frame not readable');
+    // 名前付きアクセスで document の性質が差し替えられていない（clobbering）ことを確かめてから描く
+    if (doc.defaultView !== win || !(doc.images instanceof (win as unknown as typeof globalThis).HTMLCollection)) throw new Error('present pdf: frame document tampered');
     await Promise.all([...doc.images].map((img) => img.decode().catch(() => undefined)));
     await doc.fonts?.ready;
     const heightPx = Math.max(1, Math.ceil(Math.max(doc.documentElement.scrollHeight, doc.body?.scrollHeight ?? 0)));
@@ -123,6 +136,7 @@ async function rasterHtml(srcdoc: string, layout: PresentPdfLayout, device: Pres
       },
     };
   } catch (e) {
+    loaded.cancel();
     frame.remove();
     throw e;
   }
@@ -170,34 +184,75 @@ function labelImage(text: string, widthMm: number, heightMm: number): string {
   return c.toDataURL('image/png');
 }
 
-async function rasterOf(source: PresentPdfSource, layout: PresentPdfLayout, device: PresentPdfInput['device']): Promise<Raster> {
-  return source.kind === 'html' ? rasterHtml(source.srcdoc, layout, device) : rasterImage(source.dataUrl);
+/** 1 案のページ（JPEG の data URL と高さ mm）。先に全部作ってから PDF に入れる（途中で失敗した案を半端に入れない） */
+async function variantPages(source: PresentPdfSource, layout: PresentPdfLayout, device: PresentPdfInput['device'], check: () => void) {
+  const r = source.kind === 'html' ? await rasterHtml(source.srcdoc, layout, device) : await rasterImage(source.dataUrl);
+  try {
+    const pages = splitPages(r.heightPx, pageSliceHeight(layout, r.widthPx), pageOverlap(layout, r.widthPx));
+    const truncated = isTruncated(r.heightPx, pages);
+    const out: { jpeg: string; hMm: number; label: string }[] = [];
+    for (const [n, pg] of pages.entries()) {
+      check();
+      const canvas = await r.slice(pg.y, pg.h);
+      out.push({
+        jpeg: canvas.toDataURL('image/jpeg', JPEG_QUALITY),
+        hMm: (pg.h / r.widthPx) * layout.contentW,
+        label: presentPdfPageLabel(source.index, n + 1, pages.length, truncated),
+      });
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+    return out;
+  } finally {
+    r.dispose();
+  }
 }
 
+/**
+ * 案ごとに描く。HTML が描けなければその案のスクリーンショット、それも無ければ飛ばす。1 ページも無ければ失敗（AC18）。
+ * 全体は TOTAL_TIMEOUT_MS まで（超えたら失敗。途中の案は check() で止める）
+ */
 export async function renderPresentPdf(input: PresentPdfInput): Promise<void> {
   const sources = presentPdfSources(input);
   if (!sources.length) throw new Error('present pdf: no variants');
-  await document.fonts?.ready;
-  const layout = presentPdfLayout(input.device);
-  const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: layout.orientation, compress: true });
-  let first = true;
-  for (const source of sources) {
-    const r = await rasterOf(source, layout, input.device);
-    try {
-      const pages = splitPages(r.heightPx, pageSliceHeight(layout, r.widthPx), pageOverlap(layout, r.widthPx));
-      for (const [n, pg] of pages.entries()) {
-        if (!first) pdf.addPage('a4', layout.orientation);
-        first = false;
-        const canvas = await r.slice(pg.y, pg.h);
-        const hMm = (pg.h / r.widthPx) * layout.contentW;
-        pdf.addImage(canvas.toDataURL('image/jpeg', JPEG_QUALITY), 'JPEG', layout.contentX, layout.contentY, layout.contentW, hMm);
-        canvas.width = 0;
-        canvas.height = 0;
-        pdf.addImage(labelImage(presentPdfPageLabel(source.index, n + 1, pages.length), layout.contentW, layout.labelH), 'PNG', layout.contentX, layout.labelY, layout.contentW, layout.labelH);
+  let timedOut = false;
+  let timer = 0;
+  const check = () => { if (timedOut) throw new Error('present pdf: timeout'); };
+  const deadline = new Promise<never>((_, reject) => {
+    timer = window.setTimeout(() => { timedOut = true; reject(new Error('present pdf: timeout')); }, TOTAL_TIMEOUT_MS);
+  });
+  const work = async () => {
+    await document.fonts?.ready;
+    const layout = presentPdfLayout(input.device);
+    const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: layout.orientation, compress: true });
+    let count = 0;
+    for (const source of sources) {
+      check();
+      let pages: Awaited<ReturnType<typeof variantPages>> = [];
+      try {
+        pages = await variantPages(source, layout, input.device, check);
+      } catch (e) {
+        if (timedOut) throw e;
+        const shot = source.kind === 'html' ? source.fallbackDataUrl : null;
+        if (shot) pages = await variantPages({ index: source.index, kind: 'image', dataUrl: shot }, layout, input.device, check).catch(() => []);
       }
-    } finally {
-      r.dispose();
+      for (const pg of pages) {
+        check();
+        if (count > 0) pdf.addPage('a4', layout.orientation);
+        count += 1;
+        pdf.addImage(pg.jpeg, 'JPEG', layout.contentX, layout.contentY, layout.contentW, pg.hMm);
+        pdf.addImage(labelImage(pg.label, layout.contentW, layout.labelH), 'PNG', layout.contentX, layout.labelY, layout.contentW, layout.labelH);
+      }
     }
+    if (count === 0) throw new Error('present pdf: no pages');
+    check();
+    pdf.save(presentPdfFileName(input));
+  };
+  try {
+    const running = work();
+    running.catch(() => undefined); // 締め切りが先に来たときの後続の失敗は捨てる
+    await Promise.race([running, deadline]);
+  } finally {
+    window.clearTimeout(timer);
   }
-  pdf.save(presentPdfFileName(input));
 }

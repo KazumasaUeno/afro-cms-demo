@@ -8,11 +8,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  presentPdfSources, presentPdfLayout, pageSliceHeight, pageOverlap, splitPages, presentPdfPageLabel, imageDataUrl, bytesToBase64, presentPdfFileName,
+  presentPdfSources, presentPdfLayout, pageSliceHeight, pageOverlap, splitPages, presentPdfPageLabel, isTruncated, neutralizeCss, imageDataUrl, bytesToBase64, presentPdfFileName,
   PRESENT_PDF_ERROR_MESSAGE, PRESENT_PDF_MAX_PAGES_PER_VARIANT, PRESENT_PDF_OVERLAP_PX, PDF_DESKTOP_WIDTH,
 } from '../../src/features/present/live/pdf/presentPdfDoc.ts';
 import { afterSrcDoc, shownAfterView, AFTER_MOBILE_WIDTH } from '../../src/features/present/live/afterImages.ts';
-import { frameSrcDoc, buildPdfInput } from '../../src/features/present/live/presentLiveModel.ts';
+import { frameSrcDoc, buildPdfInput, pendingShots, PDF_SHOT_WAIT_MS, LIVE_TEXT } from '../../src/features/present/live/presentLiveModel.ts';
 import { PRESENT_AFTER_CSP, PRESENT_SIZE_LIMITS } from '../../src/shared/ai/presentContract.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -129,9 +129,52 @@ test('AC3 ページの分け方（純粋関数）: 縮めずに切る・最後�
   assert.equal(pageOverlap(presentPdfLayout('mobile'), 780), PRESENT_PDF_OVERLAP_PX * 2);
 });
 
-test('ラベルは「案N　p / q」', () => {
+test('ラベルは「案N　p / q」。上限で切った案は最後のページに「（以降省略）」（C-1）', () => {
   assert.equal(presentPdfPageLabel(0, 1, 3), '案1　1 / 3');
   assert.equal(presentPdfPageLabel(2, 4, 4), '案3　4 / 4');
+  const pages = splitPages(1e6, 1000);
+  assert.equal(isTruncated(1e6, pages), true);
+  assert.equal(isTruncated(2500, splitPages(2500, 1000)), false);
+  assert.equal(isTruncated(2000, splitPages(2000, 1000, 32)), false);
+  assert.equal(isTruncated(10, []), false);
+  assert.equal(presentPdfPageLabel(0, 20, 20, true), '案1　20 / 20（以降省略）');
+  assert.equal(presentPdfPageLabel(0, 19, 20, true), '案1　19 / 20');
+});
+
+test('C-3: HTML の案にもその案のスクリーンショットを添える（描けなければそれを使う）。無ければ null', () => {
+  const v = input().variants;
+  const [a, b] = presentPdfSources(input({ variants: [v[0], { ...v[1], screenshot: null }] }));
+  assert.equal(a.fallbackDataUrl, `data:image/png;base64,${Buffer.from(PNG).toString('base64')}`);
+  assert.equal(b.fallbackDataUrl, null);
+  const render = read('src/features/present/live/pdf/presentPdfRender.ts');
+  assert.match(render, /source\.fallbackDataUrl/);
+  assert.match(render, /if \(count === 0\) throw/, '1 ページも無いときだけ失敗');
+  assert.match(render, /TOTAL_TIMEOUT_MS = 60_000/, 'S-4 全体の締め切り');
+});
+
+test('C-2: 読み込み中のスクリーンショットは待つ（上限つき）。失敗（null）・スクリーンショットなし・未完成の案は待たない', () => {
+  const shot = { mime: 'image/png', bytes: 1, chunks: 1 };
+  const vs = [{ index: 0, status: 'ready', screenshot: shot }, { index: 1, status: 'ready', screenshot: shot }, { index: 2, status: 'ready', screenshot: null }, { index: 1, status: 'failed', screenshot: shot }];
+  assert.deepEqual(pendingShots(vs.slice(0, 3), {}), [0, 1]);
+  assert.deepEqual(pendingShots(vs.slice(0, 3), { 0: PNG, 1: null }), []);
+  assert.deepEqual(pendingShots([vs[3]], {}), []);
+  assert.ok(PDF_SHOT_WAIT_MS > 0 && PDF_SHOT_WAIT_MS <= 15000);
+  assert.match(read('src/features/present/live/LivePresentPage.tsx'), /pendingShots\(latest\.current\.variants, latest\.current\.shots\)\.length && Date\.now\(\) < until/);
+});
+
+test('C-4: PDF の段の説明はスクリーンショットの案にも当てはまる（「今のサイトの画像」と言い切らない）', () => {
+  assert.match(LIVE_TEXT.pdfLead, /画面に出ているものと同じ見た目/);
+  assert.doesNotMatch(LIVE_TEXT.pdfLead, /今のサイトの画像/);
+});
+
+test('S-2: CSS の外部参照はエスケープ・image-set・@import も無効にする。data: と危なくない CSS はそのまま', () => {
+  const ok = '.a{color:red;background:url(data:image/png;base64,AAAA)}';
+  assert.equal(neutralizeCss(ok), ok);
+  for (const bad of ['.a{background:url(https://x.example/a.png)}', '.a{background:\\75rl(https://x.example/a.png)}', '.a{background:\\75 rl(/a.png)}', '@\\69mport "https://x.example/a.css";',
+    '@import url(/a.css);', '.a{background-image:image-set("https://x.example/a.png" 1x)}', '.a{background:-webkit-image-set(url(//x.example/a.png) 1x)}', ".a{background:URL( 'https://x.example/a' )}"]) {
+    const out = neutralizeCss(bad);
+    assert.doesNotMatch(out, /(^|[^-])url\(\s*(?!['"]?\s*data:)|(^|[^-])image-set\(|@import/i, `${bad} -> ${out}`);
+  }
 });
 
 test('ファイル名は OS で使えない文字を _ に、URL なしは「URLなし」', () => {
@@ -149,7 +192,7 @@ test('buildPdfInput: 画面の After と同じ材料（afterPartsOf）・ready �
   assert.equal(input2.beforeHtml, BEFORE);
   assert.equal(input2.beforeImages, IMAGES);
   const page = read('src/features/present/live/LivePresentPage.tsx');
-  assert.match(page, /buildPdfInput\(run, variants, shots, afterPartsOf\(run, beforeHtml\)\)/, '画面の After と同じ afterPartsOf');
+  assert.match(page, /buildPdfInput\(run, cur\.variants, cur\.shots, afterPartsOf\(run, beforeHtml\)\)/, '画面の After と同じ afterPartsOf');
 });
 
 test('AC4 描画: script を動かさない（sandbox は allow-same-origin だけ）・CSP の meta を残す・data: 以外の画像は消す・外部へ読みに行かない', () => {
@@ -164,6 +207,11 @@ test('AC4 描画: script を動かさない（sandbox は allow-same-origin だ�
   assert.match(render, /frame\.remove\(\)/, '後片付け');
   assert.match(render, /if \(!sources\.length\) throw/, '0 案は例外（画面が AC18 の文言）');
   assert.doesNotMatch(render, /innerHTML/, 'アプリの DOM に After の HTML を入れない');
+  assert.match(render, /allow-scripts を足すと.*Critical/, 'allow-scripts を足さない注意書き');
+  assert.match(render, /'name', 'form', 'background'/, 'S-1/S-3: name・form・background を消す');
+  assert.match(render, /HREF_TAGS = new Set\(\['use', 'feimage', 'image', 'a'\]\)/);
+  assert.match(render, /doc\.defaultView !== win \|\| !\(doc\.images instanceof/, 'S-1: clobbering の確認');
+  assert.match(render, /loaded\.cancel\(\)/, '早く失敗しても読み込みの時計を止める');
 });
 
 test('入口 index.ts は jspdf / html2canvas-pro を静的に読まず、連打は同じ処理を待つ', () => {

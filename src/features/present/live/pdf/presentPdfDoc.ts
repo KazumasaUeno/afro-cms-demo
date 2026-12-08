@@ -40,7 +40,8 @@ export interface PresentPdfInput {
 
 /** PDF の 1 案の元（画面の After と同じ HTML か、スクリーンショット） */
 export type PresentPdfSource =
-  | { index: PresentVariantIndex; kind: 'html'; srcdoc: string }
+  /** fallbackDataUrl: HTML を描けなかったときに使うその案のスクリーンショット（無ければ飛ばす） */
+  | { index: PresentVariantIndex; kind: 'html'; srcdoc: string; fallbackDataUrl: string | null }
   | { index: PresentVariantIndex; kind: 'image'; dataUrl: string };
 
 /** PDF が作れなかったときの文言（AC18。画面は「もう一度」と並べる） */
@@ -74,12 +75,9 @@ export function presentPdfSources(input: PresentPdfInput): PresentPdfSource[] {
     const v = input.variants.find((x) => x.index === i);
     if (!v || !v.ok) continue;
     const view = shownAfterView(afterSrcDoc(v.afterHtml, input.beforeHtml, input.beforeImages));
-    if (view) {
-      out.push({ index: i, kind: 'html', srcdoc: frameSrcDoc(view.html, 'after') });
-      continue;
-    }
     const dataUrl = imageDataUrl(v.screenshot);
-    if (dataUrl) out.push({ index: i, kind: 'image', dataUrl });
+    if (view) out.push({ index: i, kind: 'html', srcdoc: frameSrcDoc(view.html, 'after'), fallbackDataUrl: dataUrl });
+    else if (dataUrl) out.push({ index: i, kind: 'image', dataUrl });
   }
   return out;
 }
@@ -139,9 +137,33 @@ export function splitPages(totalPx: number, slicePx: number, overlapPx = 0, maxP
   return out;
 }
 
-/** 各ページの小さなラベル（例: 「案1　2 / 5」） */
-export function presentPdfPageLabel(index: PresentVariantIndex, page: number, pages: number): string {
-  return `案${index + 1}　${page} / ${pages}`;
+/** 上限（maxPages）で途中までしか入らなかったか */
+export function isTruncated(totalPx: number, pages: readonly { y: number; h: number }[]): boolean {
+  const last = pages[pages.length - 1];
+  return !!last && last.y + last.h < Math.floor(totalPx);
+}
+
+/** 各ページの小さなラベル（例: 「案1　2 / 5」）。上限で切った案は最後のページに「（以降省略）」 */
+export function presentPdfPageLabel(index: PresentVariantIndex, page: number, pages: number, truncated = false): string {
+  return `案${index + 1}　${page} / ${pages}${truncated && page === pages ? '（以降省略）' : ''}`;
+}
+
+/** CSS のエスケープ（\75rl( 等）をほどく。危ないものを見つけるためだけに使う */
+const unescapeCss = (css: string) =>
+  css.replace(/\\([0-9a-f]{1,6})\s?/gi, (_, h: string) => String.fromCodePoint(Math.min(parseInt(h, 16), 0x10ffff) || 0xfffd)).replace(/\\(.)/g, '$1');
+/** data: 以外の url( ／ image-set( ／ @import（エスケープをほどいた後で判定） */
+const CSS_RISK = /url\(\s*(?!['"]?\s*data:)|image-set\(|@import/i;
+/**
+ * CSS の外部参照を無効にする（CSP でも止まるが、描く前に外す二重の守り）。危ないものが無ければそのまま。
+ * あればエスケープをほどいた文字列で url( / image-set( を未知の関数名に変えて宣言ごと無効にし、@import も無効にする
+ */
+export function neutralizeCss(css: string): string {
+  const plain = unescapeCss(css);
+  if (!CSS_RISK.test(plain)) return css;
+  return plain
+    .replace(/@import/gi, '@blocked-import')
+    .replace(/(?:-webkit-)?image-set\(/gi, 'blocked-image-set(')
+    .replace(/url\(\s*(?!['"]?\s*data:)/gi, 'blocked-url(');
 }
 
 /** ファイル名（ライブ提案_ホスト_yyyy-mm-dd.pdf。OS で使えない文字は _） */

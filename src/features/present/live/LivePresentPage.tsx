@@ -11,7 +11,7 @@ import { presentErrorMessage, sniffImageMime, type PresentAnswers, type PresentE
 import { exportPresentPdf, PRESENT_PDF_ERROR_MESSAGE } from './pdf';
 import type { PresentLivePort, PresentRunView } from './presentPort';
 import {
-  LIVE_STEP_LABEL, buildPdfInput, canCall, canGenerate, checkUrlInput, autoChooseTarget, hearingReady, imageBlob, initialLiveState,
+  LIVE_STEP_LABEL, PDF_SHOT_WAIT_MS, buildPdfInput, pendingShots, canCall, canGenerate, checkUrlInput, autoChooseTarget, hearingReady, imageBlob, initialLiveState,
   liveReducer, newRequestId, presentErrorFrom, progressRows, recentRuns, retryFailuresFrom, retryTargetFor, STALL_TICK_MS, stalledTarget, summarizeVariants, typedUrlFor,
 } from './presentLiveModel';
 import { BeforeAfterStep, ClosingStep, ErrorBanner, GeneratingStep, HearingStep, IntroStep, OfflineBanner, PdfStep, UrlStep, afterPartsOf } from './LiveSteps';
@@ -200,12 +200,20 @@ export default function LivePresentPage() {
     const runId = s.runId;
     void act(() => port.remove({ runId })).then((r) => { if (r) dispatch({ type: 'deleted' }); });
   };
+  // PDF を押した時点でまだ読み込み中のスクリーンショットを待つため、最新の値を ref で読む（C-2）
+  const latest = useRef({ variants, shots });
+  latest.current = { variants, shots };
   const pdf = () => {
     if (!run || pdfBusy) return;
     setPdfBusy(true);
     setPdfError(false);
+    const until = Date.now() + PDF_SHOT_WAIT_MS;
+    const ready = async () => {
+      while (pendingShots(latest.current.variants, latest.current.shots).length && Date.now() < until) await new Promise((r) => window.setTimeout(r, 200));
+      return latest.current;
+    };
     // 2026-12-08: PDF は 3 案の After だけ（画面と同じ材料で組み立てる）
-    exportPresentPdf(buildPdfInput(run, variants, shots, afterPartsOf(run, beforeHtml))).then(
+    ready().then((cur) => exportPresentPdf(buildPdfInput(run, cur.variants, cur.shots, afterPartsOf(run, beforeHtml)))).then(
       () => { setPdfBusy(false); dispatch({ type: 'pdfDone' }); },
       () => { setPdfBusy(false); setPdfError(true); },
     );
@@ -268,7 +276,7 @@ export default function LivePresentPage() {
         {s.step === 'url' && <UrlStep busy={s.busy} disabled={!callable || !port} error={error} onSubmit={(u) => start(u)} />}
         {s.step === 'hearing' && run && (
           <HearingStep
-            run={run} beforeHtml={beforeHtml} pageUrl={pageUrl} answers={answers} onChange={setAnswers} busy={s.busy} error={stageError(['analyze'])}
+            run={run} beforeHtml={beforeHtml} pageUrl={pageUrl} answers={answers} onChange={setAnswers} busy={s.busy} error={stageError([])}
             canSubmit={generatable && !!hearingReady(answers)} onSubmit={submit}
           />
         )}
