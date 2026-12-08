@@ -319,6 +319,18 @@ export function ProjectDetailView({ p, state, routes, owner, devNames, allProjec
                         </Stack>
                       )}
                     </Stack>
+                    {/* この段階の作業（2026-12-08 会議: 納品・検品・リリース・運用・改善まで、これからの段階も含めて全体を見せる） */}
+                    <Box component="section" aria-label={`${sel.label}の作業`} sx={{ mt: 2 }}>
+                      <Typography variant="caption" component="h4" sx={{ display: 'block', fontWeight: 650, color: tokens.color.muted, mb: 0.75 }}>この段階の作業</Typography>
+                      <Box component="ul" sx={{ m: 0, p: 0, listStyle: 'none', display: 'grid', gridTemplateColumns: { xs: 'minmax(0,1fr)', sm: 'repeat(2, minmax(0,1fr))' }, gap: 0.75 }}>
+                        {sel.tasks.map((t) => (
+                          <Stack key={t} component="li" direction="row" spacing={1} alignItems="flex-start" sx={{ minWidth: 0 }}>
+                            <Box component="span" aria-hidden sx={{ mt: '7px', width: 6, height: 6, borderRadius: '50%', flexShrink: 0, bgcolor: selDone ? tokens.color.success : selActive ? tokens.color.primary : tokens.color.border }} />
+                            <Typography variant="body2" sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>{t}</Typography>
+                          </Stack>
+                        ))}
+                      </Box>
+                    </Box>
                     {!selFuture && (
                       <Box sx={{ mt: 2.5, display: 'grid', gridTemplateColumns: { xs: 'minmax(0,1fr)', sm: 'repeat(3, minmax(0,1fr))' }, gap: 1.25 }}>
                         {facts[sel.id]}
