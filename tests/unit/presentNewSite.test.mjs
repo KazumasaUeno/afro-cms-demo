@@ -102,7 +102,7 @@ test('presentRunKind: new 以外は renewal（無い・知らない値・null）
   assert.equal(presentRunKind(undefined), 'renewal');
 });
 
-test('presentQuestionsFor: renewal は同じ参照・new は r2 と d2 の文言と選択肢だけ違う（ID・順番・数は同じ）', () => {
+test('presentQuestionsFor: renewal は同じ参照・new は r1 の文言・r2 と d2 の文言と選択肢だけ違う（ID・順番・数は同じ）', () => {
   assert.equal(presentQuestionsFor('renewal'), PRESENT_QUESTIONS);
   const nq = presentQuestionsFor('new');
   assert.notEqual(nq, PRESENT_QUESTIONS);
@@ -113,8 +113,12 @@ test('presentQuestionsFor: renewal は同じ参照・new は r2 と d2 の文言
     assert.equal(q.group, r.group);
     assert.equal(q.maxSelect, r.maxSelect);
     assert.equal(q.required, r.required);
-    if (q.id !== 'r2-pain' && q.id !== 'd2-color') assert.equal(q, r, q.id);
+    if (q.id !== 'r1-action' && q.id !== 'r2-pain' && q.id !== 'd2-color') assert.equal(q, r, q.id);
   }
+  // r1 は文言だけ（「このページ」→「新しいサイト」）。選択肢は同じ
+  const r1 = nq.find((q) => q.id === 'r1-action');
+  assert.equal(r1.text, '新しいサイトで一番増やしたい行動は？');
+  assert.deepEqual(r1.options, PRESENT_QUESTIONS.find((q) => q.id === 'r1-action').options);
   const r2 = nq.find((q) => q.id === 'r2-pain');
   assert.deepEqual(r2.options.map((o) => o.id), ['awareness', 'more-actions', 'trust', 'mobile', 'other']);
   assert.deepEqual(r2.options.map((o) => o.label), ['知ってもらいたい', '応募・問い合わせを増やしたい', '信頼を伝えたい', 'スマホで見やすく', 'その他']);

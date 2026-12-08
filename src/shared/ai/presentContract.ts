@@ -381,6 +381,11 @@ export const presentRunKind = (run: object | null | undefined): PresentRunKind =
  * （[DECISION backend-engineer 0.63.0] r2 の問いの文・r2 の freeTextHint は仮置き。文言は product-manager が直してよい。id と構造は変えない）
  */
 const NEW_SITE_QUESTION_PATCH: Readonly<Record<string, Pick<PresentQuestion, 'text' | 'options' | 'freeTextHint'>>> = {
+  'r1-action': {
+    text: '新しいサイトで一番増やしたい行動は？',
+    options: [opt('apply', '応募'), opt('contact', '問い合わせ'), opt('reserve', '予約'), opt('brochure', '資料請求'), opt('other', 'その他')],
+    freeTextHint: '補足があれば',
+  },
   'r2-pain': {
     text: '新しいサイトで実現したいことは？',
     options: [opt('awareness', '知ってもらいたい'), opt('more-actions', '応募・問い合わせを増やしたい'), opt('trust', '信頼を伝えたい'), opt('mobile', 'スマホで見やすく'), opt('other', 'その他')],
