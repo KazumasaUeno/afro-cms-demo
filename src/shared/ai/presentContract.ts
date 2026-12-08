@@ -561,6 +561,11 @@ export interface PresentRunDoc {
    * info は redactText 後の追加情報（正はここだけ。outline には入れない）
    */
   newSite?: PresentNewSiteDoc | null;
+  /**
+   * 1208 U4: ヒアリングで担当者が選んだ主の色とスタイルの補足（submit の design。styleNote は redactText 済み）。
+   * 無い＝design なしで送った run・それより前の run（読む側は必ず isPresentDesignPickDoc を通す）。retry('variants') もこれを使う
+   */
+  designPick?: PresentDesignPickDoc | null;
 }
 
 export interface PresentVariantDoc {
@@ -1091,9 +1096,79 @@ export interface StartPresentRunOutput {
   created: boolean;
 }
 
+/**
+ * 1208 U4: ヒアリング d2 の「主の色」と「スタイルの補足」（担当者がその場で選ぶ。無い＝今まで通り）。
+ * primaryColor: 大文字の #RRGGBB か null（「指定なし」）。styleNote: 案1 だけに使う見た目の好み（≤80 字・1 行）
+ */
+export interface PresentDesignPick {
+  primaryColor: string | null;
+  styleNote?: string;
+}
+/** run に保存する形（styleNote は redactText 済み。無ければ null。書くのは functions だけ） */
+export interface PresentDesignPickDoc {
+  primaryColor: string | null;
+  styleNote: string | null;
+}
+export const PRESENT_DESIGN_LIMITS = { styleNoteMax: 80 } as const;
+
+export type ValidatePresentDesignResult =
+  | { ok: true; value: PresentDesignPick }
+  | { ok: false; reason: 'shape' | 'unknown-key' | 'color' | 'note-type' | 'note-too-long' | 'control-char' };
+
+/**
+ * 1208 U4（SE LOW-1）: 見えない・書式の文字（\p{Cc} 制御・\p{Cf} 書式＝U+00AD・U+180E・U+200B-200F・U+2060-2064・bidi・U+FEFF など、
+ * 異体字セレクタ FE00-FE0F と E0100-E01EF、TAG 文字 U+E0000-E007F の全域、行・段落の区切り U+2028/2029）。
+ * TAG 文字は見えないまま ASCII の指示を運べる（smuggling）ので、補足では拒否し、指示文へ入れる直前（functions cleanText）では消す
+ */
+export const PRESENT_INVISIBLE_CHAR_RE = /[\p{Cc}\p{Cf}\uFE00-\uFE0F\u2028\u2029\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/u;
+/** 上と同じ文字から、タブ・改行（\t \n \r）を除いたもの（g。消す用。改行の扱いは呼ぶ側の空白の正規化に任せる） */
+export const PRESENT_INVISIBLE_CHAR_STRIP_RE = /(?![\t\n\r])[\p{Cc}\p{Cf}\uFE00-\uFE0F\u2028\u2029\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/gu;
+
+/**
+ * design の検査（画面と callable が同じ関数を使う）。色は toUpperCase してから /^#[0-9A-F]{6}$/。
+ * 補足は改行・制御文字・見えない文字（PRESENT_INVISIBLE_CHAR_RE）を拒否 → NFKC → もう一度拒否 → trim → ≤80 字。空なら styleNote を持たない。
+ * 返す styleNote は NFKC 済み（長さの検査は NFKC の後。「㈱」のように NFKC で伸びる文字があるため）
+ */
+export function validatePresentDesign(v: unknown): ValidatePresentDesignResult {
+  if (!isPlainObject(v)) return { ok: false, reason: 'shape' };
+  if (Object.keys(v).some((k) => k !== 'primaryColor' && k !== 'styleNote') || !('primaryColor' in v)) return { ok: false, reason: 'unknown-key' };
+  let primaryColor: string | null = null;
+  if (v.primaryColor !== null) {
+    if (typeof v.primaryColor !== 'string') return { ok: false, reason: 'color' };
+    const up = v.primaryColor.toUpperCase();
+    if (!PRESENT_SITE_STYLE_HEX_RE.test(up)) return { ok: false, reason: 'color' };
+    primaryColor = up;
+  }
+  if (v.styleNote === undefined) return { ok: true, value: { primaryColor } };
+  if (typeof v.styleNote !== 'string') return { ok: false, reason: 'note-type' };
+  const bad = (t: string) => CONTROL.test(t) || /\n/.test(t) || NEW_SITE_INVISIBLE.test(t) || PRESENT_INVISIBLE_CHAR_RE.test(t);
+  if (bad(v.styleNote)) return { ok: false, reason: 'control-char' };
+  const normalized = v.styleNote.normalize('NFKC');
+  if (bad(normalized)) return { ok: false, reason: 'control-char' };
+  const note = normalized.trim();
+  if (note.length > PRESENT_DESIGN_LIMITS.styleNoteMax) return { ok: false, reason: 'note-too-long' };
+  return { ok: true, value: note ? { primaryColor, styleNote: note } : { primaryColor } };
+}
+
+/**
+ * 保存済みの designPick の検査（形が違えば使わない＝今まで通りの指示文）。
+ * styleNote の上限が ≤80 ではなく ≤160 なのは、保存値が redactText の後で、伏せ字への置き換えで 80 字を超えうるため
+ * （超えた run を「形が違う」として捨てない）。指示文へ入れるときは functions の cleanText が 80 字で切る（prompts.ts styleNoteJson）
+ */
+export function isPresentDesignPickDoc(v: unknown): v is PresentDesignPickDoc {
+  if (!isPlainObject(v)) return false;
+  const keys = Object.keys(v);
+  if (keys.length !== 2 || !('primaryColor' in v) || !('styleNote' in v)) return false;
+  const colorOk = v.primaryColor === null || (typeof v.primaryColor === 'string' && PRESENT_SITE_STYLE_HEX_RE.test(v.primaryColor));
+  const noteOk = v.styleNote === null || (typeof v.styleNote === 'string' && v.styleNote.length <= PRESENT_DESIGN_LIMITS.styleNoteMax * 2);
+  return colorOk && noteOk;
+}
+
 export interface SubmitPresentHearingInput {
   runId: string;
   answers: PresentAnswers;
+  /** 1208 U4: 無い＝今まで通り（designPick を書かない）。知らない 0.63 以前のサーバーは bad-request にするので functions を先にデプロイする */
+  design?: PresentDesignPick;
 }
 export interface SubmitPresentHearingOutput {
   runId: string;

@@ -22,6 +22,7 @@ import {
   type PresentOutline,
 } from '../ai/shared/presentContract';
 import { numbersIn, toHalfDigits } from '../ai/shared/numbersIn';
+import { presentAnswerHex } from '../ai/shared/presentPalette';
 import type { ClaudeAdapter, ClaudeResult, PresentArtInput, PresentNewSiteBriefInput } from './ports';
 import {
   ART_SYSTEM,
@@ -121,7 +122,6 @@ const isStrArr = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) 
 const oneOf = <T extends string>(v: unknown, xs: readonly T[]): v is T => typeof v === 'string' && (xs as readonly string[]).includes(v);
 const cleanList = (xs: string[], n: number, max: number) => xs.map((x) => cleanText(x, max)).filter(Boolean).slice(0, n);
 
-const HEX_RE = /#[0-9A-Fa-f]{6}\b/;
 const choiceOf = (answers: PresentAnswers, qid: string): string | undefined => answers[qid]?.choices[0];
 
 /**
@@ -146,7 +146,8 @@ export function validateBrief(raw: unknown, answers: PresentAnswers, kind: 'rene
 
   const colorAns = choiceOf(answers, 'd2-color');
   const colorPolicy = colorAns === 'keep' || colorAns === 'change' ? colorAns : r.colorPolicy;
-  const ansHex = HEX_RE.exec(answers['d2-color']?.text ?? '')?.[0] ?? null;
+  // 画面の配色の見本（presentLiveModel designPreviewOf）と同じ規則（presentAnswerHex。大文字）
+  const ansHex = presentAnswerHex(answers['d2-color']?.text);
   const aiHex = typeof r.brandColor === 'string' && /^#[0-9A-Fa-f]{6}$/.test(r.brandColor) ? r.brandColor : null;
   const brandColor = ansHex ? ansHex.toUpperCase() : colorPolicy === 'change' && aiHex ? aiHex.toUpperCase() : null;
 

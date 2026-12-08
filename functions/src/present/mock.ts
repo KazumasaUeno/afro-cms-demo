@@ -9,6 +9,7 @@ import { parseSiteUrl } from '../ai/site/url';
 import { PRESENT_ART_LIMITS, PRESENT_SITE_TYPE_LABELS, PRESENT_TEXT_LIMITS, type PresentAnswers, type PresentBrief, type PresentSiteStyle, type PresentVariantIndex } from '../ai/shared/presentContract';
 import { MOCK_ART_VARIANTS, MOCK_BEFORE_HTML, MOCK_BRIEF_BASE, MOCK_CHECK, MOCK_OUTLINE, MOCK_TONES, mockVariantHtml, mockVisibleText } from './fixtures/mockData';
 import { parseTailwindConfig } from './afterHtml';
+import { STC_VARIANT_PALETTES, stitchVariantPalette } from './prompts';
 import { annotateBeforeImages } from './imageInventory';
 import { injectCspMeta, PRESENT_BEFORE_CSP } from './sanitize';
 import { sanitizeStitchHtml } from './stitchHtml';
@@ -128,14 +129,17 @@ export function createMockStitch(o: MockOptions = {}): StitchGenerator {
       if (!r.ok) return { ok: false, code: r.code, sent: false, httpStatus: null, units: 0, durationMs: Date.now() - t };
       await wait(o, 1500);
       if (o.fail?.stitch?.includes(input.index)) return { ok: false, code: 'stitch-failed', sent: true, httpStatus: 500, units: 1, durationMs: Date.now() - t };
+      // 1208 U4: 本物の指示文と同じ配色（STC_VARIANT_PALETTES が true で P があるとき。無ければ今までの見本の色）
+      const palette = STC_VARIANT_PALETTES ? stitchVariantPalette(input) : null;
+      const html = mockVariantHtml(input.index, palette);
       return {
         ok: true,
         units: 1,
         durationMs: Date.now() - t,
         screen: {
-          html: sanitizeStitchHtml(mockVariantHtml(input.index)),
-          tailwindConfig: parseTailwindConfig(mockVariantHtml(input.index)),
-          screenshot: { mime: 'image/png', bytes: mockScreenshotPng(input.index) },
+          html: sanitizeStitchHtml(html),
+          tailwindConfig: parseTailwindConfig(html),
+          screenshot: { mime: 'image/png', bytes: mockScreenshotPng(input.index, palette?.background ?? null) },
           visibleText: mockVisibleText(input.index).slice(0, PRESENT_TEXT_LIMITS.checkVisibleChars),
         },
       };
@@ -205,10 +209,10 @@ export function mockBeforeHtmlWithImages(): string {
 }
 
 /** 320×200 の RGB PNG（決定的。magic byte は sniffImageMime が image/png と判定する） */
-export function mockScreenshotPng(index: number): Uint8Array {
+export function mockScreenshotPng(index: number, tone: string | null = null): Uint8Array {
   const w = 320;
   const h = 200;
-  const [r, g, b] = hexRgb(MOCK_TONES[index % MOCK_TONES.length]);
+  const [r, g, b] = hexRgb(tone ?? MOCK_TONES[index % MOCK_TONES.length]);
   const raw = Buffer.alloc((w * 3 + 1) * h);
   for (let y = 0; y < h; y++) {
     const row = y * (w * 3 + 1);

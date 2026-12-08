@@ -19,6 +19,7 @@ import {
   choosePresentPersona,
   isPresentArtDirection,
   isPresentBeforeImages,
+  isPresentDesignPickDoc,
   isPresentSiteStyle,
   isPresentSiteType,
   isPresentTaskPayload,
@@ -648,6 +649,8 @@ async function runVariant(p: Extract<PresentTaskPayload, { kind: 'variant' }>, t
       art,
       // 0.63.0: 新設だけ（種類だけ。追加情報の原文は Stitch へ送らない）。リニューアルはキーを足さない
       ...(newSite ? { newSite: { siteType: newSite.siteType } } : {}),
+      // 1208 U4: 保存済みの designPick（submit で書いた値。retry もこれを読む）。無い・形が違えばキーを足さない
+      ...(isPresentDesignPickDoc(claimed.designPick) ? { design: claimed.designPick } : {}),
     }, {
       reserveUnit: async (call) => {
         const r = await reserveFor(deps, p.runId, taskKey, `stitch-${call}`, rt.pricing.stitchJpyPerCall(), rt.pricing.stitchUnitsPerCall());

@@ -11,7 +11,9 @@ const req = createRequire(import.meta.url);
 const libDir = process.env.PRESENT_TEST_LIB_DIR ? resolve(process.env.PRESENT_TEST_LIB_DIR) : join(fileURLToPath(new URL('../../functions/lib', import.meta.url)));
 const prompts = req(join(libDir, 'present/prompts.js'));
 const { createClaudeAdapter, validateBrief } = req(join(libDir, 'present/claude.js'));
-const { BRIEF_SYSTEM, CHECK_SYSTEM, ART_SYSTEM, buildStitchPrompt, buildArtMessage, briefForArt, siteSummaryForArt } = prompts;
+const { BRIEF_SYSTEM, CHECK_SYSTEM, ART_SYSTEM, buildArtMessage, briefForArt, siteSummaryForArt } = prompts;
+/** 1208 U4: 0.63.0 の sha256 は STC_VARIANT_PALETTES=false の文で縛る（フラグを戻せば 0.63.0 の文に戻る）。on の文は present-palette.test.mjs */
+const buildStitchPrompt = (input) => prompts.buildStitchPrompt(input, { variantPalettes: false });
 
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 
