@@ -4,10 +4,13 @@
  */
 import { renderCmsHtml, validateCmsDoc } from '../shared/cms/doc';
 import { checkLayout, renderLayout } from '../shared/cms/layout';
-import { selectPublisher, type PublishTarget, type PublisherDeps } from './publish';
+import { assetRelKey, selectPublisher, type PublishTarget, type PublisherDeps } from './publish';
+import { collectAssetIds } from './save';
 import { stageOk, type CmsProject, type Rec } from './common';
 
-export interface DeliverDeps { storage: { put(k: string, b: Buffer, o?: Rec): Promise<unknown>; delete?(k: string): Promise<unknown> }; loadSdk?: PublisherDeps['loadSdk']; getIdToken: PublisherDeps['getIdToken']; layoutHtml: string }
+export interface DeliverDeps { storage: { put(k: string, b: Buffer, o?: Rec): Promise<unknown>; delete?(k: string): Promise<unknown> }; loadSdk?: PublisherDeps['loadSdk']; getIdToken: PublisherDeps['getIdToken']; layoutHtml: string;
+  /** 公開版が参照する画像（cms/{pid}/assets/{id}/main.webp）の読み出し。画像を参照する公開で未指定なら失敗（黙って画像無しで公開しない） */
+  readAsset?: (assetId: string) => Promise<Buffer> }
 
 /** レイアウトが未登録のときの既定（dryrun だけ。aws は開発者が登録した型が要る）。checkLayout を通る形 */
 export const DEFAULT_LAYOUT = '<!doctype html><html><head><title>{{title}}</title><meta name="description" content="{{description}}"></head><body>{{content}}<script type="application/ld+json">{{jsonLd}}</script></body></html>';
@@ -42,9 +45,17 @@ export async function deliverJob(i: { job: Rec; project: CmsProject; page: Rec; 
     if (!lay.ok) return { ...base, state: 'failed', lastError: { code: 'invalid-layout' } };
     const content = renderCmsHtml(pub.doc, { assetUrl: (id) => `/_cms/assets/${id}.webp` });
     const html = renderLayout(deps.layoutHtml, { title: pub.seoTitle || pub.title, description: pub.seoDescription || '', content, jsonLd: { '@context': 'https://schema.org', '@type': 'WebPage', name: pub.title } });
+    // 画像は HTML より先に置く（HTML が先に出て画像が 404 の時間を作らない）。assetId は不変なので無効化は要らない
+    const assetKeys: string[] = [];
+    for (const id of [...new Set([...collectAssetIds(pub.doc), ...(typeof pub.coverAssetId === 'string' ? [pub.coverAssetId] : [])])]) {
+      const rel = assetRelKey(id);
+      if (!deps.readAsset) throw Object.assign(new Error('asset reader missing'), { code: 'asset-reader-missing' });
+      await publisher.put(rel, await deps.readAsset(id), 'image/webp', 'public, max-age=31536000, immutable', { publishSeq: job.publishSeq });
+      assetKeys.push(rel);
+    }
     await publisher.put(key, Buffer.from(html, 'utf8'), 'text/html; charset=utf-8', 'public, max-age=60', { publishSeq: job.publishSeq });
     await publisher.invalidate([`/${key.replace(/index\.html$/, '')}`], String(job.id));
-    return { ...base, state, keys: [key] };
+    return { ...base, state, keys: [key, ...assetKeys] };
   } catch (e) {
     const code = (e as { code?: unknown }).code;
     return { ...base, state: 'retry', lastError: { code: typeof code === 'string' && /^[\w./-]{1,64}$/.test(code) ? code : 'publish-failed' } };

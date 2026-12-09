@@ -1,4 +1,4 @@
-/** saveCmsPage の計画（純粋。DATA §3.1・§2.6）。TX は transaction.ts */
+/** saveCmsPage の計画（純粋。DATA §3.1・§2.6）。TX は callables.ts（runSave・applyPlan） */
 import { validateCmsDoc } from '../shared/cms/doc';
 import { validateCmsSlug } from '../shared/cms/slug';
 import { appendVersion, clean, cpLen, fail, hasControl, MAX_VERSIONS, stageOk, type CmsCaller, type CmsProject, type Rec } from './common';

@@ -16,7 +16,7 @@ import { onTaskDispatched } from 'firebase-functions/tasks';
 import { callableCors } from '../cors';
 import { checkLayout, LAYOUT_MAX } from '../shared/cms/layout';
 import { validateCmsSlug } from '../shared/cms/slug';
-import { CmsError, clean, fail, fullServiceAccount, ID_RE, isoOf, REGION, stageOk, type CmsCaller, type CmsProject, type Rec } from './common';
+import { CmsError, clean, fail, fullServiceAccount, hasControl, ID_RE, isoOf, REGION, stageOk, type CmsCaller, type CmsProject, type Rec } from './common';
 import { DEFAULT_LAYOUT, deliverJob } from './deliver';
 import { processImage, stagingPath, MAX_STAGING_BYTES } from './image';
 import { validateAwsTarget } from './publish';
@@ -25,10 +25,13 @@ import { nextAfterFailure, planRunNow, planScheduledArrival, planTick } from './
 import { planTransition } from './transition';
 
 const PID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+// enforceAppCheck を false にしている理由: App Check の全体適用（ENFORCE_APP_CHECK。クライアントの reCAPTCHA 配線）は未導入のまま保留中。
+// 先に callable だけ true にすると全画面が 401 になる。認証・メール検証・案件の担当・段階の検査は loadCaller / stageOk がサーバーで行う。全体適用の時にこの定数だけを直す
 const CMS_DEFAULT_OPTS = { region: REGION, memory: '256MiB' as const, timeoutSeconds: 60, maxInstances: 2, cors: callableCors(process.env), enforceAppCheck: false, serviceAccount: fullServiceAccount('afro-cms-functions', process.env) };
 const CMS_PUBLISHER_SERVICE_ACCOUNT = fullServiceAccount('afro-cms-publisher', process.env);
 export const DELIVER_TASK = 'deliverCmsPublishTask';
 const LEASE_MS = 10 * 60_000;
+const REDELIVER_LIMIT = 100;
 const pad = (n: number) => String(n).padStart(6, '0');
 
 /** CmsError を HttpsError へ（メッセージは固定の reason だけ。入力の値を入れない） */
@@ -59,18 +62,23 @@ export async function loadCaller(db: Firestore, auth: CallableRequest['auth'], p
   return fail('permission-denied');
 }
 
-const toProject = (pid: string, p: Rec): CmsProject => ({ id: pid, stage: p.stage ?? p.currentStage, archived: p.archived === true, operation: p.operation, excludedPaths: p.excludedPaths });
+/** excluded は publishTargets/{pid}.excludedPaths（正本。案件ドキュメントの値は使わない）。TX の中で読んだ値を渡す */
+const toProject = (pid: string, p: Rec, excluded?: unknown): CmsProject => ({
+  id: pid, stage: p.stage ?? p.currentStage, archived: p.archived === true, operation: p.operation,
+  excludedPaths: Array.isArray(excluded) ? excluded.filter((x): x is string => typeof x === 'string') : [],
+});
 
 export interface Bundle { projectDoc: Rec; project: CmsProject; page: Rec | null; draft: Rec; published: Rec | null; versions: Rec[] }
 
 export async function readBundle(tx: Transaction, db: Firestore, pid: string, pageId: string): Promise<Bundle> {
   const base = `projects/${pid}/cmsPages/${pageId}`;
-  const [pj, pg, dr, pb, vs] = await Promise.all([
+  const [pj, pg, dr, pb, vs, tg] = await Promise.all([
     tx.get(db.doc(`projects/${pid}`)), tx.get(db.doc(base)), tx.get(db.doc(`${base}/body/draft`)), tx.get(db.doc(`${base}/body/published`)), tx.get(db.collection(`${base}/versions`)),
+    tx.get(db.doc(`publishTargets/${pid}`)),
   ]);
   if (!pj.exists) fail('not-found', 'project');
   const projectDoc = pj.data() as Rec;
-  return { projectDoc, project: toProject(pid, projectDoc), page: pg.exists ? (pg.data() as Rec) : null, draft: (dr.data() ?? {}) as Rec, published: pb.exists ? (pb.data() as Rec) : null, versions: vs.docs.map((d) => d.data() as Rec) };
+  return { projectDoc, project: toProject(pid, projectDoc, (tg.data() as Rec | undefined)?.excludedPaths), page: pg.exists ? (pg.data() as Rec) : null, draft: (dr.data() ?? {}) as Rec, published: pb.exists ? (pb.data() as Rec) : null, versions: vs.docs.map((d) => d.data() as Rec) };
 }
 
 /** 計画（plan）を書く。読み取りは書き込みより前に済ませる。duplicate は同じ ID の 2 回目（WARN を出して書かない） */
@@ -105,17 +113,32 @@ export async function applyPlan(tx: Transaction, db: Firestore, pid: string, pla
     for (const s of plan.deleteVersionSeqs ?? []) tx.delete(db.doc(`${base}/versions/${pad(s)}`));
   }
   if (evDoc) tx.create(evDoc, clean(evBody));
+  // 主の event と同じ操作で起きた付随の event（予約の取り消し等）。ID は決定的（世代つき）なので再送では主の event が先に重複を検出する
+  for (const x of (plan.extraEvents ?? []) as Rec[]) { const { id: xid, ...xbody } = x; tx.create(db.doc(`projects/${pid}/cmsEvents/${xid}`), clean(xbody)); }
   if (jobDoc) tx.create(jobDoc, clean(plan.job));
   if (plan.reviewCountDelta) tx.update(db.doc(`projects/${pid}`), { 'operation.reviewCount': FieldValue.increment(plan.reviewCountDelta) });
   return { duplicate: false };
 }
 
 // ───────── saveCmsPage ─────────
+/** 新規作成の pageId。案件・呼び出し者・requestId から決める（同じ作成の再送は同じ ID＝重複 page を作らない。別の作成は別 ID＝削除後の再作成で衝突しない） */
+export function newPageId(db: Firestore, pid: string, auth: CallableRequest['auth'], requestId: unknown): string {
+  if (typeof requestId !== 'string' || !requestId) return db.collection(`projects/${pid}/cmsPages`).doc().id;
+  return `pg${createHash('sha256').update(`${pid}
+${auth?.uid ?? ''}
+${requestId}`).digest('hex').slice(0, 24)}`;
+}
 export async function runSave(db: Firestore, auth: CallableRequest['auth'], d: Rec, now: Date): Promise<Rec> {
   const pid = pidOf(d);
-  const pageId = typeof d.pageId === 'string' && d.pageId ? idOf(d.pageId, 'pageId') : db.collection(`projects/${pid}/cmsPages`).doc().id;
+  const requested = typeof d.pageId === 'string' && d.pageId ? idOf(d.pageId, 'pageId') : null;
   return db.runTransaction(async (tx) => {
-    const b = await readBundle(tx, db, pid, pageId);
+    // 既存の page だけがクライアントの pageId を使える。作成の ID はサーバーが決める（削除→再作成で古い event・job の ID とぶつけない）
+    let pageId = requested ?? newPageId(db, pid, auth, d.requestId);
+    let b = await readBundle(tx, db, pid, pageId);
+    if (!b.page) {
+      const fresh = newPageId(db, pid, auth, d.requestId);
+      if (fresh !== pageId) { pageId = fresh; b = await readBundle(tx, db, pid, pageId); }
+    }
     const caller = await loadCaller(db, auth, pid, b.projectDoc);
     const slug = typeof d.slug === 'string' ? d.slug : '';
     const type = b.page ? b.page.type : d.type;
@@ -127,12 +150,13 @@ export async function runSave(db: Firestore, auth: CallableRequest['auth'], d: R
     const plan = planSave({ caller, project: b.project, page: b.page, existingSlugs, assets, input: { ...d, pageId }, lastRequestId: b.page?.lastRequestId ?? null, versions: b.versions as { seq: number }[], publishedAssetIds: b.published ? collectAssetIds(b.published.doc) : [], now });
     if (plan.duplicate) { logger.warn(plan.warn, { projectId: pid, pageId }); return { pageId, editSeq: plan.page.editSeq, duplicate: true }; }
     const res = await applyPlan(tx, db, pid, plan, b);
+    if (res.duplicate) return { pageId, editSeq: plan.page.editSeq, duplicate: true }; // 何も書いていない。slug の鍵も触らない
     const sk = plan.slugKeyChange as { from?: string; to: string } | undefined;
     if (sk && sk.from !== sk.to) {
       tx.create(db.doc(`projects/${pid}/cmsSlugs/${sk.to}`), { pageId });
       if (sk.from) tx.delete(db.doc(`projects/${pid}/cmsSlugs/${sk.from}`));
     }
-    return { pageId, editSeq: plan.page.editSeq, duplicate: res.duplicate };
+    return { pageId, editSeq: plan.page.editSeq, duplicate: false };
   });
 }
 
@@ -150,9 +174,16 @@ export async function runTransition(db: Firestore, auth: CallableRequest['auth']
     const b = await readBundle(tx, db, pid, pageId);
     if (!b.page) fail('not-found', 'page');
     const caller = await loadCaller(db, auth, pid, b.projectDoc);
+    // restore が参照する画像の存在（読み取りは書き込みより前に済ませる）
+    const assets = new Set<string>();
+    if (d.action === 'restore') {
+      const snap = (b.versions as { seq: number; snap?: Rec }[]).find((x) => x.seq === Number(d.versionSeq))?.snap;
+      const ids = new Set([...collectAssetIds(snap?.doc), ...(typeof snap?.coverAssetId === 'string' ? [snap.coverAssetId] : [])]);
+      for (const id of ids) { if (ID_RE.test(id) && (await tx.get(db.doc(`projects/${pid}/cmsAssets/${id}`))).exists) assets.add(id); }
+    }
     // クライアントが role / side / actor を送ってきても使わない（caller はサーバーが解決した値）
     const plan = planTransition({
-      caller, project: b.project, page: b.page!, draft: b.draft, published: b.published, versions: b.versions as { seq: number; snap?: Rec }[], action: String(d.action),
+      caller, project: b.project, page: b.page!, draft: b.draft, published: b.published, versions: b.versions as { seq: number; snap?: Rec }[], action: String(d.action), assets,
       args: { editSeq: d.editSeq, draftHash: d.draftHash, scheduledAt: d.scheduledAt, comment: d.comment, note: d.note, versionSeq: d.versionSeq }, proxy: d.proxy === true, now,
     });
     const res = await applyPlan(tx, db, pid, plan, b);
@@ -177,23 +208,36 @@ export const finalizeCmsAsset = onCall({ ...CMS_DEFAULT_OPTS, memory: '1GiB' as 
   const caller = await loadCaller(db, req.auth, pid, project);
   if (caller.role === 'developer' && !caller.assigned) fail('permission-denied');
   if (!stageOk(toProject(pid, project as Rec))) fail('failed-precondition', 'not-operation');
+  // 制御文字・書式文字（RLO 等）を含む alt / page は受けない（cmsAssets に保存され画面へ出る）
+  for (const f of ['alt', 'page'] as const) if (typeof d[f] === 'string' && hasControl(d[f] as string)) fail('invalid-argument', f);
   const path = stagingPath({ projectId: pid, uploadId, callerUid: caller.uid });
-  const file = getStorage().bucket().file(path);
+  const bucket = getStorage().bucket();
+  const file = bucket.file(path);
   const [meta] = await file.getMetadata().catch(() => fail('not-found', 'upload'));
-  if (Number((meta as Rec).size) > MAX_STAGING_BYTES) fail('resource-exhausted', 'too-large');
-  const [bytes] = await file.download();
-  const img = await processImage({ bytes, projectId: pid, uploadId, callerUid: caller.uid, pathUid: caller.uid, declaredMime: String((meta as Rec).contentType ?? '') });
   const assetId = randomBytes(12).toString('hex');
   const out = `cms/${pid}/assets/${assetId}/main.webp`;
-  await getStorage().bucket().file(out).save(img.bytes, { contentType: 'image/webp', resumable: false });
-  const alt = typeof d.alt === 'string' ? d.alt.slice(0, 200) : undefined;
-  await db.doc(`projects/${pid}/cmsAssets/${assetId}`).create(clean({
-    name: alt ?? '', mime: 'image/webp', size: img.bytes.length, width: img.width, height: img.height, path: out, variants: { main: out },
-    contentHash: createHash('sha256').update(img.bytes).digest('hex'), page: typeof d.page === 'string' ? d.page.slice(0, 200) : undefined, createdAt: new Date().toISOString(), createdBy: caller.uid,
-  }));
-  await file.delete({ ignoreNotFound: true });
-  logger.info('cms.asset.finalize', { event: 'cms.asset.finalize', projectId: pid, assetId, status: 'ok' });
-  return { assetId, width: img.width, height: img.height };
+  let outSaved = false;
+  try {
+    if (Number((meta as Rec).size) > MAX_STAGING_BYTES) fail('resource-exhausted', 'too-large');
+    const [bytes] = await file.download();
+    const img = await processImage({ bytes, projectId: pid, uploadId, callerUid: caller.uid, pathUid: caller.uid, declaredMime: String((meta as Rec).contentType ?? '') });
+    await bucket.file(out).save(img.bytes, { contentType: 'image/webp', resumable: false });
+    outSaved = true;
+    const alt = typeof d.alt === 'string' ? d.alt.slice(0, 200) : undefined;
+    await db.doc(`projects/${pid}/cmsAssets/${assetId}`).create(clean({
+      name: alt ?? '', mime: 'image/webp', size: img.bytes.length, width: img.width, height: img.height, path: out, variants: { main: out },
+      contentHash: createHash('sha256').update(img.bytes).digest('hex'), page: typeof d.page === 'string' ? d.page.slice(0, 200) : undefined, createdAt: new Date().toISOString(), createdBy: caller.uid,
+    }));
+    await file.delete({ ignoreNotFound: true });
+    logger.info('cms.asset.finalize', { event: 'cms.asset.finalize', projectId: pid, assetId, status: 'ok' });
+    return { assetId, width: img.width, height: img.height };
+  } catch (e) {
+    // 失敗したアップロードを残さない（staging と、書いてしまった本体）。掃除の失敗も WARN で残す
+    await file.delete({ ignoreNotFound: true }).catch((x: unknown) => logger.warn('cms.asset.cleanup-failed', { projectId: pid, target: 'staging', errorCode: errCode(x) }));
+    if (outSaved) await bucket.file(out).delete({ ignoreNotFound: true }).catch((x: unknown) => logger.warn('cms.asset.cleanup-failed', { projectId: pid, target: 'main', errorCode: errCode(x) }));
+    logger.warn('cms.asset.finalize-failed', { event: 'cms.asset.finalize', projectId: pid, status: 'failed', errorCode: errCode(e) });
+    throw e;
+  }
 }));
 
 export const deleteCmsAsset = onCall(CMS_DEFAULT_OPTS, (req) => wrap(async () => {
@@ -204,6 +248,7 @@ export const deleteCmsAsset = onCall(CMS_DEFAULT_OPTS, (req) => wrap(async () =>
   const project = (await db.doc(`projects/${pid}`).get()).data();
   const caller = await loadCaller(db, req.auth, pid, project);
   if (caller.role === 'developer' && !caller.assigned) fail('permission-denied');
+  if (!stageOk(toProject(pid, project as Rec))) fail('failed-precondition', 'not-operation');
   const used = await db.collection(`projects/${pid}/cmsPages`).where('assetIds', 'array-contains', assetId).limit(1).get();
   if (!used.empty) fail('failed-precondition', 'in-use');
   await getStorage().bucket().deleteFiles({ prefix: `cms/${pid}/assets/${assetId}/` });
@@ -220,6 +265,7 @@ export const setPublishTarget = onCall(CMS_DEFAULT_OPTS, (req) => wrap(async () 
   const project = (await db.doc(`projects/${pid}`).get()).data();
   const caller = await loadCaller(db, req.auth, pid, project);
   if (caller.role !== 'admin') fail('permission-denied');
+  if (!stageOk(toProject(pid, project as Rec))) fail('failed-precondition', 'not-operation'); // 運用・改善の段階で archived でない案件だけ（ST-06）
   if ('audience' in d || (d.aws && typeof d.aws === 'object' && 'audience' in d.aws)) fail('invalid-argument', 'audience');
   if (d.mode !== 'dryrun' && d.mode !== 'aws') fail('invalid-argument', 'mode');
   if (typeof d.baseUrl !== 'string' || !/^https:\/\/[^\s/]+(\/\S*)?$/.test(d.baseUrl) || d.baseUrl.length > 300) fail('invalid-argument', 'baseUrl');
@@ -277,16 +323,66 @@ export const retryPublish = onCall(CMS_DEFAULT_OPTS, (req) => wrap(async () => {
 }));
 
 // ───────── 配信（publisher SA。deliverCmsPublishTask・cmsTick・runCmsTickNow の 3 本だけ＝ST-05） ─────────
-/** 配信の入出力の差し替え（エミュレータの suite が Storage 無しで DryRun を通すため。本番の経路は io 無し） */
-export interface DeliverIo { put: (k: string, b: Buffer, o?: Rec) => Promise<unknown>; delete?: (k: string) => Promise<unknown> }
-export async function runDeliver(db: Firestore, pid: string, jobId: string, now: Date, io?: DeliverIo): Promise<Rec> {
+/** 配信の入出力の差し替え（エミュレータの suite が Storage 無しで DryRun を通すため。本番の経路は io 無し）。read は画像本体（cms/{pid}/assets/{id}/main.webp）の読み出し */
+export interface DeliverIo { put: (k: string, b: Buffer, o?: Rec) => Promise<unknown>; delete?: (k: string) => Promise<unknown>; read?: (path: string) => Promise<Buffer> }
+/** 時刻は Date（固定。テスト用）か関数（呼ぶたびに今。本番）。長い tick の後ろの job が古い時刻で lease・次回時刻を作らないため、使う場所ごとに取り直す */
+export type Clock = Date | (() => Date);
+const clockOf = (c: Clock): (() => Date) => (typeof c === 'function' ? c : () => c);
+
+interface Side { pageRef: FirebaseFirestore.DocumentReference | null; pg: Rec | undefined; tRef: FirebaseFirestore.DocumentReference; t: Rec | undefined }
+/** job の完了に伴って書く先（page.deliveryState・verify の公開先）の読み取り。書き込みより前に呼ぶ */
+async function readSide(tx: Transaction, db: Firestore, pid: string, job: Rec): Promise<Side> {
+  const pageRef = job.pageId ? db.doc(`projects/${pid}/cmsPages/${job.pageId}`) : null;
+  const pg = pageRef ? ((await tx.get(pageRef)).data() as Rec | undefined) : undefined;
+  const tRef = db.doc(`publishTargets/${pid}`);
+  const t = job.kind === 'verify' ? ((await tx.get(tRef)).data() as Rec | undefined) : undefined;
+  return { pageRef, pg, tRef, t };
+}
+/** job の最終状態（next）を page と公開先へ反映する。cancelled / superseded で page を pending のまま残さない */
+function writeSide(tx: Transaction, pid: string, job: Rec, next: Rec, result: Rec, side: Side, done: string): void {
+  if (side.pageRef && side.pg && job.kind !== 'verify' && side.pg.publishSeq === job.publishSeq) {
+    if (next.state === 'superseded') tx.update(side.pageRef, { deliveryState: FieldValue.delete() }); // 配信しなかった（段階・archived・公開先）。「配信待ち」を残さない
+    else {
+      const st = next.state === 'delivered' || next.state === 'dryrun' || next.state === 'failed' ? next.state : 'pending';
+      tx.update(side.pageRef, { deliveryState: clean({ seq: job.publishSeq, state: st, at: done, code: next.lastError?.code }) });
+    }
+  }
+  if (job.kind === 'verify' && side.t && side.t.mode === 'verifying' && `verify-${Date.parse(isoOf(side.t.updatedAt))}` === job.id) {
+    if (result.state === 'delivered') tx.update(side.tRef, { mode: 'aws' });
+    else {
+      const code = result.state === 'dryrun' ? 'aws-disabled' : result.state === 'cancelled' ? `cancelled-${result.reason}` : 'aws-assume-failed';
+      logger.warn('cms.target.verify-failed', { projectId: pid, jobId: job.id, code });
+      tx.update(side.tRef, { mode: 'dryrun', lastError: { code } });
+    }
+  }
+}
+
+export async function runDeliver(db: Firestore, pid: string, jobId: string, clock: Clock, io?: DeliverIo): Promise<Rec> {
+  const nowOf = clockOf(clock);
   const jobRef = db.doc(`projects/${pid}/publishJobs/${jobId}`);
   const leased: Rec | null = await db.runTransaction(async (tx): Promise<Rec | null> => {
+    const t0 = nowOf();
     const j = (await tx.get(jobRef)).data() as Rec | undefined;
     if (!j) return null;
-    const stale = j.state === 'running' && Date.parse(isoOf(j.leaseUntil)) < now.getTime();
+    const stale = j.state === 'running' && Date.parse(isoOf(j.leaseUntil)) < t0.getTime();
     if (j.state !== 'queued' && !stale) return null; // 完了済み・実行中。2 回届いても 200 で終える
-    const next: Rec = { ...j, state: 'running', leaseUntil: new Date(now.getTime() + LEASE_MS).toISOString() };
+    let attempts = j.attempts ?? 0;
+    let lastError = j.lastError;
+    if (stale) {
+      // 前の実行が lease 切れ（クラッシュ・タイムアウト）。回復も 1 回の失敗として数える（クラッシュし続ける job を無限に回さない）
+      const f = nextAfterFailure(j, t0, { code: 'lease-expired' });
+      attempts = f.attempts; lastError = f.lastError;
+      if (f.state === 'failed') {
+        const side = await readSide(tx, db, pid, j);
+        logger.error('cms.deliver.lease-exhausted', { event: 'cms.deliver.lease-exhausted', projectId: pid, jobId, attempts });
+        const failed: Rec = { ...f }; delete failed.leaseUntil;
+        tx.set(jobRef, clean(failed));
+        writeSide(tx, pid, j, failed, { state: 'retry', lastError: f.lastError }, side, t0.toISOString());
+        return null;
+      }
+      logger.warn('cms.deliver.lease-recovered', { event: 'cms.deliver.lease-recovered', projectId: pid, jobId, attempts });
+    }
+    const next: Rec = clean({ ...j, state: 'running', attempts, lastError, leaseUntil: new Date(t0.getTime() + LEASE_MS).toISOString() });
     tx.set(jobRef, next);
     return next;
   });
@@ -295,6 +391,8 @@ export async function runDeliver(db: Firestore, pid: string, jobId: string, now:
   const targetSnap = (await db.doc(`publishTargets/${pid}`).get()).data() as Rec | undefined;
   const target = targetSnap ? { mode: targetSnap.mode === 'aws' || targetSnap.mode === 'verifying' ? targetSnap.mode : 'dryrun', aws: targetSnap.aws } : undefined;
   const bucket = io ? null : getStorage().bucket();
+  const assetPath = (id: string) => `cms/${pid}/assets/${id}/main.webp`;
+  const readAsset = bucket ? async (id: string) => (await bucket.file(assetPath(id)).download())[0] : io?.read ? (id: string) => io.read!(assetPath(id)) : undefined;
   let result: Rec;
   try {
     const layoutHtml = targetSnap?.layout?.storagePath ? (await bucket!.file(targetSnap.layout.storagePath).download())[0].toString('utf8') : DEFAULT_LAYOUT;
@@ -302,9 +400,9 @@ export async function runDeliver(db: Firestore, pid: string, jobId: string, now:
     const pageSnap = pageId ? (await db.doc(`projects/${pid}/cmsPages/${pageId}`).get()).data() : undefined;
     const pubSnap = pageId ? (await db.doc(`projects/${pid}/cmsPages/${pageId}/body/published`).get()).data() : undefined;
     result = await deliverJob({
-      job: leased, project: toProject(pid, projectDoc), page: (pageSnap ?? { pageId, publishSeq: leased.publishSeq }) as Rec, published: pubSnap ?? null, target: target as never,
-      env: process.env, now,
-      deps: { storage: io ?? { put: (k, b, o) => bucket!.file(k).save(b, { contentType: String(o?.contentType ?? 'text/plain'), resumable: false }), delete: (k) => bucket!.file(k).delete({ ignoreNotFound: true }) }, getIdToken: idToken, layoutHtml },
+      job: leased, project: toProject(pid, projectDoc, targetSnap?.excludedPaths), page: (pageSnap ?? { pageId, publishSeq: leased.publishSeq }) as Rec, published: pubSnap ?? null, target: target as never,
+      env: process.env, now: nowOf(),
+      deps: { storage: io ?? { put: (k, b, o) => bucket!.file(k).save(b, { contentType: String(o?.contentType ?? 'text/plain'), resumable: false }), delete: (k) => bucket!.file(k).delete({ ignoreNotFound: true }) }, getIdToken: idToken, layoutHtml, readAsset },
     });
   } catch (e) {
     logger.error('cms.deliver.error', { event: 'cms.deliver.error', projectId: pid, jobId, errorCode: errCode(e) });
@@ -313,27 +411,18 @@ export async function runDeliver(db: Firestore, pid: string, jobId: string, now:
   await db.runTransaction(async (tx) => {
     const cur = (await tx.get(jobRef)).data() as Rec | undefined;
     if (!cur) return;
-    const pageRef = leased.pageId ? db.doc(`projects/${pid}/cmsPages/${leased.pageId}`) : null;
-    const pg = pageRef ? ((await tx.get(pageRef)).data() as Rec | undefined) : undefined;
-    const tRef = db.doc(`publishTargets/${pid}`);
-    const t = leased.kind === 'verify' ? ((await tx.get(tRef)).data() as Rec | undefined) : undefined;
-    const done = now.toISOString();
+    const side = await readSide(tx, db, pid, leased);
+    const nowT = nowOf();
+    const done = nowT.toISOString();
     let next: Rec;
-    if (result.state === 'retry' && leased.kind !== 'verify') next = nextAfterFailure(cur, now, result.lastError);
+    if (result.state === 'retry' && leased.kind !== 'verify') next = nextAfterFailure(cur, nowT, result.lastError);
     else if (result.state === 'retry') next = { ...cur, state: 'failed', lastError: result.lastError, doneAt: done };
     else if (result.state === 'cancelled') { logger.warn('cms.publish.cancelled', { projectId: pid, jobId, reason: result.reason }); next = { ...cur, state: 'superseded', lastError: { code: `cancelled-${result.reason}` }, doneAt: done }; }
     else if (result.state === 'superseded') { logger.warn(result.warn, { projectId: pid, jobId }); next = { ...cur, state: 'superseded', doneAt: done }; }
     else next = { ...cur, state: result.state, keys: result.keys ?? [], mode: result.state === 'delivered' ? 'aws' : 'dryrun', lastError: result.lastError, doneAt: done };
     delete next.leaseUntil;
     tx.set(jobRef, clean(next));
-    if (pageRef && pg && leased.kind !== 'verify' && pg.publishSeq === leased.publishSeq) {
-      const st = next.state === 'delivered' || next.state === 'dryrun' || next.state === 'failed' ? next.state : 'pending';
-      tx.update(pageRef, { deliveryState: clean({ seq: leased.publishSeq, state: st, at: done, code: next.lastError?.code }) });
-    }
-    if (leased.kind === 'verify' && t && t.mode === 'verifying' && `verify-${Date.parse(isoOf(t.updatedAt))}` === leased.id) {
-      if (result.state === 'delivered') tx.update(tRef, { mode: 'aws' });
-      else { logger.warn('cms.target.verify-failed', { projectId: pid, jobId }); tx.update(tRef, { mode: 'dryrun', lastError: { code: result.state === 'dryrun' ? 'aws-disabled' : 'aws-assume-failed' } }); }
-    }
+    writeSide(tx, pid, leased, next, result, side, done);
   });
   return result;
 }
@@ -343,11 +432,11 @@ export const deliverCmsPublishTask = onTaskDispatched({
   retryConfig: { maxAttempts: 1 }, rateLimits: { maxConcurrentDispatches: 5 },
 }, async (req) => {
   const d = obj(req.data);
-  await runDeliver(getFirestore(), pidOf(d), idOf(d.jobId, 'jobId'), new Date());
+  await runDeliver(getFirestore(), pidOf(d), idOf(d.jobId, 'jobId'), () => new Date());
 });
 
 /** 予約の到来・再送・lease 回復（cmsTick と runCmsTickNow が共有）。100 件・50 件で区切り、取りこぼしは次回で拾う */
-export async function runTick(db: Firestore, now: Date, o: { projectId?: string; redeliverAll?: boolean; io?: DeliverIo } = {}): Promise<Rec> {
+export async function runTick(db: Firestore, now: Date, o: { projectId?: string; redeliverAll?: boolean; io?: DeliverIo; clock?: () => Date } = {}): Promise<Rec> {
   const iso = now.toISOString();
   const withPid = (docs: FirebaseFirestore.QueryDocumentSnapshot[]): Rec[] => docs.map((s) => ({ ...(s.data() as Rec), pid: s.ref.parent.parent?.id as string }));
   const [ps, js, ls] = await Promise.all([
@@ -376,16 +465,22 @@ export async function runTick(db: Firestore, now: Date, o: { projectId?: string;
     } catch (e) { logger.error('cms.tick.arrival-failed', { projectId: a.pid, pageId: a.pageId, errorCode: errCode(e) }); }
   }
   if (o.redeliverAll) {
-    const all = await db.collectionGroup('cmsPages').where('hasPublished', '==', true).limit(100).get();
-    for (const s of withPid(all.docs)) {
-      if (o.projectId && s.pid !== o.projectId) continue;
+    // 案件を指定したときはその案件の下だけを引く（全案件から 100 件取って後で絞ると、対象が 0 件になりうる）。全案件の引き方は collectionGroup（fieldOverride が要る）
+    const q = o.projectId ? db.collection(`projects/${o.projectId}/cmsPages`) : db.collectionGroup('cmsPages');
+    const all = await q.where('hasPublished', '==', true).limit(REDELIVER_LIMIT + 1).get();
+    const rows = withPid(all.docs);
+    if (rows.length > REDELIVER_LIMIT) logger.warn('cms.tick.redeliver-truncated', { event: 'cms.tick.redeliver-truncated', limit: REDELIVER_LIMIT, projectId: o.projectId ?? null });
+    for (const s of rows.slice(0, REDELIVER_LIMIT)) {
       const jid = `${s.pageId}-p${s.publishSeq}-all${now.getTime()}`;
-      await db.doc(`projects/${s.pid}/publishJobs/${jid}`).create({ id: jid, kind: 'publish', pageId: s.pageId, publishSeq: s.publishSeq, state: 'queued', attempts: 0, nextAttemptAt: iso, mode: 'dryrun', keys: [], createdAt: iso });
-      toDeliver.push({ pid: s.pid, id: jid });
+      try {
+        await db.doc(`projects/${s.pid}/publishJobs/${jid}`).create({ id: jid, kind: 'publish', pageId: s.pageId, publishSeq: s.publishSeq, state: 'queued', attempts: 0, nextAttemptAt: iso, mode: 'dryrun', keys: [], createdAt: iso });
+        toDeliver.push({ pid: s.pid, id: jid });
+      } catch (e) { logger.error('cms.tick.redeliver-failed', { projectId: s.pid, pageId: s.pageId, errorCode: errCode(e) }); }
     }
   }
+  const clock = o.clock ?? (() => new Date());
   for (const j of toDeliver) {
-    try { await runDeliver(db, j.pid, j.id, now, o.io); delivered++; } catch (e) { logger.error('cms.tick.deliver-failed', { projectId: j.pid, jobId: j.id, errorCode: errCode(e) }); }
+    try { await runDeliver(db, j.pid, j.id, clock, o.io); delivered++; } catch (e) { logger.error('cms.tick.deliver-failed', { projectId: j.pid, jobId: j.id, errorCode: errCode(e) }); }
   }
   const summary = { arrivals: plan.arrivals.length, published, cancelled, delivered, recovered: plan.recovered.length };
   logger.info('cms.tick', { event: 'cms.tick', status: 'ok', ...summary });

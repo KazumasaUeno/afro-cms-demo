@@ -1,8 +1,10 @@
 /**
- * transitionCmsPage の計画（純粋。DATA §3.1・§5.3・REQ §4.2）。TX は transaction.ts。AWS・Firestore を import しない（ST-05）。
- * 全 action が cmsEvents を 1 件返す（ST-01）。event.id は決定的（世代つき。§2.10）
+ * transitionCmsPage の計画（純粋。DATA §3.1・§5.3・REQ §4.2）。TX は callables.ts（runTransition・applyPlan）。AWS・Firestore を import しない（ST-05）。
+ * 全 action が主の cmsEvents を 1 件返す（ST-01）。予約中の page を unpublish / restore するときは、予約が消えた事実を残すため
+ * cancelSchedule を extraEvents に 1 件足す（無言で予約を消さない）。event.id は決定的（世代つき。§2.10）
  */
 import { validateCmsDoc } from '../shared/cms/doc';
+import { collectAssetIds } from './save';
 import { appendVersion, clean, cpLen, fail, hasControl, stageOk, type CmsCaller, type CmsProject, type Rec } from './common';
 import { draftHash } from './hash';
 
@@ -17,6 +19,8 @@ const MAX_SCHEDULE_MS = 366 * 24 * 3600_000;
 
 export interface TransitionIn {
   caller: CmsCaller; project: CmsProject; page: Rec; draft: Rec; published?: Rec | null; versions?: { seq: number; snap?: Rec }[];
+  /** 存在が確認できた画像 ID（restore が参照する画像の検査に使う。未指定は「1 件も無い」扱い） */
+  assets?: Set<string>;
   action: string; args?: Rec; proxy?: boolean; now: Date;
 }
 
@@ -36,7 +40,10 @@ export function buildPublish(page: Rec, draft: Rec, now: Date): { page: Rec; pub
   if (!v.ok) fail('invalid-argument', `doc:${v.path}:${v.reason}`);
   const publishSeq = (page.publishSeq ?? 0) + 1;
   const at = now.toISOString();
-  const next: Rec = { ...page, status: 'published', hasPublished: true, publishSeq, publishedAt: at, deliveryState: { seq: publishSeq, state: 'pending', at }, updatedAt: at };
+  // 公開した本文が参照する画像は doc から数え直す（page に残った古い assetIds を信じない。削除ガードの根拠になる）
+  const cover = typeof draft.coverAssetId === 'string' ? draft.coverAssetId : null;
+  const assetIds = [...new Set([...collectAssetIds(draft.doc), ...(cover ? [cover] : [])])];
+  const next: Rec = { ...page, status: 'published', hasPublished: true, publishSeq, publishedAt: at, deliveryState: { seq: publishSeq, state: 'pending', at }, updatedAt: at, assetIds, coverAssetId: cover };
   delete next.scheduledAt; delete next.scheduledByUid;
   return {
     page: next, publishSeq,
@@ -139,10 +146,14 @@ export function planTransition(i: TransitionIn): Rec {
     case 'unpublish': {
       if (page.hasPublished !== true) fail('failed-precondition', 'no-published');
       const publishSeq = (page.publishSeq ?? 0) + 1;
+      const wasScheduled = status === 'scheduled';
+      const cancelSeq = seqOf('eventSeq') + 1;
       const next = withMeta({ ...page, status: 'draft', hasPublished: false, publishSeq, deliveryState: { seq: publishSeq, state: 'pending', at } });
+      if (wasScheduled) next.eventSeq = cancelSeq;
       delete next.scheduledAt; delete next.scheduledByUid; delete next.publishedAt;
       const v = ver('unpublish');
       return out({
+        ...(wasScheduled ? { extraEvents: [mk(`${page.pageId}-e${cancelSeq}-cancelSchedule`, { action: 'cancelSchedule' })] } : {}),
         page: next, deletePublished: true, reviewCountDelta: leaveReview, version: v.version, deleteVersionSeqs: v.deleteVersionSeqs,
         job: { id: `${page.pageId}-p${publishSeq}`, kind: 'unpublish', pageId: page.pageId, publishSeq, state: 'queued', attempts: 0, nextAttemptAt: at, mode: 'dryrun', keys: [], createdAt: at },
         event: mk(`${page.pageId}-p${publishSeq}-unpublish`, { action: 'unpublish', publishSeq }),
@@ -154,11 +165,20 @@ export function planTransition(i: TransitionIn): Rec {
       if (!found) fail('not-found', 'version');
       const snap = found!.snap;
       if (!snap || !validateCmsDoc(snap.doc).ok) fail('invalid-argument', 'snap');
-      const eventSeq = seqOf('eventSeq') + 1;
-      const restored = clean({ ...draft, title: snap!.title, doc: snap!.doc, seoTitle: snap!.seoTitle ?? '', seoDescription: snap!.seoDescription ?? '', coverAssetId: snap!.coverAssetId ?? null, savedAt: at });
-      const next = withMeta({ ...page, status: 'draft', eventSeq, editSeq: page.editSeq + 1, title: restored.title, draftHash: draftHash(restored) }); delete next.scheduledAt; delete next.scheduledByUid;
+      // 版が参照する画像が今も在ること（消えた画像を指す下書きを作らない）
+      const cover = typeof snap!.coverAssetId === 'string' ? snap!.coverAssetId : null;
+      const restoredAssets = [...new Set([...collectAssetIds(snap!.doc), ...(cover ? [cover] : [])])];
+      for (const a of restoredAssets) if (!i.assets || !i.assets.has(a)) fail('failed-precondition', 'asset-missing');
+      const wasScheduled = status === 'scheduled';
+      const cancelSeq = seqOf('eventSeq') + 1;
+      const eventSeq = wasScheduled ? cancelSeq + 1 : cancelSeq;
+      const restored = clean({ ...draft, title: snap!.title, doc: snap!.doc, seoTitle: snap!.seoTitle ?? '', seoDescription: snap!.seoDescription ?? '', coverAssetId: cover, savedAt: at });
+      // assetIds は復元した本文＋公開中の本文の和（公開中の画像の削除ガードを外さない）
+      const assetIds = [...new Set([...restoredAssets, ...collectAssetIds(i.published?.doc ?? null)])];
+      const next = withMeta({ ...page, status: 'draft', eventSeq, editSeq: page.editSeq + 1, title: restored.title, draftHash: draftHash(restored), assetIds, coverAssetId: cover }); delete next.scheduledAt; delete next.scheduledByUid;
       const v = ver('restore', true);
       return out({ page: next, draftCopy: restored, reviewCountDelta: leaveReview, version: v.version, deleteVersionSeqs: v.deleteVersionSeqs,
+        ...(wasScheduled ? { extraEvents: [mk(`${page.pageId}-e${cancelSeq}-cancelSchedule`, { action: 'cancelSchedule' })] } : {}),
         event: baseEvent({ caller, page, draft: restored, action: 'restore', id: `${page.pageId}-e${eventSeq}-restore`, now, extra: { ...proxyExtra, versionSeq: vs } }) });
     }
     default: { // delete
