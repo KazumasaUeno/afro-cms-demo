@@ -12,7 +12,7 @@ import { PreviewDialogView } from '@/features/cms/PreviewDialogView';
 import { SitePreviewView } from '@/features/cms/SitePreviewView';
 import { HEADER, PublishApprovalsView } from '@/features/portal/PublishApprovalsView';
 import { renderCmsHtml } from '../../shared/cms/doc';
-import { allowedCmsActions, approveArgs, proxyArgs } from '../cms';
+import { allowedCmsActions, approveArgs, proxyArgs, reviewWaiting } from '../cms';
 import { transitionCmsPage } from '../cmsActions';
 import { toProject, type ProjectDoc } from '../model';
 import { useLiveProjects } from '../repositories';
@@ -63,7 +63,7 @@ function LiveApprovals({ doc, stage }: { doc: ProjectDoc; stage: string }) {
   const [ask, setAsk] = useState<Pending | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const waiting = useMemo(() => data.pages.filter((p) => p.status === 'review').sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)), [data.pages]);
+  const waiting = useMemo(() => reviewWaiting(data.pages), [data.pages]);
 
   // 承認待ちに最初に載った版（editSeq・draftHash）。承認はこの版に対してだけ送る
   const seen = useRef<Record<string, { editSeq: number; draftHash: string; reviewSeq: number }>>({});
