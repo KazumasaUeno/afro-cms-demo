@@ -77,8 +77,8 @@ test('T-A-10: task.ts 経由（mock の e2e）で案ごとに pack が付き、�
   const after = logs.filter(([, m]) => m === 'present.after');
   assert.equal(after.length, 3);
   assert.deepEqual(after.map(([lv, , f]) => [lv, f.index, f.pack]).sort((a, b) => a[1] - b[1]), [0, 1, 2].map((i) => ['info', i, i === 2 ? presentAfterPackKey(i, persona) : presentAnswerAfterPackKeys(ANSWERS)[`v${i + 1}`]]));
-  // 1209 U7: d1=trust → 案1 v1・案2 v3-natural（上品・信頼にポップを出さない）
-  assert.deepEqual(presentAnswerAfterPackKeys(ANSWERS), { v1: 'v1', v2: 'v3-natural' });
+  // 1209 U7: d1=trust → 案1 v3-natural・案2 v1（案2 は塗らないパック・上品・信頼にポップを出さない）
+  assert.deepEqual(presentAnswerAfterPackKeys(ANSWERS), { v1: 'v3-natural', v2: 'v1' });
   for (const [, , f] of after) assert.equal(typeof f.mascotSlots, 'number');
   const text = JSON.stringify(after);
   assert.ok(!text.includes('data:') && !text.includes('<') && !text.includes('pw-'), 'ログに中身を出さない');
