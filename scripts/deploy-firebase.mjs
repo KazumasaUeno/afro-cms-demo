@@ -2,7 +2,7 @@
 // 本番デプロイの入口（npm run deploy:firebase -- --project <ID> --only <対象>）。
 // 守ること（BACKEND_FIREBASE.md §16.1 / BACKEND_PLAN.md「Plan Review の反映」）:
 // - --project は必須。scripts/firebase-projects.mjs の許可リストと完全一致する ID だけ通す（'TBD' は常に拒否）
-// - --only は必須。hosting / firestore:rules / firestore:indexes / functions の組み合わせだけ通す（functions と hosting の同時は拒否）
+// - --only は必須。hosting / firestore:rules / firestore:indexes / functions / storage の組み合わせだけ通す（storage は test-storage.mjs を先に通す）（functions と hosting の同時は拒否）
 // - gcloud・ADC・.firebaserc の既定には頼らない（firebase CLI へ --project を必ず渡す）
 // - --dry-run は実行するコマンドを表示するだけ（何も送らない。下の事前確認は --dry-run でも行う）
 // - hosting: dist-live が同じ --project 向けにビルドされていること（ビルドに焼き込まれた projectId を見る。security M3）
@@ -562,6 +562,14 @@ function runNode(script, args = []) {
 }
 
 /** Rules を送る前の確認（どれか 1 つでも通らなければ送らない） */
+/** storage: 送る前に test-storage.mjs（エミュレータ。storage.rules。1 件以上・失敗 0）を通す */
+function checkStorageRulesBeforeDeploy() {
+  const t = runNode('test-storage.mjs');
+  const c = parseTestCounts(t.out);
+  console.log(`[deploy] test:storage tests=${c.tests} pass=${c.pass} fail=${c.fail}`);
+  if (t.status !== 0 || !c.tests || c.fail !== 0 || c.pass !== c.tests) throw new Error('storage の Rules のテストが通りません（件数 0 件・失敗あり・終了コード 0 以外）');
+}
+
 function checkRulesBeforeDeploy() {
   const check = spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', join(root, 'scripts', 'gen-rules-questions.mjs'), '--check'], { cwd: root, stdio: 'inherit' });
   if (check.status !== 0) throw new Error('rules:check が通りません（npm run rules:gen で Rules を作り直す）');
@@ -603,6 +611,7 @@ function main() {
     console.log(`[deploy] VITE_FEATURE_AI_DESIGN=${designFlag}（dist-live と一致）`);
   }
   if (targets.includes('firestore:rules')) checkRulesBeforeDeploy();
+  if (targets.includes('storage')) checkStorageRulesBeforeDeploy();
   if (targets.includes('functions')) {
     // ビルド前は src だけで早く止め（lib はまだ古い）、ビルドとテストの後に lib まで確かめる（Q-10）
     checkAiLegalClearance(project, { purgeWiring: false });

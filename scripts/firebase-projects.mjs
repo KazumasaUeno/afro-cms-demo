@@ -8,4 +8,4 @@ export const PRODUCTION_PROJECT_IDS = Object.freeze(['afro-cms-4a6ff']);
 export const EMULATOR_PROJECT_ID = 'demo-afro-cms';
 
 // デプロイしてよい対象（Storage などは使わない）。functions は招待のアカウント作成だけ（functions/。0.46.0）
-export const DEPLOY_TARGETS = Object.freeze(['hosting', 'firestore:rules', 'firestore:indexes', 'functions']);
+export const DEPLOY_TARGETS = Object.freeze(['hosting', 'firestore:rules', 'firestore:indexes', 'functions', 'storage']);
