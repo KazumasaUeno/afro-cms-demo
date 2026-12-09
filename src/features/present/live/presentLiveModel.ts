@@ -689,3 +689,43 @@ export const LIVE_TEXT = {
   /** ビフォーアフターの案ボタンの下（2026-12-08 ユーザー決定: 案ができた後に回答を変えて作り直さない。案内だけ） */
   remakeNote: '回答を変えたいときは「新しいライブ提案」から始めてください（この提案の案は残ります）',
 } as const;
+
+// ---------------------------------------------------------------------------
+// 作成待ちの紹介動画（2026-12-09 U8。12-08 決定: 3 案の作成中（4〜5 分）に、会社の紹介動画をモーダルで流す）
+// ---------------------------------------------------------------------------
+
+/** 紹介動画（public/media。720p・H.264・faststart）。BASE_URL は呼び出し側で付ける */
+export const INTRO_VIDEO_FILE = 'media/afro-cms-intro-720p.mp4';
+export const INTRO_VIDEO_POSTER = 'media/afro-cms-intro-poster.jpg';
+/** 動画の長さは約 3 分。作成は 4〜5 分なので、2 回流して止める（最後は止まって操作できる） */
+export const INTRO_VIDEO_MAX_PLAYS = 2;
+
+export type IntroVideoPhase = 'closed' | 'playing' | 'ready';
+
+/**
+ * モーダルの状態。open は「ヒアリングの送信（＝作成を始める押下）」で true になり、閉じる・やり直し・run の切り替えで false。
+ * - 閉じている → closed
+ * - エラー（画面のエラー・run が failed / deleting）→ closed（エラーの表示を隠さない。AC13〜）
+ * - run が ready（案ができた）→ ready（「できました」の操作を出す。動画は止める）
+ * - それ以外（run 未取得を含む）→ playing
+ */
+export function introVideoPhase(i: { open: boolean; runState: PresentRunState | null | undefined; error: boolean }): IntroVideoPhase {
+  if (!i.open || i.error) return 'closed';
+  if (i.runState === 'failed' || i.runState === 'deleting') return 'closed';
+  return i.runState === 'ready' ? 'ready' : 'playing';
+}
+
+/** 動画が終わったとき、もう一度流すか（playsDone＝今終わった回を含む再生回数） */
+export function introVideoReplay(playsDone: number): boolean {
+  return playsDone < INTRO_VIDEO_MAX_PLAYS;
+}
+
+/** 動きを減らす設定のときは自動再生しない（再生ボタンを押して始める） */
+export function introVideoAutoplay(reducedMotion: boolean): boolean {
+  return !reducedMotion;
+}
+
+/** 「できました」の文言（一部の案が失敗していても、できた数をそのまま言う） */
+export function introVideoReadyLabel(readyCount: number): string {
+  return readyCount > 0 ? `${readyCount}案ができました` : 'できました';
+}

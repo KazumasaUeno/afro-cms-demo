@@ -13,8 +13,11 @@ import type { PresentLivePort, PresentRunView } from './presentPort';
 import {
   LIVE_STEP_LABEL, PDF_SHOT_WAIT_MS, buildPdfInput, pendingShots, canCall, canGenerate, checkNewSiteForm, checkUrlInput, autoChooseTarget, hearingReady, imageBlob, initialLiveState,
   liveReducer, newRequestId, presentErrorFrom, progressRows, recentRuns, retryFailuresFrom, retryTargetFor, STALL_TICK_MS, stalledTarget, summarizeVariants, typedUrlFor,
-  designForSubmit, emptyDesignPick, type DesignPickForm, type NewSiteForm,
+  designForSubmit, emptyDesignPick, introVideoPhase, type DesignPickForm, type NewSiteForm,
 } from './presentLiveModel';
+import { liveReturnPath } from '../slideLink';
+import { useReducedMotion } from '@/hooks/useReducedMotion';
+import { IntroVideoModal } from './IntroVideoModal';
 import { BeforeAfterStep, ClosingStep, ErrorBanner, GeneratingStep, HearingStep, IntroStep, OfflineBanner, StartStep, afterPartsOf } from './LiveSteps';
 
 const c = tokens.color;
@@ -72,6 +75,9 @@ export default function LivePresentPage() {
   const [retryFailures, setRetryFailures] = useState<{ index: PresentVariantIndex; code: PresentErrorCode }[]>([]);
   /** 止まった段（lease 切れ）を見直す時計（AC20。読み取りは増やさない） */
   const [clock, setClock] = useState(() => Date.now());
+  /** 3 案の作成待ちの紹介動画（U8）。ヒアリングを送った押下で開く。開き直した run では開かない（音ありで始められる操作が無いため） */
+  const [videoOpen, setVideoOpen] = useState(false);
+  const reduced = useReducedMotion();
   const loadedShots = useRef(new Set<string>());
   const mainRef = useRef<HTMLElement>(null);
 
@@ -113,6 +119,7 @@ export default function LivePresentPage() {
     return () => window.clearInterval(t);
   }, [s.runId]);
   useEffect(() => { setRetryFailures([]); }, [s.runId]);
+  useEffect(() => { setVideoOpen(false); }, [s.runId]);
 
   // スクリーンショット（できた案ごとに 1 回。先頭のバイトを確かめて表示。§7）
   useEffect(() => {
@@ -201,7 +208,7 @@ export default function LivePresentPage() {
     if (!port || !s.runId || !ok || d === null) return;
     const runId = s.runId;
     // 1208 U4: 色も補足も無ければ design を付けない（今まで通りの送信）
-    void act(() => port.submitHearing(d ? { runId, answers: ok, design: d } : { runId, answers: ok }));
+    void act(() => port.submitHearing(d ? { runId, answers: ok, design: d } : { runId, answers: ok })).then((r) => { if (r) setVideoOpen(true); });
   };
   /**
    * 作り直す（AC14・AC20）。stalled は lease 切れの段から押したとき: サーバの expireStale が先に切るので、
@@ -271,7 +278,9 @@ export default function LivePresentPage() {
   ) : null;
   const stageError = (target: PresentRetryTarget[]) => error ?? (stalled && target.includes(stalled) ? stallError : null) ?? failuresError;
 
-  const back = () => navigate('/present');
+  // ビフォーアフター以降は、スライド「④ 制作 — サイト構成」へ戻る（slideLink.ts）
+  const back = () => navigate(liveReturnPath(s.step));
+  const videoPhase = introVideoPhase({ open: videoOpen, runState: run?.state, error: !!s.error || !!runError });
 
   return (
     <Box sx={{ position: 'fixed', inset: 0, display: 'flex', flexDirection: 'column', bgcolor: c.bg, backgroundImage: `radial-gradient(60% 50% at 100% 0%, ${c.accentSoft} 0%, transparent 70%), radial-gradient(50% 50% at 0% 100%, ${c.primarySoft} 0%, transparent 70%)` }}>
@@ -319,7 +328,7 @@ export default function LivePresentPage() {
               run={run} beforeHtml={beforeHtml} pageUrl={pageUrl}
               variants={variants} shots={shotUrls} chosen={s.chosen} ready={summary.ready} onChoose={choose}
               canRetry={generatable} onRetryVariants={() => retry('variants')}
-              onNext={() => dispatch({ type: 'go', step: 'closing' })}
+              onNext={() => dispatch({ type: 'go', step: 'closing' })} onSlides={back}
               pdf={{ busy: pdfBusy || s.busy, done: s.pdfDone, error: pdfError, errorMessage: PRESENT_PDF_ERROR_MESSAGE, canCall: callable, onPdf: pdf, onDelete: remove }}
             />
           </>
@@ -329,6 +338,7 @@ export default function LivePresentPage() {
           <Typography sx={{ textAlign: 'center', color: c.muted, mt: 6 }}>読み込んでいます…</Typography>
         )}
       </Box>
+      <IntroVideoModal phase={videoPhase} readyCount={summary.ready.length} reducedMotion={reduced} onClose={() => setVideoOpen(false)} />
     </Box>
   );
 }

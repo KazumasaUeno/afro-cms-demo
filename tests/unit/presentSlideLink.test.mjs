@@ -1,0 +1,69 @@
+// U8 2026-12-09: ライブ提案 → スライド「④ 制作 — サイト構成」への戻り（キーで指す）と、作成待ちの紹介動画の出し入れ。
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, statSync } from 'node:fs';
+import { SLIDE_KEYS, slideIndexForKey, initialSlideIndex, slidePath, liveReturnPath } from '../../src/features/present/slideLink.ts';
+import { introVideoPhase, introVideoReplay, introVideoAutoplay, introVideoReadyLabel, INTRO_VIDEO_FILE, INTRO_VIDEO_POSTER, INTRO_VIDEO_MAX_PLAYS } from '../../src/features/present/live/presentLiveModel.ts';
+
+const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
+const page = read('src/features/present/PresentPage.tsx');
+
+test('slide キー: TITLES・描画の順と同じ数・順で、sitemap は「サイト構成・SEO」', () => {
+  const titles = page.match(/const TITLES = \[([^\]]*)\]/)[1].split(',').map((t) => t.trim().replace(/'/g, ''));
+  assert.equal(SLIDE_KEYS.length, titles.length);
+  assert.equal(titles[slideIndexForKey('sitemap')], 'サイト構成・SEO');
+  const slides = page.match(/const slides = \[([^]*?)\];/)[1];
+  const order = [...slides.matchAll(/<(\w+)Slide /g)].map((m) => m[1].toLowerCase());
+  assert.equal(order[slideIndexForKey('sitemap')], 'sitemapseo');
+  assert.equal(order[slideIndexForKey('closing')], 'closing');
+  assert.ok(page.includes('initialSlideIndex(search)'), 'PresentPage が ?slide= を読む');
+});
+
+test('slide: キーの解釈（不正・空は先頭）と戻り先', () => {
+  assert.equal(slideIndexForKey('sitemap'), 5);
+  assert.equal(slideIndexForKey('nope'), null);
+  assert.equal(slideIndexForKey(null), null);
+  assert.equal(initialSlideIndex('?slide=sitemap'), 5);
+  assert.equal(initialSlideIndex('?x=1&slide=closing'), 9);
+  assert.equal(initialSlideIndex('?slide=5'), 0, '番号では指せない');
+  assert.equal(initialSlideIndex(''), 0);
+  assert.equal(slidePath('sitemap'), '/present?slide=sitemap');
+  assert.equal(liveReturnPath('beforeAfter'), '/present?slide=sitemap');
+  assert.equal(liveReturnPath('closing'), '/present?slide=sitemap');
+  for (const s of ['intro', 'url', 'hearing', 'generating']) assert.equal(liveReturnPath(s), '/present');
+});
+
+test('紹介動画: 開く・閉じる・できた・エラーの判定', () => {
+  const p = (open, runState, error = false) => introVideoPhase({ open, runState, error });
+  assert.equal(p(false, 'generating'), 'closed');
+  assert.equal(p(true, null), 'playing');
+  assert.equal(p(true, 'hearing'), 'playing');
+  assert.equal(p(true, 'generating'), 'playing');
+  assert.equal(p(true, 'ready'), 'ready');
+  assert.equal(p(false, 'ready'), 'closed', '閉じたら、できても開き直さない');
+  assert.equal(p(true, 'failed'), 'closed');
+  assert.equal(p(true, 'deleting'), 'closed');
+  assert.equal(p(true, 'generating', true), 'closed', '画面のエラーが出たら閉じる');
+  assert.equal(p(true, 'ready', true), 'closed');
+});
+
+test('紹介動画: 2 回で止める・動きを減らすときは自動再生しない・文言', () => {
+  assert.equal(INTRO_VIDEO_MAX_PLAYS, 2);
+  assert.equal(introVideoReplay(1), true);
+  assert.equal(introVideoReplay(2), false);
+  assert.equal(introVideoAutoplay(true), false);
+  assert.equal(introVideoAutoplay(false), true);
+  assert.equal(introVideoReadyLabel(3), '3案ができました');
+  assert.equal(introVideoReadyLabel(2), '2案ができました');
+  assert.equal(introVideoReadyLabel(0), 'できました');
+});
+
+test('紹介動画: ファイルがあり 50MB 未満・配線（ヒアリング送信で開く／エラーで閉じる／ビフォーアフターに戻るボタン）', () => {
+  for (const f of [INTRO_VIDEO_FILE, INTRO_VIDEO_POSTER]) assert.ok(statSync(new URL(`../../public/${f}`, import.meta.url)).size > 1000, f);
+  assert.ok(statSync(new URL(`../../public/${INTRO_VIDEO_FILE}`, import.meta.url)).size < 50 * 1024 * 1024);
+  const live = read('src/features/present/live/LivePresentPage.tsx');
+  assert.ok(live.includes('setVideoOpen(true)') && live.includes('introVideoPhase('));
+  assert.ok(live.includes('<IntroVideoModal'));
+  assert.ok(live.includes('onSlides={back}') && live.includes('liveReturnPath(s.step)'));
+  assert.ok(read('src/features/present/live/LiveSteps.tsx').includes('onClick={onSlides}'));
+});
