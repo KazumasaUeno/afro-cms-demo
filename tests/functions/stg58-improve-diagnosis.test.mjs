@@ -86,7 +86,7 @@ test('NC-D2: 共有するまで reports は無い。共有で allowlist の写�
   await request('devA');
   await handleDiagnosisTask({ projectId: 'p1', requestId: RID }, taskDeps());
   assert.equal(await get('projects/p1/reports/d1-1'), undefined);
-  const share = (uid) => handleShareDiagnosis({ auth: auth(uid), data: { projectId: 'p1', diagnosisId: 'd1-1' } }, { db, now: () => T, log });
+  const share = (uid) => handleShareDiagnosis({ auth: auth(uid), data: { projectId: 'p1', diagnosisId: 'd1-1' } }, { db, now: () => T, log, mode: () => 'on' });
   await assert.rejects(share('cli'), (e) => e.code === 'permission-denied');
   assert.equal((await share('devA')).state, 'shared');
   const r = await get('projects/p1/reports/d1-1');
@@ -97,7 +97,7 @@ test('NC-D2: 共有するまで reports は無い。共有で allowlist の写�
 
 test('UK-1: フォローアップは followUps の下書きだけ（新しい案件・siteKeys を作らない）。存在しない所見は拒否', async () => {
   await db.doc('projects/p1/diagnoses/d1-1').set({ id: 'd1-1', cycle: 1, ai: { findings: [{ id: 'f1', title: 'A', detail: 'a', priority: 'high' }] } });
-  const call = (ids) => handleCreateFollowUp({ auth: auth('devA'), data: { projectId: 'p1', diagnosisId: 'd1-1', findingIds: ids } }, { db, now: () => T, log });
+  const call = (ids) => handleCreateFollowUp({ auth: auth('devA'), data: { projectId: 'p1', diagnosisId: 'd1-1', findingIds: ids } }, { db, now: () => T, log, mode: () => 'on' });
   await assert.rejects(call(['zzz']), (e) => e.code === 'invalid-argument');
   const r = await call(['f1']);
   assert.equal(r.state, 'created');

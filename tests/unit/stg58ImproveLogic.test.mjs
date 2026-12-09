@@ -154,7 +154,7 @@ const DIAG = {
 };
 test('NC-D2: reports の写しは allowlist のみ（費用・モデル・実行者 uid・生出力・プロンプト版を含まない）', async () => {
   const r = await load('report');
-  const copy = r.buildReportCopy(DIAG, { sharedAt: '2026-06-03T00:00:00.000Z' });
+  const copy = r.buildReportCopy(DIAG, { sharedAt: '2026-06-03T00:00:00.000Z', includeAi: true });
   const banned = ['costMicroUsd', 'model', 'byUid', 'byName', 'rawOutput', 'promptVersion', 'targetUrls'];
   for (const k of banned) assert.ok(!(k in copy), `${k} が写しにある`);
   assert.ok(!JSON.stringify(copy).includes('8900') && !JSON.stringify(copy).includes('dev1') && !JSON.stringify(copy).includes('RAW'));
@@ -169,7 +169,7 @@ test('NC-D2: 共有していない（ボタンを通らない）診断は写せ�
 });
 test('ST-17: 所見の文字列は加工しない（Markdown・HTML・リンクをそのまま文字として渡し、画面が文字ノードで描く）', async () => {
   const r = await load('report');
-  const copy = r.buildReportCopy(DIAG, { sharedAt: '2026-06-03T00:00:00.000Z' });
+  const copy = r.buildReportCopy(DIAG, { sharedAt: '2026-06-03T00:00:00.000Z', includeAi: true });
   const f = (copy.ai?.findings ?? copy.findings)[0];
   assert.equal(f.title, '**太字**');
   assert.equal(f.detail, '[x](javascript:alert(1)) <b>t</b>');

@@ -12,7 +12,8 @@ import { assigneeOf, badInput, callerFor, DIAGNOSIS_ID_RE, diagnosisRef, project
 import { buildFollowUpDraft } from './followUp';
 import { buildReportCopy, canShareDiagnosis } from './report';
 
-export interface DiagnosisDeps { db: Firestore; now: () => number; log: AiLogger }
+/** mode: readDiagnosisMode。'on' のときだけ AI の所見をお客様向けの写しへ入れる（internal・off は基本チェックだけ） */
+export interface DiagnosisDeps { db: Firestore; now: () => number; log: AiLogger; mode: () => string }
 
 async function access(deps: DiagnosisDeps, auth: AuthLike | null | undefined, projectId: string, diagnosisId: string, event: string) {
   const caller = await resolveCaller(deps.db, auth);
@@ -34,13 +35,16 @@ export async function handleShareDiagnosis(req: { auth?: AuthLike | null; data: 
   if (typeof d.diagnosisId !== 'string' || !DIAGNOSIS_ID_RE.test(d.diagnosisId)) throw badInput('diagnosisId');
   const diagnosisId = d.diagnosisId;
   const { caller } = await access(deps, req.auth, projectId, diagnosisId, 'diagnosis.share');
+  // 共有した時点の mode で決める（internal の試験結果をお客様へ出さない）。AI を外した共有は warn で残す
+  const includeAi = deps.mode() === 'on';
+  if (!includeAi) deps.log.warn('diagnosis.share', { event: 'diagnosis.share', status: 'ai_stripped', projectId, diagnosisId, uid: caller.uid });
   try {
     const state = await deps.db.runTransaction(async (tx) => {
       const [dSnap, rSnap] = await Promise.all([tx.get(diagnosisRef(deps.db, projectId, diagnosisId)), tx.get(reportRef(deps.db, projectId, diagnosisId))]);
       if (!dSnap.exists) throw new HttpsError('not-found', 'diagnosis-not-found');
       if (rSnap.exists || dSnap.data()?.shared === true) return 'already' as const;
       const sharedAt = Timestamp.fromMillis(deps.now());
-      tx.create(reportRef(deps.db, projectId, diagnosisId), buildReportCopy(dSnap.data(), { sharedAt }));
+      tx.create(reportRef(deps.db, projectId, diagnosisId), buildReportCopy(dSnap.data(), { sharedAt, includeAi }));
       tx.update(diagnosisRef(deps.db, projectId, diagnosisId), { shared: true, sharedAt, sharedBy: caller.uid });
       return 'shared' as const;
     });

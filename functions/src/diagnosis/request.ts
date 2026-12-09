@@ -8,10 +8,11 @@ import { HttpsError } from 'firebase-functions/https';
 import { resolveCaller, type AuthLike } from '../ai/authz';
 import { AI_DIAGNOSIS_MONTHLY_COST_MICRO_USD, AI_LEASE } from '../ai/limits';
 import { errorCodeOf, type AiLogger } from '../ai/log';
-import { jstDay, readUsage, refund, reserve } from '../ai/quota';
+import { jstDay, readUsage, refund, reserve, usageDocId } from '../ai/quota';
 import { jobRunning, usageRef } from '../ai/request';
 import { assigneeOf, callerFor, diagAiRef, diagUsageRef, isObj, PLAN_HTTP, projectIdOf, projectRef, strictKeys, targetRef, UUID_V4, badInput } from './common';
 import { planDiagnosisRequest } from './plan';
+import { canShareDiagnosis } from './report';
 
 export type DiagnosisRequestOutput = { state: 'queued' | 'running' | 'reused'; requestId: string };
 
@@ -53,31 +54,61 @@ export async function handleRequestDiagnosis(req: { auth?: AuthLike | null; data
         tx.get(projectRef(db, input.projectId)), tx.get(db.doc(`accounts/${caller.uid}`)), tx.get(aiRef), tx.get(uRef), tx.get(dRef), tx.get(targetRef(db, input.projectId)),
       ]);
       const p = pSnap.data();
-      if (!pSnap.exists || !p) throw PLAN_HTTP.forbidden();
+      // 認可を最初に（権限が無い人に archived・requestId の有無を教えない）。認可の規則は共有と同じ（admin・担当の開発者）
+      const callerPlan = callerFor(caller.uid, caller.role, accSnap);
+      if (!pSnap.exists || !p || !canShareDiagnosis(callerPlan, { assigneeUid: assigneeOf(p, caller.uid) })) throw PLAN_HTTP.forbidden();
       if (p.archived === true) throw new HttpsError('failed-precondition', 'archived', { reason: 'archived' });
       const ai = aSnap.data();
       const job = isObj(ai?.job) ? ai.job : {};
       // 同じ requestId は状態を返すだけ（予約し直さない・積み直さない）
       if (job.requestId === input.requestId) return { state: jobRunning(job, now) ? 'running' : 'reused', requestId: input.requestId } as const;
+      // lease が切れたまま別の requestId の job を置き換えるとき: 置き換えられる側の予約（回の数え・aiUsage・aiDiagnosisUsage）をここで戻す
+      // （worker は置き換えられた後に返金しない。戻さないと予約が漏れる）。以降の予約は戻した後の値から数える
+      let uData: object | undefined = uSnap.data();
+      let dData: Record<string, unknown> | undefined = dSnap.data();
+      let quotaIn: Record<string, unknown> | null = isObj(ai?.quota) ? ai.quota : null;
+      if (job.state === 'running' && !jobRunning(job, now)) {
+        const oldDay = typeof job.quotaDay === 'string' ? job.quotaDay : day;
+        const oldUid = typeof job.by === 'string' ? job.by : caller.uid;
+        const q = quotaIn ?? {};
+        quotaIn = { cycle: q.cycle ?? job.cycle ?? 0, cycleCount: Math.max(0, cnt(q.cycleCount) - 1) };
+        if (job.useAi === true) {
+          const sameDoc = usageDocId(oldDay) === usageDocId(day);
+          const oU = usageRef(db, oldDay);
+          const oD = diagUsageRef(db, oldDay);
+          const [ouSnap, odSnap] = sameDoc ? [null, null] : await Promise.all([tx.get(oU), tx.get(oD)]);
+          const baseU = sameDoc ? uData : ouSnap?.data();
+          const baseD = sameDoc ? dData : odSnap?.data();
+          const exU = sameDoc ? uSnap.exists : !!ouSnap?.exists;
+          const exD = sameDoc ? dSnap.exists : !!odSnap?.exists;
+          const nextU = exU ? refund({}, readUsage(baseU as never), oldDay, oldUid, 'diagnosis').usage : null;
+          const nextD = exD ? { count: Math.max(0, cnt(baseD?.count) - 1), costMicroUsd: cnt(baseD?.costMicroUsd) } : null;
+          if (sameDoc) { if (nextU) uData = nextU; if (nextD) dData = nextD; } else {
+            if (nextU) tx.set(oU, nextU, { merge: false });
+            if (nextD) tx.set(oD, nextD, { merge: false });
+          }
+        }
+        log('warn', 'superseded_refund', { supersededRequestId: typeof job.requestId === 'string' ? job.requestId : '', useAi: job.useAi === true });
+      }
       const baseUrl = tSnap.data()?.baseUrl;
       const plan = planDiagnosisRequest({
-        caller: callerFor(caller.uid, caller.role, accSnap),
+        caller: callerPlan,
         project: { id: input.projectId, assigneeUid: assigneeOf(p, caller.uid), siteUrl: typeof baseUrl === 'string' && baseUrl ? baseUrl : typeof p.siteUrl === 'string' ? p.siteUrl : undefined, operation: isObj(p.operation) ? p.operation : undefined },
         mode,
         now: new Date(now),
         requestId: input.requestId,
-        quota: isObj(ai?.quota) ? ai.quota : null,
+        quota: quotaIn,
         job: { state: jobRunning(job, now) ? 'running' : 'idle' },
-        globalCount: cnt(dSnap.data()?.count),
+        globalCount: cnt(dData?.count),
       });
       if (!plan.ok) throw PLAN_HTTP[plan.code]();
       const ts = Timestamp.fromMillis(now);
       if (plan.useAi) {
-        if (cnt(dSnap.data()?.costMicroUsd) >= AI_DIAGNOSIS_MONTHLY_COST_MICRO_USD) throw new HttpsError('resource-exhausted', 'quota-cost-month');
+        if (cnt(dData?.costMicroUsd) >= AI_DIAGNOSIS_MONTHLY_COST_MICRO_USD) throw new HttpsError('resource-exhausted', 'quota-cost-month');
         // 共用の全体の月（aiUsage.count）・利用者の日にも数える（案件の枠は回ごとなので、ここで通す日・月の枠は空の値）
-        const next = reserve({ day, dayCount: 0, month: day.slice(0, 7), monthCount: 0 }, readUsage(uSnap.data()), caller.uid, 'diagnosis');
+        const next = reserve({ day, dayCount: 0, month: day.slice(0, 7), monthCount: 0 }, readUsage(uData as never), caller.uid, 'diagnosis');
         tx.set(uRef, next.usage, { merge: false });
-        tx.set(dRef, { count: plan.reserve!.globalCount, costMicroUsd: cnt(dSnap.data()?.costMicroUsd) }, { merge: false });
+        tx.set(dRef, { count: plan.reserve!.globalCount, costMicroUsd: cnt(dData?.costMicroUsd) }, { merge: false });
       }
       tx.set(aiRef, {
         ...(ai ? {} : { schemaVersion: 1, state: 'failed' }),
