@@ -214,7 +214,7 @@ service cloud.firestore {
         // sitemap（サイトマップの要約。LIVE_SITEMAP_DATA §2.1）も同じ型。書けるのは siteProjOk（状態だけの遷移）と callable だけ
         // design（トップデザインの要約。LIVE_DESIGN_DATA §2.1）も同じ型。段 0（LIVE_DESIGN_IMPL_PLAN U1-0・DS-21）は許すだけで、書ける分岐は無い
         && d.keys().hasOnly(['schemaVersion','clientName','siteName','siteUrl','siteUrlKey','industry','accent','launchDate',
-                             'ownerUid','memberUids','requirements','archived','consult','schedule','sitemap','design','createdAt','createdBy','updatedAt','updatedBy'])
+                             'ownerUid','memberUids','requirements','archived','consult','schedule','sitemap','design','build','quality','operation','createdAt','createdBy','updatedAt','updatedBy'])
         && ansText(d.clientName, reClientName()) && ansText(d.siteName, reSiteName())
         && ansUrl(d.siteUrl, reMaxUrl()) && str(d.siteUrlKey, 1, 253)
         && ansText(d.industry, reIndustry()) && d.accent in accentOptions()
@@ -222,6 +222,10 @@ service cloud.firestore {
         && (!d.keys().hasAny(['schedule']) || d.schedule is map)
         && (!d.keys().hasAny(['sitemap']) || d.sitemap is map)
         && (!d.keys().hasAny(['design']) || d.design is map)
+        // build・quality・operation（段階 5〜8 の要約。LIVE_STAGES_5_8_DATA §2。Q01・Q06・Q07・Q08・Q11・Q16）も同じ型。書けるのは callable（Admin SDK）だけで、どの update 分岐にも含めない
+        && (!d.keys().hasAny(['build']) || d.build is map)
+        && (!d.keys().hasAny(['quality']) || d.quality is map)
+        && (!d.keys().hasAny(['operation']) || d.operation is map)
         && d.memberUids is list && d.requirements is map && d.archived is bool;
     }
 
@@ -327,6 +331,9 @@ service cloud.firestore {
            : k == 'schedule' ? schedApprOk(pid, aid, a)                               // 段 1（G1 の計測の述語。拒否側の網羅は U1-3）
            : k == 'sitemap' ? siteApprOk(pid, aid, a)                                 // サイトマップ（LIVE_SITEMAP_IMPL_PLAN U1。submit は常に拒否）
            : k == 'design' ? false                                                    // トップデザイン段 0（LIVE_DESIGN_IMPL_PLAN U1-0・DS-7）: 全拒否
+           : k == 'build' ? false                                                     // 段階 5〜8（X03）: build・quality・cms の記録はサーバーだけが書く
+           : k == 'quality' ? false
+           : k == 'cms' ? false
            : false;
     }
     function reqApprCreateOk(pid, aid, a) {
@@ -364,7 +371,7 @@ service cloud.firestore {
       let d = request.resource.data;
       return (r == 'developer' || r == 'admin')
         && validProject(d)
-        && !d.keys().hasAny(['consult','schedule','sitemap','design'])                // 作成時に偽の相談・スケジュール・サイトマップ・デザインの要約を持たせない（SR-02・S-10・DS-21）
+        && !d.keys().hasAny(['consult','schedule','sitemap','design','build','quality','operation'])                // 作成時に偽の相談・スケジュール・サイトマップ・デザインの要約を持たせない（SR-02・S-10・DS-21）
         && d.ownerUid == request.auth.uid
         && ((r == 'developer' && d.memberUids == [request.auth.uid])
             || (r == 'admin' && adminMembersOk(d.memberUids)))
@@ -549,6 +556,72 @@ service cloud.firestore {
         allow get: if isAdmin() || assigned(pid) || (clientOf(pid) && dsgnVerVisible(proj(pid).design, vid));
         allow list: if isAdmin() || assigned(pid);                                    // 一覧は admin・担当だけ（お客様は get だけ＝E-5）
         allow create, update, delete: if false;                                       // 段 0: 版文書も書けない（段 1 でも submitDesign の create() だけ・以後不変）
+      }
+
+      // ================= 段階 5〜8（LIVE_STAGES_5_8_DATA §3.2。書き込みはすべて callable＝Admin SDK。クライアントは管理者を含め全拒否） =================
+      // 読み取りの参照は accounts・projects の 2 文書だけ（canRead / assigned の中）。cmsEvents は追記のみ＝クライアントの create・update・delete は全員 false（ST-01）
+      match /quality/{sid} {
+        allow get: if sid == 'current' && (isAdmin() || assigned(pid)
+                      || (clientOf(pid) && proj(pid).quality.status in ['requested','completed']));   // quality 要約が無い案件は式のエラー＝拒否（O01）
+        allow list: if isAdmin() || assigned(pid);
+        allow create: if false;
+        allow update: if false;
+        allow delete: if false;
+      }
+      match /cmsPages/{pageId} {
+        allow get, list: if canRead(pid);
+        allow create: if false;
+        allow update: if false;
+        allow delete: if false;
+        match /body/{bid} {
+          allow get, list: if canRead(pid);
+          allow create: if false;
+          allow update: if false;
+          allow delete: if false;
+        }
+        match /versions/{vid} {
+          allow get, list: if canRead(pid);
+          allow create: if false;
+          allow update: if false;
+          allow delete: if false;
+        }
+      }
+      match /cmsAssets/{assetId} {
+        allow get, list: if canRead(pid);
+        allow create: if false;
+        allow update: if false;
+        allow delete: if false;
+      }
+      match /cmsEvents/{eventId} {
+        allow get: if canRead(pid);
+        allow list: if canRead(pid);
+        allow create: if false;
+        allow update: if false;
+        allow delete: if false;                                                       // 追記のみ。管理者でも消せない・書き換えられない（ST-01）
+      }
+      match /cmsSlugs/{slugKey} {
+        allow get, list: if false;
+        allow create: if false;
+        allow update: if false;
+        allow delete: if false;
+      }
+      match /publishJobs/{jobId} {
+        allow get, list: if isAdmin() || assigned(pid);
+        allow create: if false;
+        allow update: if false;
+        allow delete: if false;
+      }
+      match /diagnoses/{did} {
+        allow get, list: if isAdmin() || assigned(pid);
+        allow create: if false;
+        allow update: if false;
+        allow delete: if false;
+      }
+      match /reports/{rid} {
+        allow get, list: if canRead(pid);
+        allow create: if false;
+        allow update: if false;
+        allow delete: if false;
       }
 
       // ---------- messages（相談。上の msgCreateOk / consultOk。追記のみ） ----------
@@ -1038,6 +1111,21 @@ service cloud.firestore {
     match /presentUsage/{ym} {
       allow get, list: if isAdmin();
       allow write: if false;
+    }
+
+    // ================= publishTargets・aiDiagnosisUsage（段階 5〜8。書くのは callable だけ） =================
+    match /publishTargets/{pid} {
+      allow get: if isAdmin() || assigned(pid);
+      allow list: if isAdmin();
+      allow create: if false;
+      allow update: if false;
+      allow delete: if false;
+    }
+    match /aiDiagnosisUsage/{ym} {
+      allow get, list: if false;
+      allow create: if false;
+      allow update: if false;
+      allow delete: if false;
     }
 
     // ================= siteKeys（§5.4） =================

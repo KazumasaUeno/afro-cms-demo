@@ -4,6 +4,9 @@ import { isProposalV2, isProposalV3, type ProposalV2, type ProposalV3, type Stor
 import { releaseYmdOf, scheduleSummaryOf, type ScheduleStatus, type ScheduleSummary } from './schedule';
 import { sitemapSummaryOf, type SitemapStatus, type SitemapSummary } from './sitemap';
 import { designSummaryOf, type DesignStatus, type DesignSummary } from './design';
+import { stageOf } from '../shared/stage58/stage';
+import { buildSummaryOf, operationSummaryOf, qualitySummaryOf } from '../shared/stage58/summary';
+import type { BuildSummary, OperationSummary, QualitySummary } from '../shared/stage58/types';
 
 /**
  * Firestore の文書（BACKEND_FIREBASE §5）⇔ 画面の型（types/index.ts）。日時は Timestamp → ISO 文字列。
@@ -60,6 +63,10 @@ export interface ProjectDoc {
   sitemap?: SitemapSummary | null;
   /** トップデザインの要約（状態の正。無い・壊れた値は未作成＝null。LIVE_DESIGN_DATA §2.1） */
   design?: DesignSummary | null;
+  /** 制作の完了・品質チェック・運用の要約（段階 5〜8。無い案件は持たない＝従来と同じ。LIVE_STAGES_5_8_DATA） */
+  build?: BuildSummary | null;
+  quality?: QualitySummary | null;
+  operation?: OperationSummary | null;
 }
 
 /** projects/{pid}.consult（messages の最後の 1 件の写し。firestore.rules consultOk がメッセージと同じ書き込みでだけ許す） */
@@ -115,6 +122,9 @@ export function projectDoc(s: Snap): ProjectDoc {
     schedule: scheduleSummaryOf(d.schedule),
     sitemap: sitemapSummaryOf(d.sitemap),
     design: designSummaryOf(d.design),
+    ...(buildSummaryOf(d.build) ? { build: buildSummaryOf(d.build) } : {}),
+    ...(qualitySummaryOf(d.quality) ? { quality: qualitySummaryOf(d.quality) } : {}),
+    ...(operationSummaryOf(d.operation) ? { operation: operationSummaryOf(d.operation) } : {}),
   };
 }
 
@@ -165,7 +175,10 @@ const DESIGN_STAGE: Record<DesignStatus | 'none', { stage: Stage; progress: numb
  */
 export function toProject(p: ProjectDoc): Project {
   const sched = p.schedule ?? null;
-  const s = p.requirements.status !== 'approved' ? STAGE[p.requirements.status]
+  // 制作の完了以降（build・quality・operation の要約がある）は段階 5〜8 の導出（stageOf）。無い案件は従来どおり
+  const later = p.requirements.status === 'approved' && p.design?.status === 'approved' && !!(p.build || p.quality || p.operation);
+  const s = later ? stageOf({ design: p.design, build: p.build, quality: p.quality, operation: p.operation })
+    : p.requirements.status !== 'approved' ? STAGE[p.requirements.status]
     : sched?.approvedRevision === undefined ? SCHEDULE_STAGE[sched?.status ?? 'none']
       // サイトマップの承認後（または既にデザインの要約がある＝サイトマップのやり直し中）はデザインの段階
       : p.sitemap?.status !== 'approved' && !p.design ? SITEMAP_STAGE[p.sitemap?.status ?? 'none']
@@ -308,7 +321,7 @@ export function approvalLogFrom(projectId: string, id: string, d: DocumentData):
   const kind = approvalKindOf(d);
   const rev = Number(d.revision) || 0;
   // スケジュール・サイトマップ・トップデザインの取り下げ・再計画の理由はお客様にも見せる（OQ-D1・L-8・サイトマップ AC-08・LIVE_DESIGN_IMPL_PLAN U2-0）。要件定義書の withdraw の note は従来どおり出さない（AC-14）
-  const note = (kind === 'schedule' || kind === 'sitemap' || kind === 'design') && (action === 'withdraw' || action === 'reopen') && typeof d.note === 'string' ? d.note : undefined;
+  const note = (kind === 'schedule' || kind === 'sitemap' || kind === 'design' || kind === 'build' || kind === 'quality') && (action === 'withdraw' || action === 'reopen') && typeof d.note === 'string' ? d.note : undefined;
   return {
     id,
     at: toIso(d.at) ?? new Date().toISOString(),
@@ -338,8 +351,16 @@ const DESIGN_ACTION: Record<string, string> = {
   submit: 'トップデザインの承認を依頼', approve: 'トップデザインを承認', withdraw: 'トップデザインの承認の依頼を取り下げ', reopen: 'トップデザインをやり直し',
 };
 
-const KIND_ACTION: Record<KnownApprovalKind, Record<string, string>> = { requirements: ACTION, schedule: SCHEDULE_ACTION, sitemap: SITEMAP_ACTION, design: DESIGN_ACTION };
-const KIND_TARGET: Record<KnownApprovalKind, string> = { requirements: '要件定義', schedule: 'スケジュール', sitemap: 'サイトマップ', design: 'トップデザイン' };
+/** 制作の完了・品質チェック（納品検収）の承認の記録の操作の文（段階 5〜8） */
+const BUILD_ACTION: Record<string, string> = {
+  submit: '制作の完了の承認を依頼', approve: '制作の完了を承認', withdraw: '制作の完了の承認の依頼を取り下げ', reopen: '制作をやり直し',
+};
+const QUALITY_ACTION: Record<string, string> = {
+  submit: '品質チェック（納品検収）の承認を依頼', approve: '品質チェック（納品検収）を承認', withdraw: '品質チェック（納品検収）の承認の依頼を取り下げ', reopen: '品質チェックをやり直し',
+};
+
+const KIND_ACTION: Record<KnownApprovalKind, Record<string, string>> = { requirements: ACTION, schedule: SCHEDULE_ACTION, sitemap: SITEMAP_ACTION, design: DESIGN_ACTION, build: BUILD_ACTION, quality: QUALITY_ACTION };
+const KIND_TARGET: Record<KnownApprovalKind, string> = { requirements: '要件定義', schedule: 'スケジュール', sitemap: 'サイトマップ', design: 'トップデザイン', build: '制作の完了', quality: '品質チェック（納品検収）' };
 /** 知らない kind の記録の表示（要件定義と誤表示しない。LIVE_SITEMAP_IMPL_PLAN U2-0） */
 const UNKNOWN_LOG = '不明な記録';
 
@@ -351,7 +372,7 @@ export function countsAsLastCheck(l: Pick<ApprovalLog, 'side' | 'kind'>): boolea
   return l.side === 'client' && (l.kind ?? 'requirements') === 'requirements';
 }
 
-type KnownApprovalKind = 'requirements' | 'schedule' | 'sitemap' | 'design';
+type KnownApprovalKind = 'requirements' | 'schedule' | 'sitemap' | 'design' | 'build' | 'quality';
 
 /**
  * 記録の種類。kind の無い古い記録（スケジュール機能より前）は要件定義書（バックフィルしない。LIVE_SCHEDULE_PLAN §4）。
@@ -359,7 +380,7 @@ type KnownApprovalKind = 'requirements' | 'schedule' | 'sitemap' | 'design';
  */
 export function approvalKindOf(d: DocumentData): KnownApprovalKind | 'unknown' {
   if (d.kind === undefined || d.kind === null) return 'requirements';
-  return d.kind === 'requirements' || d.kind === 'schedule' || d.kind === 'sitemap' || d.kind === 'design' ? d.kind : 'unknown';
+  return d.kind === 'requirements' || d.kind === 'schedule' || d.kind === 'sitemap' || d.kind === 'design' || d.kind === 'build' || d.kind === 'quality' ? d.kind : 'unknown';
 }
 
 /**

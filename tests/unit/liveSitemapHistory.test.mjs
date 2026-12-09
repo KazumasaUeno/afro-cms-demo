@@ -18,7 +18,7 @@ test('U2-0 approvalKindOf: kind 無し → requirements（従来どおり）・s
   assert.equal(approvalKindOf({ kind: 'schedule' }), 'schedule');
   assert.equal(approvalKindOf({ kind: 'sitemap' }), 'sitemap');
   assert.equal(approvalKindOf({ kind: 'unknown' }), 'unknown');
-  assert.equal(approvalKindOf({ kind: 'build' }), 'unknown');
+  assert.equal(approvalKindOf({ kind: 'bogus' }), 'unknown');
   assert.equal(approvalKindOf({ kind: 3 }), 'unknown');
 });
 
@@ -56,7 +56,7 @@ test('U2-0 approvalLogFrom: サイトマップの代理承認は「アフロ（�
 });
 
 test('U2-0 approvalLogFrom: 未知の kind は要件定義と表示しない（「不明な記録」・kind unknown・note を出さない）', () => {
-  const l = approvalLogFrom('p1', 'x-r1-submit', { kind: 'build', action: 'submit', revision: 1, side: 'afro', actorName: 'x', note: '内部' });
+  const l = approvalLogFrom('p1', 'x-r1-submit', { kind: 'bogus', action: 'submit', revision: 1, side: 'afro', actorName: 'x', note: '内部' });
   assert.equal(l.kind, 'unknown');
   assert.equal(l.action, '不明な記録');
   assert.equal(l.target, '不明な記録');

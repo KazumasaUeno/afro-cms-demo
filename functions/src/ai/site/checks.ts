@@ -6,6 +6,7 @@
  */
 import { SITE_CHECK_THRESHOLDS, SITE_LIMITS } from '../limits';
 import { AI_SITE_CHECK_KEYS, type SiteCheck, type SiteCheckItem } from '../shared/aiDraft';
+import { robotsPatternMatches } from './robotsPattern';
 import { extractHtml, type Extracted } from './extract';
 import { fetchFollow, SiteFetchError, type FetchDeps } from './fetch';
 import { SiteAddressError } from './lookup';
@@ -50,6 +51,39 @@ export function robotsDisallowsRoot(body: string, ua: string = SITE_LIMITS.userA
     if (applies && key === 'disallow' && val === '/') return true;
   }
   return false;
+}
+
+/**
+ * robots.txt がそのパスを禁じているか（診断の下層ページ。LIVE_DIAGNOSIS_AI.md §2.1。既存の robotsDisallowsRoot は変えない）。
+ * `*` と自分の UA のグループの Allow / Disallow のうち、最も長く一致する規則に従う（同じ長さは Allow が勝つ）。空の Disallow は無視
+ */
+export function robotsDisallowsPath(body: string, path: string, ua: string = SITE_LIMITS.userAgent): boolean {
+  const name = ua.split('/')[0].toLowerCase();
+  const target = path.startsWith('/') ? path : `/${path}`;
+  let applies = false;
+  let inAgents = false;
+  let best: { len: number; allow: boolean } | null = null;
+  for (const raw of body.split(/\r?\n/)) {
+    const line = raw.replace(/#.*$/, '').trim();
+    if (!line) continue;
+    const m = /^([a-z-]+)\s*:\s*(.*)$/i.exec(line);
+    if (!m) continue;
+    const key = m[1].toLowerCase();
+    const val = m[2].trim();
+    if (key === 'user-agent') {
+      const a = val.toLowerCase();
+      const hit = a === '*' || a === name || name.startsWith(a);
+      applies = inAgents ? applies || hit : hit;
+      inAgents = true;
+      continue;
+    }
+    inAgents = false;
+    if (!applies || (key !== 'disallow' && key !== 'allow') || !val) continue;
+    if (!robotsPatternMatches(val, target)) continue;
+    const allow = key === 'allow';
+    if (!best || val.length > best.len || (val.length === best.len && allow)) best = { len: val.length, allow };
+  }
+  return best !== null && !best.allow;
 }
 
 const failed = (code: string, status: SiteCheck['status'] = 'failed'): SiteCheckResult => ({

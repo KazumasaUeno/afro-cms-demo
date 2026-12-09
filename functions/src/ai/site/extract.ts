@@ -6,7 +6,11 @@
  * - 基本チェック用の事実（画像の数と alt の欠け・構造化データの有無）もここで数える（script を除く前に）
  * - navItems（サイトマップの「現在」。LIVE_SITEMAP_AI.md §1.3）: baseUrl を渡したときだけ、ナビの <a> の href を parseRedirect で解釈し、
  *   取得したトップと同じホストのパスだけを残す（クエリ・フラグメントは捨てる・小文字・末尾 / 除去・validatePath を通るものだけ）。navLinks は不変
+ * - 診断（LIVE_DIAGNOSIS_AI.md §3.1）用の欄を**足すだけ**: lang・noindex・hasForm・telCount・hasContactLink・hasPrivacyLink・hasCompanyLink・
+ *   externalAssetCount・hasMixedContent。既存の欄の値は変えない（siteTextOf・basicChecks の出力＝他経路の configHash を守る）。
+ *   tel: は件数だけ（番号は持たない）。リンクの語は diagnosisCatalog.ts の DIAG_LINK_WORDS（データ）
  */
+import { DIAG_LINK_WORDS } from '../diagnosisCatalog';
 import { SITE_LIMITS } from '../limits';
 import { redactText } from '../shared/redact';
 import { SITEMAP_LIMITS, validatePath } from '../shared/sitemapRules';
@@ -30,6 +34,24 @@ export interface Extracted {
   images: number;
   imagesMissingAlt: number;
   hasStructuredData: boolean;
+  /** <html lang> の値（無ければ ''） */
+  lang: string;
+  /** meta robots に noindex がある */
+  noindex: boolean;
+  /** 表示される <form> がある */
+  hasForm: boolean;
+  /** tel: のリンクの数（番号は持たない） */
+  telCount: number;
+  /** 問い合わせ・応募等へのリンク（文字かパス）がある */
+  hasContactLink: boolean;
+  /** プライバシーポリシーへのリンクがある */
+  hasPrivacyLink: boolean;
+  /** 会社概要（運営者情報）へのリンクがある */
+  hasCompanyLink: boolean;
+  /** script[src]・link[rel=stylesheet][href] のファイルの数 */
+  externalAssetCount: number;
+  /** http:// の画像・script・stylesheet・iframe 等がある（https のページなら混在コンテンツ） */
+  hasMixedContent: boolean;
 }
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
@@ -114,10 +136,60 @@ function toBase(baseUrl: URL | string | undefined): URL | null {
   }
 }
 
+/** リンクの文字・href が語の一覧に当たるか（NFKC・小文字で部分一致） */
+function linkMatches(words: readonly string[], text: string, href: string): boolean {
+  let h = href;
+  try {
+    h = decodeURIComponent(href);
+  } catch {
+    // 不正な %xx はそのまま照合する
+  }
+  const s = `${text} ${h}`.normalize('NFKC').toLowerCase();
+  return words.some((w) => s.includes(w.toLowerCase()));
+}
+
+/** 診断用の追加の欄（既存の欄とは独立に数える。noComments はコメントを除いた HTML・head は head・visible は非表示要素を除いた body） */
+function diagnosisFacts(noComments: string, head: string, visible: string) {
+  const htmlTag = /<html\b[^>]*>/i.exec(noComments)?.[0] ?? '';
+  const lang = (attr(htmlTag, 'lang') ?? '').trim().slice(0, 35);
+  const noindex = (head.match(/<meta\b[^>]*>/gi) ?? []).some((t) => {
+    const name = (attr(t, 'name') ?? '').toLowerCase();
+    return (name === 'robots' || name === 'googlebot') && /(^|[\s,])(noindex|none)($|[\s,])/i.test(attr(t, 'content') ?? '');
+  });
+  const hasForm = /<form\b/i.test(visible);
+  let telCount = 0;
+  let hasContactLink = false;
+  let hasPrivacyLink = false;
+  let hasCompanyLink = false;
+  for (const a of visible.matchAll(/<a\b[^>]*>([\s\S]*?)<\/a\s*>/gi)) {
+    const openTag = /^<a\b[^>]*>/i.exec(a[0])?.[0] ?? '';
+    const href = (attr(openTag, 'href') ?? '').trim();
+    if (/^tel:/i.test(href)) {
+      telCount += 1;
+      continue;
+    }
+    if (/^(mailto|javascript|data):/i.test(href)) continue;
+    const text = squash(a[1]);
+    hasContactLink ||= linkMatches(DIAG_LINK_WORDS.contact, text, href);
+    hasPrivacyLink ||= linkMatches(DIAG_LINK_WORDS.privacy, text, href);
+    hasCompanyLink ||= linkMatches(DIAG_LINK_WORDS.company, text, href);
+  }
+  const scripts = (noComments.match(/<script\b[^>]*>/gi) ?? []).filter((t) => (attr(t, 'src') ?? '').trim() !== '');
+  const sheets = (noComments.match(/<link\b[^>]*>/gi) ?? [])
+    .filter((t) => (attr(t, 'rel') ?? '').toLowerCase().split(/\s+/).includes('stylesheet') && (attr(t, 'href') ?? '').trim() !== '');
+  const externalAssetCount = scripts.length + sheets.length;
+  const subresources = [
+    ...(noComments.match(/<(?:img|script|iframe|source|audio|video|embed)\b[^>]*>/gi) ?? []).map((t) => attr(t, 'src') ?? ''),
+    ...sheets.map((t) => attr(t, 'href') ?? ''),
+  ];
+  const hasMixedContent = subresources.some((u) => /^\s*http:\/\//i.test(u));
+  return { lang, noindex, hasForm, telCount, hasContactLink, hasPrivacyLink, hasCompanyLink, externalAssetCount, hasMixedContent };
+}
+
 export function extractHtml(html: string, maxChars: number = SITE_LIMITS.maxTextChars, baseUrl?: URL | string): Extracted {
   const hasStructuredData = /<script\b[^>]*type\s*=\s*["']?application\/ld\+json/i.test(html) || /\sitemscope(?=[\s>=])/i.test(html);
-  let h = html
-    .replace(/<!--[\s\S]*?(-->|$)/g, ' ')
+  const noComments = html.replace(/<!--[\s\S]*?(-->|$)/g, ' ');
+  let h = noComments
     .replace(/<(script|style|noscript|template)\b[\s\S]*?(<\/\1\s*>|$)/gi, ' ');
   const head = /<head\b[\s\S]*?<\/head>/i.exec(h)?.[0] ?? h;
   const title = squash(/<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(head)?.[1] ?? '');
@@ -130,6 +202,7 @@ export function extractHtml(html: string, maxChars: number = SITE_LIMITS.maxText
   const canonical = links.map((t) => ((attr(t, 'rel') ?? '').toLowerCase().split(/\s+/).includes('canonical') ? attr(t, 'href') ?? '' : '')).find((x) => x) ?? '';
 
   h = stripHidden(h.replace(/<head\b[\s\S]*?<\/head>/i, ' '));
+  const facts = diagnosisFacts(noComments, head, h);
   const imgs = h.match(/<img\b[^>]*>/gi) ?? [];
   const imagesMissingAlt = imgs.filter((t) => (attr(t, 'alt') ?? null) === null).length;
   const headings: Extracted['headings'] = [];
@@ -164,5 +237,6 @@ export function extractHtml(html: string, maxChars: number = SITE_LIMITS.maxText
     images: imgs.length,
     imagesMissingAlt,
     hasStructuredData,
+    ...facts,
   };
 }

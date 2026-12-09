@@ -1,6 +1,7 @@
 # live 段階 8: AI サイト診断・改善提案（AI 設計）
 
-- 日付: 2026-12-09 ／ 作成: ai-engineer ／ 状態: **設計案（未承認）**。コード・Rules・Secret・フラグ・デプロイは未着手
+- 日付: 2026-12-09 ／ 作成: ai-engineer ／ 状態: **plan review 条件付き承認（2026-12-09）。U-AI で純粋部を実装**（下の §0.2）。callable/worker・Rules・Secret・フラグ・デプロイは U-C 以降
+- **正の順位（plan review R-1）**: データの置き場所・callable/worker の配置は [`LIVE_STAGES_5_8_DATA.md`](LIVE_STAGES_5_8_DATA.md) が正。本書と食い違えば DATA を正とする
 - 上位: [`LIVE_STAGES_5_8_REQUIREMENTS.md`](LIVE_STAGES_5_8_REQUIREMENTS.md) §5（段階 8）・AC-I01〜I11・NC-4〜7 ／ 先行設計: [`AI_REQUIREMENTS.md`](AI_REQUIREMENTS.md)（§3 サイト取得・§5 出力・§9 Q-1〜Q-7）
 - 規模の見込み: **XL**（外部 AI への送信・外部 URL 取得・お客様に見える AI 出力・継続費用）。判定は lead-architect
 - ラベル: [FACT]=実物で確認（根拠つき）／ [INFERENCE] ／ [UNKNOWN] ／ [DECISION]=決定（誰が）／ [TARGET]=根拠のない目標値
@@ -17,12 +18,45 @@
 5. 既存の部品（サイト取得・IP ガード・除去・既知名マスク・lease/fencing・上限・単価・期限削除・deploy の法務ゲート）を**そのまま使う**。新規は「診断の項目表・診断用の抽出の追加欄・プロンプト・Schema・後処理（引用の照合）・点数計算」（§12）
 6. 本番（afro-cms-4a6ff）は **`AI_DIAGNOSIS_MODE=off` のまま**。`on` は deploy-firebase.mjs が法務の記録の行 **`AI-SCOPE: diagnosis`** を要求する（ユーザー決定 2026-12-09）
 
+### 0.2 plan review の裁定の反映（2026-12-09。U-AI）
+
+| # | 裁定 | 本書での反映 |
+|---|---|---|
+| R-1 | DIAG と DATA が食い違えば **DATA を正**。`diagnoses`＝社内、`reports`＝allowlist の写し。callable/worker は `functions/src/diagnosis/`（U-C）、AI の純粋部は `functions/src/ai/diagnosis*.ts` | §1 の callable / worker 名・§9・§12 の置き場所の記述は**参考**（正は DATA）。§13 の新規ファイルを下の実装に置き換えた |
+| R-2 | 項目表は **functions 側だけ**（`functions/src/ai/diagnosisCatalog.ts`）。`shared/diagCatalog.ts` は作らない・`gen-ai-shared` の対象を増やさない。画面は保存された結果（版・ラベルの写し）から描く | §3・§13 |
+| F-7 | 「Scheduler は一覧を作るだけ」（U-D2 の実装方法）は**廃止**。期限一覧は要約から計算し、Scheduler は `cmsTick` 1 本だけ | §9.3。U-D2（自動実行しない・人が押す）は変わらない |
+
+**実装（U-AI。純粋関数・ネットワークなし・単体テスト `tests/unit/stg58Aidiag*.test.mjs`）**
+
+| ファイル | 中身 |
+|---|---|
+| `functions/src/ai/diagnosisCatalog.ts` | 項目表 v1（`diag-catalog@1`・32 項目＝rule 21＋ai 11。R-C2 は参考）・合否の目安・リンクの語（データ）・**`computeRuleResults`（ルール 21 項目。AI なし＝NC-D1 の基本チェックだけの診断にも使う）** |
+| `diagnosisScore.ts` | §4 の点数（`scoreDiagnosis`・`diffScore`・`outcomesOf`） |
+| `diagnosisSchema.ts` | §5.2 の Schema・受け側の形の検査（G-1）・字数/件数/送る量の上限 `DIAGNOSIS_AI_LIMITS`（max_tokens 6,000 を含む。`limits.ts` へ移すのは U-C） |
+| `diagnosisPayload.ts` | §2 の送る内容（`buildDiagnosisPayload`・`diagnosisInputHash`）・I06 の関門（`precheckDiagnosisInput`） |
+| `diagnosisPostprocess.ts` | §6 の G-1〜G-10 と表示文字の消毒（ST-16） |
+| `generateDiagnosis.ts` / `prompts/PRM-DIAG-001.ts` | 1 回の生成（generateSitemap と同じ型）・プロンプト 1.0.0 |
+| `site/extract.ts` / `site/checks.ts` | 欄の追加（lang・noindex・hasForm・telCount・hasContactLink・hasPrivacyLink・hasCompanyLink・externalAssetCount・hasMixedContent）と `robotsDisallowsPath` の追加だけ。`siteTextOf`・`basicChecks`・`runSiteCheck`・`robotsDisallowsRoot` は不変（他経路の configHash を守る） |
+
+**実装で決めた細目（ai-engineer。[TARGET] は評価で見直す）**
+
+- G-5: 照合は NFKC のうえで**空白をすべて除いて**部分一致（改行・全角空白の差を吸収）。照合の相手はそのページの title・description・見出し・ナビ・本文。空白を除いて **4 字未満の引用は根拠として認めない** [TARGET]（1〜2 字はどの本文にも一致するため）。good/partial/poor なのに引用が 0 件も unknown に落とす（`flags.missingEvidence`）
+- G-6: 分母は「unknown 以外の判定」、分子は「G-5 の後で unknown に落ちた判定」
+- G-7: 許す数字＝送った本文（全欄）・ルールの表示値・**項目表の目安の値**（`DIAG_GUIDANCE_NUMBERS`: title 10/60・alt 10%・1500ms・800 字・75%・20・description 120 字。system で AI に渡している値）。英字に続く数字（h1・R-S2・p1）は識別子として数えない（`x2` は数える）。item の note にも掛ける（根拠の無い数字なら空にする）
+- G-8: `basedOn` の id は**すべて**実在が必要（1 つでも架空なら捨てる）。所見は「実在する id が 1 つ以上」だけを要求（合格項目の所見も許す）
+- G-10: **有効な AI 項目が 0 なら不合格の有無によらず全体を失敗**（AI が本文を判定できていない）。提案 0 は「不合格のルール項目がある」ときだけ失敗（AI の partial/poor だけなら提案 0 を許す）
+- 全体の失敗でも G-1 を通った後なら途中の items・flags を返す（開発者向けの記録だけ。保存・表示しない）
+- 表示文字（ST-16/17）: 制御文字・向きの制御・タグの形・`<>`・`javascript:`/`data:` を除く。画面は文字ノードで描く（診断の実装ファイルに HTML を直接差し込む API を使わない。テストで検査）
+- configHash: 共有の `AiConfigKey` に欄を足さず、`template` に `diag-catalog@1;max_tokens=6000` を入れる（モデル・effort・promptVersion と合わせて §9.1 の 5 要素）
+- R-N2 はナビのページが 0 件なら評価しない（ok null＝分母外）。R-D2 は見出しが無ければ評価しない。R-T2 は未計測なら評価しない。R-T3 は https のページで http:// のサブリソースがあるときだけ不合格。R-P2 は script[src]＋stylesheet のファイル数（ホストを問わない）
+- A-N3 の問いは極性を明示した（「古い記述が**無いか**。古い記述があれば poor」）
+
 ### 0.1 ユーザー決定（2026-12-09・再確認しない）
 
 | # | 決定 | 本書での反映 |
 |---|---|---|
 | U-D1 | 送るのは**公開ページのテキストと基本チェックの結果だけ**（ヒアリング回答・アカウント・下書き・画像は送らない） | §2 |
-| U-D2 | **自動実行しない**。時期の一覧（due-list）＋人が押す | §9（Scheduler は一覧を作るだけで AI を呼ばない） |
+| U-D2 | **自動実行しない**。時期の一覧（due-list）＋人が押す | §9.3（期限一覧は要約から計算。F-7 で Scheduler 案は廃止） |
 | U-D3 | 上限 **案件あたり 4 か月に 3 回・全体 月 50 回** | §9.2 |
 | U-D4 | Google Analytics は v1 で接続しない。アクセス数・問い合わせ数は「未接続」。**数字を作らない** | §6.3 |
 | U-D5 | レポートは**ポータルに掲載**。メールは送らない | §6.3 |
@@ -334,7 +368,7 @@ DiagnosisOutputV1 = {
 
 ### 9.3 時期の一覧（U-D2）
 
-- Scheduler（要件 §6 の `diagnosisDue`）は**時期が来た案件の一覧と「期限超過の未実行件数」を作るだけ**で、AI も取得も呼ばない。実行は一覧から人が押す（AC-I03 の「NC-6 の方式」）
+- **F-7（plan review）で改定**: 診断用の Scheduler は置かない。時期が来た案件の一覧と「期限超過の未実行件数」は要約から**計算**する（`src/shared/diagnosis/due.ts`。DATA が正）。AI も取得も自動では呼ばない。実行は一覧から人が押す（AC-I03 の「NC-6 の方式」）
 
 ---
 
@@ -436,8 +470,8 @@ DiagnosisOutputV1 = {
 | `authz.ts` | admin・担当開発者の判定 | 変更なし（お客様・担当外は拒否。AC-I01） |
 | `purge.ts`・`ai/index.ts` `makePurgeFunctions` | 生出力の期限削除 | `AI_DRAFT_PURGE_TARGETS` と `RETENTION_ENV_KEYS` に `'diagnosis'` |
 | `log.ts` | 構造化ログ | 変更なし |
-| `sitemapRequest.ts`・`sitemapTask.ts` | callable / worker の**型の手本**（lease・fencing・返金・費用の書き込み） | 写して `diagnosisRequest.ts`・`diagnosisTask.ts` を作る（共通化は今回しない＝既存経路を触らない） |
-| 新規 | `prompts/PRM-DIAG-001.ts`・`diagnosisSchema.ts`・`diagnosisPayload.ts`・`diagnosisPostprocess.ts`（G-1〜G-10）・`diagnosisScore.ts`（§4）・`shared/diagCatalog.ts`（項目表 v1。画面と共有するなら `scripts/gen-ai-shared.mjs` の対象） | — |
+| `sitemapRequest.ts`・`sitemapTask.ts` | callable / worker の**型の手本**（lease・fencing・返金・費用の書き込み） | 写して `functions/src/diagnosis/` に作る（R-1。U-C。共通化は今回しない＝既存経路を触らない） |
+| 新規 | `prompts/PRM-DIAG-001.ts`・`diagnosisSchema.ts`・`diagnosisPayload.ts`・`diagnosisPostprocess.ts`（G-1〜G-10）・`diagnosisScore.ts`（§4）・`diagnosisCatalog.ts`（項目表 v1＋ルール項目の計算。**functions だけ**＝R-2。`shared/` に置かない・`gen-ai-shared` の対象にしない） | — |
 | `scripts/deploy-firebase.mjs` | 法務・削除の関門 | `checkAiDiagnosisLegalClearance` を足す |
 
 依存の追加は無い。
