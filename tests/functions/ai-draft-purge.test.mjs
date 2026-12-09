@@ -27,7 +27,7 @@ const CANARY_LABEL = 'CANARY-PURGE-PAGE-7a3e';
 const CANARY_SUMMARY = 'CANARY-PURGE-SUMMARY-91bd';
 const CANARY_PROJECT = 'CANARY-PURGE-PROJECT-NAME-4c20';
 const CANARY_COPY = 'CANARY-PURGE-COPY-e5f1';
-const ENV30 = { AI_SITEMAP_RETENTION_DAYS: '30', AI_DESIGN_RETENTION_DAYS: '30' };
+const ENV30 = { AI_SITEMAP_RETENTION_DAYS: '30', AI_DESIGN_RETENTION_DAYS: '30', AI_DIAGNOSIS_RETENTION_DAYS: '30' };
 const LIMITS = { pageSize: AI_PURGE.pageSize, maxPages: AI_PURGE.maxPages, concurrency: AI_PURGE.concurrency };
 
 let logs;
@@ -75,8 +75,8 @@ const draft = (kind, generatedAt) => ({
 
 /**
  * 基本の配置:
- * - p1: sitemap 31 日前（期限切れ）・design ちょうど 30 日前（境界。≤ なので期限切れ）・requirements 40 日前（generatedAt を持たせても対象外）
- * - p2: sitemap 29 日前（期限前）・design 30 日前 + 1ms（期限前）
+ * - p1: sitemap 31 日前（期限切れ）・design ちょうど 30 日前（境界。≤ なので期限切れ）・diagnosis 31 日前（期限切れ。診断の生出力）・requirements 40 日前（generatedAt を持たせても対象外）
+ * - p2: sitemap 29 日前（期限前）・design 30 日前 + 1ms（期限前）・diagnosis 29 日前（期限前）
  * - 別の階層の aiDrafts（other/x・projects/p1/sub/s1）は 40 日前でも対象外
  * - 残すもの: sitemap/internal・design/internal（aiCopy）・版・承認・aiUsage・案件の要約
  */
@@ -93,6 +93,8 @@ const UNTOUCHED = [
   'projects/p1/sub/s1/aiDrafts/sitemap',
   'projects/p2/aiDrafts/sitemap',
   'projects/p2/aiDrafts/design',
+  'projects/p2/aiDrafts/diagnosis',
+  'projects/p1/diagnosis/internal',
 ];
 async function seedBase() {
   const b = db.batch();
@@ -100,6 +102,9 @@ async function seedBase() {
   b.set(db.doc('projects/p2'), { name: CANARY_PROJECT });
   b.set(db.doc('projects/p1/aiDrafts/sitemap'), draft('sitemap', ago(31)));
   b.set(db.doc('projects/p1/aiDrafts/design'), draft('design', ago(30)));
+  b.set(db.doc('projects/p1/aiDrafts/diagnosis'), draft('diagnosis', ago(31)));
+  b.set(db.doc('projects/p2/aiDrafts/diagnosis'), draft('diagnosis', ago(29)));
+  b.set(db.doc('projects/p1/diagnosis/internal'), { report: { summary: CANARY_SUMMARY }, editSeq: 1 });
   b.set(db.doc('projects/p1/aiDrafts/requirements'), { state: 'ready', generated: { body: CANARY_SUMMARY }, generatedAt: ago(40) });
   b.set(db.doc('projects/p2/aiDrafts/sitemap'), draft('sitemap', ago(29)));
   b.set(db.doc('projects/p2/aiDrafts/design'), draft('design', ago(30, 1)));
@@ -135,8 +140,9 @@ beforeEach(async () => {
 });
 
 // ---------- 配線（§6・§12 P1） ----------
-test('対象は sitemap と design だけ（lib）', () => {
-  assert.deepEqual([...AI_DRAFT_PURGE_TARGETS], ['sitemap', 'design']);
+test('対象は sitemap・design・diagnosis だけ（lib。requirements は対象外）', () => {
+  assert.deepEqual([...AI_DRAFT_PURGE_TARGETS], ['sitemap', 'design', 'diagnosis']);
+  assert.equal(AI_DRAFT_PURGE_TARGETS.includes('requirements'), false);
 });
 
 test('関数定義: purgeAiDraftOutputs は毎日 03:30 JST の onSchedule・asia-northeast1・インスタンス 1・300 秒・256MiB・Secret を結ばない・AI worker の SA を使わない', () => {
@@ -154,13 +160,13 @@ test('関数定義: purgeAiDraftOutputs は毎日 03:30 JST の onSchedule・asi
   assert.notEqual(e.serviceAccountEmail, AI_WORKER_SERVICE_ACCOUNT, 'AI worker の SA を使わない（全体既定 afro-cms-functions@）');
 });
 
-// ---------- T-P2: 期限を過ぎた sitemap・design だけ消す ----------
-test('T-P2: 期限切れの sitemap・design だけ generated・generatedAt を消し purgedAt を足す。他の項目・他の文書は一切書かない', async () => {
+// ---------- T-P2: 期限を過ぎた sitemap・design・diagnosis だけ消す ----------
+test('T-P2: 期限切れの sitemap・design・diagnosis だけ generated・generatedAt を消し purgedAt を足す。他の項目・他の文書は一切書かない', async () => {
   await seedBase();
-  const before = await capture([...UNTOUCHED, 'projects/p1/aiDrafts/sitemap', 'projects/p1/aiDrafts/design']);
+  const before = await capture([...UNTOUCHED, 'projects/p1/aiDrafts/sitemap', 'projects/p1/aiDrafts/design', 'projects/p1/aiDrafts/diagnosis']);
   await runPurge(deps());
 
-  for (const p of ['projects/p1/aiDrafts/sitemap', 'projects/p1/aiDrafts/design']) {
+  for (const p of ['projects/p1/aiDrafts/sitemap', 'projects/p1/aiDrafts/design', 'projects/p1/aiDrafts/diagnosis']) {
     const d = await get(p);
     assert.equal('generated' in d, false, `${p}.generated を消す`);
     assert.equal('generatedAt' in d, false, `${p}.generatedAt を消す`);
@@ -176,19 +182,20 @@ test('T-P2: 期限切れの sitemap・design だけ generated・generatedAt を�
   }
 
   const done = doneLog();
-  assert.deepEqual(done.purged, { sitemap: 1, design: 1 });
+  assert.deepEqual(done.purged, { sitemap: 1, design: 1, diagnosis: 1 });
   assert.equal(done.raced, 0);
   assert.equal(done.hitPageLimit, false);
   assert.equal(done.skippedNotTarget, 3, 'requirements・other/x・projects/p1/sub/s1');
-  assert.deepEqual([...done.targets], ['sitemap', 'design']);
+  assert.deepEqual([...done.targets], ['sitemap', 'design', 'diagnosis']);
   assert.equal(done.cutoff.sitemap, new Date(T - 30 * DAY_MS).toISOString());
   assert.equal(done.cutoff.design, new Date(T - 30 * DAY_MS).toISOString());
+  assert.equal(done.cutoff.diagnosis, new Date(T - 30 * DAY_MS).toISOString());
   assert.equal(typeof done.scanned, 'number');
   assert.equal(typeof done.pages, 'number');
   assert.equal(typeof done.durationMs, 'number');
   // 削除の監査（1 件 1 行。projectId・target・generatedAt だけ）
   const docs = logsOf('info', 'ai.purge.doc').map((f) => `${f.projectId}/${f.target}`).sort();
-  assert.deepEqual(docs, ['p1/design', 'p1/sitemap']);
+  assert.deepEqual(docs, ['p1/design', 'p1/diagnosis', 'p1/sitemap']);
   assert.equal(logs.filter(([l]) => l === 'error').length, 0, JSON.stringify(logs));
 });
 
@@ -198,7 +205,7 @@ test('T-P2: 保持日数が対象ごとに違う（sitemap 30・design 60）→ 
   b.set(db.doc('projects/p1/aiDrafts/design'), draft('design', ago(40)));
   b.set(db.doc('projects/p2/aiDrafts/design'), draft('design', ago(61)));
   await b.commit();
-  await runPurge(deps({ env: { AI_SITEMAP_RETENTION_DAYS: '30', AI_DESIGN_RETENTION_DAYS: '60' } }));
+  await runPurge(deps({ env: { AI_SITEMAP_RETENTION_DAYS: '30', AI_DESIGN_RETENTION_DAYS: '60', AI_DIAGNOSIS_RETENTION_DAYS: '30' } }));
   assert.equal('generated' in (await get('projects/p1/aiDrafts/sitemap')), false);
   const young = await get('projects/p1/aiDrafts/design');
   assert.equal(young.generated.copy.hero, CANARY_COPY, '期限前の design は残す');
@@ -206,7 +213,7 @@ test('T-P2: 保持日数が対象ごとに違う（sitemap 30・design 60）→ 
   assert.equal('purgedAt' in young, false);
   assert.equal('generated' in (await get('projects/p2/aiDrafts/design')), false, '61 日前の design は消す');
   const done = doneLog();
-  assert.deepEqual(done.purged, { sitemap: 1, design: 1 });
+  assert.deepEqual(done.purged, { sitemap: 1, design: 1, diagnosis: 0 });
   assert.equal(done.skippedYoung, 1);
   assert.equal(done.cutoff.design, new Date(T - 60 * DAY_MS).toISOString());
 });
@@ -223,7 +230,7 @@ test('T-P2: 承認を条件にしない（未承認の案件の期限切れも�
   assert.equal('generated' in (await get('projects/p3/aiDrafts/sitemap')), false, '未承認でも期限で消す');
   const after = await capture(['projects/p4/aiDrafts/sitemap']);
   assert.equal(after['projects/p4/aiDrafts/sitemap'].updateTime, p4['projects/p4/aiDrafts/sitemap'].updateTime, 'generated の無い文書に書かない');
-  assert.deepEqual(doneLog().purged, { sitemap: 1, design: 0 });
+  assert.deepEqual(doneLog().purged, { sitemap: 1, design: 0, diagnosis: 0 });
 });
 
 test('T-P2: 名前・本文をログに出さない（ページ名・要約・文言・案件名の canary がログに無い）', async () => {
@@ -237,18 +244,18 @@ test('T-P2: 名前・本文をログに出さない（ページ名・要約・�
 test('T-P3: 2 回目の実行は 0 件（削除済みの文書に書かない）。時刻を進めても消えた文書は対象にならない', async () => {
   await seedBase();
   await runPurge(deps());
-  const first = await capture(['projects/p1/aiDrafts/sitemap', 'projects/p1/aiDrafts/design']);
+  const first = await capture(['projects/p1/aiDrafts/sitemap', 'projects/p1/aiDrafts/design', 'projects/p1/aiDrafts/diagnosis']);
   logs = [];
   await runPurge(deps());
-  assert.deepEqual(doneLog().purged, { sitemap: 0, design: 0 });
+  assert.deepEqual(doneLog().purged, { sitemap: 0, design: 0, diagnosis: 0 });
   assert.equal(logsOf('info', 'ai.purge.doc').length, 0);
-  const second = await capture(['projects/p1/aiDrafts/sitemap', 'projects/p1/aiDrafts/design']);
+  const second = await capture(['projects/p1/aiDrafts/sitemap', 'projects/p1/aiDrafts/design', 'projects/p1/aiDrafts/diagnosis']);
   for (const p of Object.keys(first)) assert.equal(second[p].updateTime, first[p].updateTime, `${p} に 2 回目は書かない`);
-  // 2 日進めると p2 の 2 件（29 日前・30 日前+1ms）が期限を過ぎる。p1 は消えたまま
+  // 2 日進めると p2 の 3 件（29 日前・30 日前+1ms・29 日前）が期限を過ぎる。p1 は消えたまま
   logs = [];
   await runPurge(deps({ now: () => T + 2 * DAY_MS }));
-  assert.deepEqual(doneLog().purged, { sitemap: 1, design: 1 });
-  assert.deepEqual(logsOf('info', 'ai.purge.doc').map((f) => `${f.projectId}/${f.target}`).sort(), ['p2/design', 'p2/sitemap']);
+  assert.deepEqual(doneLog().purged, { sitemap: 1, design: 1, diagnosis: 1 });
+  assert.deepEqual(logsOf('info', 'ai.purge.doc').map((f) => `${f.projectId}/${f.target}`).sort(), ['p2/design', 'p2/diagnosis', 'p2/sitemap']);
 });
 
 test('T-P3: 再生成（新しい generatedAt）は、また N 日後に消える', async () => {
@@ -281,11 +288,12 @@ test('T-P4: クエリの後・書き込みの前に worker が新しい generate
   assert.equal(d.generatedAt.toMillis(), T);
   assert.equal('purgedAt' in d, false);
   assert.equal('generated' in (await get('projects/p1/aiDrafts/design')), false, '競合の無い文書は消す');
+  assert.equal('generated' in (await get('projects/p1/aiDrafts/diagnosis')), false, '競合の無い diagnosis も消す');
   const raced = logsOf('warn', 'ai.purge.raced');
   assert.deepEqual(raced.map((f) => ({ projectId: f.projectId, target: f.target })), [{ projectId: 'p1', target: 'sitemap' }]);
   const done = doneLog();
   assert.equal(done.raced, 1);
-  assert.deepEqual(done.purged, { sitemap: 0, design: 1 });
+  assert.deepEqual(done.purged, { sitemap: 0, design: 1, diagnosis: 1 });
 });
 
 // ---------- T-P5: 件数の上限 ----------
@@ -319,10 +327,10 @@ test('T-P5: 250 件・ページ 100・上限 2 ページ → 200 件消して hi
 
 // ---------- T-P6: 日数が不正 ----------
 for (const [name, env] of [
-  ['sitemap が 0', { AI_SITEMAP_RETENTION_DAYS: '0', AI_DESIGN_RETENTION_DAYS: '30' }],
-  ['sitemap が未設定（既定値なし）', { AI_DESIGN_RETENTION_DAYS: '30' }],
-  ['sitemap が小数', { AI_SITEMAP_RETENTION_DAYS: '1.5', AI_DESIGN_RETENTION_DAYS: '30' }],
-  ['sitemap が 401', { AI_SITEMAP_RETENTION_DAYS: '401', AI_DESIGN_RETENTION_DAYS: '30' }],
+  ['sitemap が 0', { AI_SITEMAP_RETENTION_DAYS: '0', AI_DESIGN_RETENTION_DAYS: '30', AI_DIAGNOSIS_RETENTION_DAYS: '30' }],
+  ['sitemap が未設定（既定値なし）', { AI_DESIGN_RETENTION_DAYS: '30', AI_DIAGNOSIS_RETENTION_DAYS: '30' }],
+  ['sitemap が小数', { AI_SITEMAP_RETENTION_DAYS: '1.5', AI_DESIGN_RETENTION_DAYS: '30', AI_DIAGNOSIS_RETENTION_DAYS: '30' }],
+  ['sitemap が 401', { AI_SITEMAP_RETENTION_DAYS: '401', AI_DESIGN_RETENTION_DAYS: '30', AI_DIAGNOSIS_RETENTION_DAYS: '30' }],
 ]) {
   test(`T-P6: ${name} → sitemap は消さず ERROR config-invalid、design は続けて消す`, async () => {
     await seedBase();
@@ -334,18 +342,60 @@ for (const [name, env] of [
     assert.equal('generated' in (await get('projects/p1/aiDrafts/design')), false, 'design は消す');
     const errs = logsOf('error', 'ai.purge').filter((f) => f?.status === 'config-invalid');
     assert.deepEqual(errs.map((f) => f.target), ['sitemap']);
+    assert.equal('generated' in (await get('projects/p1/aiDrafts/diagnosis')), false, 'diagnosis は消す');
     assert.equal(doneLog().purged.design, 1);
+    assert.equal(doneLog().purged.diagnosis, 1);
     assert.equal(doneLog().purged.sitemap ?? 0, 0);
   });
 }
 
-test('T-P6: 両方とも未設定 → 何も消さず ERROR を 2 件（target ごと）', async () => {
+test('T-P6: 全部未設定 → 何も消さず ERROR を 3 件（target ごと）', async () => {
   await seedBase();
-  const before = await capture(['projects/p1/aiDrafts/sitemap', 'projects/p1/aiDrafts/design']);
+  const before = await capture(['projects/p1/aiDrafts/sitemap', 'projects/p1/aiDrafts/design', 'projects/p1/aiDrafts/diagnosis']);
   await runPurge(deps({ env: {} }));
-  const after = await capture(['projects/p1/aiDrafts/sitemap', 'projects/p1/aiDrafts/design']);
+  const after = await capture(['projects/p1/aiDrafts/sitemap', 'projects/p1/aiDrafts/design', 'projects/p1/aiDrafts/diagnosis']);
   for (const p of Object.keys(before)) assert.equal(after[p].updateTime, before[p].updateTime, `${p} に書かない`);
   const errs = logsOf('error', 'ai.purge').filter((f) => f?.status === 'config-invalid').map((f) => f.target).sort();
-  assert.deepEqual(errs, ['design', 'sitemap']);
+  assert.deepEqual(errs, ['design', 'diagnosis', 'sitemap']);
   assert.equal(logsOf('info', 'ai.purge.doc').length, 0);
+});
+
+// ---------- diagnosis 固有（診断の生出力。段階 5〜8） ----------
+test('T-P6: diagnosis の日数だけ未設定 → diagnosis は消さず ERROR config-invalid（target=diagnosis）、sitemap・design は消す', async () => {
+  await seedBase();
+  const before = await capture(['projects/p1/aiDrafts/diagnosis']);
+  await runPurge(deps({ env: { AI_SITEMAP_RETENTION_DAYS: '30', AI_DESIGN_RETENTION_DAYS: '30' } }));
+  const after = await capture(['projects/p1/aiDrafts/diagnosis']);
+  assert.equal(after['projects/p1/aiDrafts/diagnosis'].updateTime, before['projects/p1/aiDrafts/diagnosis'].updateTime, 'diagnosis に書かない');
+  assert.equal((await get('projects/p1/aiDrafts/diagnosis')).generated.summary, CANARY_SUMMARY);
+  assert.equal('generated' in (await get('projects/p1/aiDrafts/sitemap')), false);
+  assert.equal('generated' in (await get('projects/p1/aiDrafts/design')), false);
+  const errs = logsOf('error', 'ai.purge').filter((f) => f?.status === 'config-invalid');
+  assert.deepEqual(errs.map((f) => ({ target: f.target, envKey: f.envKey })), [{ target: 'diagnosis', envKey: 'AI_DIAGNOSIS_RETENTION_DAYS' }]);
+  assert.deepEqual(doneLog().purged, { sitemap: 1, design: 1, diagnosis: 0 });
+});
+
+test('T-P2: diagnosis の保持日数は別（sitemap 30・diagnosis 60）→ 40 日前の diagnosis は残し、61 日前は消す。診断レポート（diagnosis/internal）は触らない', async () => {
+  const b = db.batch();
+  b.set(db.doc('projects/p1/aiDrafts/diagnosis'), draft('diagnosis', ago(40)));
+  b.set(db.doc('projects/p2/aiDrafts/diagnosis'), draft('diagnosis', ago(61)));
+  b.set(db.doc('projects/p1/diagnosis/internal'), { report: { summary: CANARY_SUMMARY }, editSeq: 1 });
+  await b.commit();
+  const internal = await capture(['projects/p1/diagnosis/internal']);
+  await runPurge(deps({ env: { AI_SITEMAP_RETENTION_DAYS: '30', AI_DESIGN_RETENTION_DAYS: '30', AI_DIAGNOSIS_RETENTION_DAYS: '60' } }));
+  assert.equal((await get('projects/p1/aiDrafts/diagnosis')).generated.summary, CANARY_SUMMARY, '期限前の diagnosis は残す');
+  assert.equal('generated' in (await get('projects/p2/aiDrafts/diagnosis')), false);
+  assert.ok((await get('projects/p2/aiDrafts/diagnosis')).purgedAt instanceof Timestamp);
+  const after = await capture(['projects/p1/diagnosis/internal']);
+  assert.equal(after['projects/p1/diagnosis/internal'].updateTime, internal['projects/p1/diagnosis/internal'].updateTime);
+  const done = doneLog();
+  assert.deepEqual(done.purged, { sitemap: 0, design: 0, diagnosis: 1 });
+  assert.equal(done.skippedYoung, 1);
+  assert.equal(done.cutoff.diagnosis, new Date(T - 60 * DAY_MS).toISOString());
+});
+
+test('ログに診断の本文を出さない（canary）', async () => {
+  await seedBase();
+  await runPurge(deps());
+  assert.equal(JSON.stringify(logs).includes(CANARY_SUMMARY), false);
 });

@@ -107,7 +107,7 @@ export function fakeDb() {
 
 export const authOf = (uid) => ({ uid, token: { email: `${uid}@example.invalid`, email_verified: true } });
 export const seedProject = (db, pid = 'p1', o = {}) => {
-  db.put(`projects/${pid}`, { stage: 'operation', archived: false, memberUids: ['dev1'], operation: { reviewCount: 0 }, ...o });
+  db.put(`projects/${pid}`, { archived: false, memberUids: ['dev1'], requirements: { status: 'approved' }, design: { status: 'approved' }, build: { status: 'approved' }, quality: { status: 'completed', done: 3, total: 3 }, operation: { reviewCount: 0 }, ...o } /* 実データと同じ: stage フィールドは無い */);
   const acct = (uid, role, extra = {}) => db.put(`accounts/${uid}`, { status: 'active', role, email: `${uid}@example.invalid`, name: uid, ...extra });
   acct('client1', 'client', { projectId: pid }); acct('dev1', 'developer'); acct('admin1', 'admin');
 };

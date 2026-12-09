@@ -16,7 +16,7 @@ import { onTaskDispatched } from 'firebase-functions/tasks';
 import { callableCors } from '../cors';
 import { checkLayout, LAYOUT_MAX } from '../shared/cms/layout';
 import { validateCmsSlug } from '../shared/cms/slug';
-import { CmsError, clean, fail, fullServiceAccount, hasControl, ID_RE, isoOf, REGION, stageOk, type CmsCaller, type CmsProject, type Rec } from './common';
+import { CmsError, clean, fail, fullServiceAccount, hasControl, ID_RE, isoOf, projectStageOf, REGION, stageOk, type CmsCaller, type CmsProject, type Rec } from './common';
 import { DEFAULT_LAYOUT, deliverJob } from './deliver';
 import { processImage, stagingPath, MAX_STAGING_BYTES } from './image';
 import { validateAwsTarget } from './publish';
@@ -64,7 +64,7 @@ export async function loadCaller(db: Firestore, auth: CallableRequest['auth'], p
 
 /** excluded は publishTargets/{pid}.excludedPaths（正本。案件ドキュメントの値は使わない）。TX の中で読んだ値を渡す */
 const toProject = (pid: string, p: Rec, excluded?: unknown): CmsProject => ({
-  id: pid, stage: p.stage ?? p.currentStage, archived: p.archived === true, operation: p.operation,
+  id: pid, stage: projectStageOf(p), archived: p.archived === true, operation: p.operation,
   excludedPaths: Array.isArray(excluded) ? excluded.filter((x): x is string => typeof x === 'string') : [],
 });
 
