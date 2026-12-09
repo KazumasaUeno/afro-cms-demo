@@ -54,7 +54,7 @@ for (const [view, container, exp] of UNITS) {
     const code = codeOf(cf);
     const viewBase = path.basename(view).replace(/\.tsx$/, '');
     assert.ok(specsOf(code).some((s) => path.basename(s) === viewBase), `container does not import ${viewBase}`);
-    const re = exp === 'default' ? /export\s+default\s+function|export\s+default\s/ : new RegExp(`export\s+(?:function|const)\s+${exp}\b`);
+    const re = exp === 'default' ? /export\s+default\s+function|export\s+default\s/ : new RegExp(String.raw`export\s+(?:function|const)\s+${exp}\b`);
     assert.match(code, re, `container lost export ${exp}`);
   });
 

@@ -6,7 +6,7 @@ import { reportSendOf } from '@/data/reportSend';
 import { useProjectRoutes } from '@/features/projects/projectRoutes';
 import { useDevUser } from '@/features/dev/useDevUser';
 import { areaOf } from '@/components/layout/nav';
-import { DiagnosisReportView } from'./DiagnosisReportView';
+import { DiagnosisReportView } from './DiagnosisReportView';
 
 /**
  * 診断レポート（demo の入れ物）。見た目は DiagnosisReportView。自動送信の設定（0.34.0）の状態と操作をここで渡す

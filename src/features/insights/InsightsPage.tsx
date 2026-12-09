@@ -10,7 +10,7 @@ import { formatDate } from '@/services/time';
 import { DiagnosisDialog } from './DiagnosisDialog';
 import { FollowUpDialog } from './FollowUpDialog';
 import { ReportSendPanel } from './ReportSendPanel';
-import { InsightsView } from'./InsightsView';
+import { InsightsView } from './InsightsView';
 
 /**
  * インサイト（demo の入れ物。見た目は InsightsView）。DemoStore の値と操作をここで渡す。

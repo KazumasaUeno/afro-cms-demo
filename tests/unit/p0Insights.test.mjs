@@ -41,6 +41,6 @@ for (const [container, view] of UNITS) {
   test(`${path.basename(container)}: demo container imports ${vname} and still exists`, () => {
     assert.ok(fs.existsSync(cf), `missing ${container}.tsx`);
     const code = codeOf(cf);
-    assert.match(code, new RegExp(`from\s*['"][^'"]*${vname}['"]`), `${container} does not import ${vname}`);
+    assert.match(code, new RegExp(String.raw`from\s*['"][^'"]*${vname}['"]`), `${container} does not import ${vname}`);
   });
 }

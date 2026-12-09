@@ -82,8 +82,8 @@ for (const { view, container, tag } of VIEWS) {
 
   test(`${name}: demo container ${path.basename(container)} renders through the View and keeps useDemo`, () => {
     const c = codeOf(container);
-    assert.match(c, new RegExp(`<${tag}\b`), `${path.basename(container)} が <${tag}> を描かない`);
+    assert.match(c, new RegExp(String.raw`<${tag}\b`), `${path.basename(container)} が <${tag}> を描かない`);
     assert.match(c, /\buseDemo\b/, `${path.basename(container)} から demo の読み取りが消えた（挙動を変えない）`);
-    assert.match(c, new RegExp(`from\s*['"]\./${tag}['"]`));
+    assert.match(c, new RegExp(String.raw`from\s*['"]\./${tag}['"]`));
   });
 }

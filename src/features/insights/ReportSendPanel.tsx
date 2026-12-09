@@ -5,7 +5,7 @@ import { useProjectRoutes } from '@/features/projects/projectRoutes';
 import { useDevUser } from '@/features/dev/useDevUser';
 import { useToast } from '@/hooks/useToast';
 import { formatDate } from '@/services/time';
-import { ReportSendPanelView } from'./ReportSendPanelView';
+import { ReportSendPanelView } from './ReportSendPanelView';
 
 /** 改善レポートの自動送信（demo の入れ物。見た目は ReportSendPanelView）。選んでいる案件の分 */
 export function ReportSendPanel() {

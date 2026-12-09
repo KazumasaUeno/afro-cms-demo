@@ -4,7 +4,7 @@ import { isSiteLive, metricsOf } from '@/data/projectContent';
 import { SiteNotLive } from '@/features/projects/SiteNotLive';
 import { DiagnosisDialog } from '@/features/insights/DiagnosisDialog';
 import { useToast } from '@/hooks/useToast';
-import { PortalReportsView } from'./PortalReportsView';
+import { PortalReportsView } from './PortalReportsView';
 
 /** レポート（demo の入れ物。見た目は PortalReportsView）。レポートと数値は案件ごと（0.30.0） */
 export default function PortalReportsPage() {
