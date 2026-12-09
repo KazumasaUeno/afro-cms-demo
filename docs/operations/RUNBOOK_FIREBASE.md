@@ -296,5 +296,5 @@ Rules は番号（`seq` = 文書 ID `000001`〜`005000`）の重複を「上書�
 
 ### 12.1 2026-12-09 本番反映（R0〜R3）の途中状態と戻し方
 
-- 状態: Rules・Index・Functions（33 本中 3 本を除く）が反映済み。**publisher SA（`afro-cms-publisher@`）が無く CMS の配信 3 本が未作成**。キュー・Scheduler 2 本目・storage.rules・Hosting は未実施。再開の前に SA の作成と権限（脅威モデル ST-04）をセキュリティ担当とユーザーが決める
+- 状態: 同日夜に全工程が完了（CHANGELOG の「R0〜R3 完了」を参照）。下の戻し方はそのまま使える
 - 戻し方: Rules は `firebase` で前 ruleset `b61644ff-5a8c-4551-bb61-c3769b140c93` を release（`firestore.rules` を 23fc082 のものに戻して `--only firestore:rules`）。Functions は 23fc082 で `--only functions`（新規関数の削除は `--force` が要るので聞いてから）。Hosting は未反映なので不要（前版 `18d116f8d57fc689`）
