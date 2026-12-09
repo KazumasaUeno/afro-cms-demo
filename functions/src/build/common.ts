@@ -59,12 +59,16 @@ const millisOf = (v: unknown): number => {
   return 0;
 };
 
-/** キー順に依存しない文字列化（Timestamp はミリ秒、undefined は除く） */
-function stable(v: unknown): string {
+/**
+ * 承認の連鎖記録（approvals の prevHash）の正規化 hash 入力。正本（[DECISION] lead 2026-12-09 F2）。
+ * キー順に依存せず、undefined は除く。Timestamp は ISO 文字列へ正規化してから文字列化する
+ * （＝ ISO 文字列で持つ同じ時刻と同じ結果。checksHash の `at` が ISO 文字列である仕様と揃える）。
+ */
+export function stable(v: unknown): string {
   if (v === null || typeof v === 'string' || typeof v === 'boolean') return JSON.stringify(v);
   if (typeof v === 'number') return JSON.stringify(Number.isFinite(v) ? v : null);
   if (Array.isArray(v)) return `[${v.map(stable).join(',')}]`;
-  if (v && typeof (v as { toMillis?: unknown }).toMillis === 'function') return String(millisOf(v));
+  if (v && typeof (v as { toMillis?: unknown }).toMillis === 'function') return JSON.stringify(new Date(millisOf(v)).toISOString());
   if (typeof v === 'object' && v !== null) {
     const o = v as Record<string, unknown>;
     return `{${Object.keys(o).filter((k) => o[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${stable(o[k])}`).join(',')}}`;
