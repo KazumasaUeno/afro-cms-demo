@@ -163,3 +163,78 @@ test('fix#5 validatePresentDesign: 書式・見えない文字（Cf・異体字�
 test('fix#3/#5 designForSubmit: 見えない文字の補足は送らない（null）', () => {
   assert.equal(designForSubmit({ primaryColor: null, customText: '', styleNote: `青空${String.fromCodePoint(0xE0069)}` }), null);
 });
+
+// ---- 12-09 U6（ユーザー決定「案3も選んだ色に寄せる」）: 選んだ色のとき案3 は P と同じ色相・今のサイトの色のときは 12-08 のまま ----
+
+function hueSat(hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min, l = (max + min) / 2;
+  if (d === 0) return { h: 0, s: 0 };
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  const h = max === r ? ((g - b) / d + (g < b ? 6 : 0)) : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return { h: h * 60, s };
+}
+const hueDist = (a, b) => { const d = Math.abs(a - b) % 360; return d > 180 ? 360 - d : d; };
+const U6_BASES = [...BASES, '#E53935', '#FF0000', '#00FF00', '#0000FF', '#F5F5F5', '#333333', '#FDE2E4'];
+
+test('U6 palette same: 案3 の背景・primary・accent・文字は P の色相 ±15°（無彩色の P は無彩色のまま）・コントラスト・3 案は互いに違う・案1/案2 は 12-08 と同じ', () => {
+  for (const base of U6_BASES) {
+    const a = presentPalettesFromBase(base, null, 'same');
+    const near = presentPalettesFromBase(base);
+    assert.deepEqual(presentPalettesFromBase(base, null, 'same'), a, `${base} 決定的`);
+    assert.deepEqual(a.slice(0, 2), near.slice(0, 2), `${base} 案1・案2 は変えない`);
+    assert.equal(new Set(a.map((p) => JSON.stringify(p))).size, 3, `${base} 3 案は違う`);
+    assert.equal(new Set(a.map((p) => p.background)).size, 3, `${base} 背景は 3 案で違う`);
+    const v3 = a[2];
+    for (const v of Object.values(v3)) assert.match(v, HEX);
+    assert.equal(v3.accent, base, '案3 は P が accent');
+    assert.ok(presentContrast(v3.text, v3.background) >= 4.5, `${base} 案3 text`);
+    assert.ok(presentContrast(v3.onPrimary, v3.primary) >= 4.5, `${base} 案3 onPrimary`);
+    assert.ok(presentContrast(v3.primary, v3.background) >= 3, `${base} 案3 primary ${presentContrast(v3.primary, v3.background)}`);
+    const p = hueSat(base);
+    for (const k of ['background', 'primary', 'text']) {
+      const c = hueSat(v3[k]);
+      if (p.s < 0.05) assert.ok(c.s < 0.05, `${base} 無彩色の P → 案3 ${k} ${v3[k]} も無彩色`);
+      else assert.ok(hueDist(c.h, p.h) <= 15, `${base} 案3 ${k} ${v3[k]} の色相 ${c.h.toFixed(1)} vs P ${p.h.toFixed(1)}`);
+    }
+    // 案1 との違いは色相ではなく濃さ: 案3 の背景は案1 より色が付いている（暗い）
+    assert.ok(presentContrast(a[0].background, '#000000') > presentContrast(v3.background, '#000000'), `${base} 案3 の背景は案1 より濃い`);
+  }
+});
+
+test('U6 palette: 有料 run の #4FB3E8 は案3 が紫（#7277D5）にならず水色の仲間', () => {
+  const v3 = presentPalettesFromBase('#4FB3E8', null, 'same')[2];
+  assert.deepEqual(v3, { background: '#D4E8F2', text: '#223139', primary: '#1C6287', accent: '#4FB3E8', onPrimary: '#FFFFFF' });
+  assert.notEqual(v3.primary, '#7277D5');
+});
+
+test('U6 resolver: 担当者の色・回答の色（brandColor）→ 案3 は同じ色相 / 今のサイトの色だけ → 12-08 の近い色相のまま / 色なし → null', () => {
+  const pick = resolvePresentVariantPalettes({ pick: '#4FB3E8', brandColor: '#EC4899', siteStyle: SS2, kind: 'renewal' });
+  assert.deepEqual(pick.palettes, presentPalettesFromBase('#4FB3E8', '#222222', 'same'));
+  const brand = resolvePresentVariantPalettes({ pick: null, brandColor: '#4fb3e8', siteStyle: null, kind: 'new' });
+  assert.deepEqual(brand.palettes, presentPalettesFromBase('#4FB3E8', null, 'same'));
+  const site = resolvePresentVariantPalettes({ pick: null, brandColor: null, siteStyle: SS2, kind: 'renewal' });
+  assert.deepEqual(site.palettes, presentPalettesFromBase('#2A7F62', '#222222', 'near'));
+  assert.equal(resolvePresentVariantPalettes({ pick: null, brandColor: null, siteStyle: null, kind: 'new' }), null);
+});
+
+// 12-08（U4）の出力の写し（変更前のコードで取得）。既定（near）と今のサイトの色の経路が 1 バイトも変わらないこと
+const U4_SNAPSHOT = {
+  '#4FB3E8': ['#F0F6FA #1D2D35 #4FB3E8 #1881B9 #1A1A1A', '#112632 #F0F3F5 #4FB3E8 #E98754 #1A1A1A', '#E3E4F2 #262840 #7277D5 #4FB3E8 #000000'],
+  '#E53935': ['#FAF0F0 #351D1D #E53935 #9F1815 #000000', '#321111 #F5F0F0 #E53935 #53E5E9 #000000', '#F2EDE3 #403626 #AD7F34 #E53935 #1A1A1A'],
+  '#16A34A': ['#F0F9F4 #1D3526 #16A34A #0C5A29 #1A1A1A', '#11321D #F0F5F2 #16A34A #E854B1 #1A1A1A', '#E3F2F2 #26403F #2D9591 #16A34A #1A1A1A'],
+  '#808080': ['#F5F5F5 #292929 #808080 #4D4D4D #000000', '#212121 #F2F2F2 #808080 #9E9E9E #000000', '#EBEBEB #333333 #878787 #808080 #1A1A1A'],
+  '#2A7F62': ['#F2F8F6 #1D352D #2A7F62 #194D3B #FFFFFF', '#113226 #F0F5F3 #2B8365 #CF6D8F #FFFFFF', '#E5EDF0 #263940 #4F8FA5 #2A7F62 #1A1A1A'],
+  '#FFFF00': ['#FBFBEF #35351D #FFFF00 #949400 #1A1A1A', '#323211 #F5F5F0 #FFFF00 #6868EE #1A1A1A', '#E9F5E0 #304026 #559B27 #FFFF00 #1A1A1A'],
+  '#000000': ['#F5F5F5 #292929 #000000 #333333 #FFFFFF', '#212121 #F2F2F2 #6B6B6B #9E9E9E #FFFFFF', '#EBEBEB #333333 #878787 #000000 #1A1A1A'],
+};
+
+test('U6 snapshot: 既定（near）と今のサイトの色だけの経路は 12-08 の出力と同じ', () => {
+  const flat = (ps) => ps.map((p) => [p.background, p.text, p.primary, p.accent, p.onPrimary].join(' '));
+  for (const [base, want] of Object.entries(U4_SNAPSHOT)) {
+    assert.deepEqual(flat(presentPalettesFromBase(base)), want, `${base} near`);
+    const site = resolvePresentVariantPalettes({ pick: null, brandColor: null, siteStyle: { ...SS2, primary: base }, kind: 'new' });
+    assert.equal(site.source, 'site');
+    assert.deepEqual(flat(site.palettes), want, `${base} site 経路`);
+  }
+});

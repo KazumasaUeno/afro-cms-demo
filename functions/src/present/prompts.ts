@@ -11,7 +11,8 @@
  * - PRM-PRES-ANL-001@1.0.0（今のページの気づき 3〜5 件）は 2026-12-08 に廃止（ユーザー判断。画面の欄を外し、brief・Stitch も使っていなかったため呼び出しごと削除）。
  * - 変更理由: 新規（2026-12-01 ai-engineer。U3）。STC-001@1.1.0（2026-12-03 0.58.0 U1c）: 今のサイトの画像の件数（presentImageSummary・数字と固定語だけ）を 2 行足す。悪ければこのコミットを revert。
  *   STC-001@1.2.0（2026-12-04 0.59.0 C3。PLAN_0.59.0_RESEMBLANCE §5.1・§5.3）: 「3 案が今のサイトに似ない」ため、案の役割をコードで固定（案1 面影／案2 中間／案3 大胆。directions はニュアンスだけ）・案1/案2 に今の色（STC_SITE_COLORS）と書体の種類・案1 は <current_sections> で今の見出しの順・CSS だけの動きの行。末尾は必ず </content>。
- *   ※ 1208 U4（2026-12-08 ユーザー決定）で「案2 は今の色を残す」を取り消した: STC_VARIANT_PALETTES=true の間は、案1〜3 の色は presentVariantPalettes（案1 明るい・案2 暗い＋補色・案3 近い色相のパステル）。今の色は P の元（担当者の選択が無いとき）としてだけ使う
+ *   ※ 1208 U4（2026-12-08 ユーザー決定）で「案2 は今の色を残す」を取り消した: STC_VARIANT_PALETTES=true の間は、案1〜3 の色は presentVariantPalettes（案1 明るい・案2 暗い＋補色・案3 パステル）。今の色は P の元（担当者の選択が無いとき）としてだけ使う。
+ *     2026-12-09 U6（ユーザー決定）: 担当者の色・回答の色が P のとき案3 は P と同じ色相（近い色相は今のサイトの色が P のときだけ）。presentPalette.ts の数値だけの変更で、指示文の文言・sha256 は変わらない
  *   BRF-001@1.1.0（2026-12-04 0.59.0 C4）: directions の説明文だけ（3 案の役割の中のニュアンス）。JSON Schema・件数・字数は変えない。役割は STC@1.2.0 のコードで保証するので、revert しても役割は残る
  *   revert の順（0.59.0）: 統合のテストコミット e4c230b → C4（BRF-001@1.1.0）→ C3（STC-001@1.2.0）。C1（動き）・C2（色の抽出）は単独で戻せる
  *   STC-001@1.3.0（2026-12-04 0.60.0 B2。PLAN_0.60.0_WOW §5.3）: 案3（role bold）だけ、役割の行の直後に `Mood: …` の 1 行（STC_MOOD_EN。性格は choosePresentPersona(brief) の語の判定・固定の英文だけ）と、
@@ -576,7 +577,7 @@ export const STC_ANSWER_COLOR_PLACE_NEW_EN: Readonly<Record<string, string>> = O
   keep: 'Color use: use the primary color for headings and buttons and keep large areas calm.',
   change: 'Color use: put the primary color in the header, headings and buttons, and add bold color blocks behind headlines.',
 });
-/** d2（案2・案3。リニューアル・新設とも）: 強さだけ（U4 の案2 暗い＋補色・案3 近い色相の配色と争わない） */
+/** d2（案2・案3。リニューアル・新設とも）: 強さだけ（U4 の案2 暗い＋補色・案3 パステル〔12-09 U6: 選んだ色なら同じ色相〕の配色と争わない） */
 export const STC_ANSWER_COLOR_INTENSITY_EN: Readonly<Record<string, string>> = Object.freeze({
   keep: 'Color intensity: restrained; use the accent color sparingly.',
   change: 'Color intensity: bold; use colored section backgrounds and large color blocks behind headlines.',

@@ -4,6 +4,10 @@
  *   案1 = P の薄い色の背景・P を primary・濃い文字（明るく軽い）
  *   案2 = P の暗い色の背景・補色（色相 +180）の accent・明るい文字（深く自信のある）
  *   案3 = 近い色相（+36）のやわらかいパステル・P を accent（Mood は案3 の性格の行）
+ *     → 2026-12-09 ユーザー決定（U6「案3も選んだ色に寄せる」）で一部取り消し: 担当者の色・回答の色（brief.brandColor）が P のときは
+ *       案3 も P と同じ色相（同じ色の仲間の別の表現: P の色を付けたパステル背景・P を深くした primary・P を accent）。
+ *       有料の確認で #4FB3E8（水色）の案3 が #7277D5（紫）になったため。案1 とは色相でなく、背景の色の濃さ・primary の深さ・Mood で分ける。
+ *       P が今のサイトの色（siteStyle.primary。誰も選んでいない）のときは今まで通り近い色相（presentPalettesFromBase の v3Hue='near'）
  *   P = 担当者が選んだ色 → （無ければ）brief.brandColor → run.siteStyle.primary → 無ければ hex を出さない（語だけ。prompts.ts）
  * 文字と背景のコントラストは必ず 4.5:1 以上（WCAG AA）。primary・accent は背景に対して 3:1 以上（UI 部品）。
  * 正はこのファイル。functions へは scripts/gen-ai-shared.mjs が写す（functions/src/ai/shared/。手で直さない）
@@ -32,7 +36,7 @@ export interface PresentVariantPalettes {
 export const PRESENT_PALETTE_TEXT_CONTRAST = 4.5;
 /** primary・accent と背景の最低コントラスト（WCAG 1.4.11 UI 部品） */
 export const PRESENT_PALETTE_UI_CONTRAST = 3;
-/** 案3 の色相のずれ（度。ユーザー決定 +30〜45 の中） */
+/** 案3 の色相のずれ（度。ユーザー決定 +30〜45 の中）。12-09 U6 以降は P が今のサイトの色のときだけ使う（選んだ色のときは 0） */
 export const PRESENT_PALETTE_V3_HUE_SHIFT = 36;
 
 /** ヒアリング d2 の色の見本（8 色）。水色はアイグラン（1208 lead 決定 #4FB3E8。濃い文字で 4.5:1 以上をテストで確認） */
@@ -131,8 +135,20 @@ export function presentOnColor(hex: string): string {
   return presentContrast('#FFFFFF', hex) >= presentContrast('#000000', hex) ? '#FFFFFF' : '#000000';
 }
 
-/** P から 3 案分を作る（純関数。同じ入力なら同じ出力）。siteText はリニューアルの案1 だけ（今のサイトの文字色。4.5:1 に届くときだけ使う） */
-export function presentPalettesFromBase(base: string, siteText: string | null = null): [PresentVariantPalette, PresentVariantPalette, PresentVariantPalette] {
+/**
+ * 案3 の色相の決め方（12-09 U6）。near = 近い色相（+36。12-08 U4 のまま）/ same = P と同じ色相（担当者・回答の色を選んだとき）
+ */
+export type PresentV3Hue = 'near' | 'same';
+
+/**
+ * P から 3 案分を作る（純関数。同じ入力なら同じ出力）。siteText はリニューアルの案1 だけ（今のサイトの文字色。4.5:1 に届くときだけ使う）。
+ * v3Hue は案3 だけに効く（既定 near＝12-08 の出力と 1 バイトも同じ。案1・案2 は v3Hue に関係なく同じ）
+ */
+export function presentPalettesFromBase(
+  base: string,
+  siteText: string | null = null,
+  v3Hue: PresentV3Hue = 'near',
+): [PresentVariantPalette, PresentVariantPalette, PresentVariantPalette] {
   const p = rgbToHsl(hexToRgb(base));
   const neutral = p.s < 0.05;
   const h = p.h, s = p.s;
@@ -161,7 +177,9 @@ export function presentPalettesFromBase(base: string, siteText: string | null = 
     onPrimary: presentOnColor(primary2),
   };
 
-  // 案3: やわらかいパステル（近い色相・P が accent）
+  if (v3Hue === 'same') return [v1, v2, sameHueV3(base, p, neutral)];
+
+  // 案3: やわらかいパステル（近い色相・P が accent）。P が今のサイトの色のとき（12-09 U6 で範囲を狭めた）
   const h3 = h + PRESENT_PALETTE_V3_HUE_SHIFT;
   const bg3 = hsl(h3, neutral ? 0 : clamp(s * 0.5, 0.25, 0.5), 0.92);
   const primary3 = withContrast({ h: h3, s: neutral ? 0 : clamp(s * 0.7, 0.35, 0.6), l: 0.68 }, bg3, PRESENT_PALETTE_UI_CONTRAST);
@@ -176,7 +194,25 @@ export function presentPalettesFromBase(base: string, siteText: string | null = 
 }
 
 /**
+ * 12-09 U6: 案3（選んだ色のとき）= P と同じ色相の別の表現。
+ * 案1（ほぼ白に近い P の背景・P が primary）と色相では分けず、P の色がはっきり付いたパステルの背景と、P を深くした primary で分ける。accent は P のまま
+ */
+function sameHueV3(base: string, p: Hsl, neutral: boolean): PresentVariantPalette {
+  const { h, s } = p;
+  const bg3 = hsl(h, neutral ? 0 : clamp(s * 0.7, 0.3, 0.6), 0.89);
+  const primary3 = withContrast({ h, s: neutral ? 0 : clamp(s * 0.85, 0.4, 0.75), l: 0.32 }, bg3, PRESENT_PALETTE_UI_CONTRAST);
+  return {
+    background: bg3,
+    text: withContrast({ h, s: neutral ? 0 : 0.25, l: 0.18 }, bg3, PRESENT_PALETTE_TEXT_CONTRAST),
+    primary: primary3,
+    accent: base,
+    onPrimary: presentOnColor(primary3),
+  };
+}
+
+/**
  * 3 案の配色。pick = 担当者が選んだ色（またはそれに準じる明示の色。呼ぶ側が決める）。無ければ siteStyle.primary。どちらも無ければ null（hex を出さない）。
+ * pick のとき案3 は P と同じ色相（12-09 U6）、siteStyle.primary のときは近い色相（12-08 U4）。
  * kind: リニューアルは案1 の文字色に今のサイトの文字色を使う（面影。4.5:1 に届くときだけ）。新設は参考サイトの文字色を写さない
  */
 export function presentVariantPalettes(pick: string | null | undefined, siteStyle: PresentSiteStyle | null | undefined, kind: PresentRunKind): PresentVariantPalettes | null {
@@ -185,7 +221,8 @@ export function presentVariantPalettes(pick: string | null | undefined, siteStyl
   const base = picked ?? site;
   if (base === null) return null;
   const siteText = kind === 'renewal' && siteStyle && presentHexOk(siteStyle.text) ? siteStyle.text : null;
-  return { source: picked ? 'pick' : 'site', base, palettes: presentPalettesFromBase(base, siteText) };
+  // 12-09 U6: 選んだ色（pick。resolvePresentVariantPalettes からは担当者の色か回答の色）なら案3 も同じ色相。今のサイトの色なら近い色相のまま
+  return { source: picked ? 'pick' : 'site', base, palettes: presentPalettesFromBase(base, siteText, picked ? 'same' : 'near') };
 }
 
 /**
