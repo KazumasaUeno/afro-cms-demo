@@ -3,7 +3,7 @@ import { countsAsLastCheck } from '@/live/model';
 import { ACTOR, clientActorOf } from '@/store/reducer';
 import { CLIENT_PROJECT_ID } from '@/components/layout/nav';
 import { workView } from '@/store/projectWork';
-import { approvalSteps, type ApprovalKey, type ApprovalStatus } from '@/features/portal/portalSteps';
+import { approvalSteps, type ApprovalKey, type ApprovalStatus, type ApprovalStepsOptions } from '@/features/portal/portalSteps';
 
 /**
  * 管理者画面の「お客様の対応状況」。お客様ポータルと同じ値（portalSteps）から導く（専用の状態は持たない）。
@@ -42,7 +42,8 @@ export interface ClientStatus {
 /** 「要件定義書の承認」のように、お願いする内容として読む名前 */
 export const askTitle = (r: Pick<ClientApprovalRow, 'key' | 'title'>) => (r.key === 'quality' ? `${r.title}（公開前の確認）` : `${r.title}の承認`);
 
-export function clientStatus(state: DemoState, project: Project): ClientStatus {
+/** options: live の段階 5〜8（リリース段を飛ばす・品質の件数）。省略は demo と同じ */
+export function clientStatus(state: DemoState, project: Project, options?: ApprovalStepsOptions): ClientStatus {
   const pid = project.id;
   const w = workView(state, pid);
   const req = w.requirements;
@@ -52,7 +53,7 @@ export function clientStatus(state: DemoState, project: Project): ClientStatus {
   };
   // 古い記録（projectId なし）はデモのデータを持つ案件のもの
   const ofProject = (id: string | undefined) => (id ?? CLIENT_PROJECT_ID) === pid;
-  const approvals = approvalSteps(w).map((s): ClientApprovalRow => {
+  const approvals = approvalSteps(w, options).map((s): ClientApprovalRow => {
     return {
       key: s.key, title: s.title, status: s.status, approvedAt: s.approvedAt, progress: s.progress,
       // アフロが承認を依頼した日時（2026-11-17 会議）。依頼の記録の無い古いデータは前の節目が終わった日

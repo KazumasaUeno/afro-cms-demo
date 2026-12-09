@@ -24,6 +24,9 @@ import { useLiveSession } from '../session';
 import { LoadError } from './shared';
 import { LiveBuildPanel } from './LiveBuildPanel';
 import { RELEASE_SKIPPED_TEXT } from '@/features/portal/portalSteps';
+import { QUALITY_ITEMS } from '@/data/quality';
+import { qualityClientProgress } from '../quality';
+import { useLiveQualityCurrent } from './LiveQualityData';
 import { liveProjectView } from '../projectView';
 import { blankWork } from '@/store/projectWork';
 
@@ -74,6 +77,12 @@ function Detail({ p, list }: { p: Project; list: Project[] }) {
   // 「次に必要な作業」で必須の回答の残りを見る（サイトマップ承認後の未依頼・下書きの間だけ 1 件購読。QA O-1）
   const designDraftStage = site.summary?.status === 'approved' && designSummary?.status !== 'requested' && designSummary?.status !== 'approved';
   const designReq = useLiveDesignRequirements(p.id, designDraftStage);
+  // ⑥ 品質チェックの done/total（AC-Q15。開発者・管理者は quality/current を読める）。⑦ リリースは飛ばす（releaseSkipped）
+  const qc = useLiveQualityCurrent(p.id, true);
+  const approvalOptions = useMemo(
+    () => ({ releaseSkipped: true, qualityProgress: qualityClientProgress(qc.current?.items, QUALITY_ITEMS.map((i) => i.id)) }),
+    [qc.current],
+  );
   const state = useMemo(() => {
     const work = blankWork(p.id);
     return liveProjectView(p, req, logs, work, sched, siteState, liveDesignProjectState(designSummary, work.design));
@@ -113,10 +122,11 @@ function Detail({ p, list }: { p: Project; list: Project[] }) {
       p={p} state={state} routes={routes} owner={owner} devNames={devNames} allProjects={list} next={next} go={go}
       openProject={(id) => navigate(routes.detail(id))}
       preview={<SitePreviewPendingButton size="small" />}
-      clientStatus={<ClientStatusPanel project={p} view={state} />}
+      clientStatus={<ClientStatusPanel project={p} view={state} approvalOptions={approvalOptions} />}
       schedule={<ProjectScheduleSection view={state} dev={canEdit} onOpen={() => go(scheduleTo)} wbs={wbs} />}
       // デザインの画面（LIVE_DESIGN_IMPL_PLAN U3b・AC-30）
       designAvailable
+      approvalOptions={approvalOptions}
     />
     {/* 段階 5・6（W2-Q）: 制作の完了（staging URL の宣言・承認の依頼・代理承認）と品質チェックへの入口。トップデザインの承認後に出す。
         リリース段（公開の承認）は飛ばす（releaseSkipped。ステッパー・進捗の表示は portalSteps の releaseSkipped） */}

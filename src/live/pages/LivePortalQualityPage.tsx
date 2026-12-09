@@ -64,6 +64,8 @@ function PortalQuality({ pid }: { pid: string | null }) {
   const hash = pid && quality ? completeHashOf(pid, quality.revision, q.current) : null;
   const complete = () => {
     if (!pid || !quality || !q.current || !hash) {
+      // 押せたのに送れない（読み込みが古い・両側のチェックが揃っていない）ときは理由を出して最新を読み直す
+      toast('まだ両側（アフロ・お客様）のチェックが揃っていない項目があります。最新の状態を読み直しました', 'info');
       q.refetch();
       return;
     }
@@ -73,7 +75,8 @@ function PortalQuality({ pid }: { pid: string | null }) {
   return (
     <PortalQualityView
       checks={checks}
-      approvedAt={status === 'completed' ? quality?.completedAt ?? new Date(0).toISOString() : undefined}
+      approvedAt={status === 'completed' ? quality?.completedAt : undefined}
+      completed={status === 'completed'}
       buildCompleted={buildApproved}
       lockedStep={open ? undefined : { reason: PREPARING }}
       area={AREAS.portal}

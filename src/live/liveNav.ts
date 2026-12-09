@@ -1,4 +1,4 @@
-import { CalendarDays, ClipboardCheck, FolderKanban, LayoutDashboard, ListTodo, MessageSquare, ScrollText } from 'lucide-react';
+import { CalendarDays, ClipboardCheck, FolderKanban, LayoutDashboard, ListTodo, Megaphone, MessageSquare, PenLine, ScrollText } from 'lucide-react';
 import { AREAS, type AreaId, type NavItem } from '@/components/layout/nav';
 import { hasReply, unansweredCount } from './consult';
 import type { ProjectDoc } from './model';
@@ -20,6 +20,8 @@ export const LIVE_DEMO_ITEMS = [
   { area: 'portal', fallback: { to: '/portal/approvals', label: '確認・承認', icon: ClipboardCheck, match: ['/portal/approvals'], hint: '要件の確認・承認' } },
   { area: 'portal', fallback: { to: '/portal/schedule', label: 'スケジュール', icon: CalendarDays, match: ['/portal/schedule'], hint: '制作〜公開の予定' } },
   { area: 'portal', fallback: { to: '/portal/reports', label: 'レポート', icon: ScrollText, match: ['/portal/reports'], hint: '改善診断' } },
+  { area: 'portal', fallback: { to: '/portal/pages', label: 'サイトの更新', icon: PenLine, match: ['/portal/pages'], hint: 'ページの編集' } },
+  { area: 'portal', fallback: { to: '/portal/news', label: 'お知らせ', icon: Megaphone, match: ['/portal/news'], hint: 'お知らせを書く' } },
   { area: 'portal', fallback: { to: '/portal/chat', label: '相談', icon: MessageSquare, match: ['/portal/chat'], hint: '担当者に相談' } },
 ] as const satisfies readonly { area: AreaId; fallback: NavItem }[];
 
@@ -67,8 +69,15 @@ export const LIVE_NAV: Record<LiveRole, NavItem[]> = {
     liveItem('portal', '/portal/schedule', '/portal/schedule', ['/portal/schedule']),
     liveItem('portal', '/portal/reports', '/portal/reports', ['/portal/reports']),
     liveItem('portal', '/portal/chat', '/portal/chat', ['/portal/chat']),
+    // 運用・改善の段階の更新（demo ではホームの「サイトの更新」から開く。live はホームが無いのでメニューに出す。段階の情報はメニューでは持たないので常に出し、
+    // 公開前は各画面が空の状態を出す。開発者に近い下部タブは先頭 4 つだけなので、ここは末尾に足す）
+    liveItem('portal', '/portal/pages', '/portal/pages', ['/portal/pages']),
+    liveItem('portal', '/portal/news', '/portal/news', ['/portal/news']),
   ],
 };
+
+/** スマホの下部タブに並べる項目の数（320px で折れないよう、4 つ ＋「メニュー」。残りはメニューから開く） */
+export const LIVE_BOTTOM_MAX = 4;
 
 /** スマホの下部タブの名前（demo と同じく、ダッシュボードは「ホーム」。5 つ並ぶ 320px で折れないように） */
 export const LIVE_BOTTOM_LABEL: Record<string, string> = { '/dev': 'ホーム', '/dashboard': 'ホーム' };

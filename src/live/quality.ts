@@ -37,3 +37,14 @@ export function qualityCompleteInput(projectId: string, shown: { revision: numbe
     ...(proxyNote === null ? {} : { note: proxyNote }),
   };
 }
+
+/**
+ * 進捗（⑥ 品質チェックの done/total。AC-Q15）: お客様の側のチェックが付いた項目の数 / 項目の数（demo の clientDone と同じ数え方）。
+ * items が無い（まだ読めない・依頼前）は 0 件
+ */
+export function qualityClientProgress(
+  items: Readonly<Record<string, { client?: { at?: string } }>> | undefined,
+  itemIds: readonly string[],
+): { done: number; total: number } {
+  return { done: itemIds.filter((id) => !!items?.[id]?.client?.at).length, total: itemIds.length };
+}

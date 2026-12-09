@@ -26,8 +26,9 @@ const LIVE_DESCRIPTION = '品質基準のうち、アフロ側の確認を行い
  */
 export default function LiveQualityPage() {
   const currentId = useRepositories().projects.useCurrentId();
+  const routes = useProjectRoutes();
   const doc = useLiveProjects().data.find((p) => p.id === currentId);
-  if (!doc) return <EmptyState title="プロジェクトを選んでください" body="品質チェックは、プロジェクトの詳細から開きます。" action={{ to: '/projects', label: 'プロジェクトの一覧へ' }} />;
+  if (!doc) return <EmptyState title="プロジェクトを選んでください" body="品質チェックは、プロジェクトの詳細から開きます。" action={{ to: routes.list, label: 'プロジェクトの一覧へ' }} />;
   return <LiveQuality key={doc.id} pid={doc.id} archived={!!doc.archived} />;
 }
 
@@ -85,7 +86,7 @@ function LiveQuality({ pid, archived }: { pid: string; archived: boolean }) {
       <Button startIcon={<Undo2 size={16} />} disabled={busy} onClick={() => setAsk('withdraw')}>依頼を取り下げる</Button>
       {admin && <Button startIcon={<UserCheck size={16} />} disabled={busy || !hash} onClick={() => setAsk('proxy')}>代理で完了</Button>}
     </>
-  ) : (
+  ) : quality.status !== 'draft' ? null : (
     <Button variant="contained" startIcon={<Send size={16} />} disabled={busy} onClick={() => guard(() => stageCall('transitionQuality', qualitySubmitInput(pid, quality.revision)), 'お客様へ品質チェックを依頼しました')}>
       お客様へ品質チェックを依頼
     </Button>
@@ -100,6 +101,7 @@ function LiveQuality({ pid, archived }: { pid: string; archived: boolean }) {
         clientCompleted={completed}
         qualityApprovedAt={quality.completedAt}
         description={LIVE_DESCRIPTION}
+        locked={locked}
         doneText={completed ? 'すべての項目が完了し、納品検収が完了しました（運用の段階）。' : 'すべての項目にチェックが付きました。お客様がポータルで品質チェックの「完了」を押すと、納品検収が完了します。'}
         previewSlot={<SitePreviewPendingButton size="small" />}
         requestApprovalSlot={requestSlot}
