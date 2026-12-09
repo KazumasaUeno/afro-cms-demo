@@ -12,6 +12,7 @@ import type {
   PresentBeforeImage,
   PresentBrief,
   PresentCheck,
+  PresentDesignPickDoc,
   PresentErrorCode,
   PresentFontKind,
   PresentImageMime,
@@ -141,6 +142,16 @@ export interface StitchInput {
   art?: PresentArtVariant | null;
   /** 0.63.0: 新設の run だけ（サイトの種類だけ。追加情報の原文は持たない）。無い・null＝リニューアルの指示文。siteStyle は参考サイトの色・書体の種類 */
   newSite?: { siteType: PresentSiteType } | null;
+  /**
+   * 1208 U4: run.designPick を isPresentDesignPickDoc で検査したもの（担当者が選んだ主の色・redact 済みのスタイルの補足）。
+   * 無い・null＝選んでいない（P は brief.brandColor → siteStyle.primary の順。prompts.ts stitchVariantPalette）。styleNote は案1 だけ
+   */
+  design?: PresentDesignPickDoc | null;
+  /**
+   * 1208 回答の反映（STC-001@1.7.0）: run.answers を validateAnswers で検査し直したもの（チップの id だけを使う。自由記述は Stitch へ送らない）。
+   * 無い・null＝1.6.0 の指示文（STC_ANSWER_DIRECTIVES=false のときも使わない）
+   */
+  answers?: PresentAnswers | null;
 }
 
 export interface StitchScreen {

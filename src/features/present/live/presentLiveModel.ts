@@ -20,8 +20,10 @@ import {
   sniffImageMime,
   validateAnswers,
   validateNewSiteInput,
+  validatePresentDesign,
   type PresentAnswers,
   type PresentCostView,
+  type PresentDesignPick,
   type PresentErrorCode,
   type PresentNewSiteDoc,
   type PresentNewSiteReference,
@@ -34,6 +36,7 @@ import {
   type PresentVariantDoc,
   type PresentVariantIndex,
 } from '@/shared/ai/presentContract';
+import { presentAnswerHex, resolvePresentVariantPalettes, type PresentVariantPalettes } from '@/shared/ai/presentPalette';
 import type { PresentPdfInput } from './pdf';
 
 // ---------------------------------------------------------------------------
@@ -567,6 +570,69 @@ export function infoExcerpt(info: string, max = 120): string {
 export const showNoStyleNote = (q: Pick<PresentQuestion, 'id'>, run: { kind?: unknown; newSite?: unknown }): boolean =>
   q.id === 'd2-color' && presentRunKind(run) === 'new' && newSiteOf(run.newSite)?.styleFound === false;
 
+// ---------------------------------------------------------------------------
+// 1208 U4: d2 の主の色とスタイルの補足（担当者がその場で選ぶ）
+// ---------------------------------------------------------------------------
+
+/** 画面の入力の状態（primaryColor は大文字の #RRGGBB か null＝指定なし。customText は「その他の色」の入力欄そのまま） */
+export interface DesignPickForm {
+  primaryColor: string | null;
+  customText: string;
+  styleNote: string;
+}
+export const emptyDesignPick = (): DesignPickForm => ({ primaryColor: null, customText: '', styleNote: '' });
+
+/** 「その他の色」の入力を #RRGGBB（大文字）にする（# は省略可）。形が違えば null */
+export function customHexOf(text: string): string | null {
+  const t = text.trim();
+  const h = (t.startsWith('#') ? t : `#${t}`).toUpperCase();
+  return /^#[0-9A-F]{6}$/.test(h) ? h : null;
+}
+
+/**
+ * submit に付ける design。色も補足も無ければ undefined（今まで通りの送信＝designPick を書かない）。
+ * 契約の validatePresentDesign に通らなければ null（送らない。ボタンを押せないようにする）
+ */
+export function designForSubmit(f: DesignPickForm): PresentDesignPick | undefined | null {
+  const note = f.styleNote.trim();
+  if (f.primaryColor === null && !note) return f.customText.trim() && customHexOf(f.customText) === null ? null : undefined;
+  if (f.customText.trim() && customHexOf(f.customText) === null) return null;
+  const v = validatePresentDesign(note ? { primaryColor: f.primaryColor, styleNote: note } : { primaryColor: f.primaryColor });
+  return v.ok ? v.value : null;
+}
+
+/** 主の色が指定なしで、AI が色を選ぶかもしれないとき（brief.brandColor は submit の後で AI が決める＝画面では分からない） */
+export const DESIGN_PREVIEW_AI_NOTE = '指定なしの場合、回答の色または AI が選ぶ色を使います';
+
+/**
+ * 3 案の配色の見本と、その下の一言（サーバと同じ resolvePresentVariantPalettes。P = 担当者の色 → brief.brandColor → siteStyle.primary）。
+ * brief.brandColor は submit の後に決まるので、画面では d2 の自由記述の #RRGGBB（brandColor の第一候補。functions claude.ts）だけを使う。
+ * 自由記述に色が無く d2 が「残す／寄せる」でないとき、サーバは AI が選んだ色を使いうる → 見本が当たらないことを一言で伝える（嘘の断定をしない）
+ */
+export function designPreviewOf(
+  value: Pick<DesignPickForm, 'primaryColor'>,
+  answers: PresentAnswers,
+  run: { kind?: unknown; siteStyle?: unknown },
+): { set: PresentVariantPalettes | null; note: string | null } {
+  const kind = presentRunKind(run);
+  const d2 = answers['d2-color'];
+  const answerHex = presentAnswerHex(d2?.text);
+  const set = resolvePresentVariantPalettes({ pick: value.primaryColor, brandColor: answerHex, siteStyle: run.siteStyle, kind });
+  if (set?.source === 'pick') return { set, note: null };
+  if (set?.source === 'brand') return { set, note: `主の色が指定なしのため、回答の色（${set.base}）を使います` };
+  const siteWord = kind === 'new' ? '参考サイトの色' : '今のサイトの色';
+  // d2 が keep のとき AI の色は使われない（claude.ts: brandColor は colorPolicy が change のときだけ AI の色）
+  if (d2?.choices[0] === 'keep') {
+    return { set, note: set ? `主の色が指定なしのため、${siteWord}を元にします` : '色の指定が無いため、3案は「明るく軽い／深く力強い／やわらかい」の雰囲気で分けます' };
+  }
+  return {
+    set,
+    note: set
+      ? `${DESIGN_PREVIEW_AI_NOTE}（AI が選ばないときは、${siteWord}を元にしたこの見本の配色）`
+      : `${DESIGN_PREVIEW_AI_NOTE}（AI が選ばないときは、3案を雰囲気で分けます）`,
+  };
+}
+
 /** 全画面の前後（0.57.3）: 出せる案の並び list の中で cur から dir へ 1 つ動く（端は反対側へ回る）。list が空・cur が無ければ先頭 */
 export function cycleIndex<T>(list: readonly T[], cur: T | null, dir: 1 | -1): T | null {
   if (list.length === 0) return null;
@@ -623,3 +689,53 @@ export const LIVE_TEXT = {
   /** ビフォーアフターの案ボタンの下（2026-12-08 ユーザー決定: 案ができた後に回答を変えて作り直さない。案内だけ） */
   remakeNote: '回答を変えたいときは「新しいライブ提案」から始めてください（この提案の案は残ります）',
 } as const;
+
+// ---------------------------------------------------------------------------
+// 作成待ちの紹介動画（2026-12-09 U8。12-08 決定: 3 案の作成中（4〜5 分）に、会社の紹介動画をモーダルで流す）
+// ---------------------------------------------------------------------------
+
+/** 紹介動画（public/media。720p・H.264・faststart）。BASE_URL は呼び出し側で付ける */
+export const INTRO_VIDEO_FILE = 'media/afro-cms-intro-720p.mp4';
+export const INTRO_VIDEO_POSTER = 'media/afro-cms-intro-poster.jpg';
+/** 動画の長さは約 3 分。作成は 4〜5 分なので、2 回流して止める（最後は止まって操作できる） */
+export const INTRO_VIDEO_MAX_PLAYS = 2;
+
+export type IntroVideoPhase = 'closed' | 'playing' | 'ready';
+
+/**
+ * モーダルの状態。open は「ヒアリングの送信（＝作成を始める押下）」で true になり、閉じる・やり直し・run の切り替えで false。
+ * - 閉じている → closed
+ * - エラー（画面のエラー・run が failed / deleting）→ closed（エラーの表示を隠さない。AC13〜）
+ * - run が ready（案ができた）→ ready（「できました」の操作を出す。動画は止める）
+ * - それ以外（run 未取得を含む）→ playing
+ */
+export function introVideoPhase(i: { open: boolean; runState: PresentRunState | null | undefined; error: boolean }): IntroVideoPhase {
+  if (!i.open || i.error) return 'closed';
+  if (i.runState === 'failed' || i.runState === 'deleting') return 'closed';
+  return i.runState === 'ready' ? 'ready' : 'playing';
+}
+
+/** 動画が終わったとき、もう一度流すか（playsDone＝今終わった回を含む再生回数） */
+export function introVideoReplay(playsDone: number): boolean {
+  return playsDone < INTRO_VIDEO_MAX_PLAYS;
+}
+
+/** 動きを減らす設定のときは自動再生しない（再生ボタンを押して始める） */
+export function introVideoAutoplay(reducedMotion: boolean): boolean {
+  return !reducedMotion;
+}
+
+/** 「できました」の文言（一部の案が失敗していても、できた数をそのまま言う） */
+export function introVideoReadyLabel(readyCount: number): string {
+  return readyCount > 0 ? `${readyCount}案ができました` : 'できました';
+}
+
+/** ヒアリングを送った押下で開くのは、run がまだ作成前（fetched / hearing）のときだけ（もう ready・generating の run への再送では開かない） */
+export function introVideoShouldOpen(runStateAtSubmit: PresentRunState | null | undefined): boolean {
+  return runStateAtSubmit === 'hearing' || runStateAtSubmit === 'fetched';
+}
+
+/** 動画を閉じるべきエラー: 画面のエラー・run の失敗・止まった段（lease 切れ）・案ごとの失敗（どれも「もう一度」の操作を隠さない） */
+export function introVideoError(i: { error: boolean; runError: boolean; stalled: boolean; failures: number }): boolean {
+  return i.error || i.runError || i.stalled || i.failures > 0;
+}

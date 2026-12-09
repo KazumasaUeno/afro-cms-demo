@@ -20,6 +20,7 @@ import { AiDraftPanel } from '@/features/requirements/aiDraft/AiDraftPanel';
 import { isProposalV3 } from '@/types/aiDraft';
 import { liveHowToStep, needsResave, saveHoldText } from '@/features/requirements/aiDraft/reqDocView';
 import { useLiveSession } from '../session';
+import { ReqDocHearingAnchor, ReqDocShell } from '@/features/requirements/ReqDocShell';
 
 /** フラグ on の画面の印の説明（RequirementsPage と同じ。DEC lead F4） */
 const AI_LIVE_TOOLTIP = 'AI 下書きは外部の AI サービスで作成し、担当者が確認してからお客様に出します。';
@@ -133,40 +134,42 @@ export default function LiveRequirementsPage() {
       />
       <RequirementsHowTo status={status} requested={status === 'analyzed'} current={step} />
       <ReqDocTabs value={section} onChange={setSection} />
-      {section === 'proposal' && (status === 'draft' ? (
-        <AiDraftPanel
-          ai={ai} role={aiRole} isAssignedDeveloper={isAssigned} reqStatus={status}
-          missing={analysisBlockers(req.answers).map((q) => q.text)}
-          onMissing={() => navigate(routes.input)}
-          autoStart={autoStart}
-          // 1 回だけ（再読み込み・戻るで再び生成を始めないように state を消す）
-          onAutoStarted={() => navigate(location.pathname, { replace: true, state: null })}
-          frame={emptyFrame}
-          actionsSlot={actionsSlot}
-          onRequestApproval={async () => {
-            // 提出の前に編集を送り切る。保存できなかったら依頼しない（edited が無い依頼はサーバーが拒否する）
-            if (!(await ai.flush())) {
-              toast(APPROVAL_BLOCK_COPY['save-failed'], 'error');
-              return false;
-            }
-            // v3: サーバーの submitReady（保存のたびに必須の章を判定）が無い・false なら、今の編集を送り直してから依頼する（Rules が submitReady を提出の条件にする＝U3）
-            // 別の版のひな型で判定した submitReady も送り直す（needsResave）
-            const g = ai.doc?.generated;
-            if (g && isProposalV3(g) && needsResave(ai.doc?.submitReady, g.template?.version ?? '') && !(await ai.resave())) {
-              toast(APPROVAL_BLOCK_COPY['save-failed'], 'error');
-              return false;
-            }
-            // 依頼すると status が analyzed になり、この画面のまま保存した提案（ProposalView）を出す
-            const ok = await write(requirements.completeAnalysis(req.projectId, { proposal: 'aiDraft' }), AI_DRAFT_COPY.approval.done, 'ai');
-            if (ok) window.scrollTo({ top: 0 });
-            return ok;
-          }}
-        />
-      ) : <ProposalView />)}
-      {section === 'answers' && <HearingAnswersSection req={req} />}
-      {/* live に日程は無い（承認後に入力します。RequirementsDocSections の ScheduleSection） */}
-      {section === 'schedule' && <ScheduleSection />}
-      {section === 'nonfunctional' && <NonFunctionalSection />}
+      <ReqDocShell projectId={req.projectId} section={section} onSection={setSection}>
+        {section === 'proposal' && (status === 'draft' ? (
+          <AiDraftPanel
+            ai={ai} role={aiRole} isAssignedDeveloper={isAssigned} reqStatus={status}
+            missing={analysisBlockers(req.answers).map((q) => q.text)}
+            onMissing={() => navigate(routes.input)}
+            autoStart={autoStart}
+            // 1 回だけ（再読み込み・戻るで再び生成を始めないように state を消す）
+            onAutoStarted={() => navigate(location.pathname, { replace: true, state: null })}
+            frame={emptyFrame}
+            actionsSlot={actionsSlot}
+            onRequestApproval={async () => {
+              // 提出の前に編集を送り切る。保存できなかったら依頼しない（edited が無い依頼はサーバーが拒否する）
+              if (!(await ai.flush())) {
+                toast(APPROVAL_BLOCK_COPY['save-failed'], 'error');
+                return false;
+              }
+              // v3: サーバーの submitReady（保存のたびに必須の章を判定）が無い・false なら、今の編集を送り直してから依頼する（Rules が submitReady を提出の条件にする＝U3）
+              // 別の版のひな型で判定した submitReady も送り直す（needsResave）
+              const g = ai.doc?.generated;
+              if (g && isProposalV3(g) && needsResave(ai.doc?.submitReady, g.template?.version ?? '') && !(await ai.resave())) {
+                toast(APPROVAL_BLOCK_COPY['save-failed'], 'error');
+                return false;
+              }
+              // 依頼すると status が analyzed になり、この画面のまま保存した提案（ProposalView）を出す
+              const ok = await write(requirements.completeAnalysis(req.projectId, { proposal: 'aiDraft' }), AI_DRAFT_COPY.approval.done, 'ai');
+              if (ok) window.scrollTo({ top: 0 });
+              return ok;
+            }}
+          />
+        ) : <ProposalView />)}
+        {section === 'answers' && <ReqDocHearingAnchor><HearingAnswersSection req={req} /></ReqDocHearingAnchor>}
+        {/* live に日程は無い（承認後に入力します。RequirementsDocSections の ScheduleSection） */}
+        {section === 'schedule' && <ScheduleSection />}
+        {section === 'nonfunctional' && <NonFunctionalSection />}
+      </ReqDocShell>
       <Dialog open={blocked && askLeave} onClose={() => blocker.reset?.()} maxWidth="xs" fullWidth aria-labelledby="reqdoc-leave-title">
         <DialogTitle id="reqdoc-leave-title">{LEAVE_COPY.title}</DialogTitle>
         <DialogContent>

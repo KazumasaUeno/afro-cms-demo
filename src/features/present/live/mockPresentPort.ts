@@ -11,15 +11,20 @@ import {
   presentMonthKey,
   presentReferenceUrl,
   presentRunKind,
+  isPresentDesignPickDoc,
   validateAnswers,
   validateNewSiteInput,
+  validatePresentDesign,
   type PresentBeforeImage,
+  type PresentDesignPickDoc,
   type PresentNewSiteDoc,
   type PresentErrorCode,
   type PresentUsageDoc,
   type PresentVariantDoc,
   type PresentVariantIndex,
 } from '@/shared/ai/presentContract';
+import { presentAnswerHex, resolvePresentVariantPalettes, type PresentVariantPalette } from '@/shared/ai/presentPalette';
+import { redactText } from '@/shared/ai/redact';
 import type { PresentLivePort, PresentRunView } from './presentPort';
 
 export interface MockOptions {
@@ -64,8 +69,8 @@ const afterHtmlOf = (i: number, tone: string): string | null => (i === 2 ? null 
 <body><header><img data-pimg="0" src="data:," alt="logo"><a href="#">ご予約</a></header><section class="hero"><div><h1>やさしい歯科医療を、毎日の近くに。</h1><p>架空のデザイン案 ${i + 1}（今のサイトの画像）</p><a class="cta" href="#">Web予約</a></div><img data-pimg="1" src="data:," alt=""></section>
 <div class="grid"><div class="card"><img data-pimg="2" src="data:," alt="">診療案内</div><div class="card"><img data-pimg="1" src="data:," alt="">はじめての方へ</div><div class="card"><img data-pimg="3" src="data:," alt="">アクセス</div><div class="card"><img data-pimg="" src="data:," alt="">お知らせ</div></div></body></html>`);
 
-const variantHtml = (i: number, tone: string): string => `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>案${i + 1}</title>
-<style>body{margin:0;font-family:sans-serif;color:#1f2937}.hero{padding:40px 24px;background:${tone};color:#fff}.hero h1{margin:0 0 8px;font-size:28px}.cta{display:inline-block;margin-top:16px;padding:12px 20px;border-radius:999px;background:#fff;color:${tone};font-weight:700}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;padding:24px}.card{border:1px solid #e5e7eb;border-radius:12px;padding:16px}</style></head>
+const variantHtml = (i: number, tone: string, pal: PresentVariantPalette | null = null): string => `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><title>案${i + 1}</title>
+<style>body{margin:0;font-family:sans-serif;color:#1f2937}.hero{padding:40px 24px;background:${pal?.background ?? tone};color:${pal?.text ?? '#fff'}}.hero h1{margin:0 0 8px;font-size:28px}.cta{display:inline-block;margin-top:16px;padding:12px 20px;border-radius:999px;background:${pal?.primary ?? '#fff'};color:${pal?.onPrimary ?? tone};font-weight:700}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;padding:24px}.card{border:1px solid #e5e7eb;border-radius:12px;padding:16px}</style></head>
 <body><section class="hero"><h1>やさしい歯科医療を、毎日の近くに。</h1><p>架空のデザイン案 ${i + 1}</p><a class="cta">Web予約</a></section>
 <div class="grid"><div class="card">診療案内</div><div class="card">はじめての方へ</div><div class="card">アクセス</div></div></body></html>`;
 
@@ -129,11 +134,16 @@ export function createMockPresentPort(opt: MockOptions = {}): PresentLivePort {
         return;
       }
       spend(id, 50);
-      setVariant(id, { ...base, status: 'checking', html: variantHtml(i, TONES[i]) });
+      // 1208 U4: サーバ（prompts.ts stitchVariantPalette）と同じ resolvePresentVariantPalettes（担当者の色 → brief.brandColor → 今のサイトの主色。無ければ見本の色）
+      const r = runs.get(id);
+      const pick = isPresentDesignPickDoc(r?.designPick) ? r.designPick.primaryColor : null;
+      const pal = resolvePresentVariantPalettes({ pick, brandColor: r?.brief?.brandColor ?? null, siteStyle: r?.siteStyle, kind: presentRunKind(r) })?.palettes[i] ?? null;
+      const tone = pal?.primary ?? TONES[i];
+      setVariant(id, { ...base, status: 'checking', html: variantHtml(i, tone, pal) });
       schedule(() => {
         spend(id, 6);
         setVariant(id, {
-          ...base, status: 'ready', html: variantHtml(i, TONES[i]), afterHtml: afterHtmlOf(i, TONES[i]), checkStatus: 'ok', screenshot: { mime: 'image/png', bytes: mockShot(i).length, chunks: 1 },
+          ...base, status: 'ready', html: variantHtml(i, tone, pal), afterHtml: afterHtmlOf(i, tone), checkStatus: 'ok', screenshot: { mime: 'image/png', bytes: mockShot(i).length, chunks: 1 },
           check: { reflects: i === 1 ? 'partial' : 'ok', concerns: i === 1 ? ['予約ボタンが画面の下の方にあります'] : [], unknownFacts: i === 2 ? ['「創業30年」は入力にありません'] : [] },
         });
         settle(id);
@@ -210,24 +220,32 @@ export function createMockPresentPort(opt: MockOptions = {}): PresentLivePort {
       emitUsage();
       return { runId: id, state: 'hearing', created: true };
     },
-    async submitHearing({ runId, answers }) {
+    async submitHearing({ runId, answers, design }) {
+      // 1208 U4: サーバ（request.ts presentDesignPickOf）と同じ: 形が違えば bad-request・補足は redact
+      let pick: PresentDesignPickDoc | null = null;
+      if (design !== undefined) {
+        const d = validatePresentDesign(design);
+        if (!d.ok) fail('bad-request');
+        pick = { primaryColor: d.value.primaryColor, styleNote: d.value.styleNote ? redactText(d.value.styleNote).trim() || null : null };
+      }
       const r = own(runId);
       const v = validateAnswers(answers, presentRunKind(r));
       if (!v.ok) fail('bad-answers');
-      // サーバと同じ: 案を作った後は同じ回答なら何もしない（同じ gen）・違う回答は answers-locked（2026-12-08）
+      // サーバと同じ: 案を作った後は同じ回答・同じ design なら何もしない（同じ gen）・違えば answers-locked（2026-12-08）
       if (r.state !== 'hearing' && r.state !== 'fetched') {
-        if (JSON.stringify(r.answers) === JSON.stringify(v.answers)) return { runId, gen: r.gen };
+        const same = (x: unknown) => JSON.stringify(isPresentDesignPickDoc(x) ? x : null);
+        if (JSON.stringify(r.answers) === JSON.stringify(v.answers) && same(r.designPick) === same(pick)) return { runId, gen: r.gen };
         fail('answers-locked');
       }
       const gen = r.gen + 1;
-      patch(runId, { state: 'generating', stage: 'brief', gen, answers: v.answers });
+      patch(runId, { state: 'generating', stage: 'brief', gen, answers: v.answers, ...(pick ? { designPick: pick } : {}) });
       schedule(() => {
         spend(runId, 12);
         patch(runId, {
           stage: 'variants',
           brief: {
             summary: '予約を増やすための、やさしく信頼できるトップページ', goal: '予約', audience: '近くに住む家族', mustKeep: ['診療時間', 'アクセス'],
-            impressions: ['信頼', 'あたたかい'], colorPolicy: 'change', brandColor: null, imagery: 'photo', density: 'glance', device: 'both',
+            impressions: ['信頼', 'あたたかい'], colorPolicy: 'change', brandColor: presentAnswerHex(v.answers['d2-color']?.text), imagery: 'photo', density: 'glance', device: 'both',
             sections: ['ヒーロー', '診療案内', 'はじめての方へ', 'アクセス'], directions: ['清潔感のあるブルー', '落ち着いたグリーン', '親しみのあるローズ'],
           },
         });

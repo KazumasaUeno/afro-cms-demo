@@ -6,18 +6,19 @@ import { ChipSelect } from '@/features/requirements/AnswerInput';
 import { tokens } from '@/theme/tokens';
 import {
   PRESENT_D2_NO_STYLE_NOTE, PRESENT_NEW_SITE_INFO_NOTICE, PRESENT_NEW_SITE_LIMITS, PRESENT_SITE_TYPES, PRESENT_SITE_TYPE_LABELS, PRESENT_TEXT_LIMITS,
-  isPresentStartStepError, presentErrorMessage, presentRunKind,
+  PRESENT_DESIGN_LIMITS, isPresentStartStepError, presentErrorMessage, presentRunKind, validatePresentDesign,
   type PresentAnswers, type PresentErrorCode, type PresentQuestion, type PresentVariantDoc, type PresentVariantIndex,
 } from '@/shared/ai/presentContract';
+import { PRESENT_PRIMARY_SWATCHES } from '@/shared/ai/presentPalette';
 import { SlideFrame } from '../PresentPage';
 import { AFTER_MOBILE_WIDTH, AFTER_TEXT, afterSrcDoc, hasAfterParts, shownAfterView, type AfterView } from './afterImages';
 import { FullView } from './FullView';
 import { LiveFrame } from './LiveFrame';
 import type { PresentRunView } from './presentPort';
 import {
-  LIVE_TEXT, NEW_SITE_ERROR_TEXT, RUN_STATE_LABEL, START_KIND_TEXT, checkMemoOf, checkNewSiteForm, cycleIndex, emptyNewSiteForm, infoExcerpt, liveErrorMessage, choiceLabels,
+  LIVE_TEXT, NEW_SITE_ERROR_TEXT, RUN_STATE_LABEL, START_KIND_TEXT, checkMemoOf, checkNewSiteForm, customHexOf, cycleIndex, designPreviewOf, emptyNewSiteForm, infoExcerpt, liveErrorMessage, choiceLabels,
   missingRequired, newSiteInfoLength, newSiteOf, newSiteTitle, questionsOf, referenceLink, referencesLoadedText, runLabel, setChoices, setFreeText, showNoStyleNote,
-  summarizeVariants, variantButtonLabel, variantButtonState, type NewSiteForm, type ProgressRow, type StartKind, type VariantSummary,
+  summarizeVariants, variantButtonLabel, variantButtonState, type DesignPickForm, type NewSiteForm, type ProgressRow, type StartKind, type VariantSummary,
 } from './presentLiveModel';
 
 const c = tokens.color;
@@ -266,9 +267,73 @@ function NewSiteSummary({ run, height }: { run: PresentRunView; height?: number 
   );
 }
 
+const VARIANT_MOOD_LABEL = ['明るく軽い', '深く力強い', 'やわらかい'] as const;
+
+/**
+ * 1208 U4: d2 の下の「主の色」と「スタイルの補足」（2026-12-08 ユーザー決定）。
+ * 色は 8 色の見本・その他（#RRGGBB）・指定なし。3 案の配色の見本はサーバと同じ resolvePresentVariantPalettes（presentLiveModel designPreviewOf。
+ * 担当者の色 → d2 の回答の色 → 今のサイトの色。AI が選ぶ色は submit の後に決まるので、そのときは一言で伝える）
+ */
+function DesignPicker({ run, answers, value, onChange }: { run: PresentRunView; answers: PresentAnswers; value: DesignPickForm; onChange: (v: DesignPickForm) => void }) {
+  const { set, note } = designPreviewOf(value, answers, run);
+  const customBad = value.customText.trim() !== '' && customHexOf(value.customText) === null;
+  // 見えない文字・NFKC で 80 字を超える補足は送れない（designForSubmit が null → 送信ボタンが押せない）ので、理由を出す
+  const noteBad = value.styleNote.trim() !== '' && !validatePresentDesign({ primaryColor: null, styleNote: value.styleNote }).ok;
+  const swatch = (hex: string | null, label: string) => {
+    const selected = value.primaryColor === hex && (hex !== null || value.customText.trim() === '');
+    return (
+      <ButtonBase
+        key={label} role="radio" aria-checked={selected} aria-label={hex ? `${label}（${hex}）` : label} title={hex ?? label}
+        onClick={() => onChange({ ...value, primaryColor: hex, customText: '' })}
+        sx={{ minWidth: 44, minHeight: 44, px: hex ? 0 : 1.25, borderRadius: 2, border: `2px solid ${selected ? c.ink : c.border}`, bgcolor: hex ?? c.bgSubtle, fontSize: 12, fontWeight: 700, color: c.inkSoft }}
+      >
+        {hex
+          ? (selected
+            ? <Box component="span" aria-hidden sx={{ width: 22, height: 22, borderRadius: '50%', bgcolor: c.surface, color: c.ink, border: `1px solid ${c.borderStrong}`, display: 'grid', placeItems: 'center' }}><Check size={14} strokeWidth={3} /></Box>
+            : null)
+          : label}
+      </ButtonBase>
+    );
+  };
+  return (
+    <Box sx={{ mt: 1.5 }}>
+      <Typography component="div" sx={{ fontWeight: 700, fontSize: 13, mb: 0.75 }}>主の色（その場で選べます）</Typography>
+      <Stack direction="row" role="radiogroup" aria-label="主の色" flexWrap="wrap" useFlexGap spacing={0.75}>
+        {PRESENT_PRIMARY_SWATCHES.map((sw) => swatch(sw.hex, sw.label))}
+        {swatch(null, '指定なし')}
+      </Stack>
+      <TextField
+        size="small" value={value.customText} placeholder="その他の色（例：#4FB3E8）" error={customBad} helperText={customBad ? '#RRGGBB の形で入力してください' : ' '}
+        onChange={(e) => { const t = e.target.value; const h = customHexOf(t); onChange({ ...value, customText: t, primaryColor: h ?? (t.trim() ? value.primaryColor : null) }); }}
+        inputProps={{ maxLength: 7, 'aria-label': 'その他の色（#RRGGBB）' }} sx={{ mt: 1, width: 220 }}
+      />
+      <Box aria-label="3案の配色の見本" sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+        {set
+          && set.palettes.map((p, i) => (
+            <Box key={i} title={`案${i + 1}：背景 ${p.background}・文字 ${p.text}・主 ${p.primary}・差し色 ${p.accent}`}
+              sx={{ display: 'flex', alignItems: 'center', gap: 0.75, px: 1, py: 0.5, borderRadius: 2, bgcolor: p.background, color: p.text, border: `1px solid ${c.border}`, fontSize: 12, fontWeight: 700 }}>
+              案{i + 1} {VARIANT_MOOD_LABEL[i]}
+              <Box component="span" aria-hidden sx={{ width: 12, height: 12, borderRadius: '50%', bgcolor: p.primary }} />
+              <Box component="span" aria-hidden sx={{ width: 12, height: 12, borderRadius: '50%', bgcolor: p.accent }} />
+            </Box>
+          ))}
+      </Box>
+      {note && <Typography variant="caption" sx={{ display: 'block', mt: 0.5, color: c.muted }}>{note}</Typography>}
+      <TextField
+        size="small" fullWidth value={value.styleNote} onChange={(e) => onChange({ ...value, styleNote: e.target.value.replace(/[\r\n]/g, ' ') })}
+        placeholder="スタイルの補足（例：背景は青空のように）" error={noteBad}
+        helperText={noteBad ? '使えない文字が含まれているか、長すぎます' : '案1 だけに反映します（80字まで）。名前・連絡先は書かない'}
+        inputProps={{ maxLength: PRESENT_DESIGN_LIMITS.styleNoteMax, 'aria-label': 'スタイルの補足（案1 だけ）' }} sx={{ mt: 1.5 }}
+      />
+    </Box>
+  );
+}
+
 /* ② ヒアリング（AC2）。要件 5 問 + デザイン 5 問。2026-12-08: AI による今のページの分析結果（気づき）は画面に出さない（分析の結果に関係なく答えられる） */
-export function HearingStep({ run, beforeHtml, pageUrl, answers, onChange, canSubmit, busy, onSubmit, error }: {
+export function HearingStep({ run, beforeHtml, pageUrl, answers, onChange, design, onDesignChange, canSubmit, busy, onSubmit, error }: {
   run: PresentRunView; beforeHtml: string | null; pageUrl?: string | null; answers: PresentAnswers; onChange: (a: PresentAnswers) => void;
+  /** 1208 U4: d2 の主の色とスタイルの補足（無ければ出さない） */
+  design?: DesignPickForm; onDesignChange?: (d: DesignPickForm) => void;
   canSubmit: boolean; busy: boolean; onSubmit: () => void; error: ReactNode;
 }) {
   // 0.63.0: 新設は r2・d2 の文言と選択肢が違う（契約の presentQuestionsFor）。左側は参考サイトと追加情報（AC10。気づきは出さない）
@@ -284,6 +349,7 @@ export function HearingStep({ run, beforeHtml, pageUrl, answers, onChange, canSu
         inputProps={{ maxLength: PRESENT_TEXT_LIMITS.answerFreeText, 'aria-label': `${q.text}（自由記述）` }} sx={{ mt: q.kind === 'text' ? 0 : 1 }} multiline={q.kind === 'text'} minRows={q.kind === 'text' ? 2 : 1}
       />
       {showNoStyleNote(q, run) && <Typography variant="caption" sx={{ display: 'block', mt: 0.75, color: c.muted }}>{PRESENT_D2_NO_STYLE_NOTE}</Typography>}
+      {q.id === 'd2-color' && design && onDesignChange && <DesignPicker run={run} answers={answers} value={design} onChange={onDesignChange} />}
     </Box>
   );
   return (
@@ -536,9 +602,11 @@ export interface BeforeAfterPdfProps {
 
 /* ④ ビフォーアフター（AC5。デモの BeforeAfter の見た目）。0.60.0 C1: 3 案の一覧の段の代わりに、ここで案1/2/3 を選ぶ。
    2026-12-08: 「PDFをダウンロード」はこの段に置き、「次へ」はおわりにへ（PDF の段はなくした） */
-export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, chosen, ready, onChoose, onNext, canRetry = false, onRetryVariants, pdf }: {
+export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, chosen, ready, onChoose, onNext, onSlides, canRetry = false, onRetryVariants, pdf }: {
   run: PresentRunView; beforeHtml: string | null; variants: PresentVariantDoc[]; shots: Partial<Record<PresentVariantIndex, string | null>>;
   chosen: PresentVariantIndex | null; ready: PresentVariantIndex[]; onChoose: (i: PresentVariantIndex) => void; onNext: () => void;
+  /** 2026-12-09: スライド「④ 制作 — サイト構成」へ戻る（無ければ出さない） */
+  onSlides?: () => void;
   /** 0.57.4: 今のページの URL（「ページを開く」。この画面で入力した run だけ） */
   pageUrl?: string | null;
   /** 0.60.0: 失敗した案の作り直し（④ の段から移した。無ければ作り直しの行は出さない） */
@@ -628,6 +696,7 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
           ? <Button color="error" startIcon={<Trash2 size={18} />} onClick={() => setConfirmOpen(true)} disabled={!pdf.canCall || pdf.busy}>提案データを削除して終了</Button>
           : <Button color="error" onClick={() => setConfirmOpen(true)} disabled={!pdf.canCall || pdf.busy}>保存せず削除</Button>)}
         <Box sx={{ flex: 1 }} />
+        {onSlides && <Button variant="outlined" size="large" startIcon={<ArrowLeft size={18} />} onClick={onSlides} disabled={pdf?.busy} sx={{ minHeight: 48 }}>スライドに戻る</Button>}
         <Button variant="contained" size="large" endIcon={<ArrowRight size={18} />} onClick={onNext} disabled={pdf?.busy}>次へ</Button>
       </Stack>
       {pdf && <DeleteDialog open={confirmOpen} pdfDone={pdfDone} busy={pdf.busy} onClose={() => setConfirmOpen(false)} onDelete={() => { setConfirmOpen(false); pdf.onDelete(); }} />}

@@ -186,7 +186,7 @@ export interface ReqDocApprovalState {
 
 /** 状態の区分（集計と行で同じ） */
 type Bucket = keyof ReqDocCounts;
-function bucketOf(it: Pick<ReqDocItem, 'status' | 'text'>, fixed: boolean): Bucket {
+export function bucketOf(it: Pick<ReqDocItem, 'status' | 'text'>, fixed: boolean): Bucket {
   if (fixed || it.status === 'std_pending') return 'pending';
   if (it.status === 'na') return 'na';
   return isOpenItem(it) ? 'open' : 'confirmed';

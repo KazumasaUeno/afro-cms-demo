@@ -115,6 +115,22 @@ export function presentPdfLayout(device: PresentPdfInput['device']): PresentPdfL
   return { orientation: 'landscape', pageW: 297, pageH: 210, contentX: 10, contentY: 14, contentW: 277, contentH: 210 - 14 - 8, labelY: 5, labelH: 6, renderWidth: PDF_DESKTOP_WIDTH };
 }
 
+/** 会社ロゴの元の大きさ（public/afrofair-logo-vertical.webp。縦横比を保つ） */
+export const PDF_LOGO_ASPECT = 299 / 172;
+/** ロゴの高さ（mm）。ラベルの行（contentY の上）に収まる大きさ */
+export const PDF_LOGO_H_MM = 10;
+
+/**
+ * 会社ロゴ（PDF の最初のページの左上。表紙は作らない決定のまま、1 ページ目の余白に置く）の位置（mm）と、ラベルを右へずらす位置。
+ * ロゴは contentY より上（説明・After に重ならない）、ラベルはロゴの右
+ */
+export function presentPdfLogoBox(layout: Pick<PresentPdfLayout, 'contentX' | 'contentY' | 'contentW'>): { x: number; y: number; w: number; h: number; labelX: number; labelW: number } {
+  const h = Math.min(PDF_LOGO_H_MM, layout.contentY - 3);
+  const w = h * PDF_LOGO_ASPECT;
+  const gap = 3;
+  return { x: layout.contentX, y: 1.5, w, h, labelX: layout.contentX + w + gap, labelW: layout.contentW - w - gap };
+}
+
 /** 1 ページに入る高さ（元の画像の px。幅 widthPx の画像を contentW に合わせたとき contentH に入る分） */
 export function pageSliceHeight(layout: Pick<PresentPdfLayout, 'contentW' | 'contentH'>, widthPx: number): number {
   return Math.max(1, Math.floor((layout.contentH / layout.contentW) * widthPx));

@@ -376,3 +376,30 @@ test('説明のある 1 ページ目は After が短い（splitPages の firstSl
   assert.equal(pages.at(-1).y + pages.at(-1).h, 9000);
   for (let i = 1; i < pages.length; i++) assert.ok(pages[i].y <= pages[i - 1].y + pages[i - 1].h);
 });
+
+test('U3 会社ロゴ: 1 ページ目の左上（contentY より上）・縦横比を保つ・ラベルはロゴの右・public に実ファイルがある', async () => {
+  const { presentPdfLogoBox, PDF_LOGO_ASPECT } = await import('../../src/features/present/live/pdf/presentPdfDoc.ts');
+  for (const dev of ['mobile', 'desktop']) {
+    const L = presentPdfLayout(dev);
+    const b = presentPdfLogoBox(L);
+    assert.ok(b.y >= 0 && b.y + b.h <= L.contentY, `${dev}: ロゴは contentY より上`);
+    assert.ok(Math.abs(b.w / b.h - PDF_LOGO_ASPECT) < 1e-9);
+    assert.ok(b.labelX >= b.x + b.w && b.labelX + b.labelW <= L.contentX + L.contentW, `${dev}: ラベルはロゴの右・内容幅の中`);
+  }
+  assert.ok(fs.existsSync(path.join(root, 'public/afrofair-logo-vertical.webp')));
+  assert.match(read('src/features/present/live/pdf/presentPdfRender.ts'), /afrofair-logo-vertical\.webp/);
+});
+
+test('U3 会社ロゴ: デモ /present とライブ提案の見出しの左端に置く（alt・白い板）。生成サイトと管理枠には置かない', () => {
+  for (const f of ['src/features/present/PresentPage.tsx', 'src/features/present/live/LivePresentPage.tsx']) {
+    const s = read(f);
+    assert.ok(s.indexOf('<BrandLogoPlate />') > 0, `${f}: 会社ロゴを置く`);
+    assert.ok(!s.includes('<LogoMark size={28} />'), `${f}: 見出しに旧マークを重ねない（ロゴと重複）`);
+  }
+  const plate = read('src/components/layout/BrandLogoPlate.tsx');
+  assert.match(plate, /alt="Afrofair Internet"/);
+  assert.match(plate, /bgcolor: '#fff'/);
+  for (const f of ['src/components/layout/AppShell.tsx', 'src/features/present/live/afterImages.ts']) {
+    if (fs.existsSync(path.join(root, f))) assert.doesNotMatch(read(f), /BrandLogoPlate|afrofair-logo/, `${f}: 置かない`);
+  }
+});

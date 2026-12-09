@@ -5,7 +5,7 @@ import { useForceLightMode } from '@/theme/ThemeMode';
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowRight, Bot, Check, ChevronLeft, ChevronRight, ClipboardList, FilePlus, Maximize2, Minimize2, Newspaper, Play, RotateCcw, Search, Send, ShieldCheck, Sparkles, User, UserCheck, X, Zap } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useDemoOptional } from '@/store/DemoStore';
 import { createSeedState } from '@/store/seed';
 import { STAGES } from '@/data/projects';
@@ -13,6 +13,7 @@ import { PROPOSAL_LIBRARY } from '@/data/requirements';
 import { DESIGN_VARIANTS, offeredVariants } from '@/data/designs';
 import { AiBadge, AiMark, ProgressRing, StatusPill } from '@/components/ui';
 import { LogoMark } from '@/components/layout/Logo';
+import { BrandLogoPlate } from '@/components/layout/BrandLogoPlate';
 import { ResetDemoDialog } from '@/components/layout/ResetDemoDialog';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { tokens } from '@/theme/tokens';
@@ -21,6 +22,7 @@ import type { DemoState, DesignId } from '@/types';
 import { seedSitemap, sitemapCreated } from '@/data/sitemap';
 import { copyFor, designContextFromState, personalize, type DesignContext } from '@/features/design/designContext';
 import { ChipSelect } from '@/features/requirements/AnswerInput';
+import { initialSlideIndex } from './slideLink';
 
 const c = tokens.color;
 
@@ -244,6 +246,10 @@ function FlowSlide() {
                 <Typography sx={{ fontSize: 20, fontWeight: 700, mt: 2 }}>{s.label}</Typography>
                 <Typography variant="overline">{s.en}</Typography>
                 <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>{s.description}</Typography>
+                {/* 段階の作業（2026-12-08 会議: プレゼンでは納品・検品・リリース・運用・改善まで全体を見せる） */}
+                <Box component="ul" aria-label={`${s.label}の作業`} sx={{ m: 0, mt: 1.25, pl: 2.25, display: 'grid', gap: 0.25 }}>
+                  {s.tasks.map((t) => <Typography key={t} component="li" variant="caption" sx={{ color: c.ink, overflowWrap: 'anywhere' }}>{t}</Typography>)}
+                </Box>
               </Box>
             </motion.div>
           );
@@ -558,7 +564,10 @@ export default function PresentPage() {
   useForceLightMode();
   const navigate = useNavigate();
   const reduced = useReducedMotion();
-  const [index, setIndex] = useState(0);
+  // ?slide=<キー> で開くスライドを指せる（ライブ提案から戻るとき。slideLink.ts）
+  const { search } = useLocation();
+  useEffect(() => { if (search) navigate('/present', { replace: true }); }, []); // eslint-disable-line react-hooks/exhaustive-deps -- 読んだら ?slide= を消す（再読込で同じ位置に戻らない）
+  const [index, setIndex] = useState(() => initialSlideIndex(search));
   const [dir, setDir] = useState(1);
   const [full, setFull] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
@@ -616,7 +625,7 @@ export default function PresentPage() {
   return (
     <Box sx={{ position: 'fixed', inset: 0, display: 'flex', flexDirection: 'column', bgcolor: c.bg, backgroundImage: `radial-gradient(60% 50% at 100% 0%, ${c.accentSoft} 0%, transparent 70%), radial-gradient(50% 50% at 0% 100%, ${c.primarySoft} 0%, transparent 70%)` }}>
       <Stack component="header" direction="row" alignItems="center" spacing={1.5} sx={{ px: { xs: 2, md: 4 }, height: 64, flexShrink: 0, [LANDSCAPE_PHONE]: { height: 52 } }}>
-        <LogoMark size={28} />
+        <BrandLogoPlate />
         <Typography sx={{ fontWeight: 700, fontSize: 14 }} noWrap>アフロCMS</Typography>
         <Typography variant="caption" sx={{ display: { xs: 'none', sm: 'block' } }} noWrap>{index + 1} / {total}・{TITLES[index]}</Typography>
         <Box sx={{ flex: 1 }} />

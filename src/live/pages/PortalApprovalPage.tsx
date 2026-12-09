@@ -8,6 +8,7 @@ import { useCurrentRequirements } from '@/repositories';
 import { useToast } from '@/hooks/useToast';
 import { blankWork } from '@/store/projectWork';
 import { ProposalView } from '@/features/requirements/ProposalView';
+import { ReqDocHearingAnchor, ReqDocShell } from '@/features/requirements/ReqDocShell';
 import { HearingAnswersSection, NonFunctionalSection, ReqDocTabs, ScheduleSection, type ReqDocSectionId } from '@/features/requirements/RequirementsDocSections';
 import { ApprovalHistory } from '@/features/projects/ApprovalHistory';
 import { approvalSteps } from '@/features/portal/portalSteps';
@@ -61,10 +62,12 @@ export default function PortalApprovalPage() {
         <Box sx={{ display: 'grid', gap: 2.5 }}>
           <Box>
             <ReqDocTabs value={section} onChange={setSection} />
-            {section === 'proposal' && <ProposalView variant="client" />}
-            {section === 'answers' && <HearingAnswersSection req={req} />}
-            {section === 'schedule' && <ScheduleSection />}
-            {section === 'nonfunctional' && <NonFunctionalSection />}
+            <ReqDocShell projectId={req.projectId} section={section} onSection={setSection}>
+              {section === 'proposal' && <ProposalView variant="client" />}
+              {section === 'answers' && <ReqDocHearingAnchor><HearingAnswersSection req={req} /></ReqDocHearingAnchor>}
+              {section === 'schedule' && <ScheduleSection />}
+              {section === 'nonfunctional' && <NonFunctionalSection />}
+            </ReqDocShell>
           </Box>
           <ScheduleApproval doc={project} req={req} />
           <SitemapApproval doc={project} req={req} />

@@ -13,10 +13,10 @@ const { initializeApp, getApps } = freq('firebase-admin/app');
 const { getFirestore } = freq('firebase-admin/firestore');
 const { handleStartPresentRun, handleSubmitPresentHearing, handleRetryPresentStage } = freq('./lib/present/request.js');
 const { handleDeletePresentRun } = freq('./lib/present/delete.js');
-const { handlePresentTask, mockPricing } = freq('./lib/present/task.js');
+const { handlePresentTask, mockPricing, answersForDesign } = freq('./lib/present/task.js');
 const { createMockClaude, createMockSiteFetcher, createMockStitch } = freq('./lib/present/mock.js');
 const { createFirestoreLedger } = freq('./lib/present/cost.js');
-const { presentMonthKey, presentHourKey, PRESENT_LEASE_MS, PRESENT_CAPS } = freq('./lib/ai/shared/presentContract.js');
+const { presentMonthKey, presentHourKey, PRESENT_LEASE_MS, PRESENT_CAPS, presentAnswerAfterPackKeys } = freq('./lib/ai/shared/presentContract.js');
 const { parsePresentConfig, presentWorkerSecretNames } = freq('./lib/present/flags.js');
 
 if (!getApps().length) initializeApp({ projectId: PROJECT });
@@ -103,6 +103,46 @@ test('2026-12-08 answers-locked: 案ができた後、同じ回答は同じ gen�
   const after = await run(s.runId);
   assert.deepEqual([after.state, after.gen, after.answers], [before.state, before.gen, before.answers]);
   assert.equal(w.queue.length, 0);
+});
+
+test('1208 U4: submit の design（主の色・スタイルの補足）は designPick に保存・3 案の Stitch へ渡る・retry(variants) も同じ値・違う色は answers-locked', async () => {
+  const inputs = [];
+  const w = await world({ fail: { stitch: [1] }, stitchInputs: inputs });
+  const s = await w.start();
+  const a = { uid: w.uid, token: { email: `${w.uid}@x.example`, email_verified: true } };
+  const design = { primaryColor: '#4fb3e8', styleNote: '  背景は青空のように  ' };
+  await assert.rejects(handleSubmitPresentHearing({ auth: a, data: { runId: s.runId, answers: ANSWERS, design: { primaryColor: 'blue' } } }, w.deps), code('bad-request'));
+  await assert.rejects(handleSubmitPresentHearing({ auth: a, data: { runId: s.runId, answers: ANSWERS, design: { primaryColor: null, styleNote: 'a\nb' } } }, w.deps), code('bad-request'));
+  const sub = await handleSubmitPresentHearing({ auth: a, data: { runId: s.runId, answers: ANSWERS, design } }, w.deps);
+  assert.equal(sub.gen, 1);
+  await w.drain();
+  const r = await run(s.runId);
+  assert.deepEqual(r.designPick, { primaryColor: '#4FB3E8', styleNote: '背景は青空のように' });
+  assert.deepEqual(inputs.map((i) => i.design), [0, 1, 2].map(() => r.designPick));
+  // 二重送信（同じ design）は同じ gen・違う色は answers-locked
+  assert.equal((await handleSubmitPresentHearing({ auth: a, data: { runId: s.runId, answers: ANSWERS, design } }, w.deps)).gen, 1);
+  await assert.rejects(handleSubmitPresentHearing({ auth: a, data: { runId: s.runId, answers: ANSWERS, design: { primaryColor: '#2563EB' } } }, w.deps), code('answers-locked'));
+  await assert.rejects(w.submit(s.runId), code('answers-locked'), 'design を外した送信も違う入力');
+  // 失敗した案 2 の作り直しは保存した designPick を使う
+  const before = inputs.length;
+  await w.retry(s.runId, 'variants');
+  await w.drain();
+  assert.ok(inputs.length > before);
+  for (const i of inputs.slice(before)) assert.deepEqual(i.design, r.designPick);
+  assert.ok(!JSON.stringify(w.logs).includes('青空'), 'ログに補足を出さない');
+});
+
+test('1208 U4: design なしの submit は今まで通り（designPick を書かない・Stitch へ design を渡さない）', async () => {
+  const inputs = [];
+  const w = await world({ stitchInputs: inputs });
+  const s = await w.start();
+  await w.submit(s.runId);
+  await w.drain();
+  const r = await run(s.runId);
+  assert.equal(r.state, 'ready');
+  assert.ok(!('designPick' in r));
+  assert.equal(inputs.length, 3);
+  for (const i of inputs) assert.ok(!('design' in i));
 });
 
 test('同じ requestId（二重押し）⇒ 同じ run・回数は 1', async () => {
@@ -361,7 +401,9 @@ test('0.58.0 After の CSS が投げても案は ready・afterHtml は null・wa
 
 // 0.59.0（PLAN_0.59.0_RESEMBLANCE §11.1 AC-11・AC-8）: run.siteStyle は fixture で直接置く（A の抽出を待たない）。色は合成の値だけ
 const { FieldValue } = freq('firebase-admin/firestore');
-const { buildStitchPrompt } = freq('./lib/present/prompts.js');
+// 1208 U4: 0.59.0 の色の行の確認は STC_VARIANT_PALETTES=false の文で（配線＝run.siteStyle → StitchInput は同じ）。1.6.0 の Palette の行は present-palette.test.mjs
+const { buildStitchPrompt: buildStitchPromptLive } = freq('./lib/present/prompts.js');
+const buildStitchPrompt = (input) => buildStitchPromptLive(input, { variantPalettes: false });
 const FLOW_SS = { bg: '#FAFAF7', text: '#222222', primary: '#2A7F62', accent: null, fontKind: 'rounded' };
 
 test('0.59.0 AC-11: run.siteStyle（検査済み）と redact 済みの見出しが Stitch に渡る・古い run / 壊れた siteStyle は null で案は ready・After に動きの層', async () => {
@@ -392,7 +434,12 @@ test('0.59.0 AC-11: run.siteStyle（検査済み）と redact 済みの見出し
     // 古い run の案2 は今日の色の行（brandColor）
     if (want === null) assert.ok(buildStitchPrompt(inputs.find((i) => i.index === 1)).includes('Primary brand color: #1E88E5.'), label);
     // 0.60.0 A2: AFTER_WOW_PACKS のときはパックの CSS が 0.59.0 の動きの層の代わり（pack 無しの出力は present-after-flow の T-A-9）
-    for (const v of vs) assert.ok(v.afterHtml.includes(`<body class="pw-root pw-v${v.index + 1} `) && !v.afterHtml.includes('pmotion-'), `${label}: 案${v.index + 1} は pw-root pw-v${v.index + 1}`);
+    // 1209 U7: 案1・案2 のパックは回答の d1 から（pw-vN の N はパックの鍵の番号。案3 は性格のパック＝pw-v3）
+    const keys = presentAnswerAfterPackKeys(answersForDesign(await run(s.runId)));
+    for (const v of vs) {
+      const want = v.index === 2 ? 'pw-v3' : `pw-${(keys ? keys[`v${v.index + 1}`] : `v${v.index + 1}`).slice(0, 2)}`;
+      assert.ok(v.afterHtml.includes(`<body class="pw-root ${want} `) && !v.afterHtml.includes('pmotion-'), `${label}: 案${v.index + 1} は pw-root ${want}`);
+    }
     assert.ok(!JSON.stringify(w.logs).includes('#2A7F62'), 'ログに色を出さない');
   }
 });

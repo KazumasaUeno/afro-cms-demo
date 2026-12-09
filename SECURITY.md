@@ -33,3 +33,16 @@
 ### 条件
 1. Secret の accessor は `afro-cms-ai-worker@` だけ（リリース前に確認する）
 2. Stitch の HTML に自社・お客様の秘密を入れない（送るのは検査済みの brief と redact 済みの outline だけ。§3）
+
+## R-2026-12-08-01: ライブ提案のスタイルの補足（styleNote。1208 U4）が指示文へ入る
+
+| 項目 | 内容 |
+|---|---|
+| 状態 | **受容（条件つき）**。判断: lead-architect（U4 レビュー SE LOW-3、2026-12-08） |
+| 残るリスク | 担当者が入力した補足（≤80 字）は、Stitch の指示文の `<style_note>` のデータ欄に入る。「指示として読まない」と書いて分けているが、生成 AI がデータ欄の文に従う可能性は残る（**封じ込めは弱い**＝soft containment）。影響は案1 の見た目まで |
+| 入口の対策 | `validatePresentDesign`（画面と callable が同じ関数）: 改行・制御文字・書式文字（\p{Cc} \p{Cf}・bidi・U+00AD・U+180E・U+2060-2064）・異体字セレクタ・TAG 文字 U+E0000-E007F を拒否 → NFKC → ≤80 字。保存前に redactText |
+| 出口の対策 | 指示文へ入れる直前に `cleanText`（同じ文字を消す・redact・80 字で切る）→ JSON・`<` はエスケープ。生成物は従来どおり `sanitizeStitchHtml` と CHK（品質チェック）を通る。画面に「名前・連絡先は書かない」と出す |
+
+### 条件
+1. 補足を案1 以外へ広げる、または上限を 80 字より増やすときは受容を見直す
+2. `sanitizeStitchHtml` と CHK を通さない経路を作らない

@@ -16,7 +16,7 @@ const { handlePresentTask, mockPricing, AFTER_WOW_PACKS, presentAfterBuildOption
 const { createMockClaude, createMockSiteFetcher, createMockStitch } = freq('./lib/present/mock.js');
 const { createFirestoreLedger } = freq('./lib/present/cost.js');
 const { buildAfterHtml } = freq('./lib/present/afterHtml.js');
-const { presentMonthKey, presentMotionLevel, choosePresentPersona, presentAfterPackKey } = freq('./lib/ai/shared/presentContract.js');
+const { presentMonthKey, presentMotionLevel, choosePresentPersona, presentAfterPackKey, presentAnswerAfterPackKeys } = freq('./lib/ai/shared/presentContract.js');
 const { parsePresentConfig } = freq('./lib/present/flags.js');
 
 if (!getApps().length) initializeApp({ projectId: PROJECT });
@@ -76,7 +76,9 @@ test('T-A-10: task.ts 経由（mock の e2e）で案ごとに pack が付き、�
   const persona = choosePresentPersona(run.brief).persona;
   const after = logs.filter(([, m]) => m === 'present.after');
   assert.equal(after.length, 3);
-  assert.deepEqual(after.map(([lv, , f]) => [lv, f.index, f.pack]).sort((a, b) => a[1] - b[1]), [0, 1, 2].map((i) => ['info', i, presentAfterPackKey(i, persona)]));
+  assert.deepEqual(after.map(([lv, , f]) => [lv, f.index, f.pack]).sort((a, b) => a[1] - b[1]), [0, 1, 2].map((i) => ['info', i, i === 2 ? presentAfterPackKey(i, persona) : presentAnswerAfterPackKeys(ANSWERS)[`v${i + 1}`]]));
+  // 1209 U7: d1=trust → 案1 v3-natural・案2 v1（案2 は塗らないパック・上品・信頼にポップを出さない）
+  assert.deepEqual(presentAnswerAfterPackKeys(ANSWERS), { v1: 'v3-natural', v2: 'v1' });
   for (const [, , f] of after) assert.equal(typeof f.mascotSlots, 'number');
   const text = JSON.stringify(after);
   assert.ok(!text.includes('data:') && !text.includes('<') && !text.includes('pw-'), 'ログに中身を出さない');
