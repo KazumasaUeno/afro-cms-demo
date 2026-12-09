@@ -50,13 +50,21 @@ export function assertSlug(slug: string, excludedPaths: readonly string[] = []):
   if (typeof slug !== 'string' || !SLUG_RE.test(slug) || RESERVED_SLUGS.has(slug) || excludedPaths.includes(slug)) throw new Error('invalid slug');
 }
 
+const ASSET_ID_RE = /^[a-z0-9][a-z0-9-]{0,99}$/;
+/** 画像ファイルの相対キー（prefix なし。配信先・DryRun 共通）。assetId が形式外なら throw */
+export function assetRelKey(assetId: string): string {
+  if (typeof assetId !== 'string' || !ASSET_ID_RE.test(assetId)) throw new Error('invalid asset id');
+  const rel = `_cms/assets/${assetId}.webp`;
+  assertKeyAllowed(rel);
+  return rel;
+}
+
 export function buildKey(kind: KeyKind, slug: string, prefix: string, opts: { excludedPaths?: readonly string[] } = {}): string {
   assertPrefix(prefix);
   let rel: string;
   if (kind === 'newsIndex') rel = 'news/index.json';
   else if (kind === 'asset') {
-    if (!/^[a-z0-9][a-z0-9-]{0,99}$/.test(slug)) throw new Error('invalid asset id');
-    rel = `_cms/assets/${slug}.webp`;
+    rel = assetRelKey(slug);
   } else {
     assertSlug(slug, opts.excludedPaths);
     rel = kind === 'page' ? `p/${slug}/index.html` : `news/${slug}/index.html`;
