@@ -5,11 +5,13 @@
  *   案2 = P の暗い色の背景・補色（色相 +180）の accent・明るい文字（深く自信のある）
  *   案3 = 近い色相（+36）のやわらかいパステル・P を accent（Mood は案3 の性格の行）
  *     → 2026-12-09 ユーザー決定（U6「案3も選んだ色に寄せる」）で一部取り消し: 担当者の色・回答の色（brief.brandColor）が P のときは
- *       案3 も P と同じ色相（同じ色の仲間の別の表現: P の色を付けたパステル背景・P を深くした primary・P を accent）。
+ *       案3 も P と同じ色相（同じ色の仲間の別の表現: P の色を付けたパステル背景・P を深くした primary・P の色相の accent。accent は背景に 3:1 に届かなければ P の明るさだけを動かす）。
  *       有料の確認で #4FB3E8（水色）の案3 が #7277D5（紫）になったため。案1 とは色相でなく、背景の色の濃さ・primary の深さ・Mood で分ける。
  *       P が今のサイトの色（siteStyle.primary。誰も選んでいない）のときは今まで通り近い色相（presentPalettesFromBase の v3Hue='near'）
  *   P = 担当者が選んだ色 → （無ければ）brief.brandColor → run.siteStyle.primary → 無ければ hex を出さない（語だけ。prompts.ts）
  * 文字と背景のコントラストは必ず 4.5:1 以上（WCAG AA）。primary・accent は背景に対して 3:1 以上（UI 部品）。
+ *   例外（12-09 review で明記）: P をそのまま置く所は 3:1 を保証しない — 案1 の primary（= P）と、案3 near（今のサイトの色のとき）の accent（= P）。
+ *   near の出力を 12-08 と 1 バイトも変えないため。案3 same（選んだ色のとき）の accent は 3:1 以上を保証する
  * 正はこのファイル。functions へは scripts/gen-ai-shared.mjs が写す（functions/src/ai/shared/。手で直さない）
  */
 import { PRESENT_SITE_STYLE_HEX_RE, isPresentSiteStyle, type PresentRunKind, type PresentSiteStyle } from './presentContract';
@@ -195,7 +197,8 @@ export function presentPalettesFromBase(
 
 /**
  * 12-09 U6: 案3（選んだ色のとき）= P と同じ色相の別の表現。
- * 案1（ほぼ白に近い P の背景・P が primary）と色相では分けず、P の色がはっきり付いたパステルの背景と、P を深くした primary で分ける。accent は P のまま
+ * 案1（ほぼ白に近い P の背景・P が primary）と色相では分けず、P の色がはっきり付いたパステルの背景と、P を深くした primary で分ける。
+ * accent は P（背景に 3:1 以上ならそのまま）。届かなければ P の色相・彩度のまま明るさを背景と反対へ動かす（明るい P は暗く。12-09 review Major）
  */
 function sameHueV3(base: string, p: Hsl, neutral: boolean): PresentVariantPalette {
   const { h, s } = p;
@@ -205,7 +208,7 @@ function sameHueV3(base: string, p: Hsl, neutral: boolean): PresentVariantPalett
     background: bg3,
     text: withContrast({ h, s: neutral ? 0 : 0.25, l: 0.18 }, bg3, PRESENT_PALETTE_TEXT_CONTRAST),
     primary: primary3,
-    accent: base,
+    accent: presentContrast(base, bg3) >= PRESENT_PALETTE_UI_CONTRAST ? base : withContrast({ h, s, l: p.l }, bg3, PRESENT_PALETTE_UI_CONTRAST),
     onPrimary: presentOnColor(primary3),
   };
 }

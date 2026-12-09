@@ -177,7 +177,7 @@ function hueSat(hex) {
 const hueDist = (a, b) => { const d = Math.abs(a - b) % 360; return d > 180 ? 360 - d : d; };
 const U6_BASES = [...BASES, '#E53935', '#FF0000', '#00FF00', '#0000FF', '#F5F5F5', '#333333', '#FDE2E4'];
 
-test('U6 palette same: 案3 の背景・primary・accent・文字は P の色相 ±15°（無彩色の P は無彩色のまま）・コントラスト・3 案は互いに違う・案1/案2 は 12-08 と同じ', () => {
+test('U6 palette same: 案3 の accent は背景に 3:1 以上・背景・primary・accent・文字は P の色相 ±15°（無彩色の P は無彩色のまま）・コントラスト・3 案は互いに違う・案1/案2 は 12-08 と同じ', () => {
   for (const base of U6_BASES) {
     const a = presentPalettesFromBase(base, null, 'same');
     const near = presentPalettesFromBase(base);
@@ -187,12 +187,14 @@ test('U6 palette same: 案3 の背景・primary・accent・文字は P の色相
     assert.equal(new Set(a.map((p) => p.background)).size, 3, `${base} 背景は 3 案で違う`);
     const v3 = a[2];
     for (const v of Object.values(v3)) assert.match(v, HEX);
-    assert.equal(v3.accent, base, '案3 は P が accent');
+    // 12-09 review Major: accent は背景に 3:1 以上（P が届けば P のまま・届かなければ P の色相で明るさだけ動かす）
+    assert.ok(presentContrast(v3.accent, v3.background) >= 3, `${base} 案3 accent ${v3.accent} ${presentContrast(v3.accent, v3.background)}`);
+    if (presentContrast(base, v3.background) >= 3) assert.equal(v3.accent, base, `${base} 届くなら P のまま`);
     assert.ok(presentContrast(v3.text, v3.background) >= 4.5, `${base} 案3 text`);
     assert.ok(presentContrast(v3.onPrimary, v3.primary) >= 4.5, `${base} 案3 onPrimary`);
     assert.ok(presentContrast(v3.primary, v3.background) >= 3, `${base} 案3 primary ${presentContrast(v3.primary, v3.background)}`);
     const p = hueSat(base);
-    for (const k of ['background', 'primary', 'text']) {
+    for (const k of ['background', 'primary', 'text', 'accent']) {
       const c = hueSat(v3[k]);
       if (p.s < 0.05) assert.ok(c.s < 0.05, `${base} 無彩色の P → 案3 ${k} ${v3[k]} も無彩色`);
       else assert.ok(hueDist(c.h, p.h) <= 15, `${base} 案3 ${k} ${v3[k]} の色相 ${c.h.toFixed(1)} vs P ${p.h.toFixed(1)}`);
@@ -204,7 +206,7 @@ test('U6 palette same: 案3 の背景・primary・accent・文字は P の色相
 
 test('U6 palette: 有料 run の #4FB3E8 は案3 が紫（#7277D5）にならず水色の仲間', () => {
   const v3 = presentPalettesFromBase('#4FB3E8', null, 'same')[2];
-  assert.deepEqual(v3, { background: '#D4E8F2', text: '#223139', primary: '#1C6287', accent: '#4FB3E8', onPrimary: '#FFFFFF' });
+  assert.deepEqual(v3, { background: '#D4E8F2', text: '#223139', primary: '#1C6287', accent: '#1987C2', onPrimary: '#FFFFFF' });
   assert.notEqual(v3.primary, '#7277D5');
 });
 
