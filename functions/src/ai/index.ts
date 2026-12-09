@@ -54,7 +54,7 @@ export function purgeServiceAccount(env: NodeJS.ProcessEnv): string {
 }
 export const AI_WORKER_SERVICE_ACCOUNT = aiWorkerServiceAccount(process.env);
 export const AI_TASK_FUNCTION = 'generateRequirementsDraftTask';
-const ANTHROPIC_API_KEY = defineSecret('ANTHROPIC_API_KEY');
+export const ANTHROPIC_API_KEY = defineSecret('ANTHROPIC_API_KEY');
 
 export function makeAiFunctions(opts: { region: string; enforceAppCheck: boolean; cors: boolean | string[] }) {
   const callableOpts = { enforceAppCheck: opts.enforceAppCheck, cors: opts.cors };

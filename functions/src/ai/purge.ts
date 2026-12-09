@@ -1,6 +1,6 @@
 /**
  * AI 下書きの生出力の期限削除（docs/design/AI_DRAFT_PURGE.md §1〜§7・§12 P1）。駆動は ai/index.ts の makePurgeFunctions（onSchedule 毎日 03:30 JST）。
- * - 対象は projects/{pid}/aiDrafts/{sitemap|design} の generated と generatedAt の 2 項目だけ（文書は消さない。requirements は対象外。N-6）
+ * - 対象は projects/{pid}/aiDrafts/{sitemap|design|diagnosis} の generated と generatedAt の 2 項目だけ（文書は消さない。requirements は対象外。N-6）
  * - 条件は「generatedAt から N 日経過」だけ（承認を条件にしない。N-7）。N は対象ごとの環境変数。**コードに既定値を置かない**（未設定・不正はその対象を消さず ERROR）
  * - state・job・quota・usage・lastError・inputHash・configHash・updatedAt/By・internal・版・承認・aiUsage には触れない
  * - 競合は前提条件つきの更新（lastUpdateTime）で検出し、消さずに WARN ai.purge.raced（無音にしない）
@@ -13,14 +13,15 @@ import type { DocumentData, Firestore, Query, QueryDocumentSnapshot } from 'fire
 import type { AiLogger } from './log';
 
 /** 削除の対象（デプロイの関門がこの宣言を src と lib の両方で確かめる。§8） */
-export const AI_DRAFT_PURGE_TARGETS: readonly string[] = ['sitemap', 'design'] as const;
+export const AI_DRAFT_PURGE_TARGETS: readonly string[] = ['sitemap', 'design', 'diagnosis'] as const;
 
-export type PurgeTarget = 'sitemap' | 'design';
+export type PurgeTarget = 'sitemap' | 'design' | 'diagnosis';
 
 /** 対象ごとの保持日数の環境変数（functions/.env.<projectId>。§3.3） */
 export const RETENTION_ENV_KEYS: Readonly<Record<PurgeTarget, string>> = {
   sitemap: 'AI_SITEMAP_RETENTION_DAYS',
   design: 'AI_DESIGN_RETENTION_DAYS',
+  diagnosis: 'AI_DIAGNOSIS_RETENTION_DAYS',
 };
 
 export const RETENTION_MIN_DAYS = 1;
