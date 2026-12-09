@@ -286,3 +286,25 @@ test('M5: src/live/firebase.ts は firebase/storage を静的 import しない�
   assert.match(src, /import\('firebase\/storage'\)/);
   assert.match(src, /export function getStorageLazy/);
 });
+
+// ---- H1 残: 外来コンテンツ（svg/math）と raw/rcdata 本文の `<` ----
+test('H1残: svg / math と raw・rcdata 本文の `<` を拒否する', () => {
+  const bad = [
+    `<svg><style><image href=x onerror="/*</style>*/{{title}}"/></style></svg>`,
+    `<svg><title><image href=x onerror="/*</title>*/{{title}}"/></title></svg>`,
+    `<math><mtext><table><mglyph><style><img src=x onerror="/*</style>*/{{title}}">`,
+    `<SVG><STYLE><image href=x onerror="/*</style>*/{{title}}"/></STYLE></SVG>`,
+    `<svg:svg><svg:style>x</svg:style></svg:svg>`,
+    `<MaTh><mi>x</mi></MaTh>`,
+    `<noscript><p id="</noscript><img src=x onerror={{title}}>"></noscript>`,
+    `<noscript><b>x</b></noscript>`,
+    `<style>a{}<b></style>`,
+    `<textarea><b></textarea>`,
+    `<title>a<b>{{title}}</title>`,
+  ];
+  for (const c of bad) assert.equal(checkLayout(c).ok, false, c);
+  assert.throws(() => renderLayout(bad[0], { title: 'x', description: 'y', content: '', jsonLd: {} }));
+  // 正常系は通る（専用 JSON-LD 枠・title 内のプレースホルダ）
+  for (const ok of [`<title>{{title}}</title>`, `<script type="application/ld+json">{{jsonLd}}</script>`, `<style>a{color:red}</style><p>{{content}}</p>`])
+    assert.equal(checkLayout(ok).ok, true, ok);
+});
