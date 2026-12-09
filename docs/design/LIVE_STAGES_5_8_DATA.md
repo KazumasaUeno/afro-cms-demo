@@ -188,7 +188,7 @@ ST-16〜ST-25 は本書の範囲外の条件（R-1・U-AI・platform の証跡 C
 | slug / slugKey | `validateSlug` と同じ規則（共用）＋ [DECISION] ST-04: 小文字 ASCII・数字・`-` だけ（`..`・`/` 始まり・`%`・大文字・非 ASCII を拒否）、**予約語**（`index.html`・`index`・`_cms`・`news`・`assets`・`.well-known`・`robots.txt`・`sitemap.xml`・`publishTargets` に開発者が登録した除外パス）を拒否。S3 のキーは正規化済みのスラッグから組み立てる（`src/shared/cms/`）。`slugKey = type + ':' + slug` |
 | status | `'draft'\|'review'\|'scheduled'\|'published'` |
 | hasPublished / publishedAt / publishSeq | 公開版があるか・最後の公開日時・公開／取り消しの世代（outbox の鍵） |
-| scheduledAt? | ts（status = scheduled のときだけ）。現在＋5 分以上・1 年以内 [TARGET] |
+| scheduledAt? | **ISO 文字列**（[DECISION] リード 2026-12-09: CMS の日時 `scheduledAt`・`publishedAt`・`savedAt`・`nextAttemptAt`・`leaseUntil` 等は Timestamp でなく ISO 文字列で保存。実装 `functions/src/cms/*`）。status = scheduled のときだけ。現在＋5 分以上・1 年以内 [TARGET] |
 | reviewSeq | int（承認依頼のたび +1。`cmsEvents` の承認系 ID の世代） |
 | eventSeq | int（`cmsEvents` の `e` 系の ID の世代。§2.10） |
 | newsCategory? | 1〜20 字（news のときだけ） |

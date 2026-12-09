@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { caller, project, page, draft, doc, NOW, codeOf } from './stg58Cms/_f.mjs';
 const { planTransition } = await import('../../functions/src/cms/transition.ts');
 const { draftHash } = await import('../../functions/src/cms/hash.ts');
+const tickMod = await import('../../functions/src/cms/tick.ts');
 
 const base = (o = {}) => ({ caller: caller('client'), project: project(), page: page(), draft: draft(), published: null, versions: [], action: 'publish', args: { editSeq: 3 }, now: NOW, ...o });
 const run = (o) => planTransition(base(o));
@@ -142,4 +143,3 @@ test('ST-01/ST-06: scheduledPublish は actor=system・scheduledByUid・id=pg-p{
     assert.equal(c.event.action, 'scheduledCancelled', reason); assert.equal(c.event.reason, reason); assert.equal(c.page.status, 'draft'); assert.equal(c.job ?? null, null);
   }
 });
-const tickMod = await import('../../functions/src/cms/tick.ts');

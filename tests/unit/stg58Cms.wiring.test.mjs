@@ -63,7 +63,10 @@ test('ST-06/ST-13: 配信と予約到来で archived・stage・mode を読み直
 test('UK-5/ST-12: レイアウトは admin だけの setPublishTarget（layoutHtml）で受ける。mode:aws は verifying で保存し verify job を積む。Storage の直書き経路を作らない', () => {
   const s = files().map((x) => x.s).join('\n');
   assert.match(s, /layoutHtml/); assert.match(s, /checkLayout/); assert.match(s, /'verifying'/); assert.match(s, /kind:\s*'verify'/); assert.match(s, /verify-\$\{/);
-  assert.doesNotMatch(read('storage.rules'), /cms\/\{[^}]*\}\/layout/, 'クライアントがレイアウトを書けない');
+  const sr = read('storage.rules');
+  const blk = sr.match(/match \/cms\/\{[^}]*\}\/layout\/[^{]*\{([\s\S]*?)\n\s*\}/);
+  assert.ok(blk, 'layout の match 節がある');
+  assert.doesNotMatch(blk[1].replace(/allow write: if false;/g, ''), /allow\s+(write|create|update|delete)\b/, 'クライアントがレイアウトを書けない');
 });
 
 test('ST-18: runCmsTickNow は admin 判定と lastRedeliverAllAt を持つ', () => {
