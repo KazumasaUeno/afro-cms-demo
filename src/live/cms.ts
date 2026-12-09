@@ -50,3 +50,14 @@ export function newRequestId(): string {
   if (c?.randomUUID) return c.randomUUID();
   return `r-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${Math.random().toString(36).slice(2, 10)}`;
 }
+
+/** サーバーの page 文書（cmsPages/{id}）の status。サーバーが書く値（draft・review・scheduled・published）だけ。それ以外は draft */
+export const PAGE_STATUSES = ['draft', 'review', 'scheduled', 'published'] as const;
+export const pageStatusOf = (v: unknown): (typeof PAGE_STATUSES)[number] => ((PAGE_STATUSES as readonly unknown[]).includes(v) ? (v as (typeof PAGE_STATUSES)[number]) : 'draft');
+/** サーバーの page 文書の type（page・news）。一覧の種類の絞り込み（CmsEditorView）はこの値で行う */
+export const pageTypeOf = (v: unknown): 'page' | 'news' => (v === 'news' ? 'news' : 'page');
+
+/** 公開承認の「承認待ち」: サーバーが requestReview で書く status（review）のページを、古い順に（LivePublishApprovalsPage） */
+export function reviewWaiting<T extends { status: string; updatedAt: string }>(pages: T[]): T[] {
+  return pages.filter((p) => p.status === 'review').sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));
+}

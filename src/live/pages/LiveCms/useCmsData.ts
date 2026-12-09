@@ -5,6 +5,7 @@ import type { ApprovalLogRow } from '@/features/portal/PublishApprovalsView';
 import { db, getStorageLazy } from '../../firebase';
 import { docToHtml, placeholderSrc, registerAssetSrc, unregisterAssetSrc } from './cmsDoc';
 import { viewSlug } from './slug';
+import { pageStatusOf, pageTypeOf } from '../../cms';
 
 export { serverSlug, viewSlug } from './slug';
 
@@ -25,7 +26,7 @@ const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 const strOpt = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
 function toMeta(id: string, d: DocumentData): PageMeta {
   return {
-    pageId: id, type: d.type === 'news' ? 'news' : 'page', title: str(d.title), slug: str(d.slug), status: (['draft', 'review', 'scheduled', 'published'].includes(d.status) ? d.status : 'draft') as PageStatus,
+    pageId: id, type: pageTypeOf(d.type), title: str(d.title), slug: str(d.slug), status: pageStatusOf(d.status) as PageStatus,
     editSeq: Number(d.editSeq ?? 0), reviewSeq: Number(d.reviewSeq ?? 0), draftHash: str(d.draftHash), hasPublished: d.hasPublished === true, isTop: d.isTop === true,
     publishedAt: strOpt(d.publishedAt), scheduledAt: strOpt(d.scheduledAt), updatedAt: str(d.updatedAt), updatedByName: strOpt(d.updatedByName), newsCategory: strOpt(d.newsCategory),
     coverAssetId: strOpt(d.coverAssetId), assetIds: Array.isArray(d.assetIds) ? d.assetIds.filter((x: unknown): x is string => typeof x === 'string') : [],
