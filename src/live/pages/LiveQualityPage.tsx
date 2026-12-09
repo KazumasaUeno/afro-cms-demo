@@ -14,7 +14,7 @@ import { checkQualityInputs, qualityCompleteInput, qualitySubmitInput, qualityWi
 import { useLiveProjects } from '../repositories';
 import { useLiveSession } from '../session';
 import { LiveBuildPanel, ReasonDialog } from './LiveBuildPanel';
-import { checksOf, completeHashOf, isStaleError, stageCall, useLiveQualityCurrent, useLiveStageDoc, CHECKLIST_VERSION } from './LiveQualityData';
+import { checklistMissing, CHECKLIST_MISSING_TITLE, checksOf, completeHashOf, isStaleError, stageCall, useLiveQualityCurrent, useLiveStageDoc, CHECKLIST_VERSION } from './LiveQualityData';
 import { EmptyState, LoadError } from './shared';
 
 /** live では「代表 N 問を収録」は出さない（demo だけの注記。AC-Q05） */
@@ -54,6 +54,15 @@ function LiveQuality({ pid, archived }: { pid: string; archived: boolean }) {
   const locked = completed || archived || !buildApproved;
   const version = q.current?.checklistVersion ?? CHECKLIST_VERSION;
   const admin = account.role === 'admin';
+  // 項目の登録簿（サーバーの正）が空のとき、demo の見本の項目（QUALITY_ITEMS）を出さない（0/58 と「110問が未登録」が食い違わない）
+  if (checklistMissing(version)) {
+    return (
+      <>
+        <EmptyState title={CHECKLIST_MISSING_TITLE} body="項目が登録されるまで、チェックも依頼もできません。登録後にこの画面を開き直してください。" action={{ to: routes.detail(pid), label: 'プロジェクト詳細へ' }} />
+        {!buildApproved && !completed && <LiveBuildPanel pid={pid} role={account.role} />}
+      </>
+    );
+  }
 
   // 失敗は理由を出し、版が古いときは最新を読み直す
   const guard = async (fn: () => Promise<unknown>, done?: string) => {

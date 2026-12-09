@@ -13,6 +13,7 @@ import { ImagePickerDialogView } from '@/features/cms/ImagePickerDialogView';
 import { PreviewDialogView } from '@/features/cms/PreviewDialogView';
 import { SitePreviewView } from '@/features/cms/SitePreviewView';
 import { renderCmsHtml } from '../../shared/cms/doc';
+import { doneText, pageIdOfSave, rekeyOverlay, resolvePageId } from '../cmsIds';
 import { allowedCmsActions, isPublicAction, newRequestId, proxyArgs } from '../cms';
 import { finalizeCmsAsset, saveCmsPage, transitionCmsPage } from '../cmsActions';
 import { getStorageLazy } from '../firebase';
@@ -106,6 +107,9 @@ function LiveCms({ doc, kind, stage }: { doc: ProjectDoc; kind: PageType; stage:
 
   // 保存直後の見え方（snapshot が届くまで。届く前に一覧から消えて別のページへ飛ばないように）
   const [overlay, setOverlay] = useState<Record<string, { page: CmsPage; base: number }>>({});
+  // 作成の保存が通ったあとの、仮の id → サーバーの pageId（aliasRef は送る順の中で読む用、alias は画面へ渡す用）
+  const aliasRef = useRef<Record<string, string>>({});
+  const [alias, setAlias] = useState<Record<string, string>>({});
   const [ask, setAsk] = useState<Ask | null>(null);
   // CmsEditorView は「保存 → 状態の変更」を同じ操作の中で続けて呼ぶ（CmsEditorView の setStatus・unpublish）。その続きだけを見分ける
   const savedNow = useRef(new Map<string, JustSaved>());
@@ -124,7 +128,7 @@ function LiveCms({ doc, kind, stage }: { doc: ProjectDoc; kind: PageType; stage:
 
   const fail = useCallback((e: unknown) => {
     const conflict = isConflict(e);
-    toast(conflict ? CONFLICT_TEXT : cmsErrorText(e), 'info');
+    toast(conflict ? CONFLICT_TEXT : cmsErrorText(e), 'error');
   }, [toast]);
 
   const ctxOf = (id: string, status?: CmsPage['status']) => {
@@ -140,9 +144,13 @@ function LiveCms({ doc, kind, stage }: { doc: ProjectDoc; kind: PageType; stage:
 
   const send = (id: string, action: string, extra: Record<string, unknown> = {}, done?: (r: Outcome) => void) => {
     enqueue(async () => {
-      const editSeq = seqRef.current[id] ?? dataRef.current.meta[id]?.editSeq;
+      // 直前の保存（作成）で pageId が決まっていれば、そちらへ送る（仮の id は server に無い）
+      const realId = resolvePageId(aliasRef.current, id);
+      const editSeq = seqRef.current[realId] ?? dataRef.current.meta[realId]?.editSeq;
       try {
-        await transitionCmsPage({ projectId: pid, pageId: id, action, editSeq, ...extra });
+        await transitionCmsPage({ projectId: pid, pageId: realId, action, editSeq, ...extra });
+        const text = doneText(action, dev);
+        if (text) toast(text, 'success');
         done?.('ok');
       } catch (e) { fail(e); done?.(outcomeOf(e)); }
     });
@@ -173,13 +181,23 @@ function LiveCms({ doc, kind, stage }: { doc: ProjectDoc; kind: PageType; stage:
     const base = m ? seqRef.current[id] ?? m.editSeq : 0;
     setOverlay((o) => ({ ...o, [id]: { page: { ...page, status: 'draft', updatedAt: new Date().toISOString(), updatedBy: account.name }, base } }));
     enqueue(async () => {
+      // 作成の保存がすでに通っていれば、その pageId の更新として送る（別のページを作らない）
+      const sendId = resolvePageId(aliasRef.current, id);
+      const sendBase = sendId === id ? base : seqRef.current[sendId] ?? dataRef.current.meta[sendId]?.editSeq ?? base;
       try {
         const res = await saveCmsPage({
-          projectId: pid, pageId: id, type: page.type, title: page.title, slug: m?.isTop ? m.slug : serverSlug(page.slug, page.type), seoTitle: page.seoTitle, seoDescription: page.seoDescription,
+          projectId: pid, pageId: sendId, type: page.type, title: page.title, slug: m?.isTop ? m.slug : serverSlug(page.slug, page.type), seoTitle: page.seoTitle, seoDescription: page.seoDescription,
           ...(page.type === 'news' && page.newsCategory ? { newsCategory: page.newsCategory } : {}),
-          doc: docFor(page), coverAssetId: assetIdOfSrc(page.coverImage), requestId: newRequestId(), baseEditSeq: base,
+          doc: docFor(page), coverAssetId: assetIdOfSrc(page.coverImage), requestId: newRequestId(), baseEditSeq: sendBase,
         });
-        if (typeof res.editSeq === 'number') seqRef.current[id] = res.editSeq;
+        const realId = pageIdOfSave(res, sendId);
+        if (typeof res.editSeq === 'number') seqRef.current[realId] = res.editSeq;
+        if (realId !== id) {
+          // 作成: サーバーが決めた pageId を採用する。仮の id の overlay は実 id へ移す（snapshot が届くまで一覧から消えず、重複もしない）
+          aliasRef.current = { ...aliasRef.current, [id]: realId };
+          setAlias(aliasRef.current);
+          setOverlay((o) => rekeyOverlay(o, id, realId));
+        }
         settle('ok');
       } catch (e) {
         setOverlay((o) => { const n = { ...o }; delete n[id]; return n; });
@@ -271,6 +289,7 @@ function LiveCms({ doc, kind, stage }: { doc: ProjectDoc; kind: PageType; stage:
     <>
       <CmsEditorView
         live
+        idAlias={alias}
         kind={kind}
         dev={dev}
         allPages={pages}

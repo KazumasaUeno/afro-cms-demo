@@ -62,6 +62,10 @@ export async function stageCall<O>(name: 'transitionBuild' | 'checkQuality' | 't
   }
 }
 
+/** 品質チェック項目（110問）の登録簿に、その版が無いか。無いとき live では demo の見本の項目を出さず、この文を出す（サーバーも checklist-missing で拒否する） */
+export const checklistMissing = (version: number): boolean => !resolveChecklist(version).ok;
+export const CHECKLIST_MISSING_TITLE = '品質チェック項目（110問）が未登録のため、品質チェックを開始できません';
+
 /** 拒否が「最新を読み直す」べきものか（aborted の文言） */
 export const isStaleError = (e: unknown): boolean => e instanceof Error && e.message.startsWith('画面を開いたあとに');
 

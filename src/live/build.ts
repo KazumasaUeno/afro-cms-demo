@@ -28,3 +28,8 @@ export function buildApproveInput(projectId: string, shown: { revision: number; 
     ...(proxyNote === null ? {} : { note: proxyNote }),
   };
 }
+
+/** 見出しの下の案内。開発者・管理者には操作の説明、お客様には確認・承認の説明だけ（お客様に開発者向けの手順を見せない） */
+export const buildLead = (afro: boolean): string => (afro
+  ? '全ページができあがったら、確認用（staging）の URL を登録してお客様に承認を依頼します。'
+  : '制作が終わると、確認用のサイトでお客様に仕上がりを確かめていただき、承認をお願いします。');
