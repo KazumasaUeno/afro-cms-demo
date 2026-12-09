@@ -214,9 +214,11 @@ export interface CmsEditorViewProps {
   renderPreview: (p: { page: CmsPage; open: boolean; onClose: () => void }) => ReactNode;
   /** 実サーバーにつないだ画面か（live）。デモの「シミュレーション」「デモでは」の文言を出さない */
   live?: boolean;
+  /** live のみ: 画面で付けた仮の id → サーバーが決めた pageId。作成の保存が通ったら、選択中・編集中のページをこの id へ付け替える */
+  idAlias?: Record<string, string>;
 }
 
-export function CmsEditorView({ kind, dev, allPages, sitemapPaths, versionsOf, assets, back, toast, onSavePage, onSetStatus, onDeletePage, renderEditor, renderInspector, renderPreview, live }: CmsEditorViewProps) {
+export function CmsEditorView({ kind, dev, allPages, sitemapPaths, versionsOf, assets, back, toast, onSavePage, onSetStatus, onDeletePage, renderEditor, renderInspector, renderPreview, live, idAlias }: CmsEditorViewProps) {
   const { isDesktop, isMobile } = useBreakpoints();
   // 開発者画面（/dev/cms。0.27.0）: 下書きの編集・作成・承認依頼まで。公開・予約公開はお客様の操作なので出さない（承認はポータルの公開承認）
   // お客様が書くお知らせは自分で公開・予約公開する。承認依頼はアフロ（開発者）からお客様への依頼だけ（2026-11-20 ユーザー決定）
@@ -232,7 +234,7 @@ export function CmsEditorView({ kind, dev, allPages, sitemapPaths, versionsOf, a
   // 作成中（まだ保存していない）お知らせ（2026-11-18 ユーザー指示「お知らせの作成を押すと右側で自由に題から決めれるように」）。
   // 保存するまでストアに入れない（空のお知らせを残さない）。保存・承認依頼・公開の最初の保存で一覧に入る
   const [isNew, setIsNew] = useState(false);
-  const stored = pages.find((p) => p.id === selectedId) ?? (isNew ? undefined : pages[0]);
+  const stored = pages.find((p) => p.id === (idAlias?.[selectedId] ?? selectedId)) ?? (isNew ? undefined : pages[0]);
   const [draft, setDraft] = useState<CmsPage | undefined>(stored);
   // 履歴の版を読み込んだらエディタを作り直す（RichEditor は最初の content だけを読むため。0.39.1。2026-11-16 QA で発見）
   const [editorRev, setEditorRev] = useState(0);
@@ -262,6 +264,16 @@ export function CmsEditorView({ kind, dev, allPages, sitemapPaths, versionsOf, a
   const [deleteSnap, setDeleteSnap] = useState<CmsPage | null>(null);
   // 閉じる動きの間も「破棄」の見出しのままにする（作成中のお知らせを破棄したとき）
   const [deleteSnapNew, setDeleteSnapNew] = useState(false);
+
+  // live: 作成の保存が通ってサーバーの pageId が決まったら、仮の id の選択・編集中の内容を実 id へ付け替える（内容は触らない）
+  const realId = idAlias?.[selectedId];
+  useEffect(() => {
+    if (!realId) return;
+    setSelectedId(realId);
+    setDraft((d) => (d && d.id === selectedId ? { ...d, id: realId } : d));
+    // selectedId は realId が決まった時点の値だけを見る
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [realId]);
 
   // 保存・状態変更で store 側が変わったら、編集中でなければ追従
   useEffect(() => {
@@ -338,6 +350,8 @@ export function CmsEditorView({ kind, dev, allPages, sitemapPaths, versionsOf, a
   const setStatus = (status: CmsPage['status'], scheduledAt?: string) => {
     if (!draft || !save(true)) return;
     onSetStatus(draft.id, status, scheduledAt);
+    // live: 結果が出てから（成功したときだけ）呼び出し側が知らせる。送る前に「完了」と言わない
+    if (live) return;
     toast(status === 'published' ? `公開しました${live ? '' : '（シミュレーション）'}` : status === 'review' ? (dev ? 'お客様に承認を依頼しました' : '承認を依頼しました') : '予約公開を設定しました', status === 'review' ? 'info' : 'success');
   };
 
@@ -345,6 +359,7 @@ export function CmsEditorView({ kind, dev, allPages, sitemapPaths, versionsOf, a
   const unpublish = () => {
     if (!draft || !save(true)) return;
     onSetStatus(draft.id, 'draft');
+    if (live) return;
     toast(`${dirty ? '変更を保存し、' : ''}${draft.status === 'scheduled' && !draft.publishedContent ? '予約公開' : '公開'}を取り消して下書きに戻しました${live ? '' : '（シミュレーション）'}`, 'info');
   };
   const remove = () => {

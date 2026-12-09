@@ -6,7 +6,7 @@ import { StatusPill } from '@/components/ui';
 import { useToast } from '@/hooks/useToast';
 import { tokens } from '@/theme/tokens';
 import { PREPARING } from '@/features/portal/portalSteps';
-import { buildApproveInput, buildReasonInput, buildSubmitInput, buildUrlInput, isStagingUrl } from '../build';
+import { buildApproveInput, buildLead, buildReasonInput, buildSubmitInput, buildUrlInput, isStagingUrl } from '../build';
 import { cleanProxyNote, PROXY_NOTE_MAX, proxyNoteLength, validateProxyNote } from '../proxyApproval';
 import type { LiveRole } from '../session';
 import { stageCall, useLiveStageDoc } from './LiveQualityData';
@@ -104,7 +104,7 @@ export function LiveBuildPanel({ pid, role }: { pid: string; role: LiveRole }) {
         <StatusPill tone={tone}>{label}</StatusPill>
       </Stack>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-        全ページができあがったら、確認用（staging）の URL を登録してお客様に承認を依頼します。
+        {buildLead(afro)}
       </Typography>
       {b.stagingUrl && (
         <Box sx={{ mb: 1.5, p: 1.5, borderRadius: 2, bgcolor: tokens.color.surfaceMuted, overflowWrap: 'anywhere' }}>

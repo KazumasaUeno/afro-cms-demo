@@ -9,8 +9,8 @@ import { PREPARING } from '@/features/portal/portalSteps';
 import { SitePreviewPendingButton } from '@/features/quality/SitePreviewButton';
 import { checkQualityInputs, qualityCompleteInput, type CheckOp } from '../quality';
 import { useLiveProjects } from '../repositories';
-import { checksOf, completeHashOf, isStaleError, stageCall, useLiveQualityCurrent, useLiveStageDoc, CHECKLIST_VERSION } from './LiveQualityData';
-import { LoadError } from './shared';
+import { checklistMissing, CHECKLIST_MISSING_TITLE, checksOf, completeHashOf, isStaleError, stageCall, useLiveQualityCurrent, useLiveStageDoc, CHECKLIST_VERSION } from './LiveQualityData';
+import { EmptyState, LoadError } from './shared';
 
 /**
  * お客様ポータルの品質確認（live。/portal/quality。LIVE_STAGES_5_8_DATA §2.2）。見た目は demo と同じ PortalQualityView（props だけの View）。
@@ -41,6 +41,8 @@ function PortalQuality({ pid }: { pid: string | null }) {
   const buildApproved = stage.data?.build.status === 'approved';
   const open = status === 'requested' || status === 'completed';
   const version = q.current?.checklistVersion ?? CHECKLIST_VERSION;
+  // 項目の登録簿が空のとき、demo の見本の項目を出さない（アフロ側と同じ文）
+  if (open && checklistMissing(version)) return <EmptyState title={CHECKLIST_MISSING_TITLE} body="アフロの担当者が項目を登録すると、ここで確認できます。" />;
 
   const guard = async (fn: () => Promise<unknown>, done?: string) => {
     if (busy) return;
