@@ -2,6 +2,8 @@
  * live の品質チェック（checkQuality・transitionQuality。LIVE_STAGES_5_8_DATA §2.2・§2.4・§3.1・§5.2）の入力を作る純関数。React・Firebase の実体を import しない。
  * 側（afro / client）・uid・名前・権限・完了の可否の正は callable の TX。ここは送るキーを絞るだけ（X03）
  */
+import { checksDigest, checksHash as checksHashOf, QUALITY_OPS_MAX, resolveChecklist } from '@/shared/quality/registry';
+
 export interface CheckOp { itemId: string; checked: boolean }
 export interface CheckQualityInput { projectId: string; checklistVersion: number; ops: CheckOp[] }
 export type QualityAction = 'submit' | 'withdraw' | 'complete' | 'proxyComplete';
@@ -14,8 +16,8 @@ export interface TransitionQualityInput {
   note?: string;
 }
 
-/** 1 回に送れる件数（サーバーと同じ上限） */
-export const CHECK_OPS_MAX = 110;
+/** 1 回に送れる件数（サーバーと同じ上限。登録簿の定数を使う。C6） */
+export const CHECK_OPS_MAX = QUALITY_OPS_MAX;
 
 /** 付け外しを上限ごとに分けて送る入力にする（0 件は空配列） */
 export function checkQualityInputs(projectId: string, checklistVersion: number, ops: readonly CheckOp[]): CheckQualityInput[] {
@@ -38,15 +40,28 @@ export function qualityCompleteInput(projectId: string, shown: { revision: numbe
   };
 }
 
+/** 対象外の入力（アフロ側の担当だけ。na:true は理由が必須、na:false は理由を送らない。サーバーも同じ検査をする） */
+export interface SetQualityNaInput { projectId: string; checklistVersion: number; itemIds: string[]; na: boolean; note?: string }
+export function setQualityNaInput(projectId: string, checklistVersion: number, itemIds: readonly string[], reason: string | null): SetQualityNaInput {
+  const ids = [...new Set(itemIds)].slice(0, QUALITY_OPS_MAX);
+  return reason === null
+    ? { projectId, checklistVersion, itemIds: ids, na: false }
+    : { projectId, checklistVersion, itemIds: ids, na: true, note: reason };
+}
+
+type ProgressItems = Readonly<Record<string, { client?: { at?: string }; na?: unknown }>>;
+/** お客様側の済み（自分の印、または対象外。対象外は両側とも済みとして数える） */
+const clientDoneOf = (m: ProgressItems[string] | undefined): boolean => !!m?.client?.at || !!m?.na;
+
 /**
- * 進捗（⑥ 品質チェックの done/total。AC-Q15）: お客様の側のチェックが付いた項目の数 / 項目の数（demo の clientDone と同じ数え方）。
+ * 進捗（⑥ 品質チェックの done/total。AC-Q15）: お客様の側のチェックが付いた項目＋対象外の項目の数 / 項目の数（demo の clientDone と同じ数え方。対象外は両側とも済み）。
  * items が無い（まだ読めない・依頼前）は 0 件
  */
 export function qualityClientProgress(
-  items: Readonly<Record<string, { client?: { at?: string } }>> | undefined,
+  items: ProgressItems | undefined,
   itemIds: readonly string[],
 ): { done: number; total: number } {
-  return { done: itemIds.filter((id) => !!items?.[id]?.client?.at).length, total: itemIds.length };
+  return { done: itemIds.filter((id) => clientDoneOf(items?.[id])).length, total: itemIds.length };
 }
 
 /**
@@ -56,9 +71,41 @@ export function qualityClientProgress(
 export function liveQualityProgress(
   itemIds: readonly string[] | null,
   summaryTotal: number | undefined,
-  items: Readonly<Record<string, { client?: { at?: string } }>> | undefined,
+  items: ProgressItems | undefined,
 ): { done: number; total: number } | null {
   if (itemIds && itemIds.length > 0) return qualityClientProgress(items, itemIds);
-  if (typeof summaryTotal === 'number' && summaryTotal > 0) return { done: Math.min(summaryTotal, Object.values(items ?? {}).filter((m) => !!m?.client?.at).length), total: summaryTotal };
+  if (typeof summaryTotal === 'number' && summaryTotal > 0) return { done: Math.min(summaryTotal, Object.values(items ?? {}).filter((m) => clientDoneOf(m)).length), total: summaryTotal };
   return null;
+}
+
+interface HashMark { uid?: string; at?: string }
+export interface HashCurrent {
+  checklistVersion: number;
+  items: Readonly<Record<string, { afro?: HashMark; client?: HashMark; na?: { reason: string; uid?: string; at?: string } }>>;
+}
+
+/**
+ * 完了の確認用ハッシュ（ST-14）。サーバー（transition.ts）と同じ checksDigest・checksHash（共有の 1 か所）から作る。
+ * 全項目が「対象外」または「両側の印」でなければ null。版が登録簿に無い・時刻が読めない（ISO でない）ときも null
+ */
+export function completeHashFor(pid: string, revision: number, cur: HashCurrent | null): string | null {
+  if (!cur) return null;
+  const r = resolveChecklist(cur.checklistVersion);
+  if (!r.ok) return null;
+  const digestIn: Parameters<typeof checksDigest>[0] = {};
+  for (const id of r.checklist.itemIds) {
+    const m = cur.items[id];
+    if (m?.na) {
+      if (!m.na.at || !m.na.uid) return null;
+      digestIn[id] = { na: { uid: m.na.uid, at: m.na.at, reason: m.na.reason } };
+      continue;
+    }
+    if (!m?.afro?.at || !m.client?.at || !m.afro.uid || !m.client.uid) return null;
+    digestIn[id] = { afro: { uid: m.afro.uid, at: m.afro.at }, client: { uid: m.client.uid, at: m.client.at } };
+  }
+  try {
+    return checksHashOf({ projectId: pid, revision, checklistVersion: r.checklist.version, checklistHash: r.checklist.hash, items: checksDigest(digestIn, r.checklist.itemIds) });
+  } catch {
+    return null;
+  }
 }

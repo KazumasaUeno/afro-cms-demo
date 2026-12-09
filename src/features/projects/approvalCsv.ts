@@ -14,10 +14,13 @@ const proxyCsv = (p: ApprovalLog['proxy']) => (p ? `（代理の理由：${p.not
 /** CSV の操作の欄に足すスケジュールの取り下げ・再計画の理由（無ければ空。OQ-D1・L-8） */
 const noteCsv = (note: ApprovalLog['note']) => (note ? `（理由：${note}）` : '');
 
+/** CSV の操作の欄に足す品質チェックの対象外の項目 ID（無ければ空。件数は操作の文に入っている。理由の本文は品質チェックの画面で見る） */
+const naCsv = (ids: ApprovalLog['naIds']) => (ids && ids.length > 0 ? `（対象外の項目：${ids.join('、')}）` : '');
+
 /** 見出しつきの CSV の行（toCsv に渡す） */
 export function approvalCsvRows(logs: readonly ApprovalLog[]): string[][] {
   return [
     ['日時（日本時間）', '立場', '操作した人', '操作', '対象'],
-    ...logs.map((l) => [jstStamp(l.at), SIDE_LABEL[l.side], l.actor, l.action + proxyCsv(l.proxy) + noteCsv(l.note), l.target]),
+    ...logs.map((l) => [jstStamp(l.at), SIDE_LABEL[l.side], l.actor, l.action + proxyCsv(l.proxy) + noteCsv(l.note) + naCsv(l.naIds), l.target]),
   ];
 }

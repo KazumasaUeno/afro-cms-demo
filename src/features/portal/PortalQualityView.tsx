@@ -2,12 +2,14 @@ import { Box, Button, Collapse, Dialog, DialogActions, DialogContent, DialogTitl
 import { ArrowLeft, BadgeCheck, CheckCircle2, ChevronDown, ListChecks, Lock } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
-import type { QualityCheck } from '@/types';
+import type { QualityCategory, QualityCheck, QualityItem } from '@/types';
 import { NotYetPanel, PageHeader, ProgressRing, Surface } from '@/components/ui';
 import { QUALITY_CATEGORIES, QUALITY_ITEMS } from '@/data/quality';
 import { tokens } from '@/theme/tokens';
 import { formatDateTime } from '@/services/time';
 import { CheckToggle } from '@/features/quality/CheckToggle';
+import { isAfroDone, isClientDone } from '@/features/quality/qualityStats';
+import { ItemSpec, KindChip, NaBadge, TimingChip } from '@/features/quality/QualityItemParts';
 
 /**
  * お客様側の品質確認。props だけで描く View（P0-Q。ストア・useDemo には触れない）。値と操作は入れ物 PortalQualityPage が渡す。
@@ -36,18 +38,26 @@ export interface PortalQualityViewProps {
   onBulkCategory: (categoryId: string, title: string) => void;
   /** 「完了する」を確定 */
   onComplete: () => void;
+  /** 項目の表（省略は demo の 110 問。live は v1 の 161 項目） */
+  items?: QualityItem[];
+  /** 章の表（省略は demo の 12 カテゴリ。live は v1 の 23 章） */
+  categories?: QualityCategory[];
 }
 
-export function PortalQualityView({ checks, approvedAt, completed, buildCompleted, lockedStep, area, previewSlot, onGoApprovals, onToggle, onBulkCategory, onComplete }: PortalQualityViewProps) {
-  const [openId, setOpenId] = useState<string | null>(QUALITY_CATEGORIES[0]?.id ?? null);
+export function PortalQualityView({ checks, approvedAt, completed, buildCompleted, lockedStep, area, previewSlot, onGoApprovals, onToggle, onBulkCategory, onComplete, items: itemsProp, categories: categoriesProp }: PortalQualityViewProps) {
+  const ALL_ITEMS = itemsProp ?? QUALITY_ITEMS;
+  const ALL_CATEGORIES = categoriesProp ?? QUALITY_CATEGORIES;
+  const [openId, setOpenId] = useState<string | null>(ALL_CATEGORIES[0]?.id ?? null);
   const [onlyTodo, setOnlyTodo] = useState(false);
-  const done = QUALITY_ITEMS.filter((i) => !!checks[i.id]?.clientAt).length;
-  const total = QUALITY_ITEMS.length;
+  // 対象外の項目は、お客様の側も済みとして数える（アフロが付ける。お客様は変えられない）
+  const done = ALL_ITEMS.filter((i) => isClientDone(checks[i.id])).length;
+  const naCount = ALL_ITEMS.filter((i) => !!checks[i.id]?.na).length;
+  const total = ALL_ITEMS.length;
   const pct = total ? Math.round((done / total) * 100) : 0;
   // 全項目にチェックしたら「完了」を押す。押した後はチェックを変えられない（0.39.7。2026-11-16 ユーザー指示。reducer でも止めている）
   const approved = completed ?? !!approvedAt;
   // 完了の後はアフロ側も変えられないので、アフロ側の確認が全部済んでから完了できる（reducer と同じ条件）
-  const afroDone = QUALITY_ITEMS.every((i) => !!checks[i.id]?.afroAt);
+  const afroDone = ALL_ITEMS.every((i) => isAfroDone(checks[i.id]));
   const allChecked = !approved && total > 0 && done === total && buildCompleted;
   const canComplete = allChecked && afroDone;
   const [confirm, setConfirm] = useState(false);
@@ -97,9 +107,14 @@ export function PortalQualityView({ checks, approvedAt, completed, buildComplete
             <Lock size={15} aria-hidden /> 品質チェックは完了済み（{formatDateTime(approvedAt)}）のため、チェックを変更できません
           </Box>
         )}
+        {naCount > 0 && !approved && (
+          <Box role="status" sx={{ px: 2, py: 1.25, borderRadius: 3, bgcolor: tokens.color.bgSubtle }}>
+            <Typography variant="body2">アフロが「対象外」にした項目が {naCount} 件あります。理由は各項目に表示しています。内容にご不明な点があれば、完了する前にアフロの担当者へご連絡ください。</Typography>
+          </Box>
+        )}
         {allChecked && !afroDone && (
           <Box role="status" sx={{ px: 2, py: 1.5, borderRadius: 3, bgcolor: tokens.color.bgSubtle }}>
-            <Typography variant="body2">すべての項目を確認しました。アフロの確認が終わると「完了する」を押せます（いまアフロ確認済み {QUALITY_ITEMS.filter((i) => !!checks[i.id]?.afroAt).length} / {total}）。</Typography>
+            <Typography variant="body2">すべての項目を確認しました。アフロの確認が終わると「完了する」を押せます（いまアフロ確認済み {ALL_ITEMS.filter((i) => isAfroDone(checks[i.id])).length} / {total}）。</Typography>
           </Box>
         )}
         {canComplete && (
@@ -115,7 +130,7 @@ export function PortalQualityView({ checks, approvedAt, completed, buildComplete
                 <Typography sx={{ fontWeight: 750, fontSize: 15, fontVariantNumeric: 'tabular-nums' }}>{pct}%</Typography>
               </ProgressRing>
               <Box>
-                <Typography variant="h4" component="p">{done} / {total} 項目を確認済み</Typography>
+                <Typography variant="h4" component="p">{done} / {total} 項目を確認済み{naCount > 0 ? `（対象外 ${naCount} 件を含む）` : ''}</Typography>
                 <Typography variant="caption">アフロの確認が済んだ項目には「アフロ確認済み」と表示しています</Typography>
               </Box>
             </Stack>
@@ -123,11 +138,11 @@ export function PortalQualityView({ checks, approvedAt, completed, buildComplete
           </Stack>
         </Surface>
 
-        {QUALITY_CATEGORIES.map((c) => {
-          const items = QUALITY_ITEMS.filter((i) => i.categoryId === c.id);
+        {ALL_CATEGORIES.map((c) => {
+          const items = ALL_ITEMS.filter((i) => i.categoryId === c.id);
           if (items.length === 0) return null;
-          const catDone = items.filter((i) => !!checks[i.id]?.clientAt).length;
-          const shown = onlyTodo ? items.filter((i) => !checks[i.id]?.clientAt) : items;
+          const catDone = items.filter((i) => isClientDone(checks[i.id])).length;
+          const shown = onlyTodo ? items.filter((i) => !isClientDone(checks[i.id])) : items;
           if (onlyTodo && shown.length === 0) return null;
           const open = openId === c.id;
           const complete = catDone === items.length;
@@ -159,10 +174,19 @@ export function PortalQualityView({ checks, approvedAt, completed, buildComplete
                         sx={{ py: 1.25, '&:not(:last-of-type)': { borderBottom: `1px dashed ${tokens.color.border}` } }}
                       >
                         <Box sx={{ flex: 1, minWidth: 0 }}>
-                          <Typography variant="body2" sx={{ fontWeight: 550 }}>{item.text}</Typography>
-                          {checks[item.id]?.afroAt && <Typography variant="caption" sx={{ color: tokens.color.primary }}>アフロ確認済み</Typography>}
+                          <Stack direction="row" spacing={0.75} alignItems="center" sx={{ flexWrap: 'wrap', rowGap: 0.5 }}>
+                            {item.kind && <KindChip kind={item.kind} />}
+                            <TimingChip timing={item.timing} />
+                          </Stack>
+                          <Typography variant="body2" sx={{ fontWeight: 550, overflowWrap: 'anywhere' }}>{item.text}</Typography>
+                          {!checks[item.id]?.na && checks[item.id]?.afroAt && <Typography variant="caption" sx={{ color: tokens.color.primary }}>アフロ確認済み</Typography>}
+                          <ItemSpec item={item} />
                         </Box>
-                        <CheckToggle side="client" label="お客様" check={checks[item.id]} itemText={item.text} readOnly={approved} onToggle={() => onToggle(item.id)} />
+                        {checks[item.id]?.na ? (
+                          <Box sx={{ flexBasis: { sm: '46%' }, minWidth: 0 }}><NaBadge na={checks[item.id]!.na!} /></Box>
+                        ) : (
+                          <CheckToggle side="client" label="お客様" check={checks[item.id]} itemText={item.text} readOnly={approved} onToggle={() => onToggle(item.id)} />
+                        )}
                       </Stack>
                     ))}
                   </Stack>

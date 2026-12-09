@@ -2,7 +2,8 @@ import { useCallback, useMemo, useState } from 'react';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { connectFunctionsEmulator, getFunctions, httpsCallable, type Functions } from 'firebase/functions';
 import type { QualityCheck } from '@/types';
-import { checksHash as checksHashOf, resolveChecklist } from '@/shared/quality/registry';
+import { resolveChecklist } from '@/shared/quality/registry';
+import { completeHashFor } from '../quality';
 import { app, db, EMULATOR } from '../firebase';
 import { FUNCTIONS_REGION } from '../functionsRegion';
 import { useSnapshot } from '../useSnapshot';
@@ -27,7 +28,7 @@ function functions(): Functions {
 
 const REASONS: Record<string, string> = {
   'build-not-approved': '制作の完了がお客様に承認されてから行えます',
-  'checklist-missing': '品質チェック項目（110問）が未登録です',
+  'checklist-missing': '品質チェック項目が未登録です',
   'quality-started': '品質チェックが始まっているため、制作の完了はやり直せません',
   'design-not-approved': 'トップデザインがお客様に承認されてから行えます',
   'revision-limit': '変更できる回数の上限に達しました。アフロの担当者へご相談ください',
@@ -53,7 +54,7 @@ export function stageErrorText(e: unknown): string {
   return e instanceof Error ? e.message : '操作できませんでした';
 }
 
-export async function stageCall<O>(name: 'transitionBuild' | 'checkQuality' | 'transitionQuality', input: object): Promise<O> {
+export async function stageCall<O>(name: 'transitionBuild' | 'checkQuality' | 'setQualityNa' | 'transitionQuality', input: object): Promise<O> {
   try {
     const { data } = await httpsCallable<object, O>(functions(), name, { timeout: CALL_TIMEOUT_MS })(input);
     return data;
@@ -62,9 +63,9 @@ export async function stageCall<O>(name: 'transitionBuild' | 'checkQuality' | 't
   }
 }
 
-/** 品質チェック項目（110問）の登録簿に、その版が無いか。無いとき live では demo の見本の項目を出さず、この文を出す（サーバーも checklist-missing で拒否する） */
+/** 品質チェック項目の登録簿に、その版が無いか。無いとき live では demo の見本の項目を出さず、この文を出す（サーバーも checklist-missing で拒否する） */
 export const checklistMissing = (version: number): boolean => !resolveChecklist(version).ok;
-export const CHECKLIST_MISSING_TITLE = '品質チェック項目（110問）が未登録のため、品質チェックを開始できません';
+export const CHECKLIST_MISSING_TITLE = '品質チェック項目が未登録のため、品質チェックを開始できません';
 
 /** 拒否が「最新を読み直す」べきものか（aborted の文言） */
 export const isStaleError = (e: unknown): boolean => e instanceof Error && e.message.startsWith('画面を開いたあとに');
@@ -105,7 +106,9 @@ export function useLiveStageDoc(pid: string | null): { data: StageDoc | null; lo
 }
 
 export interface QualityMark { uid?: string; at?: string; name?: string }
-export type QualityItems = Record<string, { afro?: QualityMark; client?: QualityMark }>;
+/** 対象外（アフロ側が理由つきで付ける。at は ISO 文字列。両側とも済み扱い） */
+export interface QualityNaMark { reason: string; uid?: string; at?: string; name?: string }
+export type QualityItems = Record<string, { afro?: QualityMark; client?: QualityMark; na?: QualityNaMark }>;
 export interface QualityCurrent { checklistVersion: number; editSeq: number; items: QualityItems }
 
 const markOf = (v: unknown): QualityMark | undefined => {
@@ -113,6 +116,14 @@ const markOf = (v: unknown): QualityMark | undefined => {
   const m = v as Record<string, unknown>;
   const at = iso(m.at);
   return { ...(typeof m.uid === 'string' ? { uid: m.uid } : {}), ...(at ? { at } : {}), ...(typeof m.name === 'string' ? { name: m.name } : {}) };
+};
+
+const naOf = (v: unknown): QualityNaMark | undefined => {
+  if (!v || typeof v !== 'object') return undefined;
+  const m = v as Record<string, unknown>;
+  if (typeof m.reason !== 'string' || m.reason.length === 0) return undefined;
+  const at = iso(m.at);
+  return { reason: m.reason, ...(typeof m.uid === 'string' ? { uid: m.uid } : {}), ...(at ? { at } : {}), ...(typeof m.name === 'string' ? { name: m.name } : {}) };
 };
 
 export interface LiveQualityQuery { current: QualityCurrent | null; loading: boolean; error: Error | null; refetch: () => void }
@@ -130,7 +141,7 @@ export function useLiveQualityCurrent(pid: string | null, enabled: boolean): Liv
       const d = s.data({ serverTimestamps: 'estimate' }) as Record<string, unknown>;
       const raw = (d.items && typeof d.items === 'object' ? d.items : {}) as Record<string, Record<string, unknown>>;
       const items: QualityItems = {};
-      for (const [k, v] of Object.entries(raw)) items[k] = { afro: markOf(v?.afro), client: markOf(v?.client) };
+      for (const [k, v] of Object.entries(raw)) items[k] = { afro: markOf(v?.afro), client: markOf(v?.client), ...(naOf(v?.na) ? { na: naOf(v?.na) } : {}) };
       next({ checklistVersion: nat(d.checklistVersion) ?? CHECKLIST_VERSION, editSeq: nat(d.editSeq) ?? 0, items });
     }, fail), null);
   const refetch = useCallback(() => setNonce((n) => n + 1), []);
@@ -141,28 +152,18 @@ export function useLiveQualityCurrent(pid: string | null, enabled: boolean): Liv
 export function checksOf(items: QualityItems | undefined): Record<string, QualityCheck> {
   const out: Record<string, QualityCheck> = {};
   for (const [id, m] of Object.entries(items ?? {})) {
-    out[id] = { afroAt: m.afro?.at, afroBy: m.afro?.name, clientAt: m.client?.at, clientBy: m.client?.name };
+    out[id] = {
+      afroAt: m.afro?.at, afroBy: m.afro?.name, clientAt: m.client?.at, clientBy: m.client?.name,
+      ...(m.na ? { na: { reason: m.na.reason, by: m.na.name ?? '', at: m.na.at ?? '' } } : {}),
+    };
   }
   return out;
 }
 
 /**
- * 完了の確認用ハッシュ（ST-14。サーバーと同じ式で、今見ているチェックから作る）。
- * 版が登録簿に無い・全項目が両側済みでない・時刻が読めない → null（完了を押せない。サーバーも拒否する）
+ * 完了の確認用ハッシュ（ST-14。サーバーと同じ式で、今見ているチェックから作る。計算の本体は ../quality の completeHashFor＝単体テストで固定）。
+ * 版が登録簿に無い・全項目が（対象外か両側済み）でない・時刻が読めない → null（完了を押せない。サーバーも拒否する）
  */
 export function completeHashOf(pid: string, revision: number, cur: QualityCurrent | null): string | null {
-  if (!cur) return null;
-  const r = resolveChecklist(cur.checklistVersion);
-  if (!r.ok) return null;
-  const digest: Record<string, unknown> = {};
-  for (const id of r.checklist.itemIds) {
-    const m = cur.items[id];
-    if (!m?.afro?.at || !m.client?.at || !m.afro.uid || !m.client.uid) return null;
-    digest[id] = { afro: { uid: m.afro.uid, at: m.afro.at }, client: { uid: m.client.uid, at: m.client.at } };
-  }
-  try {
-    return checksHashOf({ projectId: pid, revision, checklistVersion: r.checklist.version, checklistHash: r.checklist.hash, items: digest });
-  } catch {
-    return null;
-  }
+  return completeHashFor(pid, revision, cur);
 }

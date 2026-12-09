@@ -2,13 +2,14 @@ import { Box, Button, Menu, MenuItem, Stack, Typography, ListItemText } from '@m
 import { ArrowLeft, ArrowUpRight, CheckCheck, ShieldCheck, Building2, UserRound, History, Lock, Rocket } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
-import type { ApprovalLog, QualityCheck } from '@/types';
+import type { ApprovalLog, QualityCategory, QualityCheck, QualityItem } from '@/types';
 import { QUALITY_CATEGORIES, QUALITY_ITEMS, TOTAL_QUALITY_QUESTIONS } from '@/data/quality';
 import { tokens } from '@/theme/tokens';
 import { formatDateTime, relativeTime } from '@/services/time';
 import { CountUp, PageHeader, ProgressRing, Reveal, SectionTitle, StatusPill, Surface } from '@/components/ui';
 import { PriorityChip } from './CategoryDetailView';
-import { computeStats, isComplete } from './qualityStats';
+import { computeStats, isComplete, type BulkGroup } from './qualityStats';
+import { KindChip } from './QualityItemParts';
 
 function MiniBar({ value, color, label }: { value: number; color: string; label: string }) {
   return (
@@ -27,7 +28,7 @@ function MiniBar({ value, color, label }: { value: number; color: string; label:
 
 
 /** アフロ側の一括チェックのメニュー。値の判定・トースト・dispatch は入れ物が持つ（onBulk） */
-function BulkMenu({ onBulk }: { onBulk: (priority: 'A' | 'B') => void }) {
+function BulkMenu({ onBulk, groups, onBulkGroup }: { onBulk: (priority: 'A' | 'B') => void; groups?: BulkGroup[]; onBulkGroup?: (key: string) => void }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const label = 'アフロ側';
   const run = (priority: 'A' | 'B') => {
@@ -40,7 +41,11 @@ function BulkMenu({ onBulk }: { onBulk: (priority: 'A' | 'B') => void }) {
         {label}で一括チェック
       </Button>
       <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)}>
-        {(['A', 'B'] as const).map((p) => (
+        {groups ? groups.map((g) => (
+          <MenuItem key={g.key} onClick={() => { setAnchor(null); onBulkGroup?.(g.key); }}>
+            <ListItemText primary={`${g.label}区分を一括チェック`} secondary={g.hint} primaryTypographyProps={{ fontSize: 14, fontWeight: 600 }} secondaryTypographyProps={{ fontSize: 12 }} />
+          </MenuItem>
+        )) : (['A', 'B'] as const).map((p) => (
           <MenuItem key={p} onClick={() => run(p)}>
             <Box sx={{ mr: 1.5 }}><PriorityChip priority={p} /></Box>
             <ListItemText
@@ -84,23 +89,33 @@ export interface QualityViewProps {
   /** カテゴリ詳細（選択中のカテゴリ。選択の状態は入れ物が持つ） */
   detailSlot: ReactNode;
   /** カテゴリを開く */
-  onSelectCategory: (category: (typeof QUALITY_CATEGORIES)[number]) => void;
+  onSelectCategory: (category: QualityCategory) => void;
+  /** 項目の表（省略は demo の 110 問。live は v1 の 161 項目） */
+  items?: QualityItem[];
+  /** 章の表（省略は demo の 12 カテゴリ。live は v1 の 23 章） */
+  categories?: QualityCategory[];
+  /** 区分ごとの一括チェック（live の v1。省略は demo の A / B）。押したら onBulkGroup(key) */
+  bulkGroups?: BulkGroup[];
+  onBulkGroup?: (key: string) => void;
 }
 
-export function QualityView({ checks, approvalLogs, backHref, clientCompleted, qualityApprovedAt, doneText, previewSlot, requestApprovalSlot, onOpenRelease, description, locked = false, onBulk, detailSlot, onSelectCategory }: QualityViewProps) {
+export function QualityView({ checks, approvalLogs, backHref, clientCompleted, qualityApprovedAt, doneText, previewSlot, requestApprovalSlot, onOpenRelease, description, locked = false, onBulk, detailSlot, onSelectCategory, items: itemsProp, categories: categoriesProp, bulkGroups, onBulkGroup }: QualityViewProps) {
+  const ALL_ITEMS = itemsProp ?? QUALITY_ITEMS;
+  const ALL_CATEGORIES = categoriesProp ?? QUALITY_CATEGORIES;
+  const live = !!itemsProp;
   const setSelected = onSelectCategory;
-  const overall = computeStats(QUALITY_ITEMS, checks);
+  const overall = computeStats(ALL_ITEMS, checks);
 
   const perCategory = useMemo(
     () =>
-      QUALITY_CATEGORIES.map((c) => {
-        const items = QUALITY_ITEMS.filter((i) => i.categoryId === c.id);
+      ALL_CATEGORIES.map((c) => {
+        const items = ALL_ITEMS.filter((i) => i.categoryId === c.id);
         return { category: c, items, stats: computeStats(items, checks) };
       }),
-    [checks],
+    [checks, ALL_ITEMS, ALL_CATEGORIES],
   );
 
-  const openItems = QUALITY_ITEMS.filter((i) => !isComplete(checks[i.id]));
+  const openItems = ALL_ITEMS.filter((i) => !isComplete(checks[i.id]));
   const openByCategory = perCategory.filter((c) => c.stats.open > 0).slice(0, 5);
 
   const kpis = [
@@ -128,7 +143,7 @@ export function QualityView({ checks, approvalLogs, backHref, clientCompleted, q
             {requestApprovalSlot}
             {/* 納品検収の後の公開の承認の依頼・公開はリリース画面（2026-11-18 ユーザー指示「リリース（公開）はリリース画面を表示」） */}
             {clientCompleted && onOpenRelease && <Button variant="contained" startIcon={<Rocket size={16} />} onClick={onOpenRelease}>リリース画面へ</Button>}
-            {!clientCompleted && !locked && <BulkMenu onBulk={onBulk} />}
+            {!clientCompleted && !locked && <BulkMenu onBulk={onBulk} groups={bulkGroups} onBulkGroup={onBulkGroup} />}
           </>
         }
       />
@@ -154,7 +169,7 @@ export function QualityView({ checks, approvalLogs, backHref, clientCompleted, q
               <Box>
                 <Typography variant="h3">{overall.complete} / {overall.total} 項目が完了</Typography>
                 <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-                  アフロの確認と顧客の承認が両方揃った項目を「完了」とします
+                  アフロの確認と顧客の承認が両方揃った項目を「完了」とします{overall.na > 0 ? `（対象外の ${overall.na} 項目は、確認済みとして数えます）` : ''}
                 </Typography>
               </Box>
             </Stack>
@@ -198,7 +213,7 @@ export function QualityView({ checks, approvalLogs, backHref, clientCompleted, q
                       const c = checks[i.id];
                       return (
                         <Stack key={i.id} direction="row" spacing={1} alignItems={{ xs: 'flex-start', sm: 'center' }}>
-                          <PriorityChip priority={i.priority} />
+                          {i.kind ? <KindChip kind={i.kind} /> : <PriorityChip priority={i.priority} />}
                           <Typography variant="body2" sx={{ flex: 1, minWidth: 0, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{i.text}</Typography>
                           <Typography variant="caption" sx={{ flexShrink: 0 }}>{!c?.afroAt ? 'アフロ未確認' : '顧客未承認'}</Typography>
                         </Stack>
@@ -216,7 +231,7 @@ export function QualityView({ checks, approvalLogs, backHref, clientCompleted, q
         )}
       </Surface>
 
-      <SectionTitle title="カテゴリ別の進捗" sub={<Typography variant="caption" sx={{ ml: 1, display: { xs: 'none', sm: 'block' } }}>カードを開いて項目を確認</Typography>} />
+      <SectionTitle title={live ? '章ごとの進捗' : 'カテゴリ別の進捗'} sub={<Typography variant="caption" sx={{ ml: 1, display: { xs: 'none', sm: 'block' } }}>カードを開いて項目を確認</Typography>} />
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2, minmax(0,1fr))', lg: 'repeat(3, minmax(0,1fr))', xl: 'repeat(4, minmax(0,1fr))' }, gap: { xs: 1.5, sm: 2 }, mb: 4 }}>
         {perCategory.map(({ category, items, stats }, i) => {
           const done = stats.open === 0;
@@ -241,7 +256,7 @@ export function QualityView({ checks, approvalLogs, backHref, clientCompleted, q
                   <Box sx={{ flex: 1, minWidth: 0 }}>
                     <Typography sx={{ fontSize: 12, fontWeight: 700, color: tokens.color.muted, fontVariantNumeric: 'tabular-nums' }}>{String(category.no).padStart(2, '0')}</Typography>
                     <Typography variant="h5" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: { sm: 'nowrap' }, fontSize: { xs: 14, sm: undefined } }}>{category.title}</Typography>
-                    <Typography variant="caption" sx={{ display: { xs: 'none', sm: 'inline' } }}>{category.questionCount}問中 {items.length}問を収録</Typography>
+                    <Typography variant="caption" sx={{ display: { xs: 'none', sm: 'inline' } }}>{live ? `${items.length}項目${stats.na > 0 ? `（対象外 ${stats.na}）` : ''}` : `${category.questionCount}問中 ${items.length}問を収録`}</Typography>
                   </Box>
                   <ProgressRing value={stats.completeRate} size={44} stroke={5} color={done ? tokens.color.success : tokens.color.primary} label={`${category.title} 完了率`} />
                 </Stack>

@@ -155,7 +155,7 @@ test('MAJOR: サーバーの拒否理由（build/common.ts の StageReason）の
   for (const r of ['quality-started', 'design-not-approved', 'revision-limit', 'checklist-mismatch', 'checklist-missing']) {
     assert.match(table, new RegExp(`'${r}': '[^']*[ぁ-んァ-ン一-龯][^']*'`), `${r} の日本語の文が REASONS に無い`);
   }
-  assert.match(table, /'checklist-missing': '品質チェック項目（110問）が未登録です'/);
+  assert.match(table, /'checklist-missing': '品質チェック項目が未登録です'/);
 });
 
 test('MINOR: 一括メニューは変更できないとき出さない／戻り先は routes.list／完了済みは 1970 を出さない／準備中・読み直しの理由を出す', () => {

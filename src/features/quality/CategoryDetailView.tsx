@@ -1,13 +1,14 @@
 import { Box, Button, Dialog, Drawer, FormControlLabel, IconButton, LinearProgress, Stack, Switch, Tooltip, Typography } from '@mui/material';
-import { CheckCheck, X } from 'lucide-react';
+import { CheckCheck, Ban, RotateCcw, X } from 'lucide-react';
 import { useState } from 'react';
-import type { QualityCategory, QualityCheck } from '@/types';
+import type { QualityCategory, QualityCheck, QualityItem } from '@/types';
 import { QUALITY_ITEMS } from '@/data/quality';
 import { useBreakpoints } from '@/hooks/useMediaQueries';
 import { tokens } from '@/theme/tokens';
 import { LANDSCAPE_PHONE } from '@/theme/media';
 import { CheckToggle } from './CheckToggle';
-import { computeStats, isComplete } from './qualityStats';
+import { computeStats, isComplete, type BulkGroup } from './qualityStats';
+import { ItemSpec, KindChip, NaBadge, NaReasonDialog, TimingChip } from './QualityItemParts';
 
 export function PriorityChip({ priority }: { priority: 'A' | 'B' }) {
   const isA = priority === 'A';
@@ -53,6 +54,15 @@ export interface CategoryDetailViewProps {
   onBulk: (side: 'afro', priority: 'A' | 'B') => void;
   /** アフロ側のチェックの切り替え */
   onToggleAfro: (itemId: string) => void;
+  /** 項目の表（省略は demo の 110 問。live は v1 の 161 項目を渡す） */
+  items?: QualityItem[];
+  /** 章の表（省略は demo の 12 カテゴリ。「カテゴリ N / 12」の分母に使う） */
+  categories?: QualityCategory[];
+  /** 区分ごとの一括チェック（live の v1。省略は demo の A / B）。押したら onBulkGroup(key) */
+  bulkGroups?: BulkGroup[];
+  onBulkGroup?: (key: string) => void;
+  /** 対象外の付け外し（アフロ側の担当だけ渡す。reason が null なら外す。失敗は throw）。省略すると対象外の操作を出さない */
+  onSetNa?: (itemIds: string[], reason: string | null) => Promise<void>;
 }
 
 export function CategoryDetailView(props: CategoryDetailViewProps) {
@@ -74,9 +84,11 @@ export function CategoryDetailView(props: CategoryDetailViewProps) {
   );
 }
 
-function DetailBody({ category, onClose, checks, locked, onBulk, onToggleAfro }: CategoryDetailViewProps & { category: QualityCategory }) {
+function DetailBody({ category, onClose, checks, locked, onBulk, onToggleAfro, items: allItems, categories, bulkGroups, onBulkGroup, onSetNa }: CategoryDetailViewProps & { category: QualityCategory }) {
   const [openOnly, setOpenOnly] = useState(false);
-  const items = QUALITY_ITEMS.filter((i) => i.categoryId === category.id);
+  const [naAsk, setNaAsk] = useState<null | { ids: string[]; title: string; body: string }>(null);
+  const live = !!allItems;
+  const items = (allItems ?? QUALITY_ITEMS).filter((i) => i.categoryId === category.id);
   const stats = computeStats(items, checks);
   const shown = openOnly ? items.filter((i) => !isComplete(checks[i.id])) : items;
 
@@ -86,10 +98,12 @@ function DetailBody({ category, onClose, checks, locked, onBulk, onToggleAfro }:
       <Box sx={{ p: { xs: 2, sm: 3 }, pb: 2, borderBottom: `1px solid ${tokens.color.border}`, bgcolor: tokens.color.surface }}>
         <Stack direction="row" alignItems="flex-start" spacing={1}>
           <Box sx={{ flex: 1, minWidth: 0 }}>
-            <Typography variant="overline">カテゴリ {category.no} / 12</Typography>
+            <Typography variant="overline">{live ? '章' : 'カテゴリ'} {category.no} / {categories?.length ?? 12}</Typography>
             <Typography id="qc-detail-title" variant="h3" component="h2">{category.title}</Typography>
             <Typography variant="caption">
-              資料上 {category.questionCount}問 ・ デモ収録 {items.length}問 ・ 完了 {stats.complete}/{items.length}
+              {live
+                ? `${items.length}項目 ・ 完了 ${stats.complete}/${items.length}${stats.na > 0 ? `（対象外 ${stats.na}件を含む）` : ''}`
+                : `資料上 ${category.questionCount}問 ・ デモ収録 ${items.length}問 ・ 完了 ${stats.complete}/${items.length}`}
             </Typography>
           </Box>
           <IconButton onClick={onClose} aria-label="閉じる"><X size={20} /></IconButton>
@@ -102,7 +116,19 @@ function DetailBody({ category, onClose, checks, locked, onBulk, onToggleAfro }:
           <Typography variant="caption" sx={{ display: 'block', mt: 2 }}>お客様が品質チェックを完了済みのため、変更できません</Typography>
         ) : (
         <Box sx={{ display: 'grid', gridTemplateColumns: '1fr', gap: 1, mt: 2 }}>
-          {(['afro'] as const).map((side) => (
+          {bulkGroups ? (
+            <Stack direction="row" spacing={0.75} sx={{ p: 0.75, borderRadius: '12px', bgcolor: tokens.color.bgSubtle, flexWrap: 'wrap', rowGap: 0.75 }}>
+              {bulkGroups.map((g) => (
+                <Button
+                  key={g.key} size="small" variant="outlined" onClick={() => onBulkGroup?.(g.key)} startIcon={<CheckCheck size={14} />}
+                  sx={{ flex: '1 1 0', minWidth: 96, px: 1, fontSize: 12, whiteSpace: 'nowrap' }}
+                  aria-label={`アフロ側で${g.label}区分（${g.hint}）を一括チェック`}
+                >
+                  {g.label}を一括
+                </Button>
+              ))}
+            </Stack>
+          ) : (['afro'] as const).map((side) => (
             <Stack key={side} direction="row" spacing={0.75} sx={{ p: 0.75, borderRadius: '12px', bgcolor: tokens.color.bgSubtle }}>
               {(['A', 'B'] as const).map((p) => (
                 <Button
@@ -116,6 +142,15 @@ function DetailBody({ category, onClose, checks, locked, onBulk, onToggleAfro }:
               ))}
             </Stack>
           ))}
+          {onSetNa && (
+            <Button
+              size="small" variant="text" startIcon={<Ban size={14} />} disabled={items.every((i) => !!checks[i.id]?.na)}
+              onClick={() => setNaAsk({ ids: items.filter((i) => !checks[i.id]?.na).map((i) => i.id), title: `この章（${items.filter((i) => !checks[i.id]?.na).length}項目）を対象外にしますか`, body: 'この章の確認しなくてよい項目を、同じ理由でまとめて対象外にします。理由はお客様にも表示されます。あとから 1 項目ずつ外せます。' })}
+              sx={{ justifyContent: 'flex-start' }}
+            >
+              この章をまとめて対象外にする
+            </Button>
+          )}
         </Box>
         )}
       </Box>
@@ -150,19 +185,42 @@ function DetailBody({ category, onClose, checks, locked, onBulk, onToggleAfro }:
                 }}
               >
                 <Stack direction="row" spacing={1.25} alignItems="flex-start" sx={{ mb: 1.25 }}>
-                  <PriorityChip priority={item.priority} />
-                  <Typography variant="body2" sx={{ fontWeight: 550, pt: 0.25, flex: 1, color: tokens.color.ink }}>{item.text}</Typography>
+                  {item.kind ? <KindChip kind={item.kind} /> : <PriorityChip priority={item.priority} />}
+                  <Box sx={{ flex: 1, minWidth: 0 }}>
+                    <Stack direction="row" spacing={0.75} alignItems="center" sx={{ flexWrap: 'wrap', rowGap: 0.5 }}>
+                      {live && <Typography variant="caption" sx={{ fontVariantNumeric: 'tabular-nums', color: tokens.color.muted }}>{item.id}</Typography>}
+                      <TimingChip timing={item.timing} />
+                    </Stack>
+                    <Typography variant="body2" sx={{ fontWeight: 550, pt: 0.25, color: tokens.color.ink, overflowWrap: 'anywhere' }}>{item.text}</Typography>
+                    <ItemSpec item={item} />
+                  </Box>
                 </Stack>
-                {/* スマホは2者のチェックを縦に並べ、日時と担当者を省略させない */}
-                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-                  <CheckToggle side="afro" check={check} itemText={item.text} readOnly={locked} onToggle={() => onToggleAfro(item.id)} />
-                  <CheckToggle side="client" check={check} itemText={item.text} readOnly onToggle={() => undefined} />
-                </Stack>
+                {check?.na ? (
+                  <NaBadge na={check.na} />
+                ) : (
+                  /* スマホは2者のチェックを縦に並べ、日時と担当者を省略させない */
+                  <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+                    <CheckToggle side="afro" check={check} itemText={item.text} readOnly={locked} onToggle={() => onToggleAfro(item.id)} />
+                    <CheckToggle side="client" check={check} itemText={item.text} readOnly onToggle={() => undefined} />
+                  </Stack>
+                )}
+                {onSetNa && !locked && (
+                  <Box sx={{ mt: 0.75 }}>
+                    {check?.na ? (
+                      <Button size="small" startIcon={<RotateCcw size={14} />} onClick={() => void onSetNa([item.id], null).catch(() => undefined)} aria-label={`対象外を外す: ${item.text}`}>対象外を外す</Button>
+                    ) : (
+                      <Button size="small" startIcon={<Ban size={14} />} onClick={() => setNaAsk({ ids: [item.id], title: '対象外にしますか', body: `「${item.text}」を確認しなくてよい項目にします。理由はお客様にも表示されます。` })} aria-label={`対象外にする: ${item.text}`}>対象外にする</Button>
+                    )}
+                  </Box>
+                )}
               </Box>
             );
           })}
         </Stack>
       </Box>
+      {naAsk && onSetNa && (
+        <NaReasonDialog title={naAsk.title} body={naAsk.body} onClose={() => setNaAsk(null)} onConfirm={(reason) => onSetNa(naAsk.ids, reason)} />
+      )}
     </Stack>
   );
 }

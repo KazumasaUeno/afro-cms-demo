@@ -2,12 +2,12 @@ import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { RouteLoader } from '@/components/layout/RouteLoader';
 import { AREAS } from '@/components/layout/nav';
-import { QUALITY_ITEMS } from '@/data/quality';
 import { useToast } from '@/hooks/useToast';
 import { PortalQualityView } from '@/features/portal/PortalQualityView';
 import { PREPARING } from '@/features/portal/portalSteps';
 import { SitePreviewPendingButton } from '@/features/quality/SitePreviewButton';
 import { checkQualityInputs, qualityCompleteInput, type CheckOp } from '../quality';
+import { qualityModelOf } from '../qualityV1';
 import { useLiveProjects } from '../repositories';
 import { checklistMissing, CHECKLIST_MISSING_TITLE, checksOf, completeHashOf, isStaleError, stageCall, useLiveQualityCurrent, useLiveStageDoc, CHECKLIST_VERSION } from './LiveQualityData';
 import { EmptyState, LoadError } from './shared';
@@ -42,7 +42,8 @@ function PortalQuality({ pid }: { pid: string | null }) {
   const open = status === 'requested' || status === 'completed';
   const version = q.current?.checklistVersion ?? CHECKLIST_VERSION;
   // 項目の登録簿が空のとき、demo の見本の項目を出さない（アフロ側と同じ文）
-  if (open && checklistMissing(version)) return <EmptyState title={CHECKLIST_MISSING_TITLE} body="アフロの担当者が項目を登録すると、ここで確認できます。" />;
+  const model = qualityModelOf(version);
+  if (open && (checklistMissing(version) || !model)) return <EmptyState title={CHECKLIST_MISSING_TITLE} body="アフロの担当者が項目を登録すると、ここで確認できます。" />;
 
   const guard = async (fn: () => Promise<unknown>, done?: string) => {
     if (busy) return;
@@ -85,8 +86,11 @@ function PortalQuality({ pid }: { pid: string | null }) {
       previewSlot={<SitePreviewPendingButton size="small" />}
       onGoApprovals={() => navigate('/portal/approvals')}
       onToggle={(itemId) => void guard(() => send([{ itemId, checked: !checks[itemId]?.clientAt }]))}
+      items={model?.items}
+      categories={model?.categories}
       onBulkCategory={(categoryId, title) => {
-        const ops = QUALITY_ITEMS.filter((i) => i.categoryId === categoryId && !checks[i.id]?.clientAt).map((i) => ({ itemId: i.id, checked: true }));
+        // 対象外の項目には印を付けない（済み扱いのため）
+        const ops = (model?.items ?? []).filter((i) => i.categoryId === categoryId && !checks[i.id]?.clientAt && !checks[i.id]?.na).map((i) => ({ itemId: i.id, checked: true }));
         if (ops.length === 0) return toast(`「${title}」はすべて確認済みです`, 'info');
         return void guard(() => send(ops), `「${title}」をまとめて確認しました`);
       }}

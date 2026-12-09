@@ -75,7 +75,7 @@ test('Q2-3: 制作の完了の案内は、お客様に開発者向けの手順�
   assert.match(strip(read('src/live/pages/LiveBuildPanel.tsx')), /buildLead\(afro\)/);
 });
 
-test('Q2-4: 項目の登録簿が空なら、live の品質は demo の見本（QUALITY_ITEMS）を出さず「110問が未登録」を出す', () => {
+test('Q2-4: 項目の登録簿が空なら、live の品質は demo の見本（QUALITY_ITEMS）を出さず「未登録」を出す', () => {
   assert.equal(resolveChecklist(2).ok, false); // v1 は登録済み（QUALITY_CHECKLIST_V1）。未登録の版で見本を出さないことを見る
   for (const f of ['src/live/pages/LiveQualityPage.tsx', 'src/live/pages/LivePortalQualityPage.tsx']) {
     const c = strip(read(f));
@@ -84,5 +84,5 @@ test('Q2-4: 項目の登録簿が空なら、live の品質は demo の見本（
   }
   const q = strip(read('src/live/pages/LiveQualityPage.tsx'));
   assert.ok(q.indexOf('checklistMissing(version)') < q.indexOf('<QualityView'), '見本の一覧を描く前に return');
-  assert.match(read('src/live/pages/LiveQualityData.tsx'), /品質チェック項目（110問）が未登録のため、品質チェックを開始できません/);
+  assert.match(read('src/live/pages/LiveQualityData.tsx'), /品質チェック項目が未登録のため、品質チェックを開始できません/);
 });
