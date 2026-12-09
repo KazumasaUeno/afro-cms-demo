@@ -81,7 +81,7 @@ function Reports({ reports, monthly, onConsult, renderDiagnosisDialog, notConnec
 
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: 'minmax(0,1.4fr) minmax(0,1fr)' }, gap: { xs: 2.5, md: 3 }, alignItems: 'start' }}>
           <Surface>
-            <SectionTitle title="改善レポート" sub={<AiBadge />} />
+            <SectionTitle title="改善レポート" sub={reports.length > 0 && reports.every((r) => r.basicOnly) ? undefined : <AiBadge />} />
             {reports.length === 0 ? (
               <Typography variant="body2" color="text.secondary">まだレポートはありません。公開から 4 か月後に最初のレポートが届きます。</Typography>
             ) : (
@@ -97,7 +97,7 @@ function Reports({ reports, monthly, onConsult, renderDiagnosisDialog, notConnec
                       <Typography sx={{ fontSize: 14, fontWeight: 750 }}>{r.score}</Typography>
                     </ProgressRing>
                     <Box sx={{ flex: 1, minWidth: 0 }}>
-                      <Typography variant="body2" sx={{ fontWeight: 650 }}>第{r.cycle}回 改善レポート{r === latest ? '（最新）' : ''}</Typography>
+                      <Typography variant="body2" sx={{ fontWeight: 650 }}>第{r.cycle}回 {r.basicOnly ? '基本チェックのレポート' : '改善レポート'}{r === latest ? '（最新）' : ''}</Typography>
                       <Typography variant="caption" sx={{ display: 'block' }}>{formatDate(r.at)}・改善の提案 {r.findings.length} 件</Typography>
                     </Box>
                     <ChevronRight size={18} color={tokens.color.muted} />

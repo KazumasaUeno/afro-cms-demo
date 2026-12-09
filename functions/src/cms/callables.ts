@@ -8,7 +8,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { FieldValue, getFirestore, type Firestore, type Transaction } from 'firebase-admin/firestore';
 import { getFunctions } from 'firebase-admin/functions';
-import { getStorage } from 'firebase-admin/storage';
+import { cmsBucket } from './bucket';
 import { logger } from 'firebase-functions';
 import { HttpsError, onCall, type CallableRequest } from 'firebase-functions/https';
 import { onSchedule } from 'firebase-functions/scheduler';
@@ -211,7 +211,7 @@ export const finalizeCmsAsset = onCall({ ...CMS_DEFAULT_OPTS, memory: '1GiB' as 
   // 制御文字・書式文字（RLO 等）を含む alt / page は受けない（cmsAssets に保存され画面へ出る）
   for (const f of ['alt', 'page'] as const) if (typeof d[f] === 'string' && hasControl(d[f] as string)) fail('invalid-argument', f);
   const path = stagingPath({ projectId: pid, uploadId, callerUid: caller.uid });
-  const bucket = getStorage().bucket();
+  const bucket = cmsBucket();
   const file = bucket.file(path);
   const [meta] = await file.getMetadata().catch(() => fail('not-found', 'upload'));
   const assetId = randomBytes(12).toString('hex');
@@ -251,7 +251,7 @@ export const deleteCmsAsset = onCall(CMS_DEFAULT_OPTS, (req) => wrap(async () =>
   if (!stageOk(toProject(pid, project as Rec))) fail('failed-precondition', 'not-operation');
   const used = await db.collection(`projects/${pid}/cmsPages`).where('assetIds', 'array-contains', assetId).limit(1).get();
   if (!used.empty) fail('failed-precondition', 'in-use');
-  await getStorage().bucket().deleteFiles({ prefix: `cms/${pid}/assets/${assetId}/` });
+  await cmsBucket().deleteFiles({ prefix: `cms/${pid}/assets/${assetId}/` });
   await db.doc(`projects/${pid}/cmsAssets/${assetId}`).delete();
   logger.info('cms.asset.delete', { event: 'cms.asset.delete', projectId: pid, assetId, status: 'ok' });
   return { ok: true };
@@ -280,7 +280,7 @@ export const setPublishTarget = onCall(CMS_DEFAULT_OPTS, (req) => wrap(async () 
     if (!chk.ok) fail('invalid-argument', `layout:${chk.reason}`);
     const hash = createHash('sha256').update(d.layoutHtml).digest('hex');
     const storagePath = `cms/${pid}/layout/${hash}.html`;
-    await getStorage().bucket().file(storagePath).save(Buffer.from(d.layoutHtml, 'utf8'), { contentType: 'text/html; charset=utf-8', resumable: false });
+    await cmsBucket().file(storagePath).save(Buffer.from(d.layoutHtml, 'utf8'), { contentType: 'text/html; charset=utf-8', resumable: false });
     layout = { storagePath, hash, updatedAt: new Date().toISOString(), updatedBy: caller.uid };
   }
   const now = new Date();
@@ -390,7 +390,7 @@ export async function runDeliver(db: Firestore, pid: string, jobId: string, cloc
   const projectDoc = ((await db.doc(`projects/${pid}`).get()).data() ?? {}) as Rec;
   const targetSnap = (await db.doc(`publishTargets/${pid}`).get()).data() as Rec | undefined;
   const target = targetSnap ? { mode: targetSnap.mode === 'aws' || targetSnap.mode === 'verifying' ? targetSnap.mode : 'dryrun', aws: targetSnap.aws } : undefined;
-  const bucket = io ? null : getStorage().bucket();
+  const bucket = io ? null : cmsBucket();
   const assetPath = (id: string) => `cms/${pid}/assets/${id}/main.webp`;
   const readAsset = bucket ? async (id: string) => (await bucket.file(assetPath(id)).download())[0] : io?.read ? (id: string) => io.read!(assetPath(id)) : undefined;
   let result: Rec;

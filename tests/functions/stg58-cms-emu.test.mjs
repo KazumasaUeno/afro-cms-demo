@@ -33,3 +33,11 @@ test('pageId: 削除→再作成で pageId が変わり、2 つの delete event 
   const r = await S.scenarioDeleteRecreate();
   assert.equal(r.same, false); assert.deepEqual(r.deletes, r.pages);
 });
+test('最終修正 9: 品質チェック中（draft / requested）の案件は、保存も状態の変更も not-operation で拒否され、ページ・event は 1 件も増えない', async () => {
+  for (const status of ['draft', 'requested']) {
+    const r = await S.scenarioNotOperationStage(status);
+    assert.equal(r.saved, 'failed-precondition:not-operation', status);
+    assert.equal(r.moved, 'failed-precondition:not-operation', status);
+    assert.deepEqual([r.pages, r.events, r.unchanged], [0, 0, true], status);
+  }
+});

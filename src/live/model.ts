@@ -4,7 +4,7 @@ import { isProposalV2, isProposalV3, type ProposalV2, type ProposalV3, type Stor
 import { releaseYmdOf, scheduleSummaryOf, type ScheduleStatus, type ScheduleSummary } from './schedule';
 import { sitemapSummaryOf, type SitemapStatus, type SitemapSummary } from './sitemap';
 import { designSummaryOf, type DesignStatus, type DesignSummary } from './design';
-import { stageOf } from '../shared/stage58/stage';
+import { laterStageOf } from '../shared/stage58/stage';
 import { buildSummaryOf, operationSummaryOf, qualitySummaryOf } from '../shared/stage58/summary';
 import type { BuildSummary, OperationSummary, QualitySummary } from '../shared/stage58/types';
 
@@ -176,8 +176,8 @@ const DESIGN_STAGE: Record<DesignStatus | 'none', { stage: Stage; progress: numb
 export function toProject(p: ProjectDoc): Project {
   const sched = p.schedule ?? null;
   // 制作の完了以降（build・quality・operation の要約がある）は段階 5〜8 の導出（stageOf）。無い案件は従来どおり
-  const later = p.requirements.status === 'approved' && p.design?.status === 'approved' && !!(p.build || p.quality || p.operation);
-  const s = later ? stageOf({ design: p.design, build: p.build, quality: p.quality, operation: p.operation })
+  const later = laterStageOf(p);
+  const s = later ? later
     : p.requirements.status !== 'approved' ? STAGE[p.requirements.status]
     : sched?.approvedRevision === undefined ? SCHEDULE_STAGE[sched?.status ?? 'none']
       // サイトマップの承認後（または既にデザインの要約がある＝サイトマップのやり直し中）はデザインの段階

@@ -48,3 +48,17 @@ export function qualityClientProgress(
 ): { done: number; total: number } {
   return { done: itemIds.filter((id) => !!items?.[id]?.client?.at).length, total: itemIds.length };
 }
+
+/**
+ * 案件詳細の品質チェックの進捗。項目数はサーバーの登録簿（itemIds。無ければ案件の要約 total）から取り、demo の見本の項目数（110）を使わない。
+ * 登録簿も要約も無い（0 件）ときは null（画面は件数を出さない＝「—」）
+ */
+export function liveQualityProgress(
+  itemIds: readonly string[] | null,
+  summaryTotal: number | undefined,
+  items: Readonly<Record<string, { client?: { at?: string } }>> | undefined,
+): { done: number; total: number } | null {
+  if (itemIds && itemIds.length > 0) return qualityClientProgress(items, itemIds);
+  if (typeof summaryTotal === 'number' && summaryTotal > 0) return { done: Object.values(items ?? {}).filter((m) => !!m?.client?.at).length, total: summaryTotal };
+  return null;
+}

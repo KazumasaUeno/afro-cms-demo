@@ -10,7 +10,7 @@ const PROJECT = assertDemoProject(process.env.GCLOUD_PROJECT);
 const fsHost = emulatorHostFromEnv('FIRESTORE_EMULATOR_HOST');
 const freq = createRequire(new URL('../../functions/package.json', import.meta.url));
 const { initializeApp, getApps } = freq('firebase-admin/app');
-const { getFirestore } = freq('firebase-admin/firestore');
+const { getFirestore, Timestamp } = freq('firebase-admin/firestore');
 const { handleRequestDiagnosis } = freq('./lib/diagnosis/request.js');
 const { handleDiagnosisTask } = freq('./lib/diagnosis/task.js');
 const { handleShareDiagnosis, handleCreateFollowUp } = freq('./lib/diagnosis/share.js');
@@ -130,4 +130,10 @@ test('通し: enqueue が task-already-exists でも握り潰さず warn を出�
   const out = await handleRequestDiagnosis({ auth: auth('devA'), data: { projectId: 'p1', requestId: RID } }, { ...reqDeps(), enqueue: async () => { throw dup; } });
   assert.equal(out.state, 'queued');
   assert.ok(logs.some(([l, m, f]) => l === 'warn' && m === 'diagnosis.request' && f?.status === 'enqueue_duplicate' && f?.errorCode === 'functions/task-already-exists'), JSON.stringify(logs));
+});
+
+test('最終修正 A: 品質完了だけで運用に入った実データ（acceptedAt は Timestamp・siteLaunchedAt 無し）でも依頼できる', async () => {
+  await db.doc('projects/p1').set({ memberUids: ['devA'], archived: false, siteUrl: 'https://example.invalid/', operation: { acceptedAt: Timestamp.fromMillis(Date.parse('2026-01-31T16:00:00.000Z')), reviewCount: 0, diagnosis: { count: 0 } } });
+  assert.equal((await request('devA')).state, 'queued');
+  assert.equal((await get('projects/p1/aiDrafts/diagnosis')).job.cycle, 1);
 });

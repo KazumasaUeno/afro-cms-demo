@@ -5,6 +5,7 @@ import type { ApprovalLogRow } from '@/features/portal/PublishApprovalsView';
 import { db, getStorageLazy } from '../../firebase';
 import { docToHtml, placeholderSrc, registerAssetSrc, unregisterAssetSrc } from './cmsDoc';
 import { viewSlug } from './slug';
+import { eventLabel } from '../../cmsIds';
 import { pageStatusOf, pageTypeOf } from '../../cms';
 
 export { serverSlug, viewSlug } from './slug';
@@ -205,14 +206,13 @@ export function useLiveCmsData(pid: string, opts: { versions?: boolean; reviewOn
   return { loading: metas === null || assetDocs === null, error, ...result, meta: metas ?? {}, images, assetUrl, addAsset, loadAllImages };
 }
 
-const EVENT_LABEL: Record<string, string> = { approve: '承認して公開', reject: '差し戻し', submit: '承認を依頼', publish: '公開', unpublish: '公開を取り消し', withdraw: '取り下げ', schedule: '予約公開に設定', cancelSchedule: '予約公開を取り消し', restore: '版を復元' };
 
 /** 承認の履歴（cmsEvents。追記のみ。新しい順に 8 件） */
 export function useLiveCmsEvents(pid: string): ApprovalLogRow[] {
   const [rows, setRows] = useState<ApprovalLogRow[]>([]);
   useEffect(() => onSnapshot(query(collection(db, `projects/${pid}/cmsEvents`), orderBy('at', 'desc'), limit(8)), (s) => setRows(s.docs.map((d) => {
     const e = d.data();
-    return { id: d.id, at: str(e.at), target: `CMS / ${str(e.pageTitle)}`, action: EVENT_LABEL[str(e.action)] ?? str(e.action), actor: `${str(e.actorName) || '不明'}${e.proxy === true ? '・管理者が代理' : ''}` };
+    return { id: d.id, at: str(e.at), target: `CMS / ${str(e.pageTitle)}`, action: eventLabel(str(e.action)), actor: `${str(e.actorName) || '不明'}${e.proxy === true ? '・管理者が代理' : ''}` };
   })), () => setRows([])), [pid]);
   return rows;
 }

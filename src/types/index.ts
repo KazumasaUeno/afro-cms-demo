@@ -392,6 +392,8 @@ export interface DiagnosisReport {
   findings: { title: string; detail: string; priority: 'high' | 'medium' | 'low' }[];
   /** 見本のデータか（live の実データは false） */
   isDemo: boolean;
+  /** live のみ: AI の分析が無い（基本チェックだけの診断）。true なら「AI」と表示しない。デモ・AI あり は未設定 */
+  basicOnly?: boolean;
 }
 
 /**

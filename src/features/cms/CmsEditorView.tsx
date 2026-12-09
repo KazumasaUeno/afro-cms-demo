@@ -216,9 +216,11 @@ export interface CmsEditorViewProps {
   live?: boolean;
   /** live のみ: 画面で付けた仮の id → サーバーが決めた pageId。作成の保存が通ったら、選択中・編集中のページをこの id へ付け替える */
   idAlias?: Record<string, string>;
+  /** live のみ: 未保存の変更の判定（既定は samePage。live はサーバーが持たない項目を比べない） */
+  isSamePage?: (a: CmsPage, b: CmsPage) => boolean;
 }
 
-export function CmsEditorView({ kind, dev, allPages, sitemapPaths, versionsOf, assets, back, toast, onSavePage, onSetStatus, onDeletePage, renderEditor, renderInspector, renderPreview, live, idAlias }: CmsEditorViewProps) {
+export function CmsEditorView({ kind, dev, allPages, sitemapPaths, versionsOf, assets, back, toast, onSavePage, onSetStatus, onDeletePage, renderEditor, renderInspector, renderPreview, live, idAlias, isSamePage = samePage }: CmsEditorViewProps) {
   const { isDesktop, isMobile } = useBreakpoints();
   // 開発者画面（/dev/cms。0.27.0）: 下書きの編集・作成・承認依頼まで。公開・予約公開はお客様の操作なので出さない（承認はポータルの公開承認）
   // お客様が書くお知らせは自分で公開・予約公開する。承認依頼はアフロ（開発者）からお客様への依頼だけ（2026-11-20 ユーザー決定）
@@ -281,7 +283,7 @@ export function CmsEditorView({ kind, dev, allPages, sitemapPaths, versionsOf, a
     setDraft((d) => (!d || d.id !== stored.id ? stored : { ...d, status: stored.status, updatedAt: stored.updatedAt, publishedAt: stored.publishedAt, publishedContent: stored.publishedContent, scheduledAt: stored.scheduledAt, updatedBy: stored.updatedBy }));
   }, [stored]);
 
-  const dirty = !!draft && (isNew || (!!stored && !samePage(draft, stored)));
+  const dirty = !!draft && (isNew || (!!stored && !isSamePage(draft, stored)));
   const titleErr = draft ? validateTitle(draft.title) : null;
   const slugErr = draft ? validateSlug(draft.slug, allPages, draft.id) : null;
   const parentOptions = useMemo(() => Array.from(new Set(sitemapPaths)).sort(), [sitemapPaths]);

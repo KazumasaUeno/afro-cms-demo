@@ -1,4 +1,5 @@
 // 段階 5〜8 の導出（U-0S。AC-Q03・Q10・Q17・I02）。保存しない値（stage・progress・next・pending）はここで導く。段階 release（6）は経由しない
+import { buildSummaryOf, operationSummaryOf, qualitySummaryOf } from './summary';
 import { APPROVAL_ACTIONS, type ApprovalAction, type OperationSummary, type StageInput, type StageResult } from './types';
 
 /**
@@ -32,6 +33,20 @@ export function stageOf(p: StageInput): StageResult {
   if (b?.status === 'requested') return { stage: 'build', progress: 60, next: 'お客様の制作の完了の承認を待つ', pending: 1 };
   if (b?.status === 'declared') return { stage: 'build', progress: 60, next: '制作の完了の承認を依頼する', pending: 0 };
   return { stage: 'build', progress: 52, next: 'トップデザイン 承認済み', pending: 0 };
+}
+
+/**
+ * 案件文書（生の値でも要約でもよい）→ 制作の完了以降の段階。要件・デザインが承認済みで build / quality / operation のどれかがあるときだけ stageOf（無ければ null）。
+ * build / quality / operation は壊れた値に強い要約（*SummaryOf）へ通してから使う。クライアント（src/live/model.ts）とサーバー（functions/src/cms/common.ts）が同じ判定を使う
+ */
+export function laterStageOf(p: { requirements?: unknown; design?: unknown; build?: unknown; quality?: unknown; operation?: unknown }): StageResult | null {
+  const approved = (x: unknown): boolean => (x as { status?: unknown } | null | undefined)?.status === 'approved';
+  if (!approved(p.requirements) || !approved(p.design)) return null;
+  const build = buildSummaryOf(p.build);
+  const quality = qualitySummaryOf(p.quality);
+  const operation = operationSummaryOf(p.operation);
+  if (!build && !quality && !operation) return null;
+  return stageOf({ design: p.design as StageInput['design'], build, quality, operation });
 }
 
 function id(prefix: 'build' | 'quality', revision: number, action: string): string {

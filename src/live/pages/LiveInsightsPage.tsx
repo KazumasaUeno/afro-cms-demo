@@ -1,3 +1,4 @@
+import { nextDiagnosisDueYmd } from '../../shared/diagnosis/due';
 import { Box, Button, ButtonBase, Stack, Typography } from '@mui/material';
 import { ArrowUpRight, GitBranchPlus, ScanSearch, Share2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
@@ -58,7 +59,9 @@ export default function LiveInsightsPage() {
   }, [projectId]);
 
   const latest = records?.[0];
-  const nextDue = useMemo(() => nextDueOf(latest?.at), [latest?.at]);
+  // 診断がまだ無いときは運用の起点（siteLaunchedAt ?? acceptedAt。公開の段階を飛ばす運用は acceptedAt だけ）から数える（サーバの依頼の判定と同じ関数）
+  const op = project?.operation;
+  const nextDue = useMemo(() => nextDueOf(latest?.at) ?? nextDiagnosisDueYmd(op, new Date()), [latest?.at, op]);
 
   if (listLoading) return <RouteLoader />;
   if (listError) return <LoadError what="案件" />;

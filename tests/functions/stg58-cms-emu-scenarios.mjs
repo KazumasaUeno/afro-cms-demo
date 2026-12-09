@@ -119,3 +119,17 @@ export async function scenarioDeleteRecreate() {
   const ev = await events(pid);
   return { same: a.pageId === b.pageId, deletes: ev.filter((e) => e.action === 'delete').map((e) => e.pageId).sort(), pages: [a.pageId, b.pageId].sort() };
 }
+
+/** 品質チェック中（quality が completed でない・operation が無い）の案件では、保存も状態の変更も not-operation で拒否される。何も書かない（実 Firestore） */
+export async function scenarioNotOperationStage(qualityStatus) {
+  const pid = `${PID}-${uniq()}`;
+  await db.doc(`projects/${pid}`).set({ archived: false, memberUids: ['dev1'], requirements: { status: 'approved' }, design: { status: 'approved' }, build: { status: 'approved' }, quality: { status: qualityStatus, done: 1, total: 3 } });
+  await db.doc('accounts/client1').set({ status: 'active', role: 'client', email: 'client1@example.invalid', name: 'client1', projectId: pid });
+  const code = async (fn) => { try { await fn(); return 'accepted'; } catch (e) { return `${e.code}:${e.reason}`; } };
+  const saved = await code(() => save(pid, { requestId: 'n-0', baseEditSeq: 0 }, at(0)));
+  // 状態の変更は既にあるページで確かめる（無いページは段階より先に not-found になる）。運用前に作られたページは無いので直接置く
+  await db.doc(`projects/${pid}/cmsPages/seeded`).set({ status: 'review', editSeq: 1, eventSeq: 0, title: 'About', slug: 'about', type: 'page' });
+  const moved = await code(() => runTransition(db, auth('client1'), { projectId: pid, pageId: 'seeded', action: 'publish', editSeq: 1 }, at(1)));
+  const after = (await db.doc(`projects/${pid}/cmsPages/seeded`).get()).data();
+  return { saved, moved, pages: (await db.collection(`projects/${pid}/cmsPages`).get()).size - 1, events: (await events(pid)).length, unchanged: after?.status === 'review' && after?.editSeq === 1 };
+}

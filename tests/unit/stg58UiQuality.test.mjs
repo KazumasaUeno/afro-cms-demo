@@ -106,7 +106,7 @@ test('AC-Q15: approvalSteps の出力（options あり）: ⑦ は隠さず「�
 test('AC-Q15: live の呼び出し元が options を渡している（0 件でない）', () => {
   const detail = read('src/live/pages/LiveProjectDetailPage.tsx');
   assert.match(detail, /releaseSkipped:\s*true/);
-  assert.match(detail, /qualityClientProgress\(/);
+  assert.match(detail, /liveQualityProgress\(/); // 0/110 を出さない（finalFix58 M7）。中で qualityClientProgress を使う
   assert.equal((detail.match(/approvalOptions=\{approvalOptions\}/g) ?? []).length, 2, 'ProjectDetailView と ClientStatusPanel の両方へ渡す');
   assert.match(read('src/features/projects/ProjectDetailView.tsx'), /approvalSteps\(state, \{ designAvailable, \.\.\.approvalOptions \}\)/);
   assert.match(read('src/features/projects/clientStatus.ts'), /approvalSteps\(w, options\)/);

@@ -1,4 +1,4 @@
-import { stageOf } from '../shared/stage58/stage';
+import { laterStageOf } from '../shared/stage58/stage';
 
 /** U-B 共通（純粋）。例外は HttpsError ではなく CmsError（code は HttpsError と同じ文字列）。callable 層で HttpsError へ写す */
 export type Role = 'admin' | 'developer' | 'client';
@@ -25,9 +25,7 @@ export const MAX_VERSIONS = 50;
  * 要件・デザインが承認済みで build / quality / operation の要約があるときだけ stageOf（共有。operation / improvement を返す）。それ以外は ''（運用ではない）
  */
 export function projectStageOf(p: Rec): string {
-  const approved = (x: unknown): boolean => (x as { status?: unknown } | null | undefined)?.status === 'approved';
-  const later = approved(p.requirements) && approved(p.design) && !!(p.build || p.quality || p.operation);
-  return later ? stageOf({ design: p.design, build: p.build, quality: p.quality, operation: p.operation }).stage : '';
+  return laterStageOf(p)?.stage ?? ''; // 共有（src/shared/stage58/stage.ts）。クライアントの toProject と同じ判定・同じ正規化
 }
 
 /** 運用・改善の段階で、archived でないか（OQ-03・ST-06） */

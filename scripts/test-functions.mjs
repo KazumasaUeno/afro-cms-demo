@@ -27,7 +27,7 @@ export function buildFunctions() {
 
 /**
  * エミュレータの子プロセス用の環境変数（JAVA_HOME の扱いは test-rules.mjs と同じ。GOOGLE_APPLICATION_CREDENTIALS は渡さない。関数の読み込み待ちを延ばす）。
- * 注: Functions エミュレータはこのPCの gcloud の ADC（%APPDATA%/gcloud）を検出して警告を出す。関数は Auth・Firestore しか使わず、
+ * 注: Functions エミュレータはこのPCの gcloud の ADC（%APPDATA%/gcloud）を検出して警告を出す。関数は Auth・Firestore・Storage を使い（Storage もエミュレータが無いと functions/src/cms/storageGuard.ts が止める）、
  * どちらもエミュレータでなければ起動しない（functions/src/index.ts の先頭）。プロジェクトも demo- なので本番には届かない
  */
 export function isolatedEmulatorEnv(base = process.env) {
@@ -73,7 +73,7 @@ async function main() {
   buildFunctions();
   const cli = join(dirname(createRequire(import.meta.url).resolve('firebase-tools/package.json')), 'lib', 'bin', 'firebase.js');
   const inner = `node --test --test-concurrency=1 --test-reporter=spec ${target}`;
-  const args = [cli, 'emulators:exec', '--project', EMULATOR_PROJECT_ID, '--only', 'firestore,auth,functions', inner];
+  const args = [cli, 'emulators:exec', '--project', EMULATOR_PROJECT_ID, '--only', 'firestore,auth,functions,storage', inner];
   const r = spawnSync(process.execPath, args, { cwd: root, stdio: 'inherit', env: isolatedEmulatorEnv() });
   process.exit(r.status ?? 1);
 }

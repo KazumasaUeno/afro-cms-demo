@@ -3,7 +3,7 @@
  * callable（request.ts）が TX で読んだ値を渡し、返った結果で予約と job を書く。認可は呼び出し側が accounts から作った caller に当てる
  * （クライアントの申告は使わない。assigneeUid は TX で読んだ案件の memberUids から呼び出し側が決める）。
  */
-import { addMonthsClamp } from '../shared/diagnosis/due';
+import { diagnosisCycleOf } from '../shared/diagnosis/due';
 import { AI_QUOTA_DIAGNOSIS } from '../ai/limits';
 
 export interface PlanCaller { uid: string; role: string; active?: boolean }
@@ -65,29 +65,7 @@ export function modeUsesAi(mode: unknown): boolean {
  * 起点が読めなければ null
  */
 export function currentCycle(operation: PlanProject['operation'], now: Date): number | null {
-  const originIso = operation?.siteLaunchedAt ?? operation?.acceptedAt;
-  const t = toMs(originIso);
-  if (t === null) return null;
-  const origin = ymdOf(t);
-  const today = ymdOf(now.getTime());
-  let cycle = 0;
-  for (let n = 1; n <= 600; n += 1) {
-    if (addMonthsClamp(origin, 4 * n) <= today) cycle = n;
-    else break;
-  }
-  return cycle;
-}
-
-/** ISO 文字列・Date・Timestamp（toMillis）・ミリ秒 → ミリ秒（読めなければ null） */
-function toMs(v: unknown): number | null {
-  if (typeof v === 'string') {
-    const t = Date.parse(v);
-    return Number.isNaN(t) ? null : t;
-  }
-  if (v instanceof Date) return v.getTime();
-  if (typeof v === 'number' && Number.isFinite(v)) return v;
-  const m = (v as { toMillis?: () => number } | null | undefined)?.toMillis;
-  return typeof m === 'function' ? (v as { toMillis: () => number }).toMillis() : null;
+  return diagnosisCycleOf(operation, now); // 起点は siteLaunchedAt ?? acceptedAt（公開の段階を飛ばす運用は acceptedAt だけ。クライアントの期限一覧と同じ関数）
 }
 
 const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);

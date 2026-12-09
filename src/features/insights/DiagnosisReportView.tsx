@@ -13,21 +13,25 @@ export const DISCLAIMER = [
   '詳細な分析や改善施策の実施をご希望の場合は、お気軽にお問い合わせください。',
 ];
 
+/** AI の分析が無い診断（live の基本チェックだけ）は「AI」と表示しない。demo・AI ありは従来どおり */
+export const reportKindLabel = (r: { basicOnly?: boolean }): string => (r.basicOnly ? '基本チェック' : 'AIサイト診断');
+export const disclaimerFor = (basicOnly: boolean): string[] => (basicOnly ? DISCLAIMER.slice(1) : DISCLAIMER);
+
 const PRIORITY = { high: { label: '優先度 高', tone: 'danger' }, medium: { label: '優先度 中', tone: 'warning' }, low: { label: '優先度 低', tone: 'neutral' } } as const;
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 function download(report: DiagnosisReport, siteName: string, demo: boolean) {
-  const html = `<!doctype html><html lang="ja"><meta charset="utf-8"><title>AIサイト診断レポート${demo ? '（デモデータ）' : ''}</title>
+  const html = `<!doctype html><html lang="ja"><meta charset="utf-8"><title>${report.basicOnly ? '基本チェックのレポート' : 'AIサイト診断レポート'}${demo ? '（デモデータ）' : ''}</title>
 <body style="font-family:sans-serif;max-width:760px;margin:40px auto;color:#0f172a;line-height:1.7">
 ${demo ? '<p style="background:#FEF5E3;padding:8px 12px;border-radius:8px"><b>デモデータ</b>：本ファイルはアフロCMSデモが生成したサンプルであり、実際の診断結果ではありません。</p>' : ''}
-<h1>AIサイト診断レポート 第${esc(String(report.cycle))}回</h1>
+<h1>${report.basicOnly ? '基本チェックのレポート' : 'AIサイト診断レポート'} 第${esc(String(report.cycle))}回</h1>
 <p>${esc(siteName)} ／ ${esc(formatDateTime(report.at))} ／ 全8カテゴリー${TOTAL_DIAGNOSIS_QUESTIONS}問</p>
 <h2>総合スコア：${esc(String(report.score))}</h2>
 <ul>${report.categories.map((c) => `<li>${esc(String(c.name))}：${esc(String(c.score))}</li>`).join('')}</ul>
 <h2>改善提案</h2>
 <ol>${report.findings.map((f) => `<li><b>[${PRIORITY[f.priority].label}] ${esc(f.title)}</b><br>${esc(f.detail)}</li>`).join('')}</ol>
-<hr><h3>より詳しい改善分析をご希望の場合</h3><p>${DISCLAIMER.map(esc).join('<br>')}</p>
+<hr><h3>より詳しい改善分析をご希望の場合</h3><p>${disclaimerFor(!!report.basicOnly).map(esc).join('<br>')}</p>
 </body></html>`;
   const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
   const a = document.createElement('a');
@@ -67,9 +71,9 @@ export function DiagnosisReportView({ report, siteName, dev, auto, portal, onTog
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <Stack direction="row" spacing={1} sx={{ mb: 1, flexWrap: 'wrap', gap: 1 }}>
             {demo && <StatusPill tone="warning" dot={false}>デモデータ</StatusPill>}
-            <AiBadge />
+            {!report.basicOnly && <AiBadge />}
           </Stack>
-          <Typography variant="h3">第{report.cycle}回 AIサイト診断</Typography>
+          <Typography variant="h3">第{report.cycle}回 {reportKindLabel(report)}</Typography>
           <Typography variant="caption">{formatDateTime(report.at)} ・ 全8カテゴリー{TOTAL_DIAGNOSIS_QUESTIONS}問</Typography>
         </Box>
       </Stack>
@@ -102,7 +106,7 @@ export function DiagnosisReportView({ report, siteName, dev, auto, portal, onTog
 
       <Box sx={{ p: 2, borderRadius: '14px', bgcolor: tokens.color.surfaceMuted, border: `1px dashed ${tokens.color.borderStrong}` }}>
         <Typography variant="h6" sx={{ mb: 0.5 }}>より詳しい改善分析をご希望の場合</Typography>
-        {DISCLAIMER.map((d) => <Typography key={d} variant="body2" color="text.secondary">{d}</Typography>)}
+        {disclaimerFor(!!report.basicOnly).map((d) => <Typography key={d} variant="body2" color="text.secondary">{d}</Typography>)}
       </Box>
 
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }} justifyContent="space-between">

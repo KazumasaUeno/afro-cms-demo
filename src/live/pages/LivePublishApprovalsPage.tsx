@@ -8,6 +8,7 @@ import { RouteLoader } from '@/components/layout/RouteLoader';
 import { useToast } from '@/hooks/useToast';
 import { useRepositories } from '@/repositories';
 import { CompareDialog } from '@/features/cms/CompareDialog';
+import { ConfirmDialog } from '@/features/portal/PortalApprovalParts';
 import { PreviewDialogView } from '@/features/cms/PreviewDialogView';
 import { SitePreviewView } from '@/features/cms/SitePreviewView';
 import { HEADER, PublishApprovalsView } from '@/features/portal/PublishApprovalsView';
@@ -61,6 +62,8 @@ function LiveApprovals({ doc, stage }: { doc: ProjectDoc; stage: string }) {
   const role = account.role;
   const assigned = doc.memberUids.includes(account.uid);
   const [ask, setAsk] = useState<Pending | null>(null);
+  // お客様本人の「承認して公開」は、公開は取り消しにくいので確認を挟む（管理者の代理は理由の入力が確認を兼ねる）
+  const [confirm, setConfirm] = useState<CmsPage | null>(null);
   const [busy, setBusy] = useState(false);
 
   const waiting = useMemo(() => reviewWaiting(data.pages), [data.pages]);
@@ -109,6 +112,7 @@ function LiveApprovals({ doc, stage }: { doc: ProjectDoc; stage: string }) {
     if (busy) return;
     if (!allowedCmsActions(ctxOf(page.id)).includes(action)) { toast('承認できるのはお客様です（管理者は理由つきの代理）', 'info'); return; }
     if (role === 'admin') { setAsk({ page, action, comment }); return; }
+    if (action === 'approvePublish') { setConfirm(page); return; }
     void send(page, action, comment);
   };
 
@@ -137,6 +141,18 @@ function LiveApprovals({ doc, stage }: { doc: ProjectDoc; stage: string }) {
         onReject={(p, comment) => start(p, 'reject', comment.trim())}
         renderPreview={renderPreview}
         renderCompare={(p, onClose) => <CompareDialog page={p} open onClose={onClose} />}
+      />
+      <ConfirmDialog
+        open={!!confirm}
+        title={`「${confirm?.title ?? ''}」を承認して公開しますか？`}
+        body="承認すると、このページがサイトに公開されます。承認した日時が記録されます。"
+        onClose={() => setConfirm(null)}
+        onConfirm={() => {
+          if (!confirm) return;
+          const page = confirm;
+          setConfirm(null);
+          void send(page, 'approvePublish', undefined);
+        }}
       />
       <NoteDialog
         open={!!ask}

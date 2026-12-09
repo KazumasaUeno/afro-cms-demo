@@ -12,7 +12,7 @@ if (!EMULATOR_PROJECT_ID.startsWith('demo-')) throw new Error(`EMULATOR_PROJECT_
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const cli = join(dirname(createRequire(import.meta.url).resolve('firebase-tools/package.json')), 'lib', 'bin', 'firebase.js');
 buildFunctions();
-const r = spawnSync(process.execPath, [cli, 'emulators:start', '--project', EMULATOR_PROJECT_ID, '--only', 'firestore,auth,functions'], {
+const r = spawnSync(process.execPath, [cli, 'emulators:start', '--project', EMULATOR_PROJECT_ID, '--only', 'firestore,auth,functions,storage'], {
   cwd: root, stdio: 'inherit', env: isolatedEmulatorEnv(),
 });
 process.exit(r.status ?? 1);

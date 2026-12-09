@@ -24,9 +24,9 @@ import { useLiveSession } from '../session';
 import { LoadError } from './shared';
 import { LiveBuildPanel } from './LiveBuildPanel';
 import { RELEASE_SKIPPED_TEXT } from '@/features/portal/portalSteps';
-import { QUALITY_ITEMS } from '@/data/quality';
-import { qualityClientProgress } from '../quality';
-import { useLiveQualityCurrent } from './LiveQualityData';
+import { liveQualityProgress } from '../quality';
+import { resolveChecklist } from '../../shared/quality/registry';
+import { CHECKLIST_VERSION, useLiveQualityCurrent } from './LiveQualityData';
 import { liveProjectView } from '../projectView';
 import { blankWork } from '@/store/projectWork';
 
@@ -80,8 +80,11 @@ function Detail({ p, list }: { p: Project; list: Project[] }) {
   // ⑥ 品質チェックの done/total（AC-Q15。開発者・管理者は quality/current を読める）。⑦ リリースは飛ばす（releaseSkipped）
   const qc = useLiveQualityCurrent(p.id, true);
   const approvalOptions = useMemo(
-    () => ({ releaseSkipped: true, qualityProgress: qualityClientProgress(qc.current?.items, QUALITY_ITEMS.map((i) => i.id)) }),
-    [qc.current],
+    () => {
+      const cl = resolveChecklist(qc.current?.checklistVersion ?? CHECKLIST_VERSION);
+      return { releaseSkipped: true, qualityProgress: liveQualityProgress(cl.ok ? cl.checklist.itemIds : null, doc?.quality?.total, qc.current?.items) };
+    },
+    [qc.current, doc?.quality?.total],
   );
   const state = useMemo(() => {
     const work = blankWork(p.id);

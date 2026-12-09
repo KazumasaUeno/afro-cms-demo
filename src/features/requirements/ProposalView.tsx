@@ -88,8 +88,10 @@ export function ProposalView({ variant = 'staff' }: { variant?: 'staff' | 'clien
   if (live && !req.proposal) {
     return (
       <Surface>
-        <Typography variant="h3" component="h2" sx={{ mb: 0.5 }}>提案書はまだ共有されていません</Typography>
-        <Typography variant="body2" color="text.secondary">アフロの担当者が内容をまとめています。準備ができたらここに表示されます。</Typography>
+        <Typography variant="h3" component="h2" sx={{ mb: 0.5 }}>{client ? '提案書はまだ共有されていません' : '提案書はまだ作成されていません'}</Typography>
+        <Typography variant="body2" color="text.secondary">
+          {client ? 'アフロの担当者が内容をまとめています。準備ができたらここに表示されます。' : 'ヒアリングの回答をもとに提案書を作成すると、ここに表示されます。作成するまでお客様には共有されません。'}
+        </Typography>
       </Surface>
     );
   }

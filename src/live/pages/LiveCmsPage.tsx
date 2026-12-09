@@ -13,7 +13,7 @@ import { ImagePickerDialogView } from '@/features/cms/ImagePickerDialogView';
 import { PreviewDialogView } from '@/features/cms/PreviewDialogView';
 import { SitePreviewView } from '@/features/cms/SitePreviewView';
 import { renderCmsHtml } from '../../shared/cms/doc';
-import { doneText, pageIdOfSave, rekeyOverlay, resolvePageId } from '../cmsIds';
+import { doneText, liveSamePage, mergeOverlayPages, pageIdOfSave, rekeyOverlay, resolvePageId } from '../cmsIds';
 import { allowedCmsActions, isPublicAction, newRequestId, proxyArgs } from '../cms';
 import { finalizeCmsAsset, saveCmsPage, transitionCmsPage } from '../cmsActions';
 import { getStorageLazy } from '../firebase';
@@ -22,7 +22,7 @@ import { useLiveProjects } from '../repositories';
 import { useRepositories } from '@/repositories';
 import { useLiveSession } from '../session';
 import { LoadError } from './shared';
-import { assetIdOfSrc, htmlToDoc } from './LiveCms/cmsDoc';
+import { assetIdOfSrc, docToHtml, htmlToDoc } from './LiveCms/cmsDoc';
 import { cmsErrorText, isConflict } from './LiveCms/cmsErrors';
 import { LiveRichEditor } from './LiveCms/LiveRichEditor';
 import { NoteDialog } from './LiveCms/NoteDialog';
@@ -114,11 +114,7 @@ function LiveCms({ doc, kind, stage }: { doc: ProjectDoc; kind: PageType; stage:
   // CmsEditorView は「保存 → 状態の変更」を同じ操作の中で続けて呼ぶ（CmsEditorView の setStatus・unpublish）。その続きだけを見分ける
   const savedNow = useRef(new Map<string, JustSaved>());
 
-  const pages = useMemo(() => {
-    const out = data.pages.filter((p) => !(overlay[p.id] && (data.readyEditSeq[p.id] ?? 0) <= overlay[p.id].base));
-    const mine = Object.entries(overlay).filter(([id, o]) => (data.readyEditSeq[id] ?? 0) <= o.base).map(([, o]) => o.page);
-    return [...mine, ...out];
-  }, [data.pages, data.readyEditSeq, overlay]);
+  const pages = useMemo(() => mergeOverlayPages(data.pages, overlay, data.readyEditSeq), [data.pages, data.readyEditSeq, overlay]);
   useEffect(() => {
     setOverlay((o) => {
       const keep = Object.fromEntries(Object.entries(o).filter(([id, v]) => (data.readyEditSeq[id] ?? 0) <= v.base));
@@ -282,6 +278,9 @@ function LiveCms({ doc, kind, stage }: { doc: ProjectDoc; kind: PageType; stage:
     return <PreviewDialogView live page={shown} open onClose={onClose} siteUrl={doc.siteUrl} preview={(compact) => <SitePreviewView page={shown} compact={compact} project={projectView} nav={[]} />} />;
   };
 
+  // 未保存の判定: 親ページ（サーバーが持たない）は比べない・本文は保存の形に通して比べる（保存直後に「未保存の変更」と出ない）
+  const isSamePage = (a: CmsPage, b: CmsPage) => liveSamePage(a, b, serverSlug, (h) => { try { return docToHtml(htmlToDoc(h), data.assetUrl); } catch { return h; } });
+
   if (data.error) return <LoadError what="ページ" />;
   if (data.loading) return <Box sx={{ display: 'grid', placeItems: 'center', py: 8 }} role="status" aria-label="読み込み中"><CircularProgress /></Box>;
 
@@ -289,6 +288,7 @@ function LiveCms({ doc, kind, stage }: { doc: ProjectDoc; kind: PageType; stage:
     <>
       <CmsEditorView
         live
+        isSamePage={isSamePage}
         idAlias={alias}
         kind={kind}
         dev={dev}

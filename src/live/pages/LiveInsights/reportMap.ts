@@ -33,5 +33,6 @@ export function toDemoReport(r: LiveReport): DemoReport {
     }),
     findings: (Array.isArray(ai?.findings) ? ai.findings : []).map((f) => ({ title: text(f?.title), detail: text(f?.detail), priority: prio(f?.priority) })),
     isDemo: false,
+    ...(ai ? {} : { basicOnly: true }),
   };
 }

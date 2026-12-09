@@ -38,7 +38,7 @@ export const PREPARING = 'アフロが準備中です。準備ができると承
  * designAvailable: false（live。デザインの画面がまだ無い。LIVE_SITEMAP_IMPL_PLAN P-10）のとき、トップデザインの段は承認済みでなければ
  * locked のまま（承認の依頼を待つ状態にもしない＝依頼のボタンを出さない）。段は隠さない（番号と並びを demo と同じに保つ）。既定 true（demo は不変）
  */
-export interface ApprovalStepsOptions { designAvailable?: boolean; releaseSkipped?: boolean; qualityProgress?: { done: number; total: number } }
+export interface ApprovalStepsOptions { designAvailable?: boolean; releaseSkipped?: boolean; /** null＝件数が無い（live で項目の登録簿が空）。件数を出さない。未指定は demo の項目数 */ qualityProgress?: { done: number; total: number } | null }
 
 export function approvalSteps(
   state: DemoState,
@@ -89,7 +89,7 @@ export function approvalSteps(
       status: state.design.qualityApprovedAt ? 'approved' : appr.build ? 'waiting' : 'locked',
       lockedReason: '制作の完了の承認のあとに、公開前の確認をお願いします。',
       approvedAt: state.design.qualityApprovedAt,
-      progress: qualityProgress ?? { done: clientDone, total },
+      ...(qualityProgress === null ? {} : { progress: qualityProgress ?? { done: clientDone, total } }),
     },
     {
       key: 'release', no: 7, title: '公開（リリース）', ask: '公開予定日にサイトを公開してよいかをご確認ください',
