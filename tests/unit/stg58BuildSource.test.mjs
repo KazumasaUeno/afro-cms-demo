@@ -95,3 +95,24 @@ test('functions/src/index.ts は U-A で触らない（barrel だけ）', () => 
   assert.match(idx, /export \* from '\.\/build'/);
   assert.match(idx, /export \* from '\.\/quality'/);
 });
+
+test('ST-15 ②（F1・F2）: 連鎖は prevId・chainSeq つきで、直前の記録は chainSeq の降順 1 件で引く（上限のない全件読みを毎回しない）', () => {
+  for (const f of [BUILD_T, QUALITY_T]) {
+    const code = stripComments(read(f));
+    assert.match(code, /chainLinkOf\(/, `${f} が chainLinkOf を使っていない`);
+    assert.match(code, /prevId/, `${f} に prevId が無い`);
+    assert.match(code, /chainSeq/, `${f} に chainSeq が無い`);
+  }
+  const common = stripComments(read('functions/src/build/common.ts'));
+  assert.match(common, /orderBy\(\s*'chainSeq'\s*,\s*'desc'\s*\)\s*\.limit\(\s*1\s*\)/);
+});
+
+test('F10: 承認後の URL の変更（build-u{seq}）に上限がある', () => {
+  assert.match(stripComments(read(BUILD_T)), /seq > STAGE_MAX_URL_CHANGES/);
+});
+
+test('F5: staging URL の判定は shared の isStagingUrl 1 か所（画面と callable が同じ関数）', () => {
+  assert.match(stripComments(read(BUILD_T)), /from '\.\.\/shared\/stage58\/url'/);
+  assert.match(stripComments(read('src/live/build.ts')), /from '@\/shared\/stage58\/url'/);
+  assert.doesNotMatch(stripComments(read('src/live/build.ts')), /https:/, 'src/live/build.ts に URL の判定が複製されている');
+});

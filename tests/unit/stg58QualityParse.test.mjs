@@ -96,3 +96,12 @@ test('NC-3: handleCheckQuality は未ログインを unauthenticated で拒否�
   const deps = { db: { runTransaction: () => { throw new Error('DB に触った'); }, doc: () => { throw new Error('DB に触った'); } }, now: () => 0, log: { info() {}, warn() {}, error() {} } };
   await assert.rejects(() => handleCheckQuality({ auth: null, data: { projectId: 'p1', checklistVersion: 1, ops: ops(1) } }, deps), (e) => e.code === 'unauthenticated');
 });
+
+test('F4: withdraw・complete・proxyComplete の revision 0 は invalid-argument（r1 の記録 ID に読み替えない）。submit の 0 は可', async () => {
+  const { parseTransitionQuality } = await trn();
+  assert.equal(parseTransitionQuality({ projectId: 'p1', action: 'submit', revision: 0 }).revision, 0);
+  assert.throws(() => parseTransitionQuality({ projectId: 'p1', action: 'withdraw', revision: 0, note: '理由' }), isInvalid, 'withdraw 0');
+  assert.throws(() => parseTransitionQuality({ projectId: 'p1', action: 'complete', revision: 0, editSeq: 1, checksHash: 'h' }), isInvalid, 'complete 0');
+  assert.throws(() => parseTransitionQuality({ projectId: 'p1', action: 'proxyComplete', revision: 0, editSeq: 1, checksHash: 'h', note: '理由' }), isInvalid, 'proxyComplete 0');
+  assert.equal(parseTransitionQuality({ projectId: 'p1', action: 'withdraw', revision: 1, note: '理由' }).revision, 1);
+});

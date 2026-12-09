@@ -4,7 +4,7 @@
  * - side・actorRole・proxy・status・done・acceptedAt・prevHash 等は入力に来たら invalid-argument（サーバーが決める）
  * - submit・withdraw＝admin・担当 ／ complete＝お客様本人 ／ proxyComplete＝admin（note 必須）。認可は TX で読んだ案件・accounts に当てる
  * - complete 系は TX の中で quality/current を読み直す: editSeq 不一致 → aborted（押す直前に変わった）→ 全項目が両側済みでなければ incomplete {count}
- *   → 入力の checksHash が項目から再計算した値と違えば aborted。承認記録に checksHash（ST-14）・prevHash（ST-15 ②）を入れる
+ *   → 入力の checksHash が項目から再計算した値と違えば aborted。承認記録に checksHash（ST-14）・prevHash／prevId／chainSeq（ST-15 ②）を入れる
  * - 完了と同じ TX で operation（acceptedAt・reviewCount 0・diagnosis.count 0）を作る（運用へ入る。DATA §2.3）
  * - 承認記録は tx.create だけ（追記のみ。既存なら失敗＝上書き不能）。同じ記録が同じ内容で既にあれば成功＋WARN quality.transition.duplicate
  */
@@ -12,11 +12,11 @@ import { FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { HttpsError } from 'firebase-functions/https';
 import { resolveCaller, type AuthLike } from '../ai/authz';
 import { errorCodeOf } from '../ai/log';
-import { qualityApprovalId } from '../shared/stage58/stage';
+import { operationInitOf, qualityApprovalId } from '../shared/stage58/stage';
 import { checksHash as checksHashOf, resolveChecklist as registryResolve } from '../shared/quality/registry';
 import {
   accountRef, approvalRef, assertDesignEditor, assertProjectClient, assertProxyAdmin, buildApproved, conflict, failureFields, invalid, noteOf,
-  precondition, prevHashOf, projectIdOf, projectRef, recordMatches, seqOf, strictInput, STAGE_MAX_REVISION, tokenEmail, type StageProject,
+  chainLinkOf, precondition, projectIdOf, projectRef, recordMatches, seqOf, strictInput, STAGE_MAX_REVISION, tokenEmail, type StageProject,
 } from '../build/common';
 import { currentRef, type QualityDeps } from './check';
 import { missingItems, type Items } from './core';
@@ -41,7 +41,8 @@ export function parseTransitionQuality(data: unknown): TransitionQualityInput {
   const a = action as QualityAction;
   const d = strictInput(data, KEYS[a], KEYS[a]);
   const revision = seqOf(d, 'revision');
-  if (revision > STAGE_MAX_REVISION) throw invalid({ field: 'revision', code: 'shape' });
+  // submit は「見た版」（0 から）。それ以外は今の版（1 以上）。0 を r1 の記録 ID に読み替えない
+  if (revision > STAGE_MAX_REVISION || (a !== 'submit' && revision < 1)) throw invalid({ field: 'revision', code: 'shape' });
   const out: TransitionQualityInput = { projectId: projectIdOf(d), action: a, revision };
   if (a === 'complete' || a === 'proxyComplete') {
     out.editSeq = seqOf(d, 'editSeq');
@@ -96,7 +97,7 @@ export async function handleTransitionQuality(req: { auth?: AuthLike | null; dat
       // submit は「見た版 + 1」が新しい版。それ以外は今の版
       const rev = action === 'submit' ? input.revision + 1 : input.revision;
       if (rev > STAGE_MAX_REVISION) throw precondition('revision-limit');
-      const id = qualityApprovalId(Math.max(rev, 1), recAction);
+      const id = qualityApprovalId(rev, recAction);
       const recSnap = await tx.get(approvalRef(db, projectId, id));
 
       if (recSnap.exists) {
@@ -153,10 +154,13 @@ export async function handleTransitionQuality(req: { auth?: AuthLike | null; dat
           'quality.completedVia': action === 'proxyComplete' ? 'proxy' : FieldValue.delete(),
         });
         // 納品検収と同じ TX で運用へ入る印を書く（段階の省略。DATA §2.3）
-        operation = { acceptedAt: ts, reviewCount: 0, diagnosis: { count: 0 } };
+        // acceptedAt は Timestamp で保存する（DATA §2.3）。読む側は operationSummaryOf を通す
+        const acceptedAt = ts;
+        operation = operationInitOf(acceptedAt);
       }
 
-      record.prevHash = await prevHashOf(tx, db, projectId);
+      const link = await chainLinkOf(tx, db, projectId);
+      Object.assign(record, { prevHash: link.prevHash, prevId: link.prevId, chainSeq: link.chainSeq });
       tx.create(approvalRef(db, projectId, id), record);
       tx.update(pSnap.ref, { ...fields, ...(operation ? { operation } : {}), updatedAt: ts, updatedBy: actor.uid });
       return result(to, rev);

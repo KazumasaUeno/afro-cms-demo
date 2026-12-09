@@ -23,6 +23,8 @@ export const precondition = (reason: StageReason, count?: number) =>
 
 /** 版の上限（DATA §2.1・§2.2。revision ≦ 50） */
 export const STAGE_MAX_REVISION = 50;
+/** 承認後の URL の変更（build-u{seq}）の上限。記録の数に上限を持たせる */
+export const STAGE_MAX_URL_CHANGES = 50;
 
 export interface BuildSummaryDoc {
   status?: unknown;
@@ -70,17 +72,32 @@ function stable(v: unknown): string {
   return 'null';
 }
 
+export interface ChainLink { prevHash: string | null; prevId: string | null; chainSeq: number }
+
+const linkOf = (id: string, data: Record<string, unknown>): ChainLink => ({
+  prevHash: sha256Hex(stable({ id, ...data })),
+  prevId: id,
+  chainSeq: (typeof data.chainSeq === 'number' ? data.chainSeq : 0) + 1,
+});
+
 /**
- * 同じ案件の直前の build / quality 記録の内容 hash（無ければ null）。TX の読み取りとして呼ぶ（書き込みの前）。
- * 単一フィールドの `in` だけで引き、並べ替えはメモリで行う（複合 Index を要求しない）
+ * 同じ案件の直前の build / quality 記録への連鎖（ST-15 ②）。TX の読み取りとして呼ぶ（書き込みの前）。
+ * - 記録には prevHash（直前の記録の内容 hash）・prevId（その記録の ID）・chainSeq（連鎖の通し番号。1 始まり）を入れる。
+ *   直前の記録は chainSeq の最大で決める（同じミリ秒の記録どうしでも、ID の文字列順に頼らない。TX の中で読むので番号は重複しない）
+ * - 読み取りは chainSeq の降順 1 件だけ（単一フィールドの Index。kind で絞らない: chainSeq を持つのは build / quality の記録だけ）
+ * - chainSeq を持つ記録がまだ無い案件（連鎖の番号を入れる前の記録だけ）は、kind で引いた中の at 最大を直前とする（移行用。1 回だけ）
+ * - hash は記録の全項目（ID を含む）をキー順に依存しない形で文字列化した sha256（Timestamp はミリ秒、undefined は除く）
  */
-export async function prevHashOf(tx: Transaction, db: Firestore, projectId: string): Promise<string | null> {
-  const snap = await tx.get(db.collection(`projects/${projectId}/approvals`).where('kind', 'in', ['build', 'quality']));
+export async function chainLinkOf(tx: Transaction, db: Firestore, projectId: string): Promise<ChainLink> {
+  const col = db.collection(`projects/${projectId}/approvals`);
+  const head = await tx.get(col.orderBy('chainSeq', 'desc').limit(1));
+  if (!head.empty) return linkOf(head.docs[0].id, head.docs[0].data());
+  const snap = await tx.get(col.where('kind', 'in', ['build', 'quality']));
   let best: { id: string; at: number; data: Record<string, unknown> } | null = null;
   for (const d of snap.docs) {
     const data = d.data();
     const at = millisOf(data.at);
     if (!best || at > best.at || (at === best.at && d.id > best.id)) best = { id: d.id, at, data };
   }
-  return best ? sha256Hex(stable({ id: best.id, ...best.data })) : null;
+  return best ? linkOf(best.id, best.data) : { prevHash: null, prevId: null, chainSeq: 1 };
 }

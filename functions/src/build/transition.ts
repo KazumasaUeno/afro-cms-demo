@@ -3,7 +3,7 @@
  * 入力 {projectId, action, revision?, stagingUrl?, note?} → {status, revision?, duplicate?:true}
  * - action ごとに許す入力キーが決まっている。side・actorRole・proxy・actor*・checksHash 等は入力に来たら invalid-argument（サーバーが決める）
  * - 認可は TX で読んだ案件・accounts に当てる: declare・updateUrl・submit・withdraw・reopen＝admin・担当 ／ approve＝お客様本人 ／ proxyApprove＝admin
- * - 承認記録 approvals/build-r{N}-{action}（URL の変更は build-u{seq}）は tx.create だけ（追記のみ。既存なら失敗＝上書き不能）。prevHash で連鎖
+ * - 承認記録 approvals/build-r{N}-{action}（URL の変更は build-u{seq}）は tx.create だけ（追記のみ。既存なら失敗＝上書き不能）。prevHash・prevId・chainSeq で連鎖（URL の変更は STAGE_MAX_URL_CHANGES まで）
  * - 同じ記録が同じ内容で既にあれば何も書かずに成功＋WARN build.transition.duplicate。違えば aborted: conflict
  */
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
@@ -11,9 +11,10 @@ import { HttpsError } from 'firebase-functions/https';
 import { resolveCaller, type AuthLike } from '../ai/authz';
 import { errorCodeOf } from '../ai/log';
 import { buildApprovalId } from '../shared/stage58/stage';
+import { isStagingUrl, STAGING_URL_MAX } from '../shared/stage58/url';
 import {
   accountRef, approvalRef, assertDesignEditor, assertProjectClient, assertProxyAdmin, conflict, designApproved, failureFields, invalid, noteOf,
-  precondition, prevHashOf, projectIdOf, projectRef, recordMatches, strictInput, STAGE_MAX_REVISION, tokenEmail,
+  chainLinkOf, precondition, projectIdOf, projectRef, recordMatches, strictInput, STAGE_MAX_REVISION, STAGE_MAX_URL_CHANGES, tokenEmail,
   type StageDeps, type StageProject,
 } from './common';
 
@@ -33,14 +34,10 @@ const KEYS: Readonly<Record<BuildAction, { allowed: readonly string[]; required:
 const ACTIONS = Object.keys(KEYS) as BuildAction[];
 const ALL_KEYS = ['projectId', 'action', 'revision', 'stagingUrl', 'note'];
 
-export const STAGING_URL_MAX = 2048;
-// eslint-disable-next-line no-control-regex
-const URL_BAD_CHAR = /[\u0000-\u001F\u007F\s]/;
-/** https のみ・ホスト必須・2,048 字以内・制御文字と空白なし・認証情報（@）なし。取得はしない（リンクを出すだけ）ので IP ガードは掛けない */
+export { STAGING_URL_MAX };
+/** staging URL の入力検査（判定の正は shared/stage58/url.ts の isStagingUrl。画面と同じ）。取得はしないので IP ガードは掛けない */
 export function stagingUrlOf(v: unknown): string {
-  if (typeof v !== 'string' || v.length === 0 || v.length > STAGING_URL_MAX || URL_BAD_CHAR.test(v)) throw invalid({ field: 'stagingUrl', code: 'shape' });
-  const m = /^https:\/\/([^/?#]+)/.exec(v);
-  if (!m || m[1].includes('@')) throw invalid({ field: 'stagingUrl', code: 'shape' });
+  if (!isStagingUrl(v)) throw invalid({ field: 'stagingUrl', code: 'shape' });
   return v;
 }
 
@@ -110,10 +107,11 @@ export async function handleTransitionBuild(req: { auth?: AuthLike | null; data:
           if (b.stagingUrl === url) return done('approved', bRev, true);
           const seq = (typeof b.urlSeq === 'number' ? b.urlSeq : 0) + 1;
           if (typeof bRev !== 'number') throw precondition('state');
-          const prevHash = await prevHashOf(tx, db, projectId);
+          if (seq > STAGE_MAX_URL_CHANGES) throw precondition('revision-limit');
+          const link = await chainLinkOf(tx, db, projectId);
           tx.create(approvalRef(db, projectId, `build-u${seq}`), {
             schemaVersion: 1, kind: 'build', action: 'urlChange', revision: bRev, side: 'afro', actorUid: actor.uid, actorName: actor.name,
-            actorEmail: actor.email, at: ts, actorRole: actor.role, stagingUrl: url, previousUrl: b.stagingUrl ?? null, prevHash,
+            actorEmail: actor.email, at: ts, actorRole: actor.role, stagingUrl: url, previousUrl: b.stagingUrl ?? null, prevHash: link.prevHash, prevId: link.prevId, chainSeq: link.chainSeq,
           });
           tx.update(pSnap.ref, { 'build.stagingUrl': url, 'build.urlSeq': seq, 'build.declaredAt': ts, 'build.declaredBy': actor.uid, updatedAt: ts, updatedBy: actor.uid });
           return done('approved', bRev);
@@ -162,11 +160,11 @@ export async function handleTransitionBuild(req: { auth?: AuthLike | null; data:
         if (qs === 'requested' || qs === 'completed') throw precondition('quality-started');
       }
 
-      const prevHash = await prevHashOf(tx, db, projectId);
+      const link = await chainLinkOf(tx, db, projectId);
       const side = action === 'approve' ? 'client' : 'afro';
       const record: Record<string, unknown> = {
         schemaVersion: 1, kind: 'build', action: recAction, revision: rev, side, actorUid: actor.uid, actorName: actor.name,
-        actorEmail: actor.email, at: ts, actorRole: action === 'proxyApprove' ? 'admin' : actor.role, prevHash,
+        actorEmail: actor.email, at: ts, actorRole: action === 'proxyApprove' ? 'admin' : actor.role, prevHash: link.prevHash, prevId: link.prevId, chainSeq: link.chainSeq,
       };
       if (action === 'submit' || approving) record.stagingUrl = b.stagingUrl;
       if (action === 'proxyApprove') Object.assign(record, { proxy: true });

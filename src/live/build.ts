@@ -12,13 +12,8 @@ export interface TransitionBuildInput {
   note?: string;
 }
 
-/** staging URL の形（サーバーと同じ判定: https・ホスト必須・2,048 字以内・制御文字と空白と認証情報なし）。表示用の先回り（正はサーバー） */
-export function isStagingUrl(v: unknown): v is string {
-  // eslint-disable-next-line no-control-regex
-  if (typeof v !== 'string' || v.length === 0 || v.length > 2048 || /[\u0000-\u001F\u007F\s]/.test(v)) return false;
-  const m = /^https:\/\/([^/?#]+)/.exec(v);
-  return m !== null && !m[1].includes('@');
-}
+/** staging URL の形（サーバーと同じ判定。正は src/shared/stage58/url.ts）。表示用の先回り（正はサーバー） */
+export { isStagingUrl } from '@/shared/stage58/url';
 
 /** 宣言・URL の変更 */
 export const buildUrlInput = (projectId: string, action: 'declare' | 'updateUrl', stagingUrl: string): TransitionBuildInput => ({ projectId, action, stagingUrl });

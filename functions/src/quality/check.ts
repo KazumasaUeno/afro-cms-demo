@@ -88,6 +88,8 @@ export async function handleCheckQuality(req: { auth?: AuthLike | null; data: un
       const next = applyOps(items, input.ops, { side, uid: actor.uid, name: actor.name, at });
       const editSeq = typeof cur?.editSeq === 'number' ? cur.editSeq : 0;
       const done = doneCount(next, cl.itemIds);
+      // 実際に変わった項目の数（既に付いている印を付ける・無い印を外す op は数えない）
+      const changed = [...new Set(ids)].filter((k) => JSON.stringify(next[k] ?? null) !== JSON.stringify(items[k] ?? null)).length;
       if (cur && JSON.stringify(next) === JSON.stringify(items)) return { changed: 0, editSeq, done, total: cl.itemIds.length };
       if (!cur && Object.keys(next).length === 0) return { changed: 0, editSeq, done, total: cl.itemIds.length };
 
@@ -98,7 +100,7 @@ export async function handleCheckQuality(req: { auth?: AuthLike | null; data: un
       const fields: Record<string, unknown> = { 'quality.done': done };
       if (q.status === undefined) Object.assign(fields, { 'quality.status': 'draft', 'quality.checklistVersion': cl.version, 'quality.total': cl.itemIds.length });
       tx.update(pSnap.ref, fields);
-      return { changed: input.ops.length, editSeq: editSeq + 1, done, total: cl.itemIds.length };
+      return { changed, editSeq: editSeq + 1, done, total: cl.itemIds.length };
     });
     deps.log.info('quality.check', { ...base, status: 'ok', projectId, uid: caller.uid, side, changed: out.changed, durationMs: deps.now() - started });
     return out;
