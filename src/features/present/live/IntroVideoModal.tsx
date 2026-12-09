@@ -30,7 +30,14 @@ export function IntroVideoModal({ phase, readyCount, reducedMotion, onClose }: {
     const v = ref.current;
     if (v && introVideoReplay(plays.current) && phase === 'playing') { v.currentTime = 0; void v.play().catch(() => undefined); }
   };
-  const toggleMute = () => { setMuted((m) => { if (ref.current) ref.current.muted = !m; return !m; }); };
+  const syncMuted = () => { if (ref.current) setMuted(ref.current.muted); };
+  const toggleMute = () => { if (ref.current) { ref.current.muted = !ref.current.muted; setMuted(ref.current.muted); } };
+  // 自動再生（動きを減らす設定では始めない）。音ありが止められたら（iOS 等）消音で始める。それも止められたら、操作の再生ボタンに任せる
+  const startPlay = () => {
+    const v = ref.current;
+    if (!v || phase !== 'playing' || !introVideoAutoplay(reducedMotion)) return;
+    v.play().catch(() => { v.muted = true; setMuted(true); v.play().catch(() => undefined); });
+  };
 
   return (
     <Dialog open={open} onClose={onClose} fullScreen={fullScreen} maxWidth="md" fullWidth aria-labelledby="intro-video-title" PaperProps={{ sx: { bgcolor: c.ink, color: '#fff', backgroundImage: 'none' } }}>
@@ -45,7 +52,7 @@ export function IntroVideoModal({ phase, readyCount, reducedMotion, onClose }: {
       </Stack>
       <Box sx={{ flex: fullScreen ? 1 : undefined, display: 'flex', alignItems: 'center', bgcolor: '#000', minHeight: 0 }}>
         <Box
-          component="video" ref={ref} src={SRC} poster={POSTER} controls playsInline preload="auto" autoPlay={introVideoAutoplay(reducedMotion)} onEnded={onEnded}
+          component="video" ref={ref} src={SRC} poster={POSTER} controls playsInline preload="auto" onLoadedData={startPlay} onVolumeChange={syncMuted} onEnded={onEnded}
           aria-label="アフロCMSのサービス紹介動画" sx={{ width: '100%', maxHeight: fullScreen ? '100%' : '70vh', display: 'block', bgcolor: '#000' }}
         />
       </Box>

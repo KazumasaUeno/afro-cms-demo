@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, statSync } from 'node:fs';
 import { SLIDE_KEYS, slideIndexForKey, initialSlideIndex, slidePath, liveReturnPath } from '../../src/features/present/slideLink.ts';
-import { introVideoPhase, introVideoReplay, introVideoAutoplay, introVideoReadyLabel, INTRO_VIDEO_FILE, INTRO_VIDEO_POSTER, INTRO_VIDEO_MAX_PLAYS } from '../../src/features/present/live/presentLiveModel.ts';
+import { introVideoPhase, introVideoReplay, introVideoAutoplay, introVideoReadyLabel, introVideoShouldOpen, introVideoError, INTRO_VIDEO_FILE, INTRO_VIDEO_POSTER, INTRO_VIDEO_MAX_PLAYS } from '../../src/features/present/live/presentLiveModel.ts';
 
 const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
 const page = read('src/features/present/PresentPage.tsx');
@@ -62,8 +62,23 @@ test('紹介動画: ファイルがあり 50MB 未満・配線（ヒアリング
   for (const f of [INTRO_VIDEO_FILE, INTRO_VIDEO_POSTER]) assert.ok(statSync(new URL(`../../public/${f}`, import.meta.url)).size > 1000, f);
   assert.ok(statSync(new URL(`../../public/${INTRO_VIDEO_FILE}`, import.meta.url)).size < 50 * 1024 * 1024);
   const live = read('src/features/present/live/LivePresentPage.tsx');
-  assert.ok(live.includes('setVideoOpen(true)') && live.includes('introVideoPhase('));
+  assert.ok(live.includes('introVideoPhase(') && live.includes('introVideoError('));
   assert.ok(live.includes('<IntroVideoModal'));
   assert.ok(live.includes('onSlides={back}') && live.includes('liveReturnPath(s.step)'));
   assert.ok(read('src/features/present/live/LiveSteps.tsx').includes('onClick={onSlides}'));
+});
+
+test('紹介動画: 作成前の run でだけ開く・止まり／案の失敗でも閉じる・閉じたらエラーが消えても開き直さない', () => {
+  assert.equal(introVideoShouldOpen('hearing'), true);
+  assert.equal(introVideoShouldOpen('fetched'), true);
+  for (const s of ['generating', 'ready', 'failed', undefined, null]) assert.equal(introVideoShouldOpen(s), false);
+  const e = (o) => introVideoError({ error: false, runError: false, stalled: false, failures: 0, ...o });
+  assert.equal(e({}), false);
+  for (const o of [{ error: true }, { runError: true }, { stalled: true }, { failures: 1 }]) assert.equal(e(o), true);
+  // 流れ: 開く → 止まり（error）→ 画面が閉じる（open=false）→ 止まりが消えても closed のまま
+  let open = introVideoShouldOpen('hearing');
+  assert.equal(introVideoPhase({ open, runState: 'generating', error: e({}) }), 'playing');
+  assert.equal(introVideoPhase({ open, runState: 'generating', error: e({ stalled: true }) }), 'closed');
+  open = false;
+  assert.equal(introVideoPhase({ open, runState: 'generating', error: e({}) }), 'closed');
 });

@@ -13,7 +13,7 @@ import type { PresentLivePort, PresentRunView } from './presentPort';
 import {
   LIVE_STEP_LABEL, PDF_SHOT_WAIT_MS, buildPdfInput, pendingShots, canCall, canGenerate, checkNewSiteForm, checkUrlInput, autoChooseTarget, hearingReady, imageBlob, initialLiveState,
   liveReducer, newRequestId, presentErrorFrom, progressRows, recentRuns, retryFailuresFrom, retryTargetFor, STALL_TICK_MS, stalledTarget, summarizeVariants, typedUrlFor,
-  designForSubmit, emptyDesignPick, introVideoPhase, type DesignPickForm, type NewSiteForm,
+  designForSubmit, emptyDesignPick, introVideoPhase, introVideoShouldOpen, introVideoError, type DesignPickForm, type NewSiteForm,
 } from './presentLiveModel';
 import { liveReturnPath } from '../slideLink';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
@@ -207,8 +207,9 @@ export default function LivePresentPage() {
     const d = designForSubmit(design);
     if (!port || !s.runId || !ok || d === null) return;
     const runId = s.runId;
+    const runStateAtSubmit = run?.state;
     // 1208 U4: 色も補足も無ければ design を付けない（今まで通りの送信）
-    void act(() => port.submitHearing(d ? { runId, answers: ok, design: d } : { runId, answers: ok })).then((r) => { if (r) setVideoOpen(true); });
+    void act(() => port.submitHearing(d ? { runId, answers: ok, design: d } : { runId, answers: ok })).then((r) => { if (r && introVideoShouldOpen(runStateAtSubmit)) setVideoOpen(true); });
   };
   /**
    * 作り直す（AC14・AC20）。stalled は lease 切れの段から押したとき: サーバの expireStale が先に切るので、
@@ -280,7 +281,10 @@ export default function LivePresentPage() {
 
   // ビフォーアフター以降は、スライド「④ 制作 — サイト構成」へ戻る（slideLink.ts）
   const back = () => navigate(liveReturnPath(s.step));
-  const videoPhase = introVideoPhase({ open: videoOpen, runState: run?.state, error: !!s.error || !!runError });
+  const videoError = introVideoError({ error: !!s.error, runError: !!runError, stalled: !!stalled, failures: retryFailures.length });
+  const videoPhase = introVideoPhase({ open: videoOpen, runState: run?.state, error: videoError });
+  // エラー・止まった段・案ごとの失敗が出たら、動画は閉じて「もう一度」を隠さない（一度閉じたら、エラーが消えても開き直さない）
+  useEffect(() => { if (videoError) setVideoOpen(false); }, [videoError]);
 
   return (
     <Box sx={{ position: 'fixed', inset: 0, display: 'flex', flexDirection: 'column', bgcolor: c.bg, backgroundImage: `radial-gradient(60% 50% at 100% 0%, ${c.accentSoft} 0%, transparent 70%), radial-gradient(50% 50% at 0% 100%, ${c.primarySoft} 0%, transparent 70%)` }}>

@@ -566,6 +566,7 @@ export default function PresentPage() {
   const reduced = useReducedMotion();
   // ?slide=<キー> で開くスライドを指せる（ライブ提案から戻るとき。slideLink.ts）
   const { search } = useLocation();
+  useEffect(() => { if (search) navigate('/present', { replace: true }); }, []); // eslint-disable-line react-hooks/exhaustive-deps -- 読んだら ?slide= を消す（再読込で同じ位置に戻らない）
   const [index, setIndex] = useState(() => initialSlideIndex(search));
   const [dir, setDir] = useState(1);
   const [full, setFull] = useState(false);

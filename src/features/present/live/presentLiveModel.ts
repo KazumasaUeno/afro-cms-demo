@@ -729,3 +729,13 @@ export function introVideoAutoplay(reducedMotion: boolean): boolean {
 export function introVideoReadyLabel(readyCount: number): string {
   return readyCount > 0 ? `${readyCount}案ができました` : 'できました';
 }
+
+/** ヒアリングを送った押下で開くのは、run がまだ作成前（fetched / hearing）のときだけ（もう ready・generating の run への再送では開かない） */
+export function introVideoShouldOpen(runStateAtSubmit: PresentRunState | null | undefined): boolean {
+  return runStateAtSubmit === 'hearing' || runStateAtSubmit === 'fetched';
+}
+
+/** 動画を閉じるべきエラー: 画面のエラー・run の失敗・止まった段（lease 切れ）・案ごとの失敗（どれも「もう一度」の操作を隠さない） */
+export function introVideoError(i: { error: boolean; runError: boolean; stalled: boolean; failures: number }): boolean {
+  return i.error || i.runError || i.stalled || i.failures > 0;
+}
