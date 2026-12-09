@@ -9,9 +9,11 @@
  *   全体の月 aiUsage.count と byDay は共用（AI_QUOTA.globalPerMonth）。aiUsage に新しい項目を足さない（要件定義書の経路が merge:false で 4 項目を書き戻すため）
  * - デザインの AI 文言（scope 'design'。LIVE_DESIGN_IMPL_PLAN §4 U-F2・DS-18）: 案件の枠は aiDrafts/design.quota（別枠）。利用者の日は鍵 "design:{day}:{uid}"。
  *   上限は AI_QUOTA_DESIGN。全体の月は共用。要件定義書・サイトマップの鍵は変えない
+ * - 診断（scope 'diagnosis'。LIVE_STAGES_5_8_DATA.md §2.14）: 案件の枠は回ごと（aiDrafts/diagnosis.quota {cycle, cycleCount}）で呼び出し側が持つ。利用者の日は鍵 "diagnosis:{day}:{uid}"。
+ *   全体の月は共用（aiUsage.count）に加えて専用の文書 aiDiagnosisUsage（月 50 回。diagnosis/）。既存の鍵は変えない
  */
 import { HttpsError } from 'firebase-functions/https';
-import { AI_QUOTA, AI_QUOTA_DESIGN, AI_QUOTA_SITEMAP } from './limits';
+import { AI_QUOTA, AI_QUOTA_DESIGN, AI_QUOTA_DIAGNOSIS, AI_QUOTA_SITEMAP } from './limits';
 
 const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
 
@@ -56,7 +58,7 @@ export function readUsage(data: Record<string, unknown> | undefined): UsageDoc {
 }
 
 /** 上限の名前空間。省略は要件定義書（従来どおり） */
-export type QuotaScope = 'requirements' | 'sitemap' | 'design';
+export type QuotaScope = 'requirements' | 'sitemap' | 'design' | 'diagnosis';
 
 /** switch の漏れを型で止める（scope を足したら userDayKey・scopeCaps が型エラーになる。影響分析 穴 3） */
 function assertNever(x: never): never {
@@ -72,6 +74,7 @@ export function userDayKey(day: string, uid: string, scope: QuotaScope = 'requir
     case 'requirements': return `${day}:${uid}`;
     case 'sitemap': return `sitemap:${day}:${uid}`;
     case 'design': return `design:${day}:${uid}`;
+    case 'diagnosis': return `diagnosis:${day}:${uid}`;
     default: return assertNever(scope);
   }
 }
@@ -84,6 +87,8 @@ function scopeCaps(scope: QuotaScope): ScopeCaps {
     case 'requirements': return AI_QUOTA;
     case 'sitemap': return AI_QUOTA_SITEMAP;
     case 'design': return AI_QUOTA_DESIGN;
+    // 案件の枠は回ごと（aiDrafts/diagnosis.quota {cycle, cycleCount}。diagnosis/plan.ts）なので日・月の枠は使わない（reserve を通すときだけ当たる値）
+    case 'diagnosis': return { projectPerDay: AI_QUOTA_DIAGNOSIS.perCycle, projectPerMonth: AI_QUOTA_DIAGNOSIS.perCycle, userPerDay: AI_QUOTA_DIAGNOSIS.userPerDay };
     default: return assertNever(scope);
   }
 }

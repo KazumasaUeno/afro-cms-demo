@@ -30,8 +30,8 @@ test('R-6: 空の barrel があり、functions/src/index.ts が結線する（W1
   }
 });
 
-test('R-6: barrel は空（コードを持たない。export {} とコメントだけ）', () => {
-  for (const d of ['build', 'quality', 'cms', 'diagnosis']) {
+test('R-6: 未着手の barrel（cms。W2）は空（コードを持たない。export {} とコメントだけ。build・quality・diagnosis は W1 で実装済み）', () => {
+  for (const d of ['cms']) {
     const code = read(`functions/src/${d}/index.ts`).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '').trim();
     assert.match(code, /^export \{\};?$|^$/, `${d}`);
   }

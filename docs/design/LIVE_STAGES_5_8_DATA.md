@@ -173,6 +173,7 @@ ST-16〜ST-25 は本書の範囲外の条件（R-1・U-AI・platform の証跡 C
 
 - 共通: `schemaVersion:1, kind, action, revision, side, actorUid, actorName, actorEmail, at, actorRole?`（DD §2.5 と同じ。**actor*・side・proxy・actorRole はサーバーが決める**）
 - **`checksHash`**（[DECISION] ST-14）= `sha256(canonicalJSON({projectId, revision, checklistVersion, checklistHash, items: {itemId: {afro:{uid,at}, client:{uid,at}}}}))`。キーを並べ替え・`at` は ISO 文字列。テストで「項目 ID を 1 つ入れ替えると hash が変わる」を固定（U-A）
+- **連鎖 hash の正規化**（[DECISION] lead 2026-12-09 F2）: `build/common.ts` の `stable()` を承認連鎖記録の正本とし、Timestamp は ISO 文字列へ正規化してから hash する（`checksHash` の `at` と同じ表現。単体テストで固定）
 - **`prevHash`**（[DECISION] ST-15 ②）: `build`・`quality` の approve 記録に、同じ案件の直前の `build`/`quality` 記録の内容 hash を入れて連鎖させる（最初は `null`）。callable のコードに `approvals`・`cmsEvents` への `set`/`update`/`delete` が 0 件であることを Grep テストで固定（ST-15 ①。U-A・U-B）。保持ロック付き GCS への写しは任意・継続費用＝ユーザー判断（未決）
 - Rules の `apprCreateOk` に `: k == 'build' ? false : k == 'quality' ? false` を段 0 で**明示**（既定の false と同値だが、意図を残す）
 - 画面: `approvalKindOf` に `build`・`quality`、`KIND_TARGET` 「制作の完了」「品質チェック（納品検収）」。`countsAsLastCheck` は従来どおり requirements だけ（AC-X01）。withdraw・reopen の note はお客様に見せる（DD と同じ）

@@ -1,0 +1,39 @@
+/**
+ * live の品質チェック（checkQuality・transitionQuality。LIVE_STAGES_5_8_DATA §2.2・§2.4・§3.1・§5.2）の入力を作る純関数。React・Firebase の実体を import しない。
+ * 側（afro / client）・uid・名前・権限・完了の可否の正は callable の TX。ここは送るキーを絞るだけ（X03）
+ */
+export interface CheckOp { itemId: string; checked: boolean }
+export interface CheckQualityInput { projectId: string; checklistVersion: number; ops: CheckOp[] }
+export type QualityAction = 'submit' | 'withdraw' | 'complete' | 'proxyComplete';
+export interface TransitionQualityInput {
+  projectId: string;
+  action: QualityAction;
+  revision: number;
+  editSeq?: number;
+  checksHash?: string;
+  note?: string;
+}
+
+/** 1 回に送れる件数（サーバーと同じ上限） */
+export const CHECK_OPS_MAX = 110;
+
+/** 付け外しを上限ごとに分けて送る入力にする（0 件は空配列） */
+export function checkQualityInputs(projectId: string, checklistVersion: number, ops: readonly CheckOp[]): CheckQualityInput[] {
+  const out: CheckQualityInput[] = [];
+  for (let i = 0; i < ops.length; i += CHECK_OPS_MAX) {
+    out.push({ projectId, checklistVersion, ops: ops.slice(i, i + CHECK_OPS_MAX).map((o) => ({ itemId: o.itemId, checked: o.checked })) });
+  }
+  return out;
+}
+
+/** 依頼（見ている版 revision を送る。初回は 0） */
+export const qualitySubmitInput = (projectId: string, revision: number): TransitionQualityInput => ({ projectId, action: 'submit', revision });
+/** 取り下げ（理由は必須。お客様のチェックは消えない） */
+export const qualityWithdrawInput = (projectId: string, revision: number, note: string): TransitionQualityInput => ({ projectId, action: 'withdraw', revision, note });
+/** 納品検収（お客様本人）／代理完了（admin。note 必須）。見た版の editSeq と checksHash を送る */
+export function qualityCompleteInput(projectId: string, shown: { revision: number; editSeq: number; checksHash: string }, proxyNote: string | null): TransitionQualityInput {
+  return {
+    projectId, action: proxyNote === null ? 'complete' : 'proxyComplete', revision: shown.revision, editSeq: shown.editSeq, checksHash: shown.checksHash,
+    ...(proxyNote === null ? {} : { note: proxyNote }),
+  };
+}
