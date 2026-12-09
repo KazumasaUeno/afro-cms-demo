@@ -45,7 +45,10 @@ export const buildApprovalId = (revision: number, action: string): string => id(
 /** approvals/{id}: quality-r{N}-{action} */
 export const qualityApprovalId = (revision: number, action: string): string => id('quality', revision, action);
 
-/** 品質チェック完了と同じ TX で書く operation の初期値 */
-export function operationInitOf(acceptedAtIso: string): OperationSummary {
-  return { acceptedAt: acceptedAtIso, reviewCount: 0, diagnosis: { count: 0 } };
+/**
+ * 品質チェック完了と同じ TX で書く operation の初期値。
+ * 保存するときの acceptedAt は Timestamp（DATA §2.3。callable は Timestamp を渡す）。読むときは必ず operationSummaryOf を通す（ISO 文字列にそろう）
+ */
+export function operationInitOf<T = string>(acceptedAt: T): Omit<OperationSummary, 'acceptedAt'> & { acceptedAt: T } {
+  return { acceptedAt, reviewCount: 0, diagnosis: { count: 0 } };
 }
