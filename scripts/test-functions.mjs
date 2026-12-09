@@ -61,13 +61,18 @@ export function assertNoRealSecrets(env = process.env) {
 async function main() {
   if (!EMULATOR_PROJECT_ID.startsWith('demo-')) throw new Error(`EMULATOR_PROJECT_ID=${EMULATOR_PROJECT_ID} は demo- ではありません`);
   assertNoRealSecrets();
+  // 引数があればそのテストファイルだけ（既定は全件）。シェルへ渡すので安全な文字だけ許す（ビルドの前に検査する）
+  const files = process.argv.slice(2).filter((a) => !a.startsWith('-'));
+  const norm = (f) => f.split('\\').join('/');
+  for (const f of files) if (!/^tests\/functions\/[A-Za-z0-9_.-]+\.test\.mjs$/.test(norm(f)) || !existsSync(join(root, norm(f)))) throw new Error(`テストファイルを指定してください（tests/functions/*.test.mjs）: ${f}`);
+  const target = files.length ? files.map(norm).join(' ') : 'tests/functions/*.test.mjs';
   // 共有コードの写しが正と一致すること（scripts/gen-ai-shared.mjs）
   const gen = spawnSync(process.execPath, [join(root, 'scripts', 'gen-ai-shared.mjs'), '--check'], { cwd: root, stdio: 'inherit' });
   if (gen.status !== 0) throw new Error('functions/src/ai/shared/ が古い（node scripts/gen-ai-shared.mjs）');
   await checkDesignKnowledge();
   buildFunctions();
   const cli = join(dirname(createRequire(import.meta.url).resolve('firebase-tools/package.json')), 'lib', 'bin', 'firebase.js');
-  const inner = 'node --test --test-concurrency=1 --test-reporter=spec tests/functions/*.test.mjs';
+  const inner = `node --test --test-concurrency=1 --test-reporter=spec ${target}`;
   const args = [cli, 'emulators:exec', '--project', EMULATOR_PROJECT_ID, '--only', 'firestore,auth,functions', inner];
   const r = spawnSync(process.execPath, args, { cwd: root, stdio: 'inherit', env: isolatedEmulatorEnv() });
   process.exit(r.status ?? 1);

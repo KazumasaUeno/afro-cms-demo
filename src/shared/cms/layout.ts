@@ -1,86 +1,139 @@
-// CMS のレイアウト（ST-03）。{{title}} {{description}} {{content}} {{jsonLd}} を 1 回の走査で置き換え、置換先の文脈に合わせてエスケープする。
-// 置換は要素の中身（text）と二重引用符の属性値（attr）だけ。script / style / コメント / 引用符なし・単一引用符の属性は拒否。
-// jsonLd は <script type="application/ld+json"> の中だけ
-import { escapeHtml } from './doc';
+// CMS のレイアウト（ST-03/T-08）。{{title}} {{description}} {{content}} {{jsonLd}} を 1 回の走査で置き換え、置換先の文脈に合わせてエスケープする。
+// 置換先は 4 つだけ: ①テキストノード（title/description/content）②属性値（二重引用符・属性名が content/alt/title/aria-label のときだけ。title/description のみ。http-equiv 付きの meta は不可）
+// ③title・textarea の中身（title/description のみ）④<script type="application/ld+json"> の中（jsonLd のみ）。
+// タグは引用符を見ながら HTML 仕様どおりに区切る（属性名・引用符なし・単一引用符・href/on*/srcdoc/style/src/action などは拒否）。
+// `<!`（`<!--` コメントと `<!DOCTYPE` を除く）・`<?`・`</` + 非英字・プレースホルダ直前の `<` は拒否。script/style/iframe/xmp/noembed/noframes/noscript/plaintext の中・コメントの中は不可
+import { escapeHtml, type RenderedCmsHtml } from './doc';
 
 export const LAYOUT_MAX = 200 * 1024;
-type Ctx = 'text' | 'attr' | 'ld';
-const ALLOWED: Record<Ctx, readonly string[]> = { text: ['title', 'description', 'content'], attr: ['title', 'description'], ld: ['jsonLd'] };
+type Ctx = 'text' | 'attr' | 'ld' | 'rcdata';
+const ALLOWED: Record<Ctx, readonly string[]> = { text: ['title', 'description', 'content'], attr: ['title', 'description'], ld: ['jsonLd'], rcdata: ['title', 'description'] };
+const ATTR_NAME_OK: ReadonlySet<string> = new Set(['content', 'alt', 'title', 'aria-label']);
+const RAW_TAGS: ReadonlySet<string> = new Set(['script', 'style', 'iframe', 'xmp', 'noembed', 'noframes', 'noscript', 'plaintext']);
+const RCDATA_TAGS: ReadonlySet<string> = new Set(['title', 'textarea']);
 const PH = /\{\{\s*([A-Za-z]+)\s*\}\}/g;
+const WS = /[\t\n\f\r ]/;
 
 interface Hit { start: number; end: number; name: string; ctx: Ctx }
 type Scan = { ok: true; hits: Hit[] } | { ok: false; reason: string };
+interface Attr { name: string; quote: '"' | "'" | ''; vs: number; ve: number }
+interface Tag { name: string; closing: boolean; attrs: Attr[]; end: number }
+
+/** HTML 仕様の開始タグ・終了タグの区切り（引用符を見る）。閉じていなければ null */
+function readTag(html: string, start: number): Tag | null {
+  const n = html.length;
+  let j = start + 1;
+  const closing = html[j] === '/';
+  if (closing) j++;
+  const ns = j;
+  while (j < n && !WS.test(html[j]) && html[j] !== '/' && html[j] !== '>') j++;
+  const name = html.slice(ns, j).toLowerCase();
+  const attrs: Attr[] = [];
+  for (;;) {
+    while (j < n && (WS.test(html[j]) || html[j] === '/')) j++;
+    if (j >= n) return null;
+    if (html[j] === '>') return { name, closing, attrs, end: j + 1 };
+    const as = j;
+    j++;
+    while (j < n && !WS.test(html[j]) && html[j] !== '/' && html[j] !== '>' && html[j] !== '=') j++;
+    const aname = html.slice(as, j).toLowerCase();
+    let k = j;
+    while (k < n && WS.test(html[k])) k++;
+    if (html[k] !== '=') { attrs.push({ name: aname, quote: '', vs: j, ve: j }); continue; }
+    k++;
+    while (k < n && WS.test(html[k])) k++;
+    if (k >= n) return null;
+    const q = html[k];
+    if (q === '"' || q === "'") {
+      const e = html.indexOf(q, k + 1);
+      if (e < 0) return null;
+      attrs.push({ name: aname, quote: q, vs: k + 1, ve: e });
+      j = e + 1;
+    } else {
+      let e = k;
+      while (e < n && !WS.test(html[e]) && html[e] !== '>') e++;
+      attrs.push({ name: aname, quote: '', vs: k, ve: e });
+      j = e;
+    }
+  }
+}
 
 /** 置換位置の洗い出し。文脈の外にある {{ }} は拒否 */
 function scan(html: string): Scan {
   if (html.length > LAYOUT_MAX) return { ok: false, reason: 'too-large' };
   const hits: Hit[] = [];
+  const fail = (reason: string): Scan => ({ ok: false, reason });
   const addIn = (from: number, to: number, ctx: Ctx): string | null => {
     const seg = html.slice(from, to);
     PH.lastIndex = 0;
     let m: RegExpExecArray | null;
     while ((m = PH.exec(seg))) {
       if (!ALLOWED[ctx].includes(m[1])) return `placeholder-${m[1]}-in-${ctx}`;
-      hits.push({ start: from + m.index, end: from + m.index + m[0].length, name: m[1], ctx });
+      const start = from + m.index;
+      if ((ctx === 'text' || ctx === 'rcdata') && html[start - 1] === '<') return 'placeholder-after-lt';
+      hits.push({ start, end: start + m[0].length, name: m[1], ctx });
     }
-    const rest = seg.replace(PH, '');
-    if (rest.includes('{{')) return 'broken-placeholder';
+    if (seg.replace(PH, '').includes('{{')) return 'broken-placeholder';
     return null;
   };
+  const n = html.length;
   let i = 0;
   let textFrom = 0;
-  while (i < html.length) {
+  while (i < n) {
     if (html[i] !== '<') { i++; continue; }
+    const nx = html[i + 1] ?? '';
     if (html.startsWith('<!--', i)) {
+      const head = html.slice(i + 4, i + 6);
+      if (head.startsWith('>') || head.startsWith('->')) return fail('bad-comment');
       const e = html.indexOf('-->', i + 4);
-      const end = e < 0 ? html.length : e + 3;
-      if (html.slice(i, end).includes('{{')) return { ok: false, reason: 'placeholder-in-comment' };
-      const r = addIn(textFrom, i, 'text'); if (r) return { ok: false, reason: r };
-      i = textFrom = end;
+      if (e < 0) return fail('unterminated-comment');
+      const c = html.slice(i, e + 3);
+      if (c.includes('{{')) return fail('placeholder-in-comment');
+      if (c.includes('--!>')) return fail('bad-comment');
+      const r = addIn(textFrom, i, 'text'); if (r) return fail(r);
+      i = textFrom = e + 3;
       continue;
     }
-    if (!/[A-Za-z/!?]/.test(html[i + 1] ?? '')) { i++; continue; }
-    // タグ: 引用符を見ながら終端を探す
-    const tagStart = i;
-    let j = i + 1;
-    let q: string | null = null;
-    while (j < html.length) {
-      const c = html[j];
-      if (q) { if (c === q) q = null; } else if (c === '"' || c === "'") q = c; else if (c === '>') break;
-      j++;
-    }
-    const tagEnd = Math.min(j + 1, html.length);
-    const tag = html.slice(tagStart, tagEnd);
-    const r0 = addIn(textFrom, tagStart, 'text'); if (r0) return { ok: false, reason: r0 };
-    // 二重引用符の値だけ置換先にできる。値を除いた残りに {{ があれば拒否（名前・引用符なし・単一引用符）
-    const valRe = /=\s*"([^"]*)"/g;
-    let stripped = tag;
-    let m: RegExpExecArray | null;
-    const attrRanges: [number, number][] = [];
-    while ((m = valRe.exec(tag))) {
-      const vs = tagStart + m.index + m[0].indexOf('"') + 1;
-      attrRanges.push([vs, vs + m[1].length]);
-    }
-    for (let k = attrRanges.length - 1; k >= 0; k--) stripped = stripped.slice(0, attrRanges[k][0] - tagStart) + stripped.slice(attrRanges[k][1] - tagStart);
-    if (stripped.includes('{{')) return { ok: false, reason: 'placeholder-outside-double-quoted-attr' };
-    const name = (/^<\s*([A-Za-z][A-Za-z0-9-]*)/.exec(tag)?.[1] ?? '').toLowerCase();
-    const isLd = name === 'script' && /\btype\s*=\s*"application\/ld\+json"/i.test(tag);
-    const isRaw = (name === 'script' || name === 'style') && !tag.startsWith('</');
-    if (isRaw && tag.endsWith('>')) {
-      const closeRe = new RegExp(`</${name}[\\s>]`, 'i');
-      const rel = html.slice(tagEnd).search(closeRe);
-      const bodyEnd = rel < 0 ? html.length : tagEnd + rel;
-      for (const [s, e] of attrRanges) { const r = addIn(s, e, 'attr'); if (r) return { ok: false, reason: r }; }
-      const body = html.slice(tagEnd, bodyEnd);
-      if (isLd) { const r = addIn(tagEnd, bodyEnd, 'ld'); if (r) return { ok: false, reason: r }; }
-      else if (body.includes('{{')) return { ok: false, reason: `placeholder-in-${name}` };
-      i = textFrom = bodyEnd;
+    if (nx === '!' || nx === '?') {
+      if (!/^<!doctype[\s>]/i.test(html.slice(i, i + 10))) return fail('bogus-markup');
+      const e = html.indexOf('>', i);
+      if (e < 0 || html.slice(i, e).includes('{{')) return fail('bad-doctype');
+      const r = addIn(textFrom, i, 'text'); if (r) return fail(r);
+      i = textFrom = e + 1;
       continue;
     }
-    for (const [s, e] of attrRanges) { const r = addIn(s, e, 'attr'); if (r) return { ok: false, reason: r }; }
-    i = textFrom = tagEnd;
+    if (nx === '/' ? !/[A-Za-z]/.test(html[i + 2] ?? '') : !/[A-Za-z]/.test(nx)) {
+      if (nx === '/') return fail('bad-end-tag');
+      i++;
+      continue;
+    }
+    const tag = readTag(html, i);
+    if (!tag) return fail('unterminated-tag');
+    const r0 = addIn(textFrom, i, 'text'); if (r0) return fail(r0);
+    // 二重引用符の値以外（タグ名・属性名・引用符なし・単一引用符の値）に {{ があれば拒否
+    const ranges = tag.attrs.filter((a) => a.quote === '"').map((a) => [a.vs, a.ve] as const).sort((x, y) => y[0] - x[0]);
+    let stripped = html.slice(i, tag.end);
+    for (const [s, e] of ranges) stripped = stripped.slice(0, s - i) + stripped.slice(e - i);
+    if (stripped.includes('{{')) return fail('placeholder-outside-double-quoted-attr');
+    if (tag.closing && tag.attrs.some((a) => html.slice(a.vs, a.ve).includes('{{'))) return fail('placeholder-in-end-tag');
+    const refresh = tag.name === 'meta' && tag.attrs.some((a) => a.name === 'http-equiv');
+    for (const a of tag.attrs) {
+      if (a.quote !== '"' || !html.slice(a.vs, a.ve).includes('{{')) continue;
+      if (!ATTR_NAME_OK.has(a.name) || refresh) return fail(`placeholder-in-attr-${a.name}`);
+      const r = addIn(a.vs, a.ve, 'attr'); if (r) return fail(r);
+    }
+    i = textFrom = tag.end;
+    if (tag.closing || !(RAW_TAGS.has(tag.name) || RCDATA_TAGS.has(tag.name))) continue;
+    const rel = tag.name === 'plaintext' ? -1 : html.slice(tag.end).search(new RegExp(`</${tag.name}[\\s/>]`, 'i'));
+    const bodyEnd = rel < 0 ? n : tag.end + rel;
+    const typeAttr = tag.attrs.find((a) => a.name === 'type');
+    const isLd = tag.name === 'script' && !tag.attrs.some((a) => a.name === 'src') && !!typeAttr && html.slice(typeAttr.vs, typeAttr.ve).trim().toLowerCase() === 'application/ld+json';
+    if (isLd) { const r = addIn(tag.end, bodyEnd, 'ld'); if (r) return fail(r); }
+    else if (RCDATA_TAGS.has(tag.name)) { const r = addIn(tag.end, bodyEnd, 'rcdata'); if (r) return fail(r); }
+    else if (html.slice(tag.end, bodyEnd).includes('{{')) return fail(`placeholder-in-${tag.name}`);
+    i = textFrom = bodyEnd;
   }
-  const rl = addIn(textFrom, html.length, 'text'); if (rl) return { ok: false, reason: rl };
+  const rl = addIn(textFrom, n, 'text'); if (rl) return fail(rl);
   return { ok: true, hits };
 }
 
@@ -90,7 +143,7 @@ export function checkLayout(html: string): { ok: true } | { ok: false; reason: s
   return s.ok ? { ok: true } : s;
 }
 
-export interface LayoutValues { title: string; description: string; content: string; jsonLd: unknown }
+export interface LayoutValues { title: string; description: string; content: RenderedCmsHtml; jsonLd: unknown }
 
 // 制御文字（改行を含む）・双方向制御・ゼロ幅は拒否
 const BAD_TEXT = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/;
@@ -111,7 +164,7 @@ export function renderLayout(layout: string, v: LayoutValues): string {
   let pos = 0;
   for (const h of s.hits) {
     out += layout.slice(pos, h.start);
-    out += h.name === 'jsonLd' ? jsonLdText(v.jsonLd) : h.name === 'content' ? String(v.content ?? '') : escapeHtml(h.name === 'title' ? v.title : v.description);
+    out += h.name === 'jsonLd' ? jsonLdText(v.jsonLd) : h.name === 'content' ? String(v.content) : escapeHtml(h.name === 'title' ? v.title : v.description);
     pos = h.end;
   }
   return out + layout.slice(pos);

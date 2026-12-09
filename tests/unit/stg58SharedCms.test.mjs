@@ -90,7 +90,7 @@ test('ST-03: レイアウトの検査（要素の中身・二重引用符の属�
 });
 
 test('ST-03: 1 回の走査で置き換え（本文中の {{description}} は再置換されない）・文脈に応じたエスケープ', () => {
-  const out = renderLayout(LAYOUT, { title: '</title><script>x</script>', description: '"><svg onload=x>', content: '<p>{{description}}</p>', jsonLd: { name: '</script><b>' } });
+  const out = renderLayout(LAYOUT, { title: '</title><script>x</script>', description: '"><svg onload=x>', content: renderCmsHtml({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: '{{description}}' }] }] }, { assetUrl }), jsonLd: { name: '</script><b>' } });
   assert.ok(!out.includes('</title><script>'));
   assert.ok(!out.includes('"><svg'));
   assert.match(out, /<main><p>\{\{description\}\}<\/p><\/main>/);

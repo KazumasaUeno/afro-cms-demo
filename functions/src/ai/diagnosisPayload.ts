@@ -74,7 +74,8 @@ function headingText(h: unknown): string {
 function namesOk(n: unknown): n is DiagnosisNames {
   if (!n || typeof n !== 'object') return false;
   const x = n as Partial<DiagnosisNames>;
-  return Array.isArray(x.names) && Array.isArray(x.keep) && typeof x.unreadable === 'number' && x.unreadable === 0;
+  // 既知名が 0 件は「取れていない」と同じ扱い（fail-closed。案件名・氏名が 1 件も無いことは通常無い。LIVE_DIAGNOSIS_AI §2.3）
+  return Array.isArray(x.names) && x.names.length > 0 && Array.isArray(x.keep) && typeof x.unreadable === 'number' && x.unreadable === 0;
 }
 
 export function buildDiagnosisPayload(input: { pages: readonly DiagnosisSourcePage[]; ruleResults: readonly DiagRuleResult[]; names: DiagnosisNames | undefined | null }): BuildDiagnosisPayloadResult {

@@ -20,9 +20,13 @@ export function stageOf(p: StageInput): StageResult {
     if (q && (q.status === 'draft' || q.status === 'requested')) {
       const ratio = q.total > 0 ? Math.min(1, Math.max(0, q.done / q.total)) : 0;
       const progress = 64 + Math.round(30 * ratio);
-      return q.status === 'requested'
-        ? { stage: 'quality', progress, next: 'お客様の品質チェック（納品検収）を待つ', pending: 1 }
-        : { stage: 'quality', progress, next: '品質チェックの承認を依頼する', pending: 0 };
+      // DATA §4: 依頼中で全項目済み → お客様の検収待ち（pending 1）／ 依頼中で未完 → こちらが進める（pending 0）／ 下書き → 依頼する（pending 0）
+      if (q.status === 'requested') {
+        return q.total > 0 && q.done >= q.total
+          ? { stage: 'quality', progress, next: 'お客様の品質チェックの完了（納品検収）を待つ', pending: 1 }
+          : { stage: 'quality', progress, next: `品質チェック（${q.total}問）を進める`, pending: 0 };
+      }
+      return { stage: 'quality', progress, next: '品質チェックを依頼する', pending: 0 };
     }
     return { stage: 'quality', progress: 64, next: '品質チェックを依頼する', pending: 0 };
   }

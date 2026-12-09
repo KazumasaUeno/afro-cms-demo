@@ -5,6 +5,7 @@ export interface CmsRenderOptions { assetUrl: (assetId: string) => string }
 const MAX_DEPTH = 20;
 const MAX_NODES = 5000;
 const MAX_TEXT = 100000;
+const MAX_MARKS = 8; // 1 つの text ノードに付けられるマーク数（入れ子の <strong><em>… の爆発を防ぐ）
 const ASSET_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** ノードごとの許可属性 */
@@ -53,6 +54,7 @@ export function validateCmsDoc(doc: unknown): CmsValidation {
       if (typeof n.text !== 'string' || n.text.length > MAX_TEXT) return fail(`${path}.text`, 'text');
       if (n.marks !== undefined) {
         if (!Array.isArray(n.marks)) return fail(`${path}.marks`, 'marks');
+        if (n.marks.length > MAX_MARKS) return fail(`${path}.marks`, 'marks-count');
         for (let i = 0; i < n.marks.length; i++) {
           const m = n.marks[i] as unknown;
           const mp = `${path}.marks[${i}]`;
@@ -79,6 +81,9 @@ export function validateCmsDoc(doc: unknown): CmsValidation {
   return walk(doc, '$', 1) ?? { ok: true };
 }
 
+/** renderCmsHtml が返した HTML だけ（レイアウトの {{content}} に入れてよい。ST-03）。型だけの印 */
+export type RenderedCmsHtml = string & { readonly __renderedCmsHtml: true };
+
 export function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
@@ -98,7 +103,7 @@ function renderText(n: Record<string, unknown>): string {
 }
 
 /** 検査済みの本文だけ HTML にする（不正なら throw）。本文の文字・属性は必ずエスケープ。画像 URL は assetUrl(assetId) だけで組む */
-export function renderCmsHtml(doc: unknown, opts: CmsRenderOptions): string {
+export function renderCmsHtml(doc: unknown, opts: CmsRenderOptions): RenderedCmsHtml {
   const v = validateCmsDoc(doc);
   if (!v.ok) throw new Error(`invalid cms doc: ${v.path} ${v.reason}`);
   const render = (n: Record<string, unknown>): string => {
@@ -114,5 +119,5 @@ export function renderCmsHtml(doc: unknown, opts: CmsRenderOptions): string {
     const tag = BLOCK_TAG[type];
     return `<${tag}>${inner}</${tag}>`;
   };
-  return render(doc as Record<string, unknown>);
+  return render(doc as Record<string, unknown>) as RenderedCmsHtml;
 }

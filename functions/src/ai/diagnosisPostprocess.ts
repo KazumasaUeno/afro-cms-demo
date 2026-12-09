@@ -6,9 +6,9 @@
  * - 文字列はすべて画面が**文字ノードとして**描くプレーンテキスト。制御文字・向きの制御・タグの形・`javascript:` 等は除く（ST-16/17 の二重の守り）
  * - 全体の失敗（ok:false）でも G-1 を通った後なら途中の items・findings・proposals・flags を返す（開発者向けの記録用。保存・表示はしない）
  */
-import { DIAG_AI_ITEM_IDS, DIAG_GUIDANCE_NUMBERS } from './diagnosisCatalog';
+import { DIAG_AI_ITEM_IDS, DIAG_GUIDANCE_NUMBERS, DIAG_ITEMS } from './diagnosisCatalog';
 import {
-  DIAGNOSIS_AI_LIMITS as L, validateDiagnosisOutput, type DiagEffort, type DiagPriority, type DiagVerdict, type RawDiagItem,
+  DIAGNOSIS_AI_LIMITS as L, DIAG_PAGE_KEYS, validateDiagnosisOutput, type DiagEffort, type DiagPriority, type DiagVerdict, type RawDiagItem,
 } from './diagnosisSchema';
 import { stripBareDomains } from './shared/designRedact';
 import { maskKnownNames, type NameMatcher } from './shared/nameMask';
@@ -69,10 +69,12 @@ const TAG_LIKE = /<\/?[A-Za-z!][^<>]*>/g;
 const SCHEME = /(?:java|vb)\s*script\s*:|data\s*:/gi;
 const cut = (s: string, n: number) => [...s].slice(0, n).join('');
 /**
- * G-7 で数として数えない「英字に続く数字」の識別子（h1・R-S2・p1・HTML5 等。量ではない）。
- * `x2` のような倍数の表記は識別子に含めない（数として検査する）
+ * 「英字＋数字」の語の形（h1・R-S2・p1・Top10・CVR5 など）。数として数えない（＝量ではない識別子）のは**許可リストの語だけ**（G-7/AC-I08）。
+ * 許可リスト以外（Top10・CVR5%・PV3000・LCP4・No1 など、AI が作った数字）は数として検査する
  */
-const IDENT_RE = /(?<![A-Za-z0-9])(?![xX][0-9])[A-Za-z]+(?:[-_][A-Za-z]+)*[-_]?[0-9]+(?![0-9.,])/g;
+const IDENT_RE = /(?<![A-Za-z0-9])[A-Za-z]+(?:[-_][A-Za-z]+)*[-_]?[0-9]+(?![0-9.,])/g;
+const HEADING_TAG = /^h[1-6]$/i;
+const FIXED_IDENTS: ReadonlySet<string> = new Set([...DIAG_ITEMS.map((i) => i.id), 'R-C2', ...DIAG_PAGE_KEYS]);
 
 /** 表示する文の消毒（ST-16）。画面は文字ノードで描く。ここは二重の守り */
 export function sanitizeDiagText(s: unknown, opts: { multiline?: boolean } = {}): string {
@@ -88,7 +90,8 @@ export function sanitizeDiagText(s: unknown, opts: { multiline?: boolean } = {})
 }
 
 /** G-4: 連絡先・裸のドメインが出力にあるか（stripBareDomains は NFKC するので比べる側も NFKC） */
-const hasContactOrDomain = (s: string) => stripBareDomains(redactText(s)) !== s.normalize('NFKC');
+const hasContactOrDomain1 = (s: string) => stripBareDomains(redactText(s)) !== s.normalize('NFKC');
+const hasContactOrDomain = (s: string) => hasContactOrDomain1(s) || hasContactOrDomain1(s.replace(/\s+/g, ''));
 /** G-4 の置き換え（summary・note は捨てずに置き換える） */
 const scrub = (s: string) => stripBareDomains(redactText(s));
 
@@ -137,7 +140,8 @@ export function postprocessDiagnosis(rawInput: unknown, ctx: DiagnosisContext): 
     for (const n of numbersIn(String(r.display ?? ''))) allowedNumbers.add(n);
     if (typeof r.value === 'number' || typeof r.value === 'string') for (const n of numbersIn(String(r.value))) allowedNumbers.add(n);
   }
-  const numbersOk = (s: string) => numbersIn(s.replace(IDENT_RE, ' ')).every((n) => allowedNumbers.has(n));
+  const identOk = new Set<string>([...FIXED_IDENTS, ...ctx.pages.map((p) => p.pageKey)]);
+  const numbersOk = (s: string) => numbersIn(s.replace(IDENT_RE, (t) => (HEADING_TAG.test(t) || identOk.has(t) ? ' ' : t))).every((n) => allowedNumbers.has(n));
 
   // 消毒・G-3 字数・G-5 引用の照合
   let judged = 0;
@@ -157,6 +161,10 @@ export function postprocessDiagnosis(rawInput: unknown, ctx: DiagnosisContext): 
     for (const e of candidates) {
       const quote = cut(sanitizeDiagText(e.quote), L.quote);
       const q = normQuote(quote);
+      if (hasContactOrDomain(quote)) {
+        flags.redactedDropped += 1;
+        continue;
+      }
       const corpus = pageCorpus.get(e.pageKey);
       if (corpus !== undefined && [...q].length >= L.quoteMin && corpus.includes(q)) evidence.push({ pageKey: e.pageKey, quote: mask(quote) });
       else flags.unverifiedEvidence += 1;

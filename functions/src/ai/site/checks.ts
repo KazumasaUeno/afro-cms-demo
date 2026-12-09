@@ -6,6 +6,7 @@
  */
 import { SITE_CHECK_THRESHOLDS, SITE_LIMITS } from '../limits';
 import { AI_SITE_CHECK_KEYS, type SiteCheck, type SiteCheckItem } from '../shared/aiDraft';
+import { robotsPatternMatches } from './robotsPattern';
 import { extractHtml, type Extracted } from './extract';
 import { fetchFollow, SiteFetchError, type FetchDeps } from './fetch';
 import { SiteAddressError } from './lookup';
@@ -52,13 +53,6 @@ export function robotsDisallowsRoot(body: string, ua: string = SITE_LIMITS.userA
   return false;
 }
 
-/** robots.txt のパターン（`*` は任意の文字列・末尾 `$` は終端）→ 正規表現 */
-function robotsPatternRe(pattern: string): RegExp {
-  const anchored = pattern.endsWith('$');
-  const body = (anchored ? pattern.slice(0, -1) : pattern).split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*');
-  return new RegExp(`^${body}${anchored ? '$' : ''}`);
-}
-
 /**
  * robots.txt がそのパスを禁じているか（診断の下層ページ。LIVE_DIAGNOSIS_AI.md §2.1。既存の robotsDisallowsRoot は変えない）。
  * `*` と自分の UA のグループの Allow / Disallow のうち、最も長く一致する規則に従う（同じ長さは Allow が勝つ）。空の Disallow は無視
@@ -85,7 +79,7 @@ export function robotsDisallowsPath(body: string, path: string, ua: string = SIT
     }
     inAgents = false;
     if (!applies || (key !== 'disallow' && key !== 'allow') || !val) continue;
-    if (!robotsPatternRe(val).test(target)) continue;
+    if (!robotsPatternMatches(val, target)) continue;
     const allow = key === 'allow';
     if (!best || val.length > best.len || (val.length === best.len && allow)) best = { len: val.length, allow };
   }
