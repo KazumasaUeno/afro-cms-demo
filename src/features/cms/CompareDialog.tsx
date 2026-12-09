@@ -8,7 +8,7 @@ import { formatDateTime } from '@/services/time';
 import { StatusPill } from '@/components/ui';
 import { diffBlocks } from './cmsUtils';
 import { sanitizeHtml } from './sanitize';
-import { proseSx } from './SitePreview';
+import { proseSx } from './SitePreviewView';
 
 function Pane({ label, sub, html, tone, empty = 'まだ公開されていません（新規ページ）' }: { label: string; sub: string; html: string; tone: 'before' | 'after'; empty?: string }) {
   return (
