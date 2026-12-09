@@ -896,6 +896,53 @@ export function presentAfterPackKey(index: PresentVariantIndex, persona: Present
   return `v3-${PRESENT_PERSONA_PACK[persona]}`;
 }
 
+/**
+ * 1209 U7: 各パックが表す印象（d1 のチップ）。案1・案2 の飾りを回答で選ぶときの点数に使う。
+ * [DECISION ai-engineer 1209 SAFE ASSUMPTION] v1＝上品・信頼 ／ v3-natural＝信頼・上品・あたたかい（静かで明るい）／ v3-storybook＝あたたかい・親しみ ／
+ * v2＝親しみ・明るい・あたたかい（ポップ）／ v3-dynamic＝明るい・先進的。product-manager が直してよい
+ */
+export const PRESENT_AFTER_PACK_IMPRESSIONS: Readonly<Record<PresentAfterPackKey, readonly string[]>> = Object.freeze({
+  v1: Object.freeze(['trust', 'elegant']),
+  'v3-natural': Object.freeze(['trust', 'elegant', 'warm']),
+  'v3-storybook': Object.freeze(['warm', 'friendly']),
+  v2: Object.freeze(['friendly', 'bright', 'warm']),
+  'v3-dynamic': Object.freeze(['bright', 'modern']),
+});
+/** 飾りの強さの順（控えめ → 強い）。案1 の同点の順 */
+export const PRESENT_AFTER_PACK_INTENSITY: readonly PresentAfterPackKey[] = Object.freeze(['v1', 'v3-natural', 'v3-storybook', 'v2', 'v3-dynamic'] as const);
+/**
+ * 案2（暗い地）に使ってよいパック＝section・カードの地を塗らないものだけ（v3-* は section・カードを塗る。守りが pageIsDark だけになり、
+ * 色が読めないと暗い地に明るい面を塗って文字が読めなくなる＝0.61.0 S3-v3 と同じ型。1209 U7 review Major）
+ */
+export const PRESENT_AFTER_NON_PAINTING_PACKS: readonly PresentAfterPackKey[] = Object.freeze(['v1', 'v2'] as const);
+/** 上品・信頼を選んだら、案1・案2 は静かなパック（v1・v3-natural）だけ（ポップ・絵本・ダイナミックを出さない＝印象と食い違わない） */
+const PRESENT_CALM_IMPRESSIONS: readonly string[] = ['trust', 'elegant'];
+const PRESENT_CALM_PACKS: readonly PresentAfterPackKey[] = ['v1', 'v3-natural'];
+
+/**
+ * 1209 U7: 回答の d1 のチップ → 案1・案2 の飾りのパック（純粋関数・決定的）。d1 が無い・知らないチップだけなら null（呼ぶ側は presentAfterPackKey＝従来どおり）。
+ * - 案2: 塗らないパック（v1・v2）だけ。上品・信頼を選んだら v1、それ以外は v2（従来の案2）
+ * - 案1（明るい地）: 静かなパック（上品・信頼のとき）または全パックから、案2 と案3 のパックを除いて、選んだチップに合う数の多い順（同点は控えめな順）。
+ *   案3 を除くと候補が無いときだけ案3 と同じパック（上品・信頼だけで案3 が natural のとき）
+ */
+export function presentAnswerAfterPackKeys(answers: PresentAnswers | null | undefined): { v1: PresentAfterPackKey; v2: PresentAfterPackKey } | null {
+  const persona = presentAnswerPersona(answers);
+  if (persona === null) return null;
+  const raw: unknown = answers?.['d1-impression']?.choices;
+  const chips = (Array.isArray(raw) ? raw : []).filter(
+    (c): c is string => typeof c === 'string' && Object.prototype.hasOwnProperty.call(PRESENT_IMPRESSION_PERSONA, c),
+  );
+  const k3 = presentAfterPackKey(2, persona);
+  const calm = chips.some((c) => PRESENT_CALM_IMPRESSIONS.includes(c));
+  const v2: PresentAfterPackKey = calm ? 'v1' : 'v2';
+  const allowed = PRESENT_AFTER_PACK_INTENSITY.filter((k) => k !== v2 && (!calm || PRESENT_CALM_PACKS.includes(k)));
+  const rank = (k: PresentAfterPackKey) => PRESENT_AFTER_PACK_INTENSITY.indexOf(k);
+  const score = (k: PresentAfterPackKey) => PRESENT_AFTER_PACK_IMPRESSIONS[k].filter((t) => chips.includes(t)).length;
+  const order = (ks: PresentAfterPackKey[]) => ks.sort((a, b) => score(b) - score(a) || rank(a) - rank(b));
+  const v1 = order(allowed.filter((k) => k !== k3))[0] ?? order(allowed)[0];
+  return { v1, v2 };
+}
+
 /** マスコット = 使えるイラストのうち面積最大、飾り = 2 番目（同面積は id の小さい方）。photoPicker と飾りの両方が使う */
 export function presentMascotPick(images: readonly PresentBeforeImage[] | null | undefined): { mascotId: number | null; decoId: number | null } {
   const usable = presentUsableImageIds(images);

@@ -24,6 +24,7 @@ import {
   isPresentTaskPayload,
   presentRunKind,
   resolvePresentPersona,
+  presentAnswerAfterPackKeys,
   validateAnswers,
   presentAnalyzeTaskKey,
   presentBlobPath,
@@ -579,12 +580,16 @@ export const AFTER_WOW_PACKS = true;
 /**
  * buildAfterHtml の opts。wow のときだけ pack（案3 の性格は毎回 resolvePresentPersona。保存しない）。
  * 1208: answers（answersForDesign の値）があれば d1 のチップの性格を先に使う（Stitch の Mood 行・ART と同じ関数）
+ * 1209 U7: 案1・案2 のパックも answers の d1 のチップから選ぶ（presentAnswerAfterPackKeys。上品・信頼ならポップを出さない）
  */
 export function presentAfterBuildOptions(
   index: PresentVariantIndex, brief: PresentBrief | null, wow: boolean = AFTER_WOW_PACKS, compileCss?: CompileCss, answers: PresentAnswers | null = null,
 ): AfterBuildOptions {
   const persona = resolvePresentPersona(brief, answers);
-  const opts: AfterBuildOptions = wow ? { pack: { index, persona } } : { motion: presentMotionLevel(index) };
+  // 1209 U7: 案1・案2 の飾りも d1 のチップから（回答が無い・d1 が読めない → key を付けない＝従来と同じ opts）
+  const keys = wow && index !== 2 ? presentAnswerAfterPackKeys(answers) : null;
+  const pack = keys ? { index, persona, key: index === 0 ? keys.v1 : keys.v2 } : { index, persona };
+  const opts: AfterBuildOptions = wow ? { pack } : { motion: presentMotionLevel(index) };
   return compileCss ? { ...opts, compileCss } : opts;
 }
 

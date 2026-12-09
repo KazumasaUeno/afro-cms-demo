@@ -13,10 +13,10 @@ const { initializeApp, getApps } = freq('firebase-admin/app');
 const { getFirestore } = freq('firebase-admin/firestore');
 const { handleStartPresentRun, handleSubmitPresentHearing, handleRetryPresentStage } = freq('./lib/present/request.js');
 const { handleDeletePresentRun } = freq('./lib/present/delete.js');
-const { handlePresentTask, mockPricing } = freq('./lib/present/task.js');
+const { handlePresentTask, mockPricing, answersForDesign } = freq('./lib/present/task.js');
 const { createMockClaude, createMockSiteFetcher, createMockStitch } = freq('./lib/present/mock.js');
 const { createFirestoreLedger } = freq('./lib/present/cost.js');
-const { presentMonthKey, presentHourKey, PRESENT_LEASE_MS, PRESENT_CAPS } = freq('./lib/ai/shared/presentContract.js');
+const { presentMonthKey, presentHourKey, PRESENT_LEASE_MS, PRESENT_CAPS, presentAnswerAfterPackKeys } = freq('./lib/ai/shared/presentContract.js');
 const { parsePresentConfig, presentWorkerSecretNames } = freq('./lib/present/flags.js');
 
 if (!getApps().length) initializeApp({ projectId: PROJECT });
@@ -434,7 +434,12 @@ test('0.59.0 AC-11: run.siteStyle（検査済み）と redact 済みの見出し
     // 古い run の案2 は今日の色の行（brandColor）
     if (want === null) assert.ok(buildStitchPrompt(inputs.find((i) => i.index === 1)).includes('Primary brand color: #1E88E5.'), label);
     // 0.60.0 A2: AFTER_WOW_PACKS のときはパックの CSS が 0.59.0 の動きの層の代わり（pack 無しの出力は present-after-flow の T-A-9）
-    for (const v of vs) assert.ok(v.afterHtml.includes(`<body class="pw-root pw-v${v.index + 1} `) && !v.afterHtml.includes('pmotion-'), `${label}: 案${v.index + 1} は pw-root pw-v${v.index + 1}`);
+    // 1209 U7: 案1・案2 のパックは回答の d1 から（pw-vN の N はパックの鍵の番号。案3 は性格のパック＝pw-v3）
+    const keys = presentAnswerAfterPackKeys(answersForDesign(await run(s.runId)));
+    for (const v of vs) {
+      const want = v.index === 2 ? 'pw-v3' : `pw-${(keys ? keys[`v${v.index + 1}`] : `v${v.index + 1}`).slice(0, 2)}`;
+      assert.ok(v.afterHtml.includes(`<body class="pw-root ${want} `) && !v.afterHtml.includes('pmotion-'), `${label}: 案${v.index + 1} は pw-root ${want}`);
+    }
     assert.ok(!JSON.stringify(w.logs).includes('#2A7F62'), 'ログに色を出さない');
   }
 });
