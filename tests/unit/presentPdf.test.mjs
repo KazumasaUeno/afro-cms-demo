@@ -393,7 +393,8 @@ test('U3 会社ロゴ: 1 ページ目の左上（contentY より上）・縦横�
 test('U3 会社ロゴ: デモ /present とライブ提案の見出しの左端に置く（alt・白い板）。生成サイトと管理枠には置かない', () => {
   for (const f of ['src/features/present/PresentPage.tsx', 'src/features/present/live/LivePresentPage.tsx']) {
     const s = read(f);
-    assert.ok(s.indexOf('<BrandLogoPlate />') > 0 && s.indexOf('<BrandLogoPlate />') < s.indexOf('<LogoMark size={28} />'), `${f}: LogoMark より左`);
+    assert.ok(s.indexOf('<BrandLogoPlate />') > 0, `${f}: 会社ロゴを置く`);
+    assert.ok(!s.includes('<LogoMark size={28} />'), `${f}: 見出しに旧マークを重ねない（ロゴと重複）`);
   }
   const plate = read('src/components/layout/BrandLogoPlate.tsx');
   assert.match(plate, /alt="Afrofair Internet"/);

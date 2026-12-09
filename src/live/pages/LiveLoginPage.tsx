@@ -2,7 +2,7 @@ import { Alert, Box, Button, Stack, TextField, Typography } from '@mui/material'
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { Navigate, useSearchParams } from 'react-router-dom';
 import { Surface } from '@/components/ui';
-import { LogoMark } from '@/components/layout/Logo';
+import { BrandLogoPlate } from '@/components/layout/BrandLogoPlate';
 import { RouteLoader } from '@/components/layout/RouteLoader';
 import { EMAIL_RE } from '@/data/users';
 import { useToast } from '@/hooks/useToast';
@@ -28,8 +28,8 @@ function Frame({ title, children }: { title: string; children: ReactNode }) {
   return (
     <Box sx={{ minHeight: '100dvh', display: 'grid', placeItems: 'center', px: 2, py: 4, bgcolor: tokens.color.bg }}>
       <Surface padding={{ xs: 2.5, sm: 4 }} sx={{ width: '100%', maxWidth: 420 }}>
-        <Stack direction="row" spacing={1.25} alignItems="center" sx={{ mb: 2.5 }}>
-          <LogoMark size={32} />
+        <Stack spacing={1.5} alignItems="flex-start" sx={{ mb: 2.5 }}>
+          <Box sx={{ '& > div': { height: { xs: 64, sm: 80 } } }}><BrandLogoPlate /></Box>
           <Typography variant="h3" component="h1">{title}</Typography>
         </Stack>
         {children}

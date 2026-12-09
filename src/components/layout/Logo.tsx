@@ -1,15 +1,15 @@
 import { Box, Stack, Typography } from '@mui/material';
 import { tokens } from '@/theme/tokens';
 
+/** 正方形のアフロのシルエット（public/afrofair-mark.png。ロゴ縦型の上部を切り出した白地・角丸）。装飾なので aria-hidden */
+export const BRAND_MARK_SRC = `${import.meta.env.BASE_URL}afrofair-mark.png`;
+
 export function LogoMark({ size = 32 }: { size?: number }) {
   return (
-    <Box component="svg" viewBox="0 0 32 32" sx={{ width: size, height: size, flexShrink: 0, display: 'block' }} aria-hidden>
-      <rect width="32" height="32" rx="9" fill={tokens.color.navy} />
-      <circle cx="16" cy="14" r="6.5" fill="none" stroke="#fff" strokeWidth="2.4" />
-      <circle cx="10.5" cy="9.5" r="3.2" fill={tokens.color.primaryContainer} />
-      <circle cx="21.5" cy="9.5" r="3.2" fill={tokens.color.tertiaryContainer} />
-      <path d="M10.5 25h11" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" />
-    </Box>
+    <Box
+      component="img" src={BRAND_MARK_SRC} alt="" aria-hidden width={size} height={size}
+      sx={{ width: size, height: size, flexShrink: 0, display: 'block', borderRadius: `${Math.round((size * 9) / 32)}px`, bgcolor: '#fff', border: `1px solid ${tokens.color.border}`, boxSizing: 'border-box' }}
+    />
   );
 }
 
