@@ -34,7 +34,7 @@ const HEADER = { eyebrow: 'お客様ポータル', title: 'レポート', descri
  * レポートの見た目（PortalReportsPage.tsx から分けた。P0-I）。store を読まない。
  * レポートと数値は案件ごと（0.30.0）。サイトの公開前の案件は notLive（入れ物が SiteNotLive を渡す）だけ出す（2026-11-13 ユーザー指示）
  */
-export function PortalReportsView({ projectId, live, notLive, reports, monthly, onConsult, renderDiagnosisDialog }: {
+export function PortalReportsView({ projectId, live, notLive, reports, monthly, onConsult, renderDiagnosisDialog, notConnected }: {
   projectId: string;
   live: boolean;
   notLive: ReactNode;
@@ -42,6 +42,8 @@ export function PortalReportsView({ projectId, live, notLive, reports, monthly, 
   /** 月ごとの数値（見本が無い案件は空） */
   monthly: { month: string; sessions: number; inquiries: number; cvr: number }[];
   onConsult: () => void;
+  /** live: 数値の指標が未接続のときの案内（見本の数値で埋めない。W2-I） */
+  notConnected?: string;
   renderDiagnosisDialog: (p: { open: boolean; report: DiagnosisReport | null; onClose: () => void }) => ReactNode;
 }) {
   if (!live) {
@@ -52,10 +54,10 @@ export function PortalReportsView({ projectId, live, notLive, reports, monthly, 
       </>
     );
   }
-  return <Reports key={projectId} reports={reports} monthly={monthly} onConsult={onConsult} renderDiagnosisDialog={renderDiagnosisDialog} />;
+  return <Reports key={projectId} reports={reports} monthly={monthly} onConsult={onConsult} renderDiagnosisDialog={renderDiagnosisDialog} notConnected={notConnected} />;
 }
 
-function Reports({ reports, monthly, onConsult, renderDiagnosisDialog }: Pick<Parameters<typeof PortalReportsView>[0], 'reports' | 'monthly' | 'onConsult' | 'renderDiagnosisDialog'>) {
+function Reports({ reports, monthly, onConsult, renderDiagnosisDialog, notConnected }: Pick<Parameters<typeof PortalReportsView>[0], 'reports' | 'monthly' | 'onConsult' | 'renderDiagnosisDialog' | 'notConnected'>) {
   const [open, setOpen] = useState<DiagnosisReport | null>(null);
   const latest = reports[0];
   // 数値の見本が無い案件（新しく作った案件など）は、数値の欄を出さない
@@ -67,6 +69,7 @@ function Reports({ reports, monthly, onConsult, renderDiagnosisDialog }: Pick<Pa
       <PageHeader {...HEADER} icon={<ScrollText size={15} />} />
 
       <Stack spacing={{ xs: 2.5, md: 3 }}>
+        {!cur && notConnected && <Typography variant="body2" color="text.secondary" role="note">{notConnected}</Typography>}
         {cur && <Box>
           <SectionTitle title={`${cur.month} のサイトの状況`} sub={<Typography variant="caption">デモデータ</Typography>} />
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, minmax(0,1fr))' }, gap: { xs: 1.5, md: 2 } }}>

@@ -97,6 +97,8 @@ interface InsightsViewProps {
   renderDiagnosisDialog: RenderDiagnosisDialog;
   /** 追加開発の確認ダイアログなど、ページの外に置くもの */
   extra?: ReactNode;
+  /** live: アクセス・問い合わせの指標が未接続のとき、案内の文（見本の数値で埋めない。W2-I） */
+  notConnected?: string;
 }
 
 /**
@@ -122,8 +124,8 @@ export function InsightsView(p: InsightsViewProps) {
           <PageHeader eyebrow="⑧ 改善" icon={<BarChart3 size={15} />} title="インサイト" description="アクセスと問い合わせの推移を見ながら、4か月ごとのAI診断で次の改善を決めます。" />
           <NotYetPanel
             icon={<BarChart3 size={26} />}
-            title={`${p.siteName} のインサイトはまだありません`}
-            description={canRunFirst
+            title={p.notConnected ? `${p.siteName} のアクセス・問い合わせの指標は未接続です` : `${p.siteName} のインサイトはまだありません`}
+            description={p.notConnected ? p.notConnected : canRunFirst
               ? '運用の段階です。第1回 AIサイト診断を実行すると改善の段階へ進み、診断結果を確認できます。'
               : p.improvement
                 // 見本のアクセスの数値が無い案件は、改善の段階でも推移は出せない（診断結果はレポートで見られる。0.30.1）
