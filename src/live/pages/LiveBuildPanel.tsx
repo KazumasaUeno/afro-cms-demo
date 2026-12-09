@@ -7,6 +7,7 @@ import { useToast } from '@/hooks/useToast';
 import { tokens } from '@/theme/tokens';
 import { PREPARING } from '@/features/portal/portalSteps';
 import { buildApproveInput, buildLead, buildReasonInput, buildSubmitInput, buildUrlInput, isStagingUrl } from '../build';
+import { BUILD_DECLARE_NOT_YET, canDeclareBuild } from '../stageGates';
 import { cleanProxyNote, PROXY_NOTE_MAX, proxyNoteLength, validateProxyNote } from '../proxyApproval';
 import type { LiveRole } from '../session';
 import { stageCall, useLiveStageDoc } from './LiveQualityData';
@@ -115,7 +116,10 @@ export function LiveBuildPanel({ pid, role }: { pid: string; role: LiveRole }) {
         </Box>
       )}
 
-      {afro && b.status !== 'requested' && b.status !== 'approved' && (
+      {afro && !b.status && !canDeclareBuild(data.designApproved ? 'approved' : null) && (
+        <Typography variant="body2" color="text.secondary" data-testid="build-declare-not-yet" sx={{ mb: 1 }}>{BUILD_DECLARE_NOT_YET}</Typography>
+      )}
+      {afro && b.status !== 'requested' && b.status !== 'approved' && (b.status || canDeclareBuild(data.designApproved ? 'approved' : null)) && (
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mb: 1 }}>
           <TextField
             fullWidth size="small" label="確認用（staging）の URL" placeholder="https://" value={url} onChange={(e) => setUrl(e.target.value.trim())}
