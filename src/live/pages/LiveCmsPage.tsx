@@ -27,6 +27,7 @@ import { cmsErrorText, isConflict } from './LiveCms/cmsErrors';
 import { LiveRichEditor } from './LiveCms/LiveRichEditor';
 import { NoteDialog } from './LiveCms/NoteDialog';
 import { serverSlug, useLiveCmsData } from './LiveCms/useCmsData';
+import { portalCopyOf } from '@/features/cms/kindCopy';
 
 /** ほかの人（別のタブ・端末）が先に更新したとき。上書きせず、開き直して確かめてもらう（AC-O12） */
 const CONFLICT_TEXT = '他の端末（別のタブ）でこのページが更新されました。内容が変わりました。ページを開き直して最新の内容を確かめてから、もう一度操作してください（この操作では上書きしていません）';
@@ -67,7 +68,7 @@ function SiteNotLive({ doc, kind }: { doc: ProjectDoc; kind: PageType }) {
   const portal = account.role === 'client';
   return (
     <>
-      <PageHeader eyebrow={routes.dev ? '⑦ 運用' : 'お客様ポータル'} icon={<Icon size={15} />} title={meta.title} description={routes.dev ? meta.dev : meta.portal} />
+      <PageHeader eyebrow={routes.dev ? '⑦ 運用' : 'お客様ポータル'} icon={<Icon size={15} />} title={meta.title} description={routes.dev ? meta.dev : portalCopyOf(kind, true)} />
       <NotYetPanel
         icon={<Icon size={26} />}
         title={`${doc.siteName} の${meta.feature}はまだ使えません`}

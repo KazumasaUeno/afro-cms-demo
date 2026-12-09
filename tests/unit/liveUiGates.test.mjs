@@ -43,3 +43,9 @@ test('配線: live の画面が判定を使っている（ボタンの無効化�
   const iv = readFileSync('src/features/insights/InsightsView.tsx', 'utf8');
   assert.match(iv, /p\.notConnected \? '[^']*4か月ごとの診断で/);
 });
+
+test('F1: live の CMS の運用前の見出し（LiveCmsPage）もデモの文を出さない（12-10 QA 5）', () => {
+  const src = readFileSync(new URL('../../src/live/pages/LiveCmsPage.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(src, /meta\.portal/);
+  assert.match(src, /portalCopyOf\(kind, true\)/);
+});
