@@ -32,6 +32,8 @@ export function assertKeyAllowed(key: string): void {
 export function assertPrefix(prefix: string): void {
   if (typeof prefix !== 'string' || !/^[a-z0-9][a-z0-9/-]{0,100}\/$/.test(prefix)) throw new Error('invalid prefix');
   assertNormalized(prefix.slice(0, -1));
+  // 許可ルート（news/ p/ _cms/）と同じ名前で始まる prefix は相対キーと区別できないので禁止
+  if (ALLOWED_ROOTS.some((r) => prefix.startsWith(r))) throw new Error('invalid prefix');
 }
 
 /** AWS 側の完全キー（prefix 付き）を検査し、prefix を除いた相対キーを返す */

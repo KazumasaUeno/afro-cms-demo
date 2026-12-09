@@ -28,9 +28,10 @@ export class DryRunPublisher implements SitePublisher {
     return {};
   }
 
-  async remove(key: string): Promise<void> {
+  async remove(key: string, _meta: PutMeta): Promise<PutResult> {
     assertKeyAllowed(key);
     this.removed.push(key);
+    return {};
   }
 
   async invalidate(paths: string[], _jobId: string, opts: { all?: boolean } = {}): Promise<void> {

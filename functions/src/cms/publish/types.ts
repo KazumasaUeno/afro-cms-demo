@@ -6,6 +6,7 @@ export interface PutResult { skipped?: 'older' }
 export interface SitePublisher {
   readonly mode: 'dryrun' | 'aws';
   put(key: string, body: Buffer, contentType: string, cacheControl: string, meta: PutMeta): Promise<PutResult | void>;
-  remove(key: string): Promise<void>;
+  /** meta.publishSeq より新しい既存は消さない（古い unpublish / delete の遅延・再試行で新しい公開を消さない） */
+  remove(key: string, meta: PutMeta): Promise<PutResult | void>;
   invalidate(paths: string[], jobId: string, opts?: { all?: boolean }): Promise<void>;
 }

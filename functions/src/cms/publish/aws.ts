@@ -3,7 +3,12 @@
  * - AWS SDK v3 はこのファイルの動的 import だけで読む（functions/src/index.ts から静的に辿れない）
  * - 認証: SA の ID トークン（audience は pid から毎回組み立て）→ STS AssumeRoleWithWebIdentity（900 秒）。長期鍵なし
  * - ACL は使わない（ACL 操作・ACL 引数なし）
+ * - 古い内容で上書きしない: HeadObject の cms-publish-seq を比べ、PutObject は条件付き（既存あり=IfMatch ETag／無い=IfNoneMatch *）。
+ *   HEAD の 403 は「無い（ListBucket 無し）」として IfNoneMatch * で書く。GetObject 権限が無く既存があると 412 で止まる（黙って上書きしない）
+ * - ログはキーと pid のハッシュだけ（本文・キーそのものを出さない）
  */
+import crypto from 'node:crypto';
+import { functionsLogger, type AiLogger } from '../../ai/log';
 import { assertContentType, assertKeyAllowed, assertPrefix, buildAudience, capInvalidation, stripPrefix } from './keys';
 import type { AwsTarget, PutMeta, PutResult, SitePublisher } from './types';
 
@@ -25,9 +30,20 @@ export interface AwsPublisherOpts {
   cfg: AwsTarget;
   loadSdk?: LoadSdk;
   getIdToken: (audience: string) => Promise<string>;
+  log?: Pick<AiLogger, 'warn'>;
 }
 
 interface Session { s3: any; cf: any; sdk: AwsSdk; expiresAt: number }
+type Head = { state: 'found'; seq: number | null; etag: string | null } | { state: 'absent' } | { state: 'forbidden' };
+
+const h12 = (v: string) => crypto.createHash('sha256').update(v).digest('hex').slice(0, 12);
+const statusOf = (e: any): number | undefined => e?.$metadata?.httpStatusCode;
+const isPrecondition = (e: any) => statusOf(e) === 412 || statusOf(e) === 409 || e?.name === 'PreconditionFailed' || e?.name === 'ConditionalRequestConflict';
+
+/** CloudFront の CallerReference: jobId と Paths から決める（同じ batch の再送は既存を返し、中身が違えば別参照になる） */
+export function invalidationCallerRef(jobId: string, items: readonly string[]): string {
+  return `${jobId}-${crypto.createHash('sha256').update(items.join('\n')).digest('hex').slice(0, 16)}`;
+}
 
 export class AwsPublisher implements SitePublisher {
   readonly mode = 'aws' as const;
@@ -35,6 +51,7 @@ export class AwsPublisher implements SitePublisher {
   private readonly cfg: AwsTarget;
   private readonly loadSdk: LoadSdk;
   private readonly getIdToken: (audience: string) => Promise<string>;
+  private readonly log: Pick<AiLogger, 'warn'>;
   private session: Session | null = null;
 
   constructor(o: AwsPublisherOpts) {
@@ -42,6 +59,7 @@ export class AwsPublisher implements SitePublisher {
     this.cfg = o.cfg;
     this.loadSdk = o.loadSdk ?? defaultLoadSdk;
     this.getIdToken = o.getIdToken;
+    this.log = o.log ?? functionsLogger;
     assertPrefix(o.cfg.prefix);
   }
 
@@ -69,39 +87,67 @@ export class AwsPublisher implements SitePublisher {
     return this.session;
   }
 
-  /** prefix 付きの完全キーでも相対キーでも受け、CMS パス検査後に prefix 付きの完全キーを返す */
+  /** prefix 付きの完全キーでも相対キーでも受け、CMS パス検査後に prefix 付きの完全キーを返す（prefix は許可ルートと同名にできない） */
   private fullKey(key: string): string {
     if (key.startsWith(this.cfg.prefix)) { stripPrefix(key, this.cfg.prefix); return key; }
     assertKeyAllowed(key);
     return this.cfg.prefix + key;
   }
 
+  private warn(event: string, full: string, extra: Record<string, unknown> = {}): void {
+    this.log.warn(event, { event, keyHash: h12(full), pidHash: h12(this.pid), ...extra });
+  }
+
+  private async head(s: Session, full: string): Promise<Head> {
+    try {
+      const h = await s.s3.send(new s.sdk.s3.HeadObjectCommand({ Bucket: this.cfg.bucket, Key: full }));
+      const v = Number(h?.Metadata?.['cms-publish-seq']);
+      return { state: 'found', seq: Number.isFinite(v) ? v : null, etag: typeof h?.ETag === 'string' ? h.ETag : null };
+    } catch (e: any) {
+      const code = statusOf(e);
+      if (code === 404 || e?.name === 'NotFound') return { state: 'absent' };
+      if (code === 403) { this.warn('cms.deliver.head-forbidden', full); return { state: 'forbidden' }; }
+      throw e;
+    }
+  }
+
   async put(key: string, body: Buffer, contentType: string, cacheControl: string, meta: PutMeta): Promise<PutResult> {
     const full = this.fullKey(key);
     assertContentType(contentType);
     const s = await this.open();
-    const bucket = this.cfg.bucket;
-    let existing: number | null = null;
-    try {
-      const h = await s.s3.send(new s.sdk.s3.HeadObjectCommand({ Bucket: bucket, Key: full }));
-      const v = Number(h?.Metadata?.['cms-publish-seq']);
-      if (Number.isFinite(v)) existing = v;
-    } catch (e: any) {
-      const code = e?.$metadata?.httpStatusCode;
-      if (!(code === 404 || code === 403 || e?.name === 'NotFound')) throw e; // 403/404 は「無い」
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const h = await this.head(s, full);
+      if (h.state === 'found' && h.seq !== null && h.seq > meta.publishSeq) {
+        this.warn('cms.deliver.skip-older', full, { existingSeq: h.seq, publishSeq: meta.publishSeq });
+        return { skipped: 'older' };
+      }
+      // 403 は「無い」扱い。ただし IfNoneMatch * で書くので、実は在る（GetObject 権限なし）なら 412 で止まる
+      const cond = h.state === 'found' ? (h.etag ? { IfMatch: h.etag } : {}) : { IfNoneMatch: '*' };
+      try {
+        await s.s3.send(new s.sdk.s3.PutObjectCommand({
+          Bucket: this.cfg.bucket, Key: full, Body: body, ContentType: contentType, CacheControl: cacheControl,
+          Metadata: { 'cms-publish-seq': String(meta.publishSeq) }, ...cond,
+        }));
+        return {};
+      } catch (e: any) {
+        if (!isPrecondition(e)) throw e;
+        this.warn('cms.deliver.put-conflict', full, { attempt, headState: h.state });
+      }
     }
-    if (existing !== null && existing > meta.publishSeq) return { skipped: 'older' };
-    await s.s3.send(new s.sdk.s3.PutObjectCommand({
-      Bucket: bucket, Key: full, Body: body, ContentType: contentType, CacheControl: cacheControl,
-      Metadata: { 'cms-publish-seq': String(meta.publishSeq) },
-    }));
-    return {};
+    throw new Error('cms.deliver.put-conflict');
   }
 
-  async remove(key: string): Promise<void> {
+  async remove(key: string, meta: PutMeta): Promise<PutResult> {
     const full = this.fullKey(key);
+    if (!meta || !Number.isFinite(meta.publishSeq)) throw new Error('publishSeq required');
     const s = await this.open();
+    const h = await this.head(s, full);
+    if (h.state === 'found' && h.seq !== null && h.seq > meta.publishSeq) {
+      this.warn('cms.deliver.skip-older', full, { existingSeq: h.seq, publishSeq: meta.publishSeq, op: 'remove' });
+      return { skipped: 'older' };
+    }
     await s.s3.send(new s.sdk.s3.DeleteObjectCommand({ Bucket: this.cfg.bucket, Key: full }));
+    return {};
   }
 
   async invalidate(paths: string[], jobId: string, opts: { all?: boolean } = {}): Promise<void> {
@@ -110,7 +156,7 @@ export class AwsPublisher implements SitePublisher {
     const s = await this.open();
     await s.cf.send(new s.sdk.cloudfront.CreateInvalidationCommand({
       DistributionId: this.cfg.distributionId,
-      InvalidationBatch: { CallerReference: jobId, Paths: { Quantity: items.length, Items: items } },
+      InvalidationBatch: { CallerReference: invalidationCallerRef(jobId, items), Paths: { Quantity: items.length, Items: items } },
     }));
   }
 }
