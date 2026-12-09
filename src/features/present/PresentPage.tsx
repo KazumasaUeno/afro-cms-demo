@@ -5,7 +5,7 @@ import { useForceLightMode } from '@/theme/ThemeMode';
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowRight, Bot, Check, ChevronLeft, ChevronRight, ClipboardList, FilePlus, Maximize2, Minimize2, Newspaper, Play, RotateCcw, Search, Send, ShieldCheck, Sparkles, User, UserCheck, X, Zap } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useDemoOptional } from '@/store/DemoStore';
 import { createSeedState } from '@/store/seed';
 import { STAGES } from '@/data/projects';
@@ -22,6 +22,7 @@ import type { DemoState, DesignId } from '@/types';
 import { seedSitemap, sitemapCreated } from '@/data/sitemap';
 import { copyFor, designContextFromState, personalize, type DesignContext } from '@/features/design/designContext';
 import { ChipSelect } from '@/features/requirements/AnswerInput';
+import { initialSlideIndex } from './slideLink';
 
 const c = tokens.color;
 
@@ -563,7 +564,10 @@ export default function PresentPage() {
   useForceLightMode();
   const navigate = useNavigate();
   const reduced = useReducedMotion();
-  const [index, setIndex] = useState(0);
+  // ?slide=<キー> で開くスライドを指せる（ライブ提案から戻るとき。slideLink.ts）
+  const { search } = useLocation();
+  useEffect(() => { if (search) navigate('/present', { replace: true }); }, []); // eslint-disable-line react-hooks/exhaustive-deps -- 読んだら ?slide= を消す（再読込で同じ位置に戻らない）
+  const [index, setIndex] = useState(() => initialSlideIndex(search));
   const [dir, setDir] = useState(1);
   const [full, setFull] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
