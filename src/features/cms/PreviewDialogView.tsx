@@ -9,14 +9,14 @@ type Device = 'pc' | 'tablet' | 'mobile';
 const WIDTH: Record<Device, number> = { pc: 1180, tablet: 768, mobile: 390 };
 
 /** preview: 中身（SitePreview）を device に応じて呼び出し側が描く。siteUrl: アドレスバーに出す URL */
-export function PreviewDialogView({ page, open, onClose, siteUrl, preview }: { page: CmsPage; open: boolean; onClose: () => void; siteUrl: string; preview: (compact: boolean) => ReactNode }) {
+export function PreviewDialogView({ page, open, onClose, siteUrl, preview, live }: { page: CmsPage; open: boolean; onClose: () => void; siteUrl: string; preview: (compact: boolean) => ReactNode; /** 実サーバーにつないだ画面（live）。「デモ」の注記を出さない */ live?: boolean }) {
   const [device, setDevice] = useState<Device>('pc');
   return (
     <Dialog open={open} onClose={onClose} fullScreen aria-labelledby="preview-title" PaperProps={{ sx: { bgcolor: tokens.color.bgSubtle, borderRadius: 0, border: 'none' } }}>
       <Stack direction="row" alignItems="center" spacing={2} sx={{ px: { xs: 2, md: 3 }, height: 64, bgcolor: tokens.color.surface, borderBottom: `1px solid ${tokens.color.border}`, flexShrink: 0 }}>
         <Box sx={{ minWidth: 0, flex: 1 }}>
           <Typography id="preview-title" variant="h5" noWrap>公開プレビュー</Typography>
-          <Typography variant="caption" sx={{ display: 'block', lineHeight: 1.4 }}>実際には公開されません（デモ）</Typography>
+          <Typography variant="caption" sx={{ display: 'block', lineHeight: 1.4 }}>{live ? '公開前の見え方です。まだ公開されていません' : '実際には公開されません（デモ）'}</Typography>
         </Box>
         <ToggleButtonGroup exclusive size="small" value={device} onChange={(_, v: Device | null) => v && setDevice(v)} aria-label="表示デバイス">
           <ToggleButton value="pc" aria-label="PC"><Monitor size={16} /><Box component="span" sx={{ ml: 0.75, display: { xs: 'none', sm: 'inline' } }}>PC</Box></ToggleButton>

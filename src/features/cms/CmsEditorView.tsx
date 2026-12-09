@@ -109,7 +109,7 @@ function PageList({ pages, kind, selectedId, creating, onSelect, onSelectCreatin
   );
 }
 
-function ScheduleDialog({ open, onClose, onConfirm, initial }: { open: boolean; onClose: () => void; onConfirm: (iso: string) => void; initial?: string }) {
+function ScheduleDialog({ open, onClose, onConfirm, initial, live }: { open: boolean; onClose: () => void; onConfirm: (iso: string) => void; initial?: string; live?: boolean }) {
   const [value, setValue] = useState(toLocalInput(initial));
   useEffect(() => {
     if (open) setValue(toLocalInput(initial));
@@ -120,7 +120,7 @@ function ScheduleDialog({ open, onClose, onConfirm, initial }: { open: boolean; 
     <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth aria-labelledby="schedule-title">
       <DialogTitle id="schedule-title">予約公開</DialogTitle>
       <DialogContent>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>指定した日時に自動で公開されます（デモでは状態のみ変わります）。</Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>{live ? '指定した日時に自動で公開されます（公開の 5 分前までに設定してください）。' : '指定した日時に自動で公開されます（デモでは状態のみ変わります）。'}</Typography>
         <TextField type="datetime-local" fullWidth label="公開日時" value={value} onChange={(e) => setValue(e.target.value)} error={!!err} helperText={err ?? ' '} InputLabelProps={{ shrink: true }} />
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 3 }}>
@@ -132,7 +132,7 @@ function ScheduleDialog({ open, onClose, onConfirm, initial }: { open: boolean; 
 }
 
 /** 削除の確認（0.33.0）。消せないページは理由と次にすることだけ出す */
-function DeleteDialog({ open, page, dirty, dev, isNew, onClose, onDelete }: { open: boolean; page: CmsPage; dirty: boolean; dev: boolean; /** 保存前の作成中のお知らせ（削除ではなく破棄。0.46.1） */ isNew: boolean; onClose: () => void; onDelete: () => void }) {
+function DeleteDialog({ open, page, dirty, dev, isNew, live, onClose, onDelete }: { open: boolean; live?: boolean; page: CmsPage; dirty: boolean; dev: boolean; /** 保存前の作成中のお知らせ（削除ではなく破棄。0.46.1） */ isNew: boolean; onClose: () => void; onDelete: () => void }) {
   if (isNew) {
     return (
       <Dialog open={open} onClose={onClose} maxWidth="xs" fullWidth aria-labelledby="page-delete-title">
@@ -158,7 +158,7 @@ function DeleteDialog({ open, page, dirty, dev, isNew, onClose, onDelete }: { op
             `${TYPE_LABEL[page.type]}「${name}」（${page.slug}）を削除します。`,
             page.status === 'review' ? '承認待ちの依頼も取り下げられ、公開承認の一覧から消えます。' : '',
             dirty ? '保存していない変更も破棄されます。' : '',
-            '削除は元に戻せません（デモではこのブラウザのデータから消えます）。',
+            live ? '削除は元に戻せません。' : '削除は元に戻せません（デモではこのブラウザのデータから消えます）。',
           ].join('')}
         </Typography>
       </DialogContent>
@@ -212,9 +212,11 @@ export interface CmsEditorViewProps {
   renderEditor: (p: { content: string; onChange: (html: string) => void; pageType: PageType }) => ReactNode;
   renderInspector: (p: { draft: CmsPage; onChange: (patch: Partial<CmsPage>) => void; slugError: string | null }) => ReactNode;
   renderPreview: (p: { page: CmsPage; open: boolean; onClose: () => void }) => ReactNode;
+  /** 実サーバーにつないだ画面か（live）。デモの「シミュレーション」「デモでは」の文言を出さない */
+  live?: boolean;
 }
 
-export function CmsEditorView({ kind, dev, allPages, sitemapPaths, versionsOf, assets, back, toast, onSavePage, onSetStatus, onDeletePage, renderEditor, renderInspector, renderPreview }: CmsEditorViewProps) {
+export function CmsEditorView({ kind, dev, allPages, sitemapPaths, versionsOf, assets, back, toast, onSavePage, onSetStatus, onDeletePage, renderEditor, renderInspector, renderPreview, live }: CmsEditorViewProps) {
   const { isDesktop, isMobile } = useBreakpoints();
   // 開発者画面（/dev/cms。0.27.0）: 下書きの編集・作成・承認依頼まで。公開・予約公開はお客様の操作なので出さない（承認はポータルの公開承認）
   // お客様が書くお知らせは自分で公開・予約公開する。承認依頼はアフロ（開発者）からお客様への依頼だけ（2026-11-20 ユーザー決定）
@@ -336,14 +338,14 @@ export function CmsEditorView({ kind, dev, allPages, sitemapPaths, versionsOf, a
   const setStatus = (status: CmsPage['status'], scheduledAt?: string) => {
     if (!draft || !save(true)) return;
     onSetStatus(draft.id, status, scheduledAt);
-    toast(status === 'published' ? '公開しました（シミュレーション）' : status === 'review' ? (dev ? 'お客様に承認を依頼しました' : '承認を依頼しました') : '予約公開を設定しました', status === 'review' ? 'info' : 'success');
+    toast(status === 'published' ? `公開しました${live ? '' : '（シミュレーション）'}` : status === 'review' ? (dev ? 'お客様に承認を依頼しました' : '承認を依頼しました') : '予約公開を設定しました', status === 'review' ? 'info' : 'success');
   };
 
   // 公開の取り消し（0.33.0。お客様だけ）。公開中・予約公開のページを下書きに戻す（削除の前に行う）
   const unpublish = () => {
     if (!draft || !save(true)) return;
     onSetStatus(draft.id, 'draft');
-    toast(`${dirty ? '変更を保存し、' : ''}${draft.status === 'scheduled' && !draft.publishedContent ? '予約公開' : '公開'}を取り消して下書きに戻しました（シミュレーション）`, 'info');
+    toast(`${dirty ? '変更を保存し、' : ''}${draft.status === 'scheduled' && !draft.publishedContent ? '予約公開' : '公開'}を取り消して下書きに戻しました${live ? '' : '（シミュレーション）'}`, 'info');
   };
   const remove = () => {
     if (!draft) return;
@@ -556,7 +558,7 @@ export function CmsEditorView({ kind, dev, allPages, sitemapPaths, versionsOf, a
           <Button variant="contained" onClick={() => { setPendingNew(false); if (save()) startNewsNow(); }}>保存して作成</Button>
         </DialogActions>
       </Dialog>
-      <DeleteDialog open={deleteOpen} page={deleteOpen ? draft : deleteSnap ?? draft} dirty={dirty} dev={dev} isNew={deleteOpen ? isNew : deleteSnapNew} onClose={() => setDeleteOpen(false)} onDelete={remove} />
+      <DeleteDialog open={deleteOpen} page={deleteOpen ? draft : deleteSnap ?? draft} dirty={dirty} dev={dev} isNew={deleteOpen ? isNew : deleteSnapNew} live={live} onClose={() => setDeleteOpen(false)} onDelete={remove} />
       {renderPreview({ page: draft, open: preview, onClose: () => setPreview(false) })}
       <CompareDialog page={draft} open={compare} onClose={() => setCompare(false)} />
       <PageHistoryDialog
@@ -575,7 +577,7 @@ export function CmsEditorView({ kind, dev, allPages, sitemapPaths, versionsOf, a
           toast('この版をエディタに読み込みました。「下書き保存」で確定します', 'info');
         }}
       />
-      <ScheduleDialog open={schedule} initial={draft.scheduledAt} onClose={() => setSchedule(false)} onConfirm={(iso) => { setSchedule(false); setStatus('scheduled', iso); }} />
+      <ScheduleDialog live={live} open={schedule} initial={draft.scheduledAt} onClose={() => setSchedule(false)} onConfirm={(iso) => { setSchedule(false); setStatus('scheduled', iso); }} />
     </>
   );
 }
