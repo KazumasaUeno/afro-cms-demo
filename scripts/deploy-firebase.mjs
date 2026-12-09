@@ -174,6 +174,7 @@ export function checkAiLegalClearance(project, { functionsDir = join(root, 'func
   }
   checkAiSitemapLegalClearance(project, { functionsDir, legalFile, purgeWiring });
   checkAiDesignLegalClearance(project, { functionsDir, legalFile, purgeWiring });
+  checkDiagnosisGuard(project, { functionsDir, legalFile, purgeWiring });
   return mode;
 }
 
@@ -415,6 +416,28 @@ export function checkAiDesignLegalClearance(project, { functionsDir = join(root,
     checkAiDesignPurgeWiring(functionsDir, { purgeWiring });
   } catch (e) {
     throw new Error(`AI_DESIGN_MODE=${mode} ですが削除の配線（purgeAiDraftOutputs）を確認できません: ${e.message}。削除ジョブの配線の前に internal / on にしない`);
+  }
+  return mode;
+}
+
+/**
+ * 診断の AI の関門（AI_DIAGNOSIS_MODE。LIVE_STAGES_5_8_DATA.md §7.3 checkDiagnosisGuard・NC-D1）。fail closed。
+ * off（本番の既定）・未設定・不明な値（parseMode では off）は通す。internal・on は **internal から**次を全部要求する
+ * （公開テキストでも国外の AI へ送るため、デザインより厳しい）: 法務の記録の行 `AI-SCOPE: diagnosis`・保持日数 AI_DIAGNOSIS_RETENTION_DAYS（1〜400）・
+ * 削除の配線（src と lib の AI_DRAFT_PURGE_TARGETS に 'diagnosis'・purgeAiDraftOutputs の export）。戻り値は読んだ mode の文字列
+ */
+export function checkDiagnosisGuard(project, { functionsDir = join(root, 'functions'), legalFile = AI_LEGAL_CLEARANCE_FILE, purgeWiring = true } = {}) {
+  const mode = String(readFunctionsEnvValue('AI_DIAGNOSIS_MODE', project, functionsDir) ?? '').trim().toLowerCase();
+  if (mode !== 'internal' && mode !== 'on') return mode;
+  const text = existsSync(legalFile) ? readFileSync(legalFile, 'utf8') : null;
+  if (text === null || !hasAiScopeLine(text, 'diagnosis')) {
+    throw new Error(`AI_DIAGNOSIS_MODE=${mode} ですが docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md に行「AI-SCOPE: diagnosis」（診断の法務の結論）がありません。off のままにするか、ユーザーの承認後に記録してから出す`);
+  }
+  checkRetentionDays('AI_DIAGNOSIS_MODE', mode, 'AI_DIAGNOSIS_RETENTION_DAYS', project, functionsDir);
+  try {
+    checkAiPurgeWiring(functionsDir, 'diagnosis', { purgeWiring });
+  } catch (e) {
+    throw new Error(`AI_DIAGNOSIS_MODE=${mode} ですが削除の配線（purgeAiDraftOutputs）を確認できません: ${e.message}。削除ジョブの配線の前に internal / on にしない`);
   }
   return mode;
 }

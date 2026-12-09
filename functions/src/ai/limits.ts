@@ -85,6 +85,19 @@ export const AI_QUOTA_DESIGN = {
   userPerDay: 10,
 } as const;
 
+/**
+ * 診断（改善）の AI の回数の上限（LIVE_STAGES_5_8_DATA.md §2.14・§7.3・NC-4。ユーザー決定 2026-12-09）: 案件あたり 4 か月（1 回）に 3 回・全体 月 50 回（専用の文書 aiDiagnosisUsage）。
+ * userPerDay は共用の aiUsage.byUid の鍵 "diagnosis:{day}:{uid}" の上限（暴走の守り。要件定義書・サイトマップ・デザインと同じ値）。全体の月の共用枠（AI_QUOTA.globalPerMonth）にも数える
+ */
+export const AI_QUOTA_DIAGNOSIS = {
+  perCycle: 3,
+  globalPerMonth: 50,
+  userPerDay: 10,
+} as const;
+
+/** 診断だけの月の費用の上限（マイクロドル。$8 [TARGET]。他の AI を締め出さない。aiDiagnosisUsage.costMicroUsd で止める。変更はユーザー確認） */
+export const AI_DIAGNOSIS_MONTHLY_COST_MICRO_USD = 8_000_000;
+
 /** サイトマップの AI へ送る量と出力の上限（LIVE_SITEMAP_AI.md §1.1・§3.2 [TARGET]。ページ数は SITEMAP_LIMITS.aiPages と同じ 30） */
 export const SITEMAP_AI_LIMITS = {
   /** 改善後のページ（トップを含む） */
