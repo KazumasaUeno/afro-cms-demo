@@ -6,7 +6,7 @@ import { renderCmsHtml } from '../../../shared/cms/doc';
 /**
  * CMS 本文（サーバーの保存形式 = Tiptap JSON の許可リスト）と、画面（Tiptap・View が持つ HTML 文字列）の橋渡し。
  * 画面の HTML は必ずサーバーと同じ renderCmsHtml の出力にそろえる（保存後に「未保存」と誤判定しないため）。
- * 画像の URL は getDownloadURL を使わず、callable で確定した画像を Storage から読んだ data URL（assetUrl）で表す
+ * 画像の URL は トークン付きのダウンロード URL を使わず、callable で確定した画像を Storage から読んだ data URL（assetUrl）で表す
  */
 
 /**

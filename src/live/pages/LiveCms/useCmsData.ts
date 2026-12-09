@@ -10,7 +10,7 @@ export { serverSlug, viewSlug } from './slug';
 
 /**
  * live の CMS の読み取り（projects/{pid}/cmsPages・body・versions・cmsAssets・cmsEvents。Rules は canRead）。
- * 書き込みはすべて callable（cmsActions.ts）。画像は getDownloadURL を使わず、Storage から読んだ bytes を data URL にして表示する（ST-07）。
+ * 書き込みはすべて callable（cmsActions.ts）。画像は ダウンロード URL（トークン付き） を使わず、Storage から読んだ bytes を data URL にして表示する（ST-07）。
  * View（demo と同じ部品）が持つ CmsPage に直す。slug は View では「/」つき（サーバーは「/」なし）
  */
 

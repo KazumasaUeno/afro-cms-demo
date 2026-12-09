@@ -22,14 +22,13 @@ test('LiveApp: 品質・CMS・分析・公開承認・レポートの全ルー�
   assert.match(app, /path: '[^']*cms'/, 'admin の CMS ルートが無い');
 });
 
-test('LiveApp: CMS・分析は固定名の薄いモジュール LiveCmsRoute / LiveInsightsRoute を lazy で参照（他ユニットはこの 2 ファイルを編集しない）', () => {
+test('LiveApp（INT）: CMS・分析は実画面 LiveCmsPage / LiveInsightsPage / LivePortalReportsPage を lazy で参照（W2 の仮の入り口は撤去済み）', () => {
   const app = read('src/live/LiveApp.tsx');
-  assert.match(app, /lazy\(\(\) => import\('\.\/pages\/LiveCmsRoute'\)\)/);
-  assert.match(app, /lazy\(\(\) => import\('\.\/pages\/LiveInsightsRoute'\)\)/);
-  for (const f of ['LiveCmsRoute', 'LiveInsightsRoute']) {
+  for (const f of ['LiveCmsPage', 'LiveInsightsPage', 'LivePortalReportsPage', 'LivePublishApprovalsPage']) {
+    assert.ok(app.includes(`import('./pages/${f}')`), `${f} を参照していない`);
     assert.ok(exists(`src/live/pages/${f}.tsx`), `${f}.tsx が無い`);
-    assert.match(read(`src/live/pages/${f}.tsx`), /export default/, `${f} に default export が無い`);
   }
+  assert.doesNotMatch(app, /LiveCmsRoute|LiveInsightsRoute/);
 });
 
 test('画面ファイル: 制作の完了（Build）・品質（開発者側 / お客様側）の live ページがある', () => {

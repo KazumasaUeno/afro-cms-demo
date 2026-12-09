@@ -57,7 +57,7 @@ export const LIVE_NAV: Record<LiveRole, NavItem[]> = {
   ],
   developer: [
     liveItem('dev', '/dev', '/dev', ['/dev']),
-    liveItem('dev', '/dev/projects', '/dev/projects', ['/dev/projects', '/dev/hearing', '/dev/requirements', '/dev/quality', '/dev/cms', '/dev/insights']),
+    liveItem('dev', '/dev/projects', '/dev/projects', ['/dev/projects', '/dev/hearing', '/dev/requirements', '/dev/quality', '/dev/cms', '/dev/news', '/dev/insights']),
     liveItem('dev', '/dev/tasks', '/dev/tasks', ['/dev/tasks']),
     liveItem('dev', '/dev/chat', '/dev/chat', ['/dev/chat']),
   ],

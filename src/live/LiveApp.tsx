@@ -28,8 +28,10 @@ const LiveDesignPreviewPage = lazy(() => import('./pages/LiveDesignPreviewPage')
 const LiveQualityPage = lazy(() => import('./pages/LiveQualityPage'));
 const LivePortalQualityPage = lazy(() => import('./pages/LivePortalQualityPage'));
 const LiveBuildPage = lazy(() => import('./pages/LiveBuildPage'));
-const LiveCmsRoute = lazy(() => import('./pages/LiveCmsRoute'));
-const LiveInsightsRoute = lazy(() => import('./pages/LiveInsightsRoute'));
+const LiveCmsPage = lazy(() => import('./pages/LiveCmsPage'));
+const LivePublishApprovalsPage = lazy(() => import('./pages/LivePublishApprovalsPage'));
+const LiveInsightsPage = lazy(() => import('./pages/LiveInsightsPage'));
+const LivePortalReportsPage = lazy(() => import('./pages/LivePortalReportsPage'));
 // 営業プレゼンモード（2026-12-01 ユーザー指示「管理者画面にプレゼンボタンを追加して、内容も一旦一緒で」）。demo と同じ画面・同じ見本データ。全画面（LiveShell の枠を出さない）
 const PresentPage = lazy(() => import('@/features/present/PresentPage'));
 // ライブ提案（PRESENT_LIVE_PLAN U6。URL → ヒアリング → Stitch 3 案 → Before/After → PDF → 削除。admin だけ。callable 側も admin を検査する）
@@ -87,8 +89,9 @@ const router = createBrowserRouter([
       { path: 'ai-studio/design/requirements', element: <RoleRoute roles={admin}><HearingGate><LiveDesignRequirementsPage /></HearingGate></RoleRoute> },
       // 品質チェック（段階 6）・CMS（段階 7）・分析（段階 8）。選んでいる案件は HearingGate。上部のナビ項目は足さない（案件詳細から入る。開いている間は「プロジェクト」が選択中）
       { path: 'quality', element: <RoleRoute roles={admin}><HearingGate><LiveQualityPage /></HearingGate></RoleRoute> },
-      { path: 'cms', element: <RoleRoute roles={admin}><HearingGate><LiveCmsRoute /></HearingGate></RoleRoute> },
-      { path: 'insights', element: <RoleRoute roles={admin}><HearingGate><LiveInsightsRoute /></HearingGate></RoleRoute> },
+      { path: 'cms', element: <RoleRoute roles={admin}><HearingGate><LiveCmsPage kind="page" /></HearingGate></RoleRoute> },
+      { path: 'cms/news', element: <RoleRoute roles={admin}><HearingGate><LiveCmsPage kind="news" /></HearingGate></RoleRoute> },
+      { path: 'insights', element: <RoleRoute roles={admin}><HearingGate><LiveInsightsPage /></HearingGate></RoleRoute> },
       { path: 'users', element: <RoleRoute roles={admin}><LiveUsersPage /></RoleRoute> },
       { path: 'present', element: <RoleRoute roles={admin}><PresentPage /></RoleRoute> },
       { path: 'present/live', element: <RoleRoute roles={admin}><LivePresentPage /></RoleRoute> },
@@ -106,15 +109,18 @@ const router = createBrowserRouter([
       { path: 'dev/design', element: <RoleRoute roles={dev}><HearingGate><LiveDesignStudioPage /></HearingGate></RoleRoute> },
       { path: 'dev/design/requirements', element: <RoleRoute roles={dev}><HearingGate><LiveDesignRequirementsPage /></HearingGate></RoleRoute> },
       { path: 'dev/quality', element: <RoleRoute roles={dev}><HearingGate><LiveQualityPage /></HearingGate></RoleRoute> },
-      { path: 'dev/cms', element: <RoleRoute roles={dev}><HearingGate><LiveCmsRoute /></HearingGate></RoleRoute> },
-      { path: 'dev/insights', element: <RoleRoute roles={dev}><HearingGate><LiveInsightsRoute /></HearingGate></RoleRoute> },
+      { path: 'dev/cms', element: <RoleRoute roles={dev}><HearingGate><LiveCmsPage kind="page" /></HearingGate></RoleRoute> },
+      { path: 'dev/news', element: <RoleRoute roles={dev}><HearingGate><LiveCmsPage kind="news" /></HearingGate></RoleRoute> },
+      { path: 'dev/insights', element: <RoleRoute roles={dev}><HearingGate><LiveInsightsPage /></HearingGate></RoleRoute> },
       { path: 'portal/approvals', element: <RoleRoute roles={client}><PortalApprovalPage /></RoleRoute> },
       { path: 'portal/schedule', element: <RoleRoute roles={client}><LivePortalSchedulePage /></RoleRoute> },
       // お客様: 制作の完了の承認・品質確認・公開の承認・レポート（確認・承認の中から開く。レポートはナビに出す）
       { path: 'portal/build', element: <RoleRoute roles={client}><LiveBuildPage /></RoleRoute> },
       { path: 'portal/quality', element: <RoleRoute roles={client}><LivePortalQualityPage /></RoleRoute> },
-      { path: 'portal/publish', element: <RoleRoute roles={client}><LiveCmsRoute /></RoleRoute> },
-      { path: 'portal/reports', element: <RoleRoute roles={client}><LiveInsightsRoute /></RoleRoute> },
+      { path: 'portal/pages', element: <RoleRoute roles={client}><LiveCmsPage kind="page" /></RoleRoute> },
+      { path: 'portal/news', element: <RoleRoute roles={client}><LiveCmsPage kind="news" /></RoleRoute> },
+      { path: 'portal/publish', element: <RoleRoute roles={client}><LivePublishApprovalsPage /></RoleRoute> },
+      { path: 'portal/reports', element: <RoleRoute roles={client}><LivePortalReportsPage /></RoleRoute> },
       { path: 'portal/chat', element: <RoleRoute roles={client}><LiveConsultPage /></RoleRoute> },
       // デザイン案の全画面プレビュー（LIVE_DESIGN_IMPL_PLAN U4・INT。ログインが要る。お客様は自分の案件だけ＝previewProjectToRead。読める版の実体は Rules）
       { path: 'design-preview', element: <RoleRoute roles={everyone}><LiveDesignPreviewPage /></RoleRoute> },

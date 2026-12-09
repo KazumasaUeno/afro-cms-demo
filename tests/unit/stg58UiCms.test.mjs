@@ -128,8 +128,11 @@ test('LivePublishApprovalsPage: プレビューと比較は renderCmsHtml の出
   assert.match(c, /renderPreview/);
 });
 
-test('LiveApp.tsx・liveNav.ts は W2-C で編集しない（W2-Q の持ち物）: 新ページの import がまだ無い', () => {
-  // 親が INT で配線する。ここでは「W2-C が先回りして配線していない」ことだけを見る
+test('INT: LiveApp.tsx が LivePublishApprovalsPage・LiveCmsPage を配線している（portal/publish・portal/pages・portal/news・cms・dev/cms・dev/news）', () => {
   const app = readFileSync(path.join(root, 'src/live/LiveApp.tsx'), 'utf8');
-  assert.doesNotMatch(app, /LivePublishApprovalsPage/, 'W2-C の範囲外の配線');
+  assert.match(app, /import\('\.\/pages\/LivePublishApprovalsPage'\)/);
+  assert.match(app, /import\('\.\/pages\/LiveCmsPage'\)/);
+  for (const p of ['portal/publish', 'portal/pages', 'portal/news', 'cms', 'cms/news', 'dev/cms', 'dev/news']) {
+    assert.ok(app.includes(`path: '${p}'`), `${p} の route が無い`);
+  }
 });

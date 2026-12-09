@@ -7,8 +7,8 @@ import { isActive } from '@/components/layout/nav';
 import { LIVE_BOTTOM_LABEL, LIVE_DEMO_ITEMS, LIVE_NAV, demoItem, liveNavMarks } from '@/live/liveNav';
 import { ROLE_HOME } from '@/live/session';
 
-test('live が使う demo のメニュー項目 8 件が demo の AREAS にある（スケジュールは LIVE_SCHEDULE_PLAN L-20）', () => {
-  assert.equal(LIVE_DEMO_ITEMS.length, 8);
+test('live が使う demo のメニュー項目 9 件が demo の AREAS にある（スケジュールは LIVE_SCHEDULE_PLAN L-20）', () => {
+  assert.equal(LIVE_DEMO_ITEMS.length, 9);
   for (const { area, fallback } of LIVE_DEMO_ITEMS) {
     assert.ok(AREAS[area].items.some((i) => i.to === fallback.to), `${area} のメニューに ${fallback.to} が無い`);
   }
@@ -31,7 +31,7 @@ test('U4（2026-11-25）: admin と開発者は ダッシュボード / プロ�
     assert.equal(LIVE_NAV.admin[n].icon, demoItem('dev', to).icon);
     assert.equal(LIVE_NAV.developer[n].icon, demoItem('dev', to).icon);
   }
-  assert.deepEqual(LIVE_NAV.client.map((i) => i.to), ['/portal/approvals', '/portal/schedule', '/portal/chat']);
+  assert.deepEqual(LIVE_NAV.client.map((i) => i.to), ['/portal/approvals', '/portal/schedule', '/portal/reports', '/portal/chat']);
   // スケジュールは demo のポータルと同じ名前・アイコン（L-20）
   assert.equal(LIVE_NAV.client[1].label, 'スケジュール');
   assert.equal(LIVE_NAV.client[1].icon, demoItem('portal', '/portal/schedule').icon);
