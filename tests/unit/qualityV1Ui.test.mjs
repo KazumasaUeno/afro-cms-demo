@@ -154,6 +154,11 @@ test('履歴と CSV: approve の対象外（件数・ID）と代理が出る。�
   assert.doesNotMatch(none.action, /対象外/);
   assert.equal(approvalCsvRows([none])[1][3], none.action);
   const sub = approvalLogFrom('p1', 'q4', { ...base, action: 'submit', side: 'afro', naCount: 3 });
-  assert.doesNotMatch(sub.action, /対象外/);
+  assert.match(sub.action, /（対象外 3 件）$/);
+  assert.deepEqual(sub.naIds, undefined);
+  assert.equal(approvalCsvRows([sub])[1][3], sub.action);
+  const wd = approvalLogFrom('p1', 'q5', { ...base, action: 'withdraw', side: 'afro', naCount: 1 });
+  assert.match(wd.action, /（対象外 1 件）$/);
+  assert.doesNotMatch(approvalLogFrom('p1', 'q6', { ...base, action: 'submit', naCount: 0 }).action, /対象外/);
   assert.equal(sub.naCount, 3);
 });

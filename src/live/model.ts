@@ -323,7 +323,7 @@ export function approvalLogFrom(projectId: string, id: string, d: DocumentData):
   // 品質チェックの対象外（QUALITY_CHECKLIST_V1 §2.5）。件数は記録にあるものだけ。ID は approve の記録だけ（理由の本文は記録に無い。正は quality/current）
   const naCount = kind === 'quality' && typeof d.naCount === 'number' && Number.isInteger(d.naCount) && d.naCount > 0 ? d.naCount : undefined;
   const naIds = kind === 'quality' && action === 'approve' && Array.isArray(d.naIds) ? d.naIds.filter((x): x is string => typeof x === 'string') : [];
-  const naSuffix = kind === 'quality' && action === 'approve' && naCount !== undefined ? `（対象外 ${naCount} 件）` : '';
+  const naSuffix = kind === 'quality' && (action === 'approve' || action === 'submit' || action === 'withdraw') && naCount !== undefined ? `（対象外 ${naCount} 件）` : '';
   // スケジュール・サイトマップ・トップデザインの取り下げ・再計画の理由はお客様にも見せる（OQ-D1・L-8・サイトマップ AC-08・LIVE_DESIGN_IMPL_PLAN U2-0）。要件定義書の withdraw の note は従来どおり出さない（AC-14）
   const note = (kind === 'schedule' || kind === 'sitemap' || kind === 'design' || kind === 'build' || kind === 'quality') && (action === 'withdraw' || action === 'reopen') && typeof d.note === 'string' ? d.note : undefined;
   return {
