@@ -1,7 +1,7 @@
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas-pro';
 import {
-  isTruncated, listenersRunIn, neutralizeCss, pageOverlap, pageSliceHeight, presentPdfDescBlock, presentPdfFileName, presentPdfLayout, presentPdfPageLabel, presentPdfSources, splitPages,
+  isTruncated, listenersRunIn, neutralizeCss, pageOverlap, pageSliceHeight, presentPdfDescBlock, presentPdfFileName, presentPdfLayout, presentPdfLogoBox, presentPdfPageLabel, presentPdfSources, splitPages,
   PRESENT_PDF_MAX_PAGES_PER_VARIANT, type PresentPdfDescBlock, type PresentPdfInput, type PresentPdfLayout, type PresentPdfSource,
 } from './presentPdfDoc';
 
@@ -187,6 +187,27 @@ function crop(src: CanvasImageSource, sx: number, sy: number, sw: number, sh: nu
   return c;
 }
 
+/** 会社ロゴ（PNG の data URL。jsPDF は WebP を扱えない。読めなければ null＝ロゴ無しで続ける。PDF 自体は失敗させない） */
+async function loadLogo(): Promise<string | null> {
+  try {
+    const img = new Image();
+    img.src = `${import.meta.env.BASE_URL}afrofair-logo-vertical.webp`;
+    await img.decode();
+    if (!img.naturalWidth || !img.naturalHeight) return null;
+    const c = document.createElement('canvas');
+    c.width = img.naturalWidth;
+    c.height = img.naturalHeight;
+    const ctx = c.getContext('2d');
+    if (!ctx) return null;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(img, 0, 0);
+    return c.toDataURL('image/png');
+  } catch {
+    return null;
+  }
+}
+
 const TEXT_PX_PER_MM = 8;
 const TEXT_FONT = (weight: number, px: number) => `${weight} ${px}px "Noto Sans JP", sans-serif`;
 
@@ -290,6 +311,8 @@ export async function renderPresentPdf(input: PresentPdfInput): Promise<void> {
     await document.fonts?.ready;
     const layout = presentPdfLayout(input.device);
     const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: layout.orientation, compress: true });
+    const logo = await loadLogo();
+    const logoBox = presentPdfLogoBox(layout);
     let count = 0;
     for (const source of sources) {
       check();
@@ -306,7 +329,13 @@ export async function renderPresentPdf(input: PresentPdfInput): Promise<void> {
         if (count > 0) pdf.addPage('a4', layout.orientation);
         count += 1;
         pdf.addImage(pg.jpeg, 'JPEG', layout.contentX, pg.yMm, layout.contentW, pg.hMm);
-        pdf.addImage(labelImage(pg.label, layout.contentW, layout.labelH), 'PNG', layout.contentX, layout.labelY, layout.contentW, layout.labelH);
+        if (count === 1 && logo) {
+          // 最初のページだけ左上に会社ロゴ。ラベルはロゴの右へ
+          pdf.addImage(logo, 'PNG', logoBox.x, logoBox.y, logoBox.w, logoBox.h);
+          pdf.addImage(labelImage(pg.label, logoBox.labelW, layout.labelH), 'PNG', logoBox.labelX, layout.labelY, logoBox.labelW, layout.labelH);
+        } else {
+          pdf.addImage(labelImage(pg.label, layout.contentW, layout.labelH), 'PNG', layout.contentX, layout.labelY, layout.contentW, layout.labelH);
+        }
         if (pg.desc) pdf.addImage(pg.desc.png, 'PNG', layout.contentX, pg.desc.yMm, layout.contentW, pg.desc.hMm);
       }
     }

@@ -13,6 +13,7 @@ import { PROPOSAL_LIBRARY } from '@/data/requirements';
 import { DESIGN_VARIANTS, offeredVariants } from '@/data/designs';
 import { AiBadge, AiMark, ProgressRing, StatusPill } from '@/components/ui';
 import { LogoMark } from '@/components/layout/Logo';
+import { BrandLogoPlate } from '@/components/layout/BrandLogoPlate';
 import { ResetDemoDialog } from '@/components/layout/ResetDemoDialog';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { tokens } from '@/theme/tokens';
@@ -620,7 +621,8 @@ export default function PresentPage() {
   return (
     <Box sx={{ position: 'fixed', inset: 0, display: 'flex', flexDirection: 'column', bgcolor: c.bg, backgroundImage: `radial-gradient(60% 50% at 100% 0%, ${c.accentSoft} 0%, transparent 70%), radial-gradient(50% 50% at 0% 100%, ${c.primarySoft} 0%, transparent 70%)` }}>
       <Stack component="header" direction="row" alignItems="center" spacing={1.5} sx={{ px: { xs: 2, md: 4 }, height: 64, flexShrink: 0, [LANDSCAPE_PHONE]: { height: 52 } }}>
-        <LogoMark size={28} />
+        <BrandLogoPlate />
+        <Box sx={{ display: { xs: 'none', sm: 'flex' } }}><LogoMark size={28} /></Box>
         <Typography sx={{ fontWeight: 700, fontSize: 14 }} noWrap>アフロCMS</Typography>
         <Typography variant="caption" sx={{ display: { xs: 'none', sm: 'block' } }} noWrap>{index + 1} / {total}・{TITLES[index]}</Typography>
         <Box sx={{ flex: 1 }} />
