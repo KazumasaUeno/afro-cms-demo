@@ -1,4 +1,5 @@
 import { Box, Button, FormControlLabel, Stack, Switch, Typography } from '@mui/material';
+import type { ReactNode } from 'react';
 import { Download, Mail } from 'lucide-react';
 import type { DiagnosisReport } from '@/types';
 import { tokens } from '@/theme/tokens';
@@ -16,10 +17,10 @@ const PRIORITY = { high: { label: '優先度 高', tone: 'danger' }, medium: { l
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
-function download(report: DiagnosisReport, siteName: string) {
-  const html = `<!doctype html><html lang="ja"><meta charset="utf-8"><title>AIサイト診断レポート（デモデータ）</title>
+function download(report: DiagnosisReport, siteName: string, demo: boolean) {
+  const html = `<!doctype html><html lang="ja"><meta charset="utf-8"><title>AIサイト診断レポート${demo ? '（デモデータ）' : ''}</title>
 <body style="font-family:sans-serif;max-width:760px;margin:40px auto;color:#0f172a;line-height:1.7">
-<p style="background:#FEF5E3;padding:8px 12px;border-radius:8px"><b>デモデータ</b>：本ファイルはアフロCMSデモが生成したサンプルであり、実際の診断結果ではありません。</p>
+${demo ? '<p style="background:#FEF5E3;padding:8px 12px;border-radius:8px"><b>デモデータ</b>：本ファイルはアフロCMSデモが生成したサンプルであり、実際の診断結果ではありません。</p>' : ''}
 <h1>AIサイト診断レポート 第${report.cycle}回</h1>
 <p>${esc(siteName)} ／ ${esc(formatDateTime(report.at))} ／ 全8カテゴリー${TOTAL_DIAGNOSIS_QUESTIONS}問</p>
 <h2>総合スコア：${report.score}</h2>
@@ -43,9 +44,15 @@ function download(report: DiagnosisReport, siteName: string) {
  * 自動送信の設定（0.34.0）: 変えられるのは開発者画面（dev）だけ。管理者画面・お客様ポータルは状態だけ出す。
  * auto: 自動送信がオンか・portal: お客様ポータルか・onToggleAuto: スイッチの操作・onDownloaded: ダウンロード後（通知は入れ物が出す）
  */
-export function DiagnosisReportView({ report, siteName, dev, auto, portal, onToggleAuto, onDownloaded }: {
+export function DiagnosisReportView({ report, siteName, dev, auto, portal, onToggleAuto, onDownloaded, demo = true, note, hideAuto }: {
   report: DiagnosisReport; siteName: string; dev: boolean; auto: boolean; portal: boolean;
   onToggleAuto: (enabled: boolean) => void; onDownloaded: () => void;
+  /** live は false（デモデータの印を出さない） */
+  demo?: boolean;
+  /** 見出しの下に足す内容（live の基本診断の結果など） */
+  note?: ReactNode;
+  /** live は自動送信の欄を出さない */
+  hideAuto?: boolean;
 }) {
   const sorted = [...report.findings].sort((a, b) => ['high', 'medium', 'low'].indexOf(a.priority) - ['high', 'medium', 'low'].indexOf(b.priority));
   return (
@@ -59,13 +66,15 @@ export function DiagnosisReportView({ report, siteName, dev, auto, portal, onTog
         </ProgressRing>
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <Stack direction="row" spacing={1} sx={{ mb: 1, flexWrap: 'wrap', gap: 1 }}>
-            <StatusPill tone="warning" dot={false}>デモデータ</StatusPill>
+            {demo && <StatusPill tone="warning" dot={false}>デモデータ</StatusPill>}
             <AiBadge />
           </Stack>
           <Typography variant="h3">第{report.cycle}回 AIサイト診断</Typography>
           <Typography variant="caption">{formatDateTime(report.at)} ・ 全8カテゴリー{TOTAL_DIAGNOSIS_QUESTIONS}問</Typography>
         </Box>
       </Stack>
+
+      {note}
 
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, columnGap: 3, rowGap: 1.25 }}>
         {report.categories.map((c) => (
@@ -97,7 +106,7 @@ export function DiagnosisReportView({ report, siteName, dev, auto, portal, onTog
       </Box>
 
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }} justifyContent="space-between">
-        {dev ? (
+        {hideAuto ? <Box /> : dev ? (
           <FormControlLabel
             control={<Switch checked={auto} onChange={(e) => onToggleAuto(e.target.checked)} />}
             label={<Stack direction="row" spacing={0.75} alignItems="center"><Mail size={15} /><Typography variant="body2">次回から顧客へ自動送信</Typography></Stack>}
@@ -109,7 +118,7 @@ export function DiagnosisReportView({ report, siteName, dev, auto, portal, onTog
             <StatusPill tone={auto ? 'success' : 'neutral'}>{auto ? 'オン' : 'オフ'}</StatusPill>
           </Stack>
         )}
-        <Button variant="contained" startIcon={<Download size={16} />} onClick={() => { download(report, siteName); onDownloaded(); }}>レポートをダウンロード</Button>
+        <Button variant="contained" startIcon={<Download size={16} />} onClick={() => { download(report, siteName, demo); onDownloaded(); }}>レポートをダウンロード</Button>
       </Stack>
     </Stack>
   );
