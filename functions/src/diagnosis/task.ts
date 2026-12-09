@@ -63,11 +63,13 @@ export async function handleDiagnosisTask(data: unknown, deps: DiagnosisTaskDeps
     return done ? 'refunded' as const : 'stale' as const;
   };
   let aiCalled = false;
+  let reservedAiOuter = false;
   let spent = 0;
   let day = '';
   let uid = '';
   try {
-    const job0 = (isObj((await aiRef.get()).data()?.job) ? (await aiRef.get()).data()?.job : {}) as Record<string, unknown>;
+    const job0Raw = (await aiRef.get()).data()?.job;
+    const job0 = (isObj(job0Raw) ? job0Raw : {}) as Record<string, unknown>;
     if (job0.state !== 'running' || job0.requestId !== requestId) {
       log('info', 'stale');
       return 'stale';
@@ -79,13 +81,25 @@ export async function handleDiagnosisTask(data: unknown, deps: DiagnosisTaskDeps
     const seq = cnt(job0.seq);
     // 予約したときの useAi と、いまの mode の両方が AI を許すときだけ AI を呼ぶ（mode が off へ戻されたら基本チェックだけ。予約は戻す）
     const reservedAi = job0.useAi === true;
+    reservedAiOuter = reservedAi;
     const wantAi = reservedAi && modeUsesAi(deps.mode());
     const [pSnap, tSnap, accSnap] = await Promise.all([projectRef(db, projectId).get(), targetRef(db, projectId).get(), uid ? db.doc(`accounts/${uid}`).get() : Promise.resolve(null)]);
     const p = pSnap.data();
     if (!p || p.archived === true || !isObj(p.operation)) return await refundWith('diag-precondition-changed', 'info');
     const baseUrl = tSnap.data()?.baseUrl;
     const siteUrl = typeof baseUrl === 'string' && baseUrl ? baseUrl : typeof p.siteUrl === 'string' ? p.siteUrl : '';
-    await aiRef.update({ 'job.leaseUntil': Timestamp.fromMillis(deps.now() + 570_000) });
+    // lease の延長は TX で（この requestId の running のときだけ。置き換えられていたら書かない）
+    const extended = await db.runTransaction(async (tx: Transaction) => {
+      const s = await tx.get(aiRef);
+      const cur = (isObj(s.data()?.job) ? s.data()?.job : {}) as Record<string, unknown>;
+      if (cur.requestId !== requestId || cur.state !== 'running') return false;
+      tx.update(aiRef, { 'job.leaseUntil': Timestamp.fromMillis(deps.now() + 570_000) });
+      return true;
+    });
+    if (!extended) {
+      log('warn', 'stale', { errorCode: 'diag-superseded' });
+      return 'stale';
+    }
 
     const site = siteUrl ? await deps.collect(siteUrl) : ({ ok: false, code: 'site-no-url' } as const);
     if (!site.ok) {
@@ -175,8 +189,18 @@ export async function handleDiagnosisTask(data: unknown, deps: DiagnosisTaskDeps
         }
       };
       if (!cur || job.requestId !== requestId || job.state !== 'running' || !jobRunning(job, nowMs)) {
-        // 自分の job でない・lease 切れ: 結果を捨てる。自分の予約が誰にも戻されていなければ（置き換わった）戻す
-        writeUsage({ giveBack: job.requestId !== requestId || job.state === 'running' ? true : false, cost: spent });
+        // 結果を捨てる。置き換えられた（別の requestId）なら、予約は置き換えた側（request.ts）が戻し済み＝ここでは費用だけ足す。
+        // 自分の job が lease 切れのまま running なら、job を idle に戻し、AI を呼んでいなければ予約（回の数え・aiUsage・aiDiagnosisUsage）を戻す。
+        // AI を呼んだ後は数えを戻さない（費用だけ足す）
+        const ownRunning = !!cur && job.requestId === requestId && job.state === 'running';
+        if (ownRunning) {
+          const q = isObj(cur.quota) ? cur.quota : {};
+          tx.update(aiRef, {
+            ...(aiCalled ? {} : { quota: { cycle: q.cycle ?? cycle, cycleCount: Math.max(0, cnt(q.cycleCount) - 1) } }),
+            lastError: { code: 'diag-lease-expired', at: ts, requestId }, job: { state: 'idle', requestId, by: job.by ?? (uid || 'unknown'), startedAt: job.startedAt ?? ts }, updatedAt: ts, updatedBy: 'server',
+          });
+        }
+        writeUsage({ giveBack: ownRunning && !aiCalled, cost: spent });
         return 'fenced' as const;
       }
       const idle = { state: 'idle', requestId, by: job.by ?? (uid || 'unknown'), startedAt: job.startedAt ?? ts };
@@ -189,8 +213,8 @@ export async function handleDiagnosisTask(data: unknown, deps: DiagnosisTaskDeps
       if (pS.data()?.archived === true || !isObj(op) || exists.exists) {
         // 前提が変わった・同じ ID が既にある（握り潰さず warn に出す）: 診断は作らず戻す
         const q = isObj(cur.quota) ? cur.quota : {};
-        tx.update(aiRef, { quota: { cycle: q.cycle ?? cycle, cycleCount: Math.max(0, cnt(q.cycleCount) - 1) }, lastError: { code: exists.exists ? 'diag-duplicate-id' : 'diag-precondition-changed', at: ts, requestId }, job: idle, updatedAt: ts, updatedBy: 'server' });
-        writeUsage({ giveBack: true, cost: spent });
+        tx.update(aiRef, { ...(aiCalled ? {} : { quota: { cycle: q.cycle ?? cycle, cycleCount: Math.max(0, cnt(q.cycleCount) - 1) } }), lastError: { code: exists.exists ? 'diag-duplicate-id' : 'diag-precondition-changed', at: ts, requestId }, job: idle, updatedAt: ts, updatedBy: 'server' });
+        writeUsage({ giveBack: !aiCalled, cost: spent });
         return 'fenced' as const;
       }
       const dref = diagnosisRef(db, projectId, `d${cycle}-${seq}`);
@@ -216,8 +240,15 @@ export async function handleDiagnosisTask(data: unknown, deps: DiagnosisTaskDeps
       await db.runTransaction(async (tx) => {
         const s: DocumentSnapshot = await tx.get(aiRef);
         const job = (isObj(s.data()?.job) ? s.data()?.job : {}) as Record<string, unknown>;
+        const addCost = spent > 0 && reservedAiOuter && day !== '';
+        const uRef = usageRef(db, day);
+        const dRef = diagUsageRef(db, day);
+        const [uSnap, dSnap] = addCost ? await Promise.all([tx.get(uRef), tx.get(dRef)]) : [null, null];
         if (!s.exists || job.requestId !== requestId || job.state !== 'running') return;
         const ts = Timestamp.fromMillis(deps.now());
+        // AI を呼んだ後の例外: 数えは戻さず、費用だけ足す（M2）
+        if (uSnap?.exists) tx.set(uRef, { ...readUsage(uSnap.data()), costMicroUsd: readUsage(uSnap.data()).costMicroUsd + spent }, { merge: false });
+        if (dSnap) tx.set(dRef, { count: cnt(dSnap.data()?.count), costMicroUsd: cnt(dSnap.data()?.costMicroUsd) + spent }, { merge: false });
         tx.update(aiRef, { state: 'failed', lastError: { code: 'diag-internal', at: ts, requestId }, job: { state: 'idle', requestId, by: job.by ?? 'unknown', startedAt: job.startedAt ?? ts }, updatedAt: ts, updatedBy: 'server' });
       });
     } catch (e2) {

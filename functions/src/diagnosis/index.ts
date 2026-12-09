@@ -40,8 +40,8 @@ export function makeDiagnosisFunctions() {
         ),
       log: functionsLogger,
     }));
-  const shareDiagnosis = onCall(callableOpts, (req) => handleShareDiagnosis(req, { db: getFirestore(), now: Date.now, log: functionsLogger }));
-  const createFollowUpProject = onCall(callableOpts, (req) => handleCreateFollowUp(req, { db: getFirestore(), now: Date.now, log: functionsLogger }));
+  const shareDiagnosis = onCall(callableOpts, (req) => handleShareDiagnosis(req, { db: getFirestore(), now: Date.now, log: functionsLogger, mode: readDiagnosisMode }));
+  const createFollowUpProject = onCall(callableOpts, (req) => handleCreateFollowUp(req, { db: getFirestore(), now: Date.now, log: functionsLogger, mode: readDiagnosisMode }));
   const diagnoseSiteTask = onTaskDispatched({
     region: REGION,
     serviceAccount: AI_WORKER_SERVICE_ACCOUNT,

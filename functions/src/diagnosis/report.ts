@@ -33,7 +33,8 @@ function copyProposal(p: unknown): Obj | null {
   return out;
 }
 
-export function buildReportCopy(diagnosis: unknown, opts: { sharedAt?: unknown }): Obj {
+/** includeAi: 共有した時点の AI_DIAGNOSIS_MODE が 'on' のときだけ true（internal・off では ai を写さない。既定は写さない） */
+export function buildReportCopy(diagnosis: unknown, opts: { sharedAt?: unknown; includeAi?: boolean }): Obj {
   if (!opts || opts.sharedAt === undefined || opts.sharedAt === null || opts.sharedAt === '') throw new Error('sharedAt is required (shared only)');
   const d = isObj(diagnosis) ? diagnosis : {};
   const copy: Obj = {
@@ -47,7 +48,7 @@ export function buildReportCopy(diagnosis: unknown, opts: { sharedAt?: unknown }
   };
   if (isObj(d.basic)) copy.basic = { passed: num(d.basic.passed), total: num(d.basic.total) };
   if (typeof d.catalogVersion === 'string') copy.catalogVersion = str(d.catalogVersion, 40);
-  if (isObj(d.ai)) {
+  if (opts.includeAi === true && isObj(d.ai)) {
     const a = d.ai;
     const ai: Obj = {
       score: num(a.score),
