@@ -41,7 +41,8 @@ export function mergeOverlayPages(serverPages: CmsPage[], overlay: Overlay, read
   const out = serverPages.filter((p) => !(overlay[p.id] && pending(p.id)));
   const mine = Object.entries(overlay)
     .filter(([id]) => pending(id))
-    .filter(([id, o]) => !serverPages.some((p) => p.id !== id && p.type === o.page.type && p.slug === o.page.slug))
+    // 同じ種類・slug の実在ページで隠すのは、サーバーにまだ無い仮 id の overlay だけ（既存ページの overlay は隠さない＝一覧から消えない）
+    .filter(([id, o]) => serverPages.some((p) => p.id === id) || !serverPages.some((p) => p.type === o.page.type && p.slug === o.page.slug))
     .map(([, o]) => o.page);
   return [...mine, ...out];
 }

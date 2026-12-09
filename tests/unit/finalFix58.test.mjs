@@ -60,6 +60,9 @@ test('M3: snapshot が応答より先に届いても、同じ種類・slug の�
   const ex = { pgREAL: { page: page({ id: 'pgREAL', title: 'edited', slug: '/journal/new' }), base: 1 } };
   assert.deepEqual(mergeOverlayPages(server, ex, { pgREAL: 1 }).map((p) => p.title), ['edited']);
   assert.deepEqual(mergeOverlayPages(server, ex, { pgREAL: 2 }).map((p) => p.title), ['T'], 'snapshot が追いついたら overlay は外す');
+  // 既存ページ A を別の実在ページ B と同じ slug で保存した直後も、A は一覧から消えない（slug で隠すのは仮 id だけ。レビュー Minor 1）
+  const two = [page({ id: 'pgA', slug: '/a' }), page({ id: 'pgB', slug: '/b' })];
+  assert.deepEqual(mergeOverlayPages(two, { pgA: { page: page({ id: 'pgA', slug: '/b' }), base: 1 } }, { pgA: 1 }).map((p) => p.id).sort(), ['pgA', 'pgB']);
 });
 
 test('9: 作成 → 承認依頼の通し（画面の仮 id → 応答の pageId → 承認依頼は実 id へ）', () => {
@@ -114,6 +117,7 @@ test('M7: 案件詳細の品質の件数は、サーバーの登録簿・要約�
   assert.equal(liveQualityProgress([], 0, {}), null);
   assert.deepEqual(liveQualityProgress(['a', 'b', 'c'], undefined, { a: { client: { at: 'x' } } }), { done: 1, total: 3 });
   assert.deepEqual(liveQualityProgress(null, 25, { a: { client: { at: 'x' } }, b: {} }), { done: 1, total: 25 });
+  assert.deepEqual(liveQualityProgress(null, 1, { a: { client: { at: 'x' } }, b: { client: { at: 'y' } } }), { done: 1, total: 1 }, 'done は total を超えない（レビュー Minor 2）');
   // null を渡すと progress を持たない（demo の項目数へ戻らない）。未指定は demo と同じ
   const st = { requirements: { status: 'approved' }, design: {}, sitemap: {}, qualityChecks: {}, projects: [], approvalRequests: {} };
   const q = (o) => approvalSteps(st, o).find((s) => s.key === 'quality');

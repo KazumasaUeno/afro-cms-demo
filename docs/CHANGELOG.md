@@ -1200,3 +1200,16 @@
 - ビフォーアフターの After に足している飾りの CSS（afterPacks.ts）で、見出しが欠けたり飾りに隠れたりしないようにしました（2026-12-08 aigran 案2・案3）: 画像を丸く切り抜く・傾ける飾りは、見出しや文章を含まない画像だけの囲みに限定／案2 の区切りの円を上の段にはみ出さない位置へ／案3 の波形の帯が見出しに重ならないよう段の上下に余白。新しく作る案から効きます（保存済みの案は変わりません）
 
 - 本番（2026-12-08 21:2x〜21:31 JST。ユーザーの GO「よい」を再確認して再試行。20:32 開始の前回は全セッション停止（仮想メモリ不足）で孤立し、関門の provision.test.mjs で止まったため停止・本番へは何も出ていないことを rev -00011・hosting 18:01 で確認）: main a02bf32（96a39ec の後の: 回答確定のメッセージ文・PDF 説明の上限・PDF の CRLF エスケープ・afterPacks.ts の hero 重なりの修正）。関門: knowledge:check ok・test:functions 858/858・fail 0・skip 0（present-site-style.test.mjs は今回は通った）。functions 20 本すべて更新: startPresentRun `-00012-kay`（前 `-00011-rin`）・submitPresentHearing `-00012-saj`（前 `-00011-kuj`）・retryPresentStage `-00012-bom`（前 `-00011-sij`）・presentRunTask `-00012-koz`（前 `-00011-yun`）・deletePresentRun `-00012-pen`（前 `-00011-zim`）。traffic 100%・presentRunTask timeout 720 秒のまま・startPresentRun / presentRunTask / retryPresentStage の環境変数ハッシュは前後で一致。Hosting は 21:31:27 JST のリリース（前 `6df6bd54826774fe`）・build-meta は internal / off / off。`/`・`/present`・`/present/live`・`/login` 200、index.html と JS 86/86 本がビルド（dist-live）と一致。headless Chromium で `/present/live`・`/present`・`/login` の console エラー 0。デプロイ後（12:24Z〜12:42Z）の WARNING 以上のログ 0 件。未検証: ログインが要る確認と本番での AI 実行（認証情報なし・有料 AI は呼ばない）。戻し: Hosting は `npx firebase hosting:clone afro-cms-4a6ff@6df6bd54826774fe afro-cms-4a6ff:live --project afro-cms-4a6ff`・functions は急ぐとき `gcloud run services update-traffic <service> --to-revisions <前のリビジョン>=100 --region asia-northeast1 --project afro-cms-4a6ff`（present 系は 5 本揃えて戻す）
+
+## Unreleased — 2026-12-09（本番版の段階 5〜8: 制作・品質・運用・改善。feat/live-stages-5-8。未デプロイ）
+
+- 本番版（live）で、トップデザインの承認より後の段階を使えるようにしました（デモと同じ機能。2026-12-09 ユーザー指示。段階 6「リリース」は飛ばす）
+  - 制作: 開発者が「制作完了」を宣言（確認用 URL つき）→ お客様が承認（管理者は代理承認）
+  - 品質チェック: 開発者・お客様がそれぞれ項目にチェックし、お客様の承認で完了して運用へ。項目の登録簿（110 問）が未登録の間は「未登録」と表示し、依頼できません（件数を見本の 110 件で出さない）
+  - 運用（CMS）: ページ・お知らせの作成と編集、お客様への公開の承認依頼、お客様の「承認して公開」（確認つき）・差し戻し、予約公開、版の履歴と復元、画像。公開先は当面 DryRun（Firebase Storage に書き出すだけ。AWS は口座の用意ができてから）
+  - 改善: 4 か月ごとのサイト診断（今は基本チェックのみ。AI の分析は法務確認まで off）と、お客様への共有・フォローアップの下書き。診断の起点はサイトの公開日、無ければ品質の承認日
+- 画面: 管理者 `/cms`・`/cms/news`・`/insights`・`/quality`、開発者 `/dev/...`、お客様 `/portal/pages`・`/portal/news`・`/portal/publish`・`/portal/reports`・`/portal/build`・`/portal/quality`
+- 書き込みはすべて Cloud Functions（callable）経由。段階はサーバーが案件の文書から導き、運用前の案件の CMS 操作は拒否します
+- 開発環境: エミュレータに Storage を追加しました。Functions エミュレータが Storage エミュレータ無しで本物の Storage へ出ようとしたら止めます（2026-12-09 QA で DryRun の配信が本物の storage.googleapis.com へ出ようとして失敗した件の対策）
+- 検証（9ee36f1）: typecheck 0・ai:check ok・build ok・test:unit 1176/1176・test:functions（エミュレータ・Storage 含む）917/917
+- 本番へ出すには: functions（新しい関数・Cloud Tasks のキュー 1 本・Scheduler 2 本目）→ rules・indexes → hosting の順。ユーザーの GO が要る（R0〜R3）

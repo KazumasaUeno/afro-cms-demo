@@ -59,6 +59,6 @@ export function liveQualityProgress(
   items: Readonly<Record<string, { client?: { at?: string } }>> | undefined,
 ): { done: number; total: number } | null {
   if (itemIds && itemIds.length > 0) return qualityClientProgress(items, itemIds);
-  if (typeof summaryTotal === 'number' && summaryTotal > 0) return { done: Object.values(items ?? {}).filter((m) => !!m?.client?.at).length, total: summaryTotal };
+  if (typeof summaryTotal === 'number' && summaryTotal > 0) return { done: Math.min(summaryTotal, Object.values(items ?? {}).filter((m) => !!m?.client?.at).length), total: summaryTotal };
   return null;
 }
