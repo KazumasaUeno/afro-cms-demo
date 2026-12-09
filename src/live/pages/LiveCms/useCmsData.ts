@@ -1,9 +1,12 @@
-import { collection, doc, limit, onSnapshot, orderBy, query, type DocumentData } from 'firebase/firestore';
+import { collection, doc, limit, onSnapshot, orderBy, query, where, type DocumentData } from 'firebase/firestore';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CmsPage, PageStatus, PageVersion, PageVersionKind } from '@/types';
 import type { ApprovalLogRow } from '@/features/portal/PublishApprovalsView';
 import { db, getStorageLazy } from '../../firebase';
-import { docToHtml, placeholderSrc, registerAssetSrc } from './cmsDoc';
+import { docToHtml, placeholderSrc, registerAssetSrc, unregisterAssetSrc } from './cmsDoc';
+import { viewSlug } from './slug';
+
+export { serverSlug, viewSlug } from './slug';
 
 /**
  * live の CMS の読み取り（projects/{pid}/cmsPages・body・versions・cmsAssets・cmsEvents。Rules は canRead）。
@@ -18,14 +21,6 @@ export interface PageMeta {
 }
 interface Body { doc: unknown; title?: string; seoTitle?: string; seoDescription?: string; coverAssetId?: string | null }
 
-/** サーバーの slug ⇔ View の slug（ページは /slug・お知らせは /journal/slug。トップは /） */
-export const viewSlug = (m: { slug: string; type: string; isTop: boolean }): string => (m.isTop ? '/' : m.type === 'news' ? `/journal/${m.slug}` : `/${m.slug}`);
-export function serverSlug(view: string, type: string): string {
-  const v = view.trim();
-  const prefix = type === 'news' ? '/journal/' : '/';
-  return v.startsWith(prefix) ? v.slice(prefix.length) : v.replace(/^\//, '');
-}
-
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 const strOpt = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
 function toMeta(id: string, d: DocumentData): PageMeta {
@@ -38,11 +33,16 @@ function toMeta(id: string, d: DocumentData): PageMeta {
 }
 const toBody = (d: DocumentData | undefined): Body | undefined => (d && d.doc ? { doc: d.doc, title: strOpt(d.title), seoTitle: str(d.seoTitle), seoDescription: str(d.seoDescription), coverAssetId: strOpt(d.coverAssetId) ?? null } : undefined);
 
-const dataUrlCache = new Map<string, Promise<string>>();
-/** 処理済みの画像（cms/{pid}/assets/{id}/main.webp）を Storage から読んで data URL にする。失敗は ''（placeholder） */
-function loadAssetUrl(pid: string, assetId: string): Promise<string> {
-  const key = `${pid}/${assetId}`;
-  let p = dataUrlCache.get(key);
+/** 一度に読む件数の上限（全件取得をしない。PROHIBITIONS 9.6）。超えた分は画面に出ない（運用の上限として扱う） */
+export const MAX_CMS_PAGES = 200;
+export const MAX_CMS_ASSETS = 300;
+
+/**
+ * 処理済みの画像（cms/{pid}/assets/{id}/main.webp）を Storage から読んで data URL にする。失敗は ''（placeholder）。
+ * cache は呼び出し側（hook）が持つ: 案件を離れたら捨てる。失敗は cache に残さない（次の機会に読み直す）
+ */
+function loadAssetUrl(cache: Map<string, Promise<string>>, pid: string, assetId: string): Promise<string> {
+  let p = cache.get(assetId);
   if (!p) {
     p = (async () => {
       try {
@@ -56,7 +56,8 @@ function loadAssetUrl(pid: string, assetId: string): Promise<string> {
         });
       } catch { return ''; }
     })();
-    dataUrlCache.set(key, p);
+    cache.set(assetId, p);
+    void p.then((u) => { if (!u && cache.get(assetId) === p) cache.delete(assetId); });
   }
   return p;
 }
@@ -75,10 +76,16 @@ export interface CmsData {
   images: { id: string; label: string; src: string; folder: string }[];
   assetUrl: (assetId: string) => string;
   addAsset: (assetId: string, label: string) => Promise<string>;
+  /** 画像の選択を開いたときだけ呼ぶ: ページが使っていない画像も読む（開くまでは、ページが使う画像だけを読む） */
+  loadAllImages: () => void;
 }
 
-export function useLiveCmsData(pid: string, opts: { versions?: boolean } = {}): CmsData {
+/**
+ * opts.versions: 履歴を読むか（承認の画面は読まない）。opts.reviewOnly: 承認待ちのページだけを読む（承認の画面）
+ */
+export function useLiveCmsData(pid: string, opts: { versions?: boolean; reviewOnly?: boolean } = {}): CmsData {
   const withVersions = opts.versions !== false;
+  const reviewOnly = opts.reviewOnly === true;
   const [metas, setMetas] = useState<Record<string, PageMeta> | null>(null);
   const [drafts, setDrafts] = useState<Record<string, Body>>({});
   const [published, setPublished] = useState<Record<string, Body>>({});
@@ -86,14 +93,31 @@ export function useLiveCmsData(pid: string, opts: { versions?: boolean } = {}): 
   const [assetDocs, setAssetDocs] = useState<Record<string, string> | null>(null);
   const [urls, setUrls] = useState<Record<string, string>>({});
   const [error, setError] = useState(false);
+  const [wantAll, setWantAll] = useState(false);
   const requested = useRef(new Set<string>());
+  // 画像の data URL と、data URL → assetId の登録はこの hook（＝開いている案件）の間だけ持つ。離れたら捨てる（ログアウト・案件の切り替えで残さない）
+  const cache = useRef(new Map<string, Promise<string>>());
+  const registered = useRef<{ src: string; id: string }[]>([]);
+  const register = useCallback((src: string, id: string) => { registerAssetSrc(src, id); registered.current.push({ src, id }); }, []);
+  useEffect(() => {
+    const c = cache.current;
+    const req = requested.current;
+    return () => {
+      for (const r of registered.current) unregisterAssetSrc(r.src, r.id);
+      registered.current = [];
+      c.clear();
+      req.clear();
+    };
+  }, [pid]);
 
   useEffect(() => {
     const fail = () => setError(true);
-    const u1 = onSnapshot(collection(db, `projects/${pid}/cmsPages`), (s) => setMetas(Object.fromEntries(s.docs.map((d) => [d.id, toMeta(d.id, d.data())]))), fail);
-    const u2 = onSnapshot(collection(db, `projects/${pid}/cmsAssets`), (s) => setAssetDocs(Object.fromEntries(s.docs.map((d) => [d.id, str(d.data().name)]))), fail);
+    const pagesCol = collection(db, `projects/${pid}/cmsPages`);
+    const pagesQ = reviewOnly ? query(pagesCol, where('status', '==', 'review'), limit(MAX_CMS_PAGES)) : query(pagesCol, limit(MAX_CMS_PAGES));
+    const u1 = onSnapshot(pagesQ, (s) => setMetas(Object.fromEntries(s.docs.map((d) => [d.id, toMeta(d.id, d.data())]))), fail);
+    const u2 = onSnapshot(query(collection(db, `projects/${pid}/cmsAssets`), limit(MAX_CMS_ASSETS)), (s) => setAssetDocs(Object.fromEntries(s.docs.map((d) => [d.id, str(d.data().name)]))), fail);
     return () => { u1(); u2(); };
-  }, [pid]);
+  }, [pid, reviewOnly]);
 
   // ページごとの本文・公開版・履歴（ページが増減したら差分だけ購読・解除）
   const subs = useRef(new Map<string, () => void>());
@@ -113,28 +137,32 @@ export function useLiveCmsData(pid: string, opts: { versions?: boolean } = {}): 
   }, [keyOf, pid, withVersions]);
   useEffect(() => () => { for (const un of subs.current.values()) un(); subs.current.clear(); }, []);
 
-  // 画像（読めたものから表示。失敗は '' ＝ placeholder のまま）
+  // 画像: ページ（本文・表紙）が使うものだけを読む。画像の選択を開いたら（wantAll）残りも読む。読めたものから表示。失敗は '' ＝ placeholder のまま（次に必要になったとき読み直す）
+  const usedKey = metas ? [...new Set(Object.values(metas).flatMap((m) => (m.coverAssetId ? [...m.assetIds, m.coverAssetId] : m.assetIds)))].sort().join(',') : '';
   useEffect(() => {
     if (!assetDocs) return;
-    for (const id of Object.keys(assetDocs)) {
+    const ids = new Set(usedKey.split(',').filter(Boolean));
+    if (wantAll) for (const id of Object.keys(assetDocs)) ids.add(id);
+    for (const id of ids) {
       if (requested.current.has(id)) continue;
       requested.current.add(id);
-      void loadAssetUrl(pid, id).then((u) => {
-        if (u) registerAssetSrc(u, id);
+      void loadAssetUrl(cache.current, pid, id).then((u) => {
+        if (u) register(u, id);
+        else requested.current.delete(id);
         setUrls((o) => ({ ...o, [id]: u }));
       });
     }
-  }, [assetDocs, pid]);
+  }, [assetDocs, pid, usedKey, wantAll, register]);
 
   const assetUrl = useCallback((id: string) => urls[id] || placeholderSrc(id), [urls]);
   const addAsset = useCallback(async (id: string, label: string) => {
-    const u = await loadAssetUrl(pid, id);
-    if (u) registerAssetSrc(u, id);
+    const u = await loadAssetUrl(cache.current, pid, id);
+    if (u) { register(u, id); requested.current.add(id); }
     setUrls((o) => ({ ...o, [id]: u }));
     setAssetDocs((o) => ({ ...(o ?? {}), [id]: label }));
-    requested.current.add(id);
     return u;
-  }, [pid]);
+  }, [pid, register]);
+  const loadAllImages = useCallback(() => setWantAll(true), []);
 
   const result = useMemo(() => {
     const pages: CmsPage[] = [];
@@ -173,7 +201,7 @@ export function useLiveCmsData(pid: string, opts: { versions?: boolean } = {}): 
     () => Object.entries(assetDocs ?? {}).flatMap(([id, name]) => (urls[id] ? [{ id, label: name || '画像', src: urls[id], folder: '' }] : [])),
     [assetDocs, urls],
   );
-  return { loading: metas === null || assetDocs === null, error, ...result, meta: metas ?? {}, images, assetUrl, addAsset };
+  return { loading: metas === null || assetDocs === null, error, ...result, meta: metas ?? {}, images, assetUrl, addAsset, loadAllImages };
 }
 
 const EVENT_LABEL: Record<string, string> = { approve: '承認して公開', reject: '差し戻し', submit: '承認を依頼', publish: '公開', unpublish: '公開を取り消し', withdraw: '取り下げ', schedule: '予約公開に設定', cancelSchedule: '予約公開を取り消し', restore: '版を復元' };

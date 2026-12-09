@@ -390,7 +390,8 @@ export interface DiagnosisReport {
   score: number;
   categories: { name: string; score: number }[];
   findings: { title: string; detail: string; priority: 'high' | 'medium' | 'low' }[];
-  isDemo: true;
+  /** 見本のデータか（live の実データは false） */
+  isDemo: boolean;
 }
 
 /**

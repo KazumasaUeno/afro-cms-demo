@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CmsPage } from '@/types';
 import { isSiteLive } from '@/data/projectContent';
 import { NotYetPanel, PageHeader } from '@/components/ui';
+import { RouteLoader } from '@/components/layout/RouteLoader';
 import { useToast } from '@/hooks/useToast';
 import { useRepositories } from '@/repositories';
 import { CompareDialog } from '@/features/cms/CompareDialog';
@@ -31,7 +32,10 @@ const CHANGED_TEXT = '内容が変わりました。画面の「承認待ち」�
  */
 export default function LivePublishApprovalsPage() {
   const currentId = useRepositories().projects.useCurrentId();
-  const doc = useLiveProjects().data.find((p) => p.id === currentId);
+  const { data: list, loading, error } = useLiveProjects();
+  const doc = list.find((p) => p.id === currentId);
+  if (loading) return <RouteLoader />;
+  if (error) return <LoadError what="案件" />;
   if (!doc) return null;
   const stage = toProject(doc).stage;
   if (!isSiteLive(stage)) {
@@ -51,7 +55,8 @@ function LiveApprovals({ doc, stage }: { doc: ProjectDoc; stage: string }) {
   const { account } = useLiveSession();
   const toast = useToast();
   const pid = doc.id;
-  const data = useLiveCmsData(pid, { versions: false });
+  // 承認待ちのページだけを読む（画像もそのページが使うものだけ）
+  const data = useLiveCmsData(pid, { versions: false, reviewOnly: true });
   const history = useLiveCmsEvents(pid);
   const role = account.role;
   const assigned = doc.memberUids.includes(account.uid);

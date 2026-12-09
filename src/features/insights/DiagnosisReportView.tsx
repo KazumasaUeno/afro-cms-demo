@@ -21,10 +21,10 @@ function download(report: DiagnosisReport, siteName: string, demo: boolean) {
   const html = `<!doctype html><html lang="ja"><meta charset="utf-8"><title>AIサイト診断レポート${demo ? '（デモデータ）' : ''}</title>
 <body style="font-family:sans-serif;max-width:760px;margin:40px auto;color:#0f172a;line-height:1.7">
 ${demo ? '<p style="background:#FEF5E3;padding:8px 12px;border-radius:8px"><b>デモデータ</b>：本ファイルはアフロCMSデモが生成したサンプルであり、実際の診断結果ではありません。</p>' : ''}
-<h1>AIサイト診断レポート 第${report.cycle}回</h1>
+<h1>AIサイト診断レポート 第${esc(String(report.cycle))}回</h1>
 <p>${esc(siteName)} ／ ${esc(formatDateTime(report.at))} ／ 全8カテゴリー${TOTAL_DIAGNOSIS_QUESTIONS}問</p>
-<h2>総合スコア：${report.score}</h2>
-<ul>${report.categories.map((c) => `<li>${esc(c.name)}：${c.score}</li>`).join('')}</ul>
+<h2>総合スコア：${esc(String(report.score))}</h2>
+<ul>${report.categories.map((c) => `<li>${esc(String(c.name))}：${esc(String(c.score))}</li>`).join('')}</ul>
 <h2>改善提案</h2>
 <ol>${report.findings.map((f) => `<li><b>[${PRIORITY[f.priority].label}] ${esc(f.title)}</b><br>${esc(f.detail)}</li>`).join('')}</ol>
 <hr><h3>より詳しい改善分析をご希望の場合</h3><p>${DISCLAIMER.map(esc).join('<br>')}</p>

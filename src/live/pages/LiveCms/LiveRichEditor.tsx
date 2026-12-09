@@ -142,7 +142,7 @@ export function LiveRichEditor({ content, onChange, pageType, assetUrl, renderPi
         onClose: () => setPicker(false),
         onPick: (img) => {
           const assetId = assetIdOfSrc(img.src);
-          if (assetId) editor.chain().focus().setImage({ src: img.src, alt: img.label, assetId } as never).run();
+          if (assetId) editor.chain().focus().insertContent({ type: 'image', attrs: { src: img.src, alt: img.label, assetId } }).run();
           setPicker(false);
         },
       })}

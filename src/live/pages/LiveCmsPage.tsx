@@ -4,6 +4,7 @@ import { useLocation } from 'react-router-dom';
 import type { CmsPage, PageType } from '@/types';
 import { isSiteLive } from '@/data/projectContent';
 import { NotYetPanel, PageHeader } from '@/components/ui';
+import { RouteLoader } from '@/components/layout/RouteLoader';
 import { useToast } from '@/hooks/useToast';
 import { useProjectRoutes } from '@/features/projects/projectRoutes';
 import { CmsEditorView, KIND_META } from '@/features/cms/CmsEditorView';
@@ -47,7 +48,10 @@ function useKind(prop?: PageType): PageType {
 export default function LiveCmsPage({ kind }: { kind?: PageType }) {
   const k = useKind(kind);
   const currentId = useRepositories().projects.useCurrentId();
-  const doc = useLiveProjects().data.find((p) => p.id === currentId);
+  const { data: list, loading, error } = useLiveProjects();
+  const doc = list.find((p) => p.id === currentId);
+  if (loading) return <RouteLoader />;
+  if (error) return <LoadError what="案件" />;
   if (!doc) return null;
   const stage = toProject(doc).stage;
   if (!isSiteLive(stage)) return <SiteNotLive doc={doc} kind={k} />;
@@ -75,6 +79,10 @@ function SiteNotLive({ doc, kind }: { doc: ProjectDoc; kind: PageType }) {
 }
 
 type Ask = { id: string; action: string; extra: Record<string, unknown> };
+/** 保存を送った直後（同じ操作の続きで状態を変えるとき）の情報。before: 保存前の状態・ok: 保存が通ったか */
+type Outcome = 'ok' | 'conflict' | 'error';
+type JustSaved = { before: CmsPage['status']; ok: Promise<Outcome> };
+const outcomeOf = (e: unknown): Outcome => (isConflict(e) ? 'conflict' : 'error');
 
 function LiveCms({ doc, kind, stage }: { doc: ProjectDoc; kind: PageType; stage: string }) {
   const { account } = useLiveSession();
@@ -99,7 +107,8 @@ function LiveCms({ doc, kind, stage }: { doc: ProjectDoc; kind: PageType; stage:
   // 保存直後の見え方（snapshot が届くまで。届く前に一覧から消えて別のページへ飛ばないように）
   const [overlay, setOverlay] = useState<Record<string, { page: CmsPage; base: number }>>({});
   const [ask, setAsk] = useState<Ask | null>(null);
-  const savedNow = useRef(new Map<string, CmsPage['status']>());
+  // CmsEditorView は「保存 → 状態の変更」を同じ操作の中で続けて呼ぶ（CmsEditorView の setStatus・unpublish）。その続きだけを見分ける
+  const savedNow = useRef(new Map<string, JustSaved>());
 
   const pages = useMemo(() => {
     const out = data.pages.filter((p) => !(overlay[p.id] && (data.readyEditSeq[p.id] ?? 0) <= overlay[p.id].base));
@@ -129,27 +138,38 @@ function LiveCms({ doc, kind, stage }: { doc: ProjectDoc; kind: PageType; stage:
     return stored && stored.content === page.content ? dataRef.current.docs[page.id] : htmlToDoc(page.content);
   };
 
-  const send = (id: string, action: string, extra: Record<string, unknown> = {}) => {
+  const send = (id: string, action: string, extra: Record<string, unknown> = {}, done?: (r: Outcome) => void) => {
     enqueue(async () => {
       const editSeq = seqRef.current[id] ?? dataRef.current.meta[id]?.editSeq;
       try {
         await transitionCmsPage({ projectId: pid, pageId: id, action, editSeq, ...extra });
-      } catch (e) { fail(e); }
+        done?.('ok');
+      } catch (e) { fail(e); done?.(outcomeOf(e)); }
     });
+  };
+
+  /** 保存（または版の復元）を送った直後の印。同じ操作の続き（CmsEditorView が同期で呼ぶ onSetStatus）だけが見る */
+  const markSaved = (id: string): ((r: Outcome) => void) => {
+    let settle: (r: Outcome) => void = () => {};
+    const ok = new Promise<Outcome>((r) => { settle = r; });
+    savedNow.current.set(id, { before: dataRef.current.meta[id]?.status ?? 'draft', ok });
+    setTimeout(() => savedNow.current.delete(id), 0);
+    return settle;
   };
 
   const onSavePage = (page: CmsPage, restoredFrom?: string) => {
     const id = page.id;
     const m = dataRef.current.meta[id];
-    savedNow.current.set(id, m?.status ?? 'draft');
-    setTimeout(() => savedNow.current.delete(id), 0);
     if (restoredFrom !== undefined) {
-      // 履歴の版に戻す（サーバーがその版の内容へ戻す。画面の編集内容ではなく版そのもの）
+      // 履歴の版に戻す（サーバーがその版の内容へ戻す。画面の編集内容ではなく版そのもの）。権限の確認は他の操作と同じ run()
       const versionSeq = Number(restoredFrom);
       if (!Number.isInteger(versionSeq)) { toast('この版は復元できません', 'info'); return; }
-      send(id, 'restore', { versionSeq });
+      // 復元もサーバーが draft にして予約を外す（transition.ts の restore）。保存と同じ印をつける
+      const settleRestore = markSaved(id);
+      if (!run(id, 'restore', { versionSeq }, settleRestore)) settleRestore('error');
       return;
     }
+    const settle = markSaved(id);
     const base = m ? seqRef.current[id] ?? m.editSeq : 0;
     setOverlay((o) => ({ ...o, [id]: { page: { ...page, status: 'draft', updatedAt: new Date().toISOString(), updatedBy: account.name }, base } }));
     enqueue(async () => {
@@ -160,31 +180,41 @@ function LiveCms({ doc, kind, stage }: { doc: ProjectDoc; kind: PageType; stage:
           doc: docFor(page), coverAssetId: assetIdOfSrc(page.coverImage), requestId: newRequestId(), baseEditSeq: base,
         });
         if (typeof res.editSeq === 'number') seqRef.current[id] = res.editSeq;
+        settle('ok');
       } catch (e) {
         setOverlay((o) => { const n = { ...o }; delete n[id]; return n; });
         fail(e);
+        settle(outcomeOf(e));
       }
     });
   };
 
-  /** 公開系の操作は管理者なら代理（理由つき）。それ以外はそのまま送る */
-  const run = (id: string, action: string, extra: Record<string, unknown> = {}) => {
-    if (!allowedCmsActions(ctxOf(id)).includes(action) && !(savedNow.current.has(id) && action === 'requestReview')) {
+  /** 公開系の操作は管理者なら代理（理由つき）。それ以外はそのまま送る。保存の直後は、保存後の状態（下書き。save.ts が draft にする）で権限を見る */
+  const run = (id: string, action: string, extra: Record<string, unknown> = {}, done?: (r: Outcome) => void): boolean => {
+    const ctx = savedNow.current.has(id) && action !== 'restore' ? ctxOf(id, 'draft') : ctxOf(id);
+    if (!allowedCmsActions(ctx).includes(action)) {
       toast('いまの状態・権限ではこの操作はできません', 'info');
-      return;
+      return false;
     }
-    if (role === 'admin' && isPublicAction(action)) { setAsk({ id, action, extra }); return; }
-    send(id, action, extra);
+    if (role === 'admin' && isPublicAction(action)) { setAsk({ id, action, extra }); return true; }
+    send(id, action, extra, done);
+    return true;
   };
 
   const onSetStatus = (id: string, status: CmsPage['status'], scheduledAt?: string) => {
     const m = dataRef.current.meta[id];
-    const before = savedNow.current.get(id) ?? m?.status ?? 'draft';
+    const just = savedNow.current.get(id);
+    const before = just?.before ?? m?.status ?? 'draft';
     if (status === 'review') return run(id, 'requestReview');
     if (status === 'published') return run(id, 'publish');
     if (status === 'scheduled') return run(id, 'schedule', { scheduledAt });
     // draft に戻す: 予約なら cancelSchedule、承認待ちなら withdrawReview、公開中なら unpublish
-    if (before === 'scheduled' && savedNow.current.has(id)) return; // 保存が予約を取り消し済み
+    if (before === 'scheduled' && just) {
+      // 保存が通れば予約はサーバーで取り消し済み（save.ts が draft にする）。保存が通らなかったとき（競合を除く）だけ、改めて予約を取り消す。
+      // 競合は「開き直して確かめて」の案内を出し済みなので、上書きになる操作は送らない
+      void just.ok.then((r) => { if (r === 'error' && dataRef.current.meta[id]?.status === 'scheduled') run(id, 'cancelSchedule'); });
+      return;
+    }
     if (before === 'scheduled') return run(id, 'cancelSchedule');
     if (before === 'review') return run(id, 'withdrawReview');
     if (m?.hasPublished) return run(id, 'unpublish');
@@ -218,7 +248,10 @@ function LiveCms({ doc, kind, stage }: { doc: ProjectDoc; kind: PageType; stage:
     } catch (e) { fail(e); return undefined; } finally { setUploading(false); }
   };
   const renderPicker = (p: { open: boolean; title?: string; selected?: string; pageType?: PageType; onClose: () => void; onPick: (img: { src: string; label: string }) => void }): ReactNode => (
-    <ImagePickerDialogView {...p} images={data.images} folders={[]} canUpload={!doc.archived} busy={uploading} upload={(file) => upload(file)} />
+    <>
+      <LoadImagesWhenOpen open={p.open} load={data.loadAllImages} />
+      <ImagePickerDialogView {...p} images={data.images} folders={[]} canUpload={!doc.archived} busy={uploading} upload={(file) => upload(file)} />
+    </>
   );
 
   const projectView = { accent: doc.accent, siteName: doc.siteName, clientName: doc.clientName };
@@ -253,7 +286,7 @@ function LiveCms({ doc, kind, stage }: { doc: ProjectDoc; kind: PageType; stage:
         renderInspector={(p) => (
           <InspectorView
             draft={p.draft} onChange={p.onChange} slugError={p.slugError} project={{ siteName: doc.siteName, siteUrl: doc.siteUrl, accent: doc.accent }}
-            sitemapPaths={SITE_PATHS} pages={pages} toast={toast} renderImagePicker={renderPicker as never}
+            sitemapPaths={SITE_PATHS} pages={pages} toast={toast} renderImagePicker={renderPicker}
           />
         )}
         renderPreview={renderPreview}
@@ -268,4 +301,10 @@ function LiveCms({ doc, kind, stage }: { doc: ProjectDoc; kind: PageType; stage:
       />
     </>
   );
+}
+
+/** 画像の選択を開いたときだけ、ページが使っていない画像も読む（開くまでは読まない） */
+function LoadImagesWhenOpen({ open, load }: { open: boolean; load: () => void }) {
+  useEffect(() => { if (open) load(); }, [open, load]);
+  return null;
 }
