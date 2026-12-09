@@ -1,4 +1,4 @@
-import { CalendarDays, ClipboardCheck, FolderKanban, LayoutDashboard, ListTodo, MessageSquare } from 'lucide-react';
+import { CalendarDays, ClipboardCheck, FolderKanban, LayoutDashboard, ListTodo, MessageSquare, ScrollText } from 'lucide-react';
 import { AREAS, type AreaId, type NavItem } from '@/components/layout/nav';
 import { hasReply, unansweredCount } from './consult';
 import type { ProjectDoc } from './model';
@@ -19,6 +19,7 @@ export const LIVE_DEMO_ITEMS = [
   { area: 'admin', fallback: { to: '/projects', label: 'プロジェクト', icon: FolderKanban, match: ['/projects', '/ai-studio'], hint: '制作案件の一覧' } },
   { area: 'portal', fallback: { to: '/portal/approvals', label: '確認・承認', icon: ClipboardCheck, match: ['/portal/approvals'], hint: '要件の確認・承認' } },
   { area: 'portal', fallback: { to: '/portal/schedule', label: 'スケジュール', icon: CalendarDays, match: ['/portal/schedule'], hint: '制作〜公開の予定' } },
+  { area: 'portal', fallback: { to: '/portal/reports', label: 'レポート', icon: ScrollText, match: ['/portal/reports'], hint: '改善診断' } },
   { area: 'portal', fallback: { to: '/portal/chat', label: '相談', icon: MessageSquare, match: ['/portal/chat'], hint: '担当者に相談' } },
 ] as const satisfies readonly { area: AreaId; fallback: NavItem }[];
 
@@ -28,7 +29,7 @@ export function demoItem(area: AreaId, to: string): NavItem {
   const fallback = LIVE_DEMO_ITEMS.find((i) => i.area === area && i.fallback.to === to)?.fallback;
   const item = found ?? fallback;
   if (!item) return { to, label: to, icon: FolderKanban, match: [to], hint: '' };
-  return { ...item, match: [...item.match], badge: undefined };
+  return { ...item, match: [...item.match], badge: undefined, requires: undefined };
 }
 
 /** demo の項目の見た目（名前・アイコン）で、行き先と選択中の範囲を live の画面にする（demo の match には live に無い画面が入っている） */
@@ -50,19 +51,21 @@ function liveItem(area: AreaId, demoTo: string, to: string, match: string[], hin
 export const LIVE_NAV: Record<LiveRole, NavItem[]> = {
   admin: [
     liveItem('dev', '/dev', '/dashboard', ['/dashboard'], '全案件と構築状況'),
-    liveItem('admin', '/projects', '/projects', ['/projects', '/ai-studio']),
+    liveItem('admin', '/projects', '/projects', ['/projects', '/ai-studio', '/quality', '/cms', '/insights']),
     liveItem('dev', '/dev/tasks', '/tasks', ['/tasks'], '全案件の構築タスク'),
     liveItem('dev', '/dev/chat', '/chat', ['/chat'], '全案件のお客様からの相談'),
   ],
   developer: [
     liveItem('dev', '/dev', '/dev', ['/dev']),
-    liveItem('dev', '/dev/projects', '/dev/projects', ['/dev/projects', '/dev/hearing', '/dev/requirements']),
+    liveItem('dev', '/dev/projects', '/dev/projects', ['/dev/projects', '/dev/hearing', '/dev/requirements', '/dev/quality', '/dev/cms', '/dev/insights']),
     liveItem('dev', '/dev/tasks', '/dev/tasks', ['/dev/tasks']),
     liveItem('dev', '/dev/chat', '/dev/chat', ['/dev/chat']),
   ],
   client: [
-    liveItem('portal', '/portal/approvals', '/portal/approvals', ['/portal/approvals']),
+    // 品質確認・制作の完了・公開の承認は確認・承認の中から開く（demo と同じ。開いている間は確認・承認を選択中にする）
+    liveItem('portal', '/portal/approvals', '/portal/approvals', ['/portal/approvals', '/portal/build', '/portal/quality', '/portal/publish']),
     liveItem('portal', '/portal/schedule', '/portal/schedule', ['/portal/schedule']),
+    liveItem('portal', '/portal/reports', '/portal/reports', ['/portal/reports']),
     liveItem('portal', '/portal/chat', '/portal/chat', ['/portal/chat']),
   ],
 };

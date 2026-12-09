@@ -74,7 +74,9 @@ export interface QualityViewProps {
   /** お客様へ品質チェックを依頼するボタン */
   requestApprovalSlot: ReactNode;
   /** リリース画面を開く */
-  onOpenRelease: () => void;
+  onOpenRelease?: () => void;
+  /** 見出しの説明文（無ければデモの文）。live は「代表 N 問を収録」を出さないため差し替える */
+  description?: string;
   /** アフロ側の一括チェック */
   onBulk: (priority: 'A' | 'B') => void;
   /** カテゴリ詳細（選択中のカテゴリ。選択の状態は入れ物が持つ） */
@@ -83,7 +85,7 @@ export interface QualityViewProps {
   onSelectCategory: (category: (typeof QUALITY_CATEGORIES)[number]) => void;
 }
 
-export function QualityView({ checks, approvalLogs, backHref, clientCompleted, qualityApprovedAt, doneText, previewSlot, requestApprovalSlot, onOpenRelease, onBulk, detailSlot, onSelectCategory }: QualityViewProps) {
+export function QualityView({ checks, approvalLogs, backHref, clientCompleted, qualityApprovedAt, doneText, previewSlot, requestApprovalSlot, onOpenRelease, description, onBulk, detailSlot, onSelectCategory }: QualityViewProps) {
   const setSelected = onSelectCategory;
   const overall = computeStats(QUALITY_ITEMS, checks);
 
@@ -115,7 +117,7 @@ export function QualityView({ checks, approvalLogs, backHref, clientCompleted, q
         eyebrow="⑤ 品質管理・納品検収"
         icon={<ShieldCheck size={15} />}
         title="品質チェック"
-        description={`12項目${TOTAL_QUALITY_QUESTIONS}問の品質基準のうち、アフロ側の確認を行います。顧客の承認はお客様がお客様ポータルで行います（デモでは代表${QUALITY_ITEMS.length}問を収録）。`}
+        description={description ?? `12項目${TOTAL_QUALITY_QUESTIONS}問の品質基準のうち、アフロ側の確認を行います。顧客の承認はお客様がお客様ポータルで行います（デモでは代表${QUALITY_ITEMS.length}問を収録）。`}
         actions={
           <>
             {/* 制作中のサイトを新しいタブで見る（2026-11-18） */}
@@ -123,7 +125,7 @@ export function QualityView({ checks, approvalLogs, backHref, clientCompleted, q
             {/* 全ページの構築の後、お客様へ品質チェック（納品検収）を依頼する（2026-11-17 会議） */}
             {requestApprovalSlot}
             {/* 納品検収の後の公開の承認の依頼・公開はリリース画面（2026-11-18 ユーザー指示「リリース（公開）はリリース画面を表示」） */}
-            {clientCompleted && <Button variant="contained" startIcon={<Rocket size={16} />} onClick={onOpenRelease}>リリース画面へ</Button>}
+            {clientCompleted && onOpenRelease && <Button variant="contained" startIcon={<Rocket size={16} />} onClick={onOpenRelease}>リリース画面へ</Button>}
             {!clientCompleted && <BulkMenu onBulk={onBulk} />}
           </>
         }
