@@ -50,7 +50,9 @@
 ### 1.2 hash と登録簿
 
 - `registry.ts` に `checklistHashOf(items)` を足す。式は `sha256Hex(canon({ version, items }))`（今ある `canon`・`sha256Hex` を使い、**表示する全欄**を入れる＝文言が 1 字変われば別の版になる）。§2.4 の「版の項目 ID と文言」を具体化したもの
-- `CHECKLISTS = { 1: { version: 1, hash: '<生成した定数>', itemIds: CHECKLIST_V1.map(i => i.id) } }`。hash は定数で持ち、起動時には計算しない。一致は単体テストで固定する
+- **[実装との差分・C3] ID と文言を分ける**: `CHECKLISTS = { 1: { version: 1, hash: CHECKLIST_V1_HASH, itemIds: CHECKLIST_V1_IDS } }`。ID の配列（`CHECKLIST_V1_IDS`）と hash 定数は `registry.ts` に置き、161 件の文言（約 70KB）は `checklistV1.ts` にだけ置く。`registry.ts` を import しても文言は付いてこない。hash は定数で持ち、起動時には計算しない。ID と文言の一致・定数 hash が再計算と一致することは単体テストで固定する
+- **版番号は 1**（`version: 1`）。文言を直すときは v2 を足し、v1 は消さない
+- **生成器の `--check`（C9）**: 毎回の検査には回さず、単体テスト「定数 hash が再計算と一致」で代える（`ai-verify` の `test:unit` に含まれる）
 - 画面用の文言は `checklistItemsOf(version)` で返す（登録簿と同じ版の表）
 - サーバーも同じファイルを持つ（写し）。サーバーが使うのは itemIds と hash だけ
 
@@ -109,6 +111,10 @@ digest の 1 項目分:
 
 ### 2.5 承認記録・履歴・CSV
 
+- **[決定・C1=(b)] 代理完了（`proxyComplete`）**: admin の代理完了でも対象外を許す（全項目が対象外でも通る）。承認記録に `proxy: true`・`naCount`・`naIds`・`note`（代理の理由）を残す。サーバーのログ（`quality.transition`）には対象外が 1 件以上なら `naCount` を出し、**全項目が対象外なら WARN**（`allNa: true`）にする。理由の本文はログにも記録にも写さない。対象外でない項目にお客様の印が無ければ `incomplete`（代理でも通らない）
+- submit・withdraw の `naCount` は、固定された版の項目 ID だけを数える（`naIdsOf` と同じ。版に無い ID は数えない）
+- 対象外の理由は、`noteOf` の制御文字に加え U+200E・U+200F・U+061C・U+2028・U+2029 を拒否する（`setQualityNa` だけ）
+- `quality/current` が無くても、案件に `quality.checklistVersion` があり入力の版と違えば `checklist-mismatch`（`checkQuality`・`setQualityNa`）
 - approve 記録（`transition.ts:151`）に `naCount` と `naIds`（版の並び順。最大 161 件 × 約 9 字 ≒ 1.5KB）を足す。submit・withdraw の記録（`:131`・`:133`）には `naCount` だけを足す
 - 理由の本文は記録に写さない。正は `quality/current`。完了後は変わらず、checksHash で記録と結び付いている
 - 履歴（`src/live/model.ts:317-337` `approvalLogFrom`）: quality の approve なら「（対象外 N 件）」を付ける。CSV（`src/features/projects/approvalCsv.ts:18-21`）は「（対象外：QA-xx-xx、…）」を付ける。理由は品質チェックの画面で見る

@@ -54,9 +54,10 @@ export function parseTransitionQuality(data: unknown): TransitionQualityInput {
   return out;
 }
 
-const naCountOf = (snap: { exists: boolean; data(): Record<string, unknown> | undefined } | undefined): number => {
+/** 対象外の件数。固定された版の項目 ID だけ数える（naIdsOf と同じ。版に無い ID は数えない） */
+const naCountOf = (snap: { exists: boolean; data(): Record<string, unknown> | undefined } | undefined, itemIds: readonly string[]): number => {
   const items = (snap?.exists ? snap.data()?.items : undefined) as Items | undefined;
-  return items ? Object.values(items).filter((m) => Boolean(m?.na)).length : 0;
+  return items ? naIdsOf(items, itemIds).length : 0;
 };
 
 export async function handleTransitionQuality(req: { auth?: AuthLike | null; data: unknown }, deps: QualityDeps): Promise<TransitionQualityOutput> {
@@ -77,9 +78,11 @@ export async function handleTransitionQuality(req: { auth?: AuthLike | null; dat
   const email = tokenEmail(req.auth);
   const db = deps.db;
   let duplicate = false;
+  let naSummary: { naCount: number; total: number } | undefined;
   try {
     const out = await db.runTransaction(async (tx): Promise<TransitionQualityOutput> => {
       duplicate = false;
+      naSummary = undefined;
       const [pSnap, accSnap] = await Promise.all([tx.get(projectRef(db, projectId)), tx.get(accountRef(db, caller.uid))]);
       const { p, actor } = action === 'complete'
         ? assertProjectClient(caller, email, projectId, pSnap, accSnap)
@@ -122,6 +125,8 @@ export async function handleTransitionQuality(req: { auth?: AuthLike | null; dat
 
       // submit・withdraw の記録に対象外の件数を残す（TX の読み取りは書き込みの前に済ませる）
       const naSnap = completing ? undefined : await tx.get(currentRef(db, projectId));
+      const pinned = !completing && typeof q.checklistVersion === 'number' ? resolve(q.checklistVersion) : undefined;
+      const pinnedIds: readonly string[] = pinned?.ok ? pinned.checklist.itemIds : [];
       const fields: Record<string, unknown> = { 'quality.status': to };
       const record: Record<string, unknown> = {
         schemaVersion: 1, kind: 'quality', action: recAction, revision: rev, side: action === 'complete' ? 'client' : 'afro',
@@ -135,9 +140,9 @@ export async function handleTransitionQuality(req: { auth?: AuthLike | null; dat
         // 項目の版が固定されている（draft は checkQuality が作る）ことが前提
         if (typeof q.checklistVersion !== 'number' || typeof q.total !== 'number') throw precondition('state');
         Object.assign(fields, { 'quality.revision': rev, 'quality.requestedAt': ts });
-        Object.assign(record, { checklistVersion: q.checklistVersion, total: q.total, done: typeof q.done === 'number' ? q.done : 0, naCount: naCountOf(naSnap) });
+        Object.assign(record, { checklistVersion: q.checklistVersion, total: q.total, done: typeof q.done === 'number' ? q.done : 0, naCount: naCountOf(naSnap, pinnedIds) });
       } else if (action === 'withdraw') {
-        Object.assign(record, { checklistVersion: q.checklistVersion, total: q.total, done: typeof q.done === 'number' ? q.done : 0, naCount: naCountOf(naSnap) });
+        Object.assign(record, { checklistVersion: q.checklistVersion, total: q.total, done: typeof q.done === 'number' ? q.done : 0, naCount: naCountOf(naSnap, pinnedIds) });
       } else {
         // 完了: 項目を TX の中で読み直す（押す直前に外された・書き換えられた場合を通さない）
         const curSnap = await tx.get(currentRef(db, projectId));
@@ -153,6 +158,7 @@ export async function handleTransitionQuality(req: { auth?: AuthLike | null; dat
         if (missing.length > 0) throw precondition('incomplete', missing.length);
         // 対象外は承認記録に ID を残す（代理完了でも。理由の本文は写さない。正は quality/current）
         const naIds = naIdsOf(items, cl.itemIds);
+        naSummary = { naCount: naIds.length, total: cl.itemIds.length };
         const digest = checksDigest(items, cl.itemIds);
         const hash = checksHashOf({ projectId, revision: rev, checklistVersion: cl.version, checklistHash: cl.hash, items: digest });
         if (hash !== input.checksHash) throw conflict();
@@ -176,7 +182,11 @@ export async function handleTransitionQuality(req: { auth?: AuthLike | null; dat
     if (duplicate) {
       deps.log.warn('quality.transition.duplicate', { ...base, status: 'duplicate', projectId, action, uid: caller.uid, revision: out.revision, durationMs: deps.now() - started });
     } else {
-      deps.log.info('quality.transition', { ...base, status: out.status, projectId, action, uid: caller.uid, revision: out.revision, durationMs: deps.now() - started });
+      // 対象外を含む完了は件数を残す（理由の本文は出さない）。全項目が対象外なら WARN（見落とし防止）
+      const na = naSummary as { naCount: number; total: number } | undefined;
+      const fields = { ...base, status: out.status, projectId, action, uid: caller.uid, revision: out.revision, ...(na && na.naCount > 0 ? { naCount: na.naCount } : {}), durationMs: deps.now() - started };
+      if (na && na.naCount > 0 && na.naCount === na.total) deps.log.warn('quality.transition', { ...fields, allNa: true });
+      else deps.log.info('quality.transition', fields);
     }
     return out;
   } catch (raw) {

@@ -80,6 +80,8 @@ export async function handleCheckQuality(req: { auth?: AuthLike | null; data: un
       const cur = curSnap.exists ? curSnap.data() : undefined;
       // F-3: 版は最初の書き込みで固定
       if (cur && (cur.checklistVersion !== cl.version || cur.checklistHash !== cl.hash)) throw precondition('checklist-mismatch');
+      // quality/current が無くても、案件に固定された版と違う版は受けない
+      if (!cur && typeof q.checklistVersion === 'number' && q.checklistVersion !== cl.version) throw precondition('checklist-mismatch');
       const ids = input.ops.map((o) => o.itemId);
       if (!validateItemIds(cl, ids).ok) throw invalid({ field: 'itemId', code: 'unknown' });
 

@@ -67,6 +67,7 @@ export function LiveBuildPanel({ pid, role }: { pid: string; role: LiveRole }) {
 
   if (loading) return null;
   if (error || !data || !b) return <Alert severity="error">制作の完了の状態を読み込めませんでした。再読み込みしてください。</Alert>;
+  const canDeclare = canDeclareBuild(data.designApproved ? 'approved' : null);
   // 宣言前のお客様には内容を見せず、準備中の文を出す（確認・承認の他の節目と同じ文言）
   if (!afro && !b.status) {
     return (
@@ -116,10 +117,10 @@ export function LiveBuildPanel({ pid, role }: { pid: string; role: LiveRole }) {
         </Box>
       )}
 
-      {afro && !b.status && !canDeclareBuild(data.designApproved ? 'approved' : null) && (
+      {afro && !b.status && !canDeclare && (
         <Typography variant="body2" color="text.secondary" data-testid="build-declare-not-yet" sx={{ mb: 1 }}>{BUILD_DECLARE_NOT_YET}</Typography>
       )}
-      {afro && b.status !== 'requested' && b.status !== 'approved' && (b.status || canDeclareBuild(data.designApproved ? 'approved' : null)) && (
+      {afro && b.status !== 'requested' && b.status !== 'approved' && (b.status || canDeclare) && (
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mb: 1 }}>
           <TextField
             fullWidth size="small" label="確認用（staging）の URL" placeholder="https://" value={url} onChange={(e) => setUrl(e.target.value.trim())}

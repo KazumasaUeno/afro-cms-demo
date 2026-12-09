@@ -58,7 +58,7 @@ test('状態: build が approved でなければ拒否。完了後は拒否', as
 });
 
 test('入力: 理由 0 字・201 字・制御文字・空白だけ・na:false の note・未知キー・空配列・201 件・不正 ID は拒否', async () => {
-  const bad = [{ note: '' }, { note: '   ' }, { note: 'あ'.repeat(201) }, { note: 'a\u0000b' }, { note: 'a\u202Eb' }, { note: undefined },
+  const bad = [{ note: '' }, { note: '   ' }, { note: 'あ'.repeat(201) }, { note: 'a\u0000b' }, { note: 'a\u202Eb' }, { note: 'a\u200Eb' }, { note: 'a\u200Fb' }, { note: 'a\u061Cb' }, { note: 'a\u2028b' }, { note: 'a\u2029b' }, { note: undefined },
     { na: false }, { extra: 1 }, { uid: 'x' }, { itemIds: [] }, { itemIds: Array.from({ length: 201 }, (_, n) => `a${n}`) }, { itemIds: ['bad id'] }, { itemIds: [1] }, { na: 'yes' }, { checklistVersion: 0 }];
   for (const b of bad) await assert.rejects(na('devA', b), rejects('invalid-argument'), JSON.stringify(b).slice(0, 60));
   await assert.rejects(na('devA', { itemIds: ['zz'] }), rejects('invalid-argument'));
@@ -200,4 +200,48 @@ test('C4: 共有の digest の hash と、サーバーの承認記録の hash �
 
 test('C4: validateItemIds は重複を許す（重複は呼び出し側が除く）', () => {
   assert.deepEqual(validateItemIds(CL, ['a1', 'a1']), { ok: true });
+});
+
+test('LOW-3: quality/current が無くても、案件に固定された版と違う版は checklist-missing でなく checklist-mismatch。何も書かない', async () => {
+  const cl2 = { version: 2, hash: 'hash-v2', itemIds: ['a1', 'a2', 'a3'] };
+  const resolve2 = (v) => (v === 2 ? { ok: true, checklist: cl2 } : resolveChecklist(v));
+  await db.doc('projects/p1').update({ 'quality.status': 'draft', 'quality.checklistVersion': 1, 'quality.total': 3 });
+  await assert.rejects(handleSetQualityNa({ auth: auth('devA'), data: { projectId: 'p1', checklistVersion: 2, itemIds: ['a1'], na: true, note: 'x' } }, deps({ resolveChecklist: resolve2 })),
+    rejects('failed-precondition', { reason: 'checklist-mismatch' }));
+  await assert.rejects(handleCheckQuality({ auth: auth('devA'), data: { projectId: 'p1', checklistVersion: 2, ops: [{ itemId: 'a1', checked: true }] } }, deps({ resolveChecklist: resolve2 })),
+    rejects('failed-precondition', { reason: 'checklist-mismatch' }));
+  assert.equal(await current(), undefined);
+});
+
+test('naCount: submit / withdraw の記録は固定された版の項目 ID だけ数える（版に無い ID の対象外は数えない）', async () => {
+  await na('adm', { itemIds: ['a1'] });
+  await db.doc('projects/p1/quality/current').update({ 'items.zz': { na: { uid: 'x', at: '2026-01-01T00:00:00.000Z', name: 'x', reason: 'r' } } });
+  await trn('adm', { action: 'submit', revision: 0 });
+  assert.equal((await get('projects/p1/approvals/quality-r1-submit')).naCount, 1);
+  await trn('adm', { action: 'withdraw', revision: 1, note: '戻す' });
+  assert.equal((await get('projects/p1/approvals/quality-r1-withdraw')).naCount, 1);
+});
+
+test('MED-1: proxyComplete のログ。全項目が対象外なら WARN＋naCount、一部なら INFO＋naCount、0 件なら naCount なし。理由の本文は出さない', async () => {
+  await na('adm', { itemIds: CL.itemIds, note: 'ひみつの全対象外' });
+  await trn('adm', { action: 'submit', revision: 0 });
+  const c = await current();
+  log.logs.length = 0;
+  await trn('adm', { action: 'proxyComplete', revision: 1, editSeq: c.editSeq, checksHash: hashOf(c), note: '代理で完了' });
+  const w = log.logs.filter(([, m]) => m === 'quality.transition');
+  assert.equal(w.length, 1);
+  assert.equal(w[0][0], 'warn'); assert.equal(w[0][2].naCount, 3); assert.equal(w[0][2].action, 'proxyComplete');
+  assert.ok(!JSON.stringify(log.logs).includes('ひみつの全対象外'));
+});
+
+test('MED-1: 一部だけ対象外の proxyComplete は INFO＋naCount、対象外なしは naCount を出さない', async () => {
+  await chk('adm', all()); await na('adm', { itemIds: ['a3'] });
+  await chk('adm', [{ itemId: 'a3', checked: false }]);
+  await trn('adm', { action: 'submit', revision: 0 });
+  await chk('cli', all());
+  let c = await current();
+  log.logs.length = 0;
+  await trn('adm', { action: 'proxyComplete', revision: 1, editSeq: c.editSeq, checksHash: hashOf(c), note: '代理' });
+  const i = log.logs.filter(([, m]) => m === 'quality.transition');
+  assert.equal(i[0][0], 'info'); assert.equal(i[0][2].naCount, 1);
 });

@@ -22,6 +22,8 @@ export interface SetQualityNaInput { projectId: string; checklistVersion: number
 export interface SetQualityNaOutput { changed: number; editSeq: number; done: number; total: number }
 
 const ITEM_ID_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+/** 対象外の理由に入れない文字: LRM・RLM・ALM・行／段落区切り（noteOf の向き制御に加える。この経路だけ） */
+const NA_REASON_FORBIDDEN = /[\u200E\u200F\u061C\u2028\u2029]/;
 
 export function parseSetQualityNa(data: unknown): SetQualityNaInput {
   const d = strictInput(data, ['projectId', 'checklistVersion', 'itemIds', 'na', 'note'], ['projectId', 'checklistVersion', 'itemIds', 'na']);
@@ -35,7 +37,10 @@ export function parseSetQualityNa(data: unknown): SetQualityNaInput {
   });
   if (typeof d.na !== 'boolean') throw invalid({ field: 'na', code: 'shape' });
   const out: SetQualityNaInput = { projectId, checklistVersion: v, itemIds, na: d.na };
-  if (d.na) out.note = noteOf(d);
+  if (d.na) {
+    out.note = noteOf(d);
+    if (NA_REASON_FORBIDDEN.test(out.note)) throw invalid({ field: 'note', code: 'shape' });
+  }
   else if (d.note !== undefined) throw invalid({ field: 'note', code: 'shape' });
   return out;
 }
@@ -71,6 +76,8 @@ export async function handleSetQualityNa(req: { auth?: AuthLike | null; data: un
       const cur = curSnap.exists ? curSnap.data() : undefined;
       if (cur && (cur.checklistVersion !== cl.version || cur.checklistHash !== cl.hash)) throw precondition('checklist-mismatch');
       // 重複は除いてから数える（changed が過大にならない）
+      // quality/current が無くても、案件に固定された版と違う版は受けない
+      if (!cur && typeof q.checklistVersion === 'number' && q.checklistVersion !== cl.version) throw precondition('checklist-mismatch');
       const ids = [...new Set(input.itemIds)];
       if (!validateItemIds(cl, ids).ok) throw invalid({ field: 'itemId', code: 'unknown' });
 

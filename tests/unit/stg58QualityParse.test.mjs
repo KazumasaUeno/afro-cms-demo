@@ -112,3 +112,10 @@ test('C6: 上限 200 は共有の定数ひとつ（check.ts の MAX_OPS は QUAL
   assert.equal(QUALITY_OPS_MAX, 200);
   assert.equal(MAX_OPS, QUALITY_OPS_MAX);
 });
+
+test('LOW-2: 対象外の理由は LRM・RLM・ALM・行／段落区切りを拒否する（他の理由 note は変えない）', async () => {
+  const { parseSetQualityNa } = await import('../../functions/src/quality/na.ts');
+  const base = { projectId: 'p1', checklistVersion: 1, itemIds: ['a1'], na: true };
+  assert.equal(parseSetQualityNa({ ...base, note: '不要な機能' }).note, '不要な機能');
+  for (const ch of ['\u200E', '\u200F', '\u061C', '\u2028', '\u2029']) assert.throws(() => parseSetQualityNa({ ...base, note: `a${ch}b` }), isInvalid, ch.charCodeAt(0).toString(16));
+});
