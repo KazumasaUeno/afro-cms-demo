@@ -3,8 +3,11 @@
 > 正: `docs/design/LIVE_STAGES_5_8_DATA.md` v0.2 §6（AWS への公開）・§9（日次の突合）・§13（段とロールバック）・§15（実行基盤）。
 > 値・名前が食い違ったら設計書を正とし、本書を直す。**本書は手順であって、実行済みの記録ではない。** 実行結果は Release GO の証跡へ別に残す。
 > 実体（Scheduler・Tasks キュー・SA・IAM・AWS）を作るのは platform-engineer。ここでは「何を・どの順で・何を確認するか」を書く。
+> **【設計値】の印**: 2026-12-09 時点で `cmsTick`・`deliverCmsPublishTask`・`runCmsTickNow`・`retryPublish`・`setPublishTarget`・`transitionCmsPage` は `functions/src` にまだ無い（U-B で実装）。
+> 本書の 0〜1 章・3 章・4 章の関数名・キュー・SA・上限値（maxConcurrent・lease・件数・頻度など）は**設計書の値であって実装値ではない**。
+> 統合（INT）の段階で、U-B のコードの定義（関数名・キュー名・上限・SA）と 1 項目ずつ照合し、一致したものから印を外す。食い違えば設計書を正として本書かコードを直す。
 
-## 0. 先に知っておくこと
+## 0. 先に知っておくこと【設計値】
 
 | 項目 | 内容 |
 |---|---|
@@ -14,7 +17,7 @@
 | 総スイッチ | 環境変数 `CMS_PUBLISH_MODE`（§2）。既定は dryrun |
 | 無限再試行しない | Cloud Tasks は maxAttempts 1。再試行は job の `attempts` とバックオフが持つ |
 
-## 1. 関数の働き
+## 1. 関数の働き【設計値】
 
 ### 1.1 `deliverCmsPublishTask`（onTaskDispatched）
 
@@ -37,23 +40,28 @@ SA は publisher SA、timeout 300s、maxInstances 1、Scheduler の再試行は 
 | ③ lease 切れ | `state == 'running' && leaseUntil < now` を `queued` へ戻す | — |
 | ④ 日次 | 03:00 JST 以降の最初の回だけ（`system/cmsTick.lastDailyDay` を TX 更新）。突合・期限超過数・完了 job の削除（90 日・500 件/回） | — |
 
+#### 1.2.1 書き込み後の ① の遅延実行（`cmsTick` とは別の経路・既定 SA）
+
+- 案件の CMS 書き込み（既定 SA の callable）の TX 成功後に、その案件の ① だけを `limit 10` で遅延実行する。
+- 既定 SA で動くので、公開の TX と job の作成・enqueue だけを行い、AWS は呼ばない（配信は publisher SA の `deliverCmsPublishTask`／`cmsTick` ②）。`runCmsTickNow` の働きではない。
+
 ### 1.3 `runCmsTickNow`（callable・admin のみ）
 
 - `cmsTick` が止まったときの手動実行口。publisher SA で動く。
 - 「全件再配信」オプションは **1 時間に 1 回**まで（ST-18）。公開版から全オブジェクトを描き直す（冪等）。開発者の `aws s3 sync --delete` で CMS のオブジェクトが消された場合の復旧にも使う。
-- 案件の CMS 書き込みの TX 成功後には、その案件の ① が `limit 10` で遅延実行される。これは既定 SA の callable 内なので、公開の TX と job の作成・enqueue だけを行い、AWS は呼ばない。
 
 ## 2. CMS_PUBLISH_MODE（DryRun と AWS モード）
 
 | モード | 条件 | 動き |
 |---|---|---|
 | DryRun（既定） | `CMS_PUBLISH_MODE` が `aws` 以外、**または** `publishTargets/{pid}.mode != 'aws'` | key・sha256・バイト数を job.keys に記録。HTML は Storage `cms-dryrun/{pid}/{jobId}/{key}` に `text/plain` で置く。AWS は呼ばない。画面に「公開先（AWS）未設定のため、反映は記録のみです」と出る |
-| AWS | `CMS_PUBLISH_MODE == 'aws'` **かつ** `publishTargets/{pid}.mode == 'aws'` の両方 | S3 `PutObject`／`DeleteObject`・CloudFront `CreateInvalidation`（`CallerReference = jobId`） |
+| AWS | `CMS_PUBLISH_MODE == 'aws'` **かつ** `publishTargets/{pid}.mode == 'aws'` の両方 | S3 `PutObject`／`DeleteObject`・CloudFront `CreateInvalidation`（`CallerReference` は jobId と Paths から決まる値。`functions/src/cms/publish/aws.ts` の `invalidationCallerRef(jobId, items)`。jobId そのものでは検索できない） |
 
 - エミュレータ・ステージングは常に DryRun。本番の総スイッチも段 2 までは dryrun（設計 §6.2・§13）。
 - AWS への認証は、publisher SA の ID トークン（audience は毎回サーバーが `afro-cms-4a6ff/publish/{pid}` と組み立てる）→ STS `AssumeRoleWithWebIdentity`。長期アクセスキーは作らない。
 - 古い内容で新しい内容を上書きしない（`HeadObject` の `cms-publish-seq` を比較。WARN `cms.deliver.skip-older`）。
-- AwsPublisher の AWS SDK は `await import()` で遅延ロードする。実 AWS へは mock テスト以外では繋いでいない。
+- AwsPublisher の AWS SDK は `await import()` で遅延ロードする。
+- 実 AWS へ繋いだかどうか（疎通の記録）は本書ではなく Release GO の証跡に残す。
 
 ### 2.1 AWS モードへ切り替える手順（案件ごと・段 2-aws）
 
@@ -63,7 +71,7 @@ SA は publisher SA、timeout 300s、maxInstances 1、Scheduler の再試行は 
 4. admin が `setPublishTarget mode:'aws'`（`verifying` → 疎通確認）。
 5. 1 件公開し、S3 のオブジェクトと CloudFront の Invalidation を目で確認する。
 
-## 3. Cloud Tasks キュー
+## 3. Cloud Tasks キュー【設計値】
 
 - キュー: **公開の配信キュー 1 本**（`deliverCmsPublishTask` 用。ユーザー承認 2026-12-09）。診断のキューとは別。
 - 設定の目安: maxConcurrent 5・maxAttempts 1（キュー側でも再試行しない）。dispatchDeadline は関数の timeout 以上。
@@ -74,9 +82,9 @@ SA は publisher SA、timeout 300s、maxInstances 1、Scheduler の再試行は 
 
 1. `gcloud tasks queues list --location=asia-northeast1` でキューを確認。無ければ作成（名前は設計・コードの定義に合わせる。推測で付けない）。
 2. functions デプロイ後、キューが 1 件増えていること（初回は関数デプロイで自動作成される場合もある。**作成されたかを必ず `list` で確認**する）。
-3. `gcloud run services get-iam-policy` で `deliverCmsPublishTask` に `allUsers`／`allAuthenticatedUsers` が無いこと。
+3. `gcloud run services get-iam-policy delivercmspublishtask --region asia-northeast1 --project afro-cms-4a6ff` で `allUsers`／`allAuthenticatedUsers` が無いこと。**Cloud Run のサービス名は関数名の小文字**（`deliverCmsPublishTask` → `delivercmspublishtask`。RUNBOOK_FIREBASE.md T-P10 の `purgeaidraftoutputs` と同じ）。関数名のまま渡すと「見つからない」になり、確認できていない。
 
-## 4. Scheduler（2 本目のジョブ作成）
+## 4. Scheduler（2 本目のジョブ作成）【設計値】
 
 - 登録の目標: **Scheduler 2 件**＝`purgeAiDraftOutputs`（03:30）と `cmsTick`（`*/15`）。タイムゾーン Asia/Tokyo。
 - `cmsTick` のジョブ名は `firebase-schedule-cmsTick-asia-northeast1`（`onSchedule` のデプロイで作られる）。
@@ -90,8 +98,10 @@ SA は publisher SA、timeout 300s、maxInstances 1、Scheduler の再試行は 
 
 ### 4.2 11-30 の 400 エラーの対策（SA は完全形のメールで書く）
 
-- 事象: Scheduler／Tasks の作成が **400** で失敗した（2026-11-30）。原因は SA を短縮名で指定したこと。
-- 対策: 関数の `serviceAccount` は **完全形のメールアドレス**で書く（`ai/index.ts:48-50` と同じ型）。
+- 事象: 似た **400** が 2 回出ている。
+  - 2026-11-30: **Cloud Scheduler のジョブ作成**が 400 INVALID_ARGUMENT（`oidcToken.serviceAccountEmail` に短縮形 `afro-cms-functions@` が渡った。`functions/src/ai/index.ts:47-52`・RUNBOOK_FIREBASE.md §6.4）。Cloud Tasks のキュー作成で失敗した記録は無い。
+  - 2026-11-25: **Secret の IAM 設定**（`setIamPolicy`）が 400「Invalid service account」（同じく短縮形が原因。`functions/src/ai/index.ts:31-37`）。
+- 対策: 関数の `serviceAccount` は **完全形のメールアドレス**にする。文字列を直接書くのではなく、`fullServiceAccount()`（`functions/src/ai/index.ts:38-43`）で `GCLOUD_PROJECT` からプロジェクト ID を読んで完全形を組み立てる型に合わせる（分からないときは短縮形のまま＝同じ 400 で止まる。fail-closed）。
   - publisher: `afro-cms-publisher@afro-cms-4a6ff.iam.gserviceaccount.com`
   - 既定: `afro-cms-functions@afro-cms-4a6ff.iam.gserviceaccount.com`
 - デプロイが 400 で落ちたら、まず `serviceAccount` が完全形か、SA が実在するか（`gcloud iam service-accounts list`）、デプロイ担当に対象 SA の `roles/iam.serviceAccountUser` があるかを確認する。
@@ -146,7 +156,10 @@ SA は publisher SA、timeout 300s、maxInstances 1、Scheduler の再試行は 
 - [ ] Scheduler 2 件（`gcloud scheduler jobs list`）
 - [ ] Tasks の配信キュー 1 件
 - [ ] `cms.tick status:'done'` のログ（`jobs run` 後 30 秒以上待って）
-- [ ] Cloud Run invoker に `allUsers`／`allAuthenticatedUsers` が無い（`cmsTick`・`deliverCmsPublishTask`・`diagnoseSiteTask`）
+- [ ] Cloud Run invoker に `allUsers`／`allAuthenticatedUsers` が無い。3 本とも小文字のサービス名で確認する:
+  - `gcloud run services get-iam-policy cmstick --region asia-northeast1 --project afro-cms-4a6ff`
+  - `gcloud run services get-iam-policy delivercmspublishtask --region asia-northeast1 --project afro-cms-4a6ff`
+  - `gcloud run services get-iam-policy diagnosesitetask --region asia-northeast1 --project afro-cms-4a6ff`
 - [ ] publisher SA の IAM 棚卸しの出力（ST C-8）
 - [ ] `CMS_PUBLISH_MODE` が環境の意図どおり（本番は段 2 まで dryrun）
 - [ ] `cms.tick` の 60 分アラートと `overdueScheduled30m > 0` のアラートが登録済み
