@@ -11,13 +11,13 @@ const core = () => import('../../functions/src/quality/core.ts');
 const isInvalid = (e) => e.code === 'invalid-argument';
 const ops = (n) => Array.from({ length: n }, (_, i) => ({ itemId: `a${i + 1}`, checked: true }));
 
-test('Q07: checkQuality の入力（1〜110 件・itemId 文字列・checked 真偽）', async () => {
+test('Q07: checkQuality の入力（1〜200 件・itemId 文字列・checked 真偽）', async () => {
   const { parseCheckQuality } = await chk();
   assert.equal(typeof parseCheckQuality, 'function');
-  const ok = parseCheckQuality({ projectId: 'p1', checklistVersion: 1, ops: ops(110) });
-  assert.equal(ok.ops.length, 110);
+  const ok = parseCheckQuality({ projectId: 'p1', checklistVersion: 1, ops: ops(200) });
+  assert.equal(ok.ops.length, 200);
   assert.equal(parseCheckQuality({ projectId: 'p1', checklistVersion: 1, ops: ops(1) }).checklistVersion, 1);
-  assert.throws(() => parseCheckQuality({ projectId: 'p1', checklistVersion: 1, ops: ops(111) }), isInvalid, '111 件');
+  assert.throws(() => parseCheckQuality({ projectId: 'p1', checklistVersion: 1, ops: ops(201) }), isInvalid, '201 件');
   assert.throws(() => parseCheckQuality({ projectId: 'p1', checklistVersion: 1, ops: [{ itemId: 5, checked: true }] }), isInvalid);
   assert.throws(() => parseCheckQuality({ projectId: 'p1', checklistVersion: 1, ops: [{ itemId: 'a1', checked: 'yes' }] }), isInvalid);
   assert.throws(() => parseCheckQuality({ projectId: 'p1', checklistVersion: 1, ops: 'x' }), isInvalid);
@@ -104,4 +104,11 @@ test('F4: withdraw・complete・proxyComplete の revision 0 は invalid-argumen
   assert.throws(() => parseTransitionQuality({ projectId: 'p1', action: 'complete', revision: 0, editSeq: 1, checksHash: 'h' }), isInvalid, 'complete 0');
   assert.throws(() => parseTransitionQuality({ projectId: 'p1', action: 'proxyComplete', revision: 0, editSeq: 1, checksHash: 'h', note: '理由' }), isInvalid, 'proxyComplete 0');
   assert.equal(parseTransitionQuality({ projectId: 'p1', action: 'withdraw', revision: 1, note: '理由' }).revision, 1);
+});
+
+test('C6: 上限 200 は共有の定数ひとつ（check.ts の MAX_OPS は QUALITY_OPS_MAX）', async () => {
+  const { MAX_OPS } = await chk();
+  const { QUALITY_OPS_MAX } = await import('../../src/shared/quality/registry.ts');
+  assert.equal(QUALITY_OPS_MAX, 200);
+  assert.equal(MAX_OPS, QUALITY_OPS_MAX);
 });

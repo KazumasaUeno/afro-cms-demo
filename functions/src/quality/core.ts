@@ -3,7 +3,9 @@
  */
 export type Side = 'afro' | 'client';
 export interface SideMark { uid: string; at: string; name: string }
-export type ItemMarks = { afro?: SideMark; client?: SideMark };
+/** 対象外（N/A）。at は ISO 文字列（Timestamp にしない。checksHash の canon が ISO 以外の at を拒否する） */
+export interface NaMark { uid: string; at: string; name: string; reason: string }
+export type ItemMarks = { afro?: SideMark; client?: SideMark; na?: NaMark };
 export type Items = Record<string, ItemMarks>;
 export interface CheckOp { itemId: string; checked: boolean }
 
@@ -25,14 +27,39 @@ export function applyOps(items: Items, ops: readonly CheckOp[], who: { side: Sid
       next[op.itemId] = cur;
     } else {
       delete cur[who.side];
-      if (cur.afro || cur.client) next[op.itemId] = cur;
+      if (cur.afro || cur.client || cur.na) next[op.itemId] = cur; // 対象外の理由は印を外しても残す
       else delete next[op.itemId];
     }
   }
   return next;
 }
 
-const both = (m: ItemMarks | undefined): boolean => Boolean(m?.afro && m?.client);
+/** 済み＝両側の印、または対象外（両側とも済み扱い） */
+const both = (m: ItemMarks | undefined): boolean => Boolean((m?.afro && m?.client) || m?.na);
+
+/** 対象外の項目 ID（版の並び順） */
+export function naIdsOf(items: Items, itemIds: readonly string[]): string[] {
+  return itemIds.filter((id) => Boolean(items[id]?.na));
+}
+
+/** 対象外を付ける（reason 同じなら何もしない。違えば上書き）／外す。印は消さない。元を変更しない。itemIds の重複は除く */
+export function applyNa(items: Items, itemIds: readonly string[], op: { na: true; reason: string; uid: string; name: string; at: string } | { na: false }): Items {
+  const next: Items = {};
+  for (const [k, v] of Object.entries(items)) next[k] = { ...v };
+  for (const id of new Set(itemIds)) {
+    const cur = next[id] ?? {};
+    if (op.na) {
+      if (cur.na?.reason === op.reason) continue;
+      cur.na = { uid: op.uid, at: op.at, name: op.name, reason: op.reason };
+      next[id] = cur;
+    } else {
+      delete cur.na;
+      if (cur.afro || cur.client) next[id] = cur;
+      else delete next[id];
+    }
+  }
+  return next;
+}
 
 /** 両側済みの項目数（版の項目 ID だけ数える） */
 export function doneCount(items: Items, itemIds: readonly string[]): number {

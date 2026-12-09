@@ -33,8 +33,8 @@ async function bothChecked() {
   await chk('cli', all());
 }
 
-test('NC-3: 登録簿が空（既定の resolveChecklist）なら checklist-missing。依頼も current も作らない', async () => {
-  await assert.rejects(handleCheckQuality({ auth: auth('devA'), data: { projectId: 'p1', checklistVersion: 1, ops: all() } }, { db, now: () => T, log: log.logger }),
+test('NC-3: 登録簿に無い版（既定の resolveChecklist で版 2）は checklist-missing。依頼も current も作らない', async () => {
+  await assert.rejects(handleCheckQuality({ auth: auth('devA'), data: { projectId: 'p1', checklistVersion: 2, ops: all() } }, { db, now: () => T, log: log.logger }),
     rejects('failed-precondition', { reason: 'checklist-missing' }));
   assert.equal(await current(), undefined);
   assert.equal((await get('projects/p1')).quality, undefined);

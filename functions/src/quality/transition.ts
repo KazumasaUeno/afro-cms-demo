@@ -13,13 +13,13 @@ import { HttpsError } from 'firebase-functions/https';
 import { resolveCaller, type AuthLike } from '../ai/authz';
 import { errorCodeOf } from '../ai/log';
 import { operationInitOf, qualityApprovalId } from '../shared/stage58/stage';
-import { checksHash as checksHashOf, resolveChecklist as registryResolve } from '../shared/quality/registry';
+import { checksDigest, checksHash as checksHashOf, resolveChecklist as registryResolve } from '../shared/quality/registry';
 import {
   accountRef, approvalRef, assertDesignEditor, assertProjectClient, assertProxyAdmin, buildApproved, conflict, failureFields, invalid, noteOf,
   chainLinkOf, precondition, projectIdOf, projectRef, recordMatches, seqOf, strictInput, STAGE_MAX_REVISION, tokenEmail, type StageProject,
 } from '../build/common';
 import { currentRef, type QualityDeps } from './check';
-import { missingItems, type Items } from './core';
+import { missingItems, naIdsOf, type Items } from './core';
 
 export type QualityAction = 'submit' | 'withdraw' | 'complete' | 'proxyComplete';
 export interface TransitionQualityInput { projectId: string; action: QualityAction; revision: number; editSeq?: number; checksHash?: string; note?: string }
@@ -53,6 +53,11 @@ export function parseTransitionQuality(data: unknown): TransitionQualityInput {
   if (a === 'withdraw' || a === 'proxyComplete') out.note = noteOf(d);
   return out;
 }
+
+const naCountOf = (snap: { exists: boolean; data(): Record<string, unknown> | undefined } | undefined): number => {
+  const items = (snap?.exists ? snap.data()?.items : undefined) as Items | undefined;
+  return items ? Object.values(items).filter((m) => Boolean(m?.na)).length : 0;
+};
 
 export async function handleTransitionQuality(req: { auth?: AuthLike | null; data: unknown }, deps: QualityDeps): Promise<TransitionQualityOutput> {
   const started = deps.now();
@@ -115,6 +120,8 @@ export async function handleTransitionQuality(req: { auth?: AuthLike | null; dat
       if ((action === 'submit' || completing) && !buildApproved(project)) throw precondition('build-not-approved');
       if (completing && rev < 1) throw precondition('state');
 
+      // submit・withdraw の記録に対象外の件数を残す（TX の読み取りは書き込みの前に済ませる）
+      const naSnap = completing ? undefined : await tx.get(currentRef(db, projectId));
       const fields: Record<string, unknown> = { 'quality.status': to };
       const record: Record<string, unknown> = {
         schemaVersion: 1, kind: 'quality', action: recAction, revision: rev, side: action === 'complete' ? 'client' : 'afro',
@@ -128,9 +135,9 @@ export async function handleTransitionQuality(req: { auth?: AuthLike | null; dat
         // 項目の版が固定されている（draft は checkQuality が作る）ことが前提
         if (typeof q.checklistVersion !== 'number' || typeof q.total !== 'number') throw precondition('state');
         Object.assign(fields, { 'quality.revision': rev, 'quality.requestedAt': ts });
-        Object.assign(record, { checklistVersion: q.checklistVersion, total: q.total, done: typeof q.done === 'number' ? q.done : 0 });
+        Object.assign(record, { checklistVersion: q.checklistVersion, total: q.total, done: typeof q.done === 'number' ? q.done : 0, naCount: naCountOf(naSnap) });
       } else if (action === 'withdraw') {
-        Object.assign(record, { checklistVersion: q.checklistVersion, total: q.total, done: typeof q.done === 'number' ? q.done : 0 });
+        Object.assign(record, { checklistVersion: q.checklistVersion, total: q.total, done: typeof q.done === 'number' ? q.done : 0, naCount: naCountOf(naSnap) });
       } else {
         // 完了: 項目を TX の中で読み直す（押す直前に外された・書き換えられた場合を通さない）
         const curSnap = await tx.get(currentRef(db, projectId));
@@ -144,11 +151,12 @@ export async function handleTransitionQuality(req: { auth?: AuthLike | null; dat
         const items = (cur.items ?? {}) as Items;
         const missing = missingItems(items, cl.itemIds);
         if (missing.length > 0) throw precondition('incomplete', missing.length);
-        const digest: Record<string, unknown> = {};
-        for (const k of cl.itemIds) digest[k] = { afro: { uid: items[k].afro?.uid, at: items[k].afro?.at }, client: { uid: items[k].client?.uid, at: items[k].client?.at } };
+        // 対象外は承認記録に ID を残す（代理完了でも。理由の本文は写さない。正は quality/current）
+        const naIds = naIdsOf(items, cl.itemIds);
+        const digest = checksDigest(items, cl.itemIds);
         const hash = checksHashOf({ projectId, revision: rev, checklistVersion: cl.version, checklistHash: cl.hash, items: digest });
         if (hash !== input.checksHash) throw conflict();
-        Object.assign(record, { checklistVersion: cl.version, total: cl.itemIds.length, done: cl.itemIds.length, checksHash: hash });
+        Object.assign(record, { checklistVersion: cl.version, total: cl.itemIds.length, done: cl.itemIds.length, checksHash: hash, naCount: naIds.length, naIds });
         Object.assign(fields, {
           'quality.done': cl.itemIds.length, 'quality.completedAt': ts, 'quality.completedBy': actor.uid, 'quality.approvalId': id,
           'quality.completedVia': action === 'proxyComplete' ? 'proxy' : FieldValue.delete(),

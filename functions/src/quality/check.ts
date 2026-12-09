@@ -1,6 +1,6 @@
 /**
  * checkQuality（onCall。LIVE_STAGES_5_8_DATA §2.2・§2.4・§3.1・§5.2。AC Q06〜Q08・Q10〜Q12・Q14・Q16・NC-3）。
- * 入力 {projectId, checklistVersion, ops:[{itemId, checked}] (1〜110)} → {changed, editSeq, done, total}
+ * 入力 {projectId, checklistVersion, ops:[{itemId, checked}] (1〜QUALITY_OPS_MAX=200)} → {changed, editSeq, done, total}
  * - 側（afro / client）・uid・名前はサーバーが決める（役割と TX で読んだ accounts）。入力にそれらのキーを持てない（未知キーは invalid-argument）
  * - 登録簿に版が無ければ checklist-missing（依頼も current も作らない）。版は最初の書き込みで固定し、以後は別の版・別の hash を拒否
  * - 認可は TX で読んだ案件・accounts に当てる。build が approved でなければ拒否・完了後は拒否・お客様は依頼後（requested）だけ
@@ -9,7 +9,7 @@ import { Timestamp } from 'firebase-admin/firestore';
 import { HttpsError } from 'firebase-functions/https';
 import { resolveCaller, type AuthLike } from '../ai/authz';
 import { errorCodeOf } from '../ai/log';
-import { resolveChecklist as registryResolve, validateItemIds, type ResolveChecklist } from '../shared/quality/registry';
+import { QUALITY_OPS_MAX, resolveChecklist as registryResolve, validateItemIds, type ResolveChecklist } from '../shared/quality/registry';
 import {
   accountRef, assertDesignEditor, assertProjectClient, buildApproved, failureFields, invalid, precondition, projectIdOf, projectRef, strictInput,
   tokenEmail, type StageDeps, type StageProject,
@@ -23,7 +23,7 @@ export interface QualityDeps extends StageDeps {
 export interface CheckQualityInput { projectId: string; checklistVersion: number; ops: CheckOp[] }
 export interface CheckQualityOutput { changed: number; editSeq: number; done: number; total: number }
 
-export const MAX_OPS = 110;
+export const MAX_OPS = QUALITY_OPS_MAX;
 const ITEM_ID_RE = /^[A-Za-z0-9_.-]{1,64}$/;
 
 export const currentRef = (db: StageDeps['db'], pid: string) => db.doc(`projects/${pid}/quality/current`);

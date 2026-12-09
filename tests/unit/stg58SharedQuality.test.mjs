@@ -4,9 +4,10 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { CHECKLISTS, resolveChecklist, validateItemIds, checksHash } from '../../src/shared/quality/registry.ts';
 
-test('NC-3: 登録簿は空。どの版も checklist-missing', () => {
-  assert.equal(Object.keys(CHECKLISTS).length, 0);
-  assert.deepEqual(resolveChecklist(1), { ok: false, code: 'checklist-missing' });
+test('NC-3: 登録簿は v1 だけ。未登録の版は checklist-missing', () => {
+  assert.deepEqual(Object.keys(CHECKLISTS), ['1']);
+  assert.equal(resolveChecklist(1).ok, true);
+  assert.deepEqual(resolveChecklist(2), { ok: false, code: 'checklist-missing' });
 });
 
 test('AC-Q14: 版に無い項目 ID は拒否（宙に浮かない）', () => {
