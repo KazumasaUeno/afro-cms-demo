@@ -18,7 +18,9 @@ service firebase.storage {
     // アップロード先（finalizeCmsAsset が処理して cms/{pid}/assets へ移し、原本を削除する）。本人・5MB 以下・jpeg/png/webp・作成のみ
     match /cms-uploads/{pid}/{uid}/{uploadId} {
       allow read: if false;
-      allow create: if request.auth.uid == uid
+      // resource == null: 既存の同名オブジェクトへの上書きを拒否する（本番は上書きを update として拒否するが、Storage エミュレータ firebase-tools 15.35 files.js:154 は上書きも create として評価するため、ここで明示して両者を揃える）
+      allow create: if resource == null
+                    && request.auth.uid == uid
                     && canRead(pid)
                     && request.resource.size <= 5 * 1024 * 1024
                     && request.resource.contentType.matches('image/(jpeg|png|webp)');

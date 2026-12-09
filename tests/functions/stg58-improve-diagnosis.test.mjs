@@ -105,3 +105,29 @@ test('UK-1: フォローアップは followUps の下書きだけ（新しい案
   assert.equal((await db.collection('projects').get()).size, 1);
   assert.equal((await db.collection('siteKeys').get()).size, 0);
 });
+
+// ---------- 配線の通し（QA 2026-12-09）: request が積んだタスクをそのまま worker の本体へ渡す ----------
+// 本番は Cloud Tasks が enqueue のペイロードを diagnoseSiteTask の req.data として届け、index.ts が handleDiagnosisTask(req.data, …) を呼ぶ。
+// dev エミュレータ（npm run emulators）では Cloud Tasks が無いので、ここで「積まれたペイロード＝worker が受ける入力」を固定する
+// （ペイロードの形がずれると本番だけ永久に QUEUED になる。ここでは積まれた値を加工せずに渡す）
+test('通し: requestDiagnosis が積んだペイロードをそのまま handleDiagnosisTask へ渡すと、診断が保存され job が idle に戻る', async () => {
+  const q = await request('devA');
+  assert.equal(q.state, 'queued');
+  assert.equal(enqueued.length, 1);
+  assert.deepEqual(Object.keys(enqueued[0]).sort(), ['projectId', 'requestId'], 'ペイロードは projectId・requestId だけ（秘密・URL を入れない）');
+  assert.equal(await handleDiagnosisTask(enqueued[0], taskDeps()), 'saved');
+  assert.equal((await get('projects/p1/aiDrafts/diagnosis')).job.state, 'idle');
+  assert.equal((await get('projects/p1/diagnoses/d1-1')).shared, false);
+  // 同じタスクの再配信（Cloud Tasks の at-least-once）は二重に診断を作らない
+  logs = [];
+  await handleDiagnosisTask(enqueued[0], taskDeps());
+  assert.equal(await get('projects/p1/diagnoses/d1-2'), undefined, '2 件目を作らない');
+  assert.equal((await get('projects/p1')).operation.diagnosis.count, 1);
+});
+
+test('通し: enqueue が task-already-exists でも握り潰さず warn を出す（無音にしない）', async () => {
+  const dup = Object.assign(new Error('exists'), { code: 'functions/task-already-exists' });
+  const out = await handleRequestDiagnosis({ auth: auth('devA'), data: { projectId: 'p1', requestId: RID } }, { ...reqDeps(), enqueue: async () => { throw dup; } });
+  assert.equal(out.state, 'queued');
+  assert.ok(logs.some(([l, m, f]) => l === 'warn' && m === 'diagnosis.request' && f?.status === 'enqueue_duplicate' && f?.errorCode === 'functions/task-already-exists'), JSON.stringify(logs));
+});

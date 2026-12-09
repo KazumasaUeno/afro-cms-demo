@@ -1,3 +1,5 @@
+import { stageOf } from '../shared/stage58/stage';
+
 /** U-B 共通（純粋）。例外は HttpsError ではなく CmsError（code は HttpsError と同じ文字列）。callable 層で HttpsError へ写す */
 export type Role = 'admin' | 'developer' | 'client';
 export interface CmsCaller { uid: string; role: Role; name: string; email: string; assigned?: boolean }
@@ -16,6 +18,17 @@ export const REGION = 'asia-northeast1';
 export const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 export const OPERATION_STAGES = ['operation', 'improvement'];
 export const MAX_VERSIONS = 50;
+
+/**
+ * 案件の段階をサーバーで導く（保存しない値。クライアントの src/live/model.ts toProject と同じ条件。QA BLOCKER 2026-12-09）。
+ * 実データの案件文書には stage / currentStage が無い（段階は要約から導く）ため、`p.stage` を読むと常に not-operation になる。
+ * 要件・デザインが承認済みで build / quality / operation の要約があるときだけ stageOf（共有。operation / improvement を返す）。それ以外は ''（運用ではない）
+ */
+export function projectStageOf(p: Rec): string {
+  const approved = (x: unknown): boolean => (x as { status?: unknown } | null | undefined)?.status === 'approved';
+  const later = approved(p.requirements) && approved(p.design) && !!(p.build || p.quality || p.operation);
+  return later ? stageOf({ design: p.design, build: p.build, quality: p.quality, operation: p.operation }).stage : '';
+}
 
 /** 運用・改善の段階で、archived でないか（OQ-03・ST-06） */
 export const stageOk = (p: CmsProject): boolean => p.archived !== true && OPERATION_STAGES.includes(String(p.stage));

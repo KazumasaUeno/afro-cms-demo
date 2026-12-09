@@ -25,7 +25,7 @@ const uniq = () => `r${Date.now().toString(36)}${Math.random().toString(36).slic
 
 async function seed(run) {
   const pid = `${PID}-${run}`;
-  await db.doc(`projects/${pid}`).set({ stage: 'operation', archived: false, memberUids: ['dev1'], operation: { reviewCount: 0 } });
+  await db.doc(`projects/${pid}`).set({ archived: false, memberUids: ['dev1'], requirements: { status: 'approved' }, design: { status: 'approved' }, build: { status: 'approved' }, quality: { status: 'completed', done: 3, total: 3 }, operation: { reviewCount: 0 } } /* 実データと同じ: stage フィールドは無い（段階は要約から導く） */);
   const acct = (uid, role, extra = {}) => db.doc(`accounts/${uid}`).set({ status: 'active', role, email: `${uid}@example.invalid`, name: uid, ...extra });
   await Promise.all([acct('client1', 'client', { projectId: pid }), acct('dev1', 'developer'), acct('admin1', 'admin')]);
   return pid;

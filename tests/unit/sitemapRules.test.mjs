@@ -185,7 +185,9 @@ test('validateSitemapDoc: demo の見本（全案件）・空の現在サイト�
   assert.equal(validateSitemapDoc({ before: diagram([]), after: sitemapFromSpecs(petitSpecs(15)).after }).ok, true);
   assert.equal(validateSitemapDoc(emptySitemap()).ok, true);
   // demo の採番（SitemapPage.tsx: `${a|b}-${Date.now().toString(36)}`）と reason: undefined のキー
-  const after = diagram([home(), node(`a-${Date.now().toString(36)}`, '/new', '新しいページ', 'new', undefined)], [{ id: `a-home-a-${Date.now().toString(36)}`, source: 'a-home', target: `a-${Date.now().toString(36)}` }]);
+  // 時刻は 1 回だけ読む（3 回読むと、またぎで id と source/target が食い違うフレーク。QA 2026-12-09）
+  const stamp = Date.now().toString(36);
+  const after = diagram([home(), node(`a-${stamp}`, '/new', '新しいページ', 'new', undefined)], [{ id: `a-home-a-${stamp}`, source: 'a-home', target: `a-${stamp}` }]);
   assert.equal(validateSitemapDoc({ before: diagram([]), after }).ok, true);
 });
 

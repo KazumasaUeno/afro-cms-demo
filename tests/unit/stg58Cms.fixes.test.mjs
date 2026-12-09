@@ -265,7 +265,7 @@ function seedMany(db, pid, n, prefix) {
   for (let i = 0; i < n; i++) db.put(`projects/${pid}/cmsPages/${prefix}${i}`, { pageId: `${prefix}${i}`, type: 'page', slug: `${prefix}${i}`, hasPublished: true, publishSeq: 1 });
 }
 test('7: 案件指定の redeliverAll は他案件に押し出されない（その案件の下を引く）', async () => {
-  const db = mk(); db.put('projects/p2', { stage: 'operation' });
+  const db = mk(); db.put('projects/p2', { requirements: { status: 'approved' }, design: { status: 'approved' }, build: { status: 'approved' }, quality: { status: 'completed', done: 1, total: 1 }, operation: { reviewCount: 0 } });
   seedMany(db, 'p2', 150, 'x'); seedMany(db, 'p1', 3, 'm');
   const sink = io();
   const r = await C.runTick(db, at(0), { projectId: 'p1', redeliverAll: true, io: sink, clock: () => at(0) });

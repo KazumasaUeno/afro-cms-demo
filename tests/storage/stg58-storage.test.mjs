@@ -35,7 +35,10 @@ async function world(accounts) {
   });
 }
 const png = new Uint8Array([137, 80, 78, 71]);
-const ctxOf = (uid, token = {}) => env.authenticatedContext(uid, { email: `${uid.replace(/\d+$/, '')}@x.example`, email_verified: true, ...token });
+// accounts の email は acct(role) の `${role}@x.example`。uid の接頭辞（dev1→dev）と role（developer）が違うので対応表を通す（これを通さないと開発者の token.email が一致せず拒否される＝テスト側の種の誤り）
+const ROLE_OF_PREFIX = { dev: 'developer' };
+const emailOf = (uid) => { const p = uid.replace(/\d+$/, ''); return `${ROLE_OF_PREFIX[p] ?? p}@x.example`; };
+const ctxOf = (uid, token = {}) => env.authenticatedContext(uid, { email: emailOf(uid), email_verified: true, ...token });
 const up = (c, path, data = png, contentType = 'image/png') => uploadBytes(ref(c.storage(), path), data, { contentType });
 
 describe('ST-07・G-3: cms-uploads/{pid}/{uid}/{uploadId} への upload（役割 × 文書ありなし）', () => {
@@ -58,8 +61,8 @@ describe('ST-07・G-3: cms-uploads/{pid}/{uid}/{uploadId} への upload（役割
     await world(ACCTS);
     await assertFails(up(ctxOf('admin1'), 'cms-uploads/p1/dev1/u1'));
     await assertFails(up(ctxOf('admin1'), 'cms-uploads/p1/admin1/big', new Uint8Array(5 * 1024 * 1024 + 1)));
-    await assertFails(up(ctxOf('admin1'), 'cms-uploads/p1/admin1/html', png, 'text/html'));
-    await assertFails(up(ctxOf('admin1'), 'cms-uploads/p1/admin1/svg', png, 'image/svg+xml'));
+    await assertFails(up(ctxOf('admin1'), 'cms-uploads/p1/admin1/html', new TextEncoder().encode('<html></html>'), 'text/html'));
+    await assertFails(up(ctxOf('admin1'), 'cms-uploads/p1/admin1/svg', new TextEncoder().encode('<svg/>'), 'image/svg+xml'));
     await assertSucceeds(up(ctxOf('admin1'), 'cms-uploads/p1/admin1/once'));
     await assertFails(up(ctxOf('admin1'), 'cms-uploads/p1/admin1/once'));
     await assertFails(deleteObject(ref(ctxOf('admin1').storage(), 'cms-uploads/p1/admin1/once')));
