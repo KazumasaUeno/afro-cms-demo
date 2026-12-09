@@ -109,6 +109,8 @@ function scan(html: string): Scan {
     }
     const tag = readTag(html, i);
     if (!tag) return fail('unterminated-tag');
+    // svg / math は外来コンテンツ（style・title がタグとして解釈される）。名前空間ごと拒否
+    if (tag.name === 'svg' || tag.name === 'math' || /^(svg|math):/.test(tag.name)) return fail('foreign-content');
     const r0 = addIn(textFrom, i, 'text'); if (r0) return fail(r0);
     // 二重引用符の値以外（タグ名・属性名・引用符なし・単一引用符の値）に {{ があれば拒否
     const ranges = tag.attrs.filter((a) => a.quote === '"').map((a) => [a.vs, a.ve] as const).sort((x, y) => y[0] - x[0]);
@@ -126,6 +128,7 @@ function scan(html: string): Scan {
     if (tag.closing || !(RAW_TAGS.has(tag.name) || RCDATA_TAGS.has(tag.name))) continue;
     const rel = tag.name === 'plaintext' ? -1 : html.slice(tag.end).search(new RegExp(`</${tag.name}[\\s/>]`, 'i'));
     const bodyEnd = rel < 0 ? n : tag.end + rel;
+    if (html.slice(tag.end, bodyEnd).includes('<')) return fail(`lt-in-${tag.name}-body`);
     const typeAttr = tag.attrs.find((a) => a.name === 'type');
     const isLd = tag.name === 'script' && !tag.attrs.some((a) => a.name === 'src') && !!typeAttr && html.slice(typeAttr.vs, typeAttr.ve).trim().toLowerCase() === 'application/ld+json';
     if (isLd) { const r = addIn(tag.end, bodyEnd, 'ld'); if (r) return fail(r); }
