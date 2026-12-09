@@ -27,7 +27,11 @@ function functions(): Functions {
 
 const REASONS: Record<string, string> = {
   'build-not-approved': '制作の完了がお客様に承認されてから行えます',
-  'checklist-missing': '品質チェックの項目がまだ登録されていません',
+  'checklist-missing': '品質チェック項目（110問）が未登録です',
+  'quality-started': '品質チェックが始まっているため、制作の完了はやり直せません',
+  'design-not-approved': 'トップデザインがお客様に承認されてから行えます',
+  'revision-limit': '変更できる回数の上限に達しました。アフロの担当者へご相談ください',
+  'checklist-mismatch': '品質チェックの項目の版が一致しません。画面を読み直してください',
   'not-requested': 'アフロからの品質チェックの依頼を待っています',
   incomplete: 'まだ両側のチェックが済んでいない項目があります',
   completed: '品質チェックは完了済みです',

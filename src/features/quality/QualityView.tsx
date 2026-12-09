@@ -77,6 +77,8 @@ export interface QualityViewProps {
   onOpenRelease?: () => void;
   /** 見出しの説明文（無ければデモの文）。live は「代表 N 問を収録」を出さないため差し替える */
   description?: string;
+  /** 変更できない（完了済み・アーカイブ・制作の完了が未承認。live）。一括チェックを出さない。省略は false（demo は不変） */
+  locked?: boolean;
   /** アフロ側の一括チェック */
   onBulk: (priority: 'A' | 'B') => void;
   /** カテゴリ詳細（選択中のカテゴリ。選択の状態は入れ物が持つ） */
@@ -85,7 +87,7 @@ export interface QualityViewProps {
   onSelectCategory: (category: (typeof QUALITY_CATEGORIES)[number]) => void;
 }
 
-export function QualityView({ checks, approvalLogs, backHref, clientCompleted, qualityApprovedAt, doneText, previewSlot, requestApprovalSlot, onOpenRelease, description, onBulk, detailSlot, onSelectCategory }: QualityViewProps) {
+export function QualityView({ checks, approvalLogs, backHref, clientCompleted, qualityApprovedAt, doneText, previewSlot, requestApprovalSlot, onOpenRelease, description, locked = false, onBulk, detailSlot, onSelectCategory }: QualityViewProps) {
   const setSelected = onSelectCategory;
   const overall = computeStats(QUALITY_ITEMS, checks);
 
@@ -126,7 +128,7 @@ export function QualityView({ checks, approvalLogs, backHref, clientCompleted, q
             {requestApprovalSlot}
             {/* 納品検収の後の公開の承認の依頼・公開はリリース画面（2026-11-18 ユーザー指示「リリース（公開）はリリース画面を表示」） */}
             {clientCompleted && onOpenRelease && <Button variant="contained" startIcon={<Rocket size={16} />} onClick={onOpenRelease}>リリース画面へ</Button>}
-            {!clientCompleted && <BulkMenu onBulk={onBulk} />}
+            {!clientCompleted && !locked && <BulkMenu onBulk={onBulk} />}
           </>
         }
       />

@@ -38,9 +38,11 @@ export const PREPARING = 'アフロが準備中です。準備ができると承
  * designAvailable: false（live。デザインの画面がまだ無い。LIVE_SITEMAP_IMPL_PLAN P-10）のとき、トップデザインの段は承認済みでなければ
  * locked のまま（承認の依頼を待つ状態にもしない＝依頼のボタンを出さない）。段は隠さない（番号と並びを demo と同じに保つ）。既定 true（demo は不変）
  */
+export interface ApprovalStepsOptions { designAvailable?: boolean; releaseSkipped?: boolean; qualityProgress?: { done: number; total: number } }
+
 export function approvalSteps(
   state: DemoState,
-  { designAvailable = true, releaseSkipped = false, qualityProgress }: { designAvailable?: boolean; releaseSkipped?: boolean; qualityProgress?: { done: number; total: number } } = {},
+  { designAvailable = true, releaseSkipped = false, qualityProgress }: ApprovalStepsOptions = {},
 ): ApprovalStep[] {
   const req = state.requirements;
   const appr = stageApprovals(state);

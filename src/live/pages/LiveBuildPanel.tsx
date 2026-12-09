@@ -5,6 +5,7 @@ import { Surface } from '@/components/ui';
 import { StatusPill } from '@/components/ui';
 import { useToast } from '@/hooks/useToast';
 import { tokens } from '@/theme/tokens';
+import { PREPARING } from '@/features/portal/portalSteps';
 import { buildApproveInput, buildReasonInput, buildSubmitInput, buildUrlInput, isStagingUrl } from '../build';
 import { cleanProxyNote, PROXY_NOTE_MAX, proxyNoteLength, validateProxyNote } from '../proxyApproval';
 import type { LiveRole } from '../session';
@@ -55,6 +56,8 @@ type Ask = null | 'withdraw' | 'reopen' | 'proxy';
 export function LiveBuildPanel({ pid, role }: { pid: string; role: LiveRole }) {
   const toast = useToast();
   const { data, loading, error } = useLiveStageDoc(pid);
+  // 品質チェックを依頼した後・完了した後は、制作の完了をやり直せない（サーバーも quality-started で拒否する）
+  const qualityStarted = data?.quality.status === 'requested' || data?.quality.status === 'completed';
   const [url, setUrl] = useState('');
   const [busy, setBusy] = useState(false);
   const [ask, setAsk] = useState<Ask>(null);
@@ -63,8 +66,15 @@ export function LiveBuildPanel({ pid, role }: { pid: string; role: LiveRole }) {
 
   if (loading) return null;
   if (error || !data || !b) return <Alert severity="error">制作の完了の状態を読み込めませんでした。再読み込みしてください。</Alert>;
-  // 宣言前のお客様には何も出さない（準備中）
-  if (!afro && !b.status) return null;
+  // 宣言前のお客様には内容を見せず、準備中の文を出す（確認・承認の他の節目と同じ文言）
+  if (!afro && !b.status) {
+    return (
+      <Surface sx={{ mt: 3 }}>
+        <Typography variant="h4" component="h2" sx={{ mb: 1 }}>制作の完了</Typography>
+        <Typography variant="body2" color="text.secondary" data-testid="build-preparing">{PREPARING}</Typography>
+      </Surface>
+    );
+  }
 
   const run = async (input: object, done: string) => {
     setBusy(true);
@@ -130,7 +140,7 @@ export function LiveBuildPanel({ pid, role }: { pid: string; role: LiveRole }) {
           {role === 'admin' && shown && <Button startIcon={<UserCheck size={16} />} onClick={() => setAsk('proxy')} disabled={busy}>代理で承認</Button>}
         </Stack>
       )}
-      {afro && b.status === 'approved' && <Button startIcon={<Undo2 size={16} />} onClick={() => setAsk('reopen')} disabled={busy}>やり直す（下書きに戻す）</Button>}
+      {afro && b.status === 'approved' && !qualityStarted && <Button startIcon={<Undo2 size={16} />} onClick={() => setAsk('reopen')} disabled={busy}>やり直す（下書きに戻す）</Button>}
       {role === 'client' && b.status === 'requested' && shown && (
         <Button variant="contained" startIcon={<BadgeCheck size={16} />} disabled={busy} onClick={() => safe(buildApproveInput(pid, shown, null), '制作の完了を承認しました')}>
           仕上がりを確認して承認する

@@ -19,6 +19,8 @@ export interface PortalQualityViewProps {
   checks: Record<string, QualityCheck>;
   /** お客様が品質チェックを完了した日時（未完了は undefined） */
   approvedAt?: string;
+  /** 完了済みか。省略は approvedAt があるか（live は完了日時が読めなくても完了済みを表すため。日時が無いときは「—」） */
+  completed?: boolean;
   /** 全ページの構築が完了している */
   buildCompleted: boolean;
   /** まだ依頼されていない（確認・承認の「品質チェック」が locked）ときだけ渡す。理由は未設定でも可 */
@@ -36,14 +38,14 @@ export interface PortalQualityViewProps {
   onComplete: () => void;
 }
 
-export function PortalQualityView({ checks, approvedAt, buildCompleted, lockedStep, area, previewSlot, onGoApprovals, onToggle, onBulkCategory, onComplete }: PortalQualityViewProps) {
+export function PortalQualityView({ checks, approvedAt, completed, buildCompleted, lockedStep, area, previewSlot, onGoApprovals, onToggle, onBulkCategory, onComplete }: PortalQualityViewProps) {
   const [openId, setOpenId] = useState<string | null>(QUALITY_CATEGORIES[0]?.id ?? null);
   const [onlyTodo, setOnlyTodo] = useState(false);
   const done = QUALITY_ITEMS.filter((i) => !!checks[i.id]?.clientAt).length;
   const total = QUALITY_ITEMS.length;
   const pct = total ? Math.round((done / total) * 100) : 0;
   // 全項目にチェックしたら「完了」を押す。押した後はチェックを変えられない（0.39.7。2026-11-16 ユーザー指示。reducer でも止めている）
-  const approved = !!approvedAt;
+  const approved = completed ?? !!approvedAt;
   // 完了の後はアフロ側も変えられないので、アフロ側の確認が全部済んでから完了できる（reducer と同じ条件）
   const afroDone = QUALITY_ITEMS.every((i) => !!checks[i.id]?.afroAt);
   const allChecked = !approved && total > 0 && done === total && buildCompleted;
