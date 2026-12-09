@@ -13,7 +13,12 @@ const libDir = process.env.PRESENT_TEST_LIB_DIR ? resolve(process.env.PRESENT_TE
 const { createClaudeAdapter, validateBrief, validateCheck, notableNumbersIn, PRESENT_CHECK_NUMBER_FACTS_MAX, PRESENT_CHECK_SCHEDULE_FACTS_MAX, PRESENT_CHECK_FACTS_MAX, PRESENT_CHECK_AI_FACTS_MIN, knownHasWeekdays, timesIn, weekdaysIn, datesIn, placeholdersIn } = req(join(libDir, 'present/claude.js'));
 const { createStitchGenerator, keyAllowedFor, unwrapHtml, unwrapImage, stitchDeviceType, STITCH_DOWNLOAD_HOSTS, STITCH_SHOT_DOWNLOAD_MAX_BYTES, STITCH_SHOT_DECODED_MAX_BYTES } = req(join(libDir, 'present/stitch.js'));
 const { sanitizeStitchHtml, PRESENT_STITCH_CSP, visibleTextOf } = req(join(libDir, 'present/stitchHtml.js'));
-const { buildStitchPrompt, stitchImageLines, PRESENT_PROMPT_VERSIONS, PRESENT_PROMPT_CAPS, STC_SITE_COLORS, STC_FACT_LINES, STC_FACT_LINE_1_4_0 } = req(join(libDir, 'present/prompts.js'));
+const { buildStitchPrompt: buildStitchPromptLive, stitchImageLines, PRESENT_PROMPT_VERSIONS, PRESENT_PROMPT_CAPS, STC_SITE_COLORS, STC_FACT_LINES, STC_FACT_LINE_1_4_0 } = req(join(libDir, 'present/prompts.js'));
+/**
+ * 1208 U4: この節より下の 1.2.0〜1.5.0 のテスト（sha256 を含む）は STC_VARIANT_PALETTES=false の文で回す（フラグを戻せば 1.5.0 の文に戻ることの証拠）。
+ * フラグ on（STC-001@1.6.0）の文は tests/functions/present-palette.test.mjs が縛る
+ */
+const buildStitchPrompt = (input) => buildStitchPromptLive(input, { variantPalettes: false });
 /** 0.62.0-quality（STC@1.5.0）: 作らない一覧の 2 行を 1.4.0 の 1 行へ戻した文（他の行が 1 バイトも変わっていないことを旧版の sha256 で縛る。T-B-5・T-P-5） */
 const asStc140 = (p) => {
   const now = STC_FACT_LINES.join('\n');
@@ -766,7 +771,7 @@ test('S6 stitch prompt: 画像の節は許可リストの正規表現 2 行だ�
   const p = buildStitchPrompt({ index: 0, brief: BRIEF, outlineText: '', images: summary });
   assert.ok(p.includes(`${lines[0]}\n${lines[1]}\nAdd CSS-only motion`));
   assert.ok(!p.includes('秘密') && !p.includes('evil.example'));
-  assert.equal(PRESENT_PROMPT_VERSIONS.stitch, 'PRM-PRES-STC-001@1.5.0'); // 0.62.0-quality: 1.5.0（作らない一覧の 2 行だけ違う。他は 1.4.0 と同じ。T-B-5・T-P-5）
+  assert.equal(PRESENT_PROMPT_VERSIONS.stitch, 'PRM-PRES-STC-001@1.7.0'); // 1208: 1.7.0（STC_ANSWER_DIRECTIVES=true・回答の指示の節）。U4 の 1.6.0 は回答なしの文・false の文は 1.5.0（下の sha256 のテストは false で回す）
 });
 
 // ---------------------------------------------------------------------------
@@ -785,7 +790,7 @@ const roleLine = (p) => lineOf(p, 'Role for this variant');
 const sectionsOf = (p) => { const m = /<current_sections>(\[[\s\S]*?)<\/current_sections>/.exec(p); return m ? JSON.parse(m[1]) : null; };
 
 test('AC-12 (C3): STC-001 は 1.3.0（0.60.0 B2）・STC_SITE_COLORS は既定 true', () => {
-  assert.equal(PRESENT_PROMPT_VERSIONS.stitch, 'PRM-PRES-STC-001@1.5.0'); // 0.62.0-quality: 1.5.0（作らない一覧の 2 行だけ違う。他は 1.4.0 と同じ。T-B-5・T-P-5）
+  assert.equal(PRESENT_PROMPT_VERSIONS.stitch, 'PRM-PRES-STC-001@1.7.0'); // 1208: 1.7.0（STC_ANSWER_DIRECTIVES=true・回答の指示の節）。U4 の 1.6.0 は回答なしの文・false の文は 1.5.0（下の sha256 のテストは false で回す）
   assert.equal(STC_SITE_COLORS, true);
 });
 
@@ -961,7 +966,7 @@ const { BRIEF_SYSTEM } = req(join(libDir, 'present/prompts.js'));
 
 test('AC-12 (C4): BRF-001 は 1.1.0・directions は 3 案の役割の中のニュアンス（件数・字数は同じ）', () => {
   assert.equal(PRESENT_PROMPT_VERSIONS.brief, 'PRM-PRES-BRF-001@1.1.0');
-  assert.equal(PRESENT_PROMPT_VERSIONS.stitch, 'PRM-PRES-STC-001@1.5.0'); // 0.62.0-quality: 1.5.0（作らない一覧の 2 行だけ違う。他は 1.4.0 と同じ。T-B-5・T-P-5）
+  assert.equal(PRESENT_PROMPT_VERSIONS.stitch, 'PRM-PRES-STC-001@1.7.0'); // 1208: 1.7.0（STC_ANSWER_DIRECTIVES=true・回答の指示の節）。U4 の 1.6.0 は回答なしの文・false の文は 1.5.0（下の sha256 のテストは false で回す）
   const d = BRIEF_SYSTEM.split('\n').find((l) => l.startsWith('- directions:'));
   assert.ok(d.includes('ちょうど 3 件・各 100 字以内'));
   assert.ok(d.includes('案1 = 今の見た目を残して整える') && d.includes('案2 = 色と雰囲気を残して構成を変える') && d.includes('案3 = 色も構成も大胆に変える'));

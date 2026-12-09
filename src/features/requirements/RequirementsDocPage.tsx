@@ -8,6 +8,7 @@ import { useCurrentRequirements } from '@/repositories';
 import { useDemoOptional } from '@/store/DemoStore';
 import { tokens } from '@/theme/tokens';
 import { ProposalView } from './ProposalView';
+import { ReqDocHearingAnchor, ReqDocShell } from './ReqDocShell';
 import { RequestApprovalButton } from '@/features/portal/RequestApprovalButton';
 import { useHearingRoutes } from './hearingRoutes';
 import { HearingAnswersSection, NonFunctionalSection, REQ_DOC_SECTIONS as SECTIONS, RequirementsHowTo, ScheduleSection, type ReqDocSectionId as SectionId } from './RequirementsDocSections';
@@ -82,10 +83,12 @@ export default function RequirementsDocPage() {
       <Tabs value={section} onChange={(_, v: SectionId) => setSection(v)} variant="scrollable" allowScrollButtonsMobile aria-label="要件定義書の節" sx={{ mb: 2.5, borderBottom: `1px solid ${tokens.color.border}` }}>
         {SECTIONS.map((s) => <Tab key={s.id} value={s.id} label={s.label} />)}
       </Tabs>
-      {section === 'proposal' && <ProposalView />}
-      {section === 'answers' && <HearingAnswersSection req={req} />}
-      {section === 'schedule' && <ScheduleSection schedule={demo?.state.schedule} />}
-      {section === 'nonfunctional' && <NonFunctionalSection />}
+      <ReqDocShell projectId={req.projectId} section={section} onSection={setSection}>
+        {section === 'proposal' && <ProposalView />}
+        {section === 'answers' && <ReqDocHearingAnchor><HearingAnswersSection req={req} /></ReqDocHearingAnchor>}
+        {section === 'schedule' && <ScheduleSection schedule={demo?.state.schedule} />}
+        {section === 'nonfunctional' && <NonFunctionalSection />}
+      </ReqDocShell>
     </Box>
   );
 }

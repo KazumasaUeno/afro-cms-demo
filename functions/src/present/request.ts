@@ -12,8 +12,8 @@ import { errorCodeOf, type AiLogger } from '../ai/log';
 import {
   PRESENT_BEFORE_PART_ID, PRESENT_CAPS, PRESENT_COLLECTIONS, PRESENT_LEASE_MS, PRESENT_RECENT_LIMIT, PRESENT_SIZE_LIMITS, PRESENT_SWEEP_LIMIT, PRESENT_TTL_FIELD,
   isPresentErrorCode, isPresentSiteStyle, isRetryPresentStageInput, isRunIdInput, isStartPresentRunInput, presentHourKey, presentMonthKey, presentReferenceUrl,
-  presentRunKind, presentUsagePath, validateAnswers, validateNewSiteInput,
-  type PresentErrorCode, type PresentNewSiteDoc, type PresentNewSiteInput, type PresentSiteStyle, type PresentVariantIndex, type RetryPresentStageOutput,
+  isPresentDesignPickDoc, presentRunKind, presentUsagePath, validateAnswers, validateNewSiteInput, validatePresentDesign,
+  type PresentDesignPickDoc, type PresentErrorCode, type PresentNewSiteDoc, type PresentNewSiteInput, type PresentSiteStyle, type PresentVariantIndex, type RetryPresentStageOutput,
   type StartPresentRunOutput, type SubmitPresentHearingOutput,
 } from '../ai/shared/presentContract';
 import { redactText } from '../ai/shared/redact';
@@ -222,12 +222,30 @@ export function handleStartPresentRun(req: { auth?: AuthLike | null; data: unkno
   });
 }
 
-const isSubmitInput = (v: unknown): v is { runId: string; answers: unknown } =>
-  isRunIdInput(v) && Object.keys(v).every((k) => k === 'runId' || k === 'answers') && 'answers' in v;
+const isSubmitInput = (v: unknown): v is { runId: string; answers: unknown; design?: unknown } =>
+  isRunIdInput(v) && Object.keys(v).every((k) => k === 'runId' || k === 'answers' || k === 'design') && 'answers' in v;
+
+/**
+ * 1208 U4: submit の design を保存する形にする（styleNote は redactText。空になれば null）。design が無い＝null（designPick を書かない）。
+ * 形が違えば bad-request（callable の入口で弾く。AI へは送らない）
+ */
+export function presentDesignPickOf(raw: unknown): { ok: true; value: PresentDesignPickDoc | null } | { ok: false } {
+  if (raw === undefined) return { ok: true, value: null };
+  const v = validatePresentDesign(raw);
+  if (!v.ok) return { ok: false };
+  const note = v.value.styleNote ? redactText(v.value.styleNote).trim() : '';
+  return { ok: true, value: { primaryColor: v.value.primaryColor, styleNote: note || null } };
+}
+
+/** 二重送信の比較の鍵（designPick が無い・形が違う＝null と同じ） */
+const designKey = (d: unknown): string => JSON.stringify(isPresentDesignPickDoc(d) ? { primaryColor: d.primaryColor, styleNote: d.styleNote } : null);
 
 export function handleSubmitPresentHearing(req: { auth?: AuthLike | null; data: unknown }, deps: PresentCallableDeps): Promise<SubmitPresentHearingOutput> {
   return guarded(deps, 'submit', async () => {
     const { uid, input } = await presentGate(req, deps, 'submit', isSubmitInput);
+    const dp = presentDesignPickOf(input.design);
+    if (!dp.ok) throw presentError('bad-request');
+    const design = dp.value;
     const { db, now, log } = deps;
     const ref = runRef(db, input.runId);
     const out = await db.runTransaction(async (tx) => {
@@ -238,12 +256,16 @@ export function handleSubmitPresentHearing(req: { auth?: AuthLike | null; data: 
       const v = validateAnswers(input.answers, presentRunKind(run));
       if (!v.ok) throw presentError('bad-answers');
       if (run.state !== 'fetched' && run.state !== 'hearing') {
-        // 二重送信（同じ回答）は同じ gen を返す。違う回答は作り直さない（2026-12-08 ユーザー決定: 新しいライブ提案から。answers-locked）
-        if (JSON.stringify(run.answers) === JSON.stringify(v.answers)) return { gen: num(run.gen), fresh: false, requestId: String(run.requestId) };
+        // 二重送信（同じ回答・同じ design）は同じ gen を返す。違う回答・違う色は作り直さない（2026-12-08 ユーザー決定: 新しいライブ提案から。answers-locked）
+        if (JSON.stringify(run.answers) === JSON.stringify(v.answers) && designKey(run.designPick) === designKey(design)) return { gen: num(run.gen), fresh: false, requestId: String(run.requestId) };
         throw presentError('answers-locked');
       }
       const gen = num(run.gen) + 1;
-      tx.update(ref, { state: 'generating', stage: 'brief', gen, answers: v.answers, brief: null, errorCode: null, execToken: null, leaseUntil: now() + PRESENT_LEASE_MS.brief });
+      // 1208 U4: design があるときだけ designPick を書く（無い＝今まで通りの文書。retry('variants') は保存した値を読む）
+      tx.update(ref, {
+        state: 'generating', stage: 'brief', gen, answers: v.answers, brief: null, errorCode: null, execToken: null, leaseUntil: now() + PRESENT_LEASE_MS.brief,
+        ...(design ? { designPick: design } : {}),
+      });
       return { gen, fresh: true, requestId: String(run.requestId) };
     });
     if (out.fresh) {

@@ -13,7 +13,7 @@ import type { PresentLivePort, PresentRunView } from './presentPort';
 import {
   LIVE_STEP_LABEL, PDF_SHOT_WAIT_MS, buildPdfInput, pendingShots, canCall, canGenerate, checkNewSiteForm, checkUrlInput, autoChooseTarget, hearingReady, imageBlob, initialLiveState,
   liveReducer, newRequestId, presentErrorFrom, progressRows, recentRuns, retryFailuresFrom, retryTargetFor, STALL_TICK_MS, stalledTarget, summarizeVariants, typedUrlFor,
-  type NewSiteForm,
+  designForSubmit, emptyDesignPick, type DesignPickForm, type NewSiteForm,
 } from './presentLiveModel';
 import { BeforeAfterStep, ClosingStep, ErrorBanner, GeneratingStep, HearingStep, IntroStep, OfflineBanner, StartStep, afterPartsOf } from './LiveSteps';
 
@@ -60,6 +60,8 @@ export default function LivePresentPage() {
   const [recent, setRecent] = useState<PresentRunView[]>([]);
   const [beforeHtml, setBeforeHtml] = useState<string | null>(null);
   const [answers, setAnswers] = useState<PresentAnswers>({});
+  /** 1208 U4: d2 の主の色とスタイルの補足（run ごとに初期化） */
+  const [design, setDesign] = useState<DesignPickForm>(emptyDesignPick);
   /** スクリーンショットの生のバイト（PDF へ）。表示は確かめた blob: URL（shotUrls） */
   const [shots, setShots] = useState<Partial<Record<PresentVariantIndex, Uint8Array | null>>>({});
   /** この画面で入力した URL（「ページを開く」。サーバーは host しか持たないので、開き直した run では出さない。0.57.4） */
@@ -174,7 +176,7 @@ export default function LivePresentPage() {
     const url = chk.url;
     const requestId = newRequestId(randomBytes);
     void act(() => port.start({ requestId, url })).then((r) => {
-      if (r) { setAnswers({}); setTypedUrl({ runId: r.runId, url }); dispatch({ type: 'started', runId: r.runId }); }
+      if (r) { setAnswers({}); setDesign(emptyDesignPick()); setTypedUrl({ runId: r.runId, url }); dispatch({ type: 'started', runId: r.runId }); }
     });
   };
   /**
@@ -188,16 +190,18 @@ export default function LivePresentPage() {
     const newSite = chk.value;
     const requestId = newRequestId(randomBytes);
     void act(() => port.start({ requestId, url: null, newSite })).then((r) => {
-      if (r) { setAnswers({}); dispatch({ type: 'started', runId: r.runId }); }
+      if (r) { setAnswers({}); setDesign(emptyDesignPick()); dispatch({ type: 'started', runId: r.runId }); }
     });
   };
   // 0.63.0: 新設の run は設問が違う（r2・d2）。kind が無い run はリニューアル
   const kind = presentRunKind(run);
   const submit = () => {
     const ok = hearingReady(answers, kind);
-    if (!port || !s.runId || !ok) return;
+    const d = designForSubmit(design);
+    if (!port || !s.runId || !ok || d === null) return;
     const runId = s.runId;
-    void act(() => port.submitHearing({ runId, answers: ok }));
+    // 1208 U4: 色も補足も無ければ design を付けない（今まで通りの送信）
+    void act(() => port.submitHearing(d ? { runId, answers: ok, design: d } : { runId, answers: ok }));
   };
   /**
    * 作り直す（AC14・AC20）。stalled は lease 切れの段から押したとき: サーバの expireStale が先に切るので、
@@ -298,8 +302,8 @@ export default function LivePresentPage() {
         )}
         {s.step === 'hearing' && run && (
           <HearingStep
-            run={run} beforeHtml={beforeHtml} pageUrl={pageUrl} answers={answers} onChange={setAnswers} busy={s.busy} error={stageError([])}
-            canSubmit={generatable && !!hearingReady(answers, kind)} onSubmit={submit}
+            run={run} beforeHtml={beforeHtml} pageUrl={pageUrl} answers={answers} onChange={setAnswers} design={design} onDesignChange={setDesign} busy={s.busy} error={stageError([])}
+            canSubmit={generatable && !!hearingReady(answers, kind) && designForSubmit(design) !== null} onSubmit={submit}
           />
         )}
         {s.step === 'generating' && run && (

@@ -244,6 +244,10 @@ function FlowSlide() {
                 <Typography sx={{ fontSize: 20, fontWeight: 700, mt: 2 }}>{s.label}</Typography>
                 <Typography variant="overline">{s.en}</Typography>
                 <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>{s.description}</Typography>
+                {/* 段階の作業（2026-12-08 会議: プレゼンでは納品・検品・リリース・運用・改善まで全体を見せる） */}
+                <Box component="ul" aria-label={`${s.label}の作業`} sx={{ m: 0, mt: 1.25, pl: 2.25, display: 'grid', gap: 0.25 }}>
+                  {s.tasks.map((t) => <Typography key={t} component="li" variant="caption" sx={{ color: c.ink, overflowWrap: 'anywhere' }}>{t}</Typography>)}
+                </Box>
               </Box>
             </motion.div>
           );
