@@ -2,7 +2,6 @@ import { Box, Button, IconButton, Stack, Tooltip, Typography } from '@mui/materi
 import { ArrowLeft, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { LogoMark } from '@/components/layout/Logo';
 import { BrandLogoPlate } from '@/components/layout/BrandLogoPlate';
 import { useLiveSession } from '@/live/session';
 import { useForceLightMode } from '@/theme/ThemeMode';
@@ -278,7 +277,6 @@ export default function LivePresentPage() {
     <Box sx={{ position: 'fixed', inset: 0, display: 'flex', flexDirection: 'column', bgcolor: c.bg, backgroundImage: `radial-gradient(60% 50% at 100% 0%, ${c.accentSoft} 0%, transparent 70%), radial-gradient(50% 50% at 0% 100%, ${c.primarySoft} 0%, transparent 70%)` }}>
       <Stack component="header" direction="row" alignItems="center" spacing={1.5} sx={{ px: { xs: 2, md: 4 }, height: 64, flexShrink: 0, [LANDSCAPE_PHONE]: { height: 52 } }}>
         <BrandLogoPlate />
-        <Box sx={{ display: { xs: 'none', sm: 'flex' } }}><LogoMark size={28} /></Box>
         <Typography sx={{ fontWeight: 700, fontSize: 14 }} noWrap>ライブ提案</Typography>
         <Typography variant="caption" sx={{ display: { xs: 'none', sm: 'block' } }} noWrap>{LIVE_STEP_LABEL[s.step]}</Typography>
         <Box sx={{ flex: 1 }} />
