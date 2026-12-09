@@ -388,3 +388,103 @@ test('1208 lead M1: 性格の決め方は resolvePresentPersona の 1 か所（S
     assert.ok(lines(sp(2, a)).includes(STC_MOOD_ANSWER_EN[want]));
   }
 });
+
+// ---- 1209 U7: 案1・案2 の飾り（After のパック）も回答の d1 から ----
+const KEYS_FOR = (choices) => {
+  const a = { ...BASE, 'd1-impression': { choices } };
+  return [0, 1, 2].map((i) => {
+    const p = T.presentAfterBuildOptions(i, BRIEF, true, undefined, a).pack;
+    return p.key ?? C.presentAfterPackKey(p.index, p.persona);
+  });
+};
+
+test('1209 U7: d1 のチップ → 案ごとのパック（表）', () => {
+  const cases = [
+    [['trust'], ['v1', 'v3-natural', 'v3-natural']],
+    [['elegant'], ['v1', 'v3-natural', 'v3-natural']],
+    [['trust', 'elegant'], ['v1', 'v3-natural', 'v3-natural']],
+    [['warm'], ['v3-natural', 'v2', 'v3-storybook']],
+    [['friendly'], ['v1', 'v2', 'v3-storybook']],
+    [['bright'], ['v1', 'v2', 'v3-dynamic']],
+    [['modern'], ['v1', 'v3-natural', 'v3-dynamic']],
+    [['trust', 'warm'], ['v1', 'v3-natural', 'v3-storybook']],
+    [['trust', 'modern'], ['v1', 'v3-natural', 'v3-dynamic']],
+    [['bright', 'elegant'], ['v1', 'v3-natural', 'v3-natural']],
+    [['warm', 'friendly'], ['v3-natural', 'v2', 'v3-storybook']],
+    [['warm', 'bright'], ['v3-natural', 'v2', 'v3-storybook']],
+    [['friendly', 'bright'], ['v2', 'v3-dynamic', 'v3-storybook']],
+    [['bright', 'modern'], ['v1', 'v2', 'v3-dynamic']],
+    [['bright', 'friendly', 'warm'], ['v3-natural', 'v2', 'v3-storybook']],
+  ];
+  for (const [choices, want] of cases) assert.deepEqual(KEYS_FOR(choices), want, choices.join('+'));
+});
+
+test('1209 U7: 全組み合わせ（1〜3 チップ）で 案1 ≠ 案2・案3 は従来の性格・上品/信頼ならポップ系を出さない・控えめな方が案1', () => {
+  const ids = Object.keys(C.PRESENT_IMPRESSION_PERSONA);
+  const combos = [];
+  for (let i = 0; i < ids.length; i++) {
+    combos.push([ids[i]]);
+    for (let j = i + 1; j < ids.length; j++) {
+      combos.push([ids[i], ids[j]]);
+      for (let k = j + 1; k < ids.length; k++) combos.push([ids[i], ids[j], ids[k]]);
+    }
+  }
+  assert.equal(combos.length, 41);
+  const rank = (k) => C.PRESENT_AFTER_PACK_INTENSITY.indexOf(k);
+  for (const choices of combos) {
+    const [k1, k2, k3] = KEYS_FOR(choices);
+    const a = { ...BASE, 'd1-impression': { choices } };
+    assert.notEqual(k1, k2, choices.join('+'));
+    assert.ok(rank(k1) < rank(k2), `案1 が控えめ: ${choices.join('+')}`);
+    assert.equal(k3, C.presentAfterPackKey(2, resolvePresentPersona(BRIEF, a)), '案3 は U5 のまま');
+    if (choices.includes('trust') || choices.includes('elegant')) {
+      for (const k of [k1, k2]) assert.ok(['v1', 'v3-natural'].includes(k), `上品・信頼に ${k}: ${choices.join('+')}`);
+    }
+    // 案1・案2 は、選んだチップのうち少なくとも 1 つを表すか、上品の既定 v1（矛盾しない控えめな面）だけ
+    for (const k of [k1, k2]) assert.ok(k === 'v1' || k === 'v3-natural' || C.PRESENT_AFTER_PACK_IMPRESSIONS[k].some((t) => choices.includes(t)), `${k}: ${choices.join('+')}`);
+    // 3 案のうち 2 つ以上は違うパック
+    assert.ok(new Set([k1, k2, k3]).size >= 2);
+    if (!choices.every((c) => c === 'trust' || c === 'elegant') && !(choices.includes('trust') || choices.includes('elegant'))) {
+      assert.equal(new Set([k1, k2, k3]).size, 3, `印象が上品・信頼でなければ 3 案とも違う: ${choices.join('+')}`);
+    }
+  }
+});
+
+test('1209 U7: 回答なし・d1 が読めない → 従来と同じ opts（key を付けない）・同じ回答なら毎回同じ（再試行は保存した回答で同じパック）', () => {
+  for (const index of [0, 1, 2]) {
+    assert.deepEqual(T.presentAfterBuildOptions(index, BRIEF, true), { pack: { index, persona: 'storybook' } });
+    assert.deepEqual(T.presentAfterBuildOptions(index, BRIEF, true, undefined, null), { pack: { index, persona: 'storybook' } });
+    for (const bad of [{}, { 'd1-impression': { choices: [] } }, { 'd1-impression': { choices: ['unknown'] } }]) {
+      assert.equal(T.presentAfterBuildOptions(index, BRIEF, true, undefined, bad).pack.key, undefined);
+    }
+    assert.deepEqual(T.presentAfterBuildOptions(index, BRIEF, false, undefined, BASE), { motion: C.presentMotionLevel(index) }, 'wow off は回答を見ない');
+  }
+  assert.equal(T.presentAfterBuildOptions(2, BRIEF, true, undefined, BASE).pack.key, undefined, '案3 は key を付けない（persona のまま）');
+  assert.equal(C.presentAnswerAfterPackKeys(null), null);
+  // 再試行: run に保存した回答 → answersForDesign → 同じ鍵
+  const run = { answers: { ...BASE, 'd1-impression': { choices: ['warm', 'trust'] } } };
+  const first = [0, 1].map((i) => T.presentAfterBuildOptions(i, BRIEF, true, undefined, T.answersForDesign(run)).pack.key);
+  const again = [0, 1].map((i) => T.presentAfterBuildOptions(i, BRIEF, true, undefined, T.answersForDesign(structuredClone(run))).pack.key);
+  assert.deepEqual(first, ['v1', 'v3-natural']);
+  assert.deepEqual(again, first);
+});
+
+test('1209 U7: 回答で選んだパックが After の HTML（クラスと CSS）に入る・回答なしは従来の HTML と 1 バイトも同じ', async () => {
+  const { buildAfterHtml } = req(join(libDir, 'present/afterHtml.js'));
+  const { afterPackCss } = req(join(libDir, 'present/afterPacks.js'));
+  const compileCss = async () => '';
+  const html = '<html><head></head><body><main><section><h1>A<br>B</h1><img src="https://x.example/a.jpg"></section><section><h2>x</h2></section></main></body></html>';
+  const images = [{ id: 1, role: 'photo', w: 800, h: 600, bytes: 1 }, { id: 2, role: 'illustration', w: 500, h: 500, bytes: 1 }];
+  for (const index of [0, 1]) {
+    const none = await buildAfterHtml(html, null, images, T.presentAfterBuildOptions(index, BRIEF, true, compileCss));
+    const legacy = await buildAfterHtml(html, null, images, { compileCss, pack: { index, persona: 'storybook' } });
+    assert.equal(none.html, legacy.html, '回答なしは従来と同じ');
+    const a = { ...BASE, 'd1-impression': { choices: ['elegant'] } };
+    const r = await buildAfterHtml(html, null, images, T.presentAfterBuildOptions(index, BRIEF, true, compileCss, a));
+    const want = index === 0 ? 'v1' : 'v3-natural';
+    assert.equal(r.pack.key, want);
+    assert.ok(r.html.includes(`pw-p-${want}`));
+    assert.ok(r.html.includes(afterPackCss(want, null)));
+    assert.ok(!r.html.includes('pw-p-v2'), '上品にポップのパックが入らない');
+  }
+});

@@ -30,6 +30,13 @@ import { TAG_RE, parseAttrs } from './sanitize';
 export interface AfterPackOption {
   index: PresentVariantIndex;
   persona: PresentPersona;
+  /** 1209 U7: 案1・案2 の飾りを回答で選んだときだけ（presentAnswerAfterPackKeys。無ければ presentAfterPackKey＝従来どおり） */
+  key?: PresentAfterPackKey;
+}
+
+/** パックの鍵（opts.pack.key があればそれ・無ければ案の番号と性格から） */
+export function afterPackKeyOf(pack: AfterPackOption): PresentAfterPackKey {
+  return pack.key ?? presentAfterPackKey(pack.index, pack.persona);
 }
 
 /**
@@ -752,7 +759,7 @@ function withFirstOpen(h: string, name: string, fn: (tag: string) => string): st
  * 置かないとき photoPicker は 0.59.0 と同じ（イラストを写真の枠に 1 回使う）
  */
 export function afterDecorPlan(html: string, images: readonly PresentBeforeImage[], pack: AfterPackOption, photoUses = 2): { mascot: boolean; deco: boolean } {
-  const key = presentAfterPackKey(pack.index, pack.persona);
+  const key = afterPackKeyOf(pack);
   const { mascotId, decoId } = presentMascotPick(images);
   const hasHero = topSections(html, html.search(/<main\b/i)).length > 0;
   return { mascot: hasHero && mascotId !== null && photoUses > 0, deco: hasHero && key === 'v3-storybook' && decoId !== null && photoUses >= 2 };
@@ -775,7 +782,7 @@ export interface AfterDecorateStats {
  */
 export function decorateAfterHtml(html: string, images: readonly PresentBeforeImage[], pack: AfterPackOption, photoUses = 2, config?: ColorSource | null): { html: string; stats: AfterDecorateStats } {
   const colors = configColorMap(config);
-  const key = presentAfterPackKey(pack.index, pack.persona);
+  const key = afterPackKeyOf(pack);
   const v = key.slice(0, 2);
   const stats: AfterDecorateStats = { key, mascotSlots: 0, lines: 0, band: 0 };
   // 0.62.0-quality（Q3 低コントラスト）: 暗い地・明るい文字のページ（body / main の色が読めて暗い）なら、section とカードを塗らない（全部 pw-keep）

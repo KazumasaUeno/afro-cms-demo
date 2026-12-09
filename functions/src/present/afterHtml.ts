@@ -19,13 +19,12 @@ import {
   PRESENT_SIZE_LIMITS,
   isPresentAfterDataUrl,
   type PresentMotionLevel,
-  presentAfterPackKey,
   presentMascotPick,
   presentUsableImageIds,
   type PresentAfterPackKey,
   type PresentBeforeImage,
 } from '../ai/shared/presentContract';
-import { afterDecorPlan, afterPackCss, decorateAfterHtml, type AfterPackOption } from './afterPacks';
+import { afterDecorPlan, afterPackCss, afterPackKeyOf, decorateAfterHtml, type AfterPackOption } from './afterPacks';
 import { parseAttrsKeep, rebuildTag } from './imageInventory';
 import { LOGO_RE, TAG_RE, cleanCss, injectCspMeta, parseAttrs, type Attr } from './sanitize';
 
@@ -688,7 +687,7 @@ export async function buildAfterHtml(
     if (raced === TIMEOUT) return done('timeout');
     if (Buffer.byteLength(raced, 'utf8') > PRESENT_AFTER_LIMITS.cssBytes) return done('css-too-large');
     const motion = pack
-      ? [afterPackCss(presentAfterPackKey(pack.index, pack.persona), config)]
+      ? [afterPackCss(afterPackKeyOf(pack), config)]
       : opts.motion && opts.motion !== 'none' ? [AFTER_MOTION_CSS[opts.motion]] : [];
     const css = [AFTER_BASE_CSS, ...motion, afterCss(raced), ...styles.map((s) => afterCss(s))].join('\n');
 
