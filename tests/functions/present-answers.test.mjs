@@ -310,7 +310,8 @@ test('1208: フラグ off（answerDirectives:false）・回答なしの文は 1.
       outOff.push(buildStitchPrompt({ ...input, answers: BASE }, { answerDirectives: false }));
     }
   }
-  const SHA_1_6_0 = '4e8faae045e900b5ca5f4ceeddc7657a0d4e2ef67dec47032c7cf36901d0a624';
+  // 12-09 U6: 担当者の色の案3 の Palette の hex だけが変わった（文言は同じ。12-08 の hex に戻すと 4e8faae0… になることを present-palette.test.mjs で確認）。re-pin 4e8faae0… → 83e4f04b…（4fe3b617 は accent 3:1 修正前の中間値）
+  const SHA_1_6_0 = '83e4f04bcdae37b7b88a4a92f28569b24ab0975d3a8475b77e565ccd6ba4a70a';
   assert.equal(createHash('sha256').update(out.join('\u0000')).digest('hex'), SHA_1_6_0);
   assert.equal(createHash('sha256').update(outOff.join('\u0000')).digest('hex'), SHA_1_6_0);
   // U4 も off（1.5.0）: 回答を渡しても answerDirectives:false なら回答なしの 1.5.0 と同じ

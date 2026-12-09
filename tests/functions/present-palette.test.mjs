@@ -52,7 +52,8 @@ for (const kind of ['renewal', 'new']) {
         assert.equal(new Set(sets).size, 3, `${tag} hex の組は 3 案で違う`);
         const base = tag === 'pick' ? '#4FB3E8' : SS.primary;
         assert.ok(pals[0].includes(`primary ${base}`), `${tag} 案1 は P が primary`);
-        assert.ok(pals[2].includes(`accent ${base}`), `${tag} 案3 は P が accent`);
+        // 12-09 U6 review: 選んだ色（same）の案3 の accent は背景に 3:1 以上（#4FB3E8 は届かないので同じ色相で暗く）。今のサイトの色（near）は P のまま
+        assert.ok(pals[2].includes(`accent ${tag === 'pick' ? '#1987C2' : base}`), `${tag} 案3 の accent`);
       }
       for (const p of ps) {
         assert.ok(p.endsWith('</content>'));
@@ -95,8 +96,20 @@ test('U4: STC-001@1.6.0 の文の sha256（意図して固定。文を変えた�
     for (const design of [undefined, { primaryColor: '#4FB3E8', styleNote: '青空' }]) out.push(sp(index, { ...extra, siteStyle, design, currentSections: ['ようこそ', 'メニュー'] }));
   }
   assert.equal(out.length, 24);
-  assert.equal(createHash('sha256').update(out.join('\u0000')).digest('hex'), '4e8faae045e900b5ca5f4ceeddc7657a0d4e2ef67dec47032c7cf36901d0a624');
+  // 12-09 U6: 担当者の色（#4FB3E8）の案3 の Palette の hex だけが変わった（文言は 1 バイトも同じ）。re-pin 4e8faae0… → 83e4f04b…（4fe3b617 は accent 3:1 修正前の中間値）
+  const joined = out.join('\u0000');
+  assert.equal(createHash('sha256').update(joined).digest('hex'), '83e4f04bcdae37b7b88a4a92f28569b24ab0975d3a8475b77e565ccd6ba4a70a');
+  assert.equal(joined.split(U6_V3_PALETTE_4FB3E8).length - 1, 4, '案3 × 担当者の色 × siteStyle 有無 × リニューアル・新設 = 4 か所');
+  assert.equal(
+    createHash('sha256').update(joined.split(U6_V3_PALETTE_4FB3E8).join(U4_V3_PALETTE_4FB3E8)).digest('hex'),
+    '4e8faae045e900b5ca5f4ceeddc7657a0d4e2ef67dec47032c7cf36901d0a624',
+    '12-08 の案3 の hex に戻すと 12-08 の sha256 と同じ（違いは配色の値だけ）',
+  );
 });
+
+/** 12-09 U6 の案3（#4FB3E8 を選んだとき。同じ色相）と、12-08 U4 の案3（近い色相 → 紫 #7277D5） */
+const U6_V3_PALETTE_4FB3E8 = 'background #D4E8F2, text #223139, primary #1C6287 (text on primary #FFFFFF), accent #1987C2';
+const U4_V3_PALETTE_4FB3E8 = 'background #E3E4F2, text #262840, primary #7277D5 (text on primary #000000), accent #4FB3E8';
 
 test('U4 mock: 案ごとの配色の HTML（P があるとき）・無ければ今までの見本の色', async () => {
   const st = createMockStitch({ delayMs: 0 });
