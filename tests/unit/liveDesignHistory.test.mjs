@@ -70,9 +70,9 @@ test('missing kind stays requirements', () => {
 });
 
 test('unknown kind build stays unknown', () => {
-  assert.equal(approvalKindOf({ kind: 'build' }), 'unknown');
+  assert.equal(approvalKindOf({ kind: 'bogus' }), 'unknown');
   assert.equal(approvalKindOf({ kind: 'Design' }), 'unknown');
-  const l = approvalLogFrom('p1', 'build-r1-reopen', { kind: 'build', action: 'reopen', revision: 1, side: 'afro', actorName: 'x', note: '内部' });
+  const l = approvalLogFrom('p1', 'build-r1-reopen', { kind: 'bogus', action: 'reopen', revision: 1, side: 'afro', actorName: 'x', note: '内部' });
   assert.equal(l.kind, 'unknown');
   assert.equal(l.action, '不明な記録');
   assert.equal(l.target, '不明な記録');

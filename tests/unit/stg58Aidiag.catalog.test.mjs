@@ -24,7 +24,8 @@ test('CAT-2 (R-2): 項目表は functions だけ。src/ と gen-ai-shared の対
   assert.ok(fs.existsSync(path.join(root, 'functions/src/ai/diagnosisCatalog.ts')), 'functions/src/ai/diagnosisCatalog.ts が無い');
   assert.ok(!fs.existsSync(path.join(root, 'functions/src/ai/shared/diagCatalog.ts')), 'shared/diagCatalog.ts を作らない（R-2）');
   assert.ok(!fs.existsSync(path.join(root, 'src/shared/ai/diagCatalog.ts')));
-  assert.ok(!/diag/i.test(fs.readFileSync(path.join(root, 'scripts/gen-ai-shared.mjs'), 'utf8')), 'gen-ai-shared の対象を増やさない');
+  // U-0S は src/shared/diagnosis（期限ロジック）を共有対象にする＝'diag' の語自体は許す。禁止するのは項目表（Catalog）を対象に入れること（R-2）
+  assert.ok(!/diagw*catalog/i.test(fs.readFileSync(path.join(root, 'scripts/gen-ai-shared.mjs'), 'utf8')), 'gen-ai-shared の対象に項目表を入れない');
 });
 
 const mk = (cat, n, outcome, start = 0) => Array.from({ length: n }, (_, i) => ({ id: `${cat}-${start + i}`, categoryId: cat, weight: 1, outcome }));

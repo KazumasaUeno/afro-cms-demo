@@ -330,7 +330,7 @@ export function approvalLogFrom(projectId: string, id: string, d: DocumentData):
     action: proxy ? proxyApprovalText(actor) : kind === 'unknown' ? UNKNOWN_LOG : (KIND_ACTION[kind][action] ?? action),
     target: kind === 'unknown' ? UNKNOWN_LOG : `${KIND_TARGET[kind]}（第${rev}版）`,
     projectId,
-    kind: kind as ApprovalLog['kind'], // types/index.ts の ApprovalLog.kind に build・quality を足すまでの橋渡し（U-0S の範囲外のファイル）
+    kind,
     ...(note !== undefined ? { note } : {}),
     ...(proxy ? { proxy: { note: typeof d.note === 'string' ? d.note : '', sameAsRequester: false } } : {}),
   };

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import * as R from '../../functions/src/ai/diagnosisRules.ts';
+import * as R from '../../functions/src/ai/diagnosisCatalog.ts';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 // checks.ts は fetch.ts の parameter property のため strip-only で読み込めない → 原文で検査する
 const CHECKS = fs.readFileSync(path.join(root, 'functions/src/ai/site/checks.ts'), 'utf8');
@@ -23,8 +23,8 @@ const EXTRACT = fs.readFileSync(path.join(root, 'functions/src/ai/site/extract.t
 const IFACE = EXTRACT.slice(EXTRACT.indexOf('export interface Extracted'), EXTRACT.indexOf('const ENTITIES'));
 
 test('EX-1: Extracted に欄を足す（lang・noindex・form・tel 件数・問い合わせ/プライバシー/会社概要リンク・外部 asset 数・混在コンテンツ）。既存欄は残す', () => {
-  for (const k of ['lang', 'noindex', 'hasForm', 'telCount', 'hasContactLink', 'hasPrivacyLink', 'hasCompanyLink', 'externalAssetCount', 'hasMixedContent']) assert.match(IFACE, new RegExp(`\b${k}\b`), k);
-  for (const k of ['title', 'description', 'viewport', 'canonical', 'headings', 'navLinks', 'navItems', 'text', 'images', 'imagesMissingAlt', 'hasStructuredData']) assert.match(IFACE, new RegExp(`\b${k}\b`), `既存 ${k}`);
+  for (const k of ['lang', 'noindex', 'hasForm', 'telCount', 'hasContactLink', 'hasPrivacyLink', 'hasCompanyLink', 'externalAssetCount', 'hasMixedContent']) assert.match(IFACE, new RegExp(String.raw`\b${k}\b`), k);
+  for (const k of ['title', 'description', 'viewport', 'canonical', 'headings', 'navLinks', 'navItems', 'text', 'images', 'imagesMissingAlt', 'hasStructuredData']) assert.match(IFACE, new RegExp(String.raw`\b${k}\b`), `既存 ${k}`);
 });
 
 test('EX-2: tel の番号は持たない（件数だけ。telNumbers 等の欄を作らない）', () => {

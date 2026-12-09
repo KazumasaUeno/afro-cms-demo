@@ -1,4 +1,5 @@
 // 品質チェックリストの登録簿（NC-3）。版は空で始める＝どの版も checklist-missing（項目の中身はユーザー確認後に登録する）
+/// <reference types="node" />
 import { createHash } from 'node:crypto';
 
 export interface Checklist { version: number; hash: string; itemIds: readonly string[] }
