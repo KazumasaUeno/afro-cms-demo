@@ -79,7 +79,7 @@ const nat = (v: unknown): number | undefined => (typeof v === 'number' && Number
 
 export interface StageBuild { status: 'declared' | 'requested' | 'approved' | null; revision: number; stagingUrl?: string }
 export interface StageQuality { status: 'draft' | 'requested' | 'completed' | null; revision: number; completedAt?: string }
-export interface StageDoc { build: StageBuild; quality: StageQuality }
+export interface StageDoc { build: StageBuild; quality: StageQuality; /** デザインが承認済みか（制作の完了を宣言できる前提。サーバーの declare と同じ） */ designApproved: boolean }
 
 /** 案件文書の build・quality（要約に無い stagingUrl・completedAt を含む。案件文書は役割どおりに読める） */
 export function useLiveStageDoc(pid: string | null): { data: StageDoc | null; loading: boolean; error: Error | null } {
@@ -90,6 +90,7 @@ export function useLiveStageDoc(pid: string | null): { data: StageDoc | null; lo
       const b = (d.build ?? {}) as Record<string, unknown>;
       const k = (d.quality ?? {}) as Record<string, unknown>;
       next({
+        designApproved: (d.design as { status?: unknown } | undefined)?.status === 'approved',
         build: {
           status: b.status === 'declared' || b.status === 'requested' || b.status === 'approved' ? b.status : null,
           revision: nat(b.revision) ?? 0,

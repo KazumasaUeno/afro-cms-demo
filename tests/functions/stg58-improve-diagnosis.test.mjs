@@ -35,7 +35,7 @@ beforeEach(async () => {
   logs = []; enqueued = [];
   const acct = (uid, role) => db.doc(`accounts/${uid}`).set({ schemaVersion: 1, status: 'active', email: `${uid}@x.example`, role, name: `名${uid}` });
   await Promise.all([acct('adm', 'admin'), acct('devA', 'developer'), acct('devB', 'developer'), acct('cli', 'client')]);
-  await db.doc('projects/p1').set({ memberUids: ['devA'], archived: false, siteUrl: 'https://example.invalid/', operation: { acceptedAt: '2026-01-31T16:00:00.000Z', reviewCount: 0, diagnosis: { count: 0, lastCycle: 0 } } });
+  await db.doc('projects/p1').set({ memberUids: ['devA'], archived: false, requirements: { status: 'approved' }, design: { status: 'approved' }, quality: { status: 'completed', done: 1, total: 1 }, siteUrl: 'https://example.invalid/', operation: { acceptedAt: '2026-01-31T16:00:00.000Z', reviewCount: 0, diagnosis: { count: 0, lastCycle: 0 } } });
 });
 
 test('AC-I01: お客様・担当外の開発者・未ログインは拒否。admin・担当は積める（off でも）', async () => {
@@ -43,6 +43,14 @@ test('AC-I01: お客様・担当外の開発者・未ログインは拒否。adm
   await assert.rejects(request(null), (e) => e.code === 'unauthenticated');
   assert.equal((await request('devA')).state, 'queued');
   assert.equal(enqueued.length, 1);
+});
+
+test('ST-06: 運用・改善の段階でない案件（制作中）は not-operation。job・予約・enqueue を作らない', async () => {
+  await db.doc('projects/p1').set({ memberUids: ['devA'], archived: false, requirements: { status: 'approved' }, design: { status: 'approved' }, build: { status: 'declared' }, siteUrl: 'https://example.invalid/', operation: { acceptedAt: '2026-01-31T16:00:00.000Z', reviewCount: 0, diagnosis: { count: 0 } } });
+  await assert.rejects(request('devA', { mode: 'on' }), (e) => e.code === 'failed-precondition' && e.message === 'not-operation');
+  assert.equal(enqueued.length, 0);
+  assert.equal(await get('projects/p1/aiDrafts/diagnosis'), undefined);
+  assert.equal(await get('aiDiagnosisUsage/202606'), undefined);
 });
 
 test('AC-I11: 同じ requestId の二重押しは積み直さない。別の requestId は job-running', async () => {
@@ -133,7 +141,7 @@ test('通し: enqueue が task-already-exists でも握り潰さず warn を出�
 });
 
 test('最終修正 A: 品質完了だけで運用に入った実データ（acceptedAt は Timestamp・siteLaunchedAt 無し）でも依頼できる', async () => {
-  await db.doc('projects/p1').set({ memberUids: ['devA'], archived: false, siteUrl: 'https://example.invalid/', operation: { acceptedAt: Timestamp.fromMillis(Date.parse('2026-01-31T16:00:00.000Z')), reviewCount: 0, diagnosis: { count: 0 } } });
+  await db.doc('projects/p1').set({ memberUids: ['devA'], archived: false, requirements: { status: 'approved' }, design: { status: 'approved' }, quality: { status: 'completed', done: 1, total: 1 }, siteUrl: 'https://example.invalid/', operation: { acceptedAt: Timestamp.fromMillis(Date.parse('2026-01-31T16:00:00.000Z')), reviewCount: 0, diagnosis: { count: 0 } } });
   assert.equal((await request('devA')).state, 'queued');
   assert.equal((await get('projects/p1/aiDrafts/diagnosis')).job.cycle, 1);
 });

@@ -69,7 +69,7 @@ const seed = (over = {}) => ({
   'accounts/devA': { status: 'active', email: 'devA@x.example', role: 'developer', name: '開発' },
   'accounts/adm': { status: 'active', email: 'adm@x.example', role: 'admin', name: '管理' },
   'accounts/cli': { status: 'active', email: 'cli@x.example', role: 'client', name: '客' },
-  'projects/p1': { memberUids: ['devA'], archived: false, siteUrl: 'https://example.invalid/', operation: { acceptedAt: '2026-01-31T16:00:00.000Z', reviewCount: 0, diagnosis: { count: 0, lastCycle: 0 } } },
+  'projects/p1': { memberUids: ['devA'], archived: false, requirements: { status: 'approved' }, design: { status: 'approved' }, quality: { status: 'completed', done: 1, total: 1 }, siteUrl: 'https://example.invalid/', operation: { acceptedAt: '2026-01-31T16:00:00.000Z', reviewCount: 0, diagnosis: { count: 0, lastCycle: 0 } } },
   ...over,
 });
 const mkLog = () => { const logs = []; const f = (l) => (m, x) => logs.push([l, m, x]); return { logs, info: f('info'), warn: f('warn'), error: f('error') }; };

@@ -121,7 +121,7 @@ export function InsightsView(p: InsightsViewProps) {
       {/* 見本の数値が無い案件（新しく作った案件など）も、改善の段階の前と同じ案内にする（0.30.0） */}
       {!p.improvement || !metrics ? (
         <Box>
-          <PageHeader eyebrow="⑧ 改善" icon={<BarChart3 size={15} />} title="インサイト" description="アクセスと問い合わせの推移を見ながら、4か月ごとのAI診断で次の改善を決めます。" />
+          <PageHeader eyebrow="⑧ 改善" icon={<BarChart3 size={15} />} title="インサイト" description={p.notConnected ? 'アクセスと問い合わせの推移を見ながら、4か月ごとの診断で次の改善を決めます。' : 'アクセスと問い合わせの推移を見ながら、4か月ごとのAI診断で次の改善を決めます。'} />
           <NotYetPanel
             icon={<BarChart3 size={26} />}
             title={p.notConnected ? `${p.siteName} のアクセス・問い合わせの指標は未接続です` : `${p.siteName} のインサイトはまだありません`}

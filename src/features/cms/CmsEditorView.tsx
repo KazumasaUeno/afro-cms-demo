@@ -1,4 +1,5 @@
 import { Box, Button, ButtonBase, Collapse, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, InputAdornment, Menu, MenuItem, Stack, TextField, Typography, ListItemText } from '@mui/material';
+import { portalCopyOf } from './kindCopy';
 import { ArrowLeft, ChevronDown, Eye, GitCompare, History, LayoutTemplate, Megaphone, Plus, Search, Send, SlidersHorizontal, Save, Rocket, CalendarClock, Trash2, Undo2 } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useBlocker, useNavigate, useSearchParams } from 'react-router-dom';
@@ -421,7 +422,7 @@ export function CmsEditorView({ kind, dev, allPages, sitemapPaths, versionsOf, a
       eyebrow={dev ? '⑦ 運用' : 'お客様ポータル'}
       icon={<KindIcon size={15} />}
       title={KIND_META[kind].title}
-      description={dev ? KIND_META[kind].dev : KIND_META[kind].portal}
+      description={dev ? KIND_META[kind].dev : portalCopyOf(kind, !!live)}
     />
     </>
   );

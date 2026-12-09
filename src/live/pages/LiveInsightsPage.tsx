@@ -18,6 +18,8 @@ import { useLiveSession } from '../session';
 import { BasicChecks } from './LiveInsights/BasicChecks';
 import { basicScore, prio, toDemoReport } from './LiveInsights/reportMap';
 import { EmptyState, LoadError } from './shared';
+import { canRunDiagnosisAt, DIAGNOSIS_NOT_YET, hasAiAnalysis } from '../stageGates';
+import { toProject } from '../model';
 
 const CYCLE_MONTHS = 4;
 const NOT_CONNECTED = 'アクセス・問い合わせの指標はまだ接続されていません（未接続）。数値は計測を接続してから表示します。診断の結果は下で確認できます。';
@@ -69,6 +71,7 @@ export default function LiveInsightsPage() {
   if (loadError) return <LoadError what="診断" />;
   if (!records) return <RouteLoader />;
 
+  const canRun = canRunDiagnosisAt(toProject(project).stage);
   const run = async () => {
     setBusy('run');
     try {
@@ -134,14 +137,14 @@ export default function LiveInsightsPage() {
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems={{ sm: 'center' }} justifyContent="space-between">
               <Box>
                 <Typography variant="body2">{nextDue ? `次回の診断予定: ${formatDate(nextDue)}` : 'まだ診断を実行していません。最初の診断を実行できます。'}</Typography>
-                <Typography variant="caption" color="text.secondary">基本診断は毎回実行します。AI 診断はサーバ側の設定がオンのときに実行します（実行しなかった理由は結果に表示します）。</Typography>
+                <Typography variant="caption" color="text.secondary" data-testid="diagnosis-note">{canRun ? '基本診断は毎回実行します。AI 診断はサーバ側の設定がオンのときに実行します（実行しなかった理由は結果に表示します）。' : DIAGNOSIS_NOT_YET}</Typography>
               </Box>
-              <Button variant="contained" startIcon={<ScanSearch size={16} />} disabled={busy !== null} onClick={run}>診断を実行（基本・AI）</Button>
+              <Button variant="contained" startIcon={<ScanSearch size={16} />} disabled={busy !== null || !canRun} onClick={run}>診断を実行</Button>
             </Stack>
           </Surface>
 
           <Surface>
-            <SectionTitle title="診断の結果" sub={<Box sx={{ ml: 1 }}><AiBadge /></Box>} />
+            <SectionTitle title="診断の結果" sub={records.some(hasAiAnalysis) ? <Box sx={{ ml: 1 }}><AiBadge /></Box> : undefined} />
             {records.length === 0 ? (
               <Typography variant="body2" color="text.secondary">まだ診断がありません。「診断を実行」から始められます。</Typography>
             ) : (

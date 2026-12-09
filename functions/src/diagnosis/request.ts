@@ -10,6 +10,7 @@ import { AI_DIAGNOSIS_MONTHLY_COST_MICRO_USD, AI_LEASE } from '../ai/limits';
 import { errorCodeOf, type AiLogger } from '../ai/log';
 import { jstDay, readUsage, refund, reserve, usageDocId } from '../ai/quota';
 import { jobRunning, usageRef } from '../ai/request';
+import { projectStageOf, stageOk } from '../cms/common';
 import { assigneeOf, callerFor, diagAiRef, diagUsageRef, isObj, PLAN_HTTP, projectIdOf, projectRef, strictKeys, targetRef, UUID_V4, badInput } from './common';
 import { planDiagnosisRequest } from './plan';
 import { canShareDiagnosis } from './report';
@@ -26,6 +27,9 @@ export interface DiagnosisRequestDeps {
 }
 
 const cnt = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
+
+/** 診断を実行できる案件か（運用・改善の段階。段階はサーバーで導く＝CMS と同じ projectStageOf / stageOk。UI の無効化は境界ではない） */
+export const diagnosisStageOk = (p: Record<string, unknown>): boolean => stageOk({ stage: projectStageOf(p), archived: p.archived === true });
 
 export function parseDiagnosisRequestInput(data: unknown): { projectId: string; requestId: string } {
   const d = strictKeys(data, ['projectId', 'requestId'], ['projectId', 'requestId']);
@@ -58,6 +62,8 @@ export async function handleRequestDiagnosis(req: { auth?: AuthLike | null; data
       const callerPlan = callerFor(caller.uid, caller.role, accSnap);
       if (!pSnap.exists || !p || !canShareDiagnosis(callerPlan, { assigneeUid: assigneeOf(p, caller.uid) })) throw PLAN_HTTP.forbidden();
       if (p.archived === true) throw new HttpsError('failed-precondition', 'archived', { reason: 'archived' });
+      // 運用・改善の段階だけ（予約・積み込みの前。UI が無効でもサーバーで拒否する）
+      if (!diagnosisStageOk(p)) throw new HttpsError('failed-precondition', 'not-operation', { reason: 'not-operation' });
       const ai = aSnap.data();
       const job = isObj(ai?.job) ? ai.job : {};
       // 同じ requestId は状態を返すだけ（予約し直さない・積み直さない）
