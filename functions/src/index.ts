@@ -27,6 +27,11 @@ import { callableCors } from './cors';
 import { makeDesignFunctions } from './design';
 import { makeSitemapFunctions } from './sitemap';
 import { makePresentFunctions } from './present';
+// 段階 5〜8（U-0S: 空の barrel。後続のユニットが各 index.ts へ足す。ここは触らない）
+export * from './build';
+export * from './quality';
+export * from './cms';
+export * from './diagnosis';
 
 // エミュレータで動くときは、Auth・Firestore もエミュレータでなければ起動しない（本番へ書き込まない。BACKEND_FIREBASE §16.1）
 if (process.env.FUNCTIONS_EMULATOR === 'true'
