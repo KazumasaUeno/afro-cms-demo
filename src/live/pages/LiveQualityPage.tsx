@@ -9,7 +9,7 @@ import { CategoryDetailView } from '@/features/quality/CategoryDetailView';
 import { QualityView } from '@/features/quality/QualityView';
 import { SitePreviewPendingButton } from '@/features/quality/SitePreviewButton';
 import { useProjectRoutes } from '@/features/projects/projectRoutes';
-import { checkQualityInputs, qualityCompleteInput, qualitySubmitInput, qualityWithdrawInput, setQualityNaInput, type CheckOp } from '../quality';
+import { checkQualityInputs, qualityCompleteInput, qualityLockText, qualitySubmitInput, qualityWithdrawInput, setQualityNaInput, type CheckOp } from '../quality';
 import { qualityModelOf } from '../qualityV1';
 import { useLiveProjects } from '../repositories';
 import { useLiveSession } from '../session';
@@ -51,7 +51,8 @@ function LiveQuality({ pid, archived }: { pid: string; archived: boolean }) {
   const { build, quality } = stage.data;
   const completed = quality.status === 'completed';
   const buildApproved = build.status === 'approved';
-  const locked = completed || archived || !buildApproved;
+  const lockText = qualityLockText({ completed, archived, buildApproved });
+  const locked = lockText !== null;
   const version = q.current?.checklistVersion ?? CHECKLIST_VERSION;
   const admin = account.role === 'admin';
   const model = qualityModelOf(version);
@@ -130,7 +131,7 @@ function LiveQuality({ pid, archived }: { pid: string; archived: boolean }) {
         onBulkGroup={(key) => void bulk(key)}
         detailSlot={(
           <CategoryDetailView
-            category={selected} onClose={() => setSelected(null)} checks={checks} locked={locked}
+            category={selected} onClose={() => setSelected(null)} checks={checks} locked={locked} lockedText={lockText ?? undefined}
             items={model.items} categories={model.categories} bulkGroups={model.bulkGroups}
             onBulk={() => undefined} onBulkGroup={(key) => void bulk(key, selected?.id)} onToggleAfro={(id) => void toggle(id)}
             onSetNa={locked ? undefined : setNa}

@@ -109,3 +109,14 @@ export function completeHashFor(pid: string, revision: number, cur: HashCurrent 
     return null;
   }
 }
+
+/**
+ * 品質チェックを変更できない理由の文言（null は変更できる）。理由が重なるときは、お客様の完了 → アーカイブ → 制作の承認前の順で 1 つだけ出す。
+ * 詳細パネルが理由を問わず「お客様が完了済み」と出していた不具合の修正（2026-12-10。制作の承認前の案件で誤表示）
+ */
+export function qualityLockText(s: { completed: boolean; archived: boolean; buildApproved: boolean }): string | null {
+  if (s.completed) return 'お客様が品質チェックを完了済みのため、変更できません';
+  if (s.archived) return 'アーカイブ済みの案件のため、変更できません';
+  if (!s.buildApproved) return '制作の完了をお客様が承認した後に、確認できるようになります';
+  return null;
+}

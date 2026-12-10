@@ -162,3 +162,20 @@ test('履歴と CSV: approve の対象外（件数・ID）と代理が出る。�
   assert.doesNotMatch(approvalLogFrom('p1', 'q6', { ...base, action: 'submit', naCount: 0 }).action, /対象外/);
   assert.equal(sub.naCount, 3);
 });
+
+test('変更できない理由の文言: 理由ごとに分ける（制作の承認前に「お客様が完了済み」と出さない。2026-12-10 本番の誤表示）', async () => {
+  const { qualityLockText } = await import('@/live/quality');
+  const t = (completed, archived, buildApproved) => qualityLockText({ completed, archived, buildApproved });
+  assert.equal(t(false, false, true), null);
+  assert.match(t(false, false, false), /制作の完了をお客様が承認した後/);
+  assert.doesNotMatch(t(false, false, false), /完了済み/);
+  assert.match(t(false, true, true), /アーカイブ済み/);
+  assert.match(t(false, true, false), /アーカイブ済み/);
+  assert.match(t(true, false, true), /お客様が品質チェックを完了済み/);
+  assert.match(t(true, true, false), /お客様が品質チェックを完了済み/);
+  const page = read('src/live/pages/LiveQualityPage.tsx');
+  assert.match(page, /lockedText=\{lockText \?\? undefined\}/);
+  assert.match(page, /const locked = lockText !== null;/);
+  const view = read('src/features/quality/CategoryDetailView.tsx');
+  assert.match(view, /\{lockedText \?\? 'お客様が品質チェックを完了済みのため、変更できません'\}/);
+});

@@ -50,6 +50,8 @@ export interface CategoryDetailViewProps {
   checks: Record<string, QualityCheck>;
   /** お客様が品質チェックを完了済み（アフロ側も変更不可） */
   locked: boolean;
+  /** 変更できない理由の文言（live が理由ごとに渡す。省略は demo の「お客様が完了済み」） */
+  lockedText?: string;
   /** A / B 区分の一括チェック（アフロ側） */
   onBulk: (side: 'afro', priority: 'A' | 'B') => void;
   /** アフロ側のチェックの切り替え */
@@ -84,7 +86,7 @@ export function CategoryDetailView(props: CategoryDetailViewProps) {
   );
 }
 
-function DetailBody({ category, onClose, checks, locked, onBulk, onToggleAfro, items: allItems, categories, bulkGroups, onBulkGroup, onSetNa }: CategoryDetailViewProps & { category: QualityCategory }) {
+function DetailBody({ category, onClose, checks, locked, lockedText, onBulk, onToggleAfro, items: allItems, categories, bulkGroups, onBulkGroup, onSetNa }: CategoryDetailViewProps & { category: QualityCategory }) {
   const [openOnly, setOpenOnly] = useState(false);
   const [naAsk, setNaAsk] = useState<null | { ids: string[]; title: string; body: string }>(null);
   const live = !!allItems;
@@ -113,7 +115,7 @@ function DetailBody({ category, onClose, checks, locked, onBulk, onToggleAfro, i
           <SideBar label="顧客承認" value={stats.clientRate} color={tokens.color.success} />
         </Stack>
         {locked ? (
-          <Typography variant="caption" sx={{ display: 'block', mt: 2 }}>お客様が品質チェックを完了済みのため、変更できません</Typography>
+          <Typography variant="caption" sx={{ display: 'block', mt: 2 }}>{lockedText ?? 'お客様が品質チェックを完了済みのため、変更できません'}</Typography>
         ) : (
         <Box sx={{ display: 'grid', gridTemplateColumns: '1fr', gap: 1, mt: 2 }}>
           {bulkGroups ? (
