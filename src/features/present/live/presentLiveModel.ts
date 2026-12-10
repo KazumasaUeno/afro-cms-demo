@@ -36,6 +36,7 @@ import {
   type PresentRunState,
   type PresentVariantDoc,
   type PresentVariantIndex,
+  isPresentSiteStyle,
 } from '@/shared/ai/presentContract';
 import { PRESENT_PRIMARY_SWATCHES, presentAnswerHex, resolvePresentVariantPalettes, type PresentVariantPalettes } from '@/shared/ai/presentPalette';
 import type { PresentPdfInput } from './pdf';
@@ -498,12 +499,13 @@ const POINT_STRUCTURE: Record<PresentRunKind, readonly [string, string, string]>
     '今のページにとらわれず、構成から大胆に作り直す',
   ],
   new: [
-    '参考サイトの雰囲気を参考に、サイトの種類に合う構成で新しく作る（まねはしない）',
+    '参考サイトはまねせず、サイトの種類に合う定番の構成で新しく作る',
     'このサイトの種類で定番の構成に整理する',
     '与えたい印象を大胆に表現し、構成も自由に作る',
   ],
 };
-/** 案の色の方針（presentPalette の案1 明るい／案2 暗い＋補色／案3 パステル。サーバと同じ resolvePresentVariantPalettes） */
+/** 注意: STC_VARIANT_PALETTES_DEFAULT（functions/src/present/prompts.ts）を false に戻すと、サーバの役割文と配色が 1.5.0 に戻り、この文と食い違う。そのときはここも直す。
+ * 案の色の方針（presentPalette の案1 明るい／案2 暗い＋補色／案3 パステル。サーバと同じ resolvePresentVariantPalettes） */
 const POINT_TONE: readonly [string, string, string] = ['明るく軽い背景', '深い色の背景に補色のアクセント', 'やわらかいパステル調'];
 
 const hexName = (hex: string): string => {
@@ -533,8 +535,8 @@ export function improvementPoints(
   const set = resolvePresentVariantPalettes({ pick, brandColor: run.brief?.brandColor ?? null, siteStyle: run.siteStyle, kind });
   const tone = POINT_TONE[index];
   if (set) {
-    const ss = run.siteStyle as { primary?: unknown } | null | undefined;
-    const site = typeof ss?.primary === 'string' && /^#[0-9A-F]{6}$/.test(ss.primary) ? ss.primary : null;
+    // サーバ（resolvePresentVariantPalettes）と同じく isPresentSiteStyle を通ったものだけ「今の色」に使う
+    const site = isPresentSiteStyle(run.siteStyle) ? run.siteStyle.primary : null;
     const siteWord = kind === 'new' ? '参考サイトの色' : '今の色';
     const lead = set.source === 'site'
       ? `${siteWord} ${set.base} を軸に`
