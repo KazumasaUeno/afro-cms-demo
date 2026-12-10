@@ -182,7 +182,10 @@ DB が絡む戻し・本番データ操作は発生しない（CMS の正本は 
 | publisher SA が全サイトのロールを引き受けられる（oaud は指定ミス防止の境界） | 受容。GCP 側の統制（G-6）が支える |
 | L-4 既定の `*.cloudfront.net` 証明書は最小 TLS を固定できない | テストサイトのみ受容。独自ドメインは TLSv1.2_2021 |
 | L-6 admin が他社アカウントの roleArn を設定できる | 受容。G-9 で allowlist を後続検討 |
-| Put は CMS パス下で任意の Content-Type を書ける（許可リストはコード側のみ） | CSP 既定（L-3）で緩和 |
+| Put は CMS パス下で任意の Content-Type を書ける（許可リストはコード側のみ） | CSP 既定（L-3）で緩和（**payg のみ**。Free/Pro は CSP が置けず緩和なし＝残存リスク。管理ヘッダ 4 種で nosniff 等は付く）|
+| **Free/Pro に CSP なし**（カスタム応答ヘッダは Business 以上。L-3 の `object-src 'none'; base-uri 'self'` が付かない）。CSP が必須のサイトは payg か Business | 受容（D-6 の代償）。viewer-response 関数での代替は未実装 [INFERENCE]。S-5 で管理ポリシーの実ヘッダを確認 |
+| **有料プランの承認・プラン変更・予算の削除**（M-10） | Daily は拒否（`daily-permission-boundary.json`）＝BreakGlass で実行。EventBridge（`security-alerts.yaml` の PlanChange・BudgetChange）で通知。アクション名・イベント名は [UNKNOWN]→B-2 |
+| 共有 ACL のレート集計が**全サイト合算か Distribution ごとか**は [UNKNOWN] | B-2 で実測。合算なら同じ IP が別サイトで誤ブロックされうる → 集計キーを IP＋Host に。Count は 7 日以内・終了日を TASK に記録 |
 | D-7 を入れない場合、S3 への書き込みの実行者は追えない（AssumeRole は記録される） | 受容として記録 |
 | 共有部品（Function・KVS）の不具合・誤更新が 1 シャードの全サイトに及ぶ | 変更セット＋テストサイトで先に確認してから共有部品を更新。シャードを 2 つに分けると半分で済む |
 
@@ -376,7 +379,7 @@ DB が絡む戻し・本番データ操作は発生しない（CMS の正本は 
 | **Pro → payg / Free** | ダウングレードは**次の請求サイクル**・日割り返金なし・使用量が下位の許容内であること（F6）。**月末までに**依頼。**CSP が必要になる payg 戻しは共有ヘッダへ戻る**ので CSP 要件の再確認 |
 | **Free → Pro** | tier 変更は API（スタック更新では変わらない）→ `PricingMode=pro` へ。Free には KVS が無いので、301 が要る場合は専用 KVS を新規作成 |
 | **撤去** | プラン契約中の Distribution は**削除できない**。先に解約（有料は請求期間の終わりまで・Free は即時）→ スタック削除。`delete-stack` だけでは Subscription の解約が先に走るか [UNKNOWN] → 初回に実測 |
-| **承認の統制** | `ApprovePaidSubscription` は課金の開始。サービスロール `afro-cfn-sites` に許可しない運用が望ましい（`cfn-service-role-policy.json` のコメント）。人（AfroPlatformDaily）が実行し、承認した日付を `sites/*.env` の記録に残す |
+| **承認の統制（M-10・実装済み）** | `ApprovePaidSubscription`・プラン変更・解約・予算の変更は **Daily の境界で Deny、サービスロールにも無い**＝**BreakGlass で実行**（`deploy-site.sh approve` は BreakGlass プロファイルを要求）。実行は EventBridge で通知。スタック操作は全て `--role-arn afro-cfn-sites` 経由・更新は変更セットで止まる（L-11）。承認した日付を承認した日付を `sites/*.env` の記録に残す |
 
 ### 12.9 テストサイト（cmstest・`f2HCWbvzbuZHLB0K5fW8`）の PricingMode: **`free` を推奨**
 

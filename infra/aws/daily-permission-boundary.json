@@ -1,5 +1,5 @@
 {
-  "_comment": "AfroPlatformDaily 許可セット（AWS 管理の PowerUserAccess＋iam:PassRole を afro-cfn-sites にだけ）の権限境界。PowerUserAccess は IAM 管理を含まない。日常の構築者でも監査と鍵の統制を外せなくする。AfroBreakGlass（別の許可セット・MFA・セッション 1 時間）だけがこれを持たない。管理者が IAM 全権を持てば統制は外せる（plan §8.1 残存リスク）。 L-9: SNS のトピック設定・購読解除と EventBridge の規則変更も拒否（PowerUser の抜け道）。events:PutRule を全拒否にするため、規則の追加・更新は BreakGlass で行う。",
+  "_comment": "AfroPlatformDaily 許可セット（AWS 管理の PowerUserAccess＋iam:PassRole を afro-cfn-sites にだけ）の権限境界。PowerUserAccess は IAM 管理を含まない。日常の構築者でも監査と鍵の統制を外せなくする。AfroBreakGlass（別の許可セット・MFA・セッション 1 時間）だけがこれを持たない。管理者が IAM 全権を持てば統制は外せる（plan §8.1 残存リスク）。 L-9: SNS のトピック設定・購読解除と EventBridge の規則変更も拒否（PowerUser の抜け道）。events:PutRule を全拒否にするため、規則の追加・更新は BreakGlass で行う。 M-10（2026-12-10）: 有料プランの承認・プラン変更・解約と予算の変更・削除（budgets:ModifyBudget が作成・更新・削除を含む）は Daily では拒否＝BreakGlass で行う（課金の開始と警報の取り外しを日常権限に持たせない）。CFN のサービスロール経由の作成・削除は影響を受けない。pricingplanmanager のアクション名は [UNKNOWN]（B-2 で公式 IAM 一覧と照合。名前が違えば Deny が効かない＝必ず確認）。",
   "Version": "2012-10-17",
   "Statement": [
     {

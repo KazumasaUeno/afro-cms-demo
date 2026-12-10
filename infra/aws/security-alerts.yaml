@@ -90,3 +90,24 @@ Resources:
         source: [aws.access-analyzer]
         detail-type: [Access Analyzer Finding]
       Targets: [{ Id: sns, Arn: !Ref AlertTopic }]
+  # --- M-10: 有料プランの承認・変更・解約と、予算の変更・削除（課金の開始と警報の取り外し）。eventSource・eventName は [UNKNOWN]（B-2 で CloudTrail の実イベントと照合） ---
+  PlanChange:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: afro-plan-change
+      EventPattern:
+        detail-type: [AWS API Call via CloudTrail]
+        detail:
+          eventSource: [pricingplanmanager.amazonaws.com]
+          eventName: [{ anything-but: { prefix: [Get, List, Describe] } }]
+      Targets: [{ Id: sns, Arn: !Ref AlertTopic }]
+  BudgetChange:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: afro-budget-change
+      EventPattern:
+        detail-type: [AWS API Call via CloudTrail]
+        detail:
+          eventSource: [budgets.amazonaws.com]
+          eventName: [DeleteBudget, UpdateBudget, DeleteNotification, UpdateNotification, DeleteSubscriber, UpdateSubscriber, DeleteBudgetAction]
+      Targets: [{ Id: sns, Arn: !Ref AlertTopic }]
