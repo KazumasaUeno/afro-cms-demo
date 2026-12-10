@@ -16,10 +16,12 @@ const C = req(join(libDir, 'ai/shared/presentContract.js'));
 const T = req(join(libDir, 'present/task.js'));
 const { mockBrief } = req(join(libDir, 'present/mock.js'));
 const {
-  buildStitchPrompt, STC_ANSWER_DIRECTIVES, PRESENT_PROMPT_VERSIONS, PRESENT_PROMPT_CAPS, STC_ANSWER_ACTION_EN, STC_ANSWER_PAIN_EN, STC_ANSWER_WISH_NEW_EN,
+  buildStitchPrompt: buildStitchPromptLive, STC_ANSWER_DIRECTIVES, PRESENT_PROMPT_VERSIONS, PRESENT_PROMPT_CAPS, STC_ANSWER_ACTION_EN, STC_ANSWER_PAIN_EN, STC_ANSWER_WISH_NEW_EN,
   STC_ANSWER_AUDIENCE_EN, STC_ANSWER_TYPEFACE_EN, STC_ANSWER_SHAPE_EN, STC_ANSWER_TRAIT_EN, STC_ANSWER_COLOR_PLACE_EN, STC_ANSWER_COLOR_PLACE_NEW_EN, STC_ANSWER_COLOR_INTENSITY_EN, STC_ANSWER_IMAGERY_EN, STC_ANSWER_DENSITY_EN, STC_ANSWER_DEVICE_EN,
   STC_ANSWER_HEADER, STC_ANSWER_HEADER_NEW, STC_ANSWER_RESEMBLE_NOTE, STC_ANSWER_RESEMBLE_NOTE_NEW, STC_VARIANT_TONE_EN, STC_VARIANT_MOOD_EN, STC_MOOD_EN, STC_MOOD_ANSWER_EN,
 } = P;
+/** 1210: このファイルは 1.7.0 の文を縛る＝案2・案3 の段組みの行（STC-001@1.8.0）は off で回す（opts で上書きできる）。on の文は present-layout.test.mjs */
+const buildStitchPrompt = (input, opts = {}) => buildStitchPromptLive(input, { variantLayouts: false, ...opts });
 const { presentQuestionsFor, presentAnswerPersona, resolvePresentPersona, PRESENT_IMPRESSION_PERSONA, validateAnswers } = C;
 
 const SS = { bg: '#FAFAF7', text: '#222222', primary: '#2A7F62', accent: '#D9822B', fontKind: 'serif' };
@@ -54,9 +56,9 @@ const TABLES = (kind, index = 1) => ({
   'd5-device': STC_ANSWER_DEVICE_EN,
 });
 
-test('1208: フラグは既定 true・版は 1.7.0・BRF/ART/CHK は変えない', () => {
+test('1208: フラグは既定 true・版は 1.8.0（1210 の段組みの行を足した版。1.7.0 の文は variantLayouts:false の下の sha256 で縛る）・BRF/ART/CHK は変えない', () => {
   assert.equal(STC_ANSWER_DIRECTIVES, true);
-  assert.equal(PRESENT_PROMPT_VERSIONS.stitch, 'PRM-PRES-STC-001@1.7.0');
+  assert.equal(PRESENT_PROMPT_VERSIONS.stitch, 'PRM-PRES-STC-001@1.8.0');
   assert.equal(PRESENT_PROMPT_VERSIONS.brief, 'PRM-PRES-BRF-001@1.1.0');
   assert.equal(PRESENT_PROMPT_VERSIONS.art, 'PRM-PRES-ART-001@1.2.0');
   assert.equal(PRESENT_PROMPT_VERSIONS.check, 'PRM-PRES-CHK-001@1.0.0');
@@ -324,7 +326,8 @@ test('1208: フラグ off（answerDirectives:false）・回答なしの文は 1.
 test('1208: STC-001@1.7.0 の文の sha256（意図して固定。文を変えたら版を上げて値を取り直す）', () => {
   const out = [];
   for (const { base, extra } of KINDS) for (const index of [0, 1, 2]) for (const a of [base, SETS.formal, SETS.pop]) {
-    out.push(sp(index, a, extra, {}));
+    // 1210: 1.8.0 は案2・案3 に段組みの行を足した。1.7.0 の文はフラグ off（variantLayouts:false）で 1 バイトも同じ
+    out.push(sp(index, a, extra, { variantLayouts: false }));
   }
   assert.equal(out.length, 18);
   assert.equal(createHash('sha256').update(out.join('\u0000')).digest('hex'), '9837518f297f0026c57f570dea3815e6f90e2986a8644f719a20d9de7c4cdbc5');

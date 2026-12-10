@@ -5,7 +5,7 @@
  * |---|---|---|---|---|---|
  * | PRM-PRES-BRF-001 | 1.1.0 | ヒアリング回答 + outline → 要件整理（brief） | outline（≤12,000）+ 回答（≤3,000・redact 済み） | claude.ts BRIEF_SCHEMA | 同（max_tokens 4,000） |
  * | PRM-PRES-CHK-001 | 1.0.0 | 1 案の見える文字を brief と照らす | brief（≤4,000）+ 見える文字（≤4,000） | claude.ts CHECK_SCHEMA | 同（max_tokens 1,500） |
- * | PRM-PRES-STC-001 | 1.7.0 | Stitch 生成の指示文（ヒアリングのチップ → 指示の節（Client hearing directives）・検査済み brief の項目・役割の固定文・作らない一覧と置き場所の規則・案ごとの配色（Palette）と Mood 行・書体の種類・今の見出しの順・案1 のスタイルの補足（<style_note>）・その案の Art direction 節で組む） | brief + outline の一部（≤6,000）+ siteStyle + designPick（色・補足 ≤80）+ 見出し（≤10×24）+ art（≤1,200） | Stitch の画面 | Stitch 既定（modelId・deviceType は送らない。SPIKE K-7） |
+ * | PRM-PRES-STC-001 | 1.8.0 | Stitch 生成の指示文（ヒアリングのチップ → 指示の節（Client hearing directives）・検査済み brief の項目・役割の固定文・作らない一覧と置き場所の規則・案ごとの配色（Palette）と Mood 行・書体の種類・今の見出しの順・案1 のスタイルの補足（<style_note>）・その案の Art direction 節で組む） | brief + outline の一部（≤6,000）+ siteStyle + designPick（色・補足 ≤80）+ 見出し（≤10×24）+ art（≤1,200） | Stitch の画面 | Stitch 既定（modelId・deviceType は送らない。SPIKE K-7） |
  * | PRM-PRES-ART-001 | 1.0.0 | brief の後に 3 案分のアートディレクション（英語） | brief（≤4,000・brandColor は null）+ 今のサイトの要約（≤1,500）+ 性格 + 知識パック（≤12,000。system の末尾） | claude.ts ART_SCHEMA → validateArtDirection | 同（max_tokens 2,500・timeout 60 s） |
  *
  * - PRM-PRES-ANL-001@1.0.0（今のページの気づき 3〜5 件）は 2026-12-08 に廃止（ユーザー判断。画面の欄を外し、brief・Stitch も使っていなかったため呼び出しごと削除）。
@@ -43,6 +43,12 @@
  *   固定の英文の節を足す（自由記述は入れない）。案1・案2 の Mood は明るさだけの Tone 行（STC_VARIANT_TONE_EN）、案3 の性格は d1 のチップ（presentAnswerPersona。After のパックも同じ）、
  *   案2 の今の書体の行は出さない（印象の行と矛盾するため）。BRF・ART・CHK は変えない。評価結果: 未実施 [n=0]（mock のみ）。
  *   戻し方: STC_ANSWER_DIRECTIVES_DEFAULT を false（1.6.0 の文。tests/functions/present-answers.test.mjs の旧 sha256 が縛る）
+ *   STC-001@1.8.0（2026-12-10 ユーザー了承「一旦進めて」。本番の確認 12-10: aigran-recruit.net のリニューアル・PC で、3 案の 1 画面目（左に文字・右に写真・CTA の下にマスコット）と
+ *   セクションの順が同じで、違うのは配色と飾りだけ）: 原因は案2・案3 に同じ `Sections in order`（brief.sections）と、3 案共通の d5=pc の行（2〜3 列・横のナビ・広い 1 画面目）。
+ *   STC_VARIANT_LAYOUTS=true のとき、案1 の文は 1.7.0 と 1 バイトも同じ。案2 = 全幅の 1 画面目（文字と CTA を上に重ねる）＋帯の交互・セクションは一覧で順番は自由／
+ *   案3 = 中央の大見出し＋画像の格子・幅の違うセクション・一覧を送らない（Must keep を覆う）。案2・案3 の d5=pc は優先する画面だけの文。Art direction の節があるときは型の行を出さない。
+ *   変えた変数は「段組みの行と構成の行」だけ（色・回答の節・役割の文は同じ）。BRF・ART・CHK は変えない。評価結果: 未実施 [n=0]（mock のみ。有料の確認は lead がレビュー後に行う）。
+ *   戻し方: STC_VARIANT_LAYOUTS_DEFAULT を false（1.7.0 の文。tests/functions/present-layout.test.mjs と present-answers.test.mjs の 1.7.0 の sha256 が縛る）
  * - 0.63.0 新設（PLAN_0.63.0_NEW_SITE §4.2・§4.3）: 新設の run（kind='new'）だけ別の文を使う。リニューアルの文・版は 1 バイトも変えない（tests/functions/present-new-site.test.mjs の sha256 で縛る）。
  *   BRF-NEW-001@1.0.0（BRIEF_SYSTEM_NEW・buildNewSiteBriefMessage。<new_site> = サイトの種類＋追加情報（redact 済み）。参考サイトの情報は入らない）／
  *   STC-001 の新設の枝（buildStitchPrompt の input.newSite。ROLE_EN_NEW・SITE_TYPE_EN。<content> は検査済み brief の summary と mustKeep だけ＝追加情報の原文は送らない）。
@@ -105,11 +111,30 @@ export const STC_VARIANT_PALETTES: boolean = STC_VARIANT_PALETTES_DEFAULT;
 const STC_ANSWER_DIRECTIVES_DEFAULT = true;
 export const STC_ANSWER_DIRECTIVES: boolean = STC_ANSWER_DIRECTIVES_DEFAULT;
 
+/**
+ * 1210 案ごとの段組み（STC-001@1.8.0。2026-12-10 ユーザー了承「一旦進めて」）: 本番の確認（aigran-recruit.net・PC）で 3 案の 1 画面目の型（左に文字・右に写真）と
+ * セクションの順が同じで、違うのは配色と飾りだけだった。原因は 3 案に同じ「Sections in order」（案2・案3）と同じ PC の段組みの行（d5=pc の「2〜3 列・横のナビ・広い 1 画面目」）を渡していたこと。
+ * true のとき: 案1 の文は 1.7.0 と 1 バイトも同じ。案2・案3 だけ ①段組みの型の行（STC_VARIANT_LAYOUT_EN。Art direction の節があるときは出さない＝first view は art が決める）
+ * ②構成の行（案2 = 載せるセクションの一覧で順番は自由・案3 = 一覧を送らず Must keep を覆う）③d5=pc の行を「優先する画面」だけの文（STC_ANSWER_DEVICE_PRIORITY_EN）にする。
+ * コードの定数（環境変数ではない）。false にすると 1.7.0 の文と 1 バイトも同じ（tests/functions/present-layout.test.mjs が縛る）
+ */
+const STC_VARIANT_LAYOUTS_DEFAULT = true;
+export const STC_VARIANT_LAYOUTS: boolean = STC_VARIANT_LAYOUTS_DEFAULT;
+
 export const PRESENT_PROMPT_VERSIONS = {
   brief: 'PRM-PRES-BRF-001@1.1.0',
   check: 'PRM-PRES-CHK-001@1.0.0',
-  /** 1208: STC_ANSWER_DIRECTIVES が true なら 1.7.0（回答の指示の節）。false なら U4 の 1.6.0（3 案の配色と Mood の行）。それも false なら 1.5.0 の文に戻る */
-  stitch: STC_ANSWER_DIRECTIVES_DEFAULT ? 'PRM-PRES-STC-001@1.7.0' : STC_VARIANT_PALETTES_DEFAULT ? 'PRM-PRES-STC-001@1.6.0' : 'PRM-PRES-STC-001@1.5.0',
+  /**
+   * 1210: STC_VARIANT_LAYOUTS が true なら 1.8.0（案2・案3 の段組みの型）。false なら 1.7.0（回答の指示の節）。
+   * それも false なら U4 の 1.6.0（3 案の配色と Mood の行）。それも false なら 1.5.0 の文に戻る
+   */
+  stitch: STC_VARIANT_LAYOUTS_DEFAULT
+    ? 'PRM-PRES-STC-001@1.8.0'
+    : STC_ANSWER_DIRECTIVES_DEFAULT
+      ? 'PRM-PRES-STC-001@1.7.0'
+      : STC_VARIANT_PALETTES_DEFAULT
+        ? 'PRM-PRES-STC-001@1.6.0'
+        : 'PRM-PRES-STC-001@1.5.0',
   art: 'PRM-PRES-ART-001@1.2.0',
   /** 0.63.0 新設の brief（リニューアルは brief の版のまま） */
   briefNew: 'PRM-PRES-BRF-NEW-001@1.0.0',
@@ -426,6 +451,8 @@ export interface StitchPromptOptions {
   variantPalettes?: boolean;
   /** 1208（1.7.0）: input.answers を指示の節にするか（既定 STC_ANSWER_DIRECTIVES） */
   answerDirectives?: boolean;
+  /** 1210（1.8.0）: 案2・案3 の段組みの型と構成の行を替えるか（既定 STC_VARIANT_LAYOUTS） */
+  variantLayouts?: boolean;
 }
 
 /** 1.6.0 の役割の文（リニューアル）。色の扱いは下の Palette の行だけが決める（「今の色を残す」「色は自由」を外した） */
@@ -599,6 +626,15 @@ export const STC_ANSWER_DEVICE_EN: Readonly<Record<PresentBrief['device'], strin
   pc: 'Device priority: desktop. A wide multi-column desktop layout (two or three columns), a horizontal global navigation and a wide first view.',
   both: 'Device priority: both. A responsive layout that changes from multiple columns on desktop to a single column on mobile.',
 });
+/**
+ * 1210（1.8.0）案2・案3 の d5: 優先する画面だけを言う（段の数・1 画面目の形は段組みの型の行が決める）。
+ * pc の行が「2〜3 列・横のナビ・広い 1 画面目」を 3 案すべてに言っていたため、案2・案3 の 1 画面目が案1 と同じ形に寄っていた。mobile・both は形を決めないので 1.7.0 と同じ文
+ */
+export const STC_ANSWER_DEVICE_PRIORITY_EN: Readonly<Record<PresentBrief['device'], string>> = Object.freeze({
+  mobile: STC_ANSWER_DEVICE_EN.mobile,
+  pc: 'Device priority: desktop. Design the desktop view first at full desktop width; the layout line of this variant decides the first view and how the sections are laid out.',
+  both: STC_ANSWER_DEVICE_EN.both,
+});
 export const STC_ANSWER_HEADER =
   'Client hearing directives (chosen by the client). Apply these; when two lines conflict, the first one wins. The role decides how much of the current page to keep and the palette decides the colors; these lines decide typography, shapes, imagery, copy tone, text density, layout and calls to action:';
 export const STC_ANSWER_HEADER_NEW =
@@ -639,9 +675,20 @@ function impressionLine(answers: PresentAnswers, persona: PresentPersona, keepTy
   return `- Impression (${[lead, ...chips.filter((c) => c !== lead)].join(', ')}): ${head}; ${traits.join('; ')}.`;
 }
 
-/** 回答の指示の節（行の配列。answers が無ければ空）。kind で r2・d2 の表を替える。persona は resolvePresentPersona の答え */
-export function stitchAnswerDirectiveLines(answers: PresentAnswers | null, brief: PresentBrief, role: PresentVariantRole, kind: PresentRunKind, persona: PresentPersona = resolvePresentPersona(brief, answers)): string[] {
+/**
+ * 回答の指示の節（行の配列。answers が無ければ空）。kind で r2・d2 の表を替える。persona は resolvePresentPersona の答え。
+ * layouts（1210・1.8.0）が true で案2・案3 なら d5 は優先する画面だけの文（STC_ANSWER_DEVICE_PRIORITY_EN）
+ */
+export function stitchAnswerDirectiveLines(
+  answers: PresentAnswers | null,
+  brief: PresentBrief,
+  role: PresentVariantRole,
+  kind: PresentRunKind,
+  persona: PresentPersona = resolvePresentPersona(brief, answers),
+  layouts = false,
+): string[] {
   if (!answers) return [];
+  const deviceTable = layouts && role !== 'resemble' ? STC_ANSWER_DEVICE_PRIORITY_EN : STC_ANSWER_DEVICE_EN;
   const pick = (qid: string, table: Readonly<Record<string, string>>, max: number) => chipsOf(answers, qid, table).slice(0, max).map((id) => `- ${table[id]}`);
   const colorTable = role !== 'resemble' ? STC_ANSWER_COLOR_INTENSITY_EN : kind === 'new' ? STC_ANSWER_COLOR_PLACE_NEW_EN : STC_ANSWER_COLOR_PLACE_EN;
   const imp = impressionLine(answers, persona, role === 'resemble' && kind === 'renewal');
@@ -653,7 +700,7 @@ export function stitchAnswerDirectiveLines(answers: PresentAnswers | null, brief
     ...pick('d2-color', colorTable, 1),
     `- ${STC_ANSWER_IMAGERY_EN[single(answers, 'd3-imagery', STC_ANSWER_IMAGERY_EN, brief.imagery)] ?? STC_ANSWER_IMAGERY_EN.photo}`,
     `- ${STC_ANSWER_DENSITY_EN[single(answers, 'd4-density', STC_ANSWER_DENSITY_EN, brief.density)] ?? STC_ANSWER_DENSITY_EN.glance}`,
-    `- ${STC_ANSWER_DEVICE_EN[single(answers, 'd5-device', STC_ANSWER_DEVICE_EN, brief.device)] ?? STC_ANSWER_DEVICE_EN.both}`,
+    `- ${deviceTable[single(answers, 'd5-device', STC_ANSWER_DEVICE_EN, brief.device)] ?? deviceTable.both}`,
   ];
   const note = role !== 'resemble' ? [] : kind === 'renewal' ? [STC_ANSWER_RESEMBLE_NOTE] : [STC_ANSWER_RESEMBLE_NOTE_NEW];
   return [kind === 'new' ? STC_ANSWER_HEADER_NEW : STC_ANSWER_HEADER, ...note, ...lines];
@@ -669,6 +716,35 @@ function moodLineOf(role: PresentVariantRole, brief: PresentBrief, vp: boolean, 
 /** 1.7.0 の役割の文（回答があるとき、案1・案2 は「mood」ではなく「tone」の行。1208 lead nit） */
 const roleText = (table: Readonly<Record<PresentVariantRole, string>>, role: PresentVariantRole, ans: PresentAnswers | null): string =>
   ans && role !== 'bold' ? table[role].replace('Use the palette and mood below.', 'Use the palette and tone below.') : table[role];
+
+// ---- 1210（STC-001@1.8.0）: 案2・案3 の段組みの型と構成（固定の英文だけ。利用者の文字・LLM の文字は入らない） ----
+// [DECISION ai-engineer 1210 SAFE ASSUMPTION] 型は求人・店舗・会社紹介のどれでも成り立つ 2 つにした（案2 = 全幅の 1 画面目／案3 = 中央の大見出し＋画像の格子）。
+// 案1 は今の 1 画面目・今の見出しの順のまま（1.7.0 と同じ文）。ui-ux-designer が型を直してよい（キーは役割で変えない）
+
+/** 案2・案3 の段組みの型の行（role の行・Mood/Tone の行の直後に置く） */
+export const STC_VARIANT_LAYOUT_EN: Readonly<Record<'middle' | 'bold', string>> = Object.freeze({
+  middle:
+    'Layout of this variant: a full-bleed first view. One large visual spans the full width of the screen (follow the Imagery line; with minimal imagery use a full-width color or gradient block), and the headline and the primary call to action sit on top of it. Below the first view, alternate full-width bands of image and text in a zigzag rhythm. Do not use a split first view with text on one side and an image on the other.',
+  bold:
+    'Layout of this variant: a centered typographic first view. A very large centered headline with the primary call to action directly under it, and a grid or collage of several visuals below the headline. After that, use sections of varied widths on an asymmetric grid (for example one large card beside two small ones). Do not use a split first view with text on one side and an image on the other, and do not put the headline over a full-bleed photo.',
+});
+
+/** 案2・案3 の段組みの型の行。案1・フラグ off・Art direction の節があるとき（first view は art が決める）は null */
+export function stitchVariantLayoutLine(role: PresentVariantRole, layouts: boolean, hasArt: boolean): string | null {
+  if (!layouts || hasArt || role === 'resemble') return null;
+  return STC_VARIANT_LAYOUT_EN[role];
+}
+
+/**
+ * 構成の行（1.8.0）。案1 とフラグ off は 1.7.0 と同じ「Sections in order」。
+ * 案2 = 載せるセクションの一覧（順番はゴールに合わせて自由）・案3 = 一覧を送らない（Must keep をすべて覆う）。リニューアルだけ「今のページの順に合わせない」を足す
+ */
+export function stitchSectionsLine(role: PresentVariantRole, kind: PresentRunKind, sections: readonly string[], layouts: boolean): string {
+  if (!layouts || role === 'resemble') return `Sections in order: ${sections.join(' / ')}`;
+  const notCurrent = kind === 'renewal' ? '; do not follow the section order of the current page' : '';
+  if (role === 'middle') return `Sections to include (arrange them in the order that best serves the goal${notCurrent}): ${sections.join(' / ')}`;
+  return `Sections: choose your own sections and their order to serve the goal, and cover every item in Must keep${notCurrent}.`;
+}
 
 // ---- 0.63.0 新設の Stitch の文（PLAN_0.63.0_NEW_SITE §4.3。Re-review 1 条件 3 の英文はテストで縛る） ----
 
@@ -695,7 +771,7 @@ function referenceColorLine(ss: PresentSiteStyle | null): string | null {
 }
 
 /** 新設の指示文（kind='new'。<content> は検査済み brief の summary と mustKeep だけ＝追加情報の原文は入れない） */
-function buildNewSiteStitchPrompt(input: StitchInput, siteType: PresentSiteType, vp: boolean, ans: PresentAnswers | null): string {
+function buildNewSiteStitchPrompt(input: StitchInput, siteType: PresentSiteType, vp: boolean, ans: PresentAnswers | null, layouts: boolean): string {
   const b = input.brief;
   const role = presentVariantRole(input.index);
   const motion = presentMotionLevel(input.index);
@@ -717,7 +793,10 @@ function buildNewSiteStitchPrompt(input: StitchInput, siteType: PresentSiteType,
   const nuance = line(b.directions[input.index] ?? '', 120);
   const moodLine = moodLineOf(role, b, vp, ans);
   const noteJson = vp ? styleNoteJson(input) : null;
-  const answerLines = stitchAnswerDirectiveLines(ans, b, role, 'new');
+  const answerLines = stitchAnswerDirectiveLines(ans, b, role, 'new', undefined, layouts);
+  // 1210（1.8.0）: 案2・案3 の段組みの型（Art direction の節があれば出さない）
+  const artLines = stitchArtLines(input.art);
+  const layoutLine = stitchVariantLayoutLine(role, layouts, artLines.length > 0);
   const head = [
     'Design one new web page in Japanese for a small business that does not have a website yet. All visible copy must be Japanese.',
     'Output must be a single web page UI design screen (layout, navigation, sections and text), not a standalone photo or illustration.',
@@ -728,6 +807,7 @@ function buildNewSiteStitchPrompt(input: StitchInput, siteType: PresentSiteType,
     `Site type: ${SITE_TYPE_EN[siteType]}.`,
     `Role for this variant (${input.index + 1} of 3): ${vp ? roleText(ROLE_EN_NEW_PALETTE, role, ans) : ROLE_EN_NEW[role]}`,
     ...(moodLine ? [moodLine] : []),
+    ...(layoutLine ? [layoutLine] : []),
     ...(nuance ? [`Additional nuance (must not override the role above): ${nuance}`] : []),
     `Goal: ${line(b.goal, 80)}`,
     `Audience: ${line(b.audience, 80)}`,
@@ -738,12 +818,12 @@ function buildNewSiteStitchPrompt(input: StitchInput, siteType: PresentSiteType,
     ...(noteJson ? [STC_STYLE_NOTE_LINE] : []),
     ...(fontLine ? [fontLine] : []),
     ...answerLines,
-    `Sections in order: ${list(b.sections, 10, 24).join(' / ')}`,
+    stitchSectionsLine(role, 'new', list(b.sections, 10, 24), layouts),
     `Must keep: ${list(b.mustKeep, PRESENT_NEW_SITE_MUST_KEEP_MAX, 60).join(' / ')}`,
     `Summary: ${line(b.summary, 240)}`,
     ...MOTION_LINES,
     ...(motion === 'none' ? [] : [MOTION_EN[motion]]),
-    ...stitchArtLines(input.art),
+    ...artLines,
     '',
     ...(noteJson ? [`<style_note>${noteJson}</style_note>`] : []),
   ].join('\n');
@@ -755,8 +835,9 @@ function buildNewSiteStitchPrompt(input: StitchInput, siteType: PresentSiteType,
 export function buildStitchPrompt(input: StitchInput, opts: StitchPromptOptions = {}): string {
   const vp = opts.variantPalettes ?? STC_VARIANT_PALETTES;
   const ans = answersOf(input, opts);
+  const layouts = opts.variantLayouts ?? STC_VARIANT_LAYOUTS;
   // 0.63.0: 新設の run だけ別の文（newSite が無い＝リニューアルは下の文）
-  if (input.newSite) return buildNewSiteStitchPrompt(input, isPresentSiteType(input.newSite.siteType) ? input.newSite.siteType : 'other', vp, ans);
+  if (input.newSite) return buildNewSiteStitchPrompt(input, isPresentSiteType(input.newSite.siteType) ? input.newSite.siteType : 'other', vp, ans, layouts);
   const b = input.brief;
   const role = presentVariantRole(input.index);
   const motion = presentMotionLevel(input.index);
@@ -780,13 +861,17 @@ export function buildStitchPrompt(input: StitchInput, opts: StitchPromptOptions 
 
   // 構成: 案1 は今の見出しの順（2 件未満なら brief.sections）
   const sectionsJson = role === 'resemble' ? currentSectionsJson(input.currentSections) : null;
-  const sectionsLine = sectionsJson ? 'Keep the current section order exactly as listed in <current_sections>.' : `Sections in order: ${list(b.sections, 10, 24).join(' / ')}`;
+  // 1210（1.8.0）: 案2 は一覧の順番を自由に・案3 は一覧を送らない（stitchSectionsLine）
+  const sectionsLine = sectionsJson ? 'Keep the current section order exactly as listed in <current_sections>.' : stitchSectionsLine(role, 'renewal', list(b.sections, 10, 24), layouts);
   const nuance = line(b.directions[input.index] ?? '', 120);
   // 0.60.0 案3 だけ: 性格の 1 行（固定の英文。案1・案2 には何も足さない）。1.6.0: 案1・案2 にも固定の Mood 行
   // 1.7.0: 案1・案2 は明るさだけの Tone 行・案3 の性格は d1 のチップから（回答が無ければ 1.6.0 と同じ）
   const moodLine = moodLineOf(role, b, vp, ans);
   const noteJson = vp ? styleNoteJson(input) : null;
-  const answerLines = stitchAnswerDirectiveLines(ans, b, role, 'renewal');
+  const answerLines = stitchAnswerDirectiveLines(ans, b, role, 'renewal', undefined, layouts);
+  // 1210（1.8.0）: 案2・案3 の段組みの型（Art direction の節があれば出さない）
+  const artLines = stitchArtLines(input.art);
+  const layoutLine = stitchVariantLayoutLine(role, layouts, artLines.length > 0);
 
   const head = [
     'Design one renewed web page in Japanese for a small business. All visible copy must be Japanese.',
@@ -797,6 +882,7 @@ export function buildStitchPrompt(input: StitchInput, opts: StitchPromptOptions 
     '',
     `Role for this variant (${input.index + 1} of 3): ${vp ? roleText(ROLE_EN_PALETTE, role, ans) : ROLE_EN[role]}`,
     ...(moodLine ? [moodLine] : []),
+    ...(layoutLine ? [layoutLine] : []),
     ...(nuance ? [`Additional nuance (must not override the role above): ${nuance}`] : []),
     `Goal: ${line(b.goal, 80)}`,
     `Audience: ${line(b.audience, 80)}`,
@@ -814,7 +900,7 @@ export function buildStitchPrompt(input: StitchInput, opts: StitchPromptOptions 
     ...MOTION_LINES,
     ...(motion === 'none' ? [] : [MOTION_EN[motion]]),
     // 0.61.0（@1.4.0）: その案の Art direction 節（動きの行の直後・<current_sections> の前。art が無い・null なら何も足さない＝1.3.0 と同じ文）
-    ...stitchArtLines(input.art),
+    ...artLines,
     '',
     ...(noteJson ? [`<style_note>${noteJson}</style_note>`] : []),
     ...(sectionsJson ? [`<current_sections>${sectionsJson}</current_sections>`] : []),

@@ -11,7 +11,10 @@ const req = createRequire(import.meta.url);
 const libDir = process.env.PRESENT_TEST_LIB_DIR ? resolve(process.env.PRESENT_TEST_LIB_DIR) : join(fileURLToPath(new URL('../../functions/lib', import.meta.url)));
 const P = req(join(libDir, 'present/prompts.js'));
 const { createMockStitch } = req(join(libDir, 'present/mock.js'));
-const { buildStitchPrompt, STC_VARIANT_PALETTES, PRESENT_PROMPT_VERSIONS, PRESENT_PROMPT_CAPS, STC_VARIANT_MOOD_EN, STC_MOOD_EN, STC_STYLE_NOTE_LINE, STC_TONE_PALETTE_EN } = P;
+const { buildStitchPrompt: buildStitchPromptLive, STC_VARIANT_PALETTES, PRESENT_PROMPT_VERSIONS, PRESENT_PROMPT_CAPS, STC_VARIANT_MOOD_EN, STC_MOOD_EN, STC_STYLE_NOTE_LINE, STC_TONE_PALETTE_EN } = P;
+
+/** 1210: このファイルは 1.6.0 の文を縛る＝案2・案3 の段組みの行（STC-001@1.8.0）は off で回す。on の文は present-layout.test.mjs */
+const buildStitchPrompt = (input, opts = {}) => buildStitchPromptLive(input, { variantLayouts: false, ...opts });
 
 const BRIEF = {
   summary: '架空のパン屋のトップページ', goal: '来店予約を増やす', audience: '近所の家族', mustKeep: ['アクセス'], impressions: ['あたたかい'],
@@ -26,7 +29,7 @@ const sp = (index, o = {}) => buildStitchPrompt({ index, brief: BRIEF, outlineTe
 
 test('U4: フラグは既定 true・版は 1.6.0', () => {
   assert.equal(STC_VARIANT_PALETTES, true);
-  assert.equal(PRESENT_PROMPT_VERSIONS.stitch, 'PRM-PRES-STC-001@1.7.0', '1208: 回答の指示の節（STC_ANSWER_DIRECTIVES）。回答を渡さない文は 1.6.0 のまま（下の sha256）');
+  assert.equal(PRESENT_PROMPT_VERSIONS.stitch, 'PRM-PRES-STC-001@1.8.0', '1210: 案2・案3 の段組みの行（STC_VARIANT_LAYOUTS）。1208: 回答の指示の節。回答を渡さず段組みも off の文は 1.6.0 のまま（下の sha256）');
   assert.equal(PRESENT_PROMPT_VERSIONS.brief, 'PRM-PRES-BRF-001@1.1.0', 'BRF は変えない');
   assert.equal(PRESENT_PROMPT_VERSIONS.art, 'PRM-PRES-ART-001@1.2.0', 'ART は変えない');
 });
