@@ -104,6 +104,7 @@ superseded_by: null
 
 - 本番は DryRun（`CMS_PUBLISH_MODE` 未設定。CHANGELOG 2026-12-09 の記録）。DryRun は Storage の `cms-dryrun/` に記録するだけで外へは出さない [FACT:code functions/src/cms/publish/dryrun.ts:26]
 - AWS を有効にした後に誤った内容を公開した場合: ① 画面で公開を取り消す（S3 から `DeleteObject`）[FACT:code functions/src/cms/publish/aws.ts:149] または前の版を復元して公開し直す ② CloudFront のキャッシュは無効化（1 回のパスは上限あり）[FACT:code functions/src/cms/publish/aws.ts:153] ③ S3 のバージョン管理で前の版へ戻す（設計メモ DATA の手順。バージョン管理は有効・旧版 30 日で失効＝**決定 2026-12-10（ユーザー）: 有効にする。旧版は 30 日で失効**（`AWS_PUBLISH_INFRA_PLAN.md` §2.2。ブランチ docs/aws-publish-infra）。AWS は未構築のため実物は未確認）
+- **削除を頼まれた場合**（人物写真など。食い違い一覧 #16。AWS 未構築のため手順は設計段階）: ① 画面で公開を取り消す（未使用の画像も公開先から消える＝FR-013-52。未実装の間は画像を手で消す）② S3 の**古い版も消す**（バージョン管理で 30 日残るため。`AfroBreakGlass` などバケットの版を消せる権限で、対象のキーの版だけ）③ 見える URL（`/{スラッグ}/`）と保管のキーの両方を無効化する ④ 何をいつ消したかを記録する。操作の記録（CloudTrail）は 90 日消せない（privacy-review §3）
 - 古い内容での上書きは、S3 のメタデータ `cms-publish-seq` を比べて止める [FACT:code functions/src/cms/publish/aws.ts:120]
 - Functions を古いコミットへ戻しても、公開済みのページは S3 に残る（関数の戻しとサイトの戻しは別）[INFERENCE]
 - 2026-12-09 の段階 5〜8 の本番反映の戻し方（Hosting の前版・Rules の前 ruleset・Functions の前リビジョン）は CHANGELOG と RUNBOOK §12.1 に記録がある。本書へは写さない
@@ -152,3 +153,4 @@ superseded_by: null
 | 2026-12-10 | 0.2.0 | §1・§2.0・§2.6・§2.7・§2.8・§3（Storage・CMS の公開） | 段階 5〜8 の本番反映に追従 | | |
 | 2026-12-10 | 0.2.1 | 未決定事項 Q-589 | AWS は「お客様の AWS」から「AFRO の単一アカウント」へ（ユーザー決定 D-1） | | |
 | 2026-12-10 | 0.2.2 | §2.8・未決定事項（Q-589 を削除） | Q-589 決定: バージョン管理を有効・旧版 30 日（ユーザー決定） | | |
+| 2026-12-10 | 0.2.3 | §2.8（削除を頼まれた場合） | 食い違い一覧 #16 | | |

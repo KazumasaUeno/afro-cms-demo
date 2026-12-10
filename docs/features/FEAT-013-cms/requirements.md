@@ -103,6 +103,8 @@ superseded_by: null
 | FR-013-54 | 失敗は最大 8 回まで再試行（1・2・4・8・15・15・15・15 分後）。8 回目で失敗のまま止まり、人が再送（retryPublish）する | [FACT:code functions/src/cms/tick.ts:5] [FACT:code functions/src/cms/tick.ts:8] [FACT:code functions/src/cms/callables.ts:314] |
 | FR-013-55 | 公開先の設定（setPublishTarget）は管理者だけ。aws を選ぶとまず「確認中」で保存し、疎通確認が通ったら aws になる。通らなければ dryrun に戻る | [FACT:code functions/src/cms/callables.ts:291] [FACT:code functions/src/cms/callables.ts:351] [FACT:code functions/src/cms/callables.ts:355] |
 | FR-013-56 | 全件の描き直し（runCmsTickNow の redeliverAll）は管理者だけ・1 時間に 1 回・1 回 100 ページまで | [FACT:code functions/src/cms/tick.ts:50] [FACT:code functions/src/cms/callables.ts:34] |
+| FR-013-57 | 公開の取り消し・ページの削除のとき、そのページだけが使っていた画像（ほかのページの本文・公開版が使っていないもの）も公開先（AWS）から消し、キャッシュを無効化する。人物写真が URL から見え続けないようにする（食い違い一覧 #5） | [DECISION: ユーザー 2026-12-10・未実装] |
+| FR-013-58 | スラッグの予約語に `p`（AWS の中の保管場所の名前）と `api`（将来の動く機能のために予約。AWS 計画 §11）を加える（食い違い一覧 #21） | [DECISION: ユーザー 2026-12-10・未実装] |
 
 ## 5. 業務ルール
 | # | ルール | 根拠 |
@@ -150,6 +152,8 @@ superseded_by: null
 | AC-FEAT013-16 | 公開は既定で DryRun の記録だけ。両方の条件が揃ったときだけ AWS へ書き、CMS のパスの外へは書かない（O17） | 正常／異常 |
 | AC-FEAT013-17 | 画像は本人の受け口へ 5MB 以下の画像だけ置け、サーバーが WebP に作り直してメタデータを落とす | 正常／異常 |
 | AC-FEAT013-18 | 配信の失敗は 8 回まで再試行し、止まった仕事は再送できる | 異常 |
+| AC-FEAT013-19 | 公開を取り消す・ページを削除すると、そのページだけが使っていた画像の URL も見えなくなる（公開先から消え、キャッシュも無効化）。ほかのページが使う画像は消えない（FR-013-57。未実装） | 正常／異常 |
+| AC-FEAT013-20 | スラッグ `p`・`api` は保存できない（FR-013-58。未実装） | 異常 |
 
 ## 9. 設計メモとの差（ドリフト）
 | 箇所 | メモの記述 | コードの動き |
@@ -160,6 +164,7 @@ superseded_by: null
 | RUNBOOK §2・§5・§6.1 | 画面に「反映は記録のみです」「反映に失敗」が出る。retryPublish を画面から実行 | 該当の文言・ボタンは src に無い（grep 0 件） [OPEN Q-521] |
 | RUNBOOK §1.2 ④ | 日次の突合・完了した仕事の 90 日削除 | 未実装（メモ自身も【未実装】と明記） [OPEN Q-529] |
 | 画面のスラッグの見え方 | ページ /{スラッグ}、お知らせ /journal/{スラッグ}（お客様のサイトで実際に見える URL はページ `/{スラッグ}/`・お知らせ `/news/{スラッグ}/`。画面の表示を合わせるのは未対応） | 配信の置き場所は p/{スラッグ}/・news/{スラッグ}/ [FACT:code src/live/pages/LiveCms/slug.ts:2] [FACT:code functions/src/cms/deliver.ts:18] [OPEN Q-524] |
+| AWS 計画 §2.2（キャッシュ） | ページは `max-age=60, s-maxage=86400`（配信拠点に 1 日置き、公開のたびに無効化） | `public, max-age=60` だけ [FACT:code functions/src/cms/deliver.ts:56]。計画側にそろえる（食い違い一覧 #21。未実装） |
 | demo 版 0.1.0 の 13.3・13.4 | フォーム・素材ドライブ | live に画面が無い [OPEN Q-528] |
 
 ## 未決定事項
@@ -182,3 +187,4 @@ superseded_by: null
 |---|---|---|---|---|---|
 | 2026-12-09 | 0.1.0 | 初版（demo の現状調査） | 正式資料化 | | |
 | 2026-12-10 | 0.2.0 | 全節を live 版の動きで書き直し。Q-420〜426 を Q-520〜530 へ引き継ぎ・整理 | live 実装のマージ | | |
+| 2026-12-10 | 0.2.1 | §4 FR-013-57・58、§8 AC-19・20、§9 キャッシュ | 食い違い一覧 #5・#21（ユーザー決定） | | |

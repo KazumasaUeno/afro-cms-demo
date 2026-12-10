@@ -81,6 +81,8 @@ superseded_by: null
 | 見込み客・お客様のサイト（取得） | HTTP の取得（当社サーバーから） | 送らない（取得だけ） | robots.txt の拒否を守る（要件定義書の確認） [FACT:code functions/src/ai/site/checks.ts:143] | — | — |
 | Google（Firebase のログ・Auth） | 運用ログ | 含みうる（IP 等） | — | Google の規約による [INFERENCE] | 未確認。Auth の保存場所も未確認（`DATA_RETENTION_DRAFT.md` §0 #3） [OPEN Q-210] |
 
+**AWS に残るもの**（設計。AWS は未構築のため実物は未確認。`AWS_PUBLISH_INFRA_PLAN.md` §2.2・§2.3。食い違い一覧 #16）: ①**操作の記録（CloudTrail）**: アフロの担当者の識別名・接続元 IP・操作内容。**90 日間は誰も消せない**（D-9）②**サイトへの書き込みの記録**（データイベント）: 書いたファイル名（ページ名）と日時（D-7）③**古い版**: 公開を取り消した・上書きしたページと画像は 30 日残る（外からは見えない。Q-589 決定）④置き場所は東京リージョン。配信のキャッシュは国内外の拠点に一時的に残る。削除を頼まれたときは古い版も手で消す（runbooks §2.8）。①を個人情報の扱いとしてどう説明するかは **LEGAL REVIEW REQUIRED**（Q-590 とあわせて確認）。
+
 **メールの送信**: 招待のパスワード設定メールは Firebase Auth の仕組み（`docs/TODO.md:54`）。アプリ独自のメール送信のコードは無い（grep で確認）。
 **分析ツール（Analytics）**: 使っていない（`firebase/analytics` の参照 0 件。grep で確認）。
 
@@ -153,7 +155,7 @@ superseded_by: null
 | Q-586 | BLOCKER（診断の AI を internal 以上にする前） | 公開サイトの本文（登録されていない人名を含みうる）を Anthropic へ送ることの法務判断 | A: 法務の判断を得て `AI-SCOPE: diagnosis` を記録（推奨）／ B: off のまま基本チェックだけ。**LEGAL REVIEW REQUIRED** | §3。`scripts/deploy-firebase.mjs:429` |
 | Q-587 | NON-BLOCKING | DryRun の出力（Storage `cms-dryrun/`）を期限で消すか | A: GCS のライフサイクル規則で一定日数後に消す（推奨）／ B: 残す | アプリに削除のコードが見つからない（grep `cms-dryrun`）。設計メモ `docs/design/LIVE_STAGES_5_8_DATA.md` の保存期間の表は `cms-dryrun/` を 30 日 [TARGET]・`cms-uploads/` を 1 日の GCS ライフサイクル規則で消す計画。本番に規則が登録されたかは未確認（CHANGELOG の本番記録に記載が見つからない） |
 | Q-588 | IMPORTANT | CMS の画像（人物写真）・公開の記録（`cmsEvents`）の保存期間と、アカウント削除時の扱い | Q-202 と同じ案から選ぶ。**LEGAL REVIEW REQUIRED** | §1 P14・P15、§5 |
-| Q-590 | IMPORTANT（AWS の配信を始める前） | お客様の公開サイト（HTML・画像。人物写真を含みうる）を **AFRO の AWS アカウント**で預かる（D-1）。個人情報保護法上の委託の扱い、お客様との契約に書くこと（預かる範囲・再委託先としての AWS・事故時の連絡・契約終了時の削除） | 法務の判断を得て契約書・本書 §3 に記録（推奨）。**LEGAL REVIEW REQUIRED** | §3 |
+| Q-590 | IMPORTANT（AWS の配信を始める前） | お客様の公開サイト（HTML・画像。人物写真を含みうる）を **AFRO の AWS アカウント**で預かる（D-1）。個人情報保護法上の委託の扱い、お客様との契約に書くこと（預かる範囲・再委託先としての AWS・事故時の連絡・契約終了時の削除・古い版 30 日と操作の記録 90 日が残ること） | 法務の判断を得て契約書・本書 §3 に記録（推奨）。**LEGAL REVIEW REQUIRED** | §3 |
 | Q-210 | NON-BLOCKING | Firebase Auth のデータの保存場所（国）の確認 | 公開資料で確認して記録（推奨） | `DATA_RETENTION_DRAFT.md` §0 #3 |
 
 ## 変更履歴
@@ -163,3 +165,4 @@ superseded_by: null
 | 2026-12-09 | 0.1.0 | 新規作成（全節） | 正式資料化（現状調査） | — | — |
 | 2026-12-10 | 0.2.0 | §1 P14〜P17・§2・§3（診断・AWS）・§5・§7 | 段階 5〜8 の本番反映に追従 | — | — |
 | 2026-12-10 | 0.2.1 | §3（AWS の置き場）・§7・未決定事項（Q-590） | AWS は「お客様のアカウント」から「AFRO の単一アカウント」へ（ユーザー決定 D-1） | — | — |
+| 2026-12-10 | 0.2.2 | §3（AWS に残るもの）・Q-590 | 食い違い一覧 #16 | — | — |
