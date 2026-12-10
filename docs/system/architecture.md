@@ -38,7 +38,7 @@ superseded_by: null
 | サーバー | Cloud Functions for Firebase（第 2 世代 API・Node.js 22） | [FACT:code firebase.json:13] [FACT:code functions/package.json:7] |
 | DB | Cloud Firestore | `firebase.json` の firestore 節 |
 | ファイル | Cloud Storage for Firebase（既定バケット。CMS の画像・公開の DryRun 出力・レイアウトの型） | [FACT:code firebase.json:6] [FACT:code storage.rules:19] |
-| お客様サイトの公開先 | AWS（STS・S3・CloudFront。`@aws-sdk/client-*` を動的 import）。本番は未設定で DryRun | [FACT:code functions/src/cms/publish/aws.ts:19] [FACT:code functions/src/cms/publish/index.ts:40] |
+| お客様サイトの公開先 | AWS（STS・S3・CloudFront。`@aws-sdk/client-*` を動的 import）。本番は未設定で DryRun。アカウントは **AFRO の単一アカウント**に全お客様のサイトを置き、サイトごとにバケット・配信・書き込みロールを分ける [DECISION: ユーザー 2026-12-10・`AWS_PUBLISH_INFRA_PLAN.md` §1.1・§9 D-1（ブランチ docs/aws-publish-infra）] | [FACT:code functions/src/cms/publish/aws.ts:19] [FACT:code functions/src/cms/publish/index.ts:40] |
 | 認証 | Firebase Authentication（メール＋パスワード。セッションはタブ単位の sessionStorage） | [FACT:code src/live/firebase.ts:32] |
 | AI | Anthropic Claude（下書き・営業プレゼンは `claude-sonnet-5-5`、サイト診断だけ `claude-haiku-5-5`）／ Google Stitch（営業プレゼンの画面案だけ） | [FACT:code functions/src/ai/generateDraft.ts:30] [FACT:code functions/src/ai/generateDiagnosis.ts:24] [FACT:code functions/src/present/stitch.ts:25] |
 
@@ -111,7 +111,7 @@ flowchart LR
     DG["診断 worker<br/>diagnoseSiteTask"]
   end
 
-  subgraph AWS["AWS（お客様ごと。本番は未設定）"]
+  subgraph AWS["AWS（AFRO の単一アカウント。サイトごとにバケット・配信。本番は未設定）"]
     STS["STS"]
     S3["S3＋CloudFront<br/>（公開サイト）"]
   end
@@ -282,3 +282,4 @@ flowchart LR
 |---|---|---|---|---|---|
 | 2026-12-09 | 0.1.0 | 初版（現状調査） | 販売・引き継ぎ用の正式資料 | | |
 | 2026-12-10 | 0.2.0 | §1・§2・§3・§4・§5・§6・§7・§8（Storage・AWS・診断・publisher SA・CMS_PUBLISH_MODE・CSP の疑い） | 段階 5〜8 の本番反映に追従 | | |
+| 2026-12-10 | 0.2.1 | §1（公開先）・§4（構成図の AWS） | AWS は「お客様ごと」から「AFRO の単一アカウント」へ（ユーザー決定 D-1） | | |

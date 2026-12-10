@@ -77,7 +77,7 @@ superseded_by: null
 | Anthropic・Google Stitch（営業提案。`PRESENT_AI_MODE=on` [FACT:code functions/.env.afro-cms-4a6ff:16]） | 見込み客のサイトの要約（outline）・ヒアリング回答・新設サイトの追加情報（最大 4,000 字）・スタイルの補足。Stitch へは検査済みの要約と outline の一部だけ | **含みうる**（見込み客のサイトの人名、追加情報の氏名・住所） | `redactText` だけ（保存時に追加情報とスタイルの補足 [FACT:code functions/src/present/request.ts:139] [FACT:code functions/src/present/request.ts:236]、送信時にもう一度 [FACT:code functions/src/present/prompts.ts:143]）。**裸のドメイン・登録済みの名前の処理はこの経路に無い**（`docs/design/AI_SEND_REDACTION_POLICY.md` §4。残余の受容はユーザー確認待ち） [OPEN Q-206] | Stitch の学習・保持は**未確認**。Stitch 側のプロジェクトは削除できない | ユーザーの判断（2026-12-02。`AI_REQUIREMENTS_LEGAL_CLEARANCE.md` §1）。**0.63.0 の追加情報を含めてよいかは未判断**（同 §1.1） [OPEN Q-204] |
 | Anthropic（**サイト診断**。`AI_DIAGNOSIS_MODE=off` [FACT:code functions/.env.afro-cms-4a6ff:22]。今は送らない） | お客様の公開サイトのページ（相対パス・title・description・見出し・ナビ・本文。トップ＋最大 4 ページ）と基本チェックの結果。ホスト名・画像・ヒアリング回答・アカウントは送らない [FACT:code functions/src/ai/diagnosisPayload.ts:3] | **含みうる**（スタッフ紹介の人名・口コミ） | `redactText`→裸のドメインの除去→登録済みの名前のマスク。名前の一覧が読めないときは AI を呼ばない [FACT:code functions/src/ai/diagnosisPayload.ts:61] [FACT:code functions/src/ai/diagnosisPayload.ts:6] | 同上（未確認） | **法務の判断の記録なし**。internal 以上は deploy の関門が `AI-SCOPE: diagnosis` を要求 [FACT:code scripts/deploy-firebase.mjs:429]。**LEGAL REVIEW REQUIRED** [OPEN Q-586] |
 | お客様の公開サイト（**診断の取得**。AI が off でも基本チェックのため取得） | HTTP の取得（当社サーバーから） | 送らない（取得だけ） | robots.txt の全体拒否なら取得をやめる [FACT:code functions/src/diagnosis/site.ts:36] | — | — |
-| AWS（S3・CloudFront。お客様の公開サイト。**本番は未設定**） | 公開を承認したページの HTML・画像 | 含みうる（公開を意図した内容） | — | お客様の AWS アカウントに置かれる想定 [INFERENCE] | 公開の責任（景表法・肖像権ほか）は **LEGAL REVIEW REQUIRED**（設計時の脅威モデル §6） |
+| AWS（S3・CloudFront。お客様の公開サイト。**本番は未設定**） | 公開を承認したページの HTML・画像 | 含みうる（公開を意図した内容） | — | **AFRO の AWS アカウント（1 つ）**に全お客様のサイトを置く。サイトごとに別のバケット・配信・書き込みロール [DECISION: ユーザー 2026-12-10・`AWS_PUBLISH_INFRA_PLAN.md` §1.1・§9 D-1（ブランチ docs/aws-publish-infra）] | 公開の責任（景表法・肖像権ほか）は **LEGAL REVIEW REQUIRED**（設計時の脅威モデル §6）。AFRO がお客様のサイトの内容（人物写真を含みうる）を預かる形になるため、委託の扱いも **LEGAL REVIEW REQUIRED** [OPEN Q-590] |
 | 見込み客・お客様のサイト（取得） | HTTP の取得（当社サーバーから） | 送らない（取得だけ） | robots.txt の拒否を守る（要件定義書の確認） [FACT:code functions/src/ai/site/checks.ts:143] | — | — |
 | Google（Firebase のログ・Auth） | 運用ログ | 含みうる（IP 等） | — | Google の規約による [INFERENCE] | 未確認。Auth の保存場所も未確認（`DATA_RETENTION_DRAFT.md` §0 #3） [OPEN Q-210] |
 
@@ -120,7 +120,7 @@ superseded_by: null
 | 項目 | 判断 |
 |---|---|
 | 該当しうる領域 | CMS の公開（景表法・著作権・肖像権・職業安定法）・診断の公開サイトの国外 AI への送信（設計時の脅威モデル §6）／ 個人情報保護法（委託・外国にある第三者への提供。米国の AI 事業者へ送る）／ 見込み客のサイトの取得・加工（著作権）／ 新設サイトの求人・製品の表示（職業安定法・景品表示法。`AI_REQUIREMENTS_LEGAL_CLEARANCE.md` §1.1）／ 承認・代理承認の効力（`docs/TODO.md:27`・`:34`）。医療・金融・子供・生体・位置の情報は扱う設計ではない [INFERENCE] |
-| **LEGAL REVIEW REQUIRED か** | **はい**。確認したいこと: ① 要件定義書の AI でヒアリング回答を Anthropic へ送ってよいか（Q-201）② 保存期間・削除の義務（Q-202）③ 営業提案の追加情報の送信（Q-204）④ プライバシーポリシーの要否と記載（Q-205）⑤ 承認の記録の氏名を残す期間 |
+| **LEGAL REVIEW REQUIRED か** | **はい**。確認したいこと: ① 要件定義書の AI でヒアリング回答を Anthropic へ送ってよいか（Q-201）② 保存期間・削除の義務（Q-202）③ 営業提案の追加情報の送信（Q-204）④ プライバシーポリシーの要否と記載（Q-205）⑤ 承認の記録の氏名を残す期間 ⑥ お客様の公開サイトを AFRO の AWS アカウントで預かることの委託の扱い（Q-590） |
 
 **AI はここで法的結論を出さない。**
 
@@ -153,6 +153,7 @@ superseded_by: null
 | Q-586 | BLOCKER（診断の AI を internal 以上にする前） | 公開サイトの本文（登録されていない人名を含みうる）を Anthropic へ送ることの法務判断 | A: 法務の判断を得て `AI-SCOPE: diagnosis` を記録（推奨）／ B: off のまま基本チェックだけ。**LEGAL REVIEW REQUIRED** | §3。`scripts/deploy-firebase.mjs:429` |
 | Q-587 | NON-BLOCKING | DryRun の出力（Storage `cms-dryrun/`）を期限で消すか | A: GCS のライフサイクル規則で一定日数後に消す（推奨）／ B: 残す | アプリに削除のコードが見つからない（grep `cms-dryrun`）。設計メモ `docs/design/LIVE_STAGES_5_8_DATA.md` の保存期間の表は `cms-dryrun/` を 30 日 [TARGET]・`cms-uploads/` を 1 日の GCS ライフサイクル規則で消す計画。本番に規則が登録されたかは未確認（CHANGELOG の本番記録に記載が見つからない） |
 | Q-588 | IMPORTANT | CMS の画像（人物写真）・公開の記録（`cmsEvents`）の保存期間と、アカウント削除時の扱い | Q-202 と同じ案から選ぶ。**LEGAL REVIEW REQUIRED** | §1 P14・P15、§5 |
+| Q-590 | IMPORTANT（AWS の配信を始める前） | お客様の公開サイト（HTML・画像。人物写真を含みうる）を **AFRO の AWS アカウント**で預かる（D-1）。個人情報保護法上の委託の扱い、お客様との契約に書くこと（預かる範囲・再委託先としての AWS・事故時の連絡・契約終了時の削除） | 法務の判断を得て契約書・本書 §3 に記録（推奨）。**LEGAL REVIEW REQUIRED** | §3 |
 | Q-210 | NON-BLOCKING | Firebase Auth のデータの保存場所（国）の確認 | 公開資料で確認して記録（推奨） | `DATA_RETENTION_DRAFT.md` §0 #3 |
 
 ## 変更履歴
@@ -161,3 +162,4 @@ superseded_by: null
 |---|---|---|---|---|---|
 | 2026-12-09 | 0.1.0 | 新規作成（全節） | 正式資料化（現状調査） | — | — |
 | 2026-12-10 | 0.2.0 | §1 P14〜P17・§2・§3（診断・AWS）・§5・§7 | 段階 5〜8 の本番反映に追従 | — | — |
+| 2026-12-10 | 0.2.1 | §3（AWS の置き場）・§7・未決定事項（Q-590） | AWS は「お客様のアカウント」から「AFRO の単一アカウント」へ（ユーザー決定 D-1） | — | — |
