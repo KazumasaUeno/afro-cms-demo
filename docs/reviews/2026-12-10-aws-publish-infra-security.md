@@ -132,3 +132,51 @@ BLOCKER 0 / HIGH 0 / MEDIUM 6 / LOW 7。権限の境界（信頼ポリシー・�
 
 - Identity Center の許可セットへの境界の付け方（権限境界として付けるのか、インライン ポリシーの Deny として付けるのか）は、実物が無く [UNKNOWN]。Deny はどちらで付けても効く。
 - 上の CloudFormation の書式（KVS の関連付け、Object Lock の書式）は B-2 の検証の対象。
+
+---
+
+## Re-check 922b05c — 2026-12-10 security-engineer
+
+- 範囲: `git diff b5dc33b..922b05c`。静的に読んだだけで、クラウドは呼んでいない。
+- **判定: APPROVE WITH CONDITIONS**。残る BLOCKER・HIGH は無い。H-1 は閉じた。条件は B-3 の否定試験で確かめること。
+
+### H-1 は閉じた
+
+確認した根拠は次のとおり。
+
+- `cfn-service-role-policy.json`
+  - `CreateRole` と `PutRolePolicy` に `iam:PermissionsBoundary` の条件が付いている。
+  - Deny している操作: `Attach/DetachRolePolicy`・`Put/DeleteRolePermissionsBoundary`・`CreatePolicy`・`CreatePolicyVersion`・`SetDefaultPolicyVersion`・`DeletePolicy(Version)`。
+  - S3 の Allow は `afro-cms-site-*` だけで、`afro-cloudtrail-*` は明示的に Deny している。
+  - IAM の Resource は `afro-cms-publish-*` だけ。サービスロール自身（`afro-cfn-sites`）はこの名前に当たらないので、自分のポリシーは編集できない。
+- `daily-permission-set-policy.json`: PassRole は `afro-cfn-sites` だけで、`iam:PassedToService=cloudformation.amazonaws.com` の条件が付いている。
+- `cms-site.yaml`: PublishRole に `PermissionsBoundary` が付いた。
+
+### 新しい昇格経路は無い
+
+確認した経路は次のとおり。
+
+- 境界のポリシーそのものを書き換える経路
+  - Daily: PowerUser は IAM を持たないうえ、境界で `CreatePolicyVersion` と `DeletePolicy` を Deny している。
+  - サービスロール: 同じ操作を Deny している。
+  - CloudFormation 経由で `afro-baseline` スタックを更新しても、サービスロールには `CreatePolicyVersion` が無いので失敗する。自分の権限で更新しても、IAM を持たないので失敗する。
+- アラートを外す経路
+  - サービスロールは `events:*` を持たない。
+  - Daily は境界で `events:Put/Delete/RemoveTargets` と `sns:SetTopicAttributes / Unsubscribe` を Deny している。
+- 確認の残り: `PutRolePolicy` で `iam:PermissionsBoundary` の条件が評価されることは [INFERENCE]（公式の条件キー表の記憶による）。B-3 の否定試験に `PutRolePolicy` の拒否も加える。
+
+### 残る点（MEDIUM。受容して記録する）
+
+- `UpdateAssumeRolePolicy` には条件を付けられない。そのため、境界つきのロールの信頼先を**外部のアカウント**に書き換えられる。こうすると、Identity Center のアクセスを止めても残る裏口になり、その権限は**全サイトの公開パスと無効化**に及ぶ（境界の Resource が `afro-cms-site-*` 全体のため）。
+- 検知の手段はある。`afro-iam-role-change`（UpdateAssumeRolePolicy）と `afro-analyzer-finding`（外部から入れる信頼）の通知が付いている。
+- §8.1 の「境界つきロールを作れる」の行に、「外部の信頼による持続」を明記する。アラートが鳴ったときの初動（信頼ポリシーを戻す・ロールを削除する）を RUNBOOK に 1 行加える。
+
+### M-7・M-8・M-9
+
+- M-7 は閉じた。BreakGlass の使用・Trail の改ざん・ログバケットの改ざん・IAM の変更・Access Analyzer の検出を通知する。us-east-1 と ap-northeast-1 の両方に置く。データイベントは拾えないという限界も書いてある。
+- M-8 は閉じた。§8.1 に、Daily から境界つきロールを作れることと、KVS を書ける人が全サイトの 301 を変えられることが書いてある。
+- M-9 は、手順としては閉じた。`kvs-put.sh` がホストと https、CR/LF を検査し、関数は URI を小文字にして引く。ただし技術的に遮断しているわけではなく、そのことは §8.1 に明記されている。
+
+### LOW
+
+- `cfn-service-role-policy.json` と `daily-permission-set-policy.json` の `ACCOUNT_ID` はプレースホルダのまま。B-3 で置き換え忘れると、条件が永久に一致しなくなり、作成が失敗する（開かない側に倒れる）。
