@@ -103,7 +103,7 @@ superseded_by: null
 ### 2.8 CMS の公開（DryRun / AWS）
 
 - 本番は DryRun（`CMS_PUBLISH_MODE` 未設定。CHANGELOG 2026-12-09 の記録）。DryRun は Storage の `cms-dryrun/` に記録するだけで外へは出さない [FACT:code functions/src/cms/publish/dryrun.ts:26]
-- AWS を有効にした後に誤った内容を公開した場合: ① 画面で公開を取り消す（S3 から `DeleteObject`）[FACT:code functions/src/cms/publish/aws.ts:149] または前の版を復元して公開し直す ② CloudFront のキャッシュは無効化（1 回のパスは上限あり）[FACT:code functions/src/cms/publish/aws.ts:153] ③ S3 のバージョン管理で前の版へ戻す（設計メモ DATA の手順。**バケットのバージョン管理が有効かは未確認**）[OPEN Q-589]
+- AWS を有効にした後に誤った内容を公開した場合: ① 画面で公開を取り消す（S3 から `DeleteObject`）[FACT:code functions/src/cms/publish/aws.ts:149] または前の版を復元して公開し直す ② CloudFront のキャッシュは無効化（1 回のパスは上限あり）[FACT:code functions/src/cms/publish/aws.ts:153] ③ S3 のバージョン管理で前の版へ戻す（設計メモ DATA の手順。バージョン管理は有効・旧版 30 日で失効＝**決定 2026-12-10（ユーザー）: 有効にする。旧版は 30 日で失効**（`AWS_PUBLISH_INFRA_PLAN.md` §2.2。ブランチ docs/aws-publish-infra）。AWS は未構築のため実物は未確認）
 - 古い内容での上書きは、S3 のメタデータ `cms-publish-seq` を比べて止める [FACT:code functions/src/cms/publish/aws.ts:120]
 - Functions を古いコミットへ戻しても、公開済みのページは S3 に残る（関数の戻しとサイトの戻しは別）[INFERENCE]
 - 2026-12-09 の段階 5〜8 の本番反映の戻し方（Hosting の前版・Rules の前 ruleset・Functions の前リビジョン）は CHANGELOG と RUNBOOK §12.1 に記録がある。本書へは写さない
@@ -142,7 +142,6 @@ superseded_by: null
 | Q-ID | 種別 | 質問 | 選択肢と推奨 | 根拠 |
 |---|---|---|---|---|
 | Q-104 | IMPORTANT | Firestore の PITR・定期バックアップを有効にするか（継続費用が出る） | A: 外部のお客様の本番データが入る前に有効化（推奨）／ B: 当面なし（データの誤削除は戻せない） | `docs/TODO.md` 150 行目 |
-| Q-589 | IMPORTANT（AWS を有効にする前） | サイトごとの S3 バケット（AFRO の単一アカウント内）でバージョン管理を有効にするか（誤った公開を前の版へ戻す手段） | A: 有効にして保持の世代・日数を決める（推奨。費用は AFRO の AWS アカウントに出る）／ B: 画面の「版の復元→再公開」だけで戻す | §2.8。AWS 未設定 |
 | Q-105 | NON-BLOCKING | 戻し手順を一度リハーサルするか（Hosting・Rules・Functions） | A: 引き渡し前にエミュレータ＋本番の Hosting で 1 回（推奨）／ B: 手順書のまま | §3 |
 
 ## 変更履歴
@@ -152,3 +151,4 @@ superseded_by: null
 | 2026-12-09 | 0.1.0 | 初版（現状調査） | 販売・引き継ぎ用の正式資料 | | |
 | 2026-12-10 | 0.2.0 | §1・§2.0・§2.6・§2.7・§2.8・§3（Storage・CMS の公開） | 段階 5〜8 の本番反映に追従 | | |
 | 2026-12-10 | 0.2.1 | 未決定事項 Q-589 | AWS は「お客様の AWS」から「AFRO の単一アカウント」へ（ユーザー決定 D-1） | | |
+| 2026-12-10 | 0.2.2 | §2.8・未決定事項（Q-589 を削除） | Q-589 決定: バージョン管理を有効・旧版 30 日（ユーザー決定） | | |

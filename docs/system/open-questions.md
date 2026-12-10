@@ -37,6 +37,7 @@ superseded_by: null
 | Q-421・Q-423・Q-425・Q-426 | 解消 | 自動の公開処理・公開先（AWS）・Storage がコードに入った（[FEAT-013 要件](../features/FEAT-013-cms/requirements.md)） |
 | Q-422 | 付け替え | → Q-527 |
 | Q-424 | 付け替え | → Q-528 |
+| Q-589 | 解消 | S3 のバージョン管理は有効・旧版 30 日。**決定 2026-12-10（ユーザー）: 有効にする。旧版は 30 日で失効**（`AWS_PUBLISH_INFRA_PLAN.md` §2.2。ブランチ docs/aws-publish-infra）（[system/runbooks.md](runbooks.md) §2.8） |
 | Q-431・Q-432・Q-433 | 解消 | 方式・メール送信なし・管理者も実行できる、がコードで決まった（[FEAT-014 要件](../features/FEAT-014-insights/requirements.md)） |
 
 同じ論点が別の資料にも出ているもの（どちらで決めてもよい。決めたら両方を直す）: Q-543 と Q-560（追客の下書き followUps が誰にも見えない）／ Q-549 と Q-561（公開日 siteLaunchedAt が書かれない）／ Q-520 と Q-562（お客様が CMS のレビュー依頼もできる）／ Q-529・Q-550・Q-564（作業記録・診断・レポートの保存期間と削除）／ Q-542 と Q-586（診断で公開サイトの文章を AI へ送る。法務確認が必要）。
@@ -111,7 +112,6 @@ superseded_by: null
 | Q-583 | IMPORTANT | AWS の信頼ポリシー（`oaud` の完全一致）・権限ポリシー（CMS のパスだけ）と、publisher SA を使える主体の棚卸しを誰がいつ確認するか | A: 案件ごとに AWS を有効にする前に platform-engineer が実物を記録（推奨。設計時の C-8）／ B: 当面 AWS を使わない | [system/threat-model.md](../system/threat-model.md)<br>[records/security/SYSTEM.md](../records/security/SYSTEM.md) |
 | Q-585 | IMPORTANT | 本番の `diagnoseSiteTask` に `afro-cms-functions@` の invoker が付いているか（CHANGELOG の 12-09 の 2 つの記録で「未付与」と「付与」が食い違う）。付いていないと AI off の基本診断も進まない | A: `gcloud run services get-iam-policy diagnosesitetask` で確かめて記録（推奨）／ B: 診断を使うまで保留 | [system/threat-model.md](../system/threat-model.md)<br>[records/security/SYSTEM.md](../records/security/SYSTEM.md) |
 | Q-588 | IMPORTANT | CMS の画像（人物写真）・公開の記録（`cmsEvents`）の保存期間と、アカウント削除時の扱い | Q-202 と同じ案から選ぶ。**LEGAL REVIEW REQUIRED** | [records/privacy-review.md](../records/privacy-review.md) |
-| Q-589 | IMPORTANT | サイトごとの S3 バケット（AFRO の単一アカウント内）でバージョン管理を有効にするか（誤った公開を前の版へ戻す手段） | A: 有効にして保持の世代・日数を決める（推奨。費用は AFRO の AWS アカウントに出る）／ B: 画面の「版の復元→再公開」だけで戻す | [system/runbooks.md](../system/runbooks.md) |
 | Q-590 | IMPORTANT | お客様の公開サイトを AFRO の AWS アカウントで預かる（D-1）ことの委託の扱いと契約への記載。**LEGAL REVIEW REQUIRED** | A: 法務の判断を得て契約書・privacy-review §3 に記録（推奨） | [records/privacy-review.md](../records/privacy-review.md) |
 | Q-102 | NON-BLOCKING | `.env.example` に `VITE_FEATURE_AI_REQUIREMENTS` を足すか | A: 足す（推奨。デプロイが要求するキー）／ B: 運用手順だけで足りる | [system/architecture.md](../system/architecture.md) |
 | Q-103 | NON-BLOCKING | AI のモデルを用途で使い分ける方針を持つか。`AI_ROUTER.md` に Claude の記録を足すか | A: 単一モデルのまま、`AI_ROUTER.md` に現状を追記（推奨）／ B: 用途別ルーティングを設計する（費用・品質の評価が要る） | [system/architecture.md](../system/architecture.md) |
