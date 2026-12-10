@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Button, Typography } from '@mui/material';
 import { BadgeCheck, CheckCircle2 } from 'lucide-react';
-import { useHref, useLocation } from 'react-router-dom';
-import { PageHeader } from '@/components/ui';
+import { Link as RouterLink, useHref, useLocation } from 'react-router-dom';
+import { PageHeader, Surface } from '@/components/ui';
 import { RouteLoader } from '@/components/layout/RouteLoader';
 import { useCurrentRequirements } from '@/repositories';
 import { useToast } from '@/hooks/useToast';
@@ -27,6 +27,7 @@ import { clientDesignSelected, clientDesignShown, clientDesignStep, clientDesign
 import { clientSitemapView, type SitemapShown } from '../sitemap';
 import { clientSitemapShown, clientSitemapState, clientSitemapStep, LIVE_SITEMAP_CONFIRM_BODY, sitemapApproveBlock, sitemapGateSchedule } from '../portalSitemap';
 import { liveProjectView } from '../projectView';
+import { LATER_STEP_ENTRIES } from '../laterSteps';
 import { EmptyState, LoadError } from './shared';
 
 /**
@@ -71,6 +72,7 @@ export default function PortalApprovalPage() {
           <ScheduleApproval doc={project} req={req} />
           <SitemapApproval doc={project} req={req} />
           <DesignApproval doc={project} req={req} />
+          <LaterStepEntries />
           <ApprovalHistory projectId={project.id} siteName={project.siteName} />
         </Box>
       )}
@@ -246,6 +248,26 @@ function SitemapApproval({ doc, req }: { doc: ProjectDoc; req: RequirementSessio
         onConfirm={() => { void approve(); }}
       />
     </>
+  );
+}
+
+function LaterStepEntries() {
+  return (
+    <Surface>
+      <Typography variant="h4" component="h2" sx={{ mb: 0.5 }}>制作の完了・品質チェック・公開</Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>アフロから依頼が届いたら、それぞれの画面で確認・承認をお願いします。</Typography>
+      <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0, display: 'grid', gap: 1 }}>
+        {LATER_STEP_ENTRIES.map((e) => (
+          <Box component="li" key={e.to} sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, alignItems: { sm: 'center' }, gap: 1, justifyContent: 'space-between' }}>
+            <Box>
+              <Typography variant="subtitle2" component="div">{e.title}</Typography>
+              <Typography variant="caption" color="text.secondary">{e.body}</Typography>
+            </Box>
+            <Button component={RouterLink} to={e.to} variant="outlined" sx={{ flexShrink: 0, alignSelf: { xs: 'stretch', sm: 'auto' }, minHeight: 44 }}>開く</Button>
+          </Box>
+        ))}
+      </Box>
+    </Surface>
   );
 }
 

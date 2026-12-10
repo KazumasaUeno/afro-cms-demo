@@ -1,0 +1,47 @@
+// Firebase Storage の Rules（段階 5〜8。docs/design/LIVE_STAGES_5_8_DATA.md §3.2・脅威モデル ST-07・R-5・PR §4 G-3）
+// - 役割の判定は Firestore の roleOf・callable の authz.ts と同じ条件（active・accounts.email と token.email の一致・email_verified == true）
+// - Firestore への参照は accounts と projects の 2 文書だけ（上限 2。3 つ目を足す変更は禁止＝足すと全拒否になる）
+// - クライアントは getDownloadURL を使わない（ダウンロードトークンは Rules を通らない恒久 URL）。表示は getBlob / getBytes
+// - 書き込みは cms-uploads への新規作成だけ。ほかはすべて Admin SDK（finalizeCmsAsset・公開 worker・setPublishTarget）が書く
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function verified() { return request.auth != null && request.auth.token.email_verified == true; }
+    function acct()     { return firestore.get(/databases/(default)/documents/accounts/$(request.auth.uid)).data; }
+    function proj(pid)  { return firestore.get(/databases/(default)/documents/projects/$(pid)).data; }
+    function active()   { return verified() && acct().status == 'active' && acct().email == request.auth.token.email; }
+    function isAdmin()  { return active() && acct().role == 'admin'; }
+    function assigned(pid) { return active() && acct().role == 'developer' && request.auth.uid in proj(pid).memberUids; }
+    function clientOf(pid) { return active() && acct().role == 'client' && acct().projectId == pid; }
+    function canRead(pid)  { return isAdmin() || assigned(pid) || clientOf(pid); }
+
+    // アップロード先（finalizeCmsAsset が処理して cms/{pid}/assets へ移し、原本を削除する）。本人・5MB 以下・jpeg/png/webp・作成のみ
+    match /cms-uploads/{pid}/{uid}/{uploadId} {
+      allow read: if false;
+      // resource == null: 既存の同名オブジェクトへの上書きを拒否する（本番は上書きを update として拒否するが、Storage エミュレータ firebase-tools 15.35 files.js:154 は上書きも create として評価するため、ここで明示して両者を揃える）
+      allow create: if resource == null
+                    && request.auth.uid == uid
+                    && canRead(pid)
+                    && request.resource.size <= 5 * 1024 * 1024
+                    && request.resource.contentType.matches('image/(jpeg|png|webp)');
+      allow update, delete: if false;
+    }
+    // 処理済みの画像（書くのは finalizeCmsAsset＝Admin SDK だけ）
+    match /cms/{pid}/assets/{assetId}/{file} {
+      allow read: if canRead(pid);
+      allow write: if false;
+    }
+    // dry-run の出力・レイアウトの型（admin・担当だけ読める。書くのは Admin SDK だけ）
+    match /cms-dryrun/{pid}/{path=**} {
+      allow read: if isAdmin() || assigned(pid);
+      allow write: if false;
+    }
+    match /cms/{pid}/layout/{path=**} {
+      allow read: if isAdmin() || assigned(pid);
+      allow write: if false;
+    }
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

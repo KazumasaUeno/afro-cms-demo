@@ -84,6 +84,18 @@ export function ProposalView({ variant = 'staff' }: { variant?: 'staff' | 'clien
   // 内容の確認待ちの回答（0.17 までの保存データでお客様が入力したもの）が残っている間は承認できない（reducer と同じ条件）
   const pending = pendingConfirmations(req).length;
 
+  // live は保存された提案書だけを見せる。無いとき demo の見本（buildProposal の your-site.example.jp など）を作って出さない（QA 2026-12-09）
+  if (live && !req.proposal) {
+    return (
+      <Surface>
+        <Typography variant="h3" component="h2" sx={{ mb: 0.5 }}>{client ? '提案書はまだ共有されていません' : '提案書はまだ作成されていません'}</Typography>
+        <Typography variant="body2" color="text.secondary">
+          {client ? 'アフロの担当者が内容をまとめています。準備ができたらここに表示されます。' : 'ヒアリングの回答をもとに提案書を作成すると、ここに表示されます。作成するまでお客様には共有されません。'}
+        </Typography>
+      </Surface>
+    );
+  }
+
   return (
     <Stack spacing={2.5}>
       {/* 提案書の表紙 */}

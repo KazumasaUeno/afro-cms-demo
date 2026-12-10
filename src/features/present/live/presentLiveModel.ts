@@ -12,6 +12,7 @@ import {
   PRESENT_SITE_TYPE_LABELS,
   PRESENT_VARIANT_INDEXES,
   isPresentCapError,
+  isPresentDesignPickDoc,
   isPresentErrorCode,
   isPresentSiteType,
   presentErrorMessage,
@@ -35,8 +36,9 @@ import {
   type PresentRunState,
   type PresentVariantDoc,
   type PresentVariantIndex,
+  isPresentSiteStyle,
 } from '@/shared/ai/presentContract';
-import { presentAnswerHex, resolvePresentVariantPalettes, type PresentVariantPalettes } from '@/shared/ai/presentPalette';
+import { PRESENT_PRIMARY_SWATCHES, presentAnswerHex, resolvePresentVariantPalettes, type PresentVariantPalettes } from '@/shared/ai/presentPalette';
 import type { PresentPdfInput } from './pdf';
 
 // ---------------------------------------------------------------------------
@@ -454,6 +456,18 @@ export function pendingShots(variants: PresentVariantDoc[], shots: Partial<Recor
 /** スクリーンショットの読み込みを待つ上限（ミリ秒）。過ぎたらある分で作る */
 export const PDF_SHOT_WAIT_MS = 10_000;
 
+/**
+ * 各案の説明（brief.directions。LLM 生成）の先頭にある「案1:」「案1：」「案 1 -」「【案1】」を取る（区切りか括弧があるときだけ。「案1は…」は文の一部なので取らない）。
+ * 画面が「After：案N：」を自前で付けるので、重複して「案1：案1:…」と出るのを防ぐ（2026-12-10 リハーサル F4）。取った後が空なら元の文字を返す。
+ */
+export function cleanDirection(s: string): string {
+  const t = s.replace(/^\s*(?:[【\[(（]\s*案\s*[0-9０-９]+\s*[】\])）]|案\s*[0-9０-９]+\s*[:：\-－.．、])\s*/, '').trim();
+  return t || s.trim();
+}
+export function cleanDirections(list: readonly string[] | null | undefined): string[] {
+  return (list ?? []).map(cleanDirection);
+}
+
 /** 各案の説明は brief.directions[index]（画面の After の見出しと同じ。PDF の各案の 1 ページ目に入れる。brief が無い run は null） */
 export function buildPdfInput(
   run: Pick<PresentRunDoc, 'targetHost' | 'createdAt' | 'kind' | 'newSite'> & { brief?: { directions?: readonly string[] } | null },
@@ -467,8 +481,101 @@ export function buildPdfInput(
   return {
     ...ns,
     targetHost: run.targetHost, createdAt: run.createdAt, device: after.device, beforeHtml: after.beforeHtml, beforeImages: after.beforeImages,
-    variants: variants.map((v) => ({ index: v.index, ok: v.status === 'ready', afterHtml: v.afterHtml ?? null, screenshot: shots[v.index] ?? null, description: run.brief?.directions?.[v.index] ?? null })),
+    variants: variants.map((v) => ({ index: v.index, ok: v.status === 'ready', afterHtml: v.afterHtml ?? null, screenshot: shots[v.index] ?? null, description: run.brief?.directions?.[v.index] != null ? cleanDirection(run.brief.directions[v.index]) : null })),
   };
+}
+
+// ---------------------------------------------------------------------------
+// 2026-12-10 ビフォーアフターの「改善ポイント」（案1/2/3 ごと。AI を呼ばない・保存済みの run の値だけで組む）
+// ---------------------------------------------------------------------------
+
+export interface ImprovementPoint { label: string; text: string }
+
+/** 案の構成の方針（STC-001 の役割の固定文＝prompts.ts ROLE_EN_PALETTE / ROLE_EN_NEW_PALETTE と同じ意味。AI の出力の保証ではなく、生成へ渡した方針） */
+const POINT_STRUCTURE: Record<PresentRunKind, readonly [string, string, string]> = {
+  renewal: [
+    '今のページの構成と書体を残し、余白・文字の大きさの強弱・そろえ方を整える',
+    '今の内容はそのままに、並びとセクションを目的に合わせて組み替える',
+    '今のページにとらわれず、構成から大胆に作り直す',
+  ],
+  new: [
+    '参考サイトはまねせず、サイトの種類に合う定番の構成で新しく作る',
+    'このサイトの種類で定番の構成に整理する',
+    '与えたい印象を大胆に表現し、構成も自由に作る',
+  ],
+};
+/** 注意: STC_VARIANT_PALETTES_DEFAULT（functions/src/present/prompts.ts）を false に戻すと、サーバの役割文と配色が 1.5.0 に戻り、この文と食い違う。そのときはここも直す。
+ * 案の色の方針（presentPalette の案1 明るい／案2 暗い＋補色／案3 パステル。サーバと同じ resolvePresentVariantPalettes） */
+const POINT_TONE: readonly [string, string, string] = ['明るく軽い背景', '深い色の背景に補色のアクセント', 'やわらかいパステル調'];
+
+const hexName = (hex: string): string => {
+  const sw = PRESENT_PRIMARY_SWATCHES.find((x) => x.hex.toUpperCase() === hex.toUpperCase());
+  return sw ? `${sw.label} ${hex}` : hex;
+};
+
+/** 「必ず残す」に出す 1 件の長さ（AI の文字。長いものは切る） */
+const POINT_KEEP_ITEM = 20;
+const POINT_KEEP_MAX = 4;
+const clip = (t: string, n: number): string => { const a = [...t.trim()]; return a.length > n ? `${a.slice(0, n).join('')}…` : a.join(''); };
+
+/** 狙いの言い換え（r2 のチップ id → 名詞句）。その他・未知の id は出さない（2026-12-10 ユーザー: 「狙い」の行を追加） */
+const AIM_PAIN: Readonly<Record<string, string>> = { 'hard-to-find': '探しにくさ', mobile: 'スマホでの見づらさ', dated: '古く見える印象', 'few-actions': '行動の少なさ' };
+const AIM_NEW: Readonly<Record<string, string>> = { awareness: '知ってもらう', trust: '信頼を伝える', mobile: 'スマホで見やすくする' };
+
+/** 「狙い」の 1 行（r1 の行動 × r2 の困りごと／実現したいこと。取れなければ null） */
+export function improvementAim(run: { kind?: unknown; answers?: PresentAnswers | null }): string | null {
+  const kind = presentRunKind(run);
+  const answers = run.answers ?? {};
+  const q1 = presentQuestionsFor(kind).find((x) => x.id === 'r1-action');
+  const actId = answers['r1-action']?.choices?.[0];
+  const action = actId && actId !== 'other' ? q1?.options.find((o) => o.id === actId)?.label ?? null : null;
+  const goal = action ? `${action}を増やす` : null;
+  const ids = answers['r2-pain']?.choices ?? [];
+  const words = ids.map((id) => (kind === 'new' ? AIM_NEW : AIM_PAIN)[id]).filter((w): w is string => !!w).slice(0, 2);
+  if (!words.length) return goal;
+  if (kind === 'new') return goal ? `${words.join('・')}ことで、${goal}` : words.join('・');
+  return goal ? `${words.join('・')}を解消し、${goal}` : `${words.join('・')}を解消する`;
+}
+
+export const improvementTitle = (kind: PresentRunKind): string => (kind === 'new' ? 'この案のポイント' : '改善ポイント');
+
+/**
+ * 選んでいる案（0/1/2）が今のページ（新設は参考サイト）から変えるところを短い箇条書きにする（最大 6 件。先頭は「狙い」＝3 案共通）。
+ * 材料は run に保存済みの値だけ（回答・brief.mustKeep・designPick・siteStyle）。取れない項目は出さない。
+ * 構成と色の説明は、生成へ渡した役割・配色の方針（案1 は構成を変えたとは書かない）。生成結果そのものを測った値ではない
+ */
+export function improvementPoints(
+  run: { kind?: unknown; answers?: PresentAnswers | null; brief?: { mustKeep?: readonly string[] | null; brandColor?: string | null } | null; siteStyle?: unknown; designPick?: unknown },
+  index: PresentVariantIndex,
+): ImprovementPoint[] {
+  const kind = presentRunKind(run);
+  const aim = improvementAim(run);
+  const out: ImprovementPoint[] = aim ? [{ label: '狙い', text: aim }] : [];
+  out.push({ label: '構成', text: POINT_STRUCTURE[kind][index] });
+  const pick = isPresentDesignPickDoc(run.designPick) ? run.designPick.primaryColor : null;
+  const set = resolvePresentVariantPalettes({ pick, brandColor: run.brief?.brandColor ?? null, siteStyle: run.siteStyle, kind });
+  const tone = POINT_TONE[index];
+  if (set) {
+    // サーバ（resolvePresentVariantPalettes）と同じく isPresentSiteStyle を通ったものだけ「今の色」に使う
+    const site = isPresentSiteStyle(run.siteStyle) ? run.siteStyle.primary : null;
+    const siteWord = kind === 'new' ? '参考サイトの色' : '今の色';
+    const lead = set.source === 'site'
+      ? `${siteWord} ${set.base} を軸に`
+      : site && site !== set.base && kind === 'renewal' ? `今の ${site} から ${hexName(set.base)} を軸に` : `${hexName(set.base)} を軸に`;
+    out.push({ label: '色', text: `${lead}、${tone}` });
+  } else {
+    out.push({ label: '色', text: tone });
+  }
+  const answers = run.answers ?? {};
+  const qs = presentQuestionsFor(kind);
+  const labelsOf = (id: string): string[] => { const q = qs.find((x) => x.id === id); return q ? choiceLabels(answers, q) : []; };
+  const impression = labelsOf('d1-impression');
+  if (impression.length) out.push({ label: '印象', text: impression.join('・') });
+  const imagery = labelsOf('d3-imagery');
+  if (imagery.length) out.push({ label: '写真・イラスト', text: imagery[0] });
+  const keep = (run.brief?.mustKeep ?? []).filter((t): t is string => typeof t === 'string' && t.trim() !== '').slice(0, POINT_KEEP_MAX).map((t) => clip(t, POINT_KEEP_ITEM));
+  if (keep.length) out.push({ label: kind === 'new' ? '載せる情報' : '必ず残す', text: keep.join('・') });
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -689,3 +796,53 @@ export const LIVE_TEXT = {
   /** ビフォーアフターの案ボタンの下（2026-12-08 ユーザー決定: 案ができた後に回答を変えて作り直さない。案内だけ） */
   remakeNote: '回答を変えたいときは「新しいライブ提案」から始めてください（この提案の案は残ります）',
 } as const;
+
+// ---------------------------------------------------------------------------
+// 作成待ちの紹介動画（2026-12-09 U8。12-08 決定: 3 案の作成中（4〜5 分）に、会社の紹介動画をモーダルで流す）
+// ---------------------------------------------------------------------------
+
+/** 紹介動画（public/media。720p・H.264・faststart）。BASE_URL は呼び出し側で付ける */
+export const INTRO_VIDEO_FILE = 'media/afro-cms-intro-720p.mp4';
+export const INTRO_VIDEO_POSTER = 'media/afro-cms-intro-poster.jpg';
+/** 動画の長さは約 3 分。作成は 4〜5 分なので、2 回流して止める（最後は止まって操作できる） */
+export const INTRO_VIDEO_MAX_PLAYS = 2;
+
+export type IntroVideoPhase = 'closed' | 'playing' | 'ready';
+
+/**
+ * モーダルの状態。open は「ヒアリングの送信（＝作成を始める押下）」で true になり、閉じる・やり直し・run の切り替えで false。
+ * - 閉じている → closed
+ * - エラー（画面のエラー・run が failed / deleting）→ closed（エラーの表示を隠さない。AC13〜）
+ * - run が ready（案ができた）→ ready（「できました」の操作を出す。動画は止める）
+ * - それ以外（run 未取得を含む）→ playing
+ */
+export function introVideoPhase(i: { open: boolean; runState: PresentRunState | null | undefined; error: boolean }): IntroVideoPhase {
+  if (!i.open || i.error) return 'closed';
+  if (i.runState === 'failed' || i.runState === 'deleting') return 'closed';
+  return i.runState === 'ready' ? 'ready' : 'playing';
+}
+
+/** 動画が終わったとき、もう一度流すか（playsDone＝今終わった回を含む再生回数） */
+export function introVideoReplay(playsDone: number): boolean {
+  return playsDone < INTRO_VIDEO_MAX_PLAYS;
+}
+
+/** 動きを減らす設定のときは自動再生しない（再生ボタンを押して始める） */
+export function introVideoAutoplay(reducedMotion: boolean): boolean {
+  return !reducedMotion;
+}
+
+/** 「できました」の文言（一部の案が失敗していても、できた数をそのまま言う） */
+export function introVideoReadyLabel(readyCount: number): string {
+  return readyCount > 0 ? `${readyCount}案ができました` : 'できました';
+}
+
+/** ヒアリングを送った押下で開くのは、run がまだ作成前（fetched / hearing）のときだけ（もう ready・generating の run への再送では開かない） */
+export function introVideoShouldOpen(runStateAtSubmit: PresentRunState | null | undefined): boolean {
+  return runStateAtSubmit === 'hearing' || runStateAtSubmit === 'fetched';
+}
+
+/** 動画を閉じるべきエラー: 画面のエラー・run の失敗・止まった段（lease 切れ）・案ごとの失敗（どれも「もう一度」の操作を隠さない） */
+export function introVideoError(i: { error: boolean; runError: boolean; stalled: boolean; failures: number }): boolean {
+  return i.error || i.runError || i.stalled || i.failures > 0;
+}

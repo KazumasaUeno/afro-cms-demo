@@ -1218,3 +1218,58 @@
 - 本番（2026-12-09 06:30Z＝15:30 JST。ユーザーの GO「進めてもいいよ」。main a8069aa＝d335841 に U3 を no-ff マージ・rebase なし）: Hosting だけ出した（functions 変更なし・--only hosting）。関門: typecheck ok・ai:check ok（19 files）・unit 677/677・fail 0・skip 0（functions ビルド済み・--test-concurrency=2）・build:live ok（dist-live にロゴの webp あり・CSP は frame-ancestors のみで img-src 制限なし）。Hosting version `3950b71ebf32fcf2`（06:30:42Z。前 `5b46803531dc0f9a`）・build-meta は internal / off / off で前と同じ。`/`・`/present`・`/present/live`・`/login` 200、GET /afrofair-logo-vertical.webp 200 image/webp、index.html と JS 87/87 本が dist-live と一致。headless Chrome（新しいプロフィール）で 4 画面の console 出力 0（未ログインのため /present 系はログイン画面へ移る＝ヘッダーのロゴは目視できず）。デプロイ後 06:29Z〜06:42Z の WARNING 以上のログ 0 件。未検証: ログインが要る /present のロゴ表示と PDF 1 ページ目（認証情報なし）。戻し: `npx firebase hosting:clone afro-cms-4a6ff@5b46803531dc0f9a afro-cms-4a6ff:live --project afro-cms-4a6ff`。
 - U3b（feat/1209-afro-logo-replace 2237efa）: アプリのロゴを Afrofair のマーク（public/afrofair-mark.png）へ全画面で置き換え（Logo.tsx の LogoMark を img に・LiveLoginPage は縦ロゴ・/present と /present/live の二重マークを削除・favicon を png に）。フロントのみ
 - 本番（2026-12-09 07:1xZ＝16:1x JST。ユーザーの GO「出して」。main df23c88＝1475d71 に U3b を no-ff マージ・rebase なし）: Hosting だけ（--only hosting・--project afro-cms-4a6ff）。関門: typecheck ok・unit 677/677・build:live ok。確認: 4 ページ 200・/afrofair-mark.png 200 image/png・favicon png・公開バンドル＝dist-live（同一）・headless の console エラー 0（/ /present /present/live /login）・/login のスクリーンショットで縦の Afrofair ロゴ（紺の四角なし）を目視。WARNING 以上のログ 0（デプロイ後約 10 分の観測は 1 回目 0 件）。戻し: hosting:clone で 3950b71ebf32fcf2
+- U8（feat/1209-live-return-video 94dd230）: live 提案の「スライドに戻る」を /present?slide=sitemap（4 枚目）へ・3 案生成中にイントロ動画のモーダル（public/media/afro-cms-intro-720p.mp4 約 11 MB・poster jpg）。フロントのみ
+- 本番（2026-12-09 08:15Z＝17:15 JST。ユーザーの GO「出して」。main 2093672 に U8 を no-ff マージ＝e122ecd・rebase なし）: Hosting だけ（--only hosting・--project afro-cms-4a6ff）。version 18d116f8d57fc689。関門: typecheck ok・unit 683/683・build:live ok。確認: 4 ページ＋/present?slide=sitemap 200・mp4 200 video/mp4・Range 0-1023 で 206・poster 200 image/jpeg・公開バンドル＝dist-live（同一）・headless console エラー 0（/ /present /present/live /login。初回ページは追跡開始前の読込）。戻し: hosting:clone で e4bd2df8deb7f9cb（U3b）
+
+## 2026-12-09（本番版の段階 5〜8: 制作・品質・運用・改善。feat/live-stages-5-8。本番反映済み）
+
+- 本番版（live）で、トップデザインの承認より後の段階を使えるようにしました（デモと同じ機能。2026-12-09 ユーザー指示。段階 6「リリース」は飛ばす）
+  - 制作: 開発者が「制作完了」を宣言（確認用 URL つき）→ お客様が承認（管理者は代理承認）
+  - 品質チェック: 開発者・お客様がそれぞれ項目にチェックし、お客様の承認で完了して運用へ。項目の登録簿（110 問）が未登録の間は「未登録」と表示し、依頼できません（件数を見本の 110 件で出さない）
+  - 運用（CMS）: ページ・お知らせの作成と編集、お客様への公開の承認依頼、お客様の「承認して公開」（確認つき）・差し戻し、予約公開、版の履歴と復元、画像。公開先は当面 DryRun（Firebase Storage に書き出すだけ。AWS は口座の用意ができてから）
+  - 改善: 4 か月ごとのサイト診断（今は基本チェックのみ。AI の分析は法務確認まで off）と、お客様への共有・フォローアップの下書き。診断の起点はサイトの公開日、無ければ品質の承認日
+- 画面: 管理者 `/cms`・`/cms/news`・`/insights`・`/quality`、開発者 `/dev/...`、お客様 `/portal/pages`・`/portal/news`・`/portal/publish`・`/portal/reports`・`/portal/build`・`/portal/quality`
+- 書き込みはすべて Cloud Functions（callable）経由。段階はサーバーが案件の文書から導き、運用前の案件の CMS 操作は拒否します
+- 開発環境: エミュレータに Storage を追加しました。Functions エミュレータが Storage エミュレータ無しで本物の Storage へ出ようとしたら止めます（2026-12-09 QA で DryRun の配信が本物の storage.googleapis.com へ出ようとして失敗した件の対策）
+- 検証（9ee36f1）: typecheck 0・ai:check ok・build ok・test:unit 1176/1176・test:functions（エミュレータ・Storage 含む）917/917
+- 本番へ出すには: functions（新しい関数・Cloud Tasks のキュー 1 本・Scheduler 2 本目）→ rules・indexes → hosting の順。ユーザーの GO が要る（R0〜R3）
+- 本番（2026-12-09 夜・段階 5〜8 の R0〜R3 は**途中で停止**。main は 8c7d674 へ fast-forward 済み・Hosting は未反映）: Rules `firestore.rules` を test:rules 1462/1462 の後に反映（前 ruleset `b61644ff`・新 `f05fb8ee`）→ Index 11 本 READY（段階 5〜8 の分 6 本を含む）→ Firebase Storage API を有効化し既定バケット `afro-cms-4a6ff.firebasestorage.app`（asia-northeast1）を作成 → Functions（test:functions 954/954）は既存 20 本＋新規 13 本が反映（env の差は `AI_DIAGNOSIS_MODE=off`・`AI_DIAGNOSIS_RETENTION_DAYS` の追加だけ。診断は off のまま）。**`deliverCmsPublishTask`・`cmsTick`・`runCmsTickNow` の 3 本は作成に失敗**（実行 SA `afro-cms-publisher@` がプロジェクトに無い＝404）。Cloud Tasks キュー・Scheduler 2 本目・`storage.rules`（デプロイスクリプトの対象に storage が無い）・Hosting は未実施。前 Hosting 版 `18d116f8d57fc689`
+- 本番（2026-12-09 23:2x〜23:4x JST。ユーザーの GO「出す」の続き。直前の「途中で停止」の続き＝停止の原因だった実行 SA `afro-cms-publisher@` を作成して完了。main 8c7d674＝pu/stages58-int の内容。Migration なし＝新コレクション・新項目のみ）: 関門（8c7d674）: ai:check・typecheck・functions build・knowledge:check・rules:check ok・test:unit 1205/1205・test:rules 1462/1462（再実行・ruleset は既に同一で upload skip）・test:functions 954/954（skip 0）・build:live ok。storage.rules を CLI で反映（既定バケットは既存）→ indexes 11 件すべて READY（既存 TTL の field override 5 件は --force 無しで保持）→ functions 全 36 サービス（cmsTick・deliverCmsPublishTask・runCmsTickNow が -00001 で作成。既存 20 本は -00014 → -00015 等へ更新）。Scheduler 2 件（既存 purgeAiDraftOutputs ＋ cmsTick `*/15` Asia/Tokyo・OIDC は afro-cms-publisher@・ENABLED）・Tasks キュー deliverCmsPublishTask（maxConcurrent 5・maxAttempts 1）。注意（承認の範囲外の副産物）: キュー diagnoseSiteTask も関数定義から自動作成された（AI off では使われない・費用は実質 0）。実行 SA afro-cms-publisher@ は 14:29Z に作成済み（datastore.user とバケット objectUser のみ）。deliverCmsPublishTask の invoker は afro-cms-functions@ だけに付与（既存 worker と同じ型。allUsers なし。diagnosesitetask は AI off のため未付与）。環境変数: AI_DIAGNOSIS_MODE=off・CMS_PUBLISH_MODE 未設定＝DryRun・PRESENT 系・AI_* は前と同じ。cmsTick を手動実行して cms.tick ok。Hosting は version 06bc2c49cbc3c0c0（release 1796827266206000・14:41:06Z。前 version 18d116f8d57fc689・release 1796804124714000）・build-meta は internal / off / off で前と同じ。/ /present /present/live /login /cms /portal/pages 200・index.html は dist-live と一致・/present/live と /login で console エラー 0（ブラウザ）。デプロイ後の Cloud Run の WARNING 以上 0 件。未検証: ログインが要る画面（/cms /quality /insights /portal/*）・実データでの公開（DryRun）・診断の基本チェック（認証情報なし）。戻し: 先に Hosting を `npx firebase hosting:clone afro-cms-4a6ff@18d116f8d57fc689 afro-cms-4a6ff:live --project afro-cms-4a6ff`。次に functions: 既存 20 本は `gcloud run services update-traffic <service> --to-revisions <前のリビジョン>=100 --region asia-northeast1 --project afro-cms-4a6ff`（前の版は 12-09 のリリース記録の -00014-*。present 系は 5 本揃える）。新規の関数は旧画面から呼ばれないので残してよい（止めるなら cmsTick の Scheduler を pause）。Rules は新コレクションの追加のみ。
+- 本番（2026-12-09 夜・段階 5〜8 の R0〜R3 **完了**。上の「途中で停止」の続き）: publisher SA `afro-cms-publisher@` はユーザーが作成（datastore.user・既定バケットの objectUser・`afro-cms-functions` に serviceAccountUser）→ storage.rules は `storage` をデプロイ対象に足して初回リリース → Functions を再デプロイ（test:functions 954/954）で `deliverCmsPublishTask`・`cmsTick`・`runCmsTickNow` を作成。関数は 36 本すべて asia-northeast1（us-central1 は 0）・Cloud Tasks キュー `deliverCmsPublishTask`（並列 5・maxAttempts 1）・Scheduler は 2 本（`cmsTick` 15 分ごと＝publisher SA／`purgeAiDraftOutputs`）・worker の invoker は `afro-cms-functions`。診断は off・AWS は未設定（dryrun）のまま。Hosting 版 `84d761dc796bf405`（直前の版 `06bc2c49cbc3c0c0`、その前 `18d116f8d57fc689`）。外形 `/`・`/login`・`/cms`・`/portal/pages`・`/insights` は 200、デプロイ後の WARNING 以上のログは 0 件。ログイン後の画面確認とブラウザのコンソールは未検証。戻し方: Hosting は上の前版へ、Rules は `b61644ff-5a8c-4551-bb61-c3769b140c93`、Functions は 23fc082 で再デプロイ（新規関数の削除は確認してから）、storage.rules は初回リリースのため「戻す」は全拒否の Rules を出す
+
+## 2026-12-10（品質チェック 161 項目・対象外・本番版の画面の出し分け。pu/qc161-int。本番反映済み）
+
+- 品質チェックの項目を、アフロの「WEBサイト品質管理チェックシート」（Ver.0.1・161 項目・要件定義書の 22 章＋追加確認）に差し替えました（本番版。デモは従来の項目のまま）。章ごとに並べ、区分（個別・固定・選択）・確認対象・検証方法・合格基準・時期（公開前／公開後）を表示します。アフロとお客様の両方が全項目をチェックします（2026-12-10 ユーザー決定）
+- 「対象外」を追加しました: アフロ側（管理者・担当の開発者）が理由（200 字まで・必須）をつけて項目を対象外にできます（1 件ずつ・章ごと）。お客様は対象外の印と理由を見られます（変更はできません）。対象外は両側とも済みとして数えます。承認の記録・履歴・CSV に対象外の件数と項目 ID が残り、改ざん検知の値にも含めます。管理者の代理完了は対象外があっても行えます（記録に代理と対象外の項目が残ります。全項目が対象外の代理完了は警告のログ）
+- 本番版の画面の出し分け（12-10 の本番確認の指摘）: CMS・お知らせの説明からデモ用の一文をなくしました／改善（インサイト）の「診断を実行」は運用・改善の段階だけ押せます（サーバー側でも段階を確かめて断ります）・AI の分析が無い結果に「AI」を出しません／「制作の完了を宣言」はデザインの承認後だけ表示します
+- 検証（62ec67e）: typecheck 0・test:unit 1234/1234・test:functions 977/977・test:rules 1462/1462。エミュレータの画面確認 6 項目（161 項目の表示・対象外の付け外し・お客様の表示・代理完了の履歴と CSV・段階の出し分け・375px）。指摘の CMS の見出しの文言は修正済み（unit 1235/1235）
+- 本番へ出す前に確認: 区分「固定」の 36 項目の合格基準は原本どおり「標準仕様確認中」（お客様にも見える。標準仕様が決まったら第 2 版に差し替え）
+- 本番（2026-12-10。ユーザーの GO。main を f9a3431 へ fast-forward＝rebase なし）: Functions（setQualityNa 新規ほか。asia-northeast1。test:functions 977/977）→ Hosting（dist-live・index-BLkh6JnP.js → index-BZ7CiAYT.js・build-meta internal/off/off）。Rules・Indexes・Storage は変更なし。戻し: Hosting を前の版（Console の履歴）へ・Functions は 37ca3a2 から再デプロイ
+
+## 品質チェック: 変更できない理由の表示を修正（本番反映済み 2026-12-10）
+
+- 品質チェックの章を開いたとき、変更できない理由を正しく出すようにしました。これまでは理由に関係なく「お客様が品質チェックを完了済みのため、変更できません」と出ていました（12-10 本番で、制作の承認前のアイグラン案件に誤表示）。今は「制作の完了をお客様が承認した後に、確認できるようになります」／「アーカイブ済みの案件のため、変更できません」／「お客様が品質チェックを完了済みのため、変更できません」を理由ごとに出します（理由が重なるときは、お客様の完了 → アーカイブ → 制作の承認前の順）。変更できる条件そのものは変えていません。デモの表示は変わりません
+- 検証: typecheck 0・test:unit 1236/1236（追加 1 件は修正前に失敗することを確認）
+- 本番（2026-12-10。ユーザーの GO。main を 9fd9fbc へ fast-forward）: Hosting のみ（index-BZ7CiAYT.js → index-BQvyF3Sa.js・build-meta internal/off/off）。管理者でログインしてアイグランの章を開き、「制作の完了をお客様が承認した後に、確認できるようになります」の表示を確認。戻し: Hosting を前の版（Console の履歴）へ
+
+## プレゼン リハーサル指摘 F4・F6・ライブ④の主ボタン（fix/1210-present-f4-f6。2026-12-10 本番）
+
+- F4 ライブ提案: 全画面の見出しが「After：案1：案1:…」と二重になる問題を修正。AI が説明の先頭に付ける「案1:」「案1：」「案 1 -」を表示側で取る（画面の見出し・案の説明・PDF の各案の説明が同じ文）。取ると空になる文は元のまま
+- F6 スライド 7「全体の流れ」（ほか分析・サイトマップ・ブランド等）: ノート PC（1920x855・1366x768・1280x720）で下の段が切れる問題を修正。画面の高さが 1000px 以下のときだけ文字・余白を段階的に詰め、800px 以下では各段階の説明文を隠す（作業の一覧は残す）。高さが 1000px を超える画面・幅 900px 未満（縦スクロール）は変えない。1920x1080 のモニターでもブラウザの表示域は 1000px 未満になるため、見出しなどは少し小さくなる。枠（SlideFrame）を共有するライブ提案の見出しも同じ。デモ（GitHub Pages）にも同じ変更が入るので、本番と同時にデモも出し直す
+- ライブ提案 ④ 「今のページと、新しいデザインを並べて」: 「次へ」をやめ、主ボタンを「スライドに戻る」にした（戻り先は従来どおり「③ サイト構成」のスライド）。重複していた枠だけの「スライドに戻る」は削除。削除ボタンは変更なし（削除後はおわりにへ進む）
+- 見た目の固定値（designDemoSame の present-design-p1/p3）は、スライド枠に高さ別の指定が増えたため更新（意図した変更）
+- 検証: typecheck 0・test:unit 1238/1238（functions ビルド済み）・code review（Major 1 件＝「案1は…」まで削る正規表現を修正）・エミュレータでログインして ④ を 1920x1080／390x844 で操作（次へ無し・スライドに戻る→ slide=sitemap・案N の重複無し）
+- 本番（2026-12-10。ユーザーの GO）: Hosting のみ（index-BQvyF3Sa.js → index-4FUZZpJ2.js・build-meta internal/off/off）。main を fast-forward してデモ（GitHub Pages）も更新。戻し: Hosting を前の版（Console の履歴）へ、デモは main を revert
+
+## 本番反映 — 2026-12-10（ライブ④ ビフォーアフターに「改善ポイント」の一覧。feat/1210-ba-points 本番）
+
+- ライブ提案の④で、選んでいる案（案1/2/3）の説明文のすぐ下に「改善ポイント」を最大 5 件の箇条書きで出すようにしました（案を切り替えると変わります。新設は「この案のポイント」）。構成（案ごとの役割の方針。案1 は構成を変えたとは書かない）・色（担当者が選んだ色／回答の色／今のサイトの色を軸に、案ごとの色の方針）・印象と写真（ヒアリングの回答）・必ず残す情報（brief の mustKeep。最大 4 件・各 20 字）。材料は保存済みの run の値だけで、AI の呼び出し・費用・functions・プロンプト・スキーマの変更はありません。取れない項目は出さず、構成と色の方針は常に出ます。構成・色は生成へ渡した方針で、生成結果を測った値ではありません。PDF は変更していません
+- 検証: typecheck 0・test:unit 1242/1242・code review（Approve with comments。Minor 3 件を修正）・エミュレータで ④ を 1920x1080／390x844 で表示
+- 本番（2026-12-10。ユーザーの GO）: Hosting のみ（index-4FUZZpJ2.js → index-BYoMbaTz.js・build-meta internal/off/off）。main を fast-forward してデモも更新。戻し: Hosting を前の版（Console の履歴）へ
+
+## 改善ポイントに「狙い」の行（feat/1210-ba-points。2026-12-10 本番）
+
+- ライブ提案 ④ の「改善ポイント」の先頭に「狙い」を 1 行追加（3 案共通）。ヒアリングの「一番増やしたい行動」（r1）と「今のページの困りごと」（r2、最大 2 件）から組む。例「古く見える印象を解消し、応募を増やす」。新設は「実現したいこと」から「知ってもらう・信頼を伝えることで、予約を増やす」。「その他」だけのときは出さない。AI は呼ばない
+- 一覧は最大 6 行になった
+- 検証: typecheck 0・test:unit 1243/1243（追加 1 件）。画面での表示は未確認（同じ一覧の部品に 1 行足すだけ）
+- 本番（2026-12-10。ユーザーの GO）: Hosting のみ（index-BYoMbaTz.js → index-C0oINF6y.js・build-meta internal/off/off）。main を fast-forward してデモも更新。戻し: Hosting を前の版（Console の履歴）へ

@@ -27,7 +27,7 @@ export function buildFunctions() {
 
 /**
  * エミュレータの子プロセス用の環境変数（JAVA_HOME の扱いは test-rules.mjs と同じ。GOOGLE_APPLICATION_CREDENTIALS は渡さない。関数の読み込み待ちを延ばす）。
- * 注: Functions エミュレータはこのPCの gcloud の ADC（%APPDATA%/gcloud）を検出して警告を出す。関数は Auth・Firestore しか使わず、
+ * 注: Functions エミュレータはこのPCの gcloud の ADC（%APPDATA%/gcloud）を検出して警告を出す。関数は Auth・Firestore・Storage を使い（Storage もエミュレータが無いと functions/src/cms/storageGuard.ts が止める）、
  * どちらもエミュレータでなければ起動しない（functions/src/index.ts の先頭）。プロジェクトも demo- なので本番には届かない
  */
 export function isolatedEmulatorEnv(base = process.env) {
@@ -61,14 +61,19 @@ export function assertNoRealSecrets(env = process.env) {
 async function main() {
   if (!EMULATOR_PROJECT_ID.startsWith('demo-')) throw new Error(`EMULATOR_PROJECT_ID=${EMULATOR_PROJECT_ID} は demo- ではありません`);
   assertNoRealSecrets();
+  // 引数があればそのテストファイルだけ（既定は全件）。シェルへ渡すので安全な文字だけ許す（ビルドの前に検査する）
+  const files = process.argv.slice(2).filter((a) => !a.startsWith('-'));
+  const norm = (f) => f.split('\\').join('/');
+  for (const f of files) if (!/^tests\/functions\/[A-Za-z0-9_.-]+\.test\.mjs$/.test(norm(f)) || !existsSync(join(root, norm(f)))) throw new Error(`テストファイルを指定してください（tests/functions/*.test.mjs）: ${f}`);
+  const target = files.length ? files.map(norm).join(' ') : 'tests/functions/*.test.mjs';
   // 共有コードの写しが正と一致すること（scripts/gen-ai-shared.mjs）
   const gen = spawnSync(process.execPath, [join(root, 'scripts', 'gen-ai-shared.mjs'), '--check'], { cwd: root, stdio: 'inherit' });
   if (gen.status !== 0) throw new Error('functions/src/ai/shared/ が古い（node scripts/gen-ai-shared.mjs）');
   await checkDesignKnowledge();
   buildFunctions();
   const cli = join(dirname(createRequire(import.meta.url).resolve('firebase-tools/package.json')), 'lib', 'bin', 'firebase.js');
-  const inner = 'node --test --test-concurrency=1 --test-reporter=spec tests/functions/*.test.mjs';
-  const args = [cli, 'emulators:exec', '--project', EMULATOR_PROJECT_ID, '--only', 'firestore,auth,functions', inner];
+  const inner = `node --test --test-concurrency=1 --test-reporter=spec ${target}`;
+  const args = [cli, 'emulators:exec', '--project', EMULATOR_PROJECT_ID, '--only', 'firestore,auth,functions,storage', inner];
   const r = spawnSync(process.execPath, args, { cwd: root, stdio: 'inherit', env: isolatedEmulatorEnv() });
   process.exit(r.status ?? 1);
 }

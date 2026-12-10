@@ -31,7 +31,9 @@ test('許可リストに無い ID・demo- の ID は拒否', () => {
 test('--only が無い・対象外を含むなら拒否', () => {
   const list = ['afro-cms-prod'];
   assert.throws(() => checkDeploy({ project: 'afro-cms-prod', only: null }, list), /--only/);
-  assert.throws(() => checkDeploy({ project: 'afro-cms-prod', only: 'hosting,storage' }, list), /対象外/);
+  assert.throws(() => checkDeploy({ project: 'afro-cms-prod', only: 'hosting,database' }, list), /対象外/);
+  // storage は 2026-12-09 から対象（storage.rules。送る前に test-storage.mjs を通す）
+  assert.deepEqual(checkDeploy({ project: 'afro-cms-prod', only: 'storage' }, list).targets, ['storage']);
   assert.throws(() => checkDeploy({ project: 'afro-cms-prod', only: 'functions:other' }, list), /対象外/);
   assert.throws(() => checkDeploy({ project: 'afro-cms-prod', only: 'firestore' }, list), /対象外/);
 });

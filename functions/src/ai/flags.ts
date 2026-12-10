@@ -31,6 +31,13 @@ const designModeParam = defineString('AI_DESIGN_MODE', { default: AI_MODE_DEFAUL
 const designAllowlistParam = defineString('AI_DESIGN_PROJECT_ALLOWLIST', { default: '' });
 
 /**
+ * 診断（改善）の AI のフラグ（LIVE_STAGES_5_8_DATA.md §7.3・NC-D1）。off（本番の既定。未設定・不明も off）は AI を呼ばず基本チェックだけの診断を保存する。
+ * internal・on は AI を呼ぶ（呼べるのは admin・担当だけ＝callable の認可）。internal から deploy-firebase.mjs の checkDiagnosisGuard が
+ * 法務の記録の行 'AI-SCOPE: diagnosis'・AI_DIAGNOSIS_RETENTION_DAYS・削除の配線を要求する。置き場は functions/.env.<projectId>（off も明示する）
+ */
+const diagnosisModeParam = defineString('AI_DIAGNOSIS_MODE', { default: AI_MODE_DEFAULT });
+
+/**
  * 生成する提案の版（REQUIREMENTS_DOC_TEMPLATE.md §7 Rollback「プロンプト版を設定で選ぶ」）。
  * - AI_REQUIREMENTS_PROPOSAL_VERSION: '2'（PRM-REQ-001@1.0.0・今の 4 節の形）| '3'（PRM-REQ-001@2.0.0・会社標準ひな型の章立て）
  * - 未設定・それ以外は 2（fail-closed。v3 の表示（U4）と Rules（U3）が揃うまで 3 にしない）。値の置き場は functions/.env.<projectId>
@@ -79,6 +86,11 @@ export function readSitemapFlags(): AiFlags {
 /** デザインの AI 文言のフラグ（関数の中でだけ呼ぶ）。判定は generationAllowed をそのまま使う */
 export function readDesignFlags(): AiFlags {
   return { mode: parseMode(designModeParam.value()), allowlist: parseAllowlist(designAllowlistParam.value()) };
+}
+
+/** 診断の AI のモード（関数の中でだけ呼ぶ）。未設定・不明は 'off'（fail-closed） */
+export function readDiagnosisMode(): AiMode {
+  return parseMode(diagnosisModeParam.value());
 }
 
 export type FlagRole = 'admin' | 'developer' | 'client' | 'none';

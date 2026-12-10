@@ -1,3 +1,5 @@
+import { Box, Button, Stack, Typography } from '@mui/material';
+import { ShieldCheck } from 'lucide-react';
 import { useMemo } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import type { Member, Project } from '@/types';
@@ -20,6 +22,11 @@ import { liveDetailNext } from '@/features/schedule/liveScheduleUi';
 import { useLiveWbsSource } from './LiveSchedulePage';
 import { useLiveSession } from '../session';
 import { LoadError } from './shared';
+import { LiveBuildPanel } from './LiveBuildPanel';
+import { RELEASE_SKIPPED_TEXT } from '@/features/portal/portalSteps';
+import { liveQualityProgress } from '../quality';
+import { resolveChecklist } from '../../shared/quality/registry';
+import { CHECKLIST_VERSION, useLiveQualityCurrent } from './LiveQualityData';
 import { liveProjectView } from '../projectView';
 import { blankWork } from '@/store/projectWork';
 
@@ -70,6 +77,15 @@ function Detail({ p, list }: { p: Project; list: Project[] }) {
   // 「次に必要な作業」で必須の回答の残りを見る（サイトマップ承認後の未依頼・下書きの間だけ 1 件購読。QA O-1）
   const designDraftStage = site.summary?.status === 'approved' && designSummary?.status !== 'requested' && designSummary?.status !== 'approved';
   const designReq = useLiveDesignRequirements(p.id, designDraftStage);
+  // ⑥ 品質チェックの done/total（AC-Q15。開発者・管理者は quality/current を読める）。⑦ リリースは飛ばす（releaseSkipped）
+  const qc = useLiveQualityCurrent(p.id, true);
+  const approvalOptions = useMemo(
+    () => {
+      const cl = resolveChecklist(qc.current?.checklistVersion ?? CHECKLIST_VERSION);
+      return { releaseSkipped: true, qualityProgress: liveQualityProgress(cl.ok ? cl.checklist.itemIds : null, doc?.quality?.total, qc.current?.items) };
+    },
+    [qc.current, doc?.quality?.total],
+  );
   const state = useMemo(() => {
     const work = blankWork(p.id);
     return liveProjectView(p, req, logs, work, sched, siteState, liveDesignProjectState(designSummary, work.design));
@@ -104,14 +120,30 @@ function Detail({ p, list }: { p: Project; list: Project[] }) {
   };
 
   return (
+    <>
     <ProjectDetailView
       p={p} state={state} routes={routes} owner={owner} devNames={devNames} allProjects={list} next={next} go={go}
       openProject={(id) => navigate(routes.detail(id))}
       preview={<SitePreviewPendingButton size="small" />}
-      clientStatus={<ClientStatusPanel project={p} view={state} />}
+      clientStatus={<ClientStatusPanel project={p} view={state} approvalOptions={approvalOptions} />}
       schedule={<ProjectScheduleSection view={state} dev={canEdit} onOpen={() => go(scheduleTo)} wbs={wbs} />}
       // デザインの画面（LIVE_DESIGN_IMPL_PLAN U3b・AC-30）
       designAvailable
+      approvalOptions={approvalOptions}
     />
+    {/* 段階 5・6（W2-Q）: 制作の完了（staging URL の宣言・承認の依頼・代理承認）と品質チェックへの入口。トップデザインの承認後に出す。
+        リリース段（公開の承認）は飛ばす（releaseSkipped。ステッパー・進捗の表示は portalSteps の releaseSkipped） */}
+    {designSummary?.status === 'approved' && (
+      <>
+        <LiveBuildPanel pid={p.id} role={account.role} />
+        <Box sx={{ mt: 2 }}>
+          <Stack direction="row" spacing={1.5} alignItems="center" sx={{ flexWrap: 'wrap', rowGap: 1 }}>
+            <Button variant="outlined" startIcon={<ShieldCheck size={16} />} onClick={() => go(routes.quality)}>品質チェックを開く</Button>
+            <Typography variant="caption" color="text.secondary">{RELEASE_SKIPPED_TEXT}（納品検収の完了で運用の段階へ進みます）</Typography>
+          </Stack>
+        </Box>
+      </>
+    )}
+    </>
   );
 }

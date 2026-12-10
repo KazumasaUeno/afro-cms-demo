@@ -18,7 +18,7 @@ import { sitemapCreated } from '@/data/sitemap';
 import { FollowUpLinks } from './FollowUpLinks';
 import { ymdToIso } from './projectForm';
 import { releaseDateOf } from '@/data/schedule';
-import { approvalSteps, type ApprovalKey } from '@/features/portal/portalSteps';
+import { approvalSteps, type ApprovalKey, type ApprovalStepsOptions } from '@/features/portal/portalSteps';
 
 /**
  * プロジェクト詳細の見た目（demo と live で同じ部品。2026-11-26 ユーザー指示「live はデモと全く同じ見た目に」）。
@@ -87,9 +87,11 @@ export interface ProjectDetailViewProps {
   children?: ReactNode;
   /** false: デザインの画面がまだ無い（live。LIVE_SITEMAP_IMPL_PLAN P-10）。トップデザインの段を locked のままにする。既定 true（demo） */
   designAvailable?: boolean;
+  /** live の段階 5〜8: リリース段を飛ばす・品質の件数（AC-Q15）。省略は demo と同じ */
+  approvalOptions?: Pick<ApprovalStepsOptions, 'releaseSkipped' | 'qualityProgress'>;
 }
 
-export function ProjectDetailView({ p, state, routes, owner, devNames, allProjects, next, go, openProject, preview, onEdit, requestApproval, schedule, clientStatus, children, designAvailable = true }: ProjectDetailViewProps) {
+export function ProjectDetailView({ p, state, routes, owner, devNames, allProjects, next, go, openProject, preview, onEdit, requestApproval, schedule, clientStatus, children, designAvailable = true, approvalOptions }: ProjectDetailViewProps) {
   const req = state.requirements;
   const cur = stageIndex(p.stage);
   // 制作の8段階で押した段階（無ければいまの段階）。別の案件を開いたら戻す
@@ -100,7 +102,7 @@ export function ProjectDetailView({ p, state, routes, owner, devNames, allProjec
   const selDone = selIndex < cur;
   const selActive = selIndex === cur;
   const selFuture = selIndex > cur;
-  const steps = approvalSteps(state, { designAvailable });
+  const steps = approvalSteps(state, { designAvailable, ...approvalOptions });
   // 段階の最後のお客様の承認（無い段階は undefined）
   const stepOf = (id: Stage) => steps.find((x) => x.key === STAGE_APPROVAL[id]);
   const finalStep = stepOf(sel.id);

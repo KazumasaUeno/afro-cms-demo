@@ -87,7 +87,7 @@ test('0.60.0 往復: storybook のパック付き After → afterSrcDoc でマ�
   const base = { by: 'u', expireAt: 9, attempt: 0, errorCode: null, execToken: null, leaseUntil: null, checkStatus: 'ok', check: { reflects: 'ok', concerns: [], unknownFacts: [] }, html: '<p>A</p>' };
   const variants = [{ ...base, index: 2, status: 'ready', screenshot: { mime: 'image/png', bytes: 10, chunks: 1 }, afterHtml: built.html }];
   const run = { targetHost: 'ex.example', outline: { title: 'T', headings: [], nav: [], body: '' }, brief: null, beforeImages: before.images };
-  const html = renderToStaticMarkup(createElement(BeforeAfterStep, { run, beforeHtml: before.html, variants, shots: { 2: 'blob:http://localhost/s2' }, chosen: 2, ready: [2], onChoose: () => {}, onNext: () => {} }));
+  const html = renderToStaticMarkup(createElement(BeforeAfterStep, { run, beforeHtml: before.html, variants, shots: { 2: 'blob:http://localhost/s2' }, chosen: 2, ready: [2], onChoose: () => {} }));
   const iframes = html.match(/<iframe[^>]*>/g) ?? [];
   assert.equal(iframes.length, 2, 'Before と After の iframe');
   const after = iframes.find((f) => /pw-p-v3-storybook/.test(f));

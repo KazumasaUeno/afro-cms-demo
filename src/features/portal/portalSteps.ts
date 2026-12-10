@@ -23,6 +23,9 @@ export interface ApprovalStep {
   progress?: { done: number; total: number };
 }
 
+/** 段階 5〜8（live）: リリース段（公開の承認）は飛ばす。⑦ は隠さず、この文を出す（AC-Q15） */
+export const RELEASE_SKIPPED_TEXT = 'この案件では公開の承認はありません';
+
 /** 依頼の前の節目の理由（2026-11-17 会議） */
 export const PREPARING = 'アフロが準備中です。準備ができると承認のお願いが届きます。';
 
@@ -35,7 +38,12 @@ export const PREPARING = 'アフロが準備中です。準備ができると承
  * designAvailable: false（live。デザインの画面がまだ無い。LIVE_SITEMAP_IMPL_PLAN P-10）のとき、トップデザインの段は承認済みでなければ
  * locked のまま（承認の依頼を待つ状態にもしない＝依頼のボタンを出さない）。段は隠さない（番号と並びを demo と同じに保つ）。既定 true（demo は不変）
  */
-export function approvalSteps(state: DemoState, { designAvailable = true }: { designAvailable?: boolean } = {}): ApprovalStep[] {
+export interface ApprovalStepsOptions { designAvailable?: boolean; releaseSkipped?: boolean; /** null＝件数が無い（live で項目の登録簿が空）。件数を出さない。未指定は demo の項目数 */ qualityProgress?: { done: number; total: number } | null }
+
+export function approvalSteps(
+  state: DemoState,
+  { designAvailable = true, releaseSkipped = false, qualityProgress }: ApprovalStepsOptions = {},
+): ApprovalStep[] {
   const req = state.requirements;
   const appr = stageApprovals(state);
   const clientDone = QUALITY_ITEMS.filter((i) => !!state.qualityChecks[i.id]?.clientAt).length;
@@ -81,7 +89,7 @@ export function approvalSteps(state: DemoState, { designAvailable = true }: { de
       status: state.design.qualityApprovedAt ? 'approved' : appr.build ? 'waiting' : 'locked',
       lockedReason: '制作の完了の承認のあとに、公開前の確認をお願いします。',
       approvedAt: state.design.qualityApprovedAt,
-      progress: { done: clientDone, total },
+      ...(qualityProgress === null ? {} : { progress: qualityProgress ?? { done: clientDone, total } }),
     },
     {
       key: 'release', no: 7, title: '公開（リリース）', ask: '公開予定日にサイトを公開してよいかをご確認ください',
@@ -89,7 +97,11 @@ export function approvalSteps(state: DemoState, { designAvailable = true }: { de
       lockedReason: '品質チェック（納品検収）の完了のあとに、公開の承認をお願いします。',
     },
   ];
-  const out = steps.map(gate);
+  const gated = steps.map(gate);
+  // live（段階 5〜8）はリリース段を飛ばす（releaseSkipped）。段は隠さず番号を保ち、承認待ちにも依頼にもしない
+  const out = releaseSkipped
+    ? gated.map((s) => (s.key === 'release' ? { key: s.key, no: s.no, title: s.title, ask: s.ask, status: 'locked' as const, lockedReason: RELEASE_SKIPPED_TEXT } : s))
+    : gated;
   if (designAvailable) return out;
   return out.map((s) => (s.key === 'design' && s.status !== 'approved'
     ? { key: s.key, no: s.no, title: s.title, ask: s.ask, status: 'locked' as const, lockedReason: 'サイトマップの承認のあとに、アフロがデザイン案を作成します。' }

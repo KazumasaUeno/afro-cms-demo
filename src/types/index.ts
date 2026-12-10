@@ -306,6 +306,14 @@ export interface QualityItem {
   /** A: 定量的・機械的に確認できる / B: 判断・目視が必要 */
   priority: QuestionPriority;
   text: string;
+  /** live の v1（161 項目）だけ。demo（110 問）は持たない（QUALITY_CHECKLIST_V1 §3） */
+  kind?: '個別' | '固定' | '選択';
+  target?: string;
+  method?: string;
+  criterion?: string;
+  timing?: '公開前' | '公開後';
+  /** 「NN 追加品質確認」の行 */
+  extra?: boolean;
 }
 
 export interface QualityCheck {
@@ -313,6 +321,8 @@ export interface QualityCheck {
   afroBy?: string;
   clientAt?: ISODate;
   clientBy?: string;
+  /** live だけ: 対象外（両側とも済み扱い）。at は ISO 文字列（canon が ISO 以外を拒否する）。demo は使わない */
+  na?: { reason: string; by: string; at: ISODate };
 }
 
 export interface ApprovalLog {
@@ -333,9 +343,12 @@ export interface ApprovalLog {
    * live だけ: 何の承認の記録か（approvals の kind。LIVE_SCHEDULE_PLAN U2-0・C-04・LIVE_SITEMAP_IMPL_PLAN U2-0・LIVE_DESIGN_IMPL_PLAN U2-0）。kind の無い古い記録は 'requirements'。
    * 知らない kind は 'unknown'（要件定義に数えない）。demo の記録は持たない（無い＝従来どおり）
    */
-  kind?: 'requirements' | 'schedule' | 'sitemap' | 'design' | 'unknown';
+  kind?: 'requirements' | 'schedule' | 'sitemap' | 'design' | 'build' | 'quality' | 'unknown';
   /** live だけ: スケジュールの取り下げ（withdraw）・再計画（reopen）の理由（お客様にも見える。OQ-D1・L-8） */
   note?: string;
+  /** live の quality の approve だけ: 対象外の項目数と ID（版の並び順。理由の本文は写さない。正は quality/current）。代理完了（proxy）でも残る */
+  naCount?: number;
+  naIds?: string[];
 }
 
 /* ---------- CMS ---------- */
@@ -390,7 +403,10 @@ export interface DiagnosisReport {
   score: number;
   categories: { name: string; score: number }[];
   findings: { title: string; detail: string; priority: 'high' | 'medium' | 'low' }[];
-  isDemo: true;
+  /** 見本のデータか（live の実データは false） */
+  isDemo: boolean;
+  /** live のみ: AI の分析が無い（基本チェックだけの診断）。true なら「AI」と表示しない。デモ・AI あり は未設定 */
+  basicOnly?: boolean;
 }
 
 /**

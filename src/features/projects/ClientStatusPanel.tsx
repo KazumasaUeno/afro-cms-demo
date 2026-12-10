@@ -9,6 +9,7 @@ import { StatusPill, Surface } from '@/components/ui';
 import { relativeTime } from '@/services/time';
 import { tokens } from '@/theme/tokens';
 import { TOUCH } from '@/theme/media';
+import type { ApprovalStepsOptions } from '@/features/portal/portalSteps';
 import { askTitle, clientStatus } from './clientStatus';
 import { useProjectRoutes } from './projectRoutes';
 
@@ -48,7 +49,7 @@ function SectionLabel({ id, children, count }: { id: string; children: ReactNode
  * プロジェクト詳細（管理者画面・開発者画面の両方）で使う。
  * 見た目は上の「制作の8段階」の承認の欄に揃える（お願い中＝warningSoft のカード、済んだこと＝日付つきのタイムライン。0.42.0）。
  */
-export function ClientStatusPanel({ project, view }: { project: Project; /** live の案件の state（Firestore の要件・承認から作る。2026-11-26）。省略時は DemoStore */ view?: DemoState }) {
+export function ClientStatusPanel({ project, view, approvalOptions }: { project: Project; /** live の案件の state（Firestore の要件・承認から作る。2026-11-26）。省略時は DemoStore */ view?: DemoState; /** live の段階 5〜8（リリース段を飛ばす・品質の件数）。省略は demo と同じ */ approvalOptions?: ApprovalStepsOptions }) {
   const demo = useDemoOptional();
   const state = view ?? demo?.state;
   if (!state) throw new Error('ClientStatusPanel needs view or DemoStoreProvider');
@@ -56,7 +57,7 @@ export function ClientStatusPanel({ project, view }: { project: Project; /** liv
   const navigate = useNavigate();
   // 行き先はいまのエリアの中（開発者画面に無い画面の行は押せない表示にする。0.26.0）
   const routes = useProjectRoutes();
-  const s = clientStatus(state, project);
+  const s = clientStatus(state, project, approvalOptions);
 
   const go = (to: string) => {
     projects.select(project.id);

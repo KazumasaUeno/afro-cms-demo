@@ -186,7 +186,7 @@ test('0.63.0 描画: ①の選択・新設の入力（注意書き・文字数�
   assert.match(h, /新しいサイトで実現したいことは？/);
   assert.match(h, /あと 9 問/);
 
-  const ba = renderToStaticMarkup(createElement(BeforeAfterStep, { run, beforeHtml: null, variants: [], shots: {}, chosen: null, ready: [], onChoose: noop, onNext: noop }));
+  const ba = renderToStaticMarkup(createElement(BeforeAfterStep, { run, beforeHtml: null, variants: [], shots: {}, chosen: null, ready: [], onChoose: noop }));
   assert.match(ba, /参考サイトと、新しいデザインを並べて/);
   assert.match(ba, /aria-label="参考サイトを全画面で見る"/);
   assert.match(ba, /参考サイト 1\/2 件を読み込みました/);

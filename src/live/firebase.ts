@@ -1,6 +1,7 @@
 import { initializeApp, type FirebaseApp } from 'firebase/app';
 import { browserSessionPersistence, connectAuthEmulator, initializeAuth, type Auth } from 'firebase/auth';
 import { connectFirestoreEmulator, initializeFirestore, memoryLocalCache, type Firestore } from 'firebase/firestore';
+import type { FirebaseStorage } from 'firebase/storage';
 
 /**
  * Firebase の初期化（live モードだけ。src/live/ は main.tsx の live 分岐からだけ読み込まれ、demo のビルドには入らない）。
@@ -35,4 +36,15 @@ if (EMULATOR) {
   if (!app.options.projectId?.startsWith('demo-')) throw new Error('エミュレータには demo- のプロジェクトだけ接続する');
   connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
   connectFirestoreEmulator(db, '127.0.0.1', 8080);
+}
+
+let storagePromise: Promise<FirebaseStorage> | null = null;
+/** Storage は呼ばれたときだけ読み込む（動的 import。最初の読み込みに firebase/storage を含めない）。2 回目以降は同じ実体 */
+export function getStorageLazy(): Promise<FirebaseStorage> {
+  storagePromise ??= import('firebase/storage').then(({ getStorage, connectStorageEmulator }) => {
+    const st = getStorage(app);
+    if (EMULATOR) connectStorageEmulator(st, '127.0.0.1', 9199);
+    return st;
+  });
+  return storagePromise;
 }

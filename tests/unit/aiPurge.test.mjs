@@ -13,8 +13,8 @@ const read = (rel) => readFileSync(new URL(`../../${rel}`, import.meta.url), 'ut
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 // ---------- 対象（§1-2・N-6） ----------
-test('AI_DRAFT_PURGE_TARGETS は sitemap と design だけ（requirements は対象外。N-6）', () => {
-  assert.deepEqual([...purge.AI_DRAFT_PURGE_TARGETS], ['sitemap', 'design']);
+test('AI_DRAFT_PURGE_TARGETS は sitemap・design・diagnosis だけ（requirements は対象外。N-6。diagnosis は DIAG/DATA の新しい対象）', () => {
+  assert.deepEqual([...purge.AI_DRAFT_PURGE_TARGETS], ['sitemap', 'design', 'diagnosis']);
 });
 
 // ---------- 保持日数（§3.1・§3.3。既定値なし） ----------

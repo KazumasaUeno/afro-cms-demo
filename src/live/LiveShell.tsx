@@ -13,7 +13,7 @@ import { useToast } from '@/hooks/useToast';
 import { useRepositories } from '@/repositories';
 import { tokens } from '@/theme/tokens';
 import { useLiveAuth } from './auth';
-import { LIVE_BOTTOM_LABEL, LIVE_NAV, ROLE_AREA, liveNavMarks } from './liveNav';
+import { LIVE_BOTTOM_LABEL, LIVE_BOTTOM_MAX, LIVE_NAV, ROLE_AREA, liveNavMarks } from './liveNav';
 import { flushBeforeSignOut, type FlushResult } from './pendingWrites';
 import { flushDesignSaves, flushSitemapSaves, LiveDataProvider, useLiveProjects } from './repositories';
 import { LiveSessionContext, ROLE_HOME, type LiveAccount, type LiveRole, type LiveSession } from './session';
@@ -269,7 +269,7 @@ function LiveFrame({ session, pathname, open, setOpen, signOut }: {
             </Suspense>
           </ShellColumn>
           <ShellBottomNav>
-            {items.map((item) => (
+            {items.slice(0, LIVE_BOTTOM_MAX).map((item) => (
               <BottomNavItem
                 key={item.to} to={item.to} active={isActive(item, pathname)} label={LIVE_BOTTOM_LABEL[item.to] ?? item.label} icon={item.icon}
                 count={count(item.to)} mark={mark(item.to)}

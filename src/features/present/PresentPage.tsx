@@ -5,7 +5,7 @@ import { useForceLightMode } from '@/theme/ThemeMode';
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowRight, Bot, Check, ChevronLeft, ChevronRight, ClipboardList, FilePlus, Maximize2, Minimize2, Newspaper, Play, RotateCcw, Search, Send, ShieldCheck, Sparkles, User, UserCheck, X, Zap } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useDemoOptional } from '@/store/DemoStore';
 import { createSeedState } from '@/store/seed';
 import { STAGES } from '@/data/projects';
@@ -22,16 +22,26 @@ import type { DemoState, DesignId } from '@/types';
 import { seedSitemap, sitemapCreated } from '@/data/sitemap';
 import { copyFor, designContextFromState, personalize, type DesignContext } from '@/features/design/designContext';
 import { ChipSelect } from '@/features/requirements/AnswerInput';
+import { initialSlideIndex } from './slideLink';
 
 const c = tokens.color;
+
+/**
+ * 背の低い画面（ツールバー付きのノート PC。1920x855・1366x768・1280x720 など）で、スライドが下で切れないように詰める。
+ * スライドの本体（main）は画面の高さ − 約 136px。背が低いときだけ文字・余白を段階的に小さくし、大きい画面の見た目は変えない（2026-12-10 リハーサル F6）。
+ * 横幅 900px 未満（スマホ・縦向きタブレット）は従来どおり縦にスクロールする。
+ */
+const SHORT = '@media (max-height: 1000px) and (min-width: 900px)';
+const SHORTER = '@media (max-height: 900px) and (min-width: 900px)';
+const TINY = '@media (max-height: 800px) and (min-width: 900px)';
 
 export function SlideFrame({ eyebrow, title, lead, children }: { eyebrow: string; title: ReactNode; lead?: ReactNode; children?: ReactNode }) {
   return (
     <Box sx={{ maxWidth: 1120, mx: 'auto', width: '100%' }}>
       <Typography variant="overline" sx={{ color: c.primary, fontSize: 12 }}>{eyebrow}</Typography>
-      <Typography component="h2" sx={{ fontSize: { xs: 26, md: 40 }, fontWeight: 700, letterSpacing: '-0.03em', lineHeight: 1.2, mt: 0.5 }}>{title}</Typography>
-      {lead && <Typography sx={{ fontSize: { xs: 15, md: 18 }, color: c.muted, mt: 1.5, maxWidth: 760, lineHeight: 1.7 }}>{lead}</Typography>}
-      {children && <Box sx={{ mt: { xs: 3, md: 5 } }}>{children}</Box>}
+      <Typography component="h2" sx={{ fontSize: { xs: 26, md: 40 }, fontWeight: 700, letterSpacing: '-0.03em', lineHeight: 1.2, mt: 0.5, [SHORT]: { fontSize: 32 }, [SHORTER]: { fontSize: 26 }, [TINY]: { fontSize: 24 } }}>{title}</Typography>
+      {lead && <Typography sx={{ fontSize: { xs: 15, md: 18 }, color: c.muted, mt: 1.5, maxWidth: 760, lineHeight: 1.7, [SHORT]: { fontSize: 16, mt: 1 }, [SHORTER]: { fontSize: 14, lineHeight: 1.5 } }}>{lead}</Typography>}
+      {children && <Box sx={{ mt: { xs: 3, md: 5 }, [SHORT]: { mt: 3 }, [SHORTER]: { mt: 2 }, [TINY]: { mt: 1.5 } }}>{children}</Box>}
     </Box>
   );
 }
@@ -228,26 +238,26 @@ const WHO_VIEW: Record<Who, { label: string; tone: 'neutral' | 'primary' | 'acce
 function FlowSlide() {
   return (
     <SlideFrame eyebrow="全体の流れ" title="AI×プロエンジニアによる開発体制で、オールユースのサイト構築を実現。" lead="段階ごとに「承認」を挟むので、顧客と制作者の認識がずれません。">
-      <Stack direction="row" spacing={1} sx={{ mb: 2, flexWrap: 'wrap', rowGap: 1 }} aria-label="凡例">
+      <Stack direction="row" spacing={1} sx={{ mb: 2, flexWrap: 'wrap', rowGap: 1, [SHORT]: { mb: 1 }, [TINY]: { mb: 0.5 } }} aria-label="凡例">
         {(['human', 'both', 'ai'] as Who[]).map((w) => <StatusPill key={w} tone={WHO_VIEW[w].tone} dot={false} icon={WHO_VIEW[w].icon}>{WHO_VIEW[w].label}</StatusPill>)}
         <Typography variant="caption" sx={{ alignSelf: 'center' }}>… その段階を担う主体</Typography>
       </Stack>
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', md: 'repeat(3, 1fr)', lg: 'repeat(4, 1fr)' }, gap: 2 }}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', md: 'repeat(3, 1fr)', lg: 'repeat(4, 1fr)' }, gap: 2, [SHORT]: { gap: 1.5 }, [SHORTER]: { gap: 1 } }}>
         {STAGES.map((s, i) => {
           const w = WHO_VIEW[STAGE_WHO[s.id] ?? 'human'];
           return (
             <motion.div key={s.id} initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 + i * 0.1, duration: 0.4, ease: tokens.motion.ease }}>
-              <Box sx={{ p: 2.5, borderRadius: 4, bgcolor: '#fff', border: `1px solid ${c.border}`, boxShadow: tokens.shadow.sm, height: '100%' }}>
+              <Box sx={{ p: 2.5, borderRadius: 4, bgcolor: '#fff', border: `1px solid ${c.border}`, boxShadow: tokens.shadow.sm, height: '100%', [SHORT]: { p: 2 }, [SHORTER]: { p: 1.5 }, [TINY]: { p: 1.25 } }}>
                 <Stack direction="row" justifyContent="space-between" alignItems="center">
-                  <Box sx={{ width: 40, height: 40, borderRadius: '12px', background: tokens.aiGradient, color: '#fff', display: 'grid', placeItems: 'center', fontWeight: 750 }}>{s.no}</Box>
+                  <Box sx={{ width: 40, height: 40, borderRadius: '12px', background: tokens.aiGradient, color: '#fff', display: 'grid', placeItems: 'center', fontWeight: 750, [SHORTER]: { width: 32, height: 32 } }}>{s.no}</Box>
                   <StatusPill tone={w.tone} dot={false} icon={w.icon}>{w.label}</StatusPill>
                 </Stack>
-                <Typography sx={{ fontSize: 20, fontWeight: 700, mt: 2 }}>{s.label}</Typography>
+                <Typography sx={{ fontSize: 20, fontWeight: 700, mt: 2, [SHORT]: { fontSize: 18, mt: 1 }, [SHORTER]: { fontSize: 16, mt: 0.5 } }}>{s.label}</Typography>
                 <Typography variant="overline">{s.en}</Typography>
-                <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>{s.description}</Typography>
+                <Typography variant="body2" color="text.secondary" sx={{ mt: 1, [SHORT]: { fontSize: 13, mt: 0.5 }, [SHORTER]: { fontSize: 12, lineHeight: 1.4 }, [TINY]: { display: 'none' } }}>{s.description}</Typography>
                 {/* 段階の作業（2026-12-08 会議: プレゼンでは納品・検品・リリース・運用・改善まで全体を見せる） */}
-                <Box component="ul" aria-label={`${s.label}の作業`} sx={{ m: 0, mt: 1.25, pl: 2.25, display: 'grid', gap: 0.25 }}>
-                  {s.tasks.map((t) => <Typography key={t} component="li" variant="caption" sx={{ color: c.ink, overflowWrap: 'anywhere' }}>{t}</Typography>)}
+                <Box component="ul" aria-label={`${s.label}の作業`} sx={{ m: 0, mt: 1.25, pl: 2.25, display: 'grid', gap: 0.25, [SHORT]: { mt: 0.75 }, [SHORTER]: { mt: 0.5, gap: 0 } }}>
+                  {s.tasks.map((t) => <Typography key={t} component="li" variant="caption" sx={{ color: c.ink, overflowWrap: 'anywhere', [SHORTER]: { fontSize: 11, lineHeight: 1.35 } }}>{t}</Typography>)}
                 </Box>
               </Box>
             </motion.div>
@@ -563,7 +573,10 @@ export default function PresentPage() {
   useForceLightMode();
   const navigate = useNavigate();
   const reduced = useReducedMotion();
-  const [index, setIndex] = useState(0);
+  // ?slide=<キー> で開くスライドを指せる（ライブ提案から戻るとき。slideLink.ts）
+  const { search } = useLocation();
+  useEffect(() => { if (search) navigate('/present', { replace: true }); }, []); // eslint-disable-line react-hooks/exhaustive-deps -- 読んだら ?slide= を消す（再読込で同じ位置に戻らない）
+  const [index, setIndex] = useState(() => initialSlideIndex(search));
   const [dir, setDir] = useState(1);
   const [full, setFull] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);

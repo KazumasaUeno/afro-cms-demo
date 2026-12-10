@@ -20,7 +20,7 @@ async function renderBA(props) {
   const { renderToStaticMarkup } = await import('react-dom/server');
   const { createElement } = await import('react');
   const { BeforeAfterStep } = await importTsxSource('export { BeforeAfterStep } from "@/features/present/live/LiveSteps";');
-  return renderToStaticMarkup(createElement(BeforeAfterStep, { run, beforeHtml: null, shots: {}, onChoose: noop, onNext: noop, ...props }));
+  return renderToStaticMarkup(createElement(BeforeAfterStep, { run, beforeHtml: null, shots: {}, onChoose: noop, ...props }));
 }
 /** 案ボタン（role=group「比べる案」の中の button）を順に取り出す */
 const variantButtons = (html) => {
@@ -101,7 +101,7 @@ test('T-C-2（2026-12-08 改2）: directions は見出しのすぐ下に大き�
   assert.doesNotMatch(read('src/features/present/live/FullView.tsx'), /noWrap/);
 });
 
-test('2026-12-08: PDF の段は無い。④ に「PDFをダウンロード」（PDF の処理・失敗の文言は同じ）・「次へ」はおわりにへ（削除はしない）', async () => {
+test('2026-12-08: PDF の段は無い。④ に「PDFをダウンロード」（PDF の処理・失敗の文言は同じ）・主ボタンは「スライドに戻る」（2026-12-10。次へは無い）', async () => {
   assert.ok(!LIVE_STEPS.includes('pdf'));
   assert.equal(LIVE_STEP_LABEL.pdf, undefined);
   const steps = read('src/features/present/live/LiveSteps.tsx');
@@ -109,15 +109,19 @@ test('2026-12-08: PDF の段は無い。④ に「PDFをダウンロード」（
   const page = read('src/features/present/live/LivePresentPage.tsx');
   assert.doesNotMatch(page, /step: 'pdf'|PdfStep/);
   const ba = page.slice(page.indexOf('<BeforeAfterStep'), page.indexOf('/>', page.indexOf('<BeforeAfterStep')));
-  assert.match(ba, /onNext=\{\(\) => dispatch\(\{ type: 'go', step: 'closing' \}\)\}/);
+  // 2026-12-10: 「次へ」をやめ、主ボタンを「スライドに戻る」にした（おわりにへの onNext は渡さない。削除後は presentLiveModel の遷移でおわりにへ）
+  assert.doesNotMatch(ba, /onNext/);
+  assert.match(ba, /onSlides=\{back\}/);
   assert.match(ba, /pdf=\{\{ busy: pdfBusy \|\| s\.busy, done: s\.pdfDone, error: pdfError, errorMessage: PRESENT_PDF_ERROR_MESSAGE, canCall: callable, onPdf: pdf, onDelete: remove \}\}/);
-  // 画面: PDF ボタン（案ボタンと同じ段）・次へ・保存せず削除
+  // 画面: PDF ボタン（案ボタンと同じ段）・スライドに戻る・保存せず削除
   let pdfCalls = 0;
   const P = (o = {}) => ({ busy: false, done: false, error: false, errorMessage: 'PDF失敗の文言', canCall: true, onPdf: () => { pdfCalls++; }, onDelete: noop, ...o });
-  const html = await renderBA({ variants: [V(0), V(1)], chosen: 0, ready: [0, 1], pdf: P() });
+  const html = await renderBA({ variants: [V(0), V(1)], chosen: 0, ready: [0, 1], pdf: P(), onSlides: noop });
   assert.match(html, />PDFをダウンロード<\/button>/);
   assert.ok(html.indexOf('PDFをダウンロード') < html.indexOf('Before：現在のページ'), 'PDF は案ボタンの段（Before/After の枠より上）');
-  assert.match(html, />次へ/);
+  assert.doesNotMatch(html, />次へ/);
+  assert.match(html, /MuiButton-contained[^>]*>(?:(?!<\/button>)[\s\S])*スライドに戻る<\/button>/, '主ボタン（contained）');
+  assert.equal((html.match(/スライドに戻る/g) ?? []).length, 1, '重複なし');
   assert.match(html, /保存せず削除/);
   assert.doesNotMatch(html, /role="alert"/);
   // 作成中は spinner・押せない。失敗は契約の文言と「もう一度」
@@ -160,14 +164,14 @@ test('T-C-3: firstChoosable は無効なときだけ動かす（有効な選択�
   assert.equal(autoChooseTarget(s.step, s.chosen, [2]), null, '一度選んだら止まる（dispatch を繰り返さない）');
 });
 
-test('CR Minor（2026-12-08 改）: 「PDFをダウンロード」はできた案が 1 つでもあれば押せる（PDF は 3 案の After。選んだ案によらない）・「次へ」は作成中以外いつでも押せる', async () => {
+test('CR Minor（2026-12-08 改）: 「PDFをダウンロード」はできた案が 1 つでもあれば押せる（PDF は 3 案の After。選んだ案によらない）・「スライドに戻る」は作成中以外いつでも押せる', async () => {
   const P = { busy: false, done: false, error: false, errorMessage: 'x', canCall: true, onPdf: noop, onDelete: noop };
   const btn = (html, label) => new RegExp(String.raw`<button([^>]*)>(?:(?!<\/button>)[\s\S])*` + label).exec(html)?.[1] ?? '';
   assert.doesNotMatch(btn(await renderBA({ variants: [V(0)], chosen: 0, ready: [0], pdf: P }), 'PDFをダウンロード'), /disabled/);
   assert.doesNotMatch(btn(await renderBA({ variants: [V(0)], chosen: null, ready: [0], pdf: P }), 'PDFをダウンロード'), /disabled/);
   assert.match(btn(await renderBA({ variants: [V(0, { status: 'failed' })], chosen: 0, ready: [], pdf: P }), 'PDFをダウンロード'), /disabled/);
-  assert.doesNotMatch(btn(await renderBA({ variants: [V(0, { status: 'failed' })], chosen: 0, ready: [], pdf: P }), '次へ'), /disabled/);
-  assert.match(btn(await renderBA({ variants: [V(0)], chosen: 0, ready: [0], pdf: { ...P, busy: true } }), '次へ'), /disabled/);
+  assert.doesNotMatch(btn(await renderBA({ variants: [V(0, { status: 'failed' })], chosen: 0, ready: [], pdf: P, onSlides: noop }), 'スライドに戻る'), /disabled/);
+  assert.match(btn(await renderBA({ variants: [V(0)], chosen: 0, ready: [0], pdf: { ...P, busy: true }, onSlides: noop }), 'スライドに戻る'), /disabled/);
 });
 
 test('T-C-4: AIチェックは本文に出さず「確認メモ N件」のトグル（unknownFacts > 0 で warning）→ popover で ○/△・気になる点', async () => {
@@ -240,4 +244,28 @@ test('G5: 作成中の段とエラー帯は、どのエラーでも金額（¥�
     const src = read(p).replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
     assert.ok(!/costView|runJpy|monthJpy|[¥￥]\s*[\d{$]|\d[\d,]*\s*円|\}\s*円/.test(src), p);
   }
+});
+
+// 2026-12-10 リハーサル F4: LLM の説明が「案1:」で始まっても「案1：案1:…」と二重にしない
+test('F4: cleanDirection は先頭の「案N」ラベルだけを取る', async () => {
+  const { cleanDirection, cleanDirections } = await import('../../src/features/present/live/presentLiveModel.ts');
+  assert.equal(cleanDirection('案1: 今の面影を残す'), '今の面影を残す');
+  assert.equal(cleanDirection('案1：今の面影を残す'), '今の面影を残す');
+  assert.equal(cleanDirection('案 2 - 色を残す'), '色を残す');
+  assert.equal(cleanDirection('　案３－大胆に'), '大胆に');
+  assert.equal(cleanDirection('今の面影を残す'), '今の面影を残す');
+  assert.equal(cleanDirection('提案1の方向で'), '提案1の方向で', '文中・語頭以外の「案」は触らない');
+  assert.equal(cleanDirection('案1:'), '案1:', '取ると空になるなら元の文字');
+  assert.equal(cleanDirection('【案2】構成を変える'), '構成を変える');
+  assert.equal(cleanDirection('案1は今の面影を残す'), '案1は今の面影を残す', '区切りが無い「案1は…」は文の一部');
+  assert.equal(cleanDirection('案1の方向で整える'), '案1の方向で整える');
+  assert.equal(cleanDirection('案1、大胆に'), '大胆に');
+  assert.deepEqual(cleanDirections(undefined), []);
+});
+test('F4: 説明の読み口は画面（LiveSteps）も PDF も正規化済み', async () => {
+  // After の見出し（FullView の title）は LiveSteps 内の state なので、読み口が正規化済みかをソースで固定する
+  assert.match(read('src/features/present/live/LiveSteps.tsx'), /const directions = cleanDirections\(run\.brief\?\.directions\)/);
+  const { buildPdfInput } = await import('../../src/features/present/live/presentLiveModel.ts');
+  const out = buildPdfInput({ targetHost: 'ex.example', createdAt: 1, kind: 'renewal', brief: { directions: ['案1: 今の面影を残す'] } }, [V(0)], {}, { beforeHtml: null, beforeImages: null, device: 'desktop' });
+  assert.equal(out.variants[0].description, '今の面影を残す');
 });

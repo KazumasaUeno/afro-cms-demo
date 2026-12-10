@@ -16,7 +16,7 @@ import { FullView } from './FullView';
 import { LiveFrame } from './LiveFrame';
 import type { PresentRunView } from './presentPort';
 import {
-  LIVE_TEXT, NEW_SITE_ERROR_TEXT, RUN_STATE_LABEL, START_KIND_TEXT, checkMemoOf, checkNewSiteForm, customHexOf, cycleIndex, designPreviewOf, emptyNewSiteForm, infoExcerpt, liveErrorMessage, choiceLabels,
+  LIVE_TEXT, NEW_SITE_ERROR_TEXT, cleanDirections, improvementPoints, improvementTitle, RUN_STATE_LABEL, START_KIND_TEXT, checkMemoOf, checkNewSiteForm, customHexOf, cycleIndex, designPreviewOf, emptyNewSiteForm, infoExcerpt, liveErrorMessage, choiceLabels,
   missingRequired, newSiteInfoLength, newSiteOf, newSiteTitle, questionsOf, referenceLink, referencesLoadedText, runLabel, setChoices, setFreeText, showNoStyleNote,
   summarizeVariants, variantButtonLabel, variantButtonState, type DesignPickForm, type NewSiteForm, type ProgressRow, type StartKind, type VariantSummary,
 } from './presentLiveModel';
@@ -601,10 +601,12 @@ export interface BeforeAfterPdfProps {
 }
 
 /* ④ ビフォーアフター（AC5。デモの BeforeAfter の見た目）。0.60.0 C1: 3 案の一覧の段の代わりに、ここで案1/2/3 を選ぶ。
-   2026-12-08: 「PDFをダウンロード」はこの段に置き、「次へ」はおわりにへ（PDF の段はなくした） */
-export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, chosen, ready, onChoose, onNext, canRetry = false, onRetryVariants, pdf }: {
+   2026-12-08: 「PDFをダウンロード」はこの段に置き、「次へ」はおわりにへ（PDF の段はなくした）。2026-12-10: 「次へ」をやめ、主ボタンは「スライドに戻る」（おわりには削除の後だけ） */
+export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, chosen, ready, onChoose, onSlides, canRetry = false, onRetryVariants, pdf }: {
   run: PresentRunView; beforeHtml: string | null; variants: PresentVariantDoc[]; shots: Partial<Record<PresentVariantIndex, string | null>>;
-  chosen: PresentVariantIndex | null; ready: PresentVariantIndex[]; onChoose: (i: PresentVariantIndex) => void; onNext: () => void;
+  chosen: PresentVariantIndex | null; ready: PresentVariantIndex[]; onChoose: (i: PresentVariantIndex) => void;
+  /** 2026-12-09: スライド「④ 制作 — サイト構成」へ戻る。2026-12-10: この段の主ボタン（必須） */
+  onSlides: () => void;
   /** 0.57.4: 今のページの URL（「ページを開く」。この画面で入力した run だけ） */
   pageUrl?: string | null;
   /** 0.60.0: 失敗した案の作り直し（④ の段から移した。無ければ作り直しの行は出さない） */
@@ -635,10 +637,12 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
   const fullOwn = useAfterView(full === chosen ? undefined : fullV, after);
   const fullView = full === chosen ? view : fullOwn;
   const step = typeof full === 'number' && viewable.length > 1 ? (dir: 1 | -1) => setFull((cur) => (typeof cur === 'number' ? cycleIndex(viewable, cur, dir) : cur)) : null;
-  const directions = run.brief?.directions ?? [];
+  const directions = cleanDirections(run.brief?.directions);
   const direction = chosen === null ? '' : directions[chosen] ?? '';
   // 0.63.0 新設: Before の枠は参考サイトの一覧（After は Before の画像が無いのでスクリーンショット表示＝afterSrcDoc が null）
   const isNew = presentRunKind(run) === 'new';
+  // 2026-12-10: 選んでいる案の「改善ポイント」（AI を呼ばない。run の保存済みの値だけで組む）
+  const points = useMemo(() => (chosen === null ? [] : improvementPoints(run, chosen)), [run, chosen]);
   const beforeTitle = isNew ? `参考サイト（${runLabel(run)}）` : `Before：現在のページ${run.targetHost ? `（${run.targetHost}）` : ''}`;
   const fullBtn = (label: string, onClick: () => void, disabled = false) => (
     <Button size="small" variant="outlined" startIcon={<Maximize2 size={14} />} onClick={onClick} disabled={disabled} aria-label={label}>全画面</Button>
@@ -649,6 +653,7 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
       // 2026-12-08 ユーザー決定: 選んでいる案の説明は見出しのすぐ下に大きめで全文（案1/2/3 で切り替わる。After の枠の中には出さない）
       lead={direction ? <Box component="span" data-testid="ba-direction" sx={{ display: 'block', color: c.ink, fontSize: { xs: 17, md: 21 }, fontWeight: 500, lineHeight: 1.6, overflowWrap: 'anywhere' }}>{direction}</Box> : undefined}
     >
+      {points.length > 0 && <ImprovementList kind={isNew ? 'new' : 'renewal'} points={points} />}
       <Box sx={{ mb: 2 }}>
         <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ flexWrap: 'wrap', gap: 1.5 }}>
           <VariantButtons summary={{ ready, failed: summary.failed }} chosen={chosen} onChoose={onChoose} />
@@ -694,7 +699,7 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
           ? <Button color="error" startIcon={<Trash2 size={18} />} onClick={() => setConfirmOpen(true)} disabled={!pdf.canCall || pdf.busy}>提案データを削除して終了</Button>
           : <Button color="error" onClick={() => setConfirmOpen(true)} disabled={!pdf.canCall || pdf.busy}>保存せず削除</Button>)}
         <Box sx={{ flex: 1 }} />
-        <Button variant="contained" size="large" endIcon={<ArrowRight size={18} />} onClick={onNext} disabled={pdf?.busy}>次へ</Button>
+        <Button variant="contained" size="large" startIcon={<ArrowLeft size={18} />} onClick={onSlides} disabled={pdf?.busy} sx={{ minHeight: 48 }}>スライドに戻る</Button>
       </Stack>
       {pdf && <DeleteDialog open={confirmOpen} pdfDone={pdfDone} busy={pdf.busy} onClose={() => setConfirmOpen(false)} onDelete={() => { setConfirmOpen(false); pdf.onDelete(); }} />}
       <FullView open={full === 'before' || (typeof full === 'number' && showable(full))} title={full === 'before' ? beforeTitle : `After：案${(typeof full === 'number' ? full : 0) + 1}${typeof full === 'number' && directions[full] ? `：${directions[full]}` : ''}`}
@@ -704,6 +709,22 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
         {typeof full === 'number' && <AfterDesign key={full} v={fullV} shot={fullShot} title={`案${full + 1}`} view={fullView} device={after.device} />}
       </FullView>
     </SlideFrame>
+  );
+}
+
+/** 選んでいる案の改善ポイント（見出しの下の説明の続き。案1/2/3 で切り替わる。スマホでは折り返す） */
+function ImprovementList({ kind, points }: { kind: 'renewal' | 'new'; points: { label: string; text: string }[] }) {
+  return (
+    <Box data-testid="ba-points" sx={{ mb: 2.5, maxWidth: 760 }}>
+      <Typography component="h3" sx={{ fontSize: 13, fontWeight: 700, color: c.primary, letterSpacing: '0.04em' }}>{improvementTitle(kind)}</Typography>
+      <Box component="ul" sx={{ m: 0, mt: 0.75, pl: 2.5, display: 'grid', gap: 0.5, color: c.ink, fontSize: { xs: 14, md: 15 }, lineHeight: 1.6 }}>
+        {points.map((p) => (
+          <Box component="li" key={p.label} sx={{ overflowWrap: 'anywhere', '&::marker': { color: c.primary } }}>
+            <Box component="span" sx={{ fontWeight: 700 }}>{p.label}：</Box>{p.text}
+          </Box>
+        ))}
+      </Box>
+    </Box>
   );
 }
 
