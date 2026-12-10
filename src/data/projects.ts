@@ -1,5 +1,6 @@
 import type { Activity, Project, Stage } from '@/types';
 import { daysAgo, daysFromNow, hoursAgo } from '@/services/time';
+import { NEWS_ENABLED } from '@/features/cms/newsFeature';
 
 // 8 段階（2026-11-17 会議。スケジュール・リリースを足し、品質管理を「品質管理・納品検収」にした。運用・改善は分けたまま）
 // tasks: その段階でやる作業（2026-12-08 会議「納品・検品のメニュー、リリース・運用・改善の作業を項目で示す。プレゼンでは全体を見せる」）。
@@ -11,7 +12,7 @@ export const STAGES: { id: Stage; no: number; label: string; en: string; descrip
   { id: 'build', no: 4, label: '制作', en: 'Build', description: 'サイトマップ・デザイン案・全ページ構築を承認しながら進める', tasks: ['サイトマップの作成と承認', 'デザイン案の作成と採用', '全ページの構築', '素材（原稿・画像）の受け取り'] },
   { id: 'quality', no: 5, label: '品質管理・納品検収', en: 'Assure', description: '12項目110問をアフロと顧客の双方で確認し、お客様の完了（納品検収）を受ける', tasks: ['品質チェック 12 項目 110 問をアフロとお客様の双方で確認', '表示崩れ・リンク切れ・フォーム送信の確認（PC・スマホ）', '納品物一覧の確認', 'お客様の納品検収（完了の承認）'] },
   { id: 'release', no: 6, label: 'リリース（公開）', en: 'Release', description: '納品検収の後、開発担当者がサイトを公開する', tasks: ['ドメイン・SSL・公開先の設定', '本番環境への反映', '公開後の表示・フォームの確認', 'アクセス解析・バックアップの設定'] },
-  { id: 'operation', no: 7, label: '運用', en: 'Operate', description: 'ページ更新・お知らせ・公開ワークフローを回す', tasks: ['ページの更新・お知らせの投稿', '予約公開と公開ワークフロー', '定期バックアップ・保守', 'お客様からの相談対応'] },
+  { id: 'operation', no: 7, label: '運用', en: 'Operate', description: `ページ更新・${NEWS_ENABLED ? 'お知らせ・' : ''}公開ワークフローを回す`, tasks: ['ページの更新・お知らせの投稿', '予約公開と公開ワークフロー', '定期バックアップ・保守', 'お客様からの相談対応'] },
   { id: 'improvement', no: 8, label: '改善', en: 'Improve', description: '4か月ごとにAIがサイトを診断し、改善を提案する', tasks: ['4 か月ごとの AI サイト診断', 'アクセス解析のレポート', '改善提案とお客様への共有', '次の改修の計画'] },
 ];
 

@@ -42,7 +42,7 @@ export default function PortalHomePage() {
   // スケジュールの公開予定日があればそれを使う（2026-11-17 会議）
   const launchDate = releaseDateOf(state, project);
   const daysLeft = launchDate ? Math.max(0, Math.ceil((new Date(launchDate).getTime() - Date.now()) / 86400000)) : null;
-  const pageCounts = SITE_STATUSES.map((x) => ({ ...x, count: state.pages.filter((p) => p.status === x.id).length }));
+  const pageCounts = SITE_STATUSES.map((x) => ({ ...x, count: state.pages.filter((p) => p.status === x.id && (NEWS_ENABLED || p.type !== 'news')).length }));
   const activities = state.activities.filter((a) => !a.projectId || a.projectId === project.id).slice(0, 6);
 
   return (
