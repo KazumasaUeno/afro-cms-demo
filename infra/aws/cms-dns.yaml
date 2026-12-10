@@ -1,0 +1,74 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  サイトの独自ドメイン用 Route 53 パブリックホストゾーンと、サイトの CloudFront Distribution への A/AAAA Alias（D-10 決定: 顧客ドメインは Route 53 へ移す）。
+  1 サイト 1 ゾーン（約 0.5 USD/月）。DNS 以外（MX・TXT 等）の既存レコードは移行前に全件書き出し、このゾーンへ移して比較する（WP_STATIC_MIGRATION_CHECKLIST）。
+  ACM の DNS 検証 CNAME は cms-cert.yaml 側では作らない（そちらは Route 53 に書かない）。ゾーン作成後、ACM が示す検証 CNAME を手動で追加する（このテンプレートでは重複して作らない）。
+  DistributionDomain が空の間はゾーンだけ作る（証明書→ cms-site 更新の前）。DNS 切替前の NS 変更（レジストラ側）はユーザー作業。
+  未検証のドラフト（B-2 で validate）。
+  Alias 用ホストゾーン ID Z2FDTNDATAQYW2 は CloudFront 共通の固定値。
+
+Parameters:
+  SiteId: { Type: String, AllowedPattern: '^[a-z0-9][a-z0-9-]{1,30}$' }
+  CustomerId: { Type: String, AllowedPattern: '^[a-z0-9][a-z0-9-]{1,30}$' }
+  DomainName: { Type: String, Description: 例 example.co.jp（ゾーン名＝apex） }
+  DistributionDomain: { Type: String, Default: '', Description: cms-site の出力 DistributionDomain（dxxxx.cloudfront.net）。空ならレコードを作らない }
+  IncludeWww: { Type: String, Default: 'true', AllowedValues: ['true', 'false'], Description: www のレコードも作る }
+
+Conditions:
+  HasDistribution: !Not [!Equals [!Ref DistributionDomain, '']]
+  HasWww: !And [!Condition HasDistribution, !Equals [!Ref IncludeWww, 'true']]
+
+Resources:
+  HostedZone:
+    Type: AWS::Route53::HostedZone
+    DeletionPolicy: Retain
+    Properties:
+      Name: !Ref DomainName
+      HostedZoneConfig: { Comment: !Sub 'afro-cms site ${SiteId}' }
+      HostedZoneTags:
+        - { Key: app, Value: afro-cms }
+        - { Key: site, Value: !Ref SiteId }
+        - { Key: customer, Value: !Ref CustomerId }
+
+  ApexA:
+    Type: AWS::Route53::RecordSet
+    Condition: HasDistribution
+    Properties:
+      HostedZoneId: !Ref HostedZone
+      Name: !Ref DomainName
+      Type: A
+      AliasTarget: { HostedZoneId: Z2FDTNDATAQYW2, DNSName: !Ref DistributionDomain, EvaluateTargetHealth: false }
+
+  ApexAAAA:
+    Type: AWS::Route53::RecordSet
+    Condition: HasDistribution
+    Properties:
+      HostedZoneId: !Ref HostedZone
+      Name: !Ref DomainName
+      Type: AAAA
+      AliasTarget: { HostedZoneId: Z2FDTNDATAQYW2, DNSName: !Ref DistributionDomain, EvaluateTargetHealth: false }
+
+  WwwA:
+    Type: AWS::Route53::RecordSet
+    Condition: HasWww
+    Properties:
+      HostedZoneId: !Ref HostedZone
+      Name: !Sub 'www.${DomainName}'
+      Type: A
+      AliasTarget: { HostedZoneId: Z2FDTNDATAQYW2, DNSName: !Ref DistributionDomain, EvaluateTargetHealth: false }
+
+  WwwAAAA:
+    Type: AWS::Route53::RecordSet
+    Condition: HasWww
+    Properties:
+      HostedZoneId: !Ref HostedZone
+      Name: !Sub 'www.${DomainName}'
+      Type: AAAA
+      AliasTarget: { HostedZoneId: Z2FDTNDATAQYW2, DNSName: !Ref DistributionDomain, EvaluateTargetHealth: false }
+
+Outputs:
+  HostedZoneId:
+    Value: !Ref HostedZone
+  NameServers:
+    Description: レジストラ（または現行 DNS）へ設定する NS。切替直前までは設定しない
+    Value: !Join [',', !GetAtt HostedZone.NameServers]

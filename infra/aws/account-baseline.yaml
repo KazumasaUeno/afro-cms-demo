@@ -2,14 +2,15 @@ AWSTemplateFormatVersion: '2010-09-09'
 Description: >
   単一アカウントの土台（plan §2.3）。CloudTrail（S3 Object Lock のログ専用バケット・ログ検証）・月次予算・Cost Anomaly Detection・Access Analyzer。
   ap-northeast-1 にデプロイ。未検証のドラフト。IAM ユーザー・長期鍵は作らない。
-  注意: Object Lock は**バケット作成時にしか有効化できない**。既定の保持はガバナンス・モード（管理者が特権で解除できる）。
-  コンプライアンス・モードは**誰も（ルートでも）期間内に消せず、アカウントを閉じても残る費用が出る**ので既定にしない（plan D-9）。
+  注意: Object Lock は**バケット作成時にしか有効化できない**。D-9 決定（2026-12-10）: コンプライアンス・モード 90 日。
+  **取り消せない**: 期間内は誰も（ルートでも）ログを消せず、ログバケットも 90 日間は削除できない（Retain 指定。誤設定も直せない）。
+  D-7 決定: afro-cms-site-* バケットの書き込みのみ S3 データイベントを Trail に追加（管理イベントは維持）。
 
 Parameters:
   AlertEmail: { Type: String }
-  MonthlyBudgetUsd: { Type: Number, Default: 20, Description: '[TARGET] 仮置き。D-4 で確定' }
-  LockMode: { Type: String, Default: GOVERNANCE, AllowedValues: [GOVERNANCE, COMPLIANCE] }
-  LockDays: { Type: Number, Default: 365 }
+  MonthlyBudgetUsd: { Type: Number, Default: 10, Description: '[TARGET] D-4 決定 10 USD/月。サイト数に応じて見直す' }
+  LockMode: { Type: String, Default: COMPLIANCE, AllowedValues: [GOVERNANCE, COMPLIANCE] }
+  LockDays: { Type: Number, Default: 90 }  # D-9: COMPLIANCE 90 日。取り消せない（期間内は root でも削除不可）
 
 Resources:
   TrailBucket:
@@ -69,7 +70,17 @@ Resources:
       IsLogging: true
       IsMultiRegionTrail: true
       IncludeGlobalServiceEvents: true
-      EnableLogFileValidation: true   # 1 本目の管理イベントは無料。データイベントは plan D-7 で別途
+      EnableLogFileValidation: true   # 1 本目の管理イベントは無料
+      AdvancedEventSelectors:         # D-7: 管理イベント維持＋サイトバケットの書き込みのみデータイベント（$0.10/10 万件）。書式は B-2 の validate で確認
+        - Name: ManagementEvents
+          FieldSelectors:
+            - { Field: eventCategory, Equals: [Management] }
+        - Name: SiteBucketWriteDataEvents
+          FieldSelectors:
+            - { Field: eventCategory, Equals: [Data] }
+            - { Field: resources.type, Equals: ['AWS::S3::Object'] }
+            - { Field: resources.ARN, StartsWith: ['arn:aws:s3:::afro-cms-site-'] }
+            - { Field: readOnly, Equals: ['false'] }
 
   MonthlyBudget:
     Type: AWS::Budgets::Budget

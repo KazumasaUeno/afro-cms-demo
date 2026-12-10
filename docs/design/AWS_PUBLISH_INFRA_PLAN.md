@@ -76,14 +76,14 @@ CMS（GCP afro-cms-publisher SA）→ ID トークン(aud=afro-cms-4a6ff/publish
 
 | 統制 | 実装 | 効果 |
 |---|---|---|
-| ログを消せない | `account-baseline.yaml`: CloudTrail（全リージョン・管理イベント・**ログファイル検証**）→ **専用バケット（S3 Object Lock・バージョニング・365 日保持）**。推奨は**ガバナンス・モード**（特権があれば解除できるが、普通の削除・上書きは不可）。コンプライアンス・モードは誰もルートでも期間内に消せないが、**誤設定を直せず保持期間ぶん費用が残る**ため、推奨しない（D-9） | 管理者が Trail を止めても、**それまでのログは残る**。ログ検証で改ざんを検出 |
+| ログを消せない | `account-baseline.yaml`: CloudTrail（全リージョン・管理イベント・**ログファイル検証**）→ **専用バケット（S3 Object Lock・バージョニング・90 日保持）**。**D-9 決定: コンプライアンス・モード 90 日**（**取り消せない**: 90 日間は root でもログを消せず、ログバケットも期間が過ぎるまで削除できない。誤設定も直せない） | 管理者が Trail を止めても、**それまでのログは残る**。ログ検証で改ざんを検出 |
 | 日常は弱い権限（H-1 反映） | `AfroPlatformDaily`（IAM 管理なし）と `AfroBreakGlass`（緊急のみ）を分ける（§1.2） | 日常の作業・端末の乗っ取りで統制が外れない |
 | うっかり・乗っ取り対策の拒否 | `daily-permission-boundary.json`: `cloudtrail:StopLogging/DeleteTrail/UpdateTrail/PutEventSelectors`、ログバケットの削除・ポリシー・Object Lock の変更、`iam:CreateUser/CreateAccessKey/CreateLoginProfile`、Access Analyzer・アラートの削除を拒否 | 日常用の許可セットでは外せない |
-| 通知（M-7・H-1(e)） | `security-alerts.yaml`（**us-east-1 と ap-northeast-1 の両方**）: **BreakGlass の許可セットでの API 呼び出し**／**Trail の改ざん**（StopLogging・DeleteTrail・UpdateTrail・PutEventSelectors）／**ログバケットの改ざん**（PutBucketPolicy・PutBucketObjectLockConfiguration・DeleteBucket 等）／**IAM ロール・ユーザー・鍵の変更**（CreateRole・UpdateAssumeRolePolicy・境界の変更ほか）／**Access Analyzer の検出**。いずれも管理イベント（無料）。**限界**: 削除時の `BypassGovernanceRetention` はデータイベントのため Trail に残らず通知もできない（D-7 のデータイベントを入れると拾える範囲が増える） | 統制を外す操作に気づける |
+| 通知（M-7・H-1(e)） | `security-alerts.yaml`（**us-east-1 と ap-northeast-1 の両方**）: **BreakGlass の許可セットでの API 呼び出し**／**Trail の改ざん**（StopLogging・DeleteTrail・UpdateTrail・PutEventSelectors）／**ログバケットの改ざん**（PutBucketPolicy・PutBucketObjectLockConfiguration・DeleteBucket 等）／**IAM ロール・ユーザー・鍵の変更**（CreateRole・UpdateAssumeRolePolicy・境界の変更ほか）／**Access Analyzer の検出**。いずれも管理イベント（無料）。**限界**: 削除時の `BypassGovernanceRetention` はデータイベントのため Trail に残らず通知もできない（D-7 決定でサイトバケットの書き込みデータイベントを入れるため、拾える範囲が増える） | 統制を外す操作に気づける |
 | ルート | MFA（パスキー or ハードウェア 2 本）・**ルートのアクセスキーなし**・代替連絡先。`security-alerts.yaml`（**us-east-1**）でルートのサインインとコンソールのログイン失敗をメール通知 | ルートの使用に気づける |
 | 検知 | IAM Access Analyzer（アカウント）・予算（D-4）・**Cost Anomaly Detection**（サービス別・日次） | 想定外の公開・課金に気づける |
 
-[ASSUMPTION] Cost Anomaly の CFN の `ThresholdExpression`、Object Lock のバケット作成時の CFN 書式は公式で未確認。B-2 の validate で確認する。AWS 全体の権限を持つ人が IAM を書き換えれば統制を外せる点は §8.1 に正直に書く。データイベント・AWS Config・GuardDuty は有料のため既定では入れない（D-7）。
+[ASSUMPTION] Cost Anomaly の CFN の `ThresholdExpression`、Object Lock のバケット作成時の CFN 書式は公式で未確認。B-2 の validate で確認する。AWS 全体の権限を持つ人が IAM を書き換えれば統制を外せる点は §8.1 に正直に書く。サイトバケットの書き込みデータイベントは D-7 決定で入れる。AWS Config・GuardDuty は有料のため入れない。
 
 ## 3. GCP 側の変更（**列挙のみ。実施しない**）
 
@@ -112,12 +112,12 @@ CMS（GCP afro-cms-publisher SA）→ ID トークン(aud=afro-cms-4a6ff/publish
 | CloudTrail（管理イベント 1 本目・イベント履歴） | 0 円（配信先 S3 の保存は 数 MB 未満＝1 円未満） | https://aws.amazon.com/cloudtrail/pricing/ [FACT] |
 | Budgets（通知のみ・アクション予算なし） | 0 円 | https://aws.amazon.com/aws-cost-management/aws-budgets/pricing/ [FACT] |
 | Access Analyzer（アカウント）・Identity Center・Cost Anomaly Detection・アラート（EventBridge/SNS メール）・共有 Function/KVS | 0 円（Identity Center は [ASSUMPTION]） | [ASSUMPTION: Access Analyzer 外部アクセスは追加料金なしと理解。上記 2 つは公式未確認] |
-| Object Lock のログバケット（ガバナンス・365 日保持） | 数 MB/月 → **1 円未満**。保持中は削除できず蓄積するため、サイトが増えても管理イベントのみなら年で数十 MB 程度 [INFERENCE] | |
+| Object Lock のログバケット（コンプライアンス・90 日保持。D-9） | 数 MB/月 → **1 円未満**。保持中は削除できず蓄積するため、サイトが増えても管理イベントのみなら年で数十 MB 程度 [INFERENCE] | |
 | **土台合計** | **約 0〜10 円/月** | |
-| （任意・D-7）サイトバケットの**書き込みのみ**データイベント | $0.10/10 万件。テストサイトは **1 円未満/月**。アイグラン M（月 50 公開×数ページ）でも数円 | https://aws.amazon.com/cloudtrail/pricing/ [FACT 単価] |
+| （D-7 決定）サイトバケットの**書き込みのみ**データイベント | $0.10/10 万件。テストサイトは **1 円未満/月**。アイグラン M（月 50 公開×数ページ）でも数円 | https://aws.amazon.com/cloudtrail/pricing/ [FACT 単価] |
 
-アイグラン想定（AWS_HOSTING_COST §0 構成 A・WAF なし・フォーム別）: S 約 370 円・M 約 2,430 円（いずれも**無料枠を使わない保守側**。アカウント内で無料枠を分け合う間は実額はこれより小さい）。**フォーム（SES・添付）は範囲外**。独自ドメインを使う場合は Route 53 ホストゾーン $0.50/月（約 80 円）が加わる（ACM は無料）。
-**100 サイトの目安**（AWS_HOSTING_COST §0 の S 構成を 100 件・WAF なし・フォームなし・[INFERENCE]）: 固定費（Trail・予算）は 100 サイトでもほぼ増えない。サイト単位の費用は転送量・リクエスト次第で、**無料枠（1TB・1,000 万リクエスト）はアカウント合算で 100 サイトで分け合う**ため、無料枠分を引かずに S 想定（約 370 円/サイト）で積むと **約 3.7 万円/月**、無料枠が効けば最大で約 1,000 万リクエスト・1TB 分の値引き。独自ドメインを Route 53 で持つ場合は 1 ゾーン約 80 円/月 → **100 ゾーンで約 8,000 円/月**（お客様の DNS に任せれば 0 円。§10.4）。実測は S-9 と月次の突合で更新。
+アイグラン想定（AWS_HOSTING_COST §0 構成 A・WAF なし・フォーム別）: S 約 370 円・M 約 2,430 円（いずれも**無料枠を使わない保守側**。アカウント内で無料枠を分け合う間は実額はこれより小さい）。**フォーム（SES・添付）は範囲外**。独自ドメインは **Route 53 へ移す（D-10 決定）ので、サイトごとにホストゾーン $0.50/月（約 80 円）が加わる**（ACM は無料）。月次予算は **10 USD（D-4 決定）**で、ゾーンが 20 を超える頃に見直す。
+**100 サイトの目安**（AWS_HOSTING_COST §0 の S 構成を 100 件・WAF なし・フォームなし・[INFERENCE]）: 固定費（Trail・予算）は 100 サイトでもほぼ増えない。サイト単位の費用は転送量・リクエスト次第で、**無料枠（1TB・1,000 万リクエスト）はアカウント合算で 100 サイトで分け合う**ため、無料枠分を引かずに S 想定（約 370 円/サイト）で積むと **約 3.7 万円/月**、無料枠が効けば最大で約 1,000 万リクエスト・1TB 分の値引き。独自ドメインは Route 53（D-10）→ 1 ゾーン約 80 円/月 → **100 ゾーンで約 8,000 円/月（約 50 USD）**。予算 10 USD はサイト数に応じて引き上げる前提（D-4）。実測は S-9 と月次の突合で更新。
 実請求との突合は月次（初回は 2027-01 の請求で確認。未取得）。予算アラート 20 USD（約 3,200 円）は [TARGET]。
 
 ## 5. NC-A3 の推奨: **CMS ページは `/p/{slug}/`**（採用を推奨）
@@ -179,17 +179,20 @@ DB が絡む戻し・本番データ操作は発生しない（CMS の正本は 
 
 ## 9. ユーザーへの確認事項（必要最小限）
 
-**決定済み（2026-12-10）**: D-1 単一アカウント（最終）／規模は 100 サイト想定・WordPress 等から静的サイトへ移行／CMS のデータは Firebase のまま。
-**この改訂のあとで確認（推奨は維持）**: D-2 最初の接続先＝既存の試験用案件 `f2HCWbvzbuZHLB0K5fW8`（架空データのみ [FACT: IAM_INVENTORY]）／D-5 NC-A3＝`/p/{slug}/`／D-6 CloudFront＝従量課金／D-8 リージョン制限＝**単一アカウントでは SCP が使えないので実施しない**（取り下げ）。
+**決定済み（2026-12-10・ユーザー最終決定）**: D-1 単一アカウント／規模は 100 サイト想定・WordPress 等から静的サイトへ移行／CMS のデータは Firebase のまま。D-2 最初の接続先＝試験用案件 `f2HCWbvzbuZHLB0K5fW8`（架空データのみ [FACT: IAM_INVENTORY]）／D-4 予算＝月 10 USD（サイト数に応じて見直す）／D-5 NC-A3＝`/p/{slug}/`／D-6 CloudFront＝従量課金／D-7 サイトバケット（`afro-cms-site-*`）の**書き込みのみ**データイベントを入れる（GuardDuty・Config・WAF・標準ログは入れない）／D-8 リージョン制限は実施しない（単一アカウントでは SCP 不可）／D-9 ログの Object Lock＝**コンプライアンス・90 日**（**取り消せない**: 90 日間は root でもログを消せず、ログバケットも期間が過ぎるまで削除できない）／D-10 顧客ドメインは **Route 53 へ移す**（サイトごとにホストゾーン 約 0.5 USD/月。`cms-dns.yaml`）／D-11 クォータ申請は今は出さない（独自の応答ヘッダポリシーが必要なサイトが約 15 に達する前に申請。§10.1）。
 
-| # | 決めること | 推奨（既定） | 状態 |
+**残る＝ユーザー作業のみ（Organizations の手順は無い）**: U-1 アカウント作成＋ルートの MFA・ルートの鍵なし・請求/セキュリティ連絡先／U-2 Identity Center（東京）有効化＋ユーザー MFA／U-3 アカウント ID・SSO スタート URL・アラート宛先メールをこちらへ渡す。D-3（共有メールと MFA 端末を決める）は U-1 に含まれる。
+
+| # | 決めたこと | 決定 | 状態 |
 |---|---|---|---|
-| D-3 | 人手 U-1〜U-3（アカウント作成・MFA・Identity Center・支払い）とルート MFA の端末・共有メール | 共有メールを決める | 要 |
-| **D-4** | 予算アラートの月上限（20 USD＝約 3,200 円は仮置き。100 サイト規模なら数万円〜になるので、**サイト数に応じて上げる前提**で初期値を決める）と通知先 | 初期 20 USD、10 サイトごとに見直し | **保留（ユーザー）** |
-| **D-7** | 継続費用が出る選択: **（推奨）サイトバケットの書き込みのみデータイベント**（テスト 1 円未満/月。100 サイトの公開数次第で月数十〜数百円 [INFERENCE]）／GuardDuty・Config・WAF・標準ログは**入れない** | データイベントだけ入れる | **保留（ユーザー）** |
-| D-9 | ログの Object Lock（security 勧告あり）。①**ガバナンス 365 日**: 特権で解除できるが、日常用は `BypassGovernanceRetention` を Deny・BreakGlass の使用は通知＝**守る相手は日常の作業と端末の乗っ取り**。BreakGlass とルートには効かない（費用 1 円未満/月）／②**コンプライアンス 90 日**（短期間）: 期間内は**誰もルートでも消せない**＝BreakGlass とルートにも効く。誤設定は 90 日直せず、費用は同じ数 MB 分で誤差（1 円未満/月）。「消せない証拠」を重視するなら②短期間版を security は推奨／③なし。**最終判断はユーザー** | 推奨: ガバナンス（①）を最低限、証拠の強さを取るなら②90 日 | 要 |
-| D-10 | 独自ドメインの DNS: ①お客様の DNS に CNAME をお願いする（0 円。apex は www へ転送が必要）②AFRO が Route 53 のゾーンを持つ（1 ゾーン約 80 円/月・apex も可・移行の切替が楽） | 案件ごと。既定は①、apex を使いたい案件は② | 要 |
-| D-11 | クォータ申請を **50 サイト到達前**に出す（§10.1）。申請自体は無料 | 承認 | 要 |
+| D-3 | U-1〜U-3 の人手作業（共有メール・ルート MFA 端末） | U-1 の中で決める | U 作業待ち |
+| D-4 | 予算アラート月上限 | **10 USD**（10 サイトごとに見直し）・通知先は U-3 のメール | 決定 2026-12-10 |
+| D-7 | データイベント | サイトバケットの書き込みのみ（`account-baseline.yaml` の AdvancedEventSelectors） | 決定 2026-12-10 |
+| D-9 | ログの Object Lock | **コンプライアンス 90 日。取り消せない**（root でも 90 日削除不可・ログバケットは期間が過ぎるまで削除不可・誤設定は直せない）。費用は 1 円未満/月 | 決定 2026-12-10 |
+| D-10 | 独自ドメインの DNS | **Route 53 へ移す**（1 ゾーン約 0.5 USD/月・apex も Alias 可）。現行レコード全件の書き出し・TTL 短縮・移行後の突合・メール確認が必須（移行チェックリスト） | 決定 2026-12-10 |
+| D-11 | クォータ申請 | 今は出さない。独自応答ヘッダポリシーが必要なサイトが約 15 になる前に申請（§10.1）。無料 | 決定 2026-12-10 |
+
+[ASSUMPTION] 上記に対応するテンプレート（`account-baseline.yaml` の AdvancedEventSelectors・Object Lock・`cms-dns.yaml`）は**未検証**。B-2 の validate で書式を確認する。
 
 ## 10. 100 サイト規模の運用（移行手順は `docs/design/WP_STATIC_MIGRATION_CHECKLIST.md` を正とし、ここに複製しない）
 
@@ -227,12 +230,12 @@ DB が絡む戻し・本番データ操作は発生しない（CMS の正本は 
 
 ### 10.4 独自ドメイン・ACM
 
-- 証明書: `cms-cert.yaml`（**us-east-1**）で DNS 検証。サイトごとに 1 枚（apex＋www で 2 名。既定上限 10 名）。検証用 CNAME をお客様の DNS（D-10 ①）または Route 53 ゾーン（②）へ追加。発行後、ARN を `sites/{siteId}.env` の `CERT_ARN`、ドメインを `DOMAIN` に入れて `cms-site` を更新（Alias と証明書が付く）。
-- DNS: ①お客様 DNS に `www` の CNAME → `dxxxx.cloudfront.net`。**apex は CNAME にできない DNS が多い**→ `www` へ転送（お客様側）か ②Route 53 の Alias。メール（MX）は触らない（移行チェックリスト「切り替え」）。
+- 証明書: `cms-cert.yaml`（**us-east-1**）で DNS 検証。サイトごとに 1 枚（apex＋www で 2 名。既定上限 10 名）。検証用 CNAME は **Route 53 のゾーン（D-10）**へ追加（`cms-dns.yaml` のゾーン作成後、ACM が示す CNAME を手動で追加。テンプレートでは重複して作らない）。発行後、ARN を `sites/{siteId}.env` の `CERT_ARN`、ドメインを `DOMAIN` に入れて `cms-site` を更新（Alias と証明書が付く）。
+- DNS（D-10 決定: Route 53 へ移す）: `cms-dns.yaml` で顧客ドメインのパブリックホストゾーン（約 0.5 USD/月・サイトごと）と、CloudFront への A/AAAA Alias（apex・www。Alias 用ホストゾーン ID は固定 `Z2FDTNDATAQYW2`）を作る。**NS の変更（レジストラ側）はお客様またはドメイン管理者の作業**。移す前に**現行の全レコードを書き出し**（MX・TXT の SPF/DKIM/DMARC・確認用 TXT・サブドメイン・CAA）、**TTL を先に下げ**、新ゾーンへ登録して**突合**、切替後にも再突合してメールを確認する（移行チェックリスト）。メール（MX）は変えない。
 - 同じ CNAME を 2 つの Distribution に付けられない（旧サイトを残す期間の切替は、先に証明書だけ用意し、DNS 切替の直前に `cms-site` を更新する）[INFERENCE: CloudFront の仕様]。
 
 ### 10.5 301 リダイレクトと移行の流れ
 
 - **301**: 共有 Function（`cms-platform.yaml`）が、KVS のキー `{host}{path}`（小文字）→ 値＝転送先 URL（≦1KB）で 301 を返し、無ければ `/x/` → `/x/index.html` の書き換え。移行チェックリストの「古い URL → 新しい URL の対応表」から KVS へ登録（`aws cloudfront-keyvaluestore` の API。1 回 50 キーまで [FACT: 公式クォータ]）。**登録は `infra/aws/kvs-put.sh` だけで行う**（M-9）: キーのホストがそのサイトの `sites/*.env` の `DOMAIN` と一致・値は `https://` かつ転送先ホストが同じホストか `ALLOW_REDIRECT_HOSTS` にある・CR/LF なし・値 1KB 未満を検査し、差分を TASK へ記録。KVS は PowerUser なら誰でも書けるため、スクリプト以外の直接登録は運用で禁止（技術的な遮断ではない＝§8.1）。キーは小文字（Function も URI を小文字にして引く）。クエリ文字列はキーに含めず、転送先にも引き継がれない（必要なら値に含める）。**ワイルドカード・正規表現の転送はこの方式では不可**（必要なサイトだけ専用 Function。Function 100・KVS 200 の枠内）。KVS は**全サイト共有**なので、更新は対応表の差分のみ・誤ってほかのホストを書かない（キーにホストを含める）。[ASSUMPTION: Function の KVS 関連付けの CFN 書式は validate で確認]
-- **移行の流れ（サイト 1 つ）**: ①チェックリスト A「移行前」で現行を調べ、機能の置き換えを決める → ②`sites/{siteId}.env` を作り、`deploy-site.sh` で `*.cloudfront.net` のサイトを作る → ③チェックリスト「書き出し・作り直し」で静的ファイルを `site/` へ（`AfroSiteDeployer`）、CMS で直すページを `/p/`・お知らせを `/news/` へ → ④301 の対応表を KVS へ → ⑤`cms-cert` で証明書 → DNS 切替（TTL を先に下げる）→ ⑥チェックリスト「切り替え後」の確認 → ⑦旧 WordPress は一定期間残す。
+- **移行の流れ（サイト 1 つ）**: ①チェックリスト A「移行前」で現行を調べ、機能の置き換えを決める → ②`sites/{siteId}.env` を作り、`deploy-site.sh` で `*.cloudfront.net` のサイトを作る → ③チェックリスト「書き出し・作り直し」で静的ファイルを `site/` へ（`AfroSiteDeployer`）、CMS で直すページを `/p/`・お知らせを `/news/` へ → ④301 の対応表を KVS へ → ⑤`cms-dns` でゾーン作成 → 現行レコードの全件書き出し・TTL 短縮・ゾーンへ登録・突合 → `cms-cert` で証明書（検証 CNAME をゾーンへ）→ `cms-site` 更新 → NS を Route 53 へ切替（メール確認）→ ⑥チェックリスト「切り替え後」の確認 → ⑦旧 WordPress は一定期間残す。
 - フォーム等は**範囲外（別途決定）**。移行できない機能は移行チェックリストで事前にお客様へ説明する。
