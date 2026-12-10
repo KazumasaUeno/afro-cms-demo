@@ -1267,8 +1267,9 @@
 - 検証: typecheck 0・test:unit 1242/1242・code review（Approve with comments。Minor 3 件を修正）・エミュレータで ④ を 1920x1080／390x844 で表示
 - 本番（2026-12-10。ユーザーの GO）: Hosting のみ（index-4FUZZpJ2.js → index-BYoMbaTz.js・build-meta internal/off/off）。main を fast-forward してデモも更新。戻し: Hosting を前の版（Console の履歴）へ
 
-## Unreleased: 改善ポイントに「狙い」の行（feat/1210-ba-points。2026-12-10）
+## 改善ポイントに「狙い」の行（feat/1210-ba-points。2026-12-10 本番）
 
 - ライブ提案 ④ の「改善ポイント」の先頭に「狙い」を 1 行追加（3 案共通）。ヒアリングの「一番増やしたい行動」（r1）と「今のページの困りごと」（r2、最大 2 件）から組む。例「古く見える印象を解消し、応募を増やす」。新設は「実現したいこと」から「知ってもらう・信頼を伝えることで、予約を増やす」。「その他」だけのときは出さない。AI は呼ばない
 - 一覧は最大 6 行になった
 - 検証: typecheck 0・test:unit 1243/1243（追加 1 件）。画面での表示は未確認（同じ一覧の部品に 1 行足すだけ）
+- 本番（2026-12-10。ユーザーの GO）: Hosting のみ（index-BYoMbaTz.js → index-C0oINF6y.js・build-meta internal/off/off）。main を fast-forward してデモも更新。戻し: Hosting を前の版（Console の履歴）へ
