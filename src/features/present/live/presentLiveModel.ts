@@ -12,6 +12,7 @@ import {
   PRESENT_SITE_TYPE_LABELS,
   PRESENT_VARIANT_INDEXES,
   isPresentCapError,
+  isPresentDesignPickDoc,
   isPresentErrorCode,
   isPresentSiteType,
   presentErrorMessage,
@@ -36,7 +37,7 @@ import {
   type PresentVariantDoc,
   type PresentVariantIndex,
 } from '@/shared/ai/presentContract';
-import { presentAnswerHex, resolvePresentVariantPalettes, type PresentVariantPalettes } from '@/shared/ai/presentPalette';
+import { PRESENT_PRIMARY_SWATCHES, presentAnswerHex, resolvePresentVariantPalettes, type PresentVariantPalettes } from '@/shared/ai/presentPalette';
 import type { PresentPdfInput } from './pdf';
 
 // ---------------------------------------------------------------------------
@@ -481,6 +482,77 @@ export function buildPdfInput(
     targetHost: run.targetHost, createdAt: run.createdAt, device: after.device, beforeHtml: after.beforeHtml, beforeImages: after.beforeImages,
     variants: variants.map((v) => ({ index: v.index, ok: v.status === 'ready', afterHtml: v.afterHtml ?? null, screenshot: shots[v.index] ?? null, description: run.brief?.directions?.[v.index] != null ? cleanDirection(run.brief.directions[v.index]) : null })),
   };
+}
+
+// ---------------------------------------------------------------------------
+// 2026-12-10 ビフォーアフターの「改善ポイント」（案1/2/3 ごと。AI を呼ばない・保存済みの run の値だけで組む）
+// ---------------------------------------------------------------------------
+
+export interface ImprovementPoint { label: string; text: string }
+
+/** 案の構成の方針（STC-001 の役割の固定文＝prompts.ts ROLE_EN_PALETTE / ROLE_EN_NEW_PALETTE と同じ意味。AI の出力の保証ではなく、生成へ渡した方針） */
+const POINT_STRUCTURE: Record<PresentRunKind, readonly [string, string, string]> = {
+  renewal: [
+    '今のページの構成と書体を残し、余白・文字の大きさの強弱・そろえ方を整える',
+    '今の内容はそのままに、並びとセクションを目的に合わせて組み替える',
+    '今のページにとらわれず、構成から大胆に作り直す',
+  ],
+  new: [
+    '参考サイトの雰囲気を参考に、サイトの種類に合う構成で新しく作る（まねはしない）',
+    'このサイトの種類で定番の構成に整理する',
+    '与えたい印象を大胆に表現し、構成も自由に作る',
+  ],
+};
+/** 案の色の方針（presentPalette の案1 明るい／案2 暗い＋補色／案3 パステル。サーバと同じ resolvePresentVariantPalettes） */
+const POINT_TONE: readonly [string, string, string] = ['明るく軽い背景', '深い色の背景に補色のアクセント', 'やわらかいパステル調'];
+
+const hexName = (hex: string): string => {
+  const sw = PRESENT_PRIMARY_SWATCHES.find((x) => x.hex.toUpperCase() === hex.toUpperCase());
+  return sw ? `${sw.label} ${hex}` : hex;
+};
+
+/** 「必ず残す」に出す 1 件の長さ（AI の文字。長いものは切る） */
+const POINT_KEEP_ITEM = 20;
+const POINT_KEEP_MAX = 4;
+const clip = (t: string, n: number): string => { const a = [...t.trim()]; return a.length > n ? `${a.slice(0, n).join('')}…` : a.join(''); };
+
+export const improvementTitle = (kind: PresentRunKind): string => (kind === 'new' ? 'この案のポイント' : '改善ポイント');
+
+/**
+ * 選んでいる案（0/1/2）が今のページ（新設は参考サイト）から変えるところを短い箇条書きにする（最大 5 件）。
+ * 材料は run に保存済みの値だけ（回答・brief.mustKeep・designPick・siteStyle）。取れない項目は出さない。
+ * 構成と色の説明は、生成へ渡した役割・配色の方針（案1 は構成を変えたとは書かない）。生成結果そのものを測った値ではない
+ */
+export function improvementPoints(
+  run: { kind?: unknown; answers?: PresentAnswers | null; brief?: { mustKeep?: readonly string[] | null; brandColor?: string | null } | null; siteStyle?: unknown; designPick?: unknown },
+  index: PresentVariantIndex,
+): ImprovementPoint[] {
+  const kind = presentRunKind(run);
+  const out: ImprovementPoint[] = [{ label: '構成', text: POINT_STRUCTURE[kind][index] }];
+  const pick = isPresentDesignPickDoc(run.designPick) ? run.designPick.primaryColor : null;
+  const set = resolvePresentVariantPalettes({ pick, brandColor: run.brief?.brandColor ?? null, siteStyle: run.siteStyle, kind });
+  const tone = POINT_TONE[index];
+  if (set) {
+    const ss = run.siteStyle as { primary?: unknown } | null | undefined;
+    const site = typeof ss?.primary === 'string' && /^#[0-9A-F]{6}$/.test(ss.primary) ? ss.primary : null;
+    const siteWord = kind === 'new' ? '参考サイトの色' : '今の色';
+    const lead = set.source === 'site'
+      ? `${siteWord} ${set.base} を軸に`
+      : site && site !== set.base && kind === 'renewal' ? `今の ${site} から ${hexName(set.base)} を軸に` : `${hexName(set.base)} を軸に`;
+    out.push({ label: '色', text: `${lead}、${tone}` });
+  } else {
+    out.push({ label: '色', text: tone });
+  }
+  const answers = run.answers ?? {};
+  const qs = presentQuestionsFor(kind);
+  const labelsOf = (id: string): string[] => { const q = qs.find((x) => x.id === id); return q ? choiceLabels(answers, q) : []; };
+  const impression = labelsOf('d1-impression');
+  if (impression.length) out.push({ label: '印象', text: impression.join('・') });
+  const imagery = labelsOf('d3-imagery');
+  if (imagery.length) out.push({ label: '写真・イラスト', text: imagery[0] });
+  const keep = (run.brief?.mustKeep ?? []).filter((t): t is string => typeof t === 'string' && t.trim() !== '').slice(0, POINT_KEEP_MAX).map((t) => clip(t, POINT_KEEP_ITEM));
+  if (keep.length) out.push({ label: kind === 'new' ? '載せる情報' : '必ず残す', text: keep.join('・') });
+  return out;
 }
 
 // ---------------------------------------------------------------------------

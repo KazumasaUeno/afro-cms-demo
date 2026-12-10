@@ -8,7 +8,7 @@ import {
   initialLiveState, liveReducer, stepForRunState, canCall, canGenerate, presentErrorFrom, retryTargetFor, checkUrlInput, newRequestId,
   setChoices, setFreeText, choiceLabels, hearingReady, missingRequired, questionsOf, progressRows, summarizeVariants, recentRuns,
   FRAME_CSP, FRAME_SANDBOX, frameSrcDoc, frameAttrs, imageBlob, buildPdfInput, LIVE_TEXT,
-  stalledTarget, retryFailuresFrom, STALL_GRACE_MS, STALL_TICK_MS,
+  stalledTarget, retryFailuresFrom, STALL_GRACE_MS, STALL_TICK_MS, improvementPoints, improvementTitle,
 } from '../../src/features/present/live/presentLiveModel.ts';
 import { createMockPresentPort } from '../../src/features/present/live/mockPresentPort.ts';
 import { PRESENT_AFTER_CSP, PRESENT_QUESTIONS, isPresentId, presentErrorMessage } from '../../src/shared/ai/presentContract.ts';
@@ -379,4 +379,64 @@ test('0.57.4: Before はパソコン幅（1280px）で描いて欄の幅に縮�
   const src = read('src/features/present/live/LiveFrame.tsx');
   assert.match(src, /new ResizeObserver\(measure\)/);
   assert.match(src, /transformOrigin: '0 0'/);
+});
+
+// ---- 2026-12-10 ビフォーアフターの改善ポイント（AI を呼ばない。run の保存済みの値だけ） ----
+const ptsRun = (o = {}) => ({
+  kind: 'renewal',
+  answers: { 'd1-impression': { choices: ['warm', 'bright', 'friendly'] }, 'd3-imagery': { choices: ['photo'] } },
+  brief: { mustKeep: ['求人検索', 'LINE応募'], brandColor: null },
+  siteStyle: { bg: '#FFFFFF', text: '#222222', primary: '#044099', accent: null, fontKind: 'sans' },
+  designPick: { primaryColor: '#4FB3E8', styleNote: null },
+  ...o,
+});
+const byLabel = (pts) => Object.fromEntries(pts.map((p) => [p.label, p.text]));
+
+test('改善ポイント: リニューアルの案1/2/3。構成は案ごとに違い、案1 は構成を変えたと書かない・色は今の色から選んだ色へ', () => {
+  const [p1, p2, p3] = [0, 1, 2].map((i) => byLabel(improvementPoints(ptsRun(), i)));
+  assert.match(p1['構成'], /残し/);
+  assert.doesNotMatch(p1['構成'], /組み替え|作り直す/);
+  assert.match(p2['構成'], /組み替える/);
+  assert.match(p3['構成'], /大胆/);
+  assert.equal(p1['色'], '今の #044099 から 水色 #4FB3E8 を軸に、明るく軽い背景');
+  assert.match(p2['色'], /補色/);
+  assert.match(p3['色'], /パステル/);
+  for (const p of [p1, p2, p3]) {
+    assert.equal(p['印象'], 'あたたかい・明るい・親しみ');
+    assert.equal(p['写真・イラスト'], '実写中心');
+    assert.equal(p['必ず残す'], '求人検索・LINE応募');
+  }
+  for (const i of [0, 1, 2]) assert.ok(improvementPoints(ptsRun(), i).length <= 5);
+});
+
+test('改善ポイント: 材料が無い項目は出さない・今の色を使うとき・選んだ色が今の色と同じとき・色が取れないとき', () => {
+  const bare = improvementPoints({ kind: 'renewal' }, 0);
+  assert.deepEqual(bare.map((p) => p.label), ['構成', '色'], '回答・brief・色が無くても構成と色の方針だけ（色は語だけ）');
+  assert.equal(byLabel(bare)['色'], '明るく軽い背景');
+  const site = byLabel(improvementPoints(ptsRun({ designPick: null }), 1));
+  assert.equal(site['色'], '今の色 #044099 を軸に、深い色の背景に補色のアクセント');
+  const same = byLabel(improvementPoints(ptsRun({ designPick: { primaryColor: '#044099', styleNote: null } }), 0));
+  assert.equal(same['色'], '#044099 を軸に、明るく軽い背景', '同じ色なら「今の A から A へ」と書かない');
+  const bad = improvementPoints(ptsRun({ designPick: { primaryColor: 'red' }, siteStyle: { primary: 'x' } }), 0);
+  assert.equal(byLabel(bad)['色'], '明るく軽い背景', '形が違う値は使わない');
+  const longKeep = byLabel(improvementPoints(ptsRun({ brief: { mustKeep: ['あ'.repeat(30), '', 'b', 'c', 'd', 'e'] } }), 0))['必ず残す'];
+  assert.equal(longKeep, `${'あ'.repeat(20)}…・b・c・d`, '空は除き・4 件まで・1 件 20 字');
+});
+
+test('改善ポイント: 新設は参考サイト基準の文言（「今の」を使わない）・見出しも変わる', () => {
+  const run = ptsRun({ kind: 'new', designPick: null, brief: { mustKeep: ['料金表'] } });
+  const pts = [0, 1, 2].map((i) => improvementPoints(run, i));
+  for (const list of pts) for (const p of list) assert.doesNotMatch(p.text, /今の/);
+  assert.match(byLabel(pts[0])['構成'], /参考サイト/);
+  assert.equal(byLabel(pts[0])['色'], '参考サイトの色 #044099 を軸に、明るく軽い背景');
+  assert.equal(byLabel(pts[0])['載せる情報'], '料金表');
+  assert.equal(improvementTitle('new'), 'この案のポイント');
+  assert.equal(improvementTitle('renewal'), '改善ポイント');
+});
+
+test('改善ポイント: ビフォーアフターの画面に配線されている（案の選択で切り替わる・PDF の入力は変えない）', () => {
+  const src = read('src/features/present/live/LiveSteps.tsx');
+  assert.match(src, /improvementPoints\(run, chosen\)/);
+  assert.match(src, /<ImprovementList kind=/);
+  assert.doesNotMatch(read('src/features/present/live/presentLiveModel.ts').split('export function buildPdfInput')[1].split(/\r?\n}\r?\n/)[0], /improvementPoints/);
 });
