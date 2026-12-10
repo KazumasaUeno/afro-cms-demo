@@ -62,3 +62,73 @@ BLOCKER 0 / HIGH 0 / MEDIUM 6 / LOW 7。権限の境界（信頼ポリシー・�
 - テンプレートの構文と実際の動き（cfn-lint・デプロイ・AssumeRole）は未確認 → B-2 / S-6。
 - GCP 側の publisher SA の IAM ポリシーの実物は未確認（リポジトリの外）→ 取り寄せ先は G-6 の `get-iam-policy` の出力。
 - Identity Center の許可セットの中身（ポリシー・MFA を「毎回」にする設定）は計画に記載が無く、未確認。
+
+---
+
+## Delta d99f9cb（単一アカウント・100 サイト・共有部品）— 2026-12-10 security-engineer
+
+- 範囲: `git diff 350378b..d99f9cb`（plan、`account-baseline.yaml`、`cfn-service-role-policy.json`、`daily-permission-boundary.json`、`site-deployer-policy.json`、`cms-platform.yaml`、`cms-site.yaml`、`cms-cert.yaml`、`deploy-site.sh`、`security-alerts.yaml`）。静的に読んだだけ。クラウドは呼んでいない。
+- 前回の M-2 / M-3 / M-5（SCP・組織 Trail・ルートの一元管理）は、ユーザーの決定（単一アカウント・最終）により取り下げる。代わりの措置を下で評価した。
+
+### 判定: **REVISE**（アカウント統制の部分。B-3 の前に H-1 を直すこと）。サイトの部分（共有 OAC・KVS・バケットポリシー）は条件つきで承認
+
+**H-1（HIGH）日常用の権限（Daily）から CloudFormation のサービスロールを経由して権限を昇格でき、境界を迂回できる。** `cfn-service-role-policy.json:5-7`
+- サービスロールは `afro-cms-publish-*` に対して `CreateRole`・`PutRolePolicy`・`UpdateAssumeRolePolicy` を持つ。しかし次の 3 つに制限が無い。
+  - インライン ポリシーの中身
+  - 信頼ポリシーの中身
+  - 権限境界（`iam:PermissionsBoundary` の条件が無い）
+- そのため Daily の利用者は、テンプレート 1 本で次のことができる。
+  1. ロール `afro-cms-publish-x` を作る（信頼 = 自分のアカウント、または他社のアカウント。権限 = `*:*`）。
+  2. `sts:AssumeRole` でそのロールに入る（PowerUserAccess で可能）。
+  3. これで境界の無い管理者になる。Trail の停止、`BypassGovernanceRetention`、IAM ユーザーと鍵の作成ができ、外部から入れる裏口も残せる。
+- `SiteResources` の `s3:*` が Resource `*` であることも問題。CloudFormation の `AWS::S3::BucketPolicy` を使えば、`afro-cloudtrail-*` のポリシーを差し替えられる（境界の `ProtectLogBucket` を迂回できる）。サイトのバケットの公開化もできる。
+- 直し方:
+  - (a) サービスロールの `CreateRole` と `PutRolePolicy` に `Condition StringEquals iam:PermissionsBoundary = arn:…:policy/afro-cms-publish-boundary` を付ける。`afro-cms-publish-boundary` は次の 2 つだけを許すポリシーにする。
+    - `s3:Put/Get/DeleteObject` を `afro-cms-site-*/site/{p,news,_cms}/*` に対して
+    - `cloudfront:CreateInvalidation`
+  - (b) `iam:DeleteRolePermissionsBoundary`・`iam:PutRolePermissionsBoundary` を Deny する。
+  - (c) `s3:*` の Resource を `arn:aws:s3:::afro-cms-site-*` に絞り、`afro-cloudtrail-*` を明示的に Deny する。
+  - (d) Daily に付ける PassRole に `iam:PassedToService = cloudformation.amazonaws.com` の条件を付ける。PassRole の文面はリポジトリに無く、[UNKNOWN]。
+  - (e) EventBridge で `CreateRole`・`UpdateAssumeRolePolicy` と Access Analyzer の検出を通知する。
+- 信頼ポリシーの中身は IAM の条件では縛れない。したがって (a) の境界で、昇格しても得られる権限の上限を「公開パス」にとどめる、という考え方になる。
+
+**M-7（MEDIUM）BreakGlass を使ったときの通知が実装されていない。** plan:31 と §8.1 は「使うたびにアラート」と書いているが、`security-alerts.yaml:32-45` にあるのはルートのサインインとログイン失敗の 2 つだけ。
+- 次の 2 つを追加する。
+  - AfroBreakGlass の許可セットのロール（`AWSReservedSSO_AfroBreakGlass_*`）が行った API 呼び出しの通知
+  - `cloudtrail:StopLogging / DeleteTrail / UpdateTrail / PutEventSelectors`、`s3:PutBucketPolicy / PutBucketObjectLockConfiguration / DeleteBucket`（`afro-cloudtrail-*` に対するもの）の通知。どれも管理イベントなので無料。
+- 注意: 削除するときの `BypassGovernanceRetention` はデータイベントなので、管理イベントの Trail には残らない。
+
+**M-8（MEDIUM）残存リスクの記述（§8.1:167）が実際と違う。**
+- 「日常用に IAM 権限を持たせない」とあるが、H-1 によって Daily が事実上の IAM 全権に届く。H-1 を直すまでは「Daily で統制を外せる」と書く。
+- 直した後も、次の点は書いておく。
+  - サービスロールで作るロールは、境界の範囲（全サイトの公開パス）までは得られる。
+  - KVS を書き換えられる人（PowerUser）は、全サイトの 301 を変えられる（M-9）。
+
+**M-9（MEDIUM）共有 KVS のホスト分離が運用の約束に頼っている。** `cms-platform.yaml:134-164`、plan §10.5:232
+- [FACT] 実行時の分離は成り立っている。キーは `host + uri` で、CloudFront は Host（alias）でディストリビューションを選ぶ。したがって A のディストリビューションが B のホストのキーを引くのは、B へのリクエストのときだけ。リクエストから転送先を決めることはできないので、リクエストを使った open redirect にはならない。
+- [FACT] バケットポリシーの `AWS:SourceArn` はサイトごとのまま（`cms-site.yaml` は変わっていない）。OAC を共有しても、別のサイトのバケットは読めない。
+- 残る危険は書き込み側にある。Daily（PowerUserAccess）は KVS の全キーを書ける。誤りや悪意によって、他のホストのパスを外部（フィッシングのサイト）へ 301 させられる。301 はブラウザにキャッシュされるので、戻すのにも時間がかかる。
+- 直し方: KVS への登録はスクリプトだけで行う。スクリプトは次を検査する。
+  - キーのホストが、そのサイトの `sites/*.env` の DOMAIN に一致する
+  - 値は `https://` で始まる
+  - 値の転送先は同じホストか、許可リストにある
+  - CR / LF が無い
+- 登録した差分は TASK の記録に残す。
+- 機能面の小さな点（LOW）: 説明は「小文字のキー」だが、`r.uri` を小文字にしていない（:157）。クエリ文字列は捨てられる。
+
+**Object Lock（D-9）**
+- ガバナンス・モードを採用してよい。ただし条件がある。
+  - Daily の境界で `BypassGovernanceRetention` を Deny している（境界 :21）
+  - H-1 を直す
+  - M-7 の通知を入れる
+- 単一アカウントで本当に守る相手は BreakGlass とルート。ガバナンス・モードでは、この 2 つは消せる。
+- 量は年に数 MB なので、コンプライアンス・モードを 90 日などの短い期間で使っても費用は誤差の範囲。「消せない証拠」を重く見るなら、選択肢②の短い期間版を勧める。最終判断はユーザー。
+
+**LOW**
+- L-8: `site-deployer-policy.json` は、全サイトのバケット（`afro-cms-site-*`）と `CreateInvalidation` の `*` を許している。社外の開発者が加わるなら、サイトごとの許可セットかタグの条件（`aws:ResourceTag/customer`）で絞る。
+- L-9: Daily の権限は PowerUserAccess なので、境界で Deny していない `sns:Unsubscribe` や、SNS のトピックのポリシー変更で通知を止められる。境界の `KeepAnalyzerAndAlerts` に `sns:SetTopicAttributes`・`sns:Unsubscribe`・`events:PutRule` を加える（PutRule は対象の規則名に限る）。
+
+### 未確認
+
+- Identity Center の許可セットへの境界の付け方（権限境界として付けるのか、インライン ポリシーの Deny として付けるのか）は、実物が無く [UNKNOWN]。Deny はどちらで付けても効く。
+- 上の CloudFormation の書式（KVS の関連付け、Object Lock の書式）は B-2 の検証の対象。
