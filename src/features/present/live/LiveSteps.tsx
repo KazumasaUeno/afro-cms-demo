@@ -601,12 +601,12 @@ export interface BeforeAfterPdfProps {
 }
 
 /* ④ ビフォーアフター（AC5。デモの BeforeAfter の見た目）。0.60.0 C1: 3 案の一覧の段の代わりに、ここで案1/2/3 を選ぶ。
-   2026-12-08: 「PDFをダウンロード」はこの段に置き、「次へ」はおわりにへ（PDF の段はなくした） */
+   2026-12-08: 「PDFをダウンロード」はこの段に置き、「次へ」はおわりにへ（PDF の段はなくした）。2026-12-10: 「次へ」をやめ、主ボタンは「スライドに戻る」（おわりには削除の後だけ） */
 export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, chosen, ready, onChoose, onSlides, canRetry = false, onRetryVariants, pdf }: {
   run: PresentRunView; beforeHtml: string | null; variants: PresentVariantDoc[]; shots: Partial<Record<PresentVariantIndex, string | null>>;
   chosen: PresentVariantIndex | null; ready: PresentVariantIndex[]; onChoose: (i: PresentVariantIndex) => void;
-  /** 2026-12-09: スライド「④ 制作 — サイト構成」へ戻る（無ければ出さない） */
-  onSlides?: () => void;
+  /** 2026-12-09: スライド「④ 制作 — サイト構成」へ戻る。2026-12-10: この段の主ボタン（必須） */
+  onSlides: () => void;
   /** 0.57.4: 今のページの URL（「ページを開く」。この画面で入力した run だけ） */
   pageUrl?: string | null;
   /** 0.60.0: 失敗した案の作り直し（④ の段から移した。無ければ作り直しの行は出さない） */
@@ -696,7 +696,7 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
           ? <Button color="error" startIcon={<Trash2 size={18} />} onClick={() => setConfirmOpen(true)} disabled={!pdf.canCall || pdf.busy}>提案データを削除して終了</Button>
           : <Button color="error" onClick={() => setConfirmOpen(true)} disabled={!pdf.canCall || pdf.busy}>保存せず削除</Button>)}
         <Box sx={{ flex: 1 }} />
-        {onSlides && <Button variant="contained" size="large" startIcon={<ArrowLeft size={18} />} onClick={onSlides} disabled={pdf?.busy} sx={{ minHeight: 48 }}>スライドに戻る</Button>}
+        <Button variant="contained" size="large" startIcon={<ArrowLeft size={18} />} onClick={onSlides} disabled={pdf?.busy} sx={{ minHeight: 48 }}>スライドに戻る</Button>
       </Stack>
       {pdf && <DeleteDialog open={confirmOpen} pdfDone={pdfDone} busy={pdf.busy} onClose={() => setConfirmOpen(false)} onDelete={() => { setConfirmOpen(false); pdf.onDelete(); }} />}
       <FullView open={full === 'before' || (typeof full === 'number' && showable(full))} title={full === 'before' ? beforeTitle : `After：案${(typeof full === 'number' ? full : 0) + 1}${typeof full === 'number' && directions[full] ? `：${directions[full]}` : ''}`}

@@ -455,11 +455,11 @@ export function pendingShots(variants: PresentVariantDoc[], shots: Partial<Recor
 export const PDF_SHOT_WAIT_MS = 10_000;
 
 /**
- * 各案の説明（brief.directions。LLM 生成）の先頭にある「案1:」「案1：」「案 1 -」を取る。
+ * 各案の説明（brief.directions。LLM 生成）の先頭にある「案1:」「案1：」「案 1 -」「【案1】」を取る（区切りか括弧があるときだけ。「案1は…」は文の一部なので取らない）。
  * 画面が「After：案N：」を自前で付けるので、重複して「案1：案1:…」と出るのを防ぐ（2026-12-10 リハーサル F4）。取った後が空なら元の文字を返す。
  */
 export function cleanDirection(s: string): string {
-  const t = s.replace(/^\s*案\s*[0-9０-９]+\s*[:：\-－　 ]*/, '').trim();
+  const t = s.replace(/^\s*(?:[【\[(（]\s*案\s*[0-9０-９]+\s*[】\])）]|案\s*[0-9０-９]+\s*[:：\-－.．、])\s*/, '').trim();
   return t || s.trim();
 }
 export function cleanDirections(list: readonly string[] | null | undefined): string[] {

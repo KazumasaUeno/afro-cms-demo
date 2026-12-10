@@ -101,7 +101,7 @@ test('T-C-2（2026-12-08 改2）: directions は見出しのすぐ下に大き�
   assert.doesNotMatch(read('src/features/present/live/FullView.tsx'), /noWrap/);
 });
 
-test('2026-12-08: PDF の段は無い。④ に「PDFをダウンロード」（PDF の処理・失敗の文言は同じ）・「次へ」はおわりにへ（削除はしない）', async () => {
+test('2026-12-08: PDF の段は無い。④ に「PDFをダウンロード」（PDF の処理・失敗の文言は同じ）・主ボタンは「スライドに戻る」（2026-12-10。次へは無い）', async () => {
   assert.ok(!LIVE_STEPS.includes('pdf'));
   assert.equal(LIVE_STEP_LABEL.pdf, undefined);
   const steps = read('src/features/present/live/LiveSteps.tsx');
@@ -113,7 +113,7 @@ test('2026-12-08: PDF の段は無い。④ に「PDFをダウンロード」（
   assert.doesNotMatch(ba, /onNext/);
   assert.match(ba, /onSlides=\{back\}/);
   assert.match(ba, /pdf=\{\{ busy: pdfBusy \|\| s\.busy, done: s\.pdfDone, error: pdfError, errorMessage: PRESENT_PDF_ERROR_MESSAGE, canCall: callable, onPdf: pdf, onDelete: remove \}\}/);
-  // 画面: PDF ボタン（案ボタンと同じ段）・次へ・保存せず削除
+  // 画面: PDF ボタン（案ボタンと同じ段）・スライドに戻る・保存せず削除
   let pdfCalls = 0;
   const P = (o = {}) => ({ busy: false, done: false, error: false, errorMessage: 'PDF失敗の文言', canCall: true, onPdf: () => { pdfCalls++; }, onDelete: noop, ...o });
   const html = await renderBA({ variants: [V(0), V(1)], chosen: 0, ready: [0, 1], pdf: P(), onSlides: noop });
@@ -164,7 +164,7 @@ test('T-C-3: firstChoosable は無効なときだけ動かす（有効な選択�
   assert.equal(autoChooseTarget(s.step, s.chosen, [2]), null, '一度選んだら止まる（dispatch を繰り返さない）');
 });
 
-test('CR Minor（2026-12-08 改）: 「PDFをダウンロード」はできた案が 1 つでもあれば押せる（PDF は 3 案の After。選んだ案によらない）・「次へ」は作成中以外いつでも押せる（2026-12-10: 「次へ」は「スライドに戻る」に置き換え）', async () => {
+test('CR Minor（2026-12-08 改）: 「PDFをダウンロード」はできた案が 1 つでもあれば押せる（PDF は 3 案の After。選んだ案によらない）・「スライドに戻る」は作成中以外いつでも押せる', async () => {
   const P = { busy: false, done: false, error: false, errorMessage: 'x', canCall: true, onPdf: noop, onDelete: noop };
   const btn = (html, label) => new RegExp(String.raw`<button([^>]*)>(?:(?!<\/button>)[\s\S])*` + label).exec(html)?.[1] ?? '';
   assert.doesNotMatch(btn(await renderBA({ variants: [V(0)], chosen: 0, ready: [0], pdf: P }), 'PDFをダウンロード'), /disabled/);
@@ -256,6 +256,10 @@ test('F4: cleanDirection は先頭の「案N」ラベルだけを取る', async 
   assert.equal(cleanDirection('今の面影を残す'), '今の面影を残す');
   assert.equal(cleanDirection('提案1の方向で'), '提案1の方向で', '文中・語頭以外の「案」は触らない');
   assert.equal(cleanDirection('案1:'), '案1:', '取ると空になるなら元の文字');
+  assert.equal(cleanDirection('【案2】構成を変える'), '構成を変える');
+  assert.equal(cleanDirection('案1は今の面影を残す'), '案1は今の面影を残す', '区切りが無い「案1は…」は文の一部');
+  assert.equal(cleanDirection('案1の方向で整える'), '案1の方向で整える');
+  assert.equal(cleanDirection('案1、大胆に'), '大胆に');
   assert.deepEqual(cleanDirections(undefined), []);
 });
 test('F4: 説明の読み口は画面（LiveSteps）も PDF も正規化済み', async () => {
