@@ -16,7 +16,7 @@ import { FullView } from './FullView';
 import { LiveFrame } from './LiveFrame';
 import type { PresentRunView } from './presentPort';
 import {
-  LIVE_TEXT, NEW_SITE_ERROR_TEXT, RUN_STATE_LABEL, START_KIND_TEXT, checkMemoOf, checkNewSiteForm, customHexOf, cycleIndex, designPreviewOf, emptyNewSiteForm, infoExcerpt, liveErrorMessage, choiceLabels,
+  LIVE_TEXT, NEW_SITE_ERROR_TEXT, cleanDirections, RUN_STATE_LABEL, START_KIND_TEXT, checkMemoOf, checkNewSiteForm, customHexOf, cycleIndex, designPreviewOf, emptyNewSiteForm, infoExcerpt, liveErrorMessage, choiceLabels,
   missingRequired, newSiteInfoLength, newSiteOf, newSiteTitle, questionsOf, referenceLink, referencesLoadedText, runLabel, setChoices, setFreeText, showNoStyleNote,
   summarizeVariants, variantButtonLabel, variantButtonState, type DesignPickForm, type NewSiteForm, type ProgressRow, type StartKind, type VariantSummary,
 } from './presentLiveModel';
@@ -602,9 +602,9 @@ export interface BeforeAfterPdfProps {
 
 /* ④ ビフォーアフター（AC5。デモの BeforeAfter の見た目）。0.60.0 C1: 3 案の一覧の段の代わりに、ここで案1/2/3 を選ぶ。
    2026-12-08: 「PDFをダウンロード」はこの段に置き、「次へ」はおわりにへ（PDF の段はなくした） */
-export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, chosen, ready, onChoose, onNext, onSlides, canRetry = false, onRetryVariants, pdf }: {
+export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, chosen, ready, onChoose, onSlides, canRetry = false, onRetryVariants, pdf }: {
   run: PresentRunView; beforeHtml: string | null; variants: PresentVariantDoc[]; shots: Partial<Record<PresentVariantIndex, string | null>>;
-  chosen: PresentVariantIndex | null; ready: PresentVariantIndex[]; onChoose: (i: PresentVariantIndex) => void; onNext: () => void;
+  chosen: PresentVariantIndex | null; ready: PresentVariantIndex[]; onChoose: (i: PresentVariantIndex) => void;
   /** 2026-12-09: スライド「④ 制作 — サイト構成」へ戻る（無ければ出さない） */
   onSlides?: () => void;
   /** 0.57.4: 今のページの URL（「ページを開く」。この画面で入力した run だけ） */
@@ -637,7 +637,7 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
   const fullOwn = useAfterView(full === chosen ? undefined : fullV, after);
   const fullView = full === chosen ? view : fullOwn;
   const step = typeof full === 'number' && viewable.length > 1 ? (dir: 1 | -1) => setFull((cur) => (typeof cur === 'number' ? cycleIndex(viewable, cur, dir) : cur)) : null;
-  const directions = run.brief?.directions ?? [];
+  const directions = cleanDirections(run.brief?.directions);
   const direction = chosen === null ? '' : directions[chosen] ?? '';
   // 0.63.0 新設: Before の枠は参考サイトの一覧（After は Before の画像が無いのでスクリーンショット表示＝afterSrcDoc が null）
   const isNew = presentRunKind(run) === 'new';
@@ -696,8 +696,7 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
           ? <Button color="error" startIcon={<Trash2 size={18} />} onClick={() => setConfirmOpen(true)} disabled={!pdf.canCall || pdf.busy}>提案データを削除して終了</Button>
           : <Button color="error" onClick={() => setConfirmOpen(true)} disabled={!pdf.canCall || pdf.busy}>保存せず削除</Button>)}
         <Box sx={{ flex: 1 }} />
-        {onSlides && <Button variant="outlined" size="large" startIcon={<ArrowLeft size={18} />} onClick={onSlides} disabled={pdf?.busy} sx={{ minHeight: 48 }}>スライドに戻る</Button>}
-        <Button variant="contained" size="large" endIcon={<ArrowRight size={18} />} onClick={onNext} disabled={pdf?.busy}>次へ</Button>
+        {onSlides && <Button variant="contained" size="large" startIcon={<ArrowLeft size={18} />} onClick={onSlides} disabled={pdf?.busy} sx={{ minHeight: 48 }}>スライドに戻る</Button>}
       </Stack>
       {pdf && <DeleteDialog open={confirmOpen} pdfDone={pdfDone} busy={pdf.busy} onClose={() => setConfirmOpen(false)} onDelete={() => { setConfirmOpen(false); pdf.onDelete(); }} />}
       <FullView open={full === 'before' || (typeof full === 'number' && showable(full))} title={full === 'before' ? beforeTitle : `After：案${(typeof full === 'number' ? full : 0) + 1}${typeof full === 'number' && directions[full] ? `：${directions[full]}` : ''}`}

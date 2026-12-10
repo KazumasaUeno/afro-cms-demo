@@ -37,7 +37,7 @@ test('描画（0.59.0）: Before はいつも今のページの HTML・スクリ
   const { BeforeAfterStep, HearingStep } = await importTsxSource('export { BeforeAfterStep, HearingStep } from "@/features/present/live/LiveSteps";');
   const noop = () => undefined;
   const run = { targetHost: 'ex.example', outline: null, insightsStatus: 'ok', insights: [] };
-  const common = { run, beforeHtml: '<p>今</p>', variants: [], shots: {}, chosen: null, ready: [], onChoose: noop, onNext: noop, onBack: noop };
+  const common = { run, beforeHtml: '<p>今</p>', variants: [], shots: {}, chosen: null, ready: [], onChoose: noop, onBack: noop };
   const withUrl = renderToStaticMarkup(createElement(BeforeAfterStep, { ...common, pageUrl: 'https://ex.example/a' }));
   assert.equal((withUrl.match(/<iframe/g) ?? []).length, 1, 'Before は HTML の iframe');
   assert.match(withUrl, /<a[^>]*href="https:\/\/ex.example\/a"[^>]*target="_blank"[^>]*rel="noopener noreferrer"[^>]*>[\s\S]*?ページを開く<\/a>/);

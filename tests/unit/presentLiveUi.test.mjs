@@ -292,17 +292,17 @@ test('画像だけの表示（§15）: できた案はスクリーンショッ�
   const noop = () => undefined;
   const run = { targetHost: 'ex.example', outline: { title: 'T', headings: [], nav: [], body: '' } };
   // 0.60.0: 3 案の一覧（DesignsStep）はなくした。画像の無い案は Before/After の After 欄で文言
-  const d = renderToStaticMarkup(createElement(BeforeAfterStep, { run, beforeHtml: null, variants, shots, chosen: 1, ready: [0, 1], onChoose: noop, onNext: noop }));
+  const d = renderToStaticMarkup(createElement(BeforeAfterStep, { run, beforeHtml: null, variants, shots, chosen: 1, ready: [0, 1], onChoose: noop }));
   assert.doesNotMatch(d, /<iframe/i);
   assert.match(d, new RegExp(LIVE_TEXT.noShot));
   assert.match(d, /案3 失敗/);
   const ba = renderToStaticMarkup(createElement(BeforeAfterStep, {
-    run, beforeHtml: null, variants, shots, chosen: 0, ready: [0, 1], onChoose: noop, onNext: noop, onBack: noop,
+    run, beforeHtml: null, variants, shots, chosen: 0, ready: [0, 1], onChoose: noop, onBack: noop,
   }));
   assert.doesNotMatch(ba, /<iframe/i, 'Before の HTML が無ければ outline カード・After は画像');
   assert.match(ba, /<img[^>]*src="blob:http:\/\/localhost\/abc"/);
   const ba2 = renderToStaticMarkup(createElement(BeforeAfterStep, {
-    run, beforeHtml: '<p>今</p>', variants, shots, chosen: 0, ready: [0, 1], onChoose: noop, onNext: noop, onBack: noop,
+    run, beforeHtml: '<p>今</p>', variants, shots, chosen: 0, ready: [0, 1], onChoose: noop, onBack: noop,
   }));
   assert.equal((ba2.match(/<iframe/g) ?? []).length, 1, 'iframe は Before の 1 つだけ');
 });

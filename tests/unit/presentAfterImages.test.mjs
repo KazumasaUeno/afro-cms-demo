@@ -203,7 +203,7 @@ async function renderBA(props) {
   const { renderToStaticMarkup } = await import('react-dom/server');
   const { createElement } = await import('react');
   const { BeforeAfterStep } = await importTsxSource('export { BeforeAfterStep } from "@/features/present/live/LiveSteps";');
-  return renderToStaticMarkup(createElement(BeforeAfterStep, { beforeHtml: BEFORE, shots, chosen: 0, ready: [0, 1], onChoose: noop, onNext: noop, onBack: noop, ...props }));
+  return renderToStaticMarkup(createElement(BeforeAfterStep, { beforeHtml: BEFORE, shots, chosen: 0, ready: [0, 1], onChoose: noop, onBack: noop, ...props }));
 }
 
 test('AC1 画面: After 欄は今のサイトの画像を入れた iframe（sandbox=""・CSP meta）。0.59.0: 「元のデザイン」との切り替えは出さない', async () => {

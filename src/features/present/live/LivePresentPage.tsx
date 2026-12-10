@@ -332,7 +332,7 @@ export default function LivePresentPage() {
               run={run} beforeHtml={beforeHtml} pageUrl={pageUrl}
               variants={variants} shots={shotUrls} chosen={s.chosen} ready={summary.ready} onChoose={choose}
               canRetry={generatable} onRetryVariants={() => retry('variants')}
-              onNext={() => dispatch({ type: 'go', step: 'closing' })} onSlides={back}
+              onSlides={back}
               pdf={{ busy: pdfBusy || s.busy, done: s.pdfDone, error: pdfError, errorMessage: PRESENT_PDF_ERROR_MESSAGE, canCall: callable, onPdf: pdf, onDelete: remove }}
             />
           </>

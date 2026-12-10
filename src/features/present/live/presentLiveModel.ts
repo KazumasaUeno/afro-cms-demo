@@ -454,6 +454,18 @@ export function pendingShots(variants: PresentVariantDoc[], shots: Partial<Recor
 /** スクリーンショットの読み込みを待つ上限（ミリ秒）。過ぎたらある分で作る */
 export const PDF_SHOT_WAIT_MS = 10_000;
 
+/**
+ * 各案の説明（brief.directions。LLM 生成）の先頭にある「案1:」「案1：」「案 1 -」を取る。
+ * 画面が「After：案N：」を自前で付けるので、重複して「案1：案1:…」と出るのを防ぐ（2026-12-10 リハーサル F4）。取った後が空なら元の文字を返す。
+ */
+export function cleanDirection(s: string): string {
+  const t = s.replace(/^\s*案\s*[0-9０-９]+\s*[:：\-－　 ]*/, '').trim();
+  return t || s.trim();
+}
+export function cleanDirections(list: readonly string[] | null | undefined): string[] {
+  return (list ?? []).map(cleanDirection);
+}
+
 /** 各案の説明は brief.directions[index]（画面の After の見出しと同じ。PDF の各案の 1 ページ目に入れる。brief が無い run は null） */
 export function buildPdfInput(
   run: Pick<PresentRunDoc, 'targetHost' | 'createdAt' | 'kind' | 'newSite'> & { brief?: { directions?: readonly string[] } | null },
@@ -467,7 +479,7 @@ export function buildPdfInput(
   return {
     ...ns,
     targetHost: run.targetHost, createdAt: run.createdAt, device: after.device, beforeHtml: after.beforeHtml, beforeImages: after.beforeImages,
-    variants: variants.map((v) => ({ index: v.index, ok: v.status === 'ready', afterHtml: v.afterHtml ?? null, screenshot: shots[v.index] ?? null, description: run.brief?.directions?.[v.index] ?? null })),
+    variants: variants.map((v) => ({ index: v.index, ok: v.status === 'ready', afterHtml: v.afterHtml ?? null, screenshot: shots[v.index] ?? null, description: run.brief?.directions?.[v.index] != null ? cleanDirection(run.brief.directions[v.index]) : null })),
   };
 }
 
