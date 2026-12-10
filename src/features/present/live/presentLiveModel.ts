@@ -518,10 +518,29 @@ const POINT_KEEP_ITEM = 20;
 const POINT_KEEP_MAX = 4;
 const clip = (t: string, n: number): string => { const a = [...t.trim()]; return a.length > n ? `${a.slice(0, n).join('')}…` : a.join(''); };
 
+/** 狙いの言い換え（r2 のチップ id → 名詞句）。その他・未知の id は出さない（2026-12-10 ユーザー: 「狙い」の行を追加） */
+const AIM_PAIN: Readonly<Record<string, string>> = { 'hard-to-find': '探しにくさ', mobile: 'スマホでの見づらさ', dated: '古く見える印象', 'few-actions': '行動の少なさ' };
+const AIM_NEW: Readonly<Record<string, string>> = { awareness: '知ってもらう', trust: '信頼を伝える', mobile: 'スマホで見やすくする' };
+
+/** 「狙い」の 1 行（r1 の行動 × r2 の困りごと／実現したいこと。取れなければ null） */
+export function improvementAim(run: { kind?: unknown; answers?: PresentAnswers | null }): string | null {
+  const kind = presentRunKind(run);
+  const answers = run.answers ?? {};
+  const q1 = presentQuestionsFor(kind).find((x) => x.id === 'r1-action');
+  const actId = answers['r1-action']?.choices?.[0];
+  const action = actId && actId !== 'other' ? q1?.options.find((o) => o.id === actId)?.label ?? null : null;
+  const goal = action ? `${action}を増やす` : null;
+  const ids = answers['r2-pain']?.choices ?? [];
+  const words = ids.map((id) => (kind === 'new' ? AIM_NEW : AIM_PAIN)[id]).filter((w): w is string => !!w).slice(0, 2);
+  if (!words.length) return goal;
+  if (kind === 'new') return goal ? `${words.join('・')}ことで、${goal}` : words.join('・');
+  return goal ? `${words.join('・')}を解消し、${goal}` : `${words.join('・')}を解消する`;
+}
+
 export const improvementTitle = (kind: PresentRunKind): string => (kind === 'new' ? 'この案のポイント' : '改善ポイント');
 
 /**
- * 選んでいる案（0/1/2）が今のページ（新設は参考サイト）から変えるところを短い箇条書きにする（最大 5 件）。
+ * 選んでいる案（0/1/2）が今のページ（新設は参考サイト）から変えるところを短い箇条書きにする（最大 6 件。先頭は「狙い」＝3 案共通）。
  * 材料は run に保存済みの値だけ（回答・brief.mustKeep・designPick・siteStyle）。取れない項目は出さない。
  * 構成と色の説明は、生成へ渡した役割・配色の方針（案1 は構成を変えたとは書かない）。生成結果そのものを測った値ではない
  */
@@ -530,7 +549,9 @@ export function improvementPoints(
   index: PresentVariantIndex,
 ): ImprovementPoint[] {
   const kind = presentRunKind(run);
-  const out: ImprovementPoint[] = [{ label: '構成', text: POINT_STRUCTURE[kind][index] }];
+  const aim = improvementAim(run);
+  const out: ImprovementPoint[] = aim ? [{ label: '狙い', text: aim }] : [];
+  out.push({ label: '構成', text: POINT_STRUCTURE[kind][index] });
   const pick = isPresentDesignPickDoc(run.designPick) ? run.designPick.primaryColor : null;
   const set = resolvePresentVariantPalettes({ pick, brandColor: run.brief?.brandColor ?? null, siteStyle: run.siteStyle, kind });
   const tone = POINT_TONE[index];

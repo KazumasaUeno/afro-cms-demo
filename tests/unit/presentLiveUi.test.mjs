@@ -406,7 +406,7 @@ test('改善ポイント: リニューアルの案1/2/3。構成は案ごとに�
     assert.equal(p['写真・イラスト'], '実写中心');
     assert.equal(p['必ず残す'], '求人検索・LINE応募');
   }
-  for (const i of [0, 1, 2]) assert.ok(improvementPoints(ptsRun(), i).length <= 5);
+  for (const i of [0, 1, 2]) assert.ok(improvementPoints(ptsRun(), i).length <= 6);
 });
 
 test('改善ポイント: 材料が無い項目は出さない・今の色を使うとき・選んだ色が今の色と同じとき・色が取れないとき', () => {
@@ -439,4 +439,18 @@ test('改善ポイント: ビフォーアフターの画面に配線されてい
   assert.match(src, /improvementPoints\(run, chosen\)/);
   assert.match(src, /<ImprovementList kind=/);
   assert.doesNotMatch(read('src/features/present/live/presentLiveModel.ts').split('export function buildPdfInput')[1].split(/\r?\n}\r?\n/)[0], /improvementPoints/);
+});
+
+test('2026-12-10 改善ポイントの「狙い」: r1 の行動と r2 の困りごとから 1 行（その他は出さない）', async () => {
+  const { improvementAim, improvementPoints } = await import('../../src/features/present/live/presentLiveModel.ts');
+  const a = (r1, r2) => ({ 'r1-action': { choices: r1 }, 'r2-pain': { choices: r2 } });
+  assert.equal(improvementAim({ kind: 'renewal', answers: a(['apply'], ['dated']) }), '古く見える印象を解消し、応募を増やす');
+  assert.equal(improvementAim({ kind: 'renewal', answers: a(['contact'], ['hard-to-find', 'mobile', 'dated']) }), '探しにくさ・スマホでの見づらさを解消し、問い合わせを増やす');
+  assert.equal(improvementAim({ kind: 'renewal', answers: a(['other'], ['other']) }), null);
+  assert.equal(improvementAim({ kind: 'renewal', answers: a(['apply'], []) }), '応募を増やす');
+  assert.equal(improvementAim({ kind: 'new', answers: a(['reserve'], ['awareness', 'more-actions', 'trust']) }), '知ってもらう・信頼を伝えることで、予約を増やす');
+  assert.equal(improvementAim({ kind: 'renewal' }), null);
+  const pts = improvementPoints({ kind: 'renewal', answers: a(['apply'], ['dated']) }, 1);
+  assert.equal(pts[0].label, '狙い');
+  assert.equal(pts[1].label, '構成');
 });
