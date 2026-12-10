@@ -180,3 +180,53 @@ BLOCKER 0 / HIGH 0 / MEDIUM 6 / LOW 7。権限の境界（信頼ポリシー・�
 ### LOW
 
 - `cfn-service-role-policy.json` と `daily-permission-set-policy.json` の `ACCOUNT_ID` はプレースホルダのまま。B-3 で置き換え忘れると、条件が永久に一致しなくなり、作成が失敗する（開かない側に倒れる）。
+
+---
+
+## Delta 2dfccef（PricingMode payg|free|pro・WAF・プラン運用）— 2026-12-10 security-engineer
+
+- 範囲: `git diff 118223d..2dfccef` のうち `infra/aws/`（plan の差分は流し読み）。静的に読んだだけで、クラウドは呼んでいない。
+- **判定: APPROVE WITH CONDITIONS**。BLOCKER・HIGH は無い。**H-1 は閉じたまま**。条件は M-10 を B-3 までに入れること。
+
+### H-1 は閉じたまま（`cfn-service-role-policy.json:21`）
+
+- 追加された `wafv2:*`・`pricingplanmanager:*`・`budgets:*` には、IAM の書き込みも S3 のバケットポリシーも含まれない。IAM の Deny（:13-15）と S3 の範囲（:16-19）は変わっていない。
+- [INFERENCE] Budgets の自動アクション（`CreateBudgetAction`）は実行ロールの `iam:PassRole` が要る。サービスロールは PassRole を持たないので、ここから IAM・SCP を付ける経路は無い。WAF のログ出力は `aws-waf-logs-*` のバケットか `iam:CreateServiceLinkedRole` が要り、どちらも範囲の外にある。
+- 新しい権限ではない: Daily は PowerUserAccess なので、この 3 つは**もともと直接持っている**（境界にこれらの Deny は無い）。
+
+### M-10（MEDIUM）有料プランの承認とプランの引き上げを、Daily が誰でも・いつでもできる
+
+- `deploy-site.sh:22` の `yes` の入力は手順上の確認にすぎない。Daily は CLI で `ApprovePaidSubscription` やプランの変更（Business・Premium への引き上げを含む）を直接呼べる。サービスロールも `pricingplanmanager:*` を持つ（:21）。
+- 同じく `budgets:*`（Daily とサービスロールの両方）で、アカウントの予算（`account-baseline`）とサイトの予算を消したり書き換えたりできる。課金の警報を、課金を起こした本人が外せる。
+- 直し方:
+  - (a) `daily-permission-boundary.json` で `ApprovePaidSubscription` とプランの変更の操作を Deny し、承認は BreakGlass で行う（使うたびに通知が鳴る）。2 人で確認する運用になる。
+  - (b) または、少なくとも EventBridge で `pricingplanmanager` の書き込み（管理イベント）と `budgets:DeleteBudget / UpdateBudget` を通知する。
+  - (c) サービスロールの `pricingplanmanager:*` は、作成・参照・削除・タグの操作だけに絞る。正確なアクション名は B-2 で確認する（plan :379 の推奨を実際に入れる）。`budgets:*` も `afro-cms-site-*` の予算だけに絞る。
+
+### kvs-put.sh の auto（問題なし）
+
+- [FACT] auto は ARN を決めるだけ（`kvs-put.sh:9-16`）。そのあとで、ホストの検査（:22-26）と DOMAIN を頭に付けたキー（:27）が、前と同じように必ず実行される。
+- env の SITE_ID・SHARD・PRICING_MODE が誤っていて別サイトの KVS に書き込んでも、キーは自分の DOMAIN で始まる。別サイトの Distribution にはそのホストの要求が来ないので、書いたキーは使われない（M-9 と同じ考え方）。生の ARN を渡す場合と危険は変わらない。
+
+### 共有 WAF（LOW＋確認事項）
+
+- [FACT] サイトのスタックは ARN を参照するだけ（`cms-site.yaml:166`）で、ACL を変える手段を持たない。ACL を変えられるのは `afro-cms-waf-shared` スタックだけで、そこを変えると全 payg サイトに一度に効く（設計どおり）。変えるときは TASK に記録する。
+- Count の期間中は、どのサイトにもレート制限が効かない。フラッドが来れば、そのまま従量課金になる。予算の通知は上限ではない。
+  - 条件: Count は 7 日以内とし、終了日を TASK に書く。既定は Block のまま（`cms-waf-shared.yaml:24`）にする。
+- L-10: サービスロールの `wafv2:*` は Resource が `*`。`arn:aws:wafv2:us-east-1:ACCOUNT_ID:global/*/afro-cms-*` に絞る。
+- [UNKNOWN] 1 つの ACL を複数の Distribution で共有したとき、レートを全サイト合算で数えるかは分かっていない。合算なら、同じ IP（会社の NAT・巡回の確認）が別サイトで誤ってブロックされる。B-2 で確認する。合算の場合は、集計キーを IP と Host の組み合わせにする。
+
+### Free/Pro の CSP（LOW。残存リスクとして記録）
+
+- [FACT] `cms-site.yaml:190` は `Managed-SecurityHeadersPolicy` を使う。公式によれば、この管理ポリシーは HSTS（1 年）・nosniff・X-Frame-Options SAMEORIGIN・Referrer-Policy strict-origin-when-cross-origin を付ける。ID が正しいかは S-5 で応答ヘッダを見て確かめる。
+- 欠けるのは CSP（L-3 の `object-src 'none'; base-uri 'self'`）。`frame-ancestors` は X-Frame-Options で代わりになる。
+- plan :185 の「任意の Content-Type を書ける → CSP 既定（L-3）で緩和」は payg にしか当てはまらない。§8.1 に「Free/Pro では緩和なし」と書き足す。
+- plan :306 は「Function でヘッダを足す」としているが、今の関数は viewer-request の関数で、応答のヘッダは足せない。足すなら viewer-response の関数が要る。
+
+### plan-usage-check.sh（問題なし）
+
+- [FACT] 資格情報は扱わない（SSO のプロファイルを使う）。出力と SNS に出すのは、サイト ID・モード・割合だけ。データ点が無いときは `None` を 0 として扱う。
+
+### LOW
+
+- L-11: `deploy-site.sh` は、どの `cloudformation deploy` にも `--role-arn`（`afro-cfn-sites`）を付けていない（:36・:44・:54）。Daily で実行すると PublishRole の作成に失敗する（開かない側に倒れる）。また予算のスタック（:54）だけは変更セットで止まらず、そのまま実行される。
