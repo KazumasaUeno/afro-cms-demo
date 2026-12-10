@@ -3,14 +3,14 @@ doc_id: DOC-DB-SYSTEM
 doc_type: db-design
 title: アフロCMS DB 設計書（Firestore）・テーブル定義
 features: [SYSTEM]
-version: 0.1.0
+version: 0.2.0
 status: draft
 owner: data-backend-architect
 approver: null
 created: 2026-12-09
-updated: 2026-12-09
+updated: 2026-12-10
 related: [DOC-PERM-SYSTEM, DOC-ARCH-SYSTEM, DOC-FEAT-SYSTEM]
-code: [firestore.rules, firestore.indexes.json, firebase.json, src/live/**, functions/src/**]
+code: [firestore.rules, firestore.indexes.json, firebase.json, storage.rules, src/live/**, functions/src/**]
 tests: [tests/rules/**, tests/functions/**, tests/unit/**]
 prs: []
 superseded_by: null
@@ -20,8 +20,8 @@ superseded_by: null
 | 項目 | 値 |
 |---|---|
 | 管理担当 | data-backend-architect |
-| 最終更新 | 2026-12-09 |
-| 基準コミット | `origin/main` 2093672（2026-12-09） |
+| 最終更新 | 2026-12-10 |
+| 基準コミット | `origin/main` 88ae9d1 を含む 09742db（2026-12-10）。段階 5〜8（品質・制作の完了・CMS・診断）を反映 |
 | 対象 | live モード（Firebase）。demo モード（ブラウザの localStorage）は対象外 |
 
 > **このファイルの役割**: いまのコードが Firestore に**何を・どこに・誰が書くか**の現状調査。仕様の確定ではない（`[FACT:code]` は「いまこう動く」まで）。
@@ -38,9 +38,10 @@ superseded_by: null
 | 保存先 | 使い方 | 根拠 |
 |---|---|---|
 | Cloud Firestore（既定のデータベース） | すべての業務データ | Rules と Index の設定 [FACT:code firebase.json:2] |
-| Firebase Authentication | ログイン（メールとパスワード）。役割は持たせない（下の 0.3） | [FACT:code functions/src/index.ts:165] |
-| Cloud Storage | **使っていない**。`storage.rules` は無く、`firebase.json` に storage の設定も無い。`firebase/storage`・`firebase-admin/storage` の import も 0 件（`src/services/storage.ts` は demo の localStorage） | [FACT:code firebase.json:1] [FACT:code src/services/storage.ts:8] |
-| ブラウザの sessionStorage | ログイン状態だけ（タブを閉じると消える） | [FACT:code src/live/firebase.ts:31] |
+| Firebase Authentication | ログイン（メールとパスワード）。役割は持たせない（下の 0.3） | [FACT:code functions/src/index.ts:170] |
+| Cloud Storage（既定のバケット） | **段階 7（CMS）から使う**。画像のアップロードと変換後の画像、公開の dry-run の出力、公開ページの型（レイアウト）。Rules は `storage.rules`（DOC-PERM-SYSTEM §3.1）。`src/services/storage.ts` は demo の localStorage で無関係 | [FACT:code firebase.json:6] [FACT:code functions/src/cms/bucket.ts:7] [FACT:code src/live/firebase.ts:43] |
+| 外部（AWS S3・CloudFront） | CMS の公開先（案件ごとに `publishTargets` で設定。既定は dry-run で外へ出さない） | [FACT:code functions/src/cms/callables.ts:291] |
+| ブラウザの sessionStorage | ログイン状態だけ（タブを閉じると消える） | [FACT:code src/live/firebase.ts:32] |
 
 ### 0.2 書く経路は 2 種類
 
@@ -72,7 +73,17 @@ erDiagram
   projects ||--o| design_requirements : "design/requirements"
   projects ||--o| design_internal : "design/internal"
   projects ||--o{ designVersions : "designVersions/r{N}（不変）"
-  projects ||--o{ aiDrafts : "aiDrafts/{requirements|sitemap|design}"
+  projects ||--o{ aiDrafts : "aiDrafts/{requirements|sitemap|design|diagnosis}"
+  projects ||--o| quality_current : "quality/current"
+  projects ||--o{ cmsPages : "cmsPages/{pageId}（子 body・versions）"
+  projects ||--o{ cmsAssets : "cmsAssets/{assetId}"
+  projects ||--o{ cmsEvents : "cmsEvents/{eventId}（追記のみ）"
+  projects ||--o{ cmsSlugs : "cmsSlugs/{type:slug}"
+  projects ||--o{ publishJobs : "publishJobs/{jobId}"
+  projects ||--o{ diagnoses : "diagnoses/d{回}-{n}"
+  projects ||--o{ reports : "reports/{diagnosisId}（お客様向けの写し）"
+  projects ||--o{ followUps : "followUps/{id}"
+  projects ||--o| publishTargets : "publishTargets/{pid}（トップレベル・同じ ID）"
   presentRuns ||--o{ presentParts : "Before の HTML"
   presentRuns ||--o{ presentVariants : "3 案"
   presentRuns ||--o{ presentBlobs : "スクリーンショット等の塊"
@@ -112,9 +123,23 @@ erDiagram
 | `aiPurgeState/cursor` | AI 生出力の期限削除の走査位置 | FEAT-007・008 | サーバーだけ | 固定 |
 | `presentRuns/{runId}` と子 4 種 | ライブ営業プレゼンの 1 回分 | FEAT-004 | サーバーだけ | 画面が決める requestId 由来 [INFERENCE] |
 | `presentUsage/{yyyymm}` | ライブ営業プレゼンの月次の回数・費用 | FEAT-004 | サーバーだけ | 日本時間の年月 |
+| `projects/{pid}/quality/current` | 品質チェックの項目ごとの確認 | FEAT-011 | サーバーだけ | 固定 `current` |
+| `projects/{pid}/cmsPages/{pageId}` と子 `body/{draft\|published}`・`versions/{6 桁}` | CMS のページ・お知らせ（メタ・本文・履歴 50 版） | FEAT-013 | サーバーだけ | `pg` ＋ハッシュ（requestId 由来）など |
+| `projects/{pid}/cmsAssets/{assetId}` | CMS の画像（Storage の画像の台帳） | FEAT-013 | サーバーだけ | ランダム 24 桁 |
+| `projects/{pid}/cmsEvents/{eventId}` | CMS の操作の証跡（追記のみ） | FEAT-013 | サーバーだけ（create） | `{pageId}-{v\|p\|e}{世代}-{action}` |
+| `projects/{pid}/cmsSlugs/{type:slug}` | スラッグの重複防止 | FEAT-013 | サーバーだけ | `page:xxx`・`news:xxx` |
+| `projects/{pid}/publishJobs/{jobId}` | 公開の配信待ち（outbox） | FEAT-013 | サーバーだけ | `{pageId}-p{publishSeq}` 系・`verify-{ms}` |
+| `publishTargets/{pid}` | 案件の公開先（dry-run／AWS）・レイアウト | FEAT-013 | サーバーだけ | 案件 ID |
+| `system/cmsTick` | 全件再配信の最終時刻 | FEAT-013 | サーバーだけ | 固定 |
+| `projects/{pid}/diagnoses/{did}` | 診断の結果（費用・モデルを含む。社内） | FEAT-014 | サーバーだけ | `d{回}-{n}` |
+| `projects/{pid}/reports/{did}` | お客様に公開した診断の写し | FEAT-014 | サーバーだけ | 診断と同じ ID |
+| `projects/{pid}/followUps/{id}` | 診断の所見から作るフォローアップの下書き | FEAT-014 | サーバーだけ | `{did}-{ハッシュ 12 桁}` |
+| `aiDiagnosisUsage/{yyyymm}` | 診断 AI の月の回数・費用 | FEAT-014 | サーバーだけ | 日本時間の年月 |
 
-- `aiPurgeState` は Rules に match が無い＝クライアントは読み書きできない [FACT:code functions/src/ai/purge.ts:106]
-- 削除: Rules はすべてのコレクションで `delete` を許していない（`accounts`・`invites`・`projects`・各子コレクション）[FACT:code firestore.rules:161] [FACT:code firestore.rules:471]。削除はサーバー（ライブ営業プレゼン）と Console の運用だけ（§5）
+- 段階 5〜8 の文書は**すべてサーバー（callable・worker）だけが書く**。クライアントは admin も書けない [FACT:code firestore.rules:562] [FACT:code firestore.rules:1116]
+
+- `aiPurgeState` は Rules に match が無い＝クライアントは読み書きできない [FACT:code functions/src/ai/purge.ts:107]
+- 削除: Rules はすべてのコレクションで `delete` を許していない（`accounts`・`invites`・`projects`・各子コレクション）[FACT:code firestore.rules:161] [FACT:code firestore.rules:478]。削除はサーバー（ライブ営業プレゼン）と Console の運用だけ（§5）
 
 ---
 
@@ -125,17 +150,17 @@ erDiagram
 | 対象 | Source of Truth | 複製先 | 複製の分類 | 同期方法 |
 |---|---|---|---|---|
 | 役割・有効／無効 | `accounts/{uid}` | 画面のセッション（`LiveAccount`） | 表示用キャッシュ | `onSnapshot` で購読 [FACT:code src/live/auth.tsx:107] |
-| 承認者の名前・メール | `accounts/{uid}.name`・トークンのメール | `approvals.actorName`・`actorEmail` | **証跡の写し（意図した複製）**。後で名前が変わっても記録は変えない | 書き込み時に Rules が一致を検査 [FACT:code firestore.rules:564] |
-| 承認時の回答・要件定義書 | `requirements/current` | `approvals.answers`・`proposal` | 証跡の写し | 同じ書き込みで等式を検査 [FACT:code firestore.rules:584] |
-| 相談の最後の 1 件 | `messages` | `projects.consult` | 一覧表示用の要約 | 同じトランザクションで両方を書く（片方だけは Rules が拒否）[FACT:code firestore.rules:435] [FACT:code firestore.rules:450] |
+| 承認者の名前・メール | `accounts/{uid}.name`・トークンのメール | `approvals.actorName`・`actorEmail` | **証跡の写し（意図した複製）**。後で名前が変わっても記録は変えない | 書き込み時に Rules が一致を検査 [FACT:code firestore.rules:637] |
+| 承認時の回答・要件定義書 | `requirements/current` | `approvals.answers`・`proposal` | 証跡の写し | 同じ書き込みで等式を検査 [FACT:code firestore.rules:657] |
+| 相談の最後の 1 件 | `messages` | `projects.consult` | 一覧表示用の要約 | 同じトランザクションで両方を書く（片方だけは Rules が拒否）[FACT:code firestore.rules:442] [FACT:code firestore.rules:457] |
 | スケジュールの状態 | `projects.schedule`（要約が状態の正） | — | — | [FACT:code src/live/schedule.ts:18] |
 | サイトマップの状態 | `projects.sitemap` | — | — | [FACT:code src/live/sitemap.ts:14] |
 | デザインの状態 | `projects.design` | — | — | [FACT:code src/live/design.ts:20] |
-| お客様に出した版の中身 | `sitemapVersions/r{N}`・`designVersions/r{N}`（不変） | 要約の `contentHash` | 照合用ハッシュ | 承認時に一致を検査 [FACT:code firestore.rules:857] |
-| 案件の段階・進捗率・次の作業 | **保存しない**（要約の状態から画面で導く） | — | 派生値 | `toProject` [FACT:code src/live/model.ts:166] |
-| 公開予定日（一覧） | `projects.schedule.releaseDate`（依頼済み）→ 無ければ `projects.launchDate` | — | 派生値 | [FACT:code src/live/model.ts:173] |
+| お客様に出した版の中身 | `sitemapVersions/r{N}`・`designVersions/r{N}`（不変） | 要約の `contentHash` | 照合用ハッシュ | 承認時に一致を検査 [FACT:code firestore.rules:930] |
+| 案件の段階・進捗率・次の作業 | **保存しない**（要約の状態から画面で導く） | — | 派生値 | `toProject` [FACT:code src/live/model.ts:176] |
+| 公開予定日（一覧） | `projects.schedule.releaseDate`（依頼済み）→ 無ければ `projects.launchDate` | — | 派生値 | [FACT:code src/live/model.ts:186] |
 
-**段階と進捗率の導き方**（保存しない。[FACT:code src/live/model.ts:121] 〜 [FACT:code src/live/model.ts:172]）:
+**段階と進捗率の導き方**（保存しない。[FACT:code src/live/model.ts:131] 〜 [FACT:code src/live/model.ts:185]）:
 
 | 条件（上から順に判定） | 段階 | 進捗率 |
 |---|---|---|
@@ -150,11 +175,11 @@ erDiagram
 |---|---|---|
 | 版番号 | 文書に `schemaVersion: 1` を持たせる（Rules が値を検査） | [FACT:code firestore.rules:208] |
 | 更新の印 | クライアントの更新は `updatedAt == サーバー時刻` かつ `updatedBy == 自分` を必須 | `stamped()` [FACT:code firestore.rules:43] |
-| 日時 | Firestore の Timestamp（サーバー時刻）。予定日・WBS は `YYYY-MM-DD` の文字列（2000〜2099 年） | [FACT:code firestore.rules:637] |
-| 承認記録の ID | `{kind}-r{rev}-{action}`（例 `requirements-r1-approve`）。ID が冪等キーで、同じ ID の 2 回目は拒否（create だけ許可） | [FACT:code firestore.rules:49] [FACT:code firestore.rules:499] |
-| 追記のみ | `approvals`・`messages` は admin を含めて更新・削除できない | [FACT:code firestore.rules:499] [FACT:code firestore.rules:559] |
+| 日時 | Firestore の Timestamp（サーバー時刻）。予定日・WBS は `YYYY-MM-DD` の文字列（2000〜2099 年） | [FACT:code firestore.rules:710] |
+| 承認記録の ID | `{kind}-r{rev}-{action}`（例 `requirements-r1-approve`）。ID が冪等キーで、同じ ID の 2 回目は拒否（create だけ許可） | [FACT:code firestore.rules:49] [FACT:code firestore.rules:506] |
+| 追記のみ | `approvals`・`messages` は admin を含めて更新・削除できない | [FACT:code firestore.rules:506] [FACT:code firestore.rules:632] |
 | 版文書は不変 | `sitemapVersions`・`designVersions` はサーバーが `create` するだけ | [FACT:code functions/src/sitemap/submit.ts:86] [FACT:code functions/src/design/submit.ts:129] |
-| 楽観ロック | `schedule`・`sitemap/internal`・`design/requirements` は `editSeq` を保存ごとに +1。基にした値と違えば失敗 | [FACT:code firestore.rules:737] [FACT:code functions/src/sitemap/edits.ts:99] |
+| 楽観ロック | `schedule`・`sitemap/internal`・`design/requirements` は `editSeq` を保存ごとに +1。基にした値と違えば失敗 | [FACT:code firestore.rules:810] [FACT:code functions/src/sitemap/edits.ts:99] |
 | 案件の分離キー | 案件の下の文書は親の `memberUids`（開発者）・`accounts.projectId`（お客様）で読める範囲が決まる | [FACT:code firestore.rules:32] [FACT:code firestore.rules:35] |
 | 入力の上限 | 回答の文字数・選択肢は `src/` の定数から Rules を生成（手で編集しない区間） | [FACT:code firestore.rules:69] |
 
@@ -174,10 +199,16 @@ erDiagram
 | 招待中の一覧（admin） | `invites` | `role ==` かつ `status == 'invited'` | なし | 500 | [FACT:code src/live/repositories.tsx:1528] |
 | 最近のライブ提案 | `presentRuns` | `by == 自分` | `createdAt` 降順 | 5 | [FACT:code src/features/present/live/presentApi.ts:118] |
 | 期限切れのライブ提案（掃除） | `presentRuns` | `expireAt < 今` | — | 20 | [FACT:code functions/src/present/request.ts:97] |
-| AI 生出力の期限削除 | `collectionGroup('aiDrafts')` | — | `generatedAt` 昇順 | ページ単位 | [FACT:code functions/src/ai/purge.ts:186] |
+| AI 生出力の期限削除 | `collectionGroup('aiDrafts')` | — | `generatedAt` 昇順 | ページ単位 | [FACT:code functions/src/ai/purge.ts:187] |
+| CMS のページ一覧 | `projects/{pid}/cmsPages`（承認待ちだけのときは `status == 'review'`） | — | — | 200 | [FACT:code src/live/pages/LiveCms/useCmsData.ts:118] |
+| CMS の画像 | `projects/{pid}/cmsAssets` | — | — | 300 | [FACT:code src/live/pages/LiveCms/useCmsData.ts:120] |
+| CMS の履歴・操作記録 | `…/versions`・`…/cmsEvents` | — | `seq`／`at` 降順 | 30／8 | [FACT:code src/live/pages/LiveCms/useCmsData.ts:134] [FACT:code src/live/pages/LiveCms/useCmsData.ts:213] |
+| 診断・レポート | `…/diagnoses`・`…/reports` | — | `at`／`sharedAt` 降順 | 30 | [FACT:code src/live/diagnosis.ts:83] [FACT:code src/live/diagnosis.ts:88] |
+| 予約の到来・再送・lease 切れ（`cmsTick`） | `collectionGroup('cmsPages')`・`collectionGroup('publishJobs')` | `status == 'scheduled'`＋`scheduledAt <=`／`state == 'queued'`＋`nextAttemptAt <=`／`state == 'running'`＋`leaseUntil <` | 時刻昇順 | 100／50／50 | [FACT:code functions/src/cms/callables.ts:443] 〜 [FACT:code functions/src/cms/callables.ts:445] |
+| 画像を使っているページ（削除前） | `cmsPages` | `assetIds array-contains` | — | 1 | [FACT:code functions/src/cms/callables.ts:252] |
 | 案件のお客様の名前（AI 送信前のマスク用） | `accounts` | `projectId ==` かつ `role == 'client'` | — | 定数 | [FACT:code functions/src/ai/knownNames.ts:56] |
 
-**必ず付ける条件**: 開発者が `projects` を一覧するときは `memberUids array-contains 自分` が必須（Rules はフィルタではないので、付けないと一覧全体が拒否される）[FACT:code firestore.rules:464]。開発者が `accounts` を一覧するときは `role == 'client'` と `projectId ==` の両方が必須 [FACT:code firestore.rules:146]。
+**必ず付ける条件**: 開発者が `projects` を一覧するときは `memberUids array-contains 自分` が必須（Rules はフィルタではないので、付けないと一覧全体が拒否される）[FACT:code firestore.rules:471]。開発者が `accounts` を一覧するときは `role == 'client'` と `projectId ==` の両方が必須 [FACT:code firestore.rules:146]。
 
 - 一覧の上限 500 件を超えた古い案件は画面に出ない（ページ送りは無い）[FACT:code src/live/repositories.tsx:102]
 
@@ -194,8 +225,12 @@ erDiagram
 | `accounts`: `role` 昇順 ＋ `activatedAt` 降順 | `where('role')` ＋ `orderBy('activatedAt')` | **使っている箇所が見つからない**（ユーザー一覧は `orderBy` なし）[INFERENCE] |
 | `invites`: `status` 昇順 ＋ `createdAt` 降順 | `where('status')` ＋ `orderBy('createdAt')` | **使っている箇所が見つからない**（招待一覧は等号 2 つだけ）[INFERENCE] |
 | `presentRuns`: `by` 昇順 ＋ `createdAt` 降順 | 最近のライブ提案 | 使っている [FACT:code functions/src/present/request.ts:102] |
-| fieldOverride `approvals.at`（collection group 降順を含む） | 管理者の横断一覧 `collectionGroup('approvals')` | Rules には横断一覧の許可がある [FACT:code firestore.rules:998] が、**src にそのクエリは見つからない** [INFERENCE] |
-| fieldOverride `aiDrafts.generatedAt`（collection group 昇順） | AI 生出力の期限削除 | 使っている [FACT:code functions/src/ai/purge.ts:186] |
+| fieldOverride `approvals.at`（collection group 降順を含む） | 管理者の横断一覧 `collectionGroup('approvals')` | Rules には横断一覧の許可がある [FACT:code firestore.rules:1071] が、**src にそのクエリは見つからない** [INFERENCE] |
+| fieldOverride `aiDrafts.generatedAt`（collection group 昇順） | AI 生出力の期限削除（診断も対象） | 使っている [FACT:code functions/src/ai/purge.ts:187] |
+| `cmsPages`（CG）: `status`＋`scheduledAt` | 予約の到来 | 使っている [FACT:code functions/src/cms/callables.ts:443] |
+| `publishJobs`（CG）: `state`＋`nextAttemptAt`、`state`＋`leaseUntil` | 再送・lease 切れ | 使っている [FACT:code functions/src/cms/callables.ts:444] [FACT:code functions/src/cms/callables.ts:445] |
+| `cmsPages`（COLLECTION）: `status`＋`scheduledAt`、`type`＋`status`／`cmsEvents`: `pageId`＋`at` 降順 | — | **使っている箇所が見つからない**（クエリは等号 1 つか collectionGroup だけ）[INFERENCE] [OPEN Q-563] |
+| fieldOverride `cmsPages.hasPublished`（CG 昇順を含む） | 全件再配信 | 使っている [FACT:code functions/src/cms/callables.ts:470] |
 
 - 使われていない Index の扱いは未決 [OPEN Q-151]
 - TTL ポリシー（`expireAt`）は `firestore.indexes.json` ではなく Console / gcloud で設定する。対象は `presentRuns`・`presentParts`・`presentVariants`・`presentBlobs`・`presentReservations` の 5 つ [FACT:code functions/src/ai/shared/presentContract.ts:106]。本番で ACTIVE かは未確認（gcloud で確かめる必要がある）
@@ -206,14 +241,14 @@ erDiagram
 
 | 項目 | このアプリの決まり |
 |---|---|
-| エンドポイント命名 | Firebase の callable（動詞＋名詞。例 `submitSitemap`・`transitionDesign`）。リージョンは `asia-northeast1` [FACT:code functions/src/index.ts:39] |
+| エンドポイント命名 | Firebase の callable（動詞＋名詞。例 `submitSitemap`・`transitionDesign`）。リージョンは `asia-northeast1` [FACT:code functions/src/index.ts:44] |
 | 認証・認可の位置 | クライアントの直接書き込みは Rules、callable は関数の中（`resolveCaller` が Rules の `roleOf` と同じ判定）[FACT:code functions/src/ai/authz.ts:25]。一覧は `permissions.md` §4 |
 | エラー形式 | `HttpsError`（`permission-denied`・`failed-precondition`・`aborted` など）。文言は固定で入力値を入れない [FACT:code functions/src/ai/authz.ts:8] |
 | Pagination | なし（上限件数で打ち切り。§2） |
 | Idempotency | 承認記録の文書 ID を冪等キーにする（同じ ID の 2 回目は拒否、サーバーは同じ内容なら `duplicate: true` で成功を返す）[FACT:code functions/src/design/transition.ts:13] |
-| Rate Limit | AI は `aiUsage` の日・月・利用者ごとのカウンタ [FACT:code functions/src/ai/quota.ts:4]。相談は 2 秒に 1 件まで [FACT:code firestore.rules:444] |
-| 同時実行の上限 | 関数のインスタンスは最大 2（既定）[FACT:code functions/src/index.ts:57] |
-| バージョニング | 文書の `schemaVersion`、要件定義書の提案は `version` を持たない＝v1・2・3 を Rules が分けて検査 [FACT:code firestore.rules:993] |
+| Rate Limit | AI は `aiUsage` の日・月・利用者ごとのカウンタ [FACT:code functions/src/ai/quota.ts:4]。相談は 2 秒に 1 件まで [FACT:code firestore.rules:451] |
+| 同時実行の上限 | 関数のインスタンスは最大 2（既定）[FACT:code functions/src/index.ts:62] |
+| バージョニング | 文書の `schemaVersion`、要件定義書の提案は `version` を持たない＝v1・2・3 を Rules が分けて検査 [FACT:code firestore.rules:1066] |
 
 詳しい入出力は API 仕様書（`docs/system/api.md`）を正とする。
 
@@ -225,19 +260,25 @@ erDiagram
 |---|---|---|---|
 | AI 下書き（要件定義書・サイトマップ・デザイン文言） | callable が Cloud Tasks に積み、worker が書く | worker は 1 回だけ（`maxAttempts: 1`）[FACT:code functions/src/ai/index.ts:87] | `aiDrafts.state = 'failed'`・`lastError` を残す [FACT:code functions/src/ai/task.ts:237] |
 | ライブ営業プレゼン | callable ＋ `presentRunTask`（Cloud Tasks） | — | — |
-| 招待の取り消しで Auth アカウントを消す | `invites` の更新トリガー `onInviteRevoked` | 再試行あり（`retry: true`）[FACT:code functions/src/index.ts:216] | ログに残る |
+| 招待の取り消しで Auth アカウントを消す | `invites` の更新トリガー `onInviteRevoked` | 再試行あり（`retry: true`）[FACT:code functions/src/index.ts:221] | ログに残る |
+| 診断 | `requestDiagnosis` が Cloud Tasks に積み、`diagnoseSiteTask` が書く | 1 回だけ [FACT:code functions/src/diagnosis/index.ts:54] | `aiDrafts/diagnosis.state = 'failed'`・`lastError`。取得失敗は返金 |
+| CMS の公開 | `transitionCmsPage` が `publishJobs` を作り `deliverCmsPublishTask` へ。15 分ごとの `cmsTick` が予約・再送・lease 切れを拾う | task は 1 回。job の `attempts` と `nextAttemptAt` で再送 | job `state = 'failed'` → `retryPublish` で人が再開 |
 | AI 生出力の期限削除 | スケジュール（毎日 03:30 JST）`purgeAiDraftOutputs` | Scheduler の再試行 1 回 [FACT:code functions/src/ai/index.ts:206] | ERROR ログ |
 
 ### 5.2 保持と削除（いまの動き）
 
 | データ | 消えるか | 仕組み | 根拠 |
 |---|---|---|---|
-| `aiDrafts/sitemap`・`aiDrafts/design` の `generated`・`generatedAt` | `generatedAt` から N 日で**その 2 項目だけ**消す（文書は残し `purgedAt` を足す） | `purgeAiDraftOutputs`。N は環境変数 `AI_SITEMAP_RETENTION_DAYS`・`AI_DESIGN_RETENTION_DAYS`（1〜400。**コードに既定値なし**。未設定ならその対象は消さず ERROR）[OPEN Q-160] | [FACT:code functions/src/ai/purge.ts:3] [FACT:code functions/src/ai/purge.ts:21] [FACT:code functions/src/ai/purge.ts:59] |
+| `aiDrafts/sitemap`・`aiDrafts/design`・`aiDrafts/diagnosis` の `generated`・`generatedAt` | `generatedAt` から N 日で**その 2 項目だけ**消す（文書は残し `purgedAt` を足す） | `purgeAiDraftOutputs`。N は環境変数 `AI_SITEMAP_RETENTION_DAYS`・`AI_DESIGN_RETENTION_DAYS`・`AI_DIAGNOSIS_RETENTION_DAYS`（1〜400。**コードに既定値なし**。未設定ならその対象は消さず ERROR）[OPEN Q-160] | [FACT:code functions/src/ai/purge.ts:3] [FACT:code functions/src/ai/purge.ts:21] [FACT:code functions/src/ai/purge.ts:60] |
 | `aiDrafts/requirements` | **消さない**（削除ジョブの対象外。`generatedAt` も書かない） | — | [FACT:code functions/src/ai/purge.ts:16] [FACT:code functions/src/ai/task.ts:211] [OPEN Q-156] |
 | `presentRuns` と子 4 種 | 期限（`expireAt` = 作成から `PRESENT_RUN_TTL_HOURS` 時間。1〜72）で消える。開始時の掃除と TTL ポリシー、作った管理者の削除操作の 3 つ | 掃除 [FACT:code functions/src/present/request.ts:97]・削除 callable（子ごと `recursiveDelete`）[FACT:code functions/src/present/delete.ts:21]・期限 [FACT:code functions/src/present/request.ts:182] |
 | `presentUsage`・`aiUsage` | 消さない | — | 削除の処理が見つからない（grep）[INFERENCE] |
-| `accounts`・`invites`・`projects` と子・`approvals`・`messages` | **アプリからは消せない**（Rules がすべて `delete: if false`）。無効化（`status: 'disabled'`）・取り消し（`revoked`）・アーカイブ（`archived: true`）で止める | Console の運用手順だけ | [FACT:code firestore.rules:161] [FACT:code firestore.rules:203] [FACT:code firestore.rules:471] |
-| Auth アカウント | 招待の取り消し時、関数が作ったもので未受け取りなら消す | `onInviteRevoked` | [FACT:code functions/src/index.ts:216] |
+| `accounts`・`invites`・`projects` と子・`approvals`・`messages` | **アプリからは消せない**（Rules がすべて `delete: if false`）。無効化（`status: 'disabled'`）・取り消し（`revoked`）・アーカイブ（`archived: true`）で止める | Console の運用手順だけ | [FACT:code firestore.rules:161] [FACT:code firestore.rules:203] [FACT:code firestore.rules:478] |
+| CMS の版（`versions`） | 1 ページ 50 版を超えたら最古を消す | 保存の TX | [FACT:code functions/src/cms/common.ts:53] |
+| CMS のページ・画像 | 下書き（未公開・トップ以外）の削除操作、参照の無い画像の削除操作で消える。`cmsEvents` は消さない | `transitionCmsPage delete`・`deleteCmsAsset` | [FACT:code functions/src/cms/callables.ts:103] [FACT:code functions/src/cms/callables.ts:255] |
+| `publishJobs`・`cmsEvents`・`diagnoses`・`reports`・`followUps`・`aiDiagnosisUsage` | **消さない**（設計メモの「job は 90 日で削除」は実装されていない。grep で 0 件）[OPEN Q-564] | — | [INFERENCE] |
+| Storage `cms-uploads/`・`cms-dryrun/` | 変換後に原本を消す。残った原本と dry-run の出力は GCS のライフサイクル規則（1 日・30 日）で消す運用 | `finalizeCmsAsset`・Runbook | [FACT:code functions/src/cms/callables.ts:231]。規則の登録は `docs/operations/RUNBOOK_CMS.md`（「cms-dryrun/ は 30 日」の行。本番の登録状態は未確認） |
+| Auth アカウント | 招待の取り消し時、関数が作ったもので未受け取りなら消す | `onInviteRevoked` | [FACT:code functions/src/index.ts:221] |
 
 - 保存期間の方針は `docs/design/DATA_RETENTION_DRAFT.md` が**たたき台（未決定・法務確認待ち）**のまま [OPEN Q-150]
 - アカウントを Console で消しても、案件の `memberUids`・証跡の `actorUid` に uid が残る [INFERENCE]（`memberUids` を自動で掃除する処理は見つからない）
@@ -246,7 +287,8 @@ erDiagram
 
 | 日付 | 変更内容 | 学んだこと |
 |---|---|---|
-| — | 現状調査では移行の記録を確認していない | 要件定義書の提案は v1・v2・v3 の 3 つの形を**バックフィルせずに**そのまま受け付ける方式 [FACT:code firestore.rules:991]。形を変えるときは同じ方式を使える [INFERENCE] |
+| 2026-12-10 | 段階 5〜8 で案件に `build`・`quality`・`operation` を足した | 任意のキー（無い＝未着手）として足し、既存の案件は書き換えていない。段階は保存せず要約から導く [FACT:code functions/src/shared/stage58/stage.ts:43] |
+| — | 現状調査では移行の記録を確認していない | 要件定義書の提案は v1・v2・v3 の 3 つの形を**バックフィルせずに**そのまま受け付ける方式 [FACT:code firestore.rules:1064]。形を変えるときは同じ方式を使える [INFERENCE] |
 
 ## 7. 実測値
 
@@ -290,7 +332,7 @@ erDiagram
 
 ### invites/{email}
 
-根拠: [FACT:code firestore.rules:165] 〜 [FACT:code firestore.rules:202]・`provisionedUid` [FACT:code functions/src/index.ts:154]
+根拠: [FACT:code firestore.rules:165] 〜 [FACT:code firestore.rules:202]・`provisionedUid` [FACT:code functions/src/index.ts:159]
 
 | テーブル | 列 | 型 | NULL | 既定 | 制約 | インデックス | 説明 |
 |---|---|---|---|---|---|---|---|
@@ -313,7 +355,7 @@ erDiagram
 
 ### siteKeys/{key}
 
-根拠: [FACT:code firestore.rules:1044] 〜 [FACT:code firestore.rules:1054]
+根拠: [FACT:code firestore.rules:1132] 〜 [FACT:code firestore.rules:1142]
 
 | テーブル | 列 | 型 | NULL | 既定 | 制約 | インデックス | 説明 |
 |---|---|---|---|---|---|---|---|
@@ -323,7 +365,7 @@ erDiagram
 
 ### projects/{pid}
 
-根拠: キー一覧 [FACT:code firestore.rules:209] [FACT:code firestore.rules:216]・作成のコード [FACT:code src/live/repositories.tsx:1238]・読み取りの型 [FACT:code src/live/model.ts:39]
+根拠: キー一覧 [FACT:code firestore.rules:209] [FACT:code firestore.rules:216]・作成のコード [FACT:code src/live/repositories.tsx:1238]・読み取りの型 [FACT:code src/live/model.ts:42]
 
 | テーブル | 列 | 型 | NULL | 既定 | 制約 | インデックス | 説明 |
 |---|---|---|---|---|---|---|---|
@@ -355,7 +397,7 @@ erDiagram
 | projects | updatedAt | timestamp | NO | サーバー時刻 | stamped（相談の送信では変えない） | 複合（2 つ） | 一覧の並び |
 | projects | updatedBy | string | NO | | stamped | | |
 
-**要約マップ（projects の中）** — 根拠: スケジュール [FACT:code src/live/schedule.ts:19]・サイトマップ [FACT:code src/live/sitemap.ts:15]・デザイン [FACT:code src/live/design.ts:21]・相談 [FACT:code firestore.rules:433]
+**要約マップ（projects の中）** — 根拠: スケジュール [FACT:code src/live/schedule.ts:19]・サイトマップ [FACT:code src/live/sitemap.ts:15]・デザイン [FACT:code src/live/design.ts:21]・相談 [FACT:code firestore.rules:440]
 
 | テーブル | 列 | 型 | NULL | 既定 | 制約 | インデックス | 説明 |
 |---|---|---|---|---|---|---|---|
@@ -392,10 +434,23 @@ erDiagram
 | projects | design.approvalId | string | YES | | | | |
 | projects | design.approvedVia | string | YES | | `proxy` | | |
 | projects | design.selected | string | YES | | 採用された案の ID | | |
+| projects | build.status | string | YES | （キー無し＝未宣言） | `declared`/`requested`/`approved`。サーバーだけ | | 制作の完了 |
+| projects | build.stagingUrl | string | YES | | https・2,048 字以内 | | 確認用 URL |
+| projects | build.revision・urlSeq | int | YES | | 依頼・承認後の URL 変更ごとに +1 | | |
+| projects | build.declaredAt/By・requestedAt・approvedRevision・approvedAt・approvedBy・approvalId・approvedVia | 各種 | YES | | design と同じ形 | | |
+| projects | quality.status | string | YES | | `draft`/`requested`/`completed`。サーバーだけ | | 品質チェック |
+| projects | quality.checklistVersion・total・done・revision | int | YES | | 版は最初の書き込みで固定。done は両側済みの数 | | |
+| projects | quality.requestedAt・completedAt・completedBy・approvalId・completedVia | 各種 | YES | | 完了は納品検収 | | |
+| projects | operation.acceptedAt | timestamp | YES | | 品質の完了と同じ TX | | 運用の開始 |
+| projects | operation.siteLaunchedAt | timestamp | YES | | **書く処理が無い**（[OPEN Q-561]） | | 診断の起点 |
+| projects | operation.reviewCount | int | YES | 0 | CMS の承認待ちの数（±1） | | |
+| projects | operation.diagnosis | map | YES | `{count: 0}` | `{count, lastCycle, …}`。診断の成功 TX | | |
+
+上の 3 つ（`build`・`quality`・`operation`）の根拠: キー [FACT:code firestore.rules:217] [FACT:code firestore.rules:226]・書き込み [FACT:code functions/src/build/transition.ts:119] [FACT:code functions/src/quality/transition.ts:167] [FACT:code functions/src/shared/stage58/stage.ts:68] [FACT:code functions/src/cms/callables.ts:119] [FACT:code functions/src/diagnosis/task.ts:223]
 
 ### projects/requirements/current
 
-根拠: [FACT:code firestore.rules:342] 〜 [FACT:code firestore.rules:347]・提案 [FACT:code firestore.rules:316]・回答のメタ [FACT:code src/types/index.ts:181]
+根拠: [FACT:code firestore.rules:349] 〜 [FACT:code firestore.rules:354]・提案 [FACT:code firestore.rules:320]・回答のメタ [FACT:code src/types/index.ts:181]
 
 | テーブル | 列 | 型 | NULL | 既定 | 制約 | インデックス | 説明 |
 |---|---|---|---|---|---|---|---|
@@ -411,13 +466,13 @@ erDiagram
 
 ### projects/approvals/{aid}
 
-根拠: 要件定義書 [FACT:code firestore.rules:586] [FACT:code firestore.rules:607] [FACT:code firestore.rules:622]・スケジュール [FACT:code firestore.rules:640]・サイトマップ submit [FACT:code functions/src/sitemap/submit.ts:87]・デザイン [FACT:code functions/src/design/submit.ts:130] [FACT:code functions/src/design/transition.ts:155]
+根拠: 要件定義書 [FACT:code firestore.rules:659] [FACT:code firestore.rules:680] [FACT:code firestore.rules:695]・スケジュール [FACT:code firestore.rules:713]・サイトマップ submit [FACT:code functions/src/sitemap/submit.ts:87]・デザイン [FACT:code functions/src/design/submit.ts:130] [FACT:code functions/src/design/transition.ts:155]
 
 | テーブル | 列 | 型 | NULL | 既定 | 制約 | インデックス | 説明 |
 |---|---|---|---|---|---|---|---|
 | projects/approvals | (id) | string | NO | `{kind}-r{rev}-{action}` | PK。create だけ（更新・削除は全員不可） | PK | 証跡 |
 | projects/approvals | schemaVersion | int | NO | 1 | | | |
-| projects/approvals | kind | string | NO | | `requirements`/`schedule`/`sitemap`/`design` | | 対象 |
+| projects/approvals | kind | string | NO | | `requirements`/`schedule`/`sitemap`/`design`/`build`/`quality`（build・quality はサーバーだけ）[FACT:code firestore.rules:334] | | 対象 |
 | projects/approvals | action | string | NO | | `submit`/`approve`/`withdraw`/`reopen` | | 操作 |
 | projects/approvals | revision | int | NO | | 対象の版 | | |
 | projects/approvals | side | string | NO | | `client`（お客様本人）/`afro`（社内・代理） | | 操作した側 |
@@ -438,11 +493,14 @@ erDiagram
 | projects/approvals | pageCount | map | YES | | sitemap の submit（サーバー） | | ページ数 |
 | projects/approvals | copySource | string | YES | | design の submit（サーバー） | | `ai`/`rule` |
 | projects/approvals | sitemapRevision | int | YES | | design の submit（サーバー） | | |
+| projects/approvals | stagingUrl・previousUrl | string | YES | | build（承認した URL。URL 変更の記録 `build-u{seq}` は action `urlChange`） | | |
+| projects/approvals | checklistVersion・total・done・naCount・naIds・checksHash | 各種 | YES | | quality（完了の記録に確認の指紋） | | |
+| projects/approvals | prevHash・prevId・chainSeq | 各種 | YES | | build・quality の記録を前の記録とつなぐ | | 改ざんの検出 |
 | projects/approvals | variant | string | YES | | design の approve（サーバー） | | 採用した案 [INFERENCE]（`LIVE_DESIGN_DATA.md` §2.5 による。transition.ts の該当行は未読） |
 
 ### projects/tasks/{tid}
 
-根拠: [FACT:code firestore.rules:383] 〜 [FACT:code firestore.rules:411]
+根拠: [FACT:code firestore.rules:390] 〜 [FACT:code firestore.rules:418]
 
 | テーブル | 列 | 型 | NULL | 既定 | 制約 | インデックス | 説明 |
 |---|---|---|---|---|---|---|---|
@@ -459,7 +517,7 @@ erDiagram
 
 ### projects/messages/{mid}
 
-根拠: [FACT:code firestore.rules:447] 〜 [FACT:code firestore.rules:459]・作成のコード [FACT:code src/live/repositories.tsx:245]
+根拠: [FACT:code firestore.rules:454] 〜 [FACT:code firestore.rules:466]・作成のコード [FACT:code src/live/repositories.tsx:245]
 
 | テーブル | 列 | 型 | NULL | 既定 | 制約 | インデックス | 説明 |
 |---|---|---|---|---|---|---|---|
@@ -474,7 +532,7 @@ erDiagram
 
 ### projects/schedule/{current|internal}
 
-根拠: current [FACT:code firestore.rules:717] 〜 [FACT:code firestore.rules:719]・internal [FACT:code firestore.rules:697] [FACT:code firestore.rules:698]・型 [FACT:code src/live/schedule.ts:39]
+根拠: current [FACT:code firestore.rules:790] 〜 [FACT:code firestore.rules:792]・internal [FACT:code firestore.rules:770] [FACT:code firestore.rules:771]・型 [FACT:code src/live/schedule.ts:39]
 
 | テーブル | 列 | 型 | NULL | 既定 | 制約 | インデックス | 説明 |
 |---|---|---|---|---|---|---|---|
@@ -549,7 +607,7 @@ erDiagram
 
 ### projects/aiDrafts/{requirements|sitemap|design}
 
-根拠: 作成 [FACT:code functions/src/ai/request.ts:128]・完了 [FACT:code functions/src/ai/task.ts:211]・編集 [FACT:code functions/src/ai/edits.ts:72]・生成日時 [FACT:code functions/src/ai/sitemapTask.ts:326]・削除 [FACT:code functions/src/ai/purge.ts:59]
+根拠: 作成 [FACT:code functions/src/ai/request.ts:128]・完了 [FACT:code functions/src/ai/task.ts:211]・編集 [FACT:code functions/src/ai/edits.ts:72]・生成日時 [FACT:code functions/src/ai/sitemapTask.ts:326]・削除 [FACT:code functions/src/ai/purge.ts:60]
 
 | テーブル | 列 | 型 | NULL | 既定 | 制約 | インデックス | 説明 |
 |---|---|---|---|---|---|---|---|
@@ -576,7 +634,7 @@ erDiagram
 
 ### aiUsage/{yyyymm}・aiPurgeState/cursor
 
-根拠: [FACT:code functions/src/ai/quota.ts:40]・[FACT:code functions/src/ai/purge.ts:220]
+根拠: [FACT:code functions/src/ai/quota.ts:42]・[FACT:code functions/src/ai/purge.ts:221]
 
 | テーブル | 列 | 型 | NULL | 既定 | 制約 | インデックス | 説明 |
 |---|---|---|---|---|---|---|---|
@@ -620,6 +678,28 @@ erDiagram
 | presentUsage | reservedJpy | number | NO | | | | |
 | presentUsage | spentJpy | number | NO | | | | |
 
+### 段階 5〜8 の文書（FEAT-011・013・014）
+
+> 項目の詳細は各機能の設計書（`docs/features/FEAT-011-quality/design.md`・`docs/features/FEAT-013-cms/design.md`・`docs/features/FEAT-014-insights/design.md`）を正とし、ここは主な列だけ。すべてサーバーだけが書く。
+
+| テーブル | 主な列 | 根拠 |
+|---|---|---|
+| projects/quality（`current`） | `schemaVersion`・`checklistVersion`・`checklistHash`・`items`（項目 ID → `{afro?, client?, na?}`。各 `{uid, name, at}`）・`editSeq`・`updatedAt`。**【個人情報】`name`** | [FACT:code functions/src/quality/check.ts:99] [FACT:code functions/src/quality/core.ts:53] |
+| projects/cmsPages | `pageId`・`type`（page/news）・`title`・`slug`・`slugKey`・`status`（draft/review/scheduled/published）・`hasPublished`・`isTop`・`publishSeq`・`reviewSeq`・`eventSeq`・`editSeq`・`draftHash`・`assetIds`・`coverAssetId`・`newsCategory?`・`scheduledAt?`・`scheduledByUid?`・`deliveryState?`・`lastRequestId`・`updatedAt/By/ByName`（**【個人情報】氏名**）。日時は ISO 文字列 | [FACT:code functions/src/cms/save.ts:84] [FACT:code functions/src/cms/callables.ts:347] |
+| projects/cmsPages/body（`draft`・`published`） | `schemaVersion`・`docSchema`・`title`・`doc`（JSON の本文）・`seoTitle`・`seoDescription`・`coverAssetId`・`savedAt` | [FACT:code functions/src/cms/save.ts:69] |
+| projects/cmsPages/versions | `seq`・`kind`・`at`・`byUid`・`byName`（**【個人情報】**）・`snap?` | [FACT:code functions/src/cms/save.ts:91] |
+| projects/cmsAssets | `name`（alt）・`mime`（image/webp）・`size`・`width`・`height`・`path`・`variants.main`・`contentHash`・`page?`・`createdAt`・`createdBy` | [FACT:code functions/src/cms/callables.ts:227] |
+| projects/cmsEvents | `schemaVersion`・`pageId`・`pageTitle`・`action`・`draftHash`・`side`・`actorUid`・`actorName`・`actorEmail`（**【個人情報】**）・`actorRole`・`at`・`proxy?`・`note?`・`comment?` ほか | [FACT:code functions/src/cms/transition.ts:29] |
+| projects/cmsSlugs | `pageId` | [FACT:code functions/src/cms/callables.ts:156] |
+| projects/publishJobs | `id`・`kind`（publish/unpublish/newsIndex/verify）・`pageId`・`publishSeq`・`state`・`attempts`・`nextAttemptAt`・`leaseUntil?`・`lastError?`・`mode`・`keys`・`createdAt` | [FACT:code functions/src/cms/callables.ts:476] [FACT:code functions/src/cms/callables.ts:293] |
+| publishTargets | `mode`（dryrun/verifying/aws）・`aws`（region・bucket・prefix・distributionId・roleArn。**鍵は持たない**）・`baseUrl`・`excludedPaths`・`layout`・`lastError?`・`updatedAt/By` | [FACT:code functions/src/cms/callables.ts:291] |
+| system（`cmsTick`） | `lastRedeliverAllAt` | [FACT:code functions/src/cms/tick.ts:51] |
+| projects/diagnoses | `cycle`・`seq`・`at`・`byUid`・`byName`（**【個人情報】**）・`targetUrls`・`checks`・`basic`・`catalogVersion`・`ai?`（score・categories・summary・findings・proposals）・`costMicroUsd`・`model`・`promptVersion`・`shared`・`sharedAt`・`sharedBy` | [FACT:code functions/src/diagnosis/plan.ts:108] [FACT:code functions/src/diagnosis/task.ts:153] [FACT:code functions/src/diagnosis/share.ts:48] |
+| projects/reports | 診断の allowlist の写し（`id`・`cycle`・`seq`・`at`・`sharedAt`・`checks`・`basic`・`ai?`）。費用・モデル・実行者を含めない | [FACT:code functions/src/diagnosis/report.ts:40] |
+| projects/followUps | 選んだ所見・`diagnosisId`・作った人・`createdAt` | [FACT:code functions/src/diagnosis/followUp.ts:12] [FACT:code functions/src/diagnosis/share.ts:77] |
+| projects/aiDrafts（`diagnosis`） | 既存の aiDrafts の型。`quota` は `{cycle, cycleCount}`（回ごと） | [FACT:code functions/src/diagnosis/request.ts:119] |
+| aiDiagnosisUsage | `count`・`costMicroUsd` | [FACT:code functions/src/diagnosis/request.ts:117] |
+
 ### ER 図
 
 主な関係は §0.4 の図を正とする。
@@ -633,7 +713,8 @@ erDiagram
 | メール・氏名・会社名・協力会社名 | `accounts`・`invites` | 本人・admin・役割に応じた開発者 |
 | 氏名・メール（証跡の写し） | `approvals.actorName`・`actorEmail` | 案件を読める人（お客様を含む） |
 | 氏名（要約・保存者） | `projects.consult.lastName`・`messages.authorName`・各 `savedByName`・`devComment.byName` | 文書ごとに異なる |
-| 自由記述（個人名などが入りうる） | `requirements.answers`・`messages.text`・`design/requirements.answers`・`schedule/internal.assignees`・`presentRuns.answers` | 文書ごとに異なる |
+| 氏名・メール（段階 5〜8） | `quality/current.items.*.name`・`cmsPages.updatedByName`・`versions.byName`・`cmsEvents.actorName`・`actorEmail`・`diagnoses.byName` | 案件を読める人（`diagnoses` は社内だけ） |
+| 自由記述（個人名などが入りうる） | `cmsPages/body.doc`（お客様サイトの本文）・`requirements.answers`・`messages.text`・`design/requirements.answers`・`schedule/internal.assignees`・`presentRuns.answers` | 文書ごとに異なる |
 | Auth の情報（メール・パスワードのハッシュ） | Firebase Authentication | Console のオーナーだけ |
 
 - 外部 AI へ送る前に氏名などを伏せる処理がある（お客様・担当の名前を集めてマスク）[FACT:code functions/src/ai/knownNames.ts:56]。方針は `docs/design/AI_SEND_REDACTION_POLICY.md`
@@ -645,7 +726,11 @@ erDiagram
 | # | メモ | メモの記述 | いまのコード |
 |---|---|---|---|
 | D-1 | `firestore.rules` の冒頭コメント | 「サーバー側コードが無いので…Rules が唯一の境界」[FACT:code firestore.rules:5] | Cloud Functions があり、sitemap・design・AI 下書き・招待はサーバーが書く（§0.2）。コメントが古い |
-| D-2 | `docs/FEATURES.md` | 利用者のコレクションを `users`、`storage.rules` と Storage を使うと記載 | コレクション名は `accounts`。Storage は使っていない（§0.1） |
+| D-2 | `docs/FEATURES.md` | 利用者のコレクションを `users` と記載 | コレクション名は `accounts`。Storage は段階 7 から使う（§0.1） |
+| D-6 | `LIVE_STAGES_5_8_DATA.md` §2.9 | 画像は `orig.jpg`・`w1280.webp`・`w640.webp` の 3 つ | `main.webp` 1 つ [FACT:code functions/src/cms/callables.ts:218] |
+| D-7 | 同 §2.14 | 診断は共用の $20 の上限に数える | 診断だけの月 $8（`aiDiagnosisUsage.costMicroUsd`）[FACT:code functions/src/ai/limits.ts:99] |
+| D-8 | 同 §2.6 | メタに `seoTitle`・`seoDescription` | SEO は本文（`body`）にだけある [FACT:code functions/src/cms/save.ts:69] |
+| D-9 | 同 §3.1 | `setSiteLaunchDate` で公開日を登録 | 関数が無い（API 仕様書 Q-561） |
 | D-3 | `docs/design/DATA_RETENTION_DRAFT.md` §1 | データの一覧は D1〜D9（accounts・invites・projects・siteKeys・requirements・approvals ほか） | `messages`・`tasks`・`schedule`・`sitemap*`・`design*`・`aiDrafts`・`aiUsage`・`presentRuns`・`presentUsage` が一覧に無い（メモが 2026-11-19 時点） |
 | D-4 | `firestore.indexes.json` | 複合 Index 3 つ（projects archived、accounts role＋activatedAt、invites status＋createdAt） | それを使うクエリが見つからない（§3）[INFERENCE] |
 | D-5 | `docs/design/LIVE_SITEMAP_DATA.md` §2.1 | 要約の `status` は「作成: callable」 | 手動作成（`saveSitemapEdits`）と AI の反映（worker）の 2 経路で作る [FACT:code functions/src/sitemap/edits.ts:94] [FACT:code functions/src/ai/sitemapTask.ts:301] |
@@ -659,7 +744,10 @@ erDiagram
 | Q-150 | BLOCKER（実際のお客様を招待する前） | 各データの保存期間と、消す手順を決めるか | A: `DATA_RETENTION_DRAFT.md` を法務確認して確定（推奨。LEGAL REVIEW REQUIRED）／B: いまのまま「消さない」を明文化 | §5.2。Rules はすべて削除不可、メモは未決定 |
 | Q-151 | NON-BLOCKING | 使われていない複合 Index 3 つを消すか | A: 使う予定が無ければ消す（書き込みのコストが下がる）／B: 残す。推奨は A（予定の確認後） | §3 |
 | Q-156 | IMPORTANT | 要件定義書の AI 下書き（`aiDrafts/requirements.generated`）を期限削除の対象にしないままでよいか | A: 対象外のまま（いまの動き）／B: サイトマップ・デザインと同じく期限で消す。推奨は法務の判断（Q-150）に合わせる | [FACT:code functions/src/ai/purge.ts:3] |
-| Q-159 | NON-BLOCKING | 1 案件の相談が 5000 件に達したら送れなくなるが、それでよいか | A: このまま（上限を画面で案内）／B: 上限を上げる・分割する | [FACT:code firestore.rules:442] |
+| Q-159 | NON-BLOCKING | 1 案件の相談が 5000 件に達したら送れなくなるが、それでよいか | A: このまま（上限を画面で案内）／B: 上限を上げる・分割する | [FACT:code firestore.rules:449] |
+| Q-561 | IMPORTANT | `operation.siteLaunchedAt` を書く処理が無い（問いの本体は DOC-API-SYSTEM の Q-561） | A: 起点は検収日 `acceptedAt` のままと決める／ B: 登録の関数を作る | `functions/src/shared/diagnosis/due.ts:30` |
+| Q-563 | NON-BLOCKING | 段階 5〜8 で足した複合 Index のうち 3 つ（`cmsPages` の COLLECTION の 2 つ・`cmsEvents` の pageId＋at）を使うクエリが無い。消すか | A: 画面の予定（ページごとの記録・種類別の一覧）を確認し、無ければ消す（推奨）／ B: 残す | §3 |
+| Q-564 | IMPORTANT | `publishJobs`・`cmsEvents`・`diagnoses`・`reports`・`followUps` を消す処理が無い（job の 90 日削除は未実装）。保存期間を決めるか | A: Q-150 の保存期間の判断にまとめる（推奨）／ B: job だけ先に期限削除を作る | §5.2・`LIVE_STAGES_5_8_DATA.md` §2.12 |
 | Q-160 | IMPORTANT | 本番の保持日数（`AI_SITEMAP_RETENTION_DAYS`・`AI_DESIGN_RETENTION_DAYS`・`PRESENT_RUN_TTL_HOURS`）と TTL ポリシーの状態を、この資料に記録するか | A: 本番の値を確認して記録（推奨）／B: Runbook だけに置く | コードに既定値が無い [FACT:code functions/src/ai/purge.ts:4]。本書では本番を確認していない |
 
 ## 変更履歴
@@ -667,3 +755,4 @@ erDiagram
 | 日付 | 版 | 変更（節） | 理由 | PR | 承認者 |
 |---|---|---|---|---|---|
 | 2026-12-09 | 0.1.0 | 新規作成（現状調査） | 正式資料化 | — | — |
+| 2026-12-10 | 0.2.0 | §0・§2・§3・§5・§6・テーブル定義・個人情報・drift に段階 5〜8 と Storage を追加。行番号を 09742db に更新 | live の段階 5〜8 のマージ | — | — |

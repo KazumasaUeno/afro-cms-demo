@@ -8,7 +8,7 @@ status: draft
 owner: delivery-manager
 approver: null
 created: 2026-11-05
-updated: 2026-12-09
+updated: 2026-12-10
 related: [DOC-README-SYSTEM, DOC-FEAT-SYSTEM]
 code: []
 tests: []
@@ -39,11 +39,11 @@ superseded_by: null
 | DOC-README-SYSTEM | project-overview | 資料の入口 | 外部納品 | 必須 | customer かつ XL | lead-architect | [README.md](README.md) | draft | |
 | DOC-DOCREG-SYSTEM | document-register | 資料台帳 | 内部品質 | 必須 | XL | delivery-manager | このファイル | draft | |
 | DOC-FEAT-SYSTEM | feature-list | 機能一覧・担当表 | 外部納品 | 必須 | XL | product-manager | [FEATURES.md](FEATURES.md) | draft | FEAT 番号は仮 [OPEN Q-001] |
-| DOC-REQ-FEAT001〜016 | requirements-spec | 要件定義書（機能ごと） | 外部納品 | 必須 | XL | requirements-architect | `docs/features/FEAT-*/requirements.md` | draft | FEAT-011〜016 は demo 版から読み取り |
+| DOC-REQ-FEAT001〜016 | requirements-spec | 要件定義書（機能ごと） | 外部納品 | 必須 | XL | requirements-architect | `docs/features/FEAT-*/requirements.md` | draft | FEAT-011・013・014 は live の動作（2026-12-10 更新）。FEAT-012・015・016 は demo 版から読み取り（FEAT-012 は live の「段階6を飛ばす」動作も記載） |
 | DOC-PERM-SYSTEM | permissions | 権限一覧 | 外部納品 | 必須 | XL | requirements-architect | [system/permissions.md](system/permissions.md) | draft | |
 | DOC-ARCH-SYSTEM | system-architecture | システム構成図 | 外部納品 | 必須 | XL | lead-architect | [system/architecture.md](system/architecture.md) | draft | |
 | DOC-API-SYSTEM | api-spec | API 仕様書 | 外部納品 | 必須 | has_api かつ XL | backend-engineer | [system/api.md](system/api.md) | draft | Cloud Functions（callable）の一覧 |
-| DOC-DSN-FEAT001〜010 | detailed-design | 詳細設計書（機能ごと） | 外部納品 | 必須 | XL | lead-architect | `docs/features/FEAT-*/design.md` | draft | FEAT-011〜016 は live マージ後 |
+| DOC-DSN-FEAT001〜011・013・014 | detailed-design | 詳細設計書（機能ごと） | 外部納品 | 必須 | XL | lead-architect | `docs/features/FEAT-*/design.md` | draft | FEAT-012（live に処理なし）・015・016（live なし）は作らない。live で動き出したら作る |
 | DOC-DB-SYSTEM | db-design | DB 設計書 | 外部納品 | 必須 | has_db かつ XL | data-backend-architect | [system/database.md](system/database.md) | draft | |
 | DOC-DB-SYSTEM#テーブル定義 | table-definitions | テーブル定義 | 外部納品 | 必須 | has_db かつ XL | database-engineer | `docs/system/database.md#テーブル定義` | draft | DB 設計書の節 |
 | DOC-DMIG-SYSTEM | data-migration-plan | データ移行計画 | 外部納品 | 必須 | has_db・production・XL | database-engineer | [system/data-migration.md](system/data-migration.md) | draft | |
@@ -51,8 +51,8 @@ superseded_by: null
 | DOC-PRIV-SYSTEM | privacy-review | プライバシーレビュー | 内部品質 | 必須 | has_personal_data かつ XL | security-engineer | [records/privacy-review.md](records/privacy-review.md) | draft | 法的な結論は LEGAL REVIEW REQUIRED |
 | DOC-SECRV-SYSTEM | security-review-result | Security Review 結果 | 内部品質 | 必須 | XL | security-engineer | [records/security/SYSTEM.md](records/security/SYSTEM.md) | draft | 現状全体の点検。過去分は records/README |
 | DOC-THR-SYSTEM | threat-model | 脅威モデル | 内部品質 | 必須 | XL | security-engineer | [system/threat-model.md](system/threat-model.md) | draft | 段階5〜8 は別ブランチの脅威モデル |
-| DOC-UTS-FEAT001〜010 | unit-test-spec | 単体テスト仕様書 | 内部品質 | 必須 | XL | qa-engineer | `docs/features/FEAT-*/test-spec.md#単体テスト` | draft | |
-| DOC-UTS-FEAT001〜010#結合 | integration-test-spec | 結合テスト仕様書 | 内部品質 | 必須 | XL かつ has_api | qa-engineer | `docs/features/FEAT-*/test-spec.md#結合` | draft | |
+| DOC-UTS-FEAT001〜011・013・014 | unit-test-spec | 単体テスト仕様書 | 内部品質 | 必須 | XL | qa-engineer | `docs/features/FEAT-*/test-spec.md#単体テスト` | draft | |
+| DOC-UTS-FEAT001〜011・013・014#結合 | integration-test-spec | 結合テスト仕様書 | 内部品質 | 必須 | XL かつ has_api | qa-engineer | `docs/features/FEAT-*/test-spec.md#結合` | draft | |
 | （test-spec#実行結果） | unit-test-result | 単体テスト結果 | 外部納品 | 必須 | XL | qa-engineer | `docs/features/FEAT-*/test-spec.md#実行結果` | 一部 | 2026-12-09 に unit を実行。rules・functions はエミュレータが要るため未実施 |
 | DOC-ADR-SYSTEM | adr | ADR | 内部品質 | 必須 | XL | lead-architect | [decisions/README.md](decisions/README.md) | draft | 過去の判断は設計メモ内（索引あり） |
 | （変更ごと） | impact-analysis | 変更影響分析 | 内部品質 | 必須 | XL | impact-analyzer | [reviews/2026-11-29-live-design-impact-analysis.md](reviews/2026-11-29-live-design-impact-analysis.md)（最新。今後は `records/impact/`） | DEFERRED（次の変更・リリース時に作成。ユーザー決定 2026-12-10） | [records/README.md](records/README.md) |
@@ -94,9 +94,15 @@ superseded_by: null
 | DOC-REQ-FEAT010 | requirements-spec | お客様ポータル・承認 要件定義書 | 外部納品 | 必須 | XL | — | [features/FEAT-010-portal/requirements.md](features/FEAT-010-portal/requirements.md) | draft | |
 | DOC-UTS-FEAT010 | unit-test-spec | お客様ポータル・承認 テスト仕様書（単体・結合） | 内部品質 | 必須 | XL | — | [features/FEAT-010-portal/test-spec.md](features/FEAT-010-portal/test-spec.md) | draft | |
 | DOC-REQ-FEAT011 | requirements-spec | 品質管理（段階5）要件定義書 | 外部納品 | 必須 | XL | — | [features/FEAT-011-quality/requirements.md](features/FEAT-011-quality/requirements.md) | draft | |
+| DOC-DSN-FEAT011 | detailed-design | 品質管理（段階5）・制作の完了 詳細設計書 | 外部納品 | 必須 | XL | — | [features/FEAT-011-quality/design.md](features/FEAT-011-quality/design.md) | draft | 2026-12-10 新規 |
+| DOC-UTS-FEAT011 | unit-test-spec | 品質管理（段階5）・制作の完了 テスト仕様書（単体・結合） | 内部品質 | 必須 | XL | — | [features/FEAT-011-quality/test-spec.md](features/FEAT-011-quality/test-spec.md) | draft | 2026-12-10 新規 |
 | DOC-REQ-FEAT012 | requirements-spec | リリース（段階6）要件定義書 | 外部納品 | 必須 | XL | — | [features/FEAT-012-release/requirements.md](features/FEAT-012-release/requirements.md) | draft | |
 | DOC-REQ-FEAT013 | requirements-spec | CMS 運用（段階7）要件定義書 | 外部納品 | 必須 | XL | — | [features/FEAT-013-cms/requirements.md](features/FEAT-013-cms/requirements.md) | draft | |
+| DOC-DSN-FEAT013 | detailed-design | CMS 運用（段階7） 詳細設計書 | 外部納品 | 必須 | XL | — | [features/FEAT-013-cms/design.md](features/FEAT-013-cms/design.md) | draft | 2026-12-10 新規 |
+| DOC-UTS-FEAT013 | unit-test-spec | CMS 運用（段階7） テスト仕様書（単体・結合） | 内部品質 | 必須 | XL | — | [features/FEAT-013-cms/test-spec.md](features/FEAT-013-cms/test-spec.md) | draft | 2026-12-10 新規 |
 | DOC-REQ-FEAT014 | requirements-spec | 改善・AI 診断（段階8）要件定義書 | 外部納品 | 必須 | XL | — | [features/FEAT-014-insights/requirements.md](features/FEAT-014-insights/requirements.md) | draft | |
+| DOC-DSN-FEAT014 | detailed-design | 改善・AI 診断（段階8） 詳細設計書 | 外部納品 | 必須 | XL | — | [features/FEAT-014-insights/design.md](features/FEAT-014-insights/design.md) | draft | 2026-12-10 新規 |
+| DOC-UTS-FEAT014 | unit-test-spec | 改善・AI 診断（段階8） テスト仕様書（単体・結合） | 内部品質 | 必須 | XL | — | [features/FEAT-014-insights/test-spec.md](features/FEAT-014-insights/test-spec.md) | draft | 2026-12-10 新規 |
 | DOC-REQ-FEAT015 | requirements-spec | サイネージ 要件定義書 | 外部納品 | 必須 | XL | — | [features/FEAT-015-signage/requirements.md](features/FEAT-015-signage/requirements.md) | draft | |
 | DOC-REQ-FEAT016 | requirements-spec | 設定 要件定義書 | 外部納品 | 必須 | XL | — | [features/FEAT-016-settings/requirements.md](features/FEAT-016-settings/requirements.md) | draft | |
 | DOC-DSN-FEAT006 | detailed-design | スケジュール・WBS 詳細設計書 | 外部納品 | 必須 | XL | — | [features/FEAT-006-schedule/design.md](features/FEAT-006-schedule/design.md) | draft | |

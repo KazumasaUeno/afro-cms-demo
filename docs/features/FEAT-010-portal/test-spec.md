@@ -3,12 +3,12 @@ doc_id: DOC-UTS-FEAT010
 doc_type: unit-test-spec
 title: お客様ポータル・承認 テスト仕様書（単体・結合）
 features: [FEAT-010]
-version: 0.1.0
+version: 0.2.0
 status: draft
 owner: qa-engineer
 approver: null
 created: 2026-12-09
-updated: 2026-12-09
+updated: 2026-12-10
 related: [DOC-REQ-FEAT010, DOC-DSN-FEAT010]
 code: [src/live/pages/PortalApprovalPage.tsx, src/live/proxyApproval.ts, src/live/portalSitemap.ts, src/live/portalDesign.ts, firestore.rules#approvals]
 tests: [tests/unit/adminProxyApproval.test.mjs, tests/unit/livePortalSitemap.test.mjs, tests/unit/livePortalDesign.test.mjs, tests/rules/approvals.test.mjs, tests/rules/sitemap.test.mjs, tests/functions/design-transition.test.mjs]
@@ -32,6 +32,10 @@ superseded_by: null
 | AC-FEAT010-06 | 確認の間に版が変わったら送らない | tests/unit/livePortalSitemap.test.mjs:77 | 実装済み |
 | AC-FEAT010-07 | デザインは 1 案を選んでから承認・選ばないと押せない | tests/unit/livePortalDesign.test.mjs:152, :174 | 実装済み |
 | AC-FEAT010-08 | 調整中（前回承認版）・「サイトマップを調整中です」の表示 | tests/unit/livePortalDesign.test.mjs:184 | 実装済み |
+| AC-FEAT010-15 | お客様の確認・承認から 制作の完了・品質チェック・公開の承認 へ開ける | tests/unit/stg58UiQuality.test.mjs:121 | 追加（2026-12-09） |
+| AC-FEAT010-15 | メニューにサイトの更新・お知らせ。下部タブは先頭 4 つ | tests/unit/stg58UiQuality.test.mjs:130 | 追加（2026-12-09） |
+| AC-FEAT010-12 相当 | ⑦ は隠さず「この案件では公開の承認はありません」・⑥ は done/total | tests/unit/stg58UiQuality.test.mjs:89 / :106 | 追加（2026-12-09） |
+| AC-FEAT010-16 | 履歴と CSV に品質の対象外（件数・ID）と代理が出る | tests/unit/qualityV1Ui.test.mjs:140 | 追加（2026-12-10） |
 
 ## 結合
 
@@ -72,4 +76,12 @@ DOC-ITS-FEAT010 を兼ねる（Rules・callable をエミュレータで）。
 
 | 層 | 結果 | 実施日 | 環境 | 件数（合格 / 失敗 / skip） | 備考 |
 |---|---|---|---|---|---|
-| | 未実行 | | | | |
+| 型チェック | 成功 | 2026-12-10 | ローカル（docs/formal-docs-a 09742db ＝ origin/main 88ae9d1 を取り込み） | — | `npm run typecheck` エラー 0 |
+| 単体（unit） | 成功 | 2026-12-10 | ローカル（docs/formal-docs-a 09742db ＝ origin/main 88ae9d1 を取り込み） | 1243 / 0 / 0 | `npm run test:unit`（事前に functions を build）。スイート全体の件数で、この機能の行だけを数えた件数ではない |
+| 結合（rules・functions） | 未実施 | — | — | — | エミュレータ（firebase-tools）が JDK 21 以上を要求し、この PC は JDK 17 のため起動できない |
+
+## 変更履歴
+| 日付 | 版 | 変更（節） | 理由 | PR | 承認者 |
+|---|---|---|---|---|---|
+| 2026-12-09 | 0.1.0 | 初版（現状調査） | 正式資料化 | | |
+| 2026-12-10 | 0.2.0 | 単体に段階 5〜8 の入口・メニュー・⑦ の表示・履歴のテストを追加 | 2093672 以降の変更を反映 | | |

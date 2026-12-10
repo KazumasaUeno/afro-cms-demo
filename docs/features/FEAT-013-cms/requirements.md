@@ -3,157 +3,182 @@ doc_id: DOC-REQ-FEAT013
 doc_type: requirements-spec
 title: CMS 運用（段階7）要件定義書
 features: [FEAT-013]
-version: 0.1.0
+version: 0.2.0
 status: draft
 owner: requirements-architect
 approver: null
 created: 2026-12-09
-updated: 2026-12-09
-related: [DOC-REQ-FEAT010, DOC-REQ-FEAT011, DOC-REQ-FEAT014]
-code: [src/features/cms/**, src/features/forms/**, src/features/assets/**, src/features/portal/PublishApprovalsPage.tsx, src/data/cms.ts, src/data/forms.ts, src/data/assets.ts, src/data/assetFolders.ts, src/data/pageHistory.ts, src/store/reducer.ts]
-tests: []
+updated: 2026-12-10
+related: [DOC-DSN-FEAT013, DOC-UTS-FEAT013, DOC-REQ-FEAT010, DOC-REQ-FEAT011, DOC-REQ-FEAT014, DOC-PERM-SYSTEM, DOC-DB-SYSTEM]
+code: [functions/src/cms/**, functions/src/shared/cms/**, src/live/cms.ts, src/live/cmsActions.ts, src/live/cmsIds.ts, src/live/pages/LiveCmsPage.tsx, src/live/pages/LivePublishApprovalsPage.tsx, src/live/pages/LiveCms/**, src/features/cms/**, firestore.rules#cms, storage.rules]
+tests: [tests/unit/stg58Cms*.test.mjs, tests/unit/stg58Publish.test.mjs, tests/unit/stg58SharedCms.test.mjs, tests/unit/stg58UiCms.test.mjs, tests/functions/stg58-cms-emu.test.mjs, tests/rules/stg58-stage0.test.mjs, tests/storage/stg58-storage.test.mjs]
 prs: []
 superseded_by: null
 ---
 # CMS 運用（段階7）要件定義書（FEAT-013）
 
-> **本書は demo 版の画面から読み取った要件。live 版は未実装／開発中。live 実装のマージ後に改訂する。**
-> demo 版はブラウザの localStorage にデータを持つ見本。**ページの「公開」は demo 上の状態変更だけで、実際のサーバーには反映されない**（画面の説明文にも明記 [FACT:code src/features/cms/CmsEditorPage.tsx:206]）。フォームは実際のサイトから受信せず、通知メールも送らない [FACT:code src/data/forms.ts:11]。
-> ここに書く「仕様」は**いまの demo のコードの動き**であり、正式な仕様かどうかは未承認 [INFERENCE]。
+> **本書は live 版（Firebase）のコードの現状**（2026-12-10、基準 HEAD 09742db）。0.1.0 は demo 版から書いたため全面的に書き直した。
+> 計画メモ: [`LIVE_STAGES_5_8_REQUIREMENTS.md`](../../design/LIVE_STAGES_5_8_REQUIREMENTS.md) §4（AC-O01〜O17）・[`LIVE_STAGES_5_8_DATA.md`](../../design/LIVE_STAGES_5_8_DATA.md)・運用手順 [`RUNBOOK_CMS.md`](../../operations/RUNBOOK_CMS.md)。メモとコードが違うところは 9 節。
+> ここに書く「仕様」は**いまのコードの動き**であり、正式な仕様かどうかは未承認 [INFERENCE]。
 
 | 項目 | 値 |
 |---|---|
-| リスク | HIGH（お客様サイトへの公開・お問い合わせの個人情報・ファイルの受け渡し） [INFERENCE] |
-| 関連 | FEAT-010 お客様ポータル、FEAT-007 サイトマップ（素材のページ分け）、FEAT-014 改善 |
-| 子機能 | 13.1 ページ・お知らせの編集と公開／13.2 公開承認／13.3 フォーム／13.4 素材ドライブ [INFERENCE]（FEAT 番号の区切りは仮 [FACT:code docs/FEATURES.md:27]） |
-| demo の画面 | お客様 `/portal/pages` `/portal/news` `/portal/publish` `/portal/forms` `/portal/assets`、開発者 `/dev/cms` `/dev/news` `/dev/forms` `/dev/assets`、管理者 `/forms` `/assets`（見るだけ） [FACT:code src/App.tsx:84] [FACT:code src/App.tsx:102] [FACT:code src/App.tsx:106] [FACT:code src/App.tsx:129] [FACT:code src/App.tsx:133] [FACT:code src/App.tsx:135] |
+| リスク | HIGH（お客様のサイトへの外部書き込み（AWS S3・CloudFront）・公開の承認の記録・画像の保存） [INFERENCE] |
+| 関連 | FEAT-010 お客様ポータル（公開承認の入口）、FEAT-011 品質（段階の判定）、FEAT-014 改善 |
+| live の範囲 | ページ・お知らせの編集と公開／公開承認／画像（Storage）／公開先への配信（DryRun が既定・AWS は条件つき）／予約公開の自動実行。**フォームと素材ドライブ（demo の 13.3・13.4）は live に画面が無い**（live のルートに forms・assets が無い。`src/live/LiveApp.tsx` を grep して該当なし） [OPEN Q-528] |
+| live の画面 | 管理者 `/cms` `/cms/news`、開発者 `/dev/cms` `/dev/news`、お客様 `/portal/pages` `/portal/news` `/portal/publish` [FACT:code src/live/LiveApp.tsx:92] [FACT:code src/live/LiveApp.tsx:93] [FACT:code src/live/LiveApp.tsx:112] [FACT:code src/live/LiveApp.tsx:113] [FACT:code src/live/LiveApp.tsx:120] [FACT:code src/live/LiveApp.tsx:121] [FACT:code src/live/LiveApp.tsx:122] |
+| サーバー処理 | Cloud Functions 9 本（callable 7・Cloud Tasks 1・Scheduler 1） [FACT:code functions/src/cms/index.ts:3] |
 
 ## 1. 目的
-公開後のサイトを、お客様とアフロの開発者が分担して更新できるようにする。開発者が下書きを作って承認を依頼し、お客様が確認して公開する。あわせて、お問い合わせフォームの受信の管理と、制作・運用に使う素材（写真・資料）の受け渡しを 1 か所で行う [INFERENCE]。
+公開後（運用・改善の段階）のサイトのページとお知らせを、アフロとお客様が分担して更新する。開発者は下書きを作って承認を依頼し、お客様が確認して公開する。公開した内容は公開先（AWS の S3・CloudFront）へ配信する（計画メモのユーザー決定 2026-12-09 で公開先＝AWS）。いまの本番設定では配信は「記録だけ」（DryRun）になる（4.4 節） [INFERENCE] [OPEN Q-522]。
 
 ## 2. 利用者（Actors）
-| 利用者 | ページ・お知らせ | フォーム | 素材ドライブ | 根拠 |
-|---|---|---|---|---|
-| お客様 | 編集・保存・公開・予約公開・公開の取り消し・削除。公開承認の一覧で承認／差し戻し | 受信した問い合わせの確認・対応状況・CSV 保存 | 見る・アップロード（画像・資料） | [FACT:code src/features/cms/CmsEditorPage.tsx:519] [FACT:code src/features/portal/PublishApprovalsPage.tsx:111] [FACT:code src/features/forms/FormsPage.tsx:109] [FACT:code src/store/reducer.ts:713] |
-| 開発者（担当案件） | 下書きの編集・作成・承認依頼・削除（公開・予約公開・取り消しはできない） | フォームの作成・編集・受付の停止／再開 | アップロード・名前とカテゴリーとページの変更・削除・カテゴリーの作成／削除 | [FACT:code src/store/reducer.ts:631] [FACT:code src/store/reducer.ts:810] [FACT:code src/store/reducer.ts:735] |
-| 管理者 | 該当画面なし（ルートは `/portal/*` と `/dev/*` だけ） | 件数だけ見る | 見るだけ | [FACT:code src/features/forms/FormsPage.tsx:111] [FACT:code src/data/assets.ts:9] |
+| 利用者 | ページ・お知らせ | 公開系（公開・予約・取り消し・承認・差し戻し） | 画像 | 公開先の設定・再送・手動実行 | 根拠 |
+|---|---|---|---|---|---|
+| お客様（その案件） | 作成・保存・承認依頼・取り下げ・復元・削除 | できる | アップロード | できない | [FACT:code functions/src/cms/transition.ts:75] [FACT:code functions/src/cms/callables.ts:61] |
+| 担当の開発者 | 作成・保存・承認依頼・取り下げ・復元・削除 | できない | アップロード | 再送（retryPublish）だけ | [FACT:code functions/src/cms/transition.ts:16] [FACT:code functions/src/cms/transition.ts:72] [FACT:code functions/src/cms/callables.ts:309] |
+| 管理者 | 作成・保存・承認依頼・取り下げ・復元・削除 | **代理のときだけ**（理由 1〜200 字が必須） | アップロード | 公開先の設定・再送・手動実行 | [FACT:code functions/src/cms/transition.ts:74] [FACT:code functions/src/cms/transition.ts:77] [FACT:code functions/src/cms/callables.ts:267] [FACT:code functions/src/cms/tick.ts:48] |
+| 担当外の開発者・他案件のお客様 | 読めない・書けない | — | — | — | [FACT:code functions/src/cms/save.ts:38] [FACT:code firestore.rules:572] |
+
+- 役割はサーバーが accounts から決める（メール確認済み・active・メール一致）。画面から送られた role・side は使わない [FACT:code functions/src/cms/callables.ts:53] [FACT:code functions/src/cms/callables.ts:55] [FACT:code functions/src/cms/callables.ts:184]
+- 公開先の設定・再送・手動実行・画像の削除の**画面は無い**（src を grep して呼び出し 0 件。`src/live/cmsActions.ts` に関数だけある） [FACT:code src/live/cmsActions.ts:26] [OPEN Q-521]
 
 ## 3. ユーザーストーリー
 - US-013-1: 開発者として、ページの下書きを直してお客様に承認を依頼したい。
-- US-013-2: お客様として、承認待ちの変更を変更前と見比べて、承認して公開するか、コメントを付けて差し戻したい。
+- US-013-2: お客様として、承認待ちの変更をプレビュー・比較し、承認して公開するか、コメントを付けて差し戻したい。
 - US-013-3: お客様として、お知らせを自分で書き、すぐ公開するか日時を決めて予約公開したい。
 - US-013-4: お客様として、公開中のページを取り下げ（下書きに戻し）、不要なら削除したい。
-- US-013-5: 誰でも、ページの過去の版を見て、必要なら以前の版から復元したい。
-- US-013-6: 開発者として、お問い合わせフォームの項目と通知先を決め、受付を止めたり再開したりしたい。
-- US-013-7: お客様として、届いた問い合わせを確認し、対応済みにして CSV で保存したい。
-- US-013-8: お客様・開発者として、写真や資料をページごとに分けて渡したい。
+- US-013-5: 誰でも、ページの過去の版を見て、以前の版に戻したい。
+- US-013-6: 管理者として、お客様が操作できないとき、理由を残して代わりに公開・承認したい。
+- US-013-7: 公開したページが、お客様のサイト（AWS）に自動で反映されてほしい。
 
 ## 4. 機能要件
 
-### 13.1 ページ・お知らせ
+### 13.1 ページ・お知らせの保存
 | ID | 要件 | 根拠 |
 |---|---|---|
-| FR-013-01 | ページとお知らせは別の画面。状態は 下書き／承認待ち／予約公開／公開中 の 4 つ | [FACT:code src/features/cms/cmsUtils.ts:5] [FACT:code src/App.tsx:85] |
-| FR-013-02 | タイトル必須・60 文字以内。URL は「/」始まり・80 文字以内・半角英小文字と数字と「-」「_」「/」だけ・末尾の「/」不可・ほかのページと重複不可（全種類で検査） | [FACT:code src/features/cms/cmsUtils.ts:68] [FACT:code src/features/cms/cmsUtils.ts:58] [FACT:code src/features/cms/CmsEditorPage.tsx:256] |
-| FR-013-03 | SEO タイトル 60 文字・説明 120 文字の目安を持つ | [FACT:code src/features/cms/cmsUtils.ts:39] [FACT:code src/features/cms/cmsUtils.ts:40] |
-| FR-013-04 | 保存は内容が変わったときだけ記録し、最後に保存した人を残す | [FACT:code src/features/cms/CmsEditorPage.tsx:365] [FACT:code src/store/reducer.ts:620] |
-| FR-013-05 | 公開すると、そのときの本文を「公開中の版」として持つ。以後の編集は公開中の版を変えない | [FACT:code src/store/reducer.ts:239] |
-| FR-013-06 | 予約公開は日時を指定して状態を「予約公開」にする。指定日時に自動で公開へ変わる処理は demo に無い（reducer・画面を grep して該当なし） | [FACT:code src/features/cms/CmsEditorPage.tsx:525] [FACT:code src/store/reducer.ts:240] [INFERENCE] |
-| FR-013-07 | 「公開を取り消す」は公開中の版がある（公開中・予約公開・公開中の変更の承認待ちなど）ページを下書きに戻し、公開中の版を消す。お客様だけ | [FACT:code src/features/cms/CmsEditorPage.tsx:529] [FACT:code src/store/reducer.ts:634] [FACT:code src/store/reducer.ts:638] [FACT:code src/features/cms/cmsUtils.ts:25] |
-| FR-013-08 | 削除できないもの: トップページ（URL「/」）、公開中の版があるページ。理由を出す。下書き・承認待ちは削除できる。削除するとそのページの履歴も消える | [FACT:code src/features/cms/cmsUtils.ts:28] [FACT:code src/store/reducer.ts:670] [FACT:code src/store/reducer.ts:675] |
-| FR-013-09 | 承認依頼: 開発者はページ・お知らせの両方、お客様はページだけ出せる（お知らせはお客様が自分で公開する） | [FACT:code src/features/cms/CmsEditorPage.tsx:255] [FACT:code src/features/cms/CmsEditorPage.tsx:518] |
-| FR-013-10 | ページの履歴: 作成・保存・承認依頼・公開・予約・取り消し・復元を残す。1 ページ最大 15 件・本文の写しは最大 8 件 | [FACT:code src/store/reducer.ts:639] [FACT:code src/data/pageHistory.ts:11] [FACT:code src/data/pageHistory.ts:12] |
-| FR-013-11 | 履歴の版をエディタに読み込み、保存すると「以前の版から復元して保存」と残す | [FACT:code src/store/reducer.ts:622] [FACT:code src/features/cms/CmsEditorPage.tsx:611] |
-| FR-013-12 | 本文の表示（プレビュー・比較）は許可リスト方式で無害化する（p・h2・h3・ul・ol・li・strong・em・blockquote・br・img・a だけ。script 等は中身ごと捨てる。リンクは http(s)、画像は data:image・https・同梱の見本写真だけ） | [FACT:code src/features/cms/sanitize.ts:9] [FACT:code src/features/cms/sanitize.ts:11] [FACT:code src/features/cms/sanitize.ts:16] |
-| FR-013-13 | 変更前後の比較は段落単位で、追加・削除を示す | [FACT:code src/features/cms/cmsUtils.ts:89] |
-| FR-013-14 | 未保存の変更があるまま画面を離れようとすると確認を出す（アプリ内の移動とブラウザを閉じる操作） | [FACT:code src/features/cms/CmsEditorPage.tsx:414] [FACT:code src/features/cms/CmsEditorPage.tsx:422] |
-| FR-013-15 | 本文に画像を入れるとき、素材ドライブから選ぶか、その場でアップロードできる（画像だけ） | [FACT:code src/features/cms/ImagePickerDialog.tsx:40] |
+| FR-013-01 | 使えるのは運用・改善の段階で、アーカイブでない案件だけ。段階はサーバーが要約から導く（保存された stage は使わない）。それ以外は画面に案内を出し、サーバーも拒否する | [FACT:code functions/src/cms/common.ts:32] [FACT:code functions/src/cms/common.ts:28] [FACT:code src/live/pages/LiveCmsPage.tsx:59] |
+| FR-013-02 | ページの状態は 下書き／承認待ち／予約公開／公開中 の 4 つ（サーバーの値 draft・review・scheduled・published） | [FACT:code src/live/cms.ts:55] |
+| FR-013-03 | 保存の検査（サーバー）: タイトル 1〜120 字、SEO タイトル 60 字・説明 160 字まで、制御文字・向き制御文字は不可。種類は page／news。お知らせのカテゴリーは 1〜20 字 | [FACT:code functions/src/cms/save.ts:49] [FACT:code functions/src/cms/save.ts:50] [FACT:code functions/src/cms/save.ts:51] [FACT:code functions/src/cms/save.ts:59] [FACT:code functions/src/cms/common.ts:34] |
+| FR-013-04 | URL（スラッグ）は 1〜100 字の小文字英数字と「-」だけ（「-」の連続・先頭末尾は不可）。予約語（index・news・_cms・assets・robots.txt 等）と、公開先で除外したパスは不可。同じ種類の中で重複不可（サーバーの鍵 cmsSlugs で検査）。公開中でもスラッグを変えられる | [FACT:code functions/src/shared/cms/slug.ts:3] [FACT:code functions/src/shared/cms/slug.ts:4] [FACT:code functions/src/cms/save.ts:55] [FACT:code functions/src/cms/save.ts:57] [FACT:code functions/src/cms/callables.ts:145] [OPEN Q-530] |
+| FR-013-05 | 本文は許可リストの構造（段落・見出し 1〜6・箇条書き・引用・改行・区切り線・画像・太字・斜体・コード・リンク）だけ。リンクは http／https だけ。深さ 20・ノード 5,000・文字 100,000・本文 200KB まで | [FACT:code functions/src/shared/cms/doc.ts:13] [FACT:code functions/src/shared/cms/doc.ts:24] [FACT:code functions/src/shared/cms/doc.ts:6] [FACT:code functions/src/shared/cms/doc.ts:7] [FACT:code functions/src/cms/save.ts:62] |
+| FR-013-06 | 本文の画像は同じ案件の登録済み画像（cmsAssets）の ID だけ。1 ページ 50 枚まで（公開中の本文の画像も数える） | [FACT:code functions/src/cms/save.ts:66] [FACT:code functions/src/cms/save.ts:67] [FACT:code functions/src/cms/callables.ts:149] |
+| FR-013-07 | 楽観ロック: 画面が開いた時点の editSeq と違えば保存しない（「他の端末で更新されました」）。同じ requestId の再送は成功扱いで二重に進めない | [FACT:code functions/src/cms/save.ts:48] [FACT:code functions/src/cms/save.ts:43] [FACT:code src/live/pages/LiveCmsPage.tsx:33] |
+| FR-013-08 | 保存すると状態は下書きに戻る。承認待ちなら取り下げの記録、予約公開なら予約の取り消しの記録を残す。公開中の版はそのまま残る | [FACT:code functions/src/cms/save.ts:76] [FACT:code functions/src/cms/save.ts:79] [FACT:code functions/src/cms/save.ts:86] |
+| FR-013-09 | 版の履歴: 作成・保存・承認依頼・公開・予約・取り消し・復元で版を足す。1 ページ 50 版まで（超えたら古い版から消す）。画面は新しい 30 版を読む | [FACT:code functions/src/cms/common.ts:20] [FACT:code functions/src/cms/common.ts:50] [FACT:code src/live/pages/LiveCms/useCmsData.ts:134] |
+| FR-013-10 | 版の復元: 版の内容を下書きに戻す。版の画像が消えていれば復元しない。予約中なら予約を取り消す | [FACT:code functions/src/cms/transition.ts:171] [FACT:code functions/src/cms/transition.ts:172] |
+| FR-013-11 | 削除: 公開中の版があるページ・トップページは削除できない。削除すると本文・版・スラッグの鍵も消える（操作の記録 cmsEvents は残る）。トップにする処理は無い | [FACT:code functions/src/cms/transition.ts:185] [FACT:code functions/src/cms/callables.ts:102] [FACT:code functions/src/cms/callables.ts:115] [OPEN Q-525] |
+| FR-013-12 | 一覧は 1 案件 200 件まで読む（超えた分は画面に出ない） | [FACT:code src/live/pages/LiveCms/useCmsData.ts:39] |
 
-### 13.2 公開承認
+### 13.2 公開・承認・予約
 | ID | 要件 | 根拠 |
 |---|---|---|
-| FR-013-16 | お客様の公開承認の一覧に、承認待ちのページを古い順に出す | [FACT:code src/features/portal/PublishApprovalsPage.tsx:66] |
-| FR-013-17 | 承認すると公開になる。差し戻すと下書きに戻る。差し戻しのコメントは任意・200 文字以内 | [FACT:code src/store/reducer.ts:655] [FACT:code src/features/portal/PublishApprovalsPage.tsx:18] |
-| FR-013-18 | 差し戻しのコメントはアクティビティの文に入るだけで、ページには保存しない | [FACT:code src/store/reducer.ts:661] [FACT:code src/store/reducer.ts:664] |
-| FR-013-19 | 承認・差し戻しは承認履歴に残し、一覧の下に最近 8 件を出す | [FACT:code src/store/reducer.ts:657] [FACT:code src/features/portal/PublishApprovalsPage.tsx:68] |
+| FR-013-20 | 承認依頼（下書き → 承認待ち）は全員（開発者は担当だけ）。お知らせの承認依頼ボタンは開発者画面だけに出る | [FACT:code functions/src/cms/transition.ts:97] [FACT:code src/features/cms/CmsEditorView.tsx:228] |
+| FR-013-21 | 承認して公開・差し戻しは承認待ちのときだけ。承認は「画面で見た版」（editSeq・draftHash）に対してだけ通る。違えば「内容が変わりました」 | [FACT:code functions/src/cms/transition.ts:116] [FACT:code functions/src/cms/transition.ts:118] [FACT:code src/live/pages/LivePublishApprovalsPage.tsx:92] |
+| FR-013-22 | 差し戻しのコメントは任意・200 字まで。操作の記録（cmsEvents）に残る（編集画面には出ない） | [FACT:code functions/src/cms/transition.ts:111] [FACT:code functions/src/cms/transition.ts:113] [OPEN Q-527] |
+| FR-013-23 | 公開（下書き・承認待ち → 公開中）: そのときの本文を公開版にし、publishSeq を 1 進め、配信の仕事（publishJobs）を積む | [FACT:code functions/src/cms/transition.ts:41] [FACT:code functions/src/cms/transition.ts:50] [FACT:code functions/src/cms/transition.ts:51] |
+| FR-013-24 | 予約公開: 現在から 5 分後〜366 日後の日時だけ。ページ・お知らせの両方（公開メニューに出る） | [FACT:code functions/src/cms/transition.ts:17] [FACT:code functions/src/cms/transition.ts:132] [FACT:code src/features/cms/CmsEditorView.tsx:509] |
+| FR-013-25 | 予約の到来: 15 分ごとの定期処理（cmsTick、東京時間）が、日時を過ぎた予約を公開する。案件がアーカイブ・運用でない段階なら公開せず「予約を自動で取り消し」を残す | [FACT:code functions/src/cms/callables.ts:491] [FACT:code functions/src/cms/tick.ts:34] [FACT:code functions/src/cms/callables.ts:457] |
+| FR-013-26 | 公開の取り消し: 公開中の版があるとき。公開版を消して下書きに戻し、配信先から消す仕事を積む | [FACT:code functions/src/cms/transition.ts:147] [FACT:code functions/src/cms/transition.ts:157] |
+| FR-013-27 | 管理者の公開系は代理だけ。理由を入れる確認画面を出し、記録に proxy と理由が残る。お客様にも「管理者が代理」と見える | [FACT:code src/live/pages/LiveCmsPage.tsx:214] [FACT:code src/live/pages/LiveCmsPage.tsx:317] [FACT:code src/live/pages/LiveCms/useCmsData.ts:215] |
+| FR-013-28 | お客様の公開承認の画面は承認待ちを古い順に出し、操作の記録の新しい 8 件を出す。お客様本人の「承認して公開」は確認を挟む | [FACT:code src/live/cms.ts:62] [FACT:code src/live/pages/LiveCms/useCmsData.ts:213] [FACT:code src/live/pages/LivePublishApprovalsPage.tsx:115] |
+| FR-013-29 | 承認待ちの件数を案件の要約（operation.reviewCount）で増減し、段階の「承認待ち」に使う | [FACT:code functions/src/cms/callables.ts:119] [FACT:code src/shared/stage58/stage.ts:17] |
+| FR-013-30 | すべての操作は操作の記録（cmsEvents）を 1 件以上残す。記録は追記だけ（誰も書き換え・削除できない） | [FACT:code functions/src/cms/callables.ts:115] [FACT:code firestore.rules:600] |
 
-### 13.3 フォーム
+### 13.3 画像
 | ID | 要件 | 根拠 |
 |---|---|---|
-| FR-013-20 | フォームの定義: 名前（必須・30 文字・重複不可）、項目 1〜12 個（項目名必須・30 文字・重複不可）、項目の種類 6 つ（1 行・複数行・メール・電話・選択肢・チェックボックス）、選択肢 1〜10 個（各 30 文字）、通知先メール 1〜5 件（形式検査・重複不可） | [FACT:code src/data/forms.ts:14] [FACT:code src/data/forms.ts:16] [FACT:code src/data/forms.ts:37] [FACT:code src/data/forms.ts:62] |
-| FR-013-21 | フォームの作成・編集・受付の停止／再開は開発者だけ | [FACT:code src/store/reducer.ts:810] [FACT:code src/store/reducer.ts:830] |
-| FR-013-22 | 問い合わせは未対応を先に、それぞれ新しい順に出す。対応済み／未対応の切り替えはお客様だけで、対応した人と日時を残す | [FACT:code src/features/forms/FormsPage.tsx:77] [FACT:code src/store/reducer.ts:841] [FACT:code src/store/reducer.ts:850] |
-| FR-013-23 | お客様は問い合わせを CSV（BOM 付き・数式として動く先頭文字は無害化）で保存できる | [FACT:code src/features/forms/FormsPage.tsx:109] [FACT:code src/services/csv.ts:10] |
-| FR-013-24 | 管理者画面は件数（未対応・対応済み）だけで、内容は出さない | [FACT:code src/features/forms/FormsPage.tsx:111] |
-| FR-013-25 | demo の問い合わせは架空の見本データ。実際のサイトからは受信せず、通知メールも送らない | [FACT:code src/data/forms.ts:11] |
+| FR-013-40 | 画面は JPEG・PNG・WebP の 5MB 以下だけを受け付け、Storage の受け口（cms-uploads/{案件}/{本人}/{ID}）へ置く | [FACT:code src/live/pages/LiveCmsPage.tsx:250] [FACT:code src/live/pages/LiveCmsPage.tsx:256] [FACT:code storage.rules:22] |
+| FR-013-41 | サーバー（finalizeCmsAsset）が中身で形式を判定し（申告の種類は使わない）、4,000 万画素まで、長辺 2,560px 以内の WebP に作り直す（位置情報などのメタデータは落ちる）。受け口の原本は消す | [FACT:code functions/src/cms/image.ts:24] [FACT:code functions/src/cms/image.ts:25] [FACT:code functions/src/cms/image.ts:26] [FACT:code functions/src/cms/callables.ts:231] |
+| FR-013-42 | 画面は画像を Storage から読んだ bytes で表示する（期限の無いダウンロード URL を使わない） | [FACT:code src/live/pages/LiveCms/useCmsData.ts:52] |
+| FR-013-43 | 画像の削除（deleteCmsAsset）は、どのページ（本文・公開版）も使っていないときだけ。画面からは呼ばれない | [FACT:code functions/src/cms/callables.ts:252] [FACT:code functions/src/cms/callables.ts:253] [OPEN Q-526] |
 
-### 13.4 素材ドライブ
+### 13.4 配信（公開先への反映）
 | ID | 要件 | 根拠 |
 |---|---|---|
-| FR-013-26 | 受け付けるファイル: 画像（PNG・JPEG・WebP・GIF、10MB 以下）、資料（PDF・Word・テキスト・Excel・CSV など、10MB 以下）、動画（500MB 以下）。SVG は受け付けない | [FACT:code src/data/assets.ts:169] [FACT:code src/data/assets.ts:184] |
-| FR-013-27 | demo は画像をブラウザで縮小した JPEG（長辺 480px・24KB 以下）だけ保存し、資料・動画は名前・種類・大きさだけ持つ（中身は保存しない） | [FACT:code src/data/assets.ts:7] [FACT:code src/data/assets.ts:8] [FACT:code src/store/reducer.ts:723] |
-| FR-013-28 | アップロードは案件ごとに 20 件まで（見本の画像は数えない）。保存データ全体が 300 万文字を超えるなら受け付けない | [FACT:code src/data/assets.ts:13] [FACT:code src/data/assets.ts:28] [FACT:code src/store/reducer.ts:722] [FACT:code src/store/reducer.ts:725] |
-| FR-013-29 | 名前 60 文字・カテゴリー 20 文字・ページの指定 200 文字まで。カテゴリーは 30 件まで・同名不可 | [FACT:code src/data/assets.ts:188] [FACT:code src/data/assetFolders.ts:12] [FACT:code src/data/assetFolders.ts:28] |
-| FR-013-30 | 素材はページ（サイトマップのパス）ごとに分けられる | [FACT:code src/store/reducer.ts:721] |
-| FR-013-31 | 公開中のページで使っている素材は削除できない。素材が入っているカテゴリーは削除できない | [FACT:code src/data/assets.ts:162] [FACT:code src/data/assetFolders.ts:39] [FACT:code src/store/reducer.ts:767] [FACT:code src/store/reducer.ts:787] |
-| FR-013-32 | アップロードを始めた後に案件を切り替えた場合、その分は保存しない | [FACT:code src/store/reducer.ts:714] |
+| FR-013-50 | 既定は DryRun（Storage の cms-dryrun へ HTML を置き、記録するだけ）。AWS へ書くのは「案件の公開先が aws」かつ「環境変数 CMS_PUBLISH_MODE が aws」の両方のときだけ | [FACT:code functions/src/cms/publish/index.ts:40] [FACT:code functions/src/cms/publish/dryrun.ts:26] |
+| FR-013-51 | 配信の置き場所: ページ p/{スラッグ}/index.html、お知らせ news/{スラッグ}/index.html、画像 _cms/assets/{ID}.webp。これ以外のキーは書かない | [FACT:code functions/src/cms/deliver.ts:18] [FACT:code functions/src/cms/publish/keys.ts:9] [FACT:code functions/src/cms/publish/keys.ts:29] |
+| FR-013-52 | HTML は公開版を許可リストで HTML にし、レイアウト（管理者が登録。無ければ既定の型）の 4 か所（タイトル・説明・本文・構造化データ）に入れる | [FACT:code functions/src/cms/deliver.ts:46] [FACT:code functions/src/cms/deliver.ts:47] [FACT:code functions/src/cms/deliver.ts:16] |
+| FR-013-53 | 配信の時点で案件のアーカイブ・段階を読み直し、条件外なら配信しない。より新しい公開があれば古い仕事は書かない | [FACT:code functions/src/cms/deliver.ts:24] [FACT:code functions/src/cms/deliver.ts:25] |
+| FR-013-54 | 失敗は最大 8 回まで再試行（1・2・4・8・15・15・15・15 分後）。8 回目で失敗のまま止まり、人が再送（retryPublish）する | [FACT:code functions/src/cms/tick.ts:5] [FACT:code functions/src/cms/tick.ts:8] [FACT:code functions/src/cms/callables.ts:314] |
+| FR-013-55 | 公開先の設定（setPublishTarget）は管理者だけ。aws を選ぶとまず「確認中」で保存し、疎通確認が通ったら aws になる。通らなければ dryrun に戻る | [FACT:code functions/src/cms/callables.ts:291] [FACT:code functions/src/cms/callables.ts:351] [FACT:code functions/src/cms/callables.ts:355] |
+| FR-013-56 | 全件の描き直し（runCmsTickNow の redeliverAll）は管理者だけ・1 時間に 1 回・1 回 100 ページまで | [FACT:code functions/src/cms/tick.ts:50] [FACT:code functions/src/cms/callables.ts:34] |
 
 ## 5. 業務ルール
 | # | ルール | 根拠 |
 |---|---|---|
-| BR-013-1 | 公開・予約公開・公開の取り消しはお客様の操作。開発者画面からは reducer も受け付けない | [FACT:code src/store/reducer.ts:631] [FACT:code src/store/reducer.ts:635] |
-| BR-013-2 | 公開中のページの削除は「公開を取り消す → 削除」の 2 段階（削除の承認の流れは作らない） | [FACT:code src/features/cms/cmsUtils.ts:28] |
-| BR-013-3 | 問い合わせへの対応はお客様の業務なので、対応状況はお客様だけが変えられる | [FACT:code src/store/reducer.ts:840] |
-| BR-013-4 | 素材の管理（名前・削除・カテゴリー）は開発者だけ。お客様はアップロードだけ | [FACT:code src/store/reducer.ts:735] [FACT:code src/store/reducer.ts:762] [FACT:code src/features/assets/AssetDrivePage.tsx:228] |
-| BR-013-5 | お客様が自分でページに承認依頼を出したとき、承認するのもお客様（公開承認の一覧は承認待ちを全部出す）。この流れが意図どおりかは未確認 | [FACT:code src/features/cms/CmsEditorPage.tsx:255] [FACT:code src/features/portal/PublishApprovalsPage.tsx:66] [OPEN Q-420] |
+| BR-013-1 | 開発者は公開系の操作をできない（サーバーで拒否）。お客様の承認を経て公開する | [FACT:code functions/src/cms/transition.ts:72] |
+| BR-013-2 | 管理者は公開系を「代理」としてだけ行い、理由を残す | [FACT:code functions/src/cms/transition.ts:74] |
+| BR-013-3 | 公開中のページの削除は「公開を取り消す → 削除」の 2 段階 | [FACT:code functions/src/cms/transition.ts:185] |
+| BR-013-4 | 予約した後に本文を保存したら、予約は取り消す（予約した本文と違う内容を勝手に公開しない） | [FACT:code functions/src/cms/save.ts:80] |
+| BR-013-5 | お客様が自分で承認依頼を出したページも、承認するのはお客様（お客様は承認依頼・承認の両方ができる） | [FACT:code src/live/cms.ts:18] [FACT:code src/live/cms.ts:22] [OPEN Q-520] |
 
 ## 6. 例外・エラー
-| # | 条件 | demo の挙動 | 根拠 |
+| # | 条件 | live の挙動 | 根拠 |
 |---|---|---|---|
-| EX-013-1 | タイトル・URL の検査に通らない | 保存せず理由を出し、タイトル欄へ移る | [FACT:code src/features/cms/CmsEditorPage.tsx:355] |
-| EX-013-2 | 消せないページを削除しようとした | 理由を出す（reducer も消さない） | [FACT:code src/features/cms/cmsUtils.ts:29] [FACT:code src/store/reducer.ts:670] |
-| EX-013-3 | 承認待ちでないページに承認・差し戻しが届いた | 何もしない | [FACT:code src/store/reducer.ts:651] |
-| EX-013-4 | アップロードの件数・大きさ・種類が上限を超えた | 理由を出して受け付けない | [FACT:code src/data/assets.ts:170] [FACT:code src/data/assets.ts:185] |
-| EX-013-5 | フォームの入力に誤り | 項目ごとに理由を出す（reducer も保存しない） | [FACT:code src/data/forms.ts:37] [FACT:code src/store/reducer.ts:812] |
-| EX-013-6 | タイトル・URL の検査は画面だけで、reducer の `savePage` は検査しない | [FACT:code src/store/reducer.ts:616] [FACT:code src/features/cms/CmsEditorPage.tsx:355]。live ではサーバー側でも検査が要る [INFERENCE] |
+| EX-013-1 | 他の人（別タブ）が先に更新した | 保存・操作をせず「ページを開き直して…（上書きしていません）」 | [FACT:code functions/src/cms/transition.ts:81] [FACT:code src/live/pages/LiveCmsPage.tsx:128] |
+| EX-013-2 | 承認の画面で見た版と今の版が違う | 承認も差し戻しも送らず「内容が変わりました」 | [FACT:code src/live/pages/LivePublishApprovalsPage.tsx:27] [FACT:code src/live/pages/LivePublishApprovalsPage.tsx:92] |
+| EX-013-3 | スラッグの重複 | 「この URL はすでに使われています」 | [FACT:code src/live/pages/LiveCms/cmsErrors.ts:21] |
+| EX-013-4 | スラッグの形式・本文の不正 | 理由の文言を出す（入力の値はエラーに入れない） | [FACT:code src/live/pages/LiveCms/cmsErrors.ts:23] [FACT:code functions/src/cms/callables.ts:40] |
+| EX-013-5 | 運用の段階でない | 「サイトの公開後（運用の段階）から使えます」 | [FACT:code src/live/pages/LiveCms/cmsErrors.ts:19] |
+| EX-013-6 | 画像が 5MB 超・形式外・壊れている | 画面で止めるか、サーバーが拒否し受け口と途中の画像を消す | [FACT:code src/live/pages/LiveCmsPage.tsx:251] [FACT:code functions/src/cms/callables.ts:236] |
+| EX-013-7 | 配信の失敗 | 再試行、8 回で失敗。ページに配信の状態（deliveryState）が残るが、画面には出ない（src を grep して deliveryState の表示 0 件） | [FACT:code functions/src/cms/callables.ts:347] [INFERENCE] |
+| EX-013-8 | 予約の時刻に定期処理が止まっていた | 次の実行で拾う。30 分以上遅れた予約の件数を WARN に出す | [FACT:code functions/src/cms/tick.ts:25] [FACT:code functions/src/cms/callables.ts:450] |
+| EX-013-9 | 画面の入力の検査とサーバーの検査が違う（9 節） | 画面で通ってもサーバーが拒否する | [OPEN Q-523] |
 
 ## 7. 権限
-権限表の正は `docs/system/permissions.md`（DOC-PERM-SYSTEM）。demo の出し分けは画面と reducer だけで、セキュリティの境界ではない（demo は実際の認証をしない [FACT:code src/App.tsx:56]）。2 節の表が demo の現状。
+権限表の正は `docs/system/permissions.md`（DOC-PERM-SYSTEM）。CMS の書き込みはすべて callable（Admin SDK）で、Firestore Rules はクライアントの書き込みを管理者を含めて全部拒否する [FACT:code firestore.rules:573] [FACT:code firestore.rules:591]。読み取りは案件を読める人（cmsPages・cmsAssets・cmsEvents）、配信の仕事と公開先は管理者・担当だけ、スラッグの鍵は誰も読めない [FACT:code firestore.rules:572] [FACT:code firestore.rules:609] [FACT:code firestore.rules:1118] [FACT:code firestore.rules:603]。画面の出し分け（allowedCmsActions）は補助で、境界はサーバー [FACT:code src/live/cms.ts:3]。
 
-## 8. 受入基準（demo の動きから作成。正式な基準かは未承認 [INFERENCE]）
+## 8. 受入基準（コードの動きから作成。正式な基準かは未承認 [INFERENCE]。カッコは計画メモの AC）
 | AC ID | 条件 | 種別 |
 |---|---|---|
-| AC-FEAT013-01 | 開発者画面に「公開」メニューが出ず、承認依頼を押すと状態が承認待ちになる | 正常 |
-| AC-FEAT013-02 | お客様が承認待ちのページを承認すると公開中になり、公開中の版がそのときの本文になる | 正常 |
-| AC-FEAT013-03 | 差し戻すと下書きに戻り、承認履歴に「差し戻し」が残る | 正常 |
-| AC-FEAT013-04 | トップページと公開中の版があるページは削除できず、理由が出る | 異常 |
-| AC-FEAT013-05 | 公開を取り消すと下書きになり、その後は削除できる | 正常 |
-| AC-FEAT013-06 | 重複した URL・不正な文字の URL では保存できない | 異常 |
-| AC-FEAT013-07 | 本文に入れた script タグはプレビューで実行されない | 異常 |
-| AC-FEAT013-08 | 履歴から以前の版を読み込んで保存すると「復元して保存」が履歴に残る | 正常 |
-| AC-FEAT013-09 | 通知先が 0 件・6 件以上・形式誤りのフォームは保存できない | 異常 |
-| AC-FEAT013-10 | 問い合わせの対応済み／未対応はお客様だけが切り替えられ、管理者画面には件数だけが出る | 正常／異常 |
-| AC-FEAT013-11 | 21 件目のアップロード・SVG・10MB を超える画像は受け付けない | 異常 |
-| AC-FEAT013-12 | 公開中のページで使っている素材は削除できない | 異常 |
+| AC-FEAT013-01 | 運用・改善の案件で、管理者・担当の開発者・お客様が保存できる。担当外の開発者は拒否（O01） | 正常／異常 |
+| AC-FEAT013-02 | 運用・改善でない／アーカイブの案件では、保存・公開系がサーバーで拒否され、画面は案内になる（O02） | 異常 |
+| AC-FEAT013-03 | 開発者は公開・予約・取り消し・承認をサーバーでも行えない（偽の role を送っても）（O03） | 異常 |
+| AC-FEAT013-04 | 承認依頼で承認待ちになり、承認待ちの件数が 1 増える（O04） | 正常 |
+| AC-FEAT013-05 | お客様が承認／公開すると、その時点の本文が公開版になり、配信の仕事が 1 件積まれ、記録が 1 件残る（O05） | 正常 |
+| AC-FEAT013-06 | 見た版と今の版が違うと承認されない（O06） | 異常 |
+| AC-FEAT013-07 | 差し戻しはコメント任意・200 字までで下書きに戻る（O07） | 正常 |
+| AC-FEAT013-08 | 予約は 5 分後以降だけ。時刻を過ぎると定期処理が公開する。予約の後に取り消し・保存したら公開されない（O08・O09） | 正常／異常 |
+| AC-FEAT013-09 | 公開中のページを保存しても公開版は残る。取り消すと公開版が消える（O10） | 正常 |
+| AC-FEAT013-10 | 公開中の版があるページ・トップページは削除できない（O11） | 異常 |
+| AC-FEAT013-11 | 同じページを 2 タブで保存すると、後の方は上書きしない（O12） | 異常 |
+| AC-FEAT013-12 | 本文の script・イベント属性・外部画像・未知の構造は保存されず、表示・配信の HTML でも実行されない（O13） | 異常 |
+| AC-FEAT013-13 | 版から復元できる。50 版を超えたら古い版から消え、記録は消えない（O14） | 正常 |
+| AC-FEAT013-14 | スラッグの重複・形式外・予約語は保存できない（O15） | 異常 |
+| AC-FEAT013-15 | 管理者の代理は理由必須で、記録に代理と残る（O16） | 正常／異常 |
+| AC-FEAT013-16 | 公開は既定で DryRun の記録だけ。両方の条件が揃ったときだけ AWS へ書き、CMS のパスの外へは書かない（O17） | 正常／異常 |
+| AC-FEAT013-17 | 画像は本人の受け口へ 5MB 以下の画像だけ置け、サーバーが WebP に作り直してメタデータを落とす | 正常／異常 |
+| AC-FEAT013-18 | 配信の失敗は 8 回まで再試行し、止まった仕事は再送できる | 異常 |
 
 ## 9. 設計メモとの差（ドリフト）
 | 箇所 | メモの記述 | コードの動き |
 |---|---|---|
-| `src/data/assets.ts:9` | お客様はページ編集の画像選択で使うだけ | お客様もアップロードできる（画像・資料） [FACT:code src/store/reducer.ts:711] [FACT:code src/store/reducer.ts:713] |
-| `src/features/assets/useAssetUpload.ts:10` | reducer はお客様からは画像だけ受け付ける | reducer はお客様の資料も受け付ける（画像だけに絞るのは呼び出し側の `imagesOnly` のとき） [FACT:code src/store/reducer.ts:712] [FACT:code src/features/cms/ImagePickerDialog.tsx:40] |
+| REQ §4.2・§4.3 | お客様は承認依頼をしない（自分で公開できるので不要） | お客様もページの承認依頼を出せる [FACT:code src/live/cms.ts:18] [FACT:code src/features/cms/CmsEditorView.tsx:228] [OPEN Q-520] |
+| REQ §4.4 | 1 案件 500 件・履歴 50 版 | 一覧は 200 件まで読む・版は 50（画面は 30 版を読む） [FACT:code src/live/pages/LiveCms/useCmsData.ts:39] [FACT:code src/live/pages/LiveCms/useCmsData.ts:134] |
+| REQ §4.4 | スラッグの形式は demo の validateSlug | 画面は demo の検査（「/」始まり・「_」「/」可・80 字・タイトル 60 字・説明 120 字）、サーバーは別の検査（4 節）。画面で通ってもサーバーが拒否する [FACT:code src/features/cms/cmsUtils.ts:62] [FACT:code src/features/cms/cmsUtils.ts:41] [FACT:code src/features/cms/cmsUtils.ts:40] [OPEN Q-523] |
+| RUNBOOK §2・§5・§6.1 | 画面に「反映は記録のみです」「反映に失敗」が出る。retryPublish を画面から実行 | 該当の文言・ボタンは src に無い（grep 0 件） [OPEN Q-521] |
+| RUNBOOK §1.2 ④ | 日次の突合・完了した仕事の 90 日削除 | 未実装（メモ自身も【未実装】と明記） [OPEN Q-529] |
+| 画面のスラッグの見え方 | ページ /{スラッグ}、お知らせ /journal/{スラッグ} | 配信の置き場所は p/{スラッグ}/・news/{スラッグ}/ [FACT:code src/live/pages/LiveCms/slug.ts:2] [FACT:code functions/src/cms/deliver.ts:18] [OPEN Q-524] |
+| demo 版 0.1.0 の 13.3・13.4 | フォーム・素材ドライブ | live に画面が無い [OPEN Q-528] |
 
 ## 未決定事項
 | Q-ID | 種別 | 質問 | 選択肢と推奨 | 根拠 |
 |---|---|---|---|---|
-| Q-420 | IMPORTANT | お客様が自分でページに「承認依頼」を出したとき、誰が承認するのか（demo ではお客様自身が公開承認の一覧で承認できる） | A: お客様のページは承認依頼を出さず直接公開にする（お知らせと同じ）／B: お客様の中で編集者と承認者を分ける（推奨は業務の確認後） | [FACT:code src/features/cms/CmsEditorPage.tsx:255] [FACT:code src/features/portal/PublishApprovalsPage.tsx:66] |
-| Q-421 | IMPORTANT | 予約公開の日時が来たら自動で公開にするか（demo には自動の切り替えが無い） | A: サーバーの定期処理で公開にする（推奨）／B: 予約は目安の表示だけ | [FACT:code src/store/reducer.ts:240] |
-| Q-422 | NON-BLOCKING | 差し戻しのコメントをページに残し、開発者が編集画面で見られるようにするか（demo はアクティビティの文だけ） | A: ページに残す（推奨）／B: 現状のまま | [FACT:code src/store/reducer.ts:664] |
-| Q-423 | BLOCKER（live の CMS） | 「公開」でお客様の実際のサイトへどう反映するか（反映先・方式）。demo は状態の変更だけ | 選択肢は live の設計で提示。ホスティング・外部サービスの費用が絡むためユーザー判断 | [FACT:code src/features/cms/CmsEditorPage.tsx:206] |
-| Q-424 | BLOCKER（live のフォーム） | 問い合わせ（個人情報）の受信方法・保存期間・通知メールの送信方法。demo は受信も送信もしない | A: 保存期間を決めて期限後に削除（推奨。`docs/design/DATA_RETENTION_DRAFT.md` と合わせる）／B: 無期限。個人情報の方針はユーザー判断 | [FACT:code src/data/forms.ts:11] |
-| Q-425 | IMPORTANT | live の素材ドライブの上限（件数 20・画像は縮小のみ・資料は中身なし）は demo の localStorage の都合。live の上限と元ファイルの保存をどうするか | A: 元ファイルをストレージに保存し、案件ごとの容量上限を決める（推奨）／B: demo と同じ上限 | [FACT:code src/data/assets.ts:7] [FACT:code src/data/assets.ts:28] |
-| Q-426 | NON-BLOCKING | お客様のアップロードを画像だけにするか、資料・動画も受けるか（9 節のドリフト） | A: 資料・動画も受ける（推奨。コードの現状。注記を直す）／B: 画像だけ | [FACT:code src/store/reducer.ts:711] |
+| Q-520 | IMPORTANT | （旧 Q-420）お客様が自分でページに承認依頼を出したとき、誰が承認するのか。いまはお客様自身が承認できる | A: お客様のページは承認依頼を出さず直接公開（お知らせと同じ）／B: お客様の中で編集者と承認者を分ける（推奨は業務の確認後） | src/live/cms.ts:18・:22 |
+| Q-521 | IMPORTANT | 公開先の設定・再送・手動実行・画像の削除を、誰がどこから行うか（画面が無い。RUNBOOK は画面からの再送を前提） | A: 管理者画面を作る（推奨）／B: 当面は運用者がコンソール等から callable を呼ぶ手順を RUNBOOK に書く | src/live/cmsActions.ts:26〜:29 |
+| Q-522 | BLOCKER（実際の公開） | 本番で AWS へ配信を始めるか、いつ始めるか。いまの functions の環境ファイルに CMS_PUBLISH_MODE が無く、全案件 DryRun（記録だけ）。AWS は継続費用・お客様のアカウントが絡む | A: 案件ごとに RUNBOOK §2.1 の手順で切り替える（推奨。ユーザー判断）／B: 当面 DryRun のまま | functions/.env.afro-cms-4a6ff（キー名を grep して無し）・functions/src/cms/publish/index.ts:40 |
+| Q-523 | IMPORTANT | 画面とサーバーの入力の上限・形式をどちらに揃えるか（タイトル 60/120・説明 120/160・スラッグの「_」「/」） | A: 画面をサーバーに揃える（推奨）／B: サーバーを画面に揃える | src/features/cms/cmsUtils.ts:40〜:62・functions/src/cms/save.ts:49〜:55 |
+| Q-524 | IMPORTANT | お客様のサイトでの URL を p/・news/ にするのか、画面の見え方（/・/journal/）にするのか。お知らせの一覧（news/index.json）は作らない（キーの関数だけあり呼び出し 0 件） | A: CloudFront 側で書き換える前提を設計に書く／B: 配信の置き場所を変える。どちらもサイトの構成次第（ユーザー確認） | functions/src/cms/deliver.ts:18・functions/src/cms/publish/keys.ts:65 |
+| Q-525 | NON-BLOCKING | トップページ（isTop）を CMS で扱うか。isTop を true にする処理が無く、トップの保護は使われていない | A: トップは CMS の外（推奨。現状どおり）／B: トップを作る処理を足す | functions/src/cms/save.ts:85（作成時 false。src・functions を grep して true にする所 0 件） |
+| Q-526 | IMPORTANT | 画像の上限と後片付け。案件ごとの枚数・容量の上限が無く、使われない画像を消す画面も無い（Storage の継続費用） | A: 案件の上限を決め、使っていない画像の一覧と削除を画面に出す（推奨）／B: 現状 | functions/src/cms/callables.ts:202〜:241 |
+| Q-527 | NON-BLOCKING | （旧 Q-422）差し戻しのコメントを開発者が編集画面で見られるようにするか。いまは記録に入るが画面の履歴には操作名だけ | A: 編集画面に出す（推奨）／B: 現状のまま | functions/src/cms/transition.ts:113・src/live/pages/LiveCms/useCmsData.ts:215 |
+| Q-528 | IMPORTANT | フォーム（問い合わせ）と素材ドライブを live で作るか（demo だけにある。個人情報の扱いが絡む＝旧 Q-424） | A: 範囲外として FEATURES を直す／B: 次の段で要件から作る（ユーザー判断） | src/live/LiveApp.tsx（forms・assets のルート無し） |
+| Q-529 | NON-BLOCKING | 配信の仕事（publishJobs）・操作の記録の保存期間（削除の処理が無い） | A: 完了した仕事は 90 日で消す（RUNBOOK の案）／B: 消さない。記録は法務の結論まで残す（NC-12） | docs/operations/RUNBOOK_CMS.md §1.2 |
+| Q-530 | IMPORTANT | 公開中のページのスラッグを変えて保存すると、配信は新しい場所に書き、古い場所の HTML は残る。公開の取り消しも新しい場所を消すので、古い場所が公開されたまま残ると読める [INFERENCE]。公開中のスラッグの変更を禁止するか | A: 公開中はスラッグを変えられないようにする（推奨）／B: 変更時に古い場所を消す仕事を積む | functions/src/cms/save.ts:86・functions/src/cms/deliver.ts:18・:38 |
 
 ## 変更履歴
 | 日付 | 版 | 変更（節） | 理由 | PR | 承認者 |
 |---|---|---|---|---|---|
 | 2026-12-09 | 0.1.0 | 初版（demo の現状調査） | 正式資料化 | | |
+| 2026-12-10 | 0.2.0 | 全節を live 版の動きで書き直し。Q-420〜426 を Q-520〜530 へ引き継ぎ・整理 | live 実装のマージ | | |

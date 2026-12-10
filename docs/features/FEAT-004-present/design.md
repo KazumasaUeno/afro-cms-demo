@@ -3,12 +3,12 @@ doc_id: DOC-DSN-FEAT004
 doc_type: detailed-design
 title: 営業プレゼン（ライブ提案）詳細設計書
 features: [FEAT-004]
-version: 0.1.0
+version: 0.2.0
 status: draft
 owner: lead-architect
 approver: null
 created: 2026-12-09
-updated: 2026-12-09
+updated: 2026-12-10
 related: [DOC-REQ-FEAT004, DOC-DB-SYSTEM, DOC-API-SYSTEM, DOC-PERM-SYSTEM]
 code: [src/features/present/**, functions/src/present/**, functions/src/ai/shared/presentContract.ts]
 tests: [tests/functions/present-*.test.mjs, tests/rules/present*.test.mjs, tests/unit/present*.test.mjs]
@@ -21,17 +21,26 @@ superseded_by: null
 | 項目 | 値 |
 |---|---|
 | 目的 | 商談中に 3 案を作って見せる（[DOC-REQ-FEAT004](requirements.md)） |
-| 対象要件 | FR-004-01〜15 ／ AC-FEAT004-01〜15 |
+| 対象要件 | FR-004-01〜17（11a〜e を含む）／ AC-FEAT004-01〜20 |
 | 範囲 | 含む: /present・/present/live、present 系 callable 4 本と worker 1 本 ／ 含まない: 案件データ（projects）。/present/petit は demo だけ [FACT:code src/App.tsx:165] |
 | 契約の正 | `src/shared/ai/presentContract.ts`（functions 側は scripts/gen-ai-shared.mjs の写し。手で直さない）[FACT:code functions/src/ai/shared/presentContract.ts:1] |
 
 ## 2. 画面
 | ルート | 画面 | 部品 | 役割 |
 |---|---|---|---|
-| /present | 固定スライド 10 枚（見本データ） | PresentPage.tsx | admin [FACT:code src/live/LiveApp.tsx:83] |
-| /present/live | ライブ提案 | LivePresentPage.tsx・LiveSteps.tsx・LiveFrame.tsx・presentLiveModel.ts（状態は reducer）・pdf/ | admin [FACT:code src/live/LiveApp.tsx:84] |
+| /present | 固定スライド 10 枚（見本データ） | PresentPage.tsx | admin [FACT:code src/live/LiveApp.tsx:96] |
+| /present/live | ライブ提案 | LivePresentPage.tsx・LiveSteps.tsx・LiveFrame.tsx・IntroVideoModal.tsx・presentLiveModel.ts（状態は reducer）・pdf/ | admin [FACT:code src/live/LiveApp.tsx:97] |
 
-全画面（LiveShell の枠を出さない）[FACT:code src/live/LiveShell.tsx:201]。通信口は presentApi.ts だけ（dev で VITE_PRESENT_UI_MOCK=1 のときだけ mockPresentPort）[FACT:code src/features/present/live/LivePresentPage.tsx:22]。
+全画面（LiveShell の枠を出さない）[FACT:code src/live/LiveShell.tsx:201]。通信口は presentApi.ts だけ（dev で VITE_PRESENT_UI_MOCK=1 のときだけ mockPresentPort）[FACT:code src/features/present/live/LivePresentPage.tsx:25]。
+
+### 2.1 2026-12-09〜10 に足した画面の部品
+| ID | 部品 | 動き | 根拠 |
+|---|---|---|---|
+| DSN-FEAT004-50 | slideLink.ts | スライドを番号でなくキー（title〜closing の 10 個）で指す。/present?slide=<キー> を最初の 1 回だけ読み、URL から消す。ライブ提案のビフォーアフター・おわりにから戻る先は ?slide=sitemap、それより前は /present | [FACT:code src/features/present/slideLink.ts:5] [FACT:code src/features/present/slideLink.ts:31] [FACT:code src/features/present/PresentPage.tsx:578] |
+| DSN-FEAT004-51 | BeforeAfterStep の改善ポイント | improvementPoints(run, 選んだ案) を画面で計算（AI・通信なし）。狙い（improvementAim）→構成→色→印象→写真・イラスト→必ず残す（1 件 20 字・最大 4 件）。色は resolvePresentVariantPalettes（サーバーと同じ関数）で決めた基準色を名前つきで出す | [FACT:code src/features/present/live/presentLiveModel.ts:547] [FACT:code src/features/present/live/presentLiveModel.ts:518] [FACT:code src/features/present/live/LiveSteps.tsx:645] |
+| DSN-FEAT004-52 | cleanDirection | 説明の先頭の「案N」＋区切り、または括弧つき「【案N】」だけを取る。画面（cleanDirections）と PDF の入力（buildPdfInput）の両方で使う | [FACT:code src/features/present/live/presentLiveModel.ts:463] [FACT:code src/features/present/live/presentLiveModel.ts:484] |
+| DSN-FEAT004-53 | IntroVideoModal | 状態は introVideoPhase（closed／playing／ready）。開くのは submitHearing の成功時で、送信時の run が hearing／fetched のときだけ。動画は public/media の mp4（720p）とポスター画像。音ありで始め、止められたら消音で再生 | [FACT:code src/features/present/live/presentLiveModel.ts:819] [FACT:code src/features/present/live/presentLiveModel.ts:841] [FACT:code src/features/present/live/presentLiveModel.ts:805] [FACT:code src/features/present/live/LivePresentPage.tsx:212] |
+| DSN-FEAT004-54 | スライドの高さ合わせ（F6） | 高さ 1000／900／800px 以下（幅 900px 以上）の 3 段で文字・余白を小さくする CSS メディアクエリ。大きい画面は変えない | [FACT:code src/features/present/PresentPage.tsx:34] |
 
 ## 3. 処理フロー
 ```mermaid
@@ -101,7 +110,7 @@ sequenceDiagram
 | DSN-FEAT004-44 | 作る／更新 | presentReservations/{callKey}・presentUsage/{yyyymm} | 予約と精算 | — |
 | DSN-FEAT004-45 | 削除 | presentRuns/{runId} を子ごと（recursiveDelete） | delete・掃除 | — |
 
-全文書に by と expireAt を付け、5 つのコレクショングループに TTL ポリシー（expireAt）[FACT:code functions/src/ai/shared/presentContract.ts:106]。Rules はクライアントの書き込みを全部拒否し、読みは作成者の管理者だけ（presentUsage は管理者全員）[FACT:code firestore.rules:1014] [FACT:code firestore.rules:1038]。
+全文書に by と expireAt を付け、5 つのコレクショングループに TTL ポリシー（expireAt）[FACT:code functions/src/ai/shared/presentContract.ts:106]。Rules はクライアントの書き込みを全部拒否し、読みは作成者の管理者だけ（presentUsage は管理者全員）[FACT:code firestore.rules:1087] [FACT:code firestore.rules:1111]。
 
 ## 7. AI パイプライン
 | 段 | プロンプト | 出力の検査 | 上限 |
@@ -140,3 +149,4 @@ mode on のデプロイ前に、Secret（ANTHROPIC_API_KEY・STITCH_API_KEY）�
 | 日付 | 版 | 変更（節） | 理由 | PR | 承認者 |
 |---|---|---|---|---|---|
 | 2026-12-09 | 0.1.0 | 初版（現状調査） | 正式資料化 | | |
+| 2026-12-10 | 0.2.0 | §1 対象要件、§2 部品、§2.1 新設、行番号の更新 | 2093672 以降の変更（改善ポイント・F4/F6・スライドへ戻る・紹介動画）を反映 | | |

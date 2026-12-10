@@ -3,12 +3,12 @@ doc_id: DOC-UTS-FEAT004
 doc_type: unit-test-spec
 title: 営業プレゼン（ライブ提案）テスト仕様書（単体・結合）
 features: [FEAT-004]
-version: 0.1.0
+version: 0.2.0
 status: draft
 owner: qa-engineer
 approver: null
 created: 2026-12-09
-updated: 2026-12-09
+updated: 2026-12-10
 related: [DOC-REQ-FEAT004, DOC-DSN-FEAT004]
 code: [src/features/present/**, functions/src/present/**]
 tests: [tests/functions/present-*.test.mjs, tests/rules/present*.test.mjs, tests/unit/present*.test.mjs]
@@ -36,6 +36,16 @@ superseded_by: null
 | AC-FEAT004-04 | 予約: run ¥1,000 ちょうどは通し超えたら cap-run／月 ¥10,000／Stitch 300 | tests/functions/present-cost.test.mjs:124 / :135 / :146 | 既存 |
 | AC-FEAT004-04 | 同時予約で上限を超えない | tests/functions/present-cost.test.mjs:207 / :218 | 既存 |
 | AC-FEAT004-15 | デプロイの関門（mode・TTL・Secret・法務の行） | tests/rules/present-guard.test.mjs:45〜:200 | 既存 |
+| AC-FEAT004-16 | 改善ポイント: リニューアルの案1/2/3（案1 は構成を変えたと書かない・色） | tests/unit/presentLiveUi.test.mjs:395 | 追加（2026-12-10） |
+| AC-FEAT004-16 | 改善ポイント: 材料が無い項目は出さない・色の分岐 | tests/unit/presentLiveUi.test.mjs:412 | 追加（2026-12-10） |
+| AC-FEAT004-16 | 改善ポイント: 新設の文言と見出し | tests/unit/presentLiveUi.test.mjs:426 | 追加（2026-12-10） |
+| AC-FEAT004-16 | 改善ポイント: 画面への配線・PDF の入力は変えない | tests/unit/presentLiveUi.test.mjs:437 | 追加（2026-12-10） |
+| AC-FEAT004-17 | 「狙い」: r1 × r2 から 1 行・その他は出さない | tests/unit/presentLiveUi.test.mjs:444 | 追加（2026-12-10） |
+| AC-FEAT004-18 | F4: cleanDirection は先頭の「案N」ラベルだけを取る | tests/unit/presentLiveBeforeAfter060.test.mjs:250 | 追加（2026-12-10） |
+| AC-FEAT004-18 | F4: 画面も PDF も正規化済みの説明を使う | tests/unit/presentLiveBeforeAfter060.test.mjs:265 | 追加（2026-12-10） |
+| AC-FEAT004-19 | ④ の主ボタンは「スライドに戻る」（次へは無い）・作成中以外いつでも押せる | tests/unit/presentLiveBeforeAfter060.test.mjs:104 / :167 | 変更（2026-12-10） |
+| AC-FEAT004-19 | slide キーの並びがスライドと一致・キーの解釈と戻り先 | tests/unit/presentSlideLink.test.mjs:11 / :22 | 追加（2026-12-09） |
+| AC-FEAT004-20 | 紹介動画: 開く・閉じる・できた・エラーの判定／2 回で止める・自動再生／ファイルと配線／作成前の run でだけ開く | tests/unit/presentSlideLink.test.mjs:36 / :50 / :61 / :71 | 追加（2026-12-09） |
 
 ## 結合
 （本節が DOC-ITS-FEAT004。Functions はエミュレータ、Rules は Rules エミュレータで実行）
@@ -61,10 +71,14 @@ superseded_by: null
 | 実 AI（mode on）で 3 案が作れる（本番相当） | 1 案以上 ready | 未実装（手動・費用あり） |
 | 費用表示（今回・今月の円）が出る | Q-300 の決定しだい | 未実装 [OPEN Q-300] |
 | 削除後に presentParts・presentBlobs・presentReservations が残らない（子の全件） | 0 件 | 未実装 [INFERENCE: present-flow.test.mjs:251 は予約と worker を見るが子の全件は未確認] |
+| 背の低い画面（1366x768 など）でスライドが下で切れない（F6） | 全スライドが画面内に収まる | 未実装（自動テストなし。手動・画面確認） |
+| 紹介動画が iOS Safari で消音で自動再生に切り替わる | 再生が始まる、または再生ボタンで始められる | 未実装（手動） |
 | iPad Safari で PDF が作れる（WebKit の分岐） | PDF が落ちる | 未実装（手動） |
 | TTL ポリシーで期限切れの run が消える（本番） | 48 時間後に消える | 未実装（運用確認） |
 
 ## 実行結果
+下の 2026-12-09 の表は基準コミット 2093672 での記録（参考）。2026-12-10 版（88ae9d1）の結果は最後の表。
+
 2026-12-09 実施（基準コミット `origin/main` 2093672。ローカルの作業ツリーで実行）
 
 | 層 | コマンド | 結果 | 件数 | 備考 |
@@ -78,6 +92,9 @@ superseded_by: null
 
 | 層 | 結果 | 実施日 | 環境 | 件数（合格 / 失敗 / skip） | 備考 |
 |---|---|---|---|---|---|
+| 型チェック | 成功 | 2026-12-10 | ローカル（docs/formal-docs-a 09742db ＝ origin/main 88ae9d1 を取り込み） | — | `npm run typecheck` エラー 0 |
+| 単体（unit） | 成功 | 2026-12-10 | ローカル（docs/formal-docs-a 09742db ＝ origin/main 88ae9d1 を取り込み） | 1243 / 0 / 0 | `npm run test:unit`（事前に functions を build）。スイート全体の件数で、この機能の行だけを数えた件数ではない |
+| 結合（rules・functions） | 未実施 | — | — | — | エミュレータ（firebase-tools）が JDK 21 以上を要求し、この PC は JDK 17 のため起動できない |
 
 ## 未決定事項
 | Q-ID | 種別 | 質問 | 選択肢と推奨 | 根拠 |
@@ -88,3 +105,4 @@ superseded_by: null
 | 日付 | 版 | 変更（節） | 理由 | PR | 承認者 |
 |---|---|---|---|---|---|
 | 2026-12-09 | 0.1.0 | 初版（現状調査） | 正式資料化 | | |
+| 2026-12-10 | 0.2.0 | 単体に改善ポイント・狙い・F4・スライドへ戻る・紹介動画のテストを追加、不足に F6・iOS 動画を追加 | 2093672 以降の変更を反映 | | |

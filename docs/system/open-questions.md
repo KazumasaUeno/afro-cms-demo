@@ -3,12 +3,12 @@ doc_id: DOC-OQ-SYSTEM
 doc_type: open-questions
 title: アフロCMS 未決定事項一覧（OPEN_QUESTIONS）
 features: [SYSTEM]
-version: 0.1.0
+version: 0.2.0
 status: draft
 owner: delivery-manager
 approver: null
 created: 2026-12-09
-updated: 2026-12-09
+updated: 2026-12-10
 related: [DOC-README-SYSTEM, DOC-DOCREG-SYSTEM]
 code: []
 tests: []
@@ -18,17 +18,28 @@ superseded_by: null
 # 未決定事項一覧（OPEN_QUESTIONS）
 
 > 正式資料の本文にある `[OPEN Q-xxx]` の一覧です。**決めるのはユーザー（プロダクトオーナー）です。** 決まったら該当する資料の節を直し、この表の行を「決定」に移します。
-> 番号の帯: Q-001〜099 台帳・全体 ／ Q-100〜149 構成・API・運用 ／ Q-150〜199 DB・権限 ／ Q-200〜249 セキュリティ・個人情報 ／ Q-250〜299 FEAT-001・002・003・009 ／ Q-300〜349 FEAT-004・005・006 ／ Q-350〜399 FEAT-007・008・010 ／ Q-400〜449 FEAT-011〜016。
+> 番号の帯: Q-001〜099 台帳・全体 ／ Q-100〜149 構成・API・運用 ／ Q-150〜199 DB・権限 ／ Q-200〜249 セキュリティ・個人情報 ／ Q-250〜299 FEAT-001・002・003・009 ／ Q-300〜349 FEAT-004・005・006 ／ Q-350〜399 FEAT-007・008・010 ／ Q-400〜449 FEAT-011〜016（2026-12-09 版）／ Q-500〜519 FEAT-011 ／ Q-520〜539 FEAT-013 ／ Q-540〜559 FEAT-014 ／ Q-560〜579 DB・API・権限（段階5〜8） ／ Q-580〜599 構成・セキュリティ・個人情報（段階5〜8） ／ Q-600〜619 FEAT-003・004・005・010・012（2026-12-10 更新）。
 > 過去の設計メモにある `Q-1`・`OQ-D1`・`NC-1` などは別の番号体系です。
 > 種別: **BLOCKER** ＝ 決まるまで販売・本番での利用を進められない ／ **IMPORTANT** ＝ 販売前に決めたい ／ **NON-BLOCKING** ＝ 後で決めてよい。
 
-## 注意: 段階5〜8 の作業で決まった可能性があるもの
+## 2026-12-10 に解消・付け替えた質問
 
-2026-12-09 に、段階5〜8 の live 実装（ブランチ `feat/live-stages-5-8`。未マージ）で、ユーザーが次の判断をしています。下の Q-400・Q-423・Q-430・Q-431 は、その実装がマージされたときに、決定内容に合わせて閉じます（この資料の基準コミットにはまだ入っていないため、ここでは OPEN のまま残しています）。
+段階5〜8 の live 実装が main に入った（2026-12-10 に資料を更新）ため、次の質問はコードで決まったか、新しい番号へ移しました。
 
-- 公開先は AWS（S3/CloudFront）の方向。AWS アカウントができるまでは試行（DryRun）で動かす → Q-423
-- 品質基準 110 問の原本はユーザーから受け取る予定 → Q-400
-- AI 診断は「公開されている文章と基本チェックだけ」「案件あたり 4 か月に 1 回」「v1 ではアクセス解析と連携しない」「法務確認まで本番の AI は off」 → Q-430・Q-431
+| 旧 Q-ID | 扱い | 根拠・移った先 |
+|---|---|---|
+| Q-100 | 解消 | Storage を使う構成になった（[system/architecture.md](architecture.md)） |
+| Q-400 | 解消 | 品質チェック v1（161 項目・23 章）が登録済み（[FEAT-011 要件](../features/FEAT-011-quality/requirements.md)） |
+| Q-401 | 付け替え | → Q-500 |
+| Q-402 | 付け替え | → Q-501 |
+| Q-403 | 解消 | 依頼前のお客様のチェックはサーバーが拒否する（FEAT-011 要件） |
+| Q-420 | 付け替え | → Q-520 |
+| Q-421・Q-423・Q-425・Q-426 | 解消 | 自動の公開処理・公開先（AWS）・Storage がコードに入った（[FEAT-013 要件](../features/FEAT-013-cms/requirements.md)） |
+| Q-422 | 付け替え | → Q-527 |
+| Q-424 | 付け替え | → Q-528 |
+| Q-431・Q-432・Q-433 | 解消 | 方式・メール送信なし・管理者も実行できる、がコードで決まった（[FEAT-014 要件](../features/FEAT-014-insights/requirements.md)） |
+
+同じ論点が別の資料にも出ているもの（どちらで決めてもよい。決めたら両方を直す）: Q-543 と Q-560（追客の下書き followUps が誰にも見えない）／ Q-549 と Q-561（公開日 siteLaunchedAt が書かれない）／ Q-520 と Q-562（お客様が CMS のレビュー依頼もできる）／ Q-529・Q-550・Q-564（作業記録・診断・レポートの保存期間と削除）／ Q-542 と Q-586（診断で公開サイトの文章を AI へ送る。法務確認が必要）。
 
 ## 台帳・全体（Q-001〜）
 
@@ -41,15 +52,13 @@ superseded_by: null
 
 ## 各資料から（種別の重い順）
 
-| Q-ID | 種別 | 質問 | 選択肢と推奨 | 出てくる資料 |
 |---|---|---|---|---|
 | Q-150 | BLOCKER | 各データの保存期間と、消す手順を決めるか | A: `DATA_RETENTION_DRAFT.md` を法務確認して確定（推奨。LEGAL REVIEW REQUIRED）／B: いまのまま「消さない」を明文化 | [system/database.md](../system/database.md) |
 | Q-201 | BLOCKER | 要件定義書の AI（`AI_REQUIREMENTS_MODE=internal`）でヒアリング回答を Anthropic へ送ることの法務判断 | A: 法務の判断を得て `AI-SCOPE: requirements` を記録（推奨）／B: 判断まで試験用の案件だけに限る（allowlist の運用で担保）。**LEGAL REVIEW REQUIRED** | [system/threat-model.md](../system/threat-model.md)<br>[records/privacy-review.md](../records/privacy-review.md)<br>[records/security/SYSTEM.md](../records/security/SYSTEM.md) |
-| Q-400 | BLOCKER | 品質基準 110 問の全文（原本）を受け取りたい。demo は 58 問だけ収録している | A: ユーザーから原本を受領して全問を登録（推奨）／B: 58 問で運用を始める | [features/FEAT-011-quality/requirements.md](../features/FEAT-011-quality/requirements.md) |
-| Q-423 | BLOCKER | 「公開」でお客様の実際のサイトへどう反映するか（反映先・方式）。demo は状態の変更だけ | 選択肢は live の設計で提示。ホスティング・外部サービスの費用が絡むためユーザー判断 | [features/FEAT-013-cms/requirements.md](../features/FEAT-013-cms/requirements.md) |
-| Q-424 | BLOCKER | 問い合わせ（個人情報）の受信方法・保存期間・通知メールの送信方法。demo は受信も送信もしない | A: 保存期間を決めて期限後に削除（推奨。`docs/design/DATA_RETENTION_DRAFT.md` と合わせる）／B: 無期限。個人情報の方針はユーザー判断 | [features/FEAT-013-cms/requirements.md](../features/FEAT-013-cms/requirements.md) |
-| Q-430 | BLOCKER | アクセス数・問い合わせ数の実データをどこから取るか（解析サービスとの連携）。新しい外部サービス・費用が絡む | 選択肢は live の設計で提示。ユーザー判断 | [features/FEAT-014-insights/requirements.md](../features/FEAT-014-insights/requirements.md) |
-| Q-431 | BLOCKER | 実際の AI 診断の方式（60 問の原本、使う AI、表示速度の実測の要否、費用、失敗時の扱い）。表示速度の実測は v1 見送りの記録あり（`docs/TODO.md`） | `docs/design/AI_REQUIREMENTS.md` の案をユーザーが承認するか判断 | [features/FEAT-014-insights/requirements.md](../features/FEAT-014-insights/requirements.md) |
+| Q-430 | BLOCKER | アクセス数・問い合わせ数の実データをどこから取るか（解析サービスとの連携。新しい外部サービス・費用） | 選択肢は設計で提示。ユーザー判断（v0.1.0 から継続） | [features/FEAT-014-insights/requirements.md](../features/FEAT-014-insights/requirements.md) |
+| Q-522 | BLOCKER | 本番で AWS へ配信を始めるか、いつ始めるか。いまの functions の環境ファイルに CMS_PUBLISH_MODE が無く、全案件 DryRun（記録だけ）。AWS は継続費用・お客様のアカウントが絡む | A: 案件ごとに RUNBOOK §2.1 の手順で切り替える（推奨。ユーザー判断）／B: 当面 DryRun のまま | [features/FEAT-013-cms/requirements.md](../features/FEAT-013-cms/requirements.md) |
+| Q-542 | BLOCKER | 公開サイトに書かれた**登録されていない人名**（院長名・スタッフ紹介など）は置き換えずに国外の AI へ送られうる。法務の結論（`AI-SCOPE: diagnosis`）が無い | LEGAL REVIEW REQUIRED。ユーザー・法務の判断。結論が出るまで off のまま | [features/FEAT-014-insights/requirements.md](../features/FEAT-014-insights/requirements.md) |
+| Q-586 | BLOCKER | 公開サイトの本文（登録されていない人名を含みうる）を Anthropic へ送ることの法務判断 | A: 法務の判断を得て `AI-SCOPE: diagnosis` を記録（推奨）／ B: off のまま基本チェックだけ。**LEGAL REVIEW REQUIRED** | [records/privacy-review.md](../records/privacy-review.md) |
 | Q-101 | IMPORTANT | App Check をいつ強制するか（architecture.md と同じ問い） | A: 外部のお客様を招待する前（推奨）／ B: 当面このまま | [system/api.md](../system/api.md)<br>[system/architecture.md](../system/architecture.md) |
 | Q-104 | IMPORTANT | Firestore の PITR・定期バックアップを有効にするか（継続費用が出る） | A: 外部のお客様の本番データが入る前に有効化（推奨）／ B: 当面なし | [system/data-migration.md](../system/data-migration.md)<br>[system/runbooks.md](../system/runbooks.md) |
 | Q-152 | IMPORTANT | 協力会社の開発者に、担当案件の AI 下書き・サイトマップ・デザインの操作を許すか | A: 許す（いまの動き。コメントを直す）／B: 社内だけにする（callable と Rules に所属の条件を足す）。推奨はユーザー判断（業務の分担次第） | [system/permissions.md](../system/permissions.md) |
@@ -76,15 +85,33 @@ superseded_by: null
 | Q-355 | IMPORTANT | 同じ管理者が依頼と代理承認の両方をしてよいか（内部統制） | A: 許可し履歴で分かるようにする（いまの動き）／B: 禁止 | [features/FEAT-008-design/requirements.md](../features/FEAT-008-design/requirements.md)<br>[features/FEAT-010-portal/requirements.md](../features/FEAT-010-portal/requirements.md) |
 | Q-357 | IMPORTANT | 依頼・承認のときにお客様・担当へ通知（メール等）を送るか。今回の調査で送る処理は見つけていない（全体は未確認） | A: 相談チャット・電話で連絡する運用を明記（推奨）／B: 通知を作る | [features/FEAT-007-sitemap/requirements.md](../features/FEAT-007-sitemap/requirements.md)<br>[features/FEAT-008-design/requirements.md](../features/FEAT-008-design/requirements.md)<br>[features/FEAT-010-portal/requirements.md](../features/FEAT-010-portal/requirements.md) |
 | Q-359 | IMPORTANT | お客様の差し戻し操作の要否 | requirements.md 参照 | [features/FEAT-010-portal/design.md](../features/FEAT-010-portal/design.md)<br>[features/FEAT-010-portal/requirements.md](../features/FEAT-010-portal/requirements.md) |
-| Q-401 | IMPORTANT | A 区分（機械的に確認できる項目）の自動チェックを live でも行うか。demo はシミュレーションの操作だけがあり、画面からは呼ばれていない | A: v1 は手動チェックだけ（推奨。外部の検査サービスは新規採用・費用が必要）／B: 自動検査を入れる | [features/FEAT-011-quality/requirements.md](../features/FEAT-011-quality/requirements.md) |
-| Q-402 | IMPORTANT | お客様が「完了」を押した後に不備が見つかったとき、完了を取り消す手段が必要か（demo には取り消しが無い） | A: 管理者だけが取り消せるようにする（推奨。理由を残す）／B: 取り消し不可のまま | [features/FEAT-011-quality/requirements.md](../features/FEAT-011-quality/requirements.md) |
-| Q-410 | IMPORTANT | live で段階6 を飛ばすとき、demo にある「お客様の公開承認」（7 番目の節目）は live に残すか。残さないなら、運用の段階へ進める操作は誰がいつ行うか | A: 公開承認は残さず、開発者が品質完了の後に運用へ進める（ADR-0002 の延長）／B: 公開承認だけ段階5 の中に残す。推奨は live 実装（未マージ）を見てから決める | [features/FEAT-012-release/requirements.md](../features/FEAT-012-release/requirements.md) |
-| Q-420 | IMPORTANT | お客様が自分でページに「承認依頼」を出したとき、誰が承認するのか（demo ではお客様自身が公開承認の一覧で承認できる） | A: お客様のページは承認依頼を出さず直接公開にする（お知らせと同じ）／B: お客様の中で編集者と承認者を分ける（推奨は業務の確認後） | [features/FEAT-013-cms/requirements.md](../features/FEAT-013-cms/requirements.md) |
-| Q-421 | IMPORTANT | 予約公開の日時が来たら自動で公開にするか（demo には自動の切り替えが無い） | A: サーバーの定期処理で公開にする（推奨）／B: 予約は目安の表示だけ | [features/FEAT-013-cms/requirements.md](../features/FEAT-013-cms/requirements.md) |
-| Q-425 | IMPORTANT | live の素材ドライブの上限（件数 20・画像は縮小のみ・資料は中身なし）は demo の localStorage の都合。live の上限と元ファイルの保存をどうするか | A: 元ファイルをストレージに保存し、案件ごとの容量上限を決める（推奨）／B: demo と同じ上限 | [features/FEAT-013-cms/requirements.md](../features/FEAT-013-cms/requirements.md) |
-| Q-432 | IMPORTANT | 改善レポートの実際のメール送信をするか。する場合の宛先・送信元・停止方法。設定の無い案件の初期値をオンにするか | A: 初期値オフ・開発者がオンにする（推奨。意図しない送信を防ぐ）／B: demo と同じ初期値オン | [features/FEAT-014-insights/requirements.md](../features/FEAT-014-insights/requirements.md) |
+| Q-410 | IMPORTANT | live の実装は「公開承認は作らず、品質チェックの完了で自動的に運用へ進む」（§0）。この動きを正式な仕様として承認するか | A: 承認（推奨。本番で動いている）／B: 公開承認を足す（callable・Rules の追加が必要） | [features/FEAT-012-release/requirements.md](../features/FEAT-012-release/requirements.md) |
 | Q-440 | IMPORTANT | サイネージを製品として続けるか（2026-11-18 から停止中・live 計画なし）。販売資料に載せるか | A: 当面は販売対象から外し、コードは残す（推奨。停止中の現状どおり）／B: 再開して live を計画する／C: コードも削除 | [features/FEAT-015-signage/requirements.md](../features/FEAT-015-signage/requirements.md) |
-| Q-100 | NON-BLOCKING | Firebase Storage は今後も使わない方針でよいか（`FEATURES.md` の `storage.rules` の記載を消すか） | A: 使わない・記載を消す（推奨。実装も許可リストも無い）／ B: 今後使う予定がある | [system/architecture.md](../system/architecture.md) |
+| Q-501 | IMPORTANT | 完了の後に不備が見つかったとき、完了を取り消す手段が必要か（旧 Q-402・メモ NC-9）。live には取り消しが無い（transitionQuality の操作は submit・withdraw・complete・proxyComplete だけ） | A: v1 は取り消し不可。不備は運用の段階で直す（推奨。メモ NC-9 の既定）／B: 管理者だけが理由つきで取り消せる | [features/FEAT-011-quality/requirements.md](../features/FEAT-011-quality/requirements.md)<br>[features/FEAT-011-quality/test-spec.md](../features/FEAT-011-quality/test-spec.md) |
+| Q-502 | IMPORTANT | 固定 36 項目の合格基準が「標準仕様確認中」のまま v1 に入り、お客様にもそう見える。標準仕様が決まったら v2 を足すか | A: 標準仕様を決めて v2 を登録（進行中の案件は v1 のまま）（推奨）／B: v1 のまま運用 | [features/FEAT-011-quality/requirements.md](../features/FEAT-011-quality/requirements.md) |
+| Q-503 | IMPORTANT | 品質の画面の「制作中のサイトを見る」が live では常に押せない。制作の完了で入力したステージング URL を開けるようにするか | A: ステージング URL を開く（推奨。メモ NC-2 の意図）／B: 今のまま（URL は制作の完了の欄で見る） | [features/FEAT-011-quality/requirements.md](../features/FEAT-011-quality/requirements.md) |
+| Q-505 | IMPORTANT | 全項目（または大半）を対象外にしても完了できる。上限や管理者の確認を設けるか | A: 今のまま（WARN ログで監視）（推奨。対象外はお客様にも理由が見える）／B: 対象外の割合に上限を設ける | [features/FEAT-011-quality/requirements.md](../features/FEAT-011-quality/requirements.md) |
+| Q-520 | IMPORTANT | （旧 Q-420）お客様が自分でページに承認依頼を出したとき、誰が承認するのか。いまはお客様自身が承認できる | A: お客様のページは承認依頼を出さず直接公開（お知らせと同じ）／B: お客様の中で編集者と承認者を分ける（推奨は業務の確認後） | [features/FEAT-013-cms/requirements.md](../features/FEAT-013-cms/requirements.md) |
+| Q-521 | IMPORTANT | 公開先の設定・再送・手動実行・画像の削除を、誰がどこから行うか（画面が無い。RUNBOOK は画面からの再送を前提） | A: 管理者画面を作る（推奨）／B: 当面は運用者がコンソール等から callable を呼ぶ手順を RUNBOOK に書く | [features/FEAT-013-cms/requirements.md](../features/FEAT-013-cms/requirements.md) |
+| Q-523 | IMPORTANT | 画面とサーバーの入力の上限・形式をどちらに揃えるか（タイトル 60/120・説明 120/160・スラッグの「_」「/」） | A: 画面をサーバーに揃える（推奨）／B: サーバーを画面に揃える | [features/FEAT-013-cms/requirements.md](../features/FEAT-013-cms/requirements.md)<br>[features/FEAT-013-cms/test-spec.md](../features/FEAT-013-cms/test-spec.md) |
+| Q-524 | IMPORTANT | お客様のサイトでの URL を p/・news/ にするのか、画面の見え方（/・/journal/）にするのか。お知らせの一覧（news/index.json）は作らない（キーの関数だけあり呼び出し 0 件） | A: CloudFront 側で書き換える前提を設計に書く／B: 配信の置き場所を変える。どちらもサイトの構成次第（ユーザー確認） | [features/FEAT-013-cms/requirements.md](../features/FEAT-013-cms/requirements.md) |
+| Q-526 | IMPORTANT | 画像の上限と後片付け。案件ごとの枚数・容量の上限が無く、使われない画像を消す画面も無い（Storage の継続費用） | A: 案件の上限を決め、使っていない画像の一覧と削除を画面に出す（推奨）／B: 現状 | [features/FEAT-013-cms/requirements.md](../features/FEAT-013-cms/requirements.md) |
+| Q-528 | IMPORTANT | フォーム（問い合わせ）と素材ドライブを live で作るか（demo だけにある。個人情報の扱いが絡む＝旧 Q-424） | A: 範囲外として FEATURES を直す／B: 次の段で要件から作る（ユーザー判断） | [features/FEAT-013-cms/requirements.md](../features/FEAT-013-cms/requirements.md) |
+| Q-530 | IMPORTANT | 公開中のページのスラッグを変えて保存すると、配信は新しい場所に書き、古い場所の HTML は残る。公開の取り消しも新しい場所を消すので、古い場所が公開されたまま残ると読める [INFERENCE]。公開中のスラッグの変更を禁止するか | A: 公開中はスラッグを変えられないようにする（推奨）／B: 変更時に古い場所を消す仕事を積む | [features/FEAT-013-cms/requirements.md](../features/FEAT-013-cms/requirements.md)<br>[features/FEAT-013-cms/test-spec.md](../features/FEAT-013-cms/test-spec.md) |
+| Q-540 | IMPORTANT | `AI_DIAGNOSIS_MODE=internal` で allowlist を見ない（どの案件でも AI を使える）。設計メモは admin かつ allowlist の案件だけ | A: allowlist を足す（推奨。社内の試験の範囲を案件で絞る）／B: いまのまま（デプロイの関門で法務の記録を必須にしているので可） | [features/FEAT-014-insights/requirements.md](../features/FEAT-014-insights/requirements.md) |
+| Q-541 | IMPORTANT | 対象 URL の正。公開先 baseUrl が無いと案件作成時の siteUrl（旧サイトの可能性。作成後は変えられない）を診断する | A: 公開先の baseUrl が無ければ実行させない（推奨）／B: いまのまま／C: 運用の段階で URL を登録する欄を足す（OQ-D1） | [features/FEAT-014-insights/requirements.md](../features/FEAT-014-insights/requirements.md) |
+| Q-543 | IMPORTANT | followUps の下書きは Rules に match が無く（Grep 0 件）、読む画面も無い。作っても誰も見られない | A: 下書きの一覧を社内の画面に出す（推奨）／B: 新しい案件を作る（UK-1 の調査が先）／C: 機能を外す | [features/FEAT-014-insights/requirements.md](../features/FEAT-014-insights/requirements.md)<br>[features/FEAT-014-insights/test-spec.md](../features/FEAT-014-insights/test-spec.md) |
+| Q-546 | IMPORTANT | お客様に見せる「改善提案」は所見（findings）か、AI の改善提案（proposals。優先度・手間つき）か | A: proposals を「改善提案」、findings を「所見」に分けて出す（推奨）／B: いまのまま | [features/FEAT-014-insights/requirements.md](../features/FEAT-014-insights/requirements.md) |
+| Q-547 | IMPORTANT | 4 か月ごとの診断を誰がいつ思い出すか（自動実行・通知・期限超過の一覧が無い） | A: 期限が来た案件の一覧を管理者の画面に出す（推奨。費用が増えない）／B: 自動実行（費用が増える。ユーザー確認）／C: いまのまま（手動） | [features/FEAT-014-insights/requirements.md](../features/FEAT-014-insights/requirements.md) |
+| Q-550 | IMPORTANT | 診断の記録（diagnoses・reports。AI の引用を含む）の保存期間。いまは削除の処理が無い（AI の生出力 aiDrafts/diagnosis だけ 30 日で消す） | 法務の結論で決める（メモは LEGAL・法務まで消さない） | [features/FEAT-014-insights/requirements.md](../features/FEAT-014-insights/requirements.md) |
+| Q-561 | IMPORTANT | 診断の周期の起点（サイト公開日 `siteLaunchedAt`）を登録する手段が無い。いまは常に納品検収日 `acceptedAt` が起点 | A: 起点は検収日のままでよいと決める／ B: `setSiteLaunchDate` を実装する（設計メモどおり）。推奨はユーザー判断 | [system/api.md](../system/api.md)<br>[system/database.md](../system/database.md) |
+| Q-562 | IMPORTANT | CMS でお客様本人が承認依頼・復元・下書きの削除までできる（コードは止めていない）。お客様の役割を「承認・公開だけ」にするか | A: いまのまま（お客様も編集できる運用）／ B: お客様は公開系と保存だけにする（`DEV_ACTIONS` と同じ形で絞る）。推奨はユーザー判断（REQ の権限表 §4.2 と突き合わせ） | [system/permissions.md](../system/permissions.md) |
+| Q-564 | IMPORTANT | `publishJobs`・`cmsEvents`・`diagnoses`・`reports`・`followUps` を消す処理が無い（job の 90 日削除は未実装）。保存期間を決めるか | A: Q-150 の保存期間の判断にまとめる（推奨）／ B: job だけ先に期限削除を作る | [system/database.md](../system/database.md) |
+| Q-581 | IMPORTANT | live の CSP（`connect-src`）に Storage のオリジンが無い。本番の CMS で画像のアップロード・表示が動いているか | A: 本番でログインして確かめ、拒否されていれば `vite.config.ts` に Storage のオリジンを足す（推奨）／ B: 現状のまま | [system/architecture.md](../system/architecture.md)<br>[records/security/SYSTEM.md](../records/security/SYSTEM.md) |
+| Q-583 | IMPORTANT | AWS の信頼ポリシー（`oaud` の完全一致）・権限ポリシー（CMS のパスだけ）と、publisher SA を使える主体の棚卸しを誰がいつ確認するか | A: 案件ごとに AWS を有効にする前に platform-engineer が実物を記録（推奨。設計時の C-8）／ B: 当面 AWS を使わない | [system/threat-model.md](../system/threat-model.md)<br>[records/security/SYSTEM.md](../records/security/SYSTEM.md) |
+| Q-585 | IMPORTANT | 本番の `diagnoseSiteTask` に `afro-cms-functions@` の invoker が付いているか（CHANGELOG の 12-09 の 2 つの記録で「未付与」と「付与」が食い違う）。付いていないと AI off の基本診断も進まない | A: `gcloud run services get-iam-policy diagnosesitetask` で確かめて記録（推奨）／ B: 診断を使うまで保留 | [system/threat-model.md](../system/threat-model.md)<br>[records/security/SYSTEM.md](../records/security/SYSTEM.md) |
+| Q-588 | IMPORTANT | CMS の画像（人物写真）・公開の記録（`cmsEvents`）の保存期間と、アカウント削除時の扱い | Q-202 と同じ案から選ぶ。**LEGAL REVIEW REQUIRED** | [records/privacy-review.md](../records/privacy-review.md) |
+| Q-589 | IMPORTANT | お客様ごとの S3 バケットでバージョン管理を有効にするか（誤った公開を前の版へ戻す手段） | A: 有効にして保持の世代・日数を決める（推奨。費用はお客様の AWS に出る）／ B: 画面の「版の復元→再公開」だけで戻す | [system/runbooks.md](../system/runbooks.md) |
 | Q-102 | NON-BLOCKING | `.env.example` に `VITE_FEATURE_AI_REQUIREMENTS` を足すか | A: 足す（推奨。デプロイが要求するキー）／ B: 運用手順だけで足りる | [system/architecture.md](../system/architecture.md) |
 | Q-103 | NON-BLOCKING | AI のモデルを用途で使い分ける方針を持つか。`AI_ROUTER.md` に Claude の記録を足すか | A: 単一モデルのまま、`AI_ROUTER.md` に現状を追記（推奨）／ B: 用途別ルーティングを設計する（費用・品質の評価が要る） | [system/architecture.md](../system/architecture.md) |
 | Q-105 | NON-BLOCKING | 戻し手順を一度リハーサルするか（Hosting・Rules・Functions） | A: 引き渡し前にエミュレータ＋本番の Hosting で 1 回（推奨）／ B: 手順書のまま | [system/runbooks.md](../system/runbooks.md) |
@@ -116,10 +143,24 @@ superseded_by: null
 | Q-356 | NON-BLOCKING | firestore.rules のコメントは「段 0: 全拒否」のまま。デザインの記録は callable だけで書く設計がいまの正か（コメントの更新が要るか） | A: コメントだけ直す（推奨） | [features/FEAT-008-design/design.md](../features/FEAT-008-design/design.md) |
 | Q-358 | NON-BLOCKING | 処理中の AI 依頼が別の依頼に置き換わったとき、最初の予約の回数が戻らない（コードのコメントで既知） | A: 既知の制限として残す（推奨）／B: 直す | [features/FEAT-007-sitemap/design.md](../features/FEAT-007-sitemap/design.md) |
 | Q-360 | NON-BLOCKING | 代理承認の証跡（口頭承認の日時・相手）を理由の自由記述だけで足りるとするか | A: 足りる（推奨）／B: 項目を分ける | [features/FEAT-010-portal/requirements.md](../features/FEAT-010-portal/requirements.md) |
-| Q-403 | NON-BLOCKING | 依頼前のお客様側チェックをサーバー側でも拒否するか | A: 拒否する（推奨。画面の出し分けは境界ではない）／B: 画面だけで止める | [features/FEAT-011-quality/requirements.md](../features/FEAT-011-quality/requirements.md) |
 | Q-411 | NON-BLOCKING | demo 版の段階6 の画面を、営業用の demo にいつまで残すか（ADR-0002 は「残す」） | A: 残す（現状）／B: live に合わせて demo からも外す | [features/FEAT-012-release/requirements.md](../features/FEAT-012-release/requirements.md) |
-| Q-422 | NON-BLOCKING | 差し戻しのコメントをページに残し、開発者が編集画面で見られるようにするか（demo はアクティビティの文だけ） | A: ページに残す（推奨）／B: 現状のまま | [features/FEAT-013-cms/requirements.md](../features/FEAT-013-cms/requirements.md) |
-| Q-426 | NON-BLOCKING | お客様のアップロードを画像だけにするか、資料・動画も受けるか（9 節のドリフト） | A: 資料・動画も受ける（推奨。コードの現状。注記を直す）／B: 画像だけ | [features/FEAT-013-cms/requirements.md](../features/FEAT-013-cms/requirements.md) |
-| Q-433 | NON-BLOCKING | 診断の実行を管理者にも許すか（demo は管理者画面にも実行ボタンがある） | A: 開発者と管理者（現状）／B: 開発者だけ | [features/FEAT-014-insights/requirements.md](../features/FEAT-014-insights/requirements.md) |
 | Q-441 | NON-BLOCKING | 再開する場合、実際の店頭端末とどう接続するか（端末の種類・配信の方式）。新しい外部サービス・機器の費用が絡む | 再開を決めた後に提示 | [features/FEAT-015-signage/requirements.md](../features/FEAT-015-signage/requirements.md) |
 | Q-445 | NON-BLOCKING | live に「設定」画面（会社名＝提案書・レポートの発行元など）が必要か。live は固定値で持っている | A: 当面は不要（推奨。発行元が 1 社のため）／B: 管理者用の設定画面を作る | [features/FEAT-016-settings/requirements.md](../features/FEAT-016-settings/requirements.md) |
+| Q-500 | NON-BLOCKING | 機械的に確認できる項目の自動検査を入れるか（旧 Q-401）。live には無い | A: v1 は手動だけ（推奨。外部の検査サービスは新規採用・費用が必要）／B: 自動検査を入れる | [features/FEAT-011-quality/requirements.md](../features/FEAT-011-quality/requirements.md) |
+| Q-504 | NON-BLOCKING | お客様の完了確認の文「アフロが公開の準備に進みます」を live の流れ（運用へ入る）に合わせて直すか | A: live では「運用の段階に入ります」等に変える（推奨）／B: 今のまま | [features/FEAT-011-quality/requirements.md](../features/FEAT-011-quality/requirements.md) |
+| Q-506 | NON-BLOCKING | 1 件もチェック・対象外を付けていない案件では依頼ボタンが出ない。チェック前でも依頼できるようにするか | A: 今のまま（アフロ側の確認を始めてから依頼）（推奨）／B: 制作の承認後すぐ依頼できる | [features/FEAT-011-quality/requirements.md](../features/FEAT-011-quality/requirements.md) |
+| Q-507 | NON-BLOCKING | 公開後の項目（QA-18-X1 公開後スモークテスト）は完了の前に両側の確認が要る。運用上どう扱うか | A: 対象外（理由「公開後に実施」）かステージングで確認（推奨。メモ Q2 の既定）／B: 公開後の項目を完了の条件から外す仕組みを入れる | [features/FEAT-011-quality/requirements.md](../features/FEAT-011-quality/requirements.md) |
+| Q-525 | NON-BLOCKING | トップページ（isTop）を CMS で扱うか。isTop を true にする処理が無く、トップの保護は使われていない | A: トップは CMS の外（推奨。現状どおり）／B: トップを作る処理を足す | [features/FEAT-013-cms/requirements.md](../features/FEAT-013-cms/requirements.md) |
+| Q-527 | NON-BLOCKING | （旧 Q-422）差し戻しのコメントを開発者が編集画面で見られるようにするか。いまは記録に入るが画面の履歴には操作名だけ | A: 編集画面に出す（推奨）／B: 現状のまま | [features/FEAT-013-cms/requirements.md](../features/FEAT-013-cms/requirements.md) |
+| Q-529 | NON-BLOCKING | 配信の仕事（publishJobs）・操作の記録の保存期間（削除の処理が無い） | A: 完了した仕事は 90 日で消す（RUNBOOK の案）／B: 消さない。記録は法務の結論まで残す（NC-12） | [features/FEAT-013-cms/requirements.md](../features/FEAT-013-cms/requirements.md) |
+| Q-544 | NON-BLOCKING | 診断が失敗したとき（取得失敗・AI 失敗）画面に理由が出ない。次回の予定日も、画面は「最新の診断＋4 か月（ブラウザの時刻）」、サーバーは「起点＋4n か月（JST）」で計算が違う | A: 画面に最後の失敗の種別を出し、予定日はサーバーと同じ関数に揃える（推奨）／B: いまのまま | [features/FEAT-014-insights/requirements.md](../features/FEAT-014-insights/requirements.md) |
+| Q-545 | NON-BLOCKING | 「全8カテゴリー60問」の表示。live の項目表は 32 項目。60 問の原本はあるか（OQ-D2） | A: live は実際の項目数を出す（推奨）／B: 原本を受け取り項目表 v2 にする | [features/FEAT-014-insights/requirements.md](../features/FEAT-014-insights/requirements.md) |
+| Q-548 | NON-BLOCKING | お客様に公開した後の取り消し・公開前の所見の削除をできるようにするか | A: 公開前に所見を外す操作を足す（推奨。OQ-D7 の案）／B: いまのまま（取り消し不可） | [features/FEAT-014-insights/requirements.md](../features/FEAT-014-insights/requirements.md) |
+| Q-549 | NON-BLOCKING | 起点の siteLaunchedAt を書く処理が見つからない（Grep で書き込み 0 件）。実際は常に acceptedAt（品質チェックの完了日）が起点 | A: acceptedAt を正と決める（推奨）／B: 公開日を記録する処理を足す | [features/FEAT-014-insights/requirements.md](../features/FEAT-014-insights/requirements.md) |
+| Q-560 | NON-BLOCKING | `createFollowUpProject` は名前と違い案件を作らず社内の下書き（`followUps`）を作る。しかもその下書きを読む Rules・画面が無い（クライアントは読めない） | A: 名前・資料を「フォローアップの下書き」に合わせ、読む画面を作る（推奨）／ B: 本当に案件を作る機能にする | [system/api.md](../system/api.md)<br>[system/permissions.md](../system/permissions.md) |
+| Q-563 | NON-BLOCKING | 段階 5〜8 で足した複合 Index のうち 3 つ（`cmsPages` の COLLECTION の 2 つ・`cmsEvents` の pageId＋at）を使うクエリが無い。消すか | A: 画面の予定（ページごとの記録・種類別の一覧）を確認し、無ければ消す（推奨）／ B: 残す | [system/database.md](../system/database.md) |
+| Q-565 | NON-BLOCKING | CMS の本文のスキーマを変えたとき、古い本文（`docSchema: 1`）を書き換えるか、読むときに変換するか | A: 書き換えずに読むときに検査・変換する（いまの前提。推奨）／ B: 移行スクリプトで書き換える | [system/data-migration.md](../system/data-migration.md) |
+| Q-584 | NON-BLOCKING | 代理完了＋全項目対象外のとき、ログに件数（全件なら WARN）を出す条件を実装するか | A: 実装する（推奨。レビューの条件）／ B: 受容のまま | [system/threat-model.md](../system/threat-model.md)<br>[records/security/SYSTEM.md](../records/security/SYSTEM.md) |
+| Q-587 | NON-BLOCKING | DryRun の出力（Storage `cms-dryrun/`）を期限で消すか | A: GCS のライフサイクル規則で一定日数後に消す（推奨）／ B: 残す | [records/privacy-review.md](../records/privacy-review.md) |
+| Q-600 | NON-BLOCKING | 改善ポイントの固定文とサーバーの配色・役割の設定の食い違いを、テストで自動検知するか | A 両方の版をテストで照合（推奨）／B 今のまま注記で運用 | [features/FEAT-004-present/requirements.md](../features/FEAT-004-present/requirements.md) |
+| Q-601 | NON-BLOCKING | 段階の番号の呼び方が資料によって違う（FEATURES: 品質＝段階5・リリース＝6・CMS＝7・改善＝8 ／ コードのコメント: 制作の完了＝5・品質＝6 [FACT:code src/live/LiveApp.tsx:90]）。どちらにそろえるか | A: FEATURES・草案の 8 段階にそろえ、コードのコメントを直す（推奨）／B: コードに合わせる | [features/FEAT-012-release/requirements.md](../features/FEAT-012-release/requirements.md) |
