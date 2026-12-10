@@ -9,7 +9,7 @@
  * - afterCss(pack) === pack（url(・@import・バックスラッシュを含まない）
  * - animation-timeline: view() の keyframes は translate / scale だけ・@supports の中
  * - パックごとの目印の動きは 1 つ。繰り返しは 2 回まで（infinite なし。UI M9）
- * - マスコット: 写真の上に置かない。白いステッカーの台ごと、hero は文字の列の末尾（1 画面目。A3）、2 体目は section の間に置く（1280 で幅 220px 以上・767px 以下は非表示。UI B1・M6）
+ * - マスコット: 写真の上に置かない。白いステッカーの台ごと、hero は文字の列の末尾（1 画面目。A3。1210: 文字の列が写真・背景画像の上に重なる hero は hero の直後の行）、2 体目は section の間に置く（1280 で幅 220px 以上・767px 以下は非表示。UI B1・M6）
  *
  * このファイルは AFTER_WOW_PACKS を見ない（切り替えは task.ts の 1 か所。lead F2）。buildAfterHtml は opts.pack の有無だけで決める。
  */
@@ -742,6 +742,53 @@ function textColumnEnd(h: string, from: number, to: number): number {
   return -1;
 }
 
+/** 位置を外へ出す class（absolute・fixed・inset-*。md: などの前置きも同じ） */
+const OVERLAY_TOKEN_RE = /^(?:[a-z0-9-]+:)*(?:absolute|fixed|-?inset-\S+)$/;
+const isOverlayClass = (cls: string): boolean => cls.split(/\s+/).some((t) => OVERLAY_TOKEN_RE.test(t));
+/** 背景画像の印（data-pbg・style の background-image / url(・class の bg-[url(…)] / bg-cover） */
+function hasBackgroundImage(tag: string): boolean {
+  const m = new RegExp(`^${TAG_RE.source}`, 'i').exec(tag);
+  if (!m) return false;
+  for (const a of parseAttrs(m[3])) {
+    const n = a.name.toLowerCase();
+    const v = (a.value ?? '').toLowerCase();
+    if (n === PRESENT_AFTER_ATTRS.pbg) return true;
+    if (n === 'style' && /background(?:-image)?\s*:[^;]*url\(/.test(v)) return true;
+    if (n === 'class' && /(?:^|\s)(?:[a-z0-9-]+:)*bg-(?:\[url\(|cover(?:\s|$))/.test(v)) return true;
+  }
+  return false;
+}
+
+/**
+ * 1210（STC-001@1.8.0 案2 の全幅の 1 画面目）: hero の文字の列が写真の上に重なっているか。
+ * 次のどれかなら true＝台を文字の列に入れず hero の直後の行へ（写真の上に置かない・overflow:hidden で切れない。UI B1）:
+ * ①hero の中に背景画像（data-pbg 等）がある ②hero の中の img（マスコットを除く）か、その祖先が absolute / fixed / inset-* ③h1 の祖先（hero の中）が absolute / fixed / inset-*
+ */
+function heroTextOverVisual(h: string, from: number, to: number): boolean {
+  const h1Rel = h.slice(from, to).search(/<h1\b/i);
+  const re = tagRe();
+  re.lastIndex = from;
+  const stack: { name: string; overlay: boolean }[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(h)) && m.index < to) {
+    const n = m[2].toLowerCase();
+    if (m[1] === '/') {
+      const k = stack.map((e) => e.name).lastIndexOf(n);
+      if (k >= 0) stack.length = k;
+      continue;
+    }
+    const tag = m[0];
+    if (hasBackgroundImage(tag)) return true;
+    const cls = classOf(tag);
+    const overlay = isOverlayClass(cls);
+    const inOverlay = overlay || stack.some((e) => e.overlay);
+    if (n === 'img' && !/(?:^|\s)pw-mascot(?:\s|$)/.test(cls) && inOverlay) return true;
+    if (n === 'h1' && h1Rel >= 0 && m.index === from + h1Rel && stack.slice(1).some((e) => e.overlay)) return true;
+    if (!VOID_TAGS.has(n) && !m[4]) stack.push({ name: n, overlay });
+  }
+  return false;
+}
+
 /** 次の section が上へ食い込む（-mt-…）なら、その前には置かない（台が隠れる） */
 const pullsUp = (h: string, s: Sec | undefined): boolean => s !== undefined && /(?:^|\s)-mt-/.test(classOf(h.slice(s.start, s.openEnd)));
 
@@ -835,7 +882,8 @@ export function decorateAfterHtml(html: string, images: readonly PresentBeforeIm
       if (stats.mascotSlots >= photoUses) break;
       if (place === 'hero') {
         // A3（lead）: 1 画面目に見える。hero の文字の列の末尾（CTA の下）・白い台つき。列が見つからなければ hero の直後の行
-        const colEnd = textColumnEnd(h, hero.start, hero.end);
+        // 1210: 文字の列が写真の上に重なる hero（案2 の全幅の 1 画面目など）は列に入れず hero の直後の行へ
+        const colEnd = heroTextOverVisual(h, hero.start, hero.end) ? -1 : textColumnEnd(h, hero.start, hero.end);
         if (colEnd >= 0) inserts.push({ at: colEnd, html: heroPlate(mascotId) });
         else afterHero += mascotRow(mascotId, 'hero');
         stats.mascotSlots++;

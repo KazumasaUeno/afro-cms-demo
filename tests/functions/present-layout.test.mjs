@@ -3,6 +3,7 @@
 // - 案2・案3: 段組みの型の行・構成の行・d5=pc の行が役割どおり（表で縛る）。Art direction の節があれば型の行は出さない
 // - フラグ off（variantLayouts:false）は 1.7.0 の文（present-answers.test.mjs の 1.7.0 の sha256 も off で縛る）
 import { test } from 'node:test';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
@@ -14,7 +15,7 @@ const P = req(join(libDir, 'present/prompts.js'));
 const { MOCK_ART_VARIANTS } = req(join(libDir, 'present/fixtures/mockData.js'));
 const {
   buildStitchPrompt, PRESENT_PROMPT_VERSIONS, PRESENT_PROMPT_CAPS, STC_VARIANT_LAYOUTS, STC_VARIANT_LAYOUT_EN, STC_ANSWER_DEVICE_EN, STC_ANSWER_DEVICE_PRIORITY_EN,
-  stitchVariantLayoutLine, stitchSectionsLine,
+  stitchVariantLayoutLine, stitchSectionsLine, STC_NEW_MIDDLE_ROLE_FROM, STC_NEW_MIDDLE_ROLE_LAYOUT,
 } = P;
 
 const SS = { bg: '#FFFFFF', text: '#333333', primary: '#3AA6DD', accent: '#F5A623', fontKind: 'sans' };
@@ -84,7 +85,7 @@ test('1210: 役割ごとの行（表）: 型の行・構成の行・d5=pc の行
     const sec = ls.find((l) => l.startsWith(secHead));
     assert.ok(sec, label);
     assert.equal(sec.includes(sectionsList), withList, label);
-    assert.equal(sec.includes('do not follow the section order of the current page'), kind === 'renewal', label);
+    assert.equal(sec.includes('the current page'), kind === 'renewal', label);
     assert.ok(has(p, `- ${device}`), label);
     assert.ok(!has(p, `- ${STC_ANSWER_DEVICE_EN.pc}`), label);
     assert.ok(p.length <= PRESENT_PROMPT_CAPS.stitchPromptChars && p.endsWith('</content>'), label);
@@ -116,8 +117,11 @@ test('1210: フラグ off と比べて変わるのは型の行（足す）・構
     const off = lines(sp(i, extra, { variantLayouts: false }));
     const removed = off.filter((l) => !on.includes(l));
     const added = on.filter((l) => !off.includes(l));
-    assert.deepEqual(removed.sort(), [`- ${STC_ANSWER_DEVICE_EN.pc}`, `Sections in order: ${BRIEF.sections.join(' / ')}`].sort(), `${kind} ${i}`);
-    assert.equal(added.length, 3, `${kind} ${i}`);
+    // 新設の案2 は役割の文の 1 句も替える（型の行と矛盾させない）
+    const roleChanged = kind === 'new' && i === 1;
+    const roleOff = off.filter((l) => l.startsWith('Role for this variant'));
+    assert.deepEqual(removed.sort(), [`- ${STC_ANSWER_DEVICE_EN.pc}`, `Sections in order: ${BRIEF.sections.join(' / ')}`, ...(roleChanged ? roleOff : [])].sort(), `${kind} ${i}`);
+    assert.equal(added.length, roleChanged ? 4 : 3, `${kind} ${i}`);
     assert.equal(on.length, off.length + 1, `${kind} ${i}`);
   }
 });
@@ -161,4 +165,34 @@ test('1210: 最大の入力でも上限内・末尾は </content>', () => {
     assert.ok(p.length <= PRESENT_PROMPT_CAPS.stitchPromptChars, `${p.length}`);
     assert.ok(p.endsWith('</content>'));
   }
+});
+
+test('1210 CR MINOR 3: 新設の案2 の役割の文は、型の行を出すときだけ「定番の構成」を節の構成に限る（art があれば 1.7.0 の文）', () => {
+  const ne = { newSite: { siteType: 'recruit' } };
+  for (const answers of [ANS, null]) {
+    const on = sp(1, ne, {}, answers), off = sp(1, ne, { variantLayouts: false }, answers);
+    assert.ok(on.includes(STC_NEW_MIDDLE_ROLE_LAYOUT) && !on.includes(STC_NEW_MIDDLE_ROLE_FROM));
+    assert.ok(off.includes(STC_NEW_MIDDLE_ROLE_FROM) && !off.includes(STC_NEW_MIDDLE_ROLE_LAYOUT));
+    const art = sp(1, { ...ne, art: MOCK_ART_VARIANTS[1] }, {}, answers);
+    assert.ok(art.includes(STC_NEW_MIDDLE_ROLE_FROM) && !art.includes(STC_NEW_MIDDLE_ROLE_LAYOUT));
+  }
+  // リニューアルの案2・新設の案1/案3 の役割の文は変えない
+  for (const [i, e] of [[1, {}], [0, ne], [2, ne]]) {
+    const role = (p) => lines(p).find((l) => l.startsWith('Role for this variant'));
+    assert.equal(role(sp(i, e)), role(sp(i, e, { variantLayouts: false })));
+  }
+});
+
+test('1210 CR MINOR 2: 型の行は desktop と mobile を分けて書き、画像が少ない回答の代わりを持つ（d5=mobile・d3=minimal と矛盾しない）', () => {
+  for (const s of Object.values(STC_VARIANT_LAYOUT_EN)) {
+    assert.ok(s.includes('on desktop') && s.includes('on mobile stack them in a single column'), s);
+    assert.ok(s.includes('follow the Imagery line; with minimal imagery'), s);
+  }
+});
+
+test('1210: STC-001@1.8.0 の文の sha256（aigran に似た brief。意図して固定。文を変えたら版を上げて値を取り直す）', () => {
+  const out = [];
+  for (const { extra } of KINDS) for (const index of [0, 1, 2]) for (const answers of [ANS, null]) out.push(sp(index, extra, {}, answers));
+  assert.equal(out.length, 12);
+  assert.equal(createHash('sha256').update(out.join('\u0000')).digest('hex'), '601cdf62960348727f1c3d651cbc0681256e1f4822f1b2f3a449d59b4a771417');
 });

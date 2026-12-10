@@ -235,14 +235,14 @@ test('T-A-6b: マスコットは台（pw-plate）の上・写真の枠の中に�
   for (const pack of PACK_OPTS) {
     const r = await build(pack);
     const key = r.pack.key;
-    // A3: hero のマスコットは hero の文字の列の末尾（h1・CTA の後、hero の </section> の前）・台つき
-    const heroPlates = [...r.html.matchAll(/<div class="pw-plate pw-hplate" aria-hidden="true"><img [^>]*class="pw-mascot pw-m-hero" \/><\/div>/g)];
-    assert.equal(heroPlates.length, 1, key);
-    const hp = heroPlates[0].index;
-    assert.ok(hp > r.html.indexOf('求人を探す') && hp < r.html.indexOf('</section>'), `${key}: hero の CTA の下`);
-    assert.ok(!/<img[^>]*class="pw-mascot pw-m-hero"/.test(r.html.slice(hp - 300, hp)), key);
+    // A3: hero のマスコットは hero の文字の列の末尾（CTA の下）。ただし 1210 CR MAJOR 1: この fixture の hero は absolute の全幅写真の上に文字の列が重なる形なので、
+    // 台は列に入れず hero の直後の行（写真の上に置かない）。列の末尾に置く形は「CR Minor・SE Low」と「1210 CR MAJOR 1」のテストの対照（左右に分けた hero）が縛る
+    assert.ok(!r.html.includes('class="pw-plate pw-hplate"'), `${key}: 写真の上の文字の列に台を置かない`);
+    const heroEnd = r.html.indexOf('</section>') + '</section>'.length;
     const rows = [...r.html.matchAll(/<div class="pw-mrow[^"]*" aria-hidden="true"><div class="pw-plate"><img [^>]*class="pw-mascot [^"]*" \/><\/div><\/div>/g)];
-    assert.equal(rows.length + 1, r.pack.mascotSlots, key);
+    assert.equal(rows.length, r.pack.mascotSlots, key);
+    assert.match(rows[0][0], /pw-m-hero/, key);
+    assert.ok(rows[0].index >= heroEnd && !/<section\b/.test(r.html.slice(heroEnd, rows[0].index)), `${key}: hero の直後の行（帯の後でもよい）`);
     // 置き場所は section の外（section の終わりの直後か、次の section の直前）
     for (const m of rows) {
       const before = r.html.slice(0, m.index);
@@ -251,8 +251,8 @@ test('T-A-6b: マスコットは台（pw-plate）の上・写真の枠の中に�
       assert.equal(opens, closes, `${key}: section の外`);
     }
     // 2 体目との間に section が 2 つ以上
-    if (rows.length === 1) {
-      const between = r.html.slice(hp, rows[0].index);
+    if (rows.length === 2) {
+      const between = r.html.slice(rows[0].index, rows[1].index);
       assert.ok((between.match(/<section\b/g) ?? []).length >= 2, `${key}: 1 画面に 1 体`);
     }
     const css = afterPackCss(key, null);
@@ -468,6 +468,32 @@ test('CR Minor・SE Low: 引用なし・単引用の class と属性の中の > 
   const flat = decorateAfterHtml('<main><section class="x"><h1>A</h1><p>b</p></section><section><h2>c</h2></section></main>', imgs, { index: 0, persona: 'natural' });
   assert.doesNotMatch(flat.html, /pw-hplate/, 'h1 の親が section そのものなら台を section の中に置かない');
   assert.match(flat.html, /<\/section><div class="pw-mrow" aria-hidden="true"><div class="pw-plate"><img [^>]*pw-m-hero/);
+});
+
+test('1210 CR MAJOR 1: 文字の列が写真の上に重なる hero（案2 の全幅の 1 画面目）は、台を列に入れず hero の直後の行へ（写真の上に置かない）', () => {
+  const imgs = [{ id: 3, role: 'illustration', w: 600, h: 600, bytes: 100 }];
+  const tail = '<section class="py-16"><h2>二</h2></section></main></body>';
+  const overlays = {
+    // Stitch に近い形: relative の section・absolute の写真・暗幕・z-10 の文字の列（h1 + CTA）
+    'absolute img + z-10 overlay': '<body><main><section class="relative h-[640px] overflow-hidden"><img data-pimg="1" src="data:," alt="" class="absolute inset-0 w-full h-full object-cover" /><div class="absolute inset-0 bg-black/40"></div><div class="relative z-10 max-w-3xl mx-auto px-6"><h1>A</h1><a class="bg-primary" href="#">CTA</a></div></section>',
+    'img inside absolute wrapper': '<body><main><section class="relative"><div class="absolute inset-0"><img data-pimg="1" src="data:," alt="" class="w-full h-full object-cover" /></div><div class="relative z-10"><h1>A</h1><a href="#">CTA</a></div></section>',
+    'background image (data-pbg)': '<body><main><section class="relative"><div class="absolute inset-0 bg-center" data-pbg="2"></div><div class="relative z-10"><h1>A</h1><a href="#">CTA</a></div></section>',
+    'bg-cover on the section': '<body><main><section class="bg-cover bg-center min-h-screen" data-pbg="2"><div class="max-w-3xl"><h1>A</h1><a href="#">CTA</a></div></section>',
+    'absolute text column over an in-flow photo': '<body><main><section class="relative"><img data-pimg="1" src="data:," alt="" class="w-full h-[600px] object-cover" /><div class="absolute inset-0 flex items-center"><div class="px-8"><h1>A</h1><a href="#">CTA</a></div></div></section>',
+    'md:absolute text column': '<body><main><section class="relative"><img data-pimg="1" src="data:," alt="" class="w-full object-cover" /><div class="md:absolute md:inset-x-0 md:bottom-0"><h1>A</h1><a href="#">CTA</a></div></section>',
+  };
+  for (const [label, head] of Object.entries(overlays)) for (const index of [0, 1, 2]) {
+    const { html, stats } = decorateAfterHtml(head + tail, imgs, { index, persona: 'natural' });
+    assert.doesNotMatch(html, /pw-hplate/, `${label} 案${index + 1}: 列の中に台を置かない`);
+    assert.match(html, /<\/section><div class="pw-mrow" aria-hidden="true"><div class="pw-plate"><img [^>]*pw-m-hero/, `${label} 案${index + 1}: hero の直後の行`);
+    assert.ok(stats.mascotSlots >= 1, label);
+  }
+  // 対照: 左右に分けた hero（写真は流れの中）は今までどおり列の末尾（CTA の下）
+  const split = '<body><main><section class="grid md:grid-cols-2 gap-8"><div class="col"><h1>A</h1><a href="#">CTA</a></div><div class="relative"><img data-pimg="1" src="data:," alt="" class="w-full h-full object-cover rounded-xl" /></div></section>';
+  assert.match(decorateAfterHtml(split + tail, imgs, { index: 1, persona: 'natural' }).html, /CTA<\/a><div class="pw-plate pw-hplate"/);
+  // 飾りの absolute（画像なし）があっても、文字の列が流れの中なら列の末尾のまま
+  const deco = '<body><main><section class="relative"><div class="absolute -top-10 right-0 w-64 h-64 rounded-full bg-primary/10"></div><div class="col"><h1>A</h1><a href="#">CTA</a></div></section>';
+  assert.match(decorateAfterHtml(deco + tail, imgs, { index: 0, persona: 'natural' }).html, /CTA<\/a><div class="pw-plate pw-hplate"/);
 });
 
 test('CR Nit: 入りの動き（h1 ~）は hero の台（pw-hplate）を二重に動かさない', () => {

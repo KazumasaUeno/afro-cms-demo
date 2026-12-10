@@ -47,7 +47,8 @@
  *   セクションの順が同じで、違うのは配色と飾りだけ）: 原因は案2・案3 に同じ `Sections in order`（brief.sections）と、3 案共通の d5=pc の行（2〜3 列・横のナビ・広い 1 画面目）。
  *   STC_VARIANT_LAYOUTS=true のとき、案1 の文は 1.7.0 と 1 バイトも同じ。案2 = 全幅の 1 画面目（文字と CTA を上に重ねる）＋帯の交互・セクションは一覧で順番は自由／
  *   案3 = 中央の大見出し＋画像の格子・幅の違うセクション・一覧を送らない（Must keep を覆う）。案2・案3 の d5=pc は優先する画面だけの文。Art direction の節があるときは型の行を出さない。
- *   変えた変数は「段組みの行と構成の行」だけ（色・回答の節・役割の文は同じ）。BRF・ART・CHK は変えない。評価結果: 未実施 [n=0]（mock のみ。有料の確認は lead がレビュー後に行う）。
+ *   型の行は desktop と mobile で分けて書き、画像が少ない回答（minimal）の代わりも書く。新設の案2 だけ役割の文の「定番の構成」を節の構成に限る（型の行と矛盾させない）。新設の run も同じ規則で変わる。
+ *   変えた変数は「段組みの行と構成の行」（＋新設の案2 の役割の文の 1 句）だけ（色・回答の節は同じ）。BRF・ART・CHK は変えない。評価結果: 未実施 [n=0]（mock のみ。有料の確認は lead がレビュー後に行う）。
  *   戻し方: STC_VARIANT_LAYOUTS_DEFAULT を false（1.7.0 の文。tests/functions/present-layout.test.mjs と present-answers.test.mjs の 1.7.0 の sha256 が縛る）
  * - 0.63.0 新設（PLAN_0.63.0_NEW_SITE §4.2・§4.3）: 新設の run（kind='new'）だけ別の文を使う。リニューアルの文・版は 1 バイトも変えない（tests/functions/present-new-site.test.mjs の sha256 で縛る）。
  *   BRF-NEW-001@1.0.0（BRIEF_SYSTEM_NEW・buildNewSiteBriefMessage。<new_site> = サイトの種類＋追加情報（redact 済み）。参考サイトの情報は入らない）／
@@ -724,10 +725,18 @@ const roleText = (table: Readonly<Record<PresentVariantRole, string>>, role: Pre
 /** 案2・案3 の段組みの型の行（role の行・Mood/Tone の行の直後に置く） */
 export const STC_VARIANT_LAYOUT_EN: Readonly<Record<'middle' | 'bold', string>> = Object.freeze({
   middle:
-    'Layout of this variant: a full-bleed first view. One large visual spans the full width of the screen (follow the Imagery line; with minimal imagery use a full-width color or gradient block), and the headline and the primary call to action sit on top of it. Below the first view, alternate full-width bands of image and text in a zigzag rhythm. Do not use a split first view with text on one side and an image on the other.',
+    'Layout of this variant: a full-bleed first view. One large visual spans the full width of the screen (follow the Imagery line; with minimal imagery use a full-width color or gradient block), and the headline and the primary call to action sit on top of it. Below the first view, on desktop alternate full-width bands of image and text in a zigzag rhythm; on mobile stack them in a single column. Do not use a split first view with text on one side and an image on the other.',
   bold:
-    'Layout of this variant: a centered typographic first view. A very large centered headline with the primary call to action directly under it, and a grid or collage of several visuals below the headline. After that, use sections of varied widths on an asymmetric grid (for example one large card beside two small ones). Do not use a split first view with text on one side and an image on the other, and do not put the headline over a full-bleed photo.',
+    'Layout of this variant: a centered typographic first view. A very large centered headline with the primary call to action directly under it, and below the headline a grid or collage of several visuals (follow the Imagery line; with minimal imagery use a grid of color blocks or large type instead). After that, on desktop use sections of varied widths on an asymmetric grid (for example one large card beside two small ones); on mobile stack them in a single column. Do not use a split first view with text on one side and an image on the other, and do not put the headline over a full-bleed photo.',
 });
+
+/**
+ * 新設の案2 の役割の文（1.8.0・型の行を出すときだけ）: 「定番の構成」は節の構成の話で、1 画面目の形は型の行が決めると明記する（型の行と矛盾させない。CR 1210 MINOR 3）。
+ * ROLE_EN_NEW.middle と ROLE_EN_NEW_PALETTE.middle の両方に含まれる文を置き換える
+ */
+export const STC_NEW_MIDDLE_ROLE_FROM = 'Use the standard, proven structure for this type of site and organize the sections to serve the goal.';
+export const STC_NEW_MIDDLE_ROLE_LAYOUT =
+  'Use the standard, proven section structure for this type of site and organize the sections to serve the goal; the layout line below decides the first view and how the sections are laid out.';
 
 /** 案2・案3 の段組みの型の行。案1・フラグ off・Art direction の節があるとき（first view は art が決める）は null */
 export function stitchVariantLayoutLine(role: PresentVariantRole, layouts: boolean, hasArt: boolean): string | null {
@@ -741,9 +750,9 @@ export function stitchVariantLayoutLine(role: PresentVariantRole, layouts: boole
  */
 export function stitchSectionsLine(role: PresentVariantRole, kind: PresentRunKind, sections: readonly string[], layouts: boolean): string {
   if (!layouts || role === 'resemble') return `Sections in order: ${sections.join(' / ')}`;
-  const notCurrent = kind === 'renewal' ? '; do not follow the section order of the current page' : '';
-  if (role === 'middle') return `Sections to include (arrange them in the order that best serves the goal${notCurrent}): ${sections.join(' / ')}`;
-  return `Sections: choose your own sections and their order to serve the goal, and cover every item in Must keep${notCurrent}.`;
+  if (role === 'middle')
+    return `Sections to include (arrange them in the order that best serves the goal${kind === 'renewal' ? ', not in the order of the current page' : ''}): ${sections.join(' / ')}`;
+  return `Sections: choose your own sections and their order to serve the goal, and cover every item in Must keep.${kind === 'renewal' ? ' Do not reuse the section order of the current page.' : ''}`;
 }
 
 // ---- 0.63.0 新設の Stitch の文（PLAN_0.63.0_NEW_SITE §4.3。Re-review 1 条件 3 の英文はテストで縛る） ----
@@ -797,6 +806,9 @@ function buildNewSiteStitchPrompt(input: StitchInput, siteType: PresentSiteType,
   // 1210（1.8.0）: 案2・案3 の段組みの型（Art direction の節があれば出さない）
   const artLines = stitchArtLines(input.art);
   const layoutLine = stitchVariantLayoutLine(role, layouts, artLines.length > 0);
+  const roleBase = vp ? roleText(ROLE_EN_NEW_PALETTE, role, ans) : ROLE_EN_NEW[role];
+  // 1210: 型の行を出す案2 は「定番の構成」を節の構成に限る（型の行が 1 画面目を決める）
+  const newRole = layoutLine && role === 'middle' ? roleBase.replace(STC_NEW_MIDDLE_ROLE_FROM, STC_NEW_MIDDLE_ROLE_LAYOUT) : roleBase;
   const head = [
     'Design one new web page in Japanese for a small business that does not have a website yet. All visible copy must be Japanese.',
     'Output must be a single web page UI design screen (layout, navigation, sections and text), not a standalone photo or illustration.',
@@ -805,7 +817,7 @@ function buildNewSiteStitchPrompt(input: StitchInput, siteType: PresentSiteType,
     'Do not include forms that submit data and do not include JavaScript other than Tailwind CSS.',
     '',
     `Site type: ${SITE_TYPE_EN[siteType]}.`,
-    `Role for this variant (${input.index + 1} of 3): ${vp ? roleText(ROLE_EN_NEW_PALETTE, role, ans) : ROLE_EN_NEW[role]}`,
+    `Role for this variant (${input.index + 1} of 3): ${newRole}`,
     ...(moodLine ? [moodLine] : []),
     ...(layoutLine ? [layoutLine] : []),
     ...(nuance ? [`Additional nuance (must not override the role above): ${nuance}`] : []),
