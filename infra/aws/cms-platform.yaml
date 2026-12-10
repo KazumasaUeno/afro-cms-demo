@@ -1,0 +1,84 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  サイト間で共有する CloudFront 部品の 1 組（シャード）。OAC・応答ヘッダポリシー・URL 書き換え/301 Function・リダイレクト KVS。
+  理由: カスタム応答ヘッダポリシーは 1 アカウント 20、OAC は 100、Function は 100（公式 2026-12-10）。サイトごとに作ると 20 サイトで詰まる。
+  1 組に 90 サイトまで（OAC・Function・応答ヘッダの「同時に関連付けられる Distribution」が 100）。91 サイト目から ShardId=s2。
+  未検証のドラフト（KVS と Function の関連付けの CFN 書式は validate で確認）。ap-northeast-1 で作る（CloudFront 部品はグローバル）。
+
+Parameters:
+  ShardId:
+    Type: String
+    Default: s1
+    AllowedPattern: '^s[0-9]{1,2}$'
+  ContentSecurityPolicy:
+    Type: String
+    Default: "object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
+    Description: 既定の CSP（L-3）。サイト固有は cms-site の CustomHeadersPolicyId で個別ポリシーを使う
+
+Resources:
+  OriginAccessControl:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub 'afro-cms-${ShardId}-oac'
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  ResponseHeaders:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Sub 'afro-cms-${ShardId}-headers'
+        Comment: nosniff / HSTS / Referrer-Policy / X-Frame-Options / 既定 CSP（ST-11・2-aws）。CORS は付けない
+        SecurityHeadersConfig:
+          StrictTransportSecurity: { AccessControlMaxAgeSec: 31536000, IncludeSubdomains: false, Preload: false, Override: true }
+          ContentTypeOptions: { Override: true }
+          FrameOptions: { FrameOption: SAMEORIGIN, Override: true }
+          ReferrerPolicy: { ReferrerPolicy: strict-origin-when-cross-origin, Override: true }
+          ContentSecurityPolicy: { ContentSecurityPolicy: !Ref ContentSecurityPolicy, Override: true }
+
+  RedirectStore:
+    Type: AWS::CloudFront::KeyValueStore
+    Properties:
+      Name: !Sub 'afro-cms-${ShardId}-redirects'
+      Comment: 'key = host + path（小文字）, value = 301 の転送先 URL。全サイト共有（5MB・値 1KB まで）'
+
+  EdgeFunction:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: !Sub 'afro-cms-${ShardId}-edge'
+      AutoPublish: true
+      FunctionConfig:
+        Comment: 301 redirects from KVS, then append index.html to directory-style URIs
+        Runtime: cloudfront-js-2.0
+        KeyValueStoreAssociations:
+          - KeyValueStoreARN: !GetAtt RedirectStore.Arn
+      FunctionCode: |
+        import cf from 'cloudfront';
+        const kvs = cf.kvs();
+        async function handler(event) {
+          var r = event.request;
+          var host = (r.headers.host && r.headers.host.value || '').toLowerCase();
+          try {
+            var to = await kvs.get(host + r.uri);
+            return { statusCode: 301, statusDescription: 'Moved Permanently', headers: { location: { value: to } } };
+          } catch (e) { /* 対応表に無い */ }
+          var u = r.uri;
+          if (u.endsWith('/')) { r.uri = u + 'index.html'; }
+          else if (u.lastIndexOf('.') < u.lastIndexOf('/')) { r.uri = u + '/index.html'; }
+          return r;
+        }
+
+Outputs:
+  Oac:
+    Value: !GetAtt OriginAccessControl.Id
+    Export: { Name: !Sub 'afro-cms-platform-${ShardId}-oac' }
+  Headers:
+    Value: !Ref ResponseHeaders
+    Export: { Name: !Sub 'afro-cms-platform-${ShardId}-headers' }
+  Function:
+    Value: !GetAtt EdgeFunction.FunctionARN
+    Export: { Name: !Sub 'afro-cms-platform-${ShardId}-function' }
+  RedirectStoreArn:
+    Value: !GetAtt RedirectStore.Arn

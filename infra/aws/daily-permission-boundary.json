@@ -1,0 +1,14 @@
+{
+  "_comment": "AfroPlatformDaily 許可セット（AWS 管理の PowerUserAccess＋iam:PassRole を afro-cfn-sites にだけ）の権限境界。PowerUserAccess は IAM 管理を含まない。日常の構築者でも監査と鍵の統制を外せなくする。AfroBreakGlass（別の許可セット・MFA・セッション 1 時間）だけがこれを持たない。管理者が IAM 全権を持てば統制は外せる（plan §8.1 残存リスク）。",
+  "Version": "2012-10-17",
+  "Statement": [
+    { "Sid": "AllowEverythingElse", "Effect": "Allow", "Action": "*", "Resource": "*" },
+    { "Sid": "ProtectAuditTrail", "Effect": "Deny",
+      "Action": ["cloudtrail:StopLogging", "cloudtrail:DeleteTrail", "cloudtrail:UpdateTrail", "cloudtrail:PutEventSelectors", "cloudtrail:PutInsightSelectors"], "Resource": "*" },
+    { "Sid": "ProtectLogBucket", "Effect": "Deny",
+      "Action": ["s3:DeleteBucket", "s3:DeleteBucketPolicy", "s3:PutBucketPolicy", "s3:PutBucketVersioning", "s3:PutLifecycleConfiguration", "s3:PutBucketObjectLockConfiguration", "s3:BypassGovernanceRetention", "s3:DeleteObjectVersion"],
+      "Resource": ["arn:aws:s3:::afro-cloudtrail-*", "arn:aws:s3:::afro-cloudtrail-*/*"] },
+    { "Sid": "NoLongTermCredentials", "Effect": "Deny", "Action": ["iam:CreateUser", "iam:CreateAccessKey", "iam:CreateLoginProfile", "iam:UpdateLoginProfile"], "Resource": "*" },
+    { "Sid": "KeepAnalyzerAndAlerts", "Effect": "Deny", "Action": ["access-analyzer:DeleteAnalyzer", "events:DeleteRule", "events:DisableRule", "events:RemoveTargets", "sns:DeleteTopic"], "Resource": "*" }
+  ]
+}

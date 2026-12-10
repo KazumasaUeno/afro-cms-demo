@@ -1,0 +1,29 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  サイトの独自ドメイン用 ACM 証明書（DNS 検証）。**us-east-1 にデプロイ**（CloudFront の要件）。1 サイト 1 証明書（apex と www など最大 10 名が既定上限）。
+  検証 CNAME はお客様 DNS に追加するか、Route 53 のゾーンに追加（plan §10.4）。未検証のドラフト。
+
+Parameters:
+  SiteId: { Type: String, AllowedPattern: '^[a-z0-9][a-z0-9-]{1,30}$' }
+  CustomerId: { Type: String, AllowedPattern: '^[a-z0-9][a-z0-9-]{1,30}$' }
+  DomainName: { Type: String, Description: 例 example.co.jp }
+  AlternativeName: { Type: String, Default: '', Description: 例 www.example.co.jp }
+
+Conditions:
+  HasAlt: !Not [!Equals [!Ref AlternativeName, '']]
+
+Resources:
+  Certificate:
+    Type: AWS::CertificateManager::Certificate
+    Properties:
+      DomainName: !Ref DomainName
+      SubjectAlternativeNames: !If [HasAlt, [!Ref AlternativeName], !Ref AWS::NoValue]
+      ValidationMethod: DNS
+      Tags:
+        - { Key: app, Value: afro-cms }
+        - { Key: site, Value: !Ref SiteId }
+        - { Key: customer, Value: !Ref CustomerId }
+
+Outputs:
+  CertificateArn:
+    Value: !Ref Certificate

@@ -1,7 +1,7 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >
   ルートのサインインと、コンソールのログイン失敗をメールで通知（M-5）。**us-east-1 にデプロイ**（サインインイベントはここへ出る）。
-  管理アカウントと afro-sites の両方に 1 回ずつ。EventBridge・SNS のメールは無料枠内。未検証のドラフト。
+  単一アカウントに 1 回。EventBridge・SNS のメールは無料枠内。未検証のドラフト。
 
 Parameters:
   AlertEmail:

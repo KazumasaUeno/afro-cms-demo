@@ -1,12 +1,50 @@
 {
-  "_comment": "Identity Center 許可セット AfroSiteDeployer のインライン ポリシー（M-6）。SitePrefixName=site の前提。サイトのバケット名は afro-cms-site-{SiteId}-{アカウント ID}。CMS が書くパスは明示 Deny（--delete 事故を IAM で防ぐ）。セッションは 1 時間・MFA 必須。",
+  "_comment": "Identity Center 許可セット AfroSiteDeployer のインライン ポリシー（M-6）。SitePrefixName=site の前提。サイトのバケット名は afro-cms-site-{SiteId}-{アカウント ID}。CMS が書くパスは明示 Deny（--delete 事故を IAM で防ぐ）。セッションは 1 時間・MFA 必須。 日常用の許可セット（AfroDaily）は iam:*・cloudtrail:*・organizations:* を持たない。管理者（AfroBreakGlass）は別（MFA・1 時間・使用時にアラート）。plan §2.3",
   "Version": "2012-10-17",
   "Statement": [
-    { "Sid": "ListSiteRoot", "Effect": "Allow", "Action": "s3:ListBucket", "Resource": "arn:aws:s3:::afro-cms-site-*",
-      "Condition": { "StringLike": { "s3:prefix": ["site", "site/*"] } } },
-    { "Sid": "DeploySiteFiles", "Effect": "Allow", "Action": ["s3:PutObject", "s3:DeleteObject", "s3:GetObject"], "Resource": "arn:aws:s3:::afro-cms-site-*/site/*" },
-    { "Sid": "InvalidateAfterDeploy", "Effect": "Allow", "Action": "cloudfront:CreateInvalidation", "Resource": "*" },
-    { "Sid": "NeverTouchCmsPaths", "Effect": "Deny", "Action": ["s3:PutObject", "s3:DeleteObject", "s3:DeleteObjectVersion"],
-      "Resource": ["arn:aws:s3:::afro-cms-site-*/site/p/*", "arn:aws:s3:::afro-cms-site-*/site/news/*", "arn:aws:s3:::afro-cms-site-*/site/_cms/*"] }
+    {
+      "Sid": "ListSiteRoot",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::afro-cms-site-*",
+      "Condition": {
+        "StringLike": {
+          "s3:prefix": [
+            "site",
+            "site/*"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "DeploySiteFiles",
+      "Effect": "Allow",
+      "Action": [
+        "s3:PutObject",
+        "s3:DeleteObject",
+        "s3:GetObject"
+      ],
+      "Resource": "arn:aws:s3:::afro-cms-site-*/site/*"
+    },
+    {
+      "Sid": "InvalidateAfterDeploy",
+      "Effect": "Allow",
+      "Action": "cloudfront:CreateInvalidation",
+      "Resource": "*"
+    },
+    {
+      "Sid": "NeverTouchCmsPaths",
+      "Effect": "Deny",
+      "Action": [
+        "s3:PutObject",
+        "s3:DeleteObject",
+        "s3:DeleteObjectVersion"
+      ],
+      "Resource": [
+        "arn:aws:s3:::afro-cms-site-*/site/p/*",
+        "arn:aws:s3:::afro-cms-site-*/site/news/*",
+        "arn:aws:s3:::afro-cms-site-*/site/_cms/*"
+      ]
+    }
   ]
 }

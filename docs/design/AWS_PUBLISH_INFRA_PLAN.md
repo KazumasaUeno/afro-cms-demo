@@ -4,8 +4,14 @@
 > ユーザー決定（2026-12-10）: AWS アカウントは AFRO が管理（お客様サイトは AFRO のアカウント内）／構成は「最も適切なもの」を選ぶ／最初の接続はテストサイト／フォーム（SES・添付）は今回の範囲外。
 > ラベル: [FACT]=コード・公式で確認 / [INFERENCE] / [ASSUMPTION] / [UNKNOWN] / [DECISION]（推奨。ユーザー承認は §9）。公式の確認日は 2026-12-10。為替 1 USD = 160 円・税抜。
 > 正: `LIVE_STAGES_5_8_DATA.md` §2.11・§6、`functions/src/cms/publish/{aws,keys,types}.ts`、`RUNBOOK_CMS.md`、`AWS_HOSTING_COST_2026-12.md`。ここに複製しない。
-> 成果物（`infra/aws/`）: `cms-site.yaml`（サイト 1 つ分）・`account-baseline.yaml`（afro-sites の土台）・`management-baseline.yaml`（組織 Trail・予算・異常検知）・`scp-guardrails.yaml`・`security-alerts.yaml`（us-east-1）・`site-deployer-policy.json`・`params.cmstest.example.json`
-> 2026-12-10 改訂: security-engineer のレビュー（`docs/reviews/2026-12-10-aws-publish-infra-security.md`）M-1〜M-6・L-1〜L-7 を反映。
+> 成果物（`infra/aws/`）: `cms-platform.yaml`（共有部品 1 組）・`cms-site.yaml`（サイト 1 つ分）・`cms-cert.yaml`（独自ドメインの証明書。us-east-1）・`account-baseline.yaml`（単一アカウントの土台）・`security-alerts.yaml`（us-east-1）・`deploy-site.sh` と `sites/*.env`（サイトごとの入力）・`site-deployer-policy.json`・`daily-permission-boundary.json`・`cfn-service-role-policy.json`。`later-organizations/` は**未使用**（将来の選択肢）。
+> 改訂履歴: 2026-12-10 security レビュー反映 → 同日 **ユーザー決定: ①アカウントは単一（最終）②WordPress 等からの静的サイト移行を 100 サイト規模で ③CMS のデータは Firebase のまま**を反映。移行手順は `docs/design/WP_STATIC_MIGRATION_CHECKLIST.md`（複製しない）。
+
+## 0. データの境界（明示）
+
+- **正本は Firebase のまま**: 案件・ページ（公開版・履歴）・お知らせ・証跡は Firestore、画像の原本は Cloud Storage。**AWS は「公開した結果の出力先」だけ**（HTML・`news/index.json`・変換済み画像）。AWS 側にデータベースは作らない。
+- AWS の内容は**いつでも CMS の公開版から再生成できる**（全件再配信＝RUNBOOK_CMS の `runCmsTickNow`）。AWS のバックアップは正本の代わりにならない（S3 バージョニングは誤公開の戻し用）。
+- 開発者の静的ファイル（`site/` の `p/` `news/` `_cms/` 以外）だけは AWS が唯一の置き場。**お客様ごとにソース（ビルド元）を別に保管する**（AWS のバケットを正本にしない）。
 
 ## 1. 推奨構成と理由
 
@@ -14,15 +20,15 @@
 | 項目 | 推奨 [DECISION] | 理由 |
 |---|---|---|
 | IaC | **CloudFormation（YAML 2 本）。aws-cli で deploy** | 追加依存ゼロ（aws-cli 2.24 は導入済み・terraform 未導入 [FACT: 依頼文]）。スタック削除＝戻し。サイトごとにパラメータだけ変えて再現。ドリフト検出・変更セットがある。CDK は Node 依存＋bootstrap の追加、Terraform は導入＋状態ファイルの置き場が要る。コンソール手作業は再現性・監査性がなく不採用（Identity Center・ルート設定など人手が必要な部分だけコンソール） |
-| アカウント | **AWS Organizations（無料）＋管理アカウント 1（請求・Identity Center だけ。ワークロードを置かない）＋サイト用メンバーアカウント 1（`afro-sites`。全お客様サイトのスタックをここに置く。SCP でガードレール）** | 「AFRO の 1 アカウントにお客様サイトを置く」決定はそのまま満たす（サイトはすべて 1 つのメンバーアカウント）。管理アカウントに公開面を置かない定石に従い、爆発半径を分ける。お客様へ移管したい案件は、テンプレートを別アカウントへ再デプロイし `roleArn` を差し替えるだけで移せる（アカウント間でリソースは移動できないため、後から分けるより最初に分ける方が安い）。単一アカウント案も同じテンプレートで動く（§9 D-1） |
-| サイト単位 | **サイトごとにバケット・ディストリビューション・IAM ロールを 1 組**（共有しない） | 固定費はどちらも 0 円で共有の利点が無い。ロールの Resource・無効化の対象・OAC の SourceArn を 1 サイトに閉じられる（ST-04）。移管・削除が 1 スタックで済む |
+| アカウント | **単一の AWS アカウント**（AFRO 管理。ユーザー決定・最終）。全お客様サイトのスタックをここに置く。Organizations・SCP・組織 Trail は `infra/aws/later-organizations/` に**未使用の下書き**として残すだけ（将来 2 アカウントへ分けたくなったときの選択肢） | 単一アカウントでは、管理者権限を持つ人が統制（Trail 停止など）を外せるのを**仕組みでは完全に防げない**。代わりに §2.3 の緩和（Object Lock のログ・日常用と緊急用の権限分離・拒否ポリシー・アラート）で「気づける・証拠が残る・うっかりを防ぐ」状態にする。残る危険は §8.1。お客様へ移管する案件は、同じテンプレートを別アカウントへ再デプロイし `roleArn` を差し替える |
+| サイト単位 | **サイトごとにバケット・ディストリビューション・IAM ロール**（1 スタック）。**OAC・応答ヘッダポリシー・URL 書き換え/301 Function は共有部品（`cms-platform.yaml` のシャード）** | ロールの Resource・無効化の対象・OAC の SourceArn は 1 サイトに閉じられる（ST-04）。ただし公式のクォータ（§10.1）で、カスタム応答ヘッダポリシーは 1 アカウント 20・OAC と Function は 100 のため、サイトごとに作ると 20〜100 サイトで詰まる。共有部品化で 100 サイトまで追加申請なしで届く |
 | S3 | 非公開・OAC・BucketOwnerEnforced・BPA 全オン・SSE-S3・バージョニング（旧版 30 日）・TLS 強制 | §6.6・ST-04。SSE-KMS にしない（CMS ロールに kms 権限を持たせない） |
 | CloudFront 料金 | **従量課金（pay-as-you-go）**。定額プランは使わない（§1.3） | |
 | リージョン | バケット・ロール: ap-northeast-1。CloudFront は global。ACM は **us-east-1**（独自ドメイン時のみ）。テストサイトは独自ドメインなし（`*.cloudfront.net`） | [FACT] aws.ts: STS・S3 は `cfg.region`、CloudFront クライアントは `us-east-1` 固定 |
 
 ### 1.2 人のアクセス（長期鍵を作らない）
 
-- **IAM Identity Center（ap-northeast-1 に有効化）**。許可セット 3 つ: `AfroPlatformAdmin`（構築用。セッション 1 時間）・`AfroReadOnly`・**`AfroSiteDeployer`**（開発者のサイトのデプロイ用＝`site/*` の Put/Delete のみ許可し、`site/{p,news,_cms}/*` は明示 Deny。`infra/aws/site-deployer-policy.json`。M-6）。ユーザーは MFA 必須。IAM ユーザー・アクセスキーは 1 つも作らない。ローカルは `aws configure sso` → `aws sso login`（プロファイル `afro-sites`）。
+- **IAM Identity Center（ap-northeast-1 に有効化）**。許可セット 4 つ: **`AfroPlatformDaily`**（日常の構築。AWS 管理の PowerUserAccess＝IAM 管理を含まない＋`daily-permission-boundary.json` の Deny＋`iam:PassRole` を CloudFormation サービスロール `afro-cfn-sites` にだけ。スタックの IAM ロール作成はこのサービスロールが `afro-cms-publish-*` に限って行う＝`cfn-service-role-policy.json`）・**`AfroBreakGlass`**（IAM 全権の緊急用。MFA・セッション 1 時間・使うたびにアラート。サービスロールの作成など年に数回）・`AfroReadOnly`・**`AfroSiteDeployer`**（開発者のサイトのデプロイ用＝`site/*` の Put/Delete のみ、`site/{p,news,_cms}/*` は明示 Deny。`site-deployer-policy.json`。M-6）。ユーザーは MFA 必須。IAM ユーザー・アクセスキーは 1 つも作らない。ローカルは `aws configure sso` → `aws sso login`（プロファイル `afro-sites`）。
 - アプリ（CMS）は IAM ユーザーを持たない。GCP の publisher SA の ID トークン → `AssumeRoleWithWebIdentity`（900 秒）だけ [FACT: aws.ts]。
 - [ASSUMPTION] Identity Center・Organizations の料金ページ: Identity Center の公式料金ページ URL は取得できず（404）。一般に追加料金なしと理解しているが未確認 → [ASSUMPTION] 無料。コンソールの請求画面で 1 か月後に 0 円を確認する。
 
@@ -47,7 +53,7 @@ CMS（GCP afro-cms-publisher SA）→ ID トークン(aud=afro-cms-4a6ff/publish
    → 一時資格情報 → S3 PutObject/DeleteObject/HeadObject（/site/p/ /site/news/ /site/_cms/ だけ）＋ CloudFront CreateInvalidation
 ```
 
-### 2.2 `infra/aws/cms-site.yaml`（パラメータ: SiteId=`cmstest`・CmsProjectId=`f2HCWbvzbuZHLB0K5fW8`・PublisherSaUniqueId・SitePrefixName=`site`）
+### 2.2 `infra/aws/cms-site.yaml`＋共有部品 `cms-platform.yaml`（OAC・応答ヘッダ・Function は共有部品へ移した。下表の「OAC」「Function」「応答ヘッダ」は共有部品の設定。サイト側パラメータ: SiteId=`cmstest`・CmsProjectId=`f2HCWbvzbuZHLB0K5fW8`・PublisherSaUniqueId・SitePrefixName=`site`）
 
 | リソース | 設定 | aws.ts / 設計との対応 |
 |---|---|---|
@@ -66,17 +72,17 @@ CMS（GCP afro-cms-publisher SA）→ ID トークン(aud=afro-cms-4a6ff/publish
 - **IAM OIDC プロバイダは不要**（M-1）[FACT: IAM 公式 id_roles_create_for-idp_oidc 2026-12-10 — Google・Facebook・Amazon Cognito は AWS に組み込み済みで IAM IdP を別に作らない。Principal は `{"Federated":"accounts.google.com"}`]。S-6 ① が失敗したら、トークンのクレーム（`azp` の有無・audience の組み立て）を疑う（`azp` が無ければ `:aud` は audience 文字列と比べられ、拒否側に倒れる＝安全側の失敗）。
 - **受容リスク**（security）: oaud 完全一致は「別サイトの roleArn の指定ミス」を防ぐ境界で、publisher SA 自体への境界ではない。SA で動くコード・Token Creator を持つ主体は全サイトのロールを引き受けられる。支えは GCP 側（SA で動くのは 3 関数だけ・Token Creator は 1 主体・G-6 の棚卸し）。
 
-### 2.3 アカウントの土台（security M-2・M-3・M-5・L-5 反映）
+### 2.3 単一アカウントの統制（security M-2・M-3・M-5・L-5 を単一アカウント向けに置き換え）
 
-| 置き場 | 内容 | 費用 |
+| 統制 | 実装 | 効果 |
 |---|---|---|
-| 管理アカウント `management-baseline.yaml`（ap-northeast-1） | **組織 Trail**（全アカウント・全リージョン・管理イベントのみ・ログ検証・専用バケットはバージョニング＋365 日失効）／組織全体の月次予算（実績 50%・100%・予測 100%）／**Cost Anomaly Detection**（サービス別・日次メール） | 0 円（1 本目の管理イベントは無料） |
-| 管理アカウント `scp-guardrails.yaml`（us-east-1） | `afro-sites` へ **SCP**: `cloudtrail:Stop/Delete/Update/PutEventSelectors`・`organizations:LeaveOrganization`・`iam:CreateUser/CreateAccessKey/CreateLoginProfile`・`access-analyzer:DeleteAnalyzer` を拒否。**リージョン拒否は任意**（`RestrictRegions=true` で ap-northeast-1・us-east-1 以外を拒否。グローバルサービス `iam organizations route53 cloudfront sts budgets ce account support waf health sso` は除外。除外漏れで管理が止まるので既定は off） | 0 円 |
-| `afro-sites` `account-baseline.yaml` | IAM Access Analyzer（アカウント） | 0 円 |
-| 両アカウント `security-alerts.yaml`（**us-east-1**） | ルートのサインイン・コンソールログイン失敗 → EventBridge → SNS メール | 無料枠内 |
-| 人手／CLI | メンバーアカウントの**ルート認証情報を「ルートアクセスの一元管理」で削除**（U-2 の後。管理アカウントで有効化）／管理アカウントのルート MFA／アカウント単位の S3 BPA | 0 円 |
+| ログを消せない | `account-baseline.yaml`: CloudTrail（全リージョン・管理イベント・**ログファイル検証**）→ **専用バケット（S3 Object Lock・バージョニング・365 日保持）**。推奨は**ガバナンス・モード**（特権があれば解除できるが、普通の削除・上書きは不可）。コンプライアンス・モードは誰もルートでも期間内に消せないが、**誤設定を直せず保持期間ぶん費用が残る**ため、推奨しない（D-9） | 管理者が Trail を止めても、**それまでのログは残る**。ログ検証で改ざんを検出 |
+| 日常は弱い権限 | `AfroPlatformDaily`（IAM 管理なし）と `AfroBreakGlass`（緊急のみ）を分ける（§1.2） | 日常の作業・端末の乗っ取りで統制が外れない |
+| うっかり・乗っ取り対策の拒否 | `daily-permission-boundary.json`: `cloudtrail:StopLogging/DeleteTrail/UpdateTrail/PutEventSelectors`、ログバケットの削除・ポリシー・Object Lock の変更、`iam:CreateUser/CreateAccessKey/CreateLoginProfile`、Access Analyzer・アラートの削除を拒否 | 日常用の許可セットでは外せない |
+| ルート | MFA（パスキー or ハードウェア 2 本）・**ルートのアクセスキーなし**・代替連絡先。`security-alerts.yaml`（**us-east-1**）でルートのサインインとコンソールのログイン失敗をメール通知 | ルートの使用に気づける |
+| 検知 | IAM Access Analyzer（アカウント）・予算（D-4）・**Cost Anomaly Detection**（サービス別・日次） | 想定外の公開・課金に気づける |
 
-[ASSUMPTION] 「ルートアクセスの一元管理」「CE 異常検知 CFN の `ThresholdExpression`」「SCP の効き（CFN で `AWS::Organizations::Policy` が us-east-1 のみ）」は私は公式で未確認（reviewer の指摘と CFN の一般仕様による）。B-2 の validate と B-3 で確かめる。データイベント・AWS Config・GuardDuty は有料のため既定では入れない（D-7）。
+[ASSUMPTION] Cost Anomaly の CFN の `ThresholdExpression`、Object Lock のバケット作成時の CFN 書式は公式で未確認。B-2 の validate で確認する。AWS 全体の権限を持つ人が IAM を書き換えれば統制を外せる点は §8.1 に正直に書く。データイベント・AWS Config・GuardDuty は有料のため既定では入れない（D-7）。
 
 ## 3. GCP 側の変更（**列挙のみ。実施しない**）
 
@@ -104,11 +110,13 @@ CMS（GCP afro-cms-publisher SA）→ ID トークン(aud=afro-cms-4a6ff/publish
 | **サイト合計** | **約 0〜数円/月** | |
 | CloudTrail（管理イベント 1 本目・イベント履歴） | 0 円（配信先 S3 の保存は 数 MB 未満＝1 円未満） | https://aws.amazon.com/cloudtrail/pricing/ [FACT] |
 | Budgets（通知のみ・アクション予算なし） | 0 円 | https://aws.amazon.com/aws-cost-management/aws-budgets/pricing/ [FACT] |
-| SCP・Access Analyzer（アカウント）・Organizations・Identity Center・Cost Anomaly Detection・アラート（EventBridge/SNS メール） | 0 円 | [ASSUMPTION: Access Analyzer 外部アクセスは追加料金なしと理解。上記 2 つは公式未確認] |
-| **土台合計** | **約 0〜10 円/月**（組織 Trail バケットのバージョニング分を含む） | |
+| Access Analyzer（アカウント）・Identity Center・Cost Anomaly Detection・アラート（EventBridge/SNS メール）・共有 Function/KVS | 0 円（Identity Center は [ASSUMPTION]） | [ASSUMPTION: Access Analyzer 外部アクセスは追加料金なしと理解。上記 2 つは公式未確認] |
+| Object Lock のログバケット（ガバナンス・365 日保持） | 数 MB/月 → **1 円未満**。保持中は削除できず蓄積するため、サイトが増えても管理イベントのみなら年で数十 MB 程度 [INFERENCE] | |
+| **土台合計** | **約 0〜10 円/月** | |
 | （任意・D-7）サイトバケットの**書き込みのみ**データイベント | $0.10/10 万件。テストサイトは **1 円未満/月**。アイグラン M（月 50 公開×数ページ）でも数円 | https://aws.amazon.com/cloudtrail/pricing/ [FACT 単価] |
 
 アイグラン想定（AWS_HOSTING_COST §0 構成 A・WAF なし・フォーム別）: S 約 370 円・M 約 2,430 円（いずれも**無料枠を使わない保守側**。アカウント内で無料枠を分け合う間は実額はこれより小さい）。**フォーム（SES・添付）は範囲外**。独自ドメインを使う場合は Route 53 ホストゾーン $0.50/月（約 80 円）が加わる（ACM は無料）。
+**100 サイトの目安**（AWS_HOSTING_COST §0 の S 構成を 100 件・WAF なし・フォームなし・[INFERENCE]）: 固定費（Trail・予算）は 100 サイトでもほぼ増えない。サイト単位の費用は転送量・リクエスト次第で、**無料枠（1TB・1,000 万リクエスト）はアカウント合算で 100 サイトで分け合う**ため、無料枠分を引かずに S 想定（約 370 円/サイト）で積むと **約 3.7 万円/月**、無料枠が効けば最大で約 1,000 万リクエスト・1TB 分の値引き。独自ドメインを Route 53 で持つ場合は 1 ゾーン約 80 円/月 → **100 ゾーンで約 8,000 円/月**（お客様の DNS に任せれば 0 円。§10.4）。実測は S-9 と月次の突合で更新。
 実請求との突合は月次（初回は 2027-01 の請求で確認。未取得）。予算アラート 20 USD（約 3,200 円）は [TARGET]。
 
 ## 5. NC-A3 の推奨: **CMS ページは `/p/{slug}/`**（採用を推奨）
@@ -119,30 +127,31 @@ CMS（GCP afro-cms-publisher SA）→ ID トークン(aud=afro-cms-4a6ff/publish
 
 ## 6. 範囲外（後で）
 
-フォーム（SES・Lambda・API Gateway・添付）／独自ドメイン（Route 53・ACM us-east-1・DNS 切替）／WAF・ログ（CloudFront 標準ログ）／CloudWatch の外形監視と 5xx アラーム（CloudFront は us-east-1 のメトリクス）／GuardDuty・Config／お客様への移管（§13 納品）／本番の公開 URL を使う外形監視。
+フォーム（SES・Lambda・API Gateway・添付。移行チェックリスト参照）／WAF・ログ（CloudFront 標準ログ）／CloudWatch の外形監視と 5xx アラーム（CloudFront は us-east-1 のメトリクス）／GuardDuty・Config／お客様への移管（§13 納品）／本番の公開 URL を使う外形監視。
 
 ## 7. 展開手順（各段に確認と戻し。**「ユーザー」は人手、「こちら」は私たち**）
 
 | 段 | 担当 | 内容 | 確認 | 戻し |
 |---|---|---|---|---|
-| **U-1** | ユーザー | **管理アカウントを作る**（会社の共有メール・支払い方法）。**ルートに MFA（パスキー or ハードウェア 2 本）**・ルートのアクセスキーを作らない・請求・セキュリティの代替連絡先・「IAM による請求情報へのアクセス」を有効化 | ルートで MFA 必須 | アカウント閉鎖（90 日以内は復旧可） |
-| **U-2** | ユーザー | **Organizations を有効化 → `afro-sites` を作成**（別の共有メールエイリアス）→ 管理アカウントで「ルートアクセスの一元管理」を有効にし、**メンバーのルート認証情報を削除**（M-5）。単一アカウント案なら飛ばす＝D-1 | 組織図に 2 アカウント・メンバーにルート認証情報なし | メンバーを閉鎖 |
-| **U-3** | ユーザー | **IAM Identity Center を ap-northeast-1 で有効化**（後から変更不可）→ ユーザー＋MFA → 許可セット `AfroPlatformAdmin`・`AfroReadOnly`・`AfroSiteDeployer`（`site-deployer-policy.json` を貼る。MFA は毎回・セッション 1 時間）を割り当て | SSO で `afro-sites` に入れる | 割り当て解除 |
-| **U-4** | ユーザー | 渡す情報: アカウント ID 2 つ・組織 ID・SSO スタート URL・アラートの宛先メール（**鍵・パスワードは渡さない**） | | — |
-| B-1 | こちら | `aws configure sso`（プロファイル `afro-sites` / `afro-mgmt`）。**最初に `aws sts get-caller-identity` で期待のアカウント ID と一致**を確認（既定プロファイルが他アカウント＝事故の予防） | ID 一致 | プロファイル削除 |
-| B-2 | こちら | `cfn-lint`／`validate-template` で全テンプレートを検証（**未検証ドラフトのため最初に必ず**） | エラー 0 | 修正 |
-| B-3 | こちら | 管理アカウント: `management-baseline`（ap-northeast-1）→ `scp-guardrails`（**us-east-1**）。`security-alerts`（us-east-1）を 2 アカウントへ。`afro-sites`: `account-baseline`＋アカウント BPA（CLI）。SNS の購読確認メールをユーザーが承認 | `get-trail-status` IsLogging・予算・異常検知・SCP が afro-sites に付いた・テスト通知 | `delete-stack`（バケットは Retain。**再作成時は同名で失敗するので先に空にして削除するか名前を変える**） |
+| **U-1** | ユーザー | **アカウントを 1 つ作る**（会社の共有メール・支払い方法）。**ルートに MFA（パスキー or ハードウェア 2 本）**・ルートのアクセスキーを作らない・請求・セキュリティの代替連絡先・IAM による請求情報アクセスを有効化・**課金のコスト配賦タグ `customer` `site` を有効化**（反映に最大 24 時間。タグが付いた後に選べる） | ルートで MFA 必須 | アカウント閉鎖 |
+| **U-2** | ユーザー | **IAM Identity Center を ap-northeast-1 で有効化**（後から変更不可）→ ユーザー＋MFA → 許可セット `AfroBreakGlass`（AdministratorAccess・1 時間）だけを先に割り当て | SSO ログイン | 割り当て解除 |
+| **U-3** | ユーザー | こちらへ渡す: アカウント ID・SSO スタート URL・アラート宛先メール（**鍵・パスワードは渡さない**） | | — |
+| B-1 | こちら | `aws configure sso`（`afro`）。**`aws sts get-caller-identity` が期待のアカウント ID と一致**を確認 | ID 一致 | プロファイル削除 |
+| B-2 | こちら | `cfn-lint`／`validate-template` を全テンプレートに（**未検証ドラフトのため最初に必ず**） | エラー 0 | 修正 |
+| B-3 | こちら（BreakGlass） | `account-baseline`（ap-northeast-1）・`security-alerts`（us-east-1）・アカウント BPA（CLI）。**サービスロール `afro-cfn-sites`**（`cfn-service-role-policy.json`）と許可セット `AfroPlatformDaily`・`AfroReadOnly`・`AfroSiteDeployer` を作る（許可セットはユーザーが Identity Center で作成する場合あり）。以降の作業は Daily で | `get-trail-status` IsLogging・Object Lock が有効（`get-object-lock-configuration`）・予算・SNS 購読確認・Daily では `iam:CreateUser` が拒否される | `delete-stack`（バケットは Retain。**Object Lock の保持期間内は消せない**＝作り直す前に名前を変える） |
+| B-4 | こちら | `cms-platform`（s1）を作る | 出力 3 つ（OAC・Headers・Function） | `delete-stack`（サイトが参照中は不可） |
 | S-1 | こちら | G-1: SA 数値 ID を取得（読み取りのみ） | 数字 | — |
-| S-2 | こちら | `cms-site` を `cmstest` で変更セット → ユーザーへ内容を見せる → 実行 | 変更セットは **7 種のリソース**（Bucket・BucketPolicy・OAC・Function・ResponseHeaders・Distribution・Role）だけ | `delete-stack`（Retain のバケットは残る。同名の再作成は失敗＝空にして手で削除するか SiteId を変える） |
-| S-3 | こちら | 出力値を記録（RUNBOOK_CMS の置き場。値のみ・秘密なし） | | |
-| S-4 | こちら | 架空の HTML を `site/index.html`・`404.html` に置く（`AfroSiteDeployer` で）。CloudFront が `Deployed` になるまで待つ | `/` が 200・`/zzz/` が 404 ページ・S3 の URL 直アクセスは 403 | オブジェクト削除（バージョニングで復元可） |
-| S-5 | こちら | **ブラウザ（Chrome MCP）**で公開 URL を開き、応答ヘッダ（nosniff・HSTS・CSP 等）を確認 | ヘッダが付く | — |
-| S-6 | こちら＋lead | **認証の否定試験**（ST C-8・T-10・T-11）。**ID トークンは持参人トークン**: 端末・ログ・チャットに貼らない・記録しない（900 秒のセッション 1 回で使い切る）。発行には publisher SA の Token Creator（1 主体だけ）が要る。**クレーム名だけ**確認（`azp` があること。値は記録しない）。<br>①正しい SA・audience → 成功 ②別主体のトークン（デプロイ担当の利用者トークン）→ 拒否 ③別 pid の audience → 拒否 ④範囲外キーへの Put（`site/index.html`・他 prefix）→ AccessDenied ⑤**範囲外キーの Get / Delete → AccessDenied** ⑥**ListBucket → 拒否** ⑦**別の DistributionId への CreateInvalidation → 拒否** ⑧**PutBucketPolicy・PutObjectAcl → 拒否** ⑨**`AfroSiteDeployer` で `site/p/x` へ Put → 拒否** | 結果を 9 件記録 | ロールを `delete-stack` |
-| S-7 | こちら | G-5（ADR 承認）→ G-2 → G-3（`verifying` → `aws`）。`--dryrun` で `--exclude` を確認。D-7 を入れるなら書き込みデータイベントをサイトバケットへ | 疎通ログ・テスト案件でだけ AWS へ | **`setPublishTarget mode:'dryrun'`（案件単位・即時）→ 必要なら `CMS_PUBLISH_MODE` を戻して再デプロイ** |
-| S-8 | こちら | テストサイトで 1 ページ公開 → `/p/{slug}/` が出る・`Age` で s-maxage を確認 → 更新 → 無効化 → 非公開で消える（`remove`） | 3 動作＋無効化パス ≦5 | S3 バージョニングで旧版へ |
-| S-9 | こちら | 1 か月後: 請求・予算・Trail を確認し §4 を実測で更新 | | |
+| S-2 | こちら | `deploy-site.sh sites/cmstest.env`（変更セットで止まる）→ ユーザーへ内容を見せる → 実行 | 変更セットは **5 種**（Bucket・BucketPolicy・Distribution・Role＋出力）。OAC・Function・Headers は共有を参照 | `delete-stack`（Retain のバケットは残る。同名再作成は失敗＝空にして手で削除するか SiteId を変える） |
+| S-3 | こちら | 出力値を記録（RUNBOOK_CMS の置き場。値のみ） | | |
+| S-4 | こちら | 架空の HTML を `site/index.html`・`404.html` に置く（`AfroSiteDeployer`）。Deployed 待ち | `/` 200・`/zzz/` 404・S3 直アクセス 403 | オブジェクト削除（バージョニングで復元可） |
+| S-5 | こちら | ブラウザ（Chrome MCP）で応答ヘッダ（nosniff・HSTS・CSP）を確認 | ヘッダが付く | — |
+| S-6 | こちら＋lead | **認証の否定試験**（ST C-8・T-10・T-11）。**ID トークンは持参人トークン**: 端末・ログ・チャットに貼らない・記録しない（900 秒のセッション 1 回で使い切る）。発行には publisher SA の Token Creator（1 主体だけ）が要る。**クレーム名だけ**確認（`azp` があること）。①正しい SA・audience → 成功 ②別主体のトークン → 拒否 ③別 pid の audience → 拒否 ④範囲外キーへの Put → AccessDenied ⑤範囲外の Get / Delete → AccessDenied ⑥ListBucket → 拒否 ⑦別の DistributionId への CreateInvalidation → 拒否 ⑧PutBucketPolicy・PutObjectAcl → 拒否 ⑨`AfroSiteDeployer` で `site/p/x` へ Put → 拒否 | 9 件の結果を記録 | ロールを `delete-stack` |
+| S-7 | こちら | G-5（ADR 承認）→ G-2 → G-3（`verifying` → `aws`）。`--dryrun` で `--exclude` を確認。D-7 を入れるなら書き込みデータイベントを設定 | 疎通ログ・テスト案件でだけ AWS へ | **`setPublishTarget mode:'dryrun'`（案件単位・即時）→ 必要なら `CMS_PUBLISH_MODE` を戻して再デプロイ** |
+| S-8 | こちら | テストサイトで 1 ページ公開 → `/p/{slug}/`・`Age` で s-maxage 確認 → 更新 → 無効化 → 非公開で消える | 3 動作＋無効化 ≦5 | S3 バージョニングで旧版へ |
+| S-9 | こちら | 1 か月後: 請求・予算・Trail・コスト配賦タグを確認し §4 を実測で更新 | | |
+| **以降** | こちら | サイトを増やす手順は §10.5（`sites/*.env` を足して `deploy-site.sh`） | | |
 
-DB が絡む戻し・本番データ操作は発生しない。本番の Release GO は lead-architect。
+DB が絡む戻し・本番データ操作は発生しない（CMS の正本は Firebase）。本番の Release GO は lead-architect。
 
 ## 8. 検証状況（正直に）
 
@@ -151,25 +160,75 @@ DB が絡む戻し・本番データ操作は発生しない。本番の Release
 - 未確認: Identity Center・Organizations の料金ページ（Identity Center の料金 URL は 404）／ルートアクセスの一元管理・Cost Anomaly の CFN／Identity Center 許可セットの MFA「毎回」設定。
 - 公式で追加確認（security、2026-12-10）: Google は組み込み IdP で IAM OIDC プロバイダ不要。
 
-### 8.1 受容リスク・後続
+### 8.1 残存リスク・受容・後続（正直に）
 
 | 項目 | 扱い |
 |---|---|
+| **単一アカウントでは、IAM 全権（BreakGlass／ルート）を持つ人は統制を外せる**（Trail 停止・拒否ポリシーの外し・アラートの削除）。仕組みで完全には防げない | 緩和のみ: Object Lock が**過去のログを残す**（ガバナンス・モードは特権で解除可、コンプライアンス・モードは不可）／日常用に IAM 権限を持たせない／BreakGlass は MFA・1 時間・使用でアラート／ルートの使用でアラート。それでも BreakGlass の人が悪意なら外せる（人の運用で受容）。分けたくなったら `later-organizations/`（SCP＋別アカウントのログ）へ |
+| 同一アカウントに全お客様のサイト＝**1 つの障害・乗っ取りが全サイトに及ぶ**。無料枠・クォータも共有 | 受容（ユーザー決定）。サイトごとのロール・バケット・OAC 条件で横の影響は小さくする。お客様ごとのコスト・移管はタグ（§10.3）で追える |
 | publisher SA が全サイトのロールを引き受けられる（oaud は指定ミス防止の境界） | 受容。GCP 側の統制（G-6）が支える |
-| L-4 既定の `*.cloudfront.net` 証明書は最小 TLS を固定できない | テストサイトのみ受容。独自ドメインでは TLSv1.2_2021 |
-| L-6 admin が他社アカウントの roleArn を設定できる | 受容（admin は信頼済み）。G-9 で allowlist を後続検討 |
+| L-4 既定の `*.cloudfront.net` 証明書は最小 TLS を固定できない | テストサイトのみ受容。独自ドメインは TLSv1.2_2021 |
+| L-6 admin が他社アカウントの roleArn を設定できる | 受容。G-9 で allowlist を後続検討 |
 | Put は CMS パス下で任意の Content-Type を書ける（許可リストはコード側のみ） | CSP 既定（L-3）で緩和 |
 | D-7 を入れない場合、S3 への書き込みの実行者は追えない（AssumeRole は記録される） | 受容として記録 |
+| 共有部品（Function・KVS）の不具合・誤更新が 1 シャードの全サイトに及ぶ | 変更セット＋テストサイトで先に確認してから共有部品を更新。シャードを 2 つに分けると半分で済む |
 
 ## 9. ユーザーへの確認事項（必要最小限）
 
-| # | 決めること | 推奨（既定） |
-|---|---|---|
-| D-1 | アカウント構成: ①Organizations＋管理アカウント＋`afro-sites`（SCP・組織 Trail・ルート認証情報の一元削除が使える。追加費用 0）②単一アカウント（SCP が使えず、Trail のログを同じアカウントの管理者が消せる＝セキュリティ M-2・M-3 を満たせない） | ① |
-| D-2 | 最初の接続先: 既存の試験用案件 `f2HCWbvzbuZHLB0K5fW8`（IAM_INVENTORY で「架空データだけ」[FACT]）か、新規か | 既存 |
-| D-3 | 人手 U-1〜U-4（アカウント作成・MFA・Identity Center・支払い）とルート MFA の端末・共有メールアドレス | 共有メールを決める |
-| D-4 | 予算アラートの月上限（20 USD＝約 3,200 円は仮置き）と通知先 | 20 USD |
-| D-5 | NC-A3: CMS ページは `/p/{slug}/`（§5） | 採用 |
-| D-6 | CloudFront は従量課金（定額プランは使わない。§1.3） | 従量 |
-| D-7 | 継続費用が出る選択: **（推奨）サイトバケットの書き込みのみデータイベント**（テスト 1 円未満/月・誰が書いたかを追える）／GuardDuty・AWS Config・WAF・CloudFront 標準ログは**入れない** | データイベントだけ入れる |
-| D-8 | SCP のリージョン制限（ap-northeast-1・us-east-1 のみ）を有効にするか | 既定 off（先に運用して除外漏れを確認） |
+**決定済み（2026-12-10）**: D-1 単一アカウント（最終）／規模は 100 サイト想定・WordPress 等から静的サイトへ移行／CMS のデータは Firebase のまま。
+**この改訂のあとで確認（推奨は維持）**: D-2 最初の接続先＝既存の試験用案件 `f2HCWbvzbuZHLB0K5fW8`（架空データのみ [FACT: IAM_INVENTORY]）／D-5 NC-A3＝`/p/{slug}/`／D-6 CloudFront＝従量課金／D-8 リージョン制限＝**単一アカウントでは SCP が使えないので実施しない**（取り下げ）。
+
+| # | 決めること | 推奨（既定） | 状態 |
+|---|---|---|---|
+| D-3 | 人手 U-1〜U-3（アカウント作成・MFA・Identity Center・支払い）とルート MFA の端末・共有メール | 共有メールを決める | 要 |
+| **D-4** | 予算アラートの月上限（20 USD＝約 3,200 円は仮置き。100 サイト規模なら数万円〜になるので、**サイト数に応じて上げる前提**で初期値を決める）と通知先 | 初期 20 USD、10 サイトごとに見直し | **保留（ユーザー）** |
+| **D-7** | 継続費用が出る選択: **（推奨）サイトバケットの書き込みのみデータイベント**（テスト 1 円未満/月。100 サイトの公開数次第で月数十〜数百円 [INFERENCE]）／GuardDuty・Config・WAF・標準ログは**入れない** | データイベントだけ入れる | **保留（ユーザー）** |
+| D-9 | ログの Object Lock: ①ガバナンス 365 日（推奨）②コンプライアンス（誰も消せないが誤設定を直せない）③なし | ① | 要 |
+| D-10 | 独自ドメインの DNS: ①お客様の DNS に CNAME をお願いする（0 円。apex は www へ転送が必要）②AFRO が Route 53 のゾーンを持つ（1 ゾーン約 80 円/月・apex も可・移行の切替が楽） | 案件ごと。既定は①、apex を使いたい案件は② | 要 |
+| D-11 | クォータ申請を **50 サイト到達前**に出す（§10.1）。申請自体は無料 | 承認 | 要 |
+
+## 10. 100 サイト規模の運用（移行手順は `docs/design/WP_STATIC_MIGRATION_CHECKLIST.md` を正とし、ここに複製しない）
+
+### 10.1 公式の既定クォータ（確認日 2026-12-10。[FACT] 公式ドキュメント。アカウントの実値は Service Quotas で `list-service-quotas` して確認＝未実施）
+
+| 項目 | 既定 | 調整 | 100 サイトでの判断 | 出典 |
+|---|---|---|---|---|
+| CloudFront Distribution / アカウント | **500** | 可 | 足りる（サイト 1 つ＝1 つ）。**申請不要** | docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/cloudfront-limits.html |
+| OAC / アカウント | **100** | 可 | サイトごとだと 100 で上限ちょうど → **共有 OAC**（1 OAC に 100 Distribution まで）。申請不要 | 同上 |
+| カスタム応答ヘッダポリシー / アカウント | **20** | 可 | **サイトごとだと 20 サイトで詰まる** → 共有ポリシー（1 ポリシーに 100 Distribution まで）。サイト固有 CSP は個別ポリシーで、20 を超える見込みなら申請 | 同上 |
+| CloudFront Functions / アカウント | **100**（1 関数 10KB・**サイズは調整不可**） | 数は未記載 | 共有 Function 1 つ（シャードごと）。1 関数に付けられる Distribution は **100（調整可の表記なし）** → **90 サイトごとにシャードを分ける**（100 サイトで 2 組） | 同上 |
+| KeyValueStore / アカウント・Function あたり | **200**・1 Function に **1 つ**・1 つ **5MB**（キー 512B・値 1KB） | アカウントの数は可 | 共有 KVS にホスト＋パスで入れる。5MB で**おおよそ数万件**の 301。巨大な転送表のサイトは専用 Function＋KVS（100/200 の範囲） | 同上 |
+| 代替ドメイン名（CNAME）/ Distribution | **100** | 可 | 十分（apex＋www） | 同上 |
+| Distribution に付けられる証明書 | 1（SNI は数の上限なし。専用 IP は 2/アカウント＝使わない） | 専用 IP のみ可 | SNI のみ使う | 同上 |
+| 無効化 | **150 パス/秒**・ワイルドカード **1 件/秒** | — | CMS は 1 公開 ≦5 パス（ST-23）。**全サイト一斉再配信を `/*` で連発しない** | 同上 |
+| ACM 証明書 / リージョン | **2,500**（年 5,000）・1 証明書 **10 名**（最大 100 まで申請可） | 可 | 100 サイトで十分。**us-east-1 のリージョンの枠** | docs.aws.amazon.com/acm/latest/userguide/acm-limits.html |
+| S3 バケット / アカウント | **10,000**（上げる申請は us-east-1 の Service Quotas） | 可 | 100 で十分 | docs.aws.amazon.com/AmazonS3/latest/userguide/BucketRestrictions.html |
+| IAM ロール / アカウント | **1,000**（最大 10,000・自動承認） | 可 | 100 で十分。**ロール信頼ポリシーは 2,048 文字（最大 8,192）**＝本テンプレートは数百文字で収まる | docs.aws.amazon.com/IAM/latest/UserGuide/reference_iam-quotas.html |
+| CloudFormation スタック / リージョン | **300,000** | 可 | 十分。テンプレート 1 つ 51,200 バイト以下（本テンプレートは数 KB） | docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/cloudformation-limits.html |
+| Route 53 ホストゾーン / アカウント | **500**（us-east-1 の Service Quotas） | 可 | D-10 で②を多用しても 100 は収まる | docs.aws.amazon.com/Route53/latest/DeveloperGuide/DNSLimitations.html |
+| CloudFront 定額プラン（参考） | プラン 100・Free 3 / アカウント | 不可 | 使わない（§1.3） | flat-rate-pricing-plan.html |
+
+**結論 [INFERENCE]**: 設計どおり共有部品を使えば、100 サイトまで**クォータ申請は必須ではない**（最小は Function の 100/組＝シャード分割で回避）。ただし次を超える前に申請する: ①独自 CSP を持つサイトが 15 を超える（応答ヘッダポリシー 20）→ 引き上げ申請／②Function・OAC の「同時に付けられる Distribution 100」はシャードで対処（申請不可の項目あり）。**未確認 [UNKNOWN]**: マネージドの `CachingOptimized` ポリシーに「同じキャッシュポリシーに付けられる Distribution は 100」が当たるか（公式表はカスタムと管理ポリシーを区別していない）→ **50 サイト到達前に Service Quotas と実際の関連付けで確認し、当たる場合は 2 つ目の管理ポリシー（CachingOptimizedForUncompressedObjects）かシャードで分ける**（D-11）。
+
+### 10.2 サイトごとの作成の自動化（StackSets なし）
+
+- `infra/aws/sites/{siteId}.env`（秘密なし。SITE_ID・CUSTOMER_ID・CMS_PID・SA_UNIQUE_ID・SHARD・任意で DOMAIN・CERT_ARN）を Git に置き、`deploy-site.sh` が `cms-site.yaml` を**サイトごとの名前つきスタック**（`afro-cms-site-{siteId}`）として変更セットで作る。実行は 1 サイトずつ（レビューしてから実行）。100 サイトの一括更新はスクリプトのループで、**先にテストサイトで確認 → 数サイト → 残り**の順（共有部品を変えるときは特に）。
+- StackSets は単一アカウントでは不要（複数アカウント・リージョン向け）。CDK/Terraform は入れない（plan §1.1）。
+- 共有部品（`cms-platform.yaml`）は 90 サイトごとに ShardId を増やす（s1→s2）。
+
+### 10.3 名前・タグ（お客様別のコスト配賦）
+
+- リソース名: バケット `afro-cms-site-{siteId}-{アカウント ID}`・ロール `afro-cms-publish-{siteId}`・スタック `afro-cms-site-{siteId}`。`siteId` は英小文字・数字・ハイフン（お客様略称＋用途。例 `aigran-recruit`）。
+- **タグ（スタックタグとして全リソースへ）**: `app=afro-cms`・`site={siteId}`・`customer={customerId}`。課金のコスト配賦タグとして `customer`・`site` を有効化（U-1。有効化は**タグが付いたリソースが現れてから**）。Cost Explorer を `customer` で絞り、請求を案件別に突合する。**CloudFront の Function・KVS・OAC など共有部品は案件に配賦できない**（`app` のみ）→ 共有費用は 0 円近いので按分しない。
+
+### 10.4 独自ドメイン・ACM
+
+- 証明書: `cms-cert.yaml`（**us-east-1**）で DNS 検証。サイトごとに 1 枚（apex＋www で 2 名。既定上限 10 名）。検証用 CNAME をお客様の DNS（D-10 ①）または Route 53 ゾーン（②）へ追加。発行後、ARN を `sites/{siteId}.env` の `CERT_ARN`、ドメインを `DOMAIN` に入れて `cms-site` を更新（Alias と証明書が付く）。
+- DNS: ①お客様 DNS に `www` の CNAME → `dxxxx.cloudfront.net`。**apex は CNAME にできない DNS が多い**→ `www` へ転送（お客様側）か ②Route 53 の Alias。メール（MX）は触らない（移行チェックリスト「切り替え」）。
+- 同じ CNAME を 2 つの Distribution に付けられない（旧サイトを残す期間の切替は、先に証明書だけ用意し、DNS 切替の直前に `cms-site` を更新する）[INFERENCE: CloudFront の仕様]。
+
+### 10.5 301 リダイレクトと移行の流れ
+
+- **301**: 共有 Function（`cms-platform.yaml`）が、KVS のキー `{host}{path}`（小文字）→ 値＝転送先 URL（≦1KB）で 301 を返し、無ければ `/x/` → `/x/index.html` の書き換え。移行チェックリストの「古い URL → 新しい URL の対応表」から KVS へ登録（`aws cloudfront-keyvaluestore` の API。1 回 50 キーまで [FACT: 公式クォータ]）。**ワイルドカード・正規表現の転送はこの方式では不可**（必要なサイトだけ専用 Function。Function 100・KVS 200 の枠内）。KVS は**全サイト共有**なので、更新は対応表の差分のみ・誤ってほかのホストを書かない（キーにホストを含める）。[ASSUMPTION: Function の KVS 関連付けの CFN 書式は validate で確認]
+- **移行の流れ（サイト 1 つ）**: ①チェックリスト A「移行前」で現行を調べ、機能の置き換えを決める → ②`sites/{siteId}.env` を作り、`deploy-site.sh` で `*.cloudfront.net` のサイトを作る → ③チェックリスト「書き出し・作り直し」で静的ファイルを `site/` へ（`AfroSiteDeployer`）、CMS で直すページを `/p/`・お知らせを `/news/` へ → ④301 の対応表を KVS へ → ⑤`cms-cert` で証明書 → DNS 切替（TTL を先に下げる）→ ⑥チェックリスト「切り替え後」の確認 → ⑦旧 WordPress は一定期間残す。
+- フォーム等は**範囲外（別途決定）**。移行できない機能は移行チェックリストで事前にお客様へ説明する。

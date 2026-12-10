@@ -10,6 +10,15 @@ Parameters:
     Type: String
     Description: 英小文字・数字・ハイフン（例 cmstest）。リソース名に使う
     AllowedPattern: '^[a-z0-9][a-z0-9-]{1,30}$'
+  CustomerId:
+    Type: String
+    Description: お客様 ID（コスト配賦タグ customer。英小文字・数字・ハイフン）
+    AllowedPattern: '^[a-z0-9][a-z0-9-]{1,30}$'
+  ShardId:
+    Type: String
+    Default: s1
+    Description: 共有部品（OAC・応答ヘッダ・Function）の組。1 組に 90 サイトまで（上限 100/組。plan §10）
+    AllowedPattern: '^s[0-9]{1,2}$'
   CmsProjectId:
     Type: String
     Description: CMS の案件 ID（pid）。IAM 信頼ポリシーの audience に使う（aws.ts の buildAudience と同じ形）
@@ -34,10 +43,10 @@ Parameters:
     Default: PriceClass_200
     AllowedValues: [PriceClass_100, PriceClass_200, PriceClass_All]
     Description: 日本向けは PriceClass_200 以上（100 は北米・欧州のみ）
-  ContentSecurityPolicy:
+  CustomHeadersPolicyId:
     Type: String
-    Default: "object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
-    Description: 既定は表示を壊さない最低限（L-3）。サイトごとに開発者が上書きする。空にすると CSP を付けない
+    Default: ''
+    Description: 空なら共有の応答ヘッダポリシー。サイト固有の CSP が要るときだけ個別ポリシーの ID（カスタムポリシーは 1 アカウント 20 まで。plan §10）
   DomainName:
     Type: String
     Default: ''
@@ -45,10 +54,10 @@ Parameters:
   AcmCertificateArn:
     Type: String
     Default: ''
-    Description: us-east-1 の ACM 証明書 ARN（DomainName を使うときだけ）
+    Description: us-east-1 の ACM 証明書 ARN（cms-cert.yaml の出力。DomainName を使うときだけ）
 
 Conditions:
-  HasCsp: !Not [!Equals [!Ref ContentSecurityPolicy, '']]
+  HasCustomHeaders: !Not [!Equals [!Ref CustomHeadersPolicyId, '']]
   HasDomain: !And
     - !Not [!Equals [!Ref DomainName, '']]
     - !Not [!Equals [!Ref AcmCertificateArn, '']]
@@ -91,6 +100,7 @@ Resources:
       Tags:
         - { Key: app, Value: afro-cms }
         - { Key: site, Value: !Ref SiteId }
+        - { Key: customer, Value: !Ref CustomerId }
 
   SiteBucketPolicy:
     Type: AWS::S3::BucketPolicy
@@ -115,59 +125,7 @@ Resources:
             Condition:
               Bool: { 'aws:SecureTransport': 'false' }
 
-  # ---------- CloudFront ----------
-  OriginAccessControl:
-    Type: AWS::CloudFront::OriginAccessControl
-    Properties:
-      OriginAccessControlConfig:
-        Name: !Sub 'afro-cms-${SiteId}-oac'
-        OriginAccessControlOriginType: s3
-        SigningBehavior: always
-        SigningProtocol: sigv4
-
-  # /slug/ -> /slug/index.html（S3 REST オリジンは index を補わない。ルートは DefaultRootObject も併用）
-  RewriteFunction:
-    Type: AWS::CloudFront::Function
-    Properties:
-      Name: !Sub 'afro-cms-${SiteId}-rewrite'
-      AutoPublish: true
-      FunctionConfig:
-        Comment: append index.html to directory-style URIs
-        Runtime: cloudfront-js-2.0
-      FunctionCode: |
-        function handler(event) {
-          var r = event.request;
-          var u = r.uri;
-          if (u.endsWith('/')) { r.uri = u + 'index.html'; }
-          else if (u.lastIndexOf('.') < u.lastIndexOf('/')) { r.uri = u + '/index.html'; }
-          return r;
-        }
-
-  ResponseHeaders:
-    Type: AWS::CloudFront::ResponseHeadersPolicy
-    Properties:
-      ResponseHeadersPolicyConfig:
-        Name: !Sub 'afro-cms-${SiteId}-headers'
-        Comment: nosniff / HSTS / Referrer-Policy / X-Frame-Options（ST-11・2-aws）。CORS は付けない（同一オリジン）
-        SecurityHeadersConfig:
-          StrictTransportSecurity:
-            AccessControlMaxAgeSec: 31536000
-            IncludeSubdomains: false
-            Preload: false
-            Override: true
-          ContentTypeOptions:
-            Override: true
-          FrameOptions:
-            FrameOption: SAMEORIGIN
-            Override: true
-          ReferrerPolicy:
-            ReferrerPolicy: strict-origin-when-cross-origin
-            Override: true
-          ContentSecurityPolicy: !If
-            - HasCsp
-            - { ContentSecurityPolicy: !Ref ContentSecurityPolicy, Override: true }
-            - !Ref AWS::NoValue
-
+  # ---------- CloudFront（OAC・応答ヘッダ・URL 書き換え/301 Function は cms-platform.yaml の共有部品。クォータ対策 plan §10）----------
   Distribution:
     Type: AWS::CloudFront::Distribution
     Properties:
@@ -187,7 +145,7 @@ Resources:
           - Id: site-s3
             DomainName: !GetAtt SiteBucket.RegionalDomainName
             OriginPath: !Sub '/${SitePrefixName}'
-            OriginAccessControlId: !GetAtt OriginAccessControl.Id
+            OriginAccessControlId: {'Fn::ImportValue': !Sub 'afro-cms-platform-${ShardId}-oac'}
             S3OriginConfig:
               OriginAccessIdentity: ''
         DefaultCacheBehavior:
@@ -197,10 +155,10 @@ Resources:
           CachedMethods: [GET, HEAD]
           Compress: true
           CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6   # Managed-CachingOptimized
-          ResponseHeadersPolicyId: !Ref ResponseHeaders
+          ResponseHeadersPolicyId: !If [HasCustomHeaders, !Ref CustomHeadersPolicyId, {'Fn::ImportValue': !Sub 'afro-cms-platform-${ShardId}-headers'}]
           FunctionAssociations:
             - EventType: viewer-request
-              FunctionARN: !GetAtt RewriteFunction.FunctionARN
+              FunctionARN: {'Fn::ImportValue': !Sub 'afro-cms-platform-${ShardId}-function'}
         # OAC + ListBucket なし: 無いキーは S3 が 403 を返す → 404 に読み替える（本当の 403 も隠れる点に注意）
         CustomErrorResponses:
           - { ErrorCode: 403, ResponseCode: 404, ResponsePagePath: /404.html, ErrorCachingMinTTL: 60 }
@@ -208,6 +166,7 @@ Resources:
       Tags:
         - { Key: app, Value: afro-cms }
         - { Key: site, Value: !Ref SiteId }
+        - { Key: customer, Value: !Ref CustomerId }
 
   # ---------- CMS 公開用ロール（Google OIDC。長期鍵なし） ----------
   PublishRole:
@@ -245,6 +204,7 @@ Resources:
       Tags:
         - { Key: app, Value: afro-cms }
         - { Key: site, Value: !Ref SiteId }
+        - { Key: customer, Value: !Ref CustomerId }
 
 Outputs:
   Region:

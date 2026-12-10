@@ -1,0 +1,12 @@
+{
+  "_comment": "CloudFormation サービスロール afro-cfn-sites の権限（AfroBreakGlass が 1 回だけ作る）。日常の許可セットは iam:* を持たず、iam:PassRole でこのロールを CloudFormation に渡すだけ。ロールの作成・変更は afro-cms-publish-* に限り、AWS 管理ポリシーのアタッチと User/AccessKey は不可。信頼先は cloudformation.amazonaws.com。",
+  "Version": "2012-10-17",
+  "Statement": [
+    { "Sid": "ManageCmsPublishRolesOnly", "Effect": "Allow",
+      "Action": ["iam:CreateRole", "iam:DeleteRole", "iam:UpdateAssumeRolePolicy", "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:GetRole", "iam:GetRolePolicy", "iam:TagRole", "iam:UntagRole", "iam:UpdateRole", "iam:ListRolePolicies"],
+      "Resource": "arn:aws:iam::*:role/afro-cms-publish-*" },
+    { "Sid": "NoManagedPolicyAttach", "Effect": "Deny", "Action": ["iam:AttachRolePolicy", "iam:CreateUser", "iam:CreateAccessKey", "iam:CreateLoginProfile"], "Resource": "*" },
+    { "Sid": "SiteResources", "Effect": "Allow",
+      "Action": ["s3:*", "cloudfront:*", "acm:*", "route53:*"], "Resource": "*" }
+  ]
+}

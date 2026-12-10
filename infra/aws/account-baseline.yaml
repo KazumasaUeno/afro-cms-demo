@@ -1,13 +1,109 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >
-  サイト用メンバーアカウント（afro-sites）の土台。Access Analyzer のみ。
-  CloudTrail・予算・Cost Anomaly は管理アカウント（management-baseline.yaml）、ガードレールは scp-guardrails.yaml、
-  ルート／ログイン失敗の通知は security-alerts.yaml（us-east-1）。設計: docs/design/AWS_PUBLISH_INFRA_PLAN.md §2.3
-  未検証のドラフト。IAM ユーザー・長期アクセスキーは作らない（SCP でも拒否する）。
+  単一アカウントの土台（plan §2.3）。CloudTrail（S3 Object Lock のログ専用バケット・ログ検証）・月次予算・Cost Anomaly Detection・Access Analyzer。
+  ap-northeast-1 にデプロイ。未検証のドラフト。IAM ユーザー・長期鍵は作らない。
+  注意: Object Lock は**バケット作成時にしか有効化できない**。既定の保持はガバナンス・モード（管理者が特権で解除できる）。
+  コンプライアンス・モードは**誰も（ルートでも）期間内に消せず、アカウントを閉じても残る費用が出る**ので既定にしない（plan D-9）。
+
+Parameters:
+  AlertEmail: { Type: String }
+  MonthlyBudgetUsd: { Type: Number, Default: 20, Description: '[TARGET] 仮置き。D-4 で確定' }
+  LockMode: { Type: String, Default: GOVERNANCE, AllowedValues: [GOVERNANCE, COMPLIANCE] }
+  LockDays: { Type: Number, Default: 365 }
 
 Resources:
+  TrailBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub 'afro-cloudtrail-${AWS::AccountId}'
+      ObjectLockEnabled: true
+      ObjectLockConfiguration:
+        ObjectLockEnabled: Enabled
+        Rule: { DefaultRetention: { Mode: !Ref LockMode, Days: !Ref LockDays } }
+      VersioningConfiguration: { Status: Enabled }
+      OwnershipControls: { Rules: [{ ObjectOwnership: BucketOwnerEnforced }] }
+      PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+      BucketEncryption: { ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 } }] }
+      LifecycleConfiguration:
+        Rules:
+          - { Id: expire-after-lock, Status: Enabled, ExpirationInDays: 730, NoncurrentVersionExpiration: { NoncurrentDays: 730 } }
+          - { Id: abort-mpu, Status: Enabled, AbortIncompleteMultipartUpload: { DaysAfterInitiation: 7 } }
+
+  TrailBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref TrailBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: CloudTrailAclCheck
+            Effect: Allow
+            Principal: { Service: cloudtrail.amazonaws.com }
+            Action: s3:GetBucketAcl
+            Resource: !GetAtt TrailBucket.Arn
+            Condition: { StringEquals: { 'AWS:SourceArn': !Sub 'arn:aws:cloudtrail:${AWS::Region}:${AWS::AccountId}:trail/afro-baseline' } }
+          - Sid: CloudTrailWrite
+            Effect: Allow
+            Principal: { Service: cloudtrail.amazonaws.com }
+            Action: s3:PutObject
+            Resource: !Sub '${TrailBucket.Arn}/AWSLogs/${AWS::AccountId}/*'
+            Condition:
+              StringEquals:
+                's3:x-amz-acl': bucket-owner-full-control
+                'AWS:SourceArn': !Sub 'arn:aws:cloudtrail:${AWS::Region}:${AWS::AccountId}:trail/afro-baseline'
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource: [!GetAtt TrailBucket.Arn, !Sub '${TrailBucket.Arn}/*']
+            Condition: { Bool: { 'aws:SecureTransport': 'false' } }
+
+  Trail:
+    Type: AWS::CloudTrail::Trail
+    DependsOn: TrailBucketPolicy
+    Properties:
+      TrailName: afro-baseline
+      S3BucketName: !Ref TrailBucket
+      IsLogging: true
+      IsMultiRegionTrail: true
+      IncludeGlobalServiceEvents: true
+      EnableLogFileValidation: true   # 1 本目の管理イベントは無料。データイベントは plan D-7 で別途
+
+  MonthlyBudget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: afro-monthly
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: { Amount: !Ref MonthlyBudgetUsd, Unit: USD }
+      NotificationsWithSubscribers:
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 50, ThresholdType: PERCENTAGE }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 100, ThresholdType: PERCENTAGE }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+        - Notification: { NotificationType: FORECASTED, ComparisonOperator: GREATER_THAN, Threshold: 100, ThresholdType: PERCENTAGE }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+
+  AnomalyMonitor:
+    Type: AWS::CE::AnomalyMonitor
+    Properties: { MonitorName: afro-services, MonitorType: DIMENSIONAL, MonitorDimension: SERVICE }
+  AnomalySubscription:
+    Type: AWS::CE::AnomalySubscription
+    Properties:
+      SubscriptionName: afro-anomaly-daily
+      Frequency: DAILY
+      MonitorArnList: [!Ref AnomalyMonitor]
+      Subscribers: [{ Type: EMAIL, Address: !Ref AlertEmail }]
+      ThresholdExpression: >-
+        {"Dimensions":{"Key":"ANOMALY_TOTAL_IMPACT_ABSOLUTE","MatchOptions":["GREATER_THAN_OR_EQUAL"],"Values":["10"]}}
+
   AccessAnalyzer:
     Type: AWS::AccessAnalyzer::Analyzer
-    Properties:
-      AnalyzerName: afro-account-analyzer
-      Type: ACCOUNT
+    Properties: { AnalyzerName: afro-account-analyzer, Type: ACCOUNT }
+
+Outputs:
+  TrailBucket:
+    Value: !Ref TrailBucket
