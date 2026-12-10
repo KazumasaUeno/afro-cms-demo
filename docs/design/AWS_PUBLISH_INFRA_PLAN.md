@@ -104,7 +104,8 @@ CMS（GCP afro-cms-publisher SA）→ ID トークン(aud=afro-cms-4a6ff/publish
 | G-6 | Release GO の証跡: publisher SA の IAM 棚卸し・Cloud Run invoker に `allUsers` が無い（RUNBOOK_CMS §2.1） | 既存手順 |
 | G-8 | **コード変更の依頼（backend-engineer へ。私は変えない）**: §6.6 の `RoleSessionName cms-{pid の先頭 20}-{jobId の先頭 20}` と `aws.ts:74`（`cms-{pid}` のみ）が食い違う。ジョブ単位で CloudTrail から追えるよう、どちらかを正に揃える | M-4 |
 | G-9 | （L-6・後続）`validateAwsTarget` は 12 桁のどのアカウントの roleArn も受ける。許可アカウント ID の allowlist を backend で検討 | admin は信頼済みなので LOW・受容 |
-| G-7 | 文書: `LIVE_STAGES_5_8_DATA.md` §2.11 の `paths.page` 既定を `/p/{slug}/` へ（NC-A3 採用時）。`RUNBOOK_CMS.md` に実値の置き場（値は書かない）・戻し手順を追記 | 構築後に更新 |
+| G-9 | 見える URL `/{slug}/` の読み替えの設計（§5 の①〜⑤）。platform-engineer＋security。AWS につなぐ前に必須 | 未着手 |
+| G-7 | 文書: `LIVE_STAGES_5_8_DATA.md` §2.11 の `paths.page` 既定を `/p/{slug}/` へ（保管場所。見える URL は §5）。`RUNBOOK_CMS.md` に実値の置き場（値は書かない）・戻し手順を追記 | 構築後に更新 |
 
 ## 4. 月額費用（円・税抜・1 USD=160 円・[INFERENCE: 公開単価と利用量の仮定。未計測]）
 
@@ -128,11 +129,14 @@ CMS（GCP afro-cms-publisher SA）→ ID トークン(aud=afro-cms-4a6ff/publish
 **100 サイトの目安は D-6（混在）を採用したので §12.4 の D 列（約 7.4 万円/月・WAF 込み）を正とする。以下は旧前提（従量のみ・WAF なし）の参考値**（AWS_HOSTING_COST §0 の S 構成を 100 件・WAF なし・フォームなし・[INFERENCE]）: 固定費（Trail・予算）は 100 サイトでもほぼ増えない。サイト単位の費用は転送量・リクエスト次第で、**無料枠（1TB・1,000 万リクエスト）はアカウント合算で 100 サイトで分け合う**ため、無料枠分を引かずに S 想定（約 370 円/サイト）で積むと **約 3.7 万円/月**、無料枠が効けば最大で約 1,000 万リクエスト・1TB 分の値引き。独自ドメインは Route 53（D-10）→ 1 ゾーン約 80 円/月 → **100 ゾーンで約 8,000 円/月（約 50 USD）**。予算 10 USD はサイト数に応じて引き上げる前提（D-4）。実測は S-9 と月次の突合で更新。
 実請求との突合は月次（初回は 2027-01 の請求で確認。未取得）。予算アラートは **10 USD（約 1,600 円。D-4 決定）**。`account-baseline.yaml` の `MonthlyBudgetUsd` 既定値も 10。
 
-## 5. NC-A3 の推奨: **CMS ページは `/p/{slug}/`**（採用を推奨）
+## 5. NC-A3: **保管は `p/{slug}/`、見える URL は `/{slug}/`**（D-5。2026-12-10 ユーザー決定で改訂）
+
+**決定 2026-12-10（ユーザー）: お客様・訪問者に見える URL は `/{slug}/`（`/p/` を付けない）。`p/` は AWS の中の保管場所の名前としてだけ残し、CloudFront で読み替える**。理由: お客様の独自ドメインに意味のない `/p/` が入るのは不自然で、WordPress から移すと URL が全部変わり 301 と検索順位の危険が増える。以下の①〜③（書き込み権限を `p/` に閉じる）は保管場所の話としてそのまま有効。
+
 
 - 理由 ①[FACT] コードはすでに `p/{slug}/index.html`（keys.ts `buildKey`・`ALLOWED_ROOTS`）②`/{slug}/` だと slug が可変のため、IAM の Resource をバケット（サイト）全体に広げないと書けない（§6.6 の「空の prefix でバケット全体を与えない」に反する）③開発者の静的ページと衝突しない。
 - 開発者のデプロイは**許可セット `AfroSiteDeployer`**（M-6。CMS のパスは IAM で Put/Delete 不可）で実行する。管理者権限や IAM ユーザーの鍵では配らない。`--exclude` は併用: `aws s3 sync ./dist s3://{bucket}/site/ --delete --exclude 'p/*' --exclude 'news/*' --exclude '_cms/*'`（§6.5。`--exclude` は同期元・先の双方に効くので `--delete` でも CMS のオブジェクトを消さない [INFERENCE: s3 sync の仕様。S-7 で空打ち（`--dryrun`）して確認]）。消された場合は `runCmsTickNow` の全件再配信。
-- 見た目の URL を `/{slug}/` にしたい要望が出たら、CloudFront Function での書き換え（`/{slug}/` → `/p/{slug}/`）で対応できる（IAM は広げない）。
+- 見える URL `/{slug}/` → 保管 `p/{slug}/` の読み替えは CloudFront 側で行う（IAM は広げない）。**未設計（G-9）**: ①CMS のページか開発者のページかを入口で見分ける方法（CMS に KVS 等への書き込み権限を足すなら security の再確認）②CMS のスラッグと開発者のページ名の衝突を公開前に止める ③お知らせは `/news/{slug}/`（保管と同じ）④free（KVS なし）で同じことができるか ⑤CMS の画面の URL 表示（いま `/{slug}`・`/journal/{slug}`）を実際の URL に合わせる。
 
 ## 6. 範囲外（後で）
 
@@ -156,7 +160,7 @@ CMS（GCP afro-cms-publisher SA）→ ID トークン(aud=afro-cms-4a6ff/publish
 | S-5 | こちら | ブラウザ（Chrome MCP）で応答ヘッダ（nosniff・HSTS・CSP）を確認 | ヘッダが付く | — |
 | S-6 | こちら＋lead | **認証の否定試験**（ST C-8・T-10・T-11）。**ID トークンは持参人トークン**: 端末・ログ・チャットに貼らない・記録しない（900 秒のセッション 1 回で使い切る）。発行には publisher SA の Token Creator（1 主体だけ）が要る。**クレーム名だけ**確認（`azp` があること）。①正しい SA・audience → 成功 ②別主体のトークン → 拒否 ③別 pid の audience → 拒否 ④範囲外キーへの Put → AccessDenied ⑤範囲外の Get / Delete → AccessDenied ⑥ListBucket → 拒否 ⑦別の DistributionId への CreateInvalidation → 拒否 ⑧PutBucketPolicy・PutObjectAcl → 拒否 ⑨`AfroSiteDeployer` で `site/p/x` へ Put → 拒否 | 9 件の結果を記録 | ロールを `delete-stack` |
 | S-7 | こちら | G-5（ADR 承認）→ G-2 → G-3（`verifying` → `aws`）。`--dryrun` で `--exclude` を確認。D-7 を入れるなら書き込みデータイベントを設定 | 疎通ログ・テスト案件でだけ AWS へ | **`setPublishTarget mode:'dryrun'`（案件単位・即時）→ 必要なら `CMS_PUBLISH_MODE` を戻して再デプロイ** |
-| S-8 | こちら | テストサイトで 1 ページ公開 → `/p/{slug}/`・`Age` で s-maxage 確認 → 更新 → 無効化 → 非公開で消える | 3 動作＋無効化 ≦5 | S3 バージョニングで旧版へ |
+| S-8 | こちら | テストサイトで 1 ページ公開 → 見える URL `/{slug}/` で表示（保管は `p/{slug}/`。G-9 の後）・`Age` で s-maxage 確認 → 更新 → 無効化 → 非公開で消える | 3 動作＋無効化 ≦5 | S3 バージョニングで旧版へ |
 | S-9 | こちら | 1 か月後: 請求・予算・Trail・コスト配賦タグを確認し §4 を実測で更新 | | |
 | **以降** | こちら | サイトを増やす手順は §10.5（`sites/*.env` を足して `deploy-site.sh`） | | |
 
@@ -191,7 +195,7 @@ DB が絡む戻し・本番データ操作は発生しない（CMS の正本は 
 
 ## 9. ユーザーへの確認事項（必要最小限）
 
-**決定済み（2026-12-10・ユーザー最終決定）**: D-1 単一アカウント／規模は 100 サイト想定・WordPress 等から静的サイトへ移行／CMS のデータは Firebase のまま。D-2 最初の接続先＝試験用案件 `f2HCWbvzbuZHLB0K5fW8`（架空データのみ [FACT: IAM_INVENTORY]）／D-4 予算＝月 10 USD（サイト数に応じて見直す）／D-5 NC-A3＝`/p/{slug}/`／D-6 CloudFront＝**混在（PricingMode: payg / free / pro）**（**ユーザー決定 2026-12-10・§12 の案 D**。旧「従量課金のみ」は置換）／D-7 サイトバケット（`afro-cms-site-*`）の**書き込みのみ**データイベントを入れる（GuardDuty・Config・WAF・標準ログは入れない）／D-8 リージョン制限は実施しない（単一アカウントでは SCP 不可）／D-9 ログの Object Lock＝**コンプライアンス・90 日**（**取り消せない**: 90 日間は root でもログを消せず、ログバケットも期間が過ぎるまで削除できない）／D-10 顧客ドメインは **Route 53 へ移す**（サイトごとにホストゾーン 約 0.5 USD/月。`cms-dns.yaml`）／D-11 クォータ申請は今は出さない（独自の応答ヘッダポリシーが必要なサイトが約 15 に達する前に申請。§10.1）。
+**決定済み（2026-12-10・ユーザー最終決定）**: D-1 単一アカウント／規模は 100 サイト想定・WordPress 等から静的サイトへ移行／CMS のデータは Firebase のまま。D-2 最初の接続先＝試験用案件 `f2HCWbvzbuZHLB0K5fW8`（架空データのみ [FACT: IAM_INVENTORY]）／D-4 予算＝月 10 USD（サイト数に応じて見直す）／D-5 NC-A3＝保管 `p/{slug}/`・**見える URL は `/{slug}/`**（2026-12-10 改訂。§5）／D-6 CloudFront＝**混在（PricingMode: payg / free / pro）**（**ユーザー決定 2026-12-10・§12 の案 D**。旧「従量課金のみ」は置換）／D-7 サイトバケット（`afro-cms-site-*`）の**書き込みのみ**データイベントを入れる（GuardDuty・Config・WAF・標準ログは入れない）／D-8 リージョン制限は実施しない（単一アカウントでは SCP 不可）／D-9 ログの Object Lock＝**コンプライアンス・90 日**（**取り消せない**: 90 日間は root でもログを消せず、ログバケットも期間が過ぎるまで削除できない）／D-10 顧客ドメインは **Route 53 へ移す**（サイトごとにホストゾーン 約 0.5 USD/月。`cms-dns.yaml`）／D-11 クォータ申請は今は出さない（独自の応答ヘッダポリシーが必要なサイトが約 15 に達する前に申請。§10.1）。
 
 **残る＝ユーザー作業のみ（Organizations の手順は無い）**: U-1 アカウント作成＋ルートの MFA・ルートの鍵なし・請求/セキュリティ連絡先／U-2 Identity Center（東京）有効化＋ユーザー MFA／U-3 アカウント ID・SSO スタート URL・アラート宛先メールをこちらへ渡す。D-3（共有メールと MFA 端末を決める）は U-1 に含まれる。
 
@@ -199,6 +203,7 @@ DB が絡む戻し・本番データ操作は発生しない（CMS の正本は 
 |---|---|---|---|
 | D-3 | U-1〜U-3 の人手作業（共有メール・ルート MFA 端末） | U-1 の中で決める | U 作業待ち |
 | D-4 | 予算アラート月上限 | **10 USD**（10 サイトごとに見直し）・通知先は U-3 のメール | 決定 2026-12-10 |
+| D-5 | CMS ページの URL | 見える URL は `/{slug}/`（`/p/` 無し）。保管は `p/{slug}/`、CloudFront で読み替え（§5・G-9） | 決定 2026-12-10（改訂） |
 | D-6 | CloudFront 料金方式 | **混在**: payg（従量＋共有 WAF レート制限）／Free（最大 3）／Pro。payg→Pro＝従量額が 2 か月連続 2,400 円超 or 攻撃・ボット検知、Free→Pro＝80% 通知 2 か月連続（§12.6） | 決定 2026-12-10 |
 | D-7 | データイベント | サイトバケットの書き込みのみ（`account-baseline.yaml` の AdvancedEventSelectors） | 決定 2026-12-10 |
 | D-9 | ログの Object Lock | **コンプライアンス 90 日。取り消せない**（root でも 90 日削除不可・ログバケットは期間が過ぎるまで削除不可・誤設定は直せない）。費用は 1 円未満/月 | 決定 2026-12-10 |
