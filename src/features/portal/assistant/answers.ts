@@ -8,6 +8,7 @@ import { hasUndelivered } from '@/data/signage';
 import { releaseDateOf } from '@/data/schedule';
 import { isSiteLive } from '@/data/projectContent';
 import { SIGNAGE_PAUSED } from '@/components/layout/nav';
+import { CMS_ITEMS_LABEL, NEWS_ENABLED } from '@/features/cms/newsFeature';
 
 /** ページ・公開承認・サイネージ・レポートはサイトの公開後（運用の段階）から使える（0.30.0。2026-11-13 ユーザー指示） */
 const live = (state: DemoState) => isSiteLive(currentProject(state).stage);
@@ -32,7 +33,7 @@ export function clientTodos(state: DemoState): { label: string; to: string }[] {
     out.push({ label: s.progress ? `${s.title}（${s.progress.done} / ${s.progress.total}）` : `${s.title}の承認`, to: s.key === 'quality' ? '/portal/quality' : `/portal/approvals#${s.key}` });
   });
   const review = live(state) ? state.pages.filter((p) => p.status === 'review').length : 0;
-  if (review) out.push({ label: `ページ・お知らせの公開承認 ${review} 件`, to: '/portal/publish' });
+  if (review) out.push({ label: `${CMS_ITEMS_LABEL}の公開承認 ${review} 件`, to: '/portal/publish' });
   return out;
 }
 
@@ -73,7 +74,7 @@ export function pageGuide(pathname: string, state: DemoState): AssistantReply {
       return { text: '公開前に、お客様の目で確認していただく項目です。実際のページを見ながらチェックしてください。カテゴリごとにまとめて確認することもできます。' };
     case '/portal/pages':
       if (!live(state)) return notYet(state, 'ページ編集');
-      return { text: 'サイトのページを編集して、公開や予約公開ができます。「承認依頼」にすると、社内の承認を経てから公開されます。お知らせはホームの「お知らせを書く」から。' };
+      return { text: `サイトのページを編集して、公開や予約公開ができます。「承認依頼」にすると、社内の承認を経てから公開されます。${NEWS_ENABLED ? 'お知らせはホームの「お知らせを書く」から。' : ''}` };
     case '/portal/news':
       if (!live(state)) return notYet(state, 'お知らせ');
       return { text: 'お知らせを書いて、すぐ公開するか、日時を決めて予約公開できます。カテゴリーも選べます。' };
@@ -139,10 +140,11 @@ export const TOPICS: Topic[] = [
     },
   },
   // 「お知らせを公開したい」を公開日の質問と取り違えないよう、launch より先に判定する
-  {
+  // お知らせは一旦隠す（2026-12-10。features/cms/newsFeature.ts）。一覧にも、言葉の照合にも出さない
+  ...(NEWS_ENABLED ? [{
     id: 'news', label: 'お知らせを出したい', keywords: ['お知らせ', 'ニュース', '記事', '更新', 'ページ'],
     answer: (state) => !live(state) ? notYet(state, 'お知らせの更新') : ({ text: 'ホームの「サイトの更新」の「お知らせを書く」から書けます。タイトルと本文を書いて、すぐ公開するか、日時を決めて予約公開できます。', action: { label: 'お知らせを書く', to: '/portal/news?new=news' } }),
-  },
+  } satisfies Topic] : []),
   {
     id: 'launch', label: '公開はいつ？', keywords: ['公開', 'いつ', '予定', '納期', 'リリース'],
     answer: (state) => {

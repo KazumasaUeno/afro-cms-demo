@@ -23,6 +23,7 @@ import type { AssetPageOption, AssetType } from '@/data/assets';
 import { assetFolderList } from '@/data/assetFolders';
 import { useAssetUpload } from './useAssetUpload';
 import { useProjectRoutes } from '@/features/projects/projectRoutes';
+import { CMS_ITEMS_LABEL } from '@/features/cms/newsFeature';
 
 const ALL = '__all__';
 
@@ -151,7 +152,7 @@ function AssetDrive({ dev, client = false }: { dev: boolean; client?: boolean })
         description={dev
           ? 'ページごとに、画像・PDF・テキスト・動画を分けて管理します。画像はブラウザの中で縮小して保存します（元の画像は保存しません。PDF・テキスト・動画は名前と大きさだけ）。お客様はページ編集の画像選択から使えます。'
           : client
-            ? 'サイトで使う写真・資料のお渡し場所です。ページを選んで、写真・チラシの PDF・原稿・動画などをアップロードすると、担当者が制作やページ・お知らせで使います（写真はブラウザの中で縮小して保存します）。名前の変更・削除は担当者にご相談ください。'
+            ? `サイトで使う写真・資料のお渡し場所です。ページを選んで、写真・チラシの PDF・原稿・動画などをアップロードすると、担当者が制作や${CMS_ITEMS_LABEL}で使います（写真はブラウザの中で縮小して保存します）。名前の変更・削除は担当者にご相談ください。`
             : 'ページごとの画像・PDF・テキスト・動画の一覧です（管理者画面は見るだけ。追加・削除は開発者画面で行います）。'}
         actions={dev || client ? uploadActions : undefined}
       />

@@ -23,6 +23,7 @@ import { sitemapCreated } from '@/data/sitemap';
 import { pendingConfirmations } from '@/features/requirements/assignment';
 import { buildRequirementsDocHtml, downloadRequirementsDoc } from '@/features/requirements/requirementsDoc';
 import { useProjectRoutes } from '@/features/projects/projectRoutes';
+import { CMS_ITEMS_LABEL } from '@/features/cms/newsFeature';
 
 const AREA = AREAS.portal;
 
@@ -260,7 +261,7 @@ export default function PortalApprovalsPage({ preview = false }: { preview?: boo
                 <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems={{ sm: 'center' }}>
                   <Box sx={{ flex: 1, minWidth: 0 }}>
                     <Stack direction="row" spacing={1} alignItems="center">
-                      <Typography variant="h3" component="h2">ページ・お知らせの公開承認</Typography>
+                      <Typography variant="h3" component="h2">{CMS_ITEMS_LABEL}の公開承認</Typography>
                       {waiting > 0 && <StatusPill tone="warning">承認待ち {waiting} 件</StatusPill>}
                     </Stack>
                     <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>

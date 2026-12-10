@@ -84,7 +84,7 @@ test('liveNavMarks: 相談の未対応（アーカイブ除く）・お客様の
 
 test('お知らせを一旦隠す（2026-12-10）: お客様のメニューと運用の段階のリンクにお知らせが出ない', async () => {
   const { STAGE_LINKS } = await import('@/features/projects/projectHelpers');
-  assert.equal(NEWS_ENABLED, false);
+  if (NEWS_ENABLED) return; // 戻したら（true）このテストは見ない
   assert.ok(!LIVE_NAV.client.some((i) => i.to.includes('/news')));
   assert.ok(!STAGE_LINKS.operation.some((l) => l.to.includes('/news')));
   assert.deepEqual(STAGE_LINKS.operation.map((l) => l.to), ['/portal/pages']);
