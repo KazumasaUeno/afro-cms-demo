@@ -1,5 +1,5 @@
 {
-  "_comment": "Identity Center 許可セット AfroSiteDeployer のインライン ポリシー（M-6）。SitePrefixName=site の前提。サイトのバケット名は afro-cms-site-{SiteId}-{アカウント ID}。CMS が書くパスは明示 Deny（--delete 事故を IAM で防ぐ）。セッションは 1 時間・MFA 必須。 日常用の許可セット（AfroDaily）は iam:*・cloudtrail:*・organizations:* を持たない。管理者（AfroBreakGlass）は別（MFA・1 時間・使用時にアラート）。plan §2.3",
+  "_comment": "Identity Center 許可セット AfroSiteDeployer のインライン ポリシー（M-6）。SitePrefixName=site の前提。サイトのバケット名は afro-cms-site-{SiteId}-{アカウント ID}。CMS が書くパスは明示 Deny（--delete 事故を IAM で防ぐ）。セッションは 1 時間・MFA 必須。 日常用の許可セット（AfroDaily）は iam:*・cloudtrail:*・organizations:* を持たない。管理者（AfroBreakGlass）は別（MFA・1 時間・使用時にアラート）。plan §2.3 L-8: 現状は全サイトのバケット（afro-cms-site-*）と CreateInvalidation の * を許す。社外の開発者が入るなら、サイトごとの許可セット（バケット名を固定）か aws:ResourceTag/customer の条件で絞る。",
   "Version": "2012-10-17",
   "Statement": [
     {

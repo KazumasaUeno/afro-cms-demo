@@ -61,7 +61,7 @@ Resources:
           var r = event.request;
           var host = (r.headers.host && r.headers.host.value || '').toLowerCase();
           try {
-            var to = await kvs.get(host + r.uri);
+            var to = await kvs.get(host + r.uri.toLowerCase());   // クエリ文字列はキーに含まれず、転送先にも引き継がれない（必要なら値に含める）
             return { statusCode: 301, statusDescription: 'Moved Permanently', headers: { location: { value: to } } };
           } catch (e) { /* 対応表に無い */ }
           var u = r.uri;

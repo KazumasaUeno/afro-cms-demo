@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >
-  ルートのサインインと、コンソールのログイン失敗をメールで通知（M-5）。**us-east-1 にデプロイ**（サインインイベントはここへ出る）。
+  通知（M-5・M-7・H-1(e)）。**us-east-1 と ap-northeast-1 の両方に同じテンプレートをデプロイ**（IAM・サインインのグローバル イベントは us-east-1、S3・CloudTrail・CloudFormation・Access Analyzer の API は各リージョンのバスに出る。BreakGlass の使用は両方で拾う）。
   単一アカウントに 1 回。EventBridge・SNS のメールは無料枠内。未検証のドラフト。
 
 Parameters:
@@ -42,4 +42,51 @@ Resources:
         source: [aws.signin]
         detail-type: [AWS Console Sign In via CloudTrail]
         detail: { responseElements: { ConsoleLogin: [Failure] } }
+      Targets: [{ Id: sns, Arn: !Ref AlertTopic }]
+
+  # --- 以下 M-7・H-1(e): CloudTrail の管理イベントを EventBridge で拾う（無料）。BypassGovernanceRetention はデータイベントのため拾えない ---
+  BreakGlassUse:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: afro-breakglass-use
+      EventPattern:
+        detail-type: [AWS API Call via CloudTrail]
+        detail: { userIdentity: { sessionContext: { sessionIssuer: { userName: [{ prefix: AWSReservedSSO_AfroBreakGlass_ }] } } } }
+      Targets: [{ Id: sns, Arn: !Ref AlertTopic }]
+  TrailTamper:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: afro-trail-tamper
+      EventPattern:
+        source: [aws.cloudtrail]
+        detail-type: [AWS API Call via CloudTrail]
+        detail: { eventName: [StopLogging, DeleteTrail, UpdateTrail, PutEventSelectors, PutInsightSelectors] }
+      Targets: [{ Id: sns, Arn: !Ref AlertTopic }]
+  LogBucketTamper:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: afro-logbucket-tamper
+      EventPattern:
+        source: [aws.s3]
+        detail-type: [AWS API Call via CloudTrail]
+        detail:
+          eventName: [PutBucketPolicy, DeleteBucketPolicy, PutBucketObjectLockConfiguration, DeleteBucket, PutBucketVersioning, PutBucketLifecycle, PutLifecycleConfiguration]
+          requestParameters: { bucketName: [{ prefix: afro-cloudtrail- }] }
+      Targets: [{ Id: sns, Arn: !Ref AlertTopic }]
+  IamRoleChange:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: afro-iam-role-change
+      EventPattern:
+        source: [aws.iam]
+        detail-type: [AWS API Call via CloudTrail]
+        detail: { eventName: [CreateRole, UpdateAssumeRolePolicy, PutRolePolicy, AttachRolePolicy, PutRolePermissionsBoundary, DeleteRolePermissionsBoundary, CreateUser, CreateAccessKey, CreateLoginProfile] }
+      Targets: [{ Id: sns, Arn: !Ref AlertTopic }]
+  AnalyzerFinding:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: afro-analyzer-finding
+      EventPattern:
+        source: [aws.access-analyzer]
+        detail-type: [Access Analyzer Finding]
       Targets: [{ Id: sns, Arn: !Ref AlertTopic }]

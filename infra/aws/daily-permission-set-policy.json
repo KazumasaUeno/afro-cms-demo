@@ -1,0 +1,10 @@
+{
+  "_comment": "AfroPlatformDaily 許可セットのインライン ポリシー（AWS 管理の PowerUserAccess と併用。PowerUser は iam:* を含まない）。PassRole は CloudFormation にだけ・afro-cfn-sites だけ（H-1(d)）。さらに daily-permission-boundary.json を権限境界として付ける（付け方が Identity Center で不可なら、その Deny 文をこのインラインへそのまま複製する）。",
+  "Version": "2012-10-17",
+  "Statement": [
+    { "Sid": "PassOnlyCfnServiceRole", "Effect": "Allow", "Action": "iam:PassRole",
+      "Resource": "arn:aws:iam::ACCOUNT_ID:role/afro-cfn-sites",
+      "Condition": { "StringEquals": { "iam:PassedToService": "cloudformation.amazonaws.com" } } },
+    { "Sid": "ReadIamForDebug", "Effect": "Allow", "Action": ["iam:GetRole", "iam:GetRolePolicy", "iam:ListRoles", "iam:ListRolePolicies"], "Resource": "*" }
+  ]
+}

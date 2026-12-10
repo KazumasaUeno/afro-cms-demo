@@ -1,0 +1,9 @@
+{
+  "_comment": "権限境界 afro-cms-publish-boundary（管理ポリシー。account-baseline.yaml が作る。CMS 公開ロールの上限）。ロールが信頼ポリシー・インラインを書き換えても、得られる権限は CMS の公開パスの読み書き削除と無効化まで。",
+  "Version": "2012-10-17",
+  "Statement": [
+    { "Effect": "Allow", "Action": ["s3:PutObject", "s3:GetObject", "s3:DeleteObject"],
+      "Resource": ["arn:aws:s3:::afro-cms-site-*/*/p/*", "arn:aws:s3:::afro-cms-site-*/*/news/*", "arn:aws:s3:::afro-cms-site-*/*/_cms/*"] },
+    { "Effect": "Allow", "Action": "cloudfront:CreateInvalidation", "Resource": "*" }
+  ]
+}

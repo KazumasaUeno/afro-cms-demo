@@ -1,12 +1,21 @@
 {
-  "_comment": "CloudFormation サービスロール afro-cfn-sites の権限（AfroBreakGlass が 1 回だけ作る）。日常の許可セットは iam:* を持たず、iam:PassRole でこのロールを CloudFormation に渡すだけ。ロールの作成・変更は afro-cms-publish-* に限り、AWS 管理ポリシーのアタッチと User/AccessKey は不可。信頼先は cloudformation.amazonaws.com。",
+  "_comment": "CloudFormation サービスロール afro-cfn-sites（信頼先 cloudformation.amazonaws.com。AfroBreakGlass が 1 回だけ作る）。H-1 対策: ①CreateRole/PutRolePolicy は権限境界 afro-cms-publish-boundary が付くものだけ ②境界の外し・付け替えを禁止 ③s3 は afro-cms-site-* に限定し afro-cloudtrail-* を明示 Deny。信頼ポリシーの中身は IAM 条件で縛れないため、境界が『昇格しても得られる上限』を公開パスに留める。",
   "Version": "2012-10-17",
   "Statement": [
-    { "Sid": "ManageCmsPublishRolesOnly", "Effect": "Allow",
-      "Action": ["iam:CreateRole", "iam:DeleteRole", "iam:UpdateAssumeRolePolicy", "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:GetRole", "iam:GetRolePolicy", "iam:TagRole", "iam:UntagRole", "iam:UpdateRole", "iam:ListRolePolicies"],
+    { "Sid": "CreateAndPutOnlyWithBoundary", "Effect": "Allow",
+      "Action": ["iam:CreateRole", "iam:PutRolePolicy"],
+      "Resource": "arn:aws:iam::*:role/afro-cms-publish-*",
+      "Condition": { "StringEquals": { "iam:PermissionsBoundary": "arn:aws:iam::ACCOUNT_ID:policy/afro-cms-publish-boundary" } } },
+    { "Sid": "ManageRolesOtherActions", "Effect": "Allow",
+      "Action": ["iam:DeleteRole", "iam:DeleteRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:GetRole", "iam:GetRolePolicy", "iam:TagRole", "iam:UntagRole", "iam:UpdateRole", "iam:ListRolePolicies"],
       "Resource": "arn:aws:iam::*:role/afro-cms-publish-*" },
-    { "Sid": "NoManagedPolicyAttach", "Effect": "Deny", "Action": ["iam:AttachRolePolicy", "iam:CreateUser", "iam:CreateAccessKey", "iam:CreateLoginProfile"], "Resource": "*" },
-    { "Sid": "SiteResources", "Effect": "Allow",
-      "Action": ["s3:*", "cloudfront:*", "acm:*", "route53:*"], "Resource": "*" }
+    { "Sid": "NeverChangeBoundaryOrAttachManaged", "Effect": "Deny",
+      "Action": ["iam:PutRolePermissionsBoundary", "iam:DeleteRolePermissionsBoundary", "iam:AttachRolePolicy", "iam:DetachRolePolicy", "iam:CreateUser", "iam:CreateAccessKey", "iam:CreateLoginProfile", "iam:CreatePolicy", "iam:CreatePolicyVersion", "iam:DeletePolicy", "iam:DeletePolicyVersion", "iam:SetDefaultPolicyVersion"],
+      "Resource": "*" },
+    { "Sid": "SiteBucketsOnly", "Effect": "Allow", "Action": "s3:*",
+      "Resource": ["arn:aws:s3:::afro-cms-site-*", "arn:aws:s3:::afro-cms-site-*/*"] },
+    { "Sid": "NeverTouchLogBucket", "Effect": "Deny", "Action": "s3:*",
+      "Resource": ["arn:aws:s3:::afro-cloudtrail-*", "arn:aws:s3:::afro-cloudtrail-*/*"] },
+    { "Sid": "EdgeAndDns", "Effect": "Allow", "Action": ["cloudfront:*", "acm:*", "route53:*"], "Resource": "*" }
   ]
 }

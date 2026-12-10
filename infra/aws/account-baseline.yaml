@@ -100,6 +100,23 @@ Resources:
       ThresholdExpression: >-
         {"Dimensions":{"Key":"ANOMALY_TOTAL_IMPACT_ABSOLUTE","MatchOptions":["GREATER_THAN_OR_EQUAL"],"Values":["10"]}}
 
+  PublishBoundary:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: afro-cms-publish-boundary   # publish-boundary-policy.json と同じ内容（H-1(a)）
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: [s3:PutObject, s3:GetObject, s3:DeleteObject]
+            Resource:
+              - 'arn:aws:s3:::afro-cms-site-*/*/p/*'
+              - 'arn:aws:s3:::afro-cms-site-*/*/news/*'
+              - 'arn:aws:s3:::afro-cms-site-*/*/_cms/*'
+          - Effect: Allow
+            Action: cloudfront:CreateInvalidation
+            Resource: '*'
+
   AccessAnalyzer:
     Type: AWS::AccessAnalyzer::Analyzer
     Properties: { AnalyzerName: afro-account-analyzer, Type: ACCOUNT }
