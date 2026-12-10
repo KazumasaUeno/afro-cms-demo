@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI アバター（見た目のデモ）— アイグラン求人サイト向け</title>
+<!--
+  アイグラン向けプレゼン（12-17 / 12-24）で見せる「AI アバターが求人の質問に答える」見た目だけのデモ。
+  - システムに組み込まない（2026-12-08 会議の合意）。回答は下の ANSWERS に書いた固定文で、AI は呼ばない
+  - 回答は https://aigran-recruit.net/ の公開ページ（2026-12-10 取得、詳細ページの更新日 2026-11-30）から転記
+  - 背景にライブ提案で作ったデザイン案の画面写真を敷ける: index.html?bg=after.png（同じフォルダに置く）
+  - 外部への通信なし・依存なし。ファイルを開くだけで動く
+-->
+<style>
+  :root { --sky1:#7CC8F2; --sky2:#CDEBFB; --pri:#2E9AD8; --ink:#1E2B37; --sub:#5B6B78; --line:#D8E6F0; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { font-family: "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic UI", Meiryo, sans-serif; color: var(--ink);
+    background: linear-gradient(180deg, var(--sky1) 0%, var(--sky2) 70%, #fff 100%); background-attachment: fixed; overflow-x: hidden; }
+  body.has-bg { background: #fff; }
+  [hidden] { display: none !important; }
+  .bgshot { width: 100%; display: block; }
+  .clouds { position: fixed; inset: 0; pointer-events: none; z-index: 0; }
+  .cloud { position: absolute; background: #fff; border-radius: 999px; opacity: .85; filter: blur(.3px); }
+  .cloud::before, .cloud::after { content:""; position:absolute; background:#fff; border-radius:50%; }
+  .cloud.c1 { width: 220px; height: 60px; top: 10%; right: 8%; }
+  .cloud.c1::before { width: 100px; height: 100px; top: -50px; left: 30px; } .cloud.c1::after { width: 80px; height: 80px; top: -36px; left: 110px; }
+  .cloud.c2 { width: 280px; height: 70px; top: 82%; right: 30%; opacity: .7; }
+  @media (max-width: 640px) { .cloud.c1 { top: 4%; right: -60px; } .cloud.c3 { display: none; } }
+  .cloud.c2::before { width: 120px; height: 120px; top: -62px; left: 50px; } .cloud.c2::after { width: 90px; height: 90px; top: -40px; left: 150px; }
+  .cloud.c3 { width: 180px; height: 50px; top: 62%; left: 14%; opacity: .7; }
+  .cloud.c3::before { width: 80px; height: 80px; top: -40px; left: 30px; } .cloud.c3::after { width: 64px; height: 64px; top: -28px; left: 90px; }
+  @media (prefers-reduced-motion: no-preference) {
+    .cloud.c1 { animation: drift 38s ease-in-out infinite alternate; }
+    .cloud.c2 { animation: drift 46s ease-in-out infinite alternate-reverse; }
+    .cloud.c3 { animation: drift 30s ease-in-out infinite alternate; }
+  }
+  @keyframes drift { from { transform: translateX(0); } to { transform: translateX(60px); } }
+
+  .page { position: relative; z-index: 1; max-width: 980px; margin: 0 auto; padding: 32px 20px 140px; }
+  .demo-tag { display:inline-block; font-size: 12px; background: rgba(255,255,255,.8); color: var(--sub); padding: 4px 10px; border-radius: 999px; }
+  h1 { font-size: clamp(26px, 4.4vw, 42px); line-height: 1.35; margin: 18px 0 8px; color: #fff; text-shadow: 0 2px 12px rgba(20,80,130,.35); }
+  .lead { color: #fff; font-size: 16px; margin: 0 0 28px; text-shadow: 0 1px 8px rgba(20,80,130,.35); }
+  .card { background: #fff; border-radius: 20px; padding: 24px; box-shadow: 0 10px 30px rgba(30,90,140,.15); }
+  .card h2 { margin: 0 0 4px; font-size: 20px; } .card .meta { color: var(--sub); font-size: 14px; margin-bottom: 16px; }
+  dl { display: grid; grid-template-columns: 7em 1fr; gap: 10px 16px; margin: 0; font-size: 15px; }
+  dt { color: var(--sub); } dd { margin: 0; }
+  .src { font-size: 12px; color: var(--sub); margin-top: 16px; }
+  .src a { color: var(--pri); }
+
+  /* アバターとチャット */
+  .fab { position: fixed; right: 24px; bottom: 24px; z-index: 10; display: flex; align-items: flex-end; gap: 10px; border: 0; background: none; cursor: pointer; padding: 0; }
+  .fab .hint { background: #fff; color: var(--ink); border-radius: 16px 16px 4px 16px; padding: 10px 14px; font-size: 14px; box-shadow: 0 6px 18px rgba(0,0,0,.15); max-width: 220px; text-align: left; }
+  .fab .av { width: 76px; height: 76px; border-radius: 50%; box-shadow: 0 8px 22px rgba(0,0,0,.22); border: 3px solid #fff; background: #FBF3E6; }
+  .panel { position: fixed; right: 24px; bottom: 24px; z-index: 11; width: min(400px, calc(100vw - 32px)); height: min(620px, calc(100vh - 48px));
+    background: #fff; border-radius: 22px; box-shadow: 0 18px 50px rgba(0,0,0,.25); display: none; flex-direction: column; overflow: hidden; }
+  .panel.open { display: flex; }
+  .panel header { display: flex; align-items: center; gap: 12px; padding: 14px 16px; background: linear-gradient(90deg, var(--pri), var(--sky1)); color: #fff; }
+  .panel header .av { width: 48px; height: 48px; border-radius: 50%; background: #FBF3E6; border: 2px solid #fff; }
+  .panel header .t { font-weight: 700; } .panel header .s { font-size: 12px; opacity: .9; }
+  .panel header button { margin-left: auto; background: rgba(255,255,255,.2); color: #fff; border: 0; border-radius: 999px; width: 32px; height: 32px; font-size: 18px; cursor: pointer; }
+  .log { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; background: #F5FAFD; }
+  .msg { max-width: 86%; padding: 10px 14px; border-radius: 16px; font-size: 14px; line-height: 1.7; white-space: pre-wrap; }
+  .msg.ai { align-self: flex-start; background: #fff; border: 1px solid var(--line); border-top-left-radius: 4px; }
+  .msg.me { align-self: flex-end; background: var(--pri); color: #fff; border-top-right-radius: 4px; }
+  .msg .note { display: block; margin-top: 6px; font-size: 11px; color: var(--sub); }
+  .typing { display: inline-flex; gap: 4px; } .typing i { width: 6px; height: 6px; border-radius: 50%; background: #9FB3C2; animation: dot 1s infinite; }
+  .typing i:nth-child(2) { animation-delay: .15s; } .typing i:nth-child(3) { animation-delay: .3s; }
+  @keyframes dot { 0%, 80%, 100% { opacity: .3; } 40% { opacity: 1; } }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); background: #fff; }
+  .chip { border: 1px solid var(--pri); color: var(--pri); background: #fff; border-radius: 999px; padding: 7px 12px; font-size: 13px; cursor: pointer; font-family: inherit; }
+  .chip:disabled { opacity: .4; cursor: default; }
+  .chip:focus-visible, .fab:focus-visible, .panel header button:focus-visible { outline: 3px solid #F2B630; outline-offset: 2px; }
+  .foot { font-size: 11px; color: var(--sub); padding: 0 16px 10px; background: #fff; }
+
+  /* アバター（ポータルの AssistantAvatar.tsx と同じ形。まばたき・話す口） */
+  .eye { transform-box: fill-box; transform-origin: center; }
+  .mouth-talk { transform-box: fill-box; transform-origin: center top; }
+  @media (prefers-reduced-motion: no-preference) {
+    .eye { animation: blink 4.8s infinite; }
+    .talking .mouth-talk { animation: talk .32s infinite alternate ease-in-out; }
+  }
+  @keyframes blink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(.1); } }
+  @keyframes talk { from { transform: scaleY(.35); } to { transform: scaleY(1); } }
+  .mouth-talk { display: none; } .talking .mouth-talk { display: inline; } .talking .mouth-smile { display: none; }
+</style>
+</head>
+<body>
+<img class="bgshot" id="bgshot" alt="" hidden>
+<div class="clouds" id="clouds" aria-hidden="true"><div class="cloud c1"></div><div class="cloud c2"></div><div class="cloud c3"></div></div>
+
+<main class="page" id="page">
+  <span class="demo-tag">デモ（見た目のみ・AI は呼んでいません）</span>
+  <!-- 見出しは独自のキャッチコピーを作らず、公開サイトのサイト名をそのまま使う -->
+  <h1>アイグラン<br>求人情報</h1>
+  <p class="lead">保育士・栄養士・看護師・児童指導員（正社員・パート）</p>
+  <section class="card" aria-label="求人の例">
+    <h2>保育士【要資格】認可保育園｜正社員</h2>
+    <div class="meta">アイグラン保育園朝日第二（福岡県朝倉郡筑前町）</div>
+    <dl>
+      <dt>給与</dt><dd>月給 23万3,000円～26万1,000円（賞与年2回・昇給年1回）</dd>
+      <dt>勤務時間</dt><dd>7:00～18:00／月～土 ※シフト制</dd>
+      <dt>休日</dt><dd>年間休日110日 ※年によって変更の可能性有</dd>
+      <dt>応募</dt><dd>1分で簡単応募・LINE・電話</dd>
+    </dl>
+    <p class="src">出典: <a href="https://aigran-recruit.net/jobfind-pc/job/All/34047" target="_blank" rel="noopener">aigran-recruit.net の求人詳細</a>（2026-12-10 確認、ページの更新日 2026-11-30）</p>
+  </section>
+</main>
+
+<button class="fab" id="fab" type="button" aria-label="AI アシスタントに質問する">
+  <span class="hint">お休みや給与のこと、<br>気軽に聞いてください！</span>
+  <svg class="av" id="avFab" viewBox="0 0 64 64" aria-hidden="true"></svg>
+</button>
+
+<section class="panel" id="panel" role="dialog" aria-label="AI アシスタント" aria-modal="false">
+  <header>
+    <svg class="av" id="avHead" viewBox="0 0 64 64" aria-hidden="true"></svg>
+    <div><div class="t">アイグラン 採用アシスタント</div><div class="s">求人のことをお答えします</div></div>
+    <button type="button" id="close" aria-label="閉じる">×</button>
+  </header>
+  <div class="log" id="log" aria-live="polite"></div>
+  <div class="chips" id="chips"></div>
+  <div class="foot">※デモです。回答は公開中の求人ページの内容です。施設・職種によって条件は異なります。</div>
+</section>
+
+<script>
+// 回答は aigran-recruit.net の公開ページからの転記（2026-12-10 取得）。数値は書き換えない
+const SRC = {
+  job: 'https://aigran-recruit.net/jobfind-pc/job/All/34047',
+  style: 'https://aigran-recruit.net/cnt/work-style/',
+  top: 'https://aigran-recruit.net/',
+  grad: 'https://aigran-recruit.net/cnt/new-grad/',
+};
+const ANSWERS = [
+  { q: 'お休みは週に何日？', a: '週休の日数としての記載はありませんが、保育士（正社員）の求人では「年間休日110日」です。\n日・祝のほか、シフトによりお休みになります。', note: '※年によって変更の可能性あり', src: SRC.job },
+  { q: '勤務時間は？', a: '7:00～18:00（月～土）のシフト制です。\n1ヶ月単位の変形労働時間制（月160～177時間）で、時間外は月平均10時間程度です。', src: SRC.job },
+  { q: '給与はどのくらい？', a: '保育士（正社員）の例では月給 23万3,000円～26万1,000円です。\n賞与は年2回、昇給は年1回あります。パートは時給1,250円～など、求人ごとに異なります。', src: SRC.job },
+  { q: '福利厚生は？', a: '社会保険完備、退職金制度、積立有給休暇制度、交通費支給（上限20,000円）、住宅補助（上限10,000円/月・規定有）などがあります。\n社員向け保育園やフィットネスの制度もあります。', src: SRC.style },
+  { q: '研修はある？', a: '正社員は年1回以上の研修参加が決まっています。\n新卒の方には新任・新卒・2年目の研修もあります。', src: SRC.style },
+  { q: '選考の流れは？', a: '中途の方は、基本的にWEB面接の1回です。事前の書類選考はありません。\n新卒の方は「見学・オンライン説明会 → 採用担当者との面接 → 最終選考」で、筆記試験はありません。', src: SRC.top },
+  { q: 'どうやって応募するの？', a: '求人ページの「1分で簡単応募」、LINE、お電話（応募受付センター 0120-758-677）から応募できます。', src: SRC.job },
+];
+
+// アバター（AssistantAvatar.tsx と同じ図形）
+const INK = '#2B2118', HAIR = ['#4E9A3A', '#F2B630', '#E5532D'];
+const PUFFS = [[16,26,10],[21,15.5,10],[32,11,10.5],[43,15.5,10],[48,26,10],[12,36,7.5],[52,36,7.5],[32,20,10]];
+function drawAvatar(svg, id) {
+  const c = (cx, cy, r, f) => `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${f}"/>`;
+  svg.innerHTML = `<defs><linearGradient id="hair-${id}" gradientUnits="userSpaceOnUse" x1="6" y1="0" x2="58" y2="0">
+    <stop offset="0" stop-color="${HAIR[0]}"/><stop offset=".5" stop-color="${HAIR[1]}"/><stop offset="1" stop-color="${HAIR[2]}"/></linearGradient></defs>
+    <g transform="translate(32 35) scale(0.86) translate(-32 -33)">
+    ${PUFFS.map(([x,y,r]) => c(x,y,r+1.6,INK)).join('')}${PUFFS.map(([x,y,r]) => c(x,y,r,`url(#hair-${id})`)).join('')}
+    ${c(18.5,43,3.4,INK)}${c(45.5,43,3.4,INK)}<ellipse cx="32" cy="42.5" rx="13" ry="13.5" fill="${INK}"/>
+    <ellipse class="eye" cx="27" cy="40" rx="2.1" ry="3" fill="#fff"/><ellipse class="eye" cx="37" cy="40" rx="2.1" ry="3" fill="#fff"/>
+    <path class="mouth-smile" d="M27 46.5 Q32 52.5 37 46.5 Z" fill="#fff"/>
+    <ellipse class="mouth-talk" cx="32" cy="48.5" rx="3.6" ry="2.8" fill="#fff"/></g>`;
+}
+const avFab = document.getElementById('avFab'), avHead = document.getElementById('avHead');
+drawAvatar(avFab, 'fab'); drawAvatar(avHead, 'head');
+
+// 背景にデザイン案の画面写真を敷く（?bg=ファイル名。同じフォルダの画像だけ）
+const bg = new URLSearchParams(location.search).get('bg');
+if (bg && /^[\w.-]+\.(png|jpe?g|webp)$/i.test(bg)) {
+  const img = document.getElementById('bgshot');
+  img.src = bg; img.hidden = false;
+  document.body.classList.add('has-bg');
+  document.getElementById('page').hidden = true;
+  document.getElementById('clouds').hidden = true;
+}
+
+const panel = document.getElementById('panel'), fab = document.getElementById('fab');
+const log = document.getElementById('log'), chips = document.getElementById('chips');
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const wait = (ms) => new Promise((r) => setTimeout(r, reduced ? 0 : ms));
+let busy = false, greeted = false;
+
+function bubble(cls, text, note, src) {
+  const d = document.createElement('div');
+  d.className = 'msg ' + cls; d.textContent = text;
+  addNote(d, note, src);
+  log.append(d); log.scrollTop = log.scrollHeight; return d;
+}
+function addNote(d, note, src) {
+  if (note || src) {
+    const n = document.createElement('span'); n.className = 'note';
+    if (note) n.append(note + ' ');
+    if (src) { const a = document.createElement('a'); a.href = src; a.target = '_blank'; a.rel = 'noopener'; a.textContent = '求人ページで見る'; n.append(a); }
+    d.append(n);
+  }
+}
+async function say(text, note, src) {
+  avHead.classList.add('talking');
+  const t = document.createElement('div'); t.className = 'msg ai'; t.innerHTML = '<span class="typing"><i></i><i></i><i></i></span>';
+  log.append(t); log.scrollTop = log.scrollHeight;
+  await wait(900); t.remove();
+  const d = bubble('ai', '');
+  if (reduced) { d.textContent = text; }
+  else { for (const ch of text) { d.textContent += ch; log.scrollTop = log.scrollHeight; await wait(22); } }
+  addNote(d, note, src); log.scrollTop = log.scrollHeight;
+  avHead.classList.remove('talking');
+}
+function setChips(disabled) { chips.querySelectorAll('button').forEach((b) => (b.disabled = disabled)); }
+ANSWERS.forEach((x) => {
+  const b = document.createElement('button'); b.type = 'button'; b.className = 'chip'; b.textContent = x.q;
+  b.onclick = async () => { if (busy) return; busy = true; setChips(true); bubble('me', x.q); await say(x.a, x.note, x.src); setChips(false); busy = false; };
+  chips.append(b);
+});
+async function open() {
+  panel.classList.add('open'); fab.hidden = true;
+  if (!greeted) { greeted = true; busy = true; setChips(true); await say('こんにちは！アイグランの採用アシスタントです。\nお休み・給与・選考のことなど、下のボタンから聞いてみてください。'); setChips(false); busy = false; }
+  chips.querySelector('button')?.focus();
+}
+fab.onclick = open;
+document.getElementById('close').onclick = () => { panel.classList.remove('open'); fab.hidden = false; fab.focus(); };
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && panel.classList.contains('open')) document.getElementById('close').click(); });
+</script>
+</body>
+</html>
