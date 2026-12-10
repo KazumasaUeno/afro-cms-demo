@@ -1273,3 +1273,8 @@
 - 一覧は最大 6 行になった
 - 検証: typecheck 0・test:unit 1243/1243（追加 1 件）。画面での表示は未確認（同じ一覧の部品に 1 行足すだけ）
 - 本番（2026-12-10。ユーザーの GO）: Hosting のみ（index-BYoMbaTz.js → index-C0oINF6y.js・build-meta internal/off/off）。main を fast-forward してデモも更新。戻し: Hosting を前の版（Console の履歴）へ
+
+## 紹介動画の差し替え（fix/1210-intro-video。2026-12-10）
+
+- ライブ提案の作成待ちに流す紹介動画（`public/media/afro-cms-intro-720p.mp4`）を新しい版に差し替え。元ファイルは 1080p・113MB のため、従来と同じ 720p・H.264・AAC 96k・faststart に変換（10.9MB・176.7 秒。長さは従来と同じなので 2 回再生の設定は変更なし）。ポスター画像も新しい動画の同じ場面（20 秒）から作り直し
+- コードの変更なし（ファイル名も同じ）。Hosting の既定キャッシュ（1 時間）のため、開いたままのブラウザでは最大 1 時間ほど前の動画が出ることがある
