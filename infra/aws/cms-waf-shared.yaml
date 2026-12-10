@@ -1,0 +1,56 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  従量課金（PricingMode=payg）サイトが共有する Web ACL（レート制限）。**us-east-1 に作る**（CLOUDFRONT スコープの WAFv2 は us-east-1 だけ）。アカウントに 1 つ。
+  設計: docs/design/AWS_PUBLISH_INFRA_PLAN.md §12（D-6 混在）。**未検証のドラフト（B-2 の cfn-lint / validate で書式を確認）**。
+  費用（公式 2026-12-10・1 USD=160 円）: 〜2027-01-31 は Web ACL $5＋ルール $1＝約 960 円/月＋$0.60/百万 req（検査した要求）。2027-02-01 から**保護リソース（Distribution）1 件あたり $0.01/時＝約 1,170 円/月**に変わり、
+  共有しても Distribution ごとに課金される [INFERENCE]。その日以降は従量サイトを増やすより Free/Pro プランへ寄せる（plan §12.4）。
+  プラン（Free/Pro）のサイトはここを使えない（Web ACL はプラン上の Distribution 専用）→ cms-waf-site.yaml。
+
+Parameters:
+  RateLimit:
+    Type: Number
+    Default: 2000
+    MinValue: 10
+    Description: >
+      同一 IP から評価ウィンドウ内に許す要求数。既定 2000/5 分（≒6.7 req/秒）。静的サイトの 1 閲覧は約 20 要求（HTML・CSS・JS・画像）→
+      通常の閲覧者は 5 分で数十〜数百。会社などの NAT 越し（同一 IP に複数人）でも 2000 は超えにくい。フラッド・スクレイピングは超える。
+      誤ブロックが出たら引き上げ。まず Count で観測してから Block へ（RuleAction）。
+  EvaluationWindowSec:
+    Type: Number
+    Default: 300
+    AllowedValues: [60, 120, 300, 600]
+  RuleAction:
+    Type: String
+    Default: Block
+    AllowedValues: [Block, Count]
+    Description: 初回デプロイ後 1 週間は Count（CloudWatch の AllowedRequests/CountedRequests で誤検知を見る）→ Block を推奨
+
+Resources:
+  SharedRateAcl:
+    Type: AWS::WAFv2::WebACL
+    Properties:
+      Name: afro-cms-shared-rate
+      Scope: CLOUDFRONT
+      Description: AFRO CMS PAYG sites - per-IP rate limit
+      DefaultAction: { Allow: {} }
+      VisibilityConfig: { SampledRequestsEnabled: true, CloudWatchMetricsEnabled: true, MetricName: afro-cms-shared-rate }
+      Rules:
+        - Name: rate-limit-per-ip
+          Priority: 0
+          Action: !If [IsBlock, { Block: {} }, { Count: {} }]
+          Statement:
+            RateBasedStatement:
+              Limit: !Ref RateLimit
+              EvaluationWindowSec: !Ref EvaluationWindowSec
+              AggregateKeyType: IP
+          VisibilityConfig: { SampledRequestsEnabled: true, CloudWatchMetricsEnabled: true, MetricName: afro-cms-shared-rate-limit }
+      Tags:
+        - { Key: app, Value: afro-cms }
+
+Conditions:
+  IsBlock: !Equals [!Ref RuleAction, Block]
+
+Outputs:
+  WebAclArn:
+    Description: 従量サイトの deploy-site.sh が cms-site.yaml の WebAclArn に渡す（リージョンをまたぐので Export/ImportValue は使えない）
+    Value: !GetAtt SharedRateAcl.Arn

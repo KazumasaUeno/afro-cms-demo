@@ -1,5 +1,6 @@
 {
   "_comment": "CloudFormation サービスロール afro-cfn-sites（信頼先 cloudformation.amazonaws.com。AfroBreakGlass が 1 回だけ作る）。H-1 対策: ①CreateRole/PutRolePolicy は権限境界 afro-cms-publish-boundary が付くものだけ ②境界の外し・付け替えを禁止 ③s3 は afro-cms-site-* に限定し afro-cloudtrail-* を明示 Deny。信頼ポリシーの中身は IAM 条件で縛れないため、境界が『昇格しても得られる上限』を公開パスに留める。",
+  "_comment2": "D-6 混在（2026-12-10）: WafAndPlansAndBudgets を追加。pricingplanmanager のアクション接頭辞は [UNKNOWN]（B-2 で公式 IAM 一覧を確認）。ApprovePaidSubscription（有料プランの課金開始）は人が実行する操作なので、確認後このサービスロールの許可から外すことを推奨。",
   "Version": "2012-10-17",
   "Statement": [
     { "Sid": "CreateAndPutOnlyWithBoundary", "Effect": "Allow",
@@ -16,6 +17,7 @@
       "Resource": ["arn:aws:s3:::afro-cms-site-*", "arn:aws:s3:::afro-cms-site-*/*"] },
     { "Sid": "NeverTouchLogBucket", "Effect": "Deny", "Action": "s3:*",
       "Resource": ["arn:aws:s3:::afro-cloudtrail-*", "arn:aws:s3:::afro-cloudtrail-*/*"] },
-    { "Sid": "EdgeAndDns", "Effect": "Allow", "Action": ["cloudfront:*", "acm:*", "route53:*"], "Resource": "*" }
+    { "Sid": "EdgeAndDns", "Effect": "Allow", "Action": ["cloudfront:*", "acm:*", "route53:*"], "Resource": "*" },
+    { "Sid": "WafAndPlansAndBudgets", "Effect": "Allow", "Action": ["wafv2:*", "pricingplanmanager:*", "budgets:*"], "Resource": "*" }
   ]
 }

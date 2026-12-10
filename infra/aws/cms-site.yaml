@@ -1,6 +1,7 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >
   AFRO CMS 公開先 1 サイト分（S3 非公開 + CloudFront OAC + 応答ヘッダ + CMS 公開用 IAM ロール）。
+  PricingMode（D-6 混在・2026-12-10 決定）: payg＝共有部品（cms-platform.yaml）＋共有 Web ACL（cms-waf-shared.yaml）／free・pro＝サイト専用 Function（pro は KVS も）＋専用 Web ACL（cms-waf-site.yaml）＋AWS::PricingPlanManager::Subscription。
   設計: docs/design/AWS_PUBLISH_INFRA_PLAN.md。1 サイト = 1 スタック（サイトごとにパラメータだけ変える）。
   Region: ap-northeast-1 に作る（CloudFront はグローバル。独自ドメインの ACM 証明書だけ us-east-1）。
   注意: 未検証のドラフト（validate-template / 実デプロイは未実施。plan §7 の手順で最初に cfn-lint と validate を行う）。
@@ -14,10 +15,25 @@ Parameters:
     Type: String
     Description: お客様 ID（コスト配賦タグ customer。英小文字・数字・ハイフン）
     AllowedPattern: '^[a-z0-9][a-z0-9-]{1,30}$'
+  PricingMode:
+    Type: String
+    Default: payg
+    AllowedValues: [payg, free, pro]
+    Description: >
+      payg=従量課金（共有 Function/KVS/応答ヘッダ＋共有 Web ACL）／free=Free プラン（専用 Function・KVS なし＝301 不可・管理ヘッダのみ）／
+      pro=Pro プラン（専用 Function＋KVS・管理ヘッダのみ）。切替は plan §12.6（tier の変更は API。このテンプレートの更新では変わらない）
+  WebAclArn:
+    Type: String
+    AllowedPattern: '^arn:aws:wafv2:us-east-1:[0-9]{12}:global/webacl/[A-Za-z0-9_-]+/[a-f0-9-]+$'
+    Description: us-east-1 の CLOUDFRONT スコープ Web ACL。payg は cms-waf-shared の出力、free/pro は cms-waf-site の出力（deploy-site.sh が渡す）
+  PlanUsageLevel:
+    Type: String
+    Default: ''
+    Description: Subscription の UsageLevel。[UNKNOWN] 取りうる値が公式で確認できていない。空なら指定しない（B-2 で確認）
   ShardId:
     Type: String
     Default: s1
-    Description: 共有部品（OAC・応答ヘッダ・Function）の組。1 組に 90 サイトまで（上限 100/組。plan §10）
+    Description: 共有部品（OAC・応答ヘッダ・Function）の組。1 組に 90 サイトまで（上限 100/組。plan §10）。free/pro でも OAC は共有を使う（プランで OAC は可。F4）
     AllowedPattern: '^s[0-9]{1,2}$'
   CmsProjectId:
     Type: String
@@ -42,11 +58,11 @@ Parameters:
     Type: String
     Default: PriceClass_200
     AllowedValues: [PriceClass_100, PriceClass_200, PriceClass_All]
-    Description: 日本向けは PriceClass_200 以上（100 は北米・欧州のみ）
+    Description: 日本向けは PriceClass_200 以上（100 は北米・欧州のみ）。payg のみ有効（プランでの指定可否は [UNKNOWN]。プランでは指定しない）
   CustomHeadersPolicyId:
     Type: String
     Default: ''
-    Description: 空なら共有の応答ヘッダポリシー。サイト固有の CSP が要るときだけ個別ポリシーの ID（カスタムポリシーは 1 アカウント 20 まで。plan §10）
+    Description: 空なら共有の応答ヘッダポリシー。サイト固有の CSP が要るときだけ個別ポリシーの ID（カスタムポリシーは 1 アカウント 20 まで。plan §10）。**payg のみ**（free/pro は空必須。カスタムは Business 以上）
   DomainName:
     Type: String
     Default: ''
@@ -56,7 +72,19 @@ Parameters:
     Default: ''
     Description: us-east-1 の ACM 証明書 ARN（cms-cert.yaml の出力。DomainName を使うときだけ）
 
+Rules:
+  PlanCannotUseCustomHeaders:
+    RuleCondition: !Not [!Equals [!Ref PricingMode, payg]]
+    Assertions:
+      - Assert: !Equals [!Ref CustomHeadersPolicyId, '']
+        AssertDescription: Free/Pro はカスタム応答ヘッダポリシーを使えない（Business 以上）。CustomHeadersPolicyId を空にする
+
 Conditions:
+  IsPayg: !Equals [!Ref PricingMode, payg]
+  IsFree: !Equals [!Ref PricingMode, free]
+  IsPro: !Equals [!Ref PricingMode, pro]
+  IsPlan: !Not [!Equals [!Ref PricingMode, payg]]
+  HasUsageLevel: !Not [!Equals [!Ref PlanUsageLevel, '']]
   HasCustomHeaders: !Not [!Equals [!Ref CustomHeadersPolicyId, '']]
   HasDomain: !And
     - !Not [!Equals [!Ref DomainName, '']]
@@ -134,7 +162,8 @@ Resources:
         Enabled: true
         HttpVersion: http2and3
         IPV6Enabled: true
-        PriceClass: !Ref PriceClass
+        PriceClass: !If [IsPayg, !Ref PriceClass, !Ref 'AWS::NoValue']
+        WebACLId: !Ref WebAclArn
         DefaultRootObject: index.html
         Aliases: !If [HasDomain, [!Ref DomainName], !Ref AWS::NoValue]
         ViewerCertificate: !If
@@ -155,10 +184,17 @@ Resources:
           CachedMethods: [GET, HEAD]
           Compress: true
           CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6   # Managed-CachingOptimized
-          ResponseHeadersPolicyId: !If [HasCustomHeaders, !Ref CustomHeadersPolicyId, {'Fn::ImportValue': !Sub 'afro-cms-platform-${ShardId}-headers'}]
+          # payg: 共有ポリシー（またはサイト固有）／free・pro: AWS 管理の SecurityHeadersPolicy（HSTS・nosniff・X-Frame-Options・Referrer-Policy。**CSP なし**＝plan §12.7 の差分）
+          ResponseHeadersPolicyId: !If
+            - IsPlan
+            - 67f7725c-6f97-4210-82d7-5512b31e9d03   # Managed-SecurityHeadersPolicy [FACT: 公式の管理ポリシー ID。B-2 で get-response-headers-policy 確認]
+            - !If [HasCustomHeaders, !Ref CustomHeadersPolicyId, {'Fn::ImportValue': !Sub 'afro-cms-platform-${ShardId}-headers'}]
           FunctionAssociations:
             - EventType: viewer-request
-              FunctionARN: {'Fn::ImportValue': !Sub 'afro-cms-platform-${ShardId}-function'}
+              FunctionARN: !If
+                - IsPayg
+                - {'Fn::ImportValue': !Sub 'afro-cms-platform-${ShardId}-function'}
+                - !If [IsPro, !GetAtt EdgeFunctionPro.FunctionARN, !GetAtt EdgeFunctionFree.FunctionARN]
         # OAC + ListBucket なし: 無いキーは S3 が 403 を返す → 404 に読み替える（本当の 403 も隠れる点に注意）
         CustomErrorResponses:
           - { ErrorCode: 403, ResponseCode: 404, ResponsePagePath: /404.html, ErrorCachingMinTTL: 60 }
@@ -167,6 +203,73 @@ Resources:
         - { Key: app, Value: afro-cms }
         - { Key: site, Value: !Ref SiteId }
         - { Key: customer, Value: !Ref CustomerId }
+
+  # ---------- Free / Pro プラン専用部品（payg では作らない）。Function / KVS / Web ACL はプラン上の Distribution 専用（plan §12.1 F4） ----------
+  RedirectStorePro:
+    Type: AWS::CloudFront::KeyValueStore
+    Condition: IsPro
+    Properties:
+      Name: !Sub 'afro-cms-${SiteId}-redirects'
+      Comment: 'key = host + path（小文字）, value = 301 の転送先 URL。このサイト専用（Pro 以上のみ KVS 可）。書き込みは kvs-put.sh だけ'
+
+  EdgeFunctionPro:
+    Type: AWS::CloudFront::Function
+    Condition: IsPro
+    Properties:
+      Name: !Sub 'afro-cms-${SiteId}-edge'
+      AutoPublish: true
+      FunctionConfig:
+        Comment: 301 redirects from site KVS, then append index.html to directory-style URIs
+        Runtime: cloudfront-js-2.0
+        KeyValueStoreAssociations:
+          - KeyValueStoreARN: !GetAtt RedirectStorePro.Arn
+      FunctionCode: |
+        import cf from 'cloudfront';
+        const kvs = cf.kvs();
+        async function handler(event) {
+          var r = event.request;
+          var host = (r.headers.host && r.headers.host.value || '').toLowerCase();
+          try {
+            var to = await kvs.get(host + r.uri.toLowerCase());
+            return { statusCode: 301, statusDescription: 'Moved Permanently', headers: { location: { value: to } } };
+          } catch (e) { /* 対応表に無い */ }
+          var u = r.uri;
+          if (u.endsWith('/')) { r.uri = u + 'index.html'; }
+          else if (u.lastIndexOf('.') < u.lastIndexOf('/')) { r.uri = u + '/index.html'; }
+          return r;
+        }
+
+  EdgeFunctionFree:
+    Type: AWS::CloudFront::Function
+    Condition: IsFree
+    Properties:
+      Name: !Sub 'afro-cms-${SiteId}-edge'
+      AutoPublish: true
+      FunctionConfig:
+        Comment: append index.html to directory-style URIs (Free plan has no KeyValueStore -> no 301)
+        Runtime: cloudfront-js-2.0
+      FunctionCode: |
+        function handler(event) {
+          var r = event.request;
+          var u = r.uri;
+          if (u.endsWith('/')) { r.uri = u + 'index.html'; }
+          else if (u.lastIndexOf('.') < u.lastIndexOf('/')) { r.uri = u + '/index.html'; }
+          return r;
+        }
+
+  PlanSubscription:
+    Type: AWS::PricingPlanManager::Subscription
+    Condition: IsPlan
+    # 有料（Pro）は PENDING_APPROVAL で作られ、課金は承認まで始まらない（承認は CFN ではできない＝deploy-site.sh の approve 手順）。
+    # **スタック更新で PlanTier は変えられない**（API で変更→この値を合わせる。plan §12.6/§12.8）。Free は即有効。削除＝解約（有料は請求期間の終わり）。
+    Properties:
+      PlanFamily: CloudFront
+      PlanTier: !If [IsPro, PRO, FREE]
+      UsageLevel: !If [HasUsageLevel, !Ref PlanUsageLevel, !Ref 'AWS::NoValue']
+      ResourceArns:
+        - !Sub 'arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}'
+        - !Ref WebAclArn
+        - !If [IsPro, !GetAtt RedirectStorePro.Arn, !Ref 'AWS::NoValue']
 
   # ---------- CMS 公開用ロール（Google OIDC。長期鍵なし） ----------
   PublishRole:
@@ -222,3 +325,9 @@ Outputs:
     Value: !GetAtt Distribution.DomainName
   RoleArn:
     Value: !GetAtt PublishRole.Arn
+  PricingMode:
+    Value: !Ref PricingMode
+  RedirectStoreArn:
+    Description: kvs-put.sh の KVS ARN。pro のみ（payg は cms-platform の同名出力＝共有。free は KVS なし）
+    Condition: IsPro
+    Value: !GetAtt RedirectStorePro.Arn

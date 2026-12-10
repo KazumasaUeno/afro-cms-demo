@@ -1,0 +1,35 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  従量課金（payg）サイトのサイト別コスト監視（plan §12.6 切替ルール: サイトの従量額が 2 か月連続で $15＝約 2,400 円超 → Pro へ）。
+  タグ site=SiteId で絞った月次予算。80% 実績・100% 実績・100% 予測でメール。予算の作成は us-east-1 でも ap-northeast-1 でもよい（Budgets はグローバル）。
+  前提: コスト配分タグ `site` を有効化済み（U-1）。**共有 Function/KVS/WAF はタグで配賦できない**ので、この予算は Distribution・S3 分だけを見る [INFERENCE]。未検証のドラフト（B-2）。
+
+Parameters:
+  SiteId:
+    Type: String
+    AllowedPattern: '^[a-z0-9][a-z0-9-]{1,30}$'
+  AmountUsd:
+    Type: Number
+    Default: 15
+  AlertEmail:
+    Type: String
+
+Resources:
+  SiteBudget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: !Sub 'afro-cms-site-${SiteId}'
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: { Amount: !Ref AmountUsd, Unit: USD }
+        CostFilters:
+          TagKeyValue:
+            - !Sub 'user:site$${SiteId}'
+      NotificationsWithSubscribers:
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 80, ThresholdType: PERCENTAGE }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 100, ThresholdType: PERCENTAGE }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+        - Notification: { NotificationType: FORECASTED, ComparisonOperator: GREATER_THAN, Threshold: 100, ThresholdType: PERCENTAGE }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]

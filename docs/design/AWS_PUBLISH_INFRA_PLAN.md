@@ -5,7 +5,7 @@
 > ラベル: [FACT]=コード・公式で確認 / [INFERENCE] / [ASSUMPTION] / [UNKNOWN] / [DECISION]（推奨。ユーザー承認は §9）。公式の確認日は 2026-12-10。為替 1 USD = 160 円・税抜。
 > 正: `LIVE_STAGES_5_8_DATA.md` §2.11・§6、`functions/src/cms/publish/{aws,keys,types}.ts`、`RUNBOOK_CMS.md`、`AWS_HOSTING_COST_2026-12.md`。ここに複製しない。
 > 成果物（`infra/aws/`）: `cms-platform.yaml`（共有部品 1 組）・`cms-site.yaml`（サイト 1 つ分）・`cms-cert.yaml`（独自ドメインの証明書。us-east-1）・`account-baseline.yaml`（単一アカウントの土台）・`security-alerts.yaml`（us-east-1）・`deploy-site.sh` と `sites/*.env`（サイトごとの入力）・`site-deployer-policy.json`・`daily-permission-boundary.json`・`daily-permission-set-policy.json`・`cfn-service-role-policy.json`・`publish-boundary-policy.json`・`kvs-put.sh`。`later-organizations/` は**未使用**（将来の選択肢）。
-> 改訂履歴: 2026-12-10 security レビュー反映 → 同日 **ユーザー決定: ①アカウントは単一（最終）②WordPress 等からの静的サイト移行を 100 サイト規模で ③CMS のデータは Firebase のまま**を反映。移行手順は `docs/design/WP_STATIC_MIGRATION_CHECKLIST.md`（複製しない）。
+> 改訂履歴: 2026-12-10 **D-6＝混在（PricingMode）反映**（cms-waf-shared / cms-waf-site / cms-site-budget / plan-usage-check 追加）→ 2026-12-10 security レビュー反映 → 同日 **ユーザー決定: ①アカウントは単一（最終）②WordPress 等からの静的サイト移行を 100 サイト規模で ③CMS のデータは Firebase のまま**を反映。移行手順は `docs/design/WP_STATIC_MIGRATION_CHECKLIST.md`（複製しない）。
 
 ## 0. データの境界（明示）
 
@@ -23,7 +23,7 @@
 | アカウント | **単一の AWS アカウント**（AFRO 管理。ユーザー決定・最終）。全お客様サイトのスタックをここに置く。Organizations・SCP・組織 Trail は `infra/aws/later-organizations/` に**未使用の下書き**として残すだけ（将来 2 アカウントへ分けたくなったときの選択肢） | 単一アカウントでは、管理者権限を持つ人が統制（Trail 停止など）を外せるのを**仕組みでは完全に防げない**。代わりに §2.3 の緩和（Object Lock のログ・日常用と緊急用の権限分離・拒否ポリシー・アラート）で「気づける・証拠が残る・うっかりを防ぐ」状態にする。残る危険は §8.1。お客様へ移管する案件は、同じテンプレートを別アカウントへ再デプロイし `roleArn` を差し替える |
 | サイト単位 | **サイトごとにバケット・ディストリビューション・IAM ロール**（1 スタック）。**OAC・応答ヘッダポリシー・URL 書き換え/301 Function は共有部品（`cms-platform.yaml` のシャード）** | ロールの Resource・無効化の対象・OAC の SourceArn は 1 サイトに閉じられる（ST-04）。ただし公式のクォータ（§10.1）で、カスタム応答ヘッダポリシーは 1 アカウント 20・OAC と Function は 100 のため、サイトごとに作ると 20〜100 サイトで詰まる。共有部品化で 100 サイトまで追加申請なしで届く |
 | S3 | 非公開・OAC・BucketOwnerEnforced・BPA 全オン・SSE-S3・バージョニング（旧版 30 日）・TLS 強制 | §6.6・ST-04。SSE-KMS にしない（CMS ロールに kms 権限を持たせない） |
-| CloudFront 料金 | **従量課金（pay-as-you-go）**。定額プランは使わない（§1.3） | |
+| CloudFront 料金 | **混在（D-6・ユーザー決定 2026-12-10）**: サイトごとに `PricingMode` = `payg`（従量＋共有 WAF のレート制限）／`free`（Free プラン・最大 3）／`pro`（Pro プラン）。切替ルールは §1.3・§12.6 | 青天井の攻撃コストを避けたいサイトだけ固定額に寄せ、小サイトは安く保つ。100 サイトで約 7.4 万円/月（§12.4 D） |
 | リージョン | バケット・ロール: ap-northeast-1。CloudFront は global。ACM は **us-east-1**（独自ドメイン時のみ）。テストサイトは独自ドメインなし（`*.cloudfront.net`） | [FACT] aws.ts: STS・S3 は `cfg.region`、CloudFront クライアントは `us-east-1` 固定 |
 
 ### 1.2 人のアクセス（長期鍵を作らない）
@@ -41,7 +41,12 @@
 | プランを使うには **WAF の Web ACL の関連付けが必須**（外せない）。管理は**コンソール／CLI／PricingPlanManager API**。CloudFormation で指定するプロパティは**確認できなかった** [FACT＋UNKNOWN: CFN 対応] | 同上 |
 | 従量課金の常時無料枠: 月 1TB・1,000 万リクエスト・CloudFront Functions 200 万回。**アカウント単位** [FACT] | https://aws.amazon.com/cloudfront/pricing/pay-as-you-go/（AWS_HOSTING_COST §2.1 経由） |
 
-**判断 [DECISION]**: 従量課金。理由 ①ST-11 の応答ヘッダ（nosniff・HSTS・Referrer-Policy・CSP）をカスタムポリシーで IaC 管理したい（Free/Pro では管理ポリシーのみ）②CFN で完結しない定額プランを入れると再現性が落ちる ③テストサイトは常時無料枠内で **0 円**、アイグラン規模（M・10 万 PV）でも 1 アカウントの無料枠内に収まる間は 0 円に近い（枠はアカウント内の全サイト合算なので、伸びたら再評価）。**定額 Pro $15（約 2,400 円）は、従量が月 2,400 円を超えると見込めるサイトだけ**検討（AWS_HOSTING_COST §0: M で従量約 2,430 円＝無料枠なし換算）。その場合 CSP が使えない点を先に開発者へ確認する。
+**判断 [DECISION・ユーザー決定 2026-12-10・D-6＝混在（§12 の案 D）]**: サイトごとに `PricingMode` を選ぶ（`infra/aws/cms-site.yaml`）。
+- `payg`（既定）: 従量課金。共有 Function/KVS/応答ヘッダ（`cms-platform.yaml`）＋**共有 Web ACL のレート制限**（`cms-waf-shared.yaml`・us-east-1・全 payg サイトで 1 つ）。CSP を含む応答ヘッダを IaC で持てる。
+- `free`: Free プラン（アカウントで 3 つまで）。最も露出の高い小サイト向け。専用 Function（**KVS なし＝301 不可**）・専用 Web ACL・AWS 管理の応答ヘッダのみ。
+- `pro`: Pro プラン（約 2,400 円/月固定）。中・大サイト、固定費にしたい顧客向け。専用 Function＋専用 KVS（301 可）・専用 Web ACL・管理ヘッダのみ。
+- **切替ルール**: payg→Pro＝サイトの従量額が **2 か月連続で 2,400 円超**、または**攻撃・ボット検知**（WAF のブロック急増）／Free→Pro＝Free の許容（100 万 req・100GB）の **80% 通知が 2 か月連続**／Pro→Business＝許容の 100% が 2 か月連続、または CSP カスタムポリシーが必要。手順と監視は §12.8。
+- **CSP の差分**（plan §12.7）: Free/Pro では応答ヘッダに CSP を置けない（カスタムは Business 以上）。管理ポリシー（HSTS・nosniff・X-Frame-Options・Referrer-Policy）までで、**CSP の ST-11 要件は payg でのみ満たす**。CSP が必須のサイトは payg か Business。
 
 ## 2. テストサイトの実リソース
 
@@ -65,6 +70,8 @@ CMS（GCP afro-cms-publisher SA）→ ID トークン(aud=afro-cms-4a6ff/publish
 | Distribution | S3 オリジン（OriginPath `/site`）・`redirect-to-https`・GET/HEAD・Managed-CachingOptimized・http2and3・IPv6・PriceClass_200・DefaultRootObject `index.html`・403/404 → `/404.html`(404, TTL 60 秒)・既定証明書（独自ドメインはパラメータで有効化できる。既定証明書は最小 TLS を固定できない＝L-4 受容） | `Cache-Control: max-age=60, s-maxage=86400` はオリジンの値に従う [INFERENCE: CloudFront は s-maxage を優先すると理解。§7 手順 S-8 で `Age` ヘッダで確認する] |
 | IAM ロール `afro-cms-publish-cmstest` | 信頼: `Federated: accounts.google.com`・`sts:AssumeRoleWithWebIdentity`・**すべて StringEquals**: `accounts.google.com:aud` = SA 数値 ID（azp）／`:oaud` = `afro-cms-4a6ff/publish/f2HCWbvzbuZHLB0K5fW8`（`buildAudience(pid)` と同形）／`:sub` = SA 数値 ID。MaxSessionDuration 3600（要求は 900 秒） | ST-02・ST-24・§6.6。条件キーの対応（`:aud`=azp があれば azp、`:oaud`=aud、`:sub`=sub）[FACT: IAM 公式 reference_policies_iam-condition-keys] |
 | 同ロールの権限 | `s3:PutObject`・`s3:DeleteObject`・`s3:GetObject` を `…/site/p/*`・`…/site/news/*`・`…/site/_cms/*` **だけ**。`cloudfront:CreateInvalidation` を**この Distribution だけ**。ListBucket・PutObjectAcl・バケット設定なし | `GetObject` は HeadObject と `If-Match`（ETag 条件付き PUT）に必要 [FACT: S3 conditional-writes 公式]。`If-None-Match` は `PutObject` だけで足りる。HEAD の 403＝「無い」扱いは aws.ts の実装どおり（ListBucket なし） |
+
+> **PricingMode 追加（D-6）**: 上表は `payg` の構成。`free`/`pro` では「Function」「応答ヘッダポリシー」が**サイト専用 Function（pro は＋KVS）**と**AWS 管理 SecurityHeadersPolicy**に替わり、Distribution に `WebACLId` と `AWS::PricingPlanManager::Subscription` が加わる（§12.7）。OAC・バケット・ロールは共通。
 
 出力値（そのまま `setPublishTarget` の入力）: Region・Bucket・Prefix（`site/`）・DistributionId・DistributionDomain（baseUrl）・RoleArn。
 
@@ -105,10 +112,11 @@ CMS（GCP afro-cms-publisher SA）→ ID トークン(aud=afro-cms-4a6ff/publish
 |---|---|---|
 | CloudFront 転送・リクエスト | **0 円**（常時無料枠 1TB・1,000 万リクエスト内） | 公式 FACT（アカウント単位） |
 | CloudFront Function | 0 円（200 万回無料枠内） | 同上 |
+| **WAF（D-6 混在・追加）** | **共有 Web ACL（payg 用）＝約 960 円/月（ACL $5＋ルール $1・2027-01-31 まで）＋$0.60/百万 req**。2027-02-01 以降は**保護リソース 1 件 $0.01/時≒約 1,170 円/月**（payg サイトごと）に変わる。Free/Pro のサイトは**プランに WAF が含まれる＝0 円**（専用 ACL） | https://aws.amazon.com/waf/pricing/（§12.1 F9）[FACT 単価]。レートベースルールの個別料金は公開ページに記載なし [UNKNOWN] |
 | 無効化 | 0 円（月 1,000 パス無料。1 公開 2〜3 パス＝§6.4） | 同上 |
 | S3 保存・リクエスト | 1 円未満（$0.025/GB-月・PUT $0.0047/千件・AWS_HOSTING_COST §2.1） | |
 | STS・IAM・OAC・応答ヘッダ・ACM | 0 円 | [ASSUMPTION: 追加料金なしと理解] |
-| **サイト合計** | **約 0〜数円/月** | |
+| **サイト合計（free プラン 1 サイト）** | **約 0〜数円/月**（payg 1 サイトだと共有 WAF の約 960 円が加わる＝§12.9 でテストサイトを free にする理由） | |
 | CloudTrail（管理イベント 1 本目・イベント履歴） | 0 円（配信先 S3 の保存は 数 MB 未満＝1 円未満） | https://aws.amazon.com/cloudtrail/pricing/ [FACT] |
 | Budgets（通知のみ・アクション予算なし） | 0 円 | https://aws.amazon.com/aws-cost-management/aws-budgets/pricing/ [FACT] |
 | Access Analyzer（アカウント）・Identity Center・Cost Anomaly Detection・アラート（EventBridge/SNS メール）・共有 Function/KVS | 0 円（Identity Center は [ASSUMPTION]） | [ASSUMPTION: Access Analyzer 外部アクセスは追加料金なしと理解。上記 2 つは公式未確認] |
@@ -117,7 +125,7 @@ CMS（GCP afro-cms-publisher SA）→ ID トークン(aud=afro-cms-4a6ff/publish
 | （D-7 決定）サイトバケットの**書き込みのみ**データイベント | $0.10/10 万件。テストサイトは **1 円未満/月**。アイグラン M（月 50 公開×数ページ）でも数円 | https://aws.amazon.com/cloudtrail/pricing/ [FACT 単価] |
 
 アイグラン想定（AWS_HOSTING_COST §0 構成 A・WAF なし・フォーム別）: S 約 370 円・M 約 2,430 円（いずれも**無料枠を使わない保守側**。アカウント内で無料枠を分け合う間は実額はこれより小さい）。**フォーム（SES・添付）は範囲外**。独自ドメインは **Route 53 へ移す（D-10 決定）ので、サイトごとにホストゾーン $0.50/月（約 80 円）が加わる**（ACM は無料）。月次予算は **10 USD（D-4 決定）**で、ゾーンが 20 を超える頃に見直す。
-**100 サイトの目安**（AWS_HOSTING_COST §0 の S 構成を 100 件・WAF なし・フォームなし・[INFERENCE]）: 固定費（Trail・予算）は 100 サイトでもほぼ増えない。サイト単位の費用は転送量・リクエスト次第で、**無料枠（1TB・1,000 万リクエスト）はアカウント合算で 100 サイトで分け合う**ため、無料枠分を引かずに S 想定（約 370 円/サイト）で積むと **約 3.7 万円/月**、無料枠が効けば最大で約 1,000 万リクエスト・1TB 分の値引き。独自ドメインは Route 53（D-10）→ 1 ゾーン約 80 円/月 → **100 ゾーンで約 8,000 円/月（約 50 USD）**。予算 10 USD はサイト数に応じて引き上げる前提（D-4）。実測は S-9 と月次の突合で更新。
+**100 サイトの目安は D-6（混在）を採用したので §12.4 の D 列（約 7.4 万円/月・WAF 込み）を正とする。以下は旧前提（従量のみ・WAF なし）の参考値**（AWS_HOSTING_COST §0 の S 構成を 100 件・WAF なし・フォームなし・[INFERENCE]）: 固定費（Trail・予算）は 100 サイトでもほぼ増えない。サイト単位の費用は転送量・リクエスト次第で、**無料枠（1TB・1,000 万リクエスト）はアカウント合算で 100 サイトで分け合う**ため、無料枠分を引かずに S 想定（約 370 円/サイト）で積むと **約 3.7 万円/月**、無料枠が効けば最大で約 1,000 万リクエスト・1TB 分の値引き。独自ドメインは Route 53（D-10）→ 1 ゾーン約 80 円/月 → **100 ゾーンで約 8,000 円/月（約 50 USD）**。予算 10 USD はサイト数に応じて引き上げる前提（D-4）。実測は S-9 と月次の突合で更新。
 実請求との突合は月次（初回は 2027-01 の請求で確認。未取得）。予算アラート 20 USD（約 3,200 円）は [TARGET]。
 
 ## 5. NC-A3 の推奨: **CMS ページは `/p/{slug}/`**（採用を推奨）
@@ -156,6 +164,7 @@ DB が絡む戻し・本番データ操作は発生しない（CMS の正本は 
 
 ## 8. 検証状況（正直に）
 
+- 未実施（D-6 追加分を含む）: `cms-waf-shared.yaml`・`cms-waf-site.yaml`・`cms-site-budget.yaml`・`cms-site.yaml` の PricingMode 分岐の cfn-lint／validate（B-2）。`AWS::PricingPlanManager::Subscription` の書式・UsageLevel の値・IAM アクション接頭辞・CLI 名（approve-paid-subscription）・プラン上の PriceClass 指定可否・管理ポリシー ID 67f7725c-… の実在は**未確認**（§12.10）。
 - 未実施: テンプレートの構文検証・実デプロイ・AssumeRole の実測・OIDC プロバイダの要否・s-maxage の効き・`s3 sync --exclude` の挙動。**この文書の構成は「設計」であって「動作確認済み」ではない。**
 - 公式で確認した事実（2026-12-10）: CloudFront 定額プランの仕様と制約／IAM 条件キー（aud/oaud/sub）の対応／S3 条件付き書き込みの必要権限／OAC のバケットポリシー形・BucketOwnerEnforced 必須／CloudTrail 管理イベント 1 本目無料／Budgets 通知無料。
 - 未確認: Identity Center・Organizations の料金ページ（Identity Center の料金 URL は 404）／ルートアクセスの一元管理・Cost Anomaly の CFN／Identity Center 許可セットの MFA「毎回」設定。
@@ -179,7 +188,7 @@ DB が絡む戻し・本番データ操作は発生しない（CMS の正本は 
 
 ## 9. ユーザーへの確認事項（必要最小限）
 
-**決定済み（2026-12-10・ユーザー最終決定）**: D-1 単一アカウント／規模は 100 サイト想定・WordPress 等から静的サイトへ移行／CMS のデータは Firebase のまま。D-2 最初の接続先＝試験用案件 `f2HCWbvzbuZHLB0K5fW8`（架空データのみ [FACT: IAM_INVENTORY]）／D-4 予算＝月 10 USD（サイト数に応じて見直す）／D-5 NC-A3＝`/p/{slug}/`／D-6 CloudFront＝従量課金（**再検討中**・§12）／D-7 サイトバケット（`afro-cms-site-*`）の**書き込みのみ**データイベントを入れる（GuardDuty・Config・WAF・標準ログは入れない）／D-8 リージョン制限は実施しない（単一アカウントでは SCP 不可）／D-9 ログの Object Lock＝**コンプライアンス・90 日**（**取り消せない**: 90 日間は root でもログを消せず、ログバケットも期間が過ぎるまで削除できない）／D-10 顧客ドメインは **Route 53 へ移す**（サイトごとにホストゾーン 約 0.5 USD/月。`cms-dns.yaml`）／D-11 クォータ申請は今は出さない（独自の応答ヘッダポリシーが必要なサイトが約 15 に達する前に申請。§10.1）。
+**決定済み（2026-12-10・ユーザー最終決定）**: D-1 単一アカウント／規模は 100 サイト想定・WordPress 等から静的サイトへ移行／CMS のデータは Firebase のまま。D-2 最初の接続先＝試験用案件 `f2HCWbvzbuZHLB0K5fW8`（架空データのみ [FACT: IAM_INVENTORY]）／D-4 予算＝月 10 USD（サイト数に応じて見直す）／D-5 NC-A3＝`/p/{slug}/`／D-6 CloudFront＝**混在（PricingMode: payg / free / pro）**（**ユーザー決定 2026-12-10・§12 の案 D**。旧「従量課金のみ」は置換）／D-7 サイトバケット（`afro-cms-site-*`）の**書き込みのみ**データイベントを入れる（GuardDuty・Config・WAF・標準ログは入れない）／D-8 リージョン制限は実施しない（単一アカウントでは SCP 不可）／D-9 ログの Object Lock＝**コンプライアンス・90 日**（**取り消せない**: 90 日間は root でもログを消せず、ログバケットも期間が過ぎるまで削除できない）／D-10 顧客ドメインは **Route 53 へ移す**（サイトごとにホストゾーン 約 0.5 USD/月。`cms-dns.yaml`）／D-11 クォータ申請は今は出さない（独自の応答ヘッダポリシーが必要なサイトが約 15 に達する前に申請。§10.1）。
 
 **残る＝ユーザー作業のみ（Organizations の手順は無い）**: U-1 アカウント作成＋ルートの MFA・ルートの鍵なし・請求/セキュリティ連絡先／U-2 Identity Center（東京）有効化＋ユーザー MFA／U-3 アカウント ID・SSO スタート URL・アラート宛先メールをこちらへ渡す。D-3（共有メールと MFA 端末を決める）は U-1 に含まれる。
 
@@ -187,6 +196,7 @@ DB が絡む戻し・本番データ操作は発生しない（CMS の正本は 
 |---|---|---|---|
 | D-3 | U-1〜U-3 の人手作業（共有メール・ルート MFA 端末） | U-1 の中で決める | U 作業待ち |
 | D-4 | 予算アラート月上限 | **10 USD**（10 サイトごとに見直し）・通知先は U-3 のメール | 決定 2026-12-10 |
+| D-6 | CloudFront 料金方式 | **混在**: payg（従量＋共有 WAF レート制限）／Free（最大 3）／Pro。payg→Pro＝従量額が 2 か月連続 2,400 円超 or 攻撃・ボット検知、Free→Pro＝80% 通知 2 か月連続（§12.6） | 決定 2026-12-10 |
 | D-7 | データイベント | サイトバケットの書き込みのみ（`account-baseline.yaml` の AdvancedEventSelectors） | 決定 2026-12-10 |
 | D-9 | ログの Object Lock | **コンプライアンス 90 日。取り消せない**（root でも 90 日削除不可・ログバケットは期間が過ぎるまで削除不可・誤設定は直せない）。費用は 1 円未満/月 | 決定 2026-12-10 |
 | D-10 | 独自ドメインの DNS | **Route 53 へ移す**（1 ゾーン約 0.5 USD/月・apex も Alias 可）。現行レコード全件の書き出し・TTL 短縮・移行後の突合・メール確認が必須（移行チェックリスト） | 決定 2026-12-10 |
@@ -213,7 +223,7 @@ DB が絡む戻し・本番データ操作は発生しない（CMS の正本は 
 | IAM ロール / アカウント | **1,000**（最大 10,000・自動承認） | 可 | 100 で十分。**ロール信頼ポリシーは 2,048 文字（最大 8,192）**＝本テンプレートは数百文字で収まる | docs.aws.amazon.com/IAM/latest/UserGuide/reference_iam-quotas.html |
 | CloudFormation スタック / リージョン | **300,000** | 可 | 十分。テンプレート 1 つ 51,200 バイト以下（本テンプレートは数 KB） | docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/cloudformation-limits.html |
 | Route 53 ホストゾーン / アカウント | **500**（us-east-1 の Service Quotas） | 可 | D-10 で②を多用しても 100 は収まる | docs.aws.amazon.com/Route53/latest/DeveloperGuide/DNSLimitations.html |
-| CloudFront 定額プラン（参考） | プラン 100・Free 3 / アカウント | 不可 | 使わない（§1.3） | flat-rate-pricing-plan.html |
+| CloudFront 定額プラン | プラン 100・Free 3 / アカウント | 不可 | D-6 混在で使う。Free は 3 つまで、Pro 以上は合計で 100 まで（§10.6） | flat-rate-pricing-plan.html |
 
 **結論 [INFERENCE]**: 設計どおり共有部品を使えば、100 サイトまで**クォータ申請は必須ではない**（最小は Function の 100/組＝シャード分割で回避）。ただし次を超える前に申請する: ①独自 CSP を持つサイトが 15 を超える（応答ヘッダポリシー 20）→ 引き上げ申請／②Function・OAC の「同時に付けられる Distribution 100」はシャードで対処（申請不可の項目あり）。**未確認 [UNKNOWN]**: マネージドの `CachingOptimized` ポリシーに「同じキャッシュポリシーに付けられる Distribution は 100」が当たるか（公式表はカスタムと管理ポリシーを区別していない）→ **50 サイト到達前に Service Quotas と実際の関連付けで確認し、当たる場合は 2 つ目の管理ポリシー（CachingOptimizedForUncompressedObjects）かシャードで分ける**（D-11）。
 
@@ -240,6 +250,15 @@ DB が絡む戻し・本番データ操作は発生しない（CMS の正本は 
 - **移行の流れ（サイト 1 つ）**: ①チェックリスト A「移行前」で現行を調べ、機能の置き換えを決める → ②`sites/{siteId}.env` を作り、`deploy-site.sh` で `*.cloudfront.net` のサイトを作る → ③チェックリスト「書き出し・作り直し」で静的ファイルを `site/` へ（`AfroSiteDeployer`）、CMS で直すページを `/p/`・お知らせを `/news/` へ → ④301 の対応表を KVS へ → ⑤`cms-dns` でゾーン作成 → 現行レコードの全件書き出し・TTL 短縮・ゾーンへ登録・突合 → `cms-cert` で証明書（検証 CNAME をゾーンへ）→ `cms-site` 更新 → NS を Route 53 へ切替（メール確認）→ ⑥チェックリスト「切り替え後」の確認 → ⑦旧 WordPress は一定期間残す。
 - フォーム等は**範囲外（別途決定）**。移行できない機能は移行チェックリストで事前にお客様へ説明する。
 
+### 10.6 D-6 混在でのシャード・クォータ（PricingMode 別）
+
+| 項目 | payg | free / pro |
+|---|---|---|
+| OAC・応答ヘッダ（管理ポリシー）・シャード | 共有（`cms-platform.yaml`・90 サイト/シャード） | OAC は共有を使える（F4⑤）。応答ヘッダは AWS 管理ポリシー（アカウントのカスタム枠 20 を使わない） |
+| Function / KVS | **共有**（シャードの 1 組）。シャードの 90 サイト枠に数える | **サイト専用**（`afro-cms-{siteId}-edge`・pro は KVS も）。アカウントの Function 上限 100・KVS 上限 200 を**1 サイトで 1 つずつ**使う。**プランのサイトはシャードの 90 枠に数えない**が、Function 100 は共有シャード分（100 サイトで 2）と合わせて見る → **プラン（pro）が約 90 を超える前に Function 数を再計算**（Free は 3 つなので影響小） |
+| Web ACL | **共有 1 つ**（us-east-1） | **サイト専用 1 つ**（`afro-cms-{siteId}-acl`）。WebACL の既定上限は [UNKNOWN]（Service Quotas で `wafv2` を確認＝未実施） |
+| プラン数 | — | Free 3・全体 100（引き上げ不可）。**100 件目に近づいたら Pro を 100 サイトまで全部に使う案 C は取れない**（§12.6） |
+
 ## 11. 将来の DB 追加への備え（ユーザー決定 2026-12-10「静的サイトから DB を追加する話が出ても対応できること」）
 
 - **[DECISION] ユーザー 2026-12-10**: 当面は DB なしの静的サイト。**DB を足すときも S3＋CloudFront を作り直さず、CloudFront の裏に動く部分を足す**形にする。
@@ -259,7 +278,7 @@ DB が絡む戻し・本番データ操作は発生しない（CMS の正本は 
 
 ## 12. CloudFront 料金方式の再検討（2026-12-10）
 
-> **状態: D-6 再検討中**（§9 の「従量課金」決定は、この節の結論をユーザーが確認するまで保留。テンプレートは**まだ変更しない**）。きっかけ: 「攻撃・ボットで従量課金が青天井にならないか」「常時無料枠（1TB・1,000 万リクエスト）が全サイト共有で足りるか」。
+> **状態: D-6 決定済み＝混在（案 D・ユーザー決定 2026-12-10）**。テンプレートへ反映済み（§12.7〜12.10・B-2 未検証）。下の §12.1〜12.5 は決定の根拠として**そのまま残す**。きっかけ: 「攻撃・ボットで従量課金が青天井にならないか」「常時無料枠（1TB・1,000 万リクエスト）が全サイト共有で足りるか」。
 > 調査はすべて公式ドキュメントの読み取りのみ（クラウド呼び出しなし・確認日 2026-12-10）。単価は 1 USD=160 円・税抜。
 
 ### 12.1 公式で確認した事実
@@ -325,9 +344,53 @@ DB が絡む戻し・本番データ操作は発生しない（CMS の正本は 
 | 顧客別コスト | ディストリビューション・バケット・Web ACL に `Customer`/`SiteId` タグ（§10.3）→コスト配分タグ有効化。プランは**階層の固定額**をそのまま顧客へ請求に載せられる（従量の変動を顧客に見せなくて済む）。タグでの月額内訳は [UNKNOWN]→初回請求で確認 |
 | 解約・削除 | プラン上のディストリビューションは**先にプラン解約**（有料は請求期間の終わりまで・日割り返金なし）しないと削除できない（移行・撤去手順に 1 行足す） |
 
-### 12.6 推奨 [DECISION 案・ユーザー承認待ち]
+### 12.6 推奨 → **[DECISION・決定済み 2026-12-10]**（ユーザーが案 D を採用。以下の「推奨」は決定内容として読む）
 
 - **既定は D（混在）**: 最小構成の小サイトは**従量＋共有のレート制限 WAF＋予算アラート**、**中以上・攻撃を受けやすいサイト・「青天井を絶対に避けたい」顧客は Pro（固定 2,400 円）**、Free プラン（3 つまで）は**最も露出の高い小サイト**に使う。100 サイトで約 7.4 万円（従量のみの約 23.6 万円より安く、全 Pro の約 23.3 万円より安い）。
 - **切替ルール**: 従量→Pro＝サイトの従量額が **2 か月連続で $15（2,400 円）超**、または**攻撃・ボット検知（WAF のブロック急増）**／Free→Pro＝100 万 req か 100GB の **80% 通知が 2 か月連続**／Pro→Business＝許容（1,000 万 req）の **100% が 2 か月連続**（または CSP カスタムポリシーが必要）。アップグレードは即時・日割り、ダウングレードは次サイクルなので、**上げるのは早く・下げるのは月末までに**。
 - **Pro を全サイトの既定にする案（C）**は、費用の上限を完全に確定したいときの選択肢（100 サイトで約 24 万円/月・プラン数の上限 100 に到達するので 101 件目以降は従量）。
 - **決定前に実測するもの**: ①テストサイトで `PricingPlanManager` の Free を実際に 1 つ作って CFN の挙動を確認（クラウド操作＝ユーザー承認の範囲）②プラン上の転送が常時無料枠を消費するか③2027-02-01 後の WAF 請求。**保存値を信用せず取り直す**（料金は変わる）。
+
+### 12.7 テンプレートの実装（D-6 反映・未検証・B-2）
+
+| PricingMode | 作るもの | 共有するもの | 応答ヘッダ | 301 |
+|---|---|---|---|---|
+| `payg` | S3・Distribution・ロール。Distribution の `WebACLId` に**共有 Web ACL** | OAC・応答ヘッダ・Function・KVS（`cms-platform.yaml` の ShardId）・Web ACL（`cms-waf-shared.yaml`） | 共有のカスタムポリシー（CSP 含む）またはサイト固有 | 共有 KVS（`kvs-put.sh … auto`） |
+| `free` | ＋サイト専用 Function（KVS なし）・専用 Web ACL（`cms-waf-site.yaml`）・`AWS::PricingPlanManager::Subscription`（FREE。即有効） | OAC のみ | AWS 管理 SecurityHeadersPolicy（**CSP なし**） | **不可**（Free は KVS 不可）。要るなら pro か payg |
+| `pro` | ＋サイト専用 Function＋専用 KVS・専用 Web ACL・Subscription（PRO。`PENDING_APPROVAL`＝**承認まで課金は始まらず従量のまま**） | OAC のみ | 管理ポリシー（**CSP なし**） | サイト専用 KVS（`kvs-put.sh … auto`） |
+
+- **共有 Web ACL のレート制限 [DECISION: 推奨値]**: 同一 IP あたり **2,000 要求 / 5 分**（≒6.7 req/秒）。根拠: 静的サイトの 1 閲覧は約 20 要求（§12.2 前提）→ 通常の閲覧者は 5 分で数十〜数百。会社などの NAT 越しでも超えにくく、フラッド・スクレイピングは超える。初回は `RuleAction=Count` で 1 週間観測して誤検知を見てから Block（テンプレートは既定 Block・パラメータで Count に）。WAF のレート制限の最小値は 10・ウィンドウは 60/120/300/600 秒。専用 ACL も同じ値。
+- **WAF 費用**: 共有 ACL＝約 960 円/月（〜2027-01-31）＋$0.60/百万 req（payg サイトの要求合計。例 70 サイト×20 万 req＝1,400 万 req≒約 1,350 円）。**2027-02-01 以降は保護リソース（Distribution）ごと約 1,170 円/月**となり、共有しても payg サイトの数だけ増える（§12.4 の注）→ **その日以降は payg の新規を絞り、Free/Pro へ寄せる**。プランのサイトは WAF 込み。
+- **CSP の差分（ギャップ）**: Free/Pro は CSP を置けない。代替は viewer-response の専用 Function でヘッダを足す案 [INFERENCE・未実装]（Function は 1 Distribution に request/response 各 1 つ）。実装するときは §10.6 の Function 数に注意。**現テンプレートは実装していない**。
+- **Subscription の ResourceArns**: Distribution ARN＋Web ACL ARN（＋ pro は KVS ARN）。Route 53 ゾーンはプランへ入れていない（ゾーンを含めるか＝プラン内課金に含まれるかは §12.10 の未確認事項）。
+- **`PlanTier` はスタック更新で変わらない**（F7）。切替は API で行い、**その後に `PricingMode` とテンプレートの値を合わせる**（合わせないと次回デプロイでドリフト）。
+
+### 12.8 運用: 監視・切替・撤去
+
+| 項目 | 方法 |
+|---|---|
+| **プランの使用量 80% 通知** | `infra/aws/plan-usage-check.sh`（CloudWatch の Requests・BytesDownloaded を月初〜現在で集計→許容量（Free 100 万 req・100GB／Pro 1,000 万 req・50TB）と比較→80% 以上で SNS 発行）を**月次（できれば週次）**に実行。CloudWatch アラームは「暦月の累計」を直接持てない（期間×回数の上限 7 日）ため CFN 化せず、スクリプトにした。AWS 自身の 50/80/100% メールの宛先は [UNKNOWN] なので二重化（EventBridge→SNS は `security-alerts.yaml` のトピックを流用してよい）。80% が **2 か月連続**＝Free→Pro などの切替条件 |
+| **従量サイトのサイト別コスト** | `infra/aws/cms-site-budget.yaml`（`deploy-site.sh` が payg かつ `ALERT_EMAIL` 指定時に作る）: タグ `site` で絞った月次予算 $15（≒2,400 円）、80%/100% 実績と 100% 予測でメール。**共有 Function/KVS/WAF はタグで配賦されない**ので Distribution・S3 分の目安 [INFERENCE]。2 か月連続で 100% 超 → Pro へ。Cost Anomaly Detection（アカウント）は別途維持 |
+| **攻撃・ボット検知** | 共有 ACL の CloudWatch メトリクス（`BlockedRequests` の急増）を週次で目視（アラーム化は 2027-02 の WAF 課金変更後に再設計）。急増したサイトは Pro へ（WAF ブロック分は許容量に数えない F3） |
+| **payg → Pro** | ①`cms-waf-site.yaml` を us-east-1 にデプロイ ②`sites/*.env` を `PRICING_MODE=pro` にして `deploy-site.sh`。**Function・KVS・Web ACL・応答ヘッダがサイト専用へ替わる**ため Distribution が更新される（共有 KVS の 301 は**専用 KVS へ移し替えが必要**＝移行前に共有 KVS から該当キーを `kvs-put.sh` で再登録）③`deploy-site.sh … approve`（承認＝課金開始。**ユーザー承認事項**）。アップグレードは**即時・日割り** |
+| **Pro → payg / Free** | ダウングレードは**次の請求サイクル**・日割り返金なし・使用量が下位の許容内であること（F6）。**月末までに**依頼。**CSP が必要になる payg 戻しは共有ヘッダへ戻る**ので CSP 要件の再確認 |
+| **Free → Pro** | tier 変更は API（スタック更新では変わらない）→ `PricingMode=pro` へ。Free には KVS が無いので、301 が要る場合は専用 KVS を新規作成 |
+| **撤去** | プラン契約中の Distribution は**削除できない**。先に解約（有料は請求期間の終わりまで・Free は即時）→ スタック削除。`delete-stack` だけでは Subscription の解約が先に走るか [UNKNOWN] → 初回に実測 |
+| **承認の統制** | `ApprovePaidSubscription` は課金の開始。サービスロール `afro-cfn-sites` に許可しない運用が望ましい（`cfn-service-role-policy.json` のコメント）。人（AfroPlatformDaily）が実行し、承認した日付を `sites/*.env` の記録に残す |
+
+### 12.9 テストサイト（cmstest・`f2HCWbvzbuZHLB0K5fW8`）の PricingMode: **`free` を推奨**
+
+- 理由: ①**追加費用 0 円**（プランに WAF 込み）。`payg` は共有 Web ACL（約 960 円/月・2027-02 以降は 1 リソース約 1,170 円）が**テスト 1 サイトのために**要る ②決定前の実測 3 点（§12.6 末尾: `PricingPlanManager` の CFN 挙動・プラン上の転送が常時無料枠を消費するか・WAF 請求）のうち最初の 1 つを**最小の費用**で確認できる ③Free は 3 つ中 1 つだけ使う（残り 2 は露出の高い本番の小サイトへ取っておく。テスト終了後に別サイトへ譲る＝解約は即時）。
+- 代償: Free には KVS が無く**301 の試験ができない**（§7 S-8 は 301 を含まないので影響なし）、CSP は付かない（S-5 は管理ヘッダ 4 種を確認）。payg 経路（共有 KVS・共有 ACL）は**テストサイトでは検証されない**ので、2 つ目のテスト（使い捨てサイト 1 つ・短時間）で別途確認する。
+- 前提確認（U-1 後）: アカウントが **AWS 無料利用枠（Free Tier）のアカウントではない**こと（F5。該当すると Free プランを作れない）。該当した場合は `payg` へ（共有 ACL は Count で作り、試験後に撤去すれば 1 日程度の費用）。
+- `infra/aws/sites/cmstest.env.example` を `PRICING_MODE=free` にした。
+
+### 12.10 未確認（B-2 で潰す。実装は推測を含む）
+
+- [UNKNOWN] `AWS::PricingPlanManager::Subscription` の `UsageLevel` の取りうる値・必須か（テンプレートは空なら省略）・`ResourceArns` に KVS を入れる書式。
+- [UNKNOWN] IAM アクションの接頭辞（`pricingplanmanager:`）・CLI のサービス名とサブコマンド（`approve-paid-subscription`）。
+- [UNKNOWN] プラン上の Distribution で `PriceClass` を指定してよいか（テンプレートは指定しない）／管理ポリシー `67f7725c-6f97-4210-82d7-5512b31e9d03` が Free/Pro で使えるか。
+- [UNKNOWN] 共有 Web ACL を payg サイトの Distribution へ関連付けられるか（実機未確認・§12.2）／レートベースルールの個別料金／WebACL 数の既定クォータ。
+- [UNKNOWN] プラン上の転送が常時無料枠を消費するか・プランの月額がタグで配賦されるか（§12.2）。
+- [UNKNOWN] `delete-stack` が Subscription の解約を先に行うか（§12.8）。
+- 上記以外の §12.2 の UNKNOWN は変更なし。
