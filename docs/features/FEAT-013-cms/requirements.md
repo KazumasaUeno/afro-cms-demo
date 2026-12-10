@@ -103,6 +103,10 @@ superseded_by: null
 | FR-013-54 | 失敗は最大 8 回まで再試行（1・2・4・8・15・15・15・15 分後）。8 回目で失敗のまま止まり、人が再送（retryPublish）する | [FACT:code functions/src/cms/tick.ts:5] [FACT:code functions/src/cms/tick.ts:8] [FACT:code functions/src/cms/callables.ts:314] |
 | FR-013-55 | 公開先の設定（setPublishTarget）は管理者だけ。aws を選ぶとまず「確認中」で保存し、疎通確認が通ったら aws になる。通らなければ dryrun に戻る | [FACT:code functions/src/cms/callables.ts:291] [FACT:code functions/src/cms/callables.ts:351] [FACT:code functions/src/cms/callables.ts:355] |
 | FR-013-56 | 全件の描き直し（runCmsTickNow の redeliverAll）は管理者だけ・1 時間に 1 回・1 回 100 ページまで | [FACT:code functions/src/cms/tick.ts:50] [FACT:code functions/src/cms/callables.ts:34] |
+| FR-013-57 | 公開の取り消し・ページの削除のとき、そのページだけが使っていた画像（ほかのページの本文・公開版が使っていないもの）も公開先（AWS）から消し、キャッシュを無効化する。人物写真が URL から見え続けないようにする（食い違い一覧 #5） | [DECISION: ユーザー 2026-12-10・未実装] |
+| FR-013-58 | スラッグの予約語に `p`（AWS の中の保管場所の名前）と `api`（将来の動く機能のために予約。AWS 計画 §11）を加える（食い違い一覧 #21） | [DECISION: ユーザー 2026-12-10・未実装] |
+| FR-013-59 | お知らせの一覧: お知らせを公開・取り消し・削除するたびに、公開先の一覧データ（`news/index.json`）を作り直し、キャッシュを無効化する。DB は使わない（ファイルを置くだけ）。項目は題名・日付・カテゴリ・URL（サーバーが組み立てる）だけで、サイト側は文字として表示する（ST-11）。サイトのお知らせ一覧・トップの新着はこのデータを読む（食い違い一覧 #7） | [DECISION: ユーザー 2026-12-10・未実装] |
+| FR-013-60 | 確認画面（プレビュー）は、本番と同じそのサイトのデザインの型（開発者が登録したレイアウト）で表示する。型が登録されていない案件は、公開先を AWS にできない（食い違い一覧 #8） | [DECISION: ユーザー 2026-12-10・未実装] |
 
 ## 5. 業務ルール
 | # | ルール | 根拠 |
@@ -150,6 +154,10 @@ superseded_by: null
 | AC-FEAT013-16 | 公開は既定で DryRun の記録だけ。両方の条件が揃ったときだけ AWS へ書き、CMS のパスの外へは書かない（O17） | 正常／異常 |
 | AC-FEAT013-17 | 画像は本人の受け口へ 5MB 以下の画像だけ置け、サーバーが WebP に作り直してメタデータを落とす | 正常／異常 |
 | AC-FEAT013-18 | 配信の失敗は 8 回まで再試行し、止まった仕事は再送できる | 異常 |
+| AC-FEAT013-19 | 公開を取り消す・ページを削除すると、そのページだけが使っていた画像の URL も見えなくなる（公開先から消え、キャッシュも無効化）。ほかのページが使う画像は消えない（FR-013-57。未実装） | 正常／異常 |
+| AC-FEAT013-20 | スラッグ `p`・`api` は保存できない（FR-013-58。未実装） | 異常 |
+| AC-FEAT013-21 | お知らせを公開すると数分以内にサイトのお知らせ一覧に出て、取り消すと消える。一覧データに題名・日付・カテゴリ・URL 以外が入らない（FR-013-59。未実装） | 正常／異常 |
+| AC-FEAT013-22 | 確認画面と公開後のページが同じデザイン（同じ型）で表示される。型が無い案件は公開先を AWS にできない（FR-013-60。未実装） | 正常／異常 |
 
 ## 9. 設計メモとの差（ドリフト）
 | 箇所 | メモの記述 | コードの動き |
@@ -160,6 +168,7 @@ superseded_by: null
 | RUNBOOK §2・§5・§6.1 | 画面に「反映は記録のみです」「反映に失敗」が出る。retryPublish を画面から実行 | 該当の文言・ボタンは src に無い（grep 0 件） [OPEN Q-521] |
 | RUNBOOK §1.2 ④ | 日次の突合・完了した仕事の 90 日削除 | 未実装（メモ自身も【未実装】と明記） [OPEN Q-529] |
 | 画面のスラッグの見え方 | ページ /{スラッグ}、お知らせ /journal/{スラッグ}（お客様のサイトで実際に見える URL はページ `/{スラッグ}/`・お知らせ `/news/{スラッグ}/`。画面の表示を合わせるのは未対応） | 配信の置き場所は p/{スラッグ}/・news/{スラッグ}/ [FACT:code src/live/pages/LiveCms/slug.ts:2] [FACT:code functions/src/cms/deliver.ts:18] [OPEN Q-524] |
+| AWS 計画 §2.2（キャッシュ） | ページは `max-age=60, s-maxage=86400`（配信拠点に 1 日置き、公開のたびに無効化） | `public, max-age=60` だけ [FACT:code functions/src/cms/deliver.ts:56]。計画側にそろえる（食い違い一覧 #21。未実装） |
 | demo 版 0.1.0 の 13.3・13.4 | フォーム・素材ドライブ | live に画面が無い [OPEN Q-528] |
 
 ## 未決定事項
@@ -169,7 +178,7 @@ superseded_by: null
 | Q-521 | IMPORTANT | 公開先の設定・再送・手動実行・画像の削除を、誰がどこから行うか（画面が無い。RUNBOOK は画面からの再送を前提） | A: 管理者画面を作る（推奨）／B: 当面は運用者がコンソール等から callable を呼ぶ手順を RUNBOOK に書く | src/live/cmsActions.ts:26〜:29 |
 | Q-522 | BLOCKER（実際の公開） | 本番で AWS へ配信を始めるか、いつ始めるか。いまの functions の環境ファイルに CMS_PUBLISH_MODE が無く、全案件 DryRun（記録だけ）。AWS は継続費用・お客様のアカウントが絡む | A: 案件ごとに RUNBOOK §2.1 の手順で切り替える（推奨。ユーザー判断）／B: 当面 DryRun のまま | functions/.env.afro-cms-4a6ff（キー名を grep して無し）・functions/src/cms/publish/index.ts:40 |
 | Q-523 | IMPORTANT | 画面とサーバーの入力の上限・形式をどちらに揃えるか（タイトル 60/120・説明 120/160・スラッグの「_」「/」） | A: 画面をサーバーに揃える（推奨）／B: サーバーを画面に揃える | src/features/cms/cmsUtils.ts:40〜:62・functions/src/cms/save.ts:49〜:55 |
-| Q-524 | IMPORTANT | （URL の形は決定済み）**決定 2026-12-10（ユーザー）: お客様・訪問者に見える URL は `/{スラッグ}/`（`/p/` を付けない）。`p/` は AWS の中の保管場所の名前としてだけ残し、CloudFront で読み替える**（`AWS_PUBLISH_INFRA_PLAN.md` §5・D-5。ブランチ docs/aws-publish-infra）。**残り**: ①お知らせの一覧（news/index.json）は作らない（キーの関数だけあり呼び出し 0 件）②CMS の画面の URL 表示（/journal/）を実際の URL に合わせる | ①AWS につなぐ前に一覧の出力を作る（推奨）②表示を合わせる（推奨） | functions/src/cms/deliver.ts:18・functions/src/cms/publish/keys.ts:65 |
+| Q-524 | IMPORTANT | （URL の形は決定済み）**決定 2026-12-10（ユーザー）: お客様・訪問者に見える URL は `/{スラッグ}/`（`/p/` を付けない）。`p/` は AWS の中の保管場所の名前としてだけ残し、CloudFront で読み替える**（`AWS_PUBLISH_INFRA_PLAN.md` §5・D-5。ブランチ docs/aws-publish-infra）。お知らせの一覧は FR-013-59 で作ると決定（DB 不要）。**残り**: CMS の画面の URL 表示（/journal/）を実際の URL に合わせる | 表示を合わせる（推奨） | functions/src/cms/deliver.ts:18・functions/src/cms/publish/keys.ts:65 |
 | Q-525 | NON-BLOCKING | トップページ（isTop）を CMS で扱うか。isTop を true にする処理が無く、トップの保護は使われていない | A: トップは CMS の外（推奨。現状どおり）／B: トップを作る処理を足す | functions/src/cms/save.ts:85（作成時 false。src・functions を grep して true にする所 0 件） |
 | Q-526 | IMPORTANT | 画像の上限と後片付け。案件ごとの枚数・容量の上限が無く、使われない画像を消す画面も無い（Storage の継続費用） | A: 案件の上限を決め、使っていない画像の一覧と削除を画面に出す（推奨）／B: 現状 | functions/src/cms/callables.ts:202〜:241 |
 | Q-527 | NON-BLOCKING | （旧 Q-422）差し戻しのコメントを開発者が編集画面で見られるようにするか。いまは記録に入るが画面の履歴には操作名だけ | A: 編集画面に出す（推奨）／B: 現状のまま | functions/src/cms/transition.ts:113・src/live/pages/LiveCms/useCmsData.ts:215 |
@@ -182,3 +191,4 @@ superseded_by: null
 |---|---|---|---|---|---|
 | 2026-12-09 | 0.1.0 | 初版（demo の現状調査） | 正式資料化 | | |
 | 2026-12-10 | 0.2.0 | 全節を live 版の動きで書き直し。Q-420〜426 を Q-520〜530 へ引き継ぎ・整理 | live 実装のマージ | | |
+| 2026-12-10 | 0.2.1 | §4 FR-013-57〜60、§8 AC-19〜22、§9 キャッシュ、Q-524 | 食い違い一覧 #5・#7・#8・#21（ユーザー決定） | | |
