@@ -6,6 +6,7 @@ import { AREAS } from '@/components/layout/nav';
 import { isActive } from '@/components/layout/nav';
 import { LIVE_BOTTOM_LABEL, LIVE_DEMO_ITEMS, LIVE_NAV, demoItem, liveNavMarks } from '@/live/liveNav';
 import { ROLE_HOME } from '@/live/session';
+import { NEWS_ENABLED } from '@/features/cms/newsFeature';
 
 test('live が使う demo のメニュー項目 11 件のうち 9 件が demo の AREAS にある（スケジュールは LIVE_SCHEDULE_PLAN L-20）。残り 2 件は demo ではホームの「サイトの更新」から開く画面（live のお客様はメニューに出す）', () => {
   assert.equal(LIVE_DEMO_ITEMS.length, 11);
@@ -33,8 +34,8 @@ test('U4（2026-11-25）: admin と開発者は ダッシュボード / プロ�
     assert.equal(LIVE_NAV.admin[n].icon, demoItem('dev', to).icon);
     assert.equal(LIVE_NAV.developer[n].icon, demoItem('dev', to).icon);
   }
-  assert.deepEqual(LIVE_NAV.client.map((i) => i.to), ['/portal/approvals', '/portal/schedule', '/portal/reports', '/portal/chat', '/portal/pages', '/portal/news']);
-  assert.deepEqual(LIVE_NAV.client.slice(4).map((i) => i.label), ['サイトの更新', 'お知らせ']);
+  assert.deepEqual(LIVE_NAV.client.map((i) => i.to), ['/portal/approvals', '/portal/schedule', '/portal/reports', '/portal/chat', '/portal/pages', ...(NEWS_ENABLED ? ['/portal/news'] : [])]);
+  assert.deepEqual(LIVE_NAV.client.slice(4).map((i) => i.label), ['サイトの更新', ...(NEWS_ENABLED ? ['お知らせ'] : [])]);
   // スケジュールは demo のポータルと同じ名前・アイコン（L-20）
   assert.equal(LIVE_NAV.client[1].label, 'スケジュール');
   assert.equal(LIVE_NAV.client[1].icon, demoItem('portal', '/portal/schedule').icon);
@@ -79,4 +80,12 @@ test('liveNavMarks: 相談の未対応（アーカイブ除く）・お客様の
   assert.deepEqual(liveNavMarks('client', [doc('c', { consult: c('afro') })], 'c1'), { '/portal/chat': { count: 1, mark: '返信あり' } });
   assert.deepEqual(liveNavMarks('client', [doc('a', { consult: c('client') })], 'c1'), {});
   assert.deepEqual(liveNavMarks('client', [], 'c1'), {});
+});
+
+test('お知らせを一旦隠す（2026-12-10）: お客様のメニューと運用の段階のリンクにお知らせが出ない', async () => {
+  const { STAGE_LINKS } = await import('@/features/projects/projectHelpers');
+  assert.equal(NEWS_ENABLED, false);
+  assert.ok(!LIVE_NAV.client.some((i) => i.to.includes('/news')));
+  assert.ok(!STAGE_LINKS.operation.some((l) => l.to.includes('/news')));
+  assert.deepEqual(STAGE_LINKS.operation.map((l) => l.to), ['/portal/pages']);
 });

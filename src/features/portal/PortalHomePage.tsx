@@ -15,6 +15,7 @@ import { clientTodos } from './assistant/answers';
 import type { PageStatus } from '@/types';
 import { releaseDateOf } from '@/data/schedule';
 import type { PillTone } from '@/components/ui';
+import { CMS_ITEMS_LABEL, NEWS_ENABLED } from '@/features/cms/newsFeature';
 
 const AREA = AREAS.portal;
 
@@ -139,7 +140,7 @@ export default function PortalHomePage() {
                 >
                   <Box sx={{ width: 34, height: 34, borderRadius: '50%', flexShrink: 0, display: 'grid', placeItems: 'center', bgcolor: tokens.color.warningSoft, color: tokens.color.warning }}><Stamp size={16} /></Box>
                   <Box sx={{ flex: 1, minWidth: 0 }}>
-                    <Typography variant="body2" sx={{ fontWeight: 650 }}>ページ・お知らせの公開承認</Typography>
+                    <Typography variant="body2" sx={{ fontWeight: 650 }}>{CMS_ITEMS_LABEL}の公開承認</Typography>
                     <Typography variant="caption" sx={{ display: 'block' }}>承認待ちの更新が {cmsReview} 件あります</Typography>
                   </Box>
                   <ArrowRight size={16} color={tokens.color.muted} />
@@ -152,7 +153,7 @@ export default function PortalHomePage() {
             {/* サイトの更新（ページ・お知らせ） */}
             {live && <Surface>
               {/* ページとお知らせの件数を分けて出す（2026-11-17 会議） */}
-              <SectionTitle title="サイトの更新" sub={<Typography variant="caption">ページ {state.pages.filter((x) => x.type !== 'news').length} 件・お知らせ {state.pages.filter((x) => x.type === 'news').length} 件</Typography>} />
+              <SectionTitle title="サイトの更新" sub={<Typography variant="caption">ページ {state.pages.filter((x) => x.type !== 'news').length} 件{NEWS_ENABLED && `・お知らせ ${state.pages.filter((x) => x.type === 'news').length} 件`}</Typography>} />
               <Box component="dl" sx={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0,1fr))', gap: 1, m: 0 }}>
                 {pageCounts.map((c) => (
                   <Box key={c.id} sx={{ p: 1.25, borderRadius: `${tokens.radius.md}px`, bgcolor: tokens.color.surfaceMuted, minWidth: 0 }}>
@@ -164,9 +165,10 @@ export default function PortalHomePage() {
                 ))}
               </Box>
               <Stack direction="row" spacing={1} sx={{ mt: 2 }}>
-                <Button fullWidth variant="contained" startIcon={<Megaphone size={16} />} onClick={() => navigate('/portal/news?new=news')}>お知らせを書く</Button>
+                {/* お知らせは一旦隠す（2026-12-10。features/cms/newsFeature.ts） */}
+                {NEWS_ENABLED && <Button fullWidth variant="contained" startIcon={<Megaphone size={16} />} onClick={() => navigate('/portal/news?new=news')}>お知らせを書く</Button>}
                 {/* ページとお知らせは別の画面（2026-11-18） */}
-                <Button fullWidth variant="outlined" startIcon={<PenLine size={16} />} onClick={() => navigate('/portal/pages')}>ページを編集</Button>
+                <Button fullWidth variant={NEWS_ENABLED ? 'outlined' : 'contained'} startIcon={<PenLine size={16} />} onClick={() => navigate('/portal/pages')}>ページを編集</Button>
               </Stack>
             </Surface>}
 

@@ -6,6 +6,7 @@ import { AreaGuard } from '@/components/layout/AreaGuard';
 import { SIGNAGE_PAUSED } from '@/components/layout/nav';
 import HomePage from '@/features/home/HomePage';
 import LoginPage from '@/features/auth/LoginPage';
+import { NEWS_ENABLED } from '@/features/cms/newsFeature';
 
 // 重いライブラリ（React Flow / Tiptap / Recharts / GSAP）を使う画面は遅延読み込み
 const ProjectsPage = lazy(() => import('@/features/projects/ProjectsPage'));
@@ -83,7 +84,7 @@ const router = createBrowserRouter([
       // 管理者画面（アフロ社内）は従来どおりルート直下。お客様ポータルは /portal、開発者画面は /dev 配下
       { path: 'portal/pages', element: <CmsEditorPage kind="page" /> },
       // お知らせはページと別の画面（2026-11-18 ユーザー指示「ページとお知らせを別物に」）
-      { path: 'portal/news', element: <CmsEditorPage kind="news" /> },
+      { path: 'portal/news', element: NEWS_ENABLED ? <CmsEditorPage kind="news" /> : <Navigate to="/portal/pages" replace /> },
       { path: 'portal/publish', element: <PublishApprovalsPage /> },
       { path: 'dev', element: <DevDashboardPage /> },
       // 開発者画面のプロジェクト（0.26.0）。管理者画面の /projects・/projects/:id と同じ画面（担当案件だけ。詳細は URL の案件が担当かを画面の中で確かめる）
@@ -100,7 +101,7 @@ const router = createBrowserRouter([
       { path: 'dev/quality', element: <QualityPage /> },
       { path: 'dev/release', element: <ReleasePage /> },
       { path: 'dev/cms', element: <CmsEditorPage kind="page" /> },
-      { path: 'dev/news', element: <CmsEditorPage kind="news" /> },
+      { path: 'dev/news', element: NEWS_ENABLED ? <CmsEditorPage kind="news" /> : <Navigate to="/dev/cms" replace /> },
       { path: 'dev/insights', element: <InsightsPage /> },
       // 運用の段階の素材ドライブ（0.36.0）・フォーム（0.37.0）。管理は開発者画面（担当案件だけ。DevProjectGate）。管理者画面の /assets・/forms は見るだけ
       { path: 'dev/assets', element: <AssetDrivePage /> },

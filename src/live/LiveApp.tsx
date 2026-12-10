@@ -4,6 +4,7 @@ import { RouteLoader } from '@/components/layout/RouteLoader';
 import { ROLE_HOME, useLiveSession, type LiveRole } from './session';
 import { LiveShell } from './LiveShell';
 import LiveLoginPage from './pages/LiveLoginPage';
+import { NEWS_ENABLED } from '@/features/cms/newsFeature';
 
 // 重い画面（Tiptap 等を含むヒアリング）は遅延読み込み
 const ProjectsListPage = lazy(() => import('./pages/ProjectsListPage'));
@@ -90,7 +91,8 @@ const router = createBrowserRouter([
       // 品質チェック（段階 6）・CMS（段階 7）・分析（段階 8）。選んでいる案件は HearingGate。上部のナビ項目は足さない（案件詳細から入る。開いている間は「プロジェクト」が選択中）
       { path: 'quality', element: <RoleRoute roles={admin}><HearingGate><LiveQualityPage /></HearingGate></RoleRoute> },
       { path: 'cms', element: <RoleRoute roles={admin}><HearingGate><LiveCmsPage kind="page" /></HearingGate></RoleRoute> },
-      { path: 'cms/news', element: <RoleRoute roles={admin}><HearingGate><LiveCmsPage kind="news" /></HearingGate></RoleRoute> },
+      // お知らせは一旦隠す（2026-12-10。features/cms/newsFeature.ts）。URL はページの編集へ（クエリは捨てる）
+      { path: 'cms/news', element: NEWS_ENABLED ? <RoleRoute roles={admin}><HearingGate><LiveCmsPage kind="news" /></HearingGate></RoleRoute> : <Navigate to="/cms" replace /> },
       { path: 'insights', element: <RoleRoute roles={admin}><HearingGate><LiveInsightsPage /></HearingGate></RoleRoute> },
       { path: 'users', element: <RoleRoute roles={admin}><LiveUsersPage /></RoleRoute> },
       { path: 'present', element: <RoleRoute roles={admin}><PresentPage /></RoleRoute> },
@@ -110,7 +112,7 @@ const router = createBrowserRouter([
       { path: 'dev/design/requirements', element: <RoleRoute roles={dev}><HearingGate><LiveDesignRequirementsPage /></HearingGate></RoleRoute> },
       { path: 'dev/quality', element: <RoleRoute roles={dev}><HearingGate><LiveQualityPage /></HearingGate></RoleRoute> },
       { path: 'dev/cms', element: <RoleRoute roles={dev}><HearingGate><LiveCmsPage kind="page" /></HearingGate></RoleRoute> },
-      { path: 'dev/news', element: <RoleRoute roles={dev}><HearingGate><LiveCmsPage kind="news" /></HearingGate></RoleRoute> },
+      { path: 'dev/news', element: NEWS_ENABLED ? <RoleRoute roles={dev}><HearingGate><LiveCmsPage kind="news" /></HearingGate></RoleRoute> : <Navigate to="/dev/cms" replace /> },
       { path: 'dev/insights', element: <RoleRoute roles={dev}><HearingGate><LiveInsightsPage /></HearingGate></RoleRoute> },
       { path: 'portal/approvals', element: <RoleRoute roles={client}><PortalApprovalPage /></RoleRoute> },
       { path: 'portal/schedule', element: <RoleRoute roles={client}><LivePortalSchedulePage /></RoleRoute> },
@@ -118,7 +120,7 @@ const router = createBrowserRouter([
       { path: 'portal/build', element: <RoleRoute roles={client}><LiveBuildPage /></RoleRoute> },
       { path: 'portal/quality', element: <RoleRoute roles={client}><LivePortalQualityPage /></RoleRoute> },
       { path: 'portal/pages', element: <RoleRoute roles={client}><LiveCmsPage kind="page" /></RoleRoute> },
-      { path: 'portal/news', element: <RoleRoute roles={client}><LiveCmsPage kind="news" /></RoleRoute> },
+      { path: 'portal/news', element: NEWS_ENABLED ? <RoleRoute roles={client}><LiveCmsPage kind="news" /></RoleRoute> : <Navigate to="/portal/pages" replace /> },
       { path: 'portal/publish', element: <RoleRoute roles={client}><LivePublishApprovalsPage /></RoleRoute> },
       { path: 'portal/reports', element: <RoleRoute roles={client}><LivePortalReportsPage /></RoleRoute> },
       { path: 'portal/chat', element: <RoleRoute roles={client}><LiveConsultPage /></RoleRoute> },

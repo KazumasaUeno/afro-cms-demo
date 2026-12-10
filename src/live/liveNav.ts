@@ -3,6 +3,7 @@ import { AREAS, type AreaId, type NavItem } from '@/components/layout/nav';
 import { hasReply, unansweredCount } from './consult';
 import type { ProjectDoc } from './model';
 import type { LiveRole } from './session';
+import { NEWS_ENABLED } from '@/features/cms/newsFeature';
 
 /** 役割ごとの画面の見た目（色・アイコン・名前）は demo の立場（AREAS）と同じものを使う */
 export const ROLE_AREA: Record<LiveRole, AreaId> = { admin: 'admin', developer: 'dev', client: 'portal' };
@@ -72,7 +73,8 @@ export const LIVE_NAV: Record<LiveRole, NavItem[]> = {
     // 運用・改善の段階の更新（demo ではホームの「サイトの更新」から開く。live はホームが無いのでメニューに出す。段階の情報はメニューでは持たないので常に出し、
     // 公開前は各画面が空の状態を出す。開発者に近い下部タブは先頭 4 つだけなので、ここは末尾に足す）
     liveItem('portal', '/portal/pages', '/portal/pages', ['/portal/pages']),
-    liveItem('portal', '/portal/news', '/portal/news', ['/portal/news']),
+    // お知らせは一旦隠す（2026-12-10。features/cms/newsFeature.ts）
+    ...(NEWS_ENABLED ? [liveItem('portal', '/portal/news', '/portal/news', ['/portal/news'])] : []),
   ],
 };
 

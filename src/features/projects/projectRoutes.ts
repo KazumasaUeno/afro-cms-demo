@@ -6,6 +6,7 @@ import { workView } from '@/store/projectWork';
 import { stageApprovals, type ApprovalKey } from '@/features/portal/portalSteps';
 import { useHearingRoutes, type HearingRoutes } from '@/features/requirements/hearingRoutes';
 import { nextBestAction, qualityCompletion, STAGE_LINKS } from './projectHelpers';
+import { NEWS_ENABLED } from '@/features/cms/newsFeature';
 
 export interface StageLink { label: string; to: string }
 
@@ -79,7 +80,8 @@ function devRoutes(h: HearingRoutes): ProjectRoutes {
       // リリースの段階はリリース画面（2026-11-18 ユーザー指示）
       release: [{ label: 'リリース画面', to: '/dev/release' }],
       // ページとお知らせは別の画面（2026-11-18 ユーザー指示）。フォームは外した（同日「フォームは不要」）
-      operation: [{ label: 'ページを編集', to: cms }, { label: 'お知らせを編集', to: news }],
+      // お知らせは一旦隠す（2026-12-10。features/cms/newsFeature.ts）
+      operation: [{ label: 'ページを編集', to: cms }, ...(NEWS_ENABLED ? [{ label: 'お知らせを編集', to: news }] : [])],
       improvement: [{ label: 'インサイト・改善提案', to: insights }],
     },
     requirements: h.doc,

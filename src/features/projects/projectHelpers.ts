@@ -2,6 +2,7 @@ import type { DemoState, QualityCheck, Stage } from '@/types';
 import { QUALITY_ITEMS } from '@/data/quality';
 import { STAGES } from '@/data/projects';
 import { designReady } from '@/features/design/designReq';
+import { CMS_ITEMS_LABEL, NEWS_ENABLED } from '@/features/cms/newsFeature';
 
 /** 各段階から開ける関連画面 */
 export const STAGE_LINKS: Record<Stage, { label: string; to: string }[]> = {
@@ -24,7 +25,8 @@ export const STAGE_LINKS: Record<Stage, { label: string; to: string }[]> = {
   // リリースの段階はリリース画面（2026-11-18 ユーザー指示。以前は品質チェックの画面）
   release: [{ label: 'リリース画面', to: '/release' }],
   // ページとお知らせは別の画面（2026-11-18 ユーザー指示「ページとお知らせを別物に」）。フォームは外した（同日「フォームは不要」。画面のコードは残す）
-  operation: [{ label: 'ページを編集', to: '/portal/pages' }, { label: 'お知らせを編集', to: '/portal/news' }],
+  // お知らせは一旦隠す（2026-12-10。features/cms/newsFeature.ts）
+  operation: [{ label: 'ページを編集', to: '/portal/pages' }, ...(NEWS_ENABLED ? [{ label: 'お知らせを編集', to: '/portal/news' }] : [])],
   improvement: [{ label: 'インサイト・改善提案', to: '/insights' }],
 };
 
@@ -95,9 +97,9 @@ export function nextBestAction(state: DemoState): { title: string; detail: strin
   if (stage === 'operation') {
     const review = state.pages.filter((p) => p.status === 'review').length;
     return {
-      title: review ? `お客様の公開承認を待っている更新が ${review} 件あります` : 'ページ・お知らせを更新しましょう',
+      title: review ? `お客様の公開承認を待っている更新が ${review} 件あります` : `${CMS_ITEMS_LABEL}を更新しましょう`,
       // 運用から改善へは最初の AIサイト診断で進む（0.30.1）。まだ診断が無ければその道筋も示す
-      detail: `公開後の運用の段階です。お知らせの追加や予約公開で、サイトを新しく保ちます。${state.diagnoses.length === 0 ? '開発者が第1回 AIサイト診断を実行すると、改善の段階へ進みます。' : ''}`,
+      detail: `公開後の運用の段階です。${NEWS_ENABLED ? 'お知らせの追加や予約公開' : 'ページの更新'}で、サイトを新しく保ちます。${state.diagnoses.length === 0 ? '開発者が第1回 AIサイト診断を実行すると、改善の段階へ進みます。' : ''}`,
       to: STAGE_LINKS.operation[0].to, cta: 'ページを編集',
     };
   }

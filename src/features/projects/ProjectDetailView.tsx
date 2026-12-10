@@ -19,6 +19,7 @@ import { FollowUpLinks } from './FollowUpLinks';
 import { ymdToIso } from './projectForm';
 import { releaseDateOf } from '@/data/schedule';
 import { approvalSteps, type ApprovalKey, type ApprovalStepsOptions } from '@/features/portal/portalSteps';
+import { CMS_ITEMS_LABEL, NEWS_ENABLED } from '@/features/cms/newsFeature';
 
 /**
  * プロジェクト詳細の見た目（demo と live で同じ部品。2026-11-26 ユーザー指示「live はデモと全く同じ見た目に」）。
@@ -159,7 +160,7 @@ export function ProjectDetailView({ p, state, routes, owner, devNames, allProjec
     operation: (
       <>
         {/* ページとお知らせは別物（2026-11-18 ユーザー指示）なので件数も分ける */}
-        <Fact label="ページ・お知らせ" value={`${state.pages.filter((p) => p.type !== 'news').length}件・${state.pages.filter((p) => p.type === 'news').length}件`} />
+        <Fact label={CMS_ITEMS_LABEL} value={`${state.pages.filter((p) => p.type !== 'news').length}件${NEWS_ENABLED ? `・${state.pages.filter((p) => p.type === 'news').length}件` : ''}`} />
         <Fact label="公開中" value={`${published}件`} />
         <Fact label="予約公開" value={`${scheduled}件`} />
       </>

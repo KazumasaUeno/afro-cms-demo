@@ -12,6 +12,7 @@ import { TOUCH } from '@/theme/media';
 import type { ApprovalStepsOptions } from '@/features/portal/portalSteps';
 import { askTitle, clientStatus } from './clientStatus';
 import { useProjectRoutes } from './projectRoutes';
+import { CMS_ITEMS_LABEL } from '@/features/cms/newsFeature';
 
 /** 11/12 */
 const md = (iso: ISODate) => {
@@ -75,7 +76,7 @@ export function ClientStatusPanel({ project, view, approvalOptions }: { project:
     };
   });
   if (s.publishWaiting > 0) {
-    asks.push({ key: 'publish', title: `ページ・お知らせの公開承認 ${s.publishWaiting} 件`, requested: '', detail: '', to: routes.cms });
+    asks.push({ key: 'publish', title: `${CMS_ITEMS_LABEL}の公開承認 ${s.publishWaiting} 件`, requested: '', detail: '', to: routes.cms });
   }
   const waiting = s.waitingCount > 0;
 

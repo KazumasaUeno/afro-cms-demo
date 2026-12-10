@@ -16,6 +16,7 @@ import { RichEditor } from './RichEditor';
 import { Inspector } from './Inspector';
 import { PreviewDialog } from './PreviewDialog';
 import { CmsEditorView, KIND_META } from './CmsEditorView';
+import { NEWS_ENABLED } from './newsFeature';
 
 /**
  * ページ・お知らせは案件ごと（0.30.0）。サイトの公開前（運用の段階より前）の案件は、編集の代わりに案内を出す（2026-11-13 ユーザー指示）。
@@ -41,7 +42,8 @@ export default function CmsEditorPage({ kind = 'page' }: { kind?: PageType }) {
   const params = new URLSearchParams(search);
   const pageParam = params.get('page');
   const target = pageParam ? state.pages.find((p) => p.id === pageParam)?.type : params.get('new');
-  if ((target === 'page' || target === 'news') && target !== kind) {
+  // お知らせを隠している間（features/cms/newsFeature.ts）は news へ送らない（/portal/news はページへ戻すので往復しないように）
+  if ((target === 'page' || (target === 'news' && NEWS_ENABLED)) && target !== kind) {
     return <Navigate to={`${target === 'news' ? routes.news : routes.cms}${search}`} replace />;
   }
   const meta = KIND_META[kind];

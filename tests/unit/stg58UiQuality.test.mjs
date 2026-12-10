@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { LIVE_NAV, LIVE_DEMO_ITEMS } from '@/live/liveNav';
 import { isActive } from '@/components/layout/nav';
 import { LIVE_BOTTOM_MAX } from '@/live/liveNav';
+import { NEWS_ENABLED } from '@/features/cms/newsFeature';
 import { approvalSteps, RELEASE_SKIPPED_TEXT } from '@/features/portal/portalSteps';
 import { liveProjectView } from '@/live/projectView';
 import { qualityClientProgress } from '@/live/quality';
@@ -130,9 +131,11 @@ test('到達性: お客様の確認・承認から 制作の完了・品質チ�
 test('到達性（ナビ）: お客様のメニューに サイトの更新（/portal/pages）・お知らせ（/portal/news）。下部タブは先頭 4 つだけ', () => {
   const byTo = Object.fromEntries(LIVE_NAV.client.map((i) => [i.to, i]));
   assert.equal(byTo['/portal/pages'].label, 'サイトの更新');
-  assert.equal(byTo['/portal/news'].label, 'お知らせ');
+  // お知らせは一旦隠す（2026-12-10。features/cms/newsFeature.ts）
+  if (NEWS_ENABLED) assert.equal(byTo['/portal/news'].label, 'お知らせ');
+  else assert.equal(byTo['/portal/news'], undefined);
   assert.ok(isActive(byTo['/portal/pages'], '/portal/pages'));
-  assert.ok(isActive(byTo['/portal/news'], '/portal/news'));
+  if (NEWS_ENABLED) assert.ok(isActive(byTo['/portal/news'], '/portal/news'));
   assert.ok(!isActive(byTo['/portal/approvals'], '/portal/pages'));
   assert.equal(LIVE_BOTTOM_MAX, 4);
   assert.match(read('src/live/LiveShell.tsx'), /items\.slice\(0, LIVE_BOTTOM_MAX\)/);

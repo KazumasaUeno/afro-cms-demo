@@ -36,6 +36,7 @@ import { canRequestApproval, stageApprovals } from '@/features/portal/portalStep
 import { designReady } from '@/features/design/designReq';
 import { LOG_ACTIONS } from './projectWork';
 import { reanchor } from './seedAnchor';
+import { CMS_ITEMS_LABEL } from '@/features/cms/newsFeature';
 
 /** 操作した側。省略時はアフロ（管理者画面）。お客様の画面（CMS・ポータル）からは client を渡す */
 export type Side = AnswerSide;
@@ -563,7 +564,7 @@ function baseReducer(state: DemoState, action: Action): DemoState {
       if (!state.design.qualityApprovedAt) return state;
       // お客様が公開を承認してから（2026-11-17 ユーザー指示「各段階で最後に承認」）
       if (!stageApprovals(state).release) return state;
-      const s = patchOwner(state, { stage: 'operation', progress: 88, nextAction: 'ページ・お知らせを更新する' });
+      const s = patchOwner(state, { stage: 'operation', progress: 88, nextAction: `${CMS_ITEMS_LABEL}を更新する` });
       return log(s, 'サイトを公開しました（運用の段階へ）', 'publish', action.devBy ? devActor(state, action.devBy) : ACTOR.afro, id);
     }
 
