@@ -39,6 +39,17 @@
 - [ ] **スケジュールの完了印の解除の記録（Codex R002・LOW 受容 2026-11-28）**: firestore.rules markOk の undone 分岐は「更新前に完了していた」を確かめない（担当開発者・管理者が未完了の行に解除の記録を作れる。current の完了状態は変わらない）。Rules の式数に余裕ができたら、更新前の current の doneAt を確かめる（`docs/reviews/2026-11-28-live-schedule-cross-model-review.md`）。O-1: お客様の 320 幅で WBS の月ラベルが重なる（WbsSection.tsx の最初の月だけ年つき。main と同じ既存の P3。ui-ux-designer）
 - [ ] **完了印の全履歴は残さない**（行ごとの最後の操作だけ。L-9）・**差し戻し後の WBS はお客様が API で読める**（受容。L-15）
 
+## AWS 公開の前に作る機能（食い違い一覧 2026-12-10。要件は修正済み・機能は後で）
+
+> 方針（ユーザー 2026-12-10）: 「資料の直し」は先に要件を直し、足りない機能は後で作る。AWS の構築は保留中。再開するとき、AWS につなぐ前にここを片付ける。要件の正は FEAT-013 要件・`AWS_PUBLISH_INFRA_PLAN.md`（ブランチ docs/aws-publish-infra）。
+
+- [ ] **#6 見える URL を `/ページ名/` にする（`/p/` は保管場所だけ）**: ① 読み替え方の承認と security のレビュー（計画 §5 G-9 の設計案。未承認）② CloudFront の読み替えと、開発者のページ一覧を登録する deploy スクリプト ③ 公開時の無効化を見える URL と保管のキーの 2 本に（`functions/src/cms/publish/aws.ts`）④ 開発者のページ名との衝突を公開前に止める（`excludedPaths`＋`assertSlug`）⑤ テストサイトで確認（計画 S-8）
+- [ ] **#6 CMS の画面の URL 表示**: いま `/{スラッグ}`・`/journal/{スラッグ}`。実際の `/{スラッグ}/`・`/news/{スラッグ}/` に合わせる（Q-524 の残り）
+- [ ] **#5 取り消し・削除で、そのページだけの画像も AWS から消して無効化**（FR-013-57・AC-FEAT013-19。`functions/src/cms/deliver.ts`）
+- [ ] **#7 お知らせ一覧 `news/index.json` を公開・取り消しのたびに作り直す**（FR-013-59・AC-FEAT013-21。作る関数は `keys.ts` にあり呼び出し 0 件）
+- [ ] **#8 確認画面も登録済みのサイトの型で表示。型が無い案件は公開先を AWS にできない**（FR-013-60・AC-FEAT013-22）
+- [ ] **#21 スラッグの予約語に `p`・`api`**（FR-013-58・AC-FEAT013-20）と**キャッシュ値を計画にそろえる**（`max-age=60, s-maxage=86400`。いまは `deliver.ts` が `public, max-age=60` だけ）
+
 ## 段階 C（本番の Firebase プロジェクトを作って公開する）の前に必ず行う
 
 出典: security re-audit 2026-11-12（APPROVED WITH CONDITIONS for B、C は未承認）／ code review 2026-11-12。作業の多くはユーザーの Google アカウントでの Console 操作。
