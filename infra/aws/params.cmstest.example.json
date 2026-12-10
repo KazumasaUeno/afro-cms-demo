@@ -1,0 +1,6 @@
+[
+  { "ParameterKey": "SiteId", "ParameterValue": "cmstest" },
+  { "ParameterKey": "CmsProjectId", "ParameterValue": "f2HCWbvzbuZHLB0K5fW8" },
+  { "ParameterKey": "PublisherSaUniqueId", "ParameterValue": "<afro-cms-publisher の uniqueId（数値）>" },
+  { "ParameterKey": "SitePrefixName", "ParameterValue": "site" }
+]
