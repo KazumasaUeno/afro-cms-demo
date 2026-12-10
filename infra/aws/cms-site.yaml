@@ -36,8 +36,8 @@ Parameters:
     Description: 日本向けは PriceClass_200 以上（100 は北米・欧州のみ）
   ContentSecurityPolicy:
     Type: String
-    Default: ''
-    Description: 空なら CSP ヘッダを付けない（サイトごとに決める。開発者の担当）
+    Default: "object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
+    Description: 既定は表示を壊さない最低限（L-3）。サイトごとに開発者が上書きする。空にすると CSP を付けない
   DomainName:
     Type: String
     Default: ''
@@ -81,6 +81,9 @@ Resources:
             Status: Enabled
             NoncurrentVersionExpiration:
               NoncurrentDays: 30
+          - Id: expired-delete-markers
+            Status: Enabled
+            ExpiredObjectDeleteMarker: true
           - Id: abort-incomplete-mpu
             Status: Enabled
             AbortIncompleteMultipartUpload:
@@ -100,7 +103,7 @@ Resources:
             Effect: Allow
             Principal: { Service: cloudfront.amazonaws.com }
             Action: s3:GetObject
-            Resource: !Sub '${SiteBucket.Arn}/*'
+            Resource: !Sub '${SiteBucket.Arn}/${SitePrefixName}/*'   # OriginPath 以下だけ（多重防御）
             Condition:
               StringEquals:
                 'AWS:SourceArn': !Sub 'arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}'

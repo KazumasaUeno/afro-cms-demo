@@ -1,97 +1,13 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >
-  AFRO サイト用アカウントの土台（CloudTrail・予算アラート・Access Analyzer）。設計: docs/design/AWS_PUBLISH_INFRA_PLAN.md §2.3
-  未検証のドラフト（実デプロイ前に cfn-lint / validate-template を通す）。IAM ユーザー・長期アクセスキーは作らない。
-  ルート MFA・Identity Center・アカウント単位の S3 パブリックアクセスブロックは人手／CLI（plan §7）。
-
-Parameters:
-  AlertEmail:
-    Type: String
-    Description: 予算アラートの宛先（会社の共有アドレス）
-  MonthlyBudgetUsd:
-    Type: Number
-    Default: 20
-    Description: 月次予算（USD）。[TARGET] 仮置き。Budgets は請求通貨でなく USD 指定
-  TrailRetentionDays:
-    Type: Number
-    Default: 365
+  サイト用メンバーアカウント（afro-sites）の土台。Access Analyzer のみ。
+  CloudTrail・予算・Cost Anomaly は管理アカウント（management-baseline.yaml）、ガードレールは scp-guardrails.yaml、
+  ルート／ログイン失敗の通知は security-alerts.yaml（us-east-1）。設計: docs/design/AWS_PUBLISH_INFRA_PLAN.md §2.3
+  未検証のドラフト。IAM ユーザー・長期アクセスキーは作らない（SCP でも拒否する）。
 
 Resources:
-  TrailBucket:
-    Type: AWS::S3::Bucket
-    DeletionPolicy: Retain
-    UpdateReplacePolicy: Retain
-    Properties:
-      BucketName: !Sub 'afro-cloudtrail-${AWS::AccountId}'
-      OwnershipControls: { Rules: [{ ObjectOwnership: BucketOwnerEnforced }] }
-      PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
-      BucketEncryption: { ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 } }] }
-      LifecycleConfiguration:
-        Rules:
-          - { Id: expire-logs, Status: Enabled, ExpirationInDays: !Ref TrailRetentionDays }
-
-  TrailBucketPolicy:
-    Type: AWS::S3::BucketPolicy
-    Properties:
-      Bucket: !Ref TrailBucket
-      PolicyDocument:
-        Version: '2012-10-17'
-        Statement:
-          - Sid: CloudTrailAclCheck
-            Effect: Allow
-            Principal: { Service: cloudtrail.amazonaws.com }
-            Action: s3:GetBucketAcl
-            Resource: !GetAtt TrailBucket.Arn
-            Condition: { StringEquals: { 'AWS:SourceArn': !Sub 'arn:aws:cloudtrail:${AWS::Region}:${AWS::AccountId}:trail/afro-baseline' } }
-          - Sid: CloudTrailWrite
-            Effect: Allow
-            Principal: { Service: cloudtrail.amazonaws.com }
-            Action: s3:PutObject
-            Resource: !Sub '${TrailBucket.Arn}/AWSLogs/${AWS::AccountId}/*'
-            Condition:
-              StringEquals:
-                's3:x-amz-acl': bucket-owner-full-control
-                'AWS:SourceArn': !Sub 'arn:aws:cloudtrail:${AWS::Region}:${AWS::AccountId}:trail/afro-baseline'
-          - Sid: DenyInsecureTransport
-            Effect: Deny
-            Principal: '*'
-            Action: 's3:*'
-            Resource: [!GetAtt TrailBucket.Arn, !Sub '${TrailBucket.Arn}/*']
-            Condition: { Bool: { 'aws:SecureTransport': 'false' } }
-
-  Trail:
-    Type: AWS::CloudTrail::Trail
-    DependsOn: TrailBucketPolicy
-    Properties:
-      TrailName: afro-baseline
-      S3BucketName: !Ref TrailBucket
-      IsLogging: true
-      IsMultiRegionTrail: true
-      IncludeGlobalServiceEvents: true
-      EnableLogFileValidation: true   # 管理イベントの 1 本目は無料。データイベントは有効にしない（有料）
-
-  MonthlyBudget:
-    Type: AWS::Budgets::Budget
-    Properties:
-      Budget:
-        BudgetName: afro-sites-monthly
-        BudgetType: COST
-        TimeUnit: MONTHLY
-        BudgetLimit: { Amount: !Ref MonthlyBudgetUsd, Unit: USD }
-      NotificationsWithSubscribers:
-        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 50, ThresholdType: PERCENTAGE }
-          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
-        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 100, ThresholdType: PERCENTAGE }
-          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
-        - Notification: { NotificationType: FORECASTED, ComparisonOperator: GREATER_THAN, Threshold: 100, ThresholdType: PERCENTAGE }
-          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
-
   AccessAnalyzer:
     Type: AWS::AccessAnalyzer::Analyzer
     Properties:
       AnalyzerName: afro-account-analyzer
       Type: ACCOUNT
-
-Outputs:
-  TrailBucket:
-    Value: !Ref TrailBucket

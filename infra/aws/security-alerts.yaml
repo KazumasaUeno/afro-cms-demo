@@ -1,0 +1,45 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  ルートのサインインと、コンソールのログイン失敗をメールで通知（M-5）。**us-east-1 にデプロイ**（サインインイベントはここへ出る）。
+  管理アカウントと afro-sites の両方に 1 回ずつ。EventBridge・SNS のメールは無料枠内。未検証のドラフト。
+
+Parameters:
+  AlertEmail:
+    Type: String
+
+Resources:
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: afro-security-alerts
+      Subscription: [{ Protocol: email, Endpoint: !Ref AlertEmail }]
+  AlertTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref AlertTopic]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: events.amazonaws.com }
+            Action: sns:Publish
+            Resource: !Ref AlertTopic
+            Condition: { StringEquals: { 'aws:SourceAccount': !Ref 'AWS::AccountId' } }
+  RootSignin:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: afro-root-signin
+      EventPattern:
+        source: [aws.signin]
+        detail-type: [AWS Console Sign In via CloudTrail]
+        detail: { userIdentity: { type: [Root] } }
+      Targets: [{ Id: sns, Arn: !Ref AlertTopic }]
+  ConsoleLoginFailure:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: afro-console-login-failure
+      EventPattern:
+        source: [aws.signin]
+        detail-type: [AWS Console Sign In via CloudTrail]
+        detail: { responseElements: { ConsoleLogin: [Failure] } }
+      Targets: [{ Id: sns, Arn: !Ref AlertTopic }]
