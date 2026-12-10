@@ -9,7 +9,7 @@
  * - afterCss(pack) === pack（url(・@import・バックスラッシュを含まない）
  * - animation-timeline: view() の keyframes は translate / scale だけ・@supports の中
  * - パックごとの目印の動きは 1 つ。繰り返しは 2 回まで（infinite なし。UI M9）
- * - マスコット: 写真の上に置かない。白いステッカーの台ごと、hero は文字の列の末尾（1 画面目。A3。1210: 文字の列が写真・背景画像の上に重なる hero は hero の直後の行）、2 体目は section の間に置く（1280 で幅 220px 以上・767px 以下は非表示。UI B1・M6）
+ * - マスコット: 写真の上に置かない。白いステッカーの台ごと、hero は文字の列の末尾（1 画面目。A3。1210: 文字の列が写真・背景画像の上に重なる hero は hero の直後の行。DEC 12-10 lead: 「写真の上に置かない」（UI B1）を A3 より優先・左右に分けた hero は A3 のまま）、2 体目は section の間に置く（1280 で幅 220px 以上・767px 以下は非表示。UI B1・M6）
  *
  * このファイルは AFTER_WOW_PACKS を見ない（切り替えは task.ts の 1 か所。lead F2）。buildAfterHtml は opts.pack の有無だけで決める。
  */
