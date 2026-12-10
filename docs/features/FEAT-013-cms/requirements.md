@@ -159,7 +159,7 @@ superseded_by: null
 | REQ §4.4 | スラッグの形式は demo の validateSlug | 画面は demo の検査（「/」始まり・「_」「/」可・80 字・タイトル 60 字・説明 120 字）、サーバーは別の検査（4 節）。画面で通ってもサーバーが拒否する [FACT:code src/features/cms/cmsUtils.ts:62] [FACT:code src/features/cms/cmsUtils.ts:41] [FACT:code src/features/cms/cmsUtils.ts:40] [OPEN Q-523] |
 | RUNBOOK §2・§5・§6.1 | 画面に「反映は記録のみです」「反映に失敗」が出る。retryPublish を画面から実行 | 該当の文言・ボタンは src に無い（grep 0 件） [OPEN Q-521] |
 | RUNBOOK §1.2 ④ | 日次の突合・完了した仕事の 90 日削除 | 未実装（メモ自身も【未実装】と明記） [OPEN Q-529] |
-| 画面のスラッグの見え方 | ページ /{スラッグ}、お知らせ /journal/{スラッグ} | 配信の置き場所は p/{スラッグ}/・news/{スラッグ}/ [FACT:code src/live/pages/LiveCms/slug.ts:2] [FACT:code functions/src/cms/deliver.ts:18] [OPEN Q-524] |
+| 画面のスラッグの見え方 | ページ /{スラッグ}、お知らせ /journal/{スラッグ}（お客様のサイトで実際に見える URL はページ `/{スラッグ}/`・お知らせ `/news/{スラッグ}/`。画面の表示を合わせるのは未対応） | 配信の置き場所は p/{スラッグ}/・news/{スラッグ}/ [FACT:code src/live/pages/LiveCms/slug.ts:2] [FACT:code functions/src/cms/deliver.ts:18] [OPEN Q-524] |
 | demo 版 0.1.0 の 13.3・13.4 | フォーム・素材ドライブ | live に画面が無い [OPEN Q-528] |
 
 ## 未決定事項
@@ -169,7 +169,7 @@ superseded_by: null
 | Q-521 | IMPORTANT | 公開先の設定・再送・手動実行・画像の削除を、誰がどこから行うか（画面が無い。RUNBOOK は画面からの再送を前提） | A: 管理者画面を作る（推奨）／B: 当面は運用者がコンソール等から callable を呼ぶ手順を RUNBOOK に書く | src/live/cmsActions.ts:26〜:29 |
 | Q-522 | BLOCKER（実際の公開） | 本番で AWS へ配信を始めるか、いつ始めるか。いまの functions の環境ファイルに CMS_PUBLISH_MODE が無く、全案件 DryRun（記録だけ）。AWS は継続費用・お客様のアカウントが絡む | A: 案件ごとに RUNBOOK §2.1 の手順で切り替える（推奨。ユーザー判断）／B: 当面 DryRun のまま | functions/.env.afro-cms-4a6ff（キー名を grep して無し）・functions/src/cms/publish/index.ts:40 |
 | Q-523 | IMPORTANT | 画面とサーバーの入力の上限・形式をどちらに揃えるか（タイトル 60/120・説明 120/160・スラッグの「_」「/」） | A: 画面をサーバーに揃える（推奨）／B: サーバーを画面に揃える | src/features/cms/cmsUtils.ts:40〜:62・functions/src/cms/save.ts:49〜:55 |
-| Q-524 | IMPORTANT | お客様のサイトでの URL を p/・news/ にするのか、画面の見え方（/・/journal/）にするのか。お知らせの一覧（news/index.json）は作らない（キーの関数だけあり呼び出し 0 件） | A: CloudFront 側で書き換える前提を設計に書く／B: 配信の置き場所を変える。どちらもサイトの構成次第（ユーザー確認） | functions/src/cms/deliver.ts:18・functions/src/cms/publish/keys.ts:65 |
+| Q-524 | IMPORTANT | （URL の形は決定済み）**決定 2026-12-10（ユーザー）: お客様・訪問者に見える URL は `/{スラッグ}/`（`/p/` を付けない）。`p/` は AWS の中の保管場所の名前としてだけ残し、CloudFront で読み替える**（`AWS_PUBLISH_INFRA_PLAN.md` §5・D-5。ブランチ docs/aws-publish-infra）。**残り**: ①お知らせの一覧（news/index.json）は作らない（キーの関数だけあり呼び出し 0 件）②CMS の画面の URL 表示（/journal/）を実際の URL に合わせる | ①AWS につなぐ前に一覧の出力を作る（推奨）②表示を合わせる（推奨） | functions/src/cms/deliver.ts:18・functions/src/cms/publish/keys.ts:65 |
 | Q-525 | NON-BLOCKING | トップページ（isTop）を CMS で扱うか。isTop を true にする処理が無く、トップの保護は使われていない | A: トップは CMS の外（推奨。現状どおり）／B: トップを作る処理を足す | functions/src/cms/save.ts:85（作成時 false。src・functions を grep して true にする所 0 件） |
 | Q-526 | IMPORTANT | 画像の上限と後片付け。案件ごとの枚数・容量の上限が無く、使われない画像を消す画面も無い（Storage の継続費用） | A: 案件の上限を決め、使っていない画像の一覧と削除を画面に出す（推奨）／B: 現状 | functions/src/cms/callables.ts:202〜:241 |
 | Q-527 | NON-BLOCKING | （旧 Q-422）差し戻しのコメントを開発者が編集画面で見られるようにするか。いまは記録に入るが画面の履歴には操作名だけ | A: 編集画面に出す（推奨）／B: 現状のまま | functions/src/cms/transition.ts:113・src/live/pages/LiveCms/useCmsData.ts:215 |
