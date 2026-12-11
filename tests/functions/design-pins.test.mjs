@@ -59,7 +59,7 @@ test('create: stored shape, screen/pageLabel from the version (C-3/C-10), pinNo 
   assert.deepEqual([ps.screen, ps.pageLabel, ps.side, ps.textSide], [1, 'ショップ', 'client', 'client']);
   const pc = await get(`${PINS}/${c.pinId}`);
   assert.deepEqual([pc.screen, pc.pageLabel, pc.side], [2, 'お問い合わせ', 'afro']);
-  assert.ok(!JSON.stringify([pa, ps, pc]).match(/devA|cli|adm|名前|@x\.example/), 'uid・名前・メールを入れない（MUST-D4）');
+  assert.ok(!JSON.stringify([pa, ps, pc]).match(/"(devA|cli|adm)"|名前|@x\.example/), 'uid・名前・メールを入れない（MUST-D4。値 "client" に "cli" が含まれるので、uid は引用符つきの完全一致で探す）');
   const r = await revDoc(2);
   assert.deepEqual({ ...r, updatedAt: 0 }, {
     schemaVersion: 1, revision: 2, nextPinNo: 4, activeCount: 3, deletedCount: 0, deletedBy: { afro: 0, client: 0 }, createdTotal: 3, updatedAt: 0,
@@ -227,7 +227,9 @@ test('F-10 position / text / type bounds → invalid-argument, details carry no 
   for (const o of [{ text: '' }, { text: 'あ'.repeat(501) }, { baseEditSeq: -1 }, { baseEditSeq: 1.5 }, { baseEditSeq: '1' }, { baseEditSeq: null }, { text: '‮' }]) {
     await assert.rejects(edit('devA', p.pinId, o), rejects('invalid-argument'), JSON.stringify(o));
   }
-  for (const resolved of ['true', 1, null, undefined]) await assert.rejects(resolve('devA', p.pinId, resolved), rejects('invalid-argument'), String(resolved));
+  // resolve() ヘルパーは resolved の既定値が true なので undefined を渡せない。生の入力で呼ぶ（キーなし・undefined も拒否されること）
+  for (const resolved of ['true', 1, null, undefined]) await assert.rejects(call('devA', { op: 'resolve', projectId: 'p1', pinId: p.pinId, resolved }), rejects('invalid-argument'), String(resolved));
+  await assert.rejects(call('devA', { op: 'resolve', projectId: 'p1', pinId: p.pinId }), rejects('invalid-argument'), 'resolved キーなし');
 });
 
 test('F-05 偽申告: side / byUid / pinNo / createdAt / editSeq / pinId / screen を入れる → invalid-argument。正常な作成の side はトークンの役割どおり', async () => {
@@ -303,6 +305,18 @@ test('F-11 同じ requestId の 2 回目は同じ pinId（replayed）・別ユ�
   assert.equal((await pinDocs()).length, 1, 'ピンを作り直さない');
   const rev = await revDoc(2);
   assert.deepEqual([rev.activeCount, rev.createdTotal], [1, 2]);
+});
+
+test('F-11 再送の前に版が変わった／取り下げられた → 再送でも version-changed / state（書かない・replayed にならない。DATA §5.2 手順 4 が op より前）', async () => {
+  const input = createInput();
+  const a = await call('devA', input);
+  await db.doc(P).update({ design: { status: 'requested', revision: 3 } });
+  await assert.rejects(call('devA', input), rejects('failed-precondition', { reason: 'version-changed' }));
+  await db.doc(P).update({ design: { status: 'draft', revision: 2 } });
+  await assert.rejects(call('devA', input), rejects('failed-precondition', { reason: 'state' }));
+  await db.doc(P).update({ design: { status: 'requested', revision: 2 } });
+  assert.deepEqual(await call('devA', input), { pinId: a.pinId, pinNo: a.pinNo, replayed: true }, '元の状態へ戻れば再送は同じ pinId');
+  assert.equal((await pinDocs()).length, 1);
 });
 
 test('F-11 same requestId but another place → already-exists (クライアントの誤り)', async () => {
@@ -386,8 +400,9 @@ test('F-14 お客様が読める文書（ピン・版の集計）に uid・name�
   await create('devA');
   const keys = (o, out = []) => { for (const [k, v] of Object.entries(o ?? {})) { out.push(k); if (v && typeof v === 'object' && !v.toMillis) keys(v, out); } return out; };
   for (const d of [...(await pinDocs()), await revDoc(2)]) {
-    assert.deepEqual(keys(d).filter((k) => /uid|name|mail|actor|by[A-Z]/i.test(k)), [], '個人を特定するキーなし');
-    assert.ok(!JSON.stringify(d).match(/devA|adm|cli|名前|@x\.example/));
+    // キー名は完全一致で見る（byKey・deletedBy は集計のキーで個人ではない。/by[A-Z]/i は byKey に当たる）
+    assert.deepEqual(keys(d).filter((k) => /^(uid|byUid|byRole|byName|actor|name|email|mail)$/i.test(k) || /uid|mail|actor/i.test(k)), [], '個人を特定するキーなし');
+    assert.ok(!JSON.stringify(d).match(/"(devA|adm|cli)"|名前|@x\.example/), 'uid の値なし（"client" の "cli" には当たらない）');
   }
 });
 

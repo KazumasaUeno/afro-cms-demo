@@ -41,7 +41,8 @@ test('F-08 byKey: 同じ（案・端末・画面）の 51 件目 → resource-ex
   await del('devA', ids50[7]);
   await create('devA');
   assert.equal((await revDoc(2)).byKey['minimal|pc|0'], 50);
-  assert.equal((await pinDocs()).length, 54);
+  // 50（minimal|pc|top）＋ phone・a-shop・creative の 3 ＝ 53、1 件削除して 1 件作り直し ＝ 53
+  assert.equal((await pinDocs()).length, 53);
 });
 
 test('F-08 版あたり 200 件: 201 件目 → resource-exhausted{pin-limit}、何も書かれない。1 件消せば 1 件作れる。前の版の件数は数えない', async () => {
@@ -96,7 +97,9 @@ test('F-09 1 人 31 回/分目 → resource-exhausted{rate}。作成→削除の
   clock.t += 60_000;
   assert.ok((await create('devA')).pinId, '次の分は通る');
   assert.equal((await get(RATE)).users.devA.n, 1);
-  assert.equal((await get(RATE)).users.cli.n, 1, '別の人は別枠（cli は 1 回しか使っていない）');
+  // DATA §2.4: 書くたびに users から今の分以外の項目を落とす。cli の項目は前の分のものなので、次の分の書き込みで消える（別枠だったことは上の「cli の成功」が示している）
+  assert.equal((await get(RATE)).users.cli, undefined, '前の分の他人の項目は落ちる（map が増え続けない）');
+  assert.deepEqual(Object.keys((await get(RATE)).users), ['devA']);
 });
 
 test('F-09 no-op（同じ本文の編集・同じ値の解決・再送の作成）は回数に数えない', async () => {

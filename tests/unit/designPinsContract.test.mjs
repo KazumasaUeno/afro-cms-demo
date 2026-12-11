@@ -20,9 +20,13 @@ test('device widths equal previews/shared.tsx DEVICE_WIDTH', () => {
 });
 
 test('DESIGN_TEXT_BAD_CHARS: same source as the memo callable BAD_CHARS and the old client value', () => {
-  const memo = /const BAD_CHARS = (\/.*\/);/.exec(read('functions/src/design/memo.ts'));
-  assert.ok(memo);
-  assert.equal(C.DESIGN_TEXT_BAD_CHARS.toString(), memo[1]);
+  // 旧 memo.ts（C-8 の前。コミット 3d70f36）の BAD_CHARS をそのまま固定する。C-8 の後の memo.ts は共有の定数を import するだけ（複製を持たない＝MUST-I5）
+  const OLD_MEMO_BAD_CHARS = String.raw`/[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF\u2028\u2029\u061C\u180E]/`;
+  assert.equal(C.DESIGN_TEXT_BAD_CHARS.toString(), OLD_MEMO_BAD_CHARS, '値は 1 文字も変わらない');
+  const memoSrc = read('functions/src/design/memo.ts');
+  assert.match(memoSrc, /import \{ DESIGN_TEXT_BAD_CHARS \} from '\.\.\/ai\/shared\/designPins'/);
+  assert.match(memoSrc, /const BAD_CHARS = DESIGN_TEXT_BAD_CHARS;/);
+  assert.doesNotMatch(memoSrc, /const BAD_CHARS = \//, 'memo.ts に正規表現の複製を置かない');
   assert.equal(C.DESIGN_TEXT_BAD_CHARS.source, MEMO_FORBIDDEN_CHARS.source, 'designMemo.ts の MEMO_FORBIDDEN_CHARS と 1 文字も違わない');
   assert.equal(C.DESIGN_TEXT_BAD_CHARS.flags, MEMO_FORBIDDEN_CHARS.flags);
 });

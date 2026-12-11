@@ -1,4 +1,5 @@
 // ピンの画面（PLAN_DESIGN_PINS §6 Unit designPinsUi。THREAT U-01・U-02・U-04 の画面部分）。U3 が入るまで赤。
+// ピンの既定の案は creative（案を選んでいないスタジオの初期フォーカスが creative＝DesignStudioView の focus。一覧は今の案・端末・ページのピンだけを出す＝UX §6）
 // 窓口は契約で凍結済みのもの（types.ts の DesignPinBinding と DesignStudioView の `pins?` / StudioFrameProps.overlay）だけを使い、部品の内部 API に依らない。
 // 実行: node --experimental-strip-types --no-warnings --import ./tests/unit/register.mjs --test tests/unit/designPinsUi.test.mjs
 import { test } from 'node:test';
@@ -38,7 +39,7 @@ function goodVersion() {
 }
 const stamp = { toMillis: () => 1000 };
 const pin = (o) => ({
-  id: `p${o.pinNo}`, schemaVersion: 1, revision: 2, variant: 'minimal', pageKey: 'top', screen: 0, pageLabel: '', device: 'pc', x: 100, y: 200, text: '本文', resolved: false,
+  id: `p${o.pinNo}`, schemaVersion: 1, revision: 2, variant: 'creative', pageKey: 'top', screen: 0, pageLabel: '', device: 'pc', x: 100, y: 200, text: '本文', resolved: false,
   side: 'client', editSeq: 1, textSide: 'client', createdAt: stamp, updatedAt: stamp, textAt: stamp, ...o,
 });
 const ok = async () => ({ ok: true });
@@ -123,7 +124,10 @@ test('DeviceFrameView: overlay を渡さない出力は 1 文字も変わらな�
   const src = read('src/features/design/DeviceFrameView.tsx');
   assert.match(src, /overlay/);
   assert.match(src, /!thumbnail\s*&&[^\n]*overlay|overlay[^\n]*!thumbnail|thumbnail\s*\?[^\n]*:[^\n]*overlay/, 'thumbnail のとき overlay を描かない分岐');
-  assert.match(src, /memo\(/, 'Preview は React.memo（ピンの状態の変化で見本を描き直さない）');
+  // 「memo」の語は DeviceFrameView に置けない（designMemo.test が 0 件を確かめる）ので、包むのは pins/keepPreview.ts。DeviceFrameView は 3 案すべてをそれで包んで使う
+  assert.match(read('src/features/design/pins/keepPreview.ts'), /\bmemo\(/, 'Preview は React.memo（ピンの状態の変化で見本を描き直さない）');
+  assert.match(src, /keepPreview\(MinimalPreview\)/); assert.match(src, /keepPreview\(CreativePreview\)/); assert.match(src, /keepPreview\(PremiumPreview\)/);
+  assert.doesNotMatch(src, /\bmemos?\b/i, 'DeviceFrameView に memo の語を置かない（designMemo.test と同じ）');
 }));
 
 test('overlay を渡す場所は 3 か所だけ（大きいプレビュー・拡大 Dialog・/design-preview）。サムネイル・PDF・プレゼン・LiveFrame は渡さない（REQ-PIN-14）', () => {
