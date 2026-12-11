@@ -502,7 +502,8 @@ describe('U1-2: トップデザインの変異テスト（元＝拒否／1 条�
     await withRules(rules, async (env) => { await assertFails(access(env)); });
   });
   const P1 = 'projects/p1';
-  const DSGN_GET = "allow get: if sid in ['requirements','internal'] && (isAdmin() || assigned(pid));";
+  const DSGN_GET = "allow get: if (sid in ['requirements','internal','memo'] && (isAdmin() || assigned(pid)))" + '\n'
+    + "                      || (sid == 'memo' && clientOf(pid) && proj(pid).design.get('status', '') in ['requested','approved']);";
   const DSGN_LIST = 'allow list: if isAdmin() || assigned(pid);                                    // 文書は requirements';
   const VER_LIST = 'allow list: if isAdmin() || assigned(pid);                                    // 一覧は admin';
   const VER_CLIENT = 'clientOf(pid) && dsgnVerVisible(proj(pid).design, vid)';
@@ -510,7 +511,7 @@ describe('U1-2: トップデザインの変異テスト（元＝拒否／1 条�
 
   pair('design subcollections read opened to client ← design/{sid} の get にお客様の分岐が無い（DS-1）',
     async (env) => { await designSeed(env, { state: 'requested' }); return getDoc(doc(dbAs(env, 'client1'), `${P1}/design/requirements`)); },
-    () => mutate(BASE, DSGN_GET, "allow get: if sid in ['requirements','internal'] && (isAdmin() || assigned(pid) || clientOf(pid));"));
+    () => mutate(BASE, DSGN_GET, "allow get: if sid in ['requirements','internal','memo'] && (isAdmin() || assigned(pid) || clientOf(pid));"));
   pair('design subcollections read opened to isAdmin only (sid allowlist dropped) ← design/{sid} の get の sid in [requirements, internal]',
     async (env) => { await designSeed(env, { state: 'requested' }); return getDoc(doc(dbAs(env, 'admin1'), `${P1}/design/other`)); },
     () => mutate(BASE, DSGN_GET, 'allow get: if isAdmin() || assigned(pid);'));
@@ -519,7 +520,7 @@ describe('U1-2: トップデザインの変異テスト（元＝拒否／1 条�
     () => mutate(BASE, DSGN_LIST, 'allow list: if isAdmin() || assigned(pid) || clientOf(pid);                                    // 文書は requirements'));
   narrow('design subcollections read narrowed to isAdmin only ← 担当の開発者が読めなくなる変異を検出（DT-01）',
     async (env) => { await designSeed(env, { state: 'requested' }); return getDoc(doc(dbAs(env, 'devA'), `${P1}/design/requirements`)); },
-    () => mutate(BASE, DSGN_GET, "allow get: if sid in ['requirements','internal'] && isAdmin();"));
+    () => mutate(BASE, DSGN_GET, "allow get: if sid in ['requirements','internal','memo'] && isAdmin();"));
   pair('designVersions client get widened (any vid) ← dsgnVerVisible（E-5。取り下げた版）',
     async (env) => { await designSeed(env, { state: 'draft', rev: 1 }); return getDoc(doc(dbAs(env, 'client1'), `${P1}/designVersions/r1`)); },
     () => mutate(BASE, VER_CLIENT, 'clientOf(pid)'));

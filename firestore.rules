@@ -548,9 +548,12 @@ service cloud.firestore {
           || (g.get('approvedRevision', 0) >= 1 && vid == 'r' + string(g.get('approvedRevision', 0)));
       }
       match /design/{sid} {
-        allow get: if sid in ['requirements','internal'] && (isAdmin() || assigned(pid));  // お客様の分岐は書かない（DS-1）
-        allow list: if isAdmin() || assigned(pid);                                    // 文書は requirements・internal の 2 つだけ（書けるのは Admin SDK だけ）
-        allow create, update, delete: if false;                                       // 段 0: requirements・internal とも書けない
+        // memo（スタッフが案ごとに書くメモ。saveDesignMemo だけが書く）はお客様も読める: 依頼中・承認済みの間だけ（取り下げ・やり直し中の draft は不可＝版文書と同じ公開の考え方。
+        // approvedRevision は見ない＝前回承認の版のメモは出さない。design 要約が無い案件は式のエラー＝拒否）。requirements・internal はお客様の分岐を書かない（DS-1）
+        allow get: if (sid in ['requirements','internal','memo'] && (isAdmin() || assigned(pid)))
+                      || (sid == 'memo' && clientOf(pid) && proj(pid).design.get('status', '') in ['requested','approved']);
+        allow list: if isAdmin() || assigned(pid);                                    // 文書は requirements・internal・memo の 3 つだけ（書けるのは Admin SDK だけ。list にお客様は入れない）
+        allow create, update, delete: if false;                                       // 段 0: どれも書けない
       }
       match /designVersions/{vid} {
         allow get: if isAdmin() || assigned(pid) || (clientOf(pid) && dsgnVerVisible(proj(pid).design, vid));

@@ -72,6 +72,8 @@ erDiagram
   projects ||--o{ sitemapVersions : "sitemapVersions/r{N}（不変）"
   projects ||--o| design_requirements : "design/requirements"
   projects ||--o| design_internal : "design/internal"
+  projects ||--o| design_memo : "design/memo（スタッフの案別メモ。お客様も読める）"
+  projects ||--o{ designMemoEvents : "designMemoEvents/e{editSeq}（追記のみ・社内。本文なし）"
   projects ||--o{ designVersions : "designVersions/r{N}（不変）"
   projects ||--o{ aiDrafts : "aiDrafts/{requirements|sitemap|design|diagnosis}"
   projects ||--o| quality_current : "quality/current"

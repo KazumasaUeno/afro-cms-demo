@@ -10,6 +10,7 @@ import { sitemapCreated } from '@/data/sitemap';
 import { SitemapViewer } from '@/features/sitemap/SitemapViewer';
 import { SitemapDevCommentView } from '@/features/sitemap/DevCommentView';
 import { PageTabs, screenLabelOf } from '@/features/design/DesignControls';
+import { customerMemos, MEMO_CUSTOMER_LABEL, type DesignMemoNotes } from '@/features/design/designMemo';
 import type { DesignContext } from '@/shared/ai/designRules';
 import type { DesignId, SitemapState } from '@/types';
 import type { ApprovalKey, ApprovalStep } from './portalSteps';
@@ -163,11 +164,13 @@ export interface DesignApprovalVariant { id: DesignId; label: string; name: stri
  * 文字列（案の名前・説明）はテキストとして描画する（HTML として解釈しない。DS-13）
  */
 export function DesignApprovalSection({
-  step, action, pagesCtx, screen, onScreen, variants, selected, locked, onSelect, fullscreen, previewHref, notice, keepWhenLocked, approvedLabel,
+  step, action, pagesCtx, screen, onScreen, variants, selected, locked, onSelect, fullscreen, previewHref, notice, keepWhenLocked, approvedLabel, memos,
 }: {
   step: ApprovalStep; action?: ReactNode; pagesCtx: DesignContext; screen: number; onScreen: (n: number) => void;
   variants: DesignApprovalVariant[]; selected: DesignId | null; locked: boolean; onSelect: (id: DesignId) => void;
   fullscreen: { label: string; name: string }; previewHref: string; notice?: ReactNode; keepWhenLocked?: boolean; approvedLabel?: string;
+  /** スタッフが書いた案ごとのメモ（読むだけ。空の案は出さない） */
+  memos?: DesignMemoNotes;
 }) {
   return (
     <StepCard step={step} action={action} {...(keepWhenLocked !== undefined ? { keepWhenLocked } : {})} {...(approvedLabel !== undefined ? { approvedLabel } : {})}>
@@ -230,6 +233,29 @@ export function DesignApprovalSection({
         <Typography variant="caption">{selected ? '選んだ案・ページを開きます。' : '案を選ぶと、その案を開きます。'}開いた先ではページ・端末を切り替えられます。</Typography>
       </Stack>
       {!selected && <Typography variant="caption" sx={{ display: 'block', mt: 1.5 }}>案を 1 つ選ぶと承認できます。</Typography>}
+      <DesignMemosForCustomer memos={memos} variants={variants} selected={selected} />
     </StepCard>
+  );
+}
+
+/**
+ * スタッフからのメモ（お客様は読むだけ）。選んでいる案があればその案のメモ、選んでいなければメモのある案すべて。
+ * 中身は React のテキストとして出し（white-space: pre-wrap だけ）、HTML・Markdown・リンクとして解釈しない
+ */
+export function DesignMemosForCustomer({ memos, variants, selected }: { memos?: DesignMemoNotes; variants: { id: DesignId; label: string; name: string }[]; selected: DesignId | null }) {
+  const items = customerMemos(memos).filter((m) => !selected || m.id === selected);
+  if (items.length === 0) return null;
+  return (
+    <Box sx={{ mt: 2, display: 'grid', gap: 1.25 }} data-testid="design-memos">
+      {items.map((m) => {
+        const v = variants.find((x) => x.id === m.id);
+        return (
+          <Box key={m.id} sx={{ p: 1.5, borderRadius: 2, bgcolor: tokens.color.bgSubtle }}>
+            <Typography variant="caption" sx={{ display: 'block', fontWeight: 700, mb: 0.5 }}>{MEMO_CUSTOMER_LABEL}{v ? `（${v.label}：${v.name}）` : ''}</Typography>
+            <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{m.text}</Typography>
+          </Box>
+        );
+      })}
+    </Box>
   );
 }

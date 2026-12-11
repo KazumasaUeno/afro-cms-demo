@@ -37,6 +37,14 @@ superseded_by: null
 
 部品は `src/features/design/**`（DeviceFrameView 等。demo と共用）。お客様の区画は版文書だけを購読し、回答・作業中・AI 下書きを購読しない [FACT:code src/live/pages/PortalApprovalPage.tsx:259-262]。
 
+### 2.1 案ごとのメモ（2026-12-11・未リリース）
+
+- スタッフ（管理者・担当の開発者）: DesignStudioView の「表示中の案」の説明の下に、案ごとのメモ欄（`DesignMemoPanel`）。ラベル「メモ（お客様のポータルにも表示されます）」・複数行・n/2000・保存ボタン。承認済み（locked）でも隠さず、承認の後も書ける（ユーザー判断）。協力会社の開発者・アーカイブ中は読むだけ
+- お客様: DesignApprovalSection（live の PortalApprovalPage・demo の PortalApprovalsPage で共通）に「アフロからのメモ」。選んだ案があればその案、なければメモのある案すべて。空の案は出さない。React のテキスト＋`white-space: pre-wrap` だけ（HTML・Markdown・リンクにしない）
+- live: 文書 `projects/{pid}/design/memo` を別フック `useLiveDesignMemo` で購読（`useLiveDesign` には入れない＝メモが読めなくても版の表示は消えない）。お客様は `designVersionToRead(summary) !== null` の間だけ購読し、permission-denied は「メモなし」。保存は callable `saveDesignMemo` のみ（直接書かない）。競合は入力を残して最新を見せる
+- demo: `DesignState.memos?`（案ごと）・reducer `setDesignMemo`。`STATE_VERSION` は上げない（memos の無い保存データはメモなしとして読む）
+- メモは PDF・プレゼン・LiveFrame・sanitize・AI の入力に入れない
+
 ## 3. 処理フロー
 
 ```mermaid
@@ -63,6 +71,7 @@ sequenceDiagram
 
 | ID | 名前 | 認証 | 入力 | 出力 | 主なエラー | 根拠 |
 |---|---|---|---|---|---|---|
+| DSN-FEAT008-10b | saveDesignMemo | admin・担当の社内開発者 | `{projectId, baseEditSeq, variant, text}` | `{editSeq}` | invalid-argument（text: too-long / invalid）・permission-denied・archived・aborted(conflict)。状態は問わない | [FACT:code functions/src/design/memo.ts:1-9] |
 | DSN-FEAT008-10 | saveDesignAnswers | admin・担当 | `{projectId, baseEditSeq, answers}` | `{editSeq}` | invalid-argument・permission-denied・state・archived・aborted | [FACT:code functions/src/design/save.ts:2-9] |
 | DSN-FEAT008-11 | submitDesign | admin・担当 | `{projectId, expectRevision, baseAnswersSeq, copy:'ai'/'rule'}` | `{revision, contentHash}` | req-not-approved・sitemap-not-approved・job-running・answers-missing(count)・ai-copy-stale・revision-limit・aborted | [FACT:code functions/src/design/submit.ts:2-12] |
 | DSN-FEAT008-12 | transitionDesign | action 別（下表） | `{projectId, action, revision, contentHash?, variant?, note?}` | `{status, revision, duplicate?}` | state・conflict・sitemap-not-approved・sitemap-version-mismatch・not_offered | [FACT:code functions/src/design/transition.ts:2-14] |
@@ -89,6 +98,7 @@ transitionDesign の action: withdraw・reopen は admin・担当、approve は�
 |---|---|---|---|
 | DSN-FEAT008-40 | 置換 | `projects/{pid}/design/requirements` | answers・answerMeta（サーバーが決める）・editSeq・savedByName [FACT:code functions/src/design/save.ts:81-88] |
 | DSN-FEAT008-41 | 書く | `projects/{pid}/design/internal` | AI 文言 aiCopy と前提 basis（worker だけ）[FACT:code functions/src/ai/designTask.ts:265-268] |
+| DSN-FEAT008-41b | 書く | `projects/{pid}/design/memo`・`projects/{pid}/designMemoEvents/e{editSeq}` | saveDesignMemo だけ。memo は `{schemaVersion, notes{案別}, editSeq, updatedAt}`（uid・名前なし＝お客様も get 可: 依頼中・承認済みの間だけ）。記録は追記のみ・本文なし・社内専用 [FACT:code functions/src/design/memo.ts:74-82] |
 | DSN-FEAT008-42 | 作る（不変） | `projects/{pid}/designVersions/r{N}` | 3 案の ctx・meta・offered・contentHash [FACT:code functions/src/design/submit.ts:129] |
 | DSN-FEAT008-43 | 作る（追記のみ） | `projects/{pid}/approvals/design-r{N}-*` | [FACT:code functions/src/design/submit.ts:130-134] |
 | DSN-FEAT008-44 | 読む | `projects/{pid}/sitemapVersions/r{N}`・要件定義書の承認の写し | 依頼の前提の照合 [FACT:code functions/src/design/submit.ts:101-109] |

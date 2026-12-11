@@ -280,6 +280,8 @@ export interface DesignState {
   answers?: Record<string, AnswerValue>;
   /** デザイン要件定義の回答の記録（入力した時刻。ヒアリングの answerMeta と同じ形） */
   answerMeta?: Record<string, AnswerMeta>;
+  /** 案ごとのメモ（スタッフが書き、お客様ポータルにも出る。無い保存データは「メモなし」。STATE_VERSION は上げない） */
+  memos?: Partial<Record<DesignId, string>>;
   approvedAt?: ISODate;
   buildStartedAt?: ISODate;
   buildCompletedAt?: ISODate;

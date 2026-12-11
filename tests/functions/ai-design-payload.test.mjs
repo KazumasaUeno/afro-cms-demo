@@ -285,3 +285,21 @@ test('生成: 1 回だけ呼ぶ・正常 → ok（使用量・request-id）／ r
 
 // 2026-11-29 PRM-DSGN-001@1.0.0 の SYSTEM_PROMPT
 const PROMPT_SHA256 = '51585e2aec2ee6eaeb270e8b58c6a792b81c6b80723e7de737b48685a1ef2103';
+
+// ---------- デザインのスタッフメモは AI へ送らない（design/memo は経路が読まない・送らない） ----------
+test('memo never reaches the AI payload/user message; AI path sources do not reference design/memo', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { fileURLToPath } = await import('node:url');
+  const MARK = 'CANARY-MEMO-AI-5d2e';
+  for (const f of ['designPayload.ts', 'designRequest.ts', 'designTask.ts', 'generateDesignCopy.ts']) {
+    const src = readFileSync(fileURLToPath(new URL(`../../functions/src/ai/${f}`, import.meta.url)), 'utf8');
+    assert.ok(!/design\/memo|memoRef|designMemoEvents/.test(src), `${f} must not read the memo`);
+  }
+  // 許可リスト方式: project・designAnswers に memo 相当のキーが紛れても出ない
+  const { payload } = buildDesignPayload(source({
+    project: { siteName: 'TEST SHOP', industry: '飲食', accent: '#2F6FDE', memo: MARK, notes: { minimal: MARK }, design: { notes: { minimal: MARK } } },
+    designAnswers: { 'q-image': '誠実', memo: MARK, 'q-memo': MARK, notes: { minimal: MARK } },
+    memo: { notes: { minimal: MARK } }, notes: { minimal: MARK },
+  }));
+  assert.ok(!(JSON.stringify(payload) + buildUserMessage(payload)).includes(MARK));
+});

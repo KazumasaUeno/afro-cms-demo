@@ -10,7 +10,9 @@ import { buildProposal } from '@/features/requirements/buildProposal';
 import { isAnswered, validateAnswer } from '@/features/requirements/validation';
 import { projectFromDraft, siteHost } from '@/features/projects/projectForm';
 import type { Query, Repositories } from '@/repositories/types';
-import type { AnswerValue, ApprovalLog, ClientAccount, DevUser, WbsId, WbsItem } from '@/types';
+import type { AnswerValue, ApprovalLog, ClientAccount, DesignId, DevUser, WbsId, WbsItem } from '@/types';
+import { checkMemo, MEMO_CHECK_TEXT, normalizeMemo } from '@/features/design/designMemo';
+import { isPermissionDenied } from './portalSchedule';
 import type { ScheduleDraft } from '@/data/schedule';
 import type { AiDraftDoc, AiEditableV3, StoredProposal } from '@/types/aiDraft';
 import { REQ_DOC_COPY, reqDocSubmitBlock, submitBlockText } from '@/features/requirements/aiDraft/reqDocView';
@@ -32,7 +34,7 @@ import { TASK_LIMIT, newestTasksInOrder, type NewTaskInput } from './tasks';
 import {
   createDesignAnswersSaver, designAiDraftOf, designBackPlan, designAnswersForSave, designApproveBlock, designApproveInput, designCallableError, DesignConflictError, designConflict,
   designCopyRequestInput, designInternalDoc, designProxyNote, designReasonNote, designRequirementsDoc, designSubmitInput, designTransitionResult, designVersionDoc,
-  designVersionToRead, DESIGN_CONFLICT_TEXT,
+  designVersionToRead, DESIGN_CONFLICT_TEXT, designMemoDoc, EMPTY_DESIGN_MEMO, type DesignMemoDoc,
   type DesignAiDraft, type DesignCopyOptions, type DesignInternal, type DesignRequirements, type DesignSaveStatus, type DesignShown, type DesignSubmitArgs,
   type DesignSummary, type DesignVersion,
 } from './design';
@@ -878,13 +880,14 @@ export function useLiveSitemapActions(projectId: string): LiveSitemapActions {
 const designReqRef = (pid: string) => doc(db, 'projects', pid, 'design', 'requirements');
 const designInternalRef = (pid: string) => doc(db, 'projects', pid, 'design', 'internal');
 const designVersionRef = (pid: string, rev: number) => doc(db, 'projects', pid, 'designVersions', `r${rev}`);
+const designMemoRef = (pid: string) => doc(db, 'projects', pid, 'design', 'memo');
 const designAiRef = (pid: string) => doc(db, 'projects', pid, 'aiDrafts', 'design');
 
 /** 回答の保存をまとめる時間（ヒアリングの回答 ANSWER_DEBOUNCE_MS と同じ） */
 const DESIGN_SAVE_DELAY_MS = 1200;
 
-type DesignCallableName = 'saveDesignAnswers' | 'submitDesign' | 'transitionDesign' | 'requestDesignCopy';
-async function designCall<O>(name: DesignCallableName, input: Record<string, unknown>, op: 'save' | 'approve' | 'submit'): Promise<O> {
+type DesignCallableName = 'saveDesignAnswers' | 'submitDesign' | 'transitionDesign' | 'requestDesignCopy' | 'saveDesignMemo';
+async function designCall<O>(name: DesignCallableName, input: Record<string, unknown>, op: 'save' | 'approve' | 'submit' | 'memo'): Promise<O> {
   try {
     const { data } = await httpsCallable<Record<string, unknown>, O>(siteFns(), name, { timeout: SITE_CALL_TIMEOUT_MS })(input);
     return data;
@@ -955,6 +958,18 @@ export function useLiveDesignRequirements(projectId: string | null, enabled: boo
   return { data: r.data, loading: r.loading };
 }
 
+/**
+ * 案件の案ごとのメモ（design/memo）。useLiveDesign とは別の購読にしてある: メモが読めなくても（permission-denied）トップデザインの表示は消さない。
+ * enabled でないときは購読しない。error は呼び出し側が「メモなし」として扱う（お客様は版を読める間だけ enabled にする）
+ */
+export function useLiveDesignMemo(projectId: string | null, opts: { enabled: boolean }): { memo: DesignMemoDoc; loading: boolean; denied: boolean; error: Error | null } {
+  const on = !!projectId && opts.enabled;
+  const m = useSnapshot<DesignMemoDoc>(on ? `dsm:${projectId}` : null, (next, fail) =>
+    onSnapshot(designMemoRef(projectId!), (s) => next(designMemoDoc(s.exists() ? s.data({ serverTimestamps: 'estimate' }) : null)), fail), EMPTY_DESIGN_MEMO);
+  const denied = isPermissionDenied(m.error);
+  return useMemo(() => ({ memo: m.data, loading: m.loading, denied, error: denied ? null : m.error }), [m.data, m.loading, m.error, denied]);
+}
+
 /** 案件ごとの回答の保存のまとめ（部品をまたいで 1 つ。依頼は同じ案件の待ちを書き切ってから。ログアウトで clear） */
 const designSavers = createSaverRegistry((pid) => createDesignAnswersSaver({
   delayMs: DESIGN_SAVE_DELAY_MS,
@@ -1009,6 +1024,8 @@ export interface LiveDesignActions {
   approve: (shown: DesignShown) => Promise<void>;
   proxyApprove: (shown: DesignShown, note: string) => Promise<void>;
   requestCopy: (o: DesignCopyOptions) => Promise<{ state: string; requestId: string }>;
+  /** 案のメモの保存（承認の後も可。空で削除）。baseEditSeq は画面が持つ design/memo の editSeq。競合は DesignConflictError（メモの文言） */
+  saveMemo: (variant: DesignId, text: string, baseEditSeq: number) => Promise<number>;
 }
 
 /**
@@ -1097,6 +1114,15 @@ export function useLiveDesignActions(projectId: string): LiveDesignActions {
         // AI は回答の editSeq を前提にするので、待っている回答を先に書き切る
         await saver.flush();
         return designCall<{ state: string; requestId: string }>('requestDesignCopy', designCopyRequestInput(pid, crypto.randomUUID(), o), 'submit');
+      },
+      saveMemo: async (variant, text, baseEditSeq) => {
+        afro();
+        // 先回りの検査（正はサーバー）。送る前に正規化する
+        const check = checkMemo(text);
+        if (check !== 'ok') throw new Error(MEMO_CHECK_TEXT[check]);
+        const out = await designCall<{ editSeq?: unknown }>('saveDesignMemo', { projectId: pid, baseEditSeq, variant, text: normalizeMemo(text) }, 'memo');
+        if (!out || typeof out.editSeq !== 'number') throw new Error('saveDesignMemo: unexpected result');
+        return out.editSeq;
       },
     };
   }, [session, projectId]);

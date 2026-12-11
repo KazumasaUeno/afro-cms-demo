@@ -210,6 +210,7 @@ export default function PortalApprovalsPage({ preview = false }: { preview?: boo
             onSelect={(id) => { if (preview) setPreviewDesign(id); else dispatch({ type: 'selectDesign', id }); }}
             fullscreen={fullscreenVariant}
             previewHref={previewHref(fullscreenVariant.id)}
+            memos={state.design.memos}
           />
         </Reveal>
 

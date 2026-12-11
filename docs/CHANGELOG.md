@@ -1280,6 +1280,13 @@
 - コードの変更なし（ファイル名も同じ）。Hosting の既定キャッシュ（1 時間）のため、開いたままのブラウザでは最大 1 時間ほど前の動画が出ることがある
 - 本番（2026-12-10 22:1x。ユーザーの GO）: Hosting のみ（変更ファイル 2 件＝動画・ポスター。index-C0oINF6y.js は変わらず・build-meta internal/off/off）。本番 URL から取り直した動画・ポスターが変換後のファイルと一致（md5）、Range 要求 206。main を fast-forward してデモも更新。戻し: Hosting を前の版（Console の履歴）へ
 
+## Unreleased — 2026-12-11（デザイン案ごとのメモ。feat/design-staff-memo。画面側）
+
+- スタッフ（管理者・担当の開発者）がデザイン案ごとにメモを書ける（2000 文字まで・保存・承認の後も可）。お客様のポータルの「トップデザイン」に「アフロからのメモ」として読むだけで出る（空は出さない）
+- live: `design/memo` を別フック `useLiveDesignMemo` で購読、保存は callable `saveDesignMemo`。demo: `DesignState.memos`（`STATE_VERSION` は据え置き）
+- 協力会社の開発者・アーカイブ中は読むだけ。メモは PDF・プレゼン・AI には入れない
+- サーバー側（Rules・callable・docs/system）は別担当。本番へは未反映（デプロイ順は Rules → functions → hosting）
+
 ## ライブ提案の PDF で After が消える・薄くなる（fix/present-pdf-motion。2026-12-11）
 
 - 症状（12-10 アイグラン run1 の PDF）: 案1〜3 とも 2 ページ目以降の中身がほぼ空（地の色・固定のマスコット・フッターだけ）。1 ページ目も薄い

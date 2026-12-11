@@ -5,6 +5,7 @@ import { DESIGN_QUESTIONS } from '@/shared/ai/designQuestions';
 import { HEX_COLOR } from '@/shared/ai/designRules';
 import { DESIGN_VARIANTS, OFFERED_DESIGN_IDS } from '@/shared/ai/designVariants';
 import type { DesignCopy, DesignCopySource, DesignInternalBasis, DesignVersionBasis, DesignVersionCtx, DesignVersionMeta } from '@/shared/ai/designVersion';
+import { MEMO_CHECK_TEXT, MEMO_VARIANTS, type DesignMemoNotes } from '@/features/design/designMemo';
 import { toIso } from './model';
 import { cleanProxyNote, PROXY_NOTE_MAX, proxyNoteLength, validateProxyNote } from './proxyApproval';
 import { createSaveQueue, sitemapAiDraftOf, type SaveQueueTimer, type SitemapAiDraft, type SitemapSummary } from './sitemap';
@@ -333,6 +334,7 @@ export const DESIGN_CONFLICT_TEXT = {
   save: 'ほかの人が先に保存しました。最新を読み込みました',
   approve: '内容が変わりました。最新を読み込みました',
   submit: 'ほかの人が先に変更しました。最新を読み込みました',
+  memo: 'ほかの人が先にメモを保存しました。最新のメモを確認してください',
 } as const;
 
 export const DESIGN_NETWORK_ERROR_TEXT = '保存できませんでした。接続を確かめて、もう一度お試しください';
@@ -364,6 +366,7 @@ export function designCallableError(e: unknown, op: keyof typeof DESIGN_CONFLICT
   if (code === 'aborted') return new DesignConflictError(DESIGN_CONFLICT_TEXT[op]);
   if (code === 'permission-denied') return new Error('権限がありません（担当が変わった・アーカイブされた可能性があります）');
   if (code === 'resource-exhausted') return new Error('AI の利用回数の上限に達しました。時間をおいて試すか、規則の文言で依頼してください');
+  if (code === 'invalid-argument' && d?.field === 'text') return new Error(d.code === 'too-long' ? MEMO_CHECK_TEXT['too-long'] : MEMO_CHECK_TEXT.invalid);
   if (code === 'invalid-argument') return new Error(typeof d?.count === 'number' ? `内容を確認してください（${d.count}件）` : '内容を確認してください');
   if (code === 'failed-precondition') {
     const reason = typeof details === 'string' ? details : String(d?.reason ?? '');
@@ -516,3 +519,23 @@ export function liveDesignProjectState(summary: DesignSummary | null, base: Desi
     ...(summary.status === 'requested' && summary.requestedAt ? { requestedAt: summary.requestedAt } : {}),
   };
 }
+
+/* ---------- 案ごとのメモ（projects/{pid}/design/memo。DESIGN_MEMO） ---------- */
+
+export interface DesignMemoDoc { notes: DesignMemoNotes; editSeq: number }
+export const EMPTY_DESIGN_MEMO: DesignMemoDoc = { notes: {}, editSeq: 0 };
+
+/** 文書 → 画面の値。知らないキー・文字列でない値・空は捨てる（文書が無い＝メモなし） */
+export function designMemoDoc(d: DocumentData | null | undefined): DesignMemoDoc {
+  if (!d) return EMPTY_DESIGN_MEMO;
+  const n = obj(d.notes) ?? {};
+  const notes: DesignMemoNotes = {};
+  for (const id of MEMO_VARIANTS) {
+    const t = n[id];
+    if (typeof t === 'string' && t.trim() !== '') notes[id] = t;
+  }
+  return { notes, editSeq: typeof d.editSeq === 'number' && Number.isInteger(d.editSeq) && d.editSeq >= 0 ? d.editSeq : 0 };
+}
+
+/** お客様がメモを購読してよいか。版を読める間だけ（読めないときの購読は permission-denied になるので、そもそも張らない） */
+export const designMemoReadable = (summary: DesignSummary | null): boolean => designVersionToRead(summary) !== null;

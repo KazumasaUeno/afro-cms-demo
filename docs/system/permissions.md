@@ -164,6 +164,7 @@ superseded_by: null
 | `requestSitemapDraft` | admin・担当の開発者 | 同上＋要件定義書が承認済み | [FACT:code functions/src/ai/sitemapRequest.ts:113] |
 | `saveSitemapEdits`・`submitSitemap` | admin・担当の開発者 | 要件定義書が承認済み・AI 実行中でない・アーカイブ不可 | [FACT:code functions/src/sitemap/common.ts:98] |
 | `saveDesignAnswers`・`submitDesign`・`requestDesignCopy` | admin・担当の開発者 | アーカイブ不可 | [FACT:code functions/src/design/common.ts:129] |
+| `saveDesignMemo` | admin・担当の社内開発者（協力会社の開発者は読み取りだけ） | アーカイブ不可。デザインの状態は問わない。読み取り: お客様は依頼中・承認済みの間だけ `design/memo` を get 可（Rules）。`designMemoEvents` は誰も直接読めない | [FACT:code functions/src/design/memo.ts:1] [FACT:code firestore.rules:550] |
 | `transitionDesign`（取り下げ・やり直し） | admin・担当の開発者 | 同上 | [FACT:code functions/src/design/transition.ts:120] |
 | `transitionDesign`（承認） | その案件のお客様本人だけ | admin・開発者は不可 | [FACT:code functions/src/design/common.ts:137] |
 | `transitionDesign`（代理承認） | admin だけ（担当外も可） | 理由（note）必須 | [FACT:code functions/src/design/common.ts:148] |

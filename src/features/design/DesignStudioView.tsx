@@ -10,6 +10,7 @@ import type { DesignId, DesignVariant, ISODate } from '@/types';
 import { BuildSequence } from './BuildSequence';
 import { paletteOf, type Device } from './previews/shared';
 import { DESIGN_REQUIRED } from './designReq';
+import { DesignMemoPanel, type DesignMemoBinding } from './DesignMemoPanel';
 import { DEVICES, FloatingDeviceSwitch, PageTabs, ScreenToggle, screenLabelOf } from './DesignControls';
 
 /** 表示する端末の切替（営業プレゼンのプチ要件定義でも使う。0.32.0） */
@@ -87,6 +88,8 @@ export interface DesignStudioViewProps {
   onOpenRequirements: () => void;
   onOpenSitemap: () => void;
   frame: (p: StudioFrameProps) => ReactNode;
+  /** 案ごとのメモ（承認済み・採用待ちのどちらでも出す。無ければ出さない） */
+  memo?: DesignMemoBinding;
 }
 
 const DEFAULT_DESCRIPTION = 'ヒアリング・要件定義書・サイトマップ・デザイン要件定義をもとに、AI が 3 つのデザイン案（各 2 画面: トップと主要ページ）を作ります。先にページを選び、そのページで案を並べて比べます';
@@ -159,7 +162,7 @@ function VariantCard({ v, selected, adopted, locked, screen, onSelect, frame }: 
  */
 export function DesignStudioView({
   backTo, nav, ctx, variants, selected, approvedAt, sitemapOk, sitemapApproved, reqOk, missing, aiBadge = true, description = DEFAULT_DESCRIPTION,
-  requestAction, banner, pendingAction, approvedAction, build, onOpenRequirements, onOpenSitemap, frame,
+  requestAction, banner, pendingAction, approvedAction, build, onOpenRequirements, onOpenSitemap, frame, memo,
 }: DesignStudioViewProps) {
   const [focus, setFocus] = useState<DesignId>(selected ?? 'creative');
   const [device, setDevice] = useState<Device>('pc');
@@ -266,6 +269,8 @@ export function DesignStudioView({
               {ctx.brandNote && ` · ブランド色「${ctx.brandNote}」を各案に反映`}
               {ctx.mood && ` · イメージ「${ctx.mood}」`}
             </Typography>
+            {/* 案ごとのメモ（お客様のポータルにも出る）。承認済み（locked）でも隠さない */}
+            {memo && <DesignMemoPanel variant={current.id} variantName={current.name} memo={memo} />}
           </Box>
           <Stack direction="row" spacing={1} alignItems="center" useFlexGap sx={{ flexWrap: 'wrap' }}>
             {/* ページの選択は上のタブ（2026-11-17 会議）。ここは端末だけ */}

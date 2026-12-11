@@ -464,3 +464,92 @@ describe('段 1 の拒否の網羅（LIVE_DESIGN_IMPL_PLAN U1-2 r3）', () => {
     await assertSucceeds(createProjectBatch(dbAs(env, 'devA')));                 // design 無しの作成は通る（対照）
   });
 });
+
+// ================= デザインのスタッフメモ（design/memo。お客様が依頼中・承認済みの間だけ get できる。書き込みは全拒否） =================
+
+describe('design memo rules (design/memo)', () => {
+  const MEMO = `${P}/design/memo`;
+  const memoDoc = () => ({ schemaVersion: 1, notes: { minimal: 'ミニマルの見どころ', premium: 'プレミアムの注意点' }, editSeq: 2, updatedAt: T0 });
+  const putMemo = () => raw((db) => setDoc(doc(db, MEMO), memoDoc()));
+  const putMemoP2 = () => raw((db) => setDoc(doc(db, 'projects/p2/design/memo'), memoDoc()));
+  const canGet = (uid, path = MEMO) => getDoc(doc(dbAs(env, uid), path));
+  const STAFF = ['admin1', 'admin2', 'devA', 'devB'];                          // devB = 協力会社の担当（読み取りだけ許可）
+  const OUT = ['devC', 'devP2', 'devNoAff', 'devOff', 'adminOff', 'client2', 'clientOff'];
+
+  test('1 staff (admin/assigned incl. partner dev) can get memo in every status; list too', async () => {
+    for (const state of ['draft', 'requested', 'approved']) {
+      await designSeed(env, { state }); await putMemo();
+      for (const uid of STAFF) await assertSucceeds(canGet(uid));
+    }
+    for (const uid of STAFF) await assertSucceeds(getDocs(collection(dbAs(env, uid), `${P}/design`)));
+  });
+
+  test('2 client of project: get allowed at requested/approved only', async () => {
+    await designSeed(env, { state: 'requested' }); await putMemo();
+    await assertSucceeds(canGet('client1'));
+    await designSeed(env, { state: 'approved' }); await putMemo();
+    await assertSucceeds(canGet('client1'));
+  });
+
+  test('3 client denied on draft (never requested / withdrawn / reopened) and when design summary is absent', async () => {
+    await designSeed(env, { state: 'draft' }); await putMemo();
+    await assertFails(canGet('client1'));
+    // 取り下げ後（draft・rev 1・承認なし）
+    await designSeed(env, { state: 'draft', rev: 1 }); await putMemo();
+    await assertFails(canGet('client1'));
+    // やり直し後（前回承認 r1 を持つ draft）でも見えない（approvedRevision は見ない）
+    await designSeed(env, { state: 'approved' }); await putMemo();
+    await raw((db) => updateDoc(doc(db, P), { 'design.status': 'draft' }));
+    await assertFails(canGet('client1'));
+    // 要約なし（式のエラー＝拒否）。スタッフは読める
+    await designSeed(env, { state: 'none' }); await putMemo();
+    await assertFails(canGet('client1'));
+    await assertSucceeds(canGet('devA'));
+  });
+
+  test('4 missing doc: allowed at requested for client and staff (not-found is not a denial)', async () => {
+    await designSeed(env, { state: 'requested' });
+    await raw((db) => deleteDoc(doc(db, MEMO)));
+    await assertSucceeds(canGet('client1'));
+    await assertSucceeds(canGet('devA'));
+    await designSeed(env, { state: 'draft' });
+    await raw((db) => deleteDoc(doc(db, MEMO)));
+    await assertFails(canGet('client1'));
+  });
+
+  test('5 other project / outsiders denied (client of p2, unassigned dev, disabled, unauthenticated, unverified)', async () => {
+    await designSeed(env, { state: 'requested' }); await putMemo(); await putMemoP2();
+    for (const uid of OUT) await assertFails(canGet(uid));
+    await assertFails(getDoc(doc(env.unauthenticatedContext().firestore(), MEMO)));
+    await assertFails(getDoc(doc(dbAs(env, 'client1', { email_verified: false }), MEMO)));
+    await assertFails(getDoc(doc(dbAs(env, 'devA', { email_verified: false }), MEMO)));
+    // client1 は p2 のメモを読めない・devA も p2 は読めない
+    await assertFails(canGet('client1', 'projects/p2/design/memo'));
+    await assertFails(canGet('devA', 'projects/p2/design/memo'));
+    await assertSucceeds(canGet('devC', 'projects/p2/design/memo'));
+  });
+
+  test('6 client cannot list design/ ; other design docs stay staff-only (requirements/internal denied to client)', async () => {
+    await designSeed(env, { state: 'requested' }); await putMemo();
+    await assertFails(getDocs(collection(dbAs(env, 'client1'), `${P}/design`)));
+    await assertFails(canGet('client1', REQ));
+    await assertFails(canGet('client1', INT));
+    await assertFails(canGet('client1', `${P}/design/other`));
+    await assertFails(canGet('devA', `${P}/design/other`));
+  });
+
+  test('7 all clients incl. admin: create/update/delete memo and memo-event log denied', async () => {
+    await designSeed(env, { state: 'requested' }); await putMemo();
+    const EV = `${P}/designMemoEvents/e1`;
+    for (const uid of [...ALL, 'admin2', 'devC', 'client2']) {
+      const db = dbAs(env, uid);
+      await assertFails(setDoc(doc(db, MEMO), memoDoc()));
+      await assertFails(updateDoc(doc(db, MEMO), { 'notes.minimal': '書き換え', editSeq: 3 }));
+      await assertFails(deleteDoc(doc(db, MEMO)));
+      await assertFails(setDoc(doc(db, EV), { kind: 'design-memo-saved', variant: 'minimal', editSeq: 1 }));
+      await assertFails(getDoc(doc(db, EV)));                                   // 記録は社内でもクライアントからは読まない（match 無し）
+    }
+    await designSeed(env, { state: 'none' });
+    for (const uid of [...ALL, 'admin2']) await assertFails(setDoc(doc(dbAs(env, uid), MEMO), memoDoc()));
+  });
+});

@@ -21,8 +21,8 @@ import type { DesignContext } from '@/shared/ai/designRules';
 import { clientScheduleView, type ScheduleCurrent } from '../schedule';
 import { clientApprovalShown, clientScheduleState, isPermissionDenied } from '../portalSchedule';
 import { toProject, type ProjectDoc } from '../model';
-import { useLiveDesign, useLiveDesignActions, useLiveProjects, useLiveSchedule, useLiveScheduleActions, useLiveSitemap, useLiveSitemapActions } from '../repositories';
-import { clientDesignView, DesignConflictError, liveDesignProjectState, type DesignShown } from '../design';
+import { useLiveDesign, useLiveDesignActions, useLiveDesignMemo, useLiveProjects, useLiveSchedule, useLiveScheduleActions, useLiveSitemap, useLiveSitemapActions } from '../repositories';
+import { clientDesignView, designMemoReadable, DesignConflictError, liveDesignProjectState, type DesignShown } from '../design';
 import { clientDesignSelected, clientDesignShown, clientDesignStep, clientDesignVariants, designApproveCheck, designGateSitemap, designVersionText } from '../portalDesign';
 import { clientSitemapView, type SitemapShown } from '../sitemap';
 import { clientSitemapShown, clientSitemapState, clientSitemapStep, LIVE_SITEMAP_CONFIRM_BODY, sitemapApproveBlock, sitemapGateSchedule } from '../portalSitemap';
@@ -289,6 +289,8 @@ function DesignApproval({ doc, req }: { doc: ProjectDoc; req: RequirementSession
   const { hash } = useLocation();
   const dz = useLiveDesign(pid);
   const actions = useLiveDesignActions(pid);
+  // メモは別の購読。版を読める間だけ張り、読めなくても（permission-denied）メモなしとして扱う（デザインの表示は消さない）
+  const memoQ = useLiveDesignMemo(pid, { enabled: designMemoReadable(dz.summary) });
   const reducedMotion = useReducedMotion();
   const previewBase = useHref('/design-preview');
   const denied = isPermissionDenied(dz.error);
@@ -398,6 +400,7 @@ function DesignApproval({ doc, req }: { doc: ProjectDoc; req: RequirementSession
         }}
         fullscreen={full ? { label: full.meta.label, name: full.meta.name } : { label: '', name: '' }}
         previewHref={`${previewBase}?${new URLSearchParams({ project: pid, design: full?.id ?? 'minimal', screen: String(screen) })}`}
+        {...(cv.kind === 'shown' && !memoQ.denied && !memoQ.error ? { memos: memoQ.memo.notes } : {})}
         notice={notice}
         action={(
           <Button

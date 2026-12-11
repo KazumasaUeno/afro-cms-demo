@@ -7,6 +7,7 @@ import { getFirestore } from 'firebase-admin/firestore';
 import { onCall } from 'firebase-functions/https';
 import { functionsLogger } from '../ai/log';
 import { handleSaveDesignAnswers } from './save';
+import { handleSaveDesignMemo } from './memo';
 import { handleSubmitDesign } from './submit';
 import { handleTransitionDesign } from './transition';
 
@@ -16,5 +17,6 @@ export function makeDesignFunctions(opts: { enforceAppCheck: boolean; cors: bool
   const saveDesignAnswers = onCall(callableOpts, (req) => handleSaveDesignAnswers(req, deps()));
   const submitDesign = onCall(callableOpts, (req) => handleSubmitDesign(req, deps()));
   const transitionDesign = onCall(callableOpts, (req) => handleTransitionDesign(req, deps()));
-  return { saveDesignAnswers, submitDesign, transitionDesign };
+  const saveDesignMemo = onCall(callableOpts, (req) => handleSaveDesignMemo(req, deps()));
+  return { saveDesignAnswers, saveDesignMemo, submitDesign, transitionDesign };
 }

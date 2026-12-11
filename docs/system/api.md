@@ -97,6 +97,7 @@ superseded_by: null
 | API-08 | `requestSitemapDraft` | callable | FEAT-007 | admin、または担当の developer（フラグの内側） | なし | [FACT:code functions/src/ai/sitemapRequest.ts:113] |
 | API-09 | `generateSitemapDraftTask` | task | FEAT-007 | Cloud Tasks だけ | `ANTHROPIC_API_KEY` | [FACT:code functions/src/ai/index.ts:128] |
 | API-10 | `saveDesignAnswers` | callable | FEAT-008 | admin、または担当の developer | なし | [FACT:code functions/src/design/save.ts:71] [FACT:code functions/src/design/common.ts:132] |
+| API-10b | `saveDesignMemo` | callable | FEAT-008 | admin、または担当の社内 developer（協力会社・お客様は不可） | なし | [FACT:code functions/src/design/memo.ts:1] [FACT:code functions/src/design/index.ts:17] |
 | API-11 | `submitDesign` | callable | FEAT-008 | admin、または担当の developer | なし | [FACT:code functions/src/design/submit.ts:66] |
 | API-12 | `transitionDesign` | callable | FEAT-008・FEAT-010 | 操作で異なる（下記） | なし | [FACT:code functions/src/design/transition.ts:6] [FACT:code functions/src/design/transition.ts:120] |
 | API-13 | `requestDesignCopy` | callable | FEAT-008 | admin、または担当の developer（フラグの内側） | なし | [FACT:code functions/src/ai/designRequest.ts:173] |
@@ -205,6 +206,14 @@ superseded_by: null
 
 - 入力: `{ projectId, baseEditSeq, answers }`（余分なキーは拒否）[FACT:code functions/src/design/save.ts:26]
 - 書く場所: `projects/{pid}/design/requirements` [FACT:code functions/src/design/save.ts:81] [FACT:code functions/src/design/common.ts:34]
+- 出力: `{ editSeq }`
+
+### API-10b `saveDesignMemo`（FEAT-008。スタッフが案ごとに書くメモ。お客様も読める）
+
+- 入力: `{ projectId, baseEditSeq, variant: 'minimal'｜'creative'｜'premium', text }`（余分なキーは拒否）。text はサーバーで trim。空＝その案のキーを消す。2000 文字（コードポイント）超は `invalid-argument {field:'text', code:'too-long'}`。制御文字（`\n` `\t` 以外）・双方向制御・ゼロ幅（U+200B-200F・U+202A-202E・U+2060-2069・U+FEFF）は `{field:'text', code:'invalid'}`
+- 状態: デザインの状態は問わない（依頼中・承認済みでも書ける）。archived は不可。`baseEditSeq` が文書の editSeq（文書なし＝0）と違えば `aborted: conflict`（何も書かない）
+- 書く場所: `projects/{pid}/design/memo` = `{schemaVersion:1, notes:{minimal?,creative?,premium?}, editSeq, updatedAt}`（uid・名前を入れない＝お客様が読める）と、同じ TX で追記専用の記録 `projects/{pid}/designMemoEvents/e{editSeq}`（kind `design-memo-saved`・variant・editSeq・status・revision・byUid・byName・at。**本文は入れない**。Rules に match が無く、クライアントは読み書きとも不可）
+- AI へは送らない。ログ・エラー details は種別だけ（本文を出さない）
 - 出力: `{ editSeq }`
 
 ### API-11 `submitDesign`（FEAT-008）

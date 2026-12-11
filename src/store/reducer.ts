@@ -34,6 +34,7 @@ import type { ApprovalKey, Asset, PageVersionKind } from '@/types';
 import { validateSchedule, validateWbs, WBS_ITEMS, type ScheduleDraft } from '@/data/schedule';
 import { canRequestApproval, stageApprovals } from '@/features/portal/portalSteps';
 import { designReady } from '@/features/design/designReq';
+import { applyMemo } from '@/features/design/designMemo';
 import { LOG_ACTIONS } from './projectWork';
 import { reanchor } from './seedAnchor';
 
@@ -75,6 +76,7 @@ export type Action =
   | { type: 'approveBuild'; by?: Side }
   | { type: 'approveRelease'; by?: Side }
   | { type: 'selectDesign'; id: DesignId }
+  | { type: 'setDesignMemo'; id: DesignId; text: string }
   /** デザイン要件定義の回答（0.28.0）。デザインの採用・承認の後は変えない */
   | { type: 'setDesignAnswer'; questionId: string; value: AnswerValue }
   | { type: 'approveDesign'; by?: Side }
@@ -478,6 +480,12 @@ function baseReducer(state: DemoState, action: Action): DemoState {
 
     case 'selectDesign':
       return { ...state, design: { ...state.design, selected: action.id } };
+
+    // 案ごとのメモ（承認の後も書ける。2026-12-11 ユーザー判断）。空なら消す
+    case 'setDesignMemo': {
+      const memos = applyMemo(state.design.memos, action.id, action.text);
+      return memos === state.design.memos ? state : { ...state, design: { ...state.design, memos } };
+    }
 
     case 'setDesignAnswer': {
       // 採用・承認の後は変えない（承認した案の前提が変わるため。ヒアリングの承認後と同じ方針）。収録していない質問は受け付けない

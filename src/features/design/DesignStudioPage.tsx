@@ -75,6 +75,8 @@ export default function DesignStudioPage() {
       }}
       onOpenRequirements={() => navigate(designReqRoute)}
       onOpenSitemap={() => navigate(sitemapRoute)}
+      // メモは承認の後も書ける（保存は即時。demo は通信しない）
+      memo={{ notes: design.memos ?? {}, canEdit: true, onSave: async (id, text) => { dispatch({ type: 'setDesignMemo', id, text }); } }}
       frame={(p) => <DeviceFrame {...p} />}
     />
   );
