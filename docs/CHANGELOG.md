@@ -1296,3 +1296,4 @@
 - 修正: 両ルーターの全ルートを errorElement（`RouteErrorPage`）を持つ親でくるんだ。読み込み失敗は 1 タブ 30 秒に 1 回だけ自動で再読み込み（sessionStorage。使えなければボタンだけ）。ほかのエラーは日本語の案内＋再読み込み／最初の画面へ。下の 1 行はエラーの種類だけ（本文は出さない）
 - 検証: typecheck 0。routeError.test 4/4。test:unit 1124/1151（失敗 27 件は修正前の main と同じ）。ブラウザ（demo ビルド・読み込み後に画面のファイルを消して /present へ移動。`prototypes/route-error-repro/chunk.cjs`）: 自動の再読み込み 1 回 → まだ無いので日本語の画面・ループしない。code-review Approve（Minor 2 件対応: 本文を出さない・見出しへフォーカス）
 - 未確認: live の版での自動の再読み込み（同じ部品・同じしくみ）
+- 本番（2026-12-11。ユーザーの GO）: Hosting のみ（index-DZgC1vDG.js → index-CduKUi_3.js・build-meta internal/off/off）。本番の配信に RouteErrorPage が入っていることを確認
