@@ -8,7 +8,7 @@ import { useRepositories } from '@/repositories';
 import { devUserToPerson } from '@/data/people';
 import { ProjectDetailView, ProjectNotFound } from '@/features/projects/ProjectDetailView';
 import { ClientStatusPanel } from '@/features/projects/ClientStatusPanel';
-import { devNextWork, useProjectRoutes } from '@/features/projects/projectRoutes';
+import { devNextWork, useProjectRoutes, withoutDemoOnlyLinks } from '@/features/projects/projectRoutes';
 import { SitePreviewPendingButton } from '@/features/quality/SitePreviewButton';
 import { useAccountPeople, useLiveDesignRequirements, useLiveProjects, useLiveSchedule, useLiveSitemap } from '../repositories';
 import { liveScheduleState } from '../schedule';
@@ -56,7 +56,8 @@ export default function LiveProjectDetailPage() {
 }
 
 function Detail({ p, list }: { p: Project; list: Project[] }) {
-  const routes = useProjectRoutes();
+  // demo だけの画面（AI SEO）へのボタンは live に出さない
+  const routes = withoutDemoOnlyLinks(useProjectRoutes());
   const navigate = useNavigate();
   const { projects, requirements, approvals } = useRepositories();
   const { data: req, loading: reqLoading, error: reqError } = requirements.useCurrent(p.id);

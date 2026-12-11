@@ -80,7 +80,8 @@ function devRoutes(h: HearingRoutes): ProjectRoutes {
       release: [{ label: 'リリース画面', to: '/dev/release' }],
       // ページとお知らせは別の画面（2026-11-18 ユーザー指示）。フォームは外した（同日「フォームは不要」）
       operation: [{ label: 'ページを編集', to: cms }, { label: 'お知らせを編集', to: news }],
-      improvement: [{ label: 'インサイト・改善提案', to: insights }],
+      // AI SEO（2026-12-11 ユーザー指示「AI SEO はプロジェクト内の 8 番に」。見た目だけのモック）
+      improvement: [{ label: 'インサイト・改善提案', to: insights }, { label: 'AI SEO', to: '/dev/seo' }],
     },
     requirements: h.doc,
     sitemap,
@@ -102,6 +103,16 @@ function devRoutes(h: HearingRoutes): ProjectRoutes {
  * 行き先をいまのエリアの中に保つ（開発者だけのログインで管理者画面の URL へ飛ぶと /login へ戻される）。hearingRoutes.ts と同じ方式。
  * 表示の出し分けだけで、セキュリティ境界ではない（担当案件の制限は DevProjectGate、実体はルール）。
  */
+/** demo だけにある画面（AI SEO。2026-12-11 見た目だけのモック）。live のプロジェクト詳細では段階のボタンから外す（live にこの URL は無い） */
+export const DEMO_ONLY_STAGE_PATHS = ['/seo', '/dev/seo'];
+
+export function withoutDemoOnlyLinks(r: ProjectRoutes): ProjectRoutes {
+  const stageLinks = Object.fromEntries(
+    Object.entries(r.stageLinks).map(([k, links]) => [k, links.filter((l) => !DEMO_ONLY_STAGE_PATHS.includes(l.to))]),
+  ) as ProjectRoutes['stageLinks'];
+  return { ...r, stageLinks };
+}
+
 export function useProjectRoutes(): ProjectRoutes {
   const { pathname } = useLocation();
   const hearing = useHearingRoutes();

@@ -44,13 +44,13 @@ const ENGINE_STATE = {
   none: { label: '引用なし', tone: 'danger' as const },
 };
 
-function proposalsOf(siteName: string): Proposal[] {
+function proposalsOf(siteName: string, industry: string): Proposal[] {
   return [
     {
       id: 'top-title', page: 'トップ', path: '/', severity: 'high', kind: 'タイトル・説明文',
       issue: 'タイトルに地域名と業種が無く、AI が「何のサイトか」を要約しにくい',
       before: `<title>${siteName}</title>`,
-      after: `<title>${siteName}｜地域の素材にこだわる自家焙煎カフェ</title>\n<meta name="description" content="${siteName}の公式サイト。営業時間・アクセス・メニュー・ご予約はこちら。">`,
+      after: `<title>${siteName}｜${industry}の公式サイト</title>\n<meta name="description" content="${siteName}（${industry}）の公式サイト。サービス内容・アクセス・お問い合わせはこちら。">`,
     },
     {
       id: 'access-schema', page: 'アクセス', path: '/access', severity: 'high', kind: '構造化データ',
@@ -66,9 +66,9 @@ function proposalsOf(siteName: string): Proposal[] {
     },
     {
       id: 'menu-alt', page: 'メニュー', path: '/menu', severity: 'mid', kind: '画像の代替テキスト',
-      issue: '商品写真 14 枚に代替テキストが無い',
+      issue: '写真 14 枚に代替テキストが無い',
       before: '<img src="menu-01.jpg">',
-      after: '<img src="menu-01.jpg" alt="季節のフルーツタルトとハンドドリップコーヒー">',
+      after: `<img src="menu-01.jpg" alt="${siteName}の様子（AI が写真から作成）">`,
     },
     {
       id: 'news-date', page: 'お知らせ', path: '/news', severity: 'low', kind: '更新日の明記',
@@ -79,7 +79,7 @@ function proposalsOf(siteName: string): Proposal[] {
   ];
 }
 
-const LLMS_TXT = (siteName: string) => `# ${siteName}\n\n> 地域の素材にこだわる自家焙煎カフェの公式サイトです。\n\n## 主なページ\n- [メニュー](/menu): 季節のメニューと価格\n- [アクセス](/access): 所在地・営業時間・駐車場\n- [よくある質問](/faq): 予約・テイクアウト・支払い方法\n- [お知らせ](/news): 新メニュー・臨時休業のお知らせ`;
+const LLMS_TXT = (siteName: string, industry: string) => `# ${siteName}\n\n> ${industry}の公式サイトです。\n\n## 主なページ\n- [メニュー](/menu): サービス・メニューと価格\n- [アクセス](/access): 所在地・営業時間・駐車場\n- [よくある質問](/faq): 予約・料金・支払い方法\n- [お知らせ](/news): 新着情報・休業日のお知らせ`;
 
 function Kpi({ label, value, sub }: { label: string; value: string; sub: string }) {
   return (
@@ -108,7 +108,7 @@ export default function AiSeoPage() {
   const { state } = useDemo();
   const project = currentProject(state);
   const toast = useToast();
-  const proposals = proposalsOf(project.siteName);
+  const proposals = proposalsOf(project.siteName, project.industry);
   const [open, setOpen] = useState<string | null>(proposals[0].id);
   const [applied, setApplied] = useState<Set<string>>(new Set());
   const [running, setRunning] = useState(false);
@@ -127,7 +127,7 @@ export default function AiSeoPage() {
   return (
     <Box>
       <PageHeader
-        eyebrow="AI SEO対策" icon={<SearchCheck size={15} />}
+        eyebrow="⑧ 改善" icon={<SearchCheck size={15} />}
         title="AI SEO"
         description={`${project.siteName} が Google 検索と AI 検索（ChatGPT・Gemini・Perplexity など）で見つかり、引用されるように、AI が診断して直し方を提案します。`}
         actions={<>
@@ -157,7 +157,7 @@ export default function AiSeoPage() {
 
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1fr 1fr' }, gap: 3, mb: 3 }}>
         <Surface>
-          <SectionTitle title="AI 検索での見え方" icon={<Bot size={16} />} sub="「地域名＋カフェ おすすめ」などの質問で確認" />
+          <SectionTitle title="AI 検索での見え方" icon={<Bot size={16} />} sub={`「地域名＋${project.industry} おすすめ」などの質問で確認`} />
           <Stack spacing={1.5} sx={{ mt: 2 }}>
             {ENGINES.map((e) => (
               <Stack key={e.name} direction="row" spacing={1.5} alignItems="center" justifyContent="space-between">
@@ -179,7 +179,7 @@ export default function AiSeoPage() {
             {llmsOpen ? '閉じる' : 'AI で llms.txt を作る'}
           </Button>
           <Collapse in={llmsOpen}>
-            <Box sx={{ mt: 2 }}><CodeBox label="llms.txt（案）" text={LLMS_TXT(project.siteName)} tone="after" /></Box>
+            <Box sx={{ mt: 2 }}><CodeBox label="llms.txt（案）" text={LLMS_TXT(project.siteName, project.industry)} tone="after" /></Box>
           </Collapse>
         </Surface>
       </Box>
