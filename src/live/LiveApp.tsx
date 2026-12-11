@@ -1,5 +1,6 @@
 import { lazy, Suspense, type ReactNode } from 'react';
 import { createBrowserRouter, Navigate, RouterProvider } from 'react-router-dom';
+import { RouteErrorPage } from '@/components/layout/RouteErrorPage';
 import { RouteLoader } from '@/components/layout/RouteLoader';
 import { ROLE_HOME, useLiveSession, type LiveRole } from './session';
 import { LiveShell } from './LiveShell';
@@ -57,7 +58,10 @@ const everyone: LiveRole[] = ['admin', 'developer', 'client'];
  * live のルーティング（BACKEND_FIREBASE §14: 範囲内の画面だけ。サイトマップは /site・/dev/sitemap（LIVE_SITEMAP_IMPL_PLAN）。デザインは /ai-studio/design(/requirements)・/dev/design(/requirements)（LIVE_DESIGN_IMPL_PLAN U3b）・/design-preview（INT）。営業プレゼンは /present（admin。demo と同じ見本。2026-12-01）。品質・CMS・分析・設定等は出さない）。
  * ヒアリングは管理者（/ai-studio。2026-11-26 から開発者と同じ操作）と開発者（/dev/hearing）。要件定義（AI 下書き）は /ai-studio/requirements・/dev/requirements（0.49.1）
  */
-const router = createBrowserRouter([
+const router = createBrowserRouter([{
+  // 画面のエラーは英語の標準画面でなく RouteErrorPage へ（更新後の読み込み失敗は 1 回だけ自動で再読み込み。2026-12-11）
+  errorElement: <RouteErrorPage />,
+  children: [
   { path: '/login', element: <LiveLoginPage /> },
   { path: '/dev/login', element: <LiveLoginPage /> },
   { path: '/portal/login', element: <LiveLoginPage /> },
@@ -127,7 +131,7 @@ const router = createBrowserRouter([
       { path: '*', element: <RoleHome /> },
     ],
   },
-], {
+]}], {
   basename: import.meta.env.BASE_URL.replace(/\/$/, '') || '/',
 });
 

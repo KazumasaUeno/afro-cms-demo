@@ -1288,3 +1288,11 @@
 - 検証: 再現（Chromium＋html2canvas-pro 2.6.3、sandbox allow-same-origin の iframe。`prototypes/present-pdf-motion-repro/repro.cjs`）修正前 faded/faded/faded/faded → 修正後 visible×4。typecheck 0。presentPdf.test 27/27（追加 1 件）。test:unit 1120/1147（失敗 27 件は修正前の main でも同じ 27 件＝この作業ツリーに functions のビルドが無いため）。code-review Approve（Minor: 実データでの再出力・Stitch の inline `!important` の動き・JS で出す前提の要素は未確認）
 - 未確認: 実データ（12-10 の 3 案）での PDF の再出力、iPad（スクリーンショットへ戻る経路）
 - 本番（2026-12-11。ユーザーの GO）: Hosting のみ（index-C0oINF6y.js → index-DZgC1vDG.js・presentPdfRender-V-9EodOa.js・build-meta internal/off/off）。本番の配信で PDF 用の style を含むことを確認。実データでの PDF 再出力は未確認
+
+## 「Unexpected Application Error!」を日本語の画面に・更新後は自動で読み直す（fix/route-error-screen。2026-12-11）
+
+- 症状: たまに英語の「Unexpected Application Error!」（React Router の標準画面）が出る
+- 原因: demo・live とも errorElement が無い。主な発生: 本番を更新すると古い版の画面のファイル（assets/*.js）が無くなり、更新前から開いていたタブで未表示の画面へ移ると読み込みに失敗（Hosting は知らないパスを index.html で返す。12-11 旧 index-C0oINF6y.js が 200 text/html を確認）
+- 修正: 両ルーターの全ルートを errorElement（`RouteErrorPage`）を持つ親でくるんだ。読み込み失敗は 1 タブ 30 秒に 1 回だけ自動で再読み込み（sessionStorage。使えなければボタンだけ）。ほかのエラーは日本語の案内＋再読み込み／最初の画面へ。下の 1 行はエラーの種類だけ（本文は出さない）
+- 検証: typecheck 0。routeError.test 4/4。test:unit 1124/1151（失敗 27 件は修正前の main と同じ）。ブラウザ（demo ビルド・読み込み後に画面のファイルを消して /present へ移動。`prototypes/route-error-repro/chunk.cjs`）: 自動の再読み込み 1 回 → まだ無いので日本語の画面・ループしない。code-review Approve（Minor 2 件対応: 本文を出さない・見出しへフォーカス）
+- 未確認: live の版での自動の再読み込み（同じ部品・同じしくみ）

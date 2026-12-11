@@ -1,5 +1,6 @@
 import { lazy, Suspense } from 'react';
 import { createBrowserRouter, Navigate, RouterProvider, useLocation } from 'react-router-dom';
+import { RouteErrorPage } from '@/components/layout/RouteErrorPage';
 import { AppShell } from '@/components/layout/AppShell';
 import { RouteLoader } from '@/components/layout/RouteLoader';
 import { AreaGuard } from '@/components/layout/AreaGuard';
@@ -52,7 +53,10 @@ function LegacyCmsRedirect() {
   return <Navigate to={`/portal/pages${search}`} replace />;
 }
 
-const router = createBrowserRouter([
+const router = createBrowserRouter([{
+  // 画面のエラーは英語の標準画面でなく RouteErrorPage へ（更新後の読み込み失敗は 1 回だけ自動で再読み込み。2026-12-11）
+  errorElement: <RouteErrorPage />,
+  children: [
   // エリアごとのログイン画面（AppShell の外。デモのため実際の認証は行わない）
   { path: '/login', element: <LoginPage area="admin" /> },
   { path: '/dev/login', element: <LoginPage area="dev" /> },
@@ -169,7 +173,7 @@ const router = createBrowserRouter([
       </Suspense>
     ),
   },
-], {
+]}], {
   // GitHub Pages ではサブパス（/afro-cms-demo/）配下で配信する。ローカルは '/'
   basename: import.meta.env.BASE_URL.replace(/\/$/, '') || '/',
 });
