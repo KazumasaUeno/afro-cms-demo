@@ -41,6 +41,12 @@ export interface LedgerBook {
   stitchCeilingPath(monthKey: string): string;
   /** ログ名の接頭辞（`{logPrefix}.refused` 等） */
   logPrefix: string;
+  /** U7（スタジオだけ）: usagePaths の各文書にも stitchUnits の内訳を足す（天井の文書とは別）。省略は足さない */
+  stitchShare?: boolean;
+  /** U7: 天井の 50 / 80 / 100% をまたいだときの warn（ログ名と source）。省略は出さない */
+  ceilingAlert?: { event: string; source: string };
+  /** U7: 日ごとの円の集計（usagePaths[0] の jpyByDay.{key}。予約額で数える上限側の値）と、その日の合計が threshold を超えたときの ERROR */
+  dayJpy?: { keyOf(nowMs: number): string; threshold: number; event: string };
 }
 
 /** ライブ提案の帳簿（今のパス・上限・ログ名そのまま。usage と天井は同じ presentUsage/{m}） */
@@ -154,13 +160,19 @@ interface OpenReservation {
   monthKey: string;
   worstJpy: number;
   stitchUnits: number;
+  dayKey?: string;
 }
 
 /** 月の使用量の書き込み: 円は usagePaths の全部へ、Stitch の単位は天井の文書へ（天井が usagePaths にあれば同じ書き込みにまとめる＝present は 1 回） */
-function writeUsage(tx: Transaction, db: Firestore, book: LedgerBook, monthKey: string, jpy: Record<string, unknown>, stitchDelta: number): void {
+function writeUsage(tx: Transaction, db: Firestore, book: LedgerBook, monthKey: string, jpy: Record<string, unknown>, stitchDelta: number, day?: { key: string; jpy: number }): void {
   const paths = book.usagePaths(monthKey);
   const ceiling = book.stitchCeilingPath(monthKey);
-  for (const p of paths) tx.set(db.doc(p), p === ceiling ? { ...jpy, stitchUnits: FieldValue.increment(stitchDelta) } : jpy, { merge: true });
+  paths.forEach((p, i) => {
+    const extra: Record<string, unknown> = {};
+    if (p === ceiling || book.stitchShare) extra.stitchUnits = FieldValue.increment(stitchDelta);
+    if (i === 0 && day && day.jpy !== 0) extra.jpyByDay = { [day.key]: FieldValue.increment(day.jpy) };
+    tx.set(db.doc(p), { ...jpy, ...extra }, { merge: true });
+  });
   if (!paths.includes(ceiling)) tx.set(db.doc(ceiling), { stitchUnits: FieldValue.increment(stitchDelta) }, { merge: true });
 }
 
@@ -168,12 +180,16 @@ function writeUsage(tx: Transaction, db: Firestore, book: LedgerBook, monthKey: 
 function writeCharge(tx: Transaction, db: Firestore, book: LedgerBook, runRef: DocumentReference, runExists: boolean, r: OpenReservation, state: 'settled' | 'charged', actualJpy: number): void {
   tx.update(r.ref, { state, actualJpy });
   if (runExists) tx.update(runRef, { reservedJpy: FieldValue.increment(-r.worstJpy), spentJpy: FieldValue.increment(actualJpy) });
-  for (const p of book.usagePaths(r.monthKey)) tx.set(db.doc(p), { reservedJpy: FieldValue.increment(-r.worstJpy), spentJpy: FieldValue.increment(actualJpy) }, { merge: true });
+  book.usagePaths(r.monthKey).forEach((p, i) => {
+    const day = i === 0 && r.dayKey && actualJpy !== r.worstJpy ? { jpyByDay: { [r.dayKey]: FieldValue.increment(actualJpy - r.worstJpy) } } : {};
+    tx.set(db.doc(p), { reservedJpy: FieldValue.increment(-r.worstJpy), spentJpy: FieldValue.increment(actualJpy), ...day }, { merge: true });
+  });
 }
 
 function openOf(ref: DocumentReference, data: Partial<PresentReservationDoc> | undefined): OpenReservation | null {
   if (!data || !isState(data.state) || data.state !== 'open' || typeof data.monthKey !== 'string') return null;
-  return { ref, monthKey: data.monthKey, worstJpy: num(data.worstJpy), stitchUnits: num(data.stitchUnits) };
+  const dayKey = (data as { dayKey?: unknown }).dayKey;
+  return { ref, monthKey: data.monthKey, worstJpy: num(data.worstJpy), stitchUnits: num(data.stitchUnits), ...(typeof dayKey === 'string' ? { dayKey } : {}) };
 }
 
 /** taskKey（`present:{runId}:v{i}:{attempt}` 等）の予約だけを選ぶための callKey の接頭辞（presentCallKey と同じ ':'→'_'） */
@@ -230,7 +246,7 @@ export function createFirestoreLedger(db: Firestore, options: FirestoreLedgerOpt
         // 送信前の失敗: 予約を戻す（Stitch 単位も戻す。呼んでいないため）
         tx.delete(resRef);
         if (runSnap.exists) tx.update(runRef, { reservedJpy: FieldValue.increment(-r.worstJpy) });
-        writeUsage(tx, db, book, r.monthKey, { reservedJpy: FieldValue.increment(-r.worstJpy) }, -r.stitchUnits);
+        writeUsage(tx, db, book, r.monthKey, { reservedJpy: FieldValue.increment(-r.worstJpy) }, -r.stitchUnits, r.dayKey ? { key: r.dayKey, jpy: -r.worstJpy } : undefined);
       } else {
         writeCharge(tx, db, book, runRef, runSnap.exists, r, op === 'settle' ? 'settled' : 'charged', a);
       }
@@ -255,7 +271,7 @@ export function createFirestoreLedger(db: Firestore, options: FirestoreLedgerOpt
       const ceilingPath = book.stitchCeilingPath(monthKey);
       // 天井が月の円の文書と同じなら読みは 1 回（present）。別なら別に読む
       const ceilingRef = ceilingPath === usagePaths[0] ? usageRef : db.doc(ceilingPath);
-      const result = await db.runTransaction(async (tx): Promise<ReserveResult & { state?: string }> => {
+      const result = await db.runTransaction(async (tx): Promise<ReserveResult & { state?: string; before?: number; dayBefore?: number }> => {
         const [runSnap, resSnap, usageSnap, ceilingRead] = await Promise.all([tx.get(runRef), tx.get(resRef), tx.get(usageRef), ceilingRef === usageRef ? null : tx.get(ceilingRef)]);
         if (!runSnap.exists) return { ok: false, code: 'not-found' };
         const run = runSnap.data() as Record<string, unknown>;
@@ -271,7 +287,10 @@ export function createFirestoreLedger(db: Firestore, options: FirestoreLedgerOpt
         if (book.caps.monthJpy !== null && num(usage.spentJpy) + num(usage.reservedJpy) + req.worstJpy > book.caps.monthJpy) return { ok: false, code: 'cap-month' };
         if (num(ceiling.stitchUnits) + req.stitchUnits > book.caps.stitchMonthUnits) return { ok: false, code: 'cap-stitch-month' };
         // 契約の PresentReservationDoc.expireAt は画面の読み取り形（epoch ミリ秒）。保存の正は Timestamp（TTL ポリシーが読む型）
-        const doc: Omit<PresentReservationDoc, 'expireAt'> & { expireAt?: Timestamp } = {
+        const dayKey = book.dayJpy?.keyOf(req.nowMs);
+        const dayBefore = dayKey ? num(((usage.jpyByDay ?? {}) as Record<string, unknown>)[dayKey]) : 0;
+        const doc: Omit<PresentReservationDoc, 'expireAt'> & { expireAt?: Timestamp; dayKey?: string } = {
+          ...(dayKey ? { dayKey } : {}),
           by: String(run.by ?? ''),
           // TTL は run と同じ（run の Timestamp をそのまま写す）。run に expireAt が無い帳簿（スタジオ。時間で消さない）は書かない（undefined は Firestore が拒否する）
           ...(run.expireAt === undefined ? {} : { expireAt: run.expireAt as Timestamp }),
@@ -283,13 +302,26 @@ export function createFirestoreLedger(db: Firestore, options: FirestoreLedgerOpt
         };
         tx.create(resRef, doc);
         tx.update(runRef, { reservedJpy: FieldValue.increment(req.worstJpy) });
-        writeUsage(tx, db, book, monthKey, { reservedJpy: FieldValue.increment(req.worstJpy) }, req.stitchUnits);
-        return { ok: true, reused: false };
+        writeUsage(tx, db, book, monthKey, { reservedJpy: FieldValue.increment(req.worstJpy) }, req.stitchUnits, dayKey ? { key: dayKey, jpy: req.worstJpy } : undefined);
+        return { ok: true, reused: false, before: num(ceiling.stitchUnits), dayBefore };
       }, TX_OPTIONS);
       const fields = { runId: req.runId, callKey: req.callKey, monthKey, worstJpy: req.worstJpy, stitchUnits: req.stitchUnits };
       if (!result.ok) log.warn(`${book.logPrefix}.refused`, { ...fields, code: result.code, ...(result.state ? { state: result.state } : {}) });
       else if (result.reused) log.warn(`${book.logPrefix}.reused`, { ...fields, state: result.state });
-      else log.info(`${book.logPrefix}.reserved`, fields);
+      else {
+        log.info(`${book.logPrefix}.reserved`, fields);
+        // U7: 天井の 50 / 80 / 100% をまたいだ（ログは確定後に 1 回。コードと数だけ）／ 1 日の円が threshold を超えた（ERROR。止めない）
+        if (book.ceilingAlert && req.stitchUnits > 0 && result.before !== undefined) {
+          const cap = book.caps.stitchMonthUnits; const after = result.before + req.stitchUnits;
+          for (const pct of [50, 80, 100]) {
+            const t = (cap * pct) / 100;
+            if (result.before < t && after >= t) log.warn(book.ceilingAlert.event, { event: book.ceilingAlert.event, monthKey, units: after, pct, source: book.ceilingAlert.source });
+          }
+        }
+        if (book.dayJpy && result.dayBefore !== undefined && result.dayBefore <= book.dayJpy.threshold && result.dayBefore + req.worstJpy > book.dayJpy.threshold) {
+          log.error(book.dayJpy.event, { event: book.dayJpy.event, dayKey: book.dayJpy.keyOf(req.nowMs), jpy: result.dayBefore + req.worstJpy, threshold: book.dayJpy.threshold });
+        }
+      }
       return result.ok ? { ok: true, reused: result.reused } : { ok: false, code: result.code };
     },
 
