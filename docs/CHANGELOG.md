@@ -1280,7 +1280,7 @@
 - コードの変更なし（ファイル名も同じ）。Hosting の既定キャッシュ（1 時間）のため、開いたままのブラウザでは最大 1 時間ほど前の動画が出ることがある
 - 本番（2026-12-10 22:1x。ユーザーの GO）: Hosting のみ（変更ファイル 2 件＝動画・ポスター。index-C0oINF6y.js は変わらず・build-meta internal/off/off）。本番 URL から取り直した動画・ポスターが変換後のファイルと一致（md5）、Range 要求 206。main を fast-forward してデモも更新。戻し: Hosting を前の版（Console の履歴）へ
 
-## Unreleased — 2026-12-11（デザイン案ごとのメモ。feat/design-staff-memo。画面側）
+## 0.64.0 — 2026-12-11 本番（デザイン案ごとのメモ。feat/design-staff-memo）
 
 - スタッフ（管理者・担当の開発者）がデザイン案ごとにメモを書ける（2000 文字まで・保存・承認の後も可）。お客様のポータルの「トップデザイン」に「アフロからのメモ」として読むだけで出る（空は出さない）
 - live: `design/memo` を別フック `useLiveDesignMemo` で購読、保存は callable `saveDesignMemo`。demo: `DesignState.memos`（`STATE_VERSION` は据え置き）
@@ -1304,3 +1304,4 @@
 - 検証: typecheck 0。routeError.test 4/4。test:unit 1124/1151（失敗 27 件は修正前の main と同じ）。ブラウザ（demo ビルド・読み込み後に画面のファイルを消して /present へ移動。`prototypes/route-error-repro/chunk.cjs`）: 自動の再読み込み 1 回 → まだ無いので日本語の画面・ループしない。code-review Approve（Minor 2 件対応: 本文を出さない・見出しへフォーカス）
 - 未確認: live の版での自動の再読み込み（同じ部品・同じしくみ）
 - 本番（2026-12-11。ユーザーの GO）: Hosting のみ（index-DZgC1vDG.js → index-CduKUi_3.js・build-meta internal/off/off）。本番の配信に RouteErrorPage が入っていることを確認
+- 本番（2026-12-11。ユーザーの GO）: ① Rules（test:rules 1469/1469 の後 released）② Functions（test:functions 996/996。saveDesignMemo 新規・invoker は既存の callable と同じ allUsers）③ Hosting（index-CduKUi_3.js → index-BAJoJ_UZ.js・build-meta internal/off/off）。検証: unit 1263/1263・code-review・security・Codex round4 未解決 0・acceptance PASS WITH CONDITIONS（demo）・emulator の live E2E 7/7。編集の記録（designMemoEvents）を見る画面は無い。3 案のメモの editSeq は 1 つ（別の案の保存の直後に古い画面で保存すると競合表示）
