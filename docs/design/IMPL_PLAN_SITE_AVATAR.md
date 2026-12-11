@@ -14,7 +14,7 @@
 | LA-4（OQ-03・C-05） | [FACT] widget.js・widget.css・widget-voice.js・標準アバター画像（`/avatar/*.webp`）・登録画像（`/api/public/assets/{publicId}/avatar`）は**すべて abs オリジンから配信**（`agent-base-single/src/widget/main.ts:118,333`、`avatar.ts:389`、`src/server/public/service.ts:173`）。枠の `img-src` は abs ＋ `data:` で足りる。案内カードの Shopify 画像（cdn.shopify.com）は**許可しない**（アイグランは商品なし） | 確認済み |
 | LA-5 | abs オリジン = **`https://agent-base-single.vercel.app`**（[FACT] `curl -I /widget.js` → 200・`ACAO *`、2026-12-11）。コードの定数にし、データには持たない（C1） | REQ §2 |
 | LA-6 | 枠オリジン = 本番プロジェクト `afro-cms-4a6ff` に **Hosting サイトを 1 つ追加**（候補名 `afro-cms-4a6ff-frame`。空きは作成時に確認）。CMS の `frame-src` にこの 1 オリジンだけ足す（C-01。ユーザー了承済み） | D3 |
-| LA-7（範囲） | **v1 は run（ライブ提案）の紐づけだけ**。案件（projects）の紐づけ（F-02・AC-AV-03・04）は、使う画面（スタジオのページごとの AI デザイン。`feat/studio-ai-design`、未マージ）と一緒に v2 で入れる | **ユーザー確認が必要**（D2「両方」の順番を変えるため）。今は案件の紐づけを表示する画面が無く、12-15 に要らない |
+| LA-7（範囲） | **v1 は run（ライブ提案）の紐づけだけ**。案件（projects）の紐づけ（F-02・AC-AV-03・04）は、使う画面（スタジオのページごとの AI デザイン。`feat/studio-ai-design`、未マージ）と一緒に v2 で入れる | **ユーザー了承（12-11 夜）**。今は案件の紐づけを表示する画面が無く、12-15 に要らない |
 
 ## 2. 変えないもの（Do Not Change）
 
@@ -60,6 +60,5 @@
 
 ## 7. 未決・リスク
 
-- LA-7（案件の紐づけを v2 へ）: ユーザー確認待ち
 - 枠の中の会話は abs の履歴・学習に入る（REQ §6）。法務確認は不要とユーザー判断（OQ-07）
 - 不透明オリジンの枠での widget の動作（sessionStorage 不可で毎回新しい会話、SRI 付き読み込み）は E2E と実機で確認（OQ-04）
