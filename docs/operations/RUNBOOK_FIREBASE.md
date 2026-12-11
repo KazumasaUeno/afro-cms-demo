@@ -125,6 +125,7 @@
 | 名前 | 置き場 | 使う関数 | 権限 |
 |---|---|---|---|
 | `ANTHROPIC_API_KEY` | Secret Manager（`afro-cms-4a6ff`）。有効なのは v3 だけ（2026-11-20） | worker `generateRequirementsDraftTask` だけ（`functions/src/ai/index.ts` の `secrets: [ANTHROPIC_API_KEY]`） | `afro-cms-ai-worker@afro-cms-4a6ff.iam.gserviceaccount.com` に、**この Secret だけ**を対象にした `roles/secretmanager.secretAccessor` |
+| （スタジオも使う）`ANTHROPIC_API_KEY`・`STITCH_API_KEY` | 上と同じ（新しい Secret は作らない。THREAT_STUDIO_AI_DESIGN C-11d） | ページごとの AI デザインの worker `studioAiTask` にも結び付く。ただし `STUDIO_AI_MODE=internal` のときだけ（`functions/src/studioAi/index.ts`）。callable には結び付けない | 上と同じ（`afro-cms-ai-worker@`）。版を替えるとライブ提案とスタジオの両方に効く |
 
 | 実行 SA | 関数 | 持つ role | 持たないもの |
 |---|---|---|---|
