@@ -275,7 +275,7 @@ export function ProjectDetailView({ p, state, routes, owner, devNames, allProjec
             const done = st === 'done';
             const active = st === 'active';
             const open = s.id === sel.id;
-            const tone = done ? tokens.color.success : active || st === 'ready' ? tokens.color.primary : tokens.color.borderStrong;
+            const tone = done ? tokens.color.success : active ? tokens.color.primary : st === 'ready' ? tokens.color.info : tokens.color.borderStrong;
             const status = done ? '完了' : active ? '進行中' : st === 'ready' ? '開始できます' : 'これから';
             return (
               <Box
