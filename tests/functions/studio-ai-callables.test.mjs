@@ -152,7 +152,15 @@ test('status: 担当（協力会社を含む）は見られ、管理者だけが
   assert.equal((await st('inH')).canEditTargets, true);
   const a = await st('adm'); assert.equal(a.canGenerate, true); assert.equal(a.monthJpy, 0); assert.equal(a.stitch.ceiling, 300);
   for (const uid of ['devB', 'cli']) await assert.rejects(st(uid), rej('permission-denied'));
-  assert.equal((await h.handleGetStatus({ auth: auth('adm'), data: { projectId: 'p1' } }, deps({ flags: () => ({ mode: 'off', allowlist: [] }) }))).enabled, false);
+  // AC-29: 使用額は確定分＋予約中の合計（この案件の分だけ）。Stitch は present と共有の合計とスタジオ分
+  const m = MONTH();
+  await db.doc(`studioUsage/${m}/byProject/p1`).set({ spentJpy: 300, reservedJpy: 120 });
+  await db.doc(`studioUsage/${m}/byProject/pX`).set({ spentJpy: 9_000, reservedJpy: 9_000 });
+  await db.doc(`studioUsage/${m}`).set({ stitchUnits: 30 }, { merge: true });
+  await db.doc(`presentUsage/${m}`).set({ stitchUnits: 240 }, { merge: true });
+  const a2 = await st('adm');
+  assert.equal(a2.monthJpy, 420, '予約中を含む・他の案件は含まない');
+  assert.deepEqual({ total: a2.stitch.total, studio: a2.stitch.studio }, { total: 240, studio: 30 });  assert.equal((await h.handleGetStatus({ auth: auth('adm'), data: { projectId: 'p1' } }, deps({ flags: () => ({ mode: 'off', allowlist: [] }) }))).enabled, false);
 });
 // ---------- TEST-13 ----------
 async function seedStudio() {

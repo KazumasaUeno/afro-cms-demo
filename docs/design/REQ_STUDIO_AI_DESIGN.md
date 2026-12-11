@@ -69,7 +69,7 @@
 | 今のサイトの本文（取得した本文）を見る | ○ | **×** | × | × | × | Rules（admin だけ。L-5）（12-11 user decision） |
 | ページの AI 案を消す | ○ | × | × | × | × | callable |
 | 案件の AI 案をまとめて消す | ○ | × | × | × | × | callable（L-6）（12-11 user decision） |
-| 使用額（run ごと・今月の合計）を見る | ○ | ○ | × | × | × | callable / Rules |
+| 使用額（run ごと・今月の合計）を見る | ○ | **×** | × | × | × | callable / Rules（admin だけ。THREAT T-04 C-04b に合わせた。12-12 lead-architect） |
 
 - 段階 1 で**生成できるのは管理者だけ**（12-11 user decision）。担当の開発者は閲覧だけ。協力会社の開発者も閲覧だけ（旧 A-1 は生成者が管理者だけになったので不要）
 - 他人の案件の `projectId` を指定した呼び出し: `permission-denied`（案件の存在を区別しない文言）
