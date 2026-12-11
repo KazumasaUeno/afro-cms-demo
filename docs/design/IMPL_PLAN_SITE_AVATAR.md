@@ -62,3 +62,22 @@
 
 - 枠の中の会話は abs の履歴・学習に入る（REQ §6）。法務確認は不要とユーザー判断（OQ-07）
 - 不透明オリジンの枠での widget の動作（sessionStorage 不可で毎回新しい会話、SRI 付き読み込み）は E2E と実機で確認（OQ-04）
+
+## 8. Plan Review r1（2026-12-11。security-engineer・code-reviewer とも APPROVE w/ conditions、BLOCKER 0）→ 実装の条件
+
+| # | 条件 | 出所 | ユニット |
+|---|---|---|---|
+| P-1 | 枠オリジンは**作るサイト ID をコードに直書き**: `https://afro-cms-4a6ff-frame.web.app`（[FACT] 2026-12-11 時点で `Site Not Found`＝未使用）。projectId から組み立てない。`firebase.json` の frame は `"site": "afro-cms-4a6ff-frame"`（.firebaserc は使わない）。デプロイガードは `firebase hosting:sites:list --project afro-cms-4a6ff` にこのサイトがあることを確かめてから frame を出す | sec HIGH-1・CR H3 | U1・U4 |
+| P-2 | エミュレータ・E2E の枠オリジンは **`http://127.0.0.1:5182`**（5180 は vite dev と衝突）。firebase.json の frame のヘッダと同じヘッダで配る小さなサーバ `scripts/serve-frame.mjs`（依存なし。node:http）。shell の許可する CMS オリジン: 本番 2 つ。エミュレータ用（`http://localhost:5180`・`http://127.0.0.1:5180`・preview のポート）は **`?dev` ビルドではなく serve-frame が差し替えた shell だけ**に入れる（本番の shell.js に開発用オリジンを入れない） | CR H1・sec LOW | U3・U4 |
+| P-3 | 安全化の追加: `<a>`/`<area>` は `target=_blank`・`rel="noopener noreferrer"` を強制し `ping` を消す。`link` は**すべて**消す（AI の HTML の CSS はインライン前提）。`meta[http-equiv]` はすべて消す | sec MED-1・LOW-1 | U3 |
+| P-4 | 枠の `script-src` はパス指定: `https://afro-cms-4a6ff-frame.web.app/shell.js https://agent-base-single.vercel.app/widget.js https://agent-base-single.vercel.app/widget-voice.js https://agent-base-single.vercel.app/widget-voice.`（内容ハッシュ名はプレフィックスで不可 → **abs の widget-voice の実ファイル名を E2E で確認し、ハッシュ名なら `https://agent-base-single.vercel.app/` の 1 オリジンに戻して理由を記録**）。`worker-src 'none'` を明示。shell.js に nosniff | sec MED-2・LOW-2 | U4 |
+| P-5 | デプロイガード: `hosting` の判定を前方一致にする（`hosting`・`hosting:app` → 今の app の検査すべて、`hosting`・`hosting:frame` → frame の検査）。`functions` と `hosting*` の同時は拒否のまま。frame の検査 = public=frame-site・rewrites なし・XFO なし・CSP に P-4 の値と `frame-ancestors` の 2 オリジン・shell.js の定数（abs・CMS オリジン）が U1 の定数と一致。`--only` なしは拒否のまま。functions は `--only functions` で出す（関数名指定は足さない）。`firebase.json` を object として読む箇所をすべて Grep で直す。テストを `deploy-guard`・`deploy-build` に追加。`deploy-build.test.mjs:244` の文字列切り出しは**意図して**更新（弱めない） | CR H2・M4・sec MED-3 | U4 |
+| P-6 | hosting を配列にしたあと、`test:rules`・`test:functions`・`test:storage`（emulators:exec）が今までどおり起動することを確認 | CR H3 | U4 |
+| P-7 | shell は**クラシック script**（export なし）。安全化は E2E（Playwright。scratchpad から。リポジトリの依存は増やさない）で検査する。node の unit では検査しない | CR H4 | U3 |
+| P-8 | `run.avatar` → `avatarOf` → `AfterDesign` を `LiveSteps.tsx` の 2 か所（インライン :693・全画面 :709）へ通す。**ウィジェットを付けるのは見えている 1 枠だけ**（全画面を開いている間は全画面、閉じていればインライン）。`mockPresentPort.ts` にも新しい port のメソッド | CR H5・M1 | U5 |
+| P-9 | 紐づけありの枠は `loading="eager"`、5 秒の時計は iframe の `load` から始める。親は `ready` を**枠ごとに 1 回だけ**、`event.source === iframe.contentWindow` かつ `event.origin === 'null'` で受け、送ったら listener を外す。送る中身は `{ type, html, agentId }` だけ（runId・uid・URL を入れない）。`FRAME_SANDBOX` のキーは変えず、別の定数 `AVATAR_FRAME_SANDBOX` | CR M3・M4・sec MED-4 | U5 |
+| P-10 | テストの割り当て追加: AC-AV-12（タグが afterHtml・Firestore・PDF の srcdoc に無い。unit）、AC-AV-21（frame-ancestors。E2E で別オリジンのページから開けない）、AC-AV-22（紐づけなしの After・Before・PDF の既存テストが無変更で通る） | sec MED-5 | U5・E2E |
+| P-11 | `functions/src/ai/shared/*` の生成（`gen-ai-shared.mjs`）は統合時に 1 回。スタジオの AI のブランチと `functions/src/index.ts`・`deploy-firebase.mjs`・`presentContract.ts` が衝突する見込み → **後からマージする方を rebase**（同時に入れない） | CR (1)・M5 | 統合 |
+| P-12 | `allow-popups-to-escape-sandbox` は残す（A-06。リンク先は普通のタブとして開くのが自然。P-3 で opener を切る）。`PRESENT_AI_MODE=off` のとき callable は feature-disabled で拒否される（既存の presentGate。仕様として記録） | CR L1・L2 | — |
+
+Plan Review は r1 で閉じる（BLOCKER なし。HIGH は上の条件として実装後に確認）。
