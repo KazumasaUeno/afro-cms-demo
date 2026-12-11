@@ -32,6 +32,7 @@ const LiveBuildPage = lazy(() => import('./pages/LiveBuildPage'));
 const LiveCmsPage = lazy(() => import('./pages/LiveCmsPage'));
 const LivePublishApprovalsPage = lazy(() => import('./pages/LivePublishApprovalsPage'));
 const LiveInsightsPage = lazy(() => import('./pages/LiveInsightsPage'));
+const LiveAiSeoPage = lazy(() => import('./pages/LiveAiSeoPage'));
 const LivePortalReportsPage = lazy(() => import('./pages/LivePortalReportsPage'));
 // 営業プレゼンモード（2026-12-01 ユーザー指示「管理者画面にプレゼンボタンを追加して、内容も一旦一緒で」）。demo と同じ画面・同じ見本データ。全画面（LiveShell の枠を出さない）
 const PresentPage = lazy(() => import('@/features/present/PresentPage'));
@@ -96,6 +97,8 @@ const router = createBrowserRouter([{
       { path: 'cms', element: <RoleRoute roles={admin}><HearingGate><LiveCmsPage kind="page" /></HearingGate></RoleRoute> },
       { path: 'cms/news', element: <RoleRoute roles={admin}><HearingGate><LiveCmsPage kind="news" /></HearingGate></RoleRoute> },
       { path: 'insights', element: <RoleRoute roles={admin}><HearingGate><LiveInsightsPage /></HearingGate></RoleRoute> },
+      // AI SEO（2026-12-11。見た目だけのモック。運用・改善の段階のボタンから開く）
+      { path: 'seo', element: <RoleRoute roles={admin}><HearingGate><LiveAiSeoPage /></HearingGate></RoleRoute> },
       { path: 'users', element: <RoleRoute roles={admin}><LiveUsersPage /></RoleRoute> },
       { path: 'present', element: <RoleRoute roles={admin}><PresentPage /></RoleRoute> },
       { path: 'present/live', element: <RoleRoute roles={admin}><LivePresentPage /></RoleRoute> },
@@ -116,6 +119,7 @@ const router = createBrowserRouter([{
       { path: 'dev/cms', element: <RoleRoute roles={dev}><HearingGate><LiveCmsPage kind="page" /></HearingGate></RoleRoute> },
       { path: 'dev/news', element: <RoleRoute roles={dev}><HearingGate><LiveCmsPage kind="news" /></HearingGate></RoleRoute> },
       { path: 'dev/insights', element: <RoleRoute roles={dev}><HearingGate><LiveInsightsPage /></HearingGate></RoleRoute> },
+      { path: 'dev/seo', element: <RoleRoute roles={dev}><HearingGate><LiveAiSeoPage /></HearingGate></RoleRoute> },
       { path: 'portal/approvals', element: <RoleRoute roles={client}><PortalApprovalPage /></RoleRoute> },
       { path: 'portal/schedule', element: <RoleRoute roles={client}><LivePortalSchedulePage /></RoleRoute> },
       // お客様: 制作の完了の承認・品質確認・公開の承認・レポート（確認・承認の中から開く。レポートはナビに出す）
