@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import {
-  arrayRemove, arrayUnion, collection, deleteField, doc, getDoc, getDocFromServer, limit, limitToLast, onSnapshot, orderBy, query, runTransaction, serverTimestamp, setDoc,
+  arrayRemove, arrayUnion, collection, deleteField, doc, getDoc, getDocFromServer, getDocs, limit, limitToLast, onSnapshot, orderBy, query, runTransaction, serverTimestamp, setDoc,
   Timestamp, updateDoc, where, writeBatch, type DocumentData,
 } from 'firebase/firestore';
 import { REQUIREMENT_QUESTIONS } from '@/data/requirements';
@@ -12,6 +12,11 @@ import { projectFromDraft, siteHost } from '@/features/projects/projectForm';
 import type { Query, Repositories } from '@/repositories/types';
 import type { AnswerValue, ApprovalLog, ClientAccount, DesignId, DevUser, WbsId, WbsItem } from '@/types';
 import { checkMemo, MEMO_CHECK_TEXT, normalizeMemo } from '@/features/design/designMemo';
+import { freshCount } from '@/features/design/pins/pinModel';
+import { PIN_TEXT } from '@/features/design/pins/pinText';
+import type { DesignPin, DesignPinBinding, DesignPinDraft, DesignPinRevStats } from '@/features/design/pins/types';
+import type { DesignPinDevice, DesignPinInput, DesignPinSide, DesignPinVariant } from '@/shared/ai/designPins';
+import { pinAccess, pinFailReason, pinRequestId, pinsFromDocs, pinSubscriptionKey, pinTarget, pinTextToSend, revStatsFromDoc } from './designPins';
 import { isPermissionDenied } from './portalSchedule';
 import type { ScheduleDraft } from '@/data/schedule';
 import type { AiDraftDoc, AiEditableV3, StoredProposal } from '@/types/aiDraft';
@@ -967,6 +972,158 @@ export function useLiveDesignMemo(projectId: string | null, opts: { key: string 
     onSnapshot(designMemoRef(projectId!), (s) => next(designMemoDoc(s.exists() ? s.data({ serverTimestamps: 'estimate' }) : null)), fail), EMPTY_DESIGN_MEMO);
   const denied = isPermissionDenied(m.error);
   return useMemo(() => ({ memo: m.data, loading: m.loading, denied, error: denied ? null : m.error }), [m.data, m.loading, m.error, denied]);
+}
+
+/* ---------- デザインのピンメモ（PLAN_DESIGN_PINS §5 U5。読むだけ。書き込みはすべて callable designPin） ---------- */
+
+const designPinsCol = (pid: string) => collection(db, 'projects', pid, 'designPins');
+const designPinRevRef = (pid: string, rev: number) => doc(db, 'projects', pid, 'designPinRevs', `r${rev}`);
+const NO_PINS: DesignPin[] = [];
+
+/**
+ * 今の版のピン（onSnapshot 1 本）。`revision ==` の条件を付ける（お客様の Rules が証明できる形）。並びはクライアントで pinNo（orderBy なし＝複合 Index を作らない）。
+ * key（pinSubscriptionKey）が null のときは購読しない。status・revision のどちらが変わっても張り直す
+ */
+export function useLiveDesignPins(projectId: string | null, opts: { key: string | null; revision: number }): { pins: DesignPin[]; loading: boolean; denied: boolean; error: Error | null } {
+  const { revision } = opts;
+  const r = useSnapshot<DesignPin[]>(projectId ? opts.key : null, (next, fail) =>
+    onSnapshot(query(designPinsCol(projectId!), where('revision', '==', revision)), (s) =>
+      next(pinsFromDocs(s.docs.map((d) => ({ id: d.id, data: d.data({ serverTimestamps: 'estimate' }) })))), fail), NO_PINS);
+  const denied = isPermissionDenied(r.error);
+  return useMemo(() => ({ pins: r.data, loading: r.loading, denied, error: denied ? null : r.error }), [r.data, r.loading, r.error, denied]);
+}
+
+/** 今の版の集計（designPinRevs/r{N}。削除された件数だけを使う）。読めない・無いときは null（ピンの表示は消さない） */
+export function useLiveDesignPinRevs(projectId: string | null, opts: { key: string | null; revision: number }): { stats: DesignPinRevStats | null } {
+  const { revision } = opts;
+  const r = useSnapshot<DesignPinRevStats | null>(projectId && opts.key ? `${opts.key}:rev` : null, (next, fail) =>
+    onSnapshot(designPinRevRef(projectId!, revision), (s) => next(s.exists() ? revStatsFromDoc(s.data()) : null), fail), null);
+  return useMemo(() => ({ stats: r.error ? null : r.data }), [r.data, r.error]);
+}
+
+export interface DesignPinActions {
+  create: (input: { projectId: string; requestId: string; revision: number; variant: DesignPinVariant; pageKey: string; device: DesignPinDevice; x: number; y: number; text: string }) => Promise<void>;
+  edit: (pinId: string, baseEditSeq: number, text: string) => Promise<void>;
+  resolve: (pinId: string, resolved: boolean) => Promise<void>;
+  remove: (pinId: string) => Promise<void>;
+}
+
+/** callable designPin（create・edit・resolve・delete）。失敗は呼び出し側が pinFailReason で画面のキーへ */
+export function useDesignPinActions(projectId: string): DesignPinActions {
+  return useMemo<DesignPinActions>(() => {
+    const call = async (input: DesignPinInput) => {
+      await httpsCallable<DesignPinInput, unknown>(siteFns(), 'designPin', { timeout: SITE_CALL_TIMEOUT_MS })(input);
+    };
+    return {
+      create: (i) => call({ op: 'create', ...i }),
+      edit: (pinId, baseEditSeq, text) => call({ op: 'edit', projectId, pinId, baseEditSeq, text }),
+      resolve: (pinId, resolved) => call({ op: 'resolve', projectId, pinId, resolved }),
+      remove: (pinId) => call({ op: 'delete', projectId, pinId }),
+    };
+  }, [projectId]);
+}
+
+/**
+ * 画面に渡すピンの binding（スタジオ・全画面プレビュー・ポータルが共通で使う）。ピンの画面を出さないときは binding が undefined。
+ * - お客様は依頼中・承認済みの間だけ読む（Rules）。下書きは binding は出すが読まない（書きかけを失わない・「下書きにはピンを置けません」）
+ * - permission-denied（担当外・他案件）はピン区画ごと出さない
+ * - 前の版（< 今の版）は開いたときだけ 1 回 getDocs（onLoadPrevious）。版・案件が変わったら捨てる
+ */
+export function useLiveDesignPinBinding(
+  projectId: string | null,
+  a: { summary: DesignSummary | null; shownRevision: number | null; archived: boolean },
+): { binding: DesignPinBinding | undefined; seenKey: string | undefined; summary: { unresolved: number; fresh: number } | undefined; retry: () => void; reload: () => void } {
+  const { session } = useLiveData();
+  const role = session.account.role;
+  const side: DesignPinSide = role === 'client' ? 'client' : 'afro';
+  const target = useMemo(
+    () => (projectId ? pinTarget({ role, summary: a.summary, shownRevision: a.shownRevision }) : null),
+    [projectId, role, a.summary, a.shownRevision],
+  );
+  const revision = target?.revision ?? 0;
+  const status = target?.status ?? 'draft';
+  const key = projectId && target?.read ? pinSubscriptionKey({ projectId, status, revision }) : null;
+  // 購読を張り直す（読み込み失敗のやり直し）。key に足して別の購読にする
+  const [retryNo, setRetryNo] = useState(0);
+  const subKey = key ? `${key}:${retryNo}` : null;
+  const q = useLiveDesignPins(projectId, { key: subKey, revision });
+  const revs = useLiveDesignPinRevs(projectId, { key: subKey, revision });
+  const actions = useDesignPinActions(projectId ?? '');
+
+  // 前の版のピン（開いたときだけ 1 回）
+  const [previous, setPrevious] = useState<{ key: string; pins: DesignPin[] } | null>(null);
+  const prevKey = projectId ? pinSubscriptionKey({ projectId, status, revision }) : '';
+  const loadingPrev = useRef<string | null>(null);
+  const onLoadPrevious = useCallback(() => {
+    if (!projectId || !target || loadingPrev.current === prevKey) return;
+    if (revision <= 1) { setPrevious({ key: prevKey, pins: [] }); return; }
+    loadingPrev.current = prevKey;
+    const forKey = prevKey;
+    getDocs(query(designPinsCol(projectId), where('revision', '<=', revision - 1)))
+      .then((s) => setPrevious({ key: forKey, pins: pinsFromDocs(s.docs.map((d) => ({ id: d.id, data: d.data({ serverTimestamps: 'estimate' }) }))) }))
+      .catch((e) => {
+        console.warn('previous pins failed', e);
+        // 読めない（お客様の下書きなど）は「前の版のピンなし」。それ以外は次に開いたときにもう一度読む
+        if (isPermissionDenied(e)) setPrevious({ key: forKey, pins: [] });
+      })
+      .finally(() => { if (loadingPrev.current === forKey) loadingPrev.current = null; });
+  }, [projectId, target, prevKey, revision]);
+
+  const retry = useCallback(() => setRetryNo((n) => n + 1), []);
+  const reload = useCallback(() => { window.location.reload(); }, []);
+
+  const { canWrite, readOnlyReason } = pinAccess({ role, archived: a.archived, status });
+  const pins = target?.read ? q.pins : NO_PINS;
+  const binding = useMemo<DesignPinBinding | undefined>(() => {
+    if (!projectId || !target || q.denied) return undefined;
+    const pid = projectId;
+    const fail = (e: unknown) => ({ ok: false as const, reason: pinFailReason(e) });
+    return {
+      pins,
+      previous: previous && previous.key === prevKey ? previous.pins : null,
+      revStats: revs.stats,
+      revision,
+      status,
+      canWrite,
+      side,
+      ...(readOnlyReason ? { readOnlyReason } : {}),
+      loading: !!target.read && q.loading,
+      error: q.error ? PIN_TEXT.loadError : null,
+      onCreate: async (draft: DesignPinDraft) => {
+        const t = pinTextToSend(draft.text);
+        if (!t.ok) return t;
+        try {
+          await actions.create({
+            projectId: pid, requestId: pinRequestId(draft, () => crypto.randomUUID()), revision, variant: draft.variant, pageKey: draft.pageKey,
+            device: draft.device, x: draft.x, y: draft.y, text: t.text,
+          });
+          return { ok: true as const };
+        } catch (e) { return fail(e); }
+      },
+      onEdit: async (pinId: string, baseEditSeq: number, text: string) => {
+        const t = pinTextToSend(text);
+        if (!t.ok) return t;
+        try { await actions.edit(pinId, baseEditSeq, t.text); return { ok: true as const }; } catch (e) { return fail(e); }
+      },
+      onResolve: async (pinId: string, resolved: boolean) => {
+        try { await actions.resolve(pinId, resolved); return { ok: true as const }; } catch (e) { return fail(e); }
+      },
+      onDelete: async (pinId: string) => {
+        try { await actions.remove(pinId); return { ok: true as const }; } catch (e) { return fail(e); }
+      },
+      onLoadPrevious,
+    };
+  }, [projectId, target, q.denied, q.loading, q.error, pins, previous, prevKey, revs.stats, revision, status, canWrite, readOnlyReason, side, actions, onLoadPrevious]);
+
+  const seenKey = projectId ? `${projectId}:${session.uid}` : undefined;
+  // ポータルの区画の caption（未解決・新着）。読めているときだけ
+  const sum = useMemo(() => {
+    if (!binding || !target?.read || q.loading || q.error) return undefined;
+    let seen = 0;
+    try { seen = Number(window.localStorage.getItem(`design-pins-seen:${projectId}:${session.uid}`)) || 0; } catch { /* 読めなければ新着は全部 */ }
+    return { unresolved: pins.filter((p) => !p.resolved).length, fresh: freshCount(pins, side, seen) };
+  }, [binding, target, q.loading, q.error, pins, projectId, session.uid, side]);
+  return { binding, seenKey, summary: sum, retry, reload };
 }
 
 /** 案件ごとの回答の保存のまとめ（部品をまたいで 1 つ。依頼は同じ案件の待ちを書き切ってから。ログアウトで clear） */

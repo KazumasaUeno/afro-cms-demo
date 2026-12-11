@@ -26,7 +26,7 @@ import { PROXY_NOTE_MAX, proxyNoteLength } from '../proxyApproval';
 import { MemoConflictError } from '@/features/design/designMemo';
 import { DesignConflictError, DESIGN_CONFLICT_TEXT, designMemoKey, designProxyNote, designReasonNote } from '../design';
 import type { ProjectDoc } from '../model';
-import { useLiveDesign, useLiveDesignActions, useLiveDesignMemo, useLiveProjects } from '../repositories';
+import { useLiveDesign, useLiveDesignActions, useLiveDesignMemo, useLiveDesignPinBinding, useLiveProjects } from '../repositories';
 import { useLiveSession } from '../session';
 import { LoadError } from './shared';
 
@@ -136,6 +136,8 @@ function LiveDesignStudio({ doc }: { doc: ProjectDoc }) {
   const [noteTarget, setNoteTarget] = useState<DesignProxyTarget | null>(null);
   const [confirmRequest, setConfirmRequest] = useState(false);
   const [confirmRegen, setConfirmRegen] = useState(false);
+  // ピンメモ（購読・callable は repositories。ここは binding を渡すだけ。置ける条件は pinAccess＝サーバーと同じ）
+  const pinQ = useLiveDesignPinBinding(pid, { summary, shownRevision: null, archived: doc.archived });
 
   if (q.loading || hearing.loading || history.loading) return <RouteLoader label="デザインスタジオ" />;
   if (q.error || hearing.error) return <LoadError what="デザインスタジオ" />;
@@ -302,10 +304,14 @@ function LiveDesignStudio({ doc }: { doc: ProjectDoc }) {
           return (
             <DeviceFrameView
               variant={p.design} ctx={f.ctx} meta={f.meta} device={p.device} reducedMotion={reduced} screen={p.screen}
-              thumbnail={p.thumbnail} viewportHeight={p.viewportHeight} label={p.label} bare={p.bare}
+              thumbnail={p.thumbnail} viewportHeight={p.viewportHeight} label={p.label} bare={p.bare} overlay={p.overlay}
             />
           );
         }}
+        pins={pinQ.binding}
+        pinsSeenKey={pinQ.seenKey}
+        onPinsRetry={pinQ.retry}
+        onPinsReload={pinQ.reload}
       />
       {confirmRequest && (
         <Dialog open onClose={() => !busy && setConfirmRequest(false)} maxWidth="xs" fullWidth aria-labelledby="design-request-title">

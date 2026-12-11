@@ -355,6 +355,7 @@ const PRECONDITION_TEXT: Record<string, string> = {
   'revision-limit': 'この案件のデザイン案は版の上限に達しました。管理者に相談してください',
   'copy-exists': 'AI の文言はもうあります。作り直すときは「AI で作り直す」を使ってください',
   'confirm-replace-required': 'いまの AI の文言を置き換えてよいかを確かめてから、もう一度作り直してください',
+  'version-changed': 'デザイン案が新しい版に変わりました。再読み込みしてからもう一度操作してください',
 };
 
 /** callable の失敗 → 利用者向けの文言（Firebase のコードや details の文字列をそのまま出さない） */

@@ -6,7 +6,7 @@ import { DesignPreviewView } from '@/features/design/DesignPreviewView';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { clientDesignView } from '../design';
 import { livePreviewModel, livePreviewTexts, previewProjectToRead, PREVIEW_NOT_FOUND } from '../portalDesign';
-import { useLiveDesign } from '../repositories';
+import { useLiveDesign, useLiveDesignPinBinding } from '../repositories';
 import { useLiveSession } from '../session';
 import { EmptyState, LoadError } from './shared';
 
@@ -23,10 +23,15 @@ export default function LiveDesignPreviewPage() {
   const q = useLiveDesign(pid);
   const cv = useMemo(() => clientDesignView(q.summary, q.version), [q.summary, q.version]);
   const reducedMotion = useReducedMotion();
-  const model = livePreviewModel({
-    projectId: pid, params: { design: params.get('design'), screen: params.get('screen'), device: params.get('device') },
+  const [designParam, screenParam, deviceParam] = [params.get('design'), params.get('screen'), params.get('device')];
+  // ctx・meta の参照を保つ（Preview は props の同一性で描き直しを決める。ピンの購読で毎回作り直すと見本が点滅する）
+  const model = useMemo(() => livePreviewModel({
+    projectId: pid, params: { design: designParam, screen: screenParam, device: deviceParam },
     cv, loading: q.loading, error: q.error,
-  });
+  }), [pid, designParam, screenParam, deviceParam, cv, q.loading, q.error]);
+  // ピンメモ。購読する案件は previewProjectToRead の pid だけ（URL の値を直接使わない＝MUST-V1）。権限なしはピン区画を出さない。
+  // 新しい版が依頼されると summary が変わり、版（見本）もピンも自動で切り替わる。書きかけは PinLayer が持ち、「版が変わりました」を出す（OP-7）
+  const pinQ = useLiveDesignPinBinding(pid, { summary: q.summary, shownRevision: q.version?.revision ?? null, archived: false });
 
   if (model.kind === 'loading') return <RouteLoader label="デザイン案" />;
   if (model.kind === 'error') return <Box sx={{ p: 2 }}><LoadError what="デザイン案" /></Box>;
@@ -53,6 +58,10 @@ export default function LiveDesignPreviewPage() {
       frameLabel={t.frameLabel}
       onScreen={(n) => set('screen', String(n))}
       onDevice={(d) => set('device', d)}
+      pins={pinQ.binding}
+      pinsSeenKey={pinQ.seenKey}
+      onPinsRetry={pinQ.retry}
+      onPinsReload={pinQ.reload}
     />
   );
 }

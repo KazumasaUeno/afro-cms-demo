@@ -21,7 +21,7 @@ import type { DesignContext } from '@/shared/ai/designRules';
 import { clientScheduleView, type ScheduleCurrent } from '../schedule';
 import { clientApprovalShown, clientScheduleState, isPermissionDenied } from '../portalSchedule';
 import { toProject, type ProjectDoc } from '../model';
-import { useLiveDesign, useLiveDesignActions, useLiveDesignMemo, useLiveProjects, useLiveSchedule, useLiveScheduleActions, useLiveSitemap, useLiveSitemapActions } from '../repositories';
+import { useLiveDesign, useLiveDesignActions, useLiveDesignMemo, useLiveDesignPinBinding, useLiveProjects, useLiveSchedule, useLiveScheduleActions, useLiveSitemap, useLiveSitemapActions } from '../repositories';
 import { clientDesignView, designMemoKey, DesignConflictError, liveDesignProjectState, type DesignShown } from '../design';
 import { clientDesignSelected, clientDesignShown, clientDesignStep, clientDesignVariants, designApproveCheck, designGateSitemap, designVersionText } from '../portalDesign';
 import { clientSitemapView, type SitemapShown } from '../sitemap';
@@ -291,6 +291,8 @@ function DesignApproval({ doc, req }: { doc: ProjectDoc; req: RequirementSession
   const actions = useLiveDesignActions(pid);
   // メモは別の購読。依頼中・承認済みの間だけ張り（状態・版が変わると張り直す）、読めなくても（permission-denied）メモなしとして扱う（デザインの表示は消さない）
   const memoQ = useLiveDesignMemo(pid, { key: designMemoKey(pid, dz.summary, true) });
+  // ポータルは件数の 1 文だけ（ピンの置き方は全画面プレビューで）。読めない・読み込み中は出さない
+  const pinQ = useLiveDesignPinBinding(pid, { summary: dz.summary, shownRevision: dz.version?.revision ?? null, archived: !!doc.archived });
   const reducedMotion = useReducedMotion();
   const previewBase = useHref('/design-preview');
   const denied = isPermissionDenied(dz.error);
@@ -402,6 +404,7 @@ function DesignApproval({ doc, req }: { doc: ProjectDoc; req: RequirementSession
         previewHref={`${previewBase}?${new URLSearchParams({ project: pid, design: full?.id ?? 'minimal', screen: String(screen) })}`}
         {...(cv.kind === 'shown' && !memoQ.denied && !memoQ.error ? { memos: memoQ.memo.notes } : {})}
         notice={notice}
+        {...(cv.kind === 'shown' && pinQ.summary ? { pinSummary: pinQ.summary } : {})}
         action={(
           <Button
             variant="contained" startIcon={<CheckCircle2 size={16} />} disabled={!canApprove || busy}
