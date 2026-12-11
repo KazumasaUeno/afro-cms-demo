@@ -29,6 +29,7 @@ import type { ProjectDoc } from '../model';
 import { useLiveDesign, useLiveDesignActions, useLiveDesignMemo, useLiveProjects } from '../repositories';
 import { useLiveSession } from '../session';
 import { LoadError } from './shared';
+import { LiveStudioAiSection } from '../LiveStudioAiSection';
 
 /** 画面の AI ボタンの表示フラグ（VITE_FEATURE_AI_DESIGN。既定 off。表示だけでサーバーの AI_DESIGN_MODE が正） */
 const AI_DESIGN_FLAG: AiFlagMode = parseAiFlagMode(import.meta.env.VITE_FEATURE_AI_DESIGN);
@@ -306,6 +307,12 @@ function LiveDesignStudio({ doc }: { doc: ProjectDoc }) {
             />
           );
         }}
+      />
+      {/* ページごとの AI 3 案（U6。getStudioAiStatus が有効なときだけ出る。無効なら上のスタジオは今までどおり） */}
+      <LiveStudioAiSection
+        projectId={pid} role={account.role} archived={!!doc.archived} sitemapApproved={sitemapApproved}
+        sitemapRevision={q.sitemap?.approvedRevision ?? null} sitemapAfter={sitemapAfter ?? null}
+        reqRevision={doc.requirements.revision ?? null} answersSeq={q.requirements?.editSeq ?? null}
       />
       {confirmRequest && (
         <Dialog open onClose={() => !busy && setConfirmRequest(false)} maxWidth="xs" fullWidth aria-labelledby="design-request-title">

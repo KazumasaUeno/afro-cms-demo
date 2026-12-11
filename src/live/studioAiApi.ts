@@ -1,0 +1,118 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { collection, doc, onSnapshot } from 'firebase/firestore';
+import { connectFunctionsEmulator, getFunctions, httpsCallable, type Functions } from 'firebase/functions';
+import { app, db, EMULATOR } from './firebase';
+import { FUNCTIONS_REGION } from './functionsRegion';
+import { useSnapshot } from './useSnapshot';
+import {
+  parseStudioAiLock, parseStudioAiPage, parseStudioAiStyle, parseStudioAiTargets, parseStudioAiVariant,
+  type StudioAiLockDoc, type StudioAiPageDoc, type StudioAiStyleDoc, type StudioAiTargetsDoc, type StudioAiVariantDoc,
+} from '@/features/studioAi/studioAiUi';
+
+/**
+ * デザインスタジオのページごと AI 3 案（段階 1）の live 側の入り口（U6）。callable の呼び出しと Firestore の購読を 1 か所にまとめる
+ * （callable の入出力の形は docs/design/DATA_STUDIO_AI_DESIGN.md §9。サーバー側と食い違ったらこのファイルだけ直す）。
+ * 書き込みはすべて callable（studioAi* は Rules でクライアント全拒否）。**サイトマップの文書・版・hash には書かない**
+ * （saveSitemapEdits・setSitemap は使わない＝A1。tests/unit/studioAiUi.test.mjs が import を検査する）
+ */
+
+const CALL_TIMEOUT_MS = 60_000;
+
+let fnsInstance: Functions | null = null;
+function fns(): Functions {
+  if (!fnsInstance) {
+    fnsInstance = getFunctions(app, FUNCTIONS_REGION);
+    if (EMULATOR) connectFunctionsEmulator(fnsInstance, '127.0.0.1', 5001);
+  }
+  return fnsInstance;
+}
+
+async function call<O>(name: string, input: Record<string, unknown>): Promise<O> {
+  const { data } = await httpsCallable<Record<string, unknown>, O>(fns(), name, { timeout: CALL_TIMEOUT_MS })(input);
+  return data;
+}
+
+/** getStudioAiStatus の応答（画面の出し分けの正。フラグは画面に持たせない） */
+export interface StudioAiStatus { enabled: boolean; canGenerate: boolean; canEditTargets: boolean; monthJpy: number | null }
+
+const DISABLED: StudioAiStatus = { enabled: false, canGenerate: false, canEditTargets: false, monthJpy: null };
+
+export function parseStatus(d: unknown): StudioAiStatus {
+  if (!d || typeof d !== 'object') return DISABLED;
+  const o = d as Record<string, unknown>;
+  return {
+    enabled: o.enabled === true, canGenerate: o.canGenerate === true, canEditTargets: o.canEditTargets === true,
+    monthJpy: typeof o.monthJpy === 'number' ? o.monthJpy : null,
+  };
+}
+
+export const getStudioAiStatus = async (projectId: string): Promise<StudioAiStatus> => parseStatus(await call('getStudioAiStatus', { projectId }));
+export const saveStudioAiTargets = (input: { projectId: string; expectSeq: number; changes: { pageKey: string; on: boolean | null }[] }) =>
+  call<unknown>('saveStudioAiTargets', input);
+export const startStudioAiRun = (input: Record<string, unknown>) => call<{ runId?: string; reused?: boolean }>('startStudioAiRun', input);
+export const deleteStudioAiPage = (projectId: string, pageKey: string) => call<unknown>('deleteStudioAiPage', { projectId, pageKey });
+export const resetStudioAiStyle = (projectId: string, expectVersion: number) => call<unknown>('resetStudioAiStyle', { projectId, expectVersion });
+
+/**
+ * 案件の AI の状態（getStudioAiStatus を開いたとき 1 回）。呼べない（未デプロイ・権限なし・通信失敗）ときは無効として扱い、区画を出さない
+ * （画面を Functions より先に出さない運用でも、新しい画面が壊れない）
+ */
+export function useStudioAiStatus(projectId: string, wanted: boolean): { status: StudioAiStatus; loading: boolean } {
+  const [state, setState] = useState<{ pid: string; status: StudioAiStatus } | null>(null);
+  useEffect(() => {
+    if (!wanted) return undefined;
+    let alive = true;
+    getStudioAiStatus(projectId).then(
+      (status) => { if (alive) setState({ pid: projectId, status }); },
+      () => { if (alive) setState({ pid: projectId, status: DISABLED }); },
+    );
+    return () => { alive = false; };
+  }, [projectId, wanted]);
+  const settled = state && state.pid === projectId ? state.status : null;
+  return { status: settled ?? DISABLED, loading: wanted && !settled };
+}
+
+const EMPTY_TARGETS: StudioAiTargetsDoc = { overrides: {}, seq: 0 };
+
+/** 印（studioAi/targets）。文書が無い＝全ページ既定（seq 0） */
+export function useStudioAiTargets(projectId: string, enabled: boolean) {
+  return useSnapshot<StudioAiTargetsDoc>(enabled ? `sat:${projectId}` : null, (next, fail) =>
+    onSnapshot(doc(db, 'projects', projectId, 'studioAi', 'targets'), (s) => next(s.exists() ? parseStudioAiTargets(s.data()) : EMPTY_TARGETS), fail), EMPTY_TARGETS);
+}
+
+const EMPTY_PAGES: StudioAiPageDoc[] = [];
+
+/** スタジオの AI 区画の購読: ページの状態（全ページ）・案の型・案件の lock・選んだページの案（a / b の 2 スロット） */
+export function useStudioAiSection(projectId: string, enabled: boolean, selectedKey: string | null) {
+  const pages = useSnapshot<StudioAiPageDoc[]>(enabled ? `sap:${projectId}` : null, (next, fail) =>
+    onSnapshot(collection(db, 'projects', projectId, 'studioAiPages'), (s) => next(s.docs.map((d) => parseStudioAiPage(d.id, d.data())).filter((p): p is StudioAiPageDoc => !!p)), fail), EMPTY_PAGES);
+  const style = useSnapshot<StudioAiStyleDoc | null>(enabled ? `sas:${projectId}` : null, (next, fail) =>
+    onSnapshot(doc(db, 'projects', projectId, 'studioAi', 'style'), (s) => next(s.exists() ? parseStudioAiStyle(s.data()) : null), fail), null);
+  const lock = useSnapshot<StudioAiLockDoc>(enabled ? `sal:${projectId}` : null, (next, fail) =>
+    onSnapshot(doc(db, 'projects', projectId, 'studioAi', 'lock'), (s) => next(parseStudioAiLock(s.exists() ? s.data() : null)), fail), { lockUntil: null });
+  const variants = useSnapshot<Record<string, StudioAiVariantDoc>>(enabled && selectedKey ? `sav:${projectId}:${selectedKey}` : null, (next, fail) =>
+    onSnapshot(collection(db, 'projects', projectId, 'studioAiPages', selectedKey!, 'studioAiVariants'), (s) => {
+      const out: Record<string, StudioAiVariantDoc> = {};
+      for (const d of s.docs) { const v = parseStudioAiVariant(d.data()); if (v) out[d.id] = v; }
+      next(out);
+    }, fail), {});
+  return useMemo(() => ({
+    pages: pages.data, style: style.data, lockUntil: lock.data.lockUntil, variants: variants.data,
+    loading: pages.loading || style.loading, variantsLoading: variants.loading,
+    error: pages.error ?? style.error ?? lock.error ?? variants.error,
+  }), [pages.data, style.data, lock.data, variants.data, pages.loading, style.loading, variants.loading, pages.error, style.error, lock.error, variants.error]);
+}
+
+/** 作成中の lease が切れたとき、文書が変わらなくても描き直す（AC-21）。次の期限まで待つタイマー */
+export function useNow(deadlines: readonly (number | null)[]): number {
+  const [now, setNow] = useState(() => Date.now());
+  const key = deadlines.filter((d): d is number => d !== null).sort((a, b) => a - b).join(',');
+  const tick = useCallback(() => setNow(Date.now()), []);
+  useEffect(() => {
+    const next = key.split(',').filter(Boolean).map(Number).find((d) => d > Date.now());
+    if (next === undefined) return undefined;
+    const t = window.setTimeout(tick, Math.min(next - Date.now() + 50, 2_147_000_000));
+    return () => window.clearTimeout(t);
+  }, [key, tick, now]);
+  return now;
+}

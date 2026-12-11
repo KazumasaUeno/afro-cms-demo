@@ -48,6 +48,11 @@ export interface SitemapEditorSource {
    * 渡すと、図の切り替え・画面を離れたときも待ちを書く（codex P1）。demo は渡さない＝従来どおり捨てる
    */
   flushRef?: { current: (() => void) | null };
+  /**
+   * live だけ（デザインスタジオの AI 3 案）: 選んだページの「デザインを作る」の印。承認でロックされていても操作できる別の部品で、
+   * 書き込みはサイトマップの保存（onSave）を通さない（A1）。demo は渡さない＝何も出ない
+   */
+  pageAiToggle?: (variant: SitemapVariant, nodeId: string, kind: string) => ReactNode;
 }
 
 function Editor({ variant, onVariant, source }: { variant: SitemapVariant; onVariant: (v: SitemapVariant) => void; source: SitemapEditorSource }) {
@@ -232,6 +237,7 @@ function Editor({ variant, onVariant, source }: { variant: SitemapVariant; onVar
               <Typography variant="caption" sx={{ display: 'block', mt: 1.5 }}>
                 つながり：親 {edges.filter((e) => e.target === selected.id).length} · 子 {edges.filter((e) => e.source === selected.id).length}
               </Typography>
+              {source.pageAiToggle?.(variant, selected.id, selected.data.kind)}
             </Surface>
           ) : (
             <Surface>
