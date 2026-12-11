@@ -8,4 +8,10 @@ export const PRODUCTION_PROJECT_IDS = Object.freeze(['afro-cms-4a6ff']);
 export const EMULATOR_PROJECT_ID = 'demo-afro-cms';
 
 // デプロイしてよい対象（Storage などは使わない）。functions は招待のアカウント作成だけ（functions/。0.46.0）
-export const DEPLOY_TARGETS = Object.freeze(['hosting', 'firestore:rules', 'firestore:indexes', 'functions', 'storage']);
+// hosting = app + frame の両方 / hosting:app = CMS 本体（dist-live）/ hosting:frame = 枠サイト（frame-site。サイト afro-cms-4a6ff-frame。IMPL_PLAN_SITE_AVATAR P-5）
+export const DEPLOY_TARGETS = Object.freeze(['hosting', 'hosting:app', 'hosting:frame', 'firestore:rules', 'firestore:indexes', 'functions', 'storage']);
+
+// Hosting のサイト ID（firebase.json の hosting[].site と一致させる。P-1: projectId から組み立てず直書き。.firebaserc は使わない）。
+// app は既定サイト（= プロジェクト ID）。frame の値は src/shared/ai/siteAvatar.ts の FRAME_SITE_ID と一致する（deploy-guard が検査）
+export const HOSTING_SITE_FRAME = 'afro-cms-4a6ff-frame';
+export const hostingSiteApp = (project) => project;

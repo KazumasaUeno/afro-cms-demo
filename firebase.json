@@ -14,22 +14,41 @@
       "ignore": ["node_modules", ".git", "*.log", "src", "tsconfig.json"]
     }
   ],
-  "hosting": {
-    "public": "dist-live",
-    "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
-    "rewrites": [{ "source": "**", "destination": "/index.html" }],
-    "headers": [
-      {
-        "source": "**",
-        "headers": [
-          { "key": "X-Frame-Options", "value": "DENY" },
-          { "key": "Content-Security-Policy", "value": "frame-ancestors 'none'" },
-          { "key": "X-Content-Type-Options", "value": "nosniff" },
-          { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }
-        ]
-      }
-    ]
-  },
+  "hosting": [
+    {
+      "site": "afro-cms-4a6ff",
+      "public": "dist-live",
+      "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
+      "rewrites": [{ "source": "**", "destination": "/index.html" }],
+      "headers": [
+        {
+          "source": "**",
+          "headers": [
+            { "key": "X-Frame-Options", "value": "DENY" },
+            { "key": "Content-Security-Policy", "value": "frame-ancestors 'none'" },
+            { "key": "X-Content-Type-Options", "value": "nosniff" },
+            { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }
+          ]
+        }
+      ]
+    },
+    {
+      "site": "afro-cms-4a6ff-frame",
+      "public": "frame-site",
+      "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
+      "headers": [
+        {
+          "source": "**",
+          "headers": [
+            { "key": "Content-Security-Policy", "value": "default-src 'none'; script-src https://afro-cms-4a6ff-frame.web.app/shell.js https://agent-base-single.vercel.app; connect-src https://agent-base-single.vercel.app; img-src https://agent-base-single.vercel.app data:; style-src https://agent-base-single.vercel.app 'unsafe-inline'; font-src data:; media-src https://agent-base-single.vercel.app; frame-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; worker-src 'none'; frame-ancestors https://afro-cms-4a6ff.web.app https://afro-cms-4a6ff.firebaseapp.com" },
+            { "key": "X-Content-Type-Options", "value": "nosniff" },
+            { "key": "Referrer-Policy", "value": "no-referrer" },
+            { "key": "Permissions-Policy", "value": "microphone=(), camera=(), geolocation=()" }
+          ]
+        }
+      ]
+    }
+  ],
   "emulators": {
     "singleProjectMode": true,
     "firestore": { "host": "127.0.0.1", "port": 8080 },
