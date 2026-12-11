@@ -3,12 +3,12 @@ doc_id: DOC-OQ-SYSTEM
 doc_type: open-questions
 title: アフロCMS 未決定事項一覧（OPEN_QUESTIONS）
 features: [SYSTEM]
-version: 0.2.0
+version: 0.2.1
 status: draft
 owner: delivery-manager
 approver: null
 created: 2026-12-09
-updated: 2026-12-10
+updated: 2026-12-11
 related: [DOC-README-SYSTEM, DOC-DOCREG-SYSTEM]
 code: []
 tests: []
@@ -65,7 +65,8 @@ superseded_by: null
 | Q-542 | BLOCKER | 公開サイトに書かれた**登録されていない人名**（院長名・スタッフ紹介など）は置き換えずに国外の AI へ送られうる。法務の結論（`AI-SCOPE: diagnosis`）が無い | LEGAL REVIEW REQUIRED。ユーザー・法務の判断。結論が出るまで off のまま | [features/FEAT-014-insights/requirements.md](../features/FEAT-014-insights/requirements.md) |
 | Q-586 | BLOCKER | 公開サイトの本文（登録されていない人名を含みうる）を Anthropic へ送ることの法務判断 | A: 法務の判断を得て `AI-SCOPE: diagnosis` を記録（推奨）／ B: off のまま基本チェックだけ。**LEGAL REVIEW REQUIRED** | [records/privacy-review.md](../records/privacy-review.md) |
 | Q-101 | IMPORTANT | App Check をいつ強制するか（architecture.md と同じ問い） | A: 外部のお客様を招待する前（推奨）／ B: 当面このまま | [system/api.md](../system/api.md)<br>[system/architecture.md](../system/architecture.md) |
-| Q-152 | IMPORTANT | 協力会社の開発者に、担当案件の AI 下書き・サイトマップ・デザインの操作を許すか | A: 許す（いまの動き。コメントを直す）／B: 社内だけにする（callable と Rules に所属の条件を足す）。推奨はユーザー判断（業務の分担次第） | [system/permissions.md](../system/permissions.md) |
+| Q-152 | **決定（2026-12-11）** | 協力会社の開発者に、担当案件の AI 下書き・サイトマップ・デザインの操作を許すか | **A: 許す（ユーザー決定 UD-9）**。デザインのピンも同じ。メモの画面だけ協力会社に保存欄を出さない食い違いは `docs/TODO.md` | [system/permissions.md](../system/permissions.md) |
+| Q-213 | IMPORTANT | デザインのピンの本文（お客様・スタッフの自由記述）を自動では消さず画面の削除（Hard delete）だけで消す扱いでよいか。操作の記録（uid・氏名）をいつまで残すか | A: Q-202 の保存期間の判断にまとめる（推奨）／ B: ピンだけ先に期限削除を作る。**LEGAL REVIEW REQUIRED** | [records/privacy-review.md](../records/privacy-review.md) |
 | Q-153 | IMPORTANT | App Check を有効にして callable で強制するか | A: 有効化して `ENFORCE_APP_CHECK = true`（推奨。`docs/TODO.md` に手順の記載あり）／B: いまのまま | [system/permissions.md](../system/permissions.md) |
 | Q-154 | IMPORTANT | 退職者・契約終了のお客様のアカウントを消す手順を決めるか（いまは無効化だけ。消すと uid が担当・証跡に残る） | A: 無効化のまま保持（いまの動き）／B: Console で消す手順を Runbook に書く。保存期間の判断（DOC-DB-SYSTEM の Q-150）とまとめて決める | [system/permissions.md](../system/permissions.md) |
 | Q-156 | IMPORTANT | 要件定義書の AI 下書き（`aiDrafts/requirements.generated`）を期限削除の対象にしないままでよいか | A: 対象外のまま（いまの動き）／B: サイトマップ・デザインと同じく期限で消す。推奨は法務の判断（Q-150）に合わせる | [system/database.md](../system/database.md) |

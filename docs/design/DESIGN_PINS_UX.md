@@ -3,7 +3,7 @@ doc_id: DOC-UX-FEAT008-PINS
 doc_type: ui-design
 title: デザイン ピンメモ（第 2 段階）UX 設計
 features: [FEAT-008]
-version: 0.1.0
+version: 0.1.1
 status: draft
 owner: ui-ux-designer
 approver: null
@@ -150,6 +150,8 @@ related: [DOC-REQ-FEAT008-PINS]
 ## 5. 吹き出し（ポップオーバー）
 
 画面幅 600 px 以上は MUI Popper（印の右下。右端・下端で枠の内側へ折り返す＝ANC-5。幅 320 px）、未満は下からのシート（§3.4）。中身は同じ。
+
+> **ユーザー決定（2026-12-11。PLAN UD-10）**: 吹き出しは、**CMS の画面（ブラウザのウィンドウ）の中であれば、プレビューの枠からはみ出してよい**。枠の内側へ折り返すのは必須ではなく、画面の端で収まればよい。**印（ピン）の位置は中身の範囲に収めたまま**。背景: U4 でスマホ幅の枠の右端で吹き出しが切れた。いまの実装（`PinPopover`）は枠（`overflow: hidden`）の中に描いて枠の内側へ折り返す形のまま（直すのは `docs/TODO.md`）
 
 ### 5.1 読む
 

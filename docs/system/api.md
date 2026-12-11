@@ -3,12 +3,12 @@ doc_id: DOC-API-SYSTEM
 doc_type: api-spec
 title: アフロCMS API 仕様書（Cloud Functions 一覧）
 features: [SYSTEM]
-version: 0.2.0
+version: 0.3.0
 status: draft
 owner: lead-architect
 approver: null
 created: 2026-12-09
-updated: 2026-12-10
+updated: 2026-12-11
 related: [DOC-ARCH-SYSTEM, DOC-PERM-SYSTEM, DOC-DB-SYSTEM, DOC-RB-SYSTEM]
 code: [functions/src/**]
 tests: [tests/functions/**]
@@ -59,6 +59,7 @@ superseded_by: null
 | `internal`・`unavailable` | 想定外の失敗・キュー投入の失敗（内容はログだけ） | [FACT:code functions/src/ai/request.ts:139] [FACT:code functions/src/ai/request.ts:158] |
 | `not-found` | CMS のページ・版・アップロード、診断の結果が無い | [FACT:code functions/src/cms/callables.ts:175] [FACT:code functions/src/diagnosis/share.ts:28] |
 | 段階 5〜8 の `aborted` | 見た版と今の版が違う（`conflict`。承認は「見た版」だけ）| [FACT:code functions/src/cms/transition.ts:81] [FACT:code functions/src/quality/transition.ts:155] |
+| デザインのピン（`designPin`）固有 | `failed-precondition` の `state`・`version-changed`・`archived`、`resource-exhausted` の `pin-limit`・`pin-limit-key`・`rate`、`already-exists` の `request-id`（同じ requestId を別の内容で再送）、`not-found`（他案件・存在しない・削除済みのピン） | [FACT:code functions/src/design/pin.ts:180] [FACT:code functions/src/design/pin.ts:193] [FACT:code functions/src/design/pin.ts:218] [FACT:code functions/src/design/pin.ts:237] |
 | 営業プレゼン固有 | `PRESENT_ERROR_CODES`（`url-*`・`feature-disabled`・`rate-limited`・`not-found`・`cap-*` など） | [FACT:code functions/src/ai/shared/presentContract.ts:169] |
 
 ### 1.2 上限（レート制限・費用）
@@ -74,6 +75,7 @@ superseded_by: null
 | 診断（AI あり） | 1 回（4 か月）あたり 3 回・全体 月 50 回・診断だけの月の費用 $8。AI なし（off）は回の枠だけ数える | `aiDrafts/diagnosis.quota`・`aiDiagnosisUsage/{yyyymm}`・`aiUsage`（共用の月・利用者の日） | [FACT:code functions/src/ai/limits.ts:92] [FACT:code functions/src/ai/limits.ts:99] [FACT:code functions/src/diagnosis/plan.ts:88] [FACT:code functions/src/diagnosis/request.ts:113] |
 | CMS の公開 worker | 540 秒・512MiB・最大 5 インスタンス・同時 5 件・再試行なし（失敗は job の `attempts` で人が再開） | `publishJobs` | [FACT:code functions/src/cms/callables.ts:431] [FACT:code functions/src/cms/callables.ts:432] |
 | CMS の全件再配信 | 1 時間に 1 回 | `system/cmsTick.lastRedeliverAllAt` | [FACT:code functions/src/cms/tick.ts:50] |
+| デザインのピン（`designPin`） | 1 人 30 回/分・1 案件 600 回/日（JST）。成功した書き込みだけ数える。1 版あたり有効なピン 200・案×端末×画面ごと 50・作った累計 1,000 | `projects/{pid}/designPinRate/current`・`designPinRevs/r{N}` | [FACT:code functions/src/ai/shared/designPins.ts:23] [FACT:code functions/src/ai/shared/designPins.ts:27] [FACT:code functions/src/design/pin.ts:94] [FACT:code functions/src/design/pin.ts:218] |
 | 営業プレゼン worker | 720 秒・1GiB・最大 4 インスタンス・再試行なし | — | [FACT:code functions/src/present/index.ts:41] [FACT:code functions/src/present/index.ts:99] |
 
 - 日付・月は JST で数える [FACT:code functions/src/ai/limits.ts:4]。上限値の変更はユーザー確認（`limits.ts` の注記）
@@ -97,7 +99,8 @@ superseded_by: null
 | API-08 | `requestSitemapDraft` | callable | FEAT-007 | admin、または担当の developer（フラグの内側） | なし | [FACT:code functions/src/ai/sitemapRequest.ts:113] |
 | API-09 | `generateSitemapDraftTask` | task | FEAT-007 | Cloud Tasks だけ | `ANTHROPIC_API_KEY` | [FACT:code functions/src/ai/index.ts:128] |
 | API-10 | `saveDesignAnswers` | callable | FEAT-008 | admin、または担当の developer | なし | [FACT:code functions/src/design/save.ts:71] [FACT:code functions/src/design/common.ts:132] |
-| API-10b | `saveDesignMemo` | callable | FEAT-008 | admin、または担当の社内 developer（協力会社・お客様は不可） | なし | [FACT:code functions/src/design/memo.ts:1] [FACT:code functions/src/design/index.ts:17] |
+| API-10b | `saveDesignMemo` | callable | FEAT-008 | admin、または担当の developer（所属を問わない。お客様は不可）。※画面は協力会社の開発者に保存欄を出さない（`docs/TODO.md`） | なし | [FACT:code functions/src/design/memo.ts:63] [FACT:code functions/src/design/index.ts:21] |
+| API-10c | `designPin` | callable | FEAT-008 | admin、または担当の developer（所属を問わない＝ユーザー決定 UD-9）、またはその案件のお客様本人。デザインが依頼中・承認済みのときだけ | なし | [FACT:code functions/src/design/pin.ts:175] [FACT:code functions/src/design/index.ts:22] |
 | API-11 | `submitDesign` | callable | FEAT-008 | admin、または担当の developer | なし | [FACT:code functions/src/design/submit.ts:66] |
 | API-12 | `transitionDesign` | callable | FEAT-008・FEAT-010 | 操作で異なる（下記） | なし | [FACT:code functions/src/design/transition.ts:6] [FACT:code functions/src/design/transition.ts:120] |
 | API-13 | `requestDesignCopy` | callable | FEAT-008 | admin、または担当の developer（フラグの内側） | なし | [FACT:code functions/src/ai/designRequest.ts:173] |
@@ -216,6 +219,30 @@ superseded_by: null
 - AI へは送らない。ログ・エラー details は種別だけ（本文を出さない）
 - 出力: `{ editSeq }`
 
+### API-10c `designPin`（FEAT-008。デザインのプレビューに置くピンメモ。スタッフとお客様の両方が書く）
+
+1 本の callable で `op` を分ける。入力は op ごとのキーだけ（未知のキーは `invalid-argument`。`side`・`by*`・`pinNo`・`editSeq` を送っても未知のキー）[FACT:code functions/src/design/pin.ts:51] [FACT:code functions/src/ai/shared/designPins.ts:91]
+
+| op | 入力 | 出力 |
+|---|---|---|
+| `create` | `{ op, projectId, requestId（UUID v4）, revision, variant: 'minimal'｜'creative'｜'premium', pageKey（'top' か版のページ key）, device: 'pc'｜'tablet'｜'phone', x, y（整数の論理 px）, text }` | `{ pinId, pinNo, replayed }` |
+| `edit` | `{ op, projectId, pinId, baseEditSeq, text }` | `{ editSeq }` |
+| `resolve` | `{ op, projectId, pinId, resolved: boolean }` | `{ resolved, changed }` |
+| `delete` | `{ op, projectId, pinId }` | `{ deleted: true }` |
+
+- 認可: お客様（role client）は `assertProjectClient`（その案件のお客様本人）、それ以外は `assertDesignEditor`（admin、または所属を問わず担当の開発者。ユーザー決定 UD-9）。ピンの側 `side`（`afro`／`client`）は通った方でサーバーが決める（入力で選べない）[FACT:code functions/src/design/pin.ts:175] [FACT:code functions/src/design/pin.ts:176]
+- 順序（すべて 1 TX）: 入力の形（DB を読まない）→ 案件・アカウントを読む → 認可 → アーカイブ → デザインの状態（`requested`・`approved` 以外は `failed-precondition{state}`）→ 版 → op [FACT:code functions/src/design/pin.ts:5] [FACT:code functions/src/design/pin.ts:180]
+- text: 改行を `\n` に揃えて trim。空は `{field:'text', code:'empty'}`、500 文字（コードポイント）超は `too-long`、21 行以上は `too-many-lines`、制御文字・双方向制御・ゼロ幅は `invalid`（`saveDesignMemo` と同じ文字の集合）[FACT:code functions/src/ai/shared/designPins.ts:53]
+- create: `revision` が要約の版と違えば `failed-precondition{version-changed}`。案が版の `offered` に無ければ `invalid-argument{field:'variant', code:'not_offered'}`、`pageKey` が版のページに無い（または 3 画面目以降）なら `{field:'pageKey', code:'not_in_version'}`。`screen`・`pageLabel` はサーバーが版から決める。座標は端末の幅（1280/820/390）未満・y は 20,000 以下 [FACT:code functions/src/design/pin.ts:186] [FACT:code functions/src/design/pin.ts:201] [FACT:code functions/src/design/pin.ts:209] [FACT:code functions/src/ai/shared/designPins.ts:17]
+- edit / resolve / delete: ピンが自分の案件のパスに無い（他案件・存在しない・削除済み）なら `not-found`。前の版のピンは `failed-precondition{version-changed}`（前の版は読むだけ）。edit は `baseEditSeq` がピンの `editSeq` と違えば `aborted`（conflict）[FACT:code functions/src/design/pin.ts:237] [FACT:code functions/src/design/pin.ts:238] [FACT:code functions/src/design/pin.ts:242]
+- 何も変わらない操作（同じ本文の edit・同じ値の resolve）は書かず、回数にも数えない（no-op）[FACT:code functions/src/design/pin.ts:243] [FACT:code functions/src/design/pin.ts:253]
+- 上限: 1 版の有効なピン 200・作った累計 1,000 を超えると `resource-exhausted{pin-limit}`、案×端末×画面ごと 50 で `{pin-limit-key}`、1 人 30 回/分・1 案件 600 回/日で `{rate}`（何も書かない）[FACT:code functions/src/design/pin.ts:218] [FACT:code functions/src/design/pin.ts:219] [FACT:code functions/src/design/pin.ts:94]
+- 書く場所（同じ TX）: `projects/{pid}/designPins/{pinId}`（ピン）・`designPinRevs/r{N}`（版ごとの集計）・`designPinEvents/{id}`（記録。本文・座標なし）・`designPinRate/current`（回数）。要約 `projects/{pid}.design`・版文書・承認の文書には書かない [FACT:code functions/src/design/pin.ts:6] [FACT:code functions/src/design/pin.ts:227]
+- delete は Hard delete（ピンの文書を消す。本文・座標はどこにも残らない。復元手段なし）[FACT:code functions/src/design/pin.ts:262] [FACT:code functions/src/design/pin.ts:272]
+- TX は最大 20 回まで再試行し、競合で尽きたら `aborted`（conflict）。想定外の失敗は `internal`（`could not save pin`）[FACT:code functions/src/design/pin.ts:28] [FACT:code functions/src/design/pin.ts:285] [FACT:code functions/src/design/pin.ts:291]
+- AI へは送らない（AI の入力を組む処理は `designPins` を読まない。grep）。ログ `design.pin` は `op・status・projectId・uid・pinId・revision・side・errorCode・durationMs` だけ（本文・座標・pageKey を出さない）[FACT:code functions/src/design/pin.ts:278]
+- 呼び出し元: `src/live/repositories.tsx` の `useDesignPinActions`（スタジオ・全画面プレビュー）[FACT:code src/live/repositories.tsx:1015]
+
 ### API-11 `submitDesign`（FEAT-008）
 
 - 入力: `{ projectId, expectRevision, baseAnswersSeq, copy: 'ai'｜'rule' }` [FACT:code functions/src/design/submit.ts:34]
@@ -323,6 +350,7 @@ superseded_by: null
 - サイトマップ・デザインの保存は `baseEditSeq`・`expectRevision` で楽観ロック（違えば競合のエラー）[INFERENCE]（`conflict` の使用箇所から。詳細は FEAT-007・FEAT-008 の DSN）
 - 段階 5〜8 の記録（`approvals` の build・quality、`cmsEvents`）は `create` だけ。同じ ID・同じ内容の 2 回目は成功＋WARN、内容が違えば `aborted` [FACT:code functions/src/quality/transition.ts:9]
 - CMS のページ作成は `requestId` からページ ID を決める（応答が消えた再送で 2 ページできない）[FACT:code functions/src/cms/callables.ts:125]。診断の task ID は `diagnosis:{pid}:{requestId}` のハッシュ [FACT:code functions/src/diagnosis/index.ts:39]
+- デザインのピンの create は `designPinEvents/c-{sha256(uid:requestId) の先頭 32 桁}` が冪等表を兼ねる。同じ requestId・同じ内容の再送は前の結果を `replayed: true` で返し（WARN ログ）、内容が違えば `already-exists{request-id}`。edit は `baseEditSeq`、resolve は目標の値（同じなら `changed: false`）、delete は 2 回目が `not-found` [FACT:code functions/src/design/pin.ts:187] [FACT:code functions/src/design/pin.ts:193] [FACT:code functions/src/design/pin.ts:279]
 - 一覧の読み出しは件数を絞る（営業プレゼンの最近の run 5 件・掃除 20 件）[FACT:code functions/src/ai/shared/presentContract.ts:89] [FACT:code functions/src/ai/shared/presentContract.ts:90]
 
 ---
@@ -343,3 +371,4 @@ superseded_by: null
 |---|---|---|---|---|---|
 | 2026-12-09 | 0.1.0 | 初版（現状調査） | 販売・引き継ぎ用の正式資料 | | |
 | 2026-12-10 | 0.2.0 | §1・§2・§3・§4 に段階 5〜8 の 17 関数（API-21〜37）を追加。行番号を 09742db に更新 | live の段階 5〜8 のマージ | | |
+| 2026-12-11 | 0.3.0 | §1.1・§1.2・§2・§3・§4 にデザインのピン `designPin`（API-10c）を追加。API-10b の認可をコードに合わせて修正（所属を問わない） | デザインのピン（feat/design-pins）。ユーザー決定 UD-9 | | |

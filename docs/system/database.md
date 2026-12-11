@@ -3,12 +3,12 @@ doc_id: DOC-DB-SYSTEM
 doc_type: db-design
 title: アフロCMS DB 設計書（Firestore）・テーブル定義
 features: [SYSTEM]
-version: 0.2.0
+version: 0.3.0
 status: draft
 owner: data-backend-architect
 approver: null
 created: 2026-12-09
-updated: 2026-12-10
+updated: 2026-12-11
 related: [DOC-PERM-SYSTEM, DOC-ARCH-SYSTEM, DOC-FEAT-SYSTEM]
 code: [firestore.rules, firestore.indexes.json, firebase.json, storage.rules, src/live/**, functions/src/**]
 tests: [tests/rules/**, tests/functions/**, tests/unit/**]
@@ -75,6 +75,10 @@ erDiagram
   projects ||--o| design_memo : "design/memo（スタッフの案別メモ。お客様も読める）"
   projects ||--o{ designMemoEvents : "designMemoEvents/e{editSeq}-{ms}（追記のみ・社内。本文なし）"
   projects ||--o{ designVersions : "designVersions/r{N}（不変）"
+  projects ||--o{ designPins : "designPins/{自動ID}（ピンメモ。お客様も読む）"
+  projects ||--o{ designPinRevs : "designPinRevs/r{N}（版ごとの集計）"
+  projects ||--o{ designPinEvents : "designPinEvents/{id}（追記のみ・社内。本文なし）"
+  projects ||--o| designPinRate : "designPinRate/current（回数。社内）"
   projects ||--o{ aiDrafts : "aiDrafts/{requirements|sitemap|design|diagnosis}"
   projects ||--o| quality_current : "quality/current"
   projects ||--o{ cmsPages : "cmsPages/{pageId}（子 body・versions）"
@@ -120,6 +124,10 @@ erDiagram
 | `projects/{pid}/sitemapVersions/r{N}` | お客様に出したサイトマップの版（不変） | FEAT-007 | サーバーだけ | `r` + 版番号 |
 | `projects/{pid}/design/{requirements\|internal}` | デザイン要件定義・AI 文言 | FEAT-008 | サーバーだけ | 固定 |
 | `projects/{pid}/designVersions/r{N}` | お客様に出したデザインの版（不変） | FEAT-008 | サーバーだけ | `r` + 版番号 |
+| `projects/{pid}/designPins/{pinId}` | デザインのプレビューに置くピンメモ（本文・場所・解決） | FEAT-008 | サーバーだけ（`designPin`） | 自動 ID |
+| `projects/{pid}/designPinRevs/r{N}` | 版ごとのピンの集計（次の番号・件数・削除件数） | FEAT-008 | サーバーだけ | `r` + 版番号 |
+| `projects/{pid}/designPinEvents/{eventId}` | ピンの操作の記録（追記のみ・本文と座標なし。社内だけ） | FEAT-008 | サーバーだけ（create） | `c-{ハッシュ}`・`e-{pinId}-{editSeq}`・`d-{pinId}`・解決は自動 ID |
+| `projects/{pid}/designPinRate/current` | ピンの書き込み回数（1 人の分・案件の日） | FEAT-008 | サーバーだけ | 固定 `current` |
 | `projects/{pid}/aiDrafts/{did}` | AI 下書きのジョブと生成結果 | FEAT-005・007・008 | サーバーだけ | `requirements` / `sitemap` / `design` |
 | `aiUsage/{yyyymm}` | AI の月次使用量と上限のカウンタ | FEAT-005・007・008 | サーバーだけ | 日本時間の年月 |
 | `aiPurgeState/cursor` | AI 生出力の期限削除の走査位置 | FEAT-007・008 | サーバーだけ | 固定 |
@@ -247,8 +255,8 @@ erDiagram
 | 認証・認可の位置 | クライアントの直接書き込みは Rules、callable は関数の中（`resolveCaller` が Rules の `roleOf` と同じ判定）[FACT:code functions/src/ai/authz.ts:25]。一覧は `permissions.md` §4 |
 | エラー形式 | `HttpsError`（`permission-denied`・`failed-precondition`・`aborted` など）。文言は固定で入力値を入れない [FACT:code functions/src/ai/authz.ts:8] |
 | Pagination | なし（上限件数で打ち切り。§2） |
-| Idempotency | 承認記録の文書 ID を冪等キーにする（同じ ID の 2 回目は拒否、サーバーは同じ内容なら `duplicate: true` で成功を返す）[FACT:code functions/src/design/transition.ts:13] |
-| Rate Limit | AI は `aiUsage` の日・月・利用者ごとのカウンタ [FACT:code functions/src/ai/quota.ts:4]。相談は 2 秒に 1 件まで [FACT:code firestore.rules:451] |
+| Idempotency | 承認記録の文書 ID を冪等キーにする（同じ ID の 2 回目は拒否、サーバーは同じ内容なら `duplicate: true` で成功を返す）[FACT:code functions/src/design/transition.ts:13]。デザインのピンの作成は記録 `designPinEvents/c-{sha256(uid:requestId) の先頭 32 桁}` が冪等表を兼ねる（同じ内容の再送は前の pinId を `replayed: true` で返す・内容が違えば `already-exists`）。edit は `baseEditSeq`、resolve は目標の値、delete の 2 回目は `not-found` [FACT:code functions/src/design/pin.ts:187] [FACT:code functions/src/design/pin.ts:193] |
+| Rate Limit | AI は `aiUsage` の日・月・利用者ごとのカウンタ [FACT:code functions/src/ai/quota.ts:4]。相談は 2 秒に 1 件まで [FACT:code firestore.rules:451]。デザインのピンは `designPinRate/current` で 1 人 30 回/分・1 案件 600 回/日（JST。成功した書き込みだけ）[FACT:code functions/src/design/pin.ts:94] |
 | 同時実行の上限 | 関数のインスタンスは最大 2（既定）[FACT:code functions/src/index.ts:62] |
 | バージョニング | 文書の `schemaVersion`、要件定義書の提案は `version` を持たない＝v1・2・3 を Rules が分けて検査 [FACT:code firestore.rules:1066] |
 
@@ -278,6 +286,8 @@ erDiagram
 | `accounts`・`invites`・`projects` と子・`approvals`・`messages` | **アプリからは消せない**（Rules がすべて `delete: if false`）。無効化（`status: 'disabled'`）・取り消し（`revoked`）・アーカイブ（`archived: true`）で止める | Console の運用手順だけ | [FACT:code firestore.rules:161] [FACT:code firestore.rules:203] [FACT:code firestore.rules:478] |
 | CMS の版（`versions`） | 1 ページ 50 版を超えたら最古を消す | 保存の TX | [FACT:code functions/src/cms/common.ts:53] |
 | CMS のページ・画像 | 下書き（未公開・トップ以外）の削除操作、参照の無い画像の削除操作で消える。`cmsEvents` は消さない | `transitionCmsPage delete`・`deleteCmsAsset` | [FACT:code functions/src/cms/callables.ts:103] [FACT:code functions/src/cms/callables.ts:255] |
+| `designPins` | 誰でも（スタッフ・その案件のお客様）`designPin` の delete で消せる＝**Hard delete**（本文・座標はどこにも残らない。復元手段なし）。**自動では消さない**（期限削除・案件の削除の経路なし） | `designPin` delete | [FACT:code functions/src/design/pin.ts:272] |
+| `designPinRevs`・`designPinEvents`・`designPinRate` | **消さない**（記録は本文なし。案件ごとの手動削除は `docs/operations/RUNBOOK_FIREBASE.md` §13） | — | [FACT:code functions/src/design/pin.ts:274] |
 | `publishJobs`・`cmsEvents`・`diagnoses`・`reports`・`followUps`・`aiDiagnosisUsage` | **消さない**（設計メモの「job は 90 日で削除」は実装されていない。grep で 0 件）[OPEN Q-564] | — | [INFERENCE] |
 | Storage `cms-uploads/`・`cms-dryrun/` | 変換後に原本を消す。残った原本と dry-run の出力は GCS のライフサイクル規則（1 日・30 日）で消す運用 | `finalizeCmsAsset`・Runbook | [FACT:code functions/src/cms/callables.ts:231]。規則の登録は `docs/operations/RUNBOOK_CMS.md`（「cms-dryrun/ は 30 日」の行。本番の登録状態は未確認） |
 | Auth アカウント | 招待の取り消し時、関数が作ったもので未受け取りなら消す | `onInviteRevoked` | [FACT:code functions/src/index.ts:221] |
@@ -607,6 +617,46 @@ erDiagram
 | projects/designVersions | variants | map | NO | | 3 案の表示内容 [INFERENCE] | | |
 | projects/designVersions | offered | array<string> | NO | | 出した案の ID [INFERENCE] | | |
 
+### projects/designPins・designPinRevs・designPinEvents・designPinRate（デザインのピンメモ）
+
+根拠: 文書の形 [FACT:code functions/src/ai/shared/designPins.ts:101] [FACT:code functions/src/ai/shared/designPins.ts:124]・書き込み [FACT:code functions/src/design/pin.ts:105] [FACT:code functions/src/design/pin.ts:127] [FACT:code functions/src/design/pin.ts:136]・回数 [FACT:code functions/src/design/pin.ts:83]・Rules [FACT:code firestore.rules:564]。書くのは callable `designPin` だけ（文書は TX で丸ごと set）。お客様が読む 2 つ（designPins・designPinRevs）には uid・名前・メールを入れない
+
+| テーブル | 列 | 型 | NULL | 既定 | 制約 | インデックス | 説明 |
+|---|---|---|---|---|---|---|---|
+| projects/designPins | (id) | string | NO | 自動 ID（20 桁） | PK。**サーバーだけ** | PK | |
+| projects/designPins | schemaVersion | int | NO | 1 | | | |
+| projects/designPins | revision | int | NO | | ≥1。作成時の要約の版と一致 | 単一（`revision ==` で購読） | ピンが属する版 |
+| projects/designPins | variant | string | NO | | `minimal`/`creative`/`premium`。版の `offered` に含まれる | | |
+| projects/designPins | pageKey | string | NO | | `top` か版のページ key（`^(top\|[a-z0-9][a-z0-9-]{0,63})$`） | | |
+| projects/designPins | screen | int | NO | | 0〜2（サーバーが版から決める。top は 0） | | |
+| projects/designPins | pageLabel | string | NO | | 版のページ名（60 文字まで。top は空） | | 前の版の表示用 |
+| projects/designPins | device | string | NO | | `pc`/`tablet`/`phone` | | 置いた端末にだけ出す |
+| projects/designPins | x・y | int | NO | | 論理 px。0 ≦ x < 1280/820/390、0 ≦ y ≦ 20000 | | |
+| projects/designPins | pinNo | int | NO | | ≥1。版ごと・再利用しない | | |
+| projects/designPins | text | string | NO | | 1〜500 コードポイント・20 行以内・制御文字なし | **Index 除外**（fieldOverride） | 【個人情報が入りうる】お客様・スタッフの自由記述 |
+| projects/designPins | resolved | bool | NO | false | | | |
+| projects/designPins | side | string | NO | | `afro`/`client`（サーバーが役割から決める） | | 置いた側 |
+| projects/designPins | editSeq | int | NO | 1 | 本文の編集ごとに +1 | | |
+| projects/designPins | textSide・textAt | string・timestamp | NO | | | | 最後に本文を書いた側と時刻 |
+| projects/designPins | resolvedSide・resolvedAt | string・timestamp | YES | | 解決を切り替えたときだけ | | |
+| projects/designPins | createdAt・updatedAt | timestamp | NO | | | | |
+| projects/designPinRevs | (id) | string | NO | `r{N}` | PK。**サーバーだけ** | PK | |
+| projects/designPinRevs | nextPinNo・activeCount・createdTotal | int | NO | | 有効 200・累計 1,000 まで | | 次の番号・有効な件数・作った累計 |
+| projects/designPinRevs | byKey | map<string,int> | NO | | キー `{variant}\|{device}\|{screen}`、値 ≦ 50 | **Index 除外**（fieldOverride） | 案×端末×画面ごとの件数 |
+| projects/designPinRevs | deletedCount・deletedBy | int・map `{afro, client}` | NO | | | | 削除された件数（側ごと） |
+| projects/designPinRevs | schemaVersion・revision・updatedAt | | NO | | | | |
+| projects/designPinEvents | (id) | string | NO | | `c-{sha256(uid:requestId) 先頭 32 桁}`（作成。冪等表を兼ねる）・`e-{pinId}-{editSeq}`（編集）・`d-{pinId}`（削除）・解決／未解決は自動 ID。**create だけ**（追記のみ） | PK | |
+| projects/designPinEvents | kind | string | NO | | `created`/`edited`/`resolved`/`unresolved`/`deleted` | | |
+| projects/designPinEvents | pinId・pinNo・revision・variant・pageKey・device・pinSide | | NO | | **本文・座標・pageLabel を入れない** | | どのピンか |
+| projects/designPinEvents | side・byUid・byRole・byName | string | NO（byName は YES） | | | | 【個人情報】操作した人 |
+| projects/designPinEvents | at・status・editSeq | timestamp・string・int | NO（editSeq は編集だけ） | | status は操作時の design.status | | |
+| projects/designPinRate | (id) | string | NO | `current` | PK。**サーバーだけ** | PK | |
+| projects/designPinRate | day・dayCount | string（JST の YYYYMMDD）・int | NO | | 1 案件 600/日 | | |
+| projects/designPinRate | users | map `{uid: {m, n}}` | NO | | 今の分の項目だけ残す（1 人 30/分） | | uid が入る |
+
+- Rules: `designPins`・`designPinRevs` は get・list だけ（admin・担当、お客様は依頼中・承認済みの間だけ・今の版以前）。書き込みは全員 false。`designPinEvents`・`designPinRate` は match が無い＝クライアントは読み書きとも不可 [FACT:code firestore.rules:567] [FACT:code firestore.rules:572] [FACT:code firestore.rules:576]
+- 読み方: 今の版は `where('revision','==',N)` の onSnapshot 1 本（orderBy なし＝複合 Index なし。並びは画面で pinNo）。前の版は開いたときだけ 1 回 getDocs [FACT:code src/live/repositories.tsx:984] [FACT:code firestore.indexes.json:123]
+
 ### projects/aiDrafts/{requirements|sitemap|design}
 
 根拠: 作成 [FACT:code functions/src/ai/request.ts:128]・完了 [FACT:code functions/src/ai/task.ts:211]・編集 [FACT:code functions/src/ai/edits.ts:72]・生成日時 [FACT:code functions/src/ai/sitemapTask.ts:326]・削除 [FACT:code functions/src/ai/purge.ts:60]
@@ -716,7 +766,8 @@ erDiagram
 | 氏名・メール（証跡の写し） | `approvals.actorName`・`actorEmail` | 案件を読める人（お客様を含む） |
 | 氏名（要約・保存者） | `projects.consult.lastName`・`messages.authorName`・各 `savedByName`・`devComment.byName` | 文書ごとに異なる |
 | 氏名・メール（段階 5〜8） | `quality/current.items.*.name`・`cmsPages.updatedByName`・`versions.byName`・`cmsEvents.actorName`・`actorEmail`・`diagnoses.byName` | 案件を読める人（`diagnoses` は社内だけ） |
-| 自由記述（個人名などが入りうる） | `cmsPages/body.doc`（お客様サイトの本文）・`requirements.answers`・`messages.text`・`design/requirements.answers`・`schedule/internal.assignees`・`presentRuns.answers` | 文書ごとに異なる |
+| 自由記述（個人名などが入りうる） | `cmsPages/body.doc`（お客様サイトの本文）・`requirements.answers`・`messages.text`・`design/requirements.answers`・`design/memo.notes`・`designPins.text`（お客様も書く）・`schedule/internal.assignees`・`presentRuns.answers` | 文書ごとに異なる |
+| 操作した人の uid・氏名（社内だけ） | `designMemoEvents.byUid`・`byName`・`designPinEvents.byUid`・`byName`・`designPinRate.users` の uid | クライアントは誰も読めない（Rules に match なし） |
 | Auth の情報（メール・パスワードのハッシュ） | Firebase Authentication | Console のオーナーだけ |
 
 - 外部 AI へ送る前に氏名などを伏せる処理がある（お客様・担当の名前を集めてマスク）[FACT:code functions/src/ai/knownNames.ts:56]。方針は `docs/design/AI_SEND_REDACTION_POLICY.md`
@@ -735,6 +786,7 @@ erDiagram
 | D-9 | 同 §3.1 | `setSiteLaunchDate` で公開日を登録 | 関数が無い（API 仕様書 Q-561） |
 | D-3 | `docs/design/DATA_RETENTION_DRAFT.md` §1 | データの一覧は D1〜D9（accounts・invites・projects・siteKeys・requirements・approvals ほか） | `messages`・`tasks`・`schedule`・`sitemap*`・`design*`・`aiDrafts`・`aiUsage`・`presentRuns`・`presentUsage` が一覧に無い（メモが 2026-11-19 時点） |
 | D-4 | `firestore.indexes.json` | 複合 Index 3 つ（projects archived、accounts role＋activatedAt、invites status＋createdAt） | それを使うクエリが見つからない（§3）[INFERENCE] |
+| D-10 | `docs/design/DESIGN_PINS_DATA.md` §2.3 | 記録の kind は `pin-created` など、解決の記録 ID は `r-{pinId}-{atMs}` | kind は `created`/`edited`/`resolved`/`unresolved`/`deleted`、解決の記録は自動 ID（同じミリ秒の衝突を避ける）[FACT:code functions/src/design/pin.ts:30] [FACT:code functions/src/design/pin.ts:257] |
 | D-5 | `docs/design/LIVE_SITEMAP_DATA.md` §2.1 | 要約の `status` は「作成: callable」 | 手動作成（`saveSitemapEdits`）と AI の反映（worker）の 2 経路で作る [FACT:code functions/src/sitemap/edits.ts:94] [FACT:code functions/src/ai/sitemapTask.ts:301] |
 
 ---
@@ -758,3 +810,4 @@ erDiagram
 |---|---|---|---|---|---|
 | 2026-12-09 | 0.1.0 | 新規作成（現状調査） | 正式資料化 | — | — |
 | 2026-12-10 | 0.2.0 | §0・§2・§3・§5・§6・テーブル定義・個人情報・drift に段階 5〜8 と Storage を追加。行番号を 09742db に更新 | live の段階 5〜8 のマージ | — | — |
+| 2026-12-11 | 0.3.0 | §0.4・§0.5・§4・§5.2・テーブル定義・個人情報・drift（D-10）にデザインのピンの 4 コレクションと冪等の決まりを追加 | デザインのピン（feat/design-pins） | — | — |

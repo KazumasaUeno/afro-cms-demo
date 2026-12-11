@@ -80,7 +80,7 @@
 - **段 1 の ② の後（DS-19・RC-3）**: 新しい worker の invoker は空で出る。Cloud Tasks の OIDC の SA にだけ付ける: `gcloud run services add-iam-policy-binding generatedesigncopytask --region asia-northeast1 --member serviceAccount:afro-cms-functions@afro-cms-4a6ff.iam.gserviceaccount.com --role roles/run.invoker --project afro-cms-4a6ff`。**`allUsers`・`allAuthenticatedUsers` には付けない**。確認: `gcloud run services get-iam-policy generatedesigncopytask --region asia-northeast1 --project afro-cms-4a6ff` の `roles/run.invoker` の members が `serviceAccount:afro-cms-functions@…` だけ（**出力と etag を記録する**）。戻し: `remove-iam-policy-binding`（同じ引数）
 - `.env.live.local` に **`VITE_FEATURE_AI_DESIGN=off`** が要る（`scripts/deploy-firebase.mjs` が `dist-live/build-meta.json` と突き合わせる。無い・不一致だと Hosting のデプロイが止まる）。`VITE_FEATURE_AI_SITEMAP`・`VITE_FEATURE_AI_REQUIREMENTS` も従来どおり明示
 - **AI のモードを Console・gcloud で変えない（Q-16）**: `AI_DESIGN_MODE`・allowlist は `functions/.env.<ID>` を変えて `deploy-firebase.mjs` で出すだけ。**Console の環境変数の編集・`gcloud run services update --update-env-vars` は禁止**（法務・削除の配線の関門はデプロイ経路でしか走らない）。デプロイ後に `gcloud run services describe generatedesigncopytask` と `requestdesigncopy` で `AI_DESIGN_MODE` の値（秘密ではない）を読んで `off` を記録する
-- **戻し方**: 段 0 から → Hosting を前の版へ（Console のリリース履歴）→ Rules を `a8a91073`（サイトマップ段 1）へ（段 0 では design を持つ案件がまだ無い）。**`d318736d`（サイトマップ段 0）へは戻さない**（サイトマップの書き込みが落ちる）。段 1 から → Hosting を段 0 の版へ → Functions の 5 関数を削除（`firebase functions:delete`。または `AI_DESIGN_MODE=off` のまま）→ Rules を段 0 の ruleset へ。**段 0 より前へは戻さない**。重い不具合は forward fix。作られた文書・版・承認の記録は消さない
+- **戻し方**: 段 0 から → Hosting を前の版へ（Console のリリース履歴）→ Rules を `a8a91073`（サイトマップ段 1）へ（段 0 では design を持つ案件がまだ無い）。**`d318736d`（サイトマップ段 0）へは戻さない**（サイトマップの書き込みが落ちる）。段 1 から → Hosting を段 0 の版へ → （デザインのピン `designPin` が出ていれば、先に §13.4 の順でピンを戻す）→ Functions のデザインの関数を削除（`firebase functions:delete`。段 1 の 5 関数 `saveDesignAnswers`・`submitDesign`・`transitionDesign`・`requestDesignCopy`・`generateDesignCopyTask` と、0.64.0 で足した `saveDesignMemo` の計 6 関数。`designPin` は §13.4 で別に消す。または `AI_DESIGN_MODE=off` のまま）→ Rules を段 0 の ruleset へ。**段 0 より前へは戻さない**。重い不具合は forward fix。作られた文書・版・承認の記録は消さない
 - **AI の文言を止めるとき（セキュリティ LOW-3）**: `AI_DESIGN_MODE=off` に戻しても、作成済みの `design/internal.aiCopy` は `submitDesign` の `copy:'ai'` で版として出せる（off は新しい作成だけを止める）。止めるときは、既にある aiCopy の扱い（使わせない・消す）を先に決めてから off にする（platform-engineer。消すときは本番データの操作として承認を取る）
 - **床**: `a4f737d3-b060-4975-89f8-ab04b7fecb15`（トップデザイン段 0。2026-11-30。`docs/TODO.md`）。段 1 を出した同じ日に `main` へ merge し、それまで他の作業の Rules デプロイを止める（Q-12）
 - **2026-11-30 の記録**: 段 0 前の本番 `a8a91073`（ドリフトなし）→ 段 0 Rules `a4f737d3`（01:09:27Z。test:rules 1246/1246）→ 段 0 Hosting 版 `f0ca8c1d842ec84e`（01:11:13Z。前の版 `d5bbb5fb0c0d4328`）→ 段 1 Rules `373e8f1a-ac69-401f-b4bd-53904f7e7e25`（01:24:12Z。test:rules 1289/1289）→ Functions（新規 5・更新 9・test:functions 486/486。5 関数とも `AI_DESIGN_MODE=off`・allowlist 空）→ worker の invoker = `afro-cms-functions@` だけ（etag `BwZhdFfgU6k=`）→ 段 1 Hosting 版 `678cb55457c23a8e`（01:31:42Z。build-meta aiDesignFlag=off）
@@ -298,3 +298,38 @@ Rules は番号（`seq` = 文書 ID `000001`〜`005000`）の重複を「上書�
 
 - 状態: 同日夜に全工程が完了（CHANGELOG の「R0〜R3 完了」を参照）。下の戻し方はそのまま使える
 - 戻し方: Rules は `firebase` で前 ruleset `b61644ff-5a8c-4551-bb61-c3769b140c93` を release（`firestore.rules` を 23fc082 のものに戻して `--only firestore:rules`）。Functions は 23fc082 で `--only functions`（新規関数の削除は `--force` が要るので聞いてから）。Hosting は未反映なので不要（前版 `18d116f8d57fc689`）
+
+## 13. デザインのピン（FEAT-008 第 2 段階。`docs/design/PLAN_DESIGN_PINS.md`・`DESIGN_PINS_DATA.md`）
+
+### 13.1 コレクション（すべて `projects/{pid}/` の下。書くのは callable `designPin` だけ）
+
+| コレクション | 中身 | クライアントの読み取り |
+|---|---|---|
+| `designPins/{pinId}` | ピン（**本文**・場所・解決・側）。お客様も書く | admin・担当、お客様は依頼中・承認済みの間だけ（Rules） |
+| `designPinRevs/r{N}` | 版ごとの集計（次の番号・件数・削除件数） | 同上 |
+| `designPinEvents/{id}` | 操作の記録（誰・いつ・何番を作成／編集／解決／削除。**本文・座標は入れない**）。追記のみ | **誰も読めない**（Rules に match なし） |
+| `designPinRate/current` | 書き込みの回数（1 人 30 回/分・1 案件 600 回/日） | 誰も読めない |
+
+- **削除の記録を見るのは admin が Console で `designPinEvents` を開くときだけ**（UI の閲覧画面は無い。kind `deleted`・`byRole`・`byName` で誰が消したか分かる。本文は無い）
+- 回数の上限に当たった（`resource-exhausted{rate}`）ときは、時間（1 分・JST の日付）が変われば戻る。`designPinRate/current` を手で消さない
+
+### 13.2 ピンの削除は Hard delete
+
+- 画面の削除（`designPin` の delete）はピンの文書を消す。**本文・座標はどこにも残らず、戻せない**（バックアップも無い。ユーザー決定）。残るのは `designPinEvents/d-{pinId}`（本文なし）と `designPinRevs/r{N}.deletedCount`
+- お客様から「ピンに書いた個人名を消して」と頼まれたとき: そのピンを画面で削除すれば本文は消える（記録に本文は無い）[INFERENCE: 記録・ログに本文を書かないことはコードで確認。Cloud Logging にも本文を出さない]
+- **自動で消す仕組みは無い**（期限削除・案件の削除の経路なし。`docs/records/privacy-review.md` P18・LEGAL REVIEW REQUIRED）
+
+### 13.3 案件を手で削除するとき（アプリに案件の削除は無い。本番データの操作＝ユーザーの承認の後）
+
+1. 対象の案件 ID・件数を控える（Console で `projects/{pid}/designPins` などの件数）。消す前に必要ならエクスポート（`gcloud firestore export` は費用がかかる。ユーザー確認）
+2. 案件の文書を消すときは**子コレクションごと**消す: `firebase firestore:delete projects/{pid} --recursive --project afro-cms-4a6ff`（または Admin SDK の `recursiveDelete`）。これで `designPins`・`designPinRevs`・`designPinEvents`・`designPinRate` も含めて消える。**Console で案件の文書だけを消すと子コレクションは残る**ので、残っていないか 4 つを確認する
+3. 戻せない。実行した日時・案件 ID・件数を `docs/TODO.md` か案件の記録に残す
+
+### 13.4 戻し方（逆順。いずれも戻せる）
+
+1. Hosting を前のリリースへ戻す（画面からピンが消える）
+2. `firebase functions:delete designPin --region asia-northeast1 --project afro-cms-4a6ff`（書き込みが止まる。削除はユーザーの判断）
+3. Rules の 2 つの match（`designPins`・`designPinRevs`）を外して `--only firestore:rules`（読み取りが止まる。データは休眠で害なし）
+
+- **データは消さない**（消すのは §13.3 と同じく本番データの操作＝ユーザーの承認）。戻せない仕様: 削除したピンの本文
+- リリース前に確認: visual-designer の Visual Gate（側の色・解決済み・印の形。PLAN OP-5）、`firestore.indexes.json` の fieldOverride 2 件（`designPins.text`・`designPinRevs.byKey` の Index 除外）のデプロイ

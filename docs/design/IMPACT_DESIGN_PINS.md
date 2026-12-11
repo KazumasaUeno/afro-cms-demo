@@ -4,7 +4,7 @@ doc_type: impact-analysis
 title: デザイン ピンメモ（第 2 段階）影響分析の結果
 features: [FEAT-008]
 version: 0.1.0
-status: 反映済み（PLAN_DESIGN_PINS 0.2.0）
+status: draft   # 反映済み（PLAN_DESIGN_PINS 0.2.0）
 owner: lead-architect
 created: 2026-12-11
 updated: 2026-12-11

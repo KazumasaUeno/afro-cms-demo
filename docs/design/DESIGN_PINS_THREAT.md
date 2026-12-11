@@ -7,6 +7,7 @@ version: 0.2.0
 status: draft
 owner: security-engineer
 created: 2026-12-11
+updated: 2026-12-11
 related: [DOC-REQ-FEAT008-PINS]
 ---
 # デザイン ピンメモ 脅威モデル（設計段階・実装なし）

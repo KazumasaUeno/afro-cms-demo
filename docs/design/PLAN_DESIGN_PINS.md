@@ -3,8 +3,8 @@ doc_id: DOC-PLAN-FEAT008-PINS
 doc_type: implementation-plan
 title: デザイン ピンメモ（第 2 段階）実装計画
 features: [FEAT-008]
-version: 0.2.0
-status: draft（Plan Review r2＝最終）
+version: 0.2.1
+status: draft   # Plan Review r2＝最終
 owner: lead-architect
 approver: null
 created: 2026-12-11
@@ -30,6 +30,7 @@ related: [DOC-REQ-FEAT008-PINS, DOC-UX-FEAT008-PINS, DOC-DSN-FEAT008-PINS-DATA, 
 | UD-7 | ピンは版ごと。前の版のピンは読むだけで一覧（D-5） |
 | UD-8 | 通知は件数表示だけ。メールなし（D-6） |
 | **UD-9** | **担当に入った協力会社の開発者は、今のデザインの権限をそのまま持つ（12-11）。U0 は取り下げ**。ピンのスタッフの書き込み＝admin か、所属を問わず担当の開発者（`assertDesignEditor` と同じ）。所属の確認を足さない。THREAT MUST-A1/A2・旧 C-9・旧 NC-1 を上書きする |
+| **UD-10** | **吹き出し（ポップオーバー）は、CMS の画面の中であればプレビューの枠からはみ出してよい（12-11）**。印（ピン）の位置は中身の範囲に収めたまま。U4 の「スマホ幅の枠で吹き出しが右端で切れる」の扱いを決めたもの。実装は未対応（`docs/TODO.md`。UX §5） |
 
 ## 1. 文書間の食い違いの解決（[DECISION] lead-architect 12-11）
 
@@ -254,3 +255,4 @@ Rollback（逆順。いずれも戻せる）: ① hosting を前のリリース�
 |---|---|---|---|
 | 2026-12-11 | 0.1.0 | 初版 | 4 文書の統合・食い違いの解決・単位分け |
 | 2026-12-11 | 0.2.0 | UD-9（U0 取り下げ・所属のガードを持たない・AR-4）、C-12（前の版のピン＝version-changed。M1）、C-13（projectId＝permission-denied。L）、F-17 同時の押し寄せ（M2）、R-1 の代替をパスで版を表す形に（R-1）、Rules を 2 ブロック、§4.4 の描画・純粋性・張り直しのキー、§4.5 demo の版と localStorage、単位ごとのテストのコマンド、designDemoSame・DeviceFrame・designCallableError・designMemo の持ち主、RUNBOOK §13、§9 R-7・R-10 | Plan Review r1（security APPROVED WITH CONDITIONS）・影響分析（`docs/design/IMPACT_DESIGN_PINS.md`）・ユーザー決定 12-11 |
+| 2026-12-11 | 0.2.1 | UD-10（吹き出しは CMS の画面の中なら枠からはみ出してよい）を追記 | ユーザー決定 12-11（U6 で文書へ反映） |

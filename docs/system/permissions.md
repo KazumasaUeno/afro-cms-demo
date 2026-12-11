@@ -3,12 +3,12 @@ doc_id: DOC-PERM-SYSTEM
 doc_type: permissions
 title: アフロCMS 権限設計書（役割と操作の可否）
 features: [SYSTEM]
-version: 0.2.0
+version: 0.3.0
 status: draft
 owner: data-backend-architect
 approver: null
 created: 2026-12-09
-updated: 2026-12-10
+updated: 2026-12-11
 related: [DOC-DB-SYSTEM, DOC-ARCH-SYSTEM, DOC-FEAT-SYSTEM]
 code: [firestore.rules, storage.rules, functions/src/build/**, functions/src/quality/**, functions/src/cms/**, functions/src/diagnosis/**, src/live/LiveApp.tsx, src/live/session.ts, src/live/proxyApproval.ts, functions/src/index.ts, functions/src/ai/authz.ts, functions/src/ai/flags.ts, functions/src/design/common.ts, functions/src/sitemap/common.ts, functions/src/present/request.ts]
 tests: [tests/rules/**, tests/functions/**]
@@ -88,6 +88,7 @@ superseded_by: null
 | 営業プレゼン | `/present`・`/present/live` | — | — | [FACT:code src/live/LiveApp.tsx:96] |
 | 承認・スケジュール・相談（ポータル） | — | — | `/portal/approvals`・`/portal/schedule`・`/portal/chat` | [FACT:code src/live/LiveApp.tsx:115] |
 | デザイン案の全画面プレビュー | ○ | ○ | ○（自分の案件の、見せてよい版だけ。実体は Rules） | [FACT:code src/live/LiveApp.tsx:126] |
+| デザインのピン（スタジオ・全画面プレビュー。ポータルは件数の 1 文だけ） | 置く・編集・解決・削除（依頼中・承認済み。下書きは読むだけ） | 同左（担当案件。所属を問わない） | 依頼中・承認済みの間だけ同左（全画面プレビューで。下書き中は出さない）。アーカイブ中は全員読むだけ | [FACT:code src/live/designPins.ts:36] [FACT:code src/live/pages/LiveDesignStudioPage.tsx:140] [FACT:code src/live/pages/LiveDesignPreviewPage.tsx:34] |
 
 | 品質チェック・CMS（ページ・お知らせ）・分析（診断） | `/quality`・`/cms`・`/cms/news`・`/insights` | `/dev/quality`・`/dev/cms`・`/dev/news`・`/dev/insights` | — | [FACT:code src/live/LiveApp.tsx:91] [FACT:code src/live/LiveApp.tsx:94] [FACT:code src/live/LiveApp.tsx:111] [FACT:code src/live/LiveApp.tsx:114] |
 | 制作の完了の承認・品質確認・ページ／お知らせ・公開の承認・レポート（ポータル） | — | — | `/portal/build`・`/portal/quality`・`/portal/pages`・`/portal/news`・`/portal/publish`・`/portal/reports` | [FACT:code src/live/LiveApp.tsx:118] [FACT:code src/live/LiveApp.tsx:123] |
@@ -116,6 +117,8 @@ superseded_by: null
 | `…/sitemapVersions` | ○ | S | 担 | S | 自（get だけ） | S | [FACT:code firestore.rules:537] |
 | `…/design/{requirements,internal}` | ○ | S | 担 | S | — | — | [FACT:code firestore.rules:551] |
 | `…/designVersions` | ○ | S | 担 | S | 自（依頼中・承認済みの版と前回承認の版の get だけ） | S | [FACT:code firestore.rules:556] |
+| `…/designPins`・`…/designPinRevs` | ○ | S（`designPin`） | 担 | S | 自（デザインが依頼中・承認済みの間だけ、要約の版以前の文書の get・list。条件の無いクエリは拒否） | S（`designPin`） | [FACT:code firestore.rules:567] [FACT:code firestore.rules:572] [FACT:code firestore.rules:576] |
+| `…/designPinEvents`・`…/designPinRate`・`…/designMemoEvents` | — | S | — | S | — | S | Rules に match なし（誰も直接読めない。記録は Console で見る）[FACT:code firestore.rules:566] |
 | `…/aiDrafts` | ○ | S | 担 | S | — | — | [FACT:code firestore.rules:498] [FACT:code firestore.rules:499] |
 | `aiUsage` | ○ | S | — | — | — | — | [FACT:code firestore.rules:1078] |
 | `presentRuns` と子 | 自分が作ったものだけ | S | — | — | — | — | [FACT:code firestore.rules:1088] |
@@ -164,7 +167,8 @@ superseded_by: null
 | `requestSitemapDraft` | admin・担当の開発者 | 同上＋要件定義書が承認済み | [FACT:code functions/src/ai/sitemapRequest.ts:113] |
 | `saveSitemapEdits`・`submitSitemap` | admin・担当の開発者 | 要件定義書が承認済み・AI 実行中でない・アーカイブ不可 | [FACT:code functions/src/sitemap/common.ts:98] |
 | `saveDesignAnswers`・`submitDesign`・`requestDesignCopy` | admin・担当の開発者 | アーカイブ不可 | [FACT:code functions/src/design/common.ts:129] |
-| `saveDesignMemo` | admin・担当の社内開発者（協力会社の開発者は読み取りだけ） | アーカイブ不可。デザインの状態は問わない。読み取り: お客様は依頼中・承認済みの間だけ `design/memo` を get 可（Rules）。`designMemoEvents` は誰も直接読めない | [FACT:code functions/src/design/memo.ts:1] [FACT:code firestore.rules:550] |
+| `saveDesignMemo` | admin・担当の開発者（**所属を問わない**＝サーバーは `assertDesignEditor`。ユーザー決定 UD-9 2026-12-11）。※画面は協力会社の開発者に保存欄を出さない（既知の食い違い。`docs/TODO.md`） | アーカイブ不可。デザインの状態は問わない。読み取り: お客様は依頼中・承認済みの間だけ `design/memo` を get 可（Rules）。`designMemoEvents` は誰も直接読めない | [FACT:code functions/src/design/memo.ts:63] [FACT:code src/live/pages/LiveDesignStudioPage.tsx:291] [FACT:code firestore.rules:550] |
+| `designPin`（create・edit・resolve・delete） | スタッフ＝admin（担当外も可）、または**所属を問わず**担当の開発者（ユーザー決定 UD-9。協力会社の開発者も他人・お客様のピンを含む全操作ができる＝受容 AR-4）／その案件のお客様本人 | デザインが依頼中・承認済みのときだけ（下書きは `state`）。アーカイブ不可。今の版のピンだけ（前の版は `version-changed`）。ピンの側（afro／client）はサーバーが役割から決める。誰でも誰のピンも編集・削除できる（ユーザー決定）。担当外・他案件のお客様・無効アカウント・存在しない案件は `permission-denied` | [FACT:code functions/src/design/pin.ts:175] [FACT:code functions/src/design/pin.ts:180] [FACT:code functions/src/design/common.ts:139] [FACT:code functions/src/design/common.ts:147] |
 | `transitionDesign`（取り下げ・やり直し） | admin・担当の開発者 | 同上 | [FACT:code functions/src/design/transition.ts:120] |
 | `transitionDesign`（承認） | その案件のお客様本人だけ | admin・開発者は不可 | [FACT:code functions/src/design/common.ts:137] |
 | `transitionDesign`（代理承認） | admin だけ（担当外も可） | 理由（note）必須 | [FACT:code functions/src/design/common.ts:148] |
@@ -233,7 +237,7 @@ superseded_by: null
 | # | 場所 | 記述 | いまのコード |
 |---|---|---|---|
 | P-1 | `firestore.rules:5` のコメント | 「Rules が唯一の境界」 | callable も境界（§4）。コメントが古い |
-| P-2 | `functions/src/design/common.ts:129` のコメント | 「協力会社は不可」 | 所属を検査していない |
+| P-2 | `functions/src/design/common.ts:129` のコメント | 「協力会社は不可」 | **解消（2026-12-11）**: コメントを「所属を問わない」に直した（`common.ts:136`）。`functions/src/design/memo.ts:6` のコメントは「協力会社…不可」のまま（実際は可）、`LiveDesignStudioPage.tsx:290` のコメント「サーバーも拒否する」も事実と違う（`docs/TODO.md`） |
 | P-3 | `docs/FEATURES.md` | 利用者のコレクションを `users` と記載 | `accounts` |
 | P-4 | `LIVE_STAGES_5_8_DATA.md` §3.1 | CMS の代理は `proxy*` の action、`setSiteLaunchDate` がある | 代理は `proxy: true` の旗。`setSiteLaunchDate` は無い（API 仕様書 Q-561） |
 | P-5 | `LIVE_STAGES_5_8_DATA.md` §2.4 | `quality/current` は admin・担当・お客様（依頼後） | 一覧（list）は admin・担当だけ。お客様は `current` の get だけ [FACT:code firestore.rules:566] |
@@ -243,7 +247,7 @@ superseded_by: null
 
 | Q-ID | 種別 | 質問 | 選択肢と推奨 | 根拠 |
 |---|---|---|---|---|
-| Q-152 | IMPORTANT | 協力会社の開発者に、担当案件の AI 下書き・サイトマップ・デザインの操作を許すか | A: 許す（いまの動き。コメントを直す）／B: 社内だけにする（callable と Rules に所属の条件を足す）。推奨はユーザー判断（業務の分担次第） | §1.3・§4 |
+| Q-152 | **決定（2026-12-11・ユーザー UD-9）** | 協力会社の開発者に、担当案件の AI 下書き・サイトマップ・デザインの操作を許すか | **A: 許す（いまの動き）**。デザインのピンも同じ（所属のガードを持たない）。残りはメモの画面の食い違いだけ（`docs/TODO.md`） | §1.3・§4・`docs/design/PLAN_DESIGN_PINS.md` UD-9 |
 | Q-153 | IMPORTANT | App Check を有効にして callable で強制するか | A: 有効化して `ENFORCE_APP_CHECK = true`（推奨。`docs/TODO.md` に手順の記載あり）／B: いまのまま | [FACT:code functions/src/index.ts:50] |
 | Q-154 | IMPORTANT | 退職者・契約終了のお客様のアカウントを消す手順を決めるか（いまは無効化だけ。消すと uid が担当・証跡に残る） | A: 無効化のまま保持（いまの動き）／B: Console で消す手順を Runbook に書く。保存期間の判断（DOC-DB-SYSTEM の Q-150）とまとめて決める | [FACT:code firestore.rules:161] |
 | Q-560 | NON-BLOCKING | `followUps`（診断のフォローアップの下書き）を読む Rules・画面が無い。誰が読めるべきか（問いの本体は DOC-API-SYSTEM の Q-560） | A: admin・担当だけ読める Rules と画面を足す（推奨）／ B: いまのまま | `firestore.rules` に match なし |
@@ -259,3 +263,4 @@ superseded_by: null
 |---|---|---|---|---|---|
 | 2026-12-09 | 0.1.0 | 新規作成（現状調査） | 正式資料化 | — | — |
 | 2026-12-10 | 0.2.0 | §2・§3（Storage の §3.1 を追加）・§4・§5・§6 に段階 5〜8 を追加。行番号を 09742db に更新 | live の段階 5〜8 のマージ | — | — |
+| 2026-12-11 | 0.3.0 | §2・§3・§4 にデザインのピン（`designPin`・4 コレクション）を追加。`saveDesignMemo` の認可をコードに合わせ（所属を問わない）、Q-152 を決定（UD-9）、P-2 を解消 | デザインのピン（feat/design-pins）・ユーザー決定 UD-9 | — | — |

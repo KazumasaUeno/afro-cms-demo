@@ -3,14 +3,14 @@ doc_id: DOC-PRIV-SYSTEM
 doc_type: privacy-review
 title: アフロCMS プライバシーレビュー（システム全体・現状）
 features: [SYSTEM]
-version: 0.2.0
+version: 0.3.0
 status: draft
 owner: security-engineer
 approver: null
 created: 2026-12-09
-updated: 2026-12-10
+updated: 2026-12-11
 related: [DOC-THR-SYSTEM, DOC-SECRV-SYSTEM, DOC-DB-SYSTEM, DOC-PERM-SYSTEM]
-code: [firestore.rules, storage.rules, functions/src/cms/**, functions/src/diagnosis/**, functions/src/ai/**, functions/src/present/**, functions/src/index.ts, src/live/**]
+code: [firestore.rules, storage.rules, functions/src/cms/**, functions/src/diagnosis/**, functions/src/ai/**, functions/src/present/**, functions/src/design/pin.ts, functions/src/index.ts, src/live/**]
 tests: [tests/rules/**, tests/functions/**]
 prs: []
 superseded_by: null
@@ -51,6 +51,7 @@ superseded_by: null
 | P14 | CMS の画像（**人物写真は個人情報**）。アップロードの原本は処理後に削除 | Storage `cms-uploads/`→`cms/{pid}/assets/` [FACT:code storage.rules:30]、`projects/{pid}/cmsAssets` | CONFIDENTIAL（公開前）→ PUBLIC（公開後） | ページの素材 | 運用期間 | 再エンコードで Exif・GPS を落とす [FACT:code functions/src/cms/image.ts:1]。削除は `deleteCmsAsset`。保存期間は未決 [OPEN Q-202] |
 | P15 | CMS のページ・お知らせの本文・版の履歴・公開の記録（**操作した人の uid**） | `projects/{pid}/cmsPages`（`body`・`versions`）・`cmsEvents` [FACT:code firestore.rules:595] | CONFIDENTIAL（公開前） | サイトの更新・監査 | 運用期間 | `cmsEvents` は**誰も変更・削除できない**（追記のみ）[FACT:code firestore.rules:595] |
 | P16 | サイト診断（公開サイトの要約・所見）とお客様向けの写し | `projects/{pid}/diagnoses`・`reports`・`aiDrafts/diagnosis` [FACT:code firestore.rules:614] [FACT:code firestore.rules:620] | INTERNAL〜CONFIDENTIAL | 改善提案 | 4 か月ごと | AI の生出力は期限削除の対象（`AI_DIAGNOSIS_RETENTION_DAYS`）[FACT:code functions/src/ai/purge.ts:16]。`diagnoses`・`reports` は削除の仕組みなし [INFERENCE] |
+| P18 | **デザインのピンメモの本文**（お客様・スタッフの自由記述。**個人名などが入りうる**）と、操作の記録（操作した人の uid・氏名・役割・時刻。本文なし） | ピン `projects/{pid}/designPins`（本文・場所）・記録 `designPinEvents`・回数 `designPinRate`（uid） [FACT:code functions/src/design/pin.ts:227] [FACT:code functions/src/design/pin.ts:136] | CONFIDENTIAL | デザイン案への指摘のやり取り | デザインの依頼中・承認済みの間 | **お客様が書く**（スタッフも書く）。画面の削除で**ピンの文書ごと消える（Hard delete）**＝本文・座標はどこにも残らず復元できない [FACT:code functions/src/design/pin.ts:272]。記録・ログには本文を入れない [FACT:code functions/src/design/pin.ts:133] [FACT:code functions/src/design/pin.ts:278]。**自動では消さない**（期限削除・案件の削除の経路なし）。記録 `designPinEvents` は消さない。**外部 AI へは送らない**（AI の入力を組む処理は `designPins` を読まない。grep）。保存期間と削除の義務は **LEGAL REVIEW REQUIRED** [OPEN Q-213] |
 | P17 | 公開したページ（お客様の公開サイト） | DryRun: Storage `cms-dryrun/`（text/plain）／ AWS: S3（未設定） | PUBLIC | 公開 | 公開中 | アプリに削除のコードは無く、計画は GCS のライフサイクル規則（30 日）。本番の登録は未確認 [OPEN Q-587] |
 
 **取得しないと決めているもの**: 本文に回答・サイト本文・プロンプト・キーをログへ出さない [FACT:code functions/src/ai/log.ts:3]。招待の関数のログにメールを出さない（uid と状態だけ） [FACT:code functions/src/index.ts:204]。
@@ -65,6 +66,7 @@ superseded_by: null
 | P7 相談 | 同上 [FACT:code firestore.rules:630] | — | 同上 | 未決 | 未実装 | なし | Console の手作業だけ |
 | P9 AI の下書き | admin・担当の開発者だけ（お客様は不可） [FACT:code firestore.rules:498] | 費用・回数 | 同上 | サイトマップ・デザインは 30 日。要件定義書は無期限 | 未実装 | なし | 期限削除（一部） |
 | P14 CMS の画像 | admin・担当の開発者・その案件のお客様。`getDownloadURL` を使わない（恒久 URL を作らない）[FACT:code storage.rules:16] | — | Google の保存時暗号化 [INFERENCE] | 未決 | 未実装 | なし | `deleteCmsAsset` |
+| P18 ピンの本文・記録 | 本文: admin・担当の開発者（所属を問わない）・その案件のお客様（依頼中・承認済みの間だけ）[FACT:code firestore.rules:567]。記録・回数: クライアントは誰も読めない（Rules に match なし。admin が Console で見る） | `designPinEvents`（誰が・いつ・何番を。本文なし） | Google の保存時暗号化 [INFERENCE] | 未決（自動削除なし）[OPEN Q-213] | 未実装 [OPEN Q-207] | なし | 画面の削除（Hard delete・誰でも）。記録は Console の手作業だけ |
 | P11 営業提案 | 作った管理者本人だけ [FACT:code firestore.rules:1088] | `present.delete` に uid と runId [FACT:code functions/src/present/delete.ts:27] | 同上 | 48 時間 | なし | PDF（画面） | TTL・手動削除 |
 
 ## 3. 外部送信
@@ -83,6 +85,8 @@ superseded_by: null
 
 **AWS に残るもの**（設計。AWS は未構築のため実物は未確認。`AWS_PUBLISH_INFRA_PLAN.md` §2.2・§2.3。食い違い一覧 #16）: ①**操作の記録（CloudTrail）**: アフロの担当者の識別名・接続元 IP・操作内容。**90 日間は誰も消せない**（D-9）②**サイトへの書き込みの記録**（データイベント）: 書いたファイル名（ページ名）と日時（D-7）③**古い版**: 公開を取り消した・上書きしたページと画像は 30 日残る（外からは見えない。Q-589 決定）④置き場所は東京リージョン。配信のキャッシュは国内外の拠点に一時的に残る。削除を頼まれたときは古い版も手で消す（runbooks §2.8）。①を個人情報の扱いとしてどう説明するかは **LEGAL REVIEW REQUIRED**（Q-590 とあわせて確認）。
 
+**デザインのピンの本文は外部へ送らない**（AI・メール・PDF・プレゼンのどれにも入れない。AI の入力を組む `functions/src/ai/**` は型の import 以外で `designPins` を参照しない。grep で確認）。
+
 **メールの送信**: 招待のパスワード設定メールは Firebase Auth の仕組み（`docs/TODO.md:54`）。アプリ独自のメール送信のコードは無い（grep で確認）。
 **分析ツール（Analytics）**: 使っていない（`firebase/analytics` の参照 0 件。grep で確認）。
 
@@ -91,6 +95,7 @@ superseded_by: null
 | 何を | どこでどう示しているか |
 |---|---|
 | AI へ送ること | 営業提案の新設サイトの入力欄の下に「AI（Anthropic・Google）へ送られる」「氏名・電話番号・メールアドレスや社外秘の情報は入れない」（`AI_REQUIREMENTS_LEGAL_CLEARANCE.md` §1.1 の記録。画面のコードは未確認） [INFERENCE] |
+| ピンの本文が相手にも見えること | 吹き出しに「お客様にも表示されます」／「アフロにも表示されます」[FACT:code src/features/design/pins/pinText.ts:112]。個人情報を書かない旨の注意は無い [INFERENCE: pinText.ts に該当の文言なし] |
 | ヒアリング・相談で個人情報を書かない | 入力欄の注意書き（`AI_SEND_REDACTION_POLICY.md` §3.1 案 E「既に実装済み」） [INFERENCE] |
 | プライバシーポリシー・利用規約 | **アプリの中に見当たらない**（live の画面のルートに該当なし。`src/live/LiveApp.tsx` の route 一覧で確認） [OPEN Q-205] |
 
@@ -109,6 +114,8 @@ superseded_by: null
 | 案件の担当 uid | 残る（uid だけ） | — |
 | AI Data（`aiDrafts`） | サイトマップ・デザインは期限削除。要件定義書は残る | 同上 |
 | AI Data（外部） | Anthropic・Stitch へ送った内容は当社から消せない（Stitch は削除 API なし。`AI_REQUIREMENTS_LEGAL_CLEARANCE.md` §1） | LEGAL REVIEW REQUIRED |
+| デザインのピン（本文） | 誰でも画面で消せる（Hard delete。本文は残らない）。アカウントを消しても本人が書いたピンは案件に残る（ピンに uid は無いので、誰が書いたかは記録 `designPinEvents` の uid・氏名でだけ分かる）[INFERENCE] | **LEGAL REVIEW REQUIRED** |
+| ピンの操作の記録（`designPinEvents`。uid・氏名） | **アプリからは消せない**（Console の手作業だけ） | 同上 |
 | Analytics ID / Notification Token | 該当なし（使っていない） | — |
 
 削除の手順と期間の案は `docs/design/DATA_RETENTION_DRAFT.md`（たたき台・未決）。[OPEN Q-202]
@@ -122,7 +129,7 @@ superseded_by: null
 | 項目 | 判断 |
 |---|---|
 | 該当しうる領域 | CMS の公開（景表法・著作権・肖像権・職業安定法）・診断の公開サイトの国外 AI への送信（設計時の脅威モデル §6）／ 個人情報保護法（委託・外国にある第三者への提供。米国の AI 事業者へ送る）／ 見込み客のサイトの取得・加工（著作権）／ 新設サイトの求人・製品の表示（職業安定法・景品表示法。`AI_REQUIREMENTS_LEGAL_CLEARANCE.md` §1.1）／ 承認・代理承認の効力（`docs/TODO.md:27`・`:34`）。医療・金融・子供・生体・位置の情報は扱う設計ではない [INFERENCE] |
-| **LEGAL REVIEW REQUIRED か** | **はい**。確認したいこと: ① 要件定義書の AI でヒアリング回答を Anthropic へ送ってよいか（Q-201）② 保存期間・削除の義務（Q-202）③ 営業提案の追加情報の送信（Q-204）④ プライバシーポリシーの要否と記載（Q-205）⑤ 承認の記録の氏名を残す期間 ⑥ お客様の公開サイトを AFRO の AWS アカウントで預かることの委託の扱い（Q-590） |
+| **LEGAL REVIEW REQUIRED か** | **はい**。確認したいこと: ① 要件定義書の AI でヒアリング回答を Anthropic へ送ってよいか（Q-201）② 保存期間・削除の義務（Q-202）③ 営業提案の追加情報の送信（Q-204）④ プライバシーポリシーの要否と記載（Q-205）⑤ 承認の記録の氏名を残す期間 ⑥ お客様の公開サイトを AFRO の AWS アカウントで預かることの委託の扱い（Q-590）⑦ デザインのピンの本文（お客様が書く自由記述）の保存期間・自動削除をしないこと・操作の記録の氏名を残す期間（Q-213） |
 
 **AI はここで法的結論を出さない。**
 
@@ -156,6 +163,7 @@ superseded_by: null
 | Q-587 | NON-BLOCKING | DryRun の出力（Storage `cms-dryrun/`）を期限で消すか | A: GCS のライフサイクル規則で一定日数後に消す（推奨）／ B: 残す | アプリに削除のコードが見つからない（grep `cms-dryrun`）。設計メモ `docs/design/LIVE_STAGES_5_8_DATA.md` の保存期間の表は `cms-dryrun/` を 30 日 [TARGET]・`cms-uploads/` を 1 日の GCS ライフサイクル規則で消す計画。本番に規則が登録されたかは未確認（CHANGELOG の本番記録に記載が見つからない） |
 | Q-588 | IMPORTANT | CMS の画像（人物写真）・公開の記録（`cmsEvents`）の保存期間と、アカウント削除時の扱い | Q-202 と同じ案から選ぶ。**LEGAL REVIEW REQUIRED** | §1 P14・P15、§5 |
 | Q-590 | IMPORTANT（AWS の配信を始める前） | お客様の公開サイト（HTML・画像。人物写真を含みうる）を **AFRO の AWS アカウント**で預かる（D-1）。個人情報保護法上の委託の扱い、お客様との契約に書くこと（預かる範囲・再委託先としての AWS・事故時の連絡・契約終了時の削除・古い版 30 日と操作の記録 90 日が残ること） | 法務の判断を得て契約書・本書 §3 に記録（推奨）。**LEGAL REVIEW REQUIRED** | §3 |
+| Q-213 | IMPORTANT（実際のお客様がピンを使う前） | デザインのピンの本文（お客様・スタッフの自由記述。個人名が入りうる）を自動では消さず、画面の削除（Hard delete）だけで消す扱いでよいか。操作の記録 `designPinEvents`（uid・氏名）をいつまで残すか | A: Q-202 の保存期間の判断にまとめる（推奨）／ B: ピンだけ先に期限削除を作る。**LEGAL REVIEW REQUIRED**（AI は結論を出さない） | §1 P18・§5。ユーザー決定 12-11（この記載を足す。PLAN_DESIGN_PINS NC-2） |
 | Q-210 | NON-BLOCKING | Firebase Auth のデータの保存場所（国）の確認 | 公開資料で確認して記録（推奨） | `DATA_RETENTION_DRAFT.md` §0 #3 |
 
 ## 変更履歴
@@ -166,3 +174,4 @@ superseded_by: null
 | 2026-12-10 | 0.2.0 | §1 P14〜P17・§2・§3（診断・AWS）・§5・§7 | 段階 5〜8 の本番反映に追従 | — | — |
 | 2026-12-10 | 0.2.1 | §3（AWS の置き場）・§7・未決定事項（Q-590） | AWS は「お客様のアカウント」から「AFRO の単一アカウント」へ（ユーザー決定 D-1） | — | — |
 | 2026-12-10 | 0.2.2 | §3（AWS に残るもの）・Q-590 | 食い違い一覧 #16 | — | — |
+| 2026-12-11 | 0.3.0 | §1 P18・§2・§3・§4・§5・§7・Q-213（デザインのピンの本文） | ユーザー決定 12-11（PLAN_DESIGN_PINS NC-2）。法的な結論は出さない（LEGAL REVIEW REQUIRED） | — | — |

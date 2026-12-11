@@ -3,15 +3,15 @@ doc_id: DOC-DSN-FEAT008
 doc_type: detailed-design
 title: デザイン 詳細設計書
 features: [FEAT-008]
-version: 0.1.0
+version: 0.2.0
 status: draft
 owner: lead-architect
 approver: null
 created: 2026-12-09
-updated: 2026-12-09
+updated: 2026-12-11
 related: [DOC-REQ-FEAT008, DOC-UTS-FEAT008, DOC-DB-SYSTEM, DOC-API-SYSTEM, DOC-PERM-SYSTEM]
-code: [functions/src/design/**, functions/src/ai/design*.ts, functions/src/ai/generateDesignCopy.ts, src/live/design.ts, src/live/portalDesign.ts, src/live/pages/LiveDesign*.tsx, src/features/design/**, firestore.rules#design]
-tests: [tests/functions/design-*.test.mjs, tests/functions/ai-design-*.test.mjs, tests/rules/design.test.mjs, tests/unit/liveDesign.test.mjs, tests/unit/livePortalDesign.test.mjs]
+code: [functions/src/design/**, functions/src/ai/design*.ts, functions/src/ai/generateDesignCopy.ts, src/live/design.ts, src/live/designPins.ts, functions/src/ai/shared/designPins.ts, src/live/portalDesign.ts, src/live/pages/LiveDesign*.tsx, src/features/design/**, firestore.rules#design]
+tests: [tests/functions/design-*.test.mjs, tests/functions/design-pins*.test.mjs, tests/rules/design-pins.test.mjs, tests/unit/*Pin*.test.mjs, tests/functions/ai-design-*.test.mjs, tests/rules/design.test.mjs, tests/unit/liveDesign.test.mjs, tests/unit/livePortalDesign.test.mjs]
 prs: []
 superseded_by: null
 ---
@@ -39,11 +39,20 @@ superseded_by: null
 
 ### 2.1 案ごとのメモ（2026-12-11・未リリース）
 
-- スタッフ（管理者・担当の開発者）: DesignStudioView の「表示中の案」の説明の下に、案ごとのメモ欄（`DesignMemoPanel`）。ラベル「メモ（お客様のポータルにも表示されます）」・複数行・n/2000・保存ボタン。承認済み（locked）でも隠さず、承認の後も書ける（ユーザー判断）。協力会社の開発者・アーカイブ中は読むだけ
+- スタッフ（管理者・担当の開発者）: DesignStudioView の「表示中の案」の説明の下に、案ごとのメモ欄（`DesignMemoPanel`）。ラベル「メモ（お客様のポータルにも表示されます）」・複数行・n/2000・保存ボタン。承認済み（locked）でも隠さず、承認の後も書ける（ユーザー判断）。アーカイブ中は読むだけ。協力会社の開発者は**画面では**読むだけ（`LiveDesignStudioPage.tsx:291`）だが、サーバーは所属を問わず担当の開発者に書かせる（ユーザー決定 UD-9。既知の食い違い＝`docs/TODO.md`）
 - お客様: DesignApprovalSection（live の PortalApprovalPage・demo の PortalApprovalsPage で共通）に「アフロからのメモ」。選んだ案があればその案、なければメモのある案すべて。空の案は出さない。React のテキスト＋`white-space: pre-wrap` だけ（HTML・Markdown・リンクにしない）
 - live: 文書 `projects/{pid}/design/memo` を別フック `useLiveDesignMemo` で購読（`useLiveDesign` には入れない＝メモが読めなくても版の表示は消えない）。お客様は `designVersionToRead(summary) !== null` の間だけ購読し、permission-denied は「メモなし」。保存は callable `saveDesignMemo` のみ（直接書かない）。競合は入力を残して最新を見せる
 - demo: `DesignState.memos?`（案ごと）・reducer `setDesignMemo`。`STATE_VERSION` は上げない（memos の無い保存データはメモなしとして読む）
 - メモは PDF・プレゼン・LiveFrame・sanitize・AI の入力に入れない
+
+### 2.2 ピンメモ（第 2 段階。2026-12-11・未リリース。`docs/design/PLAN_DESIGN_PINS.md`・`DESIGN_PINS_UX.md`）
+
+- デザイン案のプレビューの上の点（x・y の論理 px）にメモを置く。案・ページ（トップ＋2 画面まで）・端末（pc／tablet／phone）ごと。**置いた端末のプレビューにだけ出る**
+- 書ける人: スタッフ（admin・所属を問わず担当の開発者）と、その案件のお客様本人。デザインが**依頼中・承認済み**のときだけ（下書き中はスタッフは読むだけ、お客様には出さない）。アーカイブ中は全員読むだけ。誰でも誰のピンも編集・解決・削除できる（ユーザー決定）[FACT:code src/live/designPins.ts:36]
+- 出す場所: スタッフはスタジオ（`LiveDesignStudioPage`）と全画面プレビュー、お客様は全画面プレビュー（`/design-preview`）だけ。ポータルは案内の 1 文に件数（未解決・新着）だけ [FACT:code src/live/pages/LiveDesignStudioPage.tsx:140] [FACT:code src/live/pages/LiveDesignPreviewPage.tsx:34] [FACT:code src/live/pages/PortalApprovalPage.tsx:295]
+- 部品は `src/features/design/pins/**`（印 `PinMarker`・吹き出し `PinPopover`・一覧 `PinPanel`・層 `PinLayer`・削除の確認 `PinDeleteDialog`。文言は `pinText.ts` だけ）。demo と live で同じ型（Binding）を使い、demo は `useDemoPins`、live は `useLiveDesignPinBinding`（今の版を `revision ==` の onSnapshot 1 本・前の版は開いたときだけ読むだけで 1 回）[FACT:code src/features/design/pins/types.ts:3] [FACT:code src/live/repositories.tsx:984]
+- 吹き出しは画面幅 600px 以上で印の横（プレビューの枠の中に置き、右端・下端で内側へ折り返す）、未満は下からのシート [FACT:code src/features/design/pins/PinPopover.tsx:171] [FACT:code src/features/design/pins/pinModel.ts:197]。**ユーザー決定 12-11: 吹き出しは CMS の画面の中であればプレビューの枠からはみ出してよい**（印の位置は中身の範囲に収める）。いまの実装は枠（`overflow: hidden`）の中に描くため、スマホ幅の枠の右端で切れることがある（`docs/TODO.md`）
+- 本文は 500 文字・20 行まで、React のテキストとして出す（HTML にしない）。ピンは PDF・プレゼン・AI の入力に入れない
 
 ## 3. 処理フロー
 
@@ -71,7 +80,8 @@ sequenceDiagram
 
 | ID | 名前 | 認証 | 入力 | 出力 | 主なエラー | 根拠 |
 |---|---|---|---|---|---|---|
-| DSN-FEAT008-10b | saveDesignMemo | admin・担当の社内開発者 | `{projectId, baseEditSeq, variant, text}` | `{editSeq}` | invalid-argument（text: too-long / invalid）・permission-denied・archived・aborted(conflict)。状態は問わない | [FACT:code functions/src/design/memo.ts:1-9] |
+| DSN-FEAT008-10b | saveDesignMemo | admin・担当の開発者（所属を問わない。画面は協力会社に保存欄を出さない） | `{projectId, baseEditSeq, variant, text}` | `{editSeq}` | invalid-argument（text: too-long / invalid）・permission-denied・archived・aborted(conflict)。状態は問わない | [FACT:code functions/src/design/memo.ts:1-9] |
+| DSN-FEAT008-10c | designPin | admin・担当の開発者（所属を問わない）・その案件のお客様本人。依頼中・承認済みだけ | op ごと: create `{projectId, requestId, revision, variant, pageKey, device, x, y, text}`／edit `{projectId, pinId, baseEditSeq, text}`／resolve `{projectId, pinId, resolved}`／delete `{projectId, pinId}` | create `{pinId, pinNo, replayed}`／edit `{editSeq}`／resolve `{resolved, changed}`／delete `{deleted}` | invalid-argument（text・variant not_offered・pageKey not_in_version ほか）・permission-denied・failed-precondition（state・version-changed・archived）・not-found・aborted(conflict)・resource-exhausted（pin-limit・pin-limit-key・rate）・already-exists（request-id） | [FACT:code functions/src/design/pin.ts:1-10] |
 | DSN-FEAT008-10 | saveDesignAnswers | admin・担当 | `{projectId, baseEditSeq, answers}` | `{editSeq}` | invalid-argument・permission-denied・state・archived・aborted | [FACT:code functions/src/design/save.ts:2-9] |
 | DSN-FEAT008-11 | submitDesign | admin・担当 | `{projectId, expectRevision, baseAnswersSeq, copy:'ai'/'rule'}` | `{revision, contentHash}` | req-not-approved・sitemap-not-approved・job-running・answers-missing(count)・ai-copy-stale・revision-limit・aborted | [FACT:code functions/src/design/submit.ts:2-12] |
 | DSN-FEAT008-12 | transitionDesign | action 別（下表） | `{projectId, action, revision, contentHash?, variant?, note?}` | `{status, revision, duplicate?}` | state・conflict・sitemap-not-approved・sitemap-version-mismatch・not_offered | [FACT:code functions/src/design/transition.ts:2-14] |
@@ -99,6 +109,7 @@ transitionDesign の action: withdraw・reopen は admin・担当、approve は�
 | DSN-FEAT008-40 | 置換 | `projects/{pid}/design/requirements` | answers・answerMeta（サーバーが決める）・editSeq・savedByName [FACT:code functions/src/design/save.ts:81-88] |
 | DSN-FEAT008-41 | 書く | `projects/{pid}/design/internal` | AI 文言 aiCopy と前提 basis（worker だけ）[FACT:code functions/src/ai/designTask.ts:265-268] |
 | DSN-FEAT008-41b | 書く | `projects/{pid}/design/memo`・`projects/{pid}/designMemoEvents/e{editSeq}-{ms}` | saveDesignMemo だけ。memo は `{schemaVersion, notes{案別}, editSeq, updatedAt}`（uid・名前なし＝お客様も get 可: 依頼中・承認済みの間だけ）。記録は追記のみ・本文なし・社内専用 [FACT:code functions/src/design/memo.ts:74-82] |
+| DSN-FEAT008-41c | 書く（1 TX） | `projects/{pid}/designPins/{pinId}`・`designPinRevs/r{N}`・`designPinEvents/{id}`・`designPinRate/current` | designPin だけ。ピンは丸ごと set（uid・名前なし＝お客様も読む）、delete は Hard delete。記録は追記のみ・本文と座標なし・社内専用（Rules に match なし）。要約・版・承認の文書には書かない [FACT:code functions/src/design/pin.ts:227-230] [FACT:code functions/src/design/pin.ts:272-275] |
 | DSN-FEAT008-42 | 作る（不変） | `projects/{pid}/designVersions/r{N}` | 3 案の ctx・meta・offered・contentHash [FACT:code functions/src/design/submit.ts:129] |
 | DSN-FEAT008-43 | 作る（追記のみ） | `projects/{pid}/approvals/design-r{N}-*` | [FACT:code functions/src/design/submit.ts:130-134] |
 | DSN-FEAT008-44 | 読む | `projects/{pid}/sitemapVersions/r{N}`・要件定義書の承認の写し | 依頼の前提の照合 [FACT:code functions/src/design/submit.ts:101-109] |
@@ -138,3 +149,4 @@ requestDesignCopy（前提・同じ入力なら reused・確認・上限・job�
 | 日付 | 版 | 変更（節） | 理由 | PR | 承認者 |
 |---|---|---|---|---|---|
 | 2026-12-09 | 0.1.0 | 初版（現状調査） | 正式資料化 | | |
+| 2026-12-11 | 0.2.0 | §2.2 ピンメモ、§4 DSN-FEAT008-10c、§6 DSN-FEAT008-41c を追加。メモの認可をコードに合わせた（UD-9） | デザインのピン（feat/design-pins） | | |

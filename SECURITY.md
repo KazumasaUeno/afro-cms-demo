@@ -46,3 +46,17 @@
 ### 条件
 1. 補足を案1 以外へ広げる、または上限を 80 字より増やすときは受容を見直す
 2. `sanitizeStitchHtml` と CHK を通さない経路を作らない
+
+## R-2026-12-11-01: デザインのピンメモ（`designPin`。FEAT-008 第 2 段階）の残るリスク（`docs/design/DESIGN_PINS_THREAT.md` §6・`PLAN_DESIGN_PINS.md`）
+
+| 項目 | 内容 |
+|---|---|
+| 状態 | **受容（条件つき）**。AR-1・AR-4: ユーザー（2026-12-11）。AR-2: lead-architect（既存の App Check 無効の受容の拡大） |
+| AR-1 | お客様がスタッフのピンを削除・書き換えでき、本文は戻せない（Hard delete・復元なし）。記録 `designPinEvents` で誰が・いつ・何番を消したかだけ分かる（本文なし） |
+| AR-2 | App Check を強制しないまま（`ENFORCE_APP_CHECK = false`）、お客様の新しい書き込み経路を開く。濫用は回数（1 人 30 回/分・1 案件 600 回/日）と上限（1 版 200 件・案×端末×画面 50 件・累計 1,000 件）で抑える（`functions/src/design/pin.ts`） |
+| AR-4 | 担当に入った協力会社の開発者が、ピンの全操作（作成・編集・解決・削除。他人・お客様のピンも）をできる（ユーザー決定 UD-9）。記録の `byRole` で分かる |
+
+### 条件
+1. 回数・上限の検査を外す・緩めるときは受容を見直す（`DESIGN_PIN_RATE_*`・`DESIGN_PIN_LIMIT_*` の変更はユーザー確認）
+2. App Check を有効にするとき（`docs/TODO.md`）、`designPin` も同時に強制する
+3. 記録 `designPinEvents` に本文・座標を入れない（本文の保存期間は `docs/records/privacy-review.md` P18・LEGAL REVIEW REQUIRED）

@@ -1333,3 +1333,15 @@
 - 検証: typecheck 0。stageState.test 4/4。test:unit 1147/1174（失敗 27 件は変更前と同じ）。ブラウザ（dev サーバー・demo）で運用中の p5（改善＝開始できます・ボタンあり）と改善中の p6（運用＝進行中）を確認
 - 本番（2026-12-11。ユーザーの GO）: Hosting のみ（index-BAJoJ_UZ.js → index-DKd3rni0.js・build-meta internal/off/off・main 631beaa）。本番の配信に LiveProjectDetailPage の「開始できます」が入り、AI SEO の画面（AiSeoPage）は入っていないことを確認。戻すときは Hosting の版を 1 つ前へ
 - 未確認: 本番の画面をログインして開いての表示（配信ファイルの確認のみ）
+
+## 次の版（未リリース。デザインのピンメモ＝第 2 段階。feat/design-pins）
+
+- デザイン案のプレビューの上に、スタッフとお客様が**ピン（場所つきのメモ）**を置ける。案・ページ（トップ＋2 画面）・端末（PC／タブレット／スマホ）ごと。置いた端末のプレビューにだけ出る。本文は 500 文字・20 行まで
+- 書ける人: 管理者・担当の開発者（所属を問わない＝ユーザー決定 UD-9）・その案件のお客様本人。デザインが**依頼中・承認済み**のときだけ（下書き中はスタッフは読むだけ・お客様には出さない）。アーカイブ中は全員読むだけ。誰でも誰のピンも編集・解決・削除できる。前の版のピンは読むだけ
+- 出す場所: スタッフはスタジオと全画面プレビュー、お客様は全画面プレビュー（`/design-preview`）。ポータルは案内の 1 文に件数（未解決・新着）だけ。メール・ナビのバッジは出さない
+- 削除は **Hard delete**（本文は戻せない）。操作の記録 `designPinEvents`（誰が・いつ・何番を。本文なし）は社内だけ・画面なし（admin が Console で見る）
+- live: 書き込みは callable `designPin`（op = create／edit／resolve／delete。1 op = 1 TX）だけ。Rules に `designPins`・`designPinRevs` の読み取りを追加（書き込みは全員不可）。回数は 1 人 30 回/分・1 案件 600 回/日、1 版あたり 200 件。demo: `useDemoPins`
+- ピンは PDF・プレゼン・AI の入力に入れない
+- 文書: `docs/system/api.md`（API-10c）・`database.md`・`permissions.md`・`docs/operations/RUNBOOK_FIREBASE.md` §13（4 コレクション・手動削除・戻し方）・FEAT-008 design.md §2.2・`docs/records/privacy-review.md` P18（LEGAL REVIEW REQUIRED）
+- ユーザー決定 12-11: 吹き出しは CMS の画面の中であればプレビューの枠からはみ出してよい（いまの実装は枠の中に描く。`docs/TODO.md`）
+- 本番へは未反映（デプロイ順は Rules → functions → hosting。`firestore.indexes.json` の fieldOverride 2 件を含む）。リリース前に visual-designer の Visual Gate。検証の件数は統合・レビューの記録に置き、リリース時にここへ書く
