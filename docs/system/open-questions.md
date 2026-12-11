@@ -40,6 +40,7 @@ superseded_by: null
 | Q-589 | 解消 | S3 のバージョン管理は有効・旧版 30 日。**決定 2026-12-10（ユーザー）: 有効にする。旧版は 30 日で失効**（`AWS_PUBLISH_INFRA_PLAN.md` §2.2。ブランチ docs/aws-publish-infra）（[system/runbooks.md](runbooks.md) §2.8） |
 | Q-521 | 解消 | 公開先の設定・再送・手動実行・画像の削除は管理画面から。**決定 2026-12-11（ユーザー）: A。配信の失敗は管理者とお客様の画面に出す。画面ができるまで AWS につながない**。機能は未実装（`docs/TODO.md`「AWS 公開の前に作る機能」）（[FEAT-013 要件](../features/FEAT-013-cms/requirements.md) FR-013-61・AC-FEAT013-23） |
 | Q-410 | 解消 | **決定 2026-12-11（ユーザー）: B。移行サイトの本番の切り替え（DNS）にお客様の承認を足す。DNS の作業はお客様と一緒に、旧サイトは一定期間残す**。機能は未実装（[FEAT-012 要件](../features/FEAT-012-release/requirements.md) §0.1・ADR-0002 を一部変更） |
+| Q-592 | 解消 | **決定 2026-12-11（ユーザー）: 試験用の環境を用意する。Firebase の試験用プロジェクト（許可リストに追加）＋ AWS の試験用サイト（同じアカウント・試験用の配信 1 つ）。費用はアフロが持つ**。作るのは AWS 再開時（`docs/TODO.md`）（[system/architecture.md](architecture.md) §6.3） |
 | Q-104 | 解消 | **決定 2026-12-11（ユーザー・食い違い一覧 #10）: Firestore を毎日決まった時刻にバックアップし、1 か月（30 日）保存する（12-11 に 2 週間から変更）**（Firestore のスケジュールバックアップ・日次。戻せるのは最大 1 日前まで＝RPO 24 時間）。本番での有効化は未実施（`docs/TODO.md`）（[system/data-migration.md](data-migration.md)・[system/runbooks.md](runbooks.md) §2.6） |
 | Q-431・Q-432・Q-433 | 解消 | 方式・メール送信なし・管理者も実行できる、がコードで決まった（[FEAT-014 要件](../features/FEAT-014-insights/requirements.md)） |
 
@@ -114,7 +115,6 @@ superseded_by: null
 | Q-588 | IMPORTANT | CMS の画像（人物写真）・公開の記録（`cmsEvents`）の保存期間と、アカウント削除時の扱い | Q-202 と同じ案から選ぶ。**LEGAL REVIEW REQUIRED** | [records/privacy-review.md](../records/privacy-review.md) |
 | Q-590 | IMPORTANT | お客様の公開サイトを AFRO の AWS アカウントで預かる（D-1）ことの委託の扱いと契約への記載。**LEGAL REVIEW REQUIRED** | A: 法務の判断を得て契約書・privacy-review §3 に記録（推奨） | [records/privacy-review.md](../records/privacy-review.md) |
 | Q-591 | IMPORTANT | お客様のサイトの AWS ホスティング費（月額）の金額と請求の形。**決定 2026-12-11（ユーザー）: AFRO の持ち出しにせず、お客様へ請求する。金額は未確定**。残り: 金額（料金方式 payg / pro ごと）、実費か定額か、保守費と別建てか内訳に含めるか、為替の見直し | A: 料金方式ごとの定額を保守費と別建てで請求し、原価はタグで月次に突き合わせる（推奨。D-6 の混在方式と揃う）／ B: 実費（タグの按分）を毎月請求 ／ C: 保守費に含めて内訳に書く | [design/AWS_HOSTING_COST_2026-12.md](../design/AWS_HOSTING_COST_2026-12.md) §8.5 |
-| Q-592 | IMPORTANT | 試験用の環境の中身。**決定 2026-12-11（ユーザー）: 試験用の環境を用意する。費用はアフロが持つ（お客様に請求しない）**。残り: どこまで分けるか | A: Firebase の試験用プロジェクト（許可リストに追加）＋ AWS の試験用サイト（同じアカウント・試験用の配信 1 つ）。本番と同じ流れを本番に触れずに試せる（推奨。費用は利用が少なければ月数百円程度の見込み・未計測）／ B: AWS の試験用サイトだけ（配信は本番の Functions から。安いが本番の Functions を使う） | [system/architecture.md](architecture.md) §6.3 |
 | Q-593 | IMPORTANT | 切り替え後に旧サイト（旧サーバー）を残す期間と、その間の旧サーバーの費用をどちらが持つか | A: 1 か月残し、旧サーバーの契約はお客様のまま（推奨。戻せる期間を確保）／ B: 2 週間 ／ C: 案件ごとに決める | [features/FEAT-012-release/requirements.md](../features/FEAT-012-release/requirements.md) §0.1 |
 | Q-102 | NON-BLOCKING | `.env.example` に `VITE_FEATURE_AI_REQUIREMENTS` を足すか | A: 足す（推奨。デプロイが要求するキー）／ B: 運用手順だけで足りる | [system/architecture.md](../system/architecture.md) |
 | Q-103 | NON-BLOCKING | AI のモデルを用途で使い分ける方針を持つか。`AI_ROUTER.md` に Claude の記録を足すか | A: 単一モデルのまま、`AI_ROUTER.md` に現状を追記（推奨）／ B: 用途別ルーティングを設計する（費用・品質の評価が要る） | [system/architecture.md](../system/architecture.md) |
