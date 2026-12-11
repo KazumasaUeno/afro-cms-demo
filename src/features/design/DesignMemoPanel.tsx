@@ -2,7 +2,7 @@ import { Box, Button, Stack, TextField, Typography } from '@mui/material';
 import { useState } from 'react';
 import { tokens } from '@/theme/tokens';
 import type { DesignId } from '@/types';
-import { checkMemo, editDraft, finishSave, MEMO_CHECK_TEXT, MEMO_LABEL, MEMO_MAX, memoDirty, memoLength, mergeOptimistic, runMemoSave, type DesignMemoNotes, type MemoDrafts, type MemoOptimistic } from './designMemo';
+import { checkMemo, editDraft, finishSave, normalizeMemo, rebaseDrafts, MEMO_CHECK_TEXT, MEMO_LABEL, MEMO_MAX, memoDirty, memoLength, mergeOptimistic, runMemoSave, type DesignMemoNotes, type MemoDrafts, type MemoOptimistic } from './designMemo';
 
 /** 案のメモの入れ物（demo は store、live は design/memo。画面は同じ） */
 export interface DesignMemoBinding {
@@ -62,9 +62,9 @@ export function DesignMemoPanel({ variant, variantName, memo }: { variant: Desig
     if (r.kind === 'skipped') { setStatus(target, { kind: 'idle' }); return; }
     if (r.kind === 'saved') {
       // 保存を始めた時点の下書きのままのときだけ消す（その間に打った文字・別の案の下書きは残す）
-      setDrafts((p) => finishSave(p, target, sentDraft!.gen));
+      setDrafts((p) => rebaseDrafts(finishSave(p, target, sentDraft!.gen), r.base!, r.editSeq));
       if (r.editSeq !== null) {
-        const text = sentDraft!.text.replace(/\r\n?/g, '\n').trim();
+        const text = normalizeMemo(sentDraft!.text);
         setOpt((o) => {
           const base = mergeOptimistic({ notes: memo.notes, editSeq: memo.editSeq }, o);
           const notes = { ...base.notes };

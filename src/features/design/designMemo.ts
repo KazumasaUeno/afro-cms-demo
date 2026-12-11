@@ -101,7 +101,22 @@ export function mergeOptimistic(server: { notes: DesignMemoNotes; editSeq: numbe
   return opt && opt.editSeq > server.editSeq ? { notes: opt.notes, editSeq: opt.editSeq } : server;
 }
 
-export type MemoSaveOutcome = { kind: 'saved'; editSeq: number | null } | { kind: 'conflict'; message: string } | { kind: 'error'; message: string } | { kind: 'skipped' };
+/**
+ * 自分の保存が成功した後の基準の更新。基準 B で保存して E が返り、E === B + 1（間に誰も保存していない）なら、
+ * 基準が B のままの残りの下書き（保存中に打った続き・別の案の下書き）を E へ進める（自分の保存で競合しないように）。
+ * E > B + 1（間に別の人が保存した）なら何もしない＝本当の競合は競合のまま
+ */
+export function rebaseDrafts(drafts: MemoDrafts, base: number, newSeq: number | null): MemoDrafts {
+  if (newSeq === null || newSeq !== base + 1) return drafts;
+  const next: MemoDrafts = {};
+  for (const id of Object.keys(drafts) as DesignId[]) {
+    const d = drafts[id]!;
+    next[id] = d.base === base ? { ...d, base: newSeq } : d;
+  }
+  return next;
+}
+
+export type MemoSaveOutcome = { kind: 'saved'; editSeq: number | null; base?: number } | { kind: 'conflict'; message: string } | { kind: 'error'; message: string } | { kind: 'skipped' };
 
 /**
  * 1 回の保存。基準（base）は下書きを始めた時点の値。競合のあとで利用者が最新を見て保存し直すとき（rebase）だけ、今の editSeq に更新する。
@@ -116,7 +131,7 @@ export async function runMemoSave(a: {
   const base = a.rebase ? a.currentSeq : draft.base;
   try {
     const seq = await a.onSave(a.id, normalizeMemo(draft.text), base);
-    return { kind: 'saved', editSeq: typeof seq === 'number' ? seq : null, gen: draft.gen };
+    return { kind: 'saved', editSeq: typeof seq === 'number' ? seq : null, base, gen: draft.gen };
   } catch (e) {
     if (e instanceof MemoConflictError) return { kind: 'conflict', message: e.message, gen: draft.gen };
     return { kind: 'error', message: e instanceof Error ? e.message : '保存できませんでした。接続を確かめて、もう一度お試しください', gen: draft.gen };

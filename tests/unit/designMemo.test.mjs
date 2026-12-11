@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { applyMemo, checkMemo, customerMemos, editDraft, finishSave, memoDirty, memoLength, mergeOptimistic, normalizeMemo, runMemoSave, MEMO_MAX, MemoConflictError } from '../../src/features/design/designMemo.ts';
+import { applyMemo, checkMemo, customerMemos, editDraft, finishSave, rebaseDrafts, memoDirty, memoLength, mergeOptimistic, normalizeMemo, runMemoSave, MEMO_MAX, MemoConflictError } from '../../src/features/design/designMemo.ts';
 import { designCallableError, designMemoDoc, designMemoKey, designMemoReadable, DesignConflictError, EMPTY_DESIGN_MEMO } from '../../src/live/design.ts';
 import { importTsxSource } from './tsxBundle.mjs';
 
@@ -248,4 +248,62 @@ test('続けて保存: 返った editSeq と本文を先に使う（自分の保
   assert.deepEqual(mergeOptimistic({ notes: { minimal: 'new' }, editSeq: 5 }, opt), { notes: { minimal: 'new' }, editSeq: 5 });
   assert.deepEqual(mergeOptimistic({ notes: { minimal: 'theirs' }, editSeq: 6 }, opt), { notes: { minimal: 'theirs' }, editSeq: 6 }, '別の人の新しい保存を隠さない');
   assert.deepEqual(mergeOptimistic(server, null), server);
+});
+
+/** パネルと同じ手順（保存 → 完了で finishSave → rebaseDrafts）を、サーバー役の onSave と一緒に動かす */
+function simulate(serverSeq) {
+  const st = { drafts: {}, server: serverSeq, conflicts: 0 };
+  const onSave = async (id, text, base) => {
+    if (base !== st.server) throw new MemoConflictError('conflict');
+    st.server += 1;
+    return st.server;
+  };
+  const save = async (id, rebase = false) => {
+    const sent = st.drafts[id];
+    const r = await runMemoSave({ id, draft: sent, saved: '', currentSeq: st.server, rebase, unavailable: false, onSave });
+    if (r.kind === 'saved') st.drafts = rebaseDrafts(finishSave(st.drafts, id, sent.gen), r.base, r.editSeq);
+    if (r.kind === 'conflict') st.conflicts += 1;
+    return r;
+  };
+  return { st, save };
+}
+
+test('自分の保存で競合しない: 保存中に打った続きの 2 回目の保存・別の案の下書きの保存が通る', async () => {
+  const { st, save } = simulate(4);
+  st.drafts = editDraft(st.drafts, 'minimal', 'a', 4);
+  const p = save('minimal');
+  st.drafts = editDraft(st.drafts, 'minimal', 'ab', 4); // 保存中に続きを打つ（基準 4）
+  st.drafts = editDraft(st.drafts, 'creative', 'c', 4); // 別の案（基準 4）
+  assert.equal((await p).kind, 'saved');
+  assert.equal(st.drafts.minimal.base, 5);
+  assert.equal(st.drafts.creative.base, 5);
+  assert.equal((await save('minimal')).kind, 'saved', '続きの保存');
+  assert.equal(st.drafts.creative.base, 6);
+  assert.equal((await save('creative')).kind, 'saved', '別の案の保存');
+  assert.equal(st.conflicts, 0);
+});
+
+test('本当の競合は競合のまま: 間に別の人が保存した（E > B + 1）なら残りの下書きの基準は進めない', async () => {
+  const st = editDraft({ }, 'creative', 'c', 4);
+  assert.deepEqual(rebaseDrafts(st, 4, 6), st);
+  assert.deepEqual(rebaseDrafts(st, 4, null), st);
+  // 別の人が先に保存して 5 → 自分の下書きの基準 4 は古いので競合し、基準は勝手に進まない
+  const { st: s, save } = simulate(5);
+  s.drafts = editDraft(s.drafts, 'minimal', 'a', 4);
+  s.drafts = editDraft(s.drafts, 'creative', 'c', 4);
+  assert.equal((await save('minimal')).kind, 'conflict');
+  assert.equal(s.drafts.creative.base, 4);
+  assert.equal((await save('creative')).kind, 'conflict', '別の案も古い基準のまま競合する');
+  assert.equal(s.conflicts, 2);
+  // 競合を見て保存し直す（rebase）と通る
+  assert.equal((await save('minimal', true)).kind, 'saved');
+});
+
+test('競合の表示中は、続けて打っても保存は最新へ基準を更新する（最新の値が欄の下に出ているため。仕様）', async () => {
+  const calls = [];
+  const onSave = async (id, text, base) => { calls.push(base); return base + 1; };
+  let d = editDraft({}, 'minimal', 'mine', 3);
+  d = editDraft(d, 'minimal', 'mine, edited after seeing the latest', 3); // 競合の表示中に打ち足す（基準 3 のまま）
+  await runMemoSave({ id: 'minimal', draft: d.minimal, saved: 'theirs', currentSeq: 8, rebase: true, unavailable: false, onSave });
+  assert.deepEqual(calls, [8]);
 });
