@@ -537,5 +537,15 @@ export function designMemoDoc(d: DocumentData | null | undefined): DesignMemoDoc
   return { notes, editSeq: typeof d.editSeq === 'number' && Number.isInteger(d.editSeq) && d.editSeq >= 0 ? d.editSeq : 0 };
 }
 
-/** お客様がメモを購読してよいか。版を読める間だけ（読めないときの購読は permission-denied になるので、そもそも張らない） */
-export const designMemoReadable = (summary: DesignSummary | null): boolean => designVersionToRead(summary) !== null;
+/**
+ * お客様がメモを読めるか。Rules と同じく、状態が依頼中・承認済みの間だけ（下書きで承認歴があって版を読めるだけの間は読めない＝designVersionToRead とは別）
+ */
+export const designMemoReadable = (summary: Pick<DesignSummary, 'status' | 'revision'> | null): boolean =>
+  !!summary && summary.revision >= 1 && (summary.status === 'requested' || summary.status === 'approved');
+
+/** メモの購読の鍵。お客様は状態と版が変わるたびに別の鍵にして張り直す（読めない間 null＝購読しない。次の依頼で読めるようになったら購読が始まる）。担当は常に 1 つ */
+export function designMemoKey(pid: string | null, summary: Pick<DesignSummary, 'status' | 'revision'> | null, client: boolean): string | null {
+  if (!pid) return null;
+  if (!client) return `dsm:${pid}`;
+  return designMemoReadable(summary) ? `dsm:${pid}:${summary!.status}:${summary!.revision}` : null;
+}

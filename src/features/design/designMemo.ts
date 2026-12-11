@@ -11,8 +11,12 @@ export const MEMO_VARIANTS: readonly DesignId[] = ['minimal', 'creative', 'premi
 
 export type DesignMemoNotes = Partial<Record<DesignId, string>>;
 
-/** 方向制御・ゼロ幅の文字（見た目と中身をずらせるので保存しない。サーバーも同じ集合を拒否する） */
-const HIDDEN_CHARS = /[\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/;
+/**
+ * 保存しない文字（制御文字・方向制御・ゼロ幅・行/段落区切り）。サーバー（functions/src/design/memo.ts）と同じ集合:
+ * U+0000-0008, 000B-001F, 007F-009F, 200B-200F, 202A-202E, 2060-2069, FEFF, 2028, 2029, 061C, 180E（改行 LF とタブは許す）
+ */
+export const MEMO_FORBIDDEN_CHARS = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF\u2028\u2029\u061C\u180E]/;
+const HIDDEN_CHARS = MEMO_FORBIDDEN_CHARS;
 
 /** 保存する形へ（CRLF→LF・前後の空白を除く）。空文字＝メモを消す */
 export function normalizeMemo(text: string): string {
@@ -67,5 +71,54 @@ export class MemoConflictError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'MemoConflictError';
+  }
+}
+
+/* ---------- 入力中の下書き（案ごと。開始時の editSeq を持つ） ---------- */
+
+export interface MemoDraft { text: string; /** 入力を始めた時点の design/memo の editSeq（保存はこの値を前提に送る） */ base: number; /** 入力のたびに増える（保存の完了が新しい入力を消さないための印） */ gen: number }
+export type MemoDrafts = Partial<Record<DesignId, MemoDraft>>;
+
+/** 入力: 下書きが無ければ今の editSeq を基準に始める。あれば基準は変えない */
+export function editDraft(drafts: MemoDrafts, id: DesignId, text: string, currentSeq: number): MemoDrafts {
+  const d = drafts[id];
+  return { ...drafts, [id]: { text, base: d ? d.base : currentSeq, gen: (d?.gen ?? 0) + 1 } };
+}
+
+/** 保存の完了: 保存を始めた時点の下書き（gen）のままのときだけ消す。その間に打った文字・別の案の下書きは残す */
+export function finishSave(drafts: MemoDrafts, id: DesignId, gen: number): MemoDrafts {
+  const d = drafts[id];
+  if (!d || d.gen !== gen) return drafts;
+  const next = { ...drafts };
+  delete next[id];
+  return next;
+}
+
+/** 保存した直後の値（サーバーの購読が追いつくまで出す。editSeq が追いついたら捨てる） */
+export interface MemoOptimistic { editSeq: number; notes: DesignMemoNotes }
+
+export function mergeOptimistic(server: { notes: DesignMemoNotes; editSeq: number }, opt: MemoOptimistic | null): { notes: DesignMemoNotes; editSeq: number } {
+  return opt && opt.editSeq > server.editSeq ? { notes: opt.notes, editSeq: opt.editSeq } : server;
+}
+
+export type MemoSaveOutcome = { kind: 'saved'; editSeq: number | null } | { kind: 'conflict'; message: string } | { kind: 'error'; message: string } | { kind: 'skipped' };
+
+/**
+ * 1 回の保存。基準（base）は下書きを始めた時点の値。競合のあとで利用者が最新を見て保存し直すとき（rebase）だけ、今の editSeq に更新する。
+ * 検査に通らない・変更がない・読み込めていないときは送らない
+ */
+export async function runMemoSave(a: {
+  id: DesignId; draft: MemoDraft | undefined; saved: string | undefined; currentSeq: number; rebase: boolean; unavailable: boolean;
+  onSave: (id: DesignId, text: string, baseEditSeq: number) => Promise<number | void>;
+}): Promise<MemoSaveOutcome & { gen?: number }> {
+  const { draft } = a;
+  if (!draft || a.unavailable || checkMemo(draft.text) !== 'ok' || !memoDirty(draft.text, a.saved)) return { kind: 'skipped' };
+  const base = a.rebase ? a.currentSeq : draft.base;
+  try {
+    const seq = await a.onSave(a.id, normalizeMemo(draft.text), base);
+    return { kind: 'saved', editSeq: typeof seq === 'number' ? seq : null, gen: draft.gen };
+  } catch (e) {
+    if (e instanceof MemoConflictError) return { kind: 'conflict', message: e.message, gen: draft.gen };
+    return { kind: 'error', message: e instanceof Error ? e.message : '保存できませんでした。接続を確かめて、もう一度お試しください', gen: draft.gen };
   }
 }

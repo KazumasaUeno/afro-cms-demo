@@ -71,7 +71,7 @@ test('conflict: stale/ahead baseEditSeq → aborted, no write（文書なし＝0
   await assert.rejects(save('adm', { baseEditSeq: 2, text: '二回目' }), rejects('aborted', { reason: 'conflict' }));
   assert.equal((await memo()).notes.minimal, '一回目');
   assert.equal((await memo()).editSeq, 1);
-  assert.deepEqual(await events(), ['e1']);
+  assert.deepEqual(await events(), [`e1-${T}`]);
 });
 test('doc without editSeq → treated as 0', async () => {
   await db.doc(MEMO).set({ schemaVersion: 1, notes: {} });
@@ -116,7 +116,7 @@ test('2000 chars OK (code points), 2001 → too-long, no write', async () => {
   assert.equal((await memo()).editSeq, 2);
 });
 test('control / bidi / zero-width characters → invalid', async () => {
-  const bad = ['\u0000', '\u0007', '\u001B', '\r', '\u007F', '\u0085', '\u200B', '\u200C', '\u200D', '\u200E', '\u200F', '\u202A', '\u202E', '\u2060', '\u2066', '\u2069', '\uFEFF'];
+  const bad = ['\u0000', '\u0007', '\u001B', '\r', '\u007F', '\u0085', '\u200B', '\u200C', '\u200D', '\u200E', '\u200F', '\u202A', '\u202E', '\u2060', '\u2066', '\u2069', '\uFEFF', '\u2028', '\u2029', '\u061C', '\u180E'];
   for (const c of bad) {
     await assert.rejects(save('devA', { text: `前${c}後` }), rejects('invalid-argument', { field: 'text', code: 'invalid' }), `U+${c.charCodeAt(0).toString(16)}`);
   }
@@ -143,8 +143,8 @@ test('audit event: append-only e{editSeq}, no text, no extra keys', async () => 
   await save('devA', { text: `本文${CANARY}` });
   clock = T + 500;
   await save('adm', { baseEditSeq: 1, variant: 'premium', text: '' });
-  assert.deepEqual(await events(), ['e1', 'e2']);
-  const e1 = await get('projects/p1/designMemoEvents/e1');
+  assert.deepEqual(await events(), [`e1-${T}`, `e2-${T + 500}`]);
+  const e1 = await get(`projects/p1/designMemoEvents/e1-${T}`);
   assert.deepEqual(Object.keys(e1).sort(), ['at', 'byName', 'byUid', 'editSeq', 'kind', 'revision', 'schemaVersion', 'status', 'variant']);
   assert.equal(e1.kind, 'design-memo-saved');
   assert.equal(e1.variant, 'minimal');
@@ -154,21 +154,24 @@ test('audit event: append-only e{editSeq}, no text, no extra keys', async () => 
   assert.equal(e1.byUid, 'devA');
   assert.equal(e1.byName, '名前devA');
   assert.equal(e1.at.toMillis(), T);
-  const e2 = await get('projects/p1/designMemoEvents/e2');
+  const e2 = await get(`projects/p1/designMemoEvents/e2-${T + 500}`);
   assert.equal(e2.variant, 'premium');
   assert.equal(e2.byUid, 'adm');
   for (const e of [e1, e2]) assert.ok(!JSON.stringify(e).includes(CANARY) && !JSON.stringify(e).includes('本文'), '本文は記録しない');
 });
 test('event for status none → status "none", revision 0', async () => {
   await save('devA');
-  const e = await get('projects/p1/designMemoEvents/e1');
+  const e = await get(`projects/p1/designMemoEvents/e1-${T}`);
   assert.equal(e.status, 'none');
   assert.equal(e.revision, 0);
 });
-test('event id collision (create) aborts the whole TX: no memo change', async () => {
-  await db.doc('projects/p1/designMemoEvents/e1').set({ kind: 'preexisting' });
-  await assert.rejects(save('devA'), rejects('internal'));
-  assert.equal(await memo(), undefined);
+test('memo doc deleted by hand while old events remain: save works again (event id has a TX-time part)', async () => {
+  await save('devA', { text: 'one' });
+  clock = T + 1000;
+  await db.doc(MEMO).delete();
+  assert.equal((await save('devA', { text: 'two' })).editSeq, 1, 'editSeq restarts at 1');
+  assert.deepEqual(await events(), [`e1-${T}`, `e1-${T + 1000}`]);
+  assert.equal((await memo()).notes.minimal, 'two');
 });
 
 test('logs and error details never contain the text or project data', async () => {

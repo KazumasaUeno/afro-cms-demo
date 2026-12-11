@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { applyMemo, checkMemo, customerMemos, memoDirty, memoLength, normalizeMemo, MEMO_MAX, MemoConflictError } from '../../src/features/design/designMemo.ts';
-import { designCallableError, designMemoDoc, designMemoReadable, DesignConflictError, EMPTY_DESIGN_MEMO } from '../../src/live/design.ts';
+import { applyMemo, checkMemo, customerMemos, editDraft, finishSave, memoDirty, memoLength, mergeOptimistic, normalizeMemo, runMemoSave, MEMO_MAX, MemoConflictError } from '../../src/features/design/designMemo.ts';
+import { designCallableError, designMemoDoc, designMemoKey, designMemoReadable, DesignConflictError, EMPTY_DESIGN_MEMO } from '../../src/live/design.ts';
 import { importTsxSource } from './tsxBundle.mjs';
 
 // reducer・seed・描画は import.meta.env を使うので、バンドルして読む
@@ -38,7 +38,9 @@ test('memo text: 保存する形（CRLF→LF・前後の空白を除く）・文
   assert.equal(checkMemo('x'.repeat(MEMO_MAX)), 'ok');
   assert.equal(checkMemo('x'.repeat(MEMO_MAX + 1)), 'too-long');
   assert.equal(checkMemo(`  ${'x'.repeat(MEMO_MAX)}  `), 'ok', '前後の空白は数えない');
-  for (const bad of ['a\u202Eb', 'a\u200Bb', 'a\uFEFFb']) assert.equal(checkMemo(bad), 'invalid');
+  for (const bad of ['a\u202Eb', 'a\u200Bb', 'a\uFEFFb', 'a\u0000b', 'a\u0008b', 'a\u000Bb', 'a\u001Fb', 'a\u007Fb', 'a\u009Fb', 'a\u2028b', 'a\u2029b', 'a\u061Cb', 'a\u180Eb', 'a\u200Fb', 'a\u2060b', 'a\u2069b']) assert.equal(checkMemo(bad), 'invalid', JSON.stringify(bad));
+  for (const ok of ['a\nb', 'a\tb', 'a\r\nb', 'a b', 'あ\u00A0い', 'a\u00A0b']) assert.equal(checkMemo(ok), 'ok', JSON.stringify(ok));
+  assert.equal(applyMemo({}, 'minimal', 'a\u2028b').minimal, undefined, 'demo も同じ集合を拒否する');
   assert.equal(memoDirty(undefined, 'a'), false);
   assert.equal(memoDirty('a ', 'a'), false, '空白だけの違いは変更ではない');
   assert.equal(memoDirty('b', 'a'), true);
@@ -91,8 +93,30 @@ test('live データ層: メモ文書の読み取り・競合・入力エラー�
   assert.ok(new MemoConflictError('x') instanceof Error);
   assert.equal(designMemoReadable(null), false);
   assert.equal(designMemoReadable({ status: 'draft', revision: 2 }), false, '下書き（承認歴なし）は読めない');
+  assert.equal(designMemoReadable({ status: 'draft', revision: 3, approvedRevision: 2 }), false, '下書き（承認歴あり）は版は読めてもメモは Rules で拒否される');
   assert.equal(designMemoReadable({ status: 'requested', revision: 1 }), true);
   assert.equal(designMemoReadable({ status: 'approved', revision: 1, approvedRevision: 1 }), true);
+  assert.equal(designMemoReadable({ status: 'requested', revision: 0 }), false);
+});
+
+test('メモの購読の鍵（お客様）: 承認済み → 下書きに戻す（購読しない）→ 次の依頼で張り直す。担当は常に同じ鍵', () => {
+  const keys = [
+    { status: 'approved', revision: 2, approvedRevision: 2 },
+    { status: 'draft', revision: 3, approvedRevision: 2 }, // 版は読めるがメモは読めない
+    { status: 'draft', revision: 3, approvedRevision: 2 },
+    { status: 'requested', revision: 3, approvedRevision: 2 },
+    { status: 'approved', revision: 3, approvedRevision: 3 },
+  ].map((s) => designMemoKey('p1', s, true));
+  assert.equal(keys[0], 'dsm:p1:approved:2');
+  assert.equal(keys[1], null);
+  assert.equal(keys[2], null);
+  assert.equal(keys[3], 'dsm:p1:requested:3', '下書き → 依頼中で購読が始まる（reload 不要）');
+  assert.notEqual(keys[3], keys[0]);
+  assert.notEqual(keys[4], keys[3], '依頼中 → 承認済みでも張り直す');
+  assert.equal(designMemoKey('p1', null, true), null);
+  assert.equal(designMemoKey(null, { status: 'requested', revision: 1 }, true), null);
+  assert.equal(designMemoKey('p1', null, false), 'dsm:p1');
+  assert.equal(designMemoKey('p1', { status: 'draft', revision: 1 }, false), 'dsm:p1');
 });
 
 test('callable only: saveDesignMemo は callable の名前で呼び、Firestore へ直接書かない。useLiveDesign にメモを混ぜない', () => {
@@ -114,7 +138,9 @@ test('お客様の表示: メモは読むだけ・テキストとして出す・
   assert.equal(/dangerouslySetInnerHTML|linkify|innerHTML|<ReactMarkdown/.test(parts), false);
   assert.match(parts, /whiteSpace: 'pre-wrap'/);
   const live = read('src/live/pages/PortalApprovalPage.tsx');
-  assert.match(live, /useLiveDesignMemo\(pid, \{ enabled: designMemoReadable\(dz\.summary\) \}\)/);
+  assert.match(live, /useLiveDesignMemo\(pid, \{ key: designMemoKey\(pid, dz\.summary, true\) \}\)/);
+  // demo のポータルも依頼中・承認済みの間だけ出す
+  assert.match(read('src/features/portal/PortalApprovalsPage.tsx'), /memos=\{state\.design\.approvedAt \|\| state\.approvalRequests\?\.design \? state\.design\.memos : undefined\}/);
   assert.match(live, /!memoQ\.denied && !memoQ\.error \? \{ memos/);
   // メモの失敗で LoadError にしない（デザインの error だけを見る）
   assert.equal(/memoQ\.(error|denied)[^\n]*LoadError/.test(live), false);
@@ -158,4 +184,68 @@ test('スタッフの欄（描画）: 編集できる人は入力欄・カウン
   const ro = panelHtml(false, { creative: '既存メモ' });
   assert.ok(ro.includes('既存メモ') && !ro.includes('<textarea') && !ro.includes('保存'));
   assert.equal(panelHtml(false, {}), '');
+});
+
+test('下書き: 基準の editSeq は入力を始めた時点の値のまま（別の人が先に保存しても最新に置き換わらない）', () => {
+  let d = editDraft({}, 'minimal', 'a', 5);
+  assert.equal(d.minimal.base, 5);
+  d = editDraft(d, 'minimal', 'ab', 9); // その間に editSeq が 9 になった
+  assert.equal(d.minimal.base, 5, '基準は変えない');
+  assert.equal(d.minimal.gen, 2);
+  d = editDraft(d, 'creative', 'c', 9);
+  assert.equal(d.creative.base, 9, '別の案は自分の開始時点');
+});
+
+test('保存の完了は、保存を始めた時点の下書きのときだけ下書きを消す（非同期）', async () => {
+  const sent = [];
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const onSave = async (id, text, base) => { sent.push({ id, text, base }); await gate; return 7; };
+  let drafts = editDraft({}, 'minimal', 'first ', 3);
+  const started = drafts.minimal;
+  const p = runMemoSave({ id: 'minimal', draft: started, saved: '', currentSeq: 3, rebase: false, unavailable: false, onSave });
+  // 保存の途中で同じ案へ続きを打つ・別の案へ打つ
+  drafts = editDraft(drafts, 'minimal', 'first second', 3);
+  drafts = editDraft(drafts, 'creative', 'other', 3);
+  release();
+  const r = await p;
+  assert.deepEqual(sent, [{ id: 'minimal', text: 'first', base: 3 }]);
+  assert.deepEqual({ kind: r.kind, editSeq: r.editSeq, gen: r.gen }, { kind: 'saved', editSeq: 7, gen: started.gen });
+  const after = finishSave(drafts, 'minimal', r.gen);
+  assert.equal(after.minimal.text, 'first second', '保存中に打った文字は残る');
+  assert.equal(after.creative.text, 'other', '別の案の下書きは残る');
+  // 何も打っていなければ消える
+  assert.equal(finishSave(editDraft({}, 'minimal', 'x', 0), 'minimal', 1).minimal, undefined);
+});
+
+test('保存: 競合は下書きの基準で送って検出・最新を見て保存し直すときだけ基準を更新・読めないときは送らない', async () => {
+  const calls = [];
+  const onSave = (fail) => async (id, text, base) => { calls.push(base); if (fail && base < 8) throw new MemoConflictError('先に保存されました'); return 9; };
+  const draft = editDraft({}, 'premium', 'mine', 5).premium;
+  // 別の人が editSeq 8 まで進めている。スナップショットは 8 だが、送るのは開始時点の 5
+  const c = await runMemoSave({ id: 'premium', draft, saved: 'theirs', currentSeq: 8, rebase: false, unavailable: false, onSave: onSave(true) });
+  assert.equal(c.kind, 'conflict');
+  assert.deepEqual(calls, [5]);
+  // 最新（8）を見てから保存し直す: 基準が 8 になる
+  const ok = await runMemoSave({ id: 'premium', draft, saved: 'theirs', currentSeq: 8, rebase: true, unavailable: false, onSave: onSave(true) });
+  assert.equal(ok.kind, 'saved');
+  assert.deepEqual(calls, [5, 8]);
+  // 読み込み失敗（unavailable）・変更なし・検査エラーは送らない
+  const n = calls.length;
+  assert.equal((await runMemoSave({ id: 'premium', draft, saved: '', currentSeq: 0, rebase: false, unavailable: true, onSave: onSave(false) })).kind, 'skipped');
+  assert.equal((await runMemoSave({ id: 'premium', draft: { ...draft, text: 'mine' }, saved: 'mine', currentSeq: 8, rebase: false, unavailable: false, onSave: onSave(false) })).kind, 'skipped');
+  assert.equal((await runMemoSave({ id: 'premium', draft: { ...draft, text: 'a\u202Eb' }, saved: '', currentSeq: 8, rebase: false, unavailable: false, onSave: onSave(false) })).kind, 'skipped');
+  assert.equal(calls.length, n);
+  // ほかのエラーは文言を返す
+  const e = await runMemoSave({ id: 'premium', draft, saved: '', currentSeq: 0, rebase: false, unavailable: false, onSave: async () => { throw new Error('権限がありません'); } });
+  assert.deepEqual({ kind: e.kind, message: e.message }, { kind: 'error', message: '権限がありません' });
+});
+
+test('続けて保存: 返った editSeq と本文を先に使う（自分の保存で競合しない・古い本文を出さない）。サーバーが追いついたら捨てる', () => {
+  const server = { notes: { minimal: 'old' }, editSeq: 4 };
+  const opt = { editSeq: 5, notes: { minimal: 'new' } };
+  assert.deepEqual(mergeOptimistic(server, opt), { notes: { minimal: 'new' }, editSeq: 5 });
+  assert.deepEqual(mergeOptimistic({ notes: { minimal: 'new' }, editSeq: 5 }, opt), { notes: { minimal: 'new' }, editSeq: 5 });
+  assert.deepEqual(mergeOptimistic({ notes: { minimal: 'theirs' }, editSeq: 6 }, opt), { notes: { minimal: 'theirs' }, editSeq: 6 }, '別の人の新しい保存を隠さない');
+  assert.deepEqual(mergeOptimistic(server, null), server);
 });

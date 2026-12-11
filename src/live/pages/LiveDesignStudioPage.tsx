@@ -24,7 +24,7 @@ import { parseAiFlagMode, type AiFlagMode } from '@/features/requirements/aiDraf
 import { designAMissing } from '@/shared/ai/designRules';
 import { PROXY_NOTE_MAX, proxyNoteLength } from '../proxyApproval';
 import { MemoConflictError } from '@/features/design/designMemo';
-import { DesignConflictError, DESIGN_CONFLICT_TEXT, designProxyNote, designReasonNote } from '../design';
+import { DesignConflictError, DESIGN_CONFLICT_TEXT, designMemoKey, designProxyNote, designReasonNote } from '../design';
 import type { ProjectDoc } from '../model';
 import { useLiveDesign, useLiveDesignActions, useLiveDesignMemo, useLiveProjects } from '../repositories';
 import { useLiveSession } from '../session';
@@ -71,7 +71,7 @@ function LiveDesignStudio({ doc }: { doc: ProjectDoc }) {
   const history = approvals.useHistory(pid);
   const actions = useLiveDesignActions(pid);
   // メモは別の購読（読めなくてもデザインの表示は消さない）。担当の開発者・管理者は常に読める
-  const memoQ = useLiveDesignMemo(pid, { enabled: true });
+  const memoQ = useLiveDesignMemo(pid, { key: designMemoKey(pid, null, false) });
 
   const role = account.role as DesignViewerRole;
   const summary = q.summary;
@@ -284,10 +284,12 @@ function LiveDesignStudio({ doc }: { doc: ProjectDoc }) {
         build={null}
         memo={{
           notes: memoQ.memo.notes,
+          editSeq: memoQ.memo.editSeq,
           // 協力会社の開発者・アーカイブ中は読むだけ（サーバーも拒否する）
           canEdit: !doc.archived && !(account.role === 'developer' && account.affiliation === 'partner'),
-          onSave: async (variant, text) => {
-            try { await actions.saveMemo(variant, text, memoQ.memo.editSeq); } catch (e) { throw e instanceof DesignConflictError ? new MemoConflictError(e.message) : e; }
+          // 基準の editSeq は入力を始めた時点の値（パネルが持つ）。送る間に別の人が保存していれば競合になる
+          onSave: async (variant, text, baseEditSeq) => {
+            try { return await actions.saveMemo(variant, text, baseEditSeq); } catch (e) { throw e instanceof DesignConflictError ? new MemoConflictError(e.message) : e; }
           },
           loading: memoQ.loading,
           unavailable: !!memoQ.error || memoQ.denied,

@@ -210,9 +210,9 @@ superseded_by: null
 
 ### API-10b `saveDesignMemo`（FEAT-008。スタッフが案ごとに書くメモ。お客様も読める）
 
-- 入力: `{ projectId, baseEditSeq, variant: 'minimal'｜'creative'｜'premium', text }`（余分なキーは拒否）。text はサーバーで trim。空＝その案のキーを消す。2000 文字（コードポイント）超は `invalid-argument {field:'text', code:'too-long'}`。制御文字（`\n` `\t` 以外）・双方向制御・ゼロ幅（U+200B-200F・U+202A-202E・U+2060-2069・U+FEFF）は `{field:'text', code:'invalid'}`
+- 入力: `{ projectId, baseEditSeq, variant: 'minimal'｜'creative'｜'premium', text }`（余分なキーは拒否）。text はサーバーで trim。空＝その案のキーを消す。2000 文字（コードポイント）超は `invalid-argument {field:'text', code:'too-long'}`。制御文字（`\n` `\t` 以外）・双方向制御・ゼロ幅（U+200B-200F・U+202A-202E・U+2060-2069・U+FEFF・U+2028・U+2029・U+061C・U+180E）は `{field:'text', code:'invalid'}`
 - 状態: デザインの状態は問わない（依頼中・承認済みでも書ける）。archived は不可。`baseEditSeq` が文書の editSeq（文書なし＝0）と違えば `aborted: conflict`（何も書かない）
-- 書く場所: `projects/{pid}/design/memo` = `{schemaVersion:1, notes:{minimal?,creative?,premium?}, editSeq, updatedAt}`（uid・名前を入れない＝お客様が読める）と、同じ TX で追記専用の記録 `projects/{pid}/designMemoEvents/e{editSeq}`（kind `design-memo-saved`・variant・editSeq・status・revision・byUid・byName・at。**本文は入れない**。Rules に match が無く、クライアントは読み書きとも不可）
+- 書く場所: `projects/{pid}/design/memo` = `{schemaVersion:1, notes:{minimal?,creative?,premium?}, editSeq, updatedAt}`（uid・名前を入れない＝お客様が読める）と、同じ TX で追記専用の記録 `projects/{pid}/designMemoEvents/e{editSeq}-{ms}`（kind `design-memo-saved`・variant・editSeq・status・revision・byUid・byName・at。**本文は入れない**。Rules に match が無く、クライアントは読み書きとも不可）
 - AI へは送らない。ログ・エラー details は種別だけ（本文を出さない）
 - 出力: `{ editSeq }`
 

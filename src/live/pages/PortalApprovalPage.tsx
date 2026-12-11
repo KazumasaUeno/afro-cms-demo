@@ -22,7 +22,7 @@ import { clientScheduleView, type ScheduleCurrent } from '../schedule';
 import { clientApprovalShown, clientScheduleState, isPermissionDenied } from '../portalSchedule';
 import { toProject, type ProjectDoc } from '../model';
 import { useLiveDesign, useLiveDesignActions, useLiveDesignMemo, useLiveProjects, useLiveSchedule, useLiveScheduleActions, useLiveSitemap, useLiveSitemapActions } from '../repositories';
-import { clientDesignView, designMemoReadable, DesignConflictError, liveDesignProjectState, type DesignShown } from '../design';
+import { clientDesignView, designMemoKey, DesignConflictError, liveDesignProjectState, type DesignShown } from '../design';
 import { clientDesignSelected, clientDesignShown, clientDesignStep, clientDesignVariants, designApproveCheck, designGateSitemap, designVersionText } from '../portalDesign';
 import { clientSitemapView, type SitemapShown } from '../sitemap';
 import { clientSitemapShown, clientSitemapState, clientSitemapStep, LIVE_SITEMAP_CONFIRM_BODY, sitemapApproveBlock, sitemapGateSchedule } from '../portalSitemap';
@@ -289,8 +289,8 @@ function DesignApproval({ doc, req }: { doc: ProjectDoc; req: RequirementSession
   const { hash } = useLocation();
   const dz = useLiveDesign(pid);
   const actions = useLiveDesignActions(pid);
-  // メモは別の購読。版を読める間だけ張り、読めなくても（permission-denied）メモなしとして扱う（デザインの表示は消さない）
-  const memoQ = useLiveDesignMemo(pid, { enabled: designMemoReadable(dz.summary) });
+  // メモは別の購読。依頼中・承認済みの間だけ張り（状態・版が変わると張り直す）、読めなくても（permission-denied）メモなしとして扱う（デザインの表示は消さない）
+  const memoQ = useLiveDesignMemo(pid, { key: designMemoKey(pid, dz.summary, true) });
   const reducedMotion = useReducedMotion();
   const previewBase = useHref('/design-preview');
   const denied = isPermissionDenied(dz.error);

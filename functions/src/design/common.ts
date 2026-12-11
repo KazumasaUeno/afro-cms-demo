@@ -36,7 +36,7 @@ export const internalRef = (db: Firestore, pid: string) => db.doc(`projects/${pi
 /** デザインのメモ（案件ごと 1 文書。お客様も読める＝uid・名前を入れない）。操作の記録は designMemoEventsRef（社内だけ） */
 export const memoRef = (db: Firestore, pid: string) => db.doc(`projects/${pid}/design/memo`);
 /** メモの操作の記録（追記のみ・create()。Rules に match が無い＝クライアントは全員拒否。approvals・cmsEvents はお客様に一覧で見えるので使わない） */
-export const designMemoEventRef = (db: Firestore, pid: string, editSeq: number) => db.doc(`projects/${pid}/designMemoEvents/e${editSeq}`);
+export const designMemoEventRef = (db: Firestore, pid: string, editSeq: number, atMs: number) => db.doc(`projects/${pid}/designMemoEvents/e${editSeq}-${atMs}`);
 export const designAiDraftRef = (db: Firestore, pid: string) => db.doc(`projects/${pid}/aiDrafts/design`);
 export const versionRef = (db: Firestore, pid: string, rev: number) => db.doc(`projects/${pid}/designVersions/r${rev}`);
 export const sitemapVersionRef = (db: Firestore, pid: string, rev: number) => db.doc(`projects/${pid}/sitemapVersions/r${rev}`);

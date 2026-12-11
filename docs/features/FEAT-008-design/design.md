@@ -98,7 +98,7 @@ transitionDesign の action: withdraw・reopen は admin・担当、approve は�
 |---|---|---|---|
 | DSN-FEAT008-40 | 置換 | `projects/{pid}/design/requirements` | answers・answerMeta（サーバーが決める）・editSeq・savedByName [FACT:code functions/src/design/save.ts:81-88] |
 | DSN-FEAT008-41 | 書く | `projects/{pid}/design/internal` | AI 文言 aiCopy と前提 basis（worker だけ）[FACT:code functions/src/ai/designTask.ts:265-268] |
-| DSN-FEAT008-41b | 書く | `projects/{pid}/design/memo`・`projects/{pid}/designMemoEvents/e{editSeq}` | saveDesignMemo だけ。memo は `{schemaVersion, notes{案別}, editSeq, updatedAt}`（uid・名前なし＝お客様も get 可: 依頼中・承認済みの間だけ）。記録は追記のみ・本文なし・社内専用 [FACT:code functions/src/design/memo.ts:74-82] |
+| DSN-FEAT008-41b | 書く | `projects/{pid}/design/memo`・`projects/{pid}/designMemoEvents/e{editSeq}-{ms}` | saveDesignMemo だけ。memo は `{schemaVersion, notes{案別}, editSeq, updatedAt}`（uid・名前なし＝お客様も get 可: 依頼中・承認済みの間だけ）。記録は追記のみ・本文なし・社内専用 [FACT:code functions/src/design/memo.ts:74-82] |
 | DSN-FEAT008-42 | 作る（不変） | `projects/{pid}/designVersions/r{N}` | 3 案の ctx・meta・offered・contentHash [FACT:code functions/src/design/submit.ts:129] |
 | DSN-FEAT008-43 | 作る（追記のみ） | `projects/{pid}/approvals/design-r{N}-*` | [FACT:code functions/src/design/submit.ts:130-134] |
 | DSN-FEAT008-44 | 読む | `projects/{pid}/sitemapVersions/r{N}`・要件定義書の承認の写し | 依頼の前提の照合 [FACT:code functions/src/design/submit.ts:101-109] |

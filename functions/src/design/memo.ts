@@ -4,7 +4,7 @@
  * - 文書 projects/{pid}/design/memo = {schemaVersion:1, notes:{variant: text}, editSeq, updatedAt}。**お客様が読める**ので uid・名前を入れない
  * - text はサーバーで trim。空 = その案のキーを消す。2000 文字（コードポイント）超は too-long。制御文字（\n \t 以外）・双方向制御・ゼロ幅は invalid
  * - 認可は saveDesignAnswers と同じ（admin・担当の社内開発者。協力会社・お客様・archived は不可）。**デザインの状態は問わない**（依頼中・承認済みでも書ける＝方針 A）
- * - 同じ TX で追記専用の記録 designMemoEvents/e{editSeq}（誰が・いつ・どの案を・状態と版。本文は入れない）を create()
+ * - 同じ TX で追記専用の記録 designMemoEvents/e{editSeq}-{TX 時刻 ms}（手で memo を消して editSeq が 1 から戻っても id が衝突しない。誰が・いつ・どの案を・状態と版。本文は入れない）を create()
  * - ログと HttpsError の details は種別だけ（本文を出さない＝DS-22）。AI へは送らない（designPayload は design/memo を読まない）
  */
 import { Timestamp } from 'firebase-admin/firestore';
@@ -24,7 +24,7 @@ export interface SaveDesignMemoOutput { editSeq: number }
 const INPUT_KEYS = ['projectId', 'baseEditSeq', 'variant', 'text'] as const;
 // 制御文字（\n \t 以外）・DEL・C1・双方向制御（U+202A-202E, U+2066-2069）・ゼロ幅/方向マーク（U+200B-200F）
 // eslint-disable-next-line no-control-regex
-const BAD_CHARS = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/;
+const BAD_CHARS = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF\u2028\u2029\u061C\u180E]/;
 
 /** 入力の検査（DB を読まない）。text は trim 済みを返す */
 export function parseSaveDesignMemo(data: unknown): { projectId: string; baseEditSeq: number; variant: MemoVariant; text: string } {
@@ -75,7 +75,7 @@ export async function handleSaveDesignMemo(req: { auth?: AuthLike | null; data: 
       // 記録は追記のみ（create。同じ editSeq は二度作れない）。本文は入れない
       const st = p.design?.status;
       const rev = p.design?.revision;
-      tx.create(designMemoEventRef(db, projectId, next), {
+      tx.create(designMemoEventRef(db, projectId, next, ts.toMillis()), {
         schemaVersion: 1, kind: 'design-memo-saved', variant, editSeq: next,
         status: typeof st === 'string' ? st : 'none', revision: typeof rev === 'number' ? rev : 0,
         byUid: actor.uid, ...(actor.name ? { byName: actor.name } : {}), at: ts,

@@ -210,7 +210,8 @@ export default function PortalApprovalsPage({ preview = false }: { preview?: boo
             onSelect={(id) => { if (preview) setPreviewDesign(id); else dispatch({ type: 'selectDesign', id }); }}
             fullscreen={fullscreenVariant}
             previewHref={previewHref(fullscreenVariant.id)}
-            memos={state.design.memos}
+            // 依頼中・承認済みの間だけ（live の Rules と同じ。下書きの間は出さない）
+            memos={state.design.approvedAt || state.approvalRequests?.design ? state.design.memos : undefined}
           />
         </Reveal>
 

@@ -960,11 +960,10 @@ export function useLiveDesignRequirements(projectId: string | null, enabled: boo
 
 /**
  * 案件の案ごとのメモ（design/memo）。useLiveDesign とは別の購読にしてある: メモが読めなくても（permission-denied）トップデザインの表示は消さない。
- * enabled でないときは購読しない。error は呼び出し側が「メモなし」として扱う（お客様は版を読める間だけ enabled にする）
+ * key（designMemoKey）が null のときは購読しない。key が変わると張り直す（お客様は依頼中・承認済みの間だけ。状態・版が変わるたびに）。error は呼び出し側が「メモなし」として扱う
  */
-export function useLiveDesignMemo(projectId: string | null, opts: { enabled: boolean }): { memo: DesignMemoDoc; loading: boolean; denied: boolean; error: Error | null } {
-  const on = !!projectId && opts.enabled;
-  const m = useSnapshot<DesignMemoDoc>(on ? `dsm:${projectId}` : null, (next, fail) =>
+export function useLiveDesignMemo(projectId: string | null, opts: { key: string | null }): { memo: DesignMemoDoc; loading: boolean; denied: boolean; error: Error | null } {
+  const m = useSnapshot<DesignMemoDoc>(projectId ? opts.key : null, (next, fail) =>
     onSnapshot(designMemoRef(projectId!), (s) => next(designMemoDoc(s.exists() ? s.data({ serverTimestamps: 'estimate' }) : null)), fail), EMPTY_DESIGN_MEMO);
   const denied = isPermissionDenied(m.error);
   return useMemo(() => ({ memo: m.data, loading: m.loading, denied, error: denied ? null : m.error }), [m.data, m.loading, m.error, denied]);
