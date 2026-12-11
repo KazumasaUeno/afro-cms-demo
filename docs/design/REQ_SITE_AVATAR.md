@@ -1,6 +1,6 @@
 # 要件定義: AI 生成サイトへの AgentBase アバター（チャット）埋め込み
 
-- 版: 0.1（2026-12-11 / requirements-architect）。ブランチ `feat/site-avatar`（origin/main d3812fc）
+- 版: 0.2（2026-12-11 夜 / lead-architect: ユーザー回答と LA 決定を §12 に反映）。0.1（2026-12-11 / requirements-architect）。ブランチ `feat/site-avatar`（origin/main d3812fc）
 - 規模: **XL**（外部サービスへの通信・iframe sandbox と CSP の変更・Firestore rules の変更・個人情報になりうる会話）
 - 最初の利用: アイグラン採用サイト
 - **この文書の AC が正**。PM 版・計画書の AC と食い違ったらこちらを正とし、食い違いは §9 に記録する
@@ -210,3 +210,17 @@ A-03 変更は次の描画から / A-04 タグ全体を貼られても自動抽�
 | security-engineer | §5 が C1・C2 の展開として足りるか | 未 |
 
 判定欄が埋まるまで実装へ渡さない。
+
+## 12. 回答と決定（2026-12-11 夜）
+
+| ID | 結果 | 決めた人 |
+|---|---|---|
+| C-01 | CMS の `frame-src` に枠オリジンを 1 つ足すのは D3 の範囲内。了承 | ユーザー |
+| C-02 | 1 層の受け渡しページ（`IMPL_PLAN_SITE_AVATAR.md` LA-1・LA-2） | lead-architect |
+| C-05 / OQ-03 | 解決。widget の部品・アバター画像・登録画像はすべて abs オリジンから配信（LA-4）。`img-src` は abs ＋ `data:` | lead-architect（コードで確認） |
+| OQ-01 | **12-15 のアイグランのデモは、本番のライブ提案の After の中でアバターが動く必要がある**（GitHub Pages のデモ版ではない）。デモ版（`src/main.tsx`）は変更しない | ユーザー |
+| OQ-02 | abs 側のエージェント設定で音声入力・読み上げを OFF にする運用で足りる | ユーザー |
+| OQ-06 | 5 秒以内に shell の ready が来なければ srcdoc の After へ戻す（LA-3） | lead-architect |
+| OQ-07 | 法務確認は不要（ユーザーが省略を判断） | ユーザー |
+| 範囲 | v1 は run の紐づけだけ、案件の紐づけは v2（LA-7）。**ユーザー確認待ち** | lead-architect 提案 |
+| 追加 | アイグラン用のエージェントは abs にまだ無い。ユーザーが作って公開 ID を渡す | ユーザー |
