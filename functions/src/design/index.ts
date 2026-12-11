@@ -8,6 +8,7 @@ import { onCall } from 'firebase-functions/https';
 import { functionsLogger } from '../ai/log';
 import { handleSaveDesignAnswers } from './save';
 import { handleSaveDesignMemo } from './memo';
+import { handleDesignPin } from './pin';
 import { handleSubmitDesign } from './submit';
 import { handleTransitionDesign } from './transition';
 
@@ -18,5 +19,6 @@ export function makeDesignFunctions(opts: { enforceAppCheck: boolean; cors: bool
   const submitDesign = onCall(callableOpts, (req) => handleSubmitDesign(req, deps()));
   const transitionDesign = onCall(callableOpts, (req) => handleTransitionDesign(req, deps()));
   const saveDesignMemo = onCall(callableOpts, (req) => handleSaveDesignMemo(req, deps()));
-  return { saveDesignAnswers, saveDesignMemo, submitDesign, transitionDesign };
+  const designPin = onCall(callableOpts, (req) => handleDesignPin(req, deps()));
+  return { saveDesignAnswers, saveDesignMemo, designPin, submitDesign, transitionDesign };
 }

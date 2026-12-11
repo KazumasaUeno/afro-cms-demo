@@ -11,6 +11,7 @@ import { Timestamp } from 'firebase-admin/firestore';
 import { HttpsError } from 'firebase-functions/https';
 import { resolveCaller, type AuthLike } from '../ai/authz';
 import { errorCodeOf } from '../ai/log';
+import { DESIGN_TEXT_BAD_CHARS } from '../ai/shared/designPins';
 import {
   accountRef, assertDesignEditor, conflict, designMemoEventRef, failureFields, invalid, isObj, memoRef, projectIdOf, projectRef,
   seqOf, strictInput, tokenEmail, type DesignDeps,
@@ -22,9 +23,8 @@ export const MEMO_MAX_CHARS = 2000;
 export interface SaveDesignMemoOutput { editSeq: number }
 
 const INPUT_KEYS = ['projectId', 'baseEditSeq', 'variant', 'text'] as const;
-// 制御文字（\n \t 以外）・DEL・C1・双方向制御（U+202A-202E, U+2066-2069）・ゼロ幅/方向マーク（U+200B-200F）
-// eslint-disable-next-line no-control-regex
-const BAD_CHARS = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF\u2028\u2029\u061C\u180E]/;
+// 禁止文字の正規表現はピンと共有（src/shared/ai/designPins.ts の DESIGN_TEXT_BAD_CHARS。値は従来の BAD_CHARS と同じ＝PLAN C-8）
+const BAD_CHARS = DESIGN_TEXT_BAD_CHARS;
 
 /** 入力の検査（DB を読まない）。text は trim 済みを返す */
 export function parseSaveDesignMemo(data: unknown): { projectId: string; baseEditSeq: number; variant: MemoVariant; text: string } {

@@ -257,7 +257,7 @@ export const { requestSitemapDraft, generateSitemapDraftTask } = sitemapAi;
 // トップデザイン（docs/design/LIVE_DESIGN_IMPL_PLAN.md §4 INT）。回答の保存・依頼・遷移は AI のフラグに依存しない（callable は afro-cms-functions@・Secret なし）。
 // AI 文言の worker だけが afro-cms-ai-worker@ と ANTHROPIC_API_KEY を持ち、AI_DESIGN_MODE で止まる
 const design = makeDesignFunctions({ enforceAppCheck: ENFORCE_APP_CHECK, cors: callableCors(process.env) });
-export const { saveDesignAnswers, saveDesignMemo, submitDesign, transitionDesign } = design;
+export const { saveDesignAnswers, saveDesignMemo, designPin, submitDesign, transitionDesign } = design;
 const designAi = makeDesignAiFunctions({ region: REGION, enforceAppCheck: ENFORCE_APP_CHECK, cors: callableCors(process.env) });
 export const { requestDesignCopy, generateDesignCopyTask } = designAi;
 
