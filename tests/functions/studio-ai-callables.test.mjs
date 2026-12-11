@@ -6,6 +6,7 @@ import { auth, db, freq, get, makeLog, reset, seed, T } from './design-fixture.m
 
 const h = freq('./lib/studioAi/handlers.js');
 const { studioBook } = freq('./lib/studioAi/ledger.js');
+const { closeRun } = freq('./lib/studioAi/common.js');
 const { createFirestoreLedger } = freq('./lib/present/cost.js');
 const { presentMonthKey } = freq('./lib/ai/shared/presentContract.js');
 const { parseStudioMode, studioAiGenerationAllowed } = freq('./lib/studioAi/flags.js');
@@ -218,4 +219,39 @@ test('投入の失敗 → run failed(unavailable)・lock 解放・ページを�
   const callablePart = src.slice(src.indexOf('export function makeStudioAiFunctions'), src.indexOf('const studioAiTask'));
   assert.doesNotMatch(callablePart, /defineSecret|secrets/); assert.equal((src.match(/secrets:/g) ?? []).length, 1, 'secrets: は worker の 1 か所だけ');
   assert.equal(log.logs.some((l) => JSON.stringify(l[2]).includes('x.example')), false, 'ログにメールなし');
+});
+
+// ---------- レビュー修正 M1: lock が切れた前の run を引き継ぐとき、前のページの status を戻す ----------
+const readyPage = (pageKey) => ({ schemaVersion: 1, pageKey, status: 'ready', runSeq: 3, lastRunId: 'old', basis: null, variants: {}, lastRunJpy: 0 });
+test('M1 start: lock 切れの前の run を引き継ぐ → 前の run は failed(lease-expired)・別ページは前の status（ready）へ戻る・open の予約は最悪値で計上', async () => {
+  await db.doc('projects/p1/studioAiPages/a-shop').set(readyPage('a-shop'));
+  const a = await start('adm', { requestId: rid(1) });
+  assert.equal((await get('projects/p1/studioAiPages/a-shop')).status, 'running');
+  const ledger = createFirestoreLedger(db, { book: studioBook('p1'), logger: log.logger });
+  assert.deepEqual(await ledger.reserve({ runId: a.runId, callKey: 'stale-call-1', worstJpy: 70, stitchUnits: 1, nowMs: clock }), { ok: true, reused: false });
+  clock += 901_000;
+  const b = await start('adm', { requestId: rid(2), pageKey: 'a-contact' });
+  assert.equal(b.reused, false);
+  const old = await get(`projects/p1/studioAiRuns/${a.runId}`);
+  assert.equal(old.state, 'failed'); assert.equal(old.errorCode, 'lease-expired'); assert.equal(old.execToken, null);
+  assert.equal((await get('projects/p1/studioAiPages/a-shop')).status, 'ready', '前のページが running のまま残らない');
+  assert.equal(old.reservedJpy, 0); assert.equal(old.spentJpy, 70);
+  assert.equal((await get(`projects/p1/studioAiRuns/${a.runId}/studioAiReservations/stale-call-1`)).state, 'charged');
+  assert.equal((await get('projects/p1/studioAiPages/a-contact')).status, 'running');
+  assert.equal((await get('projects/p1/studioAi/lock')).activeRunId, b.runId);
+});
+test('M1 start: 同じページを lock 切れの後に始め直す → 新しい run の戻し先は前の run が始まる前の status（ready）。failed のページは failed', async () => {
+  await db.doc('projects/p1/studioAiPages/a-shop').set(readyPage('a-shop'));
+  const a = await start('adm', { requestId: rid(1) });
+  clock += 901_000;
+  const b = await start('adm', { requestId: rid(2) });
+  const old = await get(`projects/p1/studioAiRuns/${a.runId}`);
+  assert.equal(old.state, 'failed'); assert.equal(old.errorCode, 'lease-expired');
+  const nb = await get(`projects/p1/studioAiRuns/${b.runId}`);
+  assert.equal(nb.prevPageStatus, 'ready', 'running を戻し先にしない');
+  const pg = await get('projects/p1/studioAiPages/a-shop');
+  assert.equal(pg.status, 'running'); assert.equal(pg.lastRunId, b.runId);
+  // 新しい run が失敗で閉じると ready へ戻る（running のまま残らない）
+  await closeRun(db, 'p1', b.runId, 'unavailable');
+  assert.equal((await get('projects/p1/studioAiPages/a-shop')).status, 'ready');
 });

@@ -20,7 +20,8 @@ import { isStudioAiPageKey, studioNodeHash, studioTargetOn } from '../ai/shared/
 import { STUDIO_AI_VARIANT_IDS, type StudioAiVariantId } from '../ai/shared/studioAiVariants';
 import { assertActiveAccount, approvedRequirements, approvedSitemap, accountRef, projectRef, sitemapVersionRef, tokenEmail, type DesignProject } from '../design/common';
 import { projectIdOf, seqOf, strictInput, invalid } from '../sitemap/common';
-import { chargeOpenInTx, createFirestoreLedger, type PresentCostParamsResult } from '../present/cost';
+import { createFirestoreLedger, type PresentCostParamsResult } from '../present/cost';
+import { LIVE, closeRun, closeRunInTx, metaRef, num, obj, pageRef } from './common';
 import { studioAiEnabled, type StudioAiFlags } from './flags';
 import { studioBook, studioRunPath, studioUsagePath } from './ledger';
 
@@ -35,12 +36,7 @@ export interface StudioDeps {
 const denied = () => new HttpsError('permission-denied', 'not allowed');
 export const precondition = (reason: StudioAiReason) => new HttpsError('failed-precondition', reason, { reason });
 const exhausted = (reason: StudioAiReason) => new HttpsError('resource-exhausted', reason, { reason });
-const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
-const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
-const pageRef = (db: Firestore, pid: string, k: string) => db.doc(`projects/${pid}/${C.pages}/${k}`);
-const metaRef = (db: Firestore, pid: string, id: 'targets' | 'style' | 'lock') => db.doc(`projects/${pid}/${C.meta}/${id}`);
-const RUNNING = ['queued', 'brief', 'variants'] as const;
 
 /** 呼び出し者（TX の外）。未ログインは unauthenticated（resolveCaller）。guarded は想定外の例外を internal にする */
 async function guarded<T>(deps: StudioDeps, op: string, fn: () => Promise<T>): Promise<T> {
@@ -201,21 +197,21 @@ export function handleStartRun(req: { auth?: AuthLike | null; data: unknown }, d
       if (!deps.cost().ok) throw precondition('cost-params-invalid');
       // Stitch の月の天井（present と共有 300）。1 案あたり最低 1 単位。予約は worker が呼び出しごとに同じ天井で行う
       if (num(puSnap.data()?.stitchUnits) + variants.length > book.caps.stitchMonthUnits) throw exhausted('cap-stitch-month');
-      // lease 切れの前の run が lock に残っていれば閉じる（open の予約は最悪値で計上）
+      // lease 切れの前の run が lock に残っていれば閉じる（open の予約は最悪値で計上・ページは前の状態へ戻す＝running のまま残さない）。これより前に書かない（読みが先）
       const staleId = typeof lock.activeRunId === 'string' ? lock.activeRunId : null;
+      let prevStatus: string | null = typeof pg?.status === 'string' ? pg.status : null;
       if (staleId && /^[A-Za-z0-9_-]{1,64}$/.test(staleId)) {
-        const sRef = deps.db.doc(studioRunPath(pid, staleId));
-        const staleExists = (await tx.get(sRef)).exists;
-        await chargeOpenInTx(tx, deps.db, staleId, {}, book);
-        if (staleExists) tx.update(sRef, { state: 'failed', errorCode: 'lease-expired' });
-        deps.log.warn('studio.lock.stale', { event: 'studio.lock', pid, runId: staleId });
+        const closed = await closeRunInTx(tx, deps.db, pid, staleId, 'lease-expired');
+        // 前の run が同じページなら、新しい run が戻す先は「前の run が始まる前の状態」（今の running ではない）
+        if (closed.pageKey === pageKey && closed.restoredStatus !== null) prevStatus = closed.restoredStatus;
+        deps.log.warn('studio.lock.stale', { event: 'studio.lock', pid, runId: staleId, closed: closed.closed });
       }
       const runSeq = num(pg?.runSeq) + 1;
       const empty = { cur: null, prev: null, curGen: null, prevGen: null, last: 'failed', errorCode: null, checkStatus: null, leaseUntil: null };
       tx.set(rRef, {
         pid, pageKey, by: caller.uid, requestId, createdAt: t0, gen: runSeq, scope, variants, state: 'queued', errorCode: null, execToken: null, leaseUntil: null,
         v: Object.fromEntries(variants.map((v) => [v, { status: 'queued', attempt: 1, execToken: null, leaseUntil: null, errorCode: null }])),
-        basis, styleVersion, spentJpy: 0, reservedJpy: 0, prevPageStatus: typeof pg?.status === 'string' ? pg.status : null,
+        basis, styleVersion, spentJpy: 0, reservedJpy: 0, prevPageStatus: prevStatus,
       });
       tx.set(pageRef(deps.db, pid, pageKey), pg ? { ...pg, status: 'running', runSeq, lastRunId: runId, updatedAt: t0, updatedBy: caller.uid } : {
         schemaVersion: 1, pageKey, status: 'running', runSeq, lastRunId: runId, basis: null,
@@ -223,36 +219,19 @@ export function handleStartRun(req: { auth?: AuthLike | null; data: unknown }, d
       });
       tx.set(metaRef(deps.db, pid, 'lock'), { activeRunId: runId, activePageKey: pageKey, lockUntil: t0 + STUDIO_CAPS.lockMs });
       tx.set(deps.db.doc(studioUsagePath(month)), { startsByUidHour: { [hourKey]: FieldValue.increment(1) } }, { merge: true });
-      return { runId, reused: false, variants, prevStatus: typeof pg?.status === 'string' ? pg.status : null, fresh: true };
+      return { runId, reused: false, variants, prevStatus, fresh: true };
     });
     if (!out.fresh) { deps.log.warn('studio.start.reused', { event: 'studio.start', pid, pageKey, runId }); return { runId, reused: true, variants: out.variants }; }
     const payload: StudioAiTaskPayload = { pid, runId, stage: 'brief', variant: '', attempt: 1 };
     try {
       if ((await deps.tasks.enqueue(payload)) === 'exists') deps.log.warn('studio.task.exists', { event: 'studio.task', pid, runId, key: await sha(studioTaskKey(payload)) });
     } catch (err) {
-      await failRun(deps, pid, runId, 'unavailable');
+      await closeRun(deps.db, pid, runId, 'unavailable');
       deps.log.error('studio.start.enqueue.failed', { event: 'studio.start', pid, runId, errorCode: errorCodeOf(err) });
       throw precondition('unavailable');
     }
     deps.log.info('studio.start', { event: 'studio.start', pid, pageKey, runId, scope, variants: out.variants.length });
     return { runId, reused: false, variants: out.variants };
-  });
-}
-
-/** run を failed にして lock を解放し、ページを前の状態へ戻す（投入の失敗・U4 までの worker の仮実装）。open の予約は最悪値で計上 */
-export async function failRun(deps: StudioDeps, pid: string, runId: string, errorCode: string): Promise<void> {
-  const book = studioBook(pid);
-  await deps.db.runTransaction(async (tx) => {
-    const rRef = deps.db.doc(studioRunPath(pid, runId));
-    const [rSnap, lSnap] = await Promise.all([tx.get(rRef), tx.get(metaRef(deps.db, pid, 'lock'))]);
-    const run = rSnap.data();
-    const pRef = run ? pageRef(deps.db, pid, String(run.pageKey)) : null;
-    const pSnap = pRef ? await tx.get(pRef) : null;
-    await chargeOpenInTx(tx, deps.db, runId, {}, book);
-    if (!run) return;
-    tx.update(rRef, { state: 'failed', errorCode });
-    if (lSnap.data()?.activeRunId === runId) tx.set(metaRef(deps.db, pid, 'lock'), { activeRunId: null, activePageKey: null, lockUntil: null });
-    if (pRef && pSnap?.exists && pSnap.data()?.lastRunId === runId) tx.update(pRef, { status: run.prevPageStatus ?? 'failed' });
   });
 }
 
@@ -279,7 +258,7 @@ export function handleDeletePage(req: { auth?: AuthLike | null; data: unknown },
       if (p.archived === true) throw precondition('archived');
       const lRef = metaRef(deps.db, pid, 'lock');
       const [runs, lSnap] = await Promise.all([tx.get(deps.db.collection(`projects/${pid}/${C.runs}`).where('pageKey', '==', pageKey)), tx.get(lRef)]);
-      for (const r of runs.docs) tx.update(r.ref, { state: 'deleting' });
+      for (const r of runs.docs) tx.update(r.ref, { state: 'deleting', deletingAt: deps.now() });
       if (lSnap.data()?.activePageKey === pageKey) tx.set(lRef, { activeRunId: null, activePageKey: null, lockUntil: null });
       return runs.docs.map((r) => r.ref);
     });
@@ -328,8 +307,8 @@ export function handlePurgeProject(req: { auth?: AuthLike | null; data: unknown 
     const ledger = createFirestoreLedger(deps.db, { book, logger: deps.log });
     const running = await deps.db.runTransaction(async (tx) => {
       await readActor(tx, deps, pid, caller.uid, 'admin', email);
-      const runs = await tx.get(deps.db.collection(`projects/${pid}/${C.runs}`).where('state', 'in', [...RUNNING]));
-      for (const r of runs.docs) tx.update(r.ref, { state: 'deleting' });
+      const runs = await tx.get(deps.db.collection(`projects/${pid}/${C.runs}`).where('state', 'in', [...LIVE]));
+      for (const r of runs.docs) tx.update(r.ref, { state: 'deleting', deletingAt: now });
       // 削除の間に新しい run を始めさせない（lock は最後に消える studioAi の中）
       tx.set(metaRef(deps.db, pid, 'lock'), { activeRunId: 'purging', activePageKey: null, lockUntil: now + 120_000 });
       return runs.docs.map((r) => r.id);
@@ -341,5 +320,3 @@ export function handlePurgeProject(req: { auth?: AuthLike | null; data: unknown 
     return { collections: STUDIO_AI_PROJECT_COLLECTIONS.length };
   });
 }
-
-export { createFirestoreLedger };

@@ -8,6 +8,7 @@ import { auth, db, freq, get, makeLog, reset, seed, T } from './design-fixture.m
 
 const h = freq('./lib/studioAi/handlers.js');
 const { handleStudioTask, sweepStudioAiRuns, expireStudioRun } = freq('./lib/studioAi/worker.js');
+const { closeRun } = freq('./lib/studioAi/common.js');
 const { studioBook, studioDayKey, STUDIO_DAY_JPY_ALERT } = freq('./lib/studioAi/ledger.js');
 const { createFirestoreLedger } = freq('./lib/present/cost.js');
 const { mockPricing } = freq('./lib/present/task.js');
@@ -62,6 +63,7 @@ async function world(o = {}) {
         units += 1; w.network += 1;
       }
       await o.onStitch?.(input);
+      if (o.stitchUnsent?.includes(input.index)) return { ok: false, code: 'stitch-failed', sent: false, httpStatus: null, units, durationMs: 1 };
       if (o.stitchFail?.includes(input.index)) return { ok: false, code: 'stitch-failed', sent: true, httpStatus: 500, units, durationMs: 1 };
       const html = typeof o.html === 'function' ? o.html(input, w) : (o.html ?? HTML_OK);
       return { ok: true, units, durationMs: 1, screen: { html, screenshot: null, visibleText: '見える文字', tailwindConfig: null } };
@@ -559,4 +561,96 @@ test('TEST-12 ログ canary: 名前・本文・HTML・要約・個人情報・�
   await world({ html: HOSTILE[0][1] }); await w.start(); await w.drain(); check();
   await world({ fetch: () => { throw new Error('fetch CANARYERR https://test.example/shop'); } }); await w.start(); await w.drain(); check();
   await world({ briefResult: { ok: false, code: 'brief-failed', sent: true, httpStatus: 500, durationMs: 1 } }); await w.start(); await w.drain(); check();
+});
+
+// ---------- レビュー修正（M2・m1〜m5） ----------
+const CLEAR = { activeRunId: null, activePageKey: null, lockUntil: null };
+
+test('M2 variant の段で例外（台帳・価格の例外）→ その案は unavailable で確定・run は終わる・lock 解放・open の予約は最悪値', async () => {
+  await world(); await w.start();
+  const rt = await w.deps.runtime();
+  let calls = 0;
+  // 呼び出しごとの Stitch 単価: 奇数回目（reserveUnit）は通常・偶数回目（settle の実費）は例外 → 3 案とも settle の前で落ちる
+  w.deps.runtime = async () => ({ ...rt, pricing: { ...rt.pricing, stitchJpyPerCall: () => { calls += 1; if (calls % 2 === 0) throw new Error('ledger boom'); return 50; } } });
+  await w.drain();
+  const r = await run();
+  assert.equal(r.state, 'failed', '例外で止まったままにしない'); assert.equal(r.errorCode, 'unavailable');
+  for (const v of VARIANTS) { assert.equal(r.v[v].status, 'failed'); assert.equal(r.v[v].errorCode, 'unavailable'); assert.equal(r.v[v].execToken, null); }
+  assert.deepEqual(await lock(), CLEAR);
+  assert.equal((await get(PAGE)).status, 'failed'); assert.equal((await vdocs()).length, 0);
+  assert.equal(r.reservedJpy, 0, 'open の予約が残らない'); assert.equal(r.spentJpy, 10 + 3 * 50, 'brief + 3 案の最悪値');
+  assert.ok(logsOf('studio.variant.error').length === 3);
+  assert.equal(JSON.stringify(w.log.logs).includes('ledger boom'), false, '例外文をログに出さない');
+});
+
+test('M2 1 案だけ例外 → その案だけ unavailable・残りは ready → partial', async () => {
+  await world(); await w.start();
+  const rt = await w.deps.runtime(); let calls = 0;
+  w.deps.runtime = async () => ({ ...rt, pricing: { ...rt.pricing, stitchJpyPerCall: () => { calls += 1; if (calls === 2) throw new Error('boom'); return 50; } } });
+  await w.drain();
+  const r = await run();
+  assert.equal(r.state, 'partial'); assert.equal(r.v.minimal.errorCode, 'unavailable'); assert.equal(r.v.creative.status, 'ready'); assert.equal(r.v.premium.status, 'ready');
+  assert.equal((await get(PAGE)).status, 'partial'); assert.equal((await vdocs()).length, 2); assert.deepEqual(await lock(), CLEAR); assert.equal(r.reservedJpy, 0);
+});
+
+test('m1 送信前に失敗した Stitch（sent=false）→ 予約を release（円も Stitch 単位も戻る）。送信後の失敗は従来どおり最悪値', async () => {
+  await world({ stitchUnsent: [0, 1, 2] }); await w.start(); await w.drain();
+  const r = await run();
+  assert.equal(r.state, 'failed'); assert.equal(r.spentJpy, 10, 'brief だけ。送っていない Stitch は課金しない'); assert.equal(r.reservedJpy, 0);
+  const m = presentMonthKey(T);
+  assert.equal((await get(`studioUsage/${m}`)).stitchUnits ?? 0, 0, '戻した単位');
+  assert.equal((await db.collection(`projects/p1/studioAiRuns/${w.runId}/studioAiReservations`).get()).docs.filter((d) => d.id.includes('stitch')).length, 0, '予約文書は消える');
+});
+
+test('m2 expireStudioRun: ページの lastRunId が別の run なら、案の last・status に触れない（新しい run を壊さない）', async () => {
+  await world(); await w.start(); await w.step();
+  await db.doc(PAGE).update({ lastRunId: 'newer-run', status: 'running' });
+  const before = await get(PAGE);
+  assert.equal(await expireStudioRun(db, 'p1', w.runId, T + 3_600_000, w.log.logger), true);
+  assert.equal((await run()).state, 'failed');
+  const after = await get(PAGE);
+  assert.equal(after.status, 'running'); assert.deepEqual(after.variants, before.variants);
+});
+
+test('m3 lock は段の実行権を取るたび・brief → variants のたびに延びる（run 全体が lockMs を超えても切れない）', async () => {
+  await world(); await w.start();
+  assert.equal((await lock()).lockUntil, T + STUDIO_CAPS.lockMs);
+  w.clock = T + 500_000; await w.step(); // brief 全体（claim と variants への遷移）
+  assert.equal((await run()).state, 'variants'); assert.equal((await lock()).lockUntil, T + 500_000 + STUDIO_CAPS.lockMs);
+  w.clock = T + 1_000_000; await w.step(); // 1 案目（claim で延びる）
+  assert.equal((await run()).state, 'variants'); assert.equal((await lock()).lockUntil, T + 1_000_000 + STUDIO_CAPS.lockMs, '開始から 1000 秒後でも lock は生きている');
+  // 別ページの開始は拒否（project-busy）される: lock が生きているので引き継がれない
+  await assert.rejects(h.handleStartRun({ auth: auth('adm'), data: { projectId: 'p1', pageKey: 'a-contact', requestId: rid(77), scope: 'all', expect: { sitemapRevision: 1, styleVersion: null } } },
+    { db, now: () => w.clock, log: w.log.logger, flags: () => w.flags, cost: () => ({ ok: true, params: { jpyPerUsd: 160, stitchJpyPerScreen: 50 } }), tasks: w.deps.tasks }), (e) => e.details?.reason === 'project-busy');
+});
+
+test('m4 brief 段の遅れた例外は、もう variants へ進んだ run を failed にしない。brief 段のままなら閉じる', async () => {
+  await world(); await w.start();
+  const base = w.deps.log;
+  // 投入が失敗し、その失敗の処理（ログ）でも例外 → variants へ遷移した後の brief 段の例外が handleStudioTask まで出る
+  w.deps.log = { ...base, error: (m, f) => { if (m === 'studio.task.enqueue-failed') throw new Error('late'); return base.error(m, f); } };
+  w.deps.tasks = { enqueue: async () => { throw new Error('queue down'); } };
+  await w.step(); // brief: variants へ遷移 → 投入ループで例外
+  assert.ok(logsOf('studio.task.error').length >= 1, '例外はログに残る');
+  assert.equal((await run()).state, 'variants', '全体を failed にしない'); assert.notEqual((await lock()).activeRunId, null);
+  assert.equal((await get(PAGE)).status, 'running');
+  // 直接: closeRun は states が合わなければ何も書かない・計上もしない
+  await closeRun(db, 'p1', w.runId, 'unavailable', { states: ['queued', 'brief'] });
+  assert.equal((await run()).state, 'variants');
+  await closeRun(db, 'p1', w.runId, 'unavailable', { states: ['variants'] });
+  assert.equal((await run()).state, 'failed');
+});
+
+test('m5 deleting のまま残った run は sweep が片付ける: 猶予内は触らない・過ぎたら open の予約を最悪値で計上して run 文書を消す', async () => {
+  await world(); await w.start(); await w.step();
+  const ledger = createFirestoreLedger(db, { book: studioBook('p1'), logger: w.log.logger });
+  const callKey = `studio_p1_${w.runId}_variant_creative_1_stitch-1`;
+  assert.deepEqual(await ledger.reserve({ runId: w.runId, callKey, worstJpy: 70, stitchUnits: 1, nowMs: T }), { ok: true, reused: false });
+  await db.doc(`projects/p1/studioAiRuns/${w.runId}`).update({ state: 'deleting', deletingAt: T });
+  assert.equal((await sweepStudioAiRuns(db, T + 1000, w.log.logger)).swept, 0); assert.equal((await run()).state, 'deleting');
+  assert.equal((await sweepStudioAiRuns(db, T + STUDIO_CAPS.lockMs + 1, w.log.logger)).swept, 1);
+  assert.equal((await db.doc(`projects/p1/studioAiRuns/${w.runId}`).get()).exists, false, 'run 文書は消える');
+  const res = await get(`projects/p1/studioAiRuns/${w.runId}/studioAiReservations/${callKey}`);
+  assert.equal(res.state, 'charged', '予約は残り、最悪値で計上');
+  assert.equal((await sweepStudioAiRuns(db, T + STUDIO_CAPS.lockMs + 2, w.log.logger)).swept, 0, '2 回目は何もしない');
 });

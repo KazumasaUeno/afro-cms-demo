@@ -1,8 +1,7 @@
 /**
  * スタジオ AI の関数の配線（IMPL_PLAN §2 U3・THREAT T-11・T-16）。functions/src/index.ts は makeStudioAiFunctions を呼んで export するだけ。
  * callable 6 本: 全体既定の SA afro-cms-functions@・**Secret を結ばない**（C-11a）・callableOpts は他の callable と同じ（App Check・CORS。T-16）。
- * worker studioAiTask（U4 が中身を入れる。Secret の結び付けも U4 で worker だけに足す）: SA afro-cms-ai-worker@・concurrency 1・maxInstances 3・再試行なし・720 秒。
- *   U3 の段階の handler は run を unavailable で閉じる（U4 が置き換える。無音で捨てない）
+ * worker studioAiTask（worker.ts の handleStudioTask。Secret はこの worker だけに結ぶ）: SA afro-cms-ai-worker@・concurrency 3・maxInstances 3・再試行なし・720 秒。
  */
 import { randomBytes } from 'node:crypto';
 import { getFirestore } from 'firebase-admin/firestore';

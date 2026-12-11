@@ -95,6 +95,8 @@ test('失敗コードと callable エラーの文言', () => {
   assert.match(studioAiCallError({ code: 'functions/failed-precondition', message: 'page-running' }), /作成中/);
   assert.match(studioAiCallError({ code: 'functions/permission-denied', message: 'x' }), /管理者/);
   assert.match(studioAiCallError({ details: { reason: 'project-busy' } }), /他のページ/);
+  assert.match(studioAiCallError({ code: 'functions/invalid-argument', message: 'invalid', details: { field: 'scope', code: 'nothing-to-retry', count: 1 } }), /やり直す案はありません/);
+  assert.match(studioAiCallError({ code: 'functions/resource-exhausted', details: { reason: 'cap-stitch-month' } }), /上限/);
   assert.match(studioAiCallError(new Error('boom')), /接続/);
   assert.match(studioAiCallError(null), /接続/);
 });

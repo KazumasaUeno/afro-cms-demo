@@ -294,6 +294,8 @@ const CALL_ERROR_TEXT: [string, string][] = [
   ['rate-limited', '短時間に作りすぎです。しばらくしてからお試しください'],
   ['cost-params-invalid', '費用の設定が正しくないため作れません'],
   ['conflict', '別の人が先に変更しました。画面を開き直してください'],
+  ['nothing-to-retry', 'やり直す案はありません。すべて作成済みです'],
+  ['cap-stitch-month', '今月の作成の上限に達しました。来月またはお問い合わせください'],
   ['failed-precondition', 'いまの状態では操作できません。画面を開き直してください'],
 ];
 export function studioAiCallError(e: unknown): string {
