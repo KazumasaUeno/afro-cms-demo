@@ -149,6 +149,8 @@ function pinReadable(pid) {
 （実際の置き場所・関数名は firestore.rules の既存の `match /projects/{pid}` の入れ子と既存の関数に合わせる。条件の意味は変えない。）
 クエリの形（画面が守る）: お客様は `where('revision','==',N)` か `where('revision','<=',N)`。**orderBy を付けない**（並びはクライアントで pinNo 昇順。等号＋orderBy の複合 Index を作らない。impact h）。担当の開発者（所属を問わず）は `assigned()` で読める。
 
+**G-R1 の結果（U1。2026-12-11）**: 通常形で緑。`resource.data.revision <= proj(pid).design.get('revision',0)` 付きの Rules で、お客様の `revision ==`・`<=` の list は許可、条件なし・未来の revision・上限なしの list は拒否（tests/rules/design-pins.test.mjs R-01〜R-06、エミュレータ。全 test:rules 1475/1475）。以下の代替（パス形）は採らない。U2・U5 は §4.1 のパスのまま進める。注意: エミュレータの結果であり本番での確認は Rules デプロイ後（§7 の順 1）。types.ts は型のために `@/shared/ai/designPins` を type import する（純粋な共有契約。@/store 等は不可のまま）。
+
 **R-1 の代替（r2）**: R-03 で `resource.data.revision <=` 付きの list が拒否された場合は、**パスで版を表す形へ移す**: ピンを `projects/{pid}/designPinRevs/r{N}/pins/{pinId}` に置き、Rules は `rid.matches('^r[0-9]{1,4}$') && int(rid.split('r')[1]) <= proj(pid).design.get('revision',0)` で判定する（パスの変数は list でも証明できる）。status だけに緩める案（DATA §4）は採らない。切り替えは §5 の G-R1 で決め、U2・U5 の着手前に U1 が契約（§4.1 のパス・§4.3）を差し替える。
 
 ### 4.4 画面の契約（UX §13。U1 で凍結）

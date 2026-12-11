@@ -22,7 +22,9 @@ export interface DesignDeps {
 
 export type DesignReason =
   | 'archived' | 'req-not-approved' | 'sitemap-not-approved' | 'state' | 'job-running' | 'answers-missing'
-  | 'ai-copy-stale' | 'revision-limit' | 'sitemap-version-mismatch';
+  | 'ai-copy-stale' | 'revision-limit' | 'sitemap-version-mismatch'
+  // ピンメモ（PLAN_DESIGN_PINS §4.2）
+  | 'version-changed' | 'pin-limit' | 'pin-limit-key' | 'rate';
 
 /** 版の上限（DATA §2.1。要約の revision ≦ 50） */
 export const DESIGN_MAX_REVISION = 50;

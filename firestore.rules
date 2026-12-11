@@ -561,6 +561,23 @@ service cloud.firestore {
         allow create, update, delete: if false;                                       // 段 0: 版文書も書けない（段 1 でも submitDesign の create() だけ・以後不変）
       }
 
+      // ---------- designPins・designPinRevs（ピンメモ。docs/design/PLAN_DESIGN_PINS.md §4.3。書き込みはすべて callable＝Admin SDK。クライアントは全拒否） ----------
+      // お客様は依頼中・承認済みの間だけ、今の版以前（revision <= 要約の revision）のピンを読める（THREAT MUST-D2）。条件のないクエリ・未来の版は拒否。
+      // designPinEvents・designPinRate は match を書かない＝クライアント全拒否
+      function pinReadable(pid) {
+        return isAdmin() || assigned(pid)
+          || (clientOf(pid) && proj(pid).design.get('status', '') in ['requested','approved']
+              && resource.data.revision <= proj(pid).design.get('revision', 0));
+      }
+      match /designPins/{pinId} {
+        allow get, list: if pinReadable(pid);
+        allow create, update, delete: if false;
+      }
+      match /designPinRevs/{rid} {
+        allow get, list: if pinReadable(pid);
+        allow create, update, delete: if false;
+      }
+
       // ================= 段階 5〜8（LIVE_STAGES_5_8_DATA §3.2。書き込みはすべて callable＝Admin SDK。クライアントは管理者を含め全拒否） =================
       // 読み取りの参照は accounts・projects の 2 文書だけ（canRead / assigned の中）。cmsEvents は追記のみ＝クライアントの create・update・delete は全員 false（ST-01）
       match /quality/{sid} {

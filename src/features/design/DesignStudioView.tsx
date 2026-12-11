@@ -11,6 +11,7 @@ import { BuildSequence } from './BuildSequence';
 import { paletteOf, type Device } from './previews/shared';
 import { DESIGN_REQUIRED } from './designReq';
 import { DesignMemoPanel, type DesignMemoBinding } from './DesignMemoPanel';
+import type { DeviceFrameOverlay } from './pins/types';
 import { DEVICES, FloatingDeviceSwitch, PageTabs, ScreenToggle, screenLabelOf } from './DesignControls';
 
 /** 表示する端末の切替（営業プレゼンのプチ要件定義でも使う。0.32.0） */
@@ -36,6 +37,8 @@ export interface StudioFrameProps {
   viewportHeight?: number;
   label?: string;
   bare?: boolean;
+  /** ピンの層（U1 で凍結。渡すのは大きいプレビュー・拡大 Dialog・/design-preview だけ。thumbnail では描かない） */
+  overlay?: DeviceFrameOverlay;
 }
 
 /** 全ページの構築（demo のシミュレーション）。live では null（ボタンも出さない。OQ-S6） */

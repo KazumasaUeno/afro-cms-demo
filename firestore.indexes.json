@@ -118,6 +118,16 @@
         { "order": "DESCENDING", "queryScope": "COLLECTION" },
         { "order": "ASCENDING", "queryScope": "COLLECTION_GROUP" }
       ]
+    },
+    {
+      "collectionGroup": "designPins",
+      "fieldPath": "text",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "designPinRevs",
+      "fieldPath": "byKey",
+      "indexes": []
     }
   ]
 }
