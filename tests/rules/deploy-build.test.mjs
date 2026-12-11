@@ -241,7 +241,10 @@ test('vite.config.ts の build-meta.json は aiDesignFlag を書き、deploy の
   assert.match(vite, /loadEnv\(mode, process\.cwd\(\), 'VITE_'\)\.VITE_FEATURE_AI_DESIGN/);
   assert.match(vite, /JSON\.stringify\(\{ mode, aiFlag, aiSitemapFlag, aiDesignFlag \}\)/);
   const deploy = readFileSync(new URL('../../scripts/deploy-firebase.mjs', import.meta.url), 'utf8');
-  const hosting = deploy.slice(deploy.indexOf("if (targets.includes('hosting'))"), deploy.indexOf("if (targets.includes('firestore:rules'))"));
+  // hosting は app（dist-live の検査）と frame（枠サイト）に分かれた（IMPL_PLAN_SITE_AVATAR P-5）。app の検査は `if (kinds.app) {` の中に今までどおり全部ある
+  assert.match(deploy, /const kinds = hostingKinds\(targets\);\s+if \(kinds\.app\) \{/);
+  const hosting = deploy.slice(deploy.indexOf('if (kinds.app) {'), deploy.indexOf('if (kinds.frame) {'));
+  assert.ok(hosting.length > 0 && !hosting.includes("if (targets.includes('firestore:rules'))"), 'app の検査の切り出しに失敗');
   assert.match(hosting, /const designFlag = checkLiveAiDesignFlag\(\);\s+checkBuiltAiDesignFlag\(designFlag\);/);
   assert.match(readFileSync(new URL('../../.env.example', import.meta.url), 'utf8'), /^VITE_FEATURE_AI_DESIGN=$/m);
 });

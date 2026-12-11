@@ -2,7 +2,7 @@
 // 本番デプロイの入口（npm run deploy:firebase -- --project <ID> --only <対象>）。
 // 守ること（BACKEND_FIREBASE.md §16.1 / BACKEND_PLAN.md「Plan Review の反映」）:
 // - --project は必須。scripts/firebase-projects.mjs の許可リストと完全一致する ID だけ通す（'TBD' は常に拒否）
-// - --only は必須。hosting / firestore:rules / firestore:indexes / functions / storage の組み合わせだけ通す（storage は test-storage.mjs を先に通す）（functions と hosting の同時は拒否）
+// - --only は必須。hosting（= hosting:app + hosting:frame）/ hosting:app / hosting:frame / firestore:rules / firestore:indexes / functions / storage の組み合わせだけ通す（storage は test-storage.mjs を先に通す）（functions と hosting の同時は拒否）
 // - gcloud・ADC・.firebaserc の既定には頼らない（firebase CLI へ --project を必ず渡す）
 // - --dry-run は実行するコマンドを表示するだけ（何も送らない。下の事前確認は --dry-run でも行う）
 // - hosting: dist-live が同じ --project 向けにビルドされていること（ビルドに焼き込まれた projectId を見る。security M3）
@@ -24,7 +24,7 @@ import { spawnSync } from 'node:child_process';
 import Module, { createRequire } from 'node:module';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PRODUCTION_PROJECT_IDS, DEPLOY_TARGETS } from './firebase-projects.mjs';
+import { PRODUCTION_PROJECT_IDS, DEPLOY_TARGETS, HOSTING_SITE_FRAME, hostingSiteApp } from './firebase-projects.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -42,6 +42,22 @@ export function parseDeployArgs(argv) {
   return out;
 }
 
+/** hosting・hosting:app・hosting:frame（前方一致。P-5） */
+export const isHostingTarget = (t) => t === 'hosting' || t.startsWith('hosting:');
+
+/** どのサイトを出すか（hosting = 両方） */
+export function hostingKinds(targets) {
+  const all = targets.includes('hosting');
+  return { app: all || targets.includes('hosting:app'), frame: all || targets.includes('hosting:frame') };
+}
+
+/** firebase CLI へ渡す --only（hosting:app / hosting:frame は firebase.json の site ID に写す。CLI は site か target の名前で選ぶ） */
+export function cliOnlyArg(targets, project) {
+  const map = { 'hosting:app': `hosting:${hostingSiteApp(project)}`, 'hosting:frame': `hosting:${HOSTING_SITE_FRAME}` };
+  const hasAll = targets.includes('hosting');
+  return [...new Set(targets.filter((t) => !(hasAll && t.startsWith('hosting:'))).map((t) => map[t] ?? t))].join(',');
+}
+
 /** 通してよいときは { project, targets } を返し、それ以外は理由つきで throw する */
 export function checkDeploy({ project, only }, allowlist = PRODUCTION_PROJECT_IDS) {
   if (!project) throw new Error('--project <本番ID> が必要です（既定のプロジェクトは使いません）');
@@ -56,7 +72,7 @@ export function checkDeploy({ project, only }, allowlist = PRODUCTION_PROJECT_ID
     if (!DEPLOY_TARGETS.includes(t)) throw new Error(`--only ${t} はデプロイ対象外です（${DEPLOY_TARGETS.join(',')}）`);
   }
   // 画面が関数より先に替わると招待が失敗するので、functions と hosting は別々に出す（functions が先。docs/TODO.md。code review 2026-11-20 Minor）
-  if (targets.includes('functions') && targets.includes('hosting')) {
+  if (targets.includes('functions') && targets.some(isHostingTarget)) {
     throw new Error('functions と hosting は 1 回で出せません（--only functions を先に出し、終わってから --only hosting）');
   }
   return { project, targets };
@@ -75,6 +91,136 @@ export function checkHostingBuild(project, dir = join(root, 'dist-live'), allowl
   if (!has(project)) throw new Error(`dist-live は --project ${project} 向けのビルドではありません（.env.live.local の VITE_FIREBASE_PROJECT_ID を確かめてビルドし直す）`);
   const others = allowlist.filter((id) => id !== project && id !== 'TBD' && has(id));
   if (others.length) throw new Error(`dist-live に別のプロジェクトの ID（${others.join(', ')}）が入っています`);
+}
+
+// ---- 枠サイト（hosting:frame。IMPL_PLAN_SITE_AVATAR §3 U4・P-1・P-4・P-5）----
+export const AVATAR_CONSTANTS_FILE = join(root, 'src', 'shared', 'ai', 'siteAvatar.ts');
+export const FIREBASE_JSON_FILE = join(root, 'firebase.json');
+export const FRAME_PUBLIC_DIR = 'frame-site';
+
+/** src/shared/ai/siteAvatar.ts の定数を文字列として読む（.ts を実行しない）。見つからなければ throw */
+export function readAvatarConstants(file = AVATAR_CONSTANTS_FILE) {
+  const src = readFileSync(file, 'utf8');
+  const one = (re, name) => {
+    const m = re.exec(src);
+    if (!m) throw new Error(`siteAvatar.ts から ${name} を読めません`);
+    return m[1];
+  };
+  const absOrigin = one(/export const ABS_ORIGIN = '([^']+)';/, 'ABS_ORIGIN');
+  const frameSiteId = one(/export const FRAME_SITE_ID = '([^']+)';/, 'FRAME_SITE_ID');
+  const cmsRaw = one(/export const CMS_ORIGINS_PROD = Object\.freeze\(\[([^\]]*)\]\)/, 'CMS_ORIGINS_PROD');
+  const cmsOriginsProd = [...cmsRaw.matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  if (cmsOriginsProd.length === 0) throw new Error('siteAvatar.ts の CMS_ORIGINS_PROD が空です');
+  return { absOrigin, frameSiteId, frameOriginProd: `https://${frameSiteId}.web.app`, cmsOriginsProd };
+}
+
+/** shell.js の「const NAME = ...;」の行をちょうど 1 つだけ探して右辺を返す（0 個・2 個以上は throw）。frame-site/shell.js との約束 */
+export function readShellConst(src, name) {
+  const re = new RegExp(`^const ${name} = (.+);\\s*$`, 'gm');
+  const hits = [...src.matchAll(re)];
+  if (hits.length !== 1) throw new Error(`frame-site/shell.js に「const ${name} = ...;」の行が ${hits.length} 個あります（ちょうど 1 つ）`);
+  return hits[0][1].trim();
+}
+
+const parseCsp = (v) => new Map(String(v).split(';').map((s) => s.trim()).filter(Boolean).map((s) => { const [k, ...rest] = s.split(/\s+/); return [k.toLowerCase(), rest]; }));
+const sameSet = (a, b) => a.length === b.length && new Set(a).size === a.length && b.every((x) => a.includes(x));
+
+/**
+ * 枠サイト（frame）を送る前の静的検査。1 つでも違えば throw。
+ * firebase.json の hosting が配列で frame の entry があること・public・rewrites なし・X-Frame-Options なし・P-4 の CSP・
+ * shell.js の定数（CMS_ORIGINS・ABS_ORIGIN）が siteAvatar.ts と一致すること
+ */
+export function checkFrameSite({ firebaseJson = FIREBASE_JSON_FILE, constantsFile = AVATAR_CONSTANTS_FILE, frameDir = join(root, FRAME_PUBLIC_DIR) } = {}) {
+  const c = readAvatarConstants(constantsFile);
+  if (c.frameSiteId !== HOSTING_SITE_FRAME) throw new Error(`FRAME_SITE_ID(${c.frameSiteId}) が scripts/firebase-projects.mjs の HOSTING_SITE_FRAME(${HOSTING_SITE_FRAME}) と違います`);
+  const cfg = JSON.parse(readFileSync(firebaseJson, 'utf8'));
+  if (!Array.isArray(cfg.hosting)) throw new Error('firebase.json の hosting が配列ではありません（app と frame の 2 つ）');
+  const entries = cfg.hosting.filter((h) => h && h.site === c.frameSiteId);
+  if (entries.length !== 1) throw new Error(`firebase.json の hosting に site=${c.frameSiteId} の entry が ${entries.length} 個あります（ちょうど 1 つ）`);
+  const e = entries[0];
+  if (e.target) throw new Error('frame の entry に target があります（site だけ。.firebaserc は使わない。P-1）');
+  if (e.public !== FRAME_PUBLIC_DIR) throw new Error(`frame の public が ${FRAME_PUBLIC_DIR} ではありません`);
+  if (e.rewrites?.length || e.redirects?.length || e.cleanUrls || e.trailingSlash !== undefined) throw new Error('frame に rewrites / redirects / cleanUrls / trailingSlash があります（持たない）');
+  for (const f of ['after.html', 'shell.js']) if (!existsSync(join(frameDir, f))) throw new Error(`${FRAME_PUBLIC_DIR}/${f} がありません`);
+
+  const headers = (e.headers ?? []).flatMap((r) => (r.headers ?? []).map((h) => ({ source: r.source, key: String(h.key).toLowerCase(), value: String(h.value) })));
+  if (headers.some((h) => h.key === 'x-frame-options')) throw new Error('frame に X-Frame-Options があります（frame-ancestors で許可するので付けない）');
+  const one = (key) => {
+    const hs = headers.filter((h) => h.key === key);
+    if (hs.length !== 1) throw new Error(`frame のヘッダ ${key} が ${hs.length} 個です（ちょうど 1 つ）`);
+    if (hs[0].source !== '**') throw new Error(`frame のヘッダ ${key} の source が ** ではありません`);
+    return hs[0].value;
+  };
+  if (one('x-content-type-options').toLowerCase() !== 'nosniff') throw new Error('frame の X-Content-Type-Options が nosniff ではありません');
+  if (one('referrer-policy') !== 'no-referrer') throw new Error('frame の Referrer-Policy が no-referrer ではありません');
+  if (one('permissions-policy').replace(/\s+/g, ' ') !== 'microphone=(), camera=(), geolocation=()') throw new Error('frame の Permissions-Policy が microphone=(), camera=(), geolocation=() ではありません');
+
+  const csp = parseCsp(one('content-security-policy'));
+  const need = (dir) => {
+    if (!csp.has(dir)) throw new Error(`frame の CSP に ${dir} がありません`);
+    return csp.get(dir);
+  };
+  for (const d of ['default-src', 'frame-src', 'form-action', 'base-uri', 'object-src', 'worker-src']) {
+    if (!sameSet(need(d), ["'none'"])) throw new Error(`frame の CSP ${d} が 'none' ではありません`);
+  }
+  const shellUrl = `${c.frameOriginProd}/shell.js`;
+  const script = need('script-src');
+  if (!script.includes(shellUrl)) throw new Error(`frame の CSP script-src に ${shellUrl} がありません`);
+  // P-4: abs はパス指定か 1 オリジン（widget-voice の実ファイル名が内容ハッシュ付きなので 1 オリジン）。自分のオリジン全体・unsafe-*・ワイルドカードは拒否
+  const badScript = script.filter((t) => t !== shellUrl && t !== c.absOrigin && !t.startsWith(`${c.absOrigin}/`));
+  if (badScript.length) throw new Error(`frame の CSP script-src に許可していない値があります: ${badScript.join(' ')}`);
+  if (!sameSet(need('connect-src'), [c.absOrigin])) throw new Error('frame の CSP connect-src が abs のオリジンだけではありません');
+  if (!sameSet(need('media-src'), [c.absOrigin])) throw new Error('frame の CSP media-src が abs のオリジンだけではありません');
+  if (!sameSet(need('img-src'), [c.absOrigin, 'data:'])) throw new Error('frame の CSP img-src が abs と data: だけではありません');
+  if (!sameSet(need('style-src'), [c.absOrigin, "'unsafe-inline'"])) throw new Error("frame の CSP style-src が abs と 'unsafe-inline' だけではありません");
+  if (!sameSet(need('font-src'), ['data:'])) throw new Error('frame の CSP font-src が data: だけではありません');
+  if (!sameSet(need('frame-ancestors'), [...c.cmsOriginsProd])) throw new Error(`frame の CSP frame-ancestors が CMS の本番オリジン 2 つ（${c.cmsOriginsProd.join(' ')}）と一致しません`);
+
+  // shell.js の定数（frame-site/shell.js に「const CMS_ORIGINS = [...];」と「const ABS_ORIGIN = '...';」の行がちょうど 1 つずつ）
+  const shell = readFileSync(join(frameDir, 'shell.js'), 'utf8');
+  let cms;
+  let abs;
+  try {
+    cms = JSON.parse(readShellConst(shell, 'CMS_ORIGINS').replace(/'/g, '"'));
+    abs = JSON.parse(readShellConst(shell, 'ABS_ORIGIN').replace(/'/g, '"'));
+  } catch (err) {
+    throw new Error(`frame-site/shell.js の定数を読めません: ${err.message}`);
+  }
+  if (!Array.isArray(cms) || !sameSet(cms, [...c.cmsOriginsProd])) throw new Error('shell.js の CMS_ORIGINS が siteAvatar.ts の CMS_ORIGINS_PROD と一致しません（本番の shell には本番の 2 つだけ。開発用オリジンは serve-frame.mjs が差し替える。P-2）');
+  if (abs !== c.absOrigin) throw new Error('shell.js の ABS_ORIGIN が siteAvatar.ts の ABS_ORIGIN と一致しません');
+  return { frameSiteId: c.frameSiteId, frameOrigin: c.frameOriginProd };
+}
+
+/** firebase hosting:sites:list を実行して JSON を返す（本番へは何も変えない読み取り）。tests は差し替える */
+export function runFirebaseSitesList(project) {
+  const require = createRequire(import.meta.url);
+  const cli = join(dirname(require.resolve('firebase-tools/package.json')), 'lib', 'bin', 'firebase.js');
+  const r = spawnSync(process.execPath, [cli, 'hosting:sites:list', '--project', project, '--json', '--non-interactive'], { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+  if (r.error || r.status !== 0) throw new Error(`firebase hosting:sites:list が失敗しました: ${(r.stderr || r.error?.message || '').slice(0, 300)}`);
+  return r.stdout;
+}
+
+/** 出す対象のサイトが本番に存在するか（P-1。無い・読めない・形が想定外なら止める）。run は JSON 文字列を返す関数（tests は差し替える） */
+export function checkHostingSitesExist(project, kinds, run = runFirebaseSitesList) {
+  const want = [];
+  if (kinds.app) want.push(hostingSiteApp(project));
+  if (kinds.frame) want.push(HOSTING_SITE_FRAME);
+  if (want.length === 0) return [];
+  let parsed;
+  try {
+    parsed = JSON.parse(run(project));
+  } catch (err) {
+    throw new Error(`hosting:sites:list の結果を読めません: ${err.message}`);
+  }
+  const sites = parsed?.result?.sites ?? parsed?.sites ?? (Array.isArray(parsed?.result) ? parsed.result : null);
+  if (!Array.isArray(sites)) throw new Error('hosting:sites:list の結果に sites がありません');
+  const ids = sites.map((s) => String(s.siteId ?? s.name ?? '').split('/').pop());
+  const missing = want.filter((id) => !ids.includes(id));
+  if (missing.length) {
+    const hint = missing.includes(HOSTING_SITE_FRAME) ? '（枠のサイトはユーザーの GO で firebase hosting:sites:create を先に実行する。IMPL_PLAN_SITE_AVATAR §5）' : '';
+    throw new Error(`Hosting サイト ${missing.join(', ')} が --project ${project} にありません${hint}`);
+  }
+  return want;
 }
 
 /** .env 形式のファイルを順に読み（後が優先）、1 つのキーの値を返す。無ければ undefined */
@@ -598,7 +744,8 @@ function checkFunctionsBeforeDeploy() {
 function main() {
   const args = parseDeployArgs(process.argv.slice(2));
   const { project, targets } = checkDeploy(args);
-  if (targets.includes('hosting')) {
+  const kinds = hostingKinds(targets);
+  if (kinds.app) {
     const aiFlag = checkLiveAiFlag();
     checkHostingBuild(project);
     checkBuiltAiFlag(aiFlag);
@@ -609,6 +756,14 @@ function main() {
     const designFlag = checkLiveAiDesignFlag();
     checkBuiltAiDesignFlag(designFlag);
     console.log(`[deploy] VITE_FEATURE_AI_DESIGN=${designFlag}（dist-live と一致）`);
+  }
+  if (kinds.frame) {
+    const f = checkFrameSite();
+    console.log(`[deploy] frame: ${f.frameOrigin}（CSP・shell.js の定数が siteAvatar.ts と一致）`);
+  }
+  if (kinds.app || kinds.frame) {
+    const ids = checkHostingSitesExist(project, kinds);
+    console.log(`[deploy] Hosting サイトあり: ${ids.join(', ')}`);
   }
   if (targets.includes('firestore:rules')) checkRulesBeforeDeploy();
   if (targets.includes('storage')) checkStorageRulesBeforeDeploy();
@@ -626,7 +781,7 @@ function main() {
   }
   const require = createRequire(import.meta.url);
   const cli = join(dirname(require.resolve('firebase-tools/package.json')), 'lib', 'bin', 'firebase.js');
-  const cmd = [cli, 'deploy', '--project', project, '--only', targets.join(','), '--non-interactive'];
+  const cmd = [cli, 'deploy', '--project', project, '--only', cliOnlyArg(targets, project), '--non-interactive'];
   console.log(`firebase ${cmd.slice(1).join(' ')}`);
   if (args.dryRun) return;
   // functions の読み込み待ち（既定 10 秒）を延ばす（scripts/test-functions.mjs と同じ理由）
