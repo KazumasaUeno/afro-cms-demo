@@ -213,6 +213,9 @@ test('投入の失敗 → run failed(unavailable)・lock 解放・ページを�
   const src = readFileSync(new URL('../../functions/src/studioAi/index.ts', import.meta.url), 'utf8');
   assert.match(src, /callableOpts = \{ enforceAppCheck: opts\.enforceAppCheck/);
   const callables = src.split('\n').filter((l) => /= onCall\(/.test(l)); assert.equal(callables.length, 6);
-  assert.equal(callables.some((l) => /secrets/.test(l)), false); assert.doesNotMatch(src, /defineSecret|secrets:/);
+  assert.equal(callables.some((l) => /secrets/.test(l)), false);
+  // U4 以降: Secret は worker（studioAiTask）だけ。callable を定義する部分（makeStudioAiFunctions の先頭から studioAiTask の直前まで）には出ない
+  const callablePart = src.slice(src.indexOf('export function makeStudioAiFunctions'), src.indexOf('const studioAiTask'));
+  assert.doesNotMatch(callablePart, /defineSecret|secrets/); assert.equal((src.match(/secrets:/g) ?? []).length, 1, 'secrets: は worker の 1 か所だけ');
   assert.equal(log.logs.some((l) => JSON.stringify(l[2]).includes('x.example')), false, 'ログにメールなし');
 });
