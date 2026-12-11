@@ -1279,3 +1279,11 @@
 - ライブ提案の作成待ちに流す紹介動画（`public/media/afro-cms-intro-720p.mp4`）を新しい版に差し替え。元ファイルは 1080p・113MB のため、従来と同じ 720p・H.264・AAC 96k・faststart に変換（10.9MB・176.7 秒。長さは従来と同じなので 2 回再生の設定は変更なし）。ポスター画像も新しい動画の同じ場面（20 秒）から作り直し
 - コードの変更なし（ファイル名も同じ）。Hosting の既定キャッシュ（1 時間）のため、開いたままのブラウザでは最大 1 時間ほど前の動画が出ることがある
 - 本番（2026-12-10 22:1x。ユーザーの GO）: Hosting のみ（変更ファイル 2 件＝動画・ポスター。index-C0oINF6y.js は変わらず・build-meta internal/off/off）。本番 URL から取り直した動画・ポスターが変換後のファイルと一致（md5）、Range 要求 206。main を fast-forward してデモも更新。戻し: Hosting を前の版（Console の履歴）へ
+
+## ライブ提案の PDF で After が消える・薄くなる（fix/present-pdf-motion。2026-12-11）
+
+- 症状（12-10 アイグラン run1 の PDF）: 案1〜3 とも 2 ページ目以降の中身がほぼ空（地の色・固定のマスコット・フッターだけ）。1 ページ目も薄い
+- 原因: After の動き（afterPacks・afterHtml の pmotion、animation-timeline: view()）は opacity:0 から始まる。html2canvas-pro は複製した文書で動きを最初からやり直して描くため、始まりの透明な形が写る
+- 修正: PDF の描画用 iframe だけ `animation:none!important;transition:none!important` を head の最後に入れて止めた形で描く（`presentPdfRender.ts` PDF_STILL_STYLE）。画面の動きは変えない。差: 案1 ヒーロー写真の寄り（画面 1.12 倍で終わる）は PDF では 1 倍
+- 検証: 再現（Chromium＋html2canvas-pro 2.6.3、sandbox allow-same-origin の iframe。`prototypes/present-pdf-motion-repro/repro.cjs`）修正前 faded/faded/faded/faded → 修正後 visible×4。typecheck 0。presentPdf.test 27/27（追加 1 件）。test:unit 1120/1147（失敗 27 件は修正前の main でも同じ 27 件＝この作業ツリーに functions のビルドが無いため）。code-review Approve（Minor: 実データでの再出力・Stitch の inline `!important` の動き・JS で出す前提の要素は未確認）
+- 未確認: 実データ（12-10 の 3 案）での PDF の再出力、iPad（スクリーンショットへ戻る経路）

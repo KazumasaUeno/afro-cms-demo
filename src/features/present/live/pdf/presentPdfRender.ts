@@ -40,6 +40,9 @@ const STRIP_ATTRS = new Set(['srcset', 'ping', 'name', 'form', 'background', 'fo
 /** href を持つと外部を読みうる要素（svg の use・feImage・image、a）。data: でも消す（image だけは data: を残す） */
 const HREF_TAGS = new Set(['use', 'feimage', 'image', 'a']);
 
+/** PDF 用に動きを止める style（head の最後に入れる。keyframes は from だけなので、止めると元の見た目＝最後の形になる） */
+export const PDF_STILL_STYLE = '<style>*,*::before,*::after{animation:none!important;transition:none!important}</style>';
+
 /**
  * 描く前の掃除（DOMParser の文書は script を動かさず、画像なども読み込まない）。
  * 注意: 描画用の iframe に allow-scripts を足すと、同一オリジンの文書で任意のコードが動く（Critical）。足さないこと
@@ -59,6 +62,9 @@ export function rasterSafeHtml(srcdoc: string, cspMeta: string): string {
     }
   });
   doc.head.insertAdjacentHTML('afterbegin', cspMeta);
+  // 動きを止めて最後の形で描く（2026-12-11 PDF の After が消えた・薄い）。After の動きは opacity:0 から始まり（afterPacks・afterHtml の pmotion）、
+  // html2canvas-pro は複製した文書で動きを最初からやり直して描くので、始まりの透明な形が写る。scroll 連動（animation-timeline: view()）も画面外は透明のまま
+  doc.head.insertAdjacentHTML('beforeend', PDF_STILL_STYLE);
   return `<!DOCTYPE html>${doc.documentElement.outerHTML}`;
 }
 

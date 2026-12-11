@@ -403,3 +403,15 @@ test('U3 会社ロゴ: デモ /present とライブ提案の見出しの左端�
     if (fs.existsSync(path.join(root, f))) assert.doesNotMatch(read(f), /BrandLogoPlate|afrofair-logo/, `${f}: 置かない`);
   }
 });
+
+test('2026-12-11: PDF は動きを止めて描く（After の動きは opacity:0 から始まり、html2canvas-pro の複製で最初からやり直すので、止めないと案が消える・薄くなる）', () => {
+  const render = read('src/features/present/live/pdf/presentPdfRender.ts');
+  assert.match(render, /PDF_STILL_STYLE = '<style>\*,\*::before,\*::after\{animation:none!important;transition:none!important\}<\/style>'/);
+  const fn = render.slice(render.indexOf('export function rasterSafeHtml'), render.indexOf('function waitLoad'));
+  assert.match(fn, /doc\.head\.insertAdjacentHTML\('beforeend', PDF_STILL_STYLE\)/, 'head の最後（After の style より後）に入れる');
+  assert.ok(fn.indexOf('PDF_STILL_STYLE') > fn.indexOf("querySelectorAll('style')"), 'neutralizeCss の掃除の後に入れる（自分の style は掃除しない）');
+  // 前提: After の keyframes は from だけで最後の形を決めていない（止めると元の見た目＝見える形になる）
+  for (const f of ['functions/src/present/afterPacks.ts', 'functions/src/present/afterHtml.ts']) {
+    assert.doesNotMatch(read(f), /(?:to|100%)\{[^}]*opacity:0/, `${f}: 最後の形で消える keyframes があると、止めた PDF と画面が食い違う`);
+  }
+});
