@@ -39,6 +39,7 @@ superseded_by: null
 | Q-424 | 付け替え | → Q-528 |
 | Q-589 | 解消 | S3 のバージョン管理は有効・旧版 30 日。**決定 2026-12-10（ユーザー）: 有効にする。旧版は 30 日で失効**（`AWS_PUBLISH_INFRA_PLAN.md` §2.2。ブランチ docs/aws-publish-infra）（[system/runbooks.md](runbooks.md) §2.8） |
 | Q-521 | 解消 | 公開先の設定・再送・手動実行・画像の削除は管理画面から。**決定 2026-12-11（ユーザー）: A。配信の失敗は管理者とお客様の画面に出す。画面ができるまで AWS につながない**。機能は未実装（`docs/TODO.md`「AWS 公開の前に作る機能」）（[FEAT-013 要件](../features/FEAT-013-cms/requirements.md) FR-013-61・AC-FEAT013-23） |
+| Q-410 | 解消 | **決定 2026-12-11（ユーザー）: B。移行サイトの本番の切り替え（DNS）にお客様の承認を足す。DNS の作業はお客様と一緒に、旧サイトは一定期間残す**。機能は未実装（[FEAT-012 要件](../features/FEAT-012-release/requirements.md) §0.1・ADR-0002 を一部変更） |
 | Q-431・Q-432・Q-433 | 解消 | 方式・メール送信なし・管理者も実行できる、がコードで決まった（[FEAT-014 要件](../features/FEAT-014-insights/requirements.md)） |
 
 同じ論点が別の資料にも出ているもの（どちらで決めてもよい。決めたら両方を直す）: Q-543 と Q-560（追客の下書き followUps が誰にも見えない）／ Q-549 と Q-561（公開日 siteLaunchedAt が書かれない）／ Q-520 と Q-562（お客様が CMS のレビュー依頼もできる）／ Q-529・Q-550・Q-564（作業記録・診断・レポートの保存期間と削除）／ Q-542 と Q-586（診断で公開サイトの文章を AI へ送る。法務確認が必要）。
@@ -87,7 +88,6 @@ superseded_by: null
 | Q-355 | IMPORTANT | 同じ管理者が依頼と代理承認の両方をしてよいか（内部統制） | A: 許可し履歴で分かるようにする（いまの動き）／B: 禁止 | [features/FEAT-008-design/requirements.md](../features/FEAT-008-design/requirements.md)<br>[features/FEAT-010-portal/requirements.md](../features/FEAT-010-portal/requirements.md) |
 | Q-357 | IMPORTANT | 依頼・承認のときにお客様・担当へ通知（メール等）を送るか。今回の調査で送る処理は見つけていない（全体は未確認） | A: 相談チャット・電話で連絡する運用を明記（推奨）／B: 通知を作る | [features/FEAT-007-sitemap/requirements.md](../features/FEAT-007-sitemap/requirements.md)<br>[features/FEAT-008-design/requirements.md](../features/FEAT-008-design/requirements.md)<br>[features/FEAT-010-portal/requirements.md](../features/FEAT-010-portal/requirements.md) |
 | Q-359 | IMPORTANT | お客様の差し戻し操作の要否 | requirements.md 参照 | [features/FEAT-010-portal/design.md](../features/FEAT-010-portal/design.md)<br>[features/FEAT-010-portal/requirements.md](../features/FEAT-010-portal/requirements.md) |
-| Q-410 | IMPORTANT | live の実装は「公開承認は作らず、品質チェックの完了で自動的に運用へ進む」（§0）。この動きを正式な仕様として承認するか | A: 承認（推奨。本番で動いている）／B: 公開承認を足す（callable・Rules の追加が必要） | [features/FEAT-012-release/requirements.md](../features/FEAT-012-release/requirements.md) |
 | Q-440 | IMPORTANT | サイネージを製品として続けるか（2026-11-18 から停止中・live 計画なし）。販売資料に載せるか | A: 当面は販売対象から外し、コードは残す（推奨。停止中の現状どおり）／B: 再開して live を計画する／C: コードも削除 | [features/FEAT-015-signage/requirements.md](../features/FEAT-015-signage/requirements.md) |
 | Q-501 | IMPORTANT | 完了の後に不備が見つかったとき、完了を取り消す手段が必要か（旧 Q-402・メモ NC-9）。live には取り消しが無い（transitionQuality の操作は submit・withdraw・complete・proxyComplete だけ） | A: v1 は取り消し不可。不備は運用の段階で直す（推奨。メモ NC-9 の既定）／B: 管理者だけが理由つきで取り消せる | [features/FEAT-011-quality/requirements.md](../features/FEAT-011-quality/requirements.md)<br>[features/FEAT-011-quality/test-spec.md](../features/FEAT-011-quality/test-spec.md) |
 | Q-502 | IMPORTANT | 固定 36 項目の合格基準が「標準仕様確認中」のまま v1 に入り、お客様にもそう見える。標準仕様が決まったら v2 を足すか | A: 標準仕様を決めて v2 を登録（進行中の案件は v1 のまま）（推奨）／B: v1 のまま運用 | [features/FEAT-011-quality/requirements.md](../features/FEAT-011-quality/requirements.md) |
@@ -115,6 +115,7 @@ superseded_by: null
 | Q-590 | IMPORTANT | お客様の公開サイトを AFRO の AWS アカウントで預かる（D-1）ことの委託の扱いと契約への記載。**LEGAL REVIEW REQUIRED** | A: 法務の判断を得て契約書・privacy-review §3 に記録（推奨） | [records/privacy-review.md](../records/privacy-review.md) |
 | Q-591 | IMPORTANT | お客様のサイトの AWS ホスティング費（月額）の金額と請求の形。**決定 2026-12-11（ユーザー）: AFRO の持ち出しにせず、お客様へ請求する。金額は未確定**。残り: 金額（料金方式 payg / pro ごと）、実費か定額か、保守費と別建てか内訳に含めるか、為替の見直し | A: 料金方式ごとの定額を保守費と別建てで請求し、原価はタグで月次に突き合わせる（推奨。D-6 の混在方式と揃う）／ B: 実費（タグの按分）を毎月請求 ／ C: 保守費に含めて内訳に書く | [design/AWS_HOSTING_COST_2026-12.md](../design/AWS_HOSTING_COST_2026-12.md) §8.5 |
 | Q-592 | IMPORTANT | 試験用の環境の中身。**決定 2026-12-11（ユーザー）: 試験用の環境を用意する**。残り: どこまで分けるか・継続費用 | A: Firebase の試験用プロジェクト（許可リストに追加）＋ AWS の試験用サイト（同じアカウント・試験用の配信 1 つ）。本番と同じ流れを本番に触れずに試せる（推奨。費用は利用が少なければ月数百円程度の見込み・未計測）／ B: AWS の試験用サイトだけ（配信は本番の Functions から。安いが本番の Functions を使う） | [system/architecture.md](architecture.md) §6.3 |
+| Q-593 | IMPORTANT | 切り替え後に旧サイト（旧サーバー）を残す期間と、その間の旧サーバーの費用をどちらが持つか | A: 1 か月残し、旧サーバーの契約はお客様のまま（推奨。戻せる期間を確保）／ B: 2 週間 ／ C: 案件ごとに決める | [features/FEAT-012-release/requirements.md](../features/FEAT-012-release/requirements.md) §0.1 |
 | Q-102 | NON-BLOCKING | `.env.example` に `VITE_FEATURE_AI_REQUIREMENTS` を足すか | A: 足す（推奨。デプロイが要求するキー）／ B: 運用手順だけで足りる | [system/architecture.md](../system/architecture.md) |
 | Q-103 | NON-BLOCKING | AI のモデルを用途で使い分ける方針を持つか。`AI_ROUTER.md` に Claude の記録を足すか | A: 単一モデルのまま、`AI_ROUTER.md` に現状を追記（推奨）／ B: 用途別ルーティングを設計する（費用・品質の評価が要る） | [system/architecture.md](../system/architecture.md) |
 | Q-105 | NON-BLOCKING | 戻し手順を一度リハーサルするか（Hosting・Rules・Functions） | A: 引き渡し前にエミュレータ＋本番の Hosting で 1 回（推奨）／ B: 手順書のまま | [system/runbooks.md](../system/runbooks.md) |
