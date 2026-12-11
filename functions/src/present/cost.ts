@@ -10,7 +10,7 @@
  * - ログは ID・月・円・件数だけ（本文・キーを出さない）
  */
 import { defineString } from 'firebase-functions/params';
-import { FieldValue, type DocumentReference, type Firestore, type Timestamp, type Transaction } from 'firebase-admin/firestore';
+import { FieldValue, type CollectionReference, type DocumentReference, type Firestore, type Timestamp, type Transaction } from 'firebase-admin/firestore';
 import { costMicroUsd } from '../ai/pricing';
 import { functionsLogger, type AiLogger } from '../ai/log';
 import {
@@ -24,6 +24,35 @@ import {
   type PresentReservationState,
 } from '../ai/shared/presentContract';
 import type { ClaudeResult, Ledger, ReserveRequest, ReserveResult } from './ports';
+
+// ---------------------------------------------------------------------------
+// 帳簿（book）: 台帳が読み書きするパス・上限・Stitch の天井・ログ名（注入。省略は PRESENT_BOOK＝今と同じ値）
+// ---------------------------------------------------------------------------
+
+export interface LedgerBook {
+  runPath(runId: string): string;
+  reservationPath(runId: string, callKey: string): string;
+  /** run の予約のコレクション（open の予約の検索に使う） */
+  reservationsOf(runRef: DocumentReference): CollectionReference;
+  /** 円（reservedJpy / spentJpy）を足す文書。先頭が「月の円の上限」の判定に使う文書 */
+  usagePaths(monthKey: string): string[];
+  caps: { runJpy: number; /** null = 判定しない */ monthJpy: number | null; stitchMonthUnits: number };
+  /** Stitch の月の単位（stitchUnits）の天井の文書。usagePaths に含まれるなら読み書きは 1 回のまま */
+  stitchCeilingPath(monthKey: string): string;
+  /** ログ名の接頭辞（`{logPrefix}.refused` 等） */
+  logPrefix: string;
+}
+
+/** ライブ提案の帳簿（今のパス・上限・ログ名そのまま。usage と天井は同じ presentUsage/{m}） */
+export const PRESENT_BOOK: LedgerBook = {
+  runPath: presentRunPath,
+  reservationPath: presentReservationPath,
+  reservationsOf: (runRef) => runRef.collection(PRESENT_COLLECTIONS.reservations),
+  usagePaths: (monthKey) => [presentUsagePath(monthKey)],
+  caps: { runJpy: PRESENT_CAPS.runJpy, monthJpy: PRESENT_CAPS.monthJpy, stitchMonthUnits: PRESENT_CAPS.stitchMonthUnits },
+  stitchCeilingPath: presentUsagePath,
+  logPrefix: 'present.ledger',
+};
 
 // ---------------------------------------------------------------------------
 // params（fail-closed。既定値なし）
@@ -127,11 +156,19 @@ interface OpenReservation {
   stitchUnits: number;
 }
 
+/** 月の使用量の書き込み: 円は usagePaths の全部へ、Stitch の単位は天井の文書へ（天井が usagePaths にあれば同じ書き込みにまとめる＝present は 1 回） */
+function writeUsage(tx: Transaction, db: Firestore, book: LedgerBook, monthKey: string, jpy: Record<string, unknown>, stitchDelta: number): void {
+  const paths = book.usagePaths(monthKey);
+  const ceiling = book.stitchCeilingPath(monthKey);
+  for (const p of paths) tx.set(db.doc(p), p === ceiling ? { ...jpy, stitchUnits: FieldValue.increment(stitchDelta) } : jpy, { merge: true });
+  if (!paths.includes(ceiling)) tx.set(db.doc(ceiling), { stitchUnits: FieldValue.increment(stitchDelta) }, { merge: true });
+}
+
 /** 計上（open → settled / charged）の書き込み。読み取りは呼ぶ側が先に済ませる（transaction の規則） */
-function writeCharge(tx: Transaction, db: Firestore, runRef: DocumentReference, runExists: boolean, r: OpenReservation, state: 'settled' | 'charged', actualJpy: number): void {
+function writeCharge(tx: Transaction, db: Firestore, book: LedgerBook, runRef: DocumentReference, runExists: boolean, r: OpenReservation, state: 'settled' | 'charged', actualJpy: number): void {
   tx.update(r.ref, { state, actualJpy });
   if (runExists) tx.update(runRef, { reservedJpy: FieldValue.increment(-r.worstJpy), spentJpy: FieldValue.increment(actualJpy) });
-  tx.set(db.doc(presentUsagePath(r.monthKey)), { reservedJpy: FieldValue.increment(-r.worstJpy), spentJpy: FieldValue.increment(actualJpy) }, { merge: true });
+  for (const p of book.usagePaths(r.monthKey)) tx.set(db.doc(p), { reservedJpy: FieldValue.increment(-r.worstJpy), spentJpy: FieldValue.increment(actualJpy) }, { merge: true });
 }
 
 function openOf(ref: DocumentReference, data: Partial<PresentReservationDoc> | undefined): OpenReservation | null {
@@ -151,22 +188,24 @@ export interface ChargeOpenOptions {
  * transaction の中で run の open の予約を最悪値で計上する（読み取り → 書き込みの順。呼ぶ側はこの前に自分の読み取りを済ませ、後に自分の書き込みをしてよい）。
  * 削除（U5 delete.ts）は同じ transaction で state=deleting を書くために使う。run が無くても予約と月は直す。変えた件数を返す
  */
-export async function chargeOpenInTx(tx: Transaction, db: Firestore, runId: string, opts: ChargeOpenOptions = {}): Promise<number> {
-  const runRef = db.doc(presentRunPath(runId));
+export async function chargeOpenInTx(tx: Transaction, db: Firestore, runId: string, opts: ChargeOpenOptions = {}, book: LedgerBook = PRESENT_BOOK): Promise<number> {
+  const runRef = db.doc(book.runPath(runId));
   const runSnap = await tx.get(runRef);
-  const q = runRef.collection(PRESENT_COLLECTIONS.reservations).where('state', '==', 'open');
+  const q = book.reservationsOf(runRef).where('state', '==', 'open');
   const snap = await tx.get(q);
   const prefix = opts.taskKey === undefined ? null : presentCallKeyPrefix(opts.taskKey);
   const open = snap.docs
     .filter((d) => prefix === null || d.id.startsWith(prefix))
     .map((d) => openOf(d.ref, d.data() as Partial<PresentReservationDoc>))
     .filter((r): r is OpenReservation => r !== null);
-  for (const r of open) writeCharge(tx, db, runRef, runSnap.exists, r, 'charged', r.worstJpy);
+  for (const r of open) writeCharge(tx, db, book, runRef, runSnap.exists, r, 'charged', r.worstJpy);
   return open.length;
 }
 
 export interface FirestoreLedgerOptions {
   logger?: AiLogger;
+  /** 省略は PRESENT_BOOK */
+  book?: LedgerBook;
 }
 
 export type PresentLedger = Ledger & {
@@ -176,11 +215,12 @@ export type PresentLedger = Ledger & {
 /** Firestore の台帳（Ledger の本物。mock モードでも同じものを使い、円の計上だけ 0 にする等は呼ぶ側で） */
 export function createFirestoreLedger(db: Firestore, options: FirestoreLedgerOptions = {}): PresentLedger {
   const log = options.logger ?? functionsLogger;
+  const book = options.book ?? PRESENT_BOOK;
 
   async function close(op: 'settle' | 'chargeWorst' | 'release', runId: string, callKey: string, actual: (r: OpenReservation) => number | null): Promise<void> {
     if (typeof runId !== 'string' || !CALL_KEY_RE.test(runId) || typeof callKey !== 'string' || !CALL_KEY_RE.test(callKey)) throw new Error(`${op}: invalid key`);
-    const runRef = db.doc(presentRunPath(runId));
-    const resRef = db.doc(presentReservationPath(runId, callKey));
+    const runRef = db.doc(book.runPath(runId));
+    const resRef = db.doc(book.reservationPath(runId, callKey));
     const outcome = await db.runTransaction(async (tx) => {
       const [runSnap, resSnap] = await Promise.all([tx.get(runRef), tx.get(resRef)]);
       const r = openOf(resRef, resSnap.data() as Partial<PresentReservationDoc> | undefined);
@@ -190,29 +230,33 @@ export function createFirestoreLedger(db: Firestore, options: FirestoreLedgerOpt
         // 送信前の失敗: 予約を戻す（Stitch 単位も戻す。呼んでいないため）
         tx.delete(resRef);
         if (runSnap.exists) tx.update(runRef, { reservedJpy: FieldValue.increment(-r.worstJpy) });
-        tx.set(db.doc(presentUsagePath(r.monthKey)), { reservedJpy: FieldValue.increment(-r.worstJpy), stitchUnits: FieldValue.increment(-r.stitchUnits) }, { merge: true });
+        writeUsage(tx, db, book, r.monthKey, { reservedJpy: FieldValue.increment(-r.worstJpy) }, -r.stitchUnits);
       } else {
-        writeCharge(tx, db, runRef, runSnap.exists, r, op === 'settle' ? 'settled' : 'charged', a);
+        writeCharge(tx, db, book, runRef, runSnap.exists, r, op === 'settle' ? 'settled' : 'charged', a);
       }
       return { done: true as const, monthKey: r.monthKey, worstJpy: r.worstJpy, jpy: a };
     }, TX_OPTIONS);
     if (!outcome.done) {
       // 削除後・二重の精算: 既に最悪値で計上済み（または消えた）。返金しない
-      log.warn('present.ledger.noop', { op, runId, callKey, state: outcome.state });
+      log.warn(`${book.logPrefix}.noop`, { op, runId, callKey, state: outcome.state });
       return;
     }
-    log.info('present.ledger', { op, runId, callKey, monthKey: outcome.monthKey, worstJpy: outcome.worstJpy, jpy: outcome.jpy });
+    log.info(book.logPrefix, { op, runId, callKey, monthKey: outcome.monthKey, worstJpy: outcome.worstJpy, jpy: outcome.jpy });
   }
 
   return {
     async reserve(req: ReserveRequest): Promise<ReserveResult> {
       assertReserveRequest(req);
       const monthKey = presentMonthKey(req.nowMs);
-      const runRef = db.doc(presentRunPath(req.runId));
-      const resRef = db.doc(presentReservationPath(req.runId, req.callKey));
-      const usageRef = db.doc(presentUsagePath(monthKey));
+      const runRef = db.doc(book.runPath(req.runId));
+      const resRef = db.doc(book.reservationPath(req.runId, req.callKey));
+      const usagePaths = book.usagePaths(monthKey);
+      const usageRef = db.doc(usagePaths[0]);
+      const ceilingPath = book.stitchCeilingPath(monthKey);
+      // 天井が月の円の文書と同じなら読みは 1 回（present）。別なら別に読む
+      const ceilingRef = ceilingPath === usagePaths[0] ? usageRef : db.doc(ceilingPath);
       const result = await db.runTransaction(async (tx): Promise<ReserveResult & { state?: string }> => {
-        const [runSnap, resSnap, usageSnap] = await Promise.all([tx.get(runRef), tx.get(resRef), tx.get(usageRef)]);
+        const [runSnap, resSnap, usageSnap, ceilingRead] = await Promise.all([tx.get(runRef), tx.get(resRef), tx.get(usageRef), ceilingRef === usageRef ? null : tx.get(ceilingRef)]);
         if (!runSnap.exists) return { ok: false, code: 'not-found' };
         const run = runSnap.data() as Record<string, unknown>;
         if (run.state === 'deleting') return { ok: false, code: 'deleting' };
@@ -222,9 +266,10 @@ export function createFirestoreLedger(db: Firestore, options: FirestoreLedgerOpt
           return state === 'open' ? { ok: true, reused: true, state } : { ok: false, code: 'bad-state', state };
         }
         const usage = (usageSnap.data() ?? {}) as Record<string, unknown>;
-        if (num(run.spentJpy) + num(run.reservedJpy) + req.worstJpy > PRESENT_CAPS.runJpy) return { ok: false, code: 'cap-run' };
-        if (num(usage.spentJpy) + num(usage.reservedJpy) + req.worstJpy > PRESENT_CAPS.monthJpy) return { ok: false, code: 'cap-month' };
-        if (num(usage.stitchUnits) + req.stitchUnits > PRESENT_CAPS.stitchMonthUnits) return { ok: false, code: 'cap-stitch-month' };
+        const ceiling = ceilingRead === null ? usage : ((ceilingRead.data() ?? {}) as Record<string, unknown>);
+        if (num(run.spentJpy) + num(run.reservedJpy) + req.worstJpy > book.caps.runJpy) return { ok: false, code: 'cap-run' };
+        if (book.caps.monthJpy !== null && num(usage.spentJpy) + num(usage.reservedJpy) + req.worstJpy > book.caps.monthJpy) return { ok: false, code: 'cap-month' };
+        if (num(ceiling.stitchUnits) + req.stitchUnits > book.caps.stitchMonthUnits) return { ok: false, code: 'cap-stitch-month' };
         // 契約の PresentReservationDoc.expireAt は画面の読み取り形（epoch ミリ秒）。保存の正は Timestamp（TTL ポリシーが読む型）
         const doc: Omit<PresentReservationDoc, 'expireAt'> & { expireAt: Timestamp } = {
           by: String(run.by ?? ''),
@@ -238,13 +283,13 @@ export function createFirestoreLedger(db: Firestore, options: FirestoreLedgerOpt
         };
         tx.create(resRef, doc);
         tx.update(runRef, { reservedJpy: FieldValue.increment(req.worstJpy) });
-        tx.set(usageRef, { reservedJpy: FieldValue.increment(req.worstJpy), stitchUnits: FieldValue.increment(req.stitchUnits) }, { merge: true });
+        writeUsage(tx, db, book, monthKey, { reservedJpy: FieldValue.increment(req.worstJpy) }, req.stitchUnits);
         return { ok: true, reused: false };
       }, TX_OPTIONS);
       const fields = { runId: req.runId, callKey: req.callKey, monthKey, worstJpy: req.worstJpy, stitchUnits: req.stitchUnits };
-      if (!result.ok) log.warn('present.ledger.refused', { ...fields, code: result.code, ...(result.state ? { state: result.state } : {}) });
-      else if (result.reused) log.warn('present.ledger.reused', { ...fields, state: result.state });
-      else log.info('present.ledger.reserved', fields);
+      if (!result.ok) log.warn(`${book.logPrefix}.refused`, { ...fields, code: result.code, ...(result.state ? { state: result.state } : {}) });
+      else if (result.reused) log.warn(`${book.logPrefix}.reused`, { ...fields, state: result.state });
+      else log.info(`${book.logPrefix}.reserved`, fields);
       return result.ok ? { ok: true, reused: result.reused } : { ok: false, code: result.code };
     },
 
@@ -263,8 +308,8 @@ export function createFirestoreLedger(db: Firestore, options: FirestoreLedgerOpt
 
     async chargeOpen(runId: string, opts: ChargeOpenOptions = {}): Promise<number> {
       if (typeof runId !== 'string' || !CALL_KEY_RE.test(runId)) throw new Error('chargeOpen: invalid runId');
-      const n = await db.runTransaction((tx) => chargeOpenInTx(tx, db, runId, opts), TX_OPTIONS);
-      log.info('present.ledger.chargeOpen', { runId, taskKey: opts.taskKey ?? null, charged: n });
+      const n = await db.runTransaction((tx) => chargeOpenInTx(tx, db, runId, opts, book), TX_OPTIONS);
+      log.info(`${book.logPrefix}.chargeOpen`, { runId, taskKey: opts.taskKey ?? null, charged: n });
       return n;
     },
   };
