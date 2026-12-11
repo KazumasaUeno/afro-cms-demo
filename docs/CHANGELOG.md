@@ -1339,4 +1339,5 @@
 - ユーザー判断「AI SEO を本番にも出す（このまま）」。live に `/seo`（admin）・`/dev/seo`（開発者）を追加し、プロジェクト詳細の運用・改善の段階のボタンから開く（live で外していた withoutDemoOnlyLinks を削除）
 - 見た目は demo と共通の `AiSeoView`（src/features/seo/AiSeoView.tsx）。live の入れ物 `LiveAiSeoPage` は選んでいる案件の名前と業種だけを使う。**数値・提案は固定の見本**で、どこにも送らず保存もしない
 - 検証: typecheck 0。test:unit 1147/1174（失敗 27 件は変更前と同じ。live から useDemo を呼ばない検査も通過）。build・build:live 成功
+- 本番（2026-12-11。ユーザーの判断）: Hosting のみ（index-DKd3rni0.js → index-CuvcHNHb.js・build-meta internal/off/off・main 8e399f4）。配信に /seo・/dev/seo のルートと段階のボタンが入っていることを確認。戻すときは Hosting の版を 1 つ前へ
 - 未確認: live の画面をログインして開いての表示（エミュレータでも未確認）
