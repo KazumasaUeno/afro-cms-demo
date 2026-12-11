@@ -345,9 +345,20 @@ test('CR-1: 使われていない入力欄の待ちの登録を置かない', ()
 
 test('CR-2: サーバーの理由（DesignReason・requestDesignCopy）を利用者向けの文言にする（state の汎用文に落とさない）', () => {
   const generic = designCallableError({ code: 'failed-precondition', details: { reason: 'state' } }).message;
-  for (const reason of ['answers-missing', 'revision-limit', 'copy-exists', 'confirm-replace-required', 'design-req-incomplete', 'sitemap-version-mismatch', 'ai-disabled', 'job-running', 'archived', 'req-not-approved', 'ai-copy-stale']) {
+  for (const reason of ['answers-missing', 'revision-limit', 'copy-exists', 'confirm-replace-required', 'design-req-incomplete', 'sitemap-version-mismatch', 'ai-disabled', 'job-running', 'archived', 'req-not-approved', 'ai-copy-stale', 'version-changed']) {
     const m = designCallableError({ code: 'failed-precondition', details: { reason } }).message;
     assert.notEqual(m, generic, reason);
     assert.doesNotMatch(m, /[a-z]+-[a-z]+/, `${reason}: コードをそのまま出さない`);
+  }
+});
+
+test('CR-2b: ピンの resource-exhausted（pin-limit / pin-limit-key / rate）が AI の文言にならない（pinCallableError。designCallableError の resource-exhausted は AI のまま）', async () => {
+  const ai = designCallableError({ code: 'resource-exhausted' }).message;
+  assert.match(ai, /AI の利用回数/);
+  const { pinCallableError } = await import('../../src/live/designPins.ts');
+  for (const reason of ['pin-limit', 'pin-limit-key', 'rate']) {
+    const m = pinCallableError({ code: 'resource-exhausted', details: { reason } }).message;
+    assert.notEqual(m, ai, reason);
+    assert.doesNotMatch(m, /AI/, reason);
   }
 });
