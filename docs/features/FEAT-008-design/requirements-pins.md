@@ -3,7 +3,7 @@ doc_id: DOC-REQ-FEAT008-PINS
 doc_type: requirements-spec
 title: デザイン ピンメモ（第 2 段階）要件定義書
 features: [FEAT-008]
-version: 0.2.0
+version: 0.3.0
 status: draft
 owner: requirements-architect
 approver: null
@@ -29,7 +29,7 @@ superseded_by: null
 
 | # | ユーザー決定（12-11） |
 |---|---|
-| D-1 | スタッフ（管理者・担当の開発者）と、その案件のお客様がピンを置ける。協力会社の開発者は RA が決める（→ SA-1） |
+| D-1 | スタッフ（管理者・担当の開発者。**所属を問わない**）と、その案件のお客様がピンを置ける。担当に入った協力会社の開発者も同じ（ユーザー決定 12-11 → SA-1） |
 | D-2 | ピンは置いた端末（pc / tablet / phone の 3 つ。Q-P3=A）でだけ表示する |
 | D-3 | 見られる人は**誰でも、誰のピンでも**編集・削除できる |
 | D-4 | 「解決済み」フラグをどちらの側も切り替えられる（解決済み＝薄く表示・「未解決だけ」の絞り込み） |
@@ -52,7 +52,7 @@ superseded_by: null
 | /design-preview | URL の design・screen・device から版文書だけで描く。端末切替あり | [FACT:code src/live/portalDesign.ts:98-114] [FACT:code src/features/design/DesignPreviewView.tsx:78-89] |
 | お客様が読める版 | 依頼中・承認済みの今の版、または前回承認した版（draft 中） | [FACT:code src/live/design.ts:184-188] [FACT:code firestore.rules:559] |
 | 第 1 段階のメモ | `design/memo`（案ごと・スタッフだけ書く・お客様は依頼中・承認済みの間だけ get）。callable `saveDesignMemo`。記録 `designMemoEvents` は本文なし | [FACT:code functions/src/design/memo.ts:3-7] [FACT:code firestore.rules:550-553] |
-| 編集者の判定 | `assertDesignEditor` = admin（担当外も）か担当の開発者。**協力会社は不可**・archived 不可 | [FACT:code functions/src/design/common.ts:133-139] |
+| 編集者の判定 | `assertDesignEditor` = admin（担当外も）か担当の開発者（**affiliation を見ない＝担当の協力会社の開発者も可**）・archived 不可。旧コメント「協力会社は不可」は実装と食い違っていた（r2 でコメントを実装に合わせた） | [FACT:code functions/src/design/common.ts:132-142・functions/src/ai/authz.ts:54-59] |
 | お客様の判定 | `assertProjectClient` = role client かつ accounts.projectId == pid・archived 不可 | [FACT:code functions/src/design/common.ts:141-149] |
 | 書き込みの経路 | デザインの書き込みはすべて callable。クライアントから直接は誰も書けない | [FACT:code firestore.rules:543-561] [DOC-DSN-FEAT008 DSN-FEAT008-01] |
 | 汎用の回数制限 | design 系の callable に回数制限の仕組みは無い（AI の quota だけ） | [FACT:grep functions/src の resource-exhausted は ai/・cms/・present/・diagnosis/ のみ] |
@@ -127,7 +127,7 @@ superseded_by: null
 |---|---|---|---|---|---|
 | 管理者（担当外を含む） | ○ | ○ | ○ | ○ | ○ |
 | 担当の社内開発者 | ○ | ○ | ○ | ○ | ○ |
-| 担当の協力会社の開発者（SA-1） | ○ | ○ | × | × | × |
+| 担当の協力会社の開発者（SA-1。12-11 ユーザー決定） | ○ | ○ | ○ | ○ | ○ |
 | 担当外の開発者 | × | × | × | × | × |
 | その案件のお客様 | §5.2 | §5.2 | §5.2 | §5.2 | §5.2 |
 | 他案件のお客様・無効アカウント・未ログイン | × | × | × | × | × |
@@ -146,7 +146,7 @@ superseded_by: null
 - **依頼前（none / draft）にお客様は置けない**: 版が無く、お客様は版を見られない（§2）。安全側として確定。
 - お客様の読み取りは第 1 段階のメモと同じ「依頼中・承認済みの間だけ」に揃える（draft 中に前回承認の版は見えるが、ピンは出さない＝メモと同じ考え方）。
 - サーバーは TX 内で: 役割・アカウント有効・担当 / accounts.projectId・archived・要約の status・**ピンの revision == 要約の revision**（作成は入力の revision、編集・削除・解決は保存済みピンの revision）を確かめる。違えば `failed-precondition`（reason: `version-changed` / `state` / `archived`）。
-- 他人の pinId・他案件の projectId を指定した場合は「存在しない」と同じ応答（`not-found`）にし、存在の有無を区別させない。
+- 他案件・存在しない projectId は既存の design callable と同じ `permission-denied`（存在する案件と無い案件を区別させない）。自分の案件の projectId で送った他案件の pinId・存在しない・削除済みの pinId は `not-found`。**前の版のピン**への編集・解決・削除は `failed-precondition`（version-changed）（PLAN_DESIGN_PINS C-12・C-13）。
 
 ## 6. 状態遷移
 
@@ -252,7 +252,7 @@ superseded_by: null
 
 | # | 仮定 |
 |---|---|
-| SA-1 | 協力会社の開発者は**読むだけ**（第 1 段階のメモ・assertDesignEditor と同じ。広げるのは後からでも戻せる） |
+| SA-1 | ~~協力会社の開発者は読むだけ~~ → **ユーザー決定（12-11）: 担当に入った協力会社の開発者は今のデザインの権限をそのまま持つ＝ピンも全操作**（`assertDesignEditor` と同じ。受容リスク AR-4。第 1 段階のメモの画面だけ協力会社を隠す食い違いは TODO） |
 | SA-2 | 本文は 500 文字まで（場所への指摘なので短く。メモは 2000） |
 | SA-3 | 上限: 版 200 件・(案・ページ・端末) 50 件・1 人 30 回/分・案件 600 回/日 |
 | SA-4 | 新しい版へ未解決のピンを引き継がない（前の版の一覧で読む。D-5） |
@@ -273,7 +273,7 @@ superseded_by: null
 
 | AC ID | 条件 | 種別 |
 |---|---|---|
-| AC-PIN-01 | 依頼中の版で、admin・担当の社内開発者・その案件のお客様がピンを作成でき、再読み込み後も同じ案・ページ・端末・位置に出る | 正常 |
+| AC-PIN-01 | 依頼中の版で、admin・担当の開発者（所属を問わない）・その案件のお客様がピンを作成でき、再読み込み後も同じ案・ページ・端末・位置に出る | 正常 |
 | AC-PIN-02 | pc で置いたピンは phone（Q-P3 次第で tablet）表示に出ず、その逆も同じ。案・ページを変えると別のピンになる | 正常 |
 | AC-PIN-03 | 同じピンが、スタジオの大きいプレビュー・拡大 Dialog・/design-preview・ウィンドウ幅を変えた後で、同じ中身の点を指す（論理座標の差 ±2px 以内）。印の画面上の大きさは 24px 以上 | 正常/境界 |
 | AC-PIN-04 | スクロールした位置で置いたピンが、スクロール 0 から開き直しても同じ中身の点に出る | 境界 |
@@ -285,9 +285,9 @@ superseded_by: null
 | AC-PIN-10 | 取り下げ・再依頼の後、古いタブからの作成・編集・解決は version-changed で拒否される | 例外 |
 | AC-PIN-11 | 新しい版を依頼すると前の版のピンは「前の版のピン」に読むだけで出て、編集・削除・解決の操作が UI に無く、callable も拒否する | 状態（D-5） |
 | AC-PIN-12 | お客様は none / draft では置けない・読めない（Rules テスト・callable テスト）。承認済みでは作成・編集・削除・解決ができ、要約・版文書・承認の文書は変わらない（Q-P1=B） | 権限 |
-| AC-PIN-13 | 協力会社の開発者・担当外の開発者・他案件のお客様・無効アカウントは作成・編集・削除・解決が拒否される。担当外・他案件は読めない（Rules テスト） | 権限 |
+| AC-PIN-13 | 担当外の開発者・他案件のお客様・無効アカウントは作成・編集・削除・解決が拒否される（担当の協力会社の開発者は通る＝SA-1）。担当外・他案件は読めない（Rules テスト） | 権限 |
 | AC-PIN-14 | archived の案件では誰も書けない（failed-precondition archived） | 権限 |
-| AC-PIN-15 | 自分の案件の projectId で送った他案件の pinId・存在しない pinId・削除済み・前の版の pinId は同じ not-found（details なし）。他案件・存在しない projectId は既存の design callable と同じ permission-denied（存在の有無で応答が変わらない。PLAN_DESIGN_PINS §2 O-1） | セキュリティ |
+| AC-PIN-15 | 自分の案件の projectId で送った他案件の pinId・存在しない pinId・削除済みの pinId は同じ not-found（details なし）。前の版の pinId への編集・解決・削除は failed-precondition（version-changed）。他案件・存在しない projectId は既存の design callable と同じ permission-denied（存在の有無で応答が変わらない。PLAN_DESIGN_PINS §2 O-1） | セキュリティ |
 | AC-PIN-16 | side・作成者・pinNo・時刻を入力に入れると invalid-argument。クライアントから Firestore へ直接書くと拒否（Rules テスト） | セキュリティ（偽申告） |
 | AC-PIN-17 | offered に無い案・版に無い pageKey・範囲外の x / y・列挙外の device は invalid-argument | 異常 |
 | AC-PIN-18 | 本文 0 文字・501 文字・制御文字・双方向制御・ゼロ幅は invalid-argument。`<script>` 等は文字として表示される | 異常/セキュリティ |
@@ -327,3 +327,4 @@ superseded_by: null
 |---|---|---|---|---|---|
 | 2026-12-11 | 0.1.0 | 初版 | 第 2 段階（ピン）の要件 | | |
 | 2026-12-11 | 0.2.0 | D-2・§3.1・§5.2・§7・§9・E-11・AC-PIN-12/15/21・§12.1 | ユーザー回答 Q-P1=B・Q-P2=A・Q-P3=A・Q-P4=C の反映（OP-1）、O-1 の読み替え（lead-architect。PLAN_DESIGN_PINS） | | |
+| 2026-12-11 | 0.3.0 | D-1・§2 事実・§5.1・§5.2・SA-1・AC-PIN-01/13/15 | ユーザー決定 12-11（担当の協力会社の開発者は今の権限のまま＝ピンも全操作）、Plan Review r1 の M1（前の版のピン＝version-changed）・L（projectId＝permission-denied）（PLAN_DESIGN_PINS 0.2.0） | | |

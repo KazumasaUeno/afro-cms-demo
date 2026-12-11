@@ -3,13 +3,13 @@ doc_id: DOC-PLAN-FEAT008-PINS
 doc_type: implementation-plan
 title: デザイン ピンメモ（第 2 段階）実装計画
 features: [FEAT-008]
-version: 0.1.0
-status: draft（Plan Review 待ち）
+version: 0.2.0
+status: draft（Plan Review r2＝最終）
 owner: lead-architect
 approver: null
 created: 2026-12-11
 updated: 2026-12-11
-related: [DOC-REQ-FEAT008-PINS, DOC-UX-FEAT008-PINS, DOC-DSN-FEAT008-PINS-DATA, DOC-SEC-FEAT008-PINS]
+related: [DOC-REQ-FEAT008-PINS, DOC-UX-FEAT008-PINS, DOC-DSN-FEAT008-PINS-DATA, DOC-SEC-FEAT008-PINS, docs/design/IMPACT_DESIGN_PINS.md]
 ---
 # デザイン ピンメモ（第 2 段階）実装計画（XL）
 
@@ -29,6 +29,7 @@ related: [DOC-REQ-FEAT008-PINS, DOC-UX-FEAT008-PINS, DOC-DSN-FEAT008-PINS-DATA, 
 | UD-6 | 解決済みフラグ（両側。薄く表示＋未解決だけの絞り込み）（D-4） |
 | UD-7 | ピンは版ごと。前の版のピンは読むだけで一覧（D-5） |
 | UD-8 | 通知は件数表示だけ。メールなし（D-6） |
+| **UD-9** | **担当に入った協力会社の開発者は、今のデザインの権限をそのまま持つ（12-11）。U0 は取り下げ**。ピンのスタッフの書き込み＝admin か、所属を問わず担当の開発者（`assertDesignEditor` と同じ）。所属の確認を足さない。THREAT MUST-A1/A2・旧 C-9・旧 NC-1 を上書きする |
 
 ## 1. 文書間の食い違いの解決（[DECISION] lead-architect 12-11）
 
@@ -42,9 +43,11 @@ related: [DOC-REQ-FEAT008-PINS, DOC-UX-FEAT008-PINS, DOC-DSN-FEAT008-PINS-DATA, 
 | C-6 | DATA の削除件数は合計だけ。THREAT SHOULD-L4 は「お客様が削除 n 件」 | `designPinRevs.deletedBy: { afro: int, client: int }` を足し、`deletedCount` は合計として残す。スタッフの一覧にだけ「うちお客様が削除 n 件」を出す | 記録の閲覧画面が無いため（O-2）。キーは列挙値だけ |
 | C-7 | DATA pageKey の形「1〜100 字・BAD_CHARS なし」と THREAT MUST-I3 `^[a-z0-9][a-z0-9-]{0,63}$` | **`^(top|[a-z0-9][a-z0-9-]{0,63})$` ＋版文書の `variants[variant].ctx.pages[].key` に実在** | ページの key はサイトマップのノード ID [FACT: src/shared/ai/designRules.ts:121 `key: node.id`]、ID の形は `^[ab]-[a-z0-9-]{1,40}$` [FACT: src/shared/ai/sitemapRules.ts:91]。THREAT の正規表現に収まり、`top` と衝突しない。版の検査 `str()` は形を見ない [FACT: designVersion.ts:142-145] ので callable 側で正規表現を必ず当てる |
 | C-8 | MUST-I5「本文検査を共用・複製しない」に対し BAD_CHARS は memo.ts の非公開定数 [FACT: functions/src/design/memo.ts:27] | 正規表現を共有モジュール `src/shared/ai/designPins.ts` の `DESIGN_TEXT_BAD_CHARS` へ移し、**memo.ts は import に置き換えるだけ**（値は 1 文字も変えない。既存 design-memo テストで回帰確認） | 複製を作らない。memo の挙動は不変 |
-| C-9 | MUST-A1（担当の社内開発者だけ書ける）と既存 `assertDesignEditor` は affiliation を見ない [FACT: functions/src/ai/authz.ts:54-59。functions/src 本体に affiliation の参照なし（grep）] | ピンの callable は **`assertDesignEditor` の後に TX で読んだ accounts の `affiliation === 'internal'` を確かめる独自のガード**を pin.ts に持つ（admin は対象外。無い・その他は permission-denied＝fail-closed。Rules の `internalDev()` [firestore.rules:24] と同じ判定）。第 1 段階の修正は U0（ユーザー GO 待ち） | ピンを U0 に依存させない。U0 が入れば二重の確認になるだけ（害なし） |
+| C-9 | MUST-A1（担当の社内開発者だけ書ける）と既存 `assertDesignEditor` は affiliation を見ない [FACT: functions/src/ai/authz.ts:54-59] | **UD-9 で解消（r2）**: ピンのスタッフ側の認可は `assertDesignEditor` だけ（admin か担当の開発者。所属は見ない）。pin.ts に所属のガードを持たない。common.ts:132 のコメント「協力会社は不可」を実際の挙動（所属を問わず担当の開発者は可）に直す（r2 で別コミット済み） | ユーザー決定 UD-9。第 1 段階とピンで書ける人を揃える |
 | C-10 | OP-4/OP-6: 前の版の一覧に要るページ名を、お客様は前の版の文書を読めないことがある [FACT: firestore.rules の `dsgnVerVisible` は今の版と前回承認の版だけ] | ピン文書に **`pageLabel`（サーバーが版文書から写す。トップは空文字＝画面で「トップ」）** を持つ。案の名前は DesignId の固定表示（画面側）。削除件数は `designPinRevs`（お客様も読める）から | 版は不変なので写しは古くならない。お客様が一度見た版の名前なので新しい公開にならない |
 | C-11 | DATA の event 種別に「復元」が残る REQ 旧版 | 復元なし（UD-2）。kind は created / edited / resolved / unresolved / deleted の 5 つ | UD-2 |
+| C-12（r2・M1） | §4.2④（保存済みピンの revision ≠ 要約 → version-changed）と THREAT F-03・REQ AC-PIN-15（前の版の pinId → not-found）が食い違う | **前の版のピンへの edit / resolve / delete は `failed-precondition{reason:'version-changed'}`**。not-found は「自分の案件のパスに無い pinId」（他案件の pinId・存在しない・削除済み）だけ。F-03・AC-PIN-15 を揃えた | 認可を通った自分の案件の中の事実を返すだけで、他案件の存在は漏れない。画面は E-4 と同じ扱い（入力を残し再読み込み）で 1 通りになる |
+| C-13（r2・L） | REQ §5.2 の末尾「他案件の projectId → not-found」 | **他案件・存在しない projectId は permission-denied**（O-1 のとおり）。REQ を修正 | 既存 design callable と同じ |
 
 ## 2. 未決事項の処理
 
@@ -60,17 +63,19 @@ related: [DOC-REQ-FEAT008-PINS, DOC-UX-FEAT008-PINS, DOC-DSN-FEAT008-PINS-DATA, 
 | OP-3 | スタジオの件数の位置 | [SAFE] UX の解釈どおり「プレビューの見出しの下」。Mock Review で確認 |
 | OP-7 | /design-preview の版の切り替え | [FACT] `useLiveDesign` は案件文書を onSnapshot し、要約から読む版 rev を決め、`dsv:${pid}:${rev}` のキーで版文書を張り直す [src/live/repositories.tsx:921-929]。`clientDesignView` は表示中の版を要約から決める [src/live/design.ts:184-195]。→ **開いているタブは新しい版へ自動で切り替わる**（お客様は draft 中は前回承認の版＝`adjusting`、承認歴が無ければ notFound）。対処: ピンの binding は `(revision, status)` をキーに張り直し、書きかけ（仮のピン・入力中）がある状態で revision か status が変わったら**サーバーへ送る前に** UX §5.5 の version-changed の表示（入力を残す・［内容をコピー］）を出す。`adjusting`（お客様の draft 中）ではピンの道具を出さない（UX §2） |
 | O-4 | 張り続けた購読が draft で切れるか | [SAFE] OP-7 の張り直しで足りる（DATA O-4） |
-| O-5 | 案件の手動削除手順 | U6 で RUNBOOK §17 に 4 コレクションを追記 |
+| O-5 | 案件の手動削除手順 | **RUNBOOK_FIREBASE.md に §17 は無い（§12 で終わる。impact j）**。U6 で新しい **§13「デザインのピン」**（4 コレクション・手動削除・O-2 の 1 行・Rollback）を足し、:83 の戻し方の関数の数を直す（下記 U6） |
 | O-6/AR-3 | privacy-review への追記 | **NEED CONFIRMATION**（§10。LEGAL REVIEW REQUIRED。結論は出さない） |
-| AR-2 | App Check 無効のまま新しい経路 | [DECISION] lead-architect が既存の受容の拡大として受け入れ、MUST-R1/R2 を必須にする。SECURITY.md の受容リスクに AR-1・AR-2 を追記（U6） |
+| AR-2 | App Check 無効のまま新しい経路 | [DECISION] lead-architect が既存の受容の拡大として受け入れ、MUST-R1/R2 を必須にする。SECURITY.md の受容リスクに AR-1・AR-2・AR-4 を追記（U6） |
+| AR-4（r2） | 担当の協力会社の開発者がピンの全操作（作成・編集・解決・削除。他人のピンも）をできる | ユーザー決定 UD-9 による受容。記録（MUST-L1）の byRole で分かる。SECURITY.md へ（U6） |
 | SA-1〜12 | REQ の安全な仮定 | そのまま採用（上限値は [TARGET]） |
 
 ## 3. 変更しない部分（Do Not Change）
 
 - 第 1 段階のメモ: `design/memo` の文書・`saveDesignMemo` の入出力と認可・Rules の `match /design/{sid}`・`DesignMemoPanel`・`DesignMemosForCustomer`。memo.ts は C-8 の import の置き換え 1 か所だけ
 - 版文書 `designVersions/*`・要約 `projects/{pid}.design`・承認の文書（ピンの callable は読むだけ。MUST-A6）
-- `submitDesign`・`transitionDesign`・`saveDesignAnswers` と `assertDesignEditor`／`assertCanEdit`（U0 を除く）
-- `DeviceFrameView` の `overlay` を渡さないときの出力（サムネイル・PDF・プレゼン・LiveFrame・demo の既存表示は 1 文字も変えない）
+- `submitDesign`・`transitionDesign`・`saveDesignAnswers` と `assertDesignEditor`／`assertCanEdit` の挙動（U0 は取り下げ。common.ts は r2 のコメント 1 行と U1 の `DesignReason` 4 値だけ）
+- メモの画面の協力会社の非表示（`LiveDesignStudioPage.tsx:288-289` の memo `canEdit`）。ピンの画面と食い違うが範囲外（`docs/TODO.md` に記録済み）
+- `DeviceFrameView` の `overlay` を渡さないときの出力（サムネイル・PDF・プレゼン・LiveFrame・demo の既存表示は 1 文字も変えない）。`const [avail, setAvail] = useState(0)` の行（designDemoSame・livePortalDesign の目印）を変えない
 - `designPayload`・PDF・プレゼン・LiveFrame の入力（ピンのコレクションを読まない。MUST-P2）
 - `STATE_VERSION`（src/store/seed.ts:11）。pins の無い保存データは 0 件として読む
 - 既存の Rules の match・既存の Index・`setGlobalOptions`（functions/src/index.ts:62。maxInstances 2・256MiB・30 秒）・ENFORCE_APP_CHECK
@@ -117,101 +122,133 @@ related: [DOC-REQ-FEAT008-PINS, DOC-UX-FEAT008-PINS, DOC-DSN-FEAT008-PINS-DATA, 
 | resolve | `op, projectId, pinId, resolved(boolean。目標値)` | `{resolved, changed}` |
 | delete | `op, projectId, pinId` | `{deleted: true}` |
 
-処理順（すべて 1 TX。MUST-A5 の順）: ① 認証 → 入力の形（DB を読まない）② TX で project・account を読む → 認可（client → `assertProjectClient`／それ以外 → `assertDesignEditor` ＋ C-9 の affiliation ガード。side は通った方で決める）③ archived → `failed-precondition{archived}` ④ status ∉ {requested, approved} → `{state}`、対象 revision（create は入力、他は保存済みピン）≠ 要約の revision → `{version-changed}` ⑤ op ごと（DATA §5.2。create は版を読み offered・pageKey を照合し screen・pageLabel を決める → 回数 → 上限 200 / byKey 50 / createdTotal 1,000）⑥ ログ `design.pin` は `{op, status, projectId, uid, pinId, revision, side, errorCode, durationMs}` だけ。
+処理順（すべて 1 TX。MUST-A5 の順）: ① 認証 → 入力の形（DB を読まない）② TX で project・account を読む → 認可（client → `assertProjectClient`／それ以外 → **`assertDesignEditor` だけ**＝admin か所属を問わず担当の開発者（UD-9。所属のガードを足さない）。side は通った方で決める。他案件・存在しない projectId は permission-denied）③ archived → `failed-precondition{archived}` ④ status ∉ {requested, approved} → `{state}`、対象 revision ≠ 要約の revision → `{version-changed}`（create は入力の revision。edit / resolve / delete は**保存済みピンの revision。前の版のピンはここで version-changed**＝C-12。pin が自分の案件のパスに無ければ not-found）⑤ op ごと（DATA §5.2。create は版を読み offered・pageKey を照合し screen・pageLabel を決める → 回数 → 上限 200 / byKey 50 / createdTotal 1,000）⑥ ログ `design.pin` は `{op, status, projectId, uid, pinId, revision, side, errorCode, durationMs}` だけ。
 
-エラー: DATA §5.3 のとおり（`DesignReason` に `version-changed`・`pin-limit`・`pin-limit-key`・`rate` を足す）。details はフィールド名と code だけ。
+エラー: DATA §5.3 のとおり（`DesignReason` に `version-changed`・`pin-limit`・`pin-limit-key`・`rate` を足す）。details はフィールド名と code だけ。TX の再試行で尽きた競合は Admin SDK の最終エラーをそのまま internal にせず、**`aborted{reason:'conflict'}` に揃える**（M2 のテストで「明示的なエラー」を確かめるため。DATA §5.3 の aborted と同じ形）。
 
-### 4.3 Rules（THREAT MUST-D1〜D3・C-2）
+配線（impact k）: `designPin` は **`makeDesignFunctions`（functions/src/design/index.ts:14）の返り値に足し**、functions/src/index.ts:260 の分割代入に `designPin` を足す。直接 `onCall` を index.ts に書かない（region-all.test がリージョンを確かめる経路に乗せる）。
+
+### 4.3 Rules（THREAT MUST-D1〜D3・C-2。impact i: **match は 2 ブロック**。Firestore Rules はカンマで 2 パスを 1 つの match に書けない）
 
 ```
-match /designPins/{pinId}, /designPinRevs/{rid}:
-  allow get, list: if isAdmin() || assigned(pid)
-     || (clientOf(pid) && proj(pid).design.get('status','') in ['requested','approved']
-         && resource.data.revision <= proj(pid).design.get('revision', 0));
+match /projects/{pid}/designPins/{pinId} {
+  allow get, list: if pinReadable(pid);
   allow create, update, delete: if false;
-designPinEvents・designPinRate: match を書かない
+}
+match /projects/{pid}/designPinRevs/{rid} {
+  allow get, list: if pinReadable(pid);
+  allow create, update, delete: if false;
+}
+function pinReadable(pid) {
+  return isAdmin() || assigned(pid)
+    || (clientOf(pid) && proj(pid).design.get('status','') in ['requested','approved']
+        && resource.data.revision <= proj(pid).design.get('revision', 0));
+}
+// designPinEvents・designPinRate: match を書かない（クライアント全拒否）
 ```
-クエリの形（画面が守る）: お客様は `where('revision','==',N)` か `where('revision','<=',N)`。協力会社の担当は `assigned()` で読める（書けない＝SA-1）。
+（実際の置き場所・関数名は firestore.rules の既存の `match /projects/{pid}` の入れ子と既存の関数に合わせる。条件の意味は変えない。）
+クエリの形（画面が守る）: お客様は `where('revision','==',N)` か `where('revision','<=',N)`。**orderBy を付けない**（並びはクライアントで pinNo 昇順。等号＋orderBy の複合 Index を作らない。impact h）。担当の開発者（所属を問わず）は `assigned()` で読める。
 
-### 4.4 画面の契約（UX §13）
+**R-1 の代替（r2）**: R-03 で `resource.data.revision <=` 付きの list が拒否された場合は、**パスで版を表す形へ移す**: ピンを `projects/{pid}/designPinRevs/r{N}/pins/{pinId}` に置き、Rules は `rid.matches('^r[0-9]{1,4}$') && int(rid.split('r')[1]) <= proj(pid).design.get('revision',0)` で判定する（パスの変数は list でも証明できる）。status だけに緩める案（DATA §4）は採らない。切り替えは §5 の G-R1 で決め、U2・U5 の着手前に U1 が契約（§4.1 のパス・§4.3）を差し替える。
 
-`src/features/design/pins/types.ts` の `DesignPinBinding`: `pins / previous(lazy) / revStats{deletedCount, deletedBy} / revision / canWrite / side / readOnlyReason? / loading / error / onCreate / onEdit / onResolve / onDelete / onLoadPrevious`。demo は DemoStore、live は購読＋callable が同じ型を作る。`DeviceFrameView` に `overlay?: (frame: {scale, width, height, box: HTMLElement}) => ReactNode`。
+### 4.4 画面の契約（UX §13。U1 で凍結）
+
+- `src/features/design/pins/types.ts` の `DesignPinBinding`: `pins / previous(lazy) / revStats{deletedCount, deletedBy} / revision / status / canWrite / side / readOnlyReason? / loading / error / onCreate / onEdit / onResolve / onDelete / onLoadPrevious`。demo は DemoStore、live は購読＋callable が同じ型を作る。
+- `DeviceFrameOverlay = (frame: {scale, width, height, box: HTMLElement}) => ReactNode` を types.ts に置き、**`DeviceFrameView` の Props・`DeviceFrame.tsx` の Props（impact b。DesignStudioPage.tsx:80 が `{...p}` で渡す）・`StudioFrameProps`（DesignStudioView.tsx:31）の 3 か所に `overlay?: DeviceFrameOverlay`** を足す。StudioFrameProps は U1 で凍結し、以後 U3〜U5 は変えない（impact e）。
+- types.ts は型だけ（import は `react` の型と `@/types` だけ）。`pins/` のどのファイルも `@/store`・`useDemo*`・`designVariants`・`@/data/designs` を import しない（designViewSplit・designPreviewProps の純粋性テスト。impact f）。demo の値は入れ物（DesignStudioPage 等）が binding にして props で渡す。
+- 購読の張り直しのキー（live）: **`${pid}:${status}:${revision}`**（impact h。status が変わっても張り直す）。ピンの React key は `${pinId}`、一覧の並びはクライアントで pinNo 昇順。
+- 描画（impact g）: overlay は **DeviceFrameView:88-100 の拡大縮小する箱（`transform: scale` の Box）の中**、Preview の兄弟として `position:absolute; inset:0` で描く（中身と一緒にスクロールする。印は `scale(1/s)`）。**Preview は `React.memo`** にして、ピンの状態の変化で見本を描き直さない。入力中の文字・吹き出しの開閉は **PinLayer の state**（binding・親へ毎打鍵で上げない）。**`thumbnail` のときは overlay を受け取っても描かない**（サムネイル・PDF・プレゼン・LiveFrame には渡さない）。`bare` は **/design-preview（DesignPreviewView.tsx:82。UD-3 でお客様が置く場所）とスタジオの拡大 Dialog（DesignStudioView.tsx:357。UX §2 で ○）にだけ渡す**。impact g の「bare には出さない」は UD-3・UX §2 と衝突するため採らず、「overlay を渡すのはこの 3 か所（スタジオの大きいプレビュー・拡大 Dialog・/design-preview）だけ」に読み替えた [DECISION lead-architect r2]。fill（bare かつ pc、最大 1.5 倍）の座標は designPinModel の s=1.5 で確かめる。
+- LightThemeOnly（DeviceFrameView.tsx:77）: overlay の中の印・吹き出しは常にライト。MUI の Popover/Dialog は body へ portal されて**ダーク時はダーク**になる → 吹き出しは枠の中に描く（portal しない）か、`PinDeleteDialog` だけ portal してダーク時の配色を Visual Gate で確かめる。**Visual Gate の確認項目に「ダークテーマで枠内の印（ライト）と枠外のダイアログ（ダーク）が並ぶ見え方」を入れる**。
+
+### 4.5 demo の版（impact l）
+
+- demo の `DesignState` に版は無い [FACT: src/types/index.ts:277-293 に revision なし]。**demo のピンの revision は常に 1**（定数 `DEMO_PIN_REVISION = 1`。src/shared/ai/designPins.ts）。demo で version-changed は起きない。前の版の一覧は demo では空。
+- 置ける状態（demo）: スタジオはスタッフ（canWrite true）、/design-preview とポータルの caption はお客様側（side client）。demo に status の区別が無い画面では「依頼中」と同じ扱い。
+- 保存: `design.pins?: Record<pinId, Pin>`・`design.pinRevs?: Record<'r1', Rev>`。STATE_VERSION は上げない。**localStorage の大きさ**: 上限どおり（版 200 件・本文 500 字）で 1 案件の最悪 ≈ 200 ×（本文 1.5KB（UTF-16 の JSON）＋項目 0.3KB）≈ **360KB** [INFERENCE: 計算]。demo の案件数は seed の数件で、ブラウザの上限 5MB 前後に対して余裕はあるが無限ではない → demo の上限は **案件あたり 50 件**（`DEMO_PIN_LIMIT`。最悪 ≈ 90KB）に絞り、超えたら live と同じ pin-limit の文言を出す。保存失敗は既存の `saveFailed`（DemoStore.tsx:273）の表示に任せる。
 
 ## 5. 実装単位（Write Scope は単位間で重ならない）
 
-依存: **U1 → (U2 ‖ U3 ‖ UT) → (U4 ‖ U5) → U6**。U0 は独立（ユーザー GO 後、別コミット・別デプロイ）。
+依存: **U1 → UT-R（G-R1）→ (U2 ‖ U3 ‖ UT) → (U4 ‖ U5) → 統合 → U6**。U0 は**取り下げ**（UD-9）。
 
-| 単位 | 担当 | Write Scope（このファイルだけ） | 内容 | 完了条件 |
+- **G-R1（ゲート）**: U1 の直後に UT が `tests/rules/design-pins.test.mjs` の R-03 だけを先に書いて回す。緑なら §4.1 のパスで進む。赤なら U1 が §4.3 の R-1 の代替へ契約を差し替えてから U2〜U5 を始める（security-engineer へ差分だけ再確認）。
+- 共通部品（DeviceFrameView・DeviceFrame・PortalApprovalParts・designMemo.ts）の変更は U3 の中で**別コミット**にする（効く範囲が全画面のため）。
+- 各単位の「テスト」は担当がそのまま実行するコマンド。functions のテストは **`npm run test:functions`（= `node scripts/test-functions.mjs`。`emulators:exec`・エミュレータ専用の環境だけ）以外で走らせない**。実プロジェクトや gcloud の既定のプロジェクトへ向けて node --test を直接実行しない。単体は `npm run test:unit` が全件、1 ファイルは `node --experimental-strip-types --no-warnings --import ./tests/unit/register.mjs --test tests/unit/<file>.test.mjs`（以下 `UNIT <file>` と書く）。
+
+| 単位 | 担当 | Write Scope（このファイルだけ） | 内容 | テスト（そのまま実行） |
 |---|---|---|---|---|
-| **U0（GO 待ち）** | backend-engineer | `functions/src/design/common.ts`（`assertDesignEditor` だけ）、`tests/functions/design-partner.test.mjs`（新） | 第 1 段階の協力会社の穴（THREAT F-3・MUST-A2）: `assertDesignEditor` で developer は accounts の `affiliation === 'internal'` のときだけ通す（admin は今のまま）。影響: saveDesignAnswers・saveDesignMemo・submitDesign・transitionDesign（proxy は admin なので不変） | affiliation partner・無しの担当開発者が 4 callable で permission-denied、internal・admin は今どおり（既存 design-*.test 緑） |
-| **U1 契約** | lead-architect（自分で。転記作業） | `src/shared/ai/designPins.ts`（新）、`functions/src/ai/shared/designPins.ts`（`npm run ai:gen` の生成物）、`functions/src/design/common.ts`（`DesignReason` の型に 4 値を足すだけ）、`src/features/design/pins/types.ts`（新）、`firestore.rules`（§4.3）、`firestore.indexes.json`（fieldOverrides: `designPins.text`・`designPinRevs.byKey` を索引から外す） | 定数（端末・幅・上限・正規表現）、入出力の型、`checkPinText`・`DESIGN_TEXT_BAD_CHARS`、`pinKeyOf`、読み取った文書の型ガード `pinDocOf`（MUST-X2）、Binding の型 | `npm run ai:check` 緑・型チェック緑。U0 と common.ts が重なるので **U1 を先に入れ、U0 はその後**（行は別） |
-| **U2 callable** | backend-engineer | `functions/src/design/pin.ts`（新）、`functions/src/design/index.ts`（配線）、`functions/src/index.ts`（:260 の export に `designPin`）、`functions/src/design/memo.ts`（C-8 の import 置き換えだけ） | §4.2。affiliation ガード（C-9）、冪等、回数制限、上限、記録、ログ | UT の functions テスト緑・既存 design-*.test 緑 |
-| **U3 画面部品** | frontend-engineer A | `src/features/design/pins/`（types.ts 以外: pinModel.ts・pinText.ts・PinLayer・PinMarker・PinPopover・PinDeleteDialog・PinPanel・PinButtons）、`DeviceFrameView.tsx`（overlay）、`DesignControls.tsx`（`right?`）、`DesignStudioView.tsx`、`DesignPreviewView.tsx`、`src/features/portal/PortalApprovalParts.tsx`（`pinSummary?` → caption の 1 文） | UX §3〜§12。印は `scale(1/s)`、論理座標（REQ-ANC-2）、ANC-4/5、キーボード配置、5 状態、文言は pinText.ts | U-01/U-02/U-04・pinModel の単体緑。overlay なしの出力が不変（designDemoSame・既存スナップショット緑） |
-| **UT テスト先行** | qa-engineer | `tests/rules/design-pins.test.mjs`、`tests/functions/design-pins.test.mjs`・`design-pins-abuse.test.mjs`・`design-pins-fixture.mjs`（新。既存 design-fixture.mjs は import するだけで変えない）、`tests/unit/designPinsContract.test.mjs`・`designPinModel.test.mjs`・`designPinsUi.test.mjs`・`liveDesignPins.test.mjs` | §6 の一覧。U1 の契約に対して先に書き、U2〜U5 で緑にする | 失敗するテストが先にある（0 件緑を禁止） |
-| **U4 demo の配線** | frontend-engineer B | `src/types/index.ts`（`design.pins?`・`design.pinRevs?`。:284 付近）、`functions/src/ai/shared/types.ts`（ai:gen の生成物）、`src/store/reducer.ts`（pin の 4 action。冪等・editSeq・上限を DemoStore でも同じ純関数で）、`src/features/design/DesignStudioPage.tsx`、`DesignPreviewPage.tsx`、`src/features/portal/PortalApprovalsPage.tsx` | demo の Binding。STATE_VERSION は上げない | AC-PIN-25・designDemoSame 緑 |
-| **U5 live の配線** | frontend-engineer A（U3 の後） | `src/live/designPins.ts`（新。純関数: 文書の読み、binding のモデル、新着の数え方、OP-7 の張り直し判定）、`src/live/repositories.tsx`（`useLiveDesignPins`・`useLiveDesignPinRevs`・`useDesignPinActions`）、`src/live/pages/LiveDesignStudioPage.tsx`、`LiveDesignPreviewPage.tsx`、`PortalApprovalPage.tsx` | 購読（今の版は onSnapshot 2 本、前の版は開いたときだけ getDocs。DATA §3.1）、`previewProjectToRead` の pid だけ購読（MUST-V1）、permission-denied はピン区画を出さない（デザインは消さない）、OP-7 | U-03・liveDesignPins 緑 |
-| **U6 文書・運用** | lead-architect | `docs/CHANGELOG.md`、`docs/SECURITY.md`（AR-1・AR-2）、`docs/operations/RUNBOOK_FIREBASE.md`（§17 に 4 コレクション・O-2 の 1 行）、DB/API/権限の設計書（doc-index で該当節）、`DEVELOPMENT_PROGRESS.md`・`RELEASE_NOTES.md` | 文書の追従 | Docs 更新済み |
+| **U1 契約** | lead-architect（転記作業） | `src/shared/ai/designPins.ts`（新）、`functions/src/ai/shared/designPins.ts`（`npm run ai:gen` の生成物）、`functions/src/design/common.ts`（`DesignReason` に 4 値を足すだけ）、`src/features/design/pins/types.ts`（新）、`src/features/design/DesignStudioView.tsx`（**`StudioFrameProps` の interface（:31-39）だけ**。`overlay?` を足して凍結）、`firestore.rules`（§4.3）、`firestore.indexes.json`（fieldOverrides: `designPins.text`・`designPinRevs.byKey` を索引から外す） | 定数（端末・幅・上限・`DEMO_PIN_REVISION`・`DEMO_PIN_LIMIT`・正規表現）、入出力の型、`checkPinText`・`DESIGN_TEXT_BAD_CHARS`、`pinKeyOf`、型ガード `pinDocOf`（MUST-X2）、Binding・`DeviceFrameOverlay` の型 | `npm run ai:gen` → `npm run ai:check` → `npm run typecheck` → `npm run build:functions` → `npm run test:rules -- tests/rules/design.test.mjs`（既存 Rules の回帰） |
+| **UT テスト先行** | qa-engineer | `tests/rules/design-pins.test.mjs`、`tests/functions/design-pins.test.mjs`・`design-pins-abuse.test.mjs`・`design-pins-fixture.mjs`（新。既存 design-fixture.mjs は import だけ）、`tests/unit/designPinsContract.test.mjs`・`designPinModel.test.mjs`・`designPinsUi.test.mjs`・`liveDesignPins.test.mjs`（新）、`tests/unit/liveDesign.test.mjs`（**CR-2 の理由の一覧に `version-changed` を足す 1 行と、ピンの resource-exhausted の文言のテストの追加だけ**） | §6。G-R1 では R-03 を最初に書く。U1 の契約に対して先に書き、U2〜U5 で緑にする | 書いた直後に赤であることを確かめる（0 件緑の禁止）: `npm run test:rules -- tests/rules/design-pins.test.mjs`、`npm run test:functions -- tests/functions/design-pins.test.mjs tests/functions/design-pins-abuse.test.mjs`、`UNIT designPinsContract`・`designPinModel`・`designPinsUi`・`liveDesignPins` |
+| **U2 callable** | backend-engineer | `functions/src/design/pin.ts`（新）、`functions/src/design/index.ts`（`makeDesignFunctions` に `designPin`）、`functions/src/index.ts`（:260 の分割代入に `designPin`）、`functions/src/design/memo.ts`（C-8 の import 置き換えだけ） | §4.2。所属のガードは**持たない**（UD-9）。冪等・回数・上限・記録・ログ・C-12・競合を aborted に揃える | `npm run build:functions` → `npm run test:functions -- tests/functions/design-pins.test.mjs tests/functions/design-pins-abuse.test.mjs` → 回帰 `npm run test:functions -- tests/functions/design-memo.test.mjs tests/functions/design-save.test.mjs tests/functions/design-submit.test.mjs tests/functions/design-transition.test.mjs tests/functions/region-all.test.mjs tests/functions/region.test.mjs tests/functions/quality-na.test.mjs tests/functions/stg58-build-transition.test.mjs tests/functions/stg58-cms-emu.test.mjs tests/functions/stg58-improve-diagnosis.test.mjs tests/functions/stg58-quality-flow.test.mjs` |
+| **U3 画面部品** | frontend-engineer A | `src/features/design/pins/`（types.ts 以外: pinModel.ts・pinText.ts・PinLayer・PinMarker・PinPopover・PinDeleteDialog・PinPanel・PinButtons）、`src/features/design/DeviceFrameView.tsx`（overlay・Preview の memo）、`src/features/design/DeviceFrame.tsx`（Props に `overlay?` を足し View へ渡すだけ。impact b）、`DesignControls.tsx`（`right?`）、`DesignStudioView.tsx`（StudioFrameProps 以外）、`DesignPreviewView.tsx`、`src/features/portal/PortalApprovalParts.tsx`（`pinSummary?` → caption の 1 文）、`src/features/design/designMemo.ts`（:18 の `MEMO_FORBIDDEN_CHARS` を `DESIGN_TEXT_BAD_CHARS` の再 export にする。値は不変。impact d） | UX §3〜§12・§4.4 の描画の決まり。文言は pinText.ts（pin-limit / pin-limit-key / rate / version-changed / not-found の画面文言もここ） | `npm run typecheck` → `UNIT designPinModel`・`designPinsUi`・`designViewSplit`・`designPreviewProps`・`designMemo`・`designXss`・`livePortalDesign`・`designDemoSame`（**pins を渡さない既存の BASELINE は 1 つも変わらないこと**） |
+| **U4 demo の配線** | frontend-engineer B | `src/types/index.ts`（`design.pins?`・`design.pinRevs?`。:277-293）、`functions/src/ai/shared/types.ts`（ai:gen の生成物）、`src/store/designPins.ts`（新。reducer 用の純関数: 冪等・editSeq・上限・`DEMO_PIN_LIMIT`）、`src/store/reducer.ts`（pin の 4 action）、`src/features/design/DesignStudioPage.tsx`、`DesignPreviewPage.tsx`、`src/features/portal/PortalApprovalsPage.tsx`、**`tests/unit/designDemoSame.test.mjs`（持ち主。impact a）** | demo の Binding（§4.5）。STATE_VERSION は上げない。designDemoSame は **既存の `BASELINE` を変えない**（pins を渡さない描画の出力が同じであることを残す）うえで、pins ありの場合を **`BASELINE_PINS` として足す**。値は `UPDATE_DEMO_SNAPSHOT=1` で出し、コミットに理由（「ピンの道具と caption の 1 文の追加」）と `DUMP_DIR` の前後差分が pin の要素だけであることを書く | `npm run ai:gen` → `npm run ai:check` → `npm run typecheck` → `UNIT designDemoSame`・`designViewSplit`・`designPreviewProps`・`designMemo` → `npm run test:unit` |
+| **U5 live の配線** | frontend-engineer A（U3 の後） | `src/live/designPins.ts`（新。文書の読み、binding のモデル、新着、張り直しのキー `${pid}:${status}:${revision}`、**`pinCallableError`**）、`src/live/design.ts`（**`PRECONDITION_TEXT` に `version-changed` の 1 行だけ**。impact c）、`src/live/repositories.tsx`（`useLiveDesignPins`・`useLiveDesignPinRevs`・`useDesignPinActions`）、`src/live/pages/LiveDesignStudioPage.tsx`（ピンの binding。**:288-289 のメモの canEdit は変えない**）、`LiveDesignPreviewPage.tsx`、`PortalApprovalPage.tsx` | 購読（今の版は onSnapshot 2 本・orderBy なし、前の版は開いたときだけ getDocs）、`previewProjectToRead` の pid だけ（MUST-V1）、permission-denied はピン区画を出さない、OP-7。**ピンの canWrite は「admin か担当の開発者（所属を問わない）か requested/approved のお客様」**（サーバーと同じ。UD-9）。`pinCallableError` は resource-exhausted（pin-limit / pin-limit-key / rate）と not-found をピンの文言にし、それ以外は `designCallableError` に渡す（`designCallableError` の resource-exhausted＝AI の文言は変えない） | `npm run typecheck` → `UNIT liveDesignPins`・`liveDesign`（CR-2）・`livePortalDesign`・`liveDesignUi`・`liveDesignHistory` → `npm run build:live` |
+| **統合** | lead-architect | （書かない。衝突の解消だけ） | U1〜U5 を取り込む | `npm run ai:check`（U1・U4 の両方が生成物を作るため**取り込み後に必ず再実行**。impact e）→ `npm run typecheck` → `npm run test:unit` → `npm run test:rules` → `npm run test:functions` → `npm run build:live` → 体制の `node C:/Users/afro/Documents/GitHub/AIDevelopmentTeam/scripts/ai-verify.mjs`（件数・skip を記録） |
+| **U6 文書・運用** | lead-architect | `docs/CHANGELOG.md`、`docs/SECURITY.md`（AR-1・AR-2・AR-4）、`docs/operations/RUNBOOK_FIREBASE.md`（**新しい §13**「デザインのピン」: 4 コレクション・手動削除・O-2 の 1 行・Rollback。**:83 の「Functions の 5 関数を削除」に designPin を含めるか別の段として書き分ける**。impact j）、DB/API/権限の設計書（doc-index で該当節）、`DEVELOPMENT_PROGRESS.md`・`RELEASE_NOTES.md` | 文書の追従 | なし（文書のみ）。統合の検証の後に行う |
 
-- U3 と U5 は同じ担当にして `DesignStudioView`／`LiveDesignStudioPage` の境目の食い違いを減らす。U4 は U3 の部品を import するだけ（部品のファイルは触らない）。
-- 共通部品（DeviceFrameView・PortalApprovalParts）の変更は**別コミット**にする（効く範囲が全画面のため）。
+- U3 と U5 は同じ担当（境目の食い違いを減らす）。U4 は U3 の部品を import するだけ（部品のファイルは触らない）。
+- 同じファイルを 2 単位が持つのは **DesignStudioView.tsx（U1 は StudioFrameProps だけ・U3 はそれ以外。U1 が先に終わる）** と **common.ts（r2 のコメント 1 行は済み・U1 は DesignReason）** だけで、どちらも時間で分かれている。
+- 生成物 `functions/src/ai/shared/*` は U1（designPins.ts）と U4（types.ts）が別ファイルを作る。どちらかが `ai:gen` を回すと全ファイルを書き直すが、元が同じなら差分は出ない。統合で `ai:check` を再実行する。
 
 ## 6. テスト（THREAT §5 と AC の対応。UT が書く）
 
 | 層 | ファイル | 中身 |
 |---|---|---|
-| Rules | design-pins.test.mjs | R-01〜R-06（R-03 は `revision ==`・`<=` の list が通り、条件なしの list と未来の revision が拒否されること。C-2）。AC-PIN-12/13/16 の Rules 部分 |
-| Functions | design-pins.test.mjs | F-01〜F-07・F-10〜F-16、AC-PIN-01/05/07/08/09/10/11/15/17/18/20/21/23。F-02 は **affiliation partner・無し**の担当開発者（架空の role ではない）。F-07 は approved でお客様が全 op でき、要約・版・承認の文書が不変 |
-| Functions | design-pins-abuse.test.mjs | F-08・F-09（版 201・byKey 51・累計 1,001・1 人 31 回/分・作成→削除の繰り返し・案件 601 回/日）、AC-PIN-14/19 |
-| Functions（回帰） | 既存 design-memo/save/submit/transition | AC-PIN-24（そのまま緑） |
-| Unit | designPinsContract | 端末幅が `previews/shared.tsx:5-7` と一致、`DESIGN_TEXT_BAD_CHARS` が memo の旧値と一致、正規表現、`pinKeyOf` が列挙値と数字だけ |
-| Unit | designPinModel | 画面⇄論理座標（s 0.3/1/1.5・スクロール）、AC-PIN-03/04 の ±2px、重なりのずらし、ANC-4 の寄せ、新着（相手側だけ・最後に開いた時刻以降）、件数の内訳 |
-| Unit（renderToStaticMarkup） | designPinsUi | U-01（`<img onerror>`・`javascript:`・Markdown が文字のまま）、U-02（型ガード外の文書を描かない）、U-04（協力会社・担当外・archived・お客様の adjusting で「置く」が出ない）、overlay なしの DeviceFrameView 出力が不変、caption の 1 文（OP-2） |
-| Unit | liveDesignPins | U-03（他案件 ID で購読しない・notFound）、OP-7 の張り直し判定、AC-PIN-22/26 のモデル部分 |
-| Focused E2E（手動・ブラウザ） | — | AC-PIN-02/03/06/26/27 の実画面（pc/tablet/phone・2 タブで反映・キーボードだけ）。3 幅×2 テーマのスクショは Visual Gate。Full E2E は Release Gate（DEFERRED_TO_RELEASE_GATE） |
+| Rules | design-pins.test.mjs | R-01〜R-06（**R-03 を最初に書く＝G-R1**。`revision ==`・`<=` の list が通り、条件なしの list と未来の revision が拒否されること）。R-04 は「担当の開発者は**所属を問わず**読める」。AC-PIN-12/13/16 の Rules 部分 |
+| Functions | design-pins.test.mjs | F-01・F-02（**r2: 担当外の開発者・他案件のお客様・無効アカウントが permission-denied。担当の協力会社の開発者は全 op が通る（UD-9・AR-4）**）・F-03（**r2: 他案件の pinId・存在しない・削除済みは同じ not-found。前の版のピンへの edit/resolve/delete は `failed-precondition{reason:'version-changed'}`**＝C-12）・F-04〜F-07・F-10〜F-16、AC-PIN-01/05/07/08/09/10/11/15/17/18/20/21/23。F-07 は approved でお客様が全 op でき、要約・版・承認の文書が不変。**他案件・存在しない projectId は permission-denied**（C-13） |
+| Functions | design-pins-abuse.test.mjs | F-08・F-09（版 201・byKey 51・累計 1,001・1 人 31 回/分・作成→削除の繰り返し・案件 601 回/日）、AC-PIN-14/19。**F-17（r2・M2）同時の押し寄せ**: スタッフ 1 人とお客様 1 人が同じ版へ約 20 の操作（create 中心＋同じピンへの edit・resolve・delete を混ぜる）を `Promise.allSettled` で同時に送る。確かめること: ① 終わった後の `designPinRevs/r{N}` の `activeCount` が実在のピン文書の数と一致 ② `byKey` の各値が実在のピンをキーごとに数えた値と一致（0 のキーの扱いを含む） ③ `designPinRate/current` の当日の数（dayCount）が成功した操作の数と一致（失敗は数えない） ④ 失敗はすべて明示的なエラー（aborted{conflict} / not-found / resource-exhausted / failed-precondition のいずれか。**internal と details の無い不明なエラーが 0 件**） ⑤ 記録（events）の数が成功した操作の数と一致。乱数を使わず操作の並びを固定し、3 回繰り返して同じ結論になること |
+| Functions（回帰） | 既存 design-memo/save/submit/transition・region-all・region・quality-na・stg58-* | AC-PIN-24（そのまま緑）。region-all は designPin が asia-northeast1 だけであること（makeDesignFunctions 経由。impact k） |
+| Rules（回帰） | design.test.mjs | 既存の design の Rules（第 1 段階のメモを含む）が緑 |
+| Unit | designPinsContract | 端末幅が `previews/shared.tsx:5-7` と一致、`DESIGN_TEXT_BAD_CHARS` が memo の旧値（正規表現の source）と一致し、**`MEMO_FORBIDDEN_CHARS`（designMemo.ts）と同じもの**（impact d）、正規表現、`pinKeyOf` が列挙値と数字だけ、`DEMO_PIN_REVISION === 1` |
+| Unit | designPinModel | 画面⇄論理座標（s 0.3/1/1.5・スクロール・fill）、AC-PIN-03/04 の ±2px、重なりのずらし、ANC-4 の寄せ、新着（相手側だけ・最後に開いた時刻以降）、件数の内訳、クライアントの並び（pinNo 昇順） |
+| Unit（renderToStaticMarkup） | designPinsUi | U-01（`<img onerror>`・`javascript:`・Markdown が文字のまま）、U-02（型ガード外の文書を描かない）、U-04（r2: **担当外・archived・お客様の adjusting で「置く」が出ない。担当の協力会社の開発者には出る**）、overlay なしの DeviceFrameView 出力が不変、**thumbnail に overlay を渡しても描かれない**、caption の 1 文（OP-2） |
+| Unit | liveDesignPins | U-03（他案件 ID で購読しない・notFound）、張り直しのキー（status だけ変わっても張り直す）、OP-7、`pinCallableError`（resource-exhausted の 3 理由がピンの文言・AI の文言にならない、version-changed・not-found）、AC-PIN-22/26 のモデル部分 |
+| Unit（回帰） | designDemoSame・designViewSplit・designPreviewProps・livePortalDesign・liveDesign（CR-2）・designMemo・designXss | 既存 BASELINE 不変（pins なし）＋ BASELINE_PINS、純粋性（pins/ が store・useDemo・designVariants を import しない）、`avail` の目印 |
+| Focused E2E（手動・ブラウザ） | — | AC-PIN-02/03/06/26/27 の実画面（pc/tablet/phone・2 タブで反映・キーボードだけ）。3 幅×2 テーマのスクショは Visual Gate（§4.4 の LightThemeOnly の見え方を含む）。Full E2E は Release Gate（DEFERRED_TO_RELEASE_GATE） |
 
-検証のまとめ: `node scripts/ai-verify.mjs`（build・lint・型・unit）＋ `npm run test:rules` ＋ `npm run test:functions`。件数と skip を報告に書く。emulator は `emulators:exec` 経由だけ（gcloud 既定が別プロジェクトの事故を避ける）。
+検証のまとめ: §5 の「統合」の行。件数と skip を報告に書く。emulator は `emulators:exec` 経由だけ（gcloud 既定が別プロジェクトの事故を避ける）。
 
 ## 7. デプロイ順と Rollback
 
 | 順 | 対象 | 前提 | 確認 |
 |---|---|---|---|
-| 0 | （U0 が GO なら先に単独で）functions の 4 callable | U0 のテスト緑 | 既存の操作がスタッフで通る |
 | 1 | **Rules ＋ indexes** | U1・Rules テスト緑。本番 Rules と repo の差分（console ドリフト）を platform-engineer が事前取得 | 既存画面が読める（回帰）。新しい match は使う人がいないので無害 |
-| 2 | **functions（`designPin` 追加）** | U2・functions テスト緑 | 本番で `failed-precondition (index)` が出ないことを 1 回確認（エミュレータの緑を根拠にしない。DATA §3.3） |
-| 3 | **hosting** | U3〜U5・ai-verify 緑・Visual Gate | 外形疎通、/design-preview・スタジオ・ポータルの実物確認、`frame-ancestors` のヘッダを curl（SHOULD-V3） |
+| 2 | **functions（`designPin` 追加）** | U2・functions テスト緑 | 本番で `failed-precondition (index)` が出ないことを 1 回確認（エミュレータの緑を根拠にしない。DATA §3.3）。リージョンが asia-northeast1 |
+| 3 | **hosting** | U3〜U5・統合の検証緑・Visual Gate | 外形疎通、/design-preview・スタジオ・ポータルの実物確認、`frame-ancestors` のヘッダを curl（SHOULD-V3） |
 
-Rollback（逆順。いずれも戻せる）: ① hosting を前のリリースへ戻す（画面からピンが消える）→ ② `designPin` を削除（書き込み停止）→ ③ Rules の 2 match を外す（読み取り停止。データは休眠で害なし）。U0 は common.ts の 1 関数を戻して functions を再デプロイ。**データの削除は戻せない＝ユーザー承認**。戻せない仕様: 削除したピンの本文（UD-2）。
+Rollback（逆順。いずれも戻せる）: ① hosting を前のリリースへ戻す（画面からピンが消える）→ ② `designPin` を削除（書き込み停止）→ ③ Rules の 2 match を外す（読み取り停止。データは休眠で害なし）。手順は RUNBOOK_FIREBASE §13（U6）。**データの削除は戻せない＝ユーザー承認**。戻せない仕様: 削除したピンの本文（UD-2）。
 
 ## 8. 規模・レビュー・Gate
 
-- XL: analyzing-change-impact（全観点。共通部品 DeviceFrameView・PortalApprovalParts・memo.ts の import）→ 本計画の Plan Review（security-engineer 同席・実装者以外）→ 実装 → 段階の終わりに code-reviewer・security-engineer（THREAT の MUST の照合）・qa-engineer を同時に 1 回 → 統合 → 修正 1 回 → 別系統モデルレビュー（認可・削除・個人情報）→ acceptance-auditor（REQ §13）→ releasing-to-production。
-- Visual Gate（visual-designer。OP-5・OP-8）はリリース前に必須。
+- XL: analyzing-change-impact（済。`docs/design/IMPACT_DESIGN_PINS.md`）→ 本計画の Plan Review r2（最終。security-engineer 同席・実装者以外）→ 実装 → 段階の終わりに code-reviewer・security-engineer（THREAT の MUST の照合。A1/A2 は UD-9 で置き換え）・qa-engineer を同時に 1 回 → 統合 → 修正 1 回 → 別系統モデルレビュー（認可・削除・個人情報）→ acceptance-auditor（REQ §13）→ releasing-to-production。
+- Visual Gate（visual-designer。OP-5・OP-8・§4.4 の LightThemeOnly）はリリース前に必須。
 
 ## 9. リスク
 
 | # | リスク | 影響 | 対策 |
 |---|---|---|---|
-| R-1 | Rules が `resource.data.revision <= proj().design.revision` 付きの list を証明できない（Rules is not a filter） | お客様の一覧が permission-denied | UT の R-03 で最初に確かめる。通らなければ THREAT MUST-D2 の revision 条件を外し DATA §4（status だけ）に戻す案を security-engineer に再判定してもらう（無断で緩めない）。サーバーは revision ≦ 要約を不変条件で保証済み |
-| R-2 | 共通部品（DeviceFrameView）の変更がサムネイル・PDF・プレゼンへ波及 | 既存表示の崩れ | overlay 任意・未指定の出力不変をテストで固定。別コミット |
+| R-1 | Rules が `resource.data.revision <= proj().design.revision` 付きの list を証明できない（Rules is not a filter） | お客様の一覧が permission-denied | **G-R1 で最初に確かめる。拒否されたら §4.3 のパスで版を表す形（`designPinRevs/r{N}/pins/{pinId}`）へ移す（r2 の優先案）**。status だけへ緩める案は採らない |
+| R-2 | 共通部品（DeviceFrameView・DeviceFrame）の変更がサムネイル・PDF・プレゼンへ波及 | 既存表示の崩れ | overlay 任意・未指定の出力不変・thumbnail では描かない、をテストで固定。designDemoSame の既存 BASELINE を変えない。別コミット |
 | R-3 | 中身の高さがフォントの読み込み等で変わり印がずれる | 指す場所の食い違い | 論理 px・ANC-4 の寄せと注意書き。AC-PIN-03 を実画面で確認 |
 | R-4 | App Check 無効のままお客様の新しい書き込み経路 | 濫用・費用 | MUST-R1/R2（回数・上限・累計）。AR-2 を SECURITY.md へ |
-| R-5 | `designPinRate/current` 1 文書に案件の書き込みが集中 | TX の競合で遅延 | 600 回/日の規模では問題にならない [INFERENCE]。常態化したら人ごとの文書へ分ける（DATA §7） |
-| R-6 | 開いたタブが新しい版へ自動で切り替わり（OP-7）、書きかけが失われる | 入力の消失 | binding の張り直し前に書きかけを保持し version-changed の表示（§2 OP-7） |
-| R-7 | 第 1 段階の協力会社の穴（F-3）が U0 の GO まで残る | 協力会社の担当が memo 等を書ける | ピンは C-9 で独立に塞ぐ。実害の有無（協力会社が担当に入った案件があるか）は [UNKNOWN] → admin が Console で確認 |
+| R-5 | `designPinRate/current` 1 文書に案件の書き込みが集中 | TX の競合で遅延・失敗 | 600 回/日の規模では問題にならない [INFERENCE]。F-17（M2）で 20 並列の結果が明示的なエラーと数の一致になることを確かめる。常態化したら人ごとの文書へ分ける（DATA §7） |
+| R-6 | 開いたタブが新しい版へ自動で切り替わり（OP-7）、書きかけが失われる | 入力の消失 | binding の張り直し前に書きかけを保持し version-changed の表示（§2 OP-7）。入力は PinLayer の state |
+| R-7 | 担当の協力会社の開発者がピンの全操作をできる（UD-9） | 協力会社がお客様・スタッフのピンを消す・書き換える | ユーザーの受容（AR-4）。記録の byRole で追える。メモの画面だけ協力会社を隠す食い違いは TODO（範囲外） |
 | R-8 | 本文に個人情報が書かれ、自動削除が無い | 保持・削除依頼 | 誰でも削除できる＝本文は消える。privacy-review の要否は NEED CONFIRMATION |
 | R-9 | 費用見積は未計測（DATA §3.2 [INFERENCE]） | 想定外の Read | リリース後 2 週間で実測し PERFORMANCE.md へ。3 倍超で §3.1 見直し |
+| R-10（r2） | Preview の memo 化で、今まで親の再描画に頼っていた見本の更新が止まる | 見本が古いまま | memo の比較は props の参照の同一性（既定）だけにし、DeviceFrame・live の入れ物が値を useMemo で作っていることを U3 が確かめる。designDemoSame（pins なし）が不変であること |
 
 ## 10. NEED CONFIRMATION（ユーザー）
 
 | # | 質問 | 既定（答えが無い間） |
 |---|---|---|
-| NC-1 | **U0**: 第 1 段階（回答の保存・依頼・取り下げ/やり直し・メモ）でも、担当に入った協力会社の開発者を書き込みから外してよいか（コメント「協力会社は不可」と実装の食い違いの修正。協力会社の担当が今それらを使っているなら止まる） | U0 は実装しない。ピンだけ社内に限定（C-9） |
+| ~~NC-1~~ | ~~U0~~ | **回答済み（12-11）: 協力会社の担当は今の権限のまま。U0 は取り下げ（UD-9）** |
 | NC-2 | privacy-review（DOC-PRIV-SYSTEM）に「ピンの本文（お客様が書く・削除で消える・記録に残らない・自動削除なし）」を追記するか（LEGAL REVIEW REQUIRED。AI は結論を出さない） | リリース前の確認事項として残す（実装は止めない） |
 
-ユーザーへの確認ではなく既定で進めるもの（変えたければ指示）: O-2（記録は Console だけ）、OP-2（caption に 1 文）、上限値（SA-3）、色（既存トークン・Visual Gate で確定）。
+ユーザーへの確認ではなく既定で進めるもの（変えたければ指示）: O-2（記録は Console だけ）、OP-2（caption に 1 文）、上限値（SA-3）、demo の上限 50 件（§4.5）、色（既存トークン・Visual Gate で確定）。
 
 ## 変更履歴
 
 | 日付 | 版 | 変更 | 理由 |
 |---|---|---|---|
 | 2026-12-11 | 0.1.0 | 初版 | 4 文書の統合・食い違いの解決・単位分け |
+| 2026-12-11 | 0.2.0 | UD-9（U0 取り下げ・所属のガードを持たない・AR-4）、C-12（前の版のピン＝version-changed。M1）、C-13（projectId＝permission-denied。L）、F-17 同時の押し寄せ（M2）、R-1 の代替をパスで版を表す形に（R-1）、Rules を 2 ブロック、§4.4 の描画・純粋性・張り直しのキー、§4.5 demo の版と localStorage、単位ごとのテストのコマンド、designDemoSame・DeviceFrame・designCallableError・designMemo の持ち主、RUNBOOK §13、§9 R-7・R-10 | Plan Review r1（security APPROVED WITH CONDITIONS）・影響分析（`docs/design/IMPACT_DESIGN_PINS.md`）・ユーザー決定 12-11 |

@@ -3,7 +3,7 @@ doc_id: DOC-SEC-FEAT008-PINS
 doc_type: threat-model
 title: デザイン ピンメモ（第 2 段階）脅威モデル（設計段階）
 features: [FEAT-008]
-version: 0.1.0
+version: 0.2.0
 status: draft
 owner: security-engineer
 created: 2026-12-11
@@ -36,7 +36,7 @@ related: [DOC-REQ-FEAT008-PINS]
 | T | 脅威 | 攻撃者 | 影響 | 重大度 |
 |---|---|---|---|---|
 | T-01 | 他案件のお客様・担当外の開発者が、他案件の projectId でピンを作成・編集・削除・解決 | 正規ログインの別案件ユーザー | 他社案件の改ざん | CRITICAL |
-| T-02 | 担当に入った**協力会社**の開発者が書く（F-3 と同じ穴を継ぐ） | 協力会社 | SA-1 違反 | HIGH |
+| T-02 | ~~担当に入った協力会社の開発者が書く~~ → **ユーザー決定 12-11 で脅威ではなく仕様**（担当の協力会社の開発者は今の権限のまま＝ピンも全操作）。残る受容リスクは AR-4 | 協力会社 | （SUPERSEDED） | — |
 | T-03 | 自案件の path で、他案件・他の版・削除済み・凍結（前の版）の pinId を指定（IDOR） | お客様 | 前の版の改ざん・存在の推測 | HIGH |
 | T-04 | pinId / pageKey / requestId に `/`・`..`・`.`・`` ` ``・`__x__` を入れて**文書パス・フィールドパス・map キー**を差し替える | お客様 | 別文書・別フィールドへの書き込み | HIGH |
 | T-05 | side・作成者・pinNo・時刻・editSeq・revision を偽る（お客様が「アフロ」のピンを装う等） | お客様 | なりすまし・記録の偽装 | HIGH |
@@ -56,8 +56,8 @@ related: [DOC-REQ-FEAT008-PINS]
 
 ### 3.1 認可（callable。TX 内で読んだスナップショットに当てる）
 
-- **MUST-A1**: 書ける人 = admin（担当外も）／担当の**社内**開発者（`affiliation == 'internal'`。**無い・その他は協力会社として拒否**＝Rules の Low-1(b) と同じ fail-closed）／その案件のお客様（`assertProjectClient`）。`assertDesignEditor` をそのまま使わない（F-3）。
-- **MUST-A2**: 第 1 段階（saveDesignMemo・saveDesignAnswers・submit・transition）の F-3 は**別起票で修正**（本機能の範囲外だが同じ関数を共用するため、ピン実装の前に backend-engineer へ）。
+- **MUST-A1（SUPERSEDED 12-11 ユーザー決定。PLAN_DESIGN_PINS UD-9）**: ~~書ける人 = admin（担当外も）／担当の**社内**開発者（`affiliation == 'internal'`。**無い・その他は協力会社として拒否**＝Rules の Low-1(b) と同じ fail-closed）／その案件のお客様（`assertProjectClient`）。`assertDesignEditor` をそのまま使わない（F-3）。~~ → **置き換え**: 書ける人 = admin（担当外も）／**所属を問わず担当の開発者**（`assertDesignEditor` をそのまま使う。所属のガードを足さない）／その案件のお客様（`assertProjectClient`）。
+- **MUST-A2（SUPERSEDED 12-11 ユーザー決定）**: ~~第 1 段階（saveDesignMemo・saveDesignAnswers・submit・transition）の F-3 は**別起票で修正**（本機能の範囲外だが同じ関数を共用するため、ピン実装の前に backend-engineer へ）。~~ → **修正しない**（協力会社の担当は今の権限のまま。U0 は取り下げ）。代わりに common.ts のコメント「協力会社は不可」を実装どおりに直した（r2）。
 - **MUST-A3**: 状態ゲート: 要約の status ∈ {requested, approved} のときだけ書ける（Q-P1=B で approved もお客様可）。none / draft は全員 `failed-precondition(state)`。archived は全員 `failed-precondition(archived)`。
 - **MUST-A4**: 版ゲート: 作成は入力 revision == 要約の revision、編集・削除・解決は**保存済みピンの** revision == 要約の revision。違えば `version-changed`。
 - **MUST-A5**: 認可の順序: ①入力の形 → ②案件への権限（他案件は `permission-denied`）→ ③ピンの取得。ピンが無い・削除済み・他の版は**同じ `not-found`**（details に理由を入れない）。
@@ -107,7 +107,7 @@ related: [DOC-REQ-FEAT008-PINS]
 ### 3.8 /design-preview（新しいタブ）
 
 - **MUST-V1**: ピンの購読は `previewProjectToRead` が返した pid に対してだけ行い、permission-denied は版と同じ notFound に寄せる（T-09。存在で応答を変えない）。
-- **MUST-V2**: 「置く」ボタンの表示はロール・案件・状態から決めるが、**境界は callable**（画面の判定を信用しない）。協力会社・担当外には出さない。
+- **MUST-V2**: 「置く」ボタンの表示はロール・案件・状態から決めるが、**境界は callable**（画面の判定を信用しない）。担当外・archived・お客様の adjusting には出さない（担当の協力会社の開発者には出す＝UD-9。第 1 段階のメモの画面だけ協力会社を隠すのは既知の食い違い＝TODO）。
 - **SHOULD-V3**: 本番の live ホスティングの応答に `frame-ancestors 'none'` が付いていることを curl で確認（F-8 の UNKNOWN。T-15）。
 
 ## 4. 未確認（取り寄せ先）
@@ -128,7 +128,7 @@ related: [DOC-REQ-FEAT008-PINS]
 | R-01 | T-01 | 他案件のお客様・担当外の開発者・無効アカウント・未ログインは get / list とも拒否 |
 | R-02 | MUST-D1 | admin・担当・お客様の create / update / delete を全拒否（ピンと記録） |
 | R-03 | MUST-D2 | お客様: requested・approved で今の版と前の版を読める ／ none・draft で拒否 ／ revision > 要約の revision は拒否 ／ revision 条件なしの list は拒否 |
-| R-04 | SA-1 | 協力会社の担当は読める・書けない |
+| R-04 | SA-1（12-11 改） | 担当の協力会社の開発者は読める（Rules での直接の書き込みは全員不可。書き込みは callable で通る＝F-02） |
 | R-05 | MUST-D3 | お客様は記録を get / list できない |
 | R-06 | AC-PIN-24 | 第 1 段階の design/memo の Rules テストがそのまま緑 |
 
@@ -137,8 +137,8 @@ related: [DOC-REQ-FEAT008-PINS]
 | TEST | 対応 | 内容 |
 |---|---|---|
 | F-01 | T-01 | 他案件の projectId（お客様・担当外の開発者）→ permission-denied、文書・記録が増えない |
-| F-02 | T-02/MUST-A1 | **affiliation partner で担当に入った開発者**・affiliation 無しの開発者 → permission-denied（架空 role ではなく実在の形で） |
-| F-03 | T-03/MUST-A5 | 他案件の pinId・存在しない pinId・削除済み pinId・前の版の pinId → すべて同じ not-found（code と details が一致） |
+| F-02 | MUST-A1（置き換え後） | 担当外の開発者・他案件のお客様・無効アカウント → permission-denied。**affiliation partner・無しで担当に入った開発者は全 op が通る**（UD-9。AR-4 の固定） |
+| F-03 | T-03/MUST-A5 | 自分の案件の projectId で送った他案件の pinId・存在しない pinId・削除済み pinId → すべて同じ not-found（code と details が一致）。**前の版の pinId への edit/resolve/delete → failed-precondition{reason:'version-changed'}**（r2・PLAN C-12）。他案件・存在しない projectId → permission-denied（C-13） |
 | F-04 | T-04/MUST-I2,I3 | pinId に `a/b`・`..`、pageKey に `a.b`・`` ` ``・`__name__`・版に無い key → invalid-argument、他の文書が変わらない |
 | F-05 | T-05/MUST-I1 | **偽申告**: side=afro（お客様から）・byUid・pinNo・createdAt・editSeq を入れる → invalid-argument。正常作成で side がトークンの役割どおり |
 | F-06 | T-06/MUST-A3,A4 | none・draft・archived・取り下げ後の古い revision → failed-precondition（state / archived / version-changed） |
@@ -151,6 +151,7 @@ related: [DOC-REQ-FEAT008-PINS]
 | F-13 | MUST-L2 | 削除後、ピンの文書（墓石）にも他のどの文書にも本文が残らない（コレクション全体を番兵文字列で検索） |
 | F-14 | T-11/MUST-D4 | お客様が読める文書に uid・name・email のキーが無い |
 | F-15 | T-12/MUST-P1,P2 | 番兵文字列を本文にした操作の後、ログ出力・designPayload の送信データ・HttpsError に番兵が無い |
+| F-17 | T-07/MUST-R1,R2（r2） | 同時の押し寄せ: 2 人（スタッフ・お客様）から約 20 操作を同時に送り、`activeCount`・`byKey` が実在の文書と一致、当日の回数＝成功数、失敗はすべて明示的なエラー（internal 0 件）（PLAN §6） |
 | F-16 | AC-PIN-08 | 同じ baseEditSeq から 2 回編集 → 2 回目 aborted |
 
 ### 5.3 画面（unit / Focused E2E）
@@ -160,7 +161,7 @@ related: [DOC-REQ-FEAT008-PINS]
 | U-01 | T-08/MUST-X1 | 本文 `<img src=x onerror=alert(1)>`・`javascript:`・`[a](http://x)` が文字として表示され、`<a>`・`<img>` が生成されない |
 | U-02 | MUST-X2 | x が文字列・範囲外・device が列挙外の文書は描かれない（例外で落ちない） |
 | U-03 | T-09/MUST-V1 | /design-preview でお客様が他案件の ID → 版と同じ notFound、ピンの購読が張られない |
-| U-04 | MUST-V2 | 協力会社・担当外で「置く」が出ない（画面の確認。境界は F-02） |
+| U-04 | MUST-V2 | 担当外・archived・お客様の adjusting で「置く」が出ない。担当の協力会社の開発者には出る（画面の確認。境界は F-02） |
 
 ## 6. 受容リスク（SECURITY.md へ記録）
 
@@ -169,3 +170,11 @@ related: [DOC-REQ-FEAT008-PINS]
 | AR-1 | お客様がスタッフのピンを削除・書き換えでき、本文は戻せない（D-3・Q-P4=C）。記録（MUST-L1）で誰が消したかだけ分かる | ユーザー（12-11） |
 | AR-2 | App Check 無効のまま新しいお客様書き込み経路を開く。濫用は MUST-R1/R2 で抑える | 既存の受容の拡大（lead-architect が確認） |
 | AR-3 | 本文の自動削除なし・案件削除の経路なし（F-10 の既存課題） | LEGAL REVIEW REQUIRED（PM） |
+| AR-4 | 担当に入った協力会社の開発者がピンの全操作（作成・編集・解決・削除。他人・お客様のピンも）をできる。第 1 段階（回答・依頼・取り下げ・メモ）も同じ権限のまま（F-3 を修正しない） | ユーザー（12-11） |
+
+## 変更履歴
+
+| 日付 | 版 | 変更 | 理由 |
+|---|---|---|---|
+| 2026-12-11 | 0.1.0 | 初版 | 第 2 段階（ピン）の脅威モデル |
+| 2026-12-11 | 0.2.0 | MUST-A1/A2・T-02 を SUPERSEDED、MUST-V2・U-04・F-02・F-03 の書き換え、F-17・AR-4 を追加 | ユーザー決定 12-11（協力会社の担当は今の権限のまま）、Plan Review r1（M1・M2） |

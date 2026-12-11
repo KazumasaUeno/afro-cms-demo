@@ -162,7 +162,7 @@ designPinEvents・designPinRate: match を書かない（全拒否）
 | お客様が読める版 | requested / approved の間は**全版**（今の版＋前の版。SA-12）。前の版は一度は依頼中としてお客様に見えていた版だけ（submit＝依頼）なので新しい公開にならない [INFERENCE: submit.ts:129 が版を作るのは依頼のときだけ] |
 | draft（取り下げ・reopen 後） | お客様は 0 件（件数も出さない）。**reopen 後も同じ**（status が draft になるため）。再依頼で r{N+1} が requested になれば、r1..rN は「前の版」として再び読める |
 | none / draft（初回） | お客様は読めない（ピンも無い） |
-| 協力会社の開発者 | `assigned()` で読める・書けない（SA-1。callable 側の assertDesignEditor で拒否） |
+| 協力会社の開発者 | `assigned()` で読める。書き込みは callable で通る（12-11 ユーザー決定。assertDesignEditor は所属を見ない。PLAN UD-9） |
 | archived | 読み取りは今の canRead と同じ（archived を見ない）。書き込みは callable が拒否 |
 | 張り続けている購読 | 状態が draft に変わったとき、既存の onSnapshot が即座に拒否されるかは [UNKNOWN]。クライアントは memo と同じく key（status・revision を含む）で張り直す。お客様が数分前まで読めていた物なので境界上の害は小さい [INFERENCE] |
 
@@ -186,7 +186,7 @@ designPinEvents・designPinRate: match を書かない（全拒否）
 
 1. 認証なし → unauthenticated。入力の形 → invalid-argument（TX の前・DB を読まない）。
 2. TX で project・account（＋op ごとの文書・rate）を読む。
-3. 認可: `caller.role === 'client'` → `assertProjectClient`、それ以外 → `assertDesignEditor`（admin・担当の社内開発者。協力会社・担当外は permission-denied、archived は failed-precondition archived）。**side は通った方で決める**（client / afro）。
+3. 認可: `caller.role === 'client'` → `assertProjectClient`、それ以外 → `assertDesignEditor`（admin・所属を問わず担当の開発者。担当外は permission-denied。PLAN UD-9）。**side は通った方で決める**（client / afro）。
 4. 状態: `design.revision` が無い・0 → `failed-precondition {reason:'state'}`。`design.status ∉ {requested, approved}` か、対象の revision（create は入力、他は保存済みピン）≠ `design.revision` → `failed-precondition {reason:'version-changed'}`。
 5. op ごと:
    - **create**: 冪等の記録 `c-{reqKey}` が在る → 書かずに `{pinId: 記録.pinId, pinNo, replayed:true}`（そのピンが後で削除されていても同じ pinId を返す。画面には出ない）。在る記録の revision・variant・pageKey・device が入力と違えば `already-exists`（同じ鍵の別依頼＝クライアントの誤り）。無い → 版文書 r{N} を読み variant ∈ offered（`not_offered`）・pageKey ∈ ページ（`not_in_version`）を確認 → 回数（§7）→ 上限（activeCount < 200・byKey < 50）→ pin set・revs set（nextPinNo+1, activeCount+1, byKey+1, createdTotal+1）・event create・rate 更新。
