@@ -53,13 +53,13 @@ function liveItem(area: AreaId, demoTo: string, to: string, match: string[], hin
 export const LIVE_NAV: Record<LiveRole, NavItem[]> = {
   admin: [
     liveItem('dev', '/dev', '/dashboard', ['/dashboard'], '全案件と構築状況'),
-    liveItem('admin', '/projects', '/projects', ['/projects', '/ai-studio', '/quality', '/cms', '/insights']),
+    liveItem('admin', '/projects', '/projects', ['/projects', '/ai-studio', '/quality', '/cms', '/insights', '/seo']),
     liveItem('dev', '/dev/tasks', '/tasks', ['/tasks'], '全案件の構築タスク'),
     liveItem('dev', '/dev/chat', '/chat', ['/chat'], '全案件のお客様からの相談'),
   ],
   developer: [
     liveItem('dev', '/dev', '/dev', ['/dev']),
-    liveItem('dev', '/dev/projects', '/dev/projects', ['/dev/projects', '/dev/hearing', '/dev/requirements', '/dev/quality', '/dev/cms', '/dev/news', '/dev/insights']),
+    liveItem('dev', '/dev/projects', '/dev/projects', ['/dev/projects', '/dev/hearing', '/dev/requirements', '/dev/quality', '/dev/cms', '/dev/news', '/dev/insights', '/dev/seo']),
     liveItem('dev', '/dev/tasks', '/dev/tasks', ['/dev/tasks']),
     liveItem('dev', '/dev/chat', '/dev/chat', ['/dev/chat']),
   ],
