@@ -40,7 +40,7 @@ superseded_by: null
 | Q-589 | 解消 | S3 のバージョン管理は有効・旧版 30 日。**決定 2026-12-10（ユーザー）: 有効にする。旧版は 30 日で失効**（`AWS_PUBLISH_INFRA_PLAN.md` §2.2。ブランチ docs/aws-publish-infra）（[system/runbooks.md](runbooks.md) §2.8） |
 | Q-521 | 解消 | 公開先の設定・再送・手動実行・画像の削除は管理画面から。**決定 2026-12-11（ユーザー）: A。配信の失敗は管理者とお客様の画面に出す。画面ができるまで AWS につながない**。機能は未実装（`docs/TODO.md`「AWS 公開の前に作る機能」）（[FEAT-013 要件](../features/FEAT-013-cms/requirements.md) FR-013-61・AC-FEAT013-23） |
 | Q-410 | 解消 | **決定 2026-12-11（ユーザー）: B。移行サイトの本番の切り替え（DNS）にお客様の承認を足す。DNS の作業はお客様と一緒に、旧サイトは一定期間残す**。機能は未実装（[FEAT-012 要件](../features/FEAT-012-release/requirements.md) §0.1・ADR-0002 を一部変更） |
-| Q-104 | 解消 | **決定 2026-12-11（ユーザー・食い違い一覧 #10）: Firestore を毎日決まった時刻にバックアップし、2 週間（14 日）保存する**（Firestore のスケジュールバックアップ・日次。戻せるのは最大 1 日前まで＝RPO 24 時間）。本番での有効化は未実施（`docs/TODO.md`）（[system/data-migration.md](data-migration.md)・[system/runbooks.md](runbooks.md) §2.6） |
+| Q-104 | 解消 | **決定 2026-12-11（ユーザー・食い違い一覧 #10）: Firestore を毎日決まった時刻にバックアップし、1 か月（30 日）保存する（12-11 に 2 週間から変更）**（Firestore のスケジュールバックアップ・日次。戻せるのは最大 1 日前まで＝RPO 24 時間）。本番での有効化は未実施（`docs/TODO.md`）（[system/data-migration.md](data-migration.md)・[system/runbooks.md](runbooks.md) §2.6） |
 | Q-431・Q-432・Q-433 | 解消 | 方式・メール送信なし・管理者も実行できる、がコードで決まった（[FEAT-014 要件](../features/FEAT-014-insights/requirements.md)） |
 
 同じ論点が別の資料にも出ているもの（どちらで決めてもよい。決めたら両方を直す）: Q-543 と Q-560（追客の下書き followUps が誰にも見えない）／ Q-549 と Q-561（公開日 siteLaunchedAt が書かれない）／ Q-520 と Q-562（お客様が CMS のレビュー依頼もできる）／ Q-529・Q-550・Q-564（作業記録・診断・レポートの保存期間と削除）／ Q-542 と Q-586（診断で公開サイトの文章を AI へ送る。法務確認が必要）。
