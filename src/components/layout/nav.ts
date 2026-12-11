@@ -2,7 +2,7 @@ import { tokens } from '@/theme/tokens';
 import type { DemoState } from '@/types';
 import {
   Building2, CalendarDays, ClipboardCheck, MessageSquare, Code2, FolderKanban, FolderOpen, House, LayoutDashboard, ListTodo,
-  ScrollText, Settings, UserRound, UsersRound, type LucideIcon,
+  ScrollText, SearchCheck, Settings, UserRound, UsersRound, type LucideIcon,
 } from 'lucide-react';
 import { unansweredCount } from '@/features/chat/unanswered';
 
@@ -72,6 +72,8 @@ const ADMIN_ITEMS: NavItem[] = [
   // プロジェクト詳細の段階ごとのボタンから開く。開いている間は「プロジェクト」を選択中にする
   { to: '/projects', label: 'プロジェクト', icon: FolderKanban, match: ['/projects', '/ai-studio', '/schedule', '/site', '/quality', '/release', '/insights', '/assets', '/forms', '/client-view'], hint: '制作案件の一覧' },
   { to: '/users', label: 'ユーザー管理', icon: UsersRound, match: ['/users'], hint: 'お客様の登録・開発者画面の権限' },
+  // AI SEO対策（2026-12-11 ユーザー指示「張りぼてでいいから」。見た目だけのモック。下部タブは添字 [0..2] なので末尾に足す）
+  { to: '/seo', label: 'AI SEO', icon: SearchCheck, match: ['/seo'], hint: 'AI 検索・SEO の診断と改善提案' },
   // 相談チャット（0.38.2）は 2026-11-17 午前に「管理者画面に相談は要らない」でメニューから外した。同日ユーザー指示「管理者は全てのチャット一覧が見れる」
   // 「相談の未対応の欄に一覧を表示を追加。サイドに入らない」で、全案件の相談（/chat。見るだけ）はホームの「相談の未対応」から開く（メニューには出さない。開いている間はホームを選択中にする）
 ];
@@ -114,6 +116,8 @@ const DEV_ITEMS: NavItem[] = [
   // 相談チャット（0.38.1。2026-11-16 ユーザー指示「開発者画面からも開く」）。下部タブの添字が変わらないよう末尾に足す。
   // 未対応（最後がお客様のメッセージ）の担当案件の数を赤いバッジで出す（2026-11-17 会議）
   { to: '/dev/chat', label: '相談', icon: MessageSquare, match: ['/dev/chat'], hint: 'お客様からの相談に返信', badge: (state, scope) => unansweredCount(state, scope.directorProjectIds) },
+  // AI SEO対策（2026-12-11。見た目だけのモック）。下部タブの添字が変わらないよう末尾に足す
+  { to: '/dev/seo', label: 'AI SEO', icon: SearchCheck, match: ['/dev/seo'], hint: 'AI 検索・SEO の診断と改善提案' },
 ];
 
 /** サイネージを一旦止めている（2026-11-18 ユーザー指示「サイネージも一旦非表示」）。アシスタントの候補・/portal/signage の転送（App.tsx）もこれを見る。戻すときは false にし、上のメニューも戻す */

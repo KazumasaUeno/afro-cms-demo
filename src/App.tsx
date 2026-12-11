@@ -46,6 +46,7 @@ const PetitPage = lazy(() => import('@/features/present/PetitPage'));
 const DesignPreviewPage = lazy(() => import('@/features/design/DesignPreviewPage'));
 // リリース（公開）の画面（2026-11-18）
 const ReleasePage = lazy(() => import('@/features/release/ReleasePage'));
+const AiSeoPage = lazy(() => import('@/features/seo/AiSeoPage'));
 
 /** 旧 CMS画面の URL（0.4.0）はポータルのページ編集へ。?page= / ?new= はそのまま引き継ぐ */
 function LegacyCmsRedirect() {
@@ -136,6 +137,9 @@ const router = createBrowserRouter([{
       // 素材ドライブ（2026-11-17 会議）。お客様は見るのと画像のアップロードだけ（AssetDrivePage の client）
       { path: 'portal/assets', element: <AssetDrivePage /> },
       { path: 'insights', element: <InsightsPage /> },
+      // AI SEO対策（2026-12-11。見た目だけのモック）
+      { path: 'seo', element: <AiSeoPage /> },
+      { path: 'dev/seo', element: <AiSeoPage /> },
       { path: 'assets', element: <AssetDrivePage /> },
       { path: 'forms', element: <FormsPage /> },
       // 管理者画面の相談（2026-11-17 ユーザー指示「管理者は全てのチャット一覧が見れる」。同日午前の「要らない」を置き換え）: 全案件の会話を見るだけ。

@@ -1305,3 +1305,10 @@
 - 未確認: live の版での自動の再読み込み（同じ部品・同じしくみ）
 - 本番（2026-12-11。ユーザーの GO）: Hosting のみ（index-DZgC1vDG.js → index-CduKUi_3.js・build-meta internal/off/off）。本番の配信に RouteErrorPage が入っていることを確認
 - 本番（2026-12-11。ユーザーの GO）: ① Rules（test:rules 1469/1469 の後 released）② Functions（test:functions 996/996。saveDesignMemo 新規・invoker は既存の callable と同じ allUsers）③ Hosting（index-CduKUi_3.js → index-BAJoJ_UZ.js・build-meta internal/off/off）。検証: unit 1263/1263・code-review・security・Codex round4 未解決 0・acceptance PASS WITH CONDITIONS（demo）・emulator の live E2E 7/7。編集の記録（designMemoEvents）を見る画面は無い。3 案のメモの editSeq は 1 つ（別の案の保存の直後に古い画面で保存すると競合表示）
+
+## AI SEO対策の画面（見た目だけのモック） — 2026-12-11
+
+- ユーザー指示「張りぼてでいいから、CMS に AI SEO 対策を追加して」。demo の管理者画面（`/seo`）と開発者画面（`/dev/seo`）のメニュー末尾に「AI SEO」を追加
+- 内容: SEO スコア・AI 検索（AI Overviews / ChatGPT / Gemini / Perplexity）での引用状況・llms.txt の案・ページごとの改善提案（いま / AI の修正案・下書きに反映）
+- **すべて固定の見本データ**。診断・反映はどこにも送らず、DemoStore にも保存しない（再読み込みで元に戻る）。live には出していない
+- 検証: typecheck 0。test:unit 1124/1151（失敗 27 件は変更前の main と同じ）。ブラウザ（dev サーバー・PC 幅 / 390px）で表示・再診断・修正案の開閉・反映・llms.txt を確認
