@@ -27,6 +27,7 @@ import { createDesignCopyGenerator, designConfigKey } from './generateDesignCopy
 import { handleRequestDesignCopy } from './designRequest';
 import { handleDesignTask } from './designTask';
 import { runPurge } from './purge';
+import { sweepStudioAiRuns } from '../studioAi/worker';
 
 /**
  * worker の実行 SA。Secret を結ぶ関数は、firebase-tools が Secret の IAM を確かめる処理（deploy/functions/ensure.js
@@ -231,6 +232,8 @@ export function makePurgeFunctions(opts: { region: string }) {
       serverTimestamp: () => FieldValue.serverTimestamp(),
       limits: { pageSize: AI_PURGE.pageSize, maxPages: AI_PURGE.maxPages, concurrency: AI_PURGE.concurrency },
     });
+    // スタジオ AI: lease 切れの run の片付けと月の観測（DATA §6.3-2・L-4。新しい Scheduler を作らない）
+    await sweepStudioAiRuns(getFirestore(), Date.now(), functionsLogger);
   });
   return { purgeAiDraftOutputs };
 }

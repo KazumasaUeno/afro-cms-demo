@@ -4,19 +4,30 @@
  * worker studioAiTask（U4 が中身を入れる。Secret の結び付けも U4 で worker だけに足す）: SA afro-cms-ai-worker@・concurrency 1・maxInstances 3・再試行なし・720 秒。
  *   U3 の段階の handler は run を unavailable で閉じる（U4 が置き換える。無音で捨てない）
  */
+import { randomBytes } from 'node:crypto';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getFunctions } from 'firebase-admin/functions';
 import { onCall } from 'firebase-functions/https';
+import { defineSecret } from 'firebase-functions/params';
 import { onTaskDispatched } from 'firebase-functions/tasks';
 import { AI_WORKER_SERVICE_ACCOUNT } from '../ai';
 import { functionsLogger } from '../ai/log';
 import { sha256Hex } from '../ai/shared/answersHash';
 import { STUDIO_AI_TASK_FUNCTION, studioTaskKey, type StudioAiTaskPayload } from '../ai/shared/studioAiContract';
 import { readPresentCostParams } from '../present/cost';
-import { readStudioAiFlags } from './flags';
+import { resolveLiveAdapters } from '../present';
+import { livePricing } from '../present/task';
+import { defaultStudioFetchOnce } from './page';
+import { handleStudioTask, type StudioRuntime } from './worker';
+import { parseStudioMode, readStudioAiFlags } from './flags';
 import {
-  failRun, handleDeletePage, handleGetStatus, handlePurgeProject, handleResetStyle, handleSaveTargets, handleStartRun, type StudioDeps, type StudioTaskQueue,
+  handleDeletePage, handleGetStatus, handlePurgeProject, handleResetStyle, handleSaveTargets, handleStartRun, type StudioDeps, type StudioTaskQueue,
 } from './handlers';
+
+/** Secret は worker だけ（M3・C-11a）。STUDIO_AI_MODE=internal の読み込みのときだけ結ぶ（off では STITCH_API_KEY が無くてもデプロイできる） */
+export const studioWorkerSecretNames = (env: NodeJS.ProcessEnv): string[] => (parseStudioMode(env.STUDIO_AI_MODE) === 'internal' ? ['ANTHROPIC_API_KEY', 'STITCH_API_KEY'] : []);
+const SECRETS = studioWorkerSecretNames(process.env).map((n) => defineSecret(n));
+const secretValue = (n: string): string => SECRETS.find((s) => s.name === n)?.value() ?? '';
 
 export const STUDIO_WORKER = { timeoutSeconds: 720, memory: '1GiB', maxInstances: 3, dispatchDeadlineSeconds: 780 } as const;
 
@@ -47,12 +58,19 @@ export function makeStudioAiFunctions(opts: { region: string; enforceAppCheck: b
   const resetStudioAiStyle = onCall(callableOpts, (req) => handleResetStyle(req, deps()));
   const purgeStudioAiProject = onCall({ ...callableOpts, timeoutSeconds: 300 }, (req) => handlePurgeProject(req, deps()));
   const studioAiTask = onTaskDispatched({
-    region: opts.region, serviceAccount: AI_WORKER_SERVICE_ACCOUNT, timeoutSeconds: STUDIO_WORKER.timeoutSeconds, memory: STUDIO_WORKER.memory, cpu: 1,
-    concurrency: 1, maxInstances: STUDIO_WORKER.maxInstances, retryConfig: { maxAttempts: 1 }, rateLimits: { maxConcurrentDispatches: STUDIO_WORKER.maxInstances },
+    region: opts.region, serviceAccount: AI_WORKER_SERVICE_ACCOUNT, secrets: SECRETS, timeoutSeconds: STUDIO_WORKER.timeoutSeconds, memory: STUDIO_WORKER.memory, cpu: 1,
+    concurrency: 3, maxInstances: STUDIO_WORKER.maxInstances, retryConfig: { maxAttempts: 1 }, rateLimits: { maxConcurrentDispatches: STUDIO_WORKER.maxInstances },
   }, async (req) => {
-    const p = req.data as Partial<StudioAiTaskPayload> | undefined;
-    functionsLogger.error('studio.task.unimplemented', { event: 'studio.task', pid: p?.pid ?? null, runId: p?.runId ?? null });
-    if (p && typeof p.pid === 'string' && typeof p.runId === 'string') await failRun(deps(), p.pid, p.runId, 'unavailable');
+    await handleStudioTask(req.data, {
+      db: getFirestore(), now: Date.now, newToken: () => randomBytes(16).toString('base64url'), log: functionsLogger, flags: readStudioAiFlags, tasks, fetchPage: defaultStudioFetchOnce(),
+      runtime: async (): Promise<StudioRuntime | null> => {
+        // 費用の params は present と共有（単価・不正なら呼ばない）。mock・off の present の mode には依存しない（Stitch・Anthropic の鍵が両方あるときだけ）
+        const cost = readPresentCostParams();
+        if (!cost.ok) { functionsLogger.error('studio.config.invalid', { event: 'studio.config', invalid: cost.invalid }); return null; }
+        const live = resolveLiveAdapters({ anthropic: secretValue('ANTHROPIC_API_KEY'), stitch: secretValue('STITCH_API_KEY') }, cost.params, functionsLogger);
+        return live ? { ...live, pricing: livePricing(live.claude, cost.params) } : null;
+      },
+    });
   });
   return { getStudioAiStatus, saveStudioAiTargets, startStudioAiRun, deleteStudioAiPage, resetStudioAiStyle, purgeStudioAiProject, studioAiTask };
 }
