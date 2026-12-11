@@ -34,13 +34,16 @@
 - ライブ提案の挙動・上限・テスト（U0 は値を変えない注入だけ）
 - AI_DESIGN_MODE（文言の AI）と既存の関門 checkAiDesignLegalClearance
 
+- **例外（実質の変化）**: present のコードは変えないが、スタジオも Stitch の月 300 回（presentUsage/{m}.stitchUnits）を使うので、**present が月の上限に早く届く**。ユーザー決定 §4.2（スタジオの内枠なし・共有）による。デモ前にユーザーへ残りを伝える（§7.1）
+
 ## 4. 本番への出し方（ユーザーの GO を別に取る）
 
 1. U0 だけ先に Functions（present の動作確認）
 2. Rules＋Index → Functions（STUDIO_AI_MODE=off）→ Hosting
 3. 新しいキュー・SA の enqueue 権限（platform。D-7）
 4. STUDIO_AI_MODE=internal・許可リスト＝アイグランの pid
-- 戻し: STUDIO_AI_MODE=off で再デプロイ（データは残る）。Hosting は前の版へ clone
+- 戻し: STUDIO_AI_MODE=off で再デプロイ（データは残る）。Hosting は前の版へ clone。U0 の不具合は U0 のコミットを revert → Functions 再デプロイ
+- **Stitch・Anthropic へ送った内容は取り戻せない**（Stitch 側のプロジェクトは削除できない）
 
 ## 5. 未確定（実装中に測る／確認する）
 

@@ -223,7 +223,7 @@ run: `queued → brief → variants → ready | partial | failed`、どこから
 | `purgeStudioAiProject` | `{ projectId, confirm: projectId }` | admin | 案件削除の手順の 1 段（§11） |
 
 - 他案件の pid・存在しない案件は区別しない `permission-denied`
-- フラグ: `STUDIO_AI_MODE`（off/internal。段階 1 は on を関門で拒否）＋`AI_DESIGN_STUDIO_PROJECT_ALLOWLIST`。判定は `generationAllowed`（`functions/src/ai/flags.ts:102-106`）をそのまま使う（internal＝admin かつ許可リスト。§4.2 と一致）。worker も開始時に再判定
+- フラグ: `STUDIO_AI_MODE`（off/internal。段階 1 は on を関門で拒否）＋`STUDIO_AI_PROJECT_ALLOWLIST`。判定は**新しい関数 `studioAiGenerationAllowed`**（admin の token ＋ assertActiveAccount ＋ 許可リスト）。`generationAllowed`（`functions/src/ai/flags.ts:102-106`。internal＝合成データだけの意味）は使わない（IMPL_PLAN L-1・THREAT C-01c）。worker も開始時に再判定
 
 ## 10. Rules・Index
 
