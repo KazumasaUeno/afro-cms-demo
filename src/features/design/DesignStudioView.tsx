@@ -11,7 +11,13 @@ import { BuildSequence } from './BuildSequence';
 import { paletteOf, type Device } from './previews/shared';
 import { DESIGN_REQUIRED } from './designReq';
 import { DesignMemoPanel, type DesignMemoBinding } from './DesignMemoPanel';
-import type { DeviceFrameOverlay } from './pins/types';
+import type { DeviceFrameOverlay, DesignPinBinding } from './pins/types';
+import { usePinUi } from './pins/usePinUi';
+import { PinLayer } from './pins/PinLayer';
+import { PinDock, PinPanel, usePinDockWide, PIN_DOCK_WIDTH } from './pins/PinPanel';
+import { PinListButton, PinModeBanner, PinModeButton } from './pins/PinButtons';
+import { freshCount, pinCounts, unresolvedOfVariant } from './pins/pinModel';
+import { pinCardBadge, pinStudioBadge, pinStudioUnresolved } from './pins/pinText';
 import { DEVICES, FloatingDeviceSwitch, PageTabs, ScreenToggle, screenLabelOf } from './DesignControls';
 
 /** 表示する端末の切替（営業プレゼンのプチ要件定義でも使う。0.32.0） */
@@ -93,6 +99,13 @@ export interface DesignStudioViewProps {
   frame: (p: StudioFrameProps) => ReactNode;
   /** 案ごとのメモ（承認済み・採用待ちのどちらでも出す。無ければ出さない） */
   memo?: DesignMemoBinding;
+  /** ピンメモ（第 2 段階）。無ければピンの画面は一切出ない。demo は入れ物が DemoStore から、live は購読＋callable から作る */
+  pins?: DesignPinBinding;
+  /** 新着の基準時刻の保存先（案件ごとの文字列。localStorage）。無ければ新着は常に「最後に開いたのは 1970 年」扱い */
+  pinsSeenKey?: string;
+  /** ピンの読み込み失敗のやり直し・版が変わったときの再読み込み */
+  onPinsRetry?: () => void;
+  onPinsReload?: () => void;
 }
 
 const DEFAULT_DESCRIPTION = 'ヒアリング・要件定義書・サイトマップ・デザイン要件定義をもとに、AI が 3 つのデザイン案（各 2 画面: トップと主要ページ）を作ります。先にページを選び、そのページで案を並べて比べます';
@@ -109,7 +122,7 @@ function ScoreBar({ label, value }: { label: string; value: number }) {
   );
 }
 
-function VariantCard({ v, selected, adopted, locked, screen, onSelect, frame }: { v: DesignVariant; selected: boolean; adopted: boolean; locked: boolean; screen: number; onSelect: () => void; frame: DesignStudioViewProps['frame'] }) {
+function VariantCard({ v, selected, adopted, locked, screen, onSelect, frame, pinCount }: { pinCount?: number; v: DesignVariant; selected: boolean; adopted: boolean; locked: boolean; screen: number; onSelect: () => void; frame: DesignStudioViewProps['frame'] }) {
   return (
     <ButtonBase
       onClick={onSelect}
@@ -139,6 +152,7 @@ function VariantCard({ v, selected, adopted, locked, screen, onSelect, frame }: 
         <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 0.5 }}>
           <Typography variant="overline" sx={{ color: tokens.color.primary }}>{v.label}</Typography>
           {adopted && <StatusPill tone="success">採用</StatusPill>}
+          {!!pinCount && <StatusPill tone="neutral" dot={false}>{pinCardBadge(pinCount)}</StatusPill>}
         </Stack>
         <Typography variant="h4" component="h3">{v.name}</Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{v.tagline}</Typography>
@@ -165,7 +179,7 @@ function VariantCard({ v, selected, adopted, locked, screen, onSelect, frame }: 
  */
 export function DesignStudioView({
   backTo, nav, ctx, variants, selected, approvedAt, sitemapOk, sitemapApproved, reqOk, missing, aiBadge = true, description = DEFAULT_DESCRIPTION,
-  requestAction, banner, pendingAction, approvedAction, build, onOpenRequirements, onOpenSitemap, frame, memo,
+  requestAction, banner, pendingAction, approvedAction, build, onOpenRequirements, onOpenSitemap, frame, memo, pins, pinsSeenKey, onPinsRetry, onPinsReload,
 }: DesignStudioViewProps) {
   const [focus, setFocus] = useState<DesignId>(selected ?? 'creative');
   const [device, setDevice] = useState<Device>('pc');
@@ -178,6 +192,24 @@ export function DesignStudioView({
   const selectedVariant = variants.find((v) => v.id === selected);
   const ready = sitemapOk && reqOk;
   const badge = aiBadge ? <AiBadge /> : null;
+  // ピン（pins を渡したときだけ画面に出る。状態は帯のボタン・箱の中の層・一覧で共有）
+  const pageKey = screen === 0 ? 'top' : ctx.pages[screen - 1]?.key ?? 'top';
+  const pinUi = usePinUi({ binding: pins, variant: current.id, device, pageKey, seenKey: pinsSeenKey });
+  const [pinListOpen, setPinListOpen] = useState(true);
+  const dockWide = usePinDockWide();
+  const pinWrite = !!pins?.canWrite;
+  const overlayOf = (open: boolean): DeviceFrameOverlay | undefined => (pins && open
+    ? (f) => <PinLayer frame={f} ui={pinUi} binding={pins} variant={current.id} device={device} pageKey={pageKey} pageLabel={screenLabelOf(ctx, screen)} onReload={onPinsReload} />
+    : undefined);
+  const pinCount = pins ? pinCounts({ pins: pinUi.pins, variant: current.id, device, screen }) : null;
+  const pinFresh = pins ? freshCount(pinUi.pins, pins.side, pinUi.lastOpenedAt) : 0;
+  const pinPanel = pins && (
+    <PinPanel
+      ui={pinUi} binding={pins} device={device} onStartMode={() => pinUi.setMode(true)} onRetry={onPinsRetry}
+      onGoto={(o) => { setFocus(o.variant); setDevice(o.device); const i = ctx.pages.findIndex((pg) => pg.key === o.pageKey); setScreen(o.pageKey === 'top' ? 0 : i + 1); }}
+      canGotoVariant={() => true}
+    />
+  );
 
   // 案を選ぶのはお客様（ポータル）。ここでは表示を切り替えるだけ（2026-11-12）
   const choose = (id: DesignId) => setFocus(id);
@@ -254,7 +286,7 @@ export function DesignStudioView({
         {variants.map((v, i) => (
           <Box key={v.id} sx={{ flex: { xs: '0 0 78%', sm: '0 0 46%' }, scrollSnapAlign: 'start', minWidth: 0 }}>
             <Reveal delay={i * 0.07}>
-              <VariantCard v={v} selected={focus === v.id} adopted={locked && selected === v.id} locked={locked} screen={screen} onSelect={() => choose(v.id)} frame={frame} />
+              <VariantCard v={v} selected={focus === v.id} adopted={locked && selected === v.id} locked={locked} screen={screen} onSelect={() => choose(v.id)} frame={frame} pinCount={pins ? unresolvedOfVariant(pinUi.pins, v.id) : undefined} />
             </Reveal>
           </Box>
         ))}
@@ -273,10 +305,17 @@ export function DesignStudioView({
               {ctx.mood && ` · イメージ「${ctx.mood}」`}
             </Typography>
             {/* 案ごとのメモ（お客様のポータルにも出る）。承認済み（locked）でも隠さない */}
+            {pins && pinCount && pinCount.total > 0 && (
+              <Stack direction="row" alignItems="center" spacing={1} useFlexGap sx={{ mt: 0.75, flexWrap: 'wrap' }} aria-live="polite">
+                {pinFresh > 0 && <StatusPill tone="warning" dot={false}>{pinStudioBadge(pinFresh)}</StatusPill>}
+                <Typography variant="body2">{pinStudioUnresolved(pinCount.total, pins.revision)}</Typography>
+              </Stack>
+            )}
             {memo && <DesignMemoPanel variant={current.id} variantName={current.name} memo={memo} />}
           </Box>
           <Stack direction="row" spacing={1} alignItems="center" useFlexGap sx={{ flexWrap: 'wrap' }}>
             {/* ページの選択は上のタブ（2026-11-17 会議）。ここは端末だけ */}
+            {pins && pinWrite && <PinModeButton active={pinUi.mode} onToggle={() => pinUi.setMode(!pinUi.mode)} loading={pins.loading} />}
             <DeviceToggle value={device} onChange={setDevice} />
             <Tooltip title="大きくプレビュー">
               <IconButton aria-label="大きくプレビュー" onClick={() => setExpanded(true)}><Expand size={18} /></IconButton>
@@ -284,7 +323,9 @@ export function DesignStudioView({
           </Stack>
         </Stack>
 
-        {frame({ design: current.id, device, screen, viewportHeight: device === 'pc' ? 720 : undefined, label: `${current.name}のプレビュー` })}
+        {pins && pinUi.mode && !expanded && <PinModeBanner onCancel={() => pinUi.setMode(false)} />}
+        {frame({ design: current.id, device, screen, viewportHeight: device === 'pc' ? 720 : undefined, label: `${current.name}のプレビュー`, overlay: overlayOf(!expanded) })}
+        {pins && !expanded && <Box sx={{ mt: 2 }}>{pinPanel}</Box>}
       </Surface>
 
       {/* 採用・構築 */}
@@ -350,15 +391,26 @@ export function DesignStudioView({
         <Stack direction="row" alignItems="center" spacing={1.5} sx={{ px: { xs: 2, md: 3 }, py: 1.5, bgcolor: tokens.color.surface, borderBottom: `1px solid ${tokens.color.border}` }}>
           <Typography variant="h5" sx={{ flex: 1, minWidth: 0, lineHeight: 1.3 }}>{current.label}<Box component="br" sx={{ display: { sm: 'none' } }} /><Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>：</Box>{current.name}</Typography>
           <Box sx={{ display: { xs: 'none', md: 'block' } }}><ScreenToggle ctx={ctx} value={screen} onChange={setScreen} /></Box>
+          {pins && pinWrite && <PinModeButton active={pinUi.mode} onToggle={() => pinUi.setMode(!pinUi.mode)} loading={pins.loading} />}
+          {pins && <PinListButton count={pinCount?.total ?? 0} open={pinListOpen} onClick={() => setPinListOpen((o) => !o)} />}
           <IconButton aria-label="閉じる" onClick={() => setExpanded(false)}><X size={20} /></IconButton>
         </Stack>
         {/* 端末の切り替えは帯の下の右端に縦に浮かせる（全画面プレビューと同じ。2026-11-19 ユーザー指示） */}
-        <FloatingDeviceSwitch value={device} onChange={setDevice} top={80} />
+        <FloatingDeviceSwitch value={device} onChange={setDevice} top={80} right={pins && pinListOpen && dockWide ? 16 + PIN_DOCK_WIDTH : 16} />
         {/* PC は枠なしで画面いっぱい（2026-11-19 ユーザー指示）。見本の中だけをスクロールさせ、高さは窓に収める */}
+        {(() => { const body = (
         <Box sx={{ p: device === 'pc' ? 0 : { xs: 1.5, md: 3 }, overflow: { xs: 'auto', md: 'hidden' }, flex: 1, minHeight: 0 }}>
           <Box sx={{ display: { md: 'none' }, m: device === 'pc' ? 1.5 : 0, mb: 1.5 }}><ScreenToggle ctx={ctx} value={screen} onChange={setScreen} /></Box>
-          {frame({ bare: true, design: current.id, device, screen, viewportHeight: Math.max(400, window.innerHeight - 70 - (device === 'pc' ? 0 : 50)), label: `${current.name}の拡大プレビュー` })}
+          {pins && pinUi.mode && expanded && <PinModeBanner onCancel={() => pinUi.setMode(false)} />}
+          {frame({ bare: true, design: current.id, device, screen, viewportHeight: Math.max(400, window.innerHeight - 70 - (device === 'pc' ? 0 : 50)), label: `${current.name}の拡大プレビュー`, overlay: overlayOf(expanded) })}
         </Box>
+        );
+        return pins ? (
+          <Box sx={{ display: 'flex', flex: 1, minHeight: 0, minWidth: 0 }}>
+            <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>{body}</Box>
+            {expanded && <PinDock open={pinListOpen} onClose={() => setPinListOpen(false)}>{pinPanel}</PinDock>}
+          </Box>
+        ) : body; })()}
       </Dialog>
     </Box>
   );

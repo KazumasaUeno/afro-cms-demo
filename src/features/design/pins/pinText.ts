@@ -32,6 +32,7 @@ export const PIN_TEXT = {
   empty: 'メモを入力してください',
   save: '保存',
   saving: '保存しています…',
+  saved: '保存しました',
   cancel: 'キャンセル',
   unsaved: '未保存の変更があります',
   readOnly: '閲覧のみ（変更はできません）',
@@ -92,6 +93,8 @@ const REASON_TEXT: Record<string, string> = {
   rate: PIN_TEXT.failRate,
   state: PIN_TEXT.failState,
   archived: PIN_TEXT.archived,
+  'not-found-read': PIN_TEXT.failNotFoundRead,
+  'draft-pending': PIN_TEXT.draftPending,
   other: PIN_TEXT.failOther,
 };
 export function pinFailText(reason: string): string {
@@ -112,7 +115,7 @@ export const pinSavedAnnounce = (no: number) => `ピン ${no} を保存しまし
 export const pinDeletedAnnounce = (no: number) => `ピン ${no} を削除しました`;
 export const pinDeleteBody = (no: number) => `ピン ${no} と書かれたメモを削除します。相手の画面からも消え、元に戻せません。`;
 export const pinDeletedCount = (n: number, byClient?: number) => `削除されたピン ${n} 件${byClient ? `（うちお客様 ${byClient} 件）` : ''}`;
-export const pinCounts = (device: DesignPinDevice, here: number, all: number) => `未解決: このページ・${PIN_DEVICE_LABEL[device]} ${here} 件 ／ この版の全体 ${all} 件`;
+export const pinCountsText = (device: DesignPinDevice, here: number, all: number) => `未解決: このページ・${PIN_DEVICE_LABEL[device]} ${here} 件 ／ この版の全体 ${all} 件`;
 export const pinEmptyHere = (device: DesignPinDevice, canWrite: boolean) =>
   `このページ（${PIN_DEVICE_LABEL[device]}）にはまだピンがありません。${canWrite ? '「ピンを置く」を押して、気になる場所をクリックしてください。' : ''}`;
 export const pinCharCount = (n: number) => `${n}/${DESIGN_PIN_TEXT_MAX}`;
