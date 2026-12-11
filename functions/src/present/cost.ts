@@ -271,10 +271,10 @@ export function createFirestoreLedger(db: Firestore, options: FirestoreLedgerOpt
         if (book.caps.monthJpy !== null && num(usage.spentJpy) + num(usage.reservedJpy) + req.worstJpy > book.caps.monthJpy) return { ok: false, code: 'cap-month' };
         if (num(ceiling.stitchUnits) + req.stitchUnits > book.caps.stitchMonthUnits) return { ok: false, code: 'cap-stitch-month' };
         // 契約の PresentReservationDoc.expireAt は画面の読み取り形（epoch ミリ秒）。保存の正は Timestamp（TTL ポリシーが読む型）
-        const doc: Omit<PresentReservationDoc, 'expireAt'> & { expireAt: Timestamp } = {
+        const doc: Omit<PresentReservationDoc, 'expireAt'> & { expireAt?: Timestamp } = {
           by: String(run.by ?? ''),
-          // TTL は run と同じ（run の Timestamp をそのまま写す）
-          expireAt: run.expireAt as Timestamp,
+          // TTL は run と同じ（run の Timestamp をそのまま写す）。run に expireAt が無い帳簿（スタジオ。時間で消さない）は書かない（undefined は Firestore が拒否する）
+          ...(run.expireAt === undefined ? {} : { expireAt: run.expireAt as Timestamp }),
           monthKey,
           worstJpy: req.worstJpy,
           stitchUnits: req.stitchUnits,

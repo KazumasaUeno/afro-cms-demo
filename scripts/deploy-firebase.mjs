@@ -175,6 +175,7 @@ export function checkAiLegalClearance(project, { functionsDir = join(root, 'func
   checkAiSitemapLegalClearance(project, { functionsDir, legalFile, purgeWiring });
   checkAiDesignLegalClearance(project, { functionsDir, legalFile, purgeWiring });
   checkDiagnosisGuard(project, { functionsDir, legalFile, purgeWiring });
+  checkDesignStudioGuard(project, { functionsDir, legalFile, purgeWiring });
   return mode;
 }
 
@@ -308,11 +309,11 @@ function exportedNames(list) {
  * src/index.ts（コメントを除いた本文）が purgeAiDraftOutputs を export しているか。
  * 認める形: `export const|let|function purgeAiDraftOutputs`・`export const { ..., purgeAiDraftOutputs, ... } = x`・`export { ..., purgeAiDraftOutputs, ... }`（`x as purgeAiDraftOutputs` を含む。`export type { }` は数えない）
  */
-export function sourceExportsPurge(src) {
+export function sourceExportsPurge(src, name = PURGE_FN) {
   const body = stripJsComments(src);
-  if (new RegExp(`\\bexport\\s+(?:const|let|var|async\\s+function|function)\\s+${PURGE_FN}\\b`).test(body)) return true;
-  for (const m of body.matchAll(/\bexport\s+(?:const|let|var)\s*\{([^}]*)\}\s*=/g)) if (exportedNames(m[1]).includes(PURGE_FN)) return true;
-  for (const m of body.matchAll(/\bexport\s*\{([^}]*)\}/g)) if (exportedNames(m[1]).includes(PURGE_FN)) return true;
+  if (new RegExp(`\\bexport\\s+(?:const|let|var|async\\s+function|function)\\s+${name}\\b`).test(body)) return true;
+  for (const m of body.matchAll(/\bexport\s+(?:const|let|var)\s*\{([^}]*)\}\s*=/g)) if (exportedNames(m[1]).includes(name)) return true;
+  for (const m of body.matchAll(/\bexport\s*\{([^}]*)\}/g)) if (exportedNames(m[1]).includes(name)) return true;
   return false;
 }
 
@@ -320,10 +321,10 @@ export function sourceExportsPurge(src) {
  * ビルド済みの lib/index.js（tsc の CommonJS）の本文に、purgeAiDraftOutputs へ値を入れる文（`exports.purgeAiDraftOutputs = <void 0・exports. 以外>`）か
  * re-export の getter があるか。lib/index.js は import しない（initializeApp・setGlobalOptions などの副作用を deploy の検査で起こさない）
  */
-export function builtIndexExportsPurge(js) {
+export function builtIndexExportsPurge(js, name = PURGE_FN) {
   const body = stripJsComments(js);
-  const assign = new RegExp(`\\bexports\\.${PURGE_FN}\\s*=(?!\\s*void\\s+0\\b)(?!\\s*exports\\.)\\s*\\S`);
-  const getter = new RegExp(`Object\\.defineProperty\\(\\s*exports\\s*,\\s*(['"])${PURGE_FN}\\1\\s*,\\s*\\{[^}]*\\bget\\b`);
+  const assign = new RegExp(`\\bexports\\.${name}\\s*=(?!\\s*void\\s+0\\b)(?!\\s*exports\\.)\\s*\\S`);
+  const getter = new RegExp(`Object\\.defineProperty\\(\\s*exports\\s*,\\s*(['"])${name}\\1\\s*,\\s*\\{[^}]*\\bget\\b`);
   return assign.test(body) || getter.test(body);
 }
 
@@ -457,7 +458,7 @@ export function runGcloud(args) {
 }
 
 /** gcloud の JSON 出力を読む（失敗・JSON でない・配列でない → throw。出力の中身はメッセージへ出さない） */
-function gcloudJson(exec, args, what) {
+function gcloudJson(exec, args, what, label = 'PRESENT_AI_MODE=on') {
   let r;
   try {
     r = exec(args);
@@ -465,15 +466,15 @@ function gcloudJson(exec, args, what) {
     r = { status: null, stdout: '', error: 'exec-throw' };
   }
   if (!r || r.status !== 0) {
-    throw new Error(`PRESENT_AI_MODE=on ですが ${what} を確認できません（gcloud が無い・未ログイン・権限なし・失敗。status=${r?.status ?? 'null'}${r?.error ? ` ${r.error}` : ''}）。確認できるまで on にしない`);
+    throw new Error(`${label} ですが ${what} を確認できません（gcloud が無い・未ログイン・権限なし・失敗。status=${r?.status ?? 'null'}${r?.error ? ` ${r.error}` : ''}）。確認できるまで on にしない`);
   }
   let v;
   try {
     v = JSON.parse(r.stdout || '[]');
   } catch {
-    throw new Error(`PRESENT_AI_MODE=on ですが ${what} の gcloud の出力が JSON ではありません`);
+    throw new Error(`${label} ですが ${what} の gcloud の出力が JSON ではありません`);
   }
-  if (!Array.isArray(v)) throw new Error(`PRESENT_AI_MODE=on ですが ${what} の gcloud の出力が一覧ではありません`);
+  if (!Array.isArray(v)) throw new Error(`${label} ですが ${what} の gcloud の出力が一覧ではありません`);
   return v;
 }
 
@@ -542,6 +543,113 @@ export function checkPresentGuard(project, { functionsDir = join(root, 'function
   const fields = gcloudJson(exec, ['firestore', 'fields', 'ttls', 'list', '--project', project, '--format=json'], 'TTL policy');
   const missing = missingActiveTtlGroups(fields);
   if (missing.length) throw new Error(`PRESENT_AI_MODE=on ですが TTL policy（${PRESENT_TTL_FIELD}）が ACTIVE ではない collection group があります: ${missing.join(', ')}（5 件すべて ACTIVE になってから on にする）`);
+  return mode;
+}
+
+// ---------------- デザインスタジオのページごと AI 3 案（STUDIO_AI_MODE。DATA_STUDIO_AI_DESIGN §12・THREAT T-13・T-14・IMPL_PLAN U5） ----------------
+// 値の解釈は functions/src/studioAi/flags.ts と同じ。既存の checkAiDesignLegalClearance（AI_DESIGN_MODE。文言の AI）は変えない
+export const STUDIO_AI_COLLECTIONS_EXPECTED = ['studioAi', 'studioAiTargetLog', 'studioAiPages', 'studioAiRuns'];
+export const STUDIO_SECRETS = ['STITCH_API_KEY', 'ANTHROPIC_API_KEY'];
+export const STUDIO_PURGE_FN = 'purgeStudioAiProject';
+export const STUDIO_SWEEP_FN = 'sweepStudioAiRuns';
+export const STUDIO_RETENTION_FILE = join(root, 'docs', 'design', 'DATA_RETENTION_DRAFT.md');
+export const STUDIO_PURGE_MARKER = /^STUDIO-AI-PURGE:/m;
+
+/** STUDIO_AI_MODE の値。未設定・空は off。off / internal 以外は throw（綴り違いを黙って off にしない）。on は段階 1 では拒否（お客様への公開は段階 2） */
+export function parseStudioModeStrict(raw) {
+  const v = String(raw ?? '').trim().toLowerCase();
+  if (v === '' || v === 'off') return 'off';
+  if (v === 'internal') return v;
+  if (v === 'on') throw new Error('STUDIO_AI_MODE=on は段階 1 では出せません（お客様への公開は段階 2。別の判断と関門が要る）。off か internal にする');
+  throw new Error(`STUDIO_AI_MODE=${raw} は不正です（off / internal）`);
+}
+
+/** flags.ts parseAllowlist と同じ（カンマ区切り・重複除去・ID の形だけ） */
+export function parseStudioAllowlist(raw) {
+  return [...new Set(String(raw ?? '').split(',').map((x) => x.trim()).filter((x) => /^[A-Za-z0-9_-]{1,128}$/.test(x)))];
+}
+
+/** src のコメントを除いた本文から `STUDIO_AI_PROJECT_COLLECTIONS = [ ... ]` の文字列を読む（無ければ null） */
+export function sourceStudioCollections(src) {
+  const m = /\bexport\s+const\s+STUDIO_AI_PROJECT_COLLECTIONS\b[^=;]*=\s*\[([^\]]*)\]/.exec(stripJsComments(src));
+  return m ? [...m[1].matchAll(/(['"`])([^'"`]*)\1/g)].map((x) => x[2]) : null;
+}
+
+/** ビルド済みの lib/ai/shared/studioAiContract.js だけを読んで STUDIO_AI_PROJECT_COLLECTIONS を返す（firebase-functions を読み込もうとしたら拒否＝副作用を起こさない） */
+export function readBuiltStudioCollections(functionsDir) {
+  const file = join(functionsDir, 'lib', 'ai', 'shared', 'studioAiContract.js');
+  if (!existsSync(file)) throw new Error('functions/lib/ai/shared/studioAiContract.js がありません（lib が古い。functions をビルドし直す）');
+  const req = createRequire(join(functionsDir, 'package.json'));
+  const origLoad = Module._load;
+  let mod;
+  try {
+    delete req.cache[file];
+    Module._load = function load(request, ...rest) {
+      if (/^firebase-functions(?:\/|$)/.test(String(request))) throw new Error(`blocked: ${request}`);
+      return origLoad.call(this, request, ...rest);
+    };
+    mod = req(file);
+  } catch (e) {
+    throw new Error(`functions/lib/ai/shared/studioAiContract.js が読めません: ${e.message}`);
+  } finally {
+    Module._load = origLoad;
+    delete req.cache[file];
+  }
+  const v = mod?.STUDIO_AI_PROJECT_COLLECTIONS;
+  return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : null;
+}
+
+const sameSet = (a, b) => Array.isArray(a) && a.length === b.length && [...a].sort().join('|') === [...b].sort().join('|');
+
+/** 削除の配線（C-13c・DATA §12 ⑤）: export・コレクションの一致・runbook の印・日次の片付けの段。purgeWiring:false は lib の検査を省く */
+export function checkStudioPurgeWiring(functionsDir, { retentionFile = STUDIO_RETENTION_FILE, purgeWiring = true } = {}) {
+  const read = (rel) => {
+    const f = join(functionsDir, ...rel.split('/'));
+    return existsSync(f) ? readFileSync(f, 'utf8') : null;
+  };
+  const idx = read('src/index.ts');
+  if (idx === null || !sourceExportsPurge(idx, STUDIO_PURGE_FN)) throw new Error(`functions/src/index.ts が ${STUDIO_PURGE_FN} を export していません`);
+  const contract = read('src/ai/shared/studioAiContract.ts');
+  if (contract === null || !sameSet(sourceStudioCollections(contract), STUDIO_AI_COLLECTIONS_EXPECTED)) {
+    throw new Error(`functions/src/ai/shared/studioAiContract.ts の STUDIO_AI_PROJECT_COLLECTIONS が関門の期待値（${STUDIO_AI_COLLECTIONS_EXPECTED.join(', ')}）と一致しません（新しいコレクションを足したら削除と関門の両方を直す）`);
+  }
+  if (!existsSync(retentionFile) || !STUDIO_PURGE_MARKER.test(readFileSync(retentionFile, 'utf8'))) {
+    throw new Error('docs/design/DATA_RETENTION_DRAFT.md に行頭が「STUDIO-AI-PURGE:」の行（案件の削除手順にスタジオ AI の一括削除を含める）がありません');
+  }
+  const ai = read('src/ai/index.ts');
+  if (ai === null || !new RegExp(`\\b${STUDIO_SWEEP_FN}\\s*\\(`).test(stripJsComments(ai))) {
+    throw new Error(`functions/src/ai/index.ts の purgeAiDraftOutputs に ${STUDIO_SWEEP_FN}（lease 切れの run の片付けの段）の呼び出しがありません`);
+  }
+  if (!purgeWiring) return;
+  const libIdx = read('lib/index.js');
+  if (libIdx === null || !builtIndexExportsPurge(libIdx, STUDIO_PURGE_FN)) throw new Error(`functions/lib/index.js が ${STUDIO_PURGE_FN} を export していません（lib が古い。functions をビルドし直す）`);
+  const cols = readBuiltStudioCollections(functionsDir);
+  if (!sameSet(cols, STUDIO_AI_COLLECTIONS_EXPECTED)) throw new Error('functions/lib の STUDIO_AI_PROJECT_COLLECTIONS が関門の期待値と一致しません（lib が古い。functions をビルドし直す）');
+  const libAi = read('lib/ai/index.js');
+  if (libAi === null || !new RegExp(`\\b${STUDIO_SWEEP_FN}\\)?\\s*\\(`).test(stripJsComments(libAi))) throw new Error(`functions/lib/ai/index.js に ${STUDIO_SWEEP_FN} の呼び出しがありません（lib が古い）`);
+}
+
+/**
+ * スタジオ AI の関門。返り値は mode。off・未設定は何も見ない。綴り違い・on は throw。
+ * internal（実在のお客様のデータを外部 AI へ送る）: 法務の行「AI-SCOPE: design-studio」・許可リスト（空でない）・費用 params・
+ * Stitch と Anthropic の Secret の有効な版・削除の配線を全部要求する。保持日数は要求しない（ユーザー決定: 案件の削除まで保持。時間では消さない）
+ */
+export function checkDesignStudioGuard(project, { functionsDir = join(root, 'functions'), legalFile = AI_LEGAL_CLEARANCE_FILE, retentionFile = STUDIO_RETENTION_FILE, exec = runGcloud, purgeWiring = true } = {}) {
+  const env = (k) => readFunctionsEnvValue(k, project, functionsDir);
+  const mode = parseStudioModeStrict(env('STUDIO_AI_MODE'));
+  if (mode === 'off') return mode;
+  if (!existsSync(legalFile) || !hasAiScopeLine(readFileSync(legalFile, 'utf8'), 'design-studio')) {
+    throw new Error('STUDIO_AI_MODE=internal ですが docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md に行「AI-SCOPE: design-studio」（スタジオ AI の法務の記録）がありません。off のままにするか、ユーザーの判断の記録後に出す');
+  }
+  if (parseStudioAllowlist(env('STUDIO_AI_PROJECT_ALLOWLIST')).length === 0) throw new Error('STUDIO_AI_MODE=internal ですが STUDIO_AI_PROJECT_ALLOWLIST が空です（対象の案件 ID を 1 つ以上）');
+  const badCost = ['PRESENT_JPY_PER_USD', 'PRESENT_STITCH_JPY_PER_SCREEN'].filter((k) => parsePresentPositive(env(k)) === null);
+  if (badCost.length) throw new Error(`STUDIO_AI_MODE=internal ですが費用の params（${badCost.join(', ')}）が正の数ではありません（functions/.env.${project}。値の変更はユーザー確認）`);
+  checkStudioPurgeWiring(functionsDir, { retentionFile, purgeWiring });
+  if (!/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(project)) throw new Error(`--project ${project} は gcloud に渡せる ID の形ではありません`);
+  for (const secret of STUDIO_SECRETS) {
+    const versions = gcloudJson(exec, ['secrets', 'versions', 'list', secret, '--project', project, '--filter=state=ENABLED', '--format=json'], `Secret ${secret}`, 'STUDIO_AI_MODE=internal');
+    if (versions.length === 0) throw new Error(`STUDIO_AI_MODE=internal ですが Secret ${secret} に有効な版がありません`);
+  }
   return mode;
 }
 

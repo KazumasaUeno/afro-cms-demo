@@ -27,6 +27,7 @@ import { callableCors } from './cors';
 import { makeDesignFunctions } from './design';
 import { makeSitemapFunctions } from './sitemap';
 import { makePresentFunctions } from './present';
+import { makeStudioAiFunctions } from './studioAi';
 // 段階 5〜8（U-0S: 空の barrel。後続のユニットが各 index.ts へ足す。ここは触らない）
 export * from './build';
 export * from './quality';
@@ -267,3 +268,6 @@ export const { purgeAiDraftOutputs } = purge;
 
 // ライブ営業プレゼン（docs/design/PRESENT_LIVE_PLAN.md §8 U5）。PRESENT_AI_MODE（off / mock / on）で止まる。worker の Secret は on のときだけ結ぶ
 export const { startPresentRun, submitPresentHearing, retryPresentStage, deletePresentRun, presentRunTask } = makePresentFunctions({ region: REGION, enforceAppCheck: ENFORCE_APP_CHECK, cors: callableCors(process.env) });
+
+// デザインスタジオのページごと AI 3 案（段階 1。docs/design/IMPL_PLAN_STUDIO_AI_DESIGN.md U3）。STUDIO_AI_MODE=off（既定）では何も動かない
+export const { getStudioAiStatus, saveStudioAiTargets, startStudioAiRun, deleteStudioAiPage, resetStudioAiStyle, purgeStudioAiProject, studioAiTask } = makeStudioAiFunctions({ region: REGION, enforceAppCheck: ENFORCE_APP_CHECK, cors: callableCors(process.env) });

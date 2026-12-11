@@ -1,0 +1,218 @@
+// スタジオ AI の callable（IMPL_PLAN U3。THREAT TEST-01/02/03/10/13・M1）。npm run test:functions からだけ動く。外部（fetch・Stitch・Anthropic）の呼び出しは 0 回を数える
+import { beforeEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { auth, db, freq, get, makeLog, reset, seed, T } from './design-fixture.mjs';
+
+const h = freq('./lib/studioAi/handlers.js');
+const { studioBook } = freq('./lib/studioAi/ledger.js');
+const { createFirestoreLedger } = freq('./lib/present/cost.js');
+const { presentMonthKey } = freq('./lib/ai/shared/presentContract.js');
+const { parseStudioMode, studioAiGenerationAllowed } = freq('./lib/studioAi/flags.js');
+const { STUDIO_AI_PROJECT_COLLECTIONS } = freq('./lib/ai/shared/studioAiContract.js');
+
+let log; let clock; let external; let enq; const realFetch = globalThis.fetch;
+const FLAGS = { mode: 'internal', allowlist: ['p1'] };
+const rid = (n = 0) => `req-${String(n).padStart(16, '0')}`;
+const deps = (o = {}) => ({ db, now: () => clock, log: log.logger, flags: () => FLAGS, cost: () => ({ ok: true, params: { jpyPerUsd: 160, stitchJpyPerScreen: 50 } }), tasks: { enqueue: async (p) => { enq.push(p); return 'enqueued'; } }, ...o });
+const start = (uid, data = {}, o = {}) => h.handleStartRun({ auth: uid ? auth(uid, o.auth) : null, data: { projectId: 'p1', pageKey: 'a-shop', requestId: rid(), scope: 'all', expect: { sitemapRevision: 1, styleVersion: null }, ...data } }, deps(o.deps));
+const rej = (code, reason) => (e) => { assert.equal(e.code, code, `${e.code} ${JSON.stringify(e.details)}`); if (reason) assert.equal(e.details?.reason, reason); return true; };
+const runs = async () => (await db.collection('projects/p1/studioAiRuns').get()).docs;
+const MONTH = () => presentMonthKey(clock);
+
+beforeEach(async () => {
+  await reset(); log = makeLog(); clock = T; enq = []; external = 0;
+  globalThis.fetch = (...a) => { external += 1; return realFetch(...a); };
+  await seed();
+  await db.doc('accounts/inH').set({ schemaVersion: 1, status: 'active', email: 'inH@x.example', role: 'developer', affiliation: 'internal', name: 'in' });
+  await db.doc('accounts/devA').update({ affiliation: 'partner' });
+  await db.doc('projects/p1').update({ memberUids: ['devA', 'off', 'inH'] });
+});
+const noExternal = () => { assert.equal(external, 0, 'fetch'); assert.equal(enq.length, 0, 'tasks'); };
+
+// ---------- TEST-01 ----------
+test('TEST-01 start: 管理者以外は permission-denied・外部 0 回', async () => {
+  for (const [name, uid, a, code] of [['未ログイン', null, {}, 'unauthenticated'], ['社内の担当開発者', 'inH', {}, 'permission-denied'], ['協力会社の担当', 'devA', {}, 'permission-denied'], ['担当外', 'devB', {}, 'permission-denied'],
+    ['協力会社(ptn)', 'ptn', {}, 'permission-denied'], ['お客様', 'cli', {}, 'permission-denied'], ['無効', 'off', {}, 'permission-denied'], ['メール不一致の admin', 'adm', { email: 'o@x.example' }, 'permission-denied'], ['未確認メール', 'adm', { verified: false }, 'permission-denied']]) {
+    await assert.rejects(start(uid, {}, { auth: a }), rej(code), name);
+  }
+  assert.equal((await runs()).length, 0); noExternal();
+});
+test('TEST-01 start: admin＋許可リスト＋internal → 受付。off / 不明値 / 許可リスト外 / on → feature-disabled', async () => {
+  for (const [mode, list] of [['off', ['p1']], ['internal', []], ['internal', ['p2']], ['on', ['p1']], ['', ['p1']]]) {
+    await assert.rejects(start('adm', {}, { deps: { flags: () => ({ mode: parseStudioMode(mode), allowlist: list }) } }), rej('failed-precondition', 'feature-disabled'), `${mode}/${list}`);
+  }
+  assert.equal(parseStudioMode('on'), 'off'); assert.equal(parseStudioMode(' INTERNAL '), 'internal');
+  assert.equal(studioAiGenerationAllowed(FLAGS, 'developer', 'p1'), false); assert.equal(studioAiGenerationAllowed(FLAGS, 'admin', 'p1'), true);
+  noExternal();
+  const o = await start('adm'); assert.equal(o.reused, false); assert.deepEqual(o.variants, ['minimal', 'creative', 'premium']);
+  assert.equal(enq.length, 1); assert.equal(enq[0].stage, 'brief');
+});
+test('TEST-01 TX の直前に admin が無効化されると拒否', async () => {
+  const racing = { doc: (p) => db.doc(p), collection: (p) => db.collection(p), runTransaction: async (fn) => { await db.doc('accounts/adm').update({ status: 'disabled' }); return db.runTransaction(fn); } };
+  await assert.rejects(start('adm', {}, { deps: { db: racing } }), rej('permission-denied')); noExternal();
+});
+// ---------- TEST-02 ----------
+test('TEST-02 偽申告の pageKey・archived・pid → 拒否・外部 0 回・pid の違いで文言が同じ', async () => {
+  for (const [pk, code, reason] of [['a-nope', 'failed-precondition', 'page-not-found'], ['../x', 'invalid-argument'], ['a-' + 'x'.repeat(41), 'invalid-argument'], ['A-shop', 'invalid-argument']]) await assert.rejects(start('adm', { pageKey: pk }), rej(code, reason), pk);
+  await db.doc('projects/p1/studioAi/targets').set({ overrides: { 'a-shop': false }, seq: 1 });
+  await assert.rejects(start('adm'), rej('failed-precondition', 'page-not-target'));
+  await db.doc('projects/p1/studioAi/targets').delete();
+  await db.doc('projects/p1').update({ 'sitemap.status': 'requested' });
+  await assert.rejects(start('adm'), rej('failed-precondition', 'sitemap-not-approved'));
+  await seed();
+  await db.doc('projects/p1').update({ archived: true });
+  await assert.rejects(start('adm'), rej('failed-precondition', 'archived'));
+  const e1 = await start('adm', { projectId: 'p2' }, { deps: { flags: () => ({ mode: 'internal', allowlist: ['p1', 'p2', 'zz'] }) } }).catch((e) => e);
+  const e2 = await start('adm', { projectId: 'zz' }, { deps: { flags: () => ({ mode: 'internal', allowlist: ['p1', 'p2', 'zz'] }) } }).catch((e) => e);
+  assert.equal(e1.code, 'permission-denied'); assert.equal(e1.code, e2.code); assert.equal(e1.message, e2.message);
+  assert.equal((await runs()).length, 0); noExternal();
+});
+test('TEST-02 expect の古さ・scope failed の前提違い → basis-changed。同じ requestId は reused（予約・投入なし）', async () => {
+  await assert.rejects(start('adm', { expect: { sitemapRevision: 9, styleVersion: null } }), rej('failed-precondition', 'basis-changed'));
+  await assert.rejects(start('adm', { scope: 'failed' }), rej('failed-precondition', 'basis-changed'));
+  await start('adm', { requestId: rid(5) });
+  const again = await start('adm', { requestId: rid(5) });
+  assert.equal(again.reused, true); assert.equal(enq.length, 1); assert.equal((await runs()).length, 1);
+});
+// ---------- TEST-10 ----------
+test('TEST-10 同じ案件で 2 ページ同時 → project-busy・同じページ → page-running・lock 切れは引き継ぐ', async () => {
+  await start('adm', { requestId: rid(1) });
+  await assert.rejects(start('adm', { requestId: rid(2) }), rej('failed-precondition', 'page-running'));
+  await assert.rejects(start('adm', { requestId: rid(3), pageKey: 'a-contact' }), rej('failed-precondition', 'project-busy'));
+  assert.equal(enq.length, 1);
+  clock += 901_000;
+  const o = await start('adm', { requestId: rid(4), pageKey: 'a-contact' });
+  assert.equal(o.reused, false);
+  const old = (await runs()).find((d) => d.data().pageKey === 'a-shop').data();
+  assert.equal(old.state, 'failed'); assert.equal(old.errorCode, 'lease-expired');
+});
+test('TEST-10 同じ admin が 1 時間に 11 回目 → rate-limited（投入なし）。別の admin は別枠。1 時間後に戻る', async () => {
+  const pages = ['a-home', 'a-shop', 'a-contact'];
+  for (let i = 0; i < 10; i += 1) { await start('adm', { requestId: rid(10 + i), pageKey: pages[i % 3] }); await db.doc('projects/p1/studioAi/lock').set({ activeRunId: null, activePageKey: null, lockUntil: null }); }
+  const before = enq.length;
+  await assert.rejects(start('adm', { requestId: rid(99) }), rej('resource-exhausted', 'rate-limited'));
+  assert.equal(enq.length, before);
+  clock += 3_600_000;
+  await start('adm', { requestId: rid(100) });
+});
+test('TEST-10 費用 params 欠落 → cost-params-invalid（生成しない）。Stitch の天井が埋まっていれば cap-stitch-month', async () => {
+  await assert.rejects(start('adm', {}, { deps: { cost: () => ({ ok: false, invalid: ['PRESENT_JPY_PER_USD'] }) } }), rej('failed-precondition', 'cost-params-invalid'));
+  await db.doc(`presentUsage/${MONTH()}`).set({ stitchUnits: 299 });
+  await assert.rejects(start('adm'), rej('resource-exhausted', 'cap-stitch-month'));
+  noExternal();
+});
+test('TEST-10 台帳: 1 run の予約は ¥1,000 まで（cap-run）。月の円の上限は無い', async () => {
+  const run = 'run-cap-1'; const book = studioBook('p1');
+  await db.doc(`projects/p1/studioAiRuns/${run}`).set({ by: 'adm', state: 'variants', spentJpy: 0, reservedJpy: 0 });
+  const led = createFirestoreLedger(db, { book, logger: log.logger });
+  const r = (callKey, worstJpy) => led.reserve({ runId: run, callKey, worstJpy, stitchUnits: 1, nowMs: clock });
+  assert.equal((await r('c1', 900)).ok, true);
+  assert.deepEqual(await r('c2', 101), { ok: false, code: 'cap-run' });
+  assert.equal((await r('c3', 100)).ok, true);
+  await db.doc(`studioUsage/${MONTH()}`).set({ spentJpy: 999_999 });
+  await db.doc(`projects/p1/studioAiRuns/run2`).set({ by: 'adm', state: 'variants', spentJpy: 0, reservedJpy: 0 });
+  assert.equal((await led.reserve({ runId: 'run2', callKey: 'd1', worstJpy: 1000, stitchUnits: 0, nowMs: clock })).ok, true, '月の円は判定しない');
+});
+test('M1 スタジオが Stitch を 300 に押し上げると present の予約が cap-stitch-month で拒否される（逆も）', async () => {
+  const led = createFirestoreLedger(db, { book: studioBook('p1'), logger: log.logger });
+  const present = createFirestoreLedger(db, { logger: log.logger });
+  await db.doc('projects/p1/studioAiRuns/m1').set({ by: 'adm', state: 'variants', spentJpy: 0, reservedJpy: 0 });
+  await db.doc('presentRuns/pm1').set({ by: 'adm', state: 'generating', spentJpy: 0, reservedJpy: 0 });
+  assert.equal((await led.reserve({ runId: 'm1', callKey: 's1', worstJpy: 50, stitchUnits: 298, nowMs: clock })).ok, true);
+  assert.equal((await present.reserve({ runId: 'pm1', callKey: 'p1', worstJpy: 50, stitchUnits: 2, nowMs: clock })).ok, true);
+  assert.deepEqual(await present.reserve({ runId: 'pm1', callKey: 'p2', worstJpy: 50, stitchUnits: 1, nowMs: clock }), { ok: false, code: 'cap-stitch-month' });
+  assert.deepEqual(await led.reserve({ runId: 'm1', callKey: 's2', worstJpy: 50, stitchUnits: 1, nowMs: clock }), { ok: false, code: 'cap-stitch-month' });
+  assert.equal((await get(`presentUsage/${MONTH()}`)).stitchUnits, 300);
+  assert.equal((await get(`studioUsage/${MONTH()}`)).reservedJpy, 50, '円は studioUsage だけ');
+  assert.equal((await get(`presentUsage/${MONTH()}`)).reservedJpy, 50, 'present の円は present の分だけ');
+});
+// ---------- TEST-03 ----------
+test('TEST-03 印の保存: 協力会社・担当外・お客様は拒否、社内の担当開発者・admin は可。archived 拒否・conflict・記録は社内の文書だけ', async () => {
+  const save = (uid, data = {}, o = {}) => h.handleSaveTargets({ auth: uid ? auth(uid) : null, data: { projectId: 'p1', expectSeq: 0, changes: [{ pageKey: 'a-shop', on: false }], ...data } }, deps(o));
+  for (const uid of ['devA', 'devB', 'ptn', 'cli', 'off']) await assert.rejects(save(uid), rej('permission-denied'), uid);
+  await assert.rejects(save(null), rej('unauthenticated'));
+  assert.equal(await get('projects/p1/studioAi/targets'), undefined);
+  assert.equal((await save('inH')).seq, 1);
+  assert.equal((await save('adm', { expectSeq: 1, changes: [{ pageKey: 'a-shop', on: null }, { pageKey: 'a-x', on: true }] })).seq, 2);
+  assert.deepEqual((await get('projects/p1/studioAi/targets')).overrides, { 'a-x': true });
+  await assert.rejects(save('adm', { expectSeq: 1 }), rej('aborted', 'conflict'));
+  await assert.rejects(save('adm', { expectSeq: 2, changes: [{ pageKey: 'bad key', on: true }] }), rej('invalid-argument'));
+  await assert.rejects(save('adm', { expectSeq: 2 }, { flags: () => ({ mode: 'off', allowlist: [] }) }), rej('failed-precondition', 'feature-disabled'));
+  assert.equal((await db.collection('projects/p1/studioAiTargetLog').get()).size, 3);
+  assert.equal((await db.collection('projects/p1/approvals').get()).docs.every((d) => !d.id.startsWith('studio')), true);
+  await db.doc('projects/p1').update({ archived: true });
+  await assert.rejects(save('adm', { expectSeq: 2 }), rej('failed-precondition', 'archived'));
+  assert.equal(h.handleSaveTargets.length >= 0, true); noExternal();
+});
+test('status: 担当（協力会社を含む）は見られ、管理者だけが費用を見る。担当外・お客様は拒否', async () => {
+  const st = (uid) => h.handleGetStatus({ auth: auth(uid), data: { projectId: 'p1' } }, deps());
+  assert.deepEqual(await st('devA'), { enabled: true, canGenerate: false, canEditTargets: false, monthJpy: null, stitch: null });
+  assert.equal((await st('inH')).canEditTargets, true);
+  const a = await st('adm'); assert.equal(a.canGenerate, true); assert.equal(a.monthJpy, 0); assert.equal(a.stitch.ceiling, 300);
+  for (const uid of ['devB', 'cli']) await assert.rejects(st(uid), rej('permission-denied'));
+  assert.equal((await h.handleGetStatus({ auth: auth('adm'), data: { projectId: 'p1' } }, deps({ flags: () => ({ mode: 'off', allowlist: [] }) }))).enabled, false);
+});
+// ---------- TEST-13 ----------
+async function seedStudio() {
+  const o = await start('adm', { requestId: rid(50) });
+  await db.doc('projects/p1/studioAiPages/a-shop/studioAiVariants/minimal-a').set({ html: '<p>x</p>' });
+  await db.doc('projects/p1/studioAiPages/a-shop/studioAiParts/brief').set({ siteText: 't' });
+  await db.doc('projects/p1/studioAiPages/a-home').set({ status: 'ready' });
+  await db.doc('projects/p1/studioAi/style').set({ version: 1 });
+  const led = createFirestoreLedger(db, { book: studioBook('p1'), logger: log.logger });
+  await led.reserve({ runId: o.runId, callKey: 'k1', worstJpy: 100, stitchUnits: 2, nowMs: clock });
+  return o.runId;
+}
+test('TEST-13 ページ削除: ページ・案・本文・run が消え、予約は最悪値で計上されて残り、使用額も残る。他のページは無傷。lock 解放', async () => {
+  const runId = await seedStudio();
+  await assert.rejects(h.handleDeletePage({ auth: auth('inH'), data: { projectId: 'p1', pageKey: 'a-shop' } }, deps()), rej('permission-denied'));
+  const out = await h.handleDeletePage({ auth: auth('adm'), data: { projectId: 'p1', pageKey: 'a-shop' } }, deps());
+  assert.equal(out.runs, 1);
+  assert.equal((await db.doc('projects/p1/studioAiPages/a-shop').get()).exists, false);
+  assert.equal((await db.collection('projects/p1/studioAiPages/a-shop/studioAiVariants').get()).size, 0);
+  assert.equal((await db.collection('projects/p1/studioAiPages/a-shop/studioAiParts').get()).size, 0);
+  assert.equal((await db.doc(`projects/p1/studioAiRuns/${runId}`).get()).exists, false);
+  const res = await get(`projects/p1/studioAiRuns/${runId}/studioAiReservations/k1`);
+  assert.equal(res.state, 'charged'); assert.equal(res.actualJpy, 100);
+  assert.equal((await get(`studioUsage/${MONTH()}`)).spentJpy, 100);
+  assert.equal((await db.doc('projects/p1/studioAiPages/a-home').get()).exists, true);
+  assert.equal((await get('projects/p1/studioAi/lock')).activeRunId, null);
+  await db.doc('projects/p1').update({ archived: true });
+  await assert.rejects(h.handleDeletePage({ auth: auth('adm'), data: { projectId: 'p1', pageKey: 'a-home' } }, deps()), rej('failed-precondition', 'archived'));
+});
+test('TEST-13 案件の一括削除: 4 コレクションが 0 件・使用額は残る。確認の文字列が違えば拒否。生成中の run の予約は計上', async () => {
+  const runId = await seedStudio();
+  await assert.rejects(h.handlePurgeProject({ auth: auth('adm'), data: { projectId: 'p1', confirm: 'p2' } }, deps()), rej('invalid-argument'));
+  await assert.rejects(h.handlePurgeProject({ auth: auth('inH'), data: { projectId: 'p1', confirm: 'p1' } }, deps()), rej('permission-denied'));
+  await h.handlePurgeProject({ auth: auth('adm'), data: { projectId: 'p1', confirm: 'p1' } }, deps());
+  for (const c of STUDIO_AI_PROJECT_COLLECTIONS) assert.equal((await db.collection(`projects/p1/${c}`).get()).size, 0, c);
+  assert.equal((await db.collection(`projects/p1/studioAiRuns/${runId}/studioAiReservations`).get()).size, 0);
+  assert.equal((await get(`studioUsage/${MONTH()}`)).spentJpy, 100);
+  assert.equal((await db.doc('projects/p1').get()).exists, true);
+  assert.deepEqual([...STUDIO_AI_PROJECT_COLLECTIONS], ['studioAi', 'studioAiTargetLog', 'studioAiPages', 'studioAiRuns']);
+  noExternalOnlyFetch();
+});
+const noExternalOnlyFetch = () => assert.equal(external, 0);
+test('案の型の作り直し: admin だけ・版が進む・実行中は project-busy・expectVersion 違いは conflict', async () => {
+  const reset = (uid, v) => h.handleResetStyle({ auth: auth(uid), data: { projectId: 'p1', expectVersion: v } }, deps());
+  assert.deepEqual(await reset('adm', 0), { version: 0 });
+  await db.doc('projects/p1/studioAi/style').set({ version: 1, variants: {} });
+  await assert.rejects(reset('inH', 1), rej('permission-denied'));
+  await assert.rejects(reset('adm', 5), rej('aborted', 'conflict'));
+  assert.deepEqual(await reset('adm', 1), { version: 2 });
+  await start('adm', { expect: { sitemapRevision: 1, styleVersion: 2 } });
+  await assert.rejects(reset('adm', 2), rej('failed-precondition', 'project-busy'));
+});
+test('投入の失敗 → run failed(unavailable)・lock 解放・ページを前の状態へ。TEST-16/11: 関数定義に enforceAppCheck があり callable に secrets が無い', async () => {
+  await assert.rejects(start('adm', {}, { deps: { tasks: { enqueue: async () => { throw new Error('boom'); } } } }), rej('failed-precondition', 'unavailable'));
+  const [r] = await runs(); assert.equal(r.data().state, 'failed'); assert.equal(r.data().errorCode, 'unavailable');
+  assert.equal((await get('projects/p1/studioAi/lock')).activeRunId, null);
+  assert.equal((await get('projects/p1/studioAiPages/a-shop')).status, 'failed');
+  await start('adm', { requestId: rid(77) });
+  const src = readFileSync(new URL('../../functions/src/studioAi/index.ts', import.meta.url), 'utf8');
+  assert.match(src, /callableOpts = \{ enforceAppCheck: opts\.enforceAppCheck/);
+  const callables = src.split('\n').filter((l) => /= onCall\(/.test(l)); assert.equal(callables.length, 6);
+  assert.equal(callables.some((l) => /secrets/.test(l)), false); assert.doesNotMatch(src, /defineSecret|secrets:/);
+  assert.equal(log.logs.some((l) => JSON.stringify(l[2]).includes('x.example')), false, 'ログにメールなし');
+});
