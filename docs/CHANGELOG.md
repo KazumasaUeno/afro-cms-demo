@@ -1331,4 +1331,5 @@
 - 柱の状態は `stageStateAt`（projectHelpers.ts）: 運用中は 運用＝進行中・改善＝開始できます。改善中（第1回の診断後）は 運用も進行中のまま（完了にしない）・改善＝進行中
 - 段階の値の決まり（診断 1 回で improvement。demo: reducer・live: shared/stage58/stage.ts）は変えていない。live のインサイトは以前から運用中に診断を実行できる（canRunDiagnosisAt）
 - 検証: typecheck 0。stageState.test 4/4。test:unit 1147/1174（失敗 27 件は変更前と同じ）。ブラウザ（dev サーバー・demo）で運用中の p5（改善＝開始できます・ボタンあり）と改善中の p6（運用＝進行中）を確認
-- 未確認: live の画面での表示（本番反映はユーザーの GO 待ち）
+- 本番（2026-12-11。ユーザーの GO）: Hosting のみ（index-BAJoJ_UZ.js → index-DKd3rni0.js・build-meta internal/off/off・main 631beaa）。本番の配信に LiveProjectDetailPage の「開始できます」が入り、AI SEO の画面（AiSeoPage）は入っていないことを確認。戻すときは Hosting の版を 1 つ前へ
+- 未確認: 本番の画面をログインして開いての表示（配信ファイルの確認のみ）
