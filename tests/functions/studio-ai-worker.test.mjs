@@ -17,6 +17,9 @@ const { STUDIO_CAPS } = freq('./lib/ai/shared/studioAiContract.js');
 const { checkStudioAiHtml } = freq('./lib/ai/shared/studioAiSaved.js');
 const { studioWorkerSecretNames, makeStudioAiFunctions } = freq('./lib/studioAi/index.js');
 const { AI_WORKER_SERVICE_ACCOUNT } = freq('./lib/ai/index.js');
+const { createClaudeAdapter } = freq('./lib/present/claude.js');
+const { buildStitchPrompt } = freq('./lib/present/prompts.js');
+const { isPresentSiteStyle } = freq('./lib/ai/shared/presentContract.js');
 
 const PAGE = 'projects/p1/studioAiPages/a-shop';
 const VARIANTS = ['minimal', 'creative', 'premium'];
@@ -48,7 +51,7 @@ async function world(o = {}) {
   if (o.presentStitch !== undefined) await db.doc(`presentUsage/${presentMonthKey(T)}`).set({ stitchUnits: o.presentStitch });
   const tasks = { enqueue: async (p) => { w.q.push(p); w.enq.push(p); return 'enqueued'; } };
   const claude = {
-    brief: async (i) => { w.claude.push(['brief', i]); await o.onBrief?.(); return o.briefResult ?? { ok: true, value: BRIEF, usage: { inputTokens: 1, outputTokens: 1 }, costMicroUsd: 1000, durationMs: 1 }; },
+    brief: async (i) => { w.claude.push(['brief', i]); await o.onBrief?.(); if (o.briefImpl) return o.briefImpl(i); return o.briefResult ?? { ok: true, value: BRIEF, usage: { inputTokens: 1, outputTokens: 1 }, costMicroUsd: 1000, durationMs: 1 }; },
     check: async (i) => { w.claude.push(['check', i]); return o.checkResult ?? { ok: true, value: { reflects: 'ok', concerns: [], unknownFacts: [] }, usage: { inputTokens: 1, outputTokens: 1 }, costMicroUsd: 1000, durationMs: 1 }; },
     worstCase: () => ({ inputTokens: 1, outputTokens: 1, model: 'm' }),
   };
@@ -653,4 +656,38 @@ test('m5 deleting のまま残った run は sweep が片付ける: 猶予内は
   const res = await get(`projects/p1/studioAiRuns/${w.runId}/studioAiReservations/${callKey}`);
   assert.equal(res.state, 'charged', '予約は残り、最悪値で計上');
   assert.equal((await sweepStudioAiRuns(db, T + STUDIO_CAPS.lockMs + 2, w.log.logger)).swept, 0, '2 回目は何もしない');
+});
+
+// ---------- 統合の前提（present 資産との結合。QA 2026-12-12） ----------
+test('統合: worker の brief 入力（answers: {} ＋ 承認回答・デザイン要望・サイトマップ節点の outline）が present の本物のアダプタ（validateBrief）を通り、run は ready まで進む', async () => {
+  const AIGRAN_BRIEF = {
+    summary: '求人応募フォームを分かりやすくし応募数を増やす', goal: '応募', audience: '求職者', mustKeep: ['応募ボタン', '会社概要'], impressions: ['誠実'],
+    colorPolicy: 'change', brandColor: '#1E88E5', imagery: 'photo', density: 'glance', device: 'both', sections: ['ヒーロー', '仕事内容', '応募フォーム'], directions: ['a', 'b', 'c'],
+  };
+  const seen = [];
+  const client = { async create(params) { seen.push(params); return { message: { stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(AIGRAN_BRIEF) }], usage: { input_tokens: 100, output_tokens: 50, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } } }; } };
+  const adapter = createClaudeAdapter({ client });
+  let adapterOut;
+  await world({ briefImpl: async (i) => (adapterOut = await adapter.brief(i)) });
+  await w.start(); await w.drain();
+  assert.equal(adapterOut.ok, true, `validateBrief が null を返した: ${JSON.stringify(adapterOut)}`);
+  assert.deepEqual(claudeIn('brief')[0].answers, {});
+  assert.equal(seen.length, 1);
+  assert.match(seen[0].messages[0].content, /焙煎したての豆/, '承認回答が outline.body に入って送られる');
+  assert.match(seen[0].messages[0].content, /誠実/, 'デザイン要望も入る');
+  assert.equal(adapterOut.value.brandColor, '#1E88E5');
+  assert.equal(adapterOut.value.impressions[0], '誠実');
+  assert.equal((await run()).state, 'ready'); assert.equal((await vdocs()).length, 3);
+});
+
+test('統合: 色の無い siteStyle（bg/text/primary/accent が null）は isPresentSiteStyle を通り、worker は Stitch へ渡して ready まで進み、本物のプロンプト組み立ても例外なく動く', async () => {
+  for (const font of ['sans', 'serif', 'rounded']) assert.equal(isPresentSiteStyle({ bg: null, text: null, primary: null, accent: null, fontKind: font }), true, font);
+  await world(); await w.start(); await w.drain();
+  assert.equal(w.stitch.length, 3);
+  for (const input of w.stitch) {
+    assert.equal(isPresentSiteStyle(input.siteStyle), true, JSON.stringify(input.siteStyle));
+    assert.equal(typeof buildStitchPrompt(input, { variantPalettes: false }), 'string');
+    assert.equal(typeof buildStitchPrompt(input), 'string');
+  }
+  assert.equal((await run()).state, 'ready');
 });
