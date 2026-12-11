@@ -79,7 +79,8 @@ function devRoutes(h: HearingRoutes): ProjectRoutes {
       // リリースの段階はリリース画面（2026-11-18 ユーザー指示）
       release: [{ label: 'リリース画面', to: '/dev/release' }],
       // ページとお知らせは別の画面（2026-11-18 ユーザー指示）。フォームは外した（同日「フォームは不要」）
-      operation: [{ label: 'ページを編集', to: cms }, { label: 'お知らせを編集', to: news }],
+      // AI SEO は運用にも置く（2026-12-11 ユーザー指示「運用の中に AI SEO を追加」）
+      operation: [{ label: 'ページを編集', to: cms }, { label: 'お知らせを編集', to: news }, { label: 'AI SEO', to: '/dev/seo' }],
       // AI SEO（2026-12-11 ユーザー指示「AI SEO はプロジェクト内の 8 番に」。見た目だけのモック）
       improvement: [{ label: 'インサイト・改善提案', to: insights }, { label: 'AI SEO', to: '/dev/seo' }],
     },

@@ -127,7 +127,7 @@ export default function AiSeoPage() {
   return (
     <Box>
       <PageHeader
-        eyebrow="⑧ 改善" icon={<SearchCheck size={15} />}
+        eyebrow="⑦ 運用・⑧ 改善" icon={<SearchCheck size={15} />}
         title="AI SEO"
         description={`${project.siteName} が Google 検索と AI 検索（ChatGPT・Gemini・Perplexity など）で見つかり、引用されるように、AI が診断して直し方を提案します。`}
         actions={<>
