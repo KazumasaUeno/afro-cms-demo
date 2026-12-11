@@ -281,7 +281,9 @@ export function createMockPresentPort(opt: MockOptions = {}): PresentLivePort {
       own(runId);
       const chk = checkAvatarInput(publicId);
       if (!chk.ok) fail('bad-request');
-      patch(runId, { avatar: chk.ok && chk.publicId ? { publicId: chk.publicId, by: 'mock', at: Date.now() } : null });
+      const avatar = chk.ok && chk.publicId ? { publicId: chk.publicId, by: 'mock', at: Date.now() } : null;
+      patch(runId, { avatar });
+      return { avatar };
     },
     watchRun(runId, next) {
       const set = runSubs.get(runId) ?? new Set();

@@ -6,8 +6,6 @@
  * 正はこのファイル。functions へは scripts/gen-ai-shared.mjs が写す（functions/src/ai/shared/。手で直さない）
  */
 
-import type { SiteAvatarLink } from './siteAvatar';
-
 // ---------------------------------------------------------------------------
 // 上限・時間・大きさ（§5・AC1・AC10・AC12・AC14・§4）
 // ---------------------------------------------------------------------------
@@ -1298,6 +1296,12 @@ export interface DeletePresentRunInput {
 }
 export interface DeletePresentRunOutput {
   deleted: true;
+}
+/** 1211 U2: run・案件に保存する AgentBase アバターの紐づけ（REQ_SITE_AVATAR N-06。siteAvatar.ts が再 export する。読む側は avatarIdOf を通す） */
+export interface SiteAvatarLink {
+  publicId: string;
+  by: string;
+  at: number;
 }
 /** 1211 U2: setPresentAvatar の入力。publicId は検査前の生の値（サーバーが checkAvatarInput で検査する。null・空白だけ＝解除） */
 export interface SetPresentAvatarInput {

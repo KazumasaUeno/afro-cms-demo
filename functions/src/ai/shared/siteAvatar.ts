@@ -57,12 +57,8 @@ export function checkAvatarInput(raw: unknown): AvatarInputResult {
   return { ok: true, publicId: v };
 }
 
-/** run・案件に保存する紐づけ（N-06） */
-export interface SiteAvatarLink {
-  publicId: string;
-  by: string;
-  at: number;
-}
+/** run・案件に保存する紐づけ（N-06）。型の正は presentContract.ts（契約は import を持たない決まりのため、こちらが再 export する） */
+export type { SiteAvatarLink } from './presentContract';
 
 /** 描画時の再検査（V-04・AC-AV-06）。保存後に壊れた値があってもタグを作らない */
 export function avatarIdOf(doc: { avatar?: unknown } | null | undefined): string | null {

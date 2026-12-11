@@ -102,6 +102,10 @@ test('checkFrameSite: 実際の firebase.json の frame と fixture の shell.js
   withFixture((o) => assert.deepEqual(checkFrameSite(o), { frameSiteId: HOSTING_SITE_FRAME, frameOrigin: C.frameOriginProd }));
 });
 
+test('checkFrameSite: 実際の firebase.json・siteAvatar.ts・frame-site/（U3 の shell.js）がそのまま通る（統合時の契約確認）', () => {
+  assert.deepEqual(checkFrameSite(), { frameSiteId: HOSTING_SITE_FRAME, frameOrigin: C.frameOriginProd });
+});
+
 test('checkFrameSite: firebase.json の違反を 1 つずつ拒否する', () => {
   const bad = (mutate, re) => withFixture((o) => assert.throws(() => checkFrameSite(o), re), { mutate });
   bad((c) => { c.hosting = c.hosting[0]; return c; }, /配列ではありません/);
