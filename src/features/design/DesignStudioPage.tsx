@@ -13,6 +13,7 @@ import { useQualityDevBy } from '@/features/quality/useQualityDevBy';
 import { designBlockers, designReady } from './designReq';
 import { personalize, useDesignContext } from './designContext';
 import { DesignStudioView } from './DesignStudioView';
+import { useDemoPins } from './useDemoPins';
 
 // 営業プレゼンのプチ要件定義（PetitResult）が使う（本体は View へ移した。U3a）
 export { DeviceToggle } from './DesignStudioView';
@@ -22,7 +23,7 @@ export { DeviceToggle } from './DesignStudioView';
  * 採用・承認はお客様ポータルだけ（管理者・開発者には採用待ちの表示。2026-11-12）。開発者画面では全ページ構築、CMS・品質チェックへの移動も出さず、
  * 案を選んでも見るだけ（お客様がポータルで選んだ案を変えない）。表示の出し分けだけで、実体はルール
  */
-export default function DesignStudioPage() {
+export default function DesignStudioPage({ pinsOff = false }: { pinsOff?: boolean } = {}) {
   const { state, dispatch } = useDemo();
   const { dev, detail: detailRoute, quality: qualityRoute, cms: cmsRoute, designRequirements: designReqRoute, sitemap: sitemapRoute } = useProjectRoutes();
   const navigate = useNavigate();
@@ -39,6 +40,8 @@ export default function DesignStudioPage() {
   const reqOk = designReady(state);
   // 開発者画面で操作した人（全ページの構築の承認履歴に残す。2026-11-17）
   const devBy = useQualityDevBy();
+  // ピン（demo は版 1・アフロ側。管理者・開発者の画面とも同じ。pinsOff は出力の比較テスト用で、ピンの道具を出さない）
+  const pinBinding = useDemoPins({ side: 'afro', ctx });
 
   return (
     <DesignStudioView
@@ -78,6 +81,7 @@ export default function DesignStudioPage() {
       // メモは承認の後も書ける（保存は即時。demo は通信しない）
       memo={{ notes: design.memos ?? {}, editSeq: 0, canEdit: true, onSave: async (id, text) => { dispatch({ type: 'setDesignMemo', id, text }); } }}
       frame={(p) => <DeviceFrame {...p} />}
+      {...(pinsOff ? {} : { pins: pinBinding.binding, pinsSeenKey: pinBinding.seenKey })}
     />
   );
 }

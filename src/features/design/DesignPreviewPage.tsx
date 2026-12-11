@@ -8,6 +8,7 @@ import { personalize, useDesignContext } from './designContext';
 import { currentProject, useDemoOptional } from '@/store/DemoStore';
 import { isSiteLive } from '@/data/projectContent';
 import type { Device } from './previews/shared';
+import { useDemoPins } from './useDemoPins';
 
 const DEVICES: Device[] = ['pc', 'tablet', 'phone'];
 
@@ -19,7 +20,7 @@ const DEVICES: Device[] = ['pc', 'tablet', 'phone'];
  * 描画は DesignPreviewView（props だけ。LIVE_DESIGN_IMPL_PLAN U4）。ここは URL とストアから値を作る demo の入れ物
  * mode=site（2026-11-18）: 品質チェックの「制作中のサイトを見る」から開く。採用したデザインだけを出し、案の切り替えは出さない
  */
-export default function DesignPreviewPage() {
+export default function DesignPreviewPage({ pinsOff = false }: { pinsOff?: boolean } = {}) {
   const [params, setParams] = useSearchParams();
   const projectId = params.get('project') ?? undefined;
   const ctx = useDesignContext(projectId);
@@ -42,6 +43,10 @@ export default function DesignPreviewPage() {
   }, [variant]);
   const title = site ? `${siteName} — ${ctx.siteName}` : `${variant.name}（${variant.label}）のプレビュー — ${ctx.siteName}`;
 
+  // ピン（demo は版 1・お客様側。承認前の比べる画面だけ＝mode=site では出さない。選んでいる案件の分だけ＝別の案件の URL では出さない）
+  const pinBinding = useDemoPins({ side: 'client', ctx });
+  const pinsOn = !pinsOff && !site && !!demo && (!projectId || projectId === demo.state.requirements.projectId);
+
   const set = (key: string, value: string) => {
     const next = new URLSearchParams(params);
     next.set(key, value);
@@ -63,6 +68,7 @@ export default function DesignPreviewPage() {
       frameLabel={`${variant.name}のプレビュー`}
       onScreen={(n) => set('screen', String(n))}
       onDevice={(d) => set('device', d)}
+      {...(pinsOn ? { pins: pinBinding.binding, pinsSeenKey: pinBinding.seenKey } : {})}
     />
   );
 }

@@ -131,6 +131,20 @@ const BASELINE = {
   'portal-design-preview': '6a032937f4e829ee',
 };
 
+/**
+ * ピンの道具を出す描画（U4。理由: ピンの道具と caption の 1 文の追加）。BASELINE は変えず、ピンありの場合だけをここへ足す
+ * 値は UPDATE_DEMO_SNAPSHOT=1 で出す。DUMP_DIR の前後差分がピンの要素（ボタン・件数・一覧の枠・caption 1 文）だけであることを確かめてから更新する
+ */
+const BASELINE_PINS = {
+  'pins-studio-requested': 'e72b3b267bc06c0c',
+  'pins-studio-dev-requested': '3c14b8fa13f790ca',
+  'pins-studio-withPin': '367b15db2f62eefe',
+  'pins-preview-p3-minimal-0-pc': '3c39b86c284f7619',
+  'pins-preview-p3-minimal-0-phone-withPin': 'bdfa6afa75aed29c',
+  'pins-preview-p3-site-noPins': '304a3db1fbb00b02',
+  'pins-portal-withPin': '9961e2c5e6154ff4',
+};
+
 const NOW = Date.parse('2026-11-28T03:00:00.000Z');
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -216,9 +230,11 @@ import { petitSitemap, petitDesignContext } from '@/features/present/petit/petit
 export { createSeedState } from '@/store/seed';
 export { STORAGE_KEY } from '@/services/storage';
 const wrap = (url, el) => renderToStaticMarkup(<MemoryRouter initialEntries={[url]}><DemoStoreProvider><ThemeModeProvider><ToastProvider>{el}</ToastProvider></ThemeModeProvider></DemoStoreProvider></MemoryRouter>);
-export const studio = (url) => wrap(url, <DesignStudioPage />);
+export const studio = (url) => wrap(url, <DesignStudioPage pinsOff />);
+export const studioPins = (url) => wrap(url, <DesignStudioPage />);
 export const req = (url) => wrap(url, <DesignRequirementsPage />);
-export const preview = (url) => wrap(url, <DesignPreviewPage />);
+export const preview = (url) => wrap(url, <DesignPreviewPage pinsOff />);
+export const previewPins = (url) => wrap(url, <DesignPreviewPage />);
 export const portal = (url, p) => wrap(url, <PortalApprovalsPage preview={p} />);
 export const slide = (url) => wrap(url, <DesignSlide />);
 export const petit = (input) => wrap('/present/petit', <PetitResult input={input} onEdit={() => {}} onRegister={() => {}} registerBlocker={null} />);
@@ -317,6 +333,37 @@ test('demo のデザイン画面・previews・ポータルのトップデザイ�
     cases['portal-design-approved'] = ['portal', '/portal/approvals', withP3(approved), '承認済み 2026/11/28 10:00'];
     cases['portal-design-built'] = ['portal', '/portal/approvals', withP3((w) => { built(w); w.approvalRequests.build = '2026-11-28T02:30:00.000Z'; }), '全ページの制作が'];
     cases['portal-design-preview'] = ['portalPreview', '/client-view/approvals', withP3(() => {}), '説明用の表示'];
+
+    // ピンあり（BASELINE_PINS）: 道具だけ（0 件）と、1 件置いた後の studio・preview・portal の caption
+    const PIN = {
+      schemaVersion: 1, revision: 1, variant: 'minimal', pageKey: 'top', screen: 0, pageLabel: 'トップ', device: 'pc', x: 200, y: 300, pinNo: 1,
+      text: 'ロゴを大きくしたい', resolved: false, side: 'client', createdAt: '2026-11-28T02:00:00.000Z', updatedAt: '2026-11-28T02:00:00.000Z',
+      editSeq: 1, textSide: 'client', textAt: '2026-11-28T02:00:00.000Z',
+    };
+    const REV = { schemaVersion: 1, revision: 1, nextPinNo: 2, activeCount: 1, byKey: { 'minimal|pc|0': 1 }, deletedCount: 0, deletedBy: { afro: 0, client: 0 }, createdTotal: 1, updatedAt: '2026-11-28T02:00:00.000Z' };
+    const withPin = (w) => { w.design.pins = { abcdefghij0123456789: PIN }; w.design.pinRevs = { r1: REV }; };
+    const pinCases = {
+      'pins-studio-requested': ['studioPins', '/ai-studio/design', withP3(() => {}), 'ピン'],
+      'pins-studio-dev-requested': ['studioPins', '/dev/design', withP3(() => {}), 'ピン'],
+      'pins-studio-withPin': ['studioPins', '/ai-studio/design', withP3(withPin), '未解決 1 件'],
+      'pins-preview-p3-minimal-0-pc': ['previewPins', '/design-preview?project=p3&design=minimal&screen=0&device=pc', withP3(() => {}), 'ピン'],
+      'pins-preview-p3-minimal-0-phone-withPin': ['previewPins', '/design-preview?project=p3&design=minimal&screen=0&device=phone', withP3(withPin), 'ピン'],
+      'pins-preview-p3-site-noPins': ['previewPins', '/design-preview?project=p3&design=premium&mode=site&check=品質確認', withP3(built), '制作中のサイト'],
+      'pins-portal-withPin': ['portal', '/portal/approvals', withP3(withPin), '未解決のピンが 1 件あります'],
+    };
+    const gotPins = {};
+    for (const [name, [kind, arg, state, must]] of Object.entries(pinCases)) {
+      store.clear();
+      store.set(m.STORAGE_KEY, JSON.stringify(state));
+      const html = kind === 'portal' ? m.portal(arg, false) : m[kind](arg);
+      if (process.env.DUMP_DIR) fs.writeFileSync(`${process.env.DUMP_DIR}/${name}.html`, html);
+      assert.ok(html.includes(must), `${name}: 想定の画面になっていない（${must}）`);
+      gotPins[name] = hash(html);
+    }
+    if (process.env.UPDATE_DEMO_SNAPSHOT) console.log(JSON.stringify(gotPins, null, 2));
+    assert.deepEqual(gotPins, BASELINE_PINS);
+    // 件数ゼロで pinsOff でない studio は BASELINE と違う（ピンの道具が出る）。mode=site の preview は BASELINE と同じ（出さない）
+    assert.equal(gotPins['pins-preview-p3-site-noPins'], BASELINE['preview-p3-site']);
 
     const got = {};
     for (const [name, [kind, arg, state, must]] of Object.entries(cases)) {

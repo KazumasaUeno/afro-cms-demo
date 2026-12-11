@@ -15,6 +15,7 @@ import { tokens } from '@/theme/tokens';
 import type { DesignId } from '@/types';
 import { AREAS } from '@/components/layout/nav';
 import { DeviceFrame } from '@/features/design/DeviceFrame';
+import { demoFreshCount, useDemoPinList } from '@/features/design/useDemoPins';
 import { personalize, useDesignContext } from '@/features/design/designContext';
 import { buildProposal } from '@/features/requirements/buildProposal';
 import { approvalSteps, type ApprovalKey, type ApprovalStep } from './portalSteps';
@@ -36,6 +37,7 @@ export default function PortalApprovalsPage({ preview = false }: { preview?: boo
   const { state, dispatch } = useDemo();
   // デザイン案は案件ごと（ポータルは MINAMO COFFEE。0.29.5）
   const designCtx = useDesignContext();
+  const designPins = useDemoPinList();
   // 見本で表示する画面（0 = トップ、1 = 主要ページ。デザイン作成画面と同じ 2 画面。2026-11-19）
   const [screenNo, setScreen] = useState(0);
   const screen = Math.min(screenNo, designCtx.pages.length);
@@ -212,6 +214,8 @@ export default function PortalApprovalsPage({ preview = false }: { preview?: boo
             previewHref={previewHref(fullscreenVariant.id)}
             // 依頼中・承認済みの間だけ（live の Rules と同じ。下書きの間は出さない）
             memos={state.design.approvedAt || state.approvalRequests?.design ? state.design.memos : undefined}
+            // ピンが 1 件でもあるときだけ caption に 1 文足す（無いときは今と同じ出力）
+            {...(designPins.length > 0 ? { pinSummary: { unresolved: designPins.filter((p) => !p.resolved).length, fresh: demoFreshCount(designPins, 'client', `demo:${designCtx.projectId}:client`) } } : {})}
           />
         </Reveal>
 
