@@ -38,6 +38,7 @@ superseded_by: null
 | Q-422 | 付け替え | → Q-527 |
 | Q-424 | 付け替え | → Q-528 |
 | Q-589 | 解消 | S3 のバージョン管理は有効・旧版 30 日。**決定 2026-12-10（ユーザー）: 有効にする。旧版は 30 日で失効**（`AWS_PUBLISH_INFRA_PLAN.md` §2.2。ブランチ docs/aws-publish-infra）（[system/runbooks.md](runbooks.md) §2.8） |
+| Q-521 | 解消 | 公開先の設定・再送・手動実行・画像の削除は管理画面から。**決定 2026-12-11（ユーザー）: A。配信の失敗は管理者とお客様の画面に出す。画面ができるまで AWS につながない**。機能は未実装（`docs/TODO.md`「AWS 公開の前に作る機能」）（[FEAT-013 要件](../features/FEAT-013-cms/requirements.md) FR-013-61・AC-FEAT013-23） |
 | Q-431・Q-432・Q-433 | 解消 | 方式・メール送信なし・管理者も実行できる、がコードで決まった（[FEAT-014 要件](../features/FEAT-014-insights/requirements.md)） |
 
 同じ論点が別の資料にも出ているもの（どちらで決めてもよい。決めたら両方を直す）: Q-543 と Q-560（追客の下書き followUps が誰にも見えない）／ Q-549 と Q-561（公開日 siteLaunchedAt が書かれない）／ Q-520 と Q-562（お客様が CMS のレビュー依頼もできる）／ Q-529・Q-550・Q-564（作業記録・診断・レポートの保存期間と削除）／ Q-542 と Q-586（診断で公開サイトの文章を AI へ送る。法務確認が必要）。
@@ -93,7 +94,6 @@ superseded_by: null
 | Q-503 | IMPORTANT | 品質の画面の「制作中のサイトを見る」が live では常に押せない。制作の完了で入力したステージング URL を開けるようにするか | A: ステージング URL を開く（推奨。メモ NC-2 の意図）／B: 今のまま（URL は制作の完了の欄で見る） | [features/FEAT-011-quality/requirements.md](../features/FEAT-011-quality/requirements.md) |
 | Q-505 | IMPORTANT | 全項目（または大半）を対象外にしても完了できる。上限や管理者の確認を設けるか | A: 今のまま（WARN ログで監視）（推奨。対象外はお客様にも理由が見える）／B: 対象外の割合に上限を設ける | [features/FEAT-011-quality/requirements.md](../features/FEAT-011-quality/requirements.md) |
 | Q-520 | IMPORTANT | （旧 Q-420）お客様が自分でページに承認依頼を出したとき、誰が承認するのか。いまはお客様自身が承認できる | A: お客様のページは承認依頼を出さず直接公開（お知らせと同じ）／B: お客様の中で編集者と承認者を分ける（推奨は業務の確認後） | [features/FEAT-013-cms/requirements.md](../features/FEAT-013-cms/requirements.md) |
-| Q-521 | IMPORTANT | 公開先の設定・再送・手動実行・画像の削除を、誰がどこから行うか（画面が無い。RUNBOOK は画面からの再送を前提） | A: 管理者画面を作る（推奨）／B: 当面は運用者がコンソール等から callable を呼ぶ手順を RUNBOOK に書く | [features/FEAT-013-cms/requirements.md](../features/FEAT-013-cms/requirements.md) |
 | Q-523 | IMPORTANT | 画面とサーバーの入力の上限・形式をどちらに揃えるか（タイトル 60/120・説明 120/160・スラッグの「_」「/」） | A: 画面をサーバーに揃える（推奨）／B: サーバーを画面に揃える | [features/FEAT-013-cms/requirements.md](../features/FEAT-013-cms/requirements.md)<br>[features/FEAT-013-cms/test-spec.md](../features/FEAT-013-cms/test-spec.md) |
 | Q-524 | IMPORTANT | （URL の形は決定済み: 見える URL は `/{スラッグ}/`・`/p/` 無し。2026-12-10 ユーザー）お知らせの一覧は作ると決定（FEAT-013 FR-013-59。DB 不要）。残り: CMS の画面の URL 表示（/journal/）が実際と違う | A: 表示を合わせる（推奨） | [features/FEAT-013-cms/requirements.md](../features/FEAT-013-cms/requirements.md) |
 | Q-526 | IMPORTANT | 画像の上限と後片付け。案件ごとの枚数・容量の上限が無く、使われない画像を消す画面も無い（Storage の継続費用） | A: 案件の上限を決め、使っていない画像の一覧と削除を画面に出す（推奨）／B: 現状 | [features/FEAT-013-cms/requirements.md](../features/FEAT-013-cms/requirements.md) |

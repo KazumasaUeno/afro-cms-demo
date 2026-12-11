@@ -107,6 +107,7 @@ superseded_by: null
 | FR-013-58 | スラッグの予約語に `p`（AWS の中の保管場所の名前）と `api`（将来の動く機能のために予約。AWS 計画 §11）を加える（食い違い一覧 #21） | [DECISION: ユーザー 2026-12-10・未実装] |
 | FR-013-59 | お知らせの一覧: お知らせを公開・取り消し・削除するたびに、公開先の一覧データ（`news/index.json`）を作り直し、キャッシュを無効化する。DB は使わない（ファイルを置くだけ）。項目は題名・日付・カテゴリ・URL（サーバーが組み立てる）だけで、サイト側は文字として表示する（ST-11）。サイトのお知らせ一覧・トップの新着はこのデータを読む（食い違い一覧 #7） | [DECISION: ユーザー 2026-12-10・未実装] |
 | FR-013-60 | 確認画面（プレビュー）は、本番と同じそのサイトのデザインの型（開発者が登録したレイアウト）で表示する。型が登録されていない案件は、公開先を AWS にできない（食い違い一覧 #8） | [DECISION: ユーザー 2026-12-10・未実装] |
+| FR-013-61 | 公開先の設定・再送・手動実行・画像の削除は**管理画面**から行う。配信の失敗（deliveryState）は**管理者とお客様の画面に出す**（お客様には「反映に失敗・アフロが対応中」、管理者には再送の操作）。この画面ができるまで公開先を AWS にしない（食い違い一覧 #12） | [DECISION: ユーザー 2026-12-11・Q-521=A・未実装] |
 
 ## 5. 業務ルール
 | # | ルール | 根拠 |
@@ -126,7 +127,7 @@ superseded_by: null
 | EX-013-4 | スラッグの形式・本文の不正 | 理由の文言を出す（入力の値はエラーに入れない） | [FACT:code src/live/pages/LiveCms/cmsErrors.ts:23] [FACT:code functions/src/cms/callables.ts:40] |
 | EX-013-5 | 運用の段階でない | 「サイトの公開後（運用の段階）から使えます」 | [FACT:code src/live/pages/LiveCms/cmsErrors.ts:19] |
 | EX-013-6 | 画像が 5MB 超・形式外・壊れている | 画面で止めるか、サーバーが拒否し受け口と途中の画像を消す | [FACT:code src/live/pages/LiveCmsPage.tsx:251] [FACT:code functions/src/cms/callables.ts:236] |
-| EX-013-7 | 配信の失敗 | 再試行、8 回で失敗。ページに配信の状態（deliveryState）が残るが、画面には出ない（src を grep して deliveryState の表示 0 件） | [FACT:code functions/src/cms/callables.ts:347] [INFERENCE] |
+| EX-013-7 | 配信の失敗 | 再試行、8 回で失敗。ページに配信の状態（deliveryState）が残るが、画面には出ない（src を grep して deliveryState の表示 0 件）。**決定 2026-12-11: 管理者とお客様の画面に出す（FR-013-61。未実装）** | [FACT:code functions/src/cms/callables.ts:347] [INFERENCE] |
 | EX-013-8 | 予約の時刻に定期処理が止まっていた | 次の実行で拾う。30 分以上遅れた予約の件数を WARN に出す | [FACT:code functions/src/cms/tick.ts:25] [FACT:code functions/src/cms/callables.ts:450] |
 | EX-013-9 | 画面の入力の検査とサーバーの検査が違う（9 節） | 画面で通ってもサーバーが拒否する | [OPEN Q-523] |
 
@@ -158,6 +159,7 @@ superseded_by: null
 | AC-FEAT013-20 | スラッグ `p`・`api` は保存できない（FR-013-58。未実装） | 異常 |
 | AC-FEAT013-21 | お知らせを公開すると数分以内にサイトのお知らせ一覧に出て、取り消すと消える。一覧データに題名・日付・カテゴリ・URL 以外が入らない（FR-013-59。未実装） | 正常／異常 |
 | AC-FEAT013-22 | 確認画面と公開後のページが同じデザイン（同じ型）で表示される。型が無い案件は公開先を AWS にできない（FR-013-60。未実装） | 正常／異常 |
+| AC-FEAT013-23 | 8 回の再試行で失敗したページが、管理者とお客様の画面に「反映に失敗」と出て、管理者が管理画面から再送できる（FR-013-61。未実装） | 異常 |
 
 ## 9. 設計メモとの差（ドリフト）
 | 箇所 | メモの記述 | コードの動き |
@@ -175,7 +177,7 @@ superseded_by: null
 | Q-ID | 種別 | 質問 | 選択肢と推奨 | 根拠 |
 |---|---|---|---|---|
 | Q-520 | IMPORTANT | （旧 Q-420）お客様が自分でページに承認依頼を出したとき、誰が承認するのか。いまはお客様自身が承認できる | A: お客様のページは承認依頼を出さず直接公開（お知らせと同じ）／B: お客様の中で編集者と承認者を分ける（推奨は業務の確認後） | src/live/cms.ts:18・:22 |
-| Q-521 | IMPORTANT | 公開先の設定・再送・手動実行・画像の削除を、誰がどこから行うか（画面が無い。RUNBOOK は画面からの再送を前提） | A: 管理者画面を作る（推奨）／B: 当面は運用者がコンソール等から callable を呼ぶ手順を RUNBOOK に書く | src/live/cmsActions.ts:26〜:29 |
+| Q-521 | IMPORTANT | 公開先の設定・再送・手動実行・画像の削除を、誰がどこから行うか（画面が無い。RUNBOOK は画面からの再送を前提） | **決定 2026-12-11（ユーザー）: A（管理画面を作る。失敗は管理者とお客様に表示。FR-013-61。未実装）**。A: 管理者画面を作る（推奨）／B: 当面は運用者がコンソール等から callable を呼ぶ手順を RUNBOOK に書く | src/live/cmsActions.ts:26〜:29 |
 | Q-522 | BLOCKER（実際の公開） | 本番で AWS へ配信を始めるか、いつ始めるか。いまの functions の環境ファイルに CMS_PUBLISH_MODE が無く、全案件 DryRun（記録だけ）。AWS は継続費用・お客様のアカウントが絡む | A: 案件ごとに RUNBOOK §2.1 の手順で切り替える（推奨。ユーザー判断）／B: 当面 DryRun のまま | functions/.env.afro-cms-4a6ff（キー名を grep して無し）・functions/src/cms/publish/index.ts:40 |
 | Q-523 | IMPORTANT | 画面とサーバーの入力の上限・形式をどちらに揃えるか（タイトル 60/120・説明 120/160・スラッグの「_」「/」） | A: 画面をサーバーに揃える（推奨）／B: サーバーを画面に揃える | src/features/cms/cmsUtils.ts:40〜:62・functions/src/cms/save.ts:49〜:55 |
 | Q-524 | IMPORTANT | （URL の形は決定済み）**決定 2026-12-10（ユーザー）: お客様・訪問者に見える URL は `/{スラッグ}/`（`/p/` を付けない）。`p/` は AWS の中の保管場所の名前としてだけ残し、CloudFront で読み替える**（`AWS_PUBLISH_INFRA_PLAN.md` §5・D-5。ブランチ docs/aws-publish-infra）。お知らせの一覧は FR-013-59 で作ると決定（DB 不要）。**残り**: CMS の画面の URL 表示（/journal/）を実際の URL に合わせる | 表示を合わせる（推奨） | functions/src/cms/deliver.ts:18・functions/src/cms/publish/keys.ts:65 |
