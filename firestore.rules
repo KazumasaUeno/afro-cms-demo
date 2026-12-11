@@ -499,6 +499,39 @@ service cloud.firestore {
         allow create, update, delete: if false;
       }
 
+      // ---------- studioAi*（デザインスタジオのページごと AI 3 案。docs/design/DATA_STUDIO_AI_DESIGN.md §10・THREAT T-04） ----------
+      // 書き込みはすべて callable・worker（Admin SDK）だけ＝クライアントは管理者を含め全拒否（C-04a）。お客様（clientOf）の分岐は書かない＝全拒否（AC-04）。
+      // 読めるのは admin・担当（協力会社を含む＝DATA §10.1 の「見る」）。例外: 今のサイトの本文（studioAiParts）と費用の予約（studioAiReservations）は admin だけ（C-04b・IMPL_PLAN L-5）。
+      // design/{sid} の中には入れない（C-04c。design の list は sid を絞らない）。studioUsage は下の最上位
+      match /studioAi/{doc} {                                                         // targets（印）・style（案の型）・lock（回数・同時実行）
+        allow get, list: if isAdmin() || assigned(pid);
+        allow write: if false;
+      }
+      match /studioAiTargetLog/{id} {
+        allow get, list: if isAdmin() || assigned(pid);
+        allow write: if false;
+      }
+      match /studioAiPages/{pageKey} {
+        allow get, list: if isAdmin() || assigned(pid);
+        allow write: if false;
+        match /studioAiVariants/{id} {                                                // 案の HTML（a / b の 2 スロット）
+          allow get, list: if isAdmin() || assigned(pid);
+          allow write: if false;
+        }
+        match /studioAiParts/{id} {                                                   // brief（今のサイトの本文を含む）: admin だけ
+          allow get, list: if isAdmin();
+          allow write: if false;
+        }
+      }
+      match /studioAiRuns/{runId} {
+        allow get, list: if isAdmin() || assigned(pid);
+        allow write: if false;
+        match /studioAiReservations/{callKey} {                                       // 費用の予約: admin だけ
+          allow get, list: if isAdmin();
+          allow write: if false;
+        }
+      }
+
       // ---------- approvals（§28.6。追記のみ） ----------
       match /approvals/{aid} {
         allow get, list: if canRead(pid);
@@ -1108,6 +1141,15 @@ service cloud.firestore {
       match /presentReservations/{rid} {
         allow get: if isAdmin() && resource.data.by == request.auth.uid;
         allow list: if ownsPresentRun(runId);
+        allow write: if false;
+      }
+    }
+    // スタジオ AI の使用量（円・Stitch の単位。数値だけ）。管理者だけが読む。書くのは Functions だけ（DATA §2.8・§10.1）
+    match /studioUsage/{ym} {
+      allow get, list: if isAdmin();
+      allow write: if false;
+      match /byProject/{pid} {
+        allow get, list: if isAdmin();
         allow write: if false;
       }
     }
