@@ -130,7 +130,10 @@ function archivedAs(fn: () => void): void {
   }
 }
 
-/** 編集・依頼・取り下げ・やり直し: admin（担当外を含む）か担当の開発者。お客様・担当外・協力会社・無効は不可。archived 不可 */
+/**
+ * 編集・依頼・取り下げ・やり直し・ピン: admin（担当外を含む）か担当の開発者（所属を問わない。担当に入った協力会社の開発者も可＝ユーザー決定 2026-12-11）。
+ * お客様・担当外・無効は不可。archived 不可。affiliation は見ない（assertCanEdit も見ない）
+ */
 export function assertDesignEditor(caller: Caller, email: string, pSnap: DocumentSnapshot, accSnap: DocumentSnapshot): { p: DesignProject; actor: Actor } {
   const p = pSnap.exists ? (pSnap.data() as DesignProject) : undefined;
   archivedAs(() => assertCanEdit(caller, p));
