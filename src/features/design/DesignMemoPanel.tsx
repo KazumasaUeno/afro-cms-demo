@@ -62,7 +62,7 @@ export function DesignMemoPanel({ variant, variantName, memo }: { variant: Desig
     if (r.kind === 'skipped') { setStatus(target, { kind: 'idle' }); return; }
     if (r.kind === 'saved') {
       // 保存を始めた時点の下書きのままのときだけ消す（その間に打った文字・別の案の下書きは残す）
-      setDrafts((p) => rebaseDrafts(finishSave(p, target, sentDraft!.gen), r.base!, r.editSeq));
+      setDrafts((p) => rebaseDrafts(finishSave(p, target, sentDraft!.gen), r.base!, r.editSeq, target));
       if (r.editSeq !== null) {
         const text = normalizeMemo(sentDraft!.text);
         setOpt((o) => {

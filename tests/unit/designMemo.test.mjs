@@ -261,7 +261,7 @@ function simulate(serverSeq) {
   const save = async (id, rebase = false) => {
     const sent = st.drafts[id];
     const r = await runMemoSave({ id, draft: sent, saved: '', currentSeq: st.server, rebase, unavailable: false, onSave });
-    if (r.kind === 'saved') st.drafts = rebaseDrafts(finishSave(st.drafts, id, sent.gen), r.base, r.editSeq);
+    if (r.kind === 'saved') st.drafts = rebaseDrafts(finishSave(st.drafts, id, sent.gen), r.base, r.editSeq, id);
     if (r.kind === 'conflict') st.conflicts += 1;
     return r;
   };
@@ -306,4 +306,18 @@ test('競合の表示中は、続けて打っても保存は最新へ基準を�
   d = editDraft(d, 'minimal', 'mine, edited after seeing the latest', 3); // 競合の表示中に打ち足す（基準 3 のまま）
   await runMemoSave({ id: 'minimal', draft: d.minimal, saved: 'theirs', currentSeq: 8, rebase: true, unavailable: false, onSave });
   assert.deepEqual(calls, [8]);
+});
+
+test('競合 → 保存し直し（途中で続きを打つ）→ 次の保存が通る（保存した案の続きの基準も進む）', async () => {
+  const { st, save } = simulate(8); // 別の人が 8 まで進めた
+  st.drafts = editDraft(st.drafts, 'minimal', 'mine', 3); // 基準 3 で入力を始めた
+  assert.equal((await save('minimal')).kind, 'conflict');
+  const p = save('minimal', true); // 最新（8）を見て保存し直す
+  st.drafts = editDraft(st.drafts, 'minimal', 'mine plus', 3); // 保存中に続きを打つ（基準は 3 のまま）
+  assert.equal((await p).kind, 'saved');
+  assert.equal(st.drafts.minimal.base, 9, '続きの基準も保存した 9 へ');
+  assert.equal((await save('minimal')).kind, 'saved');
+  assert.equal(st.conflicts, 1);
+  // E > B + 1 では保存した案の下書きも進めない
+  assert.equal(rebaseDrafts(editDraft({}, 'minimal', 'x', 3), 8, 10, 'minimal').minimal.base, 3);
 });

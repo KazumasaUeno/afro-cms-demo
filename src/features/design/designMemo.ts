@@ -106,12 +106,13 @@ export function mergeOptimistic(server: { notes: DesignMemoNotes; editSeq: numbe
  * 基準が B のままの残りの下書き（保存中に打った続き・別の案の下書き）を E へ進める（自分の保存で競合しないように）。
  * E > B + 1（間に別の人が保存した）なら何もしない＝本当の競合は競合のまま
  */
-export function rebaseDrafts(drafts: MemoDrafts, base: number, newSeq: number | null): MemoDrafts {
+export function rebaseDrafts(drafts: MemoDrafts, base: number, newSeq: number | null, savedId?: DesignId): MemoDrafts {
   if (newSeq === null || newSeq !== base + 1) return drafts;
   const next: MemoDrafts = {};
   for (const id of Object.keys(drafts) as DesignId[]) {
     const d = drafts[id]!;
-    next[id] = d.base === base ? { ...d, base: newSeq } : d;
+    // 保存した案の残りの下書きは、いま保存した内容の続き（競合のあとの保存し直しでは最新を見ている）なので基準が古くても進める
+    next[id] = d.base === base || id === savedId ? { ...d, base: newSeq } : d;
   }
   return next;
 }
