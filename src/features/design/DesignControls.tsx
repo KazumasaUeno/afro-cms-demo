@@ -75,14 +75,15 @@ export function PageTabs({ ctx, value, onChange, heading = 'ページを選ぶ' 
 /**
  * 端末の切り替え（帯の下の右端に浮かせる。2026-11-18 ユーザー指示「帯の下に浮かせる」「アイコンのボタンデザインを変えて」）。
  * サイトの上に重なるので、濃い半透明の縦長のカプセル（同日「縦にして」）にアイコンだけ。選んでいる端末だけ白く抜く。名前はツールチップと読み上げで出す
- * 全画面プレビューとデザインスタジオの「大きくプレビュー」で共通（2026-11-19 ユーザー指示「帯の下に縦表示」）。top は帯の下端＋余白
+ * 全画面プレビューとデザインスタジオの「大きくプレビュー」で共通（2026-11-19 ユーザー指示「帯の下に縦表示」）。top は帯の下端＋余白。
+ * right は右端からの距離（既定 16。ピンの一覧の列を右に開いたときは列の左へずらす）
  */
-export function FloatingDeviceSwitch({ value, onChange, top }: { value: Device; onChange: (d: Device) => void; top: number }) {
+export function FloatingDeviceSwitch({ value, onChange, top, right = 16 }: { value: Device; onChange: (d: Device) => void; top: number; right?: number }) {
   return (
     <Box
       role="radiogroup" aria-label="表示する端末"
       sx={{
-        position: 'fixed', top, right: 16, zIndex: 2, display: 'flex', flexDirection: 'column', gap: 0.5, p: 0.5,
+        position: 'fixed', top, right, zIndex: 2, display: 'flex', flexDirection: 'column', gap: 0.5, p: 0.5,
         borderRadius: '999px', bgcolor: 'rgba(17, 17, 24, 0.72)', backdropFilter: 'blur(8px)', boxShadow: tokens.shadow.md,
       }}
     >

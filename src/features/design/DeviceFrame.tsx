@@ -5,6 +5,7 @@ import type { Device } from './previews/shared';
 import { personalize, useDesignContext, type DesignContext } from './designContext';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { DeviceFrameView } from './DeviceFrameView';
+import type { DeviceFrameOverlay } from './pins/types';
 
 export { PREVIEWS } from './DeviceFrameView';
 
@@ -27,6 +28,8 @@ interface Props {
    * PC は角丸・影・枠線も付けず置き場所の幅いっぱいに描き、広い画面では等倍より大きくもする（最大 1.5 倍）
    */
   bare?: boolean;
+  /** ピンの層（渡すのは大きいプレビュー・拡大 Dialog・/design-preview だけ。View へそのまま渡す） */
+  overlay?: DeviceFrameOverlay;
 }
 
 /**

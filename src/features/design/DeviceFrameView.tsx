@@ -8,6 +8,8 @@ import { DEVICE_HEIGHT, DEVICE_WIDTH, type DesignMeta, type Device, type Preview
 import { MinimalPreview } from './previews/MinimalPreview';
 import { CreativePreview } from './previews/CreativePreview';
 import { PremiumPreview } from './previews/PremiumPreview';
+import type { DeviceFrameOverlay } from './pins/types';
+import { keepPreview } from './pins/keepPreview';
 
 // デザイン案の端末枠（View。LIVE_DESIGN_IMPL_PLAN U-P・Q-5）。props の ctx・meta だけから描く（useDemo・ストア・DESIGN_VARIANTS を読まない）。
 // demo の入れ物は DeviceFrame.tsx（useDesignContext から同じ値を作って渡す）。live の画面はこちらを直接使う
@@ -16,6 +18,16 @@ export const PREVIEWS: Record<DesignId, ComponentType<PreviewProps>> = {
   minimal: MinimalPreview,
   creative: CreativePreview,
   premium: PremiumPreview,
+};
+
+/**
+ * 見本は「props の参照が同じなら描き直さない」形で包んで描く（ピンの状態・入力中の文字の変化で見本を描き直さない。PLAN §4.4・R-10）。
+ * 比較は props の参照の同一性（既定）だけ。ctx・meta は呼ぶ側が useMemo で作る（DeviceFrame・live の入れ物）。出力（HTML）は包む前と同じ
+ */
+const KEPT_PREVIEWS: Record<DesignId, ComponentType<PreviewProps>> = {
+  minimal: keepPreview(MinimalPreview),
+  creative: keepPreview(CreativePreview),
+  premium: keepPreview(PremiumPreview),
 };
 
 export interface DeviceFrameViewProps {
@@ -40,6 +52,11 @@ export interface DeviceFrameViewProps {
    * PC は角丸・影・枠線も付けず置き場所の幅いっぱいに描き、広い画面では等倍より大きくもする（最大 1.5 倍）
    */
   bare?: boolean;
+  /**
+   * ピンの層（見本の拡大縮小する箱の中・見本の兄弟として描く。docs/design/PLAN_DESIGN_PINS.md §4.4）。
+   * 渡さないときの出力は 1 文字も変わらない。thumbnail のときは渡されても描かない
+   */
+  overlay?: DeviceFrameOverlay;
 }
 type ViewProps = DeviceFrameViewProps;
 
@@ -47,9 +64,11 @@ type ViewProps = DeviceFrameViewProps;
  * 実寸（1280/820/390px）でレンダリングし、置き場所の幅に合わせて縮小表示する。
  * プレビュー自体は device によってレイアウトを切り替える（実際の HTML/CSS）。
  */
-export function DeviceFrameView({ variant, ctx: baseCtx, meta, device, reducedMotion: reduced, thumbnail, viewportHeight, label, screen = 0, bare }: ViewProps) {
+export function DeviceFrameView({ variant, ctx: baseCtx, meta, device, reducedMotion: reduced, thumbnail, viewportHeight, label, screen = 0, bare, overlay }: ViewProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [avail, setAvail] = useState(0);
+  // 拡大縮小する箱の要素（ピンの層の座標変換・スクロールの基準。overlay を渡したときだけ持つ）
+  const [box, setBox] = useState<HTMLDivElement | null>(null);
   // 案ごとの文言を解決する（props の ctx だけから。ストア・DESIGN_VARIANTS は読まない）
   const ctx: PreviewCtx = useMemo(() => ({ ...baseCtx, copy: copyFor(baseCtx, variant) }), [baseCtx, variant]);
   const page = screen > 0 ? ctx.pages[screen - 1] : undefined;
@@ -69,7 +88,7 @@ export function DeviceFrameView({ variant, ctx: baseCtx, meta, device, reducedMo
   const fill = !!bare && device === 'pc';
   const scale = avail ? Math.min(fill ? 1.5 : 1, avail / w) : 0;
   const h = fill && scale > 0 ? Math.round(baseH / scale) : baseH;
-  const Preview = PREVIEWS[variant];
+  const Preview = KEPT_PREVIEWS[variant];
   // ブラウザ風の上の帯（アドレスバー）はどの表示でも付けない（2026-11-19 ユーザー指示「上のアドレスバーは要らない」。11-18 は制作中のサイトだけ外していた）
 
   return (
@@ -88,6 +107,7 @@ export function DeviceFrameView({ variant, ctx: baseCtx, meta, device, reducedMo
         {scale > 0 && (
           <Box
             key={page?.key ?? 'top'}
+            ref={overlay && !thumbnail ? setBox : undefined}
             role={thumbnail ? undefined : 'region'}
             aria-label={label}
             aria-hidden={thumbnail || undefined}
@@ -98,6 +118,7 @@ export function DeviceFrameView({ variant, ctx: baseCtx, meta, device, reducedMo
             }}
           >
             <Preview device={device} still={thumbnail || reduced} ctx={ctx} meta={meta} page={page} />
+            {overlay && !thumbnail && box && overlay({ scale, width: w, height: h, box })}
           </Box>
         )}
       </Box>
