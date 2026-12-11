@@ -6,8 +6,8 @@ import { LiveFrame } from '@/features/present/live/LiveFrame';
 import type { StudioAiVariantId } from '@/shared/ai/studioAiVariants';
 import {
   STUDIO_AI_STALE_LABEL, STUDIO_AI_STATUS_LABEL, STUDIO_AI_TEXT as T, STUDIO_AI_VARIANT_LAST_LABEL, STUDIO_AI_VARIANT_NAME,
-  studioAiErrorText, studioAiVariantMood,
-  type StudioAiPageRow, type StudioAiPageState, type StudioAiRunButtons, type StudioAiVariantLast,
+  studioAiErrorText, studioAiStitchLevel, studioAiVariantMood,
+  type StudioAiPageRow, type StudioAiPageState, type StudioAiRunButtons, type StudioAiUsage, type StudioAiVariantLast,
 } from './studioAiUi';
 
 /** 1 案の表示（html が null なら枠は出さず理由を書く） */
@@ -32,6 +32,8 @@ export interface StudioAiSectionProps {
   variantsLoading: boolean;
   siteText: 'read' | 'none' | 'failed' | null;
   buttons: StudioAiRunButtons;
+  /** 今月の使用量（管理者だけ値が入る。null なら出さない。AC-29） */
+  usage?: StudioAiUsage | null;
   busy: boolean;
   canResetStyle: boolean;
   /** 管理者だけ: 案件の AI 案をすべて削除（保存期間の約束＝案件の削除まで保持の、削除の入り口） */
@@ -64,6 +66,20 @@ export function StudioAiSectionView(p: StudioAiSectionProps) {
       <Typography variant="body2" color="text.secondary">{T.sectionLead}</Typography>
       <Typography variant="caption" sx={{ display: 'block', mt: 0.5 }}>{T.external}</Typography>
       <Typography variant="caption" sx={{ display: 'block', mb: 2 }}>{T.stitchRemains}</Typography>
+
+      {p.usage && (p.usage.monthJpy !== null || p.usage.stitch !== null) && (() => {
+        const lv = studioAiStitchLevel(p.usage.stitch);
+        return (
+          <Box data-testid="studio-ai-usage" data-level={lv} role="status" sx={{ mb: 2, px: 2, py: 1.25, borderRadius: 3, bgcolor: lv === 'ok' ? 'action.hover' : tokens.color.warningSoft, color: lv === 'ok' ? 'text.primary' : tokens.color.warningInk }}>
+            {p.usage.monthJpy !== null && <Typography variant="body2">{T.usageTitle}：{T.usageJpy(p.usage.monthJpy)}</Typography>}
+            {p.usage.stitch && (
+              <Typography variant="body2" sx={{ fontWeight: lv === 'ok' ? 400 : 650 }}>
+                {T.usageStitch(p.usage.stitch.total, p.usage.stitch.ceiling, p.usage.stitch.studio)}{lv === 'warn' ? `　${T.usageWarn}` : ''}
+              </Typography>
+            )}
+          </Box>
+        );
+      })()}
 
       {p.rows.length === 0 ? (
         <Typography variant="body2" role="status" sx={{ py: 2 }}>

@@ -5,8 +5,8 @@ import { app, db, EMULATOR } from './firebase';
 import { FUNCTIONS_REGION } from './functionsRegion';
 import { useSnapshot } from './useSnapshot';
 import {
-  parseStudioAiLock, parseStudioAiPage, parseStudioAiStyle, parseStudioAiTargets, parseStudioAiVariant,
-  type StudioAiLockDoc, type StudioAiPageDoc, type StudioAiStyleDoc, type StudioAiTargetsDoc, type StudioAiVariantDoc,
+  parseStudioAiUsage, parseStudioAiLock, parseStudioAiPage, parseStudioAiStyle, parseStudioAiTargets, parseStudioAiVariant,
+  type StudioAiUsage, type StudioAiLockDoc, type StudioAiPageDoc, type StudioAiStyleDoc, type StudioAiTargetsDoc, type StudioAiVariantDoc,
 } from '@/features/studioAi/studioAiUi';
 
 /**
@@ -33,16 +33,16 @@ async function call<O>(name: string, input: Record<string, unknown>): Promise<O>
 }
 
 /** getStudioAiStatus の応答（画面の出し分けの正。フラグは画面に持たせない） */
-export interface StudioAiStatus { enabled: boolean; canGenerate: boolean; canEditTargets: boolean; monthJpy: number | null }
+export interface StudioAiStatus { enabled: boolean; canGenerate: boolean; canEditTargets: boolean; monthJpy: number | null; stitch: StudioAiUsage['stitch'] }
 
-const DISABLED: StudioAiStatus = { enabled: false, canGenerate: false, canEditTargets: false, monthJpy: null };
+const DISABLED: StudioAiStatus = { enabled: false, canGenerate: false, canEditTargets: false, monthJpy: null, stitch: null };
 
 export function parseStatus(d: unknown): StudioAiStatus {
   if (!d || typeof d !== 'object') return DISABLED;
   const o = d as Record<string, unknown>;
   return {
     enabled: o.enabled === true, canGenerate: o.canGenerate === true, canEditTargets: o.canEditTargets === true,
-    monthJpy: typeof o.monthJpy === 'number' ? o.monthJpy : null,
+    ...parseStudioAiUsage(d),
   };
 }
 

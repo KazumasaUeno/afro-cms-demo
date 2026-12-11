@@ -6,7 +6,7 @@ import { STUDIO_AI_VARIANT_IDS } from '@/shared/ai/studioAiVariants';
 import { validateStudioSavedVariant } from '@/shared/ai/studioAiSaved';
 import { StudioAiSectionView, type StudioAiVariantShown } from '@/features/studioAi/StudioAiSectionView';
 import {
-  studioAiCallError, studioAiCanPurge, studioAiPurgeConfirmOk, studioAiHtmlRenderable, studioAiPageRows, studioAiPageState, studioAiRunButtons, startRunInput, STUDIO_AI_TEXT as T,
+  studioAiCallError, studioAiCanPurge, studioAiPurgeConfirmOk, studioAiHtmlRenderable, studioAiPageRows, studioAiPageState, studioAiRunButtons, studioAiStitchLevel, startRunInput, STUDIO_AI_TEXT as T,
   type StudioAiAfterEdge, type StudioAiAfterNode, type StudioAiNowBasis, type StudioAiVariantDoc,
 } from '@/features/studioAi/studioAiUi';
 import { deleteStudioAiPage, purgeStudioAiProject, resetStudioAiStyle, startStudioAiRun, useNow, useStudioAiSection, useStudioAiStatus, useStudioAiTargets } from './studioAiApi';
@@ -127,7 +127,7 @@ export function LiveStudioAiSection(props: {
   const anyRunning = rows.some((r) => stateOf(r.pageKey).status === 'running') || sec.pages.some((p) => stateOf(p.pageKey).status === 'running');
   const buttons = studioAiRunButtons({
     role, archived, enabled: status.enabled, canGenerate: status.canGenerate, sitemapApproved,
-    targetOn: sel?.target === 'on', state, anyRunning: anyRunning && state.status !== 'running', busy, nodeExists: !!sel && sel.target !== 'orphan',
+    targetOn: sel?.target === 'on', state, stitchFull: studioAiStitchLevel(status.stitch) === 'full', anyRunning: anyRunning && state.status !== 'running', busy, nodeExists: !!sel && sel.target !== 'orphan',
   });
 
   const start = async (scope: 'all' | 'failed') => {
@@ -158,6 +158,7 @@ export function LiveStudioAiSection(props: {
         variants={shown} variantsLoading={sec.loading || sec.variantsLoading || pendingCheck}
         siteText={page?.basis.siteText ?? null}
         buttons={buttons} busy={busy}
+        usage={role === 'admin' ? { monthJpy: status.monthJpy, stitch: status.stitch } : null}
         canResetStyle={role === 'admin' && !archived && styleVersion !== null && status.canGenerate}
         onCreate={onCreate}
         onDelete={() => setConfirm({ kind: 'delete' })}

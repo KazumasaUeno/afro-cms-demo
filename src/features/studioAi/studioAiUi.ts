@@ -4,6 +4,7 @@
  * ここの判定は表示の出し分けだけ。権限・上限・前提の照合の正は callable（サーバーの TX）と Firestore Rules
  */
 import { STUDIO_AI_VARIANT_IDS, studioDirectionOf, type StudioAiVariantId } from '@/shared/ai/studioAiVariants';
+import { STUDIO_CAPS } from '@/shared/ai/studioAiContract';
 import { isStudioAiPageKey, studioTargetOn, studioDefaultOn } from '@/shared/ai/studioAiPage';
 import { frameAttrs, FRAME_SANDBOX, FRAME_CSP } from '@/features/present/live/presentLiveModel';
 
@@ -230,6 +231,35 @@ export const STUDIO_AI_TARGET_TEXT = {
   archived: '保管された案件では変えられません。',
 } as const;
 
+/* ---------- 今月の使用量（AC-29。getStudioAiStatus の monthJpy / stitch。admin だけ値が入る） ---------- */
+
+export interface StudioAiStitchUsage { total: number; studio: number; ceiling: number }
+export interface StudioAiUsage { monthJpy: number | null; stitch: StudioAiStitchUsage | null }
+/** ok＝通常／warn＝天井の 80% 以上（注意の色）／full＝100% 以上（生成ボタンを無効） */
+export type StudioAiStitchLevel = 'ok' | 'warn' | 'full';
+
+const nonNeg = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+
+/** getStudioAiStatus の応答から使用量を読む。形が違うものは null（出さない）。天井が無い・不正ならサーバーと共通の定数（STUDIO_CAPS） */
+export function parseStudioAiUsage(d: unknown): StudioAiUsage {
+  const o = obj(d) ?? {};
+  const st = obj(o.stitch);
+  const total = st ? nonNeg(st.total) : null;
+  const studio = st ? nonNeg(st.studio) : null;
+  const c = st ? nonNeg(st.ceiling) : null;
+  return {
+    monthJpy: nonNeg(o.monthJpy),
+    stitch: total !== null && studio !== null ? { total, studio, ceiling: c !== null && c > 0 ? c : STUDIO_CAPS.stitchMonthUnits } : null,
+  };
+}
+
+/** 80%・100% の判定（整数の比較。total*100 >= ceiling*80） */
+export function studioAiStitchLevel(u: StudioAiStitchUsage | null): StudioAiStitchLevel {
+  if (!u) return 'ok';
+  if (u.total >= u.ceiling) return 'full';
+  return u.total * 100 >= u.ceiling * 80 ? 'warn' : 'ok';
+}
+
 export interface StudioAiRunButtons {
   /** 「AI でこのページの 3 案を作る」を出す */
   show: boolean;
@@ -250,6 +280,8 @@ export interface StudioAiRunButtons {
 export function studioAiRunButtons(a: {
   role: StudioAiRole; archived: boolean; enabled: boolean; canGenerate: boolean; sitemapApproved: boolean; targetOn: boolean;
   state: StudioAiPageState; anyRunning: boolean; busy: boolean; nodeExists: boolean;
+  /** Stitch の今月の使用が天井の 100% 以上（AC-29） */
+  stitchFull?: boolean;
 }): StudioAiRunButtons {
   const none: StudioAiRunButtons = { show: false, disabled: true, reason: null, kind: 'create', canRetryFailed: false, canDelete: false };
   if (!a.enabled || a.role !== 'admin') return none;
@@ -260,6 +292,7 @@ export function studioAiRunButtons(a: {
   let reason: string | null = null;
   if (a.archived) reason = '保管された案件では作れません';
   else if (!a.canGenerate) reason = 'いまは作れません（設定で止まっています）';
+  else if (a.stitchFull) reason = STUDIO_AI_TEXT.usageFullReason;
   else if (!a.sitemapApproved) reason = 'サイトマップがお客様に承認されると作れます';
   else if (!a.nodeExists) reason = 'サイトマップにないページは作れません';
   else if (!a.targetOn) reason = 'サイトマップで「デザインを作る」をオンにすると作れます';
@@ -406,6 +439,11 @@ export const STUDIO_AI_TEXT = {
   prevNote: '前回の案を表示しています',
   offTarget: '対象外（「デザインを作る」がオフ）。作った案は見られます',
   orphan: 'サイトマップにないページ',
+  usageTitle: 'この案件の今月の AI 使用額',
+  usageJpy: (n: number) => `${n.toLocaleString('ja-JP')} 円（予約中を含む）`,
+  usageStitch: (total: number, ceiling: number, studio: number) => `今月の Stitch 使用 ${total} / ${ceiling}（うちスタジオ ${studio}）`,
+  usageWarn: 'Stitch の今月の上限に近づいています。',
+  usageFullReason: 'Stitch の今月の上限に達したため作れません。来月またはお問い合わせください',
   purgeButton: 'この案件の AI デザイン案をすべて削除',
   confirmPurgeTitle: 'この案件の AI デザイン案をすべて削除しますか？',
   confirmPurgeBody: 'この案件の AI 案・印・案の型・取得した本文・実行の記録をすべて消します。元に戻せません。使用額の記録は残ります。案件の削除や契約終了のときに使います。',

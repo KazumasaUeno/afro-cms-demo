@@ -305,3 +305,35 @@ test('purge UI: 管理者だけ・ID の完全一致（前後の空白は無視�
   assert.match(sec, /studioAiCanPurge\(role\)/); assert.match(sec, /studioAiPurgeConfirmOk\(typed, pid\)/);
   assert.match(sec, /purgeStudioAiProject\(pid, typed\.trim\(\)\)/);
 });
+
+// ---- AC-29: 今月の使用量（parse・80%/100% の閾値・生成ボタンの無効） ----
+import { parseStudioAiUsage, studioAiStitchLevel } from '../../src/features/studioAi/studioAiUi.ts';
+
+test('AC-29 parseStudioAiUsage: monthJpy・stitch を読む。形が違えば null。天井が無ければ定数 300', () => {
+  assert.deepEqual(parseStudioAiUsage({ monthJpy: 1234, stitch: { month: '2026-12', total: 10, studio: 4, ceiling: 300 } }), { monthJpy: 1234, stitch: { total: 10, studio: 4, ceiling: 300 } });
+  assert.deepEqual(parseStudioAiUsage({ monthJpy: 0, stitch: { total: 1, studio: 0 } }), { monthJpy: 0, stitch: { total: 1, studio: 0, ceiling: 300 } });
+  assert.deepEqual(parseStudioAiUsage({ monthJpy: null, stitch: null }), { monthJpy: null, stitch: null });
+  assert.deepEqual(parseStudioAiUsage(null), { monthJpy: null, stitch: null });
+  assert.deepEqual(parseStudioAiUsage({ monthJpy: -1, stitch: { total: '5', studio: 1 } }), { monthJpy: null, stitch: null });
+  assert.equal(parseStudioAiUsage({ stitch: { total: 1, studio: 0, ceiling: 0 } }).stitch.ceiling, 300);
+});
+
+test('AC-29 閾値: 79=ok / 80=warn / 99=warn / 100=full / 超過=full / 値なし=ok', () => {
+  const lv = (total) => studioAiStitchLevel({ total, studio: 0, ceiling: 100 });
+  assert.equal(lv(79), 'ok'); assert.equal(lv(80), 'warn'); assert.equal(lv(99), 'warn'); assert.equal(lv(100), 'full'); assert.equal(lv(150), 'full');
+  assert.equal(studioAiStitchLevel({ total: 239, studio: 0, ceiling: 300 }), 'ok');
+  assert.equal(studioAiStitchLevel({ total: 240, studio: 0, ceiling: 300 }), 'warn');
+  assert.equal(studioAiStitchLevel({ total: 300, studio: 0, ceiling: 300 }), 'full');
+  assert.equal(studioAiStitchLevel(null), 'ok');
+});
+
+test('AC-29 生成ボタン: stitchFull で無効＋理由、通常は有効、admin 以外は出さない', () => {
+  const base = { role: 'admin', archived: false, enabled: true, canGenerate: true, sitemapApproved: true, targetOn: true, state: { status: 'none', stale: false, expired: false }, anyRunning: false, busy: false, nodeExists: true };
+  const full = studioAiRunButtons({ ...base, stitchFull: true });
+  assert.equal(full.show, true); assert.equal(full.disabled, true); assert.equal(full.reason, STUDIO_AI_TEXT.usageFullReason);
+  const ok = studioAiRunButtons({ ...base, stitchFull: false });
+  assert.equal(ok.disabled, false); assert.equal(ok.reason, null);
+  assert.equal(studioAiRunButtons({ ...base }).disabled, false);
+  assert.equal(studioAiRunButtons({ ...base, role: 'developer', stitchFull: true }).show, false);
+  assert.equal(STUDIO_AI_TEXT.usageStitch(12, 300, 5), '今月の Stitch 使用 12 / 300（うちスタジオ 5）');
+});
