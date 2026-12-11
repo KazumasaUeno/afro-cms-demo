@@ -40,6 +40,7 @@ superseded_by: null
 | Q-589 | 解消 | S3 のバージョン管理は有効・旧版 30 日。**決定 2026-12-10（ユーザー）: 有効にする。旧版は 30 日で失効**（`AWS_PUBLISH_INFRA_PLAN.md` §2.2。ブランチ docs/aws-publish-infra）（[system/runbooks.md](runbooks.md) §2.8） |
 | Q-521 | 解消 | 公開先の設定・再送・手動実行・画像の削除は管理画面から。**決定 2026-12-11（ユーザー）: A。配信の失敗は管理者とお客様の画面に出す。画面ができるまで AWS につながない**。機能は未実装（`docs/TODO.md`「AWS 公開の前に作る機能」）（[FEAT-013 要件](../features/FEAT-013-cms/requirements.md) FR-013-61・AC-FEAT013-23） |
 | Q-410 | 解消 | **決定 2026-12-11（ユーザー）: B。移行サイトの本番の切り替え（DNS）にお客様の承認を足す。DNS の作業はお客様と一緒に、旧サイトは一定期間残す**。機能は未実装（[FEAT-012 要件](../features/FEAT-012-release/requirements.md) §0.1・ADR-0002 を一部変更） |
+| Q-104 | 解消 | **決定 2026-12-11（ユーザー・食い違い一覧 #10）: Firestore を毎日決まった時刻にバックアップし、2 週間（14 日）保存する**（Firestore のスケジュールバックアップ・日次。戻せるのは最大 1 日前まで＝RPO 24 時間）。本番での有効化は未実施（`docs/TODO.md`）（[system/data-migration.md](data-migration.md)・[system/runbooks.md](runbooks.md) §2.6） |
 | Q-431・Q-432・Q-433 | 解消 | 方式・メール送信なし・管理者も実行できる、がコードで決まった（[FEAT-014 要件](../features/FEAT-014-insights/requirements.md)） |
 
 同じ論点が別の資料にも出ているもの（どちらで決めてもよい。決めたら両方を直す）: Q-543 と Q-560（追客の下書き followUps が誰にも見えない）／ Q-549 と Q-561（公開日 siteLaunchedAt が書かれない）／ Q-520 と Q-562（お客様が CMS のレビュー依頼もできる）／ Q-529・Q-550・Q-564（作業記録・診断・レポートの保存期間と削除）／ Q-542 と Q-586（診断で公開サイトの文章を AI へ送る。法務確認が必要）。
@@ -63,7 +64,6 @@ superseded_by: null
 | Q-542 | BLOCKER | 公開サイトに書かれた**登録されていない人名**（院長名・スタッフ紹介など）は置き換えずに国外の AI へ送られうる。法務の結論（`AI-SCOPE: diagnosis`）が無い | LEGAL REVIEW REQUIRED。ユーザー・法務の判断。結論が出るまで off のまま | [features/FEAT-014-insights/requirements.md](../features/FEAT-014-insights/requirements.md) |
 | Q-586 | BLOCKER | 公開サイトの本文（登録されていない人名を含みうる）を Anthropic へ送ることの法務判断 | A: 法務の判断を得て `AI-SCOPE: diagnosis` を記録（推奨）／ B: off のまま基本チェックだけ。**LEGAL REVIEW REQUIRED** | [records/privacy-review.md](../records/privacy-review.md) |
 | Q-101 | IMPORTANT | App Check をいつ強制するか（architecture.md と同じ問い） | A: 外部のお客様を招待する前（推奨）／ B: 当面このまま | [system/api.md](../system/api.md)<br>[system/architecture.md](../system/architecture.md) |
-| Q-104 | IMPORTANT | Firestore の PITR・定期バックアップを有効にするか（継続費用が出る） | A: 外部のお客様の本番データが入る前に有効化（推奨）／ B: 当面なし | [system/data-migration.md](../system/data-migration.md)<br>[system/runbooks.md](../system/runbooks.md) |
 | Q-152 | IMPORTANT | 協力会社の開発者に、担当案件の AI 下書き・サイトマップ・デザインの操作を許すか | A: 許す（いまの動き。コメントを直す）／B: 社内だけにする（callable と Rules に所属の条件を足す）。推奨はユーザー判断（業務の分担次第） | [system/permissions.md](../system/permissions.md) |
 | Q-153 | IMPORTANT | App Check を有効にして callable で強制するか | A: 有効化して `ENFORCE_APP_CHECK = true`（推奨。`docs/TODO.md` に手順の記載あり）／B: いまのまま | [system/permissions.md](../system/permissions.md) |
 | Q-154 | IMPORTANT | 退職者・契約終了のお客様のアカウントを消す手順を決めるか（いまは無効化だけ。消すと uid が担当・証跡に残る） | A: 無効化のまま保持（いまの動き）／B: Console で消す手順を Runbook に書く。保存期間の判断（DOC-DB-SYSTEM の Q-150）とまとめて決める | [system/permissions.md](../system/permissions.md) |
