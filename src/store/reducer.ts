@@ -4,6 +4,7 @@ import type {
 } from '@/types';
 import { QUALITY_CATEGORIES, QUALITY_ITEMS } from '@/data/quality';
 import { nowIso } from '@/services/time';
+import { applyDemoPin, type DemoPinAction } from './designPins';
 import { sitemapCreated, sitemapFor } from '@/data/sitemap';
 import { createSeedState } from './seed';
 import { blankRequirements, blankWork, devOf, switchWork, workOf } from './projectWork';
@@ -77,6 +78,8 @@ export type Action =
   | { type: 'approveRelease'; by?: Side }
   | { type: 'selectDesign'; id: DesignId }
   | { type: 'setDesignMemo'; id: DesignId; text: string }
+  /** デモのピンメモ（版は常に 1。検査・上限は store/designPins.ts。画面の binding が同じ関数で結果を先に知る） */
+  | DemoPinAction
   /** デザイン要件定義の回答（0.28.0）。デザインの採用・承認の後は変えない */
   | { type: 'setDesignAnswer'; questionId: string; value: AnswerValue }
   | { type: 'approveDesign'; by?: Side }
@@ -485,6 +488,14 @@ function baseReducer(state: DemoState, action: Action): DemoState {
     case 'setDesignMemo': {
       const memos = applyMemo(state.design.memos, action.id, action.text);
       return memos === state.design.memos ? state : { ...state, design: { ...state.design, memos } };
+    }
+
+    case 'pinCreate':
+    case 'pinEdit':
+    case 'pinResolve':
+    case 'pinDelete': {
+      const done = applyDemoPin(state.design, action);
+      return done.design === state.design ? state : { ...state, design: done.design };
     }
 
     case 'setDesignAnswer': {

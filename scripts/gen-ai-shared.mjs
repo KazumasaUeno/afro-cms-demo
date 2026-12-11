@@ -27,6 +27,7 @@ export function plan() {
       .replace(/\r\n/g, '\n')
       .replace(/from '\.\.\/\.\.\/types\/index'/g, "from './types'")
       .replace(/from '\.\.\/\.\.\/types\/aiDraft'/g, "from './aiDraft'")
+      .replace(/from '\.\.\/shared\/ai\/designPins'/g, "from './designPins'")
       .replace(/from '\.\/index'/g, "from './types'");
     if (/from '(?:@\/|\.\.\/)/.test(src)) throw new Error(`${from}: 写し先で解決できない import があります（@/ や ../ は使わない）`);
     return { path: resolve(outDir, to), text: HEADER + src };

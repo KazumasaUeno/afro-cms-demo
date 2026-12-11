@@ -6,6 +6,7 @@
  */
 
 import type { StoredProposal } from './aiDraft';
+import type { DesignPinDoc, DesignPinRevDoc } from './designPins';
 
 export type ISODate = string;
 
@@ -292,6 +293,10 @@ export interface DesignState {
   buildApprovedAt?: ISODate;
   /** お客様が公開（リリース）を承認した日時（2026-11-17）。公開済み（運用・改善）の案件は無くても承認済みとして扱う */
   releaseApprovedAt?: ISODate;
+  /** デモのピンメモ（PLAN_DESIGN_PINS §4.5。キーはピン ID。版は常に 1。無い保存データは「ピンなし」。STATE_VERSION は上げない） */
+  pins?: Record<string, DesignPinDoc>;
+  /** デモのピンの版ごとの集計（キーは 'r1' だけ） */
+  pinRevs?: Record<string, DesignPinRevDoc>;
 }
 
 /* ---------- 品質管理（12項目110問） ---------- */
