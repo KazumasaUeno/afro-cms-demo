@@ -211,7 +211,7 @@ S=なりすまし、T=改ざん、R=否認、I=情報漏えい、D=サービス�
 1. App Check を導入して強制するか、導入しない理由と代わりの検知をユーザーが決める [OPEN Q-200]
 2. 要件定義書の AI（`internal`）でお客様の実データを送る前に、法務の判断の記録（`AI-SCOPE: requirements`）を得る [OPEN Q-201]
 3. 指摘の対応は [`docs/records/security/SYSTEM.md`](../records/security/SYSTEM.md) の表に従う
-4. AWS の公開を有効にする前に、AWS の信頼・権限ポリシーの実物と publisher SA の IAM を確認する（設計時の C-8）[OPEN Q-583]
+4. AWS の公開を有効にする前に（始める条件の全体は FEAT-013 要件 §10 が正本。ここはその S-3）、AWS の信頼・権限ポリシーの実物と publisher SA の IAM を確認する（設計時の C-8）[OPEN Q-583]
 5. 診断の AI を internal 以上にする前に、法務の記録 `AI-SCOPE: diagnosis` を得る（deploy の関門が要求）[FACT:code scripts/deploy-firebase.mjs:429]
 
 ## 関連する既存のレビュー（作業メモ。計画とコードが違う場合はコードが正）

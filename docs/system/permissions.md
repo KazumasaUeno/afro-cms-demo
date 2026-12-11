@@ -215,6 +215,7 @@ superseded_by: null
 - 承認記録の ID はお客様本人の承認と同じなので、**本人の承認と代理承認はどちらか 1 回だけ** [FACT:code firestore.rules:663]
 - 画面はダイアログを開いた時点と承認時点で版（依頼日時）が同じかを確かめる [FACT:code src/live/proxyApproval.ts:27]（画面の確認であり境界ではない）
 - 代理の記録はお客様の承認として数えない（画面の表示文「アフロ（名前）が代理で承認」）[FACT:code src/live/model.ts:305]
+- **開発者の AWS への直接デプロイ（`AfroSiteDeployer`）も対象。お客様の承認か管理者の代理承認が無ければ出せない**（決定 2026-12-11 ユーザー・食い違い一覧 #3。FEAT-013 FR-013-62・BR-013-6。仕組みは未実装）。AWS の権限は §1 のロールとは別に、許可セットで開発者だけに付く（`AWS_PUBLISH_INFRA_PLAN.md` §1.2・§5。ブランチ docs/aws-publish-infra）
 
 ## 7. 特殊ケース
 
