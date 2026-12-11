@@ -288,3 +288,20 @@ test('文言: Stitch 側のデータは消えないことを出す（C-13d・AC-
   assert.ok(read('src/live/LiveStudioAiSection.tsx').includes('T.stitchRemains'));
   assert.ok(read('src/features/studioAi/StudioAiSectionView.tsx').includes('T.stitchRemains'));
 });
+
+// ---------- 案件の AI 案の一括削除（MEDIUM-1）: 入口は管理者だけ・案件の ID を入力したときだけ実行できる ----------
+import { studioAiCanPurge, studioAiPurgeConfirmOk } from '../../src/features/studioAi/studioAiUi.ts';
+test('purge UI: 管理者だけ・ID の完全一致（前後の空白は無視）だけ実行できる・文言と配線', () => {
+  assert.equal(studioAiCanPurge('admin'), true);
+  for (const r of ['developer', 'client', 'none', '']) assert.equal(studioAiCanPurge(r), false, r);
+  assert.equal(studioAiPurgeConfirmOk('p1', 'p1'), true);
+  assert.equal(studioAiPurgeConfirmOk('  p1 ', 'p1'), true);
+  for (const t of ['', 'p', 'P1', 'p12', 'p1 x', 'はい']) assert.equal(studioAiPurgeConfirmOk(t, 'p1'), false, t);
+  assert.equal(studioAiPurgeConfirmOk('', ''), false);
+  assert.equal(STUDIO_AI_TEXT.purgeButton, 'この案件の AI デザイン案をすべて削除');
+  const api = read('src/live/studioAiApi.ts');
+  assert.match(api, /call<unknown>\('purgeStudioAiProject', \{ projectId, confirm \}\)/);
+  const sec = read('src/live/LiveStudioAiSection.tsx');
+  assert.match(sec, /studioAiCanPurge\(role\)/); assert.match(sec, /studioAiPurgeConfirmOk\(typed, pid\)/);
+  assert.match(sec, /purgeStudioAiProject\(pid, typed\.trim\(\)\)/);
+});

@@ -1,4 +1,4 @@
-import { Button, Dialog, DialogActions, DialogContent, Typography } from '@mui/material';
+import { Button, Dialog, DialogActions, DialogContent, TextField, Typography } from '@mui/material';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useToast } from '@/hooks/useToast';
 import { studioNodeHash } from '@/shared/ai/studioAiPage';
@@ -6,12 +6,12 @@ import { STUDIO_AI_VARIANT_IDS } from '@/shared/ai/studioAiVariants';
 import { validateStudioSavedVariant } from '@/shared/ai/studioAiSaved';
 import { StudioAiSectionView, type StudioAiVariantShown } from '@/features/studioAi/StudioAiSectionView';
 import {
-  studioAiCallError, studioAiHtmlRenderable, studioAiPageRows, studioAiPageState, studioAiRunButtons, startRunInput, STUDIO_AI_TEXT as T,
+  studioAiCallError, studioAiCanPurge, studioAiPurgeConfirmOk, studioAiHtmlRenderable, studioAiPageRows, studioAiPageState, studioAiRunButtons, startRunInput, STUDIO_AI_TEXT as T,
   type StudioAiAfterEdge, type StudioAiAfterNode, type StudioAiNowBasis, type StudioAiVariantDoc,
 } from '@/features/studioAi/studioAiUi';
-import { deleteStudioAiPage, resetStudioAiStyle, startStudioAiRun, useNow, useStudioAiSection, useStudioAiStatus, useStudioAiTargets } from './studioAiApi';
+import { deleteStudioAiPage, purgeStudioAiProject, resetStudioAiStyle, startStudioAiRun, useNow, useStudioAiSection, useStudioAiStatus, useStudioAiTargets } from './studioAiApi';
 
-type Confirm = null | { kind: 'recreate' } | { kind: 'delete' } | { kind: 'reset' };
+type Confirm = null | { kind: 'recreate' } | { kind: 'delete' } | { kind: 'reset' } | { kind: 'purge' };
 
 /**
  * live のデザインスタジオの AI 区画（U6。管理者・担当の開発者の画面だけ。LiveDesignStudioPage の下に置く）。
@@ -118,6 +118,8 @@ export function LiveStudioAiSection(props: {
     }
   };
   const [confirm, setConfirm] = useState<Confirm>(null);
+  const [typed, setTyped] = useState('');
+  const closeConfirm = () => { setConfirm(null); setTyped(''); };
 
   if (!on || sec.error) return null;
 
@@ -145,6 +147,8 @@ export function LiveStudioAiSection(props: {
       act: async () => { if (sel && await run(() => deleteStudioAiPage(pid, sel.pageKey), 'このページの AI 案を消しました')) setConfirm(null); } },
     reset: { title: T.confirmResetTitle, body: T.confirmResetBody, go: '作り直す', busyGo: '送っています…', danger: true,
       act: async () => { if (styleVersion !== null && await run(() => resetStudioAiStyle(pid, styleVersion), '案の型を作り直す設定にしました')) setConfirm(null); } },
+    purge: { title: T.confirmPurgeTitle, body: T.confirmPurgeBody, go: 'すべて削除する', busyGo: '消しています…', danger: true,
+      act: async () => { if (studioAiPurgeConfirmOk(typed, pid) && await run(() => purgeStudioAiProject(pid, typed.trim()), 'この案件の AI デザイン案をすべて削除しました')) closeConfirm(); } },
   }[confirm.kind] : null;
 
   return (
@@ -157,18 +161,26 @@ export function LiveStudioAiSection(props: {
         canResetStyle={role === 'admin' && !archived && styleVersion !== null && status.canGenerate}
         onCreate={onCreate}
         onDelete={() => setConfirm({ kind: 'delete' })}
+        canPurge={studioAiCanPurge(role)}
         onResetStyle={() => setConfirm({ kind: 'reset' })}
+        onPurge={() => { setTyped(''); setConfirm({ kind: 'purge' }); }}
       />
       {confirm && dlg && (
-        <Dialog open onClose={() => !busy && setConfirm(null)} maxWidth="xs" fullWidth aria-labelledby="studio-ai-confirm-title">
+        <Dialog open onClose={() => !busy && closeConfirm()} maxWidth="xs" fullWidth aria-labelledby="studio-ai-confirm-title">
           <DialogContent sx={{ pt: 3 }}>
             <Typography id="studio-ai-confirm-title" variant="h3" sx={{ mb: 1 }}>{dlg.title}</Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{dlg.body}</Typography>
             <Typography variant="caption" sx={{ display: 'block' }}>{T.stitchRemains}</Typography>
+            {confirm.kind === 'purge' && (
+              <TextField
+                fullWidth size="small" sx={{ mt: 2 }} autoComplete="off" value={typed} onChange={(e) => setTyped(e.target.value)}
+                label={T.purgeInputLabel} helperText={T.purgeInputHelp(pid)} disabled={busy}
+              />
+            )}
           </DialogContent>
           <DialogActions sx={{ px: 3, pb: 3, gap: 1 }}>
-            <Button variant="outlined" disabled={busy} onClick={() => setConfirm(null)}>キャンセル</Button>
-            <Button variant="contained" color={dlg.danger ? 'error' : 'primary'} disabled={busy} onClick={() => { void dlg.act(); }}>{busy ? dlg.busyGo : dlg.go}</Button>
+            <Button variant="outlined" disabled={busy} onClick={closeConfirm}>キャンセル</Button>
+            <Button variant="contained" color={dlg.danger ? 'error' : 'primary'} disabled={busy || (confirm.kind === 'purge' && !studioAiPurgeConfirmOk(typed, pid))} onClick={() => { void dlg.act(); }}>{busy ? dlg.busyGo : dlg.go}</Button>
           </DialogActions>
         </Dialog>
       )}

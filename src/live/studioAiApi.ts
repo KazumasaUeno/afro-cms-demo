@@ -51,6 +51,7 @@ export const saveStudioAiTargets = (input: { projectId: string; expectSeq: numbe
   call<unknown>('saveStudioAiTargets', input);
 export const startStudioAiRun = (input: Record<string, unknown>) => call<{ runId?: string; reused?: boolean }>('startStudioAiRun', input);
 export const deleteStudioAiPage = (projectId: string, pageKey: string) => call<unknown>('deleteStudioAiPage', { projectId, pageKey });
+export const purgeStudioAiProject = (projectId: string, confirm: string) => call<unknown>('purgeStudioAiProject', { projectId, confirm });
 export const resetStudioAiStyle = (projectId: string, expectVersion: number) => call<unknown>('resetStudioAiStyle', { projectId, expectVersion });
 
 /**

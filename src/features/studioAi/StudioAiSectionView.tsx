@@ -34,10 +34,13 @@ export interface StudioAiSectionProps {
   buttons: StudioAiRunButtons;
   busy: boolean;
   canResetStyle: boolean;
+  /** 管理者だけ: 案件の AI 案をすべて削除（保存期間の約束＝案件の削除まで保持の、削除の入り口） */
+  canPurge: boolean;
   /** 管理者だけに「AI 案を作る」が出る（見るだけの人には案と状態だけ） */
   onCreate: (scope: 'all' | 'failed') => void;
   onDelete: () => void;
   onResetStyle: () => void;
+  onPurge: () => void;
 }
 
 const TONE: Record<string, 'default' | 'info' | 'success' | 'warning' | 'error'> = {
@@ -165,6 +168,11 @@ export function StudioAiSectionView(p: StudioAiSectionProps) {
       {p.canResetStyle && (
         <Box sx={{ mt: 2 }}>
           <Button variant="text" size="small" disabled={p.busy} onClick={p.onResetStyle}>{T.resetStyle}</Button>
+        </Box>
+      )}
+      {p.canPurge && (
+        <Box sx={{ mt: 2 }}>
+          <Button variant="outlined" color="error" size="small" startIcon={<Trash2 size={16} />} disabled={p.busy} onClick={p.onPurge}>{T.purgeButton}</Button>
         </Box>
       )}
     </Surface>

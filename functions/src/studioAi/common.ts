@@ -16,6 +16,16 @@ export const metaRef = (db: Firestore, pid: string, id: 'targets' | 'style' | 'l
 export const LIVE = ['queued', 'brief', 'variants'] as const;
 export const isLive = (s: unknown): boolean => (LIVE as readonly string[]).includes(String(s));
 
+/** callable の timeout（秒）。lock の長さはここから導く（lock が関数より先に切れて新しい run が始まるのを防ぐ。MEDIUM-2） */
+export const PURGE_TIMEOUT_SECONDS = 300;
+export const DELETE_PAGE_TIMEOUT_SECONDS = 120;
+const LOCK_MARGIN_MS = 60_000;
+export const PURGE_LOCK_MS = PURGE_TIMEOUT_SECONDS * 1000 + LOCK_MARGIN_MS;
+export const DELETE_PAGE_LOCK_MS = DELETE_PAGE_TIMEOUT_SECONDS * 1000 + LOCK_MARGIN_MS;
+/** lock.activeRunId に入れる予約語（run の id は 22 文字の base64url なので衝突しない）。purging は lockUntil に関わらず start を拒否する */
+export const PURGE_LOCK_ID = 'purging';
+export const DELETE_PAGE_LOCK_ID = 'deleting-page';
+
 export interface ClosedRun {
   /** run が走っていて閉じた（false = 既に終わっている・無い・states が合わない） */
   closed: boolean;

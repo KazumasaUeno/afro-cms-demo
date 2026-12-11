@@ -255,3 +255,62 @@ test('M1 start: 同じページを lock 切れの後に始め直す → 新し�
   await closeRun(db, 'p1', b.runId, 'unavailable');
   assert.equal((await get('projects/p1/studioAiPages/a-shop')).status, 'ready');
 });
+
+// ---------- セキュリティ監査の修正（MEDIUM-2・LOW-1・LOW-2） ----------
+const hooked = (hook) => new Proxy(db, { get: (t, k) => (k === 'recursiveDelete' ? async (...a) => { await hook(); return t.recursiveDelete(...a); } : typeof t[k] === 'function' ? t[k].bind(t) : t[k]) });
+test('MEDIUM-2 purge: lock は関数の timeout（300 秒）より長い・purging は lockUntil が切れても start を拒否・終わると lock は消える', async () => {
+  const { PURGE_TIMEOUT_SECONDS, PURGE_LOCK_MS } = freq('./lib/studioAi/common.js');
+  assert.ok(PURGE_LOCK_MS >= PURGE_TIMEOUT_SECONDS * 1000 + 30_000);
+  const src = readFileSync(new URL('../../functions/src/studioAi/index.ts', import.meta.url), 'utf8');
+  assert.match(src, /timeoutSeconds: PURGE_TIMEOUT_SECONDS/);
+  await seedStudio();
+  const t0 = clock; let seen;
+  await h.handlePurgeProject({ auth: auth('adm'), data: { projectId: 'p1', confirm: 'p1' } }, deps({ db: hooked(async () => {
+    seen = await get('projects/p1/studioAi/lock');
+    clock += 10_000_000; // lockUntil を大きく過ぎた後でも
+    await assert.rejects(start('adm', { requestId: rid(61), pageKey: 'a-contact' }), rej('failed-precondition', 'project-busy'));
+    await assert.rejects(start('adm', { requestId: rid(62) }), rej('failed-precondition', 'project-busy'));
+  }) }));
+  assert.equal(seen.activeRunId, 'purging'); assert.ok(seen.lockUntil - t0 >= PURGE_TIMEOUT_SECONDS * 1000 + 30_000);
+  assert.equal(await get('projects/p1/studioAi/lock'), undefined, '終わると lock ごと消える');
+  // purging の残骸（lockUntil 切れ）でも start は拒否
+  await db.doc('projects/p1/studioAi/lock').set({ activeRunId: 'purging', activePageKey: null, lockUntil: 1 });
+  await assert.rejects(start('adm', { requestId: rid(63) }), rej('failed-precondition', 'project-busy'));
+  assert.equal((await runs()).length, 0);
+});
+test('LOW-1 担当外・お客様は、許可リストの内か外かに関わらず同じエラー（save）。status も同じ', async () => {
+  const flags = () => ({ mode: 'internal', allowlist: ['p1'] }); // p1 は許可リスト内・p2 は外
+  const save = (uid, pid) => h.handleSaveTargets({ auth: auth(uid), data: { projectId: pid, expectSeq: 0, changes: [{ pageKey: 'a-shop', on: false }] } }, deps({ flags }));
+  const st = (uid, pid) => h.handleGetStatus({ auth: auth(uid), data: { projectId: pid } }, deps({ flags }));
+  for (const uid of ['devB', 'devA', 'cli']) {
+    const [e1, e2] = await Promise.all([save(uid, 'p1').catch((e) => e), save(uid, 'p2').catch((e) => e)]);
+    assert.equal(e1.code, 'permission-denied', uid); assert.equal(e2.code, e1.code); assert.equal(e2.message, e1.message); assert.equal(e2.details, e1.details);
+  }
+  for (const uid of ['devB', 'cli']) {
+    const [e1, e2] = await Promise.all([st(uid, 'p1').catch((e) => e), st(uid, 'p2').catch((e) => e)]);
+    assert.equal(e1.code, 'permission-denied'); assert.equal(e2.code, e1.code); assert.equal(e2.message, e1.message);
+  }
+  // 権限のある人（社内の担当開発者）には feature-disabled が見える
+  await assert.rejects(h.handleSaveTargets({ auth: auth('inH'), data: { projectId: 'p1', expectSeq: 0, changes: [{ pageKey: 'a-shop', on: false }] } }, deps({ flags: () => ({ mode: 'internal', allowlist: [] }) })), rej('failed-precondition', 'feature-disabled'));
+  assert.equal(await get('projects/p1/studioAi/targets'), undefined);
+});
+test('LOW-2 ページ削除の間は案件の lock を取る: start は project-busy / page-running・終わると lock は解放', async () => {
+  await seedStudio();
+  let seen;
+  await h.handleDeletePage({ auth: auth('adm'), data: { projectId: 'p1', pageKey: 'a-shop' } }, deps({ db: hooked(async () => {
+    seen = await get('projects/p1/studioAi/lock');
+    await assert.rejects(start('adm', { requestId: rid(71), pageKey: 'a-contact' }), rej('failed-precondition', 'project-busy'));
+    await assert.rejects(start('adm', { requestId: rid(72), pageKey: 'a-shop' }), rej('failed-precondition', 'page-running'));
+    await assert.rejects(h.handleDeletePage({ auth: auth('adm'), data: { projectId: 'p1', pageKey: 'a-home' } }, deps()), rej('failed-precondition', 'project-busy'));
+  }) }));
+  assert.equal(seen.activeRunId, 'deleting-page'); assert.equal(seen.activePageKey, 'a-shop'); assert.ok(seen.lockUntil > clock);
+  const after = await get('projects/p1/studioAi/lock');
+  assert.equal(after.activeRunId, null);
+  assert.equal((await start('adm', { requestId: rid(73), pageKey: 'a-contact', expect: { sitemapRevision: 1, styleVersion: 1 } })).reused, false, '終われば始められる');
+});
+test('LOW-2 ページ削除: 別ページの run が生きているときはその lock を壊さない', async () => {
+  const o = await start('adm', { requestId: rid(80), pageKey: 'a-contact' });
+  await h.handleDeletePage({ auth: auth('adm'), data: { projectId: 'p1', pageKey: 'a-home' } }, deps());
+  const l = await get('projects/p1/studioAi/lock');
+  assert.equal(l.activeRunId, o.runId); assert.equal(l.activePageKey, 'a-contact');
+});

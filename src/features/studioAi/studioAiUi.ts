@@ -406,4 +406,15 @@ export const STUDIO_AI_TEXT = {
   prevNote: '前回の案を表示しています',
   offTarget: '対象外（「デザインを作る」がオフ）。作った案は見られます',
   orphan: 'サイトマップにないページ',
+  purgeButton: 'この案件の AI デザイン案をすべて削除',
+  confirmPurgeTitle: 'この案件の AI デザイン案をすべて削除しますか？',
+  confirmPurgeBody: 'この案件の AI 案・印・案の型・取得した本文・実行の記録をすべて消します。元に戻せません。使用額の記録は残ります。案件の削除や契約終了のときに使います。',
+  purgeInputLabel: '確認のため、案件の ID を入力してください',
+  purgeInputHelp: (pid: string) => `「${pid}」と入力すると削除できます`,
 } as const;
+
+/** 「案件の AI 案をすべて削除」を出す人（管理者だけ。サーバーも管理者だけ。アーカイブ済みの案件でも出す＝削除はむしろその後に行う） */
+export const studioAiCanPurge = (role: string): boolean => role === 'admin';
+
+/** 削除の確認: 入力が案件の ID と（前後の空白を除いて）完全に一致したときだけ実行できる（サーバーも confirm === projectId を要求する） */
+export const studioAiPurgeConfirmOk = (typed: string, projectId: string): boolean => projectId.length > 0 && typed.trim() === projectId;

@@ -88,7 +88,7 @@
 5. **案件の担当から外す**（`projects` の担当開発者の一覧から uid を外す。`BACKEND_FIREBASE.md:734`）
 6. 案件ごと消す場合: `projects/{pid}` の下の `requirements/current`・`approvals/*`、`siteKeys/{key}`、`projects/{pid}` を削除（Console は親を消しても下の文書が残るため、下から消す）[INFERENCE: Firestore の仕様]
 
-STUDIO-AI-PURGE: 案件ごと消す場合の最初の段として、管理者が purgeStudioAiProject（デザインスタジオ AI の印・案の型・ページ・案の HTML・本文・run・予約を一括削除。月の使用額は残る。Stitch 側のデータは消えない）を実行してから下へ進む
+STUDIO-AI-PURGE: 案件ごと消す場合の最初の段として、管理者が、スタジオ AI 区画の「この案件の AI デザイン案をすべて削除」ボタン（案件の ID を入力して確認。現在、案件そのものを削除する画面・関数は無いため、これが唯一の入口）から purgeStudioAiProject（デザインスタジオ AI の印・案の型・ページ・案の HTML・本文・run・予約を一括削除。月の使用額は残る。Stitch 側のデータは消えない）を実行してから下へ進む
 7. **削除の記録を残す**（いつ・誰の・何を・誰が消したか。氏名は書かず uid と依頼番号で）。置き場所は未決
 8. **バックアップ（D8）**: すでに書き出したファイルからは消さない（ファイルの書き換えは証拠力を損なう）。古い世代が期間で消えるのを待つ（案）。**LEGAL REVIEW REQUIRED**: この扱いで足りるか
 

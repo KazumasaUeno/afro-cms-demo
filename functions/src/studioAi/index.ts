@@ -17,6 +17,7 @@ import { readPresentCostParams } from '../present/cost';
 import { resolveLiveAdapters } from '../present';
 import { livePricing } from '../present/task';
 import { defaultStudioFetchOnce } from './page';
+import { DELETE_PAGE_TIMEOUT_SECONDS, PURGE_TIMEOUT_SECONDS } from './common';
 import { handleStudioTask, type StudioRuntime } from './worker';
 import { parseStudioMode, readStudioAiFlags } from './flags';
 import {
@@ -53,9 +54,9 @@ export function makeStudioAiFunctions(opts: { region: string; enforceAppCheck: b
   const getStudioAiStatus = onCall(callableOpts, (req) => handleGetStatus(req, deps()));
   const saveStudioAiTargets = onCall(callableOpts, (req) => handleSaveTargets(req, deps()));
   const startStudioAiRun = onCall({ ...callableOpts, timeoutSeconds: 60 }, (req) => handleStartRun(req, deps()));
-  const deleteStudioAiPage = onCall({ ...callableOpts, timeoutSeconds: 120 }, (req) => handleDeletePage(req, deps()));
+  const deleteStudioAiPage = onCall({ ...callableOpts, timeoutSeconds: DELETE_PAGE_TIMEOUT_SECONDS }, (req) => handleDeletePage(req, deps()));
   const resetStudioAiStyle = onCall(callableOpts, (req) => handleResetStyle(req, deps()));
-  const purgeStudioAiProject = onCall({ ...callableOpts, timeoutSeconds: 300 }, (req) => handlePurgeProject(req, deps()));
+  const purgeStudioAiProject = onCall({ ...callableOpts, timeoutSeconds: PURGE_TIMEOUT_SECONDS }, (req) => handlePurgeProject(req, deps()));
   const studioAiTask = onTaskDispatched({
     region: opts.region, serviceAccount: AI_WORKER_SERVICE_ACCOUNT, secrets: SECRETS, timeoutSeconds: STUDIO_WORKER.timeoutSeconds, memory: STUDIO_WORKER.memory, cpu: 1,
     concurrency: 3, maxInstances: STUDIO_WORKER.maxInstances, retryConfig: { maxAttempts: 1 }, rateLimits: { maxConcurrentDispatches: STUDIO_WORKER.maxInstances },

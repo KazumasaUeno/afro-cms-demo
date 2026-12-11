@@ -21,7 +21,7 @@ import { STUDIO_AI_VARIANT_IDS, type StudioAiVariantId } from '../ai/shared/stud
 import { assertActiveAccount, approvedRequirements, approvedSitemap, accountRef, projectRef, sitemapVersionRef, tokenEmail, type DesignProject } from '../design/common';
 import { projectIdOf, seqOf, strictInput, invalid } from '../sitemap/common';
 import { createFirestoreLedger, type PresentCostParamsResult } from '../present/cost';
-import { LIVE, closeRun, closeRunInTx, metaRef, num, obj, pageRef } from './common';
+import { DELETE_PAGE_LOCK_MS, DELETE_PAGE_LOCK_ID, LIVE, PURGE_LOCK_ID, PURGE_LOCK_MS, closeRun, closeRunInTx, metaRef, num, obj, pageRef } from './common';
 import { studioAiEnabled, type StudioAiFlags } from './flags';
 import { studioBook, studioRunPath, studioUsagePath } from './ledger';
 
@@ -59,6 +59,8 @@ async function readActor(tx: FirebaseFirestore.Transaction, deps: StudioDeps, pi
   assertActiveAccount({ uid, role }, email, aSnap);
   return { p: pSnap.data() as DesignProject, acc: aSnap.data() as Record<string, unknown> };
 }
+/** 機能フラグ・許可リストの判定。**必ず readActor（案件の担当・役割の確認）の後**に呼ぶ＝担当外の人に、どの案件が許可リストにあるかを教えない（LOW-1） */
+const assertFlag = (deps: StudioDeps, pid: string) => { if (!studioAiEnabled(deps.flags(), pid)) throw precondition('feature-disabled'); };
 const isMember = (p: DesignProject, uid: string) => Array.isArray(p.memberUids) && p.memberUids.includes(uid);
 
 /* ---------------- getStudioAiStatus ---------------- */
@@ -106,12 +108,12 @@ export function handleSaveTargets(req: { auth?: AuthLike | null; data: unknown }
     const caller = await resolveCaller(deps.db, req.auth);
     const email = tokenEmail(req.auth ?? {});
     if (caller.role !== 'admin' && caller.role !== 'developer') throw denied();
-    if (!studioAiEnabled(deps.flags(), pid)) throw precondition('feature-disabled');
     const now = deps.now();
     const seq = await deps.db.runTransaction(async (tx) => {
       const { p, acc } = await readActor(tx, deps, pid, caller.uid, caller.role, email);
       // 協力会社（affiliation が internal でない開発者）は不可。担当外の開発者も不可
       if (caller.role === 'developer' && !(isMember(p, caller.uid) && acc.affiliation === 'internal')) throw denied();
+      assertFlag(deps, pid); // 権限の確認の後（LOW-1）
       if (p.archived === true) throw precondition('archived');
       const tRef = metaRef(deps.db, pid, 'targets');
       const cur = (await tx.get(tRef)).data() ?? {};
@@ -148,7 +150,6 @@ export function handleStartRun(req: { auth?: AuthLike | null; data: unknown }, d
     const caller = await resolveCaller(deps.db, req.auth);
     if (caller.role !== 'admin') throw denied();
     const email = tokenEmail(req.auth ?? {});
-    if (!studioAiEnabled(deps.flags(), pid)) throw precondition('feature-disabled');
     const now = deps.now();
     const runId = studioRunIdFor(pid, pageKey, requestId);
     const t0 = now;
@@ -157,6 +158,7 @@ export function handleStartRun(req: { auth?: AuthLike | null; data: unknown }, d
     const book = studioBook(pid);
     const out = await deps.db.runTransaction(async (tx): Promise<StartStudioAiRunOutput & { prevStatus?: string | null; fresh: boolean }> => {
       const { p } = await readActor(tx, deps, pid, caller.uid, 'admin', email);
+      assertFlag(deps, pid); // 案件の確認の後（LOW-1）
       if (p.archived === true) throw precondition('archived');
       const rRef = deps.db.doc(studioRunPath(pid, runId));
       const [runSnap, tSnap, lSnap, pgSnap, stSnap, uSnap, puSnap, rqSnap] = await Promise.all([
@@ -176,6 +178,8 @@ export function handleStartRun(req: { auth?: AuthLike | null; data: unknown }, d
       if (!vSnap.exists || !node) throw precondition(vSnap.exists ? 'page-not-found' : 'sitemap-not-approved');
       if (!studioTargetOn(node.data?.kind, pageKey, obj(tSnap.data()).overrides)) throw precondition('page-not-target');
       const lock = lSnap.data() ?? {};
+      // 削除中（purging）は lockUntil に関わらず拒否（削除の途中で関数が長引いても run を始めさせない。MEDIUM-2）
+      if (lock.activeRunId === PURGE_LOCK_ID) throw precondition('project-busy');
       const lockLive = typeof lock.activeRunId === 'string' && num(lock.lockUntil) > t0;
       if (lockLive) throw precondition(lock.activePageKey === pageKey ? 'page-running' : 'project-busy');
       const styleVersion = stSnap.exists ? num(stSnap.data()?.version) : null;
@@ -237,10 +241,9 @@ export function handleStartRun(req: { auth?: AuthLike | null; data: unknown }, d
 
 /* ---------------- 削除・案の型の作り直し（admin だけ） ---------------- */
 
-async function adminGate(deps: StudioDeps, req: { auth?: AuthLike | null }, pid: string, needFlag: boolean) {
+async function adminGate(deps: StudioDeps, req: { auth?: AuthLike | null }) {
   const caller = await resolveCaller(deps.db, req.auth);
   if (caller.role !== 'admin') throw denied();
-  if (needFlag && !studioAiEnabled(deps.flags(), pid)) throw precondition('feature-disabled');
   return { caller, email: tokenEmail(req.auth ?? {}) };
 }
 
@@ -250,25 +253,42 @@ export function handleDeletePage(req: { auth?: AuthLike | null; data: unknown },
     const pid = projectIdOf(d);
     if (!isStudioAiPageKey(d.pageKey)) throw invalid({ field: 'pageKey', code: 'shape' });
     const pageKey = d.pageKey;
-    const { caller, email } = await adminGate(deps, req, pid, false);
+    const { caller, email } = await adminGate(deps, req);
     const book = studioBook(pid);
     const ledger = createFirestoreLedger(deps.db, { book, logger: deps.log });
+    const lRef = metaRef(deps.db, pid, 'lock');
+    const t0 = deps.now();
+    const lockUntil = t0 + DELETE_PAGE_LOCK_MS;
+    // 削除の間は案件の lock を取る（新しい run を始めさせない。LOW-2）。別ページの run が生きているときは、その lock をそのまま残す（start はそれで project-busy になる）
     const runRefs = await deps.db.runTransaction(async (tx) => {
       const { p } = await readActor(tx, deps, pid, caller.uid, 'admin', email);
       if (p.archived === true) throw precondition('archived');
-      const lRef = metaRef(deps.db, pid, 'lock');
       const [runs, lSnap] = await Promise.all([tx.get(deps.db.collection(`projects/${pid}/${C.runs}`).where('pageKey', '==', pageKey)), tx.get(lRef)]);
-      for (const r of runs.docs) tx.update(r.ref, { state: 'deleting', deletingAt: deps.now() });
-      if (lSnap.data()?.activePageKey === pageKey) tx.set(lRef, { activeRunId: null, activePageKey: null, lockUntil: null });
-      return runs.docs.map((r) => r.ref);
+      const lock = lSnap.data() ?? {};
+      const otherLive = typeof lock.activeRunId === 'string' && num(lock.lockUntil) > t0 && lock.activePageKey !== pageKey && lock.activeRunId !== DELETE_PAGE_LOCK_ID;
+      if (lock.activeRunId === PURGE_LOCK_ID) throw precondition('project-busy');
+      if (lock.activeRunId === DELETE_PAGE_LOCK_ID && num(lock.lockUntil) > t0) throw precondition('project-busy'); // 別の削除が進行中
+      for (const r of runs.docs) tx.update(r.ref, { state: 'deleting', deletingAt: t0 });
+      if (!otherLive) tx.set(lRef, { activeRunId: DELETE_PAGE_LOCK_ID, activePageKey: pageKey, lockUntil });
+      return { refs: runs.docs.map((r) => r.ref), tookLock: !otherLive };
     });
-    // deleting にしたので新しい予約は拒否される。open の予約を最悪値で計上してから消す（返金しない）
-    for (const r of runRefs) await ledger.chargeOpen(r.id);
-    // 予約（run の下の studioAiReservations）は残す＝run 文書だけ消す（AC-28・T-13）。ページの下（案・本文）は再帰削除
-    await deps.db.recursiveDelete(pageRef(deps.db, pid, pageKey));
-    for (const r of runRefs) await r.delete();
-    deps.log.info('studio.delete.page', { event: 'studio.delete', pid, pageKey, runs: runRefs.length });
-    return { runs: runRefs.length };
+    try {
+      // deleting にしたので新しい予約は拒否される。open の予約を最悪値で計上してから消す（返金しない）
+      for (const r of runRefs.refs) await ledger.chargeOpen(r.id);
+      // 予約（run の下の studioAiReservations）は残す＝run 文書だけ消す（AC-28・T-13）。ページの下（案・本文）は再帰削除
+      await deps.db.recursiveDelete(pageRef(deps.db, pid, pageKey));
+      for (const r of runRefs.refs) await r.delete();
+    } finally {
+      // 取った lock を返す（自分の lock のときだけ。失敗しても lockUntil で自然に切れる）
+      if (runRefs.tookLock) {
+        await deps.db.runTransaction(async (tx) => {
+          const cur = (await tx.get(lRef)).data();
+          if (cur?.activeRunId === DELETE_PAGE_LOCK_ID && cur.activePageKey === pageKey && cur.lockUntil === lockUntil) tx.set(lRef, { activeRunId: null, activePageKey: null, lockUntil: null });
+        }).catch((err) => deps.log.warn('studio.delete.page.unlock.failed', { event: 'studio.delete', pid, errorCode: errorCodeOf(err) }));
+      }
+    }
+    deps.log.info('studio.delete.page', { event: 'studio.delete', pid, pageKey, runs: runRefs.refs.length });
+    return { runs: runRefs.refs.length };
   });
 }
 
@@ -277,10 +297,11 @@ export function handleResetStyle(req: { auth?: AuthLike | null; data: unknown },
     const d = strictInput(req.data, ['projectId', 'expectVersion'], ['projectId', 'expectVersion']);
     const pid = projectIdOf(d);
     const expectVersion = seqOf(d, 'expectVersion');
-    const { caller, email } = await adminGate(deps, req, pid, true);
+    const { caller, email } = await adminGate(deps, req);
     const now = deps.now();
     const version = await deps.db.runTransaction(async (tx) => {
       const { p } = await readActor(tx, deps, pid, caller.uid, 'admin', email);
+      assertFlag(deps, pid);
       if (p.archived === true) throw precondition('archived');
       const [sSnap, lSnap] = await Promise.all([tx.get(metaRef(deps.db, pid, 'style')), tx.get(metaRef(deps.db, pid, 'lock'))]);
       if (typeof lSnap.data()?.activeRunId === 'string' && num(lSnap.data()?.lockUntil) > now) throw precondition('project-busy');
@@ -301,7 +322,7 @@ export function handlePurgeProject(req: { auth?: AuthLike | null; data: unknown 
     const d = strictInput(req.data, ['projectId', 'confirm'], ['projectId', 'confirm']);
     const pid = projectIdOf(d);
     if (d.confirm !== pid) throw invalid({ field: 'confirm', code: 'shape' });
-    const { caller, email } = await adminGate(deps, req, pid, false);
+    const { caller, email } = await adminGate(deps, req);
     const book = studioBook(pid);
     const now = deps.now();
     const ledger = createFirestoreLedger(deps.db, { book, logger: deps.log });
@@ -310,7 +331,7 @@ export function handlePurgeProject(req: { auth?: AuthLike | null; data: unknown 
       const runs = await tx.get(deps.db.collection(`projects/${pid}/${C.runs}`).where('state', 'in', [...LIVE]));
       for (const r of runs.docs) tx.update(r.ref, { state: 'deleting', deletingAt: now });
       // 削除の間に新しい run を始めさせない（lock は最後に消える studioAi の中）
-      tx.set(metaRef(deps.db, pid, 'lock'), { activeRunId: 'purging', activePageKey: null, lockUntil: now + 120_000 });
+      tx.set(metaRef(deps.db, pid, 'lock'), { activeRunId: PURGE_LOCK_ID, activePageKey: null, lockUntil: now + PURGE_LOCK_MS });
       return runs.docs.map((r) => r.id);
     });
     for (const id of running) await ledger.chargeOpen(id);
