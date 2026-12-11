@@ -13,6 +13,7 @@ import { PageTabs, screenLabelOf } from '@/features/design/DesignControls';
 import { customerMemos, MEMO_CUSTOMER_LABEL, type DesignMemoNotes } from '@/features/design/designMemo';
 import type { DesignContext } from '@/shared/ai/designRules';
 import type { DesignId, SitemapState } from '@/types';
+import { pinPortalLine } from '@/features/design/pins/pinText';
 import type { ApprovalKey, ApprovalStep } from './portalSteps';
 
 /**
@@ -164,13 +165,15 @@ export interface DesignApprovalVariant { id: DesignId; label: string; name: stri
  * 文字列（案の名前・説明）はテキストとして描画する（HTML として解釈しない。DS-13）
  */
 export function DesignApprovalSection({
-  step, action, pagesCtx, screen, onScreen, variants, selected, locked, onSelect, fullscreen, previewHref, notice, keepWhenLocked, approvedLabel, memos,
+  step, action, pagesCtx, screen, onScreen, variants, selected, locked, onSelect, fullscreen, previewHref, notice, keepWhenLocked, approvedLabel, memos, pinSummary,
 }: {
   step: ApprovalStep; action?: ReactNode; pagesCtx: DesignContext; screen: number; onScreen: (n: number) => void;
   variants: DesignApprovalVariant[]; selected: DesignId | null; locked: boolean; onSelect: (id: DesignId) => void;
   fullscreen: { label: string; name: string }; previewHref: string; notice?: ReactNode; keepWhenLocked?: boolean; approvedLabel?: string;
   /** スタッフが書いた案ごとのメモ（読むだけ。空の案は出さない） */
   memos?: DesignMemoNotes;
+  /** ピンの件数（渡すと全画面表示の caption の末尾に 1 文だけ足す。渡さなければ今と同じ。DESIGN_PINS_UX §9・OP-2） */
+  pinSummary?: { unresolved: number; fresh: number };
 }) {
   return (
     <StepCard step={step} action={action} {...(keepWhenLocked !== undefined ? { keepWhenLocked } : {})} {...(approvedLabel !== undefined ? { approvedLabel } : {})}>
@@ -230,7 +233,7 @@ export function DesignApprovalSection({
         >
           {fullscreen.label}「{fullscreen.name}」の{screenLabelOf(pagesCtx, screen)}を新しいタブで全画面表示
         </Button>
-        <Typography variant="caption">{selected ? '選んだ案・ページを開きます。' : '案を選ぶと、その案を開きます。'}開いた先ではページ・端末を切り替えられます。</Typography>
+        <Typography variant="caption">{selected ? '選んだ案・ページを開きます。' : '案を選ぶと、その案を開きます。'}開いた先ではページ・端末を切り替えられます。{pinSummary && ` ${pinPortalLine(pinSummary)}`}</Typography>
       </Stack>
       {!selected && <Typography variant="caption" sx={{ display: 'block', mt: 1.5 }}>案を 1 つ選ぶと承認できます。</Typography>}
       <DesignMemosForCustomer memos={memos} variants={variants} selected={selected} />

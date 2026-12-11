@@ -1,6 +1,7 @@
 // デザイン案ごとのメモ（スタッフが書き、お客様のポータルにも表示される）の純関数。
 // demo・live・お客様ポータルが同じ判定を使う。型の import だけ（実体の依存なし）
 import type { DesignId } from '@/types';
+import { DESIGN_TEXT_BAD_CHARS } from '@/shared/ai/designPins';
 
 export const MEMO_MAX = 2000;
 export const MEMO_LABEL = 'メモ（お客様のポータルにも表示されます）';
@@ -15,7 +16,7 @@ export type DesignMemoNotes = Partial<Record<DesignId, string>>;
  * 保存しない文字（制御文字・方向制御・ゼロ幅・行/段落区切り）。サーバー（functions/src/design/memo.ts）と同じ集合:
  * U+0000-0008, 000B-001F, 007F-009F, 200B-200F, 202A-202E, 2060-2069, FEFF, 2028, 2029, 061C, 180E（改行 LF とタブは許す）
  */
-export const MEMO_FORBIDDEN_CHARS = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF\u2028\u2029\u061C\u180E]/;
+export const MEMO_FORBIDDEN_CHARS = DESIGN_TEXT_BAD_CHARS;
 const HIDDEN_CHARS = MEMO_FORBIDDEN_CHARS;
 
 /** 保存する形へ（CRLF→LF・前後の空白を除く）。空文字＝メモを消す */
