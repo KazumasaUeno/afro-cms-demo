@@ -305,7 +305,7 @@ export async function expireStudioRun(db: Firestore, pid: string, runId: string,
       const v = vNow[n] ?? {};
       if (['queued', 'generating'].includes(String(v.status)) && num(v.leaseUntil) > 0 && num(v.leaseUntil) < now) {
         vNow[n] = { ...v, status: 'failed', errorCode: 'lease-expired', execToken: null, leaseUntil: null };
-        out.push(`studio:${runId}:variant:${n}:${num(v.attempt)}`);
+        out.push(studioTaskKey({ pid, runId, stage: 'variant', variant: n as StudioAiTaskPayload['variant'], attempt: num(v.attempt) }));
         if (ps.exists) tx.update(ps.ref, { [`variants.${n}.last`]: 'failed', [`variants.${n}.errorCode`]: 'lease-expired' });
       }
     }
