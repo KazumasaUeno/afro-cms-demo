@@ -11,7 +11,7 @@ import { MemberAvatar, ProgressRing, Reveal, StatusPill, Surface } from '@/compo
 import { formatDate, formatDateTime, relativeTime } from '@/services/time';
 import { tokens } from '@/theme/tokens';
 import { TOUCH } from '@/theme/media';
-import { qualityCompletion } from './projectHelpers';
+import { qualityCompletion, stageStateAt } from './projectHelpers';
 import type { ProjectRoutes } from './projectRoutes';
 import { ApprovalHistory } from './ApprovalHistory';
 import { sitemapCreated } from '@/data/sitemap';
@@ -99,9 +99,11 @@ export function ProjectDetailView({ p, state, routes, owner, devNames, allProjec
   useEffect(() => setPicked(null), [p.id]);
   const selIndex = stageIndex(picked ?? p.stage);
   const sel = STAGES[selIndex] ?? STAGES[cur] ?? STAGES[0];
-  const selDone = selIndex < cur;
-  const selActive = selIndex === cur;
-  const selFuture = selIndex > cur;
+  // リリース後は運用と改善を両方開ける（stageStateAt。2026-12-11）
+  const selState = stageStateAt(selIndex, p.stage);
+  const selDone = selState === 'done';
+  const selActive = selState === 'active';
+  const selFuture = selState === 'future';
   const steps = approvalSteps(state, { designAvailable, ...approvalOptions });
   // 段階の最後のお客様の承認（無い段階は undefined）
   const stepOf = (id: Stage) => steps.find((x) => x.key === STAGE_APPROVAL[id]);
@@ -269,14 +271,15 @@ export function ProjectDetailView({ p, state, routes, owner, devNames, allProjec
           }}
         >
           {STAGES.map((s, i) => {
-            const done = i < cur;
-            const active = i === cur;
+            const st = stageStateAt(i, p.stage);
+            const done = st === 'done';
+            const active = st === 'active';
             const open = s.id === sel.id;
-            const tone = done ? tokens.color.success : active ? tokens.color.primary : tokens.color.borderStrong;
-            const status = done ? '完了' : active ? '進行中' : 'これから';
+            const tone = done ? tokens.color.success : active || st === 'ready' ? tokens.color.primary : tokens.color.borderStrong;
+            const status = done ? '完了' : active ? '進行中' : st === 'ready' ? '開始できます' : 'これから';
             return (
               <Box
-                component="li" key={s.id} aria-current={active ? 'step' : undefined}
+                component="li" key={s.id} aria-current={i === cur ? 'step' : undefined}
                 sx={{
                   position: 'relative', overflow: 'hidden', minWidth: 0, borderRadius: `${tokens.radius.lg}px`,
                   flex: { xs: '0 0 auto', lg: open ? '1 1 0px' : '0 0 68px' },
@@ -303,7 +306,7 @@ export function ProjectDetailView({ p, state, routes, owner, devNames, allProjec
                       <Box sx={{ minWidth: 0, flex: { md: '1 0 220px' } }}>
                         <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 0.5 }}>
                           <Typography variant="overline" sx={{ color: tokens.color.muted }}>段階 {sel.no} / {STAGES.length}</Typography>
-                          <StatusPill tone={selDone ? 'success' : selActive ? 'primary' : 'neutral'}>{selDone ? '完了' : selActive ? '進行中' : 'これから'}</StatusPill>
+                          <StatusPill tone={selDone ? 'success' : selActive ? 'primary' : selState === 'ready' ? 'info' : 'neutral'}>{selDone ? '完了' : selActive ? '進行中' : selState === 'ready' ? '開始できます' : 'これから'}</StatusPill>
                         </Stack>
                         <Typography variant="h2" component="h3" sx={{ fontSize: { xs: 22, md: 26 } }}>{sel.label}</Typography>
                         <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>{sel.description}</Typography>

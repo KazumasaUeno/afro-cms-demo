@@ -32,6 +32,24 @@ export const STAGE_LINKS: Record<Stage, { label: string; to: string }[]> = {
 
 export const stageLabel = (s: Stage): string => STAGES.find((x) => x.id === s)?.label ?? s;
 
+/** 制作の8段階の柱の状態。ready = まだ始めていないが開ける（ボタンを押せる） */
+export type StageState = 'done' | 'active' | 'ready' | 'future';
+
+/**
+ * 段階 i の状態（いまの段階 current から）。demo と live のプロジェクト詳細で共通。
+ * リリースが終わったら（運用以降）、運用と改善を両方開ける（2026-12-11 ユーザー指示「改善はリリースが終われば開放」）:
+ * 運用は改善を始めても続く（進行中のまま）。改善は第1回の診断までは ready、診断後（段階の値が improvement）は進行中。
+ * 段階の値の決まり（診断 1 回で improvement）は変えない（demo: reducer、live: shared/stage58/stage.ts）
+ */
+export function stageStateAt(i: number, current: Stage): StageState {
+  const cur = STAGES.findIndex((s) => s.id === current);
+  const id = STAGES[i]?.id;
+  const launched = cur >= STAGES.findIndex((s) => s.id === 'operation');
+  if (launched && id === 'operation') return 'active';
+  if (launched && id === 'improvement') return current === 'improvement' ? 'active' : 'ready';
+  return i < cur ? 'done' : i === cur ? 'active' : 'future';
+}
+
 /** アフロ・顧客の両方が確認した項目の割合（0-100） */
 export function qualityCompletion(checks: Record<string, QualityCheck>): { done: number; total: number; percent: number } {
   const total = QUALITY_ITEMS.length;
