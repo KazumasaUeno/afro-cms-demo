@@ -1287,3 +1287,4 @@
 - 修正: PDF の描画用 iframe だけ `animation:none!important;transition:none!important` を head の最後に入れて止めた形で描く（`presentPdfRender.ts` PDF_STILL_STYLE）。画面の動きは変えない。差: 案1 ヒーロー写真の寄り（画面 1.12 倍で終わる）は PDF では 1 倍
 - 検証: 再現（Chromium＋html2canvas-pro 2.6.3、sandbox allow-same-origin の iframe。`prototypes/present-pdf-motion-repro/repro.cjs`）修正前 faded/faded/faded/faded → 修正後 visible×4。typecheck 0。presentPdf.test 27/27（追加 1 件）。test:unit 1120/1147（失敗 27 件は修正前の main でも同じ 27 件＝この作業ツリーに functions のビルドが無いため）。code-review Approve（Minor: 実データでの再出力・Stitch の inline `!important` の動き・JS で出す前提の要素は未確認）
 - 未確認: 実データ（12-10 の 3 案）での PDF の再出力、iPad（スクリーンショットへ戻る経路）
+- 本番（2026-12-11。ユーザーの GO）: Hosting のみ（index-C0oINF6y.js → index-DZgC1vDG.js・presentPdfRender-V-9EodOa.js・build-meta internal/off/off）。本番の配信で PDF 用の style を含むことを確認。実データでの PDF 再出力は未確認
