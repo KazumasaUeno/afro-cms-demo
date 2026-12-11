@@ -19,9 +19,18 @@ import type {
   SubmitPresentHearingInput,
   SubmitPresentHearingOutput,
 } from '@/shared/ai/presentContract';
+import type { SiteAvatarLink } from '@/shared/ai/siteAvatar';
+
+/** AI アバターの紐づけ（IMPL_PLAN_SITE_AVATAR U2。publicId が null なら解除） */
+export interface SetPresentAvatarInput {
+  runId: string;
+  publicId: string | null;
+}
 
 export interface PresentRunView extends PresentRunDoc {
   id: string;
+  /** AI アバターの紐づけ（IMPL_PLAN_SITE_AVATAR。PresentRunDoc.avatar と同じ型。統合時に契約側へ寄せる。読む側は avatarIdOf を通す） */
+  avatar?: SiteAvatarLink | null;
 }
 
 export type Unsub = () => void;
@@ -31,6 +40,8 @@ export interface PresentLivePort {
   submitHearing(input: SubmitPresentHearingInput): Promise<SubmitPresentHearingOutput>;
   retry(input: RetryPresentStageInput): Promise<RetryPresentStageOutput>;
   remove(input: DeletePresentRunInput): Promise<DeletePresentRunOutput>;
+  /** run に AI アバターを紐づける・解除する（作った管理者だけ。形式はサーバでも検査する） */
+  setPresentAvatar(input: SetPresentAvatarInput): Promise<void>;
   /** run の購読（無い・読めない＝null） */
   watchRun(runId: string, next: (run: PresentRunView | null) => void, fail: (e: unknown) => void): Unsub;
   /** 3 案の購読（まだ作られていない案は配列に入らない） */

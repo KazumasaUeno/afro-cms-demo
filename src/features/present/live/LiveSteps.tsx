@@ -10,8 +10,10 @@ import {
   type PresentAnswers, type PresentErrorCode, type PresentQuestion, type PresentVariantDoc, type PresentVariantIndex,
 } from '@/shared/ai/presentContract';
 import { PRESENT_PRIMARY_SWATCHES } from '@/shared/ai/presentPalette';
+import { avatarIdOf } from '@/shared/ai/siteAvatar';
 import { SlideFrame } from '../PresentPage';
 import { AFTER_MOBILE_WIDTH, AFTER_TEXT, afterSrcDoc, hasAfterParts, shownAfterView, type AfterView } from './afterImages';
+import { AvatarDialog } from './AvatarDialog';
 import { FullView } from './FullView';
 import { LiveFrame } from './LiveFrame';
 import type { PresentRunView } from './presentPort';
@@ -494,11 +496,15 @@ const canShowAfter = (i: PresentVariantIndex, shot: string | null | undefined, a
  * After の本体。組み立てられて画像を 1 枚以上入れられれば（shownAfterView）今のサイトの画像を入れた HTML の iframe（sandbox="" ＋ PRESENT_AFTER_CSP）、作れなければ今までのスクリーンショット。
  * 0.59.0: 「今のサイトの画像 ⇔ 元のデザイン」の切り替えはなくした（2026-12-04 ユーザー指示）
  */
-function AfterDesign({ v, shot, title, view, device }: {
+function AfterDesign({ v, shot, title, view, device, agentId }: {
   v: PresentVariantDoc | undefined; shot: string | null; title: string; view: AfterView | null; device: AfterParts['device'];
+  /** AI アバター（avatarIdOf を通した値）。見えている 1 枠にだけ渡す（P-8）。案・端末幅が変わったら枠ごと作り直す（key） */
+  agentId?: string | null;
 }) {
   if (view) {
-    return <LiveFrame kind="after" html={view.html} title={`${title}（${AFTER_TEXT.site}）`} fixedWidth={device === 'mobile' ? AFTER_MOBILE_WIDTH : undefined} />;
+    return (
+      <LiveFrame kind="after" html={view.html} title={`${title}（${AFTER_TEXT.site}）`} fixedWidth={device === 'mobile' ? AFTER_MOBILE_WIDTH : undefined} agentId={agentId} key={agentId ? `${title}|${device}|${view.html.length}` : undefined} />
+    );
   }
   return <ShotView v={v} shot={shot} title={title} />;
 }
@@ -600,9 +606,15 @@ export interface BeforeAfterPdfProps {
   onPdf: () => void; onDelete: () => void;
 }
 
+/** AI アバターの設定（IMPL_PLAN_SITE_AVATAR U5。作った管理者の画面だけ渡す。無ければボタンは出さない） */
+export interface BeforeAfterAvatarProps {
+  canCall: boolean;
+  onSave: (publicId: string | null) => Promise<void>;
+}
+
 /* ④ ビフォーアフター（AC5。デモの BeforeAfter の見た目）。0.60.0 C1: 3 案の一覧の段の代わりに、ここで案1/2/3 を選ぶ。
    2026-12-08: 「PDFをダウンロード」はこの段に置き、「次へ」はおわりにへ（PDF の段はなくした）。2026-12-10: 「次へ」をやめ、主ボタンは「スライドに戻る」（おわりには削除の後だけ） */
-export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, chosen, ready, onChoose, onSlides, canRetry = false, onRetryVariants, pdf }: {
+export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, chosen, ready, onChoose, onSlides, canRetry = false, onRetryVariants, pdf, avatar }: {
   run: PresentRunView; beforeHtml: string | null; variants: PresentVariantDoc[]; shots: Partial<Record<PresentVariantIndex, string | null>>;
   chosen: PresentVariantIndex | null; ready: PresentVariantIndex[]; onChoose: (i: PresentVariantIndex) => void;
   /** 2026-12-09: スライド「④ 制作 — サイト構成」へ戻る。2026-12-10: この段の主ボタン（必須） */
@@ -614,9 +626,14 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
   onRetryVariants?: () => void;
   /** 2026-12-08: PDF のダウンロードと提案データの削除（無ければ出さない） */
   pdf?: BeforeAfterPdfProps;
+  /** AI アバターの設定（無ければボタンなし） */
+  avatar?: BeforeAfterAvatarProps;
 }) {
   const v = variants.find((x) => x.index === chosen);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [avatarOpen, setAvatarOpen] = useState(false);
+  // 描画時に再検査した紐づけ（V-04）。見えている 1 枠にだけ渡す（P-8: 全画面を開いている間は全画面、閉じていればインライン）
+  const avatarId = avatarIdOf(run);
   // PDF ができたら削除の確認を開く（AC7。既定は削除。PDF の段にあった動きをそのまま移した）
   const pdfDone = pdf?.done ?? false;
   useEffect(() => { if (pdfDone) setConfirmOpen(true); }, [pdfDone]);
@@ -685,12 +702,13 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
           <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ flexWrap: 'wrap', gap: 1 }}>
             <Box sx={{ flexShrink: 0 }}><StatusPill tone="primary">After：{chosen === null ? '案' : `案${chosen + 1}`}</StatusPill></Box>
             <Stack direction="row" spacing={1} sx={{ flexShrink: 0 }}>
+              {avatar && <Button size="small" variant="outlined" onClick={() => setAvatarOpen(true)} aria-label="AI アバターの設定">AI アバター{avatarId ? '（設定済み）' : ''}</Button>}
               {v && summary.ready.includes(v.index) && <CheckMemo key={v.index} v={v} />}
               {fullBtn('新しいデザインを全画面で見る', () => setFull(chosen), chosen === null || !showable(chosen))}
             </Stack>
           </Stack>
           <Box sx={{ mt: 2, height: h, borderRadius: 3, overflow: 'hidden', border: `1px solid ${c.border}` }}>
-            <AfterDesign v={v} shot={shot} title={chosen === null ? 'After' : `案${chosen + 1}`} view={view} device={after.device} />
+            <AfterDesign v={v} shot={shot} title={chosen === null ? 'After' : `案${chosen + 1}`} view={view} device={after.device} agentId={typeof full === 'number' ? null : avatarId} />
           </Box>
         </Box>
       </Box>
@@ -701,12 +719,13 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
         <Box sx={{ flex: 1 }} />
         <Button variant="contained" size="large" startIcon={<ArrowLeft size={18} />} onClick={onSlides} disabled={pdf?.busy} sx={{ minHeight: 48 }}>スライドに戻る</Button>
       </Stack>
+      {avatar && <AvatarDialog open={avatarOpen} current={avatarId} canCall={avatar.canCall} onClose={() => setAvatarOpen(false)} onSave={avatar.onSave} />}
       {pdf && <DeleteDialog open={confirmOpen} pdfDone={pdfDone} busy={pdf.busy} onClose={() => setConfirmOpen(false)} onDelete={() => { setConfirmOpen(false); pdf.onDelete(); }} />}
       <FullView open={full === 'before' || (typeof full === 'number' && showable(full))} title={full === 'before' ? beforeTitle : `After：案${(typeof full === 'number' ? full : 0) + 1}${typeof full === 'number' && directions[full] ? `：${directions[full]}` : ''}`}
         onClose={() => setFull(null)} onPrev={step && (() => step(-1))} onNext={step && (() => step(1))}
         actions={full === 'before' && !isNew ? <OpenPageButton url={pageUrl} /> : null}>
         {full === 'before' && (isNew ? <NewSiteSummary run={run} height="100%" /> : <BeforeView run={run} beforeHtml={beforeHtml} height="100%" />)}
-        {typeof full === 'number' && <AfterDesign key={full} v={fullV} shot={fullShot} title={`案${full + 1}`} view={fullView} device={after.device} />}
+        {typeof full === 'number' && <AfterDesign key={full} v={fullV} shot={fullShot} title={`案${full + 1}`} view={fullView} device={after.device} agentId={avatarId} />}
       </FullView>
     </SlideFrame>
   );

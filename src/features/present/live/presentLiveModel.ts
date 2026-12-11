@@ -6,6 +6,9 @@
  * - iframe の sandbox と CSP（§7）。サーバ（U2・U3）が CSP meta を入れるが、画面でも先頭に同じ meta を足す（多重の CSP は両方が効く＝緩まない）
  */
 import {
+  AVATAR_FRAME_SANDBOX, AVATAR_MSG, FRAME_ORIGIN_EMULATOR, FRAME_ORIGIN_PROD, FRAME_PATH,
+} from '@/shared/ai/siteAvatar';
+import {
   PRESENT_AFTER_CSP,
   PRESENT_NEW_SITE_LIMITS,
   PRESENT_RECENT_LIMIT,
@@ -410,6 +413,31 @@ export function frameSrcDoc(html: string, kind: FrameKind): string {
 export function frameAttrs(kind: FrameKind, html: string, title: string): { sandbox: string; srcDoc: string; title: string; referrerPolicy: 'no-referrer'; loading: 'lazy' } {
   return { sandbox: FRAME_SANDBOX[kind], srcDoc: frameSrcDoc(html, kind), title, referrerPolicy: 'no-referrer', loading: 'lazy' };
 }
+
+// ---------------------------------------------------------------------------
+// AI アバターの枠（IMPL_PLAN_SITE_AVATAR U5・P-8・P-9）。紐づけがある After だけ、別オリジンの枠（frame-site）で出す
+// ---------------------------------------------------------------------------
+
+/** 枠サイトのオリジン（エミュレータのビルドだけ 127.0.0.1:5182。それ以外は本番の枠） */
+export const avatarFrameOrigin = (emulator: boolean): string => (emulator ? FRAME_ORIGIN_EMULATOR : FRAME_ORIGIN_PROD);
+
+/** 紐づけありの枠の iframe 属性。srcDoc は持たない・allow は付けない（マイク等を渡さない）。FRAME_SANDBOX のキーは変えない */
+export function avatarFrameAttrs(emulator: boolean, title: string): { src: string; sandbox: string; title: string; referrerPolicy: 'no-referrer'; loading: 'eager' } {
+  return { src: `${avatarFrameOrigin(emulator)}${FRAME_PATH}`, sandbox: AVATAR_FRAME_SANDBOX, title, referrerPolicy: 'no-referrer', loading: 'eager' };
+}
+
+/**
+ * 枠からの ready か（P-9）。送り主がこの枠の window で、オリジンが不透明（'null'）で、type が ready のときだけ。
+ * 枠は sandbox（allow-same-origin なし）なので origin は 'null'
+ */
+export function isAvatarReady(e: { source: unknown; origin: string; data: unknown }, frameWindow: unknown): boolean {
+  if (!frameWindow || e.source !== frameWindow || e.origin !== 'null') return false;
+  const d = e.data as { type?: unknown } | null;
+  return typeof d === 'object' && d !== null && d.type === AVATAR_MSG.ready;
+}
+
+/** 枠へ送る中身（type・html・agentId だけ。runId・uid・URL は入れない） */
+export const avatarRenderMessage = (html: string, agentId: string): { type: string; html: string; agentId: string } => ({ type: AVATAR_MSG.render, html, agentId });
 
 // ---------------------------------------------------------------------------
 // スクリーンショット（§7・§15: 先頭のバイトで PNG/JPEG/WebP を確かめてから Blob。SVG 等は出さない）

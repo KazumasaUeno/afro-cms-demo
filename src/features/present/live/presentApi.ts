@@ -74,6 +74,7 @@ export const livePresentPort: PresentLivePort = {
   submitHearing: (input) => call('submitPresentHearing', input),
   retry: (input) => call('retryPresentStage', input),
   remove: (input) => call('deletePresentRun', input),
+  setPresentAvatar: async (input) => { await call('setPresentAvatar', input); },
 
   watchRun(runId, next, fail) {
     return onSnapshot(doc(db, presentRunPath(runId)), (s) => next(s.exists() ? toRun(s.id, s.data()) : null), fail);
