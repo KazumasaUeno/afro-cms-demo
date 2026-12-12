@@ -372,10 +372,19 @@ test('studioAiTerminalKey: 作成中は含めず、runSeq・状態が変わる�
   assert.notEqual(studioAiTerminalKey([{ pageKey: 'a-home', runSeq: 1, status: 'failed' }]), k1);
   assert.equal(studioAiTerminalKey([{ pageKey: 'b', runSeq: 1, status: 'ready' }, { pageKey: 'a', runSeq: 1, status: 'ready' }]), studioAiTerminalKey([{ pageKey: 'a', runSeq: 1, status: 'ready' }, { pageKey: 'b', runSeq: 1, status: 'ready' }]));
 });
+test('useStudioAiStatus: タブが見える状態に戻る・窓にフォーカスが戻るときも取り直す（間引きあり・定期の取得なし。静的検査）', () => {
+  const api = readFileSync(new URL('../../src/live/studioAiApi.ts', import.meta.url), 'utf8');
+  const body = api.slice(api.indexOf('export function useStudioAiStatus'), api.indexOf('const EMPTY_TARGETS'));
+  assert.match(body, /addEventListener\('visibilitychange'/); assert.match(body, /visibilityState === 'visible'/);
+  assert.match(body, /addEventListener\('focus'/); assert.match(body, /setTimeout\(/);
+  assert.match(body, /removeEventListener\('visibilitychange'/); assert.match(body, /removeEventListener\('focus'/);
+  assert.match(body, /\[projectId, wanted, refreshKey, visitKey\]/);
+  assert.doesNotMatch(body, /setInterval/);
+});
 test('useStudioAiStatus: refreshKey（月＋作成の終わり）で取り直す・失敗は前の値を残す（静的検査）', () => {
   const api = readFileSync(new URL('../../src/live/studioAiApi.ts', import.meta.url), 'utf8');
   assert.match(api, /useStudioAiStatus\(projectId: string, wanted: boolean, refreshKey = ''\)/);
-  assert.match(api, /\[projectId, wanted, refreshKey\]/);
+  assert.match(api, /\[projectId, wanted, refreshKey, visitKey\]/);
   const sec = readFileSync(new URL('../../src/live/LiveStudioAiSection.tsx', import.meta.url), 'utf8');
   assert.match(sec, /presentMonthKey\(Date\.now\(\)\)/);
   assert.match(sec, /useStudioAiStatus\(pid, wanted, refreshKey\)/);

@@ -10,7 +10,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 import { requirementsForDesign } from '../ai/designPayload';
 import { errorCodeOf, type AiLogger } from '../ai/log';
 import { sha256Hex } from '../ai/shared/answersHash';
-import { PRESENT_LEASE_MS, presentMonthKey, presentUsagePath, type PresentBrief } from '../ai/shared/presentContract';
+import { PRESENT_LEASE_MS, isPresentPersona, presentMonthKey, presentUsagePath, resolvePresentPersona, type PresentBrief } from '../ai/shared/presentContract';
 import { resolvePresentVariantPalettes } from '../ai/shared/presentPalette';
 import { STUDIO_AI_COLLECTIONS as C, STUDIO_CAPS, studioTaskKey, type StudioAiTaskPayload } from '../ai/shared/studioAiContract';
 import { STUDIO_AI_HTML_MAX_BYTES, checkStudioAiHtml } from '../ai/shared/studioAiSaved';
@@ -39,7 +39,8 @@ export interface StudioWorkerDeps {
 const briefRef = (db: Firestore, pid: string, k: string) => db.doc(`projects/${pid}/${C.pages}/${k}/studioAiParts/brief`);
 const TERMINAL = new Set(['ready', 'failed']);
 /** 保存済みの brief を使い回してよい前提の項目（style は brief に影響しないので入れない） */
-const BRIEF_BASIS_KEYS = ['sitemapRevision', 'sitemapContentHash', 'nodeHash', 'reqRevision', 'answersSeq'] as const;
+// 使い回しの条件は start の受け入れ条件（handlers.ts）と同じ「ページ単位」の項目だけ。サイトマップ全体の版・ハッシュは入れない（別ページの編集で brief だけ作り直さない）
+const BRIEF_BASIS_KEYS = ['nodeHash', 'reqRevision', 'answersSeq'] as const;
 /** 案件の accent も brief の色も無いときの型の色（固定。ページごとに配色が変わらないための最後の砦） */
 export const STUDIO_FALLBACK_SEED = '#3B5BA9';
 /** 承認済みの要件定義書（approvals の proposal）→ 送る文字（designPayload の requirementsForDesign を再利用。個人名のマスクは redactForAi の側） */
@@ -119,6 +120,11 @@ async function runBrief(p: StudioAiTaskPayload, deps: StudioWorkerDeps): Promise
   // 失敗した案だけの作り直し（scope=failed）は、保存済みの brief の前提が同じなら使い回す（同じ型・同じ前提。REQ §11.4）。サイトの取得も brief の呼び出しもしない
   const stored = obj(bSnap.data()); const sb = obj(stored.basis);
   const reuse = run.scope === 'failed' && !!stored.brief && BRIEF_BASIS_KEYS.every((k) => sb[k] === basis[k]);
+  // 失敗分だけの作り直しで、保存済みの brief が使えない（前提が違う・無い）なら、新しい brief を作らず（外へ送る前に）閉じる。残す成功案と入力が混ざらないように
+  if (run.scope === 'failed' && !reuse) {
+    log.warn('studio.task.basis-changed', { event: 'studio.task', pid, runId, reason: 'brief-not-reusable' });
+    await closeRun(deps, pid, runId, 'basis-changed'); return;
+  }
   let brief: PresentBrief; let siteText: string; let siteStatus: string; let kidsOut: string[]; let siteTextAt: number | null;
   if (reuse) {
     brief = stored.brief as PresentBrief; siteText = typeof stored.siteText === 'string' ? stored.siteText : '';
@@ -168,7 +174,7 @@ async function runBrief(p: StudioAiTaskPayload, deps: StudioWorkerDeps): Promise
       const seed = hex(brief.brandColor) ?? hex(pj.data()?.accent) ?? STUDIO_FALLBACK_SEED;
       const pal = resolvePresentVariantPalettes({ pick: seed, brandColor: seed, siteStyle: null, kind: 'renewal' });
       style = {
-        schemaVersion: 1, version: st ? num(st.version) : 1, seed,
+        schemaVersion: 1, version: st ? num(st.version) : 1, seed, persona: resolvePresentPersona(brief, null),
         variants: Object.fromEntries(STUDIO_AI_VARIANT_IDS.map((v) => {
           const d = STUDIO_AI_DIRECTIONS[v]; const q = pal?.palettes[STUDIO_STITCH_INDEX[v]];
           return [v, { palette: q ? [q.background, q.text, q.primary, q.onPrimary, q.accent] : [], font: d.font, mood: d.mood, motion: d.motion }];
@@ -242,6 +248,8 @@ async function generateVariant(p: StudioAiTaskPayload, deps: StudioWorkerDeps, r
       index: STUDIO_STITCH_INDEX[variant], brief, outlineText: String(bSnap.data()?.siteText ?? ''), currentSections: (bSnap.data()?.kids as string[] | undefined) ?? [],
       siteStyle: { bg: null, text: null, primary: null, accent: null, fontKind: (sv.font as 'sans' | 'serif' | 'rounded') ?? dir.font },
       ...(seed ? { design: { primaryColor: seed, styleNote: null } } : {}),
+      // 案3 の Mood の行は型に固定した性格で決める（AC-35。ページの brief の語で変えない）。無い古い型だけ brief から
+      ...(isPresentPersona(sSnap.data()?.persona) ? { persona: sSnap.data()?.persona } : {}),
     }, {
       reserveUnit: async (call) => {
         const r = await reserve(deps, pid, runId, taskKey, `stitch-${call}`, rt.pricing.stitchJpyPerCall(), rt.pricing.stitchUnitsPerCall());

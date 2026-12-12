@@ -354,7 +354,7 @@ test('TEST-06 注入: 取得したページの命令文は outline.body のデ�
   assert.deepEqual(Object.keys(call).sort(), ['answers', 'outline']);
   assert.equal(w.stitch.length, 3);
   for (const s of w.stitch) {
-    assert.ok(Object.keys(s).every((k) => ['index', 'brief', 'outlineText', 'currentSections', 'siteStyle', 'design'].includes(k)), Object.keys(s).join());
+    assert.ok(Object.keys(s).every((k) => ['index', 'brief', 'outlineText', 'currentSections', 'siteStyle', 'design', 'persona'].includes(k)), Object.keys(s).join());
     assert.deepEqual(s.brief, BRIEF, 'Stitch の brief は Claude が返した検査済みのもの');
     assert.equal(s.siteStyle.bg, null); assert.deepEqual(s.design, { primaryColor: '#2F6FDE', styleNote: null });
     assert.ok(!s.currentSections.join().includes('Ignore'), 'セクション名は図の label だけ');
@@ -739,8 +739,23 @@ test('P2-1 scope=failed の作り直し: 前提が同じ brief を使い回す�
   assert.equal(claudeIn('brief').length, 2);
   w.o.stitchFail = [];
   await db.doc(`${PAGE}/studioAiParts/brief`).update({ 'basis.nodeHash': 'x' });
+  const stitchBefore = w.stitch.length; const fetchedBefore = w.fetchUrls.length;
   await retry(); await w.drain();
-  assert.equal(claudeIn('brief').length, 3, 'brief の前提が違えば呼び直す');
+  assert.equal(claudeIn('brief').length, 2, '失敗分だけの作り直しで brief が使えないなら、新しい brief を作らない');
+  assert.equal((await run()).state, 'failed'); assert.equal((await run()).errorCode, 'basis-changed');
+  assert.equal(w.stitch.length, stitchBefore, 'Stitch 0 回'); assert.equal(w.fetchUrls.length, fetchedBefore, 'サイト取得 0 回');
+  assert.deepEqual(await lock(), { activeRunId: null, activePageKey: null, lockUntil: null });
+});
+test('R004 scope=failed: 別ページのサイトマップ編集（sitemapContentHash だけ違う）でも、同じページの brief を使い回す（受け入れ条件と同じ項目）', async () => {
+  await world({ stitchFail: [2] }); await w.start(); await w.drain();
+  assert.equal((await run()).state, 'partial');
+  const fetched = w.fetchUrls.length;
+  await db.doc(`${PAGE}/studioAiParts/brief`).update({ 'basis.sitemapContentHash': 'other-page-edited', 'basis.sitemapRevision': 0 });
+  w.o.stitchFail = [];
+  const out = await h.handleStartRun({ auth: auth('adm'), data: { projectId: 'p1', pageKey: 'a-shop', requestId: rid(w.n += 1), scope: 'failed', expect: { sitemapRevision: 1, styleVersion: 1 } } }, w.startDeps);
+  w.runId = out.runId; await w.drain();
+  assert.equal((await run()).state, 'ready');
+  assert.equal(claudeIn('brief').length, 1, 'brief は呼び直さない'); assert.equal(w.fetchUrls.length, fetched, 'サイトも取り直さない');
 });
 
 test('P2-2 worker: brief の入力に承認済みの要件定義書・当該ページの種類・理由・パスが入り、伏せ字（電話・メール・URL・素のドメイン）を通る。連絡先・URL は付けない', async () => {
@@ -776,5 +791,21 @@ test('P2-3 AC-35: 1 ページ目の brief に brandColor が無くても型の�
     assert.deepEqual(b.siteStyle, a.siteStyle); assert.deepEqual(b.design, a.design);
     const pal = (x) => buildStitchPrompt(x).split('\n').filter((l) => /palette/i.test(l) && /#[0-9A-Fa-f]{6}/.test(l));
     assert.ok(pal(a).length > 0, 'プロンプトに色の行'); assert.deepEqual(pal(b), pal(a));
+    // R006: 書体・雰囲気（Mood / Tone）・動きの行も型から。ページの brief（impressions）が違っても同じ
+    const lines = (x) => buildStitchPrompt(x).split('\n').filter((l) => /^(Mood|Tone|Typeface)\b|Motion|motion|animation/.test(l));
+    assert.deepEqual(lines(b), lines(a), `色・書体・雰囲気・動きの行 index ${a.index}`);
+    assert.deepEqual(b.siteStyle?.fontKind, a.siteStyle?.fontKind);
   }
+  // 案3 の Mood は型（style.persona）から。brief の語だけを別の性格に変えても同じ行・型の persona を変えると行が変わる
+  const bold = first.find((x) => x.index === 2); const boldB = second.find((x) => x.index === 2);
+  const moodOf = (x) => buildStitchPrompt(x).split('\n').find((l) => l.startsWith('Mood:'));
+  assert.ok(moodOf(bold), 'Mood 行あり'); assert.equal(moodOf(boldB), moodOf(bold));
+  assert.equal(bold.persona, style.persona); assert.equal(boldB.persona, style.persona);
+  const other = ['elegant', 'playful', 'trust', 'energetic', 'natural'].filter((x) => x !== style.persona);
+  const { STC_MOOD_EN } = freq('./lib/present/prompts.js');
+  const alt = Object.keys(STC_MOOD_EN).find((x) => x !== style.persona && STC_MOOD_EN[x] !== STC_MOOD_EN[style.persona]);
+  assert.ok(alt, 'alt persona');
+  assert.equal(moodOf({ ...boldB, persona: alt }), STC_MOOD_EN[alt]);
+  assert.notEqual(moodOf({ ...boldB, persona: alt }), moodOf(bold));
+  void other;
 });

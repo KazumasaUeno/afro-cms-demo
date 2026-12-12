@@ -60,6 +60,17 @@ export const resetStudioAiStyle = (projectId: string, expectVersion: number) => 
  */
 export function useStudioAiStatus(projectId: string, wanted: boolean, refreshKey = ''): { status: StudioAiStatus; loading: boolean } {
   const [state, setState] = useState<{ pid: string; status: StudioAiStatus } | null>(null);
+  // 共有の Stitch 使用量は他の案件・他の人の作成でも変わる。タブが見える状態に戻ったとき・窓にフォーカスが戻ったときだけ取り直す（間引き 1 秒・定期の取得はしない。上限の判定はサーバー）
+  const [visitKey, setVisitKey] = useState(0);
+  useEffect(() => {
+    if (!wanted) return undefined;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const bumpSoon = () => { if (timer === null) timer = setTimeout(() => { timer = null; setVisitKey((n) => n + 1); }, 1_000); };
+    const onVisible = () => { if (document.visibilityState === 'visible') bumpSoon(); };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', bumpSoon);
+    return () => { document.removeEventListener('visibilitychange', onVisible); window.removeEventListener('focus', bumpSoon); if (timer !== null) clearTimeout(timer); };
+  }, [wanted]);
   useEffect(() => {
     if (!wanted) return undefined;
     let alive = true;
@@ -68,7 +79,7 @@ export function useStudioAiStatus(projectId: string, wanted: boolean, refreshKey
       () => { if (alive) setState((prev) => (prev && prev.pid === projectId ? prev : { pid: projectId, status: DISABLED })); },
     );
     return () => { alive = false; };
-  }, [projectId, wanted, refreshKey]);
+  }, [projectId, wanted, refreshKey, visitKey]);
   const settled = state && state.pid === projectId ? state.status : null;
   return { status: settled ?? DISABLED, loading: wanted && !settled };
 }

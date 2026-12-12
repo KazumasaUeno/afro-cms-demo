@@ -660,8 +660,8 @@ export function stitchAnswerDirectiveLines(answers: PresentAnswers | null, brief
 }
 
 /** 案ごとの Mood / Tone の行（vp = U4・ans = 1.7.0）。性格は resolvePresentPersona だけが決める（1208 lead M1） */
-function moodLineOf(role: PresentVariantRole, brief: PresentBrief, vp: boolean, ans: PresentAnswers | null): string | null {
-  if (role === 'bold') return (ans ? STC_MOOD_ANSWER_EN : STC_MOOD_EN)[resolvePresentPersona(brief, ans)];
+function moodLineOf(role: PresentVariantRole, brief: PresentBrief, vp: boolean, ans: PresentAnswers | null, persona: PresentPersona | null = null): string | null {
+  if (role === 'bold') return (ans ? STC_MOOD_ANSWER_EN : STC_MOOD_EN)[persona ?? resolvePresentPersona(brief, ans)];
   if (!vp) return null;
   return ans ? STC_VARIANT_TONE_EN[role] : STC_VARIANT_MOOD_EN[role];
 }
@@ -715,7 +715,7 @@ function buildNewSiteStitchPrompt(input: StitchInput, siteType: PresentSiteType,
   // 1.7.0（回答あり）: 書体は印象の行が決める（参考サイトの書体の行は出さない。STC_ANSWER_RESEMBLE_NOTE_NEW）
   const fontLine = !ans && role === 'resemble' && ss?.fontKind ? `Typeface: a ${FONT_EN[ss.fontKind]} Japanese font, similar in style to the reference sites.` : null;
   const nuance = line(b.directions[input.index] ?? '', 120);
-  const moodLine = moodLineOf(role, b, vp, ans);
+  const moodLine = moodLineOf(role, b, vp, ans, isPresentPersona(input.persona) ? input.persona : null);
   const noteJson = vp ? styleNoteJson(input) : null;
   const answerLines = stitchAnswerDirectiveLines(ans, b, role, 'new');
   const head = [
@@ -784,7 +784,7 @@ export function buildStitchPrompt(input: StitchInput, opts: StitchPromptOptions 
   const nuance = line(b.directions[input.index] ?? '', 120);
   // 0.60.0 案3 だけ: 性格の 1 行（固定の英文。案1・案2 には何も足さない）。1.6.0: 案1・案2 にも固定の Mood 行
   // 1.7.0: 案1・案2 は明るさだけの Tone 行・案3 の性格は d1 のチップから（回答が無ければ 1.6.0 と同じ）
-  const moodLine = moodLineOf(role, b, vp, ans);
+  const moodLine = moodLineOf(role, b, vp, ans, isPresentPersona(input.persona) ? input.persona : null);
   const noteJson = vp ? styleNoteJson(input) : null;
   const answerLines = stitchAnswerDirectiveLines(ans, b, role, 'renewal');
 
