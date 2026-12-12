@@ -322,3 +322,67 @@ test('LOW-2 ページ削除: 別ページの run が生きているときはそ�
   const l = await get('projects/p1/studioAi/lock');
   assert.equal(l.activeRunId, o.runId); assert.equal(l.activePageKey, 'a-contact');
 });
+
+// ---------- Codex r1 修正（P1-1・P1-2・P1-3） ----------
+test('P1-1 purge: 進行中の purge の lock を別の purge が上書きしない（project-busy）。新しい run と open の予約は無傷。lockUntil が切れた残骸は引き継げる', async () => {
+  await seedStudio();
+  const ledger = createFirestoreLedger(db, { book: studioBook('p1'), logger: log.logger });
+  let owner; let second;
+  await h.handlePurgeProject({ auth: auth('adm'), data: { projectId: 'p1', confirm: 'p1' } }, deps({ db: hooked(async () => {
+    owner = (await get('projects/p1/studioAi/lock')).owner;
+    // 途中で新しい run と open の予約が現れた状態で 2 つ目の purge が来ても、lock も run も予約も触らない
+    await db.doc('projects/p1/studioAiRuns/newrun').set({ pid: 'p1', pageKey: 'a-home', by: 'adm', state: 'queued', spentJpy: 0, reservedJpy: 0, createdAt: clock });
+    await ledger.reserve({ runId: 'newrun', callKey: 'kn', worstJpy: 30, stitchUnits: 0, nowMs: clock });
+    second = await h.handlePurgeProject({ auth: auth('adm'), data: { projectId: 'p1', confirm: 'p1' } }, deps()).catch((e) => e);
+    assert.equal(second.code, 'failed-precondition'); assert.equal(second.details?.reason, 'project-busy');
+    assert.equal((await get('projects/p1/studioAiRuns/newrun')).state, 'queued', '新しい run は deleting にもならない');
+    assert.equal((await get('projects/p1/studioAiRuns/newrun/studioAiReservations/kn')).state, 'open', '予約は open のまま（計上も消去もされない）');
+    assert.equal((await get('projects/p1/studioAi/lock')).owner, owner, 'lock の owner は変わらない');
+  }) }));
+  assert.ok(owner && second);
+  // lockUntil が切れた purging の残骸は、次の purge が引き継げる
+  await db.doc('projects/p1/studioAi/lock').set({ activeRunId: 'purging', activePageKey: null, lockUntil: 1, owner: 'dead' });
+  await h.handlePurgeProject({ auth: auth('adm'), data: { projectId: 'p1', confirm: 'p1' } }, deps());
+  assert.equal(await get('projects/p1/studioAi/lock'), undefined);
+});
+test('P1-2 ページ削除: 別ページの run が lock を持っていて途中で解放されても、削除中のページは start できない（印）。終われば始められる。切れた印は無視', async () => {
+  const x = await start('adm', { pageKey: 'a-contact', requestId: rid(90) });
+  await db.doc('projects/p1/studioAiPages/a-shop/studioAiVariants/minimal-a').set({ html: '<p>x</p>' });
+  let marker;
+  await h.handleDeletePage({ auth: auth('adm'), data: { projectId: 'p1', pageKey: 'a-shop' } }, deps({ db: hooked(async () => {
+    assert.equal((await get('projects/p1/studioAi/lock')).activeRunId, x.runId, '別ページの lock は壊さない');
+    await closeRun(db, 'p1', x.runId, 'unavailable'); // 別ページの run が終わって lock を解放した
+    assert.equal((await get('projects/p1/studioAi/lock')).activeRunId, null);
+    marker = await get('projects/p1/studioAiPages/a-shop');
+    await assert.rejects(start('adm', { pageKey: 'a-shop', requestId: rid(91) }), rej('failed-precondition', 'project-busy'));
+    await assert.rejects(h.handleDeletePage({ auth: auth('adm'), data: { projectId: 'p1', pageKey: 'a-shop' } }, deps()), rej('failed-precondition', 'project-busy'));
+  }) }));
+  assert.equal(marker.deleting, true);
+  assert.equal((await db.doc('projects/p1/studioAiPages/a-shop').get()).exists, false, '印ごと消える');
+  assert.equal((await start('adm', { pageKey: 'a-shop', requestId: rid(92) })).reused, false, '終われば始められる');
+  // 削除が止まって残った印（until 切れ・本体なし）は無視する
+  await seed(); await db.doc('projects/p1/studioAiPages/a-home').set({ deleting: true, deletingUntil: 1, deletingBy: 'dead' });
+  assert.equal((await start('adm', { pageKey: 'a-home', requestId: rid(93), expect: { sitemapRevision: 1, styleVersion: null } }).catch((e) => e)).code, 'failed-precondition', '別ページの run が lock 中（印ではなく lock の理由）');
+});
+test('P1-2 ページ削除: 失敗して本体が残ったページは自分の印を外す', async () => {
+  await db.doc('projects/p1/studioAiPages/a-home').set({ schemaVersion: 1, pageKey: 'a-home', status: 'ready', runSeq: 1, variants: {} });
+  const boom = new Proxy(db, { get: (t, k) => (k === 'recursiveDelete' ? async () => { throw new Error('boom'); } : typeof t[k] === 'function' ? t[k].bind(t) : t[k]) });
+  await db.doc('projects/p1/studioAiPages/a-home/studioAiVariants/minimal-a').set({ html: 'x' });
+  await assert.rejects(h.handleDeletePage({ auth: auth('adm'), data: { projectId: 'p1', pageKey: 'a-home' } }, deps({ db: boom })), rej('internal'));
+  const pg = await get('projects/p1/studioAiPages/a-home');
+  assert.equal(pg.status, 'ready'); assert.equal(pg.deleting, undefined); assert.equal(pg.deletingBy, undefined);
+  assert.equal((await get('projects/p1/studioAi/lock')).activeRunId, null);
+});
+test('P1-3 purge: 終わった run（failed・ready）に残った open の予約も最悪値で計上してから消す', async () => {
+  const runId = await seedStudio();
+  const ledger = createFirestoreLedger(db, { book: studioBook('p1'), logger: log.logger });
+  for (const [id, st, w] of [['term1', 'failed', 40], ['term2', 'ready', 25]]) {
+    await db.doc(`projects/p1/studioAiRuns/${id}`).set({ pid: 'p1', pageKey: 'a-home', by: 'adm', state: st, spentJpy: 0, reservedJpy: 0, createdAt: clock });
+    await ledger.reserve({ runId: id, callKey: `k-${id}`, worstJpy: w, stitchUnits: 0, nowMs: clock });
+  }
+  assert.ok(runId);
+  const before = await get(`studioUsage/${MONTH()}`); assert.equal(before.reservedJpy, 165);
+  await h.handlePurgeProject({ auth: auth('adm'), data: { projectId: 'p1', confirm: 'p1' } }, deps());
+  const u = await get(`studioUsage/${MONTH()}`);
+  assert.equal(u.spentJpy, 165, '生きていた run の 100 ＋ 終わった run の 40・25'); assert.equal(u.reservedJpy, 0);
+});

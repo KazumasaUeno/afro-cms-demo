@@ -2,11 +2,12 @@ import { Button, Dialog, DialogActions, DialogContent, TextField, Typography } f
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useToast } from '@/hooks/useToast';
 import { studioNodeHash } from '@/shared/ai/studioAiPage';
+import { presentMonthKey } from '@/shared/ai/presentContract';
 import { STUDIO_AI_VARIANT_IDS } from '@/shared/ai/studioAiVariants';
 import { validateStudioSavedVariant } from '@/shared/ai/studioAiSaved';
 import { StudioAiSectionView, type StudioAiVariantShown } from '@/features/studioAi/StudioAiSectionView';
 import {
-  studioAiCallError, studioAiCanPurge, studioAiPurgeConfirmOk, studioAiHtmlRenderable, studioAiPageRows, studioAiPageState, studioAiRunButtons, studioAiStitchLevel, startRunInput, STUDIO_AI_TEXT as T,
+  studioAiCallError, studioAiCanPurge, studioAiPurgeConfirmOk, studioAiHtmlRenderable, studioAiPageRows, studioAiPageState, studioAiRunButtons, studioAiStitchLevel, startRunInput, studioAiTerminalKey, STUDIO_AI_TEXT as T,
   type StudioAiAfterEdge, type StudioAiAfterNode, type StudioAiNowBasis, type StudioAiVariantDoc,
 } from '@/features/studioAi/studioAiUi';
 import { deleteStudioAiPage, purgeStudioAiProject, resetStudioAiStyle, startStudioAiRun, useNow, useStudioAiSection, useStudioAiStatus, useStudioAiTargets } from './studioAiApi';
@@ -27,11 +28,21 @@ export function LiveStudioAiSection(props: {
   const { projectId: pid, role, archived, sitemapApproved, sitemapRevision, sitemapAfter, reqRevision, answersSeq } = props;
   const toast = useToast();
   const wanted = role === 'admin' || role === 'developer';
-  const { status } = useStudioAiStatus(pid, wanted);
+  // 使用量は、作成が終わったとき・月が変わったときに取り直す（AC-29。ポーリングしない）。作成の終わりは下の sec（ページの購読）から bump に入れる
+  const [bump, setBump] = useState<{ pid: string; key: string } | null>(null);
+  const refreshKey = `${presentMonthKey(Date.now())}|${bump && bump.pid === pid ? bump.key : ''}`;
+  const { status } = useStudioAiStatus(pid, wanted, refreshKey);
   const on = wanted && status.enabled;
   const targets = useStudioAiTargets(pid, on);
   const [picked, setPicked] = useState<string | null>(null);
   const sec = useStudioAiSection(pid, on, picked);
+  const terminalKey = useMemo(() => studioAiTerminalKey(sec.pages), [sec.pages]);
+  const baseline = useRef<{ pid: string; key: string } | null>(null);
+  useEffect(() => {
+    if (!on || sec.loading) return;
+    if (!baseline.current || baseline.current.pid !== pid) { baseline.current = { pid, key: terminalKey }; return; } // 最初の読み込みは取り直さない
+    if (baseline.current.key !== terminalKey) { baseline.current = { pid, key: terminalKey }; setBump({ pid, key: terminalKey }); }
+  }, [on, sec.loading, pid, terminalKey]);
 
   const rows = useMemo(
     () => studioAiPageRows(sitemapAfter, targets.data.overrides, sec.pages.map((p) => p.pageKey)),
@@ -95,6 +106,7 @@ export function LiveStudioAiSection(props: {
       html: doc && ok === true ? doc.html : null,
       invalid: !!doc && ok === false,
       hasPrev: !!meta?.prev,
+      check: doc && ok === true ? { checkStatus: doc.checkStatus, checkCodes: doc.checkCodes, check: doc.check } : null,
     };
   });
   const pendingCheck = docs.some(({ id, doc }) => doc && checked[`${id}:${doc.htmlSha256}`] === undefined);

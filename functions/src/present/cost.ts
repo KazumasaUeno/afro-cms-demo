@@ -198,6 +198,8 @@ export const presentCallKeyPrefix = (taskKey: string): string => `${taskKey.repl
 export interface ChargeOpenOptions {
   /** 指定したタスクの予約だけ（variant の lease 切れ等）。省略は run の全部（削除・sweep） */
   taskKey?: string;
+  /** 複数のタスクの予約だけ（1 つの transaction で複数の variant の lease 切れを計上するとき。読みは 1 回）。taskKey と同時に指定しない */
+  taskKeys?: readonly string[];
 }
 
 /**
@@ -209,9 +211,9 @@ export async function chargeOpenInTx(tx: Transaction, db: Firestore, runId: stri
   const runSnap = await tx.get(runRef);
   const q = book.reservationsOf(runRef).where('state', '==', 'open');
   const snap = await tx.get(q);
-  const prefix = opts.taskKey === undefined ? null : presentCallKeyPrefix(opts.taskKey);
+  const prefixes = opts.taskKeys !== undefined ? opts.taskKeys.map(presentCallKeyPrefix) : opts.taskKey === undefined ? null : [presentCallKeyPrefix(opts.taskKey)];
   const open = snap.docs
-    .filter((d) => prefix === null || d.id.startsWith(prefix))
+    .filter((d) => prefixes === null || prefixes.some((pf) => d.id.startsWith(pf)))
     .map((d) => openOf(d.ref, d.data() as Partial<PresentReservationDoc>))
     .filter((r): r is OpenReservation => r !== null);
   for (const r of open) writeCharge(tx, db, book, runRef, runSnap.exists, r, 'charged', r.worstJpy);

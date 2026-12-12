@@ -84,6 +84,7 @@ async function world(o = {}) {
     const out = await h.handleStartRun({ auth: auth('adm'), data: { projectId: 'p1', pageKey: 'a-shop', requestId: rid(w.n += 1), scope: 'all', expect: { sitemapRevision: 1, styleVersion: style?.version ?? null } } }, startDeps);
     w.runId = out.runId; return out.runId;
   };
+  w.startDeps = startDeps;
   w.step = async () => handleStudioTask(w.q.shift(), w.deps);
   w.drain = async () => { while (w.q.length) await w.step(); };
   return w;
@@ -690,4 +691,90 @@ test('統合: 色の無い siteStyle（bg/text/primary/accent が null）は isP
     assert.equal(typeof buildStitchPrompt(input), 'string');
   }
   assert.equal((await run()).state, 'ready');
+});
+
+// ---------- Codex r1 修正（P1-3・P2-1・P2-2・P2-3） ----------
+const onceTx = () => { let n = 0; return new Proxy(db, { get: (t, k) => (k === 'runTransaction' ? (fn, o) => { n += 1; if (n > 1) throw new Error('second transaction'); return t.runTransaction(fn, o); } : typeof t[k] === 'function' ? t[k].bind(t) : t[k]) }); };
+test('P1-3 expireStudioRun: open の予約の計上は run を閉じる同じ TX（TX は 1 回だけ）。brief 段・variants 段のどちらも', async () => {
+  await world(); await w.start();
+  const ledger = createFirestoreLedger(db, { book: studioBook('p1'), logger: w.log.logger });
+  await ledger.reserve({ runId: w.runId, callKey: 'q1', worstJpy: 33, stitchUnits: 0, nowMs: T });
+  assert.equal(await expireStudioRun(onceTx(), 'p1', w.runId, T + STUDIO_CAPS.lockMs + 1, w.log.logger), true);
+  assert.equal((await get(`projects/p1/studioAiRuns/${w.runId}/studioAiReservations/q1`)).state, 'charged');
+  const r = await run(); assert.equal(r.state, 'failed'); assert.equal(r.reservedJpy, 0); assert.equal(r.spentJpy, 33);
+  await world(); await w.start(); await w.step();
+  const callKey = `studio_p1_${w.runId}_variant_creative_1_stitch-1`;
+  const other = `studio_p1_${w.runId}_variant_premium_1_stitch-1`;
+  await createFirestoreLedger(db, { book: studioBook('p1'), logger: w.log.logger }).reserve({ runId: w.runId, callKey, worstJpy: 70, stitchUnits: 1, nowMs: T });
+  await createFirestoreLedger(db, { book: studioBook('p1'), logger: w.log.logger }).reserve({ runId: w.runId, callKey: other, worstJpy: 20, stitchUnits: 1, nowMs: T });
+  assert.equal(await expireStudioRun(onceTx(), 'p1', w.runId, T + 3_600_000, w.log.logger), true);
+  for (const k of [callKey, other]) assert.equal((await get(`projects/p1/studioAiRuns/${w.runId}/studioAiReservations/${k}`)).state, 'charged', k);
+  assert.equal((await run()).reservedJpy, 0);
+});
+
+test('P2-1 worker: デザイン要件定義の版（editSeq）が開始時と違えば、外へ送る前に basis-changed で閉じる（サイト取得・Claude・Stitch 0 回）', async () => {
+  await world(); await w.start();
+  await db.doc('projects/p1/design/requirements').update({ editSeq: 4 });
+  await w.drain();
+  const r = await run(); assert.equal(r.state, 'failed'); assert.equal(r.errorCode, 'basis-changed');
+  assert.equal(w.fetchUrls.length, 0); assert.equal(w.claude.length, 0); assert.equal(w.stitch.length, 0);
+  assert.deepEqual(await lock(), { activeRunId: null, activePageKey: null, lockUntil: null });
+  await nothingWritten();
+});
+test('P2-1 scope=failed の作り直し: 前提が同じ brief を使い回す（サイト取得・brief の Claude は 0 回）。前提が違う brief は使い回さない', async () => {
+  await world({ stitchFail: [2] }); await w.start(); await w.drain();
+  assert.equal((await run()).state, 'partial');
+  const fetched = w.fetchUrls.length;
+  assert.equal(claudeIn('brief').length, 1);
+  w.o.stitchFail = [];
+  const retry = async () => { const out = await h.handleStartRun({ auth: auth('adm'), data: { projectId: 'p1', pageKey: 'a-shop', requestId: rid(w.n += 1), scope: 'failed', expect: { sitemapRevision: 1, styleVersion: 1 } } }, w.startDeps); w.runId = out.runId; };
+  await retry(); await w.drain();
+  assert.equal((await run()).state, 'ready'); assert.equal((await run()).scope, 'failed');
+  assert.equal(claudeIn('brief').length, 1, 'brief は呼び直さない'); assert.equal(w.fetchUrls.length, fetched, 'サイトも取り直さない');
+  assert.equal(w.stitch.length, 4, '失敗した 1 案だけ Stitch を呼ぶ');
+  assert.deepEqual((await get(`${PAGE}/studioAiParts/brief`)).brief, BRIEF);
+  // brief の前提が今と違うなら使い回さない（古い brief で作らない）
+  await db.doc(`${PAGE}/studioAiParts/brief`).update({ 'basis.answersSeq': 99 });
+  w.o.stitchFail = [2]; await w.start(); await w.drain(); // all で partial に
+  assert.equal(claudeIn('brief').length, 2);
+  w.o.stitchFail = [];
+  await db.doc(`${PAGE}/studioAiParts/brief`).update({ 'basis.nodeHash': 'x' });
+  await retry(); await w.drain();
+  assert.equal(claudeIn('brief').length, 3, 'brief の前提が違えば呼び直す');
+});
+
+test('P2-2 worker: brief の入力に承認済みの要件定義書・当該ページの種類・理由・パスが入り、伏せ字（電話・メール・URL・素のドメイン）を通る。連絡先・URL は付けない', async () => {
+  await world();
+  await db.doc('projects/p1/approvals/requirements-r2-approve').update({ proposal: { version: 2, summary: 'PROPSUMMARY 担当 03-5555-6666 prop@corp.example', draft: { goal: 'PROPGOAL https://prop.example/x', target: 'PROPTARGET', contents: 'PROPCONTENTS prop-bare.co.jp' } } });
+  const v = (await db.doc('projects/p1/sitemapVersions/r1').get()).data();
+  v.after.nodes = v.after.nodes.map((n) => (n.id === 'a-shop' ? { ...n, data: { ...n.data, kind: 'section', reason: 'REASONCANARY 連絡 090-7777-8888', path: '/shop' } } : n));
+  await db.doc('projects/p1/sitemapVersions/r1').set(v);
+  await w.start(); await w.drain();
+  const [call] = claudeIn('brief'); const body = call.outline.body;
+  for (const s of ['PROPSUMMARY', 'PROPGOAL', 'PROPTARGET', 'PROPCONTENTS', 'REASONCANARY', '種類: section', 'パス: /shop']) assert.ok(body.includes(s), s);
+  for (const s of ['03-5555-6666', 'prop@corp.example', 'prop.example', 'prop-bare.co.jp', '090-7777-8888', 'test.example', '株式会社テスト']) assert.ok(!body.includes(s), `送らない: ${s}`);
+  assert.ok(body.length <= 12_000);
+});
+
+test('P2-3 AC-35: 1 ページ目の brief に brandColor が無くても型の色が固定され、2 ページ目（別の brandColor の brief）でも各案の配色・書体が 1 ページ目と同じ', async () => {
+  const { stitchVariantPalette } = freq('./lib/present/prompts.js');
+  let n = 0;
+  await world({ briefImpl: async () => { n += 1; return { ok: true, value: { ...BRIEF, brandColor: n === 1 ? null : '#E53935' }, usage: { inputTokens: 1, outputTokens: 1 }, costMicroUsd: 1000, durationMs: 1 }; } });
+  await w.start(); await w.drain();
+  const style = (await db.doc('projects/p1/studioAi/style').get()).data();
+  assert.equal(style.seed, '#2F6FDE', '色が無い brief のときは案件の accent を型の色に固定');
+  for (const v of VARIANTS) assert.equal(style.variants[v].palette.length, 5, v);
+  const first = w.stitch.slice();
+  const out = await h.handleStartRun({ auth: auth('adm'), data: { projectId: 'p1', pageKey: 'a-contact', requestId: rid(w.n += 1), scope: 'all', expect: { sitemapRevision: 1, styleVersion: 1 } } }, w.startDeps);
+  w.runId = out.runId; await w.drain();
+  const second = w.stitch.slice(first.length);
+  assert.equal(first.length, 3); assert.equal(second.length, 3);
+  assert.equal(second[0].brief.brandColor, '#E53935', '2 ページ目の brief は自分の色を持つ');
+  for (const a of first) {
+    const b = second.find((x) => x.index === a.index);
+    assert.ok(stitchVariantPalette(a), 'palette あり'); assert.deepEqual(stitchVariantPalette(b), stitchVariantPalette(a), `index ${a.index}`);
+    assert.deepEqual(b.siteStyle, a.siteStyle); assert.deepEqual(b.design, a.design);
+    const pal = (x) => buildStitchPrompt(x).split('\n').filter((l) => /palette/i.test(l) && /#[0-9A-Fa-f]{6}/.test(l));
+    assert.ok(pal(a).length > 0, 'プロンプトに色の行'); assert.deepEqual(pal(b), pal(a));
+  }
 });

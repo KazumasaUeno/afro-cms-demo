@@ -6,8 +6,8 @@ import { LiveFrame } from '@/features/present/live/LiveFrame';
 import type { StudioAiVariantId } from '@/shared/ai/studioAiVariants';
 import {
   STUDIO_AI_STALE_LABEL, STUDIO_AI_STATUS_LABEL, STUDIO_AI_TEXT as T, STUDIO_AI_VARIANT_LAST_LABEL, STUDIO_AI_VARIANT_NAME,
-  studioAiErrorText, studioAiStitchLevel, studioAiVariantMood,
-  type StudioAiPageRow, type StudioAiPageState, type StudioAiRunButtons, type StudioAiUsage, type StudioAiVariantLast,
+  studioAiCheckNote, studioAiErrorText, studioAiStitchLevel, studioAiVariantMood,
+  type StudioAiPageRow, type StudioAiPageState, type StudioAiRunButtons, type StudioAiUsage, type StudioAiVariantLast, type StudioAiVariantDoc,
 } from './studioAiUi';
 
 /** 1 案の表示（html が null なら枠は出さず理由を書く） */
@@ -21,6 +21,8 @@ export interface StudioAiVariantShown {
   invalid: boolean;
   /** 前回の案を出している（作り直しの失敗で今の案が前回のまま） */
   hasPrev: boolean;
+  /** Claude チェックの結果（社内の画面だけ。html を出している案のとき。REQ §11.8） */
+  check?: Pick<StudioAiVariantDoc, 'checkStatus' | 'checkCodes' | 'check'> | null;
 }
 
 export interface StudioAiSectionProps {
@@ -168,6 +170,16 @@ export function StudioAiSectionView(p: StudioAiSectionProps) {
                           <Typography variant="caption">{v.invalid ? T.invalidVariant : v.last === 'queued' || v.last === 'generating' || v.last === 'checking' ? STUDIO_AI_VARIANT_LAST_LABEL[v.last] : T.variantNone}</Typography>
                         </Box>
                       )}
+                      {v.html !== null && v.check && (() => {
+                        const n = studioAiCheckNote(v.check);
+                        return (
+                          <Box data-testid={`studio-ai-check-${v.id}`} data-tone={n.tone} role="note" sx={{ mt: 0.5 }}>
+                            {n.lines.map((t) => (
+                              <Typography key={t} variant="caption" sx={{ display: 'block', color: n.tone === 'warn' ? tokens.color.warningInk : 'text.secondary' }}>{t}</Typography>
+                            ))}
+                          </Box>
+                        );
+                      })()}
                       {v.last === 'failed' && (
                         <Typography variant="caption" role="status" sx={{ display: 'block', mt: 0.5, color: tokens.color.dangerLine }}>
                           {studioAiErrorText(v.errorCode)}{v.html !== null && v.hasPrev ? `（${T.prevNote}）` : ''}

@@ -55,20 +55,20 @@ export const purgeStudioAiProject = (projectId: string, confirm: string) => call
 export const resetStudioAiStyle = (projectId: string, expectVersion: number) => call<unknown>('resetStudioAiStyle', { projectId, expectVersion });
 
 /**
- * 案件の AI の状態（getStudioAiStatus を開いたとき 1 回）。呼べない（未デプロイ・権限なし・通信失敗）ときは無効として扱い、区画を出さない
+ * 案件の AI の状態（getStudioAiStatus を開いたとき 1 回＋ refreshKey が変わるたび 1 回。作成の終了・月の変わり目。ポーリングしない）。取り直しの失敗は前の値を残す。呼べない（未デプロイ・権限なし・通信失敗）ときは無効として扱い、区画を出さない
  * （画面を Functions より先に出さない運用でも、新しい画面が壊れない）
  */
-export function useStudioAiStatus(projectId: string, wanted: boolean): { status: StudioAiStatus; loading: boolean } {
+export function useStudioAiStatus(projectId: string, wanted: boolean, refreshKey = ''): { status: StudioAiStatus; loading: boolean } {
   const [state, setState] = useState<{ pid: string; status: StudioAiStatus } | null>(null);
   useEffect(() => {
     if (!wanted) return undefined;
     let alive = true;
     getStudioAiStatus(projectId).then(
       (status) => { if (alive) setState({ pid: projectId, status }); },
-      () => { if (alive) setState({ pid: projectId, status: DISABLED }); },
+      () => { if (alive) setState((prev) => (prev && prev.pid === projectId ? prev : { pid: projectId, status: DISABLED })); },
     );
     return () => { alive = false; };
-  }, [projectId, wanted]);
+  }, [projectId, wanted, refreshKey]);
   const settled = state && state.pid === projectId ? state.status : null;
   return { status: settled ?? DISABLED, loading: wanted && !settled };
 }

@@ -7,6 +7,7 @@
  */
 import { createHash } from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
+import { requirementsForDesign } from '../ai/designPayload';
 import { errorCodeOf, type AiLogger } from '../ai/log';
 import { sha256Hex } from '../ai/shared/answersHash';
 import { PRESENT_LEASE_MS, presentMonthKey, presentUsagePath, type PresentBrief } from '../ai/shared/presentContract';
@@ -15,7 +16,7 @@ import { STUDIO_AI_COLLECTIONS as C, STUDIO_CAPS, studioTaskKey, type StudioAiTa
 import { STUDIO_AI_HTML_MAX_BYTES, checkStudioAiHtml } from '../ai/shared/studioAiSaved';
 import { STUDIO_AI_DIRECTIONS, STUDIO_AI_VARIANT_IDS, isStudioAiVariantId, type StudioAiVariantId } from '../ai/shared/studioAiVariants';
 import { buildAfterHtml, unsafeAfterHtml, type CompileCss } from '../present/afterHtml';
-import { closeClaudeReservation, createFirestoreLedger } from '../present/cost';
+import { chargeOpenInTx, closeClaudeReservation, createFirestoreLedger } from '../present/cost';
 import type { ClaudeAdapter, StitchGenerator } from '../present/ports';
 import { presentAfterBuildOptions, type PresentPricing } from '../present/task';
 import { LIVE, closeRun as closeRunTx, extendLockInTx, isLive, metaRef, num, obj, pageRef, type Doc } from './common';
@@ -37,6 +38,16 @@ export interface StudioWorkerDeps {
 
 const briefRef = (db: Firestore, pid: string, k: string) => db.doc(`projects/${pid}/${C.pages}/${k}/studioAiParts/brief`);
 const TERMINAL = new Set(['ready', 'failed']);
+/** 保存済みの brief を使い回してよい前提の項目（style は brief に影響しないので入れない） */
+const BRIEF_BASIS_KEYS = ['sitemapRevision', 'sitemapContentHash', 'nodeHash', 'reqRevision', 'answersSeq'] as const;
+/** 案件の accent も brief の色も無いときの型の色（固定。ページごとに配色が変わらないための最後の砦） */
+export const STUDIO_FALLBACK_SEED = '#3B5BA9';
+/** 承認済みの要件定義書（approvals の proposal）→ 送る文字（designPayload の requirementsForDesign を再利用。個人名のマスクは redactForAi の側） */
+function requirementsText(proposal: unknown): string {
+  const r = requirementsForDesign(proposal);
+  if (!r) return '';
+  return r.version === 3 ? r.items.map((i) => `${i.label || i.id}: ${i.text}`).join('\n') : [`概要: ${r.summary}`, `目的: ${r.goal}`, `対象: ${r.target}`, `内容: ${r.contents}`].join('\n');
+}
 const callKeyOf = (taskKey: string, call: string) => `${taskKey}:${call}`.replace(/:/g, '_');
 const ledgerOf = (deps: StudioWorkerDeps, pid: string) => createFirestoreLedger(deps.db, { book: studioBook(pid), logger: deps.log });
 
@@ -95,33 +106,55 @@ async function runBrief(p: StudioAiTaskPayload, deps: StudioWorkerDeps): Promise
   const rt = await deps.runtime();
   if (!rt) { log.error('studio.task.unavailable', { event: 'studio.task', pid, runId }); await closeRun(deps, pid, runId, 'unavailable'); return; }
   const pageKey = String(run.pageKey); const basis = obj(run.basis);
-  const [pSnap, vSnap, aSnap, rqSnap] = await Promise.all([
+  const [pSnap, vSnap, aSnap, rqSnap, bSnap] = await Promise.all([
     db.doc(`projects/${pid}`).get(), db.doc(`projects/${pid}/sitemapVersions/r${num(basis.sitemapRevision)}`).get(),
     db.doc(`projects/${pid}/approvals/requirements-r${num(basis.reqRevision)}-approve`).get(), db.doc(`projects/${pid}/design/requirements`).get(),
+    briefRef(db, pid, pageKey).get(),
   ]);
-  type N = { id: string; data?: Doc }; type E = { source: string; target: string };
-  const after = obj(vSnap.data()?.after) as { nodes?: N[]; edges?: E[] }; const before = obj(vSnap.data()?.before) as { nodes?: N[] };
-  const node = after.nodes?.find((n) => n.id === pageKey);
-  const kids = (after.edges ?? []).filter((e) => e.source === pageKey).map((e) => after.nodes?.find((n) => n.id === e.target)?.data?.label).filter((l): l is string => typeof l === 'string');
-  // 今のページの本文: 現在（before）の図に同じ path があるときだけ・同一 origin・本文だけ（T-05）
-  const hasBefore = !!before.nodes?.some((n) => n.data?.path === node?.data?.path);
-  const page = hasBefore ? await fetchStudioPageText(pSnap.data()?.siteUrl, node?.data?.path, deps.fetchPage) : { status: 'none' as const, code: 'not-in-before', host: '' };
-  log.info('studio.site.fetch', { event: 'studio.site', pid, runId, status: page.status, code: page.status === 'read' ? null : page.code, host: page.host });
-  const siteText = page.status === 'read' ? page.text : '';
-  const reqText = Object.entries(obj(aSnap.data()?.answers)).map(([k, v]) => `${k}: ${String(v)}`).join('\n');
-  const designText = Object.entries(obj(rqSnap.data()?.answers)).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`).join('\n');
-  const outline = {
-    title: redactForAi(node?.data?.label, 200), headings: kids.map((k) => redactForAi(k, 120)).slice(0, 20), nav: [] as string[],
-    body: redactForAi(`【要件】\n${reqText}\n【デザインの要望】\n${designText}\n【今のページ】\n${siteText}`, 12_000),
-  };
-  const taskKey = studioTaskKey(p);
-  const res = await reserve(deps, pid, runId, taskKey, 'claude-brief', rt.pricing.claudeWorstJpy('brief'), 0);
-  if (!res.ok) { await closeRun(deps, pid, runId, res.code); return; }
-  const out = await rt.claude.brief({ outline, answers: {} }).catch(() => ({ ok: false as const, code: 'brief-failed' as const, sent: true, httpStatus: null, durationMs: 0 }));
-  await closeClaudeReservation(ledgerOf(deps, pid), { runId, callKey: res.callKey }, out, (m) => rt.pricing.claudeActualJpy(m));
-  log.info('studio.ai.claude', { event: 'studio.ai', call: 'brief', pid, runId, ok: out.ok, code: out.ok ? null : out.code });
-  if (!out.ok) { await closeRun(deps, pid, runId, 'brief-failed'); return; }
-  const brief = out.value; const now = deps.now();
+  // 前提の確認（P2-1）: 開始時に数えたデザイン要件定義の版（answersSeq）と今の版（editSeq）が違えば、外へ送る前に閉じる（古い前提で生成しない）
+  if (num(rqSnap.data()?.editSeq) !== num(basis.answersSeq)) {
+    log.warn('studio.task.basis-changed', { event: 'studio.task', pid, runId, reason: 'answers-seq' });
+    await closeRun(deps, pid, runId, 'basis-changed'); return;
+  }
+  // 失敗した案だけの作り直し（scope=failed）は、保存済みの brief の前提が同じなら使い回す（同じ型・同じ前提。REQ §11.4）。サイトの取得も brief の呼び出しもしない
+  const stored = obj(bSnap.data()); const sb = obj(stored.basis);
+  const reuse = run.scope === 'failed' && !!stored.brief && BRIEF_BASIS_KEYS.every((k) => sb[k] === basis[k]);
+  let brief: PresentBrief; let siteText: string; let siteStatus: string; let kidsOut: string[]; let siteTextAt: number | null;
+  if (reuse) {
+    brief = stored.brief as PresentBrief; siteText = typeof stored.siteText === 'string' ? stored.siteText : '';
+    siteStatus = typeof stored.siteStatus === 'string' ? stored.siteStatus : siteText ? 'read' : 'none';
+    kidsOut = Array.isArray(stored.kids) ? (stored.kids as unknown[]).filter((k): k is string => typeof k === 'string') : [];
+    siteTextAt = typeof stored.siteTextAt === 'number' ? stored.siteTextAt : null;
+    log.info('studio.brief.reused', { event: 'studio.brief', pid, runId });
+  } else {
+    type N = { id: string; data?: Doc }; type E = { source: string; target: string };
+    const after = obj(vSnap.data()?.after) as { nodes?: N[]; edges?: E[] }; const before = obj(vSnap.data()?.before) as { nodes?: N[] };
+    const node = after.nodes?.find((n) => n.id === pageKey);
+    const kids = (after.edges ?? []).filter((e) => e.source === pageKey).map((e) => after.nodes?.find((n) => n.id === e.target)?.data?.label).filter((l): l is string => typeof l === 'string');
+    // 今のページの本文: 現在（before）の図に同じ path があるときだけ・同一 origin・本文だけ（T-05）
+    const hasBefore = !!before.nodes?.some((n) => n.data?.path === node?.data?.path);
+    const page = hasBefore ? await fetchStudioPageText(pSnap.data()?.siteUrl, node?.data?.path, deps.fetchPage) : { status: 'none' as const, code: 'not-in-before', host: '' };
+    log.info('studio.site.fetch', { event: 'studio.site', pid, runId, status: page.status, code: page.status === 'read' ? null : page.code, host: page.host });
+    siteText = page.status === 'read' ? page.text : ''; siteStatus = page.status;
+    // 送る入力（REQ §7）: ヒアリング・承認済みの要件定義書・当該ページ（名前・種類・理由・パス。URL は付けない）・デザイン要件定義・今のページの本文。全部 redactForAi を通す
+    const reqText = Object.entries(obj(aSnap.data()?.answers)).map(([k, v]) => `${k}: ${String(v)}`).join('\n');
+    const designText = Object.entries(obj(rqSnap.data()?.answers)).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`).join('\n');
+    const nd = obj(node?.data);
+    const pageMeta = `名前: ${String(nd.label ?? '')}\n種類: ${String(nd.kind ?? '')}\n理由: ${String(nd.reason ?? '')}\nパス: ${String(nd.path ?? '')}`;
+    const outline = {
+      title: redactForAi(nd.label, 200), headings: kids.map((k) => redactForAi(k, 120)).slice(0, 20), nav: [] as string[],
+      body: redactForAi(`【要件】\n${redactForAi(reqText, 3_000)}\n【要件定義書】\n${redactForAi(requirementsText(aSnap.data()?.proposal), 4_000)}\n【このページ】\n${redactForAi(pageMeta, 800)}\n【デザインの要望】\n${redactForAi(designText, 2_500)}\n【今のページ】\n${siteText}`, 12_000),
+    };
+    const taskKey = studioTaskKey(p);
+    const res = await reserve(deps, pid, runId, taskKey, 'claude-brief', rt.pricing.claudeWorstJpy('brief'), 0);
+    if (!res.ok) { await closeRun(deps, pid, runId, res.code); return; }
+    const out = await rt.claude.brief({ outline, answers: {} }).catch(() => ({ ok: false as const, code: 'brief-failed' as const, sent: true, httpStatus: null, durationMs: 0 }));
+    await closeClaudeReservation(ledgerOf(deps, pid), { runId, callKey: res.callKey }, out, (m) => rt.pricing.claudeActualJpy(m));
+    log.info('studio.ai.claude', { event: 'studio.ai', call: 'brief', pid, runId, ok: out.ok, code: out.ok ? null : out.code });
+    if (!out.ok) { await closeRun(deps, pid, runId, 'brief-failed'); return; }
+    brief = out.value; kidsOut = kids.slice(0, 20).map((k) => redactForAi(k, 60)); siteTextAt = siteText ? deps.now() : null;
+  }
+  const now = deps.now();
   const queued = await db.runTransaction(async (tx) => {
     const [rs, ss, ps, ac, pj, lk] = await Promise.all([tx.get(rRef), tx.get(metaRef(db, pid, 'style')), tx.get(pageRef(db, pid, pageKey)), tx.get(db.doc(`accounts/${run.by}`)), tx.get(db.doc(`projects/${pid}`)), tx.get(metaRef(db, pid, 'lock'))]);
     const cur = rs.data();
@@ -130,8 +163,10 @@ async function runBrief(p: StudioAiTaskPayload, deps: StudioWorkerDeps): Promise
     // 案の型: 無い・作り直し直後（variants:null）のときだけ作る。あれば最初のページの型をそのまま使う
     const st = ss.data(); let style: Doc | undefined = st && st.variants ? st : undefined;
     if (!style) {
-      const seed = typeof brief.brandColor === 'string' && /^#[0-9A-Fa-f]{6}$/.test(brief.brandColor) ? brief.brandColor.toUpperCase() : null;
-      const pal = seed ? resolvePresentVariantPalettes({ pick: seed, brandColor: seed, siteStyle: null, kind: 'renewal' }) : null;
+      // 型の色（seed）は必ず決めて固定する（P2-3）: brief の brandColor → 案件の accent → 固定の色。2 ページ目以降は、そのページの brief の brandColor でなくこの seed を使う（AC-35）
+      const hex = (v: unknown) => (typeof v === 'string' && /^#[0-9A-Fa-f]{6}$/.test(v) ? v.toUpperCase() : null);
+      const seed = hex(brief.brandColor) ?? hex(pj.data()?.accent) ?? STUDIO_FALLBACK_SEED;
+      const pal = resolvePresentVariantPalettes({ pick: seed, brandColor: seed, siteStyle: null, kind: 'renewal' });
       style = {
         schemaVersion: 1, version: st ? num(st.version) : 1, seed,
         variants: Object.fromEntries(STUDIO_AI_VARIANT_IDS.map((v) => {
@@ -142,9 +177,9 @@ async function runBrief(p: StudioAiTaskPayload, deps: StudioWorkerDeps): Promise
       };
       tx.set(metaRef(db, pid, 'style'), style);
     }
-    tx.set(briefRef(db, pid, pageKey), { runId, basis, brief, siteText: siteText || null, siteTextAt: siteText ? now : null, kids: kids.slice(0, 20).map((k) => redactForAi(k, 60)), createdAt: now });
+    tx.set(briefRef(db, pid, pageKey), { runId, basis, brief, siteText: siteText || null, siteStatus, siteTextAt, kids: kidsOut, createdAt: now });
     const v = Object.fromEntries((cur.variants as string[]).map((n) => [n, { ...obj(obj(cur.v)[n]), status: 'queued', leaseUntil: now + PRESENT_LEASE_MS.variant }]));
-    tx.update(rRef, { state: 'variants', execToken: null, leaseUntil: null, v, styleVersion: num(style.version), siteText: page.status });
+    tx.update(rRef, { state: 'variants', execToken: null, leaseUntil: null, v, styleVersion: num(style.version), siteText: siteStatus });
     extendLockInTx(tx, db, pid, runId, pageKey, lk.data(), now);
     return cur.variants as StudioAiVariantId[];
   });
@@ -197,13 +232,16 @@ async function generateVariant(p: StudioAiTaskPayload, deps: StudioWorkerDeps, r
   if (!rt || !brief) { await commit(deps, p, token, { ok: false, code: 'unavailable' }); return; }
   const taskKey = studioTaskKey(p); const ledger = ledgerOf(deps, pid);
   const reserved: string[] = []; let dropped = false;
-  const dir = STUDIO_AI_DIRECTIONS[variant]; const seed = sSnap.data()?.seed;
+  const dir = STUDIO_AI_DIRECTIONS[variant];
+  // 型の主の色: seed（型を作るときに必ず固定）。無い古い型は保存した配色の主の色。ページの brief の brandColor より優先する（AC-35。stitchVariantPalette の pick が先）
+  const hexOf = (v: unknown) => (typeof v === 'string' && /^#[0-9A-Fa-f]{6}$/.test(v) ? v : null);
+  const seed = hexOf(sSnap.data()?.seed) ?? (Array.isArray(sv.palette) ? hexOf(sv.palette[2]) : null);
   let st;
   try {
     st = await rt.stitch.generate({
       index: STUDIO_STITCH_INDEX[variant], brief, outlineText: String(bSnap.data()?.siteText ?? ''), currentSections: (bSnap.data()?.kids as string[] | undefined) ?? [],
       siteStyle: { bg: null, text: null, primary: null, accent: null, fontKind: (sv.font as 'sans' | 'serif' | 'rounded') ?? dir.font },
-      ...(typeof seed === 'string' ? { design: { primaryColor: seed, styleNote: null } } : {}),
+      ...(seed ? { design: { primaryColor: seed, styleNote: null } } : {}),
     }, {
       reserveUnit: async (call) => {
         const r = await reserve(deps, pid, runId, taskKey, `stitch-${call}`, rt.pricing.stitchJpyPerCall(), rt.pricing.stitchUnitsPerCall());
@@ -301,6 +339,7 @@ export async function sweepDeletingRun(db: Firestore, pid: string, runId: string
 
 export async function expireStudioRun(db: Firestore, pid: string, runId: string, now: number, log: AiLogger): Promise<boolean> {
   const rRef = db.doc(studioRunPath(pid, runId));
+  // open の予約の計上は run・lock・ページの更新と同じ TX で行う（別の段にすると、途中で失敗したとき run だけ終わって予約が open のまま残る。P1-3）。読みは全部先・書きは後
   const keys = await db.runTransaction(async (tx) => {
     const run = (await tx.get(rRef)).data();
     if (!run || !isLive(run.state)) return [] as string[];
@@ -310,22 +349,25 @@ export async function expireStudioRun(db: Firestore, pid: string, runId: string,
     const release = () => { if (lk.data()?.activeRunId === runId) tx.set(metaRef(db, pid, 'lock'), { activeRunId: null, activePageKey: null, lockUntil: null }); };
     const stageDead = run.state === 'queued' ? num(run.createdAt) + STUDIO_CAPS.lockMs < now : run.state === 'brief' && num(run.leaseUntil) > 0 && num(run.leaseUntil) < now;
     if (stageDead) {
+      await chargeOpenInTx(tx, db, runId, {}, studioBook(pid));
       tx.update(rRef, { state: 'failed', errorCode: 'lease-expired', execToken: null, leaseUntil: null });
       release();
       if (mine) tx.update(ps.ref, { status: run.prevPageStatus ?? 'failed' });
       return [''];
     }
     if (run.state !== 'variants') return [];
-    const out: string[] = []; const vNow = { ...obj(run.v) } as Record<string, Doc>;
+    const out: string[] = []; const vNow = { ...obj(run.v) } as Record<string, Doc>; const pageWrites: Doc = {};
     for (const n of run.variants as string[]) {
       const v = vNow[n] ?? {};
       if (['queued', 'generating'].includes(String(v.status)) && num(v.leaseUntil) > 0 && num(v.leaseUntil) < now) {
         vNow[n] = { ...v, status: 'failed', errorCode: 'lease-expired', execToken: null, leaseUntil: null };
         out.push(studioTaskKey({ pid, runId, stage: 'variant', variant: n as StudioAiTaskPayload['variant'], attempt: num(v.attempt) }));
-        if (mine) tx.update(ps.ref, { [`variants.${n}.last`]: 'failed', [`variants.${n}.errorCode`]: 'lease-expired' });
+        pageWrites[`variants.${n}.last`] = 'failed'; pageWrites[`variants.${n}.errorCode`] = 'lease-expired';
       }
     }
     if (out.length === 0) return out;
+    await chargeOpenInTx(tx, db, runId, { taskKeys: out }, studioBook(pid));
+    if (mine) tx.update(ps.ref, pageWrites);
     const states = (run.variants as string[]).map((n) => String(vNow[n]?.status));
     const finished = states.every((s) => TERMINAL.has(s)); const readyN = states.filter((s) => s === 'ready').length;
     const state = !finished ? 'variants' : readyN === states.length ? 'ready' : readyN > 0 ? 'partial' : 'failed';
@@ -334,8 +376,6 @@ export async function expireStudioRun(db: Firestore, pid: string, runId: string,
     return out;
   });
   if (keys.length === 0) return false;
-  const ledger = createFirestoreLedger(db, { book: studioBook(pid), logger: log });
-  for (const k of keys) await ledger.chargeOpen(runId, k ? { taskKey: k } : {});
   log.warn('studio.lease.expired', { event: 'studio.lease', pid, runId, stages: keys.length });
   return true;
 }

@@ -4,7 +4,7 @@
  * - 認可は resolveCaller（TX の外）＋ TX の中で読んだ accounts・project（assertActiveAccount）
  * - 開始: 外部へ出る前（worker）に、管理者 uid×時の回数（10）と案件ごとの同時 1 ページ（lock）を同じ TX で数える
  */
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { FieldValue, type Firestore } from 'firebase-admin/firestore';
 import { HttpsError } from 'firebase-functions/https';
 import { resolveCaller, type AuthLike } from '../ai/authz';
@@ -136,6 +136,12 @@ export function handleSaveTargets(req: { auth?: AuthLike | null; data: unknown }
 
 export const studioRunIdFor = (pid: string, pageKey: string, requestId: string): string => createHash('sha256').update(`${pid}|${pageKey}|${requestId}`).digest('base64url').slice(0, 22);
 const sha = (s: string) => sha256Hex(s);
+/** ページ削除の印（deleting・deletingUntil・deletingBy）を外す。印しか無い（schemaVersion が無い）文書は無いものとして扱う */
+function stripDeleting(d: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+  if (!d) return undefined;
+  const { deleting: _a, deletingUntil: _b, deletingBy: _c, ...rest } = d;
+  return rest.schemaVersion === undefined ? undefined : rest;
+}
 
 export function handleStartRun(req: { auth?: AuthLike | null; data: unknown }, deps: StudioDeps): Promise<StartStudioAiRunOutput> {
   return guarded(deps, 'start', async () => {
@@ -182,13 +188,17 @@ export function handleStartRun(req: { auth?: AuthLike | null; data: unknown }, d
       if (lock.activeRunId === PURGE_LOCK_ID) throw precondition('project-busy');
       const lockLive = typeof lock.activeRunId === 'string' && num(lock.lockUntil) > t0;
       if (lockLive) throw precondition(lock.activePageKey === pageKey ? 'page-running' : 'project-busy');
+      // 削除中のページ（lock を誰が持っていても）は始めさせない（P1-2）。削除が止まって残った印（until 切れ）は無視する
+      const pgDeleting = pgSnap.data()?.deleting === true && num(pgSnap.data()?.deletingUntil) > t0;
+      if (pgDeleting) throw precondition('project-busy');
       const styleVersion = stSnap.exists ? num(stSnap.data()?.version) : null;
       const basis = {
         sitemapRevision: sm.revision, sitemapContentHash: sm.contentHash, nodeHash: await studioNodeHash(vSnap.data()?.after as never, pageKey),
         reqRevision: approvedRequirements(p)?.revision ?? null, answersSeq: num(rqSnap.data()?.editSeq), styleVersion,
       };
       if (expect.sitemapRevision !== sm.revision || expect.styleVersion !== styleVersion) throw precondition('basis-changed');
-      const pg = pgSnap.data();
+      // 切れた削除の印だけが残ったページ（本体が無い）は、無いページとして扱う。本体があれば印だけ外す
+      const pg = stripDeleting(pgSnap.data());
       let variants: StudioAiVariantId[] = [...STUDIO_AI_VARIANT_IDS];
       if (scope === 'failed') {
         const b = obj(pg?.basis);
@@ -260,32 +270,39 @@ export function handleDeletePage(req: { auth?: AuthLike | null; data: unknown },
     const t0 = deps.now();
     const lockUntil = t0 + DELETE_PAGE_LOCK_MS;
     // 削除の間は案件の lock を取る（新しい run を始めさせない。LOW-2）。別ページの run が生きているときは、その lock をそのまま残す（start はそれで project-busy になる）
+    const marker = randomUUID();
     const runRefs = await deps.db.runTransaction(async (tx) => {
       const { p } = await readActor(tx, deps, pid, caller.uid, 'admin', email);
       if (p.archived === true) throw precondition('archived');
-      const [runs, lSnap] = await Promise.all([tx.get(deps.db.collection(`projects/${pid}/${C.runs}`).where('pageKey', '==', pageKey)), tx.get(lRef)]);
+      const [runs, lSnap, pgSnap] = await Promise.all([tx.get(deps.db.collection(`projects/${pid}/${C.runs}`).where('pageKey', '==', pageKey)), tx.get(lRef), tx.get(pageRef(deps.db, pid, pageKey))]);
       const lock = lSnap.data() ?? {};
       const otherLive = typeof lock.activeRunId === 'string' && num(lock.lockUntil) > t0 && lock.activePageKey !== pageKey && lock.activeRunId !== DELETE_PAGE_LOCK_ID;
       if (lock.activeRunId === PURGE_LOCK_ID) throw precondition('project-busy');
       if (lock.activeRunId === DELETE_PAGE_LOCK_ID && num(lock.lockUntil) > t0) throw precondition('project-busy'); // 別の削除が進行中
+      if (pgSnap.data()?.deleting === true && num(pgSnap.data()?.deletingUntil) > t0) throw precondition('project-busy'); // 同じページの削除が進行中
       for (const r of runs.docs) tx.update(r.ref, { state: 'deleting', deletingAt: t0 });
+      // ページに「削除中」の印を付ける（P1-2）。別ページの run が lock を持っていて、その run が終わって lock を解放しても、このページの start は印で拒否される。ページ文書が無くても印だけ置く
+      tx.set(pageRef(deps.db, pid, pageKey), { deleting: true, deletingUntil: lockUntil, deletingBy: marker }, { merge: true });
       if (!otherLive) tx.set(lRef, { activeRunId: DELETE_PAGE_LOCK_ID, activePageKey: pageKey, lockUntil });
       return { refs: runs.docs.map((r) => r.ref), tookLock: !otherLive };
     });
     try {
       // deleting にしたので新しい予約は拒否される。open の予約を最悪値で計上してから消す（返金しない）
       for (const r of runRefs.refs) await ledger.chargeOpen(r.id);
-      // 予約（run の下の studioAiReservations）は残す＝run 文書だけ消す（AC-28・T-13）。ページの下（案・本文）は再帰削除
-      await deps.db.recursiveDelete(pageRef(deps.db, pid, pageKey));
+      // 予約（run の下の studioAiReservations）は残す＝run 文書だけ消す（AC-28・T-13）。ページの下（案・本文）を先に再帰削除し、印のあるページ文書は最後に消す（印が先に消えて start が通るのを防ぐ）
+      for (const col of await pageRef(deps.db, pid, pageKey).listCollections()) await deps.db.recursiveDelete(col);
+      await pageRef(deps.db, pid, pageKey).delete();
       for (const r of runRefs.refs) await r.delete();
     } finally {
-      // 取った lock を返す（自分の lock のときだけ。失敗しても lockUntil で自然に切れる）
-      if (runRefs.tookLock) {
-        await deps.db.runTransaction(async (tx) => {
-          const cur = (await tx.get(lRef)).data();
-          if (cur?.activeRunId === DELETE_PAGE_LOCK_ID && cur.activePageKey === pageKey && cur.lockUntil === lockUntil) tx.set(lRef, { activeRunId: null, activePageKey: null, lockUntil: null });
-        }).catch((err) => deps.log.warn('studio.delete.page.unlock.failed', { event: 'studio.delete', pid, errorCode: errorCodeOf(err) }));
-      }
+      // 取った lock を返す（自分の lock のときだけ。失敗しても lockUntil で自然に切れる）。失敗で本体が残ったページは自分の印を外す（本体の無い印だけの文書は消す）
+      await deps.db.runTransaction(async (tx) => {
+        const [lk, pg] = await Promise.all([tx.get(lRef), tx.get(pageRef(deps.db, pid, pageKey))]);
+        if (runRefs.tookLock && lk.data()?.activeRunId === DELETE_PAGE_LOCK_ID && lk.data()?.activePageKey === pageKey && lk.data()?.lockUntil === lockUntil) tx.set(lRef, { activeRunId: null, activePageKey: null, lockUntil: null });
+        if (pg.exists && pg.data()?.deletingBy === marker) {
+          if (pg.data()?.schemaVersion === undefined) tx.delete(pg.ref);
+          else tx.update(pg.ref, { deleting: FieldValue.delete(), deletingUntil: FieldValue.delete(), deletingBy: FieldValue.delete() });
+        }
+      }).catch((err) => deps.log.warn('studio.delete.page.unlock.failed', { event: 'studio.delete', pid, errorCode: errorCodeOf(err) }));
     }
     deps.log.info('studio.delete.page', { event: 'studio.delete', pid, pageKey, runs: runRefs.refs.length });
     return { runs: runRefs.refs.length };
@@ -326,15 +343,23 @@ export function handlePurgeProject(req: { auth?: AuthLike | null; data: unknown 
     const book = studioBook(pid);
     const now = deps.now();
     const ledger = createFirestoreLedger(deps.db, { book, logger: deps.log });
+    const owner = randomUUID();
     const running = await deps.db.runTransaction(async (tx) => {
       await readActor(tx, deps, pid, caller.uid, 'admin', email);
-      const runs = await tx.get(deps.db.collection(`projects/${pid}/${C.runs}`).where('state', 'in', [...LIVE]));
+      const [runs, lSnap] = await Promise.all([tx.get(deps.db.collection(`projects/${pid}/${C.runs}`).where('state', 'in', [...LIVE])), tx.get(metaRef(deps.db, pid, 'lock'))]);
+      // 別の削除が進行中（P1-1）: 上書きしない。上書きすると、2 つ目の削除が間に始まった新しい run と open の予約を計上しないまま消す。lockUntil が切れた残骸は引き継げる
+      if (lSnap.data()?.activeRunId === PURGE_LOCK_ID && num(lSnap.data()?.lockUntil) > now) throw precondition('project-busy');
       for (const r of runs.docs) tx.update(r.ref, { state: 'deleting', deletingAt: now });
-      // 削除の間に新しい run を始めさせない（lock は最後に消える studioAi の中）
-      tx.set(metaRef(deps.db, pid, 'lock'), { activeRunId: PURGE_LOCK_ID, activePageKey: null, lockUntil: now + PURGE_LOCK_MS });
+      // 削除の間に新しい run を始めさせない（lock は最後に消える studioAi の中）。owner はこの削除だけが持つ印
+      tx.set(metaRef(deps.db, pid, 'lock'), { activeRunId: PURGE_LOCK_ID, activePageKey: null, lockUntil: now + PURGE_LOCK_MS, owner });
       return runs.docs.map((r) => r.id);
     });
-    for (const id of running) await ledger.chargeOpen(id);
+    // 予約の計上は、生きている run だけでなく全部の run（終わった run に残った open の予約も。P1-3）。run 文書の id だけを列挙する
+    const allRunIds = new Set([...running, ...(await deps.db.collection(`projects/${pid}/${C.runs}`).listDocuments()).map((d) => d.id)]);
+    for (const id of allRunIds) await ledger.chargeOpen(id);
+    // 自分の削除が lock を持っているときだけ消す（引き継がれていたら、その新しい削除の途中なので何も消さない）
+    const stillOwner = (await metaRef(deps.db, pid, 'lock').get()).data()?.owner === owner;
+    if (!stillOwner) throw precondition('project-busy');
     // studioAi（lock を含む）を最後に消す
     for (const c of [...STUDIO_AI_PROJECT_COLLECTIONS].reverse()) await deps.db.recursiveDelete(deps.db.collection(`projects/${pid}/${c}`));
     deps.log.info('studio.purge', { event: 'studio.purge', pid, collections: STUDIO_AI_PROJECT_COLLECTIONS.length });

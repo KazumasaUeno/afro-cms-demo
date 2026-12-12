@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import {
   STUDIO_AI_FRAME_CSP, STUDIO_AI_FRAME_SANDBOX, STUDIO_AI_STATUS_LABEL, STUDIO_AI_TEXT,
-  parseStudioAiLock, parseStudioAiPage, parseStudioAiStyle, parseStudioAiTargets, parseStudioAiVariant,
+  parseStudioAiLock, parseStudioAiPage, parseStudioAiStyle, parseStudioAiTargets, parseStudioAiVariant, studioAiCheckNote, studioAiTerminalKey, STUDIO_AI_CHECK_CODE_LABEL, STUDIO_AI_CHECK_TEXT,
   saveTargetsInput, startRunInput, studioAiCallError, studioAiErrorText, studioAiFrameAttrs, studioAiHtmlRenderable, studioAiNodeOrder,
   studioAiPageRows, studioAiPageState, studioAiRunButtons, studioAiRunExpired, studioAiStale, studioAiTargetAccess, studioAiTargetChange,
 } from '../../src/features/studioAi/studioAiUi.ts';
@@ -336,4 +336,47 @@ test('AC-29 生成ボタン: stitchFull で無効＋理由、通常は有効、a
   assert.equal(studioAiRunButtons({ ...base }).disabled, false);
   assert.equal(studioAiRunButtons({ ...base, role: 'developer', stitchFull: true }).show, false);
   assert.equal(STUDIO_AI_TEXT.usageStitch(12, 300, 5), '今月の Stitch 使用 12 / 300（うちスタジオ 5）');
+});
+
+// ---------- Claude チェックの指摘（REQ §11.8）・使用量の取り直しの合図（AC-29） ----------
+const VD = { variant: 'minimal', slot: 'a', html: '<p>', bytes: 3, htmlSha256: 'x' };
+test('parseStudioAiVariant: worker が保存した checkStatus / checkCodes / check を読む。無ければ「未実施」', () => {
+  const v = parseStudioAiVariant({ ...VD, checkStatus: 'ok', checkCodes: ['partial', 'unknown-facts', 5], check: { reflects: 'partial', concerns: ['c1'], unknownFacts: ['月給30万円'] } });
+  assert.equal(v.checkStatus, 'ok'); assert.deepEqual(v.checkCodes, ['partial', 'unknown-facts']);
+  assert.deepEqual(v.check, { reflects: 'partial', concerns: ['c1'], unknownFacts: ['月給30万円'] });
+  const f = parseStudioAiVariant({ ...VD, checkStatus: 'failed', checkCodes: [], check: null });
+  assert.equal(f.checkStatus, 'failed'); assert.equal(f.check, null);
+  const old = parseStudioAiVariant(VD);
+  assert.equal(old.checkStatus, null); assert.deepEqual(old.checkCodes, []); assert.equal(old.check, null);
+  assert.equal(parseStudioAiVariant({ ...VD, checkStatus: 'weird' }).checkStatus, null);
+});
+test('studioAiCheckNote: 失敗・未実施は warn（成功に見せない）／指摘なしだけ ok／コードは日本語の文言', () => {
+  assert.deepEqual(studioAiCheckNote({ checkStatus: 'failed', checkCodes: [], check: null }), { tone: 'warn', lines: [STUDIO_AI_CHECK_TEXT.failed] });
+  assert.deepEqual(studioAiCheckNote({ checkStatus: null, checkCodes: [], check: null }), { tone: 'warn', lines: [STUDIO_AI_CHECK_TEXT.notDone] });
+  assert.equal(studioAiCheckNote({ checkStatus: 'ok', checkCodes: [], check: { reflects: 'ok', concerns: [], unknownFacts: [] } }).tone, 'ok');
+  const n = studioAiCheckNote({ checkStatus: 'ok', checkCodes: ['partial', 'unknown-facts', 'zzz'], check: { reflects: 'partial', concerns: ['a'], unknownFacts: ['b'] } });
+  assert.equal(n.tone, 'warn');
+  assert.ok(n.lines.includes(STUDIO_AI_CHECK_CODE_LABEL.partial) && n.lines.includes(STUDIO_AI_CHECK_CODE_LABEL['unknown-facts']));
+  assert.ok(n.lines.includes(STUDIO_AI_CHECK_TEXT.unknownCode), '知らないコードは汎用の文言（コード文字列を見せない）');
+  assert.ok(!n.lines.some((l) => l.includes('zzz')));
+  assert.ok(n.lines.includes('気になる点：a') && n.lines.includes('入力に無い数字・連絡先：b'));
+  for (const l of Object.values(STUDIO_AI_CHECK_CODE_LABEL)) assert.match(l, /[ぁ-ん]/);
+});
+test('studioAiTerminalKey: 作成中は含めず、runSeq・状態が変わると変わる（取り直しの合図）', () => {
+  const a = [{ pageKey: 'a-home', runSeq: 1, status: 'running' }];
+  const k0 = studioAiTerminalKey(a);
+  assert.equal(k0, '');
+  const k1 = studioAiTerminalKey([{ pageKey: 'a-home', runSeq: 1, status: 'ready' }]);
+  assert.notEqual(k1, k0);
+  assert.notEqual(studioAiTerminalKey([{ pageKey: 'a-home', runSeq: 2, status: 'ready' }]), k1);
+  assert.notEqual(studioAiTerminalKey([{ pageKey: 'a-home', runSeq: 1, status: 'failed' }]), k1);
+  assert.equal(studioAiTerminalKey([{ pageKey: 'b', runSeq: 1, status: 'ready' }, { pageKey: 'a', runSeq: 1, status: 'ready' }]), studioAiTerminalKey([{ pageKey: 'a', runSeq: 1, status: 'ready' }, { pageKey: 'b', runSeq: 1, status: 'ready' }]));
+});
+test('useStudioAiStatus: refreshKey（月＋作成の終わり）で取り直す・失敗は前の値を残す（静的検査）', () => {
+  const api = readFileSync(new URL('../../src/live/studioAiApi.ts', import.meta.url), 'utf8');
+  assert.match(api, /useStudioAiStatus\(projectId: string, wanted: boolean, refreshKey = ''\)/);
+  assert.match(api, /\[projectId, wanted, refreshKey\]/);
+  const sec = readFileSync(new URL('../../src/live/LiveStudioAiSection.tsx', import.meta.url), 'utf8');
+  assert.match(sec, /presentMonthKey\(Date\.now\(\)\)/);
+  assert.match(sec, /useStudioAiStatus\(pid, wanted, refreshKey\)/);
 });

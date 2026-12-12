@@ -42,7 +42,15 @@ export interface StudioAiPageDoc {
 export interface StudioAiTargetsDoc { overrides: Record<string, boolean>; seq: number }
 export interface StudioAiStyleDoc { version: number }
 export interface StudioAiLockDoc { lockUntil: number | null }
-export interface StudioAiVariantDoc { variant: StudioAiVariantId; slot: 'a' | 'b'; html: string; bytes: number; htmlSha256: string }
+/** worker が案と一緒に保存する Claude チェックの結果（REQ §11.8。値は present の PresentCheck と同じ形） */
+export interface StudioAiCheckResult { reflects: 'ok' | 'partial'; concerns: string[]; unknownFacts: string[] }
+export interface StudioAiVariantDoc {
+  variant: StudioAiVariantId; slot: 'a' | 'b'; html: string; bytes: number; htmlSha256: string;
+  /** ok＝チェックできた／failed＝できなかった／null＝保存されていない（古い文書）。未実施を成功に見せない */
+  checkStatus: 'ok' | 'failed' | null;
+  checkCodes: string[];
+  check: StudioAiCheckResult | null;
+}
 
 const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
 const intOrNull = (v: unknown): number | null => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : null);
@@ -109,7 +117,50 @@ export function parseStudioAiVariant(d: unknown): StudioAiVariantDoc | null {
   const slot = slotOrNull(o.slot);
   if (!slot || typeof o.html !== 'string' || typeof o.bytes !== 'number' || typeof o.htmlSha256 !== 'string') return null;
   if (!(STUDIO_AI_VARIANT_IDS as readonly unknown[]).includes(o.variant)) return null;
-  return { variant: o.variant as StudioAiVariantId, slot, html: o.html, bytes: o.bytes, htmlSha256: o.htmlSha256 };
+  const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.length > 0).slice(0, 20) : []);
+  const c = obj(o.check);
+  const check: StudioAiCheckResult | null = c ? { reflects: c.reflects === 'ok' ? 'ok' : 'partial', concerns: strs(c.concerns), unknownFacts: strs(c.unknownFacts) } : null;
+  return {
+    variant: o.variant as StudioAiVariantId, slot, html: o.html, bytes: o.bytes, htmlSha256: o.htmlSha256,
+    checkStatus: o.checkStatus === 'ok' ? 'ok' : o.checkStatus === 'failed' ? 'failed' : null, checkCodes: strs(o.checkCodes), check,
+  };
+}
+
+/* ---------- Claude チェックの指摘（REQ §11.8。社内の画面だけ。お客様には出さない） ---------- */
+
+/** worker が付ける指摘コード → 画面の文言。知らないコードは出さずに汎用の文言へ（コードの文字列をそのまま見せない） */
+export const STUDIO_AI_CHECK_CODE_LABEL: Record<string, string> = {
+  partial: '要件の反映が一部だけです。内容を確認してください',
+  'unknown-facts': '入力に無い数字・連絡先（給与・時間・電話番号など）が含まれている可能性があります',
+};
+export const STUDIO_AI_CHECK_TEXT = {
+  failed: 'AI チェックができませんでした。内容を目で確認してください',
+  notDone: 'AI チェックは行われていません。内容を目で確認してください',
+  unknownCode: 'AI が気になる点を見つけました',
+  concern: '気になる点：',
+  unknownFact: '入力に無い数字・連絡先：',
+  clean: 'AI チェック：指摘なし',
+} as const;
+
+export interface StudioAiCheckNote { tone: 'ok' | 'warn'; lines: string[] }
+
+/** 1 案のチェック結果 → 表示する行。失敗・未実施は warn（成功に見せない）。指摘なしだけ ok */
+export function studioAiCheckNote(v: Pick<StudioAiVariantDoc, 'checkStatus' | 'checkCodes' | 'check'>): StudioAiCheckNote {
+  if (v.checkStatus === 'failed') return { tone: 'warn', lines: [STUDIO_AI_CHECK_TEXT.failed] };
+  if (v.checkStatus !== 'ok') return { tone: 'warn', lines: [STUDIO_AI_CHECK_TEXT.notDone] };
+  const lines: string[] = [];
+  for (const code of v.checkCodes) lines.push(STUDIO_AI_CHECK_CODE_LABEL[code] ?? STUDIO_AI_CHECK_TEXT.unknownCode);
+  for (const t of v.check?.concerns ?? []) lines.push(`${STUDIO_AI_CHECK_TEXT.concern}${t}`);
+  for (const t of v.check?.unknownFacts ?? []) lines.push(`${STUDIO_AI_CHECK_TEXT.unknownFact}${t}`);
+  return lines.length ? { tone: 'warn', lines: [...new Set(lines)] } : { tone: 'ok', lines: [STUDIO_AI_CHECK_TEXT.clean] };
+}
+
+/**
+ * 使用量（getStudioAiStatus）を取り直す合図。作成が終わったページ（ready / partial / failed）の runSeq と状態を並べた文字列。
+ * 変わったら 1 回だけ取り直す（作成中は含めない。ポーリングしない）
+ */
+export function studioAiTerminalKey(pages: readonly Pick<StudioAiPageDoc, 'pageKey' | 'runSeq' | 'status'>[]): string {
+  return pages.filter((p) => p.status !== 'running').map((p) => `${p.pageKey}:${p.runSeq}:${p.status}`).sort().join(',');
 }
 
 /* ---------- ページの状態（none / running / ready / partial / failed ＋ stale の印。AC-11・AC-21） ---------- */
