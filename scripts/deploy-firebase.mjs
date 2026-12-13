@@ -745,7 +745,7 @@ export function readBuiltStudioCollections(functionsDir) {
   return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : null;
 }
 
-const sameSet = (a, b) => Array.isArray(a) && a.length === b.length && [...a].sort().join('|') === [...b].sort().join('|');
+const sameSetSorted = (a, b) => Array.isArray(a) && a.length === b.length && [...a].sort().join('|') === [...b].sort().join('|');
 
 /** 削除の配線（C-13c・DATA §12 ⑤）: export・コレクションの一致・runbook の印・日次の片付けの段。purgeWiring:false は lib の検査を省く */
 export function checkStudioPurgeWiring(functionsDir, { retentionFile = STUDIO_RETENTION_FILE, purgeWiring = true } = {}) {
@@ -756,7 +756,7 @@ export function checkStudioPurgeWiring(functionsDir, { retentionFile = STUDIO_RE
   const idx = read('src/index.ts');
   if (idx === null || !sourceExportsPurge(idx, STUDIO_PURGE_FN)) throw new Error(`functions/src/index.ts が ${STUDIO_PURGE_FN} を export していません`);
   const contract = read('src/ai/shared/studioAiContract.ts');
-  if (contract === null || !sameSet(sourceStudioCollections(contract), STUDIO_AI_COLLECTIONS_EXPECTED)) {
+  if (contract === null || !sameSetSorted(sourceStudioCollections(contract), STUDIO_AI_COLLECTIONS_EXPECTED)) {
     throw new Error(`functions/src/ai/shared/studioAiContract.ts の STUDIO_AI_PROJECT_COLLECTIONS が関門の期待値（${STUDIO_AI_COLLECTIONS_EXPECTED.join(', ')}）と一致しません（新しいコレクションを足したら削除と関門の両方を直す）`);
   }
   if (!existsSync(retentionFile) || !STUDIO_PURGE_MARKER.test(readFileSync(retentionFile, 'utf8'))) {
@@ -770,7 +770,7 @@ export function checkStudioPurgeWiring(functionsDir, { retentionFile = STUDIO_RE
   const libIdx = read('lib/index.js');
   if (libIdx === null || !builtIndexExportsPurge(libIdx, STUDIO_PURGE_FN)) throw new Error(`functions/lib/index.js が ${STUDIO_PURGE_FN} を export していません（lib が古い。functions をビルドし直す）`);
   const cols = readBuiltStudioCollections(functionsDir);
-  if (!sameSet(cols, STUDIO_AI_COLLECTIONS_EXPECTED)) throw new Error('functions/lib の STUDIO_AI_PROJECT_COLLECTIONS が関門の期待値と一致しません（lib が古い。functions をビルドし直す）');
+  if (!sameSetSorted(cols, STUDIO_AI_COLLECTIONS_EXPECTED)) throw new Error('functions/lib の STUDIO_AI_PROJECT_COLLECTIONS が関門の期待値と一致しません（lib が古い。functions をビルドし直す）');
   const libAi = read('lib/ai/index.js');
   if (libAi === null || !new RegExp(`\\b${STUDIO_SWEEP_FN}\\)?\\s*\\(`).test(stripJsComments(libAi))) throw new Error(`functions/lib/ai/index.js に ${STUDIO_SWEEP_FN} の呼び出しがありません（lib が古い）`);
 }
