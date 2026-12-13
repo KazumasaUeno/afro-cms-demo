@@ -1360,3 +1360,7 @@
 - 新しい Functions 7 本（getStudioAiStatus・startStudioAiRun・saveStudioAiTargets・resetStudioAiStyle・deleteStudioAiPage・purgeStudioAiProject・studioAiTask）。worker `studioaitask-00002-tuf`（Secret は ANTHROPIC_API_KEY v3・STITCH_API_KEY v1。値は書かない）。キュー studioAiTask は同時 3・再試行なし
 - 戻し: 前の Rules `6d571c57-ab11-456c-be10-0170b9a6edb5`・前の Hosting 版 `06acac76051648b7`（今回の版 `b478242af55ddf54`）。フラグは STUDIO_AI_MODE=off・許可リスト空で Functions を再デプロイ（データは残る）
 - 未確認: 本物の Stitch・Claude での 1 ページ生成（管理者のブラウザ操作が要る。未実施）
+
+## スタジオ AI の検査メモの文言・折りたたみを改善 — 2026-12-13
+
+- 検査メモの文言と折りたたみを直し、会社名の誤検知（誤った警告）を出さないようにした。main 630d224 を本番へ反映（functions 1073/1073・hosting 版 `19349be507538c69`。前の版 `b478242af55ddf54`。フラグは internal のまま）
