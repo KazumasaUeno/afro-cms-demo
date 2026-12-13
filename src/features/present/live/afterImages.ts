@@ -23,7 +23,7 @@ export const beforeImagesOf = (v: unknown): PresentBeforeImage[] | null => (isPr
 export const afterHtmlOf = (v: unknown): string | null => (typeof v === 'string' && v.length > 0 && v.length <= PRESENT_AFTER_LIMITS.srcdocBytes ? v : null);
 
 /** 開始タグ 1 つ（属性の位置つき。値は生の文字列＝実体参照は解かない） */
-interface Attr {
+export interface Attr {
   /** 小文字にした属性名 */
   name: string;
   value: string;
@@ -33,7 +33,7 @@ interface Attr {
   start: number;
   end: number;
 }
-interface Tag {
+export interface Tag {
   name: string;
   start: number;
   /** `>` の次の位置 */
@@ -50,7 +50,7 @@ const isNameStart = (ch: string): boolean => /[A-Za-z]/.test(ch);
  * 開始タグを順に返す（HTML の字句の規則に沿った最小限の走査。正規表現で HTML 全体を解析しない）。
  * コメント・`</…>`・`<!…>` は飛ばす。style / script / textarea / title の中身はタグとして見ない（文字列の中の `<img` を拾わない）
  */
-function* scanTags(html: string): Generator<Tag> {
+export function* scanTags(html: string): Generator<Tag> {
   const n = html.length;
   let i = 0;
   while (i < n) {
@@ -123,7 +123,7 @@ function* scanTags(html: string): Generator<Tag> {
   }
 }
 
-const attrOf = (t: Tag, name: string): Attr | undefined => t.attrs.find((a) => a.name === name);
+export const attrOf = (t: Tag, name: string): Attr | undefined => t.attrs.find((a) => a.name === name);
 
 /** 属性の値の ID（10 進の整数だけ。"" や "01x" は使わない） */
 function idOf(v: string | undefined): number | null {
@@ -185,7 +185,7 @@ export interface AfterView {
 const PBG_PLACEHOLDER_RE = /url\(\s*data:,\s*\)/gi;
 
 /** 末尾に宣言を足すとき ; が要るか（末尾の ; が &quot; 等の実体参照の一部なら要る） */
-const needsSemicolon = (style: string): boolean => style.length > 0 && (!style.endsWith(';') || /&#?[A-Za-z0-9]+;$/.test(style));
+export const needsSemicolon = (style: string): boolean => style.length > 0 && (!style.endsWith(';') || /&#?[A-Za-z0-9]+;$/.test(style));
 
 /**
  * data-pbg の style の新しい属性。値は生の文字列（実体参照は解かない＝ &quot; 等をそのまま残す）のまま、

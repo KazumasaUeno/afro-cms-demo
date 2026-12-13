@@ -1,0 +1,99 @@
+import { Alert, Box, CircularProgress, Stack, Typography } from '@mui/material';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { PinDeviceId, PinVariant } from '@/shared/ai/designPins';
+import { PinComposer, PinCoordForm, PinList, PinReadOnlyNotice } from './PinList';
+import { PinStage } from './PinStage';
+import { newPinRequestId, pinErrorText, splitPins, type PinAccess, type PinView } from './pinGeometry';
+import { pinFailureReason, type DesignPinsPort } from './pinPort';
+
+/**
+ * ピンの舞台・一覧・入力をまとめる部品（U9。U10 が port と access を渡して配線する）。状態: 読み込み中 / 空 / 失敗 / 読むだけ（協力会社・版が閉じている等）。
+ * 作成の requestId は下書きごとに 1 つ（再送は同じ値＝冪等）。work では expectHtmlSha に今の sha を渡す（案が変わっていたら html-changed）
+ */
+export interface PinWorkspaceProps {
+  port: DesignPinsPort;
+  projectId: string;
+  ctx: string;
+  pageKey: string;
+  variant: PinVariant;
+  /** 差し込み済みの HTML と、その sha（work は ページ文書の curSha、版は目録の sha）。HTML が無いときは null */
+  html: string | null;
+  curSha: string | null;
+  access: PinAccess;
+  device: PinDeviceId;
+  onDeviceChange: (d: PinDeviceId) => void;
+  title: string;
+  /** 前の版のピンを出すか（社内だけ） */
+  showPrevious?: boolean;
+  /** 変更の後（件数の再計算などに） */
+  onChanged?: () => void;
+}
+
+type Load = { state: 'loading' } | { state: 'error' } | { state: 'ready'; pins: PinView[]; previous: PinView[] };
+
+export function PinWorkspace(p: PinWorkspaceProps) {
+  const { port, ctx, pageKey, variant, device, access } = p;
+  const [load, setLoad] = useState<Load>({ state: 'loading' });
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [scrollToId, setScrollToId] = useState<string | null>(null);
+  const [draft, setDraft] = useState<{ x: number; y: number } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const reqId = useRef<string>('');
+  const seqRef = useRef(0);
+
+  const reload = useCallback(async () => {
+    const my = ++seqRef.current;
+    setLoad((l) => (l.state === 'ready' ? l : { state: 'loading' }));
+    try {
+      const [pins, previous] = await Promise.all([
+        port.list({ ctx, pageKey, variant, device }),
+        p.showPrevious ? port.listPrevious({ pageKey, variant, device }).catch(() => []) : Promise.resolve([] as PinView[]),
+      ]);
+      if (my === seqRef.current) setLoad({ state: 'ready', pins, previous });
+    } catch {
+      if (my === seqRef.current) setLoad({ state: 'error' });
+    }
+  }, [port, ctx, pageKey, variant, device, p.showPrevious]);
+  useEffect(() => { setDraft(null); setError(null); void reload(); }, [reload]);
+
+  const startDraft = (pos: { x: number; y: number }) => { if (!access.canCreate) return; reqId.current = newPinRequestId(); setError(null); setDraft(pos); };
+
+  const run = async (fn: () => Promise<void>, id?: string) => {
+    setError(null); setBusy(true); setBusyId(id ?? null);
+    try { await fn(); await reload(); p.onChanged?.(); return true; } catch (e) { setError(pinErrorText(pinFailureReason(e))); return false; } finally { setBusy(false); setBusyId(null); }
+  };
+  const submitDraft = async (text: string) => {
+    if (!draft) return;
+    const ok = await run(() => port.call({
+      projectId: p.projectId, op: 'create', ctx, pageKey, variant, device, x: draft.x, y: draft.y, text, requestId: reqId.current,
+      ...(ctx === 'work' && p.curSha ? { expectHtmlSha: p.curSha } : {}),
+    }));
+    if (ok) setDraft(null);
+  };
+
+  if (!p.html) return <Alert severity="info" data-testid="pin-no-html">この案はまだ表示できません。</Alert>;
+  const pins = load.state === 'ready' ? splitPins(load.pins, { pageKey, variant, device, curSha: p.curSha }) : { current: [], previous: [] };
+  const previous = load.state === 'ready' ? [...pins.previous, ...splitPins(load.previous, { pageKey, variant, device, curSha: '' }).previous] : [];
+
+  return (
+    <Stack spacing={2}>
+      {access.readOnlyReason ? <PinReadOnlyNotice reason={access.readOnlyReason} /> : null}
+      {load.state === 'error' ? <Alert severity="error" action={<Box component="button" type="button" onClick={() => void reload()}>再読み込み</Box>} data-testid="pin-error">ピンを読み込めませんでした。</Alert> : null}
+      {load.state === 'loading' ? <Stack direction="row" spacing={1} alignItems="center" data-testid="pin-loading"><CircularProgress size={18} /><Typography variant="body2">ピンを読み込んでいます…</Typography></Stack> : null}
+      <PinStage
+        html={p.html} title={p.title} device={device} onDeviceChange={p.onDeviceChange} pins={pins.current} selectedId={selectedId}
+        onSelect={(id) => setSelectedId(id)} onPlace={access.canCreate && !busy ? startDraft : undefined} scrollToId={scrollToId} draft={draft}
+      />
+      {access.canCreate && !draft ? <PinCoordForm device={device} onPlace={startDraft} disabled={busy} /> : null}
+      {draft ? <PinComposer onSubmit={(t) => void submitDraft(t)} onCancel={() => { setDraft(null); setError(null); }} busy={busy} error={error} /> : (error ? <Alert severity="error">{error}</Alert> : null)}
+      {load.state === 'ready' ? (
+        <PinList
+          pins={pins.current} previous={previous} selectedId={selectedId} onSelect={setSelectedId} onJump={(id) => { setScrollToId(null); setTimeout(() => setScrollToId(id), 0); }}
+          busyId={busyId}
+        />
+      ) : null}
+    </Stack>
+  );
+}
