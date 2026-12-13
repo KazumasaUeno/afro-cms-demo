@@ -64,9 +64,12 @@ test('live から届くモジュールが useDemo() を呼ばない（useDemoOpt
   assert.ok(reach.has(path.join(src, 'features/sitemap/SitemapViewer.tsx')), 'PortalApprovalParts から SitemapViewer をたどれていない（テストの見直しが要る）');
   assert.ok(!reach.has(path.join(src, 'features/portal/PortalApprovalsPage.tsx')), 'live から demo の PortalApprovalsPage（useDemo）へ届いている');
   // デザイン（LIVE_DESIGN_IMPL_PLAN INT）: live の画面は View だけをたどり、demo の入れ物（useDemo）へ届かない
-  for (const f of ['DesignStudioView.tsx', 'DesignRequirementsView.tsx', 'DesignPreviewView.tsx', 'DeviceFrameView.tsx']) {
+  for (const f of ['DesignRequirementsView.tsx', 'DesignPreviewView.tsx', 'DeviceFrameView.tsx']) {
     assert.ok(reach.has(path.join(src, 'features/design', f)), `live のデザイン画面から ${f} をたどれていない（テストの見直しが要る）`);
   }
+  // STUDIO_AI_ONLY U8: スタジオは AI 版だけを出す。旧 DesignStudioView（デモの版・承認）は live から届かない。代わりに AI の承認区画へ届く
+  assert.ok(!reach.has(path.join(src, 'features/design/DesignStudioView.tsx')), 'live のスタジオから旧 DesignStudioView へ届いている（STUDIO_AI_ONLY U8）');
+  assert.ok(reach.has(path.join(src, 'features/studioAi/StudioApprovalArea.tsx')), 'live のデザイン画面から StudioApprovalArea をたどれていない（テストの見直しが要る）');
   for (const f of ['DesignStudioPage.tsx', 'DesignRequirementsPage.tsx', 'DesignPreviewPage.tsx']) {
     assert.ok(!reach.has(path.join(src, 'features/design', f)), `live から demo の ${f}（useDemo）へ届いている`);
   }

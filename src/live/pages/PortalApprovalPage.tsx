@@ -14,6 +14,9 @@ import { ApprovalHistory } from '@/features/projects/ApprovalHistory';
 import { approvalSteps } from '@/features/portal/portalSteps';
 import { CONFIRM, ConfirmDialog, DesignApprovalSection, ScheduleDateCards, SitemapApprovalSection, StepCard } from '@/features/portal/PortalApprovalParts';
 import { DeviceFrameView } from '@/features/design/DeviceFrameView';
+import { aiManifestView } from '@/features/design/aiVersionRead';
+import { PortalAiDesignSection, PORTAL_AI_TEXT } from '@/features/portal/PortalAiDesignSection';
+import { designVersionSource } from '@/shared/ai/studioDesignVersion';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { tokens } from '@/theme/tokens';
 import type { DesignId, RequirementSession } from '@/types';
@@ -22,8 +25,9 @@ import { clientScheduleView, type ScheduleCurrent } from '../schedule';
 import { clientApprovalShown, clientScheduleState, isPermissionDenied } from '../portalSchedule';
 import { toProject, type ProjectDoc } from '../model';
 import { useLiveDesign, useLiveDesignActions, useLiveDesignMemo, useLiveProjects, useLiveSchedule, useLiveScheduleActions, useLiveSitemap, useLiveSitemapActions } from '../repositories';
-import { clientDesignView, designMemoKey, DesignConflictError, liveDesignProjectState, type DesignShown } from '../design';
-import { clientDesignSelected, clientDesignShown, clientDesignStep, clientDesignVariants, designApproveCheck, designGateSitemap, designVersionText } from '../portalDesign';
+import { clientDesignView, designMemoKey, designVersionToRead, DesignConflictError, liveDesignProjectState, type DesignShown } from '../design';
+import { useAiVariantAllPages, useAiVersionManifest, useAiVersionPage, useAiVersionReader } from '../aiVersionApi';
+import { aiDesignShown, clientAiDesignView, clientDesignSelected, clientDesignShown, clientDesignStep, clientDesignVariants, designApproveCheck, designGateSitemap, designVersionText } from '../portalDesign';
 import { clientSitemapView, type SitemapShown } from '../sitemap';
 import { clientSitemapShown, clientSitemapState, clientSitemapStep, LIVE_SITEMAP_CONFIRM_BODY, sitemapApproveBlock, sitemapGateSchedule } from '../portalSitemap';
 import { liveProjectView } from '../projectView';
@@ -294,10 +298,26 @@ function DesignApproval({ doc, req }: { doc: ProjectDoc; req: RequirementSession
   const reducedMotion = useReducedMotion();
   const previewBase = useHref('/design-preview');
   const denied = isPermissionDenied(dz.error);
-  const cv = useMemo(() => (denied ? { kind: 'none' as const } : clientDesignView(dz.summary, dz.version)), [denied, dz.summary, dz.version]);
+  // 版の種類（旧版＝template・AI 版＝studio-ai・それ以外＝unknown）。AI 版の目録は raw で読み、種類で分ける。知らない種類は表示も承認もしない
+  const rev = designVersionToRead(dz.summary);
+  const man = useAiVersionManifest(pid, denied ? null : rev);
+  const source = man.manifest ? designVersionSource(man.manifest) : null;
+  const aiView = useMemo(() => aiManifestView(man.manifest), [man.manifest]);
+  const unsupported = !!man.manifest && source !== 'template' && !aiView;
+  const aiCv = useMemo(() => clientAiDesignView(denied ? null : dz.summary, aiView), [denied, dz.summary, aiView]);
+  const cv = useMemo(() => (denied || source === 'studio-ai' || unsupported ? { kind: 'none' as const } : clientDesignView(dz.summary, dz.version)), [denied, source, unsupported, dz.summary, dz.version]);
+  const internalOnly = !!aiView && !aiView.customerVisible; // SO-INT: 社内確認用の版（お客様には見せない）
+  const reader = useAiVersionReader(pid, aiView && !internalOnly ? rev : null);
+  const [aiPage, setAiPage] = useState<string | null>(null);
+  const [aiDevice, setAiDevice] = useState<'phone' | 'pc'>('phone');
+  const [aiPicked, setAiPicked] = useState<{ revision: number; id: DesignId } | null>(null);
+  const curPage = aiView && aiPage && aiView.pages.some((p) => p.pageKey === aiPage) ? aiPage : aiView?.pages[0]?.pageKey ?? null;
+  const aiRead = useAiVersionPage(reader, man.manifest, curPage);
+  const aiSelected = clientDesignSelected(aiCv, aiPicked);
+  const aiAll = useAiVariantAllPages(reader, man.manifest, useMemo(() => aiView?.pages.map((p) => p.pageKey) ?? [], [aiView]), aiCv.kind === 'shown' && aiCv.status === 'requested' ? aiSelected : null);
   const project = useMemo(() => toProject(doc), [doc]);
   const work = useMemo(() => blankWork(pid), [pid]);
-  const shownSummary = cv.kind === 'shown' ? dz.summary : null;
+  const shownSummary = cv.kind === 'shown' || aiCv.kind === 'shown' ? dz.summary : null;
   const view = useMemo(
     () => liveProjectView(project, req, [], work, sitemapGateSchedule(doc.schedule), designGateSitemap(doc.sitemap), liveDesignProjectState(shownSummary, work.design)),
     [project, req, work, doc.schedule, doc.sitemap, shownSummary],
@@ -310,37 +330,60 @@ function DesignApproval({ doc, req }: { doc: ProjectDoc; req: RequirementSession
   const busyRef = useRef(false);
 
   // /portal/approvals#design（ホーム・相談の案内）で区画へ移る（demo の PortalApprovalsPage と同じ）
-  const ready = !dz.loading;
+  const ready = !dz.loading && !man.loading;
   useEffect(() => {
     if (hash !== '#design' || !ready) return undefined;
     const t = window.setTimeout(() => document.getElementById('design')?.scrollIntoView({ block: 'start' }), 60);
     return () => window.clearTimeout(t);
   }, [hash, ready]);
 
-  if (dz.loading) return null;
-  if (dz.error && !denied) return <LoadError what="トップデザイン" />;
+  if (dz.loading || man.loading) return null;
+  if ((dz.error && !denied) || (man.error && !isPermissionDenied(man.error))) return <LoadError what="トップデザイン" />;
 
   const base = approvalSteps(view).find((s) => s.key === 'design');
   if (!base) return null;
-  const { step, keepWhenLocked, approvedLabel } = clientDesignStep(base, cv);
+  // 知らない種類の版（source が template でも studio-ai でもない・形が違う）は、表示も承認もしない
+  if (unsupported) {
+    return (
+      <StepCard step={base} keepWhenLocked>
+        <Typography variant="body2" role="status" data-testid="design-unsupported">{PORTAL_AI_TEXT.unsupported}</Typography>
+      </StepCard>
+    );
+  }
+  // SO-INT: 社内確認用の AI 版（customerVisible が true でない）は中身も承認ボタンも出さない（サーバーも承認を拒否する）
+  if (internalOnly) {
+    return (
+      <StepCard step={base} keepWhenLocked>
+        <Typography variant="body2" role="status" data-testid="design-internal-review">{PORTAL_AI_TEXT.internalReview}</Typography>
+      </StepCard>
+    );
+  }
+  const isAi = aiCv.kind === 'shown';
+  const { step, keepWhenLocked, approvedLabel } = clientDesignStep(base, isAi ? aiCv : cv);
   const variants = cv.kind === 'shown' ? clientDesignVariants(cv.version, pid) : [];
   const pagesCtx = variants[0]?.ctx ?? EMPTY_DESIGN_CTX;
-  const selected = clientDesignSelected(cv, picked);
+  const selected = isAi ? aiSelected : clientDesignSelected(cv, picked);
   const screen = Math.min(screenNo, pagesCtx.pages.length);
   // 押す前に分かる止まる理由（依頼中にサイトマップが再計画になった＝AC-15 など）。案の選択とは別に見る
-  const blocked = cv.kind === 'shown' && cv.status === 'requested'
-    ? designApproveCheck({ revision: cv.version.revision, contentHash: cv.version.contentHash, variant: cv.version.offered[0] }, dz.summary, cv.version, dz.sitemap)
+  const reqView = isAi ? aiCv : cv;
+  const blocked = reqView.kind === 'shown' && reqView.status === 'requested'
+    ? designApproveCheck({ revision: reqView.version.revision, contentHash: reqView.version.contentHash, variant: reqView.version.offered[0] }, dz.summary, reqView.version, dz.sitemap)
     : null;
-  const canApprove = !blocked && !!clientDesignShown(cv, selected, !!doc.archived);
+  // AI 版は、選んだ案の全ページを読めて sha 一致・検査通過のときだけ承認できる（SO-D2）
+  const pickedShown = isAi
+    ? aiDesignShown(aiCv, selected, !!doc.archived, aiAll.state === 'ok' ? 'ok' : aiAll.state === 'failed' ? 'failed' : 'loading')
+    : clientDesignShown(cv, selected, !!doc.archived);
+  const canApprove = !blocked && !!pickedShown;
   const approve = async () => {
     if (!shown || busyRef.current) return;
     // 確認の間に版が変わった（取り下げ・依頼し直し）・サイトマップの再計画なら送らない（AC-09・AC-15）
-    const block = designApproveCheck(shown, dz.summary, dz.version, dz.sitemap);
+    const block = designApproveCheck(shown, dz.summary, isAi ? aiView : dz.version, dz.sitemap);
     if (block) {
       setProblem(block);
       toast(block, 'error');
       setShown(null);
       setPicked(null);
+      setAiPicked(null);
       return;
     }
     busyRef.current = true;
@@ -355,6 +398,7 @@ function DesignApproval({ doc, req }: { doc: ProjectDoc; req: RequirementSession
       if (e instanceof DesignConflictError) {
         setProblem(msg);
         setPicked(null);
+        setAiPicked(null);
       }
       toast(msg, 'error');
       setShown(null);
@@ -365,7 +409,7 @@ function DesignApproval({ doc, req }: { doc: ProjectDoc; req: RequirementSession
   };
 
   const full = variants.find((v) => v.id === selected) ?? variants[0];
-  const versionText = designVersionText(cv);
+  const versionText = designVersionText(reqView);
   const alertText = problem ?? blocked;
   const notice = versionText || alertText ? (
     <Box sx={{ mb: 2, display: 'grid', gap: 0.75 }}>
@@ -378,8 +422,28 @@ function DesignApproval({ doc, req }: { doc: ProjectDoc; req: RequirementSession
     </Box>
   ) : undefined;
 
+  const action = (
+    <Button
+      variant="contained" startIcon={<CheckCircle2 size={16} />} disabled={!canApprove || busy}
+      onClick={() => setShown(pickedShown)}
+      sx={{ flexShrink: 0, alignSelf: { xs: 'stretch', sm: 'auto' } }}
+    >
+      承認する
+    </Button>
+  );
+  const memos = reqView.kind === 'shown' && !memoQ.denied && !memoQ.error ? memoQ.memo.notes : undefined;
+
   return (
     <>
+      {isAi && aiView && curPage ? (
+        <PortalAiDesignSection
+          step={step} approvedLabel={approvedLabel} {...(keepWhenLocked ? { keepWhenLocked } : {})}
+          view={aiView} pageKey={curPage} onPage={setAiPage} device={aiDevice} onDevice={setAiDevice} read={aiRead}
+          selected={selected} locked={aiCv.status !== 'requested'} allRead={aiAll.state}
+          onSelect={(id) => { setAiPicked({ revision: aiView.revision, id }); setProblem(null); }}
+          {...(memos ? { memos } : {})} notice={notice} action={action}
+        />
+      ) : (
       <DesignApprovalSection
         step={step}
         approvedLabel={approvedLabel}
@@ -412,6 +476,7 @@ function DesignApproval({ doc, req }: { doc: ProjectDoc; req: RequirementSession
           </Button>
         )}
       />
+      )}
       <ConfirmDialog
         open={!!shown && !busy}
         title={CONFIRM.design.title}

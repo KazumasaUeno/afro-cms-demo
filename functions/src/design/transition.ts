@@ -3,7 +3,7 @@
  * 入力 {projectId, action, revision, contentHash?, variant?, note?} → {status, revision, duplicate?:true}
  * - action ごとの strictInput: approve＝contentHash・variant（note 不可）／proxyApprove＝contentHash・variant・note／withdraw・reopen＝note だけ。
  *   side・actorRole・proxy・approvedVia・actor* は入力に来たら unknown_key（サーバーが決める＝Q-20）
- * - 認可は TX で読んだ案件・accounts に当てる: withdraw・reopen＝assertDesignEditor（admin・担当）／approve＝assertProjectClient（お客様本人）／
+ * - 認可は TX で読んだ案件・accounts に当てる: withdraw・reopen＝assertInHouseDesignEditor（admin・担当の社内開発者。協力会社は不可。reopen は制作が requested/approved なら build-started）／approve＝assertProjectClient（お客様本人）／
  *   proxyApprove＝assertProxyAdmin（admin。担当外も可。自己依頼→自己代理は受容＝D-11。表示は U3・U4）
  * - 1 TX で: 要約の差分（SUMMARY_KEYS の allowlist）＋承認記録 approvals/design-r{revision}-{action} の create()
  * - 前提: archived 不可（全 action）・revision == 要約.revision（違えば conflict）・状態（withdraw/approve 系: requested／reopen: approved）・
@@ -18,7 +18,7 @@ import { HttpsError } from 'firebase-functions/https';
 import { resolveCaller, type AuthLike } from '../ai/authz';
 import { errorCodeOf } from '../ai/log';
 import {
-  accountRef, approvalRef, approvedRequirements, approvedSitemap, assertDesignEditor, assertProjectClient, assertProxyAdmin, conflict,
+  accountRef, approvalRef, approvedRequirements, approvedSitemap, assertInHouseDesignEditor, assertProjectClient, assertProxyAdmin, conflict,
   designApprovalId, DESIGN_MAX_REVISION, failureFields, invalid, precondition, projectIdOf, projectRef, recordMatches, strictInput,
   summaryStatus, summaryUpdate, tokenEmail, versionRef, type DesignDeps, type DesignStatus, type Obj,
 } from './common';
@@ -117,7 +117,7 @@ export async function handleTransitionDesign(req: { auth?: AuthLike | null; data
         ? assertProjectClient(caller, email, projectId, pSnap, accSnap)
         : action === 'proxyApprove'
           ? assertProxyAdmin(caller, email, pSnap, accSnap)
-          : assertDesignEditor(caller, email, pSnap, accSnap);
+          : assertInHouseDesignEditor(caller, email, pSnap, accSnap); // 取り下げ・下書きに戻す: 協力会社は不可（P-8・SO-SEC-17）
       const st = summaryStatus(p);
       const b = p.design ?? {};
 
@@ -135,8 +135,14 @@ export async function handleTransitionDesign(req: { auth?: AuthLike | null; data
       if (st === 'none' || st === 'invalid' || typeof b.revision !== 'number') throw precondition('state');
       if (b.revision !== revision) throw conflict();
       if (st !== FROM[action]) throw precondition('state');
+      // SO-D1: 制作が依頼・承認済みのときは下書きに戻せない（先に制作を戻す。旧方式の案件にも効く）。approve 系・withdraw には影響しない
+      if (action === 'reopen') {
+        const bs = (p as { build?: { status?: unknown } | null }).build?.status;
+        if (bs === 'requested' || bs === 'approved') throw new HttpsError('failed-precondition', 'build-started', { reason: 'build-started' });
+      }
 
       let variant: string | undefined;
+      let studioApprovalExtra: Record<string, unknown> | null = null;
       if (approving) {
         if (!approvedRequirements(p)) throw precondition('req-not-approved');
         // E-6: サイトマップが承認済みで、依頼した版の前提（design.sitemapRevision）と同じ版
@@ -148,7 +154,10 @@ export async function handleTransitionDesign(req: { auth?: AuthLike | null; data
         if (!v || v.revision !== revision) throw precondition('state');
         if (v.contentHash !== input.contentHash || b.contentHash !== input.contentHash) throw conflict();
         if (!Array.isArray(v.offered) || !v.offered.includes(input.variant)) throw invalid({ field: 'variant', code: 'not_offered' });
+        // SO-INT: 社内確認用の AI 版（customerVisible が true でない）はお客様の承認を受け付けない（見えていない版を承認させない）。代理承認（admin）は通る
+        if (action === 'approve' && v.source === 'studio-ai' && v.customerVisible !== true) throw precondition('not-customer-visible');
         variant = input.variant;
+        if (v.source === 'studio-ai') studioApprovalExtra = { source: 'studio-ai', pageCount: typeof v.pageCount === 'number' ? v.pageCount : null };
       }
 
       const ts = Timestamp.fromMillis(deps.now());
@@ -157,7 +166,7 @@ export async function handleTransitionDesign(req: { auth?: AuthLike | null; data
         schemaVersion: 1, kind: 'design', action: approving ? 'approve' : action, revision, side,
         actorUid: actor.uid, actorName: actor.name, actorEmail: actor.email, at: ts, actorRole: actor.role,
       };
-      if (approving) Object.assign(record, { contentHash: input.contentHash, variant });
+      if (approving) Object.assign(record, { contentHash: input.contentHash, variant }, studioApprovalExtra ?? {});
       if (action === 'proxyApprove') Object.assign(record, { proxy: true, note: input.note, actorRole: 'admin' });
       if (action === 'withdraw' || action === 'reopen') record.note = input.note;
       tx.create(approvalRef(db, projectId, id), record);

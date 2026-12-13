@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { STUDIO_AI_COLLECTIONS_EXPECTED, checkAiLegalClearance, checkDesignStudioGuard, parseStudioAllowlist, parseStudioModeStrict, sourceStudioCollections } from '../../scripts/deploy-firebase.mjs';
+import { fileURLToPath } from 'node:url';
+import { STUDIO_AI_COLLECTIONS_EXPECTED, checkAiLegalClearance, checkDesignStudioGuard, parseStudioAllowlist, parseStudioModeStrict, sourceStudioCollections, studioRedactWiringOk } from '../../scripts/deploy-firebase.mjs';
 
 const P = 'afro-test-proj';
 const ENV = 'STUDIO_AI_MODE=internal\nSTUDIO_AI_PROJECT_ALLOWLIST=p1\nPRESENT_JPY_PER_USD=160\nPRESENT_STITCH_JPY_PER_SCREEN=50\n';
@@ -33,12 +34,12 @@ function withDir({ env = ENV, legal = LEGAL, files = {}, retention = RETENTION }
     return fn({ functionsDir: dir, legalFile, retentionFile, exec: okExec });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
-const run = (cfg, o = {}) => withDir(cfg, (d) => checkDesignStudioGuard(P, { ...d, ...o }));
+const run = (cfg, o = {}) => withDir(cfg, (d) => checkDesignStudioGuard(P, { redactCheck: () => true, ...d, ...o }));
 
-test('mode: 未設定・空・off は何も見ない（gcloud も呼ばない）。綴り違いは拒否。on は段階 1 では拒否', () => {
+test('mode: 未設定・空・off は何も見ない（gcloud も呼ばない）。綴り違いは拒否。on は受ける（関門は別テスト）', () => {
   for (const env of [null, 'STUDIO_AI_MODE=off\n', 'STUDIO_AI_MODE=\n']) assert.equal(run({ env, legal: null, retention: null, files: { 'src/index.ts': null } }, { exec: () => { throw new Error('called'); } }), 'off');
   for (const v of ['onn', 'true', '1']) assert.throws(() => parseStudioModeStrict(v), /不正/);
-  assert.throws(() => run({ env: 'STUDIO_AI_MODE=on\n' }), /段階 1 では出せません/);
+  assert.equal(parseStudioModeStrict(' ON '), 'on'); // on は U7 から受ける（関門は下の on のテスト）
   assert.equal(parseStudioModeStrict(' Internal '), 'internal');
 });
 test('internal: すべてそろえば通る（保持日数は要求しない）', () => { assert.equal(run({}), 'internal'); });
@@ -46,8 +47,9 @@ test('internal: AI-SCOPE: design-studio が無い・AI-SCOPE: design だけ → 
   for (const legal of [null, '# x\n', 'AI-SCOPE: design\n', 'AI-SCOPE: design-studios\n', '```\nAI-SCOPE: design-studio\n```\n']) assert.throws(() => run({ legal }), /AI-SCOPE: design-studio/, String(legal));
   assert.equal(run({ legal: 'AI-SCOPE: present, design-studio\n' }), 'internal');
 });
-test('internal: 許可リストが空・不正だけ → 止まる', () => {
-  for (const l of ['', ' , ', 'a b!']) assert.throws(() => run({ env: ENV.replace('ALLOWLIST=p1', `ALLOWLIST=${l}`) }), /ALLOWLIST/);
+test('internal: 許可リストは要求しない・効かせない（SO-INT 12-13 仕様変更。空・不正・欠けでも通る。値があれば警告だけ）', () => {
+  for (const l of ['', ' , ', 'a b!', 'p1']) assert.equal(run({ env: ENV.replace('ALLOWLIST=p1', `ALLOWLIST=${l}`) }), 'internal', JSON.stringify(l));
+  assert.equal(run({ env: ENV.replace('STUDIO_AI_PROJECT_ALLOWLIST=p1\n', '') }), 'internal');
   assert.deepEqual(parseStudioAllowlist('p1, p2,p1,bad id'), ['p1', 'p2']);
 });
 test('internal: 費用 params が無い・不正 → 止まる', () => {
@@ -84,8 +86,71 @@ test('checkAiLegalClearance から呼ばれる（既存の関門は変わらな�
   assert.deepEqual(sourceStudioCollections(real), STUDIO_AI_COLLECTIONS_EXPECTED);
   assert.match(readFileSync(new URL('../../docs/design/DATA_RETENTION_DRAFT.md', import.meta.url), 'utf8'), /^STUDIO-AI-PURGE:/m);
   assert.match(readFileSync(new URL('../../docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md', import.meta.url), 'utf8'), /^AI-SCOPE: design-studio$/m);
-  // 本番の値は段階 1 では off か internal（internal は許可リスト必須）。on は段階 1 で出さない（12-13 a6f69e2 で internal へ）
+  // 本番の値は段階 1 では off か internal（SO-INT: internal は全案件・許可リスト不要）。on は段階 1 で出さない（12-13 a6f69e2 で internal へ）
   const prodEnv = readFileSync(new URL('../../functions/.env.afro-cms-4a6ff', import.meta.url), 'utf8');
   assert.match(prodEnv, /^STUDIO_AI_MODE=(off|internal)$/m);
-  if (/^STUDIO_AI_MODE=internal$/m.test(prodEnv)) assert.match(prodEnv, /^STUDIO_AI_PROJECT_ALLOWLIST=\S+$/m);
+});
+
+// ---- STUDIO_AI_MODE=on（IMPL_PLAN_STUDIO_AI_ONLY U7。AC-SO-18・SO-SEC-16・26） ----
+const ENV_ON = 'STUDIO_AI_MODE=on\nPRESENT_JPY_PER_USD=160\nPRESENT_STITCH_JPY_PER_SCREEN=50\n';
+const LEGAL_ON = '# 法務\nAI-SCOPE: design-studio-customer\n';
+const okRules = () => ({ tests: 120, pass: 120, fail: 0 });
+const onOpts = (o = {}) => ({ redactCheck: () => true, rulesTests: okRules, ...o });
+const runOn = (cfg = {}, o = {}) => run({ env: ENV_ON, legal: LEGAL_ON, ...cfg }, onOpts(o));
+
+test('on: 全部そろえば通る（許可リストは要らない）', () => { assert.equal(runOn(), 'on'); });
+test('on: 法務の行が無い・design-studio だけ・綴り違い・コードブロック内 → 止まる（internal の行では出せない）', () => {
+  for (const legal of [null, '# x\n', 'AI-SCOPE: design-studio\n', 'AI-SCOPE: design-studio-customers\n', 'AI-SCOPE: design\n', '```\nAI-SCOPE: design-studio-customer\n```\n']) assert.throws(() => runOn({ legal }), /AI-SCOPE: design-studio-customer/, String(legal));
+  assert.equal(runOn({ legal: 'AI-SCOPE: present, design-studio-customer\n' }), 'on');
+});
+test('internal は今まで通り: design-studio の行で通り、design-studio-customer だけでは止まる', () => {
+  assert.equal(run({}), 'internal');
+  assert.throws(() => run({ legal: LEGAL_ON }), /AI-SCOPE: design-studio\b/);
+});
+test('on: 許可リストがあっても無視する（警告ログ。止めない・効かせない）', () => {
+  const logs = []; const orig = console.warn; console.warn = (m) => logs.push(String(m));
+  try { assert.equal(runOn({ env: ENV_ON + 'STUDIO_AI_PROJECT_ALLOWLIST=p1\n' }), 'on'); } finally { console.warn = orig; }
+  assert.ok(logs.some((l) => /ALLOWLIST/.test(l) && /無視/.test(l)), logs.join('|'));
+  const logs2 = []; console.warn = (m) => logs2.push(String(m));
+  try { runOn(); } finally { console.warn = orig; }
+  assert.equal(logs2.length, 0);
+});
+test('on: 既知名マスクの配線（ビルド済み lib の確認）が偽・失敗 → 止まる。lib を見ない段（purgeWiring:false）では呼ばない', () => {
+  assert.throws(() => runOn({}, { redactCheck: () => false }), /既知名|studioRedactUsesKnownNames/);
+  assert.throws(() => runOn({}, { redactCheck: () => { throw new Error('boom'); } }), /既知名|studioRedactUsesKnownNames|boom/);
+  const r = withDir({ env: ENV_ON, legal: LEGAL_ON }, (d) => checkDesignStudioGuard(P, { ...d, ...onOpts({ redactCheck: () => { throw new Error('called'); }, rulesTests: () => { throw new Error('called'); } }), purgeWiring: false }));
+  assert.equal(r, 'on');
+});
+test('on: 費用 params が無い・不正 → 止まる', () => {
+  assert.throws(() => runOn({ env: ENV_ON.replace('PRESENT_JPY_PER_USD=160\n', '') }), /費用の params/);
+  assert.throws(() => runOn({ env: ENV_ON + 'PRESENT_STITCH_JPY_PER_SCREEN=0\n' }), /費用の params/);
+});
+test('on: Secret の有効な版が無い → 止まる', () => {
+  assert.throws(() => runOn({}, { exec: (a) => (a[3] === 'STITCH_API_KEY' ? { status: 0, stdout: '[]' } : okExec()) }), /STITCH_API_KEY に有効な版がありません/);
+  assert.throws(() => runOn({}, { exec: (a) => (a[3] === 'ANTHROPIC_API_KEY' ? { status: 0, stdout: '[]' } : okExec()) }), /ANTHROPIC_API_KEY に有効な版がありません/);
+});
+test('on: 削除の配線の欠け・保持文書の印が無い → 止まる', () => {
+  assert.throws(() => runOn({ files: { 'src/index.ts': 'export const x = 1;\n' } }), /purgeStudioAiProject を export/);
+  assert.throws(() => runOn({ files: { 'src/ai/shared/studioAiContract.ts': CONTRACT.replace(", 'studioAiRuns'", '') } }), /一致しません/);
+  assert.throws(() => runOn({ retention: null }), /STUDIO-AI-PURGE/);
+});
+test('on: Rules テストの件数 0・失敗あり・件数不一致・失敗（throw）→ 止まる', () => {
+  for (const c of [{ tests: 0, pass: 0, fail: 0 }, { tests: 5, pass: 4, fail: 1 }, { tests: 5, pass: 4, fail: 0 }, { tests: null, pass: null, fail: null }]) assert.throws(() => runOn({}, { rulesTests: () => c }), /Rules/, JSON.stringify(c));
+  assert.throws(() => runOn({}, { rulesTests: () => { throw new Error('emu down'); } }), /Rules|emu down/);
+});
+test('on: 綴り違い（onn・true）は止まる（黙って off/internal にしない）', () => {
+  for (const v of ['onn', 'ON!', 'true']) assert.throws(() => runOn({ env: ENV_ON.replace('=on', `=${v}`) }), /不正/, v);
+});
+test('studioRedactWiringOk: 実物のビルド済み lib は true。lib が無い・偽の lib は false', () => {
+  const real = fileURLToPath(new URL('../../functions', import.meta.url));
+  assert.equal(studioRedactWiringOk(real), true);
+  assert.equal(withDir({ files: { 'lib/studioAi/page.js': 'exports.studioRedactUsesKnownNames = () => false;\n' } }, (d) => studioRedactWiringOk(d.functionsDir)), false);
+  assert.equal(withDir({ files: { 'lib/studioAi/page.js': 'exports.other = 1;\n' } }, (d) => studioRedactWiringOk(d.functionsDir)), false);
+  assert.equal(withDir({}, (d) => studioRedactWiringOk(d.functionsDir)), false);
+});
+
+test('SO-INT: internal も既知名マスクの配線が無ければ止まる（全案件が対象のため）。purgeWiring:false は lib を見ない', () => {
+  assert.throws(() => run({}, { redactCheck: () => false }), /既知名マスク/);
+  assert.throws(() => run({}, { redactCheck: () => { throw new Error('boom'); } }), /既知名マスク/);
+  assert.equal(run({}, { redactCheck: () => true }), 'internal');
 });

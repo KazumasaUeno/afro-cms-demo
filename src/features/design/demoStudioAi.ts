@@ -42,7 +42,7 @@ li span{flex:1;font-size:13px;opacity:.75}li em{font-style:normal;font-weight:70
 export function demoManifestView(variants: readonly DesignVariant[], pages: readonly { pageKey: string; label: string; path: string }[], revision: number): AiManifestView {
   const vs: AiManifestView['variants'] = {};
   for (const v of variants) vs[v.id] = { label: v.label, name: v.name, tagline: v.tagline };
-  return { revision, contentHash: '0'.repeat(64), offered: variants.map((v) => v.id) as AiManifestView['offered'], variants: vs, pages: [...pages], workHash: null };
+  return { revision, contentHash: '0'.repeat(64), offered: variants.map((v) => v.id) as AiManifestView['offered'], variants: vs, pages: [...pages], workHash: null, customerVisible: true };
 }
 
 /** 依頼した版の 1 ページ分（3 案とも読めた状態） */

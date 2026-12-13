@@ -28,6 +28,7 @@ export const PORTAL_AI_TEXT = {
   allPages: (n: number) => `全 ${n} ページをまとめて承認します`,
   loading: '案を読み込んでいます…',
   unsupported: 'この版は表示できません。アフロへご連絡ください。',
+  internalReview: '社内で確認中です。確認が済みましたらお知らせします。',
 } as const;
 
 const AREA = AREAS.portal;

@@ -4,7 +4,7 @@
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  auth, db, EDITOR_ALLOW, EDITOR_DENY, freq, fullAnswers, get, ids, makeLog, racing, rejects, reset, seed, T,
+  auth, db, EDITOR_ALLOW, EDITOR_DENY, freq, fullAnswers, get, ids, makeLog, racing, rejects, reset, seed, T, seedPartnerDev,
 } from './design-fixture.mjs';
 
 const { handleSaveDesignAnswers } = freq('./lib/design/save.js');
@@ -318,4 +318,28 @@ test('details/log carry codes only (DT-34): 入力・回答の文字列と名前
   assert.doesNotMatch(dump, new RegExp(CANARY));
   assert.doesNotMatch(dump, /名前devA|TEST SHOP/);
   assert.ok(log.logs.every(([, m]) => m === 'design.submit'));
+});
+
+// ================= U5（IMPL_PLAN_STUDIO_AI_ONLY）: 旧 submitDesign の統制 =================
+test('SO-TEST-07（旧 callable 側）: 協力会社の担当・担当外・無効・他案件／存在しない案件は同じ文言の permission-denied。何も書かない', async () => {
+  await answered();
+  await seedPartnerDev();
+  const msg = async (uid, pid = 'p1') => { try { await submit(uid, { projectId: pid }); } catch (e) { return `${e.code}|${e.message}|${JSON.stringify(e.details ?? null)}`; } return 'ok'; };
+  const base = await msg('devB');
+  assert.match(base, /^permission-denied\|/);
+  for (const [uid, pid] of [['devP', 'p1'], ['off', 'p1'], ['cli2', 'p1'], ['ptn', 'p1'], ['devA', 'nope'], ['devA', 'p2']]) assert.equal(await msg(uid, pid), base, `${uid} ${pid}`);
+  assert.deepEqual(await versionIds(), []);
+  assert.equal((await project()).design, undefined);
+});
+
+test('P-3: STUDIO_AI_MODE=on では旧 submitDesign は legacy-flow（権限の確認の後）。off・internal・flags なしは今のまま通る', async () => {
+  await answered();
+  await assert.rejects(submit('devA', {}, { deps: { flags: { mode: 'on' } } }), rejects('failed-precondition', { reason: 'legacy-flow' }));
+  await assert.rejects(submit('adm', {}, { deps: { flags: { mode: 'on' } } }), rejects('failed-precondition', { reason: 'legacy-flow' }));
+  await assert.rejects(submit('devB', {}, { deps: { flags: { mode: 'on' } } }), rejects('permission-denied')); // 担当外にはスイッチの状態を教えない
+  assert.deepEqual(await versionIds(), []);
+  for (const flags of [{ mode: 'off' }, { mode: 'internal', allowlist: ['p1'] }, undefined]) {
+    await reset(); log = makeLog(); ({ smHash } = await seed()); await answered(); clock = T + 1000;
+    assert.equal((await submit('devA', {}, { deps: { flags } })).revision, 1, JSON.stringify(flags));
+  }
 });

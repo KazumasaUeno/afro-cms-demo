@@ -577,3 +577,20 @@ export function dsgnLogFor(uid, action, rev) {
     : { note: DSGN_NOTE };
   return { ...designLogDoc(uid, action, rev, extra), ...(USERS[uid]?.role === 'admin' ? { actorRole: 'admin' } : {}) };
 }
+
+// ---------------- スタジオ AI 版（STUDIO_AI_ONLY U3。末尾に追加だけ） ----------------
+/** AI 版の HTML の文書 ID（sha256 の形の 64 桁 hex。テストでは中身と一致させる必要は無い＝Rules は ID の照合だけ） */
+export const aiSha = (tag) => tag.padEnd(2, '0').slice(0, 2).repeat(32).replace(/[^0-9a-f]/g, 'a');
+/**
+ * 版 r{n} を AI 版（source: 'studio-ai'・htmlHashes 付き）にし、aiHtml の文書を置く。hashes: 目録に載せる ID・extra: 目録に載せない（孤児）ID。
+ * designSeed の後に呼ぶ（Rules を通さない）
+ */
+export async function aiVersionSeed(env, { n = 1, hashes = [aiSha('a1'), aiSha('b2')], extra = [aiSha('c3')], listed = true, customerVisible = true } = {}) {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const b = writeBatch(db);
+    b.set(doc(db, `projects/p1/designVersions/r${n}`), { ...designVersionDoc(n), source: 'studio-ai', ...(listed ? { htmlHashes: hashes } : {}), ...(customerVisible === 'absent' ? {} : { customerVisible }) });
+    for (const h of [...hashes, ...extra]) b.set(doc(db, `projects/p1/designVersions/r${n}/aiHtml/${h}`), { schemaVersion: 1, html: '<p>x</p>', bytes: 8, htmlSha256: h, createdAt: T0 });
+    await b.commit();
+  });
+}

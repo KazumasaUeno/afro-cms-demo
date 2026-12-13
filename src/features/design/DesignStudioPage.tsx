@@ -126,11 +126,10 @@ export default function DesignStudioPage() {
   const onRows = rows.filter((r) => r.target === 'on');
   const pageBlocks = onRows.flatMap((r) => (genOf(r.pageKey) === 'ready' ? [] : [`${r.label}: ${genOf(r.pageKey) === 'running' ? 'いま AI が作っています' : 'まだ AI 案を作っていません'}`]));
   const blocks = studioRequestBlocks({
-    role, archived: false, reqApproved: state.requirements.status === 'approved' || locked, sitemapApproved: sitemapOk, missingA, aiEnabled: true, aiLoading: false,
+    role, affiliation: 'internal', archived: false, reqApproved: state.requirements.status === 'approved' || locked, sitemapApproved: sitemapOk, missingA, aiEnabled: true, aiLoading: false,
     pageBlocks: onRows.length === 0 ? ['デザインを作るページがありません（サイトマップの「デザインを作る」をオンにしてください）'] : pageBlocks,
   });
-  // 依頼できるのは開発者画面だけ（demo の決まり。管理者画面は依頼済みの表示まで。2026-11-17）
-  const canRequest = status === 'draft' && !!devBy;
+  const canRequest = status === 'draft';
   const rev = 1;
   const manifest = useMemo(
     () => demoManifestView(variants, onRows.map((r) => ({ pageKey: r.pageKey, label: r.label, path: r.path })), rev),
@@ -301,8 +300,8 @@ export default function DesignStudioPage() {
           <DialogActions sx={{ px: 3, pb: 3, gap: 1 }}>
             <Button variant="outlined" onClick={() => setConfirmRequest(false)}>キャンセル</Button>
             <Button
-              variant="contained" disabled={!ack || blocks.length > 0 || !devBy}
-              onClick={() => { if (devBy) { dispatch({ type: 'requestApproval', key: 'design', devBy }); toast(AT.done); } setConfirmRequest(false); }}
+              variant="contained" disabled={!ack || blocks.length > 0}
+              onClick={() => { dispatch({ type: 'requestApproval', key: 'design', devBy }); toast(AT.done); setConfirmRequest(false); }}
             >{AT.confirmGo}</Button>
           </DialogActions>
         </Dialog>

@@ -1,5 +1,5 @@
 import { Button, Dialog, DialogActions, DialogContent, TextField, Typography } from '@mui/material';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useToast } from '@/hooks/useToast';
 import { studioNodeHash } from '@/shared/ai/studioAiPage';
 import { presentMonthKey } from '@/shared/ai/presentContract';
@@ -8,11 +8,28 @@ import { validateStudioSavedVariant } from '@/shared/ai/studioAiSaved';
 import { StudioAiSectionView, type StudioAiVariantShown } from '@/features/studioAi/StudioAiSectionView';
 import {
   studioAiCallError, studioAiCanPurge, studioAiPurgeConfirmOk, studioAiHtmlRenderable, studioAiPageRows, studioAiPageState, studioAiRunButtons, studioAiStitchLevel, startRunInput, studioAiTerminalKey, STUDIO_AI_TEXT as T,
+  fillMissingCurShas, studioAiWorkHash, studioPageBlocks, type StudioAiPageRow,
   type StudioAiAfterEdge, type StudioAiAfterNode, type StudioAiNowBasis, type StudioAiVariantDoc,
 } from '@/features/studioAi/studioAiUi';
-import { deleteStudioAiPage, purgeStudioAiProject, resetStudioAiStyle, startStudioAiRun, useNow, useStudioAiSection, useStudioAiStatus, useStudioAiTargets } from './studioAiApi';
+import { fetchSlotHtml, deleteStudioAiPage, purgeStudioAiProject, resetStudioAiStyle, startStudioAiRun, useNow, useStudioAiSection, useStudioAiStatus, useStudioAiTargets } from './studioAiApi';
 
 type Confirm = null | { kind: 'recreate' } | { kind: 'delete' } | { kind: 'reset' } | { kind: 'purge' };
+
+/**
+ * 承認の区画へ渡す AI 側の状況（依頼の前提の理由・今の作業状態の目印）。承認の区画は AI の状態取得と別の読み込みで、
+ * AI が使えない（フラグ off・許可リスト外・状態取得の失敗）ときも出す（REQ-SO §6.4・C-SO-08）。出さないのは生成ボタンだけ
+ */
+export interface StudioAiApprovalCtx {
+  /** getStudioAiStatus が有効で、ページの購読も読めている */
+  aiEnabled: boolean;
+  /** 状態を確認中 */
+  aiLoading: boolean;
+  /** ページごとの「まだ依頼できない」理由（ページ名つき。AI が使えないときは空） */
+  pageBlocks: string[];
+  /** 今の作業状態の目印（依頼の expectWorkHash）。undefined＝AI が使えず分からない／null＝3 案がそろっていない */
+  workHash: string | null | undefined;
+  rows: StudioAiPageRow[];
+}
 
 /**
  * live のデザインスタジオの AI 区画（U6。管理者・担当の開発者の画面だけ。LiveDesignStudioPage の下に置く）。
@@ -24,14 +41,16 @@ export function LiveStudioAiSection(props: {
   sitemapApproved: boolean; sitemapRevision: number | null;
   sitemapAfter: { nodes: readonly StudioAiAfterNode[]; edges: readonly StudioAiAfterEdge[] } | null;
   reqRevision: number | null; answersSeq: number | null;
+  /** 承認の区画（常に描く。AI の区画より下） */
+  renderApproval: (ctx: StudioAiApprovalCtx) => ReactNode;
 }) {
-  const { projectId: pid, role, archived, sitemapApproved, sitemapRevision, sitemapAfter, reqRevision, answersSeq } = props;
+  const { projectId: pid, role, archived, sitemapApproved, sitemapRevision, sitemapAfter, reqRevision, answersSeq, renderApproval } = props;
   const toast = useToast();
   const wanted = role === 'admin' || role === 'developer';
   // 使用量は、作成が終わったとき・月が変わったときに取り直す（AC-29。ポーリングしない）。作成の終わりは下の sec（ページの購読）から bump に入れる
   const [bump, setBump] = useState<{ pid: string; key: string } | null>(null);
   const refreshKey = `${presentMonthKey(Date.now())}|${bump && bump.pid === pid ? bump.key : ''}`;
-  const { status } = useStudioAiStatus(pid, wanted, refreshKey);
+  const { status, loading: statusLoading } = useStudioAiStatus(pid, wanted, refreshKey);
   const on = wanted && status.enabled;
   const targets = useStudioAiTargets(pid, on);
   const [picked, setPicked] = useState<string | null>(null);
@@ -74,6 +93,17 @@ export function LiveStudioAiSection(props: {
     const basis: StudioAiNowBasis = { sitemapApproved, nodeHash: hashes[key] ?? null, reqRevision, answersSeq, styleVersion };
     return studioAiPageState(sec.pages.find((p) => p.pageKey === key) ?? null, nowMs, sec.lockUntil, basis);
   };
+
+  // 依頼した人が見ていた作業状態の目印（承認の区画が依頼に送る・「依頼後に作り直した」の判定に使う）
+  const [workHash, setWorkHash] = useState<string | null | undefined>(undefined);
+  const shaMemo = useRef<{ pid: string; m: Map<string, string> }>({ pid, m: new Map() });
+  if (shaMemo.current.pid !== pid) shaMemo.current = { pid, m: new Map() };
+  useEffect(() => {
+    if (!on || sec.loading) return undefined;
+    let alive = true;
+    void fillMissingCurShas(sec.pages, fetchSlotHtml(pid), shaMemo.current.m).then((pg) => studioAiWorkHash(rows, pg)).then((h) => { if (alive) setWorkHash(h); }, () => { if (alive) setWorkHash(null); });
+    return () => { alive = false; };
+  }, [on, sec.loading, rows, sec.pages]);
 
   const page = sec.pages.find((p) => p.pageKey === selectedKey) ?? null;
   const sel = rows.find((r) => r.pageKey === selectedKey) ?? null;
@@ -133,7 +163,14 @@ export function LiveStudioAiSection(props: {
   const [typed, setTyped] = useState('');
   const closeConfirm = () => { setConfirm(null); setTyped(''); };
 
-  if (!on || sec.error) return null;
+  const usable = on && !sec.error;
+  const approvalCtx: StudioAiApprovalCtx = {
+    aiEnabled: usable && !sec.loading, aiLoading: wanted && (statusLoading || (on && sec.loading)),
+    pageBlocks: usable && !sec.loading ? studioPageBlocks(rows, stateOf, sec.pages) : [],
+    workHash: usable && !sec.loading ? workHash : undefined, rows,
+  };
+  // AI が使えない（off・許可リスト外・取得の失敗）ときも承認の区画は出す。生成の区画だけを出さない
+  if (!usable) return <>{renderApproval(approvalCtx)}</>;
 
   const state = sel ? stateOf(sel.pageKey) : { status: 'none' as const, stale: false, expired: false };
   const anyRunning = rows.some((r) => stateOf(r.pageKey).status === 'running') || sec.pages.some((p) => stateOf(p.pageKey).status === 'running');
@@ -197,6 +234,7 @@ export function LiveStudioAiSection(props: {
           </DialogActions>
         </Dialog>
       )}
+      {renderApproval(approvalCtx)}
     </>
   );
 }

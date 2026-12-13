@@ -578,9 +578,9 @@ function baseReducer(state: DemoState, action: Action): DemoState {
 
     case 'requestApproval': {
       // 前の節目が済んで、まだ依頼していない節目だけ（画面でも出し分けている）。サイトマップは日程を入れてから
-      // 開発者画面だけ（管理者は見るだけ。2026-11-17 レビュー）。デザインは案の材料がそろってから
-      if (!action.devBy || !canRequestApproval(state, action.key) || (action.key === 'sitemap' && !state.schedule) || (action.key === 'design' && !designReady(state))) return state;
-      const actor = devActor(state, action.devBy);
+      // 開発者画面だけ（管理者は見るだけ。2026-11-17 レビュー）。ただしデザインは本番と同じく管理者も依頼できる（12-13 studio-ai-only）。デザインは案の材料がそろってから
+      if ((!action.devBy && action.key !== 'design') || !canRequestApproval(state, action.key) || (action.key === 'sitemap' && !state.schedule) || (action.key === 'design' && !designReady(state))) return state;
+      const actor = action.devBy ? devActor(state, action.devBy) : ACTOR.afro;
       const s = { ...state, approvalRequests: { ...(state.approvalRequests ?? {}), [action.key]: nowIso() } };
       // 承認の履歴にも依頼を残す（2026-11-17 ユーザー指示「承認の履歴に承認を依頼した履歴も追加」）
       const withLog = approval(s, 'afro', `${REQUEST_TITLE[action.key]}の承認を依頼`, 'お客様への承認依頼', actor);

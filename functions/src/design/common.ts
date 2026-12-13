@@ -22,7 +22,7 @@ export interface DesignDeps {
 
 export type DesignReason =
   | 'archived' | 'req-not-approved' | 'sitemap-not-approved' | 'state' | 'job-running' | 'answers-missing'
-  | 'ai-copy-stale' | 'revision-limit' | 'sitemap-version-mismatch';
+  | 'ai-copy-stale' | 'revision-limit' | 'sitemap-version-mismatch' | 'not-customer-visible';
 
 /** 版の上限（DATA §2.1。要約の revision ≦ 50） */
 export const DESIGN_MAX_REVISION = 50;
@@ -136,6 +136,17 @@ export function assertDesignEditor(caller: Caller, email: string, pSnap: Documen
   archivedAs(() => assertCanEdit(caller, p));
   const actor = assertActiveAccount(caller, email, accSnap);
   return { p: p as DesignProject, actor };
+}
+
+/**
+ * 社内の編集者: assertDesignEditor に加え、開発者は accounts.affiliation が 'internal' であること（協力会社・未設定は不可。admin は所属を見ない）。
+ * AI 版の依頼・取り下げ・下書きに戻す・メモだけが使う（P-8）。assertDesignEditor 本体と build・quality・save・designRequest の認可は変えない。
+ * 所属は TX で読んだ accounts から決める（トークンの主張を使わない）。不可は他の拒否と同じ permission-denied（存在や理由を漏らさない）
+ */
+export function assertInHouseDesignEditor(caller: Caller, email: string, pSnap: DocumentSnapshot, accSnap: DocumentSnapshot): { p: DesignProject; actor: Actor } {
+  const r = assertDesignEditor(caller, email, pSnap, accSnap);
+  if (caller.role !== 'admin' && accSnap.data()?.affiliation !== 'internal') throw denied();
+  return r;
 }
 
 /** お客様本人（role client かつ TX で読んだ accounts.projectId == pid）。他案件のお客様・開発者・admin は不可。archived 不可 */

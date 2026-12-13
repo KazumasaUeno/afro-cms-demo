@@ -9,6 +9,8 @@ import { createHash } from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
 import { requirementsForDesign } from '../ai/designPayload';
 import { errorCodeOf, type AiLogger } from '../ai/log';
+import { knownNameMatcher, NAMES_UNAVAILABLE, reportKnownNames } from '../ai/knownNames';
+import type { NameMatcher } from '../ai/shared/nameMask';
 import { sha256Hex } from '../ai/shared/answersHash';
 import { PRESENT_LEASE_MS, isPresentPersona, presentMonthKey, presentUsagePath, resolvePresentPersona, type PresentBrief } from '../ai/shared/presentContract';
 import { resolvePresentVariantPalettes } from '../ai/shared/presentPalette';
@@ -23,7 +25,7 @@ import { LIVE, closeRun as closeRunTx, extendLockInTx, isLive, metaRef, num, obj
 import { studioAiEnabled, type StudioAiFlags } from './flags';
 import type { StudioTaskQueue } from './handlers';
 import { STUDIO_DAY_JPY_ALERT, studioBook, studioDayKey, studioRunPath, studioUsagePath } from './ledger';
-import { fetchStudioPageText, neutralizeLinks, redactForAi, type StudioFetchOnce } from './page';
+import { fetchStudioPageText, maskNamesOnly, neutralizeLinks, redactForAi, type StudioFetchOnce } from './page';
 
 /** present の Stitch の案 index への対応（minimal=明るい地・premium=暗い地・creative=ポップ。present の役割の配色と方向を合わせる） */
 export const STUDIO_STITCH_INDEX: Record<StudioAiVariantId, 0 | 1 | 2> = { minimal: 0, premium: 1, creative: 2 };
@@ -40,7 +42,9 @@ const briefRef = (db: Firestore, pid: string, k: string) => db.doc(`projects/${p
 const TERMINAL = new Set(['ready', 'failed']);
 /** 保存済みの brief を使い回してよい前提の項目（style は brief に影響しないので入れない） */
 // 使い回しの条件は start の受け入れ条件（handlers.ts）と同じ「ページ単位」の項目だけ。サイトマップ全体の版・ハッシュは入れない（別ページの編集で brief だけ作り直さない）
-const BRIEF_BASIS_KEYS = ['nodeHash', 'reqRevision', 'answersSeq'] as const;
+// maskVersion: 既知名マスクを掛ける前に作った brief（名前入りかもしれない）は使い回さず作り直す（SO-SEC-12。マスクの規則を変えたら上げる）
+export const STUDIO_MASK_VERSION = 1;
+const BRIEF_BASIS_KEYS = ['nodeHash', 'reqRevision', 'answersSeq', 'maskVersion'] as const;
 /** 案件の accent も brief の色も無いときの型の色（固定。ページごとに配色が変わらないための最後の砦） */
 export const STUDIO_FALLBACK_SEED = '#3B5BA9';
 /** 承認済みの要件定義書（approvals の proposal）→ 送る文字（designPayload の requirementsForDesign を再利用。個人名のマスクは redactForAi の側） */
@@ -48,6 +52,28 @@ function requirementsText(proposal: unknown): string {
   const r = requirementsForDesign(proposal);
   if (!r) return '';
   return r.version === 3 ? r.items.map((i) => `${i.label || i.id}: ${i.text}`).join('\n') : [`概要: ${r.summary}`, `目的: ${r.goal}`, `対象: ${r.target}`, `内容: ${r.contents}`].join('\n');
+}
+/**
+ * この案件の既知名の matcher（SO-SEC-13）。案件が無い・出所が 1 つでも読めない・例外 → null（呼び出し側は AI を呼ばずに止める。fail-closed）。
+ * 名前はログに出さない（件数だけ）
+ */
+async function namesOf(deps: StudioWorkerDeps, pid: string, project: { exists: boolean; data(): unknown }, approval: unknown, ctx: Record<string, unknown>): Promise<NameMatcher | null> {
+  try {
+    if (!project.exists) { deps.log.warn('studio.names.unavailable', { event: 'studio.names', pid, ...ctx, reason: 'no-project' }); return null; }
+    const known = await knownNameMatcher(deps.db, pid, project.data(), approval);
+    if (reportKnownNames(known, (level, status, extra) => deps.log[level]('studio.names', { event: 'studio.names', pid, ...ctx, status, ...extra }))) return null;
+    return known.matcher;
+  } catch (e) {
+    deps.log.error('studio.names.error', { event: 'studio.names', pid, ...ctx, errorCode: errorCodeOf(e) });
+    return null;
+  }
+}
+
+/** brief の文字列の項目だけにマスクを掛ける（色・列挙は触らない）。Claude の出力でも保存済みでも、外へ出す直前に呼ぶ（保存物を信用しない） */
+function maskBrief(b: PresentBrief, names: NameMatcher): PresentBrief {
+  const t = (x: unknown) => redactForAi(x, Number.POSITIVE_INFINITY, names);
+  const l = (xs: unknown) => (Array.isArray(xs) ? xs.map(t) : []);
+  return { ...b, summary: t(b.summary), goal: t(b.goal), audience: t(b.audience), mustKeep: l(b.mustKeep), impressions: l(b.impressions), sections: l(b.sections), directions: l(b.directions) as PresentBrief['directions'] };
 }
 const callKeyOf = (taskKey: string, call: string) => `${taskKey}:${call}`.replace(/:/g, '_');
 const ledgerOf = (deps: StudioWorkerDeps, pid: string) => createFirestoreLedger(deps.db, { book: studioBook(pid), logger: deps.log });
@@ -119,17 +145,21 @@ async function runBrief(p: StudioAiTaskPayload, deps: StudioWorkerDeps): Promise
   }
   // 失敗した案だけの作り直し（scope=failed）は、保存済みの brief の前提が同じなら使い回す（同じ型・同じ前提。REQ §11.4）。サイトの取得も brief の呼び出しもしない
   const stored = obj(bSnap.data()); const sb = obj(stored.basis);
-  const reuse = run.scope === 'failed' && !!stored.brief && BRIEF_BASIS_KEYS.every((k) => sb[k] === basis[k]);
+  const basisNow: Doc = { ...basis, maskVersion: STUDIO_MASK_VERSION };
+  const reuse = run.scope === 'failed' && !!stored.brief && BRIEF_BASIS_KEYS.every((k) => sb[k] === basisNow[k]);
   // 失敗分だけの作り直しで、保存済みの brief が使えない（前提が違う・無い）なら、新しい brief を作らず（外へ送る前に）閉じる。残す成功案と入力が混ざらないように
   if (run.scope === 'failed' && !reuse) {
     log.warn('studio.task.basis-changed', { event: 'studio.task', pid, runId, reason: 'brief-not-reusable' });
     await closeRun(deps, pid, runId, 'basis-changed'); return;
   }
+  // 既知名（SO-SEC-13）: 読めない出所があれば、外へ送る前（予約の前）に閉じる。使い回しの経路にも同じマスクを掛ける
+  const names = await namesOf(deps, pid, pSnap, aSnap.data(), { runId, stage: 'brief' });
+  if (!names) { await closeRun(deps, pid, runId, NAMES_UNAVAILABLE); return; }
   let brief: PresentBrief; let siteText: string; let siteStatus: string; let kidsOut: string[]; let siteTextAt: number | null;
   if (reuse) {
-    brief = stored.brief as PresentBrief; siteText = typeof stored.siteText === 'string' ? stored.siteText : '';
+    brief = maskBrief(stored.brief as PresentBrief, names); siteText = typeof stored.siteText === 'string' ? redactForAi(stored.siteText, Number.POSITIVE_INFINITY, names) : '';
     siteStatus = typeof stored.siteStatus === 'string' ? stored.siteStatus : siteText ? 'read' : 'none';
-    kidsOut = Array.isArray(stored.kids) ? (stored.kids as unknown[]).filter((k): k is string => typeof k === 'string') : [];
+    kidsOut = Array.isArray(stored.kids) ? (stored.kids as unknown[]).filter((k): k is string => typeof k === 'string').map((k) => redactForAi(k, 60, names)) : [];
     siteTextAt = typeof stored.siteTextAt === 'number' ? stored.siteTextAt : null;
     log.info('studio.brief.reused', { event: 'studio.brief', pid, runId });
   } else {
@@ -139,7 +169,7 @@ async function runBrief(p: StudioAiTaskPayload, deps: StudioWorkerDeps): Promise
     const kids = (after.edges ?? []).filter((e) => e.source === pageKey).map((e) => after.nodes?.find((n) => n.id === e.target)?.data?.label).filter((l): l is string => typeof l === 'string');
     // 今のページの本文: 現在（before）の図に同じ path があるときだけ・同一 origin・本文だけ（T-05）
     const hasBefore = !!before.nodes?.some((n) => n.data?.path === node?.data?.path);
-    const page = hasBefore ? await fetchStudioPageText(pSnap.data()?.siteUrl, node?.data?.path, deps.fetchPage) : { status: 'none' as const, code: 'not-in-before', host: '' };
+    const page = hasBefore ? await fetchStudioPageText(pSnap.data()?.siteUrl, node?.data?.path, deps.fetchPage, names) : { status: 'none' as const, code: 'not-in-before', host: '' };
     log.info('studio.site.fetch', { event: 'studio.site', pid, runId, status: page.status, code: page.status === 'read' ? null : page.code, host: page.host });
     siteText = page.status === 'read' ? page.text : ''; siteStatus = page.status;
     // 送る入力（REQ §7）: ヒアリング・承認済みの要件定義書・当該ページ（名前・種類・理由・パス。URL は付けない）・デザイン要件定義・今のページの本文。全部 redactForAi を通す
@@ -148,8 +178,8 @@ async function runBrief(p: StudioAiTaskPayload, deps: StudioWorkerDeps): Promise
     const nd = obj(node?.data);
     const pageMeta = `名前: ${String(nd.label ?? '')}\n種類: ${String(nd.kind ?? '')}\n理由: ${String(nd.reason ?? '')}\nパス: ${String(nd.path ?? '')}`;
     const outline = {
-      title: redactForAi(nd.label, 200), headings: kids.map((k) => redactForAi(k, 120)).slice(0, 20), nav: [] as string[],
-      body: redactForAi(`【要件】\n${redactForAi(reqText, 3_000)}\n【要件定義書】\n${redactForAi(requirementsText(aSnap.data()?.proposal), 4_000)}\n【このページ】\n${redactForAi(pageMeta, 800)}\n【デザインの要望】\n${redactForAi(designText, 2_500)}\n【今のページ】\n${siteText}`, 12_000),
+      title: redactForAi(nd.label, 200, names), headings: kids.map((k) => redactForAi(k, 120, names)).slice(0, 20), nav: [] as string[],
+      body: redactForAi(`【要件】\n${redactForAi(reqText, 3_000, names)}\n【要件定義書】\n${redactForAi(requirementsText(aSnap.data()?.proposal), 4_000, names)}\n【このページ】\n${redactForAi(pageMeta, 800, names)}\n【デザインの要望】\n${redactForAi(designText, 2_500, names)}\n【今のページ】\n${siteText}`, 12_000, names),
     };
     const taskKey = studioTaskKey(p);
     const res = await reserve(deps, pid, runId, taskKey, 'claude-brief', rt.pricing.claudeWorstJpy('brief'), 0);
@@ -158,7 +188,7 @@ async function runBrief(p: StudioAiTaskPayload, deps: StudioWorkerDeps): Promise
     await closeClaudeReservation(ledgerOf(deps, pid), { runId, callKey: res.callKey }, out, (m) => rt.pricing.claudeActualJpy(m));
     log.info('studio.ai.claude', { event: 'studio.ai', call: 'brief', pid, runId, ok: out.ok, code: out.ok ? null : out.code });
     if (!out.ok) { await closeRun(deps, pid, runId, 'brief-failed'); return; }
-    brief = out.value; kidsOut = kids.slice(0, 20).map((k) => redactForAi(k, 60)); siteTextAt = siteText ? deps.now() : null;
+    brief = out.value; kidsOut = kids.slice(0, 20).map((k) => redactForAi(k, 60, names)); siteTextAt = siteText ? deps.now() : null;
   }
   const now = deps.now();
   const queued = await db.runTransaction(async (tx) => {
@@ -183,7 +213,7 @@ async function runBrief(p: StudioAiTaskPayload, deps: StudioWorkerDeps): Promise
       };
       tx.set(metaRef(db, pid, 'style'), style);
     }
-    tx.set(briefRef(db, pid, pageKey), { runId, basis, brief, siteText: siteText || null, siteStatus, siteTextAt, kids: kidsOut, createdAt: now });
+    tx.set(briefRef(db, pid, pageKey), { runId, basis: basisNow, brief, siteText: siteText || null, siteStatus, siteTextAt, kids: kidsOut, createdAt: now });
     const v = Object.fromEntries((cur.variants as string[]).map((n) => [n, { ...obj(obj(cur.v)[n]), status: 'queued', leaseUntil: now + PRESENT_LEASE_MS.variant }]));
     tx.update(rRef, { state: 'variants', execToken: null, leaseUntil: null, v, styleVersion: num(style.version), siteText: siteStatus });
     extendLockInTx(tx, db, pid, runId, pageKey, lk.data(), now);
@@ -249,6 +279,11 @@ async function generateVariant(p: StudioAiTaskPayload, deps: StudioWorkerDeps, r
   const [bSnap, sSnap] = await Promise.all([briefRef(db, pid, pageKey).get(), metaRef(db, pid, 'style').get()]);
   const brief = bSnap.data()?.brief as PresentBrief | undefined; const sv = obj(obj(sSnap.data()?.variants)[variant]);
   if (!rt || !brief) { await commit(deps, p, token, { ok: false, code: 'unavailable' }); return; }
+  // 外へ送る直前のマスク（SO-SEC-12・13）: 保存済みの brief・本文・見出しは信用せず、ここで既知名を伏せる。出所が読めなければ AI を呼ばない（予約もしない）
+  const [pjSnap, apSnap] = await Promise.all([db.doc(`projects/${pid}`).get(), db.doc(`projects/${pid}/approvals/requirements-r${num(obj(run.basis).reqRevision)}-approve`).get()]);
+  const names = await namesOf(deps, pid, pjSnap, apSnap.data(), { runId, stage: 'variant', variant });
+  if (!names) { await commit(deps, p, token, { ok: false, code: NAMES_UNAVAILABLE }); return; }
+  const sendBrief = maskBrief(brief, names);
   const taskKey = studioTaskKey(p); const ledger = ledgerOf(deps, pid);
   const reserved: string[] = []; let dropped = false;
   const dir = STUDIO_AI_DIRECTIONS[variant];
@@ -258,7 +293,7 @@ async function generateVariant(p: StudioAiTaskPayload, deps: StudioWorkerDeps, r
   let st;
   try {
     st = await rt.stitch.generate({
-      index: STUDIO_STITCH_INDEX[variant], brief, outlineText: String(bSnap.data()?.siteText ?? ''), currentSections: (bSnap.data()?.kids as string[] | undefined) ?? [],
+      index: STUDIO_STITCH_INDEX[variant], brief: sendBrief, outlineText: redactForAi(bSnap.data()?.siteText ?? '', 12_000, names), currentSections: ((bSnap.data()?.kids as string[] | undefined) ?? []).map((k) => redactForAi(k, 60, names)),
       siteStyle: { bg: null, text: null, primary: null, accent: null, fontKind: (sv.font as 'sans' | 'serif' | 'rounded') ?? dir.font },
       ...(seed ? { design: { primaryColor: seed, styleNote: null } } : {}),
       // 案3 の Mood の行は型に固定した性格で決める（AC-35。ページの brief の語で変えない）。無い古い型だけ brief から
@@ -284,7 +319,7 @@ async function generateVariant(p: StudioAiTaskPayload, deps: StudioWorkerDeps, r
   if (!st.ok) { if (!dropped) await commit(deps, p, token, { ok: false, code: st.code }); return; }
   if (st.screen.html === null) { await commit(deps, p, token, { ok: false, code: 'stitch-failed' }); return; }
   let built: string | null = null;
-  try { built = (await buildAfterHtml(st.screen.html, st.screen.tailwindConfig ?? null, null, presentAfterBuildOptions(STUDIO_STITCH_INDEX[variant], brief, true, rt.compileAfterCss, null))).html; } catch { built = null; }
+  try { built = (await buildAfterHtml(st.screen.html, st.screen.tailwindConfig ?? null, null, presentAfterBuildOptions(STUDIO_STITCH_INDEX[variant], sendBrief, true, rt.compileAfterCss, null))).html; } catch { built = null; }
   if (built === null) { await commit(deps, p, token, { ok: false, code: 'build-failed' }); return; }
   const html = neutralizeLinks(built);
   const codes = checkStudioAiHtml(html);
@@ -294,14 +329,14 @@ async function generateVariant(p: StudioAiTaskPayload, deps: StudioWorkerDeps, r
   let check: Check = { status: 'failed', codes: [], value: null };
   const cr = await reserve(deps, pid, runId, taskKey, 'claude-check', rt.pricing.claudeWorstJpy('check'), 0);
   if (cr.ok) {
-    const known = [String(bSnap.data()?.siteText ?? ''), brief.summary, ...brief.mustKeep, ...brief.sections].join('\n');
-    const c = await rt.claude.check({ brief, visibleText: st.screen.visibleText.slice(0, 4_000), knownText: known }).catch(() => ({ ok: false as const, code: 'check-failed' as const, sent: true, httpStatus: null, durationMs: 0 }));
+    const known = redactForAi([String(bSnap.data()?.siteText ?? ''), sendBrief.summary, ...sendBrief.mustKeep, ...sendBrief.sections].join('\n'), Number.POSITIVE_INFINITY, names);
+    const c = await rt.claude.check({ brief: sendBrief, visibleText: maskNamesOnly(st.screen.visibleText, names).slice(0, 4_000), knownText: known }).catch(() => ({ ok: false as const, code: 'check-failed' as const, sent: true, httpStatus: null, durationMs: 0 }));
     await closeClaudeReservation(ledger, { runId, callKey: cr.callKey }, c, (m) => rt.pricing.claudeActualJpy(m));
     if (c.ok) {
       // 会社名・サイト名は AI へ送らない（THREAT S-16 / C-07b）。代わりに、AI が「入力に無い」と指摘した項目のうち会社名を含むものだけをここで外す（既知の語。誤指摘）
-      const pj = obj((await db.doc(`projects/${pid}`).get().catch(() => null))?.data());
-      const names = knownNameTerms(pj.clientName, pj.siteName);
-      const facts = c.value.unknownFacts.filter((f) => { const t = normName(f); return !names.some((n) => t.includes(n)); });
+      const pj = obj(pjSnap.data());
+      const nameTerms = knownNameTerms(pj.clientName, pj.siteName);
+      const facts = c.value.unknownFacts.filter((f) => { const t = normName(f); return !nameTerms.some((n) => t.includes(n)); });
       if (facts.length !== c.value.unknownFacts.length) log.info('studio.check.known-name', { event: 'studio.check', pid, runId, variant, dropped: c.value.unknownFacts.length - facts.length });
       const value = { ...c.value, unknownFacts: facts };
       check = { status: 'ok', codes: [...(value.reflects === 'partial' ? ['partial'] : []), ...(facts.length ? ['unknown-facts'] : [])], value };
@@ -332,7 +367,7 @@ async function commit(deps: StudioWorkerDeps, p: StudioAiTaskPayload, token: str
         variant, slot, gen: num(run.gen), runId, html: out.html, bytes: Buffer.byteLength(out.html, 'utf8'), htmlSha256: createHash('sha256').update(out.html).digest('hex'),
         checkStatus: out.check.status, checkCodes: out.check.codes, check: out.check.value, basis: run.basis, styleVersion: run.styleVersion ?? null, createdAt: now, createdBy: run.by,
       });
-      pageVariant = { cur: slot, prev: pv.cur ?? null, curGen: num(run.gen), prevGen: pv.curGen ?? null, last: 'ready', errorCode: null, checkStatus: out.check.status, leaseUntil: null };
+      pageVariant = { cur: slot, prev: pv.cur ?? null, curGen: num(run.gen), curSha: createHash('sha256').update(out.html).digest('hex'), prevGen: pv.curGen ?? null, last: 'ready', errorCode: null, checkStatus: out.check.status, leaseUntil: null };
     }
     const vNow = { ...obj(run.v), [variant]: { ...mine, status: out.ok ? 'ready' : 'failed', errorCode: out.ok ? null : out.code, execToken: null, leaseUntil: null } } as Record<string, Doc>;
     const states = (run.variants as string[]).map((n) => String(vNow[n]?.status));

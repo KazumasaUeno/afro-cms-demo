@@ -354,6 +354,8 @@ const PRECONDITION_TEXT: Record<string, string> = {
   'answers-missing': 'デザイン要件定義の必須の質問に回答してください',
   'revision-limit': 'この案件のデザイン案は版の上限に達しました。管理者に相談してください',
   'copy-exists': 'AI の文言はもうあります。作り直すときは「AI で作り直す」を使ってください',
+  'build-started': '制作が始まっているため、デザインは変更できません',
+  'not-customer-visible': 'この版はお客様へ出していません（社内で確認中）。お客様の承認はできません',
   'confirm-replace-required': 'いまの AI の文言を置き換えてよいかを確かめてから、もう一度作り直してください',
 };
 

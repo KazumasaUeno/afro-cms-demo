@@ -255,12 +255,11 @@ test('状態: variants の lease が全部切れ → failed・ページは前の
 });
 
 // ---------- TEST-01 ----------
-test('TEST-01 worker: 管理者の無効化・役割の変更・フラグ off・許可リスト外 → 外部 0 回・何も書かない・run は failed・lock 解放', async () => {
+test('TEST-01 worker: 管理者の無効化・役割の変更・フラグ off → 外部 0 回・何も書かない・run は failed・lock 解放', async () => {
   const cases = [
     ['admin 無効', async () => { await db.doc('accounts/adm').update({ status: 'disabled' }); }],
     ['admin が developer に', async () => { await db.doc('accounts/adm').update({ role: 'developer' }); }],
     ['フラグ off', async () => { w.flags = { mode: 'off', allowlist: ['p1'] }; }],
-    ['許可リスト外', async () => { w.flags = { mode: 'internal', allowlist: ['p2'] }; }],
     ['archived', async () => { await db.doc('projects/p1').update({ archived: true }); }],
   ];
   for (const [name, mutate] of cases) {
@@ -570,8 +569,8 @@ test('TEST-11 Secret は worker（studioAiTask）だけ: callable 6 本は Secre
   const w1 = fns.studioAiTask.__endpoint;
   assert.ok(w1.taskQueueTrigger); assert.equal(w1.serviceAccountEmail, AI_WORKER_SERVICE_ACCOUNT); assert.equal(w1.taskQueueTrigger.retryConfig.maxAttempts, 1);
   assert.ok(w1.taskQueueTrigger.invoker === undefined || (Array.isArray(w1.taskQueueTrigger.invoker) && !w1.taskQueueTrigger.invoker.includes('public')));
-  // 結び付けは STUDIO_AI_MODE=internal の読み込みのときだけ（off では鍵が無くてもデプロイできる）
-  assert.deepEqual(studioWorkerSecretNames({}), []); assert.deepEqual(studioWorkerSecretNames({ STUDIO_AI_MODE: 'on' }), []); assert.deepEqual(studioWorkerSecretNames({ STUDIO_AI_MODE: 'off' }), []);
+  // 結び付けは STUDIO_AI_MODE が internal・on の読み込みのときだけ（SO-D0）（off では鍵が無くてもデプロイできる）
+  assert.deepEqual(studioWorkerSecretNames({}), []); assert.deepEqual(studioWorkerSecretNames({ STUDIO_AI_MODE: 'on' }), ['ANTHROPIC_API_KEY', 'STITCH_API_KEY']); assert.deepEqual(studioWorkerSecretNames({ STUDIO_AI_MODE: 'off' }), []);
   assert.deepEqual(studioWorkerSecretNames({ STUDIO_AI_MODE: 'internal' }), ['ANTHROPIC_API_KEY', 'STITCH_API_KEY']);
   const dir = fileURLToPath(new URL('../../functions/', import.meta.url));
   const code = "const {makeStudioAiFunctions}=require('./lib/studioAi/index.js');const f=makeStudioAiFunctions({region:'asia-northeast1',enforceAppCheck:false,cors:false});"

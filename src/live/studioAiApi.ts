@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { collection, doc, onSnapshot } from 'firebase/firestore';
+import { collection, doc, getDoc, onSnapshot } from 'firebase/firestore';
 import { connectFunctionsEmulator, getFunctions, httpsCallable, type Functions } from 'firebase/functions';
 import { app, db, EMULATOR } from './firebase';
 import { FUNCTIONS_REGION } from './functionsRegion';
@@ -128,3 +128,10 @@ export function useNow(deadlines: readonly (number | null)[]): number {
   }, [key, tick, now]);
   return now;
 }
+
+/** 案のスロット文書（studioAiVariants/{variant}-{slot}）の HTML を 1 回読む（curSha が無い古いページの sha256 を作るため。購読は張らない） */
+export const fetchSlotHtml = (projectId: string) => async (pageKey: string, slotDocId: string): Promise<string | null> => {
+  const s = await getDoc(doc(db, 'projects', projectId, 'studioAiPages', pageKey, 'studioAiVariants', slotDocId));
+  const h = s.exists() ? s.data().html : null;
+  return typeof h === 'string' ? h : null;
+};

@@ -9,13 +9,14 @@ import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
 import { createRulesEnv } from './guard.mjs';
+import { readFileSync } from 'node:fs';
 import { collection, deleteDoc, getDoc, getDocs } from 'firebase/firestore';
 import {
   ANSWERS, PROPOSAL, T0, USERS, approvalDoc, approveBatch, createProjectBatch, dbAs, doc, proxyApproveBatch, seed, serverTimestamp, setDoc, stamp, submitBatch, updateDoc, withdrawBatch, writeBatch,
   scheduleSeed, schedApproveBatch, schedInitBatch, schedProxyBatch, schedReopenBatch, schedSaveBatch, schedSubmitBatch, schedWithdrawBatch,
   siteApproveBatch, siteProxyBatch, siteReopenBatch, siteWithdrawBatch, sitemapSeed,
   designInternalDoc, designLogDoc, designReqDoc, designSeed, designSummary, designVersionDoc, dsgnApproveBatch, dsgnHash, dsgnProxyBatch, dsgnReopenBatch, dsgnWithdrawBatch,
-  DSGN_ANSWERS, DSGN_SUMMARY_FORGED, deleteField, dsgnLogFor,
+  DSGN_ANSWERS, DSGN_SUMMARY_FORGED, deleteField, dsgnLogFor, aiSha, aiVersionSeed,
 } from './fixtures.mjs';
 
 let env;
@@ -551,5 +552,110 @@ describe('design memo rules (design/memo)', () => {
     }
     await designSeed(env, { state: 'none' });
     for (const uid of [...ALL, 'admin2']) await assertFails(setDoc(doc(dbAs(env, uid), MEMO), memoDoc()));
+  });
+});
+
+// ================= AI 版の HTML（IMPL_PLAN_STUDIO_AI_ONLY U3・DATA_STUDIO_AI_ONLY §8・SO-TEST-04） =================
+
+describe('AI 版 designVersions/{vid}/aiHtml/{h}（SO-TEST-04）', () => {
+  const H1 = aiSha('a1'); const H2 = aiSha('b2'); const ORPHAN = aiSha('c3');
+  const HTML = (n, h) => `${P}/designVersions/r${n}/aiHtml/${h}`;
+  const canGet = (uid, path) => getDoc(doc(dbAs(env, uid), path));
+  const canList = (uid, path) => getDocs(collection(dbAs(env, uid), path));
+  const STAFF = ['admin1', 'admin2', 'devA', 'devB'];            // admin・担当（devB は協力会社の担当＝AI 版を見るのは可）
+  const OUT = ['devC', 'devP2', 'devNoAff', 'devOff', 'adminOff', 'client2', 'clientOff'];
+  const seedAi = async (state, o = {}) => { await designSeed(env, { state, rev: o.rev }); await aiVersionSeed(env, { n: o.rev ?? 1, ...o.ai }); };
+
+  test('お客様: 今の版（依頼中・承認済み）の目録に載った HTML は読める／載っていない HTML（孤児）は読めない', async () => {
+    for (const state of ['requested', 'approved']) {
+      await seedAi(state);
+      await assertSucceeds(canGet('client1', HTML(1, H1)));
+      await assertSucceeds(canGet('client1', HTML(1, H2)));
+      await assertFails(canGet('client1', HTML(1, ORPHAN)), `${state} orphan`);
+      await assertFails(canGet('client1', HTML(1, aiSha('d4'))), `${state} nonexistent`);
+    }
+  });
+
+  test('お客様: draft（取り下げ後）は今の版も読めない。前回承認した版は読める。承認していない過去版は読めない', async () => {
+    await seedAi('draft', { rev: 1 });
+    await assertFails(canGet('client1', HTML(1, H1)));
+    // r1 承認済み → r2 を依頼 → 取り下げ（draft）: 前回承認の r1 は読める・r2 は読めない
+    await designSeed(env, { state: 'draft', rev: 2 });
+    await raw((db) => updateDoc(doc(db, P), { design: { ...designSummary({ state: 'draft', rev: 2 }), approvedRevision: 1, approvedAt: T0, approvedBy: 'client1', approvalId: 'design-r1-approve', selected: 'minimal' } }));
+    await aiVersionSeed(env, { n: 1 });
+    await aiVersionSeed(env, { n: 2, hashes: [aiSha('e5')], extra: [] });
+    await assertSucceeds(canGet('client1', HTML(1, H1)));
+    await assertFails(canGet('client1', HTML(2, aiSha('e5'))));
+    // r1 の HTML は r2 の URL からは読めない（版ごとの目録に照合される）
+    await raw((db) => setDoc(doc(db, HTML(2, H1)), { schemaVersion: 1, html: 'x', bytes: 1, htmlSha256: H1, createdAt: T0 }));
+    await assertFails(canGet('client1', HTML(2, H1)));
+  });
+
+  test('SO-INT: customerVisible が true でない版（false・キー無し）の HTML はお客様は読めない（依頼中・承認済みでも）。admin・担当は読める', async () => {
+    for (const state of ['requested', 'approved']) {
+      for (const customerVisible of [false, 'absent']) {
+        await seedAi(state, { ai: { customerVisible } });
+        await assertFails(canGet('client1', HTML(1, H1)), `${state} ${customerVisible}`);
+        for (const uid of STAFF) await assertSucceeds(canGet(uid, HTML(1, H1)), `${uid} ${state} ${customerVisible}`);
+      }
+      await seedAi(state, { ai: { customerVisible: true } });
+      await assertSucceeds(canGet('client1', HTML(1, H1)), `${state} true`);
+    }
+    await seedAi('requested', { ai: { customerVisible: 'true' } });
+    await assertFails(canGet('client1', HTML(1, H1)), '文字列 true は不可');
+  });
+
+  test('お客様: 他案件のお客様・無効なお客様・担当外は読めない／list はお客様不可', async () => {
+    await seedAi('requested');
+    for (const uid of OUT) await assertFails(canGet(uid, HTML(1, H1)), uid);
+    await assertFails(getDoc(doc(env.unauthenticatedContext().firestore(), HTML(1, H1))));
+    await assertFails(canList('client1', `${P}/designVersions/r1/aiHtml`));
+  });
+
+  test('旧版（htmlHashes 無し・source 無し）の版ではお客様は aiHtml を読めない（拒否側に倒れる）。admin・担当は読める', async () => {
+    await seedAi('requested', { ai: { listed: false } });
+    await assertFails(canGet('client1', HTML(1, H1)));
+    for (const uid of STAFF) await assertSucceeds(canGet(uid, HTML(1, H1)), uid);
+    // design 要約の無い案件も拒否（式のエラー）
+    await designSeed(env, { state: 'none' });
+    await aiVersionSeed(env, { n: 1 });
+    await assertFails(canGet('client1', HTML(1, H1)));
+  });
+
+  test('admin・担当（協力会社を含む）は get・list 可（孤児も）／担当外・無効・他案件は不可', async () => {
+    await seedAi('approved');
+    for (const uid of STAFF) {
+      await assertSucceeds(canGet(uid, HTML(1, H1)), uid);
+      await assertSucceeds(canGet(uid, HTML(1, ORPHAN)), `${uid} orphan`);
+      await assertSucceeds(canList(uid, `${P}/designVersions/r1/aiHtml`), `${uid} list`);
+    }
+    for (const uid of OUT) await assertFails(canList(uid, `${P}/designVersions/r1/aiHtml`), `${uid} list`);
+  });
+
+  test('SO-TEST-01(d): 全員（admin・担当・お客様・無効・未ログイン）の create・update・delete を拒否', async () => {
+    await seedAi('requested');
+    const dbs = [...STAFF, 'client1', ...OUT].map((u) => dbAs(env, u)).concat(env.unauthenticatedContext().firestore());
+    for (const db of dbs) {
+      await assertFails(setDoc(doc(db, HTML(1, aiSha('f6'))), { schemaVersion: 1, html: 'x', bytes: 1, htmlSha256: aiSha('f6'), createdAt: T0 }));
+      await assertFails(setDoc(doc(db, HTML(1, H1)), { schemaVersion: 1, html: 'y', bytes: 1, htmlSha256: H1, createdAt: T0 }));
+      await assertFails(updateDoc(doc(db, HTML(1, H1)), { html: '<script>1</script>' }));
+      await assertFails(deleteDoc(doc(db, HTML(1, H1))));
+    }
+  });
+
+  test('目録（版本体）の match は変わっていない: お客様は目録の get 可・一覧不可、書き込み全拒否', async () => {
+    await seedAi('requested');
+    await assertSucceeds(canGet('client1', VER(1)));
+    await assertFails(canList('client1', `${P}/designVersions`));
+    for (const uid of [...STAFF, 'client1']) await assertFails(updateDoc(doc(dbAs(env, uid), VER(1)), { htmlHashes: [ORPHAN] }), uid);
+  });
+
+  test('studioAi* の match にお客様（clientOf）の分岐が無い（SO-SEC-09。Rules の文面を固定）', () => {
+    const rules = readFileSync(new URL('../../firestore.rules', import.meta.url), 'utf8');
+    const start = rules.indexOf('match /studioAi/{doc}');
+    const end = rules.indexOf('// ---------- approvals');
+    assert.ok(start > 0 && end > start, 'studioAi の範囲が見つかる');
+    const block = rules.slice(start, end).split('\n').filter((l) => !l.trim().startsWith('//')).join('\n');
+    assert.ok(!/clientOf|isClient|dsgnVerVisible/.test(block), 'studioAi* にお客様の分岐が無い');
   });
 });

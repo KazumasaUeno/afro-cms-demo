@@ -24,8 +24,8 @@ import {
   handleDeletePage, handleGetStatus, handlePurgeProject, handleResetStyle, handleSaveTargets, handleStartRun, type StudioDeps, type StudioTaskQueue,
 } from './handlers';
 
-/** Secret は worker だけ（M3・C-11a）。STUDIO_AI_MODE=internal の読み込みのときだけ結ぶ（off では STITCH_API_KEY が無くてもデプロイできる） */
-export const studioWorkerSecretNames = (env: NodeJS.ProcessEnv): string[] => (parseStudioMode(env.STUDIO_AI_MODE) === 'internal' ? ['ANTHROPIC_API_KEY', 'STITCH_API_KEY'] : []);
+/** Secret は worker だけ（M3・C-11a）。STUDIO_AI_MODE が internal・on の読み込みのときだけ結ぶ（off では STITCH_API_KEY が無くてもデプロイできる） */
+export const studioWorkerSecretNames = (env: NodeJS.ProcessEnv): string[] => (parseStudioMode(env.STUDIO_AI_MODE) !== 'off' ? ['ANTHROPIC_API_KEY', 'STITCH_API_KEY'] : []);
 const SECRETS = studioWorkerSecretNames(process.env).map((n) => defineSecret(n));
 const secretValue = (n: string): string => SECRETS.find((s) => s.name === n)?.value() ?? '';
 

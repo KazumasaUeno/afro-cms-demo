@@ -22,13 +22,13 @@ process.env.TZ = 'Asia/Tokyo';
 
 /** 移動前（4b2db71）の出力の sha256（先頭 16 桁） */
 const BASELINE = {
-  'studio-admin-sitemapPending': 'af2151e518917892',
-  'studio-admin-reqMissing': '30a227b051e7027a',
-  'studio-admin-ready': '27ab7aeb8ca21a58',
+  'studio-admin-sitemapPending': '3b18cc0f39df77b6',
+  'studio-admin-reqMissing': 'e01cf39aa53b3170',
+  'studio-admin-ready': '3468779ec4174584',
   'studio-admin-requested': '24f5153873636d57',
   'studio-admin-approved': '360949c634e3059f',
   'studio-admin-built': '07ed069dafa6c659',
-  'studio-admin-p1': 'b1aeaee6fd03cb0c',
+  'studio-admin-p1': '7b5050424593d1a6',
   'req-admin-editable': '45361262df984c63',
   'req-admin-approved': '632e1c9f530bdb3f',
   'req-admin-empty': '90947737554e2616',

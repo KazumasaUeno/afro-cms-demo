@@ -8,6 +8,7 @@ import { STUDIO_CAPS } from '@/shared/ai/studioAiContract';
 import { isStudioAiPageKey, studioTargetOn, studioDefaultOn } from '@/shared/ai/studioAiPage';
 import { frameAttrs, FRAME_SANDBOX, FRAME_CSP } from '@/features/present/live/presentLiveModel';
 import { studioDesignWorkHash } from '@/shared/ai/studioDesignVersion';
+import { sha256Hex } from '@/shared/ai/answersHash';
 
 /* ---------- 保存された文書（読み取り。DATA §2。知らない項目・欠けた項目は既定で扱う） ---------- */
 
@@ -27,6 +28,8 @@ export interface StudioAiVariantMeta {
   cur: 'a' | 'b' | null;
   /** cur の世代（依頼した人が見ていた作業状態の目印 workHash に使う。DATA_STUDIO_AI_ONLY §4.3） */
   curGen: number | null;
+  /** cur の HTML の sha256（workHash の入力。ページを削除して作り直しても同じ slot・世代が別の HTML を指さないように） */
+  curSha: string | null;
   /** Claude チェックの結果（ok＝できた／failed＝できなかった／null＝無い）。依頼の前提（未完了・失敗のページは依頼できない） */
   checkStatus: 'ok' | 'failed' | null;
   prev: 'a' | 'b' | null;
@@ -98,7 +101,7 @@ export function parseStudioAiPage(id: string, d: unknown): StudioAiPageDoc | nul
     const v = obj(vs[vid]);
     if (!v) continue;
     variants[vid] = {
-      cur: slotOrNull(v.cur), curGen: intOrNull(v.curGen), checkStatus: v.checkStatus === 'ok' ? 'ok' : v.checkStatus === 'failed' ? 'failed' : null, prev: slotOrNull(v.prev),
+      cur: slotOrNull(v.cur), curGen: intOrNull(v.curGen), curSha: typeof v.curSha === 'string' && /^[0-9a-f]{64}$/.test(v.curSha) ? v.curSha : null, checkStatus: v.checkStatus === 'ok' ? 'ok' : v.checkStatus === 'failed' ? 'failed' : null, prev: slotOrNull(v.prev),
       last: (LASTS as readonly unknown[]).includes(v.last) ? (v.last as StudioAiVariantLast) : 'failed',
       errorCode: typeof v.errorCode === 'string' ? v.errorCode : null,
       leaseUntil: msOrNull(v.leaseUntil),
@@ -409,6 +412,8 @@ const CALL_ERROR_TEXT: [string, string][] = [
   ['conflict', '別の人が先に変更しました。画面を開き直してください'],
   ['nothing-to-retry', 'やり直す案はありません。すべて作成済みです'],
   ['cap-stitch-month', '今月の作成の上限に達しました。来月またはお問い合わせください'],
+  ['design-locked', '承認を依頼中または承認済みのため、AI 案を作り直せません。作り直すには依頼を取り下げるか、下書きに戻してください。'],
+  ['build-started', '制作が始まっているため、デザインは変更できません'],
   ['failed-precondition', 'いまの状態では操作できません。画面を開き直してください'],
 ];
 export function studioAiCallError(e: unknown): string {
@@ -580,7 +585,7 @@ const SUBMIT_REASON_TEXT: Record<string, string> = {
   'checks-unacknowledged': 'Claude チェックの指摘の確認が必要です',
   conflict: '内容が変わりました。画面を読み込み直して、もう一度お試しください',
   'revision-limit': 'この案件の依頼の回数の上限に達しました。管理者にご相談ください',
-  'design-locked': '制作が始まっているため、デザインは変更できません',
+  'design-locked': '承認を依頼中または承認済みのため、AI 案を作り直せません。作り直すには依頼を取り下げるか、下書きに戻してください。',
   'build-started': '制作が始まっているため、デザインは変更できません',
   'legacy-flow': '旧方式の依頼口は使えません。AI 版で依頼してください',
 };
@@ -626,10 +631,10 @@ export function studioPageBlocks(rows: readonly StudioAiPageRow[], stateOf: (key
  * 上の条件に当たったら、それ以降（ページごとの理由）は出さない（原因が別のところにあるため）
  */
 export function studioRequestBlocks(i: {
-  role: string; archived: boolean; reqApproved: boolean; sitemapApproved: boolean; missingA: number;
+  role: string; affiliation?: string | null; archived: boolean; reqApproved: boolean; sitemapApproved: boolean; missingA: number;
   aiEnabled: boolean; aiLoading: boolean; pageBlocks: readonly string[];
 }): string[] {
-  if (i.role !== 'admin' && i.role !== 'developer') return ['依頼できるのは、アフロの管理者と担当者だけです'];
+  if (i.role !== 'admin' && !(i.role === 'developer' && i.affiliation === 'internal')) return ['依頼できるのは、アフロの管理者と社内の担当者だけです'];
   if (i.archived) return ['アーカイブ中の案件は、見るだけです'];
   if (!i.reqApproved) return [STUDIO_SUBMIT_TEXT.reqFirst];
   if (!i.sitemapApproved) return [STUDIO_SUBMIT_TEXT.sitemapFirst];
@@ -645,19 +650,43 @@ const STUDIO_SUBMIT_TEXT = { reqFirst: '要件定義書のお客様承認の後�
 export async function studioAiWorkHash(rows: readonly StudioAiPageRow[], pages: readonly StudioAiPageDoc[]): Promise<string | null> {
   const on = rows.filter((r) => r.target === 'on');
   if (on.length === 0) return null;
-  const work: { pageKey: string; cur: Record<string, readonly [string, number]> }[] = [];
+  const work: { pageKey: string; cur: Record<string, readonly [string, number, string]> }[] = [];
   for (const r of on) {
     const p = pages.find((x) => x.pageKey === r.pageKey);
     if (!p) return null;
-    const cur: Record<string, readonly [string, number]> = {};
+    const cur: Record<string, readonly [string, number, string]> = {};
     for (const id of STUDIO_AI_VARIANT_IDS) {
       const m = p.variants[id];
-      if (!m || m.cur === null || m.curGen === null) return null;
-      cur[id] = [m.cur, m.curGen];
+      if (!m || m.cur === null || m.curGen === null || m.curSha === null) return null;
+      cur[id] = [m.cur, m.curGen, m.curSha];
     }
     work.push({ pageKey: r.pageKey, cur });
   }
   return studioDesignWorkHash(work);
+}
+
+/**
+ * curSha が無い古いページ（保存形の変更前に作った案）の sha256 を、保存された案の HTML そのもの（サーバーがスロット文書から読むのと同じ文字列）から補う。
+ * 読めない・形が違う案は curSha のまま null＝依頼できない。HTML が改ざん・差し替えられていれば、サーバーの htmlSha256 と食い違い conflict になる
+ */
+export async function fillMissingCurShas(pages: readonly StudioAiPageDoc[], fetchHtml: (pageKey: string, slotDocId: string) => Promise<string | null>, memo?: Map<string, string>): Promise<StudioAiPageDoc[]> {
+  return Promise.all(pages.map(async (p) => {
+    const variants: StudioAiPageDoc['variants'] = { ...p.variants };
+    for (const id of STUDIO_AI_VARIANT_IDS) {
+      const m = variants[id];
+      if (!m || m.curSha !== null || m.cur === null) continue;
+      const key = `${p.pageKey}|${id}|${m.cur}|${m.curGen}`;
+      let sha = memo?.get(key);
+      if (sha === undefined) {
+        const html = await fetchHtml(p.pageKey, `${id}-${m.cur}`).catch(() => null);
+        if (typeof html !== 'string') continue; // 失敗は null のまま（記憶しない＝次の更新で再試行。依頼は出せない）
+        sha = await sha256Hex(html);
+        memo?.set(key, sha);
+      }
+      variants[id] = { ...m, curSha: sha };
+    }
+    return { ...p, variants };
+  }));
 }
 
 /** 「依頼後に作り直したページがあります」を出すか。今の作業状態が分からない（undefined）ときは出さない（分からないのに断定しない） */

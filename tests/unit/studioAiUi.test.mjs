@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import {
   STUDIO_AI_FRAME_CSP, STUDIO_AI_FRAME_SANDBOX, STUDIO_AI_STATUS_LABEL, STUDIO_AI_TEXT,
   parseStudioAiLock, parseStudioAiPage, parseStudioAiStyle, parseStudioAiTargets, parseStudioAiVariant, studioAiCheckNote, studioAiTerminalKey, STUDIO_AI_CHECK_CODE_LABEL, STUDIO_AI_CHECK_TEXT,
-  saveTargetsInput, startRunInput, studioAiCallError, studioAiErrorText, studioAiFrameAttrs, studioAiHtmlRenderable, studioAiNodeOrder,
+  saveTargetsInput, startRunInput, studioAiCallError, studioSubmitErrorText, studioAiErrorText, studioAiFrameAttrs, studioAiHtmlRenderable, studioAiNodeOrder,
   studioAiPageRows, studioAiPageState, studioAiRunButtons, studioAiRunExpired, studioAiStale, studioAiTargetAccess, studioAiTargetChange,
 } from '../../src/features/studioAi/studioAiUi.ts';
 import { PRESENT_AFTER_CSP } from '../../src/shared/ai/presentContract.ts';
@@ -282,7 +282,9 @@ test('demo: 印・AI 区画を渡さない（pageAiToggle は live のサイト�
   assert.match(demoStudio, /StudioApprovalArea/);
   assert.ok(!/@\/live\/|firebase|httpsCallable|studioAiApi/.test(demoStudio));
   assert.match(read('src/live/pages/LiveSitemapPage.tsx'), /pageAiToggle,/);
+  // 仕様変更（AC-SO-01）: スタジオは旧スタジオ（DesignStudioView）を持たない。AI 区画と承認の区画（renderApproval）を LiveStudioAiSection が出す
   assert.match(read('src/live/pages/LiveDesignStudioPage.tsx'), /<LiveStudioAiSection/);
+  assert.match(read('src/live/pages/LiveDesignStudioPage.tsx'), /renderApproval=\{renderApproval\}/);
   // SitemapView 側は slot が無ければ何も描かない（optional chaining）
   assert.match(read('src/features/sitemap/SitemapView.tsx'), /pageAiToggle\?: \(/);
 });
@@ -399,4 +401,12 @@ test('useStudioAiStatus: refreshKey（月＋作成の終わり）で取り直す
   const sec = readFileSync(new URL('../../src/live/LiveStudioAiSection.tsx', import.meta.url), 'utf8');
   assert.match(sec, /presentMonthKey\(Date\.now\(\)\)/);
   assert.match(sec, /useStudioAiStatus\(pid, wanted, refreshKey\)/);
+});
+
+test('U7/U8: 失敗コード ai-names-unavailable は専用の文言（汎用に落とさない・コードは出さない）。design-locked の理由も文言がある', () => {
+  const t = studioAiErrorText('ai-names-unavailable');
+  assert.notEqual(t, studioAiErrorText('anything-else'));
+  assert.match(t, /登録|名前|確認/);
+  assert.doesNotMatch(t, /ai-names-unavailable/);
+  assert.match(studioSubmitErrorText({ code: 'functions/failed-precondition', details: { reason: 'design-locked' } }), /承認を依頼中または承認済み/);
 });

@@ -69,6 +69,10 @@ export interface DesignLiveFlags {
   missingA: number;
   /** design/internal に AI の文言がある（作り直しになる） */
   hasAiCopy: boolean;
+  /** 所属（developer は 'internal' だけが操作できる。サーバーの assertInHouseDesignEditor と同じ。未指定・partner・不明は不可＝fail-closed） */
+  affiliation?: string | null;
+  /** 制作が依頼・承認済み（サーバーが下書きに戻すのを拒否する。ボタンを出さない） */
+  buildStarted?: boolean;
 }
 
 export interface DesignLiveButtons {
@@ -84,10 +88,12 @@ export interface DesignLiveButtons {
 }
 
 const isAfro = (r: DesignViewerRole) => r === 'admin' || r === 'developer';
+/** 依頼・取り下げ・下書きに戻すを操作できる人（admin、または社内所属の developer） */
+export const isInHouseDesignEditor = (role: DesignViewerRole, affiliation?: string | null) => role === 'admin' || (role === 'developer' && affiliation === 'internal');
 const isDraft = (s: DesignStatus | null) => s === null || s === 'draft';
 
 export function designLiveButtons(f: DesignLiveFlags): DesignLiveButtons {
-  const act = isAfro(f.role) && !f.archived && f.reqApproved;
+  const act = isInHouseDesignEditor(f.role, f.affiliation) && !f.archived && f.reqApproved;
   const ready = act && isDraft(f.status) && f.sitemapApproved && f.missingA === 0 && !f.aiRunning;
   const ai = ready && aiCanGenerate(f.aiMode, f.role, true);
   return {
@@ -96,7 +102,7 @@ export function designLiveButtons(f: DesignLiveFlags): DesignLiveButtons {
     request: act && isDraft(f.status) && f.sitemapApproved && !f.aiRunning,
     withdraw: act && f.status === 'requested',
     proxy: f.role === 'admin' && !f.archived && f.reqApproved && f.status === 'requested' && f.hasVersion && f.sitemapApproved,
-    reopen: act && f.status === 'approved',
+    reopen: act && f.status === 'approved' && f.buildStarted !== true,
   };
 }
 
@@ -202,7 +208,8 @@ export function designVersionFrames(projectId: string, version: DesignVersion): 
   let first: DesignContext | null = null;
   for (const id of version.offered) {
     const v = version.variants[id];
-    if (!v) continue;
+    // 版の形でない物（戻した後に AI 版の目録が渡ってきた等）は描かない・throw しない（IMPL_PLAN_STUDIO_AI_ONLY R3 の戻しの互換）
+    if (!v || !v.meta || !v.ctx || !Array.isArray(v.meta.palette)) continue;
     const ctx: DesignContext = { projectId, ...v.ctx };
     first ??= ctx;
     variants.push({ id, ...v.meta, palette: [...v.meta.palette], score: scoreOf(id) });

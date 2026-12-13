@@ -718,13 +718,12 @@ export const STUDIO_SWEEP_FN = 'sweepStudioAiRuns';
 export const STUDIO_RETENTION_FILE = join(root, 'docs', 'design', 'DATA_RETENTION_DRAFT.md');
 export const STUDIO_PURGE_MARKER = /^STUDIO-AI-PURGE:/m;
 
-/** STUDIO_AI_MODE の値。未設定・空は off。off / internal 以外は throw（綴り違いを黙って off にしない）。on は段階 1 では拒否（お客様への公開は段階 2） */
+/** STUDIO_AI_MODE の値。未設定・空は off。off / internal / on 以外は throw（綴り違いを黙って off にしない）。on はお客様へ出す（IMPL_PLAN_STUDIO_AI_ONLY U7。関門は checkDesignStudioGuard） */
 export function parseStudioModeStrict(raw) {
   const v = String(raw ?? '').trim().toLowerCase();
   if (v === '' || v === 'off') return 'off';
-  if (v === 'internal') return v;
-  if (v === 'on') throw new Error('STUDIO_AI_MODE=on は段階 1 では出せません（お客様への公開は段階 2。別の判断と関門が要る）。off か internal にする');
-  throw new Error(`STUDIO_AI_MODE=${raw} は不正です（off / internal）`);
+  if (v === 'internal' || v === 'on') return v;
+  throw new Error(`STUDIO_AI_MODE=${raw} は不正です（off / internal / on）`);
 }
 
 /** flags.ts parseAllowlist と同じ（カンマ区切り・重複除去・ID の形だけ） */
@@ -793,25 +792,64 @@ export function checkStudioPurgeWiring(functionsDir, { retentionFile = STUDIO_RE
 }
 
 /**
- * スタジオ AI の関門。返り値は mode。off・未設定は何も見ない。綴り違い・on は throw。
- * internal（実在のお客様のデータを外部 AI へ送る）: 法務の行「AI-SCOPE: design-studio」・許可リスト（空でない）・費用 params・
- * Stitch と Anthropic の Secret の有効な版・削除の配線を全部要求する。保持日数は要求しない（ユーザー決定: 案件の削除まで保持。時間では消さない）
+ * ビルド済みの lib（functions/lib/studioAi/page.js）の studioRedactUsesKnownNames() を別プロセスで呼び、true のときだけ true。
+ * ソースの文字列一致ではなく「動いている関数が登録名のカナリアを伏せるか」を見る（U2 の配線。読めない・偽・例外は false）
  */
-export function checkDesignStudioGuard(project, { functionsDir = join(root, 'functions'), legalFile = AI_LEGAL_CLEARANCE_FILE, retentionFile = STUDIO_RETENTION_FILE, exec = runGcloud, purgeWiring = true } = {}) {
+export function studioRedactWiringOk(functionsDir = join(root, 'functions')) {
+  const file = join(functionsDir, 'lib', 'studioAi', 'page.js');
+  if (!existsSync(file)) return false;
+  const code = 'try{const m=require(process.argv[1]);process.stdout.write(typeof m.studioRedactUsesKnownNames==="function"&&m.studioRedactUsesKnownNames()===true?"OK":"NG")}catch(e){process.stdout.write("NG")}';
+  const r = spawnSync(process.execPath, ['-e', code, file], { encoding: 'utf8', timeout: 60_000 });
+  return r.status === 0 && String(r.stdout).trim() === 'OK';
+}
+
+/** test:rules（エミュレータ）を実行して件数を返す（on の関門 ⑥。既定の実装） */
+function runRulesTestsForGuard() {
+  const t = runNode('test-rules.mjs');
+  const c = parseTestCounts(t.out);
+  return { ...c, status: t.status };
+}
+
+/**
+ * スタジオ AI の関門。返り値は mode。off・未設定は何も見ない。綴り違いは throw。
+ * internal（社内。全案件で生成・admin の依頼と代理承認だけ。お客様には見せない。SO-INT）: 法務の行「AI-SCOPE: design-studio」・費用 params・
+ * Stitch と Anthropic の Secret の有効な版・削除の配線を全部要求する。保持日数は要求しない（ユーザー決定: 案件の削除まで保持。時間では消さない）
+ * on（お客様の案件すべて。IMPL_PLAN_STUDIO_AI_ONLY U7）: 法務の行は「AI-SCOPE: design-studio-customer」（design-studio だけでは止める）。
+ * 許可リストは要求しない・効かせない（あれば無視の警告ログ）。加えて ②既知名マスクの配線（ビルド済み lib の関数を実行して確認。lib を見る段だけ）・
+ * ⑥ Rules テストの件数 1 以上・失敗 0（lib を見る段だけ）。費用 params・Secret・削除の配線は internal と同じ。
+ * redactCheck・rulesTests はテスト用に差し替えられる
+ */
+export function checkDesignStudioGuard(project, { functionsDir = join(root, 'functions'), legalFile = AI_LEGAL_CLEARANCE_FILE, retentionFile = STUDIO_RETENTION_FILE, exec = runGcloud, purgeWiring = true, redactCheck = studioRedactWiringOk, rulesTests = runRulesTestsForGuard } = {}) {
   const env = (k) => readFunctionsEnvValue(k, project, functionsDir);
   const mode = parseStudioModeStrict(env('STUDIO_AI_MODE'));
   if (mode === 'off') return mode;
-  if (!existsSync(legalFile) || !hasAiScopeLine(readFileSync(legalFile, 'utf8'), 'design-studio')) {
-    throw new Error('STUDIO_AI_MODE=internal ですが docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md に行「AI-SCOPE: design-studio」（スタジオ AI の法務の記録）がありません。off のままにするか、ユーザーの判断の記録後に出す');
+  const scope = mode === 'on' ? 'design-studio-customer' : 'design-studio';
+  const label = `STUDIO_AI_MODE=${mode}`;
+  if (!existsSync(legalFile) || !hasAiScopeLine(readFileSync(legalFile, 'utf8'), scope)) {
+    throw new Error(`${label} ですが docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md に行「AI-SCOPE: ${scope}」（スタジオ AI の法務の記録${mode === 'on' ? '。お客様の案件すべてへ出す判断。design-studio だけでは出せない' : ''}）がありません。${mode === 'on' ? 'internal のままにするか' : 'off のままにするか'}、ユーザーの判断の記録後に出す`);
   }
-  if (parseStudioAllowlist(env('STUDIO_AI_PROJECT_ALLOWLIST')).length === 0) throw new Error('STUDIO_AI_MODE=internal ですが STUDIO_AI_PROJECT_ALLOWLIST が空です（対象の案件 ID を 1 つ以上）');
+  const allow = parseStudioAllowlist(env('STUDIO_AI_PROJECT_ALLOWLIST'));
+  // SO-INT（12-13 ユーザー決定）: internal も全案件が対象。許可リストは要求せず、効かせない（値があれば警告）
+  if (allow.length > 0) console.warn(`[deploy] STUDIO_AI_MODE=${mode} では STUDIO_AI_PROJECT_ALLOWLIST を無視します（全案件が対象。SO-INT で許可リストの判定を廃止）`);
   const badCost = ['PRESENT_JPY_PER_USD', 'PRESENT_STITCH_JPY_PER_SCREEN'].filter((k) => parsePresentPositive(env(k)) === null);
-  if (badCost.length) throw new Error(`STUDIO_AI_MODE=internal ですが費用の params（${badCost.join(', ')}）が正の数ではありません（functions/.env.${project}。値の変更はユーザー確認）`);
+  if (badCost.length) throw new Error(`${label} ですが費用の params（${badCost.join(', ')}）が正の数ではありません（functions/.env.${project}。値の変更はユーザー確認）`);
   checkStudioPurgeWiring(functionsDir, { retentionFile, purgeWiring });
+  if (purgeWiring) {
+    // SO-INT: internal も全案件が対象なので、既知名マスクの配線は internal・on の両方で必須
+    let ok = false;
+    try { ok = redactCheck(functionsDir) === true; } catch { ok = false; }
+    if (!ok) throw new Error(`STUDIO_AI_MODE=${mode} ですが既知名マスクの配線（functions/lib の studioRedactUsesKnownNames()）が確認できません（lib が古い・U2 が入っていない。functions をビルドし直す）`);
+  }
+  if (mode === 'on' && purgeWiring) {
+    let c;
+    try { c = rulesTests(); } catch (e) { throw new Error(`STUDIO_AI_MODE=on ですが Rules のテストを実行できません: ${e.message}`); }
+    if (!c || !c.tests || c.fail !== 0 || c.pass !== c.tests || (c.status !== undefined && c.status !== 0)) throw new Error('STUDIO_AI_MODE=on ですが Rules のテストが通りません（件数 0 件・失敗あり・終了コード 0 以外）');
+    console.log(`[deploy] studio on: Rules tests=${c.tests} pass=${c.pass} fail=${c.fail}`);
+  }
   if (!/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(project)) throw new Error(`--project ${project} は gcloud に渡せる ID の形ではありません`);
   for (const secret of STUDIO_SECRETS) {
-    const versions = gcloudJson(exec, ['secrets', 'versions', 'list', secret, '--project', project, '--filter=state=ENABLED', '--format=json'], `Secret ${secret}`, 'STUDIO_AI_MODE=internal');
-    if (versions.length === 0) throw new Error(`STUDIO_AI_MODE=internal ですが Secret ${secret} に有効な版がありません`);
+    const versions = gcloudJson(exec, ['secrets', 'versions', 'list', secret, '--project', project, '--filter=state=ENABLED', '--format=json'], `Secret ${secret}`, label);
+    if (versions.length === 0) throw new Error(`${label} ですが Secret ${secret} に有効な版がありません`);
   }
   return mode;
 }
