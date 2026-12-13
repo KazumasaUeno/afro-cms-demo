@@ -176,7 +176,10 @@ test('checkHostingSitesExist: frame のサイトが無ければ止める・あ�
   assert.deepEqual(checkHostingSitesExist(P, { app: false, frame: true }, run([P, HOSTING_SITE_FRAME])), [HOSTING_SITE_FRAME]);
   assert.deepEqual(checkHostingSitesExist(P, { app: true, frame: true }, run([P, HOSTING_SITE_FRAME])), [P, HOSTING_SITE_FRAME]);
   assert.throws(() => checkHostingSitesExist(P, { app: true, frame: false }, run([HOSTING_SITE_FRAME])), new RegExp(`${P}.*ありません`));
-  assert.ok(called >= 4);
+  // sec MED-1: app だけを出すときも、枠のサイトが無ければ止める
+  assert.throws(() => checkHostingSitesExist(P, { app: true, frame: false }, run([P])), /afro-cms-4a6ff-frame.*ありません/);
+  assert.deepEqual(checkHostingSitesExist(P, { app: true, frame: false }, run([P, HOSTING_SITE_FRAME])), [P, HOSTING_SITE_FRAME]);
+  assert.ok(called >= 6);
   assert.equal(checkHostingSitesExist(P, { app: false, frame: false }, () => assert.fail('呼ばない')).length, 0);
 });
 

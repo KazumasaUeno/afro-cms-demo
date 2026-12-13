@@ -18,7 +18,7 @@ import { FullView } from './FullView';
 import { LiveFrame } from './LiveFrame';
 import type { PresentRunView } from './presentPort';
 import {
-  LIVE_TEXT, NEW_SITE_ERROR_TEXT, cleanDirections, improvementPoints, improvementTitle, RUN_STATE_LABEL, START_KIND_TEXT, checkMemoOf, checkNewSiteForm, customHexOf, cycleIndex, designPreviewOf, emptyNewSiteForm, infoExcerpt, liveErrorMessage, choiceLabels,
+  LIVE_TEXT, NEW_SITE_ERROR_TEXT, avatarFrameKey, cleanDirections, improvementPoints, improvementTitle, RUN_STATE_LABEL, START_KIND_TEXT, checkMemoOf, checkNewSiteForm, customHexOf, cycleIndex, designPreviewOf, emptyNewSiteForm, infoExcerpt, liveErrorMessage, choiceLabels,
   missingRequired, newSiteInfoLength, newSiteOf, newSiteTitle, questionsOf, referenceLink, referencesLoadedText, runLabel, setChoices, setFreeText, showNoStyleNote,
   summarizeVariants, variantButtonLabel, variantButtonState, type DesignPickForm, type NewSiteForm, type ProgressRow, type StartKind, type VariantSummary,
 } from './presentLiveModel';
@@ -503,7 +503,7 @@ function AfterDesign({ v, shot, title, view, device, agentId }: {
 }) {
   if (view) {
     return (
-      <LiveFrame kind="after" html={view.html} title={`${title}（${AFTER_TEXT.site}）`} fixedWidth={device === 'mobile' ? AFTER_MOBILE_WIDTH : undefined} agentId={agentId} key={agentId ? `${title}|${device}|${view.html.length}` : undefined} />
+      <LiveFrame kind="after" html={view.html} title={`${title}（${AFTER_TEXT.site}）`} fixedWidth={device === 'mobile' ? AFTER_MOBILE_WIDTH : undefined} agentId={agentId} key={avatarFrameKey(agentId, title, device, view.html)} />
     );
   }
   return <ShotView v={v} shot={shot} title={title} />;

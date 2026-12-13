@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  FRAME_SANDBOX, frameAttrs, frameSrcDoc, avatarFrameAttrs, avatarFrameOrigin, isAvatarReady, avatarRenderMessage,
+  FRAME_SANDBOX, frameAttrs, frameSrcDoc, avatarFrameAttrs, avatarFrameKey, avatarFrameOrigin, isAvatarReady, avatarRenderMessage,
 } from '../../src/features/present/live/presentLiveModel.ts';
 import { afterSrcDoc, shownAfterView } from '../../src/features/present/live/afterImages.ts';
 import { presentPdfSources } from '../../src/features/present/live/pdf/presentPdfDoc.ts';
@@ -222,4 +222,17 @@ test('AC-AV-19: vite.config.ts の CSP は script-src・connect-src が変更前
   // 枠の定数（CSP に出るのは 1 つだけ）
   assert.equal(FRAME_ORIGIN_PROD, 'https://afro-cms-4a6ff-frame.web.app');
   assert.equal(FRAME_ORIGIN_EMULATOR, 'http://127.0.0.1:5182');
+});
+
+test('CR M-1: 枠の key はアバター（A→B）・HTML の中身で変わる。紐づけなしは undefined。AfterDesign は avatarFrameKey を使う', () => {
+  const html = '<p>x</p>';
+  assert.equal(avatarFrameKey(null, '案1', 'pc', html), undefined);
+  assert.equal(avatarFrameKey(undefined, '案1', 'pc', html), undefined);
+  const a = avatarFrameKey('AAAAAAAAAA', '案1', 'pc', html);
+  assert.equal(a, avatarFrameKey('AAAAAAAAAA', '案1', 'pc', html));
+  assert.notEqual(a, avatarFrameKey('BBBBBBBBBB', '案1', 'pc', html));
+  assert.notEqual(a, avatarFrameKey('AAAAAAAAAA', '案1', 'pc', '<p>y</p>'));
+  assert.notEqual(a, avatarFrameKey('AAAAAAAAAA', '案1', 'mobile', html));
+  const src = read('src/features/present/live/LiveSteps.tsx');
+  assert.match(src, /key=\{avatarFrameKey\(agentId, title, device, view\.html\)\}/);
 });

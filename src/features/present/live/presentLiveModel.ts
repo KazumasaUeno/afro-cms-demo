@@ -422,6 +422,17 @@ export function frameAttrs(kind: FrameKind, html: string, title: string): { sand
 export const avatarFrameOrigin = (emulator: boolean): string => (emulator ? FRAME_ORIGIN_EMULATOR : FRAME_ORIGIN_PROD);
 
 /** 紐づけありの枠の iframe 属性。srcDoc は持たない・allow は付けない（マイク等を渡さない）。FRAME_SANDBOX のキーは変えない */
+/**
+ * 紐づけありの After 枠の React key（CR M-1）。枠は ready を 1 回だけ受けて html と agentId を送るので、
+ * アバター（A→B）・案・端末幅・HTML の中身が変わったら枠ごと作り直す。紐づけなしは undefined（今までどおり）
+ */
+export function avatarFrameKey(agentId: string | null | undefined, title: string, device: string, html: string): string | undefined {
+  if (!agentId) return undefined;
+  let h = 0x811c9dc5;
+  for (let i = 0; i < html.length; i++) { h ^= html.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return `${agentId}|${title}|${device}|${html.length}|${(h >>> 0).toString(36)}`;
+}
+
 export function avatarFrameAttrs(emulator: boolean, title: string): { src: string; sandbox: string; title: string; referrerPolicy: 'no-referrer'; loading: 'eager' } {
   return { src: `${avatarFrameOrigin(emulator)}${FRAME_PATH}`, sandbox: AVATAR_FRAME_SANDBOX, title, referrerPolicy: 'no-referrer', loading: 'eager' };
 }

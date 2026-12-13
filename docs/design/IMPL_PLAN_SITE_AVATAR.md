@@ -63,6 +63,12 @@
 - 枠の中の会話は abs の履歴・学習に入る（REQ §6）。法務確認は不要とユーザー判断（OQ-07）
 - 不透明オリジンの枠での widget の動作（sessionStorage 不可で毎回新しい会話、SRI 付き読み込み）は E2E と実機で確認（OQ-04）
 
+- **受け入れるリスク（security-engineer 実装後監査 2026-12-13 PASS w/ cond。lead-architect が受け入れ）**
+  - LOW-1: 枠の shell が読み込む abs の `widget.js` に SRI が無い（`frame-site/shell.js`）。abs は自社の別アプリで、widget.js はデプロイごとに中身が変わる。改ざんされても、オリジンを持たない sandbox の中で connect-src が abs だけなので、被害は枠の中に限られる
+  - LOW-2: `allow-popups-to-escape-sandbox` で、AI 生成 HTML のリンクが新しいタブで任意の URL を開ける（`siteAvatar.ts` の AVATAR_FRAME_SANDBOX）。abs の案内カードに必要。`noopener noreferrer` を強制しており、CMS の画面は書き換えられない
+  - MED-1 への対応: 枠のサイト `afro-cms-4a6ff-frame` を作る（§5 の 1）までは、app を本番に出さない。deploy の関門は `hosting:app` でも枠のサイトの存在を確かめる（`checkHostingSitesExist`）
+- 計画からの逸脱（code-reviewer m-2・m-3）: P-11 は rebase ではなく merge（d1de669）で main を取り込んだ。衝突は `functions/src/index.ts` の 1 か所。auto-merge で `deploy-firebase.mjs` の `sameSet` が重複したので、スタジオ側を `sameSetSorted` に改名（09aabd7）。P-5 のテストは `tests/rules/deploy-frame.test.mjs` に置いた
+
 ## 8. Plan Review r1（2026-12-11。security-engineer・code-reviewer とも APPROVE w/ conditions、BLOCKER 0）→ 実装の条件
 
 | # | 条件 | 出所 | ユニット |

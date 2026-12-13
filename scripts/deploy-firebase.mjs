@@ -204,7 +204,8 @@ export function runFirebaseSitesList(project) {
 export function checkHostingSitesExist(project, kinds, run = runFirebaseSitesList) {
   const want = [];
   if (kinds.app) want.push(hostingSiteApp(project));
-  if (kinds.frame) want.push(HOSTING_SITE_FRAME);
+  // app のビルドは CSP の frame-src と枠の src で枠のオリジンを指す。枠のサイトが未作成のまま app を出すと、他人が取れる ID を指してしまう（sec MED-1）。app でも枠の存在を確かめる
+  if (kinds.frame || kinds.app) want.push(HOSTING_SITE_FRAME);
   if (want.length === 0) return [];
   let parsed;
   try {
