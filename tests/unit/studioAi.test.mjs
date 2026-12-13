@@ -256,7 +256,7 @@ test('SO-SEC-06 補正: input は checkbox / radio だけ許す（文字を入�
     const r = await validateStudioSavedVariant(await docOf(add(frag)));
     assert.deepEqual(r.codes, [], frag);
   }
-  for (const frag of ['<input>', '<input name="email">', '<input type="text">', '<input type="hidden" value="x">', '<input type="file">', '<input type="submit">', '<input type="image" src="#">', '<input type="checkbox" formaction="https://evil.example/">']) {
+  for (const frag of ['<input>', '<input name="email">', '<input type="text">', '<input type="hidden" value="x">', '<input type="file">', '<input type="submit">', '<input type="image" src="#">', '<input type="checkbox" formaction="https://evil.example/">', '<input type=" checkbox">', '<input type="checkbox ">']) {
     const r = await validateStudioSavedVariant(await docOf(add(frag)));
     assert.equal(r.ok, false, frag);
   }

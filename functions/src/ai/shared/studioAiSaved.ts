@@ -61,7 +61,9 @@ export function checkStudioAiHtml(html: string): StudioSavedCode[] {
     if (FORM_TAGS.has(name)) out.add('form');
     if (name === 'input') {
       const t = [...m[3].matchAll(ATTR_RE)].find((x) => x[1].toLowerCase() === 'type');
-      if (!t || !SAFE_INPUT_TYPES.has(unq(t[2]).toLowerCase())) out.add('form');
+      // 前後の空白を削らずに比べる（type=" checkbox" はブラウザでは不正値＝text 入力になるため拒否。sec LOW 12-13）
+      const raw = t ? (t[2].startsWith('"') || t[2].startsWith("'") ? t[2].slice(1, -1) : t[2]) : '';
+      if (!t || !SAFE_INPUT_TYPES.has(raw.toLowerCase())) out.add('form');
     }
     if (SVG_ACTIVE_TAGS.has(name)) out.add('svg-active');
     for (const a of m[3].matchAll(ATTR_RE)) {
