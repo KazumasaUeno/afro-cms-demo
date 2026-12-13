@@ -36,3 +36,16 @@ test('Secret の結び付け: off・未設定・不明値は無し／internal・
   for (const e of [{}, { STUDIO_AI_MODE: 'off' }, { STUDIO_AI_MODE: 'maybe' }, { STUDIO_AI_MODE: '' }]) assert.deepEqual(studioWorkerSecretNames(e), [], JSON.stringify(e));
   for (const m of ['internal', 'on']) assert.deepEqual(studioWorkerSecretNames({ STUDIO_AI_MODE: m }), two, m);
 });
+
+// ---- STUDIO_AI_IMAGES（IMPL_PLAN_STUDIO_IMAGES_PINS U0。AC-I-20・SO2-TEST-15） ----
+const { parseStudioImages, studioImagesEnabled } = freq('./lib/studioAi/flags.js');
+test('parseStudioImages: on だけが on（空白・大文字小文字は吸収）。未設定・空・不明値は off', () => {
+  assert.equal(parseStudioImages('on'), 'on'); assert.equal(parseStudioImages(' ON '), 'on'); assert.equal(parseStudioImages('off'), 'off');
+  for (const v of [undefined, null, '', 'true', '1', 'enabled', 'onn', 'internal', 5, {}]) assert.equal(parseStudioImages(v), 'off', String(v));
+});
+test('studioImagesEnabled: 画像 on かつ スタジオ AI の mode が internal / on のときだけ true（mode off・画像 off・不明は false）', () => {
+  for (const mode of ['internal', 'on']) assert.equal(studioImagesEnabled({ mode }, 'on'), true, mode);
+  for (const mode of ['off', 'maybe', undefined]) assert.equal(studioImagesEnabled({ mode }, 'on'), false, String(mode));
+  for (const img of ['off', undefined, 'x']) assert.equal(studioImagesEnabled({ mode: 'on' }, img), false, String(img));
+  assert.equal(studioImagesEnabled(undefined, 'on'), false);
+});

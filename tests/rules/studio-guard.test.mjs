@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { STUDIO_AI_COLLECTIONS_EXPECTED, checkAiLegalClearance, checkDesignStudioGuard, parseStudioAllowlist, parseStudioModeStrict, sourceStudioCollections, studioRedactWiringOk } from '../../scripts/deploy-firebase.mjs';
+import { DESIGN_PIN_COLLECTIONS_EXPECTED, STUDIO_AI_COLLECTIONS_EXPECTED, checkAiLegalClearance, checkDesignStudioGuard, checkStudioImagesGuard, parseStudioImagesStrict, sourceDesignPinCollections, parseStudioAllowlist, parseStudioModeStrict, sourceStudioCollections, studioRedactWiringOk } from '../../scripts/deploy-firebase.mjs';
 
 const P = 'afro-test-proj';
 const ENV = 'STUDIO_AI_MODE=internal\nSTUDIO_AI_PROJECT_ALLOWLIST=p1\nPRESENT_JPY_PER_USD=160\nPRESENT_STITCH_JPY_PER_SCREEN=50\n';
@@ -153,4 +153,62 @@ test('SO-INT: internal も既知名マスクの配線が無ければ止まる（
   assert.throws(() => run({}, { redactCheck: () => false }), /既知名マスク/);
   assert.throws(() => run({}, { redactCheck: () => { throw new Error('boom'); } }), /既知名マスク/);
   assert.equal(run({}, { redactCheck: () => true }), 'internal');
+});
+
+// ---- STUDIO_AI_IMAGES の関門（IMPL_PLAN_STUDIO_IMAGES_PINS U0d・SO2-SEC-15・SO2-TEST-15） ----
+const PIN_SRC = `export const DESIGN_PIN_COLLECTIONS = [${DESIGN_PIN_COLLECTIONS_EXPECTED.map((c) => `'${c}'`).join(', ')}] as const;\n`;
+const IMG_FILES = {
+  'src/ai/shared/designPins.ts': PIN_SRC,
+  'lib/ai/shared/designPins.js': `exports.DESIGN_PIN_COLLECTIONS = ${JSON.stringify(DESIGN_PIN_COLLECTIONS_EXPECTED)};\n`,
+};
+const IMG_RETENTION = 'x\nSTUDIO-IMAGES-PINS-RETENTION: 画像とピンの保持\n';
+const IMG_LEGAL = 'AI-SCOPE: studio-images\n';
+const imgRun = (cfg = {}, o = {}) => {
+  const { files, ...rest } = cfg;
+  return withDir({ env: 'STUDIO_AI_IMAGES=on\nSTUDIO_AI_MODE=internal\n', legal: IMG_LEGAL, retention: IMG_RETENTION, files: { ...IMG_FILES, ...(files ?? {}) }, ...rest }, (d) => checkStudioImagesGuard(P, { ...d, ...o }));
+};
+
+test('images: 値は off / on だけ。綴り違いは常に止める。未設定・空・off は何も見ない', () => {
+  for (const v of ['onn', 'true', '1', 'internal']) assert.throws(() => parseStudioImagesStrict(v), /不正/, v);
+  assert.equal(parseStudioImagesStrict(' ON '), 'on'); assert.equal(parseStudioImagesStrict(undefined), 'off'); assert.equal(parseStudioImagesStrict(''), 'off');
+  for (const env of [null, 'STUDIO_AI_IMAGES=off\n', 'STUDIO_AI_IMAGES=\n']) assert.equal(imgRun({ env, legal: null, retention: null }, { purgeWiring: false }), 'off');
+  assert.throws(() => imgRun({ env: 'STUDIO_AI_IMAGES=onn\n' }, { purgeWiring: false }), /STUDIO_AI_IMAGES=onn/);
+});
+test('images on: すべてそろえば通る', () => { assert.equal(imgRun(), 'on'); });
+test('images on: 法務の行 AI-SCOPE: studio-images が無い・別の語・コードブロック内 → 止まる（SO2-TEST-15）', () => {
+  for (const legal of [null, '# x\n', 'AI-SCOPE: design-studio\n', 'AI-SCOPE: studio-images-x\n', '```\nAI-SCOPE: studio-images\n```\n']) assert.throws(() => imgRun({ legal }), /AI-SCOPE: studio-images/, String(legal));
+  assert.equal(imgRun({ legal: 'AI-SCOPE: design-studio, studio-images\n' }), 'on');
+});
+test('images on: STUDIO_AI_MODE が off・未設定なら止まる（internal / on は通る）', () => {
+  for (const env of ['STUDIO_AI_IMAGES=on\n', 'STUDIO_AI_IMAGES=on\nSTUDIO_AI_MODE=off\n']) assert.throws(() => imgRun({ env }), /STUDIO_AI_MODE が off/, env);
+  assert.equal(imgRun({ env: 'STUDIO_AI_IMAGES=on\nSTUDIO_AI_MODE=on\n' }), 'on');
+});
+test('images: 保持の印が無い → 止まる（on は常に。off は lib を見る段で）', () => {
+  assert.throws(() => imgRun({ retention: 'STUDIO-IMAGES-PINS-RETENTION が行頭に無い\n  STUDIO-IMAGES-PINS-RETENTION: 先頭が空白\n' }), /STUDIO-IMAGES-PINS-RETENTION/);
+  assert.throws(() => imgRun({ retention: null }), /STUDIO-IMAGES-PINS-RETENTION/);
+  assert.throws(() => imgRun({ env: 'STUDIO_AI_IMAGES=off\n', retention: null }, { pinsWiring: true }), /STUDIO-IMAGES-PINS-RETENTION/);
+  assert.equal(imgRun({ env: 'STUDIO_AI_IMAGES=off\n', retention: null }), 'off', 'pinsWiring なし・off は何も見ない（既存の checkAiLegalClearance の入口を壊さない）');
+});
+test('images: ピンの purge の配線漏れ（src・lib の DESIGN_PIN_COLLECTIONS の不一致・欠け・読めない）→ 止まる。画像が off でも pinsWiring: true なら見る（deploy の本流）', () => {
+  for (const env of ['STUDIO_AI_IMAGES=on\nSTUDIO_AI_MODE=internal\n', 'STUDIO_AI_IMAGES=off\n']) {
+    for (const [files, re] of [
+      [{ 'src/ai/shared/designPins.ts': PIN_SRC.replace(", 'designPinRate'", '') }, /designPins\.ts の DESIGN_PIN_COLLECTIONS/],
+      [{ 'src/ai/shared/designPins.ts': PIN_SRC.replace(']', ", 'designPinNew']") }, /designPins\.ts の DESIGN_PIN_COLLECTIONS/],
+      [{ 'src/ai/shared/designPins.ts': null }, /designPins\.ts の DESIGN_PIN_COLLECTIONS/],
+      [{ 'lib/ai/shared/designPins.js': 'exports.DESIGN_PIN_COLLECTIONS = ["designPins"];\n' }, /lib の DESIGN_PIN_COLLECTIONS/],
+      [{ 'lib/ai/shared/designPins.js': 'require("firebase-functions");\n' }, /読めません/],
+      [{ 'lib/ai/shared/designPins.js': null }, /がありません/],
+    ]) assert.throws(() => imgRun({ env, files }, { pinsWiring: true }), re, `${env}${Object.keys(files)}`);
+  }
+  assert.deepEqual(sourceDesignPinCollections(PIN_SRC), DESIGN_PIN_COLLECTIONS_EXPECTED);
+  assert.equal(imgRun({ env: 'STUDIO_AI_IMAGES=off\n' }, { pinsWiring: true }), 'off');
+  assert.equal(imgRun({ env: 'STUDIO_AI_IMAGES=off\n', files: { 'lib/ai/shared/designPins.js': null } }, { pinsWiring: true, purgeWiring: false }), 'off', 'purgeWiring:false は lib を見ない');
+  assert.equal(imgRun({ env: 'STUDIO_AI_IMAGES=off\n', files: { 'src/ai/shared/designPins.ts': null, 'lib/ai/shared/designPins.js': null }, retention: null }), 'off', '何も渡さなければ見ない');
+});
+test('images: checkAiLegalClearance から呼ばれる（関門の配線。on で法務の行が無ければ止まる）。実物の保持の印がある', () => {
+  withDir({ env: 'AI_REQUIREMENTS_MODE=off\nSTUDIO_AI_IMAGES=on\nSTUDIO_AI_MODE=off\n', legal: 'AI-SCOPE: studio-images\n' }, (d) => assert.throws(() => checkAiLegalClearance(P, { functionsDir: d.functionsDir, legalFile: d.legalFile, purgeWiring: false }), /STUDIO_AI_IMAGES=on ですが STUDIO_AI_MODE が off/));
+  assert.match(readFileSync(new URL('../../docs/design/DATA_RETENTION_DRAFT.md', import.meta.url), 'utf8'), /^STUDIO-IMAGES-PINS-RETENTION:/m);
+  assert.match(readFileSync(new URL('../../docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md', import.meta.url), 'utf8'), /^AI-SCOPE: studio-images\r?$/m);
+  const prodEnv = readFileSync(new URL('../../functions/.env.afro-cms-4a6ff', import.meta.url), 'utf8');
+  assert.match(prodEnv, /^STUDIO_AI_IMAGES=off\r?$/m, '本番の既定は off（on にするのはユーザー GO の後）');
 });

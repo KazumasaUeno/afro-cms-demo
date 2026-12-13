@@ -16,6 +16,8 @@ export const STUDIO_DESIGN_SCHEMA_VERSION = 1;
 /** 1 版のページ数の上限（SITEMAP_LIMITS.pages）と、3 案を掛けた HTML 文書の数 */
 export const STUDIO_DESIGN_MAX_PAGES = 60;
 export const STUDIO_DESIGN_MAX_HASHES = STUDIO_DESIGN_MAX_PAGES * 3;
+/** 版の画像（aiImg）の数の上限: 1 ページ（run）20 枚 × 60 ページ（DATA §3.4） */
+export const STUDIO_DESIGN_MAX_IMG_HASHES = STUDIO_DESIGN_MAX_PAGES * 20;
 
 export type StudioDesignVariantId = 'minimal' | 'creative' | 'premium';
 
@@ -35,6 +37,8 @@ export interface StudioDesignManifest {
   variants: Record<string, StudioDesignVariantMeta>;
   pages: StudioDesignManifestPage[];
   htmlHashes: string[];
+  /** 版の画像の sha（全ページ・全案の参照の和集合・重複なし。画像なしは []。contentHash には入れない＝HTML の sha が画像の sha を含む。DATA §3.4） */
+  imgHashes: string[];
   pageCount: number;
   bytesTotal: number;
   basis: StudioDesignBasis;
@@ -122,6 +126,8 @@ export interface StudioDesignManifestInput {
   submittedAt: unknown;
   submittedBy: string;
   customerVisible: boolean;
+  /** 省略は []（画像なしの版） */
+  imgHashes?: readonly string[];
 }
 
 /**
@@ -134,6 +140,9 @@ export function buildStudioDesignManifest(input: StudioDesignManifestInput): Stu
   if (!HEX64.test(input.workHash) || !HEX64.test(input.contentHash)) throw new StudioDesignVersionError('hash');
   if (!isStr(input.submittedBy, 200)) throw new StudioDesignVersionError('submittedBy');
   if (typeof input.customerVisible !== 'boolean') throw new StudioDesignVersionError('customerVisible');
+  const imgIn: unknown = input.imgHashes ?? [];
+  if (!Array.isArray(imgIn) || imgIn.length > STUDIO_DESIGN_MAX_IMG_HASHES || imgIn.some((h) => typeof h !== 'string' || !HEX64.test(h))) throw new StudioDesignVersionError('imgHashes');
+  const imgHashes = [...new Set(imgIn as string[])];
   const b = input.basis;
   if (!isObj(b) || !isInt(b.sitemapRevision, 1) || !HEX64.test(String(b.sitemapContentHash)) || !isInt(b.reqRevision, 1) || !isInt(b.answersSeq, 0)
     || !(isInt(b.styleVersion, 0) || isStr(b.styleVersion, 100))) throw new StudioDesignVersionError('basis');
@@ -166,6 +175,7 @@ export function buildStudioDesignManifest(input: StudioDesignManifestInput): Stu
     variants: studioDesignVariantMetas(offered),
     pages,
     htmlHashes: [...hashes],
+    imgHashes,
     pageCount: pages.length,
     bytesTotal,
     basis: { sitemapRevision: b.sitemapRevision, sitemapContentHash: b.sitemapContentHash, reqRevision: b.reqRevision, answersSeq: b.answersSeq, styleVersion: b.styleVersion },
@@ -179,7 +189,7 @@ export function buildStudioDesignManifest(input: StudioDesignManifestInput): Stu
 
 /** 目録の項目集合（テストで固定する。DATA §2.2） */
 export const STUDIO_DESIGN_MANIFEST_KEYS = [
-  'schemaVersion', 'source', 'revision', 'offered', 'variants', 'pages', 'htmlHashes', 'pageCount', 'bytesTotal', 'basis', 'workHash', 'contentHash', 'submittedAt', 'submittedBy', 'customerVisible',
+  'schemaVersion', 'source', 'revision', 'offered', 'variants', 'pages', 'htmlHashes', 'imgHashes', 'pageCount', 'bytesTotal', 'basis', 'workHash', 'contentHash', 'submittedAt', 'submittedBy', 'customerVisible',
 ] as const;
 
 /* ---------- 表示文字の連絡先の置き換え（P-1 / SO-SEC-22） ---------- */

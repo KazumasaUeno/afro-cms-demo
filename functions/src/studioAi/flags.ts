@@ -36,3 +36,21 @@ export const studioAiCustomerEnabled = (flags: { mode?: unknown } | undefined): 
 export function studioAiGenerationAllowed(flags: StudioAiFlags, role: string, pid: string): boolean {
   return role === 'admin' && studioAiEnabled(flags, pid);
 }
+
+/**
+ * STUDIO_AI_IMAGES: off | on（IMPL_PLAN_STUDIO_IMAGES_PINS U0。既定 off・不明は off＝fail-closed）。off なら画像の取得・保存を一切しない（AC-I-20）。
+ * defineString なので値の変更・戻しは functions の再 deploy が要る。on は deploy 関門（scripts/deploy-firebase.mjs checkStudioImagesGuard）が法務の行を確かめる
+ */
+export type StudioImagesMode = 'off' | 'on';
+const imagesParam = defineString('STUDIO_AI_IMAGES', { default: 'off' });
+
+export function parseStudioImages(raw: unknown): StudioImagesMode {
+  const v = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  return v === 'on' ? 'on' : 'off';
+}
+
+/** 関数の中でだけ呼ぶ */
+export function readStudioImagesMode(): StudioImagesMode { return parseStudioImages(imagesParam.value()); }
+
+/** 画像を取得・保存してよいか: 画像の関門が on かつ スタジオ AI 自体が有効（mode が off の間は画像も動かさない） */
+export const studioImagesEnabled = (flags: { mode?: unknown } | undefined, images: unknown): boolean => images === 'on' && (flags?.mode === 'on' || flags?.mode === 'internal');
