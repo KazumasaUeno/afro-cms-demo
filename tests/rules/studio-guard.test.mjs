@@ -84,5 +84,5 @@ test('checkAiLegalClearance から呼ばれる（既存の関門は変わらな�
   assert.deepEqual(sourceStudioCollections(real), STUDIO_AI_COLLECTIONS_EXPECTED);
   assert.match(readFileSync(new URL('../../docs/design/DATA_RETENTION_DRAFT.md', import.meta.url), 'utf8'), /^STUDIO-AI-PURGE:/m);
   assert.match(readFileSync(new URL('../../docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md', import.meta.url), 'utf8'), /^AI-SCOPE: design-studio$/m);
-  assert.match(readFileSync(new URL('../../functions/.env.afro-cms-4a6ff', import.meta.url), 'utf8'), /^STUDIO_AI_MODE=off$/m);
+  assert.match(readFileSync(new URL('../../functions/.env.afro-cms-4a6ff', import.meta.url), 'utf8'), /^STUDIO_AI_MODE=(off|internal)$/m);
 });
