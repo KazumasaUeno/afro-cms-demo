@@ -522,6 +522,12 @@ service cloud.firestore {
           allow get, list: if isAdmin();
           allow write: if false;
         }
+        // 作業中の画像（IMPL_PLAN_STUDIO_IMAGES_PINS U5・DATA §5。ID＝内容の sha。作成は worker・書き込みはすべて Admin SDK）。
+        // お客様の分岐は書かない＝全拒否（SO2-TEST-12・23）。admin・担当（協力会社を含む）は get・list
+        match /studioAiImages/{sha} {
+          allow get, list: if isAdmin() || assigned(pid);
+          allow write: if false;
+        }
       }
       match /studioAiRuns/{runId} {
         allow get, list: if isAdmin() || assigned(pid);
@@ -603,6 +609,51 @@ service cloud.firestore {
           allow list: if isAdmin() || assigned(pid);
           allow create, update, delete: if false;
         }
+        // 版の画像（DATA §5。ID＝内容の sha・不変の写し。書くのは submitStudioDesign だけ）。お客様は aiHtml と同じ式に加え、目録の imgHashes に載った sha だけ（list は不可。孤児・旧版・社内確認用の版は不可）
+        match /aiImg/{h} {
+          allow get: if isAdmin() || assigned(pid)
+                     || (dsgnVerVisible(proj(pid).design, vid) && clientOf(pid)
+                         && h in get(/databases/$(db)/documents/projects/$(pid)/designVersions/$(vid)).data.get('imgHashes', [])
+                         && get(/databases/$(db)/documents/projects/$(pid)/designVersions/$(vid)).data.get('customerVisible', false) == true);
+          allow list: if isAdmin() || assigned(pid);
+          allow create, update, delete: if false;
+        }
+        // 版のピン（DATA §6.1・§6.5。書くのは callable designPin だけ）。お客様は aiHtml と同じ式（path の vid だけで判定＝resource.data を使わない）。revs は社内だけ
+        match /designPins/{pinId} {
+          allow get, list: if isAdmin() || assigned(pid)
+                     || (clientOf(pid) && dsgnVerVisible(proj(pid).design, vid)
+                         && get(/databases/$(db)/documents/projects/$(pid)/designVersions/$(vid)).data.get('customerVisible', false) == true);
+          allow create, update, delete: if false;
+          match /revs/{seq} {
+            allow get, list: if isAdmin() || assigned(pid);
+            allow write: if false;
+          }
+        }
+      }
+
+      // 作業中の案のピン・付随文書（IMPL_PLAN_STUDIO_IMAGES_PINS U5・DATA §6.3。書くのは callable designPin だけ＝クライアントは全員拒否）。
+      // designPins・revs・designPinEvents・designPinStats は admin・担当（協力会社を含む＝見るだけ）。お客様は作業中のピンを読めない。meta・rate は誰も読めない
+      match /designPins/{pinId} {
+        allow get, list: if isAdmin() || assigned(pid);
+        allow write: if false;
+        match /revs/{seq} {
+          allow get, list: if isAdmin() || assigned(pid);
+          allow write: if false;
+        }
+      }
+      match /designPinEvents/{id} {
+        allow get, list: if isAdmin() || assigned(pid);
+        allow write: if false;
+      }
+      match /designPinStats/{pageKey} {
+        allow get, list: if isAdmin() || assigned(pid);
+        allow write: if false;
+      }
+      match /designPinMeta/{id} {
+        allow read, write: if false;
+      }
+      match /designPinRate/{uid} {
+        allow read, write: if false;
       }
 
       // ================= 段階 5〜8（LIVE_STAGES_5_8_DATA §3.2。書き込みはすべて callable＝Admin SDK。クライアントは管理者を含め全拒否） =================
