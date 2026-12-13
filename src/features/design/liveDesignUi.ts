@@ -202,7 +202,8 @@ export function designVersionFrames(projectId: string, version: DesignVersion): 
   let first: DesignContext | null = null;
   for (const id of version.offered) {
     const v = version.variants[id];
-    if (!v) continue;
+    // 版の形でない物（戻した後に AI 版の目録が渡ってきた等）は描かない・throw しない（IMPL_PLAN_STUDIO_AI_ONLY R3 の戻しの互換）
+    if (!v || !v.meta || !v.ctx || !Array.isArray(v.meta.palette)) continue;
     const ctx: DesignContext = { projectId, ...v.ctx };
     first ??= ctx;
     variants.push({ id, ...v.meta, palette: [...v.meta.palette], score: scoreOf(id) });

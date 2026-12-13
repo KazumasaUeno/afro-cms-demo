@@ -2,7 +2,8 @@ import type { ApprovalStep } from '@/features/portal/portalSteps';
 import type { DesignContext } from '@/shared/ai/designRules';
 import type { DesignVersionCtx, DesignVersionMeta } from '@/shared/ai/designVersion';
 import type { DesignId } from '@/types';
-import { designApproveBlock, designConflict, DESIGN_CONFLICT_TEXT, type ClientDesignView, type DesignShown, type DesignSummary, type DesignVersion } from './design';
+import { designApproveBlock, designConflict, designVersionToRead, DESIGN_CONFLICT_TEXT, type ClientDesignView, type DesignShown, type DesignSummary, type DesignVersion } from './design';
+import type { AiManifestView } from '@/features/design/aiVersionRead';
 import type { LiveSitemapProjectState, SitemapSummary } from './sitemap';
 
 /**
@@ -35,10 +36,37 @@ export function designGateSitemap(summary: SitemapSummary | null | undefined): L
   return { sitemap: { before: empty, after: empty, approvedAt: summary.approvedAt ?? summary.requestedAt ?? '1970-01-01T00:00:00.000Z' } };
 }
 
+/** 版の見え方（旧版の ClientDesignView も、AI 版の clientAiDesignView もこの形に当てはまる） */
+export type ClientDesignShownLike =
+  | { kind: 'none' }
+  | { kind: 'shown'; status: 'requested' | 'approved' | 'adjusting'; version: { revision: number; offered: readonly DesignId[] }; selected?: DesignId; approvedVia?: 'proxy' };
+
+export type ClientAiDesignView =
+  | { kind: 'none' }
+  | { kind: 'shown'; status: 'requested' | 'approved' | 'adjusting'; version: AiManifestView; selected?: DesignId; approvedVia?: 'proxy' };
+
+/** AI 版のお客様の見え方（clientDesignView と同じ規則。読む版の番号は要約が決め、目録の revision と違えば none） */
+export function clientAiDesignView(summary: DesignSummary | null, view: AiManifestView | null): ClientAiDesignView {
+  const rev = designVersionToRead(summary);
+  if (rev === null || !view || view.revision !== rev) return { kind: 'none' };
+  const status = summary!.status === 'draft' ? 'adjusting' : summary!.status;
+  const sel = summary!.selected && view.offered.includes(summary!.selected) && (status === 'approved' || status === 'adjusting') ? { selected: summary!.selected } : {};
+  return { kind: 'shown', status, version: view, ...sel, ...(status === 'approved' && summary!.approvedVia === 'proxy' ? { approvedVia: 'proxy' as const } : {}) };
+}
+
+/**
+ * AI 版で「承認する」を押せるときの表示（AC-SO-07・SO-D2）。選んだ案の全ページを読めて sha 一致・検査通過（allRead が ok）のときだけ。
+ * 依頼中でない・アーカイブ・未選択は null
+ */
+export function aiDesignShown(cv: ClientAiDesignView, selected: DesignId | null, archived: boolean, allRead: 'idle' | 'loading' | 'ok' | 'failed'): DesignShown | null {
+  if (archived || allRead !== 'ok' || cv.kind !== 'shown' || cv.status !== 'requested' || !selected || !cv.version.offered.includes(selected)) return null;
+  return { revision: cv.version.revision, contentHash: cv.version.contentHash, variant: selected };
+}
+
 export const DESIGN_ADJUSTING_TEXT = 'アフロがトップデザインを調整しています。調整が終わると、もう一度承認のお願いが届きます。下は前回ご承認いただいたデザインです。';
 
 /** 調整中は locked のまま前回承認の版を見せる（keepWhenLocked）。代理承認は「代理で承認済み」（DS-11） */
-export function clientDesignStep(step: ApprovalStep, cv: ClientDesignView): { step: ApprovalStep; keepWhenLocked?: boolean; approvedLabel: string } {
+export function clientDesignStep(step: ApprovalStep, cv: ClientDesignShownLike): { step: ApprovalStep; keepWhenLocked?: boolean; approvedLabel: string } {
   const approvedLabel = cv.kind === 'shown' && cv.approvedVia === 'proxy' ? '代理で承認済み' : '承認済み';
   if (cv.kind === 'shown' && cv.status === 'adjusting' && step.status === 'locked') {
     return { step: { ...step, lockedReason: DESIGN_ADJUSTING_TEXT }, keepWhenLocked: true, approvedLabel };
@@ -47,10 +75,10 @@ export function clientDesignStep(step: ApprovalStep, cv: ClientDesignView): { st
 }
 
 /** 版番号の表示（live だけ。P-3） */
-export const designVersionText = (cv: ClientDesignView): string | null => (cv.kind === 'shown' ? `第${cv.version.revision}版のデザイン案です` : null);
+export const designVersionText = (cv: ClientDesignShownLike): string | null => (cv.kind === 'shown' ? `第${cv.version.revision}版のデザイン案です` : null);
 
 /** お客様が選んでいる案。承認済み・調整中は採用した案（固定）、依頼中は画面で選んだ案（同じ版の 3 案のどれかのときだけ。DS-5） */
-export function clientDesignSelected(cv: ClientDesignView, picked: { revision: number; id: DesignId } | null): DesignId | null {
+export function clientDesignSelected(cv: ClientDesignShownLike, picked: { revision: number; id: DesignId } | null): DesignId | null {
   if (cv.kind !== 'shown') return null;
   if (cv.status !== 'requested') return cv.selected ?? null;
   return picked && picked.revision === cv.version.revision && cv.version.offered.includes(picked.id) ? picked.id : null;

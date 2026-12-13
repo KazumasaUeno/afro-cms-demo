@@ -277,7 +277,9 @@ test('demo: 印・AI 区画を渡さない（pageAiToggle は live のサイト�
   assert.ok(!/studioAi|StudioAi/.test(read('src/features/design/DesignStudioView.tsx')));
   assert.ok(!/studioAi|StudioAi/.test(read('src/features/design/DesignStudioPage.tsx')));
   assert.match(read('src/live/pages/LiveSitemapPage.tsx'), /pageAiToggle,/);
+  // 仕様変更（AC-SO-01）: スタジオは旧スタジオ（DesignStudioView）を持たない。AI 区画と承認の区画（renderApproval）を LiveStudioAiSection が出す
   assert.match(read('src/live/pages/LiveDesignStudioPage.tsx'), /<LiveStudioAiSection/);
+  assert.match(read('src/live/pages/LiveDesignStudioPage.tsx'), /renderApproval=\{renderApproval\}/);
   // SitemapView 側は slot が無ければ何も描かない（optional chaining）
   assert.match(read('src/features/sitemap/SitemapView.tsx'), /pageAiToggle\?: \(/);
 });
