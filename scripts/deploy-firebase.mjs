@@ -812,7 +812,7 @@ function runRulesTestsForGuard() {
 
 /**
  * スタジオ AI の関門。返り値は mode。off・未設定は何も見ない。綴り違いは throw。
- * internal（社内。許可リストの案件だけ）: 法務の行「AI-SCOPE: design-studio」・許可リスト（空でない）・費用 params・
+ * internal（社内。全案件で生成・admin の依頼と代理承認だけ。お客様には見せない。SO-INT）: 法務の行「AI-SCOPE: design-studio」・費用 params・
  * Stitch と Anthropic の Secret の有効な版・削除の配線を全部要求する。保持日数は要求しない（ユーザー決定: 案件の削除まで保持。時間では消さない）
  * on（お客様の案件すべて。IMPL_PLAN_STUDIO_AI_ONLY U7）: 法務の行は「AI-SCOPE: design-studio-customer」（design-studio だけでは止める）。
  * 許可リストは要求しない・効かせない（あれば無視の警告ログ）。加えて ②既知名マスクの配線（ビルド済み lib の関数を実行して確認。lib を見る段だけ）・
@@ -829,8 +829,8 @@ export function checkDesignStudioGuard(project, { functionsDir = join(root, 'fun
     throw new Error(`${label} ですが docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md に行「AI-SCOPE: ${scope}」（スタジオ AI の法務の記録${mode === 'on' ? '。お客様の案件すべてへ出す判断。design-studio だけでは出せない' : ''}）がありません。${mode === 'on' ? 'internal のままにするか' : 'off のままにするか'}、ユーザーの判断の記録後に出す`);
   }
   const allow = parseStudioAllowlist(env('STUDIO_AI_PROJECT_ALLOWLIST'));
-  if (mode === 'internal' && allow.length === 0) throw new Error('STUDIO_AI_MODE=internal ですが STUDIO_AI_PROJECT_ALLOWLIST が空です（対象の案件 ID を 1 つ以上）');
-  if (mode === 'on' && allow.length > 0) console.warn('[deploy] STUDIO_AI_MODE=on では STUDIO_AI_PROJECT_ALLOWLIST を無視します（全案件が対象。許可リストは internal のときだけ効く）');
+  // SO-INT（12-13 ユーザー決定）: internal も全案件が対象。許可リストは要求せず、効かせない（値があれば警告）
+  if (allow.length > 0) console.warn(`[deploy] STUDIO_AI_MODE=${mode} では STUDIO_AI_PROJECT_ALLOWLIST を無視します（全案件が対象。SO-INT で許可リストの判定を廃止）`);
   const badCost = ['PRESENT_JPY_PER_USD', 'PRESENT_STITCH_JPY_PER_SCREEN'].filter((k) => parsePresentPositive(env(k)) === null);
   if (badCost.length) throw new Error(`${label} ですが費用の params（${badCost.join(', ')}）が正の数ではありません（functions/.env.${project}。値の変更はユーザー確認）`);
   checkStudioPurgeWiring(functionsDir, { retentionFile, purgeWiring });

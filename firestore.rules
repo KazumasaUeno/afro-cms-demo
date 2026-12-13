@@ -598,7 +598,8 @@ service cloud.firestore {
         match /aiHtml/{h} {
           allow get: if isAdmin() || assigned(pid)
                      || (dsgnVerVisible(proj(pid).design, vid) && clientOf(pid)
-                         && h in get(/databases/$(db)/documents/projects/$(pid)/designVersions/$(vid)).data.get('htmlHashes', []));
+                         && h in get(/databases/$(db)/documents/projects/$(pid)/designVersions/$(vid)).data.get('htmlHashes', [])
+                         && get(/databases/$(db)/documents/projects/$(pid)/designVersions/$(vid)).data.get('customerVisible', false) == true);   // SO-INT: 社内確認用の版（customerVisible が true でない・旧版）はお客様に読ませない
           allow list: if isAdmin() || assigned(pid);
           allow create, update, delete: if false;
         }

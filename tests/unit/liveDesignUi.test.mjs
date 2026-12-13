@@ -12,7 +12,7 @@ import {
 
 const OFFERED = ['minimal', 'creative', 'premium'];
 const flags = (o = {}) => ({
-  role: 'developer', archived: false, reqApproved: true, sitemapApproved: true, status: 'draft', aiRunning: false,
+  role: 'developer', affiliation: 'internal', archived: false, reqApproved: true, sitemapApproved: true, status: 'draft', aiRunning: false,
   hasVersion: true, aiMode: 'on', missingA: 0, hasAiCopy: false, ...o,
 });
 const none = { aiCreate: false, aiRegenerate: false, request: false, withdraw: false, proxy: false, reopen: false };
@@ -224,4 +224,16 @@ test('QA O-1: 必須の回答が残る間は「デザイン要件定義を入力
   const page = readFileSync(new URL('../../src/live/pages/LiveProjectDetailPage.tsx', import.meta.url), 'utf8');
   assert.match(page, /requirementsTo: routes\.designRequirements/);
   assert.match(page, /useLiveDesignRequirements\(p\.id, designDraftStage\)/);
+});
+
+test('BUG-1/2: 協力会社（partner・所属不明）の developer は依頼・取り下げ・下書きに戻すが出ない（fail-closed）。admin・社内の developer は出る。制作が始まったら下書きに戻すは出ない', () => {
+  for (const affiliation of ['partner', undefined, null, 'x']) {
+    assert.deepEqual(designLiveButtons(flags({ affiliation })), none, `draft ${affiliation}`);
+    assert.deepEqual(designLiveButtons(flags({ affiliation, status: 'requested' })), none, `requested ${affiliation}`);
+    assert.deepEqual(designLiveButtons(flags({ affiliation, status: 'approved' })), none, `approved ${affiliation}`);
+  }
+  assert.equal(designLiveButtons(flags({ role: 'admin', affiliation: undefined })).request, true);
+  assert.equal(designLiveButtons(flags({ status: 'approved' })).reopen, true);
+  assert.equal(designLiveButtons(flags({ status: 'approved', buildStarted: true })).reopen, false);
+  assert.equal(designLiveButtons(flags({ role: 'admin', status: 'approved', buildStarted: true })).reopen, false);
 });

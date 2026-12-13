@@ -255,12 +255,11 @@ test('状態: variants の lease が全部切れ → failed・ページは前の
 });
 
 // ---------- TEST-01 ----------
-test('TEST-01 worker: 管理者の無効化・役割の変更・フラグ off・許可リスト外 → 外部 0 回・何も書かない・run は failed・lock 解放', async () => {
+test('TEST-01 worker: 管理者の無効化・役割の変更・フラグ off → 外部 0 回・何も書かない・run は failed・lock 解放', async () => {
   const cases = [
     ['admin 無効', async () => { await db.doc('accounts/adm').update({ status: 'disabled' }); }],
     ['admin が developer に', async () => { await db.doc('accounts/adm').update({ role: 'developer' }); }],
     ['フラグ off', async () => { w.flags = { mode: 'off', allowlist: ['p1'] }; }],
-    ['許可リスト外', async () => { w.flags = { mode: 'internal', allowlist: ['p2'] }; }],
     ['archived', async () => { await db.doc('projects/p1').update({ archived: true }); }],
   ];
   for (const [name, mutate] of cases) {

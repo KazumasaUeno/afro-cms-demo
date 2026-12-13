@@ -39,8 +39,8 @@ test('TEST-01 start: 管理者以外は permission-denied・外部 0 回', async
   }
   assert.equal((await runs()).length, 0); noExternal();
 });
-test('TEST-01 start: admin＋許可リスト＋internal → 受付。off / 不明値 / 許可リスト外 → feature-disabled（on は SO-D0 で受付側。studio-ai-flags.test.mjs）', async () => {
-  for (const [mode, list] of [['off', ['p1']], ['internal', []], ['internal', ['p2']], ['', ['p1']], ['ON-ish', ['p1']]]) {
+test('TEST-01 start: admin＋internal → 受付（SO-INT: 許可リストは見ない）。off / 不明値 → feature-disabled（on は SO-D0 で受付側。studio-ai-flags.test.mjs）', async () => {
+  for (const [mode, list] of [['off', ['p1']], ['', ['p1']], ['ON-ish', ['p1']]]) {
     await assert.rejects(start('adm', {}, { deps: { flags: () => ({ mode: parseStudioMode(mode), allowlist: list }) } }), rej('failed-precondition', 'feature-disabled'), `${mode}/${list}`);
   }
   assert.equal(parseStudioMode('on'), 'on'); assert.equal(parseStudioMode(' INTERNAL '), 'internal');
@@ -287,7 +287,7 @@ test('MEDIUM-2 purge: lock は関数の timeout（300 秒）より長い・purgi
   assert.equal((await runs()).length, 0);
 });
 test('LOW-1 担当外・お客様は、許可リストの内か外かに関わらず同じエラー（save）。status も同じ', async () => {
-  const flags = () => ({ mode: 'internal', allowlist: ['p1'] }); // p1 は許可リスト内・p2 は外
+  const flags = () => ({ mode: 'internal', allowlist: ['p1'] }); // SO-INT: 許可リストは判定に使わない（p1・p2 のどちらでも同じ）
   const save = (uid, pid) => h.handleSaveTargets({ auth: auth(uid), data: { projectId: pid, expectSeq: 0, changes: [{ pageKey: 'a-shop', on: false }] } }, deps({ flags }));
   const st = (uid, pid) => h.handleGetStatus({ auth: auth(uid), data: { projectId: pid } }, deps({ flags }));
   for (const uid of ['devB', 'devA', 'cli']) {
@@ -299,7 +299,7 @@ test('LOW-1 担当外・お客様は、許可リストの内か外かに関わ�
     assert.equal(e1.code, 'permission-denied'); assert.equal(e2.code, e1.code); assert.equal(e2.message, e1.message);
   }
   // 権限のある人（社内の担当開発者）には feature-disabled が見える
-  await assert.rejects(h.handleSaveTargets({ auth: auth('inH'), data: { projectId: 'p1', expectSeq: 0, changes: [{ pageKey: 'a-shop', on: false }] } }, deps({ flags: () => ({ mode: 'internal', allowlist: [] }) })), rej('failed-precondition', 'feature-disabled'));
+  await assert.rejects(h.handleSaveTargets({ auth: auth('inH'), data: { projectId: 'p1', expectSeq: 0, changes: [{ pageKey: 'a-shop', on: false }] } }, deps({ flags: () => ({ mode: 'off', allowlist: [] }) })), rej('failed-precondition', 'feature-disabled'));
   assert.equal(await get('projects/p1/studioAi/targets'), undefined);
 });
 test('LOW-2 ページ削除の間は案件の lock を取る: start は project-busy / page-running・終わると lock は解放', async () => {

@@ -74,6 +74,9 @@ test('studioRequestBlocks: 上から順（権限 → アーカイブ → 要件 
   const ok = { role: 'admin', archived: false, reqApproved: true, sitemapApproved: true, missingA: 0, aiEnabled: true, aiLoading: false, pageBlocks: [] };
   assert.deepEqual(studioRequestBlocks(ok), []);
   assert.equal(studioRequestBlocks({ ...ok, role: 'client' }).length, 1);
+  // BUG-1: developer は社内所属だけ（partner・未指定は止める）
+  assert.deepEqual(studioRequestBlocks({ ...ok, role: 'developer', affiliation: 'internal' }), []);
+  for (const affiliation of ['partner', undefined, null]) assert.equal(studioRequestBlocks({ ...ok, role: 'developer', affiliation }).length, 1, String(affiliation));
   assert.match(studioRequestBlocks({ ...ok, archived: true })[0], /アーカイブ/);
   assert.match(studioRequestBlocks({ ...ok, reqApproved: false })[0], /要件定義書/);
   assert.match(studioRequestBlocks({ ...ok, sitemapApproved: false })[0], /サイトマップ/);

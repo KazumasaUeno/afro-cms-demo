@@ -1,6 +1,6 @@
 /**
  * スタジオ AI 版（お客様へ依頼する版）の純関数（IMPL_PLAN_STUDIO_AI_ONLY U0。DATA_STUDIO_AI_ONLY §2.2・§2.3・§4.3、THREAT SO-SEC-22）。クライアントとサーバーで共有。
- * - 目録 projects/{pid}/designVersions/r{N} は許可リスト型の組み立てだけで作る（入力をスプレッドしない。費用・uid・runId・brief・Stitch・checkCodes・stale は入れない）
+ * - 目録 projects/{pid}/designVersions/r{N} は許可リスト型の組み立てだけで作る（入力をスプレッドしない。費用・runId・brief・Stitch・checkCodes・stale は入れない。submittedBy の uid は DATA §2.2 で許可）
  * - contentHash は source を含む（旧版の designContentHashOf と入力の形が違うので衝突しない）
  * - 版の種類の判定: source キー無し＝旧版（template）、'studio-ai'、それ以外は unknown（表示も承認もしない側へ倒す）
  * 正はこのファイル。functions へは scripts/gen-ai-shared.mjs が写す（functions/src/ai/shared/。手で直さない）
@@ -42,6 +42,8 @@ export interface StudioDesignManifest {
   contentHash: string;
   submittedAt: unknown;
   submittedBy: string;
+  /** お客様へ見せてよい版か（SO-INT。依頼の時点で STUDIO_AI_MODE==='on' だったときだけ true。社内確認用の版は false）。contentHash の入力 */
+  customerVisible: boolean;
 }
 
 export class StudioDesignVersionError extends Error {
@@ -87,10 +89,13 @@ export function studioDesignContentHashOf(doc: {
   offered: readonly string[];
   variants: Record<string, StudioDesignVariantMeta>;
   pages: readonly { pageKey: string; label: string; path: string; html: Record<string, { sha: string }> }[];
+  /** 省略は false（SO-INT。お客様に見せる版かどうかも内容の一部として束ねる） */
+  customerVisible?: boolean;
 }): Promise<string> {
   return sha256Hex(canonicalJson({
     v: STUDIO_DESIGN_HASH_VERSION,
     source: STUDIO_DESIGN_SOURCE,
+    customerVisible: doc.customerVisible === true,
     offered: doc.offered,
     variants: doc.variants,
     pages: doc.pages.map((p) => ({ pageKey: p.pageKey, label: p.label, path: p.path, html: Object.fromEntries(Object.entries(p.html).map(([k, r]) => [k, r.sha])) })),
@@ -116,10 +121,11 @@ export interface StudioDesignManifestInput {
   contentHash: string;
   submittedAt: unknown;
   submittedBy: string;
+  customerVisible: boolean;
 }
 
 /**
- * 目録を DATA §2.2 の項目だけで組む。入力にそれ以外のキー（費用・uid・runId・brief・Stitch・checkCodes・stale 等）があっても書かない。
+ * 目録を DATA §2.2 の項目だけで組む。入力にそれ以外のキー（費用・runId・brief・Stitch・checkCodes・stale 等）があっても書かない（submittedBy の uid は DATA §2.2 で許可）。
  * 形が違えば StudioDesignVersionError。htmlHashes・pageCount・bytesTotal は pages から計算する（入力を信用しない）
  */
 export function buildStudioDesignManifest(input: StudioDesignManifestInput): StudioDesignManifest {
@@ -127,6 +133,7 @@ export function buildStudioDesignManifest(input: StudioDesignManifestInput): Stu
   if (!Array.isArray(input.pages) || input.pages.length < 1 || input.pages.length > STUDIO_DESIGN_MAX_PAGES) throw new StudioDesignVersionError('pages');
   if (!HEX64.test(input.workHash) || !HEX64.test(input.contentHash)) throw new StudioDesignVersionError('hash');
   if (!isStr(input.submittedBy, 200)) throw new StudioDesignVersionError('submittedBy');
+  if (typeof input.customerVisible !== 'boolean') throw new StudioDesignVersionError('customerVisible');
   const b = input.basis;
   if (!isObj(b) || !isInt(b.sitemapRevision, 1) || !HEX64.test(String(b.sitemapContentHash)) || !isInt(b.reqRevision, 1) || !isInt(b.answersSeq, 0)
     || !(isInt(b.styleVersion, 0) || isStr(b.styleVersion, 100))) throw new StudioDesignVersionError('basis');
@@ -166,12 +173,13 @@ export function buildStudioDesignManifest(input: StudioDesignManifestInput): Stu
     contentHash: input.contentHash,
     submittedAt: input.submittedAt,
     submittedBy: input.submittedBy,
+    customerVisible: input.customerVisible,
   };
 }
 
 /** 目録の項目集合（テストで固定する。DATA §2.2） */
 export const STUDIO_DESIGN_MANIFEST_KEYS = [
-  'schemaVersion', 'source', 'revision', 'offered', 'variants', 'pages', 'htmlHashes', 'pageCount', 'bytesTotal', 'basis', 'workHash', 'contentHash', 'submittedAt', 'submittedBy',
+  'schemaVersion', 'source', 'revision', 'offered', 'variants', 'pages', 'htmlHashes', 'pageCount', 'bytesTotal', 'basis', 'workHash', 'contentHash', 'submittedAt', 'submittedBy', 'customerVisible',
 ] as const;
 
 /* ---------- 表示文字の連絡先の置き換え（P-1 / SO-SEC-22） ---------- */
@@ -183,8 +191,32 @@ const BARE_DOMAIN_RE = /(?<![A-Za-z0-9._%+@-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61
 const TAG_SPLIT = /(<[a-zA-Z/!][^>]*>)/g;
 const TEXT_ATTRS = /(\b(?:alt|title|aria-label|placeholder)\s*=\s*)("[^"]*"|'[^']*')/gi;
 
-function scrub(text: string): string {
+function scrubPlain(text: string): string {
   return redactText(text).replace(BARE_DOMAIN_RE, '[URL]').replace(REDACTED_TOKENS, CONTACT_PLACEHOLDER);
+}
+
+/** 連絡先の判定に効く文字の実体参照（&#45; &#x40; &commat; 等）。ブラウザが表示する文字へ直してから判定するための表（全部ではない。未知の名前は触らない） */
+const NAMED_ENTITIES: Record<string, string> = {
+  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', commat: '@', period: '.', hyphen: '-', dash: '-', minus: '-', plus: '+', colon: ':', sol: '/',
+  lpar: '(', rpar: ')', num: '#', percnt: '%', lowbar: '_', comma: ',', semi: ';', equals: '=', quest: '?', excl: '!', ast: '*', lsqb: '[', rsqb: ']',
+};
+function decodeEntities(s: string): string {
+  return s.replace(/&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|([a-zA-Z][a-zA-Z0-9]{1,10}));/g, (m, d: string | undefined, h: string | undefined, n: string | undefined) => {
+    if (n !== undefined) return NAMED_ENTITIES[n] ?? NAMED_ENTITIES[n.toLowerCase()] ?? m;
+    const cp = d !== undefined ? Number(d) : parseInt(h as string, 16);
+    if (!Number.isInteger(cp) || cp < 1 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return m;
+    return String.fromCodePoint(cp);
+  });
+}
+/** 実体参照を戻さずに HTML の文字として安全にする（置き換えが起きたときだけ使う）。既に実体参照の形の & は残す */
+const reescape = (s: string): string => s.replace(/&(?![a-zA-Z#][a-zA-Z0-9]*;)/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/** 実体参照を表示される文字に直して判定し、置き換えが 1 つも無ければ元の文字列をそのまま返す（無関係の実体参照を書き換えない） */
+function scrub(text: string): string {
+  const plain = decodeEntities(text);
+  const out = scrubPlain(plain);
+  if (out === plain) return text;
+  return plain === text ? out : reescape(out);
 }
 
 /**

@@ -66,7 +66,9 @@ export async function loadAiVersionPage(manifest: unknown, pageKey: string, fetc
     const key = `${ch}:${sha}`;
     let p = cache.get(key);
     if (!p) { p = readOne(v, sha, isObj(ref) ? ref.bytes : undefined, fetchHtml); cache.set(key, p); }
-    variants[v] = await p;
+    const got = await p;
+    if (!got.ok && got.reason === 'fetch-failed' && cache.get(key) === p) cache.delete(key); // 一時的な失敗は覚えない（次の読み込みで取り直す）
+    variants[v] = got;
   }));
   return { pageKey, variants, allOk: offered.every((v) => variants[v]?.ok === true) };
 }
@@ -79,6 +81,8 @@ export interface AiManifestView {
   variants: Record<string, { label: string; name: string; tagline: string }>;
   pages: { pageKey: string; label: string; path: string }[];
   workHash: string | null;
+  /** お客様に見せてよい版か（SO-INT。true だけ。キー無し・false は社内確認用） */
+  customerVisible: boolean;
 }
 const OFFERED_IDS = ['minimal', 'creative', 'premium'] as const;
 const txt = (v: unknown, max: number): string => (typeof v === 'string' ? v.slice(0, max) : '');
@@ -105,7 +109,7 @@ export function aiManifestView(manifest: unknown): AiManifestView | null {
     if (!isObj(p) || typeof p.pageKey !== 'string' || !p.pageKey) return null;
     pages.push({ pageKey: p.pageKey, label: txt(p.label, 100) || p.pageKey, path: txt(p.path, 200) });
   }
-  return { revision, contentHash: manifest.contentHash, offered, variants, pages, workHash: typeof manifest.workHash === 'string' && HEX64.test(manifest.workHash) ? manifest.workHash : null };
+  return { revision, contentHash: manifest.contentHash, offered, variants, pages, workHash: typeof manifest.workHash === 'string' && HEX64.test(manifest.workHash) ? manifest.workHash : null, customerVisible: manifest.customerVisible === true };
 }
 
 /** 版ごとに 1 つ作る読み口（キャッシュを閉じ込める） */

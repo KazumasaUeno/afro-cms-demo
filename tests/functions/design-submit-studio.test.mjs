@@ -34,7 +34,7 @@ test('成功: 目録（許可リストの項目だけ）・HTML 9 文書（文�
   assert.equal(v.source, 'studio-ai'); assert.equal(v.pageCount, 3); assert.equal(v.submittedBy, 'devA');
   assert.deepEqual(v.pages.map((p) => p.pageKey), STUDIO_PAGE_KEYS); // 承認版の after の順（トップ先頭）
   assert.equal(v.contentHash, out.contentHash);
-  assert.equal(v.contentHash, await shared.studioDesignContentHashOf({ offered: v.offered, variants: v.variants, pages: v.pages }));
+  assert.equal(v.contentHash, await shared.studioDesignContentHashOf({ offered: v.offered, variants: v.variants, pages: v.pages, customerVisible: v.customerVisible }));
   assert.equal(v.workHash, await studioWorkHash());
   assert.equal(v.htmlHashes.length, 9);
   assert.deepEqual(await htmlIds(), [...v.htmlHashes].sort());
@@ -79,12 +79,47 @@ test('SO-TEST-07（新）: 認可の行列。協力会社の担当・担当外�
   for (const uid of ['adm', 'devA']) { await reset(); await seed(); await seedStudio(); assert.equal((await submit(uid)).revision, 1, uid); }
 });
 
-test('SO-TEST-06: STUDIO_AI_MODE が on 以外（off・internal・不明・flags なし）は ai-version-disabled。権限の無い人には mode を教えない', async () => {
-  for (const flags of [{ mode: 'off' }, { mode: 'internal', allowlist: ['p1'] }, { mode: 'ON' }, { mode: 'bogus' }, { mode: 1 }, undefined]) {
+test('SO-TEST-06（SO-INT で更新）: STUDIO_AI_MODE が on・internal 以外（off・不明・flags なし）は ai-version-disabled。internal は許可リストを見ず全案件で通る。権限の無い人には mode を教えない', async () => {
+  for (const flags of [{ mode: 'off' }, { mode: 'ON' }, { mode: 'bogus' }, { mode: 1 }, undefined]) {
     await assert.rejects(submit('devA', {}, { deps: { flags } }), reason('ai-version-disabled'), JSON.stringify(flags));
   }
   await assert.rejects(submit('devP', {}, { deps: { flags: { mode: 'off' } } }), rejects('permission-denied'));
   await noWrites();
+  for (const flags of [{ mode: 'internal', allowlist: [] }, { mode: 'internal', allowlist: ['p9'] }, { mode: 'internal' }]) {
+    await reset(); await seed(); await seedPartnerDev(); await seedStudio();
+    assert.equal((await submit('devA', {}, { deps: { flags } })).revision, 1, JSON.stringify(flags));
+    const v = await get('projects/p1/designVersions/r1');
+    assert.equal(v.customerVisible, false, 'internal の版はお客様に見せない');
+    assert.equal(v.contentHash, await shared.studioDesignContentHashOf({ offered: v.offered, variants: v.variants, pages: v.pages, customerVisible: false }));
+  }
+  await reset(); await seed(); await seedPartnerDev(); await seedStudio();
+  await submit('devA');
+  assert.equal((await get('projects/p1/designVersions/r1')).customerVisible, true, 'on の版はお客様に見せる');
+});
+
+test('P1: 写した後にページを削除して作り直す（同じスロット・世代の番号で別の HTML）と、版は古い HTML を指さない。やり直しても食い違えば conflict でなく state/再試行の結果に倒れ、版の HTML は今のスロットの中身と一致する', async () => {
+  const slot = 'projects/p1/studioAiPages/a-home/studioAiVariants/minimal-a';
+  let swapped = false;
+  const racy = new Proxy(db, { get(t, k) {
+    if (k === 'runTransaction') return async (fn, ...r) => {
+      if (!swapped) {
+        swapped = true;
+        const cur = await get(slot);
+        const html = studioHtml('x', '<p>別の中身（削除→再生成で同じスロット・世代）</p>');
+        await db.doc(slot).update({ html, bytes: Buffer.byteLength(html, 'utf8'), htmlSha256: sha256hex(html) });
+        assert.notEqual(cur.htmlSha256, sha256hex(html));
+      }
+      return t.runTransaction(fn, ...r);
+    };
+    const v = Reflect.get(t, k); return typeof v === 'function' ? v.bind(t) : v;
+  } });
+  const out = await submit('devA', {}, { deps: { db: racy } });
+  assert.equal(out.revision, 1);
+  const v = await get('projects/p1/designVersions/r1');
+  const now = await get(slot);
+  const d = await get(`projects/p1/designVersions/r1/aiHtml/${v.pages.find((p) => p.pageKey === 'a-home').html.minimal.sha}`);
+  assert.ok(d.html.includes('別の中身'), '版の HTML は今のスロットの中身（古い写しではない）');
+  assert.equal(d.htmlSha256, sha256hex(d.html)); assert.equal(now.htmlSha256, sha256hex(now.html));
 });
 
 test('判定の順: state・req-not-approved・sitemap-not-approved・answers-missing・no-target-pages・page-running（lock・purging・running ページ）・revision-limit', async () => {

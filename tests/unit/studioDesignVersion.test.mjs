@@ -9,7 +9,7 @@ import {
 import { canonicalJson, sha256Hex } from '../../src/shared/ai/answersHash.ts';
 import { PRESENT_AFTER_CSP } from '../../src/shared/ai/presentContract.ts';
 import { checkStudioAiHtml } from '../../src/shared/ai/studioAiSaved.ts';
-import { createAiVersionReader, loadAiVersionPage } from '../../src/features/design/aiVersionRead.ts';
+import { createAiVersionReader, loadAiVersionPage, aiManifestView } from '../../src/features/design/aiVersionRead.ts';
 
 const IDS = ['minimal', 'creative', 'premium'];
 const page = (body = '<p>こんにちは</p>') => `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="${PRESENT_AFTER_CSP}"><style>a{color:red}</style></head><body>${body}</body></html>`;
@@ -36,7 +36,7 @@ async function build(extra = {}) {
   const contentHash = await studioDesignContentHashOf({ offered, variants: studioDesignVariantMetas(offered), pages });
   const workHash = await studioDesignWorkHash(pages.map((p) => ({ pageKey: p.pageKey, cur: { minimal: ['a', 1], creative: ['b', 2], premium: ['a', 3] } })));
   const manifest = buildStudioDesignManifest({
-    revision: 1, pages, workHash, contentHash, submittedAt: 'TS', submittedBy: 'devA',
+    revision: 1, pages, workHash, contentHash, submittedAt: 'TS', submittedBy: 'devA', customerVisible: false,
     basis: { sitemapRevision: 1, sitemapContentHash: 'a'.repeat(64), reqRevision: 2, answersSeq: 3, styleVersion: 1 }, ...extra,
   });
   return { manifest, docs: { ...a.docs, ...b.docs }, pages, contentHash, workHash };
@@ -178,8 +178,12 @@ test('読み口: sha が合っても script を含む（保存後の改ざんが
   assert.deepEqual(r.variants.premium, { ok: false, reason: 'invalid' });
   assert.deepEqual(r.variants.minimal, { ok: false, reason: 'missing' });
   assert.equal(r.allOk, false);
-  const boom = await loadAiVersionPage(manifest, 'top', async () => { throw new Error('net'); });
+  const cache = new Map();
+  const boom = await loadAiVersionPage(manifest, 'top', async () => { throw new Error('net'); }, cache);
   assert.deepEqual(boom.variants.minimal, { ok: false, reason: 'fetch-failed' });
+  assert.equal(cache.size, 0, 'fetch-failed はキャッシュしない');
+  const again = await loadAiVersionPage(manifest, 'top', fetcher(docs), cache);
+  assert.equal(again.variants.minimal.ok, true, '次の読み込みで取り直せる');
 });
 test('読み口: 旧版・未知の source・ページ無しは何も取得せず表示不可（旧版を AI 版として描かない）', async () => {
   const { manifest } = await build();
@@ -189,4 +193,32 @@ test('読み口: 旧版・未知の source・ページ無しは何も取得せ�
   }
   assert.equal((await loadAiVersionPage(manifest, 'nope', f)).reason, 'no-page');
   assert.equal(called, 0);
+});
+
+test('SO-INT: customerVisible は contentHash の入力・目録の項目（boolean 必須）。省略は false として束ねる', async () => {
+  const { pages, manifest, contentHash } = await build();
+  const offered = [...IDS]; const variants = studioDesignVariantMetas(offered);
+  assert.equal(manifest.customerVisible, false);
+  assert.notEqual(await studioDesignContentHashOf({ offered, variants, pages, customerVisible: true }), contentHash);
+  assert.equal(await studioDesignContentHashOf({ offered, variants, pages }), await studioDesignContentHashOf({ offered, variants, pages, customerVisible: false }));
+  await assert.rejects(build({ customerVisible: undefined }), StudioDesignVersionError);
+  await assert.rejects(build({ customerVisible: 'true' }), StudioDesignVersionError);
+});
+
+test('replaceContactsInHtml: 実体参照で隠した連絡先（&#45; &#x40; &commat; &period;）も置き換え、無関係な実体参照は書き換えない。2 回掛けても同じ', () => {
+  const src = '<p>電話 03&#45;1234&#x2D;5678 / info&#64;example&period;com</p><p>A &amp; B &lt;ok&gt; &copy;</p><img alt="mail&#x40;example.co.jp">';
+  const r = replaceContactsInHtml(src);
+  assert.ok(!/1234|example/.test(r.html), r.html);
+  assert.ok(r.replaced >= 3);
+  assert.equal(replaceContactsInHtml(r.html).html, r.html);
+  const plain = '<p>A &amp; B &lt;ok&gt; &copy; &#169;</p>';
+  assert.equal(replaceContactsInHtml(plain).html, plain, '連絡先が無ければ 1 文字も変えない');
+  const mixed = replaceContactsInHtml('<p>x&#60;y&#45;03-1234-5678</p>');
+  assert.ok(mixed.html.includes('&lt;') && !mixed.html.includes('<y'), mixed.html);
+});
+
+test('SO-INT: aiManifestView.customerVisible は true だけが true（false・キー無し・文字列は false＝ポータルは「社内で確認中」）', async () => {
+  const { manifest } = await build();
+  assert.equal(aiManifestView({ ...manifest, customerVisible: true }).customerVisible, true);
+  for (const v of [false, undefined, 'true', 1, null]) assert.equal(aiManifestView({ ...manifest, customerVisible: v }).customerVisible, false, String(v));
 });

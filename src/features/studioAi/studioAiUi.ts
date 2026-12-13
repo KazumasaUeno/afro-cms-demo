@@ -409,6 +409,8 @@ const CALL_ERROR_TEXT: [string, string][] = [
   ['conflict', '別の人が先に変更しました。画面を開き直してください'],
   ['nothing-to-retry', 'やり直す案はありません。すべて作成済みです'],
   ['cap-stitch-month', '今月の作成の上限に達しました。来月またはお問い合わせください'],
+  ['design-locked', '制作が始まっているため、デザインは変更できません'],
+  ['build-started', '制作が始まっているため、デザインは変更できません'],
   ['failed-precondition', 'いまの状態では操作できません。画面を開き直してください'],
 ];
 export function studioAiCallError(e: unknown): string {
@@ -626,10 +628,10 @@ export function studioPageBlocks(rows: readonly StudioAiPageRow[], stateOf: (key
  * 上の条件に当たったら、それ以降（ページごとの理由）は出さない（原因が別のところにあるため）
  */
 export function studioRequestBlocks(i: {
-  role: string; archived: boolean; reqApproved: boolean; sitemapApproved: boolean; missingA: number;
+  role: string; affiliation?: string | null; archived: boolean; reqApproved: boolean; sitemapApproved: boolean; missingA: number;
   aiEnabled: boolean; aiLoading: boolean; pageBlocks: readonly string[];
 }): string[] {
-  if (i.role !== 'admin' && i.role !== 'developer') return ['依頼できるのは、アフロの管理者と担当者だけです'];
+  if (i.role !== 'admin' && !(i.role === 'developer' && i.affiliation === 'internal')) return ['依頼できるのは、アフロの管理者と社内の担当者だけです'];
   if (i.archived) return ['アーカイブ中の案件は、見るだけです'];
   if (!i.reqApproved) return [STUDIO_SUBMIT_TEXT.reqFirst];
   if (!i.sitemapApproved) return [STUDIO_SUBMIT_TEXT.sitemapFirst];

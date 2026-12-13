@@ -15,10 +15,10 @@ test('表: 生成の可否（studioAiEnabled）と お客様への AI 版（stud
   const f = (mode, allowlist = []) => ({ mode, allowlist });
   // off: どちらも不可（許可リストに入っていても）
   assert.equal(studioAiEnabled(f('off', ['p1']), 'p1'), false); assert.equal(studioAiCustomerEnabled(f('off', ['p1'])), false);
-  // internal: 今のまま（許可リストの案件だけ生成・お客様には出さない）
+  // internal（SO-INT 12-13）: 全案件で生成・社内確認。許可リストは見ない。お客様には出さない
   assert.equal(studioAiEnabled(f('internal', ['p1']), 'p1'), true);
-  assert.equal(studioAiEnabled(f('internal', ['p1']), 'p2'), false);
-  assert.equal(studioAiEnabled(f('internal', []), 'p1'), false);
+  assert.equal(studioAiEnabled(f('internal', ['p1']), 'p2'), true);
+  assert.equal(studioAiEnabled(f('internal', []), 'p1'), true);
   assert.equal(studioAiCustomerEnabled(f('internal', ['p1'])), false);
   // on: 全案件（許可リストは見ない・空でもよい）。お客様へ AI 版を依頼できる
   assert.equal(studioAiEnabled(f('on', []), 'anything'), true); assert.equal(studioAiEnabled(f('on', ['p1']), 'p2'), true);

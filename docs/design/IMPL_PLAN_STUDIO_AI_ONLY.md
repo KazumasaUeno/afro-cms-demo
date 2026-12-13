@@ -133,3 +133,19 @@
 | SEC MED submitLog の読み手 | P-2: `studioAiParts/ack-r{N}`（admin だけ） |
 | SEC MED U9 に SO-TEST-01(a) | U9 のテストに追加 |
 
+
+## 11. SO-INT（12-13 デモ用。ユーザー決定。lead-architect 承認）
+
+目的: 12-15 のデモで、本番（STUDIO_AI_MODE=internal）のままアイグランの creative 案を **admin の代理承認**で通す。お客様には AI 版を見せない。
+
+| 項目 | 内容 |
+|---|---|
+| internal の対象 | **全案件**。`studioAiEnabled(flags, pid)` は `mode in {internal, on}` だけを見る（`STUDIO_AI_PROJECT_ALLOWLIST` は読むだけで判定に使わない。値があれば起動時に warn `studioAi.allowlist.ignored`）。生成・状態取得・worker・submitStudioDesign が同じ関数を使う |
+| 版の `customerVisible` | 依頼の時点で `studioAiCustomerEnabled`（mode==='on'）。目録の許可リストの項目・contentHash の入力に入れる（internal の版と on の版は同じ中身でも hash が違う） |
+| サーバー | submitStudioDesign: mode が on・internal のとき通す（判定 3）。transition: お客様の approve で `source==='studio-ai' && customerVisible!==true` は `failed-precondition: not-customer-visible`。代理承認は通る（SO-SEC-19 の確認は従来どおり）。承認・代理承認の記録に `source`・`pageCount`（AI 版のみ。Sec LOW） |
+| Rules | `aiHtml/{h}` のお客様の get は、版の `customerVisible == true` を追加で要求（既存の条件は残す）。キー無し・false・文字列は拒否 |
+| ポータル | `customerVisible!==true` の AI 版は HTML を読まず、承認ボタンも出さず「社内で確認中です」（`PortalApprovalPage`） |
+| 旧 submitDesign | `legacy-flow` で閉じるのは on のときだけ（internal では従来どおり使える。変更なし） |
+| deploy guard | internal でも許可リストを要求しない（値があれば警告）。**仕様変更**: studio-guard テストの「internal: 許可リストが空 → 止まる」を「要求しない」へ変更。他の internal の条件（法務の行 `AI-SCOPE: design-studio`・費用 params・Secret・削除の配線）は据え置き |
+| スタジオ UI | internal で「依頼できない」状態は無い（全案件で依頼できる）。協力会社の developer には依頼・取り下げ・下書きに戻すを出さない（BUG-1・2。assertInHouseDesignEditor と同じ規則） |
+| 変更しない | `functions/.env.afro-cms-4a6ff` の値（STUDIO_AI_MODE は ユーザー・platform の作業）、旧版（template）の承認の経路、on の挙動（customerVisible=true で従来どおり） |

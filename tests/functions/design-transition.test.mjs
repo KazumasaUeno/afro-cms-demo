@@ -432,10 +432,10 @@ test('withdraw vs approve race: exactly one wins (DT-18・UK-3)', async () => {
 const { handleSubmitStudioDesign } = freq('./lib/design/submitStudio.js');
 const AI_CANARY = 'CANARY-AIAPPR-9f3a';
 /** AI 版 r1 を依頼した状態（要約 requested）。flags は on */
-async function aiRequested(html = studioHtml('ai')) {
+async function aiRequested(html = studioHtml('ai'), mode = 'on') {
   await seedPartnerDev();
   await seedStudio({ html: { 'a-home:minimal': html } });
-  const out = await handleSubmitStudioDesign({ auth: auth('devA'), data: { projectId: 'p1', expectRevision: 0, baseAnswersSeq: 1, expectWorkHash: await studioWorkHash(), ackCheckNotes: false } }, deps({ flags: { mode: 'on' } }));
+  const out = await handleSubmitStudioDesign({ auth: auth('devA'), data: { projectId: 'p1', expectRevision: 0, baseAnswersSeq: 1, expectWorkHash: await studioWorkHash(), ackCheckNotes: false } }, deps({ flags: { mode } }));
   hash = out.contentHash; clock += 1000; log.logs.length = 0;
   return out;
 }
@@ -500,6 +500,20 @@ test('AI 版: お客様の承認＝要約のキーが旧版と同じ（後工程
   assert.equal(d.status, 'approved'); assert.equal(d.selected, 'premium'); assert.equal(d.approvalId, 'design-r1-approve'); assert.equal(d.approvedBy, 'cli');
   const rec = await get('projects/p1/approvals/design-r1-approve');
   assert.equal(rec.contentHash, hash); assert.equal(rec.variant, 'premium'); assert.ok(!JSON.stringify(rec).includes('<h1>'));
+  assert.equal(rec.source, 'studio-ai'); assert.equal(rec.pageCount, 3); // Sec LOW: 承認記録にも版の種類とページ数
+});
+
+test('SO-INT: 社内確認用の AI 版（internal で依頼＝customerVisible false）はお客様の承認を not-customer-visible で拒否・代理承認（admin）は通り、記録に source・pageCount', async () => {
+  await aiRequested(studioHtml('ai'), 'internal');
+  assert.equal((await get('projects/p1/designVersions/r1')).customerVisible, false);
+  await assert.rejects(approve('cli', { variant: 'premium' }), rejects('failed-precondition', { reason: 'not-customer-visible' }));
+  assert.equal((await project()).design.status, 'requested');
+  assert.deepEqual(await designApprovals(), ['design-r1-submit']);
+  await proxy('adm', { variant: 'premium' });
+  const d = (await project()).design;
+  assert.equal(d.status, 'approved'); assert.equal(d.approvedVia, 'proxy');
+  const rec = await get('projects/p1/approvals/design-r1-proxyApprove');
+  assert.equal(rec.source, 'studio-ai'); assert.equal(rec.pageCount, 3); assert.equal(rec.proxy, true);
 });
 
 test('AI 版: 古い revision・古い contentHash・offered に無い案は拒否（承認・代理承認とも）。何も書かない', async () => {

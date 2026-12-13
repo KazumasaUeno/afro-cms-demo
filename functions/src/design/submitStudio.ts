@@ -27,6 +27,7 @@ import {
 import type { AnswerValue } from '../ai/shared/types';
 import { contentHashOf as sitemapContentHashOf } from '../sitemap/version';
 import { neutralizeLinks } from '../studioAi/page';
+import { studioAiCustomerEnabled, studioAiEnabled } from '../studioAi/flags';
 import {
   accountRef, approvalRef, approvedRequirements, approvedSitemap, assertInHouseDesignEditor, conflict, designApprovalId, DESIGN_MAX_REVISION,
   failureFields, invalid, isObj, precondition, projectIdOf, projectRef, recordMatches, requirementsRef, seqOf, sitemapVersionRef, strictInput,
@@ -101,8 +102,8 @@ async function evaluate(rd: Reader, deps: SubmitStudioDeps, db: Firestore, pid: 
   ]);
   // 1・2: 認可（協力会社・担当外・無効・お客様・他案件・存在しない案件）と archived
   const { p, actor } = assertInHouseDesignEditor(caller, email, pSnap, accSnap);
-  // 3: 有効（on だけ。off・internal・不明・flags 無しは不可。権限の確認の後＝担当外の人にスイッチの状態を教えない）
-  if (deps.flags?.mode !== 'on') throw reasonError('ai-version-disabled');
+  // 3: 有効（on・internal＝全案件。off・不明・flags 無しは不可。SO-INT）。権限の確認の後＝担当外の人にスイッチの状態を教えない
+  if (!studioAiEnabled(deps.flags)) throw reasonError('ai-version-disabled');
   const st = summaryStatus(p);
   const b = p.design ?? {};
   const curRev = st === 'none' ? 0 : b.revision;
@@ -196,7 +197,7 @@ async function pageWhy(snap: DocumentSnapshot, after: { nodes: never[]; edges: n
 /** TX の中で、事前読みと今が違った（生成・印・同時の依頼）。1 回だけやり直す */
 class StateMoved extends Error {}
 
-interface Copied { sha: string; bytes: number }
+interface Copied { sha: string; bytes: number; srcSha: string }
 
 export async function handleSubmitStudioDesign(req: { auth?: AuthLike | null; data: unknown }, deps: SubmitStudioDeps): Promise<SubmitStudioDesignOutput> {
   const started = deps.now();
@@ -248,7 +249,7 @@ export async function handleSubmitStudioDesign(req: { auth?: AuthLike | null; da
             }
             if (r.created) created += 1; else reused += 1;
             replaced += r.replaced; bytesTotal += r.bytes;
-            row[v] = { sha: r.sha, bytes: r.bytes };
+            row[v] = { sha: r.sha, bytes: r.bytes, srcSha: r.srcSha };
           }
           copied.set(t.pageKey, row);
         }
@@ -259,8 +260,17 @@ export async function handleSubmitStudioDesign(req: { auth?: AuthLike | null; da
           const v = await evaluate(txReader(tx), deps, db, projectId, caller, email, input);
           if (v.duplicate) return v.duplicate;
           if (v.revision !== revision || v.workHash !== view.workHash || JSON.stringify(v.targets) !== JSON.stringify(view.targets)) throw new StateMoved();
+          // 写した HTML の元の中身が今のスロットと同じか（スロット・世代の番号は、ページの削除→作り直しで同じ組が別の HTML を指しうる。P1）。保存済みの htmlSha256 で束ねる
+          const slotRefs = v.targets.flatMap((t) => VARIANTS.map((x) => ({ t, x, ref: slotRef(db, projectId, t.pageKey, x, t.cur[x][0]) })));
+          const slotSnaps = await tx.getAll(...slotRefs.map((r) => r.ref), { fieldMask: ['htmlSha256', 'gen'] });
+          slotSnaps.forEach((snap, i) => {
+            const { t, x } = slotRefs[i];
+            const c = (copied.get(t.pageKey) as Record<string, Copied>)[x];
+            if (!snap.exists || obj(snap.data()).htmlSha256 !== c.srcSha || obj(snap.data()).gen !== t.cur[x][1]) throw new StateMoved();
+          });
           const ts = Timestamp.fromMillis(deps.now());
           const offered = [...OFFERED_DESIGN_IDS] as string[];
+          const customerVisible = studioAiCustomerEnabled(deps.flags); // SO-INT: on のときだけお客様に見せる版
           const pages: StudioDesignManifestPage[] = v.targets.map((t) => {
             const row = copied.get(t.pageKey) as Record<string, Copied>;
             return {
@@ -269,11 +279,11 @@ export async function handleSubmitStudioDesign(req: { auth?: AuthLike | null; da
               srcGen: Object.fromEntries(VARIANTS.map((x) => [x, t.cur[x][1]])),
             };
           });
-          const contentHash = await studioDesignContentHashOf({ offered, variants: studioDesignVariantMetas(offered), pages });
+          const contentHash = await studioDesignContentHashOf({ offered, variants: studioDesignVariantMetas(offered), pages, customerVisible });
           const manifest = buildStudioDesignManifest({
             revision: v.revision, pages,
             basis: { sitemapRevision: v.smRevision, sitemapContentHash: v.smContentHash, reqRevision: v.reqRevision, answersSeq: v.editSeq, styleVersion: v.styleVersion ?? 0 },
-            workHash: v.workHash, contentHash, submittedAt: ts, submittedBy: v.actor.uid,
+            workHash: v.workHash, contentHash, submittedAt: ts, submittedBy: v.actor.uid, customerVisible,
           });
           tx.create(versionRef(db, projectId, v.revision), manifest as unknown as Record<string, unknown>);
           tx.create(approvalRef(db, projectId, designApprovalId(v.revision, 'submit')), {
@@ -347,10 +357,10 @@ async function readSlotMeta(db: Firestore, pid: string, view: View): Promise<{ n
  * 通らなければ why を返す（呼び出し側が版を作らない）。already-exists は同じ中身の再利用（created=false）
  */
 async function copyOne(db: Firestore, pid: string, rev: number, pageKey: string, v: string, slot: string):
-  Promise<{ why: false; sha: string; bytes: number; created: boolean; replaced: number } | { why: true; codes: string[]; sha: ''; bytes: 0; created: false; replaced: 0 }> {
+  Promise<{ why: false; sha: string; srcSha: string; bytes: number; created: boolean; replaced: number } | { why: true; codes: string[]; sha: ''; srcSha: ''; bytes: 0; created: false; replaced: 0 }> {
   const snap = await slotRef(db, pid, pageKey, v, slot).get();
   const d = obj(snap.data());
-  const bad = (codes: string[]) => ({ why: true as const, codes, sha: '' as const, bytes: 0 as const, created: false as const, replaced: 0 as const });
+  const bad = (codes: string[]) => ({ why: true as const, codes, sha: '' as const, srcSha: '' as const, bytes: 0 as const, created: false as const, replaced: 0 as const });
   if (!snap.exists) return bad(['missing']);
   const first = await validateStudioSavedVariant(d);
   if (!first.ok) return bad(first.codes);
@@ -366,5 +376,5 @@ async function copyOne(db: Firestore, pid: string, rev: number, pageKey: string,
     if (!isAlreadyExists(e)) throw e;
     created = false; // 文書 ID＝sha（内容アドレス）。同じ中身として再利用（呼び出し側が warn で数える）
   }
-  return { why: false, sha, bytes, created, replaced };
+  return { why: false, sha, srcSha: String(d.htmlSha256), bytes, created, replaced };
 }

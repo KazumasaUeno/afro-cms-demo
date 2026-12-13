@@ -132,16 +132,20 @@ function LiveDesignStudio({ doc }: { doc: ProjectDoc }) {
   const [noteTarget, setNoteTarget] = useState<DesignProxyTarget | null>(null);
   const [confirmRequest, setConfirmRequest] = useState(false);
   const [ack, setAck] = useState(false);
+  // 指摘の確認は、サーバーが「指摘のあるページがある」と返したときだけ求める（指摘が無ければ確認は要らない）
+  const [needAck, setNeedAck] = useState(false);
   // 画面を離れて戻っても、依頼の確認の入力（指摘の確認）を引き継がない
-  useEffect(() => { if (!confirmRequest) setAck(false); }, [confirmRequest]);
+  useEffect(() => { if (!confirmRequest) { setAck(false); setNeedAck(false); } }, [confirmRequest]);
 
   if (q.loading || history.loading) return <RouteLoader label="デザインスタジオ" />;
   if (q.error) return <LoadError what="デザインスタジオ" />;
   if (history.error) return <LoadError what="承認の記録" />;
 
   const missingA = showsVersion ? 0 : designAMissing(designAnswers).length;
+  const buildStatus = (doc as { build?: { status?: unknown } | null }).build?.status;
   const b = designLiveButtons({
-    role, archived: doc.archived, reqApproved, sitemapApproved, status, aiRunning: false, hasVersion, aiMode: 'off', missingA, hasAiCopy: false,
+    role, affiliation: account.affiliation, archived: doc.archived, reqApproved, sitemapApproved, status, aiRunning: false, hasVersion, aiMode: 'off', missingA, hasAiCopy: false,
+    buildStarted: buildStatus === 'requested' || buildStatus === 'approved',
   });
   const offered = versionRef?.offered ?? [];
   const variantLabel = (id: DesignId) => {
@@ -195,8 +199,11 @@ function LiveDesignStudio({ doc }: { doc: ProjectDoc }) {
   const submit = async (workHash: string | null | undefined) => {
     if (!workHash) return;
     const ok = await run(
-      () => submitStudioDesign({ projectId: pid, expectRevision: summary?.revision ?? 0, baseAnswersSeq: q.requirements?.editSeq ?? 0, expectWorkHash: workHash, ackCheckNotes: ack })
-        .catch((e: unknown) => { throw new Error(studioSubmitErrorText(e, pageLabelOf)); }),
+      () => submitStudioDesign({ projectId: pid, expectRevision: summary?.revision ?? 0, baseAnswersSeq: q.requirements?.editSeq ?? 0, expectWorkHash: workHash, ackCheckNotes: needAck && ack })
+        .catch((e: unknown) => {
+          const d = (e as { details?: { reason?: unknown } })?.details;
+          if (d && d.reason === 'checks-unacknowledged') setNeedAck(true);
+          throw new Error(studioSubmitErrorText(e, pageLabelOf)); }),
       AT.done,
     );
     if (ok) setConfirmRequest(false);
@@ -204,7 +211,7 @@ function LiveDesignStudio({ doc }: { doc: ProjectDoc }) {
 
   const renderApproval = (ctx: StudioAiApprovalCtx): ReactNode => {
     const blocks = studioRequestBlocks({
-      role, archived: !!doc.archived, reqApproved, sitemapApproved, missingA,
+      role, affiliation: account.affiliation, archived: !!doc.archived, reqApproved, sitemapApproved, missingA,
       aiEnabled: ctx.aiEnabled, aiLoading: ctx.aiLoading, pageBlocks: ctx.pageBlocks,
     });
     const canSubmit = blocks.length === 0 && !!ctx.workHash;
@@ -229,11 +236,11 @@ function LiveDesignStudio({ doc }: { doc: ProjectDoc }) {
             <DialogContent sx={{ pt: 3 }}>
               <Typography id="design-request-title" variant="h3" sx={{ mb: 1 }}>{AT.confirmTitle}</Typography>
               <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{AT.confirmBody}</Typography>
-              <FormControlLabel control={<Checkbox checked={ack} disabled={busy} onChange={(e) => setAck(e.target.checked)} />} label={AT.ackLabel} />
+              {needAck && <FormControlLabel control={<Checkbox checked={ack} disabled={busy} onChange={(e) => setAck(e.target.checked)} />} label={AT.ackLabel} />}
             </DialogContent>
             <DialogActions sx={{ px: 3, pb: 3, gap: 1 }}>
               <Button variant="outlined" disabled={busy} onClick={() => setConfirmRequest(false)}>キャンセル</Button>
-              <Button variant="contained" disabled={busy || !ack || !canSubmit} onClick={() => { void submit(ctx.workHash); }}>{busy ? '依頼しています…' : AT.confirmGo}</Button>
+              <Button variant="contained" disabled={busy || (needAck && !ack) || !canSubmit} onClick={() => { void submit(ctx.workHash); }}>{busy ? '依頼しています…' : AT.confirmGo}</Button>
             </DialogActions>
           </Dialog>
         )}

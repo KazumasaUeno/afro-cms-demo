@@ -26,6 +26,7 @@ import {
   requirementsRef, sameDesignBasis, seqOf, sitemapVersionRef, strictInput, summaryStatus, summaryUpdate, tokenEmail, versionRef, type DesignDeps,
 } from './common';
 import { buildDesignVersion } from './version';
+import { studioAiCustomerEnabled } from '../studioAi/flags';
 
 export interface SubmitDesignOutput { revision: number; contentHash: string }
 /** deps.flags は design/index.ts が呼び出しごとに読む（STUDIO_AI_MODE）。無ければ on でない扱い（旧方式のまま動く） */
@@ -67,7 +68,7 @@ export async function handleSubmitDesign(req: { auth?: AuthLike | null; data: un
       ]);
       const { p, actor } = assertInHouseDesignEditor(caller, email, pSnap, accSnap); // 協力会社の依頼は不可（P-8・SO-SEC-17。他の拒否と同じ文言）
       // STUDIO_AI_MODE=on では依頼の口は submitStudioDesign だけ（P-3・SO-D3）。権限の確認の後に返す（担当外の人にスイッチの状態を教えない）。取り下げ・承認は mode を見ない
-      if (deps.flags?.mode === 'on') throw new HttpsError('failed-precondition', 'legacy-flow', { reason: 'legacy-flow' });
+      if (studioAiCustomerEnabled(deps.flags)) throw new HttpsError('failed-precondition', 'legacy-flow', { reason: 'legacy-flow' });
       const st = summaryStatus(p);
       const b = p.design ?? {};
       const curRev = st === 'none' ? 0 : b.revision;

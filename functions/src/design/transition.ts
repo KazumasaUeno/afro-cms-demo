@@ -142,6 +142,7 @@ export async function handleTransitionDesign(req: { auth?: AuthLike | null; data
       }
 
       let variant: string | undefined;
+      let studioApprovalExtra: Record<string, unknown> | null = null;
       if (approving) {
         if (!approvedRequirements(p)) throw precondition('req-not-approved');
         // E-6: サイトマップが承認済みで、依頼した版の前提（design.sitemapRevision）と同じ版
@@ -153,7 +154,10 @@ export async function handleTransitionDesign(req: { auth?: AuthLike | null; data
         if (!v || v.revision !== revision) throw precondition('state');
         if (v.contentHash !== input.contentHash || b.contentHash !== input.contentHash) throw conflict();
         if (!Array.isArray(v.offered) || !v.offered.includes(input.variant)) throw invalid({ field: 'variant', code: 'not_offered' });
+        // SO-INT: 社内確認用の AI 版（customerVisible が true でない）はお客様の承認を受け付けない（見えていない版を承認させない）。代理承認（admin）は通る
+        if (action === 'approve' && v.source === 'studio-ai' && v.customerVisible !== true) throw precondition('not-customer-visible');
         variant = input.variant;
+        if (v.source === 'studio-ai') studioApprovalExtra = { source: 'studio-ai', pageCount: typeof v.pageCount === 'number' ? v.pageCount : null };
       }
 
       const ts = Timestamp.fromMillis(deps.now());
@@ -162,7 +166,7 @@ export async function handleTransitionDesign(req: { auth?: AuthLike | null; data
         schemaVersion: 1, kind: 'design', action: approving ? 'approve' : action, revision, side,
         actorUid: actor.uid, actorName: actor.name, actorEmail: actor.email, at: ts, actorRole: actor.role,
       };
-      if (approving) Object.assign(record, { contentHash: input.contentHash, variant });
+      if (approving) Object.assign(record, { contentHash: input.contentHash, variant }, studioApprovalExtra ?? {});
       if (action === 'proxyApprove') Object.assign(record, { proxy: true, note: input.note, actorRole: 'admin' });
       if (action === 'withdraw' || action === 'reopen') record.note = input.note;
       tx.create(approvalRef(db, projectId, id), record);

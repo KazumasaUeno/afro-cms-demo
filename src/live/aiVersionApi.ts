@@ -28,19 +28,30 @@ export function useAiVersionReader(projectId: string | null, rev: number | null)
   return useMemo(() => (projectId && rev !== null ? createAiVersionReader(fetchAiHtmlFor(projectId, rev)) : null), [projectId, rev]);
 }
 
+type Reader = ReturnType<typeof createAiVersionReader>;
+/** 版の同一性（revision＋contentHash）。読み口は案件・版ごとに作るので、読み口の同一性と合わせて「どの案件のどの版か」を表す */
+function manifestKey(manifest: unknown): string {
+  const m = manifest && typeof manifest === 'object' ? (manifest as Record<string, unknown>) : {};
+  return `${String(m.revision)}:${String(m.contentHash)}`;
+}
+
 export type AiPageReadState = { loading: true; read: null } | { loading: false; read: AiVersionPageRead };
 
 /** 今見ているページの 3 案（遅延読み込み。ページを切り替えたときだけ get する） */
 export function useAiVersionPage(reader: ReturnType<typeof createAiVersionReader> | null, manifest: unknown, pageKey: string | null): AiPageReadState {
-  const [state, setState] = useState<{ key: string; read: AiVersionPageRead } | null>(null);
+  const [state, setState] = useState<{ reader: Reader; mk: string; key: string; read: AiVersionPageRead } | null>(null);
+  const mk = manifestKey(manifest);
   const key = reader && pageKey ? `${pageKey}` : null;
   useEffect(() => {
     if (!reader || !pageKey) return undefined;
     let alive = true;
-    void reader.loadPage(manifest, pageKey).then((read) => { if (alive) setState({ key: pageKey, read }); });
+    void reader.loadPage(manifest, pageKey).then((read) => { if (alive) setState({ reader, mk, key: pageKey, read }); });
     return () => { alive = false; };
-  }, [reader, manifest, pageKey]);
-  if (!key || !state || state.key !== key || !reader) return { loading: true, read: null };
+    // manifest の中身の同一性は mk（revision＋contentHash）で見る
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reader, mk, pageKey]);
+  // 案件・版（reader）・目録の内容・ページが全部同じ結果だけを返す（古い版の ok を新しい版へ持ち越さない）
+  if (!key || !state || state.key !== key || state.reader !== reader || state.mk !== mk || !reader) return { loading: true, read: null };
   return { loading: false, read: state.read };
 }
 
@@ -51,12 +62,13 @@ export type AiAllReadState = { state: 'idle' } | { state: 'loading' } | { state:
  * 1 ページずつ・その案だけを読む（他の案は読まない）。1 ページでも読めない・sha 不一致・検査不通過なら failed（読めなかったページの pageKey を持つ）
  */
 export function useAiVariantAllPages(reader: ReturnType<typeof createAiVersionReader> | null, manifest: unknown, pageKeys: readonly string[], variant: string | null): AiAllReadState {
-  const [res, setRes] = useState<{ key: string; out: AiAllReadState } | null>(null);
-  const key = reader && variant ? `${variant}|${pageKeys.join(',')}` : null;
+  const [res, setRes] = useState<{ reader: Reader; key: string; out: AiAllReadState } | null>(null);
+  const mk = manifestKey(manifest);
+  const key = reader && variant ? `${mk}|${variant}|${pageKeys.join(',')}` : null;
   useEffect(() => {
     if (!reader || !variant) return undefined;
     let alive = true;
-    const k = `${variant}|${pageKeys.join(',')}`;
+    const k = `${mk}|${variant}|${pageKeys.join(',')}`;
     void (async () => {
       const bad: string[] = [];
       for (const pk of pageKeys) {
@@ -64,12 +76,12 @@ export function useAiVariantAllPages(reader: ReturnType<typeof createAiVersionRe
         if (!alive) return;
         if (r.variants[variant]?.ok !== true) bad.push(pk);
       }
-      if (alive) setRes({ key: k, out: bad.length === 0 ? { state: 'ok' } : { state: 'failed', bad } });
+      if (alive) setRes({ reader, key: k, out: bad.length === 0 ? { state: 'ok' } : { state: 'failed', bad } });
     })();
     return () => { alive = false; };
     // pageKeys は join した key と一緒に決まる
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reader, manifest, variant, pageKeys.join(',')]);
+  }, [reader, mk, variant, pageKeys.join(',')]);
   if (!key) return { state: 'idle' };
-  return res && res.key === key ? res.out : { state: 'loading' };
+  return res && res.key === key && res.reader === reader ? res.out : { state: 'loading' };
 }

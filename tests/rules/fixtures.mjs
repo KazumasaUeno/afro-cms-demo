@@ -585,11 +585,11 @@ export const aiSha = (tag) => tag.padEnd(2, '0').slice(0, 2).repeat(32).replace(
  * 版 r{n} を AI 版（source: 'studio-ai'・htmlHashes 付き）にし、aiHtml の文書を置く。hashes: 目録に載せる ID・extra: 目録に載せない（孤児）ID。
  * designSeed の後に呼ぶ（Rules を通さない）
  */
-export async function aiVersionSeed(env, { n = 1, hashes = [aiSha('a1'), aiSha('b2')], extra = [aiSha('c3')], listed = true } = {}) {
+export async function aiVersionSeed(env, { n = 1, hashes = [aiSha('a1'), aiSha('b2')], extra = [aiSha('c3')], listed = true, customerVisible = true } = {}) {
   await env.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
     const b = writeBatch(db);
-    b.set(doc(db, `projects/p1/designVersions/r${n}`), { ...designVersionDoc(n), source: 'studio-ai', ...(listed ? { htmlHashes: hashes } : {}) });
+    b.set(doc(db, `projects/p1/designVersions/r${n}`), { ...designVersionDoc(n), source: 'studio-ai', ...(listed ? { htmlHashes: hashes } : {}), ...(customerVisible === 'absent' ? {} : { customerVisible }) });
     for (const h of [...hashes, ...extra]) b.set(doc(db, `projects/p1/designVersions/r${n}/aiHtml/${h}`), { schemaVersion: 1, html: '<p>x</p>', bytes: 8, htmlSha256: h, createdAt: T0 });
     await b.commit();
   });

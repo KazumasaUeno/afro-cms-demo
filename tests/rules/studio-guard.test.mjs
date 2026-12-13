@@ -47,8 +47,9 @@ test('internal: AI-SCOPE: design-studio が無い・AI-SCOPE: design だけ → 
   for (const legal of [null, '# x\n', 'AI-SCOPE: design\n', 'AI-SCOPE: design-studios\n', '```\nAI-SCOPE: design-studio\n```\n']) assert.throws(() => run({ legal }), /AI-SCOPE: design-studio/, String(legal));
   assert.equal(run({ legal: 'AI-SCOPE: present, design-studio\n' }), 'internal');
 });
-test('internal: 許可リストが空・不正だけ → 止まる', () => {
-  for (const l of ['', ' , ', 'a b!']) assert.throws(() => run({ env: ENV.replace('ALLOWLIST=p1', `ALLOWLIST=${l}`) }), /ALLOWLIST/);
+test('internal: 許可リストは要求しない・効かせない（SO-INT 12-13 仕様変更。空・不正・欠けでも通る。値があれば警告だけ）', () => {
+  for (const l of ['', ' , ', 'a b!', 'p1']) assert.equal(run({ env: ENV.replace('ALLOWLIST=p1', `ALLOWLIST=${l}`) }), 'internal', JSON.stringify(l));
+  assert.equal(run({ env: ENV.replace('STUDIO_AI_PROJECT_ALLOWLIST=p1\n', '') }), 'internal');
   assert.deepEqual(parseStudioAllowlist('p1, p2,p1,bad id'), ['p1', 'p2']);
 });
 test('internal: 費用 params が無い・不正 → 止まる', () => {
@@ -85,10 +86,9 @@ test('checkAiLegalClearance から呼ばれる（既存の関門は変わらな�
   assert.deepEqual(sourceStudioCollections(real), STUDIO_AI_COLLECTIONS_EXPECTED);
   assert.match(readFileSync(new URL('../../docs/design/DATA_RETENTION_DRAFT.md', import.meta.url), 'utf8'), /^STUDIO-AI-PURGE:/m);
   assert.match(readFileSync(new URL('../../docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md', import.meta.url), 'utf8'), /^AI-SCOPE: design-studio$/m);
-  // 本番の値は段階 1 では off か internal（internal は許可リスト必須）。on は段階 1 で出さない（12-13 a6f69e2 で internal へ）
+  // 本番の値は段階 1 では off か internal（SO-INT: internal は全案件・許可リスト不要）。on は段階 1 で出さない（12-13 a6f69e2 で internal へ）
   const prodEnv = readFileSync(new URL('../../functions/.env.afro-cms-4a6ff', import.meta.url), 'utf8');
   assert.match(prodEnv, /^STUDIO_AI_MODE=(off|internal)$/m);
-  if (/^STUDIO_AI_MODE=internal$/m.test(prodEnv)) assert.match(prodEnv, /^STUDIO_AI_PROJECT_ALLOWLIST=\S+$/m);
 });
 
 // ---- STUDIO_AI_MODE=on（IMPL_PLAN_STUDIO_AI_ONLY U7。AC-SO-18・SO-SEC-16・26） ----

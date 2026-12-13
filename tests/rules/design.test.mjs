@@ -591,6 +591,20 @@ describe('AI 版 designVersions/{vid}/aiHtml/{h}（SO-TEST-04）', () => {
     await assertFails(canGet('client1', HTML(2, H1)));
   });
 
+  test('SO-INT: customerVisible が true でない版（false・キー無し）の HTML はお客様は読めない（依頼中・承認済みでも）。admin・担当は読める', async () => {
+    for (const state of ['requested', 'approved']) {
+      for (const customerVisible of [false, 'absent']) {
+        await seedAi(state, { ai: { customerVisible } });
+        await assertFails(canGet('client1', HTML(1, H1)), `${state} ${customerVisible}`);
+        for (const uid of STAFF) await assertSucceeds(canGet(uid, HTML(1, H1)), `${uid} ${state} ${customerVisible}`);
+      }
+      await seedAi(state, { ai: { customerVisible: true } });
+      await assertSucceeds(canGet('client1', HTML(1, H1)), `${state} true`);
+    }
+    await seedAi('requested', { ai: { customerVisible: 'true' } });
+    await assertFails(canGet('client1', HTML(1, H1)), '文字列 true は不可');
+  });
+
   test('お客様: 他案件のお客様・無効なお客様・担当外は読めない／list はお客様不可', async () => {
     await seedAi('requested');
     for (const uid of OUT) await assertFails(canGet(uid, HTML(1, H1)), uid);

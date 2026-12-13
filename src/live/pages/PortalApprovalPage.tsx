@@ -306,7 +306,8 @@ function DesignApproval({ doc, req }: { doc: ProjectDoc; req: RequirementSession
   const unsupported = !!man.manifest && source !== 'template' && !aiView;
   const aiCv = useMemo(() => clientAiDesignView(denied ? null : dz.summary, aiView), [denied, dz.summary, aiView]);
   const cv = useMemo(() => (denied || source === 'studio-ai' || unsupported ? { kind: 'none' as const } : clientDesignView(dz.summary, dz.version)), [denied, source, unsupported, dz.summary, dz.version]);
-  const reader = useAiVersionReader(pid, aiView ? rev : null);
+  const internalOnly = !!aiView && !aiView.customerVisible; // SO-INT: 社内確認用の版（お客様には見せない）
+  const reader = useAiVersionReader(pid, aiView && !internalOnly ? rev : null);
   const [aiPage, setAiPage] = useState<string | null>(null);
   const [aiDevice, setAiDevice] = useState<'phone' | 'pc'>('phone');
   const [aiPicked, setAiPicked] = useState<{ revision: number; id: DesignId } | null>(null);
@@ -346,6 +347,14 @@ function DesignApproval({ doc, req }: { doc: ProjectDoc; req: RequirementSession
     return (
       <StepCard step={base} keepWhenLocked>
         <Typography variant="body2" role="status" data-testid="design-unsupported">{PORTAL_AI_TEXT.unsupported}</Typography>
+      </StepCard>
+    );
+  }
+  // SO-INT: 社内確認用の AI 版（customerVisible が true でない）は中身も承認ボタンも出さない（サーバーも承認を拒否する）
+  if (internalOnly) {
+    return (
+      <StepCard step={base} keepWhenLocked>
+        <Typography variant="body2" role="status" data-testid="design-internal-review">{PORTAL_AI_TEXT.internalReview}</Typography>
       </StepCard>
     );
   }
