@@ -501,9 +501,11 @@ function AfterDesign({ v, shot, title, view, device, agentId }: {
   /** AI アバター（avatarIdOf を通した値）。見えている 1 枠にだけ渡す（P-8）。案・端末幅が変わったら枠ごと作り直す（key） */
   agentId?: string | null;
 }) {
+  // 描画のたびに数 MB の html を走査しない（CR r2 Minor）。hooks は条件分岐より前
+  const frameKey = useMemo(() => (view ? avatarFrameKey(agentId, title, device, view.html) : undefined), [agentId, title, device, view?.html]);
   if (view) {
     return (
-      <LiveFrame kind="after" html={view.html} title={`${title}（${AFTER_TEXT.site}）`} fixedWidth={device === 'mobile' ? AFTER_MOBILE_WIDTH : undefined} agentId={agentId} key={avatarFrameKey(agentId, title, device, view.html)} />
+      <LiveFrame kind="after" html={view.html} title={`${title}（${AFTER_TEXT.site}）`} fixedWidth={device === 'mobile' ? AFTER_MOBILE_WIDTH : undefined} agentId={agentId} key={frameKey} />
     );
   }
   return <ShotView v={v} shot={shot} title={title} />;
