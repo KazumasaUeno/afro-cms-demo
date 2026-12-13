@@ -248,3 +248,27 @@ test('SO-TEST-02: 正常な静的 HTML は通る（逆方向）: 静的 SVG・# 
   ];
   ok.forEach((html, i) => assert.deepEqual(checkStudioAiHtml(html), [], `ok[${i}]`));
 });
+
+// ---------- 12-13 本番: Stitch の CSS だけの開閉（input type=checkbox）を拒否して全案が「安全の確認を通らなかった」になった ----------
+test('SO-SEC-06 補正: input は checkbox / radio だけ許す（文字を入れる欄・type 無し・hidden 等は拒否のまま）', async () => {
+  const add = (frag) => GOOD.replace('<h1 class="a">', `${frag}<h1 class="a">`);
+  for (const frag of ['<input class="peer sr-only" type="checkbox" checked="">', '<input id="t" type=radio name=g />', '<input type="CHECKBOX">']) {
+    const r = await validateStudioSavedVariant(await docOf(add(frag)));
+    assert.deepEqual(r.codes, [], frag);
+  }
+  for (const frag of ['<input>', '<input name="email">', '<input type="text">', '<input type="hidden" value="x">', '<input type="file">', '<input type="submit">', '<input type="image" src="#">', '<input type="checkbox" formaction="https://evil.example/">', '<input type=" checkbox">', '<input type="checkbox ">', '<input type>', '<input type=>']) {
+    const r = await validateStudioSavedVariant(await docOf(add(frag)));
+    assert.equal(r.ok, false, frag);
+  }
+});
+
+test('固まりの再発防止: useSnapshot の empty に新しいリテラルを渡さない（読み込み中に毎回新しい参照→ effect が回り続ける）', () => {
+  const api = readFileSync(new URL('../../src/live/studioAiApi.ts', import.meta.url), 'utf8');
+  const body = api.slice(api.indexOf('export function useStudioAiSection'), api.indexOf('export function useNow'));
+  assert.ok(!/fail\), (\{|\[)/.test(body), 'empty にリテラルを渡している');
+  assert.match(body, /EMPTY_VARIANTS\);/);
+  assert.match(body, /EMPTY_LOCK\);/);
+  const sec = readFileSync(new URL('../../src/live/LiveStudioAiSection.tsx', import.meta.url), 'utf8');
+  assert.match(sec, /\[docsKey\]/, '検査の effect は文字列の鍵で回す');
+  assert.ok(!/\}, \[docs\]\)/.test(sec), 'docs（配列）を依存にしない');
+});

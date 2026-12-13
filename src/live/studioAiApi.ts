@@ -93,6 +93,9 @@ export function useStudioAiTargets(projectId: string, enabled: boolean) {
 }
 
 const EMPTY_PAGES: StudioAiPageDoc[] = [];
+/** useSnapshot の empty は読み込み中に毎回返る。リテラルを渡すと描画のたびに新しい参照になり、依存に入れた effect が回り続ける（画面が固まる）ため、必ず定数にする */
+const EMPTY_VARIANTS: Record<string, StudioAiVariantDoc> = {};
+const EMPTY_LOCK: StudioAiLockDoc = { lockUntil: null };
 
 /** スタジオの AI 区画の購読: ページの状態（全ページ）・案の型・案件の lock・選んだページの案（a / b の 2 スロット） */
 export function useStudioAiSection(projectId: string, enabled: boolean, selectedKey: string | null) {
@@ -101,13 +104,13 @@ export function useStudioAiSection(projectId: string, enabled: boolean, selected
   const style = useSnapshot<StudioAiStyleDoc | null>(enabled ? `sas:${projectId}` : null, (next, fail) =>
     onSnapshot(doc(db, 'projects', projectId, 'studioAi', 'style'), (s) => next(s.exists() ? parseStudioAiStyle(s.data()) : null), fail), null);
   const lock = useSnapshot<StudioAiLockDoc>(enabled ? `sal:${projectId}` : null, (next, fail) =>
-    onSnapshot(doc(db, 'projects', projectId, 'studioAi', 'lock'), (s) => next(parseStudioAiLock(s.exists() ? s.data() : null)), fail), { lockUntil: null });
+    onSnapshot(doc(db, 'projects', projectId, 'studioAi', 'lock'), (s) => next(parseStudioAiLock(s.exists() ? s.data() : null)), fail), EMPTY_LOCK);
   const variants = useSnapshot<Record<string, StudioAiVariantDoc>>(enabled && selectedKey ? `sav:${projectId}:${selectedKey}` : null, (next, fail) =>
     onSnapshot(collection(db, 'projects', projectId, 'studioAiPages', selectedKey!, 'studioAiVariants'), (s) => {
       const out: Record<string, StudioAiVariantDoc> = {};
       for (const d of s.docs) { const v = parseStudioAiVariant(d.data()); if (v) out[d.id] = v; }
       next(out);
-    }, fail), {});
+    }, fail), EMPTY_VARIANTS);
   return useMemo(() => ({
     pages: pages.data, style: style.data, lockUntil: lock.data.lockUntil, variants: variants.data,
     loading: pages.loading || style.loading, variantsLoading: variants.loading,
