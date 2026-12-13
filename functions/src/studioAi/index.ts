@@ -19,7 +19,8 @@ import { livePricing } from '../present/task';
 import { defaultStudioFetchOnce } from './page';
 import { DELETE_PAGE_TIMEOUT_SECONDS, PURGE_TIMEOUT_SECONDS } from './common';
 import { handleStudioTask, type StudioRuntime } from './worker';
-import { parseStudioMode, readStudioAiFlags } from './flags';
+import { parseStudioMode, readStudioAiFlags, readStudioImagesMode } from './flags';
+import { systemResolver } from '../ai/site/lookup';
 import {
   handleDeletePage, handleGetStatus, handlePurgeProject, handleResetStyle, handleSaveTargets, handleStartRun, type StudioDeps, type StudioTaskQueue,
 } from './handlers';
@@ -63,6 +64,8 @@ export function makeStudioAiFunctions(opts: { region: string; enforceAppCheck: b
   }, async (req) => {
     await handleStudioTask(req.data, {
       db: getFirestore(), now: Date.now, newToken: () => randomBytes(16).toString('base64url'), log: functionsLogger, flags: readStudioAiFlags, tasks, fetchPage: defaultStudioFetchOnce(),
+      // 画像（STUDIO_AI_IMAGES が on のときだけ動く。既定 off。許可リストはコードの定数＝空の間は Stitch の画像を取らない）
+      images: { mode: readStudioImagesMode, site: { resolve: systemResolver }, stitch: { resolve: systemResolver } },
       runtime: async (): Promise<StudioRuntime | null> => {
         // 費用の params は present と共有（単価・不正なら呼ばない）。mock・off の present の mode には依存しない（Stitch・Anthropic の鍵が両方あるときだけ）
         const cost = readPresentCostParams();

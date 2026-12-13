@@ -77,6 +77,7 @@ async function world(o = {}) {
     db, now: () => w.clock, newToken: () => `tok-${(w.tok += 1)}`, log: log.logger, flags: () => w.flags, tasks,
     runtime: async () => (o.runtimeNull ? null : { claude, stitch, pricing, compileAfterCss: async () => '' }),
     fetchPage: async (url) => { w.fetchUrls.push(url.href); return o.fetch ? o.fetch(url, w.fetchUrls.length) : okHtmlRes(); },
+    ...(o.images ? { images: o.images(w) } : {}),
   };
   const startDeps = { db, now: () => w.clock, log: log.logger, flags: () => w.flags, cost: () => ({ ok: true, params: { jpyPerUsd: 160, stitchJpyPerScreen: 50 } }), tasks };
   w.start = async () => {
@@ -839,4 +840,71 @@ test('P2-3 AC-35: 1 ページ目の brief に brandColor が無くても型の�
   assert.equal(moodOf({ ...boldB, persona: alt }), STC_MOOD_EN[alt]);
   assert.notEqual(moodOf({ ...boldB, persona: alt }), moodOf(bold));
   void other;
+});
+
+// ---------- 画像（IMPL_PLAN_STUDIO_IMAGES_PINS U3。AC-I-01・04・05・09・11・16・20・TEST-16） ----------
+const sharpLib = freq('sharp');
+const dataPng = async (w0, h0, c) => `data:image/png;base64,${(await sharpLib({ create: { width: w0, height: h0, channels: 3, background: c } }).png().toBuffer()).toString('base64')}`;
+const HTML_IMG = '<!DOCTYPE html><html><head><title>t</title></head><body><header><nav>メニュー</nav></header><main><h1>CANARYHTML</h1><img src="https://img.stitch.example/g/a.png" alt=""><img src="https://img.stitch.example/g/b.png" alt=""><img src="https://img.stitch.example/g/c.png" alt=""></main></body></html>';
+async function imgDeps(o = {}) {
+  const calls = { snap: 0, resolve: 0 };
+  const photos = Array.from({ length: o.photos ?? 3 }, (_, i) => ({ id: i, role: 'photo', w: 600 + i, h: 400, bytes: 10 }));
+  const imgs = await Promise.all(photos.map(async (p, i) => `<img data-pid="${p.id}" src="${await dataPng(p.w, p.h, { r: 10 * i, g: 90, b: 160 })}" alt="">`));
+  const snapshot = async () => { calls.snap += 1; if (o.fail) return { ok: false, code: 'url-unreachable', elapsedMs: 1 }; return { ok: true, snapshot: { finalHost: 'test.example', beforeHtml: `<body>${imgs.join('')}</body>`, beforeImages: photos } }; };
+  return { calls, build: () => ({ mode: () => o.mode ?? 'on', site: { resolve: async () => [{ address: '93.184.216.34', family: 4 }], snapshot }, stitch: { resolve: async () => { calls.resolve += 1; return [{ address: '93.184.216.34', family: 4 }]; } } }) };
+}
+const imgDocs = async () => (await db.collection(`${PAGE}/studioAiImages`).get()).docs;
+const variantDocs = async () => Object.fromEntries((await vdocs()).map((d) => [d.id, d.data()]));
+const strip = (h) => h.replace(/data-pimg="[^"]*"/g, 'data-pimg=""');
+
+test('画像 AC-I-01・05・11・16: 3 枚の site 写真 → 3 案すべて site だけ・Stitch の取得 0 回・HTML は hex64 か空・外へ送る入力と台帳の額は画像 off と同じ', async () => {
+  const off = await imgDeps({ mode: 'off' });
+  await world({ html: HTML_IMG, images: off.build }); await w.start(); await w.drain();
+  const offStitch = JSON.stringify(w.stitch); const offClaude = JSON.stringify(w.claude); const offSpent = (await run()).spentJpy;
+  const offDocs = await variantDocs();
+  assert.equal(off.calls.snap, 0, 'off → site を取らない'); assert.equal((await imgDocs()).length, 0);
+  for (const d of Object.values(offDocs)) { assert.equal(d.images, undefined); assert.equal(d.imageStatus, undefined); }
+  const on = await imgDeps({ mode: 'on' });
+  await world({ html: HTML_IMG, images: on.build }); await w.start(); await w.drain();
+  assert.equal(on.calls.snap, 2, 'brief 段で ページ 1 回＋ロゴ無しなのでトップ 1 回'); assert.equal(on.calls.resolve, 0, 'Stitch の画像の取得 0 回（写真 3 枚）');
+  assert.equal(JSON.stringify(w.stitch), offStitch, 'stitch.generate の入力は on/off で同じ'); assert.equal(JSON.stringify(w.claude), offClaude, 'claude の入力は同じ');
+  assert.equal((await run()).spentJpy, offSpent, '台帳の額は同じ'); assert.equal((await run()).state, 'ready');
+  const docs = await variantDocs(); const brief = await get(`${PAGE}/studioAiParts/brief`);
+  assert.equal(brief.siteImages.length, 3); assert.equal(brief.siteImageStatus, 'read'); assert.equal((await imgDocs()).length, 3);
+  for (const d of Object.values(docs)) {
+    assert.ok(d.images.length >= 1 && d.images.every((x) => x.source === 'site')); assert.equal(d.imageStatus, 'ok'); assert.deepEqual(d.imageNotes, []);
+    for (const m of d.html.matchAll(/data-pimg="([^"]*)"/g)) assert.match(m[1], /^(?:[0-9a-f]{64})?$/);
+    assert.deepEqual(checkStudioAiHtml(d.html), []); assert.ok(d.bytes <= 300 * 1024);
+  }
+});
+test('画像 AC-I-20: off と同じ HTML（画像の関門 off ・ deps 無し・不明な値）— 画像 off の案の HTML は画像項目を除いて同一', async () => {
+  const a = await imgDeps({ mode: 'off' });
+  await world({ html: HTML_IMG, images: a.build }); await w.start(); await w.drain();
+  const withDeps = Object.fromEntries(Object.entries(await variantDocs()).map(([k, d]) => [k, d.html]));
+  await world({ html: HTML_IMG }); await w.start(); await w.drain();
+  const bare = Object.fromEntries(Object.entries(await variantDocs()).map(([k, d]) => [k, d.html]));
+  assert.deepEqual(withDeps, bare, 'deps あり(off) と deps 無しで HTML は 1 バイトも違わない');
+  const weird = await imgDeps({ mode: 'ON ' });
+  await world({ html: HTML_IMG, images: weird.build }); await w.start(); await w.drain();
+  assert.equal(weird.calls.snap, 0); assert.equal((await imgDocs()).length, 0);
+});
+test('画像 AC-I-04・09: hasBefore が偽なら site を取らない／site 全失敗でも案は ready（site-failed）。画像 0 の案', async () => {
+  const a = await imgDeps({ mode: 'on' });
+  await world({ html: HTML_IMG, images: a.build, beforeNodes: [] }); await w.start(); await w.drain();
+  assert.equal(a.calls.snap, 0); assert.equal((await run()).state, 'ready');
+  const b = await imgDeps({ mode: 'on', fail: true });
+  await world({ html: HTML_IMG, images: b.build }); await w.start(); await w.drain();
+  assert.equal(b.calls.snap, 1); const r = await run(); assert.equal(r.state, 'ready');
+  const brief = await get(`${PAGE}/studioAiParts/brief`); assert.equal(brief.siteImageStatus, 'failed'); assert.deepEqual(brief.siteImages, []);
+  for (const d of Object.values(await variantDocs())) { assert.ok(d.imageNotes.includes('site-failed')); assert.equal(d.imageStatus, 'none'); assert.deepEqual(d.images, []); }
+});
+test('画像 GC: run が終わったとき参照の無い古い作業中の画像だけ消える（commit が finished を返し GC が呼ばれる）', async () => {
+  const a = await imgDeps({ mode: 'on' });
+  await world({ html: HTML_IMG, images: a.build });
+  const orphan = 'f'.repeat(64);
+  await db.doc(`${PAGE}/studioAiImages/${orphan}`).set({ schemaVersion: 1, data: Buffer.from([1]), mime: 'image/png', w: 1, h: 1, bytes: 1, role: 'photo', source: 'site', createdAt: T - 3_600_000 });
+  await w.start(); await w.drain();
+  assert.equal((await db.doc(`${PAGE}/studioAiImages/${orphan}`).get()).exists, false, '孤児は消える');
+  assert.equal((await imgDocs()).length, 3, '参照中の画像は残る');
+  assert.ok(logsOf('studio.images.gc').length >= 1);
 });

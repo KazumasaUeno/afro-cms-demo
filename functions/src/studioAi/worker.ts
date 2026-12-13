@@ -22,7 +22,9 @@ import { chargeOpenInTx, closeClaudeReservation, createFirestoreLedger } from '.
 import type { ClaudeAdapter, StitchGenerator } from '../present/ports';
 import { presentAfterBuildOptions, type PresentPricing } from '../present/task';
 import { LIVE, closeRun as closeRunTx, extendLockInTx, isLive, metaRef, num, obj, pageRef, type Doc } from './common';
-import { studioAiEnabled, type StudioAiFlags } from './flags';
+import { studioAiEnabled, studioImagesEnabled, type StudioAiFlags, type StudioImagesMode } from './flags';
+import { STUDIO_IMAGE_LIMITS, STUDIO_IMAGE_ROLES, STUDIO_SITE_PHOTO_MIN, isStudioImageSha, type StudioImageRef } from '../ai/shared/studioAiImages';
+import { assignStudioImages, fetchStitchImages, fetchStudioSiteImages, gcStudioImages, saveStudioImages, stitchSlotUrls, studioImagePath, type SiteImageDeps, type SiteImageStatus, type StitchFetchDeps, type StudioImageBlob } from './images';
 import type { StudioTaskQueue } from './handlers';
 import { STUDIO_DAY_JPY_ALERT, studioBook, studioDayKey, studioRunPath, studioUsagePath } from './ledger';
 import { fetchStudioPageText, maskNamesOnly, neutralizeLinks, redactForAi, type StudioFetchOnce } from './page';
@@ -36,7 +38,11 @@ export interface StudioWorkerDeps {
   /** null = 設定の誤り・出口なし（段を unavailable で失敗にする） */
   runtime: () => Promise<StudioRuntime | null>;
   fetchPage: StudioFetchOnce;
+  /** 画像（F1。IMPL_PLAN_STUDIO_IMAGES_PINS U3）。無ければ画像は動かさない（今まで通り）。mode が off でも動かさない */
+  images?: { mode: () => StudioImagesMode; site: SiteImageDeps; stitch: StitchFetchDeps };
 }
+/** 画像の関門が開いているか（STUDIO_AI_IMAGES が on かつ スタジオ AI が有効）。off・不明・deps 無しは false＝取得・保存を一切しない（AC-I-20） */
+const imagesOn = (deps: StudioWorkerDeps): boolean => !!deps.images && studioImagesEnabled(deps.flags(), deps.images.mode());
 
 const briefRef = (db: Firestore, pid: string, k: string) => db.doc(`projects/${pid}/${C.pages}/${k}/studioAiParts/brief`);
 const TERMINAL = new Set(['ready', 'failed']);
@@ -156,12 +162,15 @@ async function runBrief(p: StudioAiTaskPayload, deps: StudioWorkerDeps): Promise
   const names = await namesOf(deps, pid, pSnap, aSnap.data(), { runId, stage: 'brief' });
   if (!names) { await closeRun(deps, pid, runId, NAMES_UNAVAILABLE); return; }
   let brief: PresentBrief; let siteText: string; let siteStatus: string; let kidsOut: string[]; let siteTextAt: number | null;
+  // 画像の関門が閉じていれば何も足さない（brief 文書は今まで通り。AC-I-20）
+  let imgFields: Doc = {};
   if (reuse) {
     brief = maskBrief(stored.brief as PresentBrief, names); siteText = typeof stored.siteText === 'string' ? redactForAi(stored.siteText, Number.POSITIVE_INFINITY, names) : '';
     siteStatus = typeof stored.siteStatus === 'string' ? stored.siteStatus : siteText ? 'read' : 'none';
     kidsOut = Array.isArray(stored.kids) ? (stored.kids as unknown[]).filter((k): k is string => typeof k === 'string').map((k) => redactForAi(k, 60, names)) : [];
     siteTextAt = typeof stored.siteTextAt === 'number' ? stored.siteTextAt : null;
     log.info('studio.brief.reused', { event: 'studio.brief', pid, runId });
+    if (imagesOn(deps)) imgFields = await reusedSiteImages(deps, pid, pageKey, stored);
   } else {
     type N = { id: string; data?: Doc }; type E = { source: string; target: string };
     const after = obj(vSnap.data()?.after) as { nodes?: N[]; edges?: E[] }; const before = obj(vSnap.data()?.before) as { nodes?: N[] };
@@ -189,6 +198,8 @@ async function runBrief(p: StudioAiTaskPayload, deps: StudioWorkerDeps): Promise
     log.info('studio.ai.claude', { event: 'studio.ai', call: 'brief', pid, runId, ok: out.ok, code: out.ok ? null : out.code });
     if (!out.ok) { await closeRun(deps, pid, runId, 'brief-failed'); return; }
     brief = out.value; kidsOut = kids.slice(0, 20).map((k) => redactForAi(k, 60, names)); siteTextAt = siteText ? deps.now() : null;
+    // 今のサイトの画像（hasBefore が真のときだけ取る。AC-I-04）。画像の失敗で brief を失敗にしない
+    if (imagesOn(deps)) imgFields = await briefSiteImages(deps, pid, runId, pageKey, hasBefore ? { siteUrl: pSnap.data()?.siteUrl, path: node?.data?.path } : null);
   }
   const now = deps.now();
   const queued = await db.runTransaction(async (tx) => {
@@ -213,7 +224,7 @@ async function runBrief(p: StudioAiTaskPayload, deps: StudioWorkerDeps): Promise
       };
       tx.set(metaRef(db, pid, 'style'), style);
     }
-    tx.set(briefRef(db, pid, pageKey), { runId, basis: basisNow, brief, siteText: siteText || null, siteStatus, siteTextAt, kids: kidsOut, createdAt: now });
+    tx.set(briefRef(db, pid, pageKey), { runId, basis: basisNow, brief, siteText: siteText || null, siteStatus, siteTextAt, kids: kidsOut, ...imgFields, createdAt: now });
     const v = Object.fromEntries((cur.variants as string[]).map((n) => [n, { ...obj(obj(cur.v)[n]), status: 'queued', leaseUntil: now + PRESENT_LEASE_MS.variant }]));
     tx.update(rRef, { state: 'variants', execToken: null, leaseUntil: null, v, styleVersion: num(style.version), siteText: siteStatus });
     extendLockInTx(tx, db, pid, runId, pageKey, lk.data(), now);
@@ -231,8 +242,103 @@ async function runBrief(p: StudioAiTaskPayload, deps: StudioWorkerDeps): Promise
 
 /* ---------------- variant ---------------- */
 
+/* ---------------- 画像（IMPL_PLAN_STUDIO_IMAGES_PINS U3。取得・再エンコード・保存は images.ts） ---------------- */
+
+interface BriefSiteImage { id: number; sha: string; role: 'logo' | 'photo' | 'illustration'; w: number; h: number; bytes: number }
+const isInt0 = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
+const isBriefSiteImage = (x: unknown): x is BriefSiteImage => {
+  const o = obj(x);
+  return isInt0(o.id) && isStudioImageSha(o.sha) && (STUDIO_IMAGE_ROLES as readonly unknown[]).includes(o.role) && isInt0(o.w) && isInt0(o.h) && isInt0(o.bytes);
+};
+const siteImagesOf = (brief: unknown): BriefSiteImage[] => (Array.isArray(obj(brief).siteImages) ? (obj(brief).siteImages as unknown[]).filter(isBriefSiteImage).slice(0, STUDIO_IMAGE_LIMITS.perRun) : []);
+const noSiteImages = (status: SiteImageStatus): Doc => ({ siteImages: [], siteImageStatus: status, siteLogo: null });
+
+/** brief 段: 今のサイトの写真を取って保存し、brief に足す項目を返す。例外・保存失敗は「画像なし」（run は続ける） */
+async function briefSiteImages(deps: StudioWorkerDeps, pid: string, runId: string, pageKey: string, input: { siteUrl: unknown; path: unknown } | null): Promise<Doc> {
+  if (!input) return noSiteImages('none');
+  try {
+    const r = await fetchStudioSiteImages(input, deps.images!.site, deps.log, { pid, runId });
+    if (r.images.length === 0) return noSiteImages(r.status);
+    const sv = await saveStudioImages(deps.db, pid, pageKey, r.images, { now: deps.now, log: deps.log }, { pid, runId });
+    if (sv.failed > 0) return noSiteImages('failed');
+    return { siteImages: r.images.map((i) => ({ id: i.id, sha: i.sha, role: i.role, w: i.w, h: i.h, bytes: i.bytes })), siteImageStatus: r.status, siteLogo: r.logo };
+  } catch (e) {
+    deps.log.error('studio.images.brief-error', { event: 'studio.images', pid, runId, errorCode: errorCodeOf(e) });
+    return noSiteImages('failed');
+  }
+}
+
+/** 使い回しの run（scope=failed）: 保存済みの目録の画像が今も在るかを getAll で確かめ、無いものは外す */
+async function reusedSiteImages(deps: StudioWorkerDeps, pid: string, pageKey: string, stored: Doc): Promise<Doc> {
+  const list = siteImagesOf(stored);
+  if (list.length === 0) return noSiteImages('none');
+  try {
+    const snaps = await deps.db.getAll(...list.map((x) => deps.db.doc(studioImagePath(pid, pageKey, x.sha))), { fieldMask: ['createdAt'] });
+    const live = list.filter((_x, i) => snaps[i].exists);
+    if (live.length !== list.length) deps.log.warn('studio.images.reuse-missing', { event: 'studio.images', pid, expected: list.length, found: live.length });
+    if (live.length === 0) return noSiteImages('none');
+    const was = stored.siteImageStatus;
+    return {
+      siteImages: live, siteLogo: live.some((x) => x.role === 'logo') && (stored.siteLogo === 'page' || stored.siteLogo === 'top') ? stored.siteLogo : null,
+      siteImageStatus: live.length !== list.length ? 'partial' : was === 'read' || was === 'partial' ? was : 'read',
+    };
+  } catch (e) {
+    deps.log.error('studio.images.reuse-error', { event: 'studio.images', pid, errorCode: errorCodeOf(e) });
+    return noSiteImages('failed');
+  }
+}
+
+interface ImageResult { refs: StudioImageRef[]; status: 'ok' | 'partial' | 'none' | 'error'; notes: string[] }
+
+/**
+ * 1 案の HTML を作る。画像の関門が閉じていれば今まで通り（beforeImages=null・画像の項目なし＝同じ HTML）。
+ * 開いていれば brief の目録を buildAfterHtml へ渡し、今のサイトの写真が <3 枚のときだけ Stitch の画像（許可リストの URL）で空き枠を埋める。画像の例外は画像なしの HTML に倒す（imageStatus=error）
+ */
+async function buildVariantHtml(deps: StudioWorkerDeps, p: StudioAiTaskPayload, variant: StudioAiVariantId, rt: StudioRuntime, brief: unknown, sendBrief: PresentBrief, stitchHtml: string, cfg: Parameters<typeof buildAfterHtml>[1], pageKey: string): Promise<{ html: string | null; img: ImageResult | null }> {
+  const { pid, runId } = p;
+  const opts = () => presentAfterBuildOptions(STUDIO_STITCH_INDEX[variant], sendBrief, true, rt.compileAfterCss, null);
+  if (!imagesOn(deps)) return { html: (await buildAfterHtml(stitchHtml, cfg, null, opts())).html, img: null };
+  const site = siteImagesOf(brief);
+  try {
+    const built = (await buildAfterHtml(stitchHtml, cfg, site.map(({ id, role, w, h, bytes }) => ({ id, role, w, h, bytes })), opts())).html;
+    if (built === null) return { html: null, img: null };
+    const sd = deps.images!.stitch; const notes: string[] = [];
+    const st = obj(brief).siteImageStatus;
+    if (st === 'partial') notes.push('site-partial'); else if (st === 'failed') notes.push('site-failed');
+    let blobs = new Map<string, StudioImageBlob>();
+    if (site.filter((s) => s.role === 'photo').length < STUDIO_SITE_PHOTO_MIN) {
+      const urls = [...new Set(stitchSlotUrls(built, stitchHtml, sd.allow).filter((u): u is string => u !== null))];
+      if (urls.length > 0) {
+        const siteBytes = site.reduce((n, s) => n + s.bytes, 0);
+        blobs = await fetchStitchImages(urls, sd, { maxCount: Math.max(0, STUDIO_IMAGE_LIMITS.perRun - new Set(site.map((s) => s.sha)).size), maxBytes: Math.max(0, Math.floor((STUDIO_IMAGE_LIMITS.totalBytes - siteBytes) / 3)) }, deps.log, { pid, runId, variant });
+        if (blobs.size > 0) {
+          const sv = await saveStudioImages(deps.db, pid, pageKey, [...blobs.values()], { now: deps.now, log: deps.log }, { pid, runId, variant });
+          if (sv.failed > 0) { blobs = new Map(); notes.push('save-failed'); }
+        }
+        if (blobs.size < urls.length && !notes.includes('save-failed')) notes.push('stitch-partial');
+      }
+    }
+    const a = assignStudioImages({ built, raw: blobs.size > 0 ? stitchHtml : null, site, stitch: blobs, allow: sd.allow });
+    return { html: a.html, img: { refs: a.refs, status: a.refs.length === 0 ? 'none' : notes.length > 0 ? 'partial' : 'ok', notes } };
+  } catch (e) {
+    deps.log.error('studio.images.variant-error', { event: 'studio.images', pid, runId, variant, errorCode: errorCodeOf(e) });
+    return { html: (await buildAfterHtml(stitchHtml, cfg, null, opts())).html, img: { refs: [], status: 'error', notes: [] } };
+  }
+}
+
+/** run が終わったとき: そのページの作業中の画像のうち、6 スロットの images[] と brief の siteImages のどちらにも無く、作成から猶予を過ぎたものを消す（best effort） */
+async function gcRunImages(deps: StudioWorkerDeps, pid: string, pageKey: string, runId: string): Promise<void> {
+  try {
+    const [vs, bs] = await Promise.all([deps.db.collection(`projects/${pid}/${C.pages}/${pageKey}/studioAiVariants`).select('images').get(), briefRef(deps.db, pid, pageKey).get()]);
+    const refd = new Set<string>();
+    for (const d of vs.docs) for (const x of Array.isArray(d.get('images')) ? (d.get('images') as unknown[]) : []) if (isStudioImageSha(obj(x).sha)) refd.add(String(obj(x).sha));
+    for (const x of siteImagesOf(bs.data())) refd.add(x.sha);
+    await gcStudioImages(deps.db, pid, pageKey, refd, { now: deps.now, log: deps.log }, { pid, runId });
+  } catch (e) { deps.log.warn('studio.images.gc-failed', { event: 'studio.images', pid, runId, errorCode: errorCodeOf(e) }); }
+}
+
 type Check = { status: 'ok' | 'failed'; codes: string[]; value: unknown };
-type Outcome = { ok: true; html: string; check: Check } | { ok: false; code: string };
+type Outcome = { ok: true; html: string; check: Check; img?: ImageResult | null } | { ok: false; code: string };
 
 async function runVariant(p: StudioAiTaskPayload, deps: StudioWorkerDeps): Promise<void> {
   const { db, log } = deps; const { pid, runId } = p; const variant = p.variant as StudioAiVariantId;
@@ -318,8 +424,8 @@ async function generateVariant(p: StudioAiTaskPayload, deps: StudioWorkerDeps, r
   log.info('studio.ai.stitch', { event: 'studio.ai', call: 'stitch', pid, runId, variant, ok: st.ok, code: st.ok ? null : st.code, units: st.units });
   if (!st.ok) { if (!dropped) await commit(deps, p, token, { ok: false, code: st.code }); return; }
   if (st.screen.html === null) { await commit(deps, p, token, { ok: false, code: 'stitch-failed' }); return; }
-  let built: string | null = null;
-  try { built = (await buildAfterHtml(st.screen.html, st.screen.tailwindConfig ?? null, null, presentAfterBuildOptions(STUDIO_STITCH_INDEX[variant], sendBrief, true, rt.compileAfterCss, null))).html; } catch { built = null; }
+  let built: string | null = null; let img: ImageResult | null = null;
+  try { ({ html: built, img } = await buildVariantHtml(deps, p, variant, rt, bSnap.data(), sendBrief, st.screen.html, st.screen.tailwindConfig ?? null, pageKey)); } catch { built = null; img = null; }
   if (built === null) { await commit(deps, p, token, { ok: false, code: 'build-failed' }); return; }
   const html = neutralizeLinks(built);
   const codes = checkStudioAiHtml(html);
@@ -342,11 +448,18 @@ async function generateVariant(p: StudioAiTaskPayload, deps: StudioWorkerDeps, r
       check = { status: 'ok', codes: [...(value.reflects === 'partial' ? ['partial'] : []), ...(facts.length ? ['unknown-facts'] : [])], value };
     }
   } else if (isDrop(cr.code)) return;
-  await commit(deps, p, token, { ok: true, html, check });
+  await commit(deps, p, token, { ok: true, html, check, img });
 }
 
 /** 1 案の確定（TX）。token・runSeq の世代・管理者・archived が合うときだけ書く。最後の案なら run・ページを仕上げて lock を解放 */
-async function commit(deps: StudioWorkerDeps, p: StudioAiTaskPayload, token: string | null, o: Outcome): Promise<boolean> {
+async function commit(deps: StudioWorkerDeps, p: StudioAiTaskPayload, token: string | null, o: Outcome): Promise<{ ok: boolean; finished: boolean }> {
+  const r = await commitTx(deps, p, token, o);
+  // run が終わったときだけ作業中の画像の GC（M-4。画像の関門が開いているときだけ）
+  if (r.ok && r.finished && imagesOn(deps)) await gcRunImages(deps, p.pid, r.pageKey, p.runId);
+  return { ok: r.ok, finished: r.ok && r.finished };
+}
+
+async function commitTx(deps: StudioWorkerDeps, p: StudioAiTaskPayload, token: string | null, o: Outcome): Promise<{ ok: false } | { ok: true; finished: boolean; pageKey: string }> {
   const { db, log } = deps; const { pid, runId } = p; const variant = p.variant as StudioAiVariantId;
   const rRef = db.doc(studioRunPath(pid, runId)); const now = deps.now(); const flagsOk = studioAiEnabled(deps.flags(), pid);
   const done = await db.runTransaction(async (tx) => {
@@ -366,6 +479,8 @@ async function commit(deps: StudioWorkerDeps, p: StudioAiTaskPayload, token: str
       tx.set(db.doc(`projects/${pid}/${C.pages}/${pk}/studioAiVariants/${variant}-${slot}`), {
         variant, slot, gen: num(run.gen), runId, html: out.html, bytes: Buffer.byteLength(out.html, 'utf8'), htmlSha256: createHash('sha256').update(out.html).digest('hex'),
         checkStatus: out.check.status, checkCodes: out.check.codes, check: out.check.value, basis: run.basis, styleVersion: run.styleVersion ?? null, createdAt: now, createdBy: run.by,
+        // 画像の項目は関門が開いているときだけ（閉じていれば今まで通りの文書）。参照の正は HTML。images[] は派生の目録（DATA §3.2）
+        ...(out.img ? { images: out.img.refs, imageStatus: out.img.status, imageNotes: out.img.notes } : {}),
       });
       pageVariant = { cur: slot, prev: pv.cur ?? null, curGen: num(run.gen), curSha: createHash('sha256').update(out.html).digest('hex'), prevGen: pv.curGen ?? null, last: 'ready', errorCode: null, checkStatus: out.check.status, leaseUntil: null };
     }
@@ -381,10 +496,10 @@ async function commit(deps: StudioWorkerDeps, p: StudioAiTaskPayload, token: str
       if (lk.data()?.activeRunId === runId) tx.set(metaRef(db, pid, 'lock'), { activeRunId: null, activePageKey: null, lockUntil: null });
     }
     tx.update(pageRef(db, pid, pk), pagePatch);
-    return { ok: true as const };
+    return { ok: true as const, finished, pageKey: pk };
   });
-  if (!done.ok) log.warn('studio.write.discarded', { event: 'studio.write', pid, runId, variant, reason: done.why });
-  return done.ok;
+  if (!done.ok) { log.warn('studio.write.discarded', { event: 'studio.write', pid, runId, variant, reason: done.why }); return { ok: false }; }
+  return done;
 }
 
 /* ---------------- lease 切れの片付け（日次ジョブから）・観測 ---------------- */

@@ -306,7 +306,7 @@ export function assignStudioImages(i: AssignInput): AssignResult {
 
 /* ---------------- ⑥ 保存・⑦ GC ---------------- */
 
-const imgPath = (pid: string, pageKey: string, sha: string) => `projects/${pid}/studioAiPages/${pageKey}/${STUDIO_IMAGES_COLLECTION}/${sha}`;
+export const studioImagePath = (pid: string, pageKey: string, sha: string) => `projects/${pid}/studioAiPages/${pageKey}/${STUDIO_IMAGES_COLLECTION}/${sha}`;
 
 export interface SaveResult { created: number; existed: number; failed: number }
 /** 作成だけ（同じ sha は already-exists＝再利用。件数を info に出す）。並行 4。失敗は件数だけ（呼び出し側が save-failed の注記にする） */
@@ -321,7 +321,7 @@ export async function saveStudioImages(db: Firestore, pid: string, pageKey: stri
       const doc = { schemaVersion: STUDIO_IMAGE_SCHEMA_VERSION, data: x.data, mime: x.mime, w: x.w, h: x.h, bytes: x.bytes, role: x.role, source: x.source, createdAt: deps.now() };
       // 中身と ID の一致・上限をここでも確かめる（呼び出し側の誤りを書かない）
       if (!isStudioImageDoc(doc) || x.data.length !== x.bytes || createHash('sha256').update(x.data).digest('hex') !== x.sha) { res.failed += 1; continue; }
-      try { await db.doc(imgPath(pid, pageKey, x.sha)).create(doc); res.created += 1; } catch (e) {
+      try { await db.doc(studioImagePath(pid, pageKey, x.sha)).create(doc); res.created += 1; } catch (e) {
         if ((e as { code?: unknown }).code === 6 || (e as { code?: unknown }).code === 'already-exists') res.existed += 1;
         else { res.failed += 1; deps.log.warn('studio.images.save-failed', { event: 'studio.images', ...ctx, errorCode: errorCodeOf(e) }); }
       }
