@@ -18,6 +18,7 @@ import {
 } from '../ai/shared/studioAiContract';
 import { isStudioAiPageKey, studioNodeHash, studioTargetOn } from '../ai/shared/studioAiPage';
 import { STUDIO_AI_VARIANT_IDS, type StudioAiVariantId } from '../ai/shared/studioAiVariants';
+import { DESIGN_PIN_COLLECTIONS } from '../design/pinsContract';
 import { assertActiveAccount, approvedRequirements, approvedSitemap, accountRef, projectRef, sitemapVersionRef, summaryStatus, tokenEmail, type DesignProject } from '../design/common';
 import { projectIdOf, seqOf, strictInput, invalid } from '../sitemap/common';
 import { createFirestoreLedger, type PresentCostParamsResult } from '../present/cost';
@@ -376,9 +377,12 @@ export function handlePurgeProject(req: { auth?: AuthLike | null; data: unknown 
     // 自分の削除が lock を持っているときだけ消す（引き継がれていたら、その新しい削除の途中なので何も消さない）
     const stillOwner = (await metaRef(deps.db, pid, 'lock').get()).data()?.owner === owner;
     if (!stillOwner) throw precondition('project-busy');
+    // ピン（U8b・SO2-SEC-24）: 案件直下のコレクション（＋ revs）と、各版の designPins（＋ revs）を消す。版文書・aiHtml・aiImg は残す（今の purge と同じ）。lock が残る間に消す＝途中で落ちても再実行できる
+    for (const c of DESIGN_PIN_COLLECTIONS) await deps.db.recursiveDelete(deps.db.collection(`projects/${pid}/${c}`));
+    for (const v of await deps.db.collection(`projects/${pid}/designVersions`).listDocuments()) await deps.db.recursiveDelete(v.collection('designPins'));
     // studioAi（lock を含む）を最後に消す
     for (const c of [...STUDIO_AI_PROJECT_COLLECTIONS].reverse()) await deps.db.recursiveDelete(deps.db.collection(`projects/${pid}/${c}`));
-    deps.log.info('studio.purge', { event: 'studio.purge', pid, collections: STUDIO_AI_PROJECT_COLLECTIONS.length });
+    deps.log.info('studio.purge', { event: 'studio.purge', pid, collections: STUDIO_AI_PROJECT_COLLECTIONS.length, pinCollections: DESIGN_PIN_COLLECTIONS.length });
     return { collections: STUDIO_AI_PROJECT_COLLECTIONS.length };
   });
 }

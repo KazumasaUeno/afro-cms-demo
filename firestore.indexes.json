@@ -87,6 +87,16 @@
         { "fieldPath": "pageId", "order": "ASCENDING" },
         { "fieldPath": "at", "order": "DESCENDING" }
       ]
+    },
+    {
+      "collectionGroup": "designPins",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "pageKey", "order": "ASCENDING" },
+        { "fieldPath": "variant", "order": "ASCENDING" },
+        { "fieldPath": "device", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "ASCENDING" }
+      ]
     }
   ],
   "fieldOverrides": [
