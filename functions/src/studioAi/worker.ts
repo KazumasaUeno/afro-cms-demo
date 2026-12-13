@@ -367,7 +367,7 @@ async function commit(deps: StudioWorkerDeps, p: StudioAiTaskPayload, token: str
         variant, slot, gen: num(run.gen), runId, html: out.html, bytes: Buffer.byteLength(out.html, 'utf8'), htmlSha256: createHash('sha256').update(out.html).digest('hex'),
         checkStatus: out.check.status, checkCodes: out.check.codes, check: out.check.value, basis: run.basis, styleVersion: run.styleVersion ?? null, createdAt: now, createdBy: run.by,
       });
-      pageVariant = { cur: slot, prev: pv.cur ?? null, curGen: num(run.gen), prevGen: pv.curGen ?? null, last: 'ready', errorCode: null, checkStatus: out.check.status, leaseUntil: null };
+      pageVariant = { cur: slot, prev: pv.cur ?? null, curGen: num(run.gen), curSha: createHash('sha256').update(out.html).digest('hex'), prevGen: pv.curGen ?? null, last: 'ready', errorCode: null, checkStatus: out.check.status, leaseUntil: null };
     }
     const vNow = { ...obj(run.v), [variant]: { ...mine, status: out.ok ? 'ready' : 'failed', errorCode: out.ok ? null : out.code, execToken: null, leaseUntil: null } } as Record<string, Doc>;
     const states = (run.variants as string[]).map((n) => String(vNow[n]?.status));

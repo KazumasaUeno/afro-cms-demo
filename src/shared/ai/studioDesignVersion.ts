@@ -103,10 +103,10 @@ export function studioDesignContentHashOf(doc: {
 }
 
 /**
- * 依頼した人が見ていた作業状態（DATA §4.3）: 対象ページを pageKey 順に [{ pageKey, cur: { [variant]: [slot, curGen] } }]。
+ * 依頼した人が見ていた作業状態（DATA §4.3）: 対象ページを pageKey 順に [{ pageKey, cur: { [variant]: [slot, curGen, 保存した HTML の sha256] } }]（ページの削除→作り直しで同じ slot・世代が別の HTML を指しても変わるように、HTML の sha256 を入れる）。
  * 画面はスタジオが購読しているページ文書から同じ関数で作り、サーバーは自分で読んだ値から作って照合する
  */
-export function studioDesignWorkHash(pages: readonly { pageKey: string; cur: Record<string, readonly [string, number]> }[]): Promise<string> {
+export function studioDesignWorkHash(pages: readonly { pageKey: string; cur: Record<string, readonly [string, number, string]> }[]): Promise<string> {
   const sorted = [...pages].sort((a, b) => (a.pageKey < b.pageKey ? -1 : a.pageKey > b.pageKey ? 1 : 0));
   return sha256Hex(canonicalJson(sorted.map((p) => ({ pageKey: p.pageKey, cur: p.cur }))));
 }
@@ -209,7 +209,7 @@ function decodeEntities(s: string): string {
   });
 }
 /** 実体参照を戻さずに HTML の文字として安全にする（置き換えが起きたときだけ使う）。既に実体参照の形の & は残す */
-const reescape = (s: string): string => s.replace(/&(?![a-zA-Z#][a-zA-Z0-9]*;)/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const reescape = (s: string): string => s.replace(/&(?![a-zA-Z#][a-zA-Z0-9]*;)/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
 /** 実体参照を表示される文字に直して判定し、置き換えが 1 つも無ければ元の文字列をそのまま返す（無関係の実体参照を書き換えない） */
 function scrub(text: string): string {

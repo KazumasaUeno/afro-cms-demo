@@ -27,6 +27,8 @@ export interface StudioAiVariantMeta {
   cur: 'a' | 'b' | null;
   /** cur の世代（依頼した人が見ていた作業状態の目印 workHash に使う。DATA_STUDIO_AI_ONLY §4.3） */
   curGen: number | null;
+  /** cur の HTML の sha256（workHash の入力。ページを削除して作り直しても同じ slot・世代が別の HTML を指さないように） */
+  curSha: string | null;
   /** Claude チェックの結果（ok＝できた／failed＝できなかった／null＝無い）。依頼の前提（未完了・失敗のページは依頼できない） */
   checkStatus: 'ok' | 'failed' | null;
   prev: 'a' | 'b' | null;
@@ -98,7 +100,7 @@ export function parseStudioAiPage(id: string, d: unknown): StudioAiPageDoc | nul
     const v = obj(vs[vid]);
     if (!v) continue;
     variants[vid] = {
-      cur: slotOrNull(v.cur), curGen: intOrNull(v.curGen), checkStatus: v.checkStatus === 'ok' ? 'ok' : v.checkStatus === 'failed' ? 'failed' : null, prev: slotOrNull(v.prev),
+      cur: slotOrNull(v.cur), curGen: intOrNull(v.curGen), curSha: typeof v.curSha === 'string' && /^[0-9a-f]{64}$/.test(v.curSha) ? v.curSha : null, checkStatus: v.checkStatus === 'ok' ? 'ok' : v.checkStatus === 'failed' ? 'failed' : null, prev: slotOrNull(v.prev),
       last: (LASTS as readonly unknown[]).includes(v.last) ? (v.last as StudioAiVariantLast) : 'failed',
       errorCode: typeof v.errorCode === 'string' ? v.errorCode : null,
       leaseUntil: msOrNull(v.leaseUntil),
@@ -647,15 +649,15 @@ const STUDIO_SUBMIT_TEXT = { reqFirst: '要件定義書のお客様承認の後�
 export async function studioAiWorkHash(rows: readonly StudioAiPageRow[], pages: readonly StudioAiPageDoc[]): Promise<string | null> {
   const on = rows.filter((r) => r.target === 'on');
   if (on.length === 0) return null;
-  const work: { pageKey: string; cur: Record<string, readonly [string, number]> }[] = [];
+  const work: { pageKey: string; cur: Record<string, readonly [string, number, string]> }[] = [];
   for (const r of on) {
     const p = pages.find((x) => x.pageKey === r.pageKey);
     if (!p) return null;
-    const cur: Record<string, readonly [string, number]> = {};
+    const cur: Record<string, readonly [string, number, string]> = {};
     for (const id of STUDIO_AI_VARIANT_IDS) {
       const m = p.variants[id];
-      if (!m || m.cur === null || m.curGen === null) return null;
-      cur[id] = [m.cur, m.curGen];
+      if (!m || m.cur === null || m.curGen === null || m.curSha === null) return null;
+      cur[id] = [m.cur, m.curGen, m.curSha];
     }
     work.push({ pageKey: r.pageKey, cur });
   }

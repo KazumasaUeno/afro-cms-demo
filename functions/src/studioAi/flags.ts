@@ -4,7 +4,7 @@
  * STUDIO_AI_PROJECT_ALLOWLIST: 読むだけで何も判定しない（SO-INT で廃止。後方互換のため設定は残してよい。値があれば起動時に無視した旨を warn）
  */
 import { defineString } from 'firebase-functions/params';
-import { logger } from 'firebase-functions/logger';
+import { logger } from 'firebase-functions';
 import { parseAllowlist } from '../ai/flags';
 
 export type StudioAiMode = 'off' | 'internal' | 'on';

@@ -77,8 +77,8 @@ const htmlRef = (db: Firestore, pid: string, rev: number, sha: string) => db.doc
 
 interface TargetPage {
   pageKey: string; label: string; path: string;
-  /** { [variant]: [slot, curGen] }（workHash の入力。スロットは gen を進める TX でしか書かれない＝この組が同じなら中身も同じ） */
-  cur: Record<string, [string, number]>;
+  /** { [variant]: [slot, curGen, 保存した HTML の sha256] }（workHash の入力。slot・世代は削除→作り直しで同じ組が別の HTML を指しうるため、スロット文書の htmlSha256 を束ねる） */
+  cur: Record<string, [string, number, string]>;
 }
 interface View {
   p: DesignProject;
@@ -158,9 +158,13 @@ async function evaluate(rd: Reader, deps: SubmitStudioDeps, db: Firestore, pid: 
     const why = await pageWhy(pageSnaps[i], after as never, pageKey, { reqRevision: reqOk.revision, editSeq, styleVersion });
     if (why) { notReady.push({ pageKey, why }); continue; }
     const pv = obj(obj(pageSnaps[i].data()).variants);
+    // スロット文書（この TX・事前読みで読む）の htmlSha256 を束ねる。無い・形が違う案は unsafe
+    const slotSnaps = await Promise.all(VARIANTS.map((v) => rd.get(slotRef(db, pid, pageKey, v, String(obj(pv[v]).cur)))));
+    const shas = slotSnaps.map((x) => (x.exists && typeof obj(x.data()).htmlSha256 === 'string' && HEX64.test(String(obj(x.data()).htmlSha256)) ? String(obj(x.data()).htmlSha256) : null));
+    if (shas.some((x) => x === null)) { notReady.push({ pageKey, why: 'unsafe' }); continue; }
     targets.push({
       pageKey, label: typeof nd.label === 'string' ? nd.label : '', path: typeof nd.path === 'string' ? nd.path : '',
-      cur: Object.fromEntries(VARIANTS.map((v) => [v, [String(obj(pv[v]).cur), num(obj(pv[v]).curGen)] as [string, number]])),
+      cur: Object.fromEntries(VARIANTS.map((v, k) => [v, [String(obj(pv[v]).cur), num(obj(pv[v]).curGen), shas[k] as string] as [string, number, string]])),
     });
   }
   if (notReady.length > 0) throw reasonError('pages-not-ready', { count: notReady.length, pages: notReady });

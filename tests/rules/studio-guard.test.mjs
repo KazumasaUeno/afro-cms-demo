@@ -34,7 +34,7 @@ function withDir({ env = ENV, legal = LEGAL, files = {}, retention = RETENTION }
     return fn({ functionsDir: dir, legalFile, retentionFile, exec: okExec });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
-const run = (cfg, o = {}) => withDir(cfg, (d) => checkDesignStudioGuard(P, { ...d, ...o }));
+const run = (cfg, o = {}) => withDir(cfg, (d) => checkDesignStudioGuard(P, { redactCheck: () => true, ...d, ...o }));
 
 test('mode: 未設定・空・off は何も見ない（gcloud も呼ばない）。綴り違いは拒否。on は受ける（関門は別テスト）', () => {
   for (const env of [null, 'STUDIO_AI_MODE=off\n', 'STUDIO_AI_MODE=\n']) assert.equal(run({ env, legal: null, retention: null, files: { 'src/index.ts': null } }, { exec: () => { throw new Error('called'); } }), 'off');
@@ -147,4 +147,10 @@ test('studioRedactWiringOk: 実物のビルド済み lib は true。lib が無�
   assert.equal(withDir({ files: { 'lib/studioAi/page.js': 'exports.studioRedactUsesKnownNames = () => false;\n' } }, (d) => studioRedactWiringOk(d.functionsDir)), false);
   assert.equal(withDir({ files: { 'lib/studioAi/page.js': 'exports.other = 1;\n' } }, (d) => studioRedactWiringOk(d.functionsDir)), false);
   assert.equal(withDir({}, (d) => studioRedactWiringOk(d.functionsDir)), false);
+});
+
+test('SO-INT: internal も既知名マスクの配線が無ければ止まる（全案件が対象のため）。purgeWiring:false は lib を見ない', () => {
+  assert.throws(() => run({}, { redactCheck: () => false }), /既知名マスク/);
+  assert.throws(() => run({}, { redactCheck: () => { throw new Error('boom'); } }), /既知名マスク/);
+  assert.equal(run({}, { redactCheck: () => true }), 'internal');
 });

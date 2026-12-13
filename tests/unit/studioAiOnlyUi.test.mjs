@@ -44,7 +44,7 @@ test('AC-SO-02: AI の状態取得が失敗・off・許可リスト外でも承�
 
 const page = (over = {}) => parseStudioAiPage('a-job', {
   status: 'ready', runSeq: 1, basis: {},
-  variants: Object.fromEntries(['minimal', 'creative', 'premium'].map((id) => [id, { cur: 'a', curGen: 3, last: 'ready', checkStatus: 'ok', ...(over[id] ?? {}) }])), ...(over.top ?? {}),
+  variants: Object.fromEntries(['minimal', 'creative', 'premium'].map((id) => [id, { cur: 'a', curGen: 3, curSha: 'c'.repeat(64), last: 'ready', checkStatus: 'ok', ...(over[id] ?? {}) }])), ...(over.top ?? {}),
 });
 const row = (pageKey, label, target = 'on') => ({ pageKey, label, path: '/', kind: 'page', target });
 const st = (status, stale = false) => ({ status, stale, expired: false });
@@ -103,7 +103,7 @@ test('workHash: 印 on のページの cur 世代から（pageKey 順・そろ�
   const h1 = await studioAiWorkHash(rows, pages);
   assert.match(h1, /^[0-9a-f]{64}$/);
   assert.equal(await studioAiWorkHash([...rows].reverse(), pages), h1);
-  const regen = [pages[0], { ...page({ minimal: { curGen: 4 } }), pageKey: 'a-job' }];
+  const regen = [pages[0], { ...page({ minimal: { curGen: 4, curSha: 'd'.repeat(64) } }), pageKey: 'a-job' }];
   assert.notEqual(await studioAiWorkHash(rows, regen), h1);
   assert.equal(await studioAiWorkHash(rows, [pages[0]]), null);
   assert.equal(await studioAiWorkHash(rows, [pages[0], { ...page({ premium: { cur: null } }), pageKey: 'a-job' }]), null);
@@ -214,4 +214,12 @@ test('SO-TEST-03・P-5・INV-SO-4: お客様向けの PDF の入力にデザイ�
   // コメント（注意書き）には allow-scripts の語があるので、コードだけを見る（行コメント・ブロックコメントを除く）
   const code = render.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
   assert.ok(!/allow-scripts/.test(code), 'コードに allow-scripts が無い');
+});
+
+test('workHash: 同じ slot・世代でも保存した HTML の sha256 が違えば変わる（削除→作り直し）。sha が無い（古いページ）なら null', async () => {
+  const rows = [{ pageKey: 'a-job', target: 'on' }];
+  const mk = (sha) => [{ ...page({ minimal: { curSha: sha } }), pageKey: 'a-job' }];
+  const h1 = await studioAiWorkHash(rows, mk('c'.repeat(64)));
+  assert.notEqual(h1, await studioAiWorkHash(rows, mk('e'.repeat(64))));
+  assert.equal(await studioAiWorkHash(rows, mk(null)), null);
 });

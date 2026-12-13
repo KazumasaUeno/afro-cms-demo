@@ -132,8 +132,8 @@ export async function seedStudio(o = {}) {
     const basis = { sitemapRevision: 1, nodeHash, reqRevision: 2, answersSeq: editSeq, styleVersion };
     const variants = {};
     for (const v of STUDIO_VARIANTS) {
-      variants[v] = { cur: 'a', prev: null, curGen: 1, prevGen: null, last: 'ready', errorCode: null, checkStatus: 'ok', leaseUntil: null };
       const html = o.html?.[`${pk}:${v}`] ?? studioHtml(`${pk}-${v}`);
+      variants[v] = { cur: 'a', prev: null, curGen: 1, curSha: sha256hex(html), prevGen: null, last: 'ready', errorCode: null, checkStatus: 'ok', leaseUntil: null };
       await db.doc(`projects/p1/studioAiPages/${pk}/studioAiVariants/${v}-a`).set({
         variant: v, slot: 'a', gen: 1, runId: 'run1', html, bytes: Buffer.byteLength(html, 'utf8'), htmlSha256: sha256hex(html),
         checkStatus: 'ok', checkCodes: o.checkCodes?.[pk] ?? [], check: null, basis, styleVersion, createdAt: T, createdBy: 'adm',
@@ -145,4 +145,5 @@ export async function seedStudio(o = {}) {
   }
 }
 /** 画面が送る expectWorkHash（対象ページの cur が全部 ['a', 1] のとき） */
-export const studioWorkHash = (keys = STUDIO_PAGE_KEYS) => studioDesignWorkHash(keys.map((pageKey) => ({ pageKey, cur: Object.fromEntries(STUDIO_VARIANTS.map((v) => [v, ['a', 1]])) })));
+/** html: seedStudio の o.html と同じ形（上書きした案の sha を反映する） */
+export const studioWorkHash = (keys = STUDIO_PAGE_KEYS, html = {}) => studioDesignWorkHash(keys.map((pageKey) => ({ pageKey, cur: Object.fromEntries(STUDIO_VARIANTS.map((v) => [v, ['a', 1, sha256hex(html[`${pageKey}:${v}`] ?? studioHtml(`${pageKey}-${v}`))]])) })));

@@ -20,7 +20,7 @@
 | NC-SO-1 | **受け入れる**。AI 案（Stitch の生成物）をお客様に見せ、承認に使う。本番へ出す前に T-09（保存した HTML がお客様の画面に出る）の脅威分析を通す。法務の記録の範囲を広げる |
 | NC-SO-2 | **全案件で AI 欄（承認の区画）を出し、生成も全案件で管理者ができる**（許可リストを外す）。全案件のサイトの文章が外部 AI（Anthropic・Google Stitch）へ送られること、¥1,000/頁、Stitch 月 300 の共有天井に当たりやすいことを了承 |
 | NC-SO-3 | **案件で 1 案を選び、全ページまとめて承認**（A-SO-1 を確定） |
-| SO-INT（12-13 デモ用・ユーザー決定） | **STUDIO_AI_MODE=internal は全案件が対象**（許可リストは判定に使わない）。internal では admin が生成・依頼（submitStudioDesign）でき、**承認は admin の代理承認だけ**。**お客様には AI 版を見せない**（版の `customerVisible=false`・ポータルは「社内で確認中」・お客様の承認はサーバーが拒否・aiHtml は Rules で拒否）。アイグランの creative 案を代理承認で通してデモする。お客様に見せるのは `on` のときだけ（`customerVisible=true`）。既知名マスクは従来どおり必須（fail-closed） |
+| SO-INT（12-13 デモ用・ユーザー決定） | **STUDIO_AI_MODE=internal は全案件が対象**（許可リストは判定に使わない）。internal では admin が生成・依頼（submitStudioDesign）でき、**承認は admin の代理承認だけ**。依頼できるのは admin と社内所属の developer（協力会社は不可。assertInHouseDesignEditor・NC-SO-6 と同じ）。**お客様には AI 版を見せない**（版の `customerVisible=false`・ポータルは「社内で確認中」・お客様の承認はサーバーが拒否・aiHtml は Rules で拒否）。アイグランの creative 案を代理承認で通してデモする。お客様に見せるのは `on` のときだけ（`customerVisible=true`）。既知名マスクは従来どおり必須（fail-closed） |
 | NC-SO-4〜7 | **推奨どおり**: 旧方式の依頼中・承認済みは残して読むだけ（取り下げ・代理承認は可）／版のページ集合をお客様との合意範囲とする／協力会社の開発者は依頼・取り下げ不可／デモからも旧スタジオを外す（別タスク） |
 
 ## 2. 確認した事実

@@ -235,7 +235,7 @@ export function handleStartRun(req: { auth?: AuthLike | null; data: unknown }, d
         deps.log.warn('studio.lock.stale', { event: 'studio.lock', pid, runId: staleId, closed: closed.closed });
       }
       const runSeq = num(pg?.runSeq) + 1;
-      const empty = { cur: null, prev: null, curGen: null, prevGen: null, last: 'failed', errorCode: null, checkStatus: null, leaseUntil: null };
+      const empty = { cur: null, prev: null, curGen: null, curSha: null, prevGen: null, last: 'failed', errorCode: null, checkStatus: null, leaseUntil: null };
       tx.set(rRef, {
         pid, pageKey, by: caller.uid, requestId, createdAt: t0, gen: runSeq, scope, variants, state: 'queued', errorCode: null, execToken: null, leaseUntil: null,
         v: Object.fromEntries(variants.map((v) => [v, { status: 'queued', attempt: 1, execToken: null, leaseUntil: null, errorCode: null }])),

@@ -4,7 +4,7 @@
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  auth, db, EDITOR_ALLOW, EDITOR_DENY, freq, fullAnswers, get, ids, makeLog, racing, rejects, reset, seed, T, seedPartnerDev, seedStudio, studioHtml, studioWorkHash,
+  auth, db, EDITOR_ALLOW, EDITOR_DENY, freq, fullAnswers, get, ids, makeLog, racing, rejects, reset, seed, T, seedPartnerDev, seedStudio, studioHtml, studioWorkHash, STUDIO_PAGE_KEYS,
 } from './design-fixture.mjs';
 
 const { handleSaveDesignAnswers } = freq('./lib/design/save.js');
@@ -435,7 +435,7 @@ const AI_CANARY = 'CANARY-AIAPPR-9f3a';
 async function aiRequested(html = studioHtml('ai'), mode = 'on') {
   await seedPartnerDev();
   await seedStudio({ html: { 'a-home:minimal': html } });
-  const out = await handleSubmitStudioDesign({ auth: auth('devA'), data: { projectId: 'p1', expectRevision: 0, baseAnswersSeq: 1, expectWorkHash: await studioWorkHash(), ackCheckNotes: false } }, deps({ flags: { mode } }));
+  const out = await handleSubmitStudioDesign({ auth: auth('devA'), data: { projectId: 'p1', expectRevision: 0, baseAnswersSeq: 1, expectWorkHash: await studioWorkHash(STUDIO_PAGE_KEYS, { 'a-home:minimal': html }), ackCheckNotes: false } }, deps({ flags: { mode } }));
   hash = out.contentHash; clock += 1000; log.logs.length = 0;
   return out;
 }

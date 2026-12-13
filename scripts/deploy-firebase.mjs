@@ -834,10 +834,13 @@ export function checkDesignStudioGuard(project, { functionsDir = join(root, 'fun
   const badCost = ['PRESENT_JPY_PER_USD', 'PRESENT_STITCH_JPY_PER_SCREEN'].filter((k) => parsePresentPositive(env(k)) === null);
   if (badCost.length) throw new Error(`${label} ですが費用の params（${badCost.join(', ')}）が正の数ではありません（functions/.env.${project}。値の変更はユーザー確認）`);
   checkStudioPurgeWiring(functionsDir, { retentionFile, purgeWiring });
-  if (mode === 'on' && purgeWiring) {
+  if (purgeWiring) {
+    // SO-INT: internal も全案件が対象なので、既知名マスクの配線は internal・on の両方で必須
     let ok = false;
     try { ok = redactCheck(functionsDir) === true; } catch { ok = false; }
-    if (!ok) throw new Error('STUDIO_AI_MODE=on ですが既知名マスクの配線（functions/lib の studioRedactUsesKnownNames()）が確認できません（lib が古い・U2 が入っていない。functions をビルドし直す）');
+    if (!ok) throw new Error(`STUDIO_AI_MODE=${mode} ですが既知名マスクの配線（functions/lib の studioRedactUsesKnownNames()）が確認できません（lib が古い・U2 が入っていない。functions をビルドし直す）`);
+  }
+  if (mode === 'on' && purgeWiring) {
     let c;
     try { c = rulesTests(); } catch (e) { throw new Error(`STUDIO_AI_MODE=on ですが Rules のテストを実行できません: ${e.message}`); }
     if (!c || !c.tests || c.fail !== 0 || c.pass !== c.tests || (c.status !== undefined && c.status !== 0)) throw new Error('STUDIO_AI_MODE=on ですが Rules のテストが通りません（件数 0 件・失敗あり・終了コード 0 以外）');

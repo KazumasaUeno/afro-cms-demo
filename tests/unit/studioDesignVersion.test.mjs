@@ -222,3 +222,13 @@ test('SO-INT: aiManifestView.customerVisible は true だけが true（false・�
   assert.equal(aiManifestView({ ...manifest, customerVisible: true }).customerVisible, true);
   for (const v of [false, undefined, 'true', 1, null]) assert.equal(aiManifestView({ ...manifest, customerVisible: v }).customerVisible, false, String(v));
 });
+
+test('P2: 属性値の中の実体参照で隠した連絡先を置き換えても、引用符（" \'）は実体参照のまま（属性が壊れない）', () => {
+  const r = replaceContactsInHtml('<img alt="&quot; 03&#45;1234&#45;5678 &#39;x" title=\'a&#x27; 090-1234-5678\'>');
+  assert.ok(!/1234/.test(r.html), r.html);
+  const m = /alt="([^"]*)"/.exec(r.html);
+  assert.ok(m && !m[1].includes('"'), r.html);
+  assert.match(r.html, /^<img alt="[^"]*" title='[^']*'>$/);
+  const t = replaceContactsInHtml('<p title="&quot;q&quot;">03-1234-5678</p>');
+  assert.ok(t.html.includes('title="&quot;q&quot;"'), t.html);
+});

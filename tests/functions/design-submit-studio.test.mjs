@@ -17,8 +17,18 @@ const CANARY = 'CANARY-AIHTML-5d1e';
 let log; let clock;
 const ON = { mode: 'on', allowlist: [] };
 const deps = (o = {}) => ({ db, now: () => clock, log: log.logger, flags: ON, ...o });
+// 画面が見ていた作業状態（slot・世代・保存した HTML の sha256）を、今の保存内容から作る（サーバーと同じ式）
+const dbWorkHash = async () => {
+  const pages = [];
+  for (const pageKey of STUDIO_PAGE_KEYS) {
+    const cur = {};
+    for (const v of STUDIO_VARIANTS) { const d = (await db.doc(`projects/p1/studioAiPages/${pageKey}/studioAiVariants/${v}-a`).get()).data(); cur[v] = ['a', 1, d.htmlSha256]; }
+    pages.push({ pageKey, cur });
+  }
+  return shared.studioDesignWorkHash(pages);
+};
 const submit = async (uid, data = {}, o = {}) => handleSubmitStudioDesign(
-  { auth: uid ? auth(uid, o.auth) : null, data: { projectId: 'p1', expectRevision: 0, baseAnswersSeq: 1, expectWorkHash: await studioWorkHash(), ackCheckNotes: false, ...data } }, deps(o.deps),
+  { auth: uid ? auth(uid, o.auth) : null, data: { projectId: 'p1', expectRevision: 0, baseAnswersSeq: 1, expectWorkHash: await dbWorkHash(), ackCheckNotes: false, ...data } }, deps(o.deps),
 );
 const reason = (r, extra) => rejects('failed-precondition', { reason: r, ...extra });
 const htmlIds = (rev = 1) => ids(`projects/p1/designVersions/r${rev}/aiHtml`);
@@ -97,29 +107,25 @@ test('SO-TEST-06（SO-INT で更新）: STUDIO_AI_MODE が on・internal 以外�
   assert.equal((await get('projects/p1/designVersions/r1')).customerVisible, true, 'on の版はお客様に見せる');
 });
 
-test('P1: 写した後にページを削除して作り直す（同じスロット・世代の番号で別の HTML）と、版は古い HTML を指さない。やり直しても食い違えば conflict でなく state/再試行の結果に倒れ、版の HTML は今のスロットの中身と一致する', async () => {
+test('P1: 削除→作り直しで同じ slot・世代に別の HTML が入ると、画面が見ていた workHash と食い違い conflict（版は作らない）。依頼の途中（TX の直前）で入れ替わっても同じ', async () => {
   const slot = 'projects/p1/studioAiPages/a-home/studioAiVariants/minimal-a';
+  const html = studioHtml('x', '<p>別の中身（削除→再生成で同じスロット・世代）</p>');
+  const swap = () => db.doc(slot).update({ html, bytes: Buffer.byteLength(html, 'utf8'), htmlSha256: sha256hex(html) });
+  const before = await studioWorkHash();
+  await swap();
+  await assert.rejects(submit('devA', { expectWorkHash: before }), rejects('aborted', { reason: 'conflict' }));
+  await noWrites();
+  await reset(); await seed(); await seedPartnerDev(); await seedStudio();
   let swapped = false;
   const racy = new Proxy(db, { get(t, k) {
-    if (k === 'runTransaction') return async (fn, ...r) => {
-      if (!swapped) {
-        swapped = true;
-        const cur = await get(slot);
-        const html = studioHtml('x', '<p>別の中身（削除→再生成で同じスロット・世代）</p>');
-        await db.doc(slot).update({ html, bytes: Buffer.byteLength(html, 'utf8'), htmlSha256: sha256hex(html) });
-        assert.notEqual(cur.htmlSha256, sha256hex(html));
-      }
-      return t.runTransaction(fn, ...r);
-    };
+    if (k === 'runTransaction') return async (fn, ...r) => { if (!swapped) { swapped = true; await swap(); } return t.runTransaction(fn, ...r); };
     const v = Reflect.get(t, k); return typeof v === 'function' ? v.bind(t) : v;
   } });
-  const out = await submit('devA', {}, { deps: { db: racy } });
-  assert.equal(out.revision, 1);
-  const v = await get('projects/p1/designVersions/r1');
-  const now = await get(slot);
-  const d = await get(`projects/p1/designVersions/r1/aiHtml/${v.pages.find((p) => p.pageKey === 'a-home').html.minimal.sha}`);
-  assert.ok(d.html.includes('別の中身'), '版の HTML は今のスロットの中身（古い写しではない）');
-  assert.equal(d.htmlSha256, sha256hex(d.html)); assert.equal(now.htmlSha256, sha256hex(now.html));
+  await assert.rejects(submit('devA', {}, { deps: { db: racy } }), rejects('aborted', { reason: 'conflict' }));
+  await noWrites();
+  // 画面も同じ HTML を見ていた（作り直した後の workHash）なら通り、版の HTML は今のスロットの中身
+  await reset(); await seed(); await seedPartnerDev(); await seedStudio({ html: { 'a-home:minimal': html } });
+  assert.equal((await submit('devA', { expectWorkHash: await studioWorkHash(STUDIO_PAGE_KEYS, { 'a-home:minimal': html }) })).revision, 1);
 });
 
 test('判定の順: state・req-not-approved・sitemap-not-approved・answers-missing・no-target-pages・page-running（lock・purging・running ページ）・revision-limit', async () => {
