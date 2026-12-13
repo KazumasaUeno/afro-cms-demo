@@ -4,7 +4,7 @@
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  auth, db, EDITOR_ALLOW, EDITOR_DENY, freq, fullAnswers, get, ids, makeLog, racing, rejects, reset, seed, T,
+  auth, db, EDITOR_ALLOW, EDITOR_DENY, freq, fullAnswers, get, ids, makeLog, racing, rejects, reset, seed, T, seedPartnerDev, seedStudio, studioHtml, studioWorkHash,
 } from './design-fixture.mjs';
 
 const { handleSaveDesignAnswers } = freq('./lib/design/save.js');
@@ -426,4 +426,125 @@ test('withdraw vs approve race: exactly one wins (DT-18・UK-3)', async () => {
   const recs = await designApprovals();
   if (d.status === 'draft') assert.deepEqual(recs, ['design-r1-submit', 'design-r1-withdraw']);
   else { assert.equal(d.status, 'approved'); assert.deepEqual(recs, ['design-r1-approve', 'design-r1-submit']); }
+});
+
+// ================= U5（IMPL_PLAN_STUDIO_AI_ONLY）: 設計側の統制・AI 版を seed した承認系 =================
+const { handleSubmitStudioDesign } = freq('./lib/design/submitStudio.js');
+const AI_CANARY = 'CANARY-AIAPPR-9f3a';
+/** AI 版 r1 を依頼した状態（要約 requested）。flags は on */
+async function aiRequested(html = studioHtml('ai')) {
+  await seedPartnerDev();
+  await seedStudio({ html: { 'a-home:minimal': html } });
+  const out = await handleSubmitStudioDesign({ auth: auth('devA'), data: { projectId: 'p1', expectRevision: 0, baseAnswersSeq: 1, expectWorkHash: await studioWorkHash(), ackCheckNotes: false } }, deps({ flags: { mode: 'on' } }));
+  hash = out.contentHash; clock += 1000; log.logs.length = 0;
+  return out;
+}
+const same = async (fn) => { try { await fn(); } catch (e) { return `${e.code}|${e.message}|${JSON.stringify(e.details ?? null)}`; } return 'ok'; };
+
+test('SO-TEST-07（旧 callable 側）: 取り下げ・下書きに戻す — 協力会社の担当・担当外・無効・他案件／存在しない案件は同じ文言。何も書かない', async () => {
+  await requested();
+  await seedPartnerDev();
+  const wd = await same(() => withdraw('devB'));
+  assert.match(wd, /^permission-denied\|/);
+  assert.equal(await same(() => withdraw('devP')), wd);
+  assert.equal(await same(() => withdraw('off')), wd);
+  assert.equal(await same(() => withdraw('devA', { projectId: 'nope' })), wd);
+  assert.equal(await same(() => withdraw('cli2')), wd);
+  assert.equal((await project()).design.status, 'requested');
+  assert.deepEqual(await designApprovals(), ['design-r1-submit']);
+  await approve('cli');
+  assert.equal(await same(() => reopen('devP')), wd);
+  assert.equal(await same(() => reopen('devB')), wd);
+  assert.equal((await project()).design.status, 'approved');
+});
+
+test('SO-D1: reopen は build が requested / approved のとき build-started（先に制作を戻す）。none・draft・withdraw・approve には効かない', async () => {
+  await requested();
+  await approve('cli');
+  for (const bs of ['requested', 'approved']) {
+    await db.doc('projects/p1').update({ build: { status: bs, revision: 1 } });
+    await assert.rejects(reopen('devA'), rejects('failed-precondition', { reason: 'build-started' }), bs);
+    await assert.rejects(reopen('adm'), rejects('failed-precondition', { reason: 'build-started' }), `${bs} admin`);
+    assert.equal((await project()).design.status, 'approved');
+    assert.ok(!(await designApprovals()).includes('design-r1-reopen'));
+  }
+  await db.doc('projects/p1').update({ build: { status: 'draft', revision: 0 } });
+  await reopen('devA');
+  assert.equal((await project()).design.status, 'draft');
+  // 取り下げ（requested→draft）は build の状態を見ない
+  await fresh(); await requested();
+  await db.doc('projects/p1').update({ build: { status: 'approved', revision: 1 } });
+  await withdraw('devA');
+  assert.equal((await project()).design.status, 'draft');
+});
+
+test('SO-TEST-10: STUDIO_AI_MODE が off でも on でも、旧版の取り下げ・承認・代理承認は可（mode を見ない）', async () => {
+  for (const flags of [{ mode: 'off' }, { mode: 'on' }, undefined]) {
+    await fresh(); await requested();
+    await withdraw('devA', {}, { deps: { flags } });
+    assert.equal((await project()).design.status, 'draft');
+    await fresh(); await requested();
+    await approve('cli', {}, { deps: { flags } });
+    assert.equal((await project()).design.status, 'approved');
+    await fresh(); await requested();
+    await proxy('adm', {}, { deps: { flags } });
+    assert.equal((await project()).design.approvedVia, 'proxy');
+  }
+});
+
+test('AI 版: お客様の承認＝要約のキーが旧版と同じ（後工程は無変更）・selected は案 id・承認記録に HTML・指摘を入れない', async () => {
+  await aiRequested();
+  await approve('cli', { variant: 'premium' });
+  const d = (await project()).design;
+  assert.deepEqual(Object.keys(d).sort(), ['approvalId', 'approvedAt', 'approvedBy', 'approvedRevision', 'contentHash', 'requestedAt', 'revision', 'selected', 'sitemapRevision', 'status']);
+  assert.equal(d.status, 'approved'); assert.equal(d.selected, 'premium'); assert.equal(d.approvalId, 'design-r1-approve'); assert.equal(d.approvedBy, 'cli');
+  const rec = await get('projects/p1/approvals/design-r1-approve');
+  assert.equal(rec.contentHash, hash); assert.equal(rec.variant, 'premium'); assert.ok(!JSON.stringify(rec).includes('<h1>'));
+});
+
+test('AI 版: 古い revision・古い contentHash・offered に無い案は拒否（承認・代理承認とも）。何も書かない', async () => {
+  await aiRequested();
+  await assert.rejects(approve('cli', { revision: 2 }), rejects('aborted', { reason: 'conflict' }));
+  await assert.rejects(approve('cli', { contentHash: 'a'.repeat(64) }), rejects('aborted', { reason: 'conflict' }));
+  await assert.rejects(proxy('adm', { contentHash: 'a'.repeat(64) }), rejects('aborted', { reason: 'conflict' }));
+  await assert.rejects(approve('cli', { variant: 'classic' }), rejects('invalid-argument', { field: 'variant', code: 'not_offered' }));
+  await assert.rejects(proxy('adm', { variant: 'standard' }), rejects('invalid-argument', { field: 'variant', code: 'not_offered' }));
+  assert.equal((await project()).design.status, 'requested');
+  assert.deepEqual(await designApprovals(), ['design-r1-submit']);
+});
+
+test('AI 版: サイトマップの差し戻し後（承認でなくなった・版が変わった）の承認・代理承認は拒否。取り下げは可', async () => {
+  await aiRequested();
+  await db.doc('projects/p1').update({ 'sitemap.status': 'draft' });
+  await assert.rejects(approve('cli'), rejects('failed-precondition', { reason: 'sitemap-not-approved' }));
+  await assert.rejects(proxy('adm'), rejects('failed-precondition', { reason: 'sitemap-not-approved' }));
+  await db.doc('projects/p1').update({ 'sitemap.status': 'approved', 'sitemap.revision': 2, 'sitemap.approvedRevision': 2 });
+  await assert.rejects(approve('cli'), rejects('failed-precondition', { reason: 'sitemap-version-mismatch' }));
+  await assert.rejects(proxy('adm'), rejects('failed-precondition', { reason: 'sitemap-version-mismatch' }));
+  await withdraw('devA');
+  assert.equal((await project()).design.status, 'draft');
+});
+
+test('SO-SEC-27: 承認・代理承認・取り下げのログに HTML・本文・理由・メールのカナリアが出ない', async () => {
+  await aiRequested(studioHtml(AI_CANARY, `<p>${AI_CANARY}</p>`));
+  await proxy('adm', {}, {});
+  await fresh(); await aiRequested(studioHtml(AI_CANARY, `<p>${AI_CANARY}</p>`));
+  await approve('cli');
+  await reopen('devA', { note: `${AI_CANARY} 理由` }).catch(() => {});
+  await withdraw('devA', { note: `${AI_CANARY} 理由` }).catch(() => {});
+  assert.ok(!JSON.stringify(log.logs).includes(AI_CANARY));
+});
+
+test('build・quality・回答保存は assertDesignEditor のまま: 協力会社の担当は通る（共有の認可は変えていない）', async () => {
+  const { assertDesignEditor, assertInHouseDesignEditor } = freq('./lib/design/common.js');
+  const { resolveCaller } = freq('./lib/ai/authz.js');
+  await seedPartnerDev();
+  const a = auth('devP');
+  const caller = await resolveCaller(db, a);
+  const [p, acc] = await Promise.all([db.doc('projects/p1').get(), db.doc('accounts/devP').get()]);
+  assert.equal(assertDesignEditor(caller, a.token.email, p, acc).actor.uid, 'devP');
+  assert.throws(() => assertInHouseDesignEditor(caller, a.token.email, p, acc), (e) => e.code === 'permission-denied');
+  // 回答の保存（saveDesignAnswers）は協力会社の担当でも保存できる
+  const out = await handleSaveDesignAnswers({ auth: auth('devP'), data: { projectId: 'p1', baseEditSeq: 0, answers: fullAnswers() } }, deps());
+  assert.equal(out.editSeq, 1);
 });

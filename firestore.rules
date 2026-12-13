@@ -592,6 +592,16 @@ service cloud.firestore {
         allow get: if isAdmin() || assigned(pid) || (clientOf(pid) && dsgnVerVisible(proj(pid).design, vid));
         allow list: if isAdmin() || assigned(pid);                                    // 一覧は admin・担当だけ（お客様は get だけ＝E-5）
         allow create, update, delete: if false;                                       // 段 0: 版文書も書けない（段 1 でも submitDesign の create() だけ・以後不変）
+        // AI 版の HTML（DATA_STUDIO_AI_ONLY §8。1 案 1 文書・文書 ID＝sha256）。書くのは submitStudioDesign（Admin SDK）だけ。
+        // お客様が読めるのは「お客様が読める版」（dsgnVerVisible）の目録に載った HTML だけ（孤児・作業中の案は不可）。
+        // 旧版の目録には htmlHashes が無い → get('htmlHashes', []) で拒否側に倒れる。お客様の get は accounts・project・目録の 3 回
+        match /aiHtml/{h} {
+          allow get: if isAdmin() || assigned(pid)
+                     || (dsgnVerVisible(proj(pid).design, vid) && clientOf(pid)
+                         && h in get(/databases/$(db)/documents/projects/$(pid)/designVersions/$(vid)).data.get('htmlHashes', []));
+          allow list: if isAdmin() || assigned(pid);
+          allow create, update, delete: if false;
+        }
       }
 
       // ================= 段階 5〜8（LIVE_STAGES_5_8_DATA §3.2。書き込みはすべて callable＝Admin SDK。クライアントは管理者を含め全拒否） =================

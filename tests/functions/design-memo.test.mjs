@@ -2,7 +2,7 @@
 // 本体 handleSaveDesignMemo を Admin SDK（Firestore エミュレータ）で直接呼ぶ。パターンは design-save.test.mjs
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { auth, db, EDITOR_ALLOW, EDITOR_DENY, freq, get, ids, makeLog, racing, rejects, reset, seed, T } from './design-fixture.mjs';
+import { auth, db, EDITOR_ALLOW, EDITOR_DENY, freq, get, ids, makeLog, racing, rejects, reset, seed, seedPartnerDev, T } from './design-fixture.mjs';
 
 const { handleSaveDesignMemo, MEMO_MAX_CHARS } = freq('./lib/design/memo.js');
 const { makeDesignFunctions } = freq('./lib/design/index.js');
@@ -199,4 +199,16 @@ test('wiring: makeDesignFunctions exposes saveDesignMemo; lib/index exports it',
   const f = makeDesignFunctions({ enforceAppCheck: false, cors: true });
   assert.equal(typeof f.saveDesignMemo, 'function');
   assert.ok(f.saveDesignMemo.__trigger || f.saveDesignMemo.run || true);
+});
+
+// ================= U5（SO-D4・SO-TEST-07 メモ）: 協力会社の担当はメモを保存できない =================
+test('SO-D4: 協力会社の担当（affiliation partner）・担当外・無効・他案件／存在しない案件は同じ文言の permission-denied。何も書かない', async () => {
+  await seedPartnerDev();
+  const msg = async (uid, pid = 'p1') => { try { await save(uid, { projectId: pid }); } catch (e) { return `${e.code}|${e.message}|${JSON.stringify(e.details ?? null)}`; } return 'ok'; };
+  const base = await msg('devB');
+  assert.match(base, /^permission-denied\|/);
+  for (const [uid, pid] of [['devP', 'p1'], ['off', 'p1'], ['cli2', 'p1'], ['devA', 'nope']]) assert.equal(await msg(uid, pid), base, `${uid} ${pid}`);
+  assert.equal(await memo(), undefined);
+  assert.deepEqual(await events(), []);
+  assert.equal((await save('devA')).editSeq, 1); // 社内の担当は今まで通り
 });
