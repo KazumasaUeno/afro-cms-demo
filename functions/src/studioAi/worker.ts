@@ -335,8 +335,8 @@ async function generateVariant(p: StudioAiTaskPayload, deps: StudioWorkerDeps, r
     if (c.ok) {
       // 会社名・サイト名は AI へ送らない（THREAT S-16 / C-07b）。代わりに、AI が「入力に無い」と指摘した項目のうち会社名を含むものだけをここで外す（既知の語。誤指摘）
       const pj = obj(pjSnap.data());
-      const names = knownNameTerms(pj.clientName, pj.siteName);
-      const facts = c.value.unknownFacts.filter((f) => { const t = normName(f); return !names.some((n) => t.includes(n)); });
+      const nameTerms = knownNameTerms(pj.clientName, pj.siteName);
+      const facts = c.value.unknownFacts.filter((f) => { const t = normName(f); return !nameTerms.some((n) => t.includes(n)); });
       if (facts.length !== c.value.unknownFacts.length) log.info('studio.check.known-name', { event: 'studio.check', pid, runId, variant, dropped: c.value.unknownFacts.length - facts.length });
       const value = { ...c.value, unknownFacts: facts };
       check = { status: 'ok', codes: [...(value.reflects === 'partial' ? ['partial'] : []), ...(facts.length ? ['unknown-facts'] : [])], value };
