@@ -4,15 +4,34 @@
  */
 import { redactText } from '../ai/shared/redact';
 import { stripBareDomains } from '../ai/shared/designRedact';
+import { NAME_MASK, buildNameMatchers, maskKnownNames, type NameMatcher } from '../ai/shared/nameMask';
 import { extractHtml } from '../ai/site/extract';
 import { fetchOnce, type FetchDeps } from '../ai/site/fetch';
 import { systemResolver } from '../ai/site/lookup';
 import { SiteUrlError, parseRedirect, parseSiteUrl } from '../ai/site/url';
 import { decodeHtml } from '../present/site';
 
-/** AI（Anthropic・Stitch）へ送る文字の唯一の通り道: redactText → stripBareDomains → 文字数の上限（C-07a）。clientName・siteUrl はここへ渡さない */
-export function redactForAi(s: unknown, cap: number): string {
-  return typeof s === 'string' ? stripBareDomains(redactText(s)).slice(0, cap) : '';
+/**
+ * AI（Anthropic・Stitch）へ送る文字の唯一の通り道: redactText → stripBareDomains → maskKnownNames → 文字数の上限（SO-SEC-12）。clientName・siteUrl はここへ渡さない。
+ * names は必須（既知名の出所が読めなければ呼び出し側が AI を呼ばない＝fail-closed。SO-SEC-13）。cap に Infinity を渡すと切らない
+ */
+export function redactForAi(s: unknown, cap: number, names: NameMatcher): string {
+  return typeof s === 'string' ? maskKnownNames(stripBareDomains(redactText(s)), names).slice(0, cap) : '';
+}
+
+/** 登録名だけを伏せる（電話・メールは触らない。Stitch の見える文字の「入力に無い連絡先」の検出を壊さないため） */
+export function maskNamesOnly(s: unknown, names: NameMatcher): string {
+  return typeof s === 'string' ? maskKnownNames(s, names) : '';
+}
+
+/**
+ * ビルド済み lib の配線確認（関門 U7 が呼ぶ）: redactForAi が既知名を実際に [氏名] へ置き換えるときだけ true。
+ * 登録名のカナリアを渡して出力を見る（ソースの文字列一致ではなく、動いている関数を確かめる）
+ */
+export function studioRedactUsesKnownNames(): boolean {
+  const canary = '蒼井 カナリア';
+  const out = redactForAi(`ご担当は${canary}様です`, 200, buildNameMatchers([canary], []));
+  return out.includes(NAME_MASK) && !out.includes('蒼井') && !out.includes('カナリア');
 }
 
 export type StudioFetchOnce = (url: URL) => Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: Buffer }>;
@@ -21,7 +40,7 @@ export const defaultStudioFetchOnce = (deps: Partial<FetchDeps> = {}): StudioFet
 export type PageText = { status: 'read'; text: string; host: string } | { status: 'none' | 'failed'; code: string; host: string };
 
 /** path は '/' で始まり、'//'・'\'・'@'・空白を含まない（別 origin への化け防止。C-05c）。結果の origin が siteUrl と違えば取らない */
-export async function fetchStudioPageText(siteUrl: unknown, path: unknown, fetchFn: StudioFetchOnce, maxChars = 12_000): Promise<PageText> {
+export async function fetchStudioPageText(siteUrl: unknown, path: unknown, fetchFn: StudioFetchOnce, names: NameMatcher, maxChars = 12_000): Promise<PageText> {
   let base: URL;
   try { base = parseSiteUrl(String(siteUrl ?? '')); } catch { return { status: 'none', code: 'bad-site-url', host: '' }; }
   const host = base.hostname;
@@ -44,7 +63,7 @@ export async function fetchStudioPageText(siteUrl: unknown, path: unknown, fetch
       const ct = String(r.headers['content-type'] ?? '').toLowerCase();
       if (!ct.includes('text/html') && !ct.includes('xhtml')) return { status: 'failed', code: 'not-html', host };
       const ex = extractHtml(decodeHtml(r.body, ct), maxChars, url);
-      return { status: 'read', text: redactForAi(ex.text, maxChars), host };
+      return { status: 'read', text: redactForAi(ex.text, maxChars, names), host };
     }
     return { status: 'failed', code: 'too-many-redirects', host };
   } catch (e) {

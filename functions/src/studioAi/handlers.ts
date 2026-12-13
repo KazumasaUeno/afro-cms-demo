@@ -18,7 +18,7 @@ import {
 } from '../ai/shared/studioAiContract';
 import { isStudioAiPageKey, studioNodeHash, studioTargetOn } from '../ai/shared/studioAiPage';
 import { STUDIO_AI_VARIANT_IDS, type StudioAiVariantId } from '../ai/shared/studioAiVariants';
-import { assertActiveAccount, approvedRequirements, approvedSitemap, accountRef, projectRef, sitemapVersionRef, tokenEmail, type DesignProject } from '../design/common';
+import { assertActiveAccount, approvedRequirements, approvedSitemap, accountRef, projectRef, sitemapVersionRef, summaryStatus, tokenEmail, type DesignProject } from '../design/common';
 import { projectIdOf, seqOf, strictInput, invalid } from '../sitemap/common';
 import { createFirestoreLedger, type PresentCostParamsResult } from '../present/cost';
 import { DELETE_PAGE_LOCK_MS, DELETE_PAGE_LOCK_ID, LIVE, PURGE_LOCK_ID, PURGE_LOCK_MS, closeRun, closeRunInTx, metaRef, num, obj, pageRef } from './common';
@@ -61,6 +61,16 @@ async function readActor(tx: FirebaseFirestore.Transaction, deps: StudioDeps, pi
 }
 /** 機能フラグ・許可リストの判定。**必ず readActor（案件の担当・役割の確認）の後**に呼ぶ＝担当外の人に、どの案件が許可リストにあるかを教えない（LOW-1） */
 const assertFlag = (deps: StudioDeps, pid: string) => { if (!studioAiEnabled(deps.flags(), pid)) throw precondition('feature-disabled'); };
+/**
+ * 制作の依頼中・承認済み（要約の status が requested / approved）は生成側を止める（SO-SEC-20）。要約が読めない・不明値も閉じる側に倒す。
+ * 依頼中に run が生きている（lock が有効）のは起きない組＝不変条件の破れなので ERROR（design.invariant）を残す
+ */
+function assertDesignUnlocked(deps: StudioDeps, pid: string, p: DesignProject, op: string, liveLock = false): void {
+  const s = summaryStatus(p);
+  if (s === 'none' || s === 'draft') return;
+  if (liveLock) deps.log.error('design.invariant', { event: 'design.invariant', pid, op, designStatus: s, reason: 'run-live-while-locked' });
+  throw precondition('design-locked');
+}
 const isMember = (p: DesignProject, uid: string) => Array.isArray(p.memberUids) && p.memberUids.includes(uid);
 
 /* ---------------- getStudioAiStatus ---------------- */
@@ -79,11 +89,14 @@ export function handleGetStatus(req: { auth?: AuthLike | null; data: unknown }, 
     const live = r.p.archived !== true;
     const admin = caller.role === 'admin';
     const out: StudioAiStatusOutput = { enabled, canGenerate: enabled && admin && live, canEditTargets: enabled && r.internal && live, monthJpy: null, stitch: null };
-    if (enabled && admin) {
+    if (enabled && r.internal) {
       const month = presentMonthKey(deps.now());
       const [u, bp, pu] = await Promise.all([deps.db.doc(studioUsagePath(month)).get(), deps.db.doc(`${studioUsagePath(month)}/byProject/${pid}`).get(), deps.db.doc(presentUsagePath(month)).get()]);
-      out.monthJpy = num(bp.data()?.spentJpy) + num(bp.data()?.reservedJpy);
-      out.stitch = { month, total: num(pu.data()?.stitchUnits), studio: num(u.data()?.stitchUnits), ceiling: STUDIO_CAPS.stitchMonthUnits };
+      if (admin) out.monthJpy = num(bp.data()?.spentJpy) + num(bp.data()?.reservedJpy);
+      // 残りの単位は staff（admin・社内の担当）だけ。天井に達したら ERROR（後工程が止まる合図。SO-SEC-25）
+      const total = num(pu.data()?.stitchUnits);
+      out.stitch = { month, total, studio: num(u.data()?.stitchUnits), ceiling: STUDIO_CAPS.stitchMonthUnits, remaining: Math.max(0, STUDIO_CAPS.stitchMonthUnits - total) };
+      if (total >= STUDIO_CAPS.stitchMonthUnits) deps.log.error('studio.stitch.ceiling', { event: 'studio.stitch.ceiling', pid, month, total, ceiling: STUDIO_CAPS.stitchMonthUnits });
     }
     return out;
   });
@@ -172,6 +185,7 @@ export function handleStartRun(req: { auth?: AuthLike | null; data: unknown }, d
         tx.get(metaRef(deps.db, pid, 'style')), tx.get(deps.db.doc(studioUsagePath(month))), tx.get(deps.db.doc(presentUsagePath(month))),
         tx.get(deps.db.doc(`projects/${pid}/design/requirements`)),
       ]);
+      assertDesignUnlocked(deps, pid, p, 'start', typeof lSnap.data()?.activeRunId === 'string' && num(lSnap.data()?.lockUntil) > t0);
       if (runSnap.exists) {
         if (runSnap.data()?.by !== caller.uid) throw invalid({ field: 'requestId', code: 'shape' });
         return { runId, reused: true, variants: (runSnap.data()?.variants ?? []) as StudioAiVariantId[], fresh: false };
@@ -276,6 +290,7 @@ export function handleDeletePage(req: { auth?: AuthLike | null; data: unknown },
       if (p.archived === true) throw precondition('archived');
       const [runs, lSnap, pgSnap] = await Promise.all([tx.get(deps.db.collection(`projects/${pid}/${C.runs}`).where('pageKey', '==', pageKey)), tx.get(lRef), tx.get(pageRef(deps.db, pid, pageKey))]);
       const lock = lSnap.data() ?? {};
+      assertDesignUnlocked(deps, pid, p, 'deletePage', typeof lock.activeRunId === 'string' && num(lock.lockUntil) > t0 && lock.activeRunId !== DELETE_PAGE_LOCK_ID);
       const otherLive = typeof lock.activeRunId === 'string' && num(lock.lockUntil) > t0 && lock.activePageKey !== pageKey && lock.activeRunId !== DELETE_PAGE_LOCK_ID;
       if (lock.activeRunId === PURGE_LOCK_ID) throw precondition('project-busy');
       if (lock.activeRunId === DELETE_PAGE_LOCK_ID && num(lock.lockUntil) > t0) throw precondition('project-busy'); // 別の削除が進行中
@@ -321,6 +336,7 @@ export function handleResetStyle(req: { auth?: AuthLike | null; data: unknown },
       assertFlag(deps, pid);
       if (p.archived === true) throw precondition('archived');
       const [sSnap, lSnap] = await Promise.all([tx.get(metaRef(deps.db, pid, 'style')), tx.get(metaRef(deps.db, pid, 'lock'))]);
+      assertDesignUnlocked(deps, pid, p, 'resetStyle', typeof lSnap.data()?.activeRunId === 'string' && num(lSnap.data()?.lockUntil) > now);
       if (typeof lSnap.data()?.activeRunId === 'string' && num(lSnap.data()?.lockUntil) > now) throw precondition('project-busy');
       if (!sSnap.exists) return 0;
       const cur = num(sSnap.data()?.version);

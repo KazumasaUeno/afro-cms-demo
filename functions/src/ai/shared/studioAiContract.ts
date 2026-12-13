@@ -31,7 +31,9 @@ export const STUDIO_AI_REQUEST_ID_RE = /^[A-Za-z0-9_-]{16,64}$/;
 
 export type StudioAiReason =
   | 'feature-disabled' | 'archived' | 'sitemap-not-approved' | 'page-not-found' | 'page-not-target' | 'page-running' | 'project-busy'
-  | 'basis-changed' | 'nothing-to-retry' | 'rate-limited' | 'cap-stitch-month' | 'cost-params-invalid' | 'conflict' | 'unavailable';
+  | 'basis-changed' | 'nothing-to-retry' | 'rate-limited' | 'cap-stitch-month' | 'cost-params-invalid' | 'conflict' | 'unavailable'
+  /** SO-SEC-20: 制作の依頼中・承認済み（要約の status が requested / approved）は、生成・作り直し・ページ削除をしない */
+  | 'design-locked';
 
 export interface StudioAiStatusInput { projectId: string }
 export interface StudioAiStatusOutput {
@@ -44,7 +46,7 @@ export interface StudioAiStatusOutput {
   /** この案件の今月の円（予約中を含む）。admin だけ（他は null） */
   monthJpy: number | null;
   /** Stitch の今月の単位（admin だけ。他・無効は null） */
-  stitch: { month: string; total: number; studio: number; ceiling: number } | null;
+  stitch: { month: string; total: number; studio: number; ceiling: number; remaining: number } | null;
 }
 export interface SaveStudioAiTargetsInput { projectId: string; expectSeq: number; changes: { pageKey: string; on: boolean | null }[] }
 export interface SaveStudioAiTargetsOutput { seq: number }
