@@ -403,5 +403,5 @@ test('U7/U8: 失敗コード ai-names-unavailable は専用の文言（汎用に
   assert.notEqual(t, studioAiErrorText('anything-else'));
   assert.match(t, /登録|名前|確認/);
   assert.doesNotMatch(t, /ai-names-unavailable/);
-  assert.match(studioSubmitErrorText({ code: 'functions/failed-precondition', details: { reason: 'design-locked' } }), /制作が始まっている/);
+  assert.match(studioSubmitErrorText({ code: 'functions/failed-precondition', details: { reason: 'design-locked' } }), /承認を依頼中または承認済み/);
 });

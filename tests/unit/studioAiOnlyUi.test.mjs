@@ -223,3 +223,23 @@ test('workHash: 同じ slot・世代でも保存した HTML の sha256 が違え
   assert.notEqual(h1, await studioAiWorkHash(rows, mk('e'.repeat(64))));
   assert.equal(await studioAiWorkHash(rows, mk(null)), null);
 });
+
+test('fillMissingCurShas: curSha の無い古いページは、読んだ HTML の sha256 で補う（依頼できる）。ある案・読めない案は触らない。HTML が変われば workHash も変わる', async () => {
+  const { fillMissingCurShas } = await import('../../src/features/studioAi/studioAiUi.ts');
+  const { sha256Hex } = await import('../../src/shared/ai/answersHash.ts');
+  const rows = [{ pageKey: 'a-job', target: 'on' }];
+  const old = [{ ...page({ minimal: { curSha: null }, creative: { curSha: null }, premium: { curSha: null } }), pageKey: 'a-job' }];
+  assert.equal(await studioAiWorkHash(rows, old), null, '補う前は依頼できない');
+  const html = (v) => `<p>${v}</p>`;
+  const fetchHtml = async (pk, id) => html(id);
+  const filled = await fillMissingCurShas(old, fetchHtml);
+  assert.equal(filled[0].variants.minimal.curSha, await sha256Hex(html('minimal-a')));
+  const h1 = await studioAiWorkHash(rows, filled);
+  assert.match(h1, /^[0-9a-f]{64}$/);
+  const changed = await fillMissingCurShas(old, async (pk, id) => (id === 'creative-a' ? '<p>changed</p>' : html(id)));
+  assert.notEqual(await studioAiWorkHash(rows, changed), h1);
+  const failed = await fillMissingCurShas(old, async () => { throw new Error('net'); });
+  assert.equal(await studioAiWorkHash(rows, failed), null, '読めなければ依頼できない');
+  const keep = await fillMissingCurShas([{ ...page({}), pageKey: 'a-job' }], async () => { throw new Error('must not fetch'); });
+  assert.equal(keep[0].variants.minimal.curSha, 'c'.repeat(64));
+});

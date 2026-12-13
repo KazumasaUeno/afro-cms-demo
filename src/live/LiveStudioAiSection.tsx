@@ -8,10 +8,10 @@ import { validateStudioSavedVariant } from '@/shared/ai/studioAiSaved';
 import { StudioAiSectionView, type StudioAiVariantShown } from '@/features/studioAi/StudioAiSectionView';
 import {
   studioAiCallError, studioAiCanPurge, studioAiPurgeConfirmOk, studioAiHtmlRenderable, studioAiPageRows, studioAiPageState, studioAiRunButtons, studioAiStitchLevel, startRunInput, studioAiTerminalKey, STUDIO_AI_TEXT as T,
-  studioAiWorkHash, studioPageBlocks, type StudioAiPageRow,
+  fillMissingCurShas, studioAiWorkHash, studioPageBlocks, type StudioAiPageRow,
   type StudioAiAfterEdge, type StudioAiAfterNode, type StudioAiNowBasis, type StudioAiVariantDoc,
 } from '@/features/studioAi/studioAiUi';
-import { deleteStudioAiPage, purgeStudioAiProject, resetStudioAiStyle, startStudioAiRun, useNow, useStudioAiSection, useStudioAiStatus, useStudioAiTargets } from './studioAiApi';
+import { fetchSlotHtml, deleteStudioAiPage, purgeStudioAiProject, resetStudioAiStyle, startStudioAiRun, useNow, useStudioAiSection, useStudioAiStatus, useStudioAiTargets } from './studioAiApi';
 
 type Confirm = null | { kind: 'recreate' } | { kind: 'delete' } | { kind: 'reset' } | { kind: 'purge' };
 
@@ -96,10 +96,12 @@ export function LiveStudioAiSection(props: {
 
   // 依頼した人が見ていた作業状態の目印（承認の区画が依頼に送る・「依頼後に作り直した」の判定に使う）
   const [workHash, setWorkHash] = useState<string | null | undefined>(undefined);
+  const shaMemo = useRef<{ pid: string; m: Map<string, string> }>({ pid, m: new Map() });
+  if (shaMemo.current.pid !== pid) shaMemo.current = { pid, m: new Map() };
   useEffect(() => {
     if (!on || sec.loading) return undefined;
     let alive = true;
-    void studioAiWorkHash(rows, sec.pages).then((h) => { if (alive) setWorkHash(h); }, () => { if (alive) setWorkHash(null); });
+    void fillMissingCurShas(sec.pages, fetchSlotHtml(pid), shaMemo.current.m).then((pg) => studioAiWorkHash(rows, pg)).then((h) => { if (alive) setWorkHash(h); }, () => { if (alive) setWorkHash(null); });
     return () => { alive = false; };
   }, [on, sec.loading, rows, sec.pages]);
 
