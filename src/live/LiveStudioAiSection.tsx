@@ -118,15 +118,27 @@ export function LiveStudioAiSection(props: {
     return out;
   }, [page, sec.variants]);
   const [checked, setChecked] = useState<Record<string, boolean>>({});
+  // 検査し直すのは「案の id と htmlSha256 の組」が変わったときだけ（docs の参照では回さない＝読み込み中の空の値で回り続けて固まらない）
+  const docsKey = docs.map(({ id, doc }) => `${id}:${doc ? doc.htmlSha256 : '-'}`).join('|');
+  const docsRef = useRef(docs);
+  docsRef.current = docs;
   useEffect(() => {
     let alive = true;
-    void Promise.all(docs.map(async ({ id, doc }) => {
+    void Promise.all(docsRef.current.map(async ({ id, doc }) => {
       if (!doc) return [id, false] as const;
       const r = await validateStudioSavedVariant(doc);
       return [`${id}:${doc.htmlSha256}`, r.ok && studioAiHtmlRenderable(doc.html)] as const;
-    })).then((es) => { if (alive) setChecked(Object.fromEntries(es)); });
+    })).then((es) => {
+      if (!alive) return;
+      const next = Object.fromEntries(es);
+      // 同じ結果なら state を変えない（無用な描き直しをしない）
+      setChecked((prev) => {
+        const pk = Object.keys(prev), nk = Object.keys(next);
+        return pk.length === nk.length && nk.every((k) => prev[k] === next[k]) ? prev : next;
+      });
+    });
     return () => { alive = false; };
-  }, [docs]);
+  }, [docsKey]);
 
   const shown: StudioAiVariantShown[] = docs.map(({ id, doc }) => {
     const meta = page?.variants[id];
