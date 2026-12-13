@@ -138,6 +138,17 @@ export function assertDesignEditor(caller: Caller, email: string, pSnap: Documen
   return { p: p as DesignProject, actor };
 }
 
+/**
+ * 社内の編集者: assertDesignEditor に加え、開発者は accounts.affiliation が 'internal' であること（協力会社・未設定は不可。admin は所属を見ない）。
+ * AI 版の依頼・取り下げ・下書きに戻す・メモだけが使う（P-8）。assertDesignEditor 本体と build・quality・save・designRequest の認可は変えない。
+ * 所属は TX で読んだ accounts から決める（トークンの主張を使わない）。不可は他の拒否と同じ permission-denied（存在や理由を漏らさない）
+ */
+export function assertInHouseDesignEditor(caller: Caller, email: string, pSnap: DocumentSnapshot, accSnap: DocumentSnapshot): { p: DesignProject; actor: Actor } {
+  const r = assertDesignEditor(caller, email, pSnap, accSnap);
+  if (caller.role !== 'admin' && accSnap.data()?.affiliation !== 'internal') throw denied();
+  return r;
+}
+
 /** お客様本人（role client かつ TX で読んだ accounts.projectId == pid）。他案件のお客様・開発者・admin は不可。archived 不可 */
 export function assertProjectClient(caller: Caller, email: string, pid: string, pSnap: DocumentSnapshot, accSnap: DocumentSnapshot): { p: DesignProject; actor: Actor } {
   if (caller.role !== 'client' || !pSnap.exists) throw denied();

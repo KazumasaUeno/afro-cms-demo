@@ -570,8 +570,8 @@ test('TEST-11 Secret は worker（studioAiTask）だけ: callable 6 本は Secre
   const w1 = fns.studioAiTask.__endpoint;
   assert.ok(w1.taskQueueTrigger); assert.equal(w1.serviceAccountEmail, AI_WORKER_SERVICE_ACCOUNT); assert.equal(w1.taskQueueTrigger.retryConfig.maxAttempts, 1);
   assert.ok(w1.taskQueueTrigger.invoker === undefined || (Array.isArray(w1.taskQueueTrigger.invoker) && !w1.taskQueueTrigger.invoker.includes('public')));
-  // 結び付けは STUDIO_AI_MODE=internal の読み込みのときだけ（off では鍵が無くてもデプロイできる）
-  assert.deepEqual(studioWorkerSecretNames({}), []); assert.deepEqual(studioWorkerSecretNames({ STUDIO_AI_MODE: 'on' }), []); assert.deepEqual(studioWorkerSecretNames({ STUDIO_AI_MODE: 'off' }), []);
+  // 結び付けは STUDIO_AI_MODE が internal・on の読み込みのときだけ（SO-D0）（off では鍵が無くてもデプロイできる）
+  assert.deepEqual(studioWorkerSecretNames({}), []); assert.deepEqual(studioWorkerSecretNames({ STUDIO_AI_MODE: 'on' }), ['ANTHROPIC_API_KEY', 'STITCH_API_KEY']); assert.deepEqual(studioWorkerSecretNames({ STUDIO_AI_MODE: 'off' }), []);
   assert.deepEqual(studioWorkerSecretNames({ STUDIO_AI_MODE: 'internal' }), ['ANTHROPIC_API_KEY', 'STITCH_API_KEY']);
   const dir = fileURLToPath(new URL('../../functions/', import.meta.url));
   const code = "const {makeStudioAiFunctions}=require('./lib/studioAi/index.js');const f=makeStudioAiFunctions({region:'asia-northeast1',enforceAppCheck:false,cors:false});"

@@ -39,11 +39,11 @@ test('TEST-01 start: 管理者以外は permission-denied・外部 0 回', async
   }
   assert.equal((await runs()).length, 0); noExternal();
 });
-test('TEST-01 start: admin＋許可リスト＋internal → 受付。off / 不明値 / 許可リスト外 / on → feature-disabled', async () => {
-  for (const [mode, list] of [['off', ['p1']], ['internal', []], ['internal', ['p2']], ['on', ['p1']], ['', ['p1']]]) {
+test('TEST-01 start: admin＋許可リスト＋internal → 受付。off / 不明値 / 許可リスト外 → feature-disabled（on は SO-D0 で受付側。studio-ai-flags.test.mjs）', async () => {
+  for (const [mode, list] of [['off', ['p1']], ['internal', []], ['internal', ['p2']], ['', ['p1']], ['ON-ish', ['p1']]]) {
     await assert.rejects(start('adm', {}, { deps: { flags: () => ({ mode: parseStudioMode(mode), allowlist: list }) } }), rej('failed-precondition', 'feature-disabled'), `${mode}/${list}`);
   }
-  assert.equal(parseStudioMode('on'), 'off'); assert.equal(parseStudioMode(' INTERNAL '), 'internal');
+  assert.equal(parseStudioMode('on'), 'on'); assert.equal(parseStudioMode(' INTERNAL '), 'internal');
   assert.equal(studioAiGenerationAllowed(FLAGS, 'developer', 'p1'), false); assert.equal(studioAiGenerationAllowed(FLAGS, 'admin', 'p1'), true);
   noExternal();
   const o = await start('adm'); assert.equal(o.reused, false); assert.deepEqual(o.variants, ['minimal', 'creative', 'premium']);
