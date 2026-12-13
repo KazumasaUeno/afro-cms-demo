@@ -80,6 +80,10 @@ export type Action =
   /** デザイン要件定義の回答（0.28.0）。デザインの採用・承認の後は変えない */
   | { type: 'setDesignAnswer'; questionId: string; value: AnswerValue }
   | { type: 'approveDesign'; by?: Side }
+  /** デザインスタジオ（ページごとの AI 3 案。NC-SO-7）の承認の区画。取り下げ・下書きに戻す・代理承認は理由つき（お客様にも見える） */
+  | { type: 'withdrawDesignRequest'; reason: string }
+  | { type: 'reopenDesign'; reason: string }
+  | { type: 'proxyApproveDesign'; id: DesignId; reason: string }
   | { type: 'startBuild' }
   /** devBy: 開発者画面で操作した人（承認履歴に残す名前。2026-11-17） */
   | { type: 'completeBuild'; devBy?: string }
@@ -500,6 +504,30 @@ function baseReducer(state: DemoState, action: Action): DemoState {
       if (!state.design.selected || !state.sitemap.approvedAt || !state.approvalRequests?.design) return state;
       const s = patchOwner({ ...state, design: { ...state.design, approvedAt: nowIso() } }, {});
       return log(approval(s, 'client', 'トップデザインを承認', `制作 / デザイン（${state.design.selected}）`, actorOf(state, action.by ?? 'afro')), APPROVE_TEXT.design, 'approve', actorOf(state, action.by ?? 'afro'), state.requirements.projectId);
+    }
+
+    case 'withdrawDesignRequest': {
+      // お客様の承認待ちを取り下げて下書きに戻す（承認済みには使えない）
+      if (!state.approvalRequests?.design || state.design.approvedAt) return state;
+      const { design: _d, ...rest } = state.approvalRequests;
+      const w = approval({ ...state, approvalRequests: rest }, 'afro', 'デザイン案の承認依頼を取り下げ', `お客様への承認依頼（理由: ${action.reason}）`);
+      return log(w, `デザイン案の承認依頼を取り下げました（理由: ${action.reason}）`, 'edit', ACTOR.afro, state.requirements.projectId);
+    }
+
+    case 'reopenDesign': {
+      // 承認済みを下書きに戻す（構築が始まっていれば戻せない）
+      if (!state.design.approvedAt || state.design.buildStartedAt) return state;
+      const { design: _d, ...rest } = state.approvalRequests ?? {};
+      const { approvedAt: _a, ...design } = state.design;
+      const w = approval({ ...state, design, approvalRequests: rest }, 'afro', 'デザイン案を下書きに戻す', `制作 / デザイン（理由: ${action.reason}）`);
+      return log(w, `承認済みのデザイン案を下書きに戻しました（理由: ${action.reason}）`, 'edit', ACTOR.afro, state.requirements.projectId);
+    }
+
+    case 'proxyApproveDesign': {
+      if (!state.approvalRequests?.design || state.design.approvedAt || !state.sitemap.approvedAt) return state;
+      const s = patchOwner({ ...state, design: { ...state.design, selected: action.id, approvedAt: nowIso() } }, {});
+      const by = `${ACTOR.afro}（代理）`;
+      return log(approval(s, 'client', 'トップデザインを代理で承認', `制作 / デザイン（${action.id}・理由: ${action.reason}）`, by), `${ACTOR.afro}がお客様の代わりにデザイン案を承認しました（理由: ${action.reason}）`, 'approve', by, state.requirements.projectId);
     }
 
     case 'startBuild':

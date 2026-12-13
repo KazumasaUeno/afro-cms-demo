@@ -81,8 +81,11 @@ for (const view of VIEWS) {
 test('demo containers render through the Views; DeviceToggle re-exported from DesignStudioPage', () => {
   const studio = codeOf(path.join(design, 'DesignStudioPage.tsx'));
   const req = codeOf(path.join(design, 'DesignRequirementsPage.tsx'));
-  assert.match(studio, /from\s+['"]\.\/DesignStudioView['"]/);
-  assert.match(studio, /<DesignStudioView\b/);
+  // NC-SO-7（仕様変更 2026-12-13）: demo のスタジオは旧 3 案比較（DesignStudioView）を描かず、本番と同じ AI 区画・承認の区画の部品で描く。
+  // DeviceToggle の再 export（PetitResult が使う）だけ View に残る
+  assert.match(studio, /<StudioAiSectionView\b/);
+  assert.match(studio, /<StudioApprovalArea\b/);
+  assert.ok(!/<DesignStudioView\b/.test(studio));
   assert.match(studio, /export\s*\{\s*DeviceToggle\s*\}\s*from\s*['"]\.\/DesignStudioView['"]/);
   assert.match(req, /<DesignRequirementsView\b/);
   // 画面の本体を入れ物に残していない（二重に持たない）

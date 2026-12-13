@@ -1,7 +1,7 @@
 import { Box, Button, Stack, Typography } from '@mui/material';
 import { ArrowLeft, ArrowRight, CheckCircle2, ClipboardCheck, Download, ExternalLink, Eye, FileText } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link as RouterLink, useHref, useLocation, useNavigate } from 'react-router-dom';
+import { Link as RouterLink, useLocation, useNavigate } from 'react-router-dom';
 import { PageHeader, Reveal, StatusPill, Surface } from '@/components/ui';
 import { currentProject, useDemo } from '@/store/DemoStore';
 import { isSiteLive } from '@/data/projectContent';
@@ -14,11 +14,13 @@ import { offeredVariants } from '@/data/designs';
 import { tokens } from '@/theme/tokens';
 import type { DesignId } from '@/types';
 import { AREAS } from '@/components/layout/nav';
-import { DeviceFrame } from '@/features/design/DeviceFrame';
+import { demoAfter, demoManifestView, demoVersionRead } from '@/features/design/demoStudioAi';
+import { studioAiPageRows } from '@/features/studioAi/studioAiUi';
+import { PortalAiDesignSection } from './PortalAiDesignSection';
 import { personalize, useDesignContext } from '@/features/design/designContext';
 import { buildProposal } from '@/features/requirements/buildProposal';
 import { approvalSteps, type ApprovalKey, type ApprovalStep } from './portalSteps';
-import { CONFIRM, ConfirmDialog, DesignApprovalSection, ScheduleDateCards, SitemapApprovalSection, StepCard } from './PortalApprovalParts';
+import { CONFIRM, ConfirmDialog, ScheduleDateCards, SitemapApprovalSection, StepCard } from './PortalApprovalParts';
 import { sitemapCreated } from '@/data/sitemap';
 import { pendingConfirmations } from '@/features/requirements/assignment';
 import { buildRequirementsDocHtml, downloadRequirementsDoc } from '@/features/requirements/requirementsDoc';
@@ -37,8 +39,6 @@ export default function PortalApprovalsPage({ preview = false }: { preview?: boo
   // デザイン案は案件ごと（ポータルは MINAMO COFFEE。0.29.5）
   const designCtx = useDesignContext();
   // 見本で表示する画面（0 = トップ、1 = 主要ページ。デザイン作成画面と同じ 2 画面。2026-11-19）
-  const [screenNo, setScreen] = useState(0);
-  const screen = Math.min(screenNo, designCtx.pages.length);
   // 要件定義書の全文を新しいタブで開く（ダウンロードと同じ HTML。中の文字列は esc 済み。0.39.5）
   const openRequirementsDoc = () => {
     const url = URL.createObjectURL(new Blob([buildRequirementsDocHtml(state)], { type: 'text/html;charset=utf-8' }));
@@ -49,8 +49,6 @@ export default function PortalApprovalsPage({ preview = false }: { preview?: boo
     window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
   };
   // 全画面プレビュー（新しいタブ）の URL。basename つきにする（0.39.4）
-  const previewBase = useHref('/design-preview');
-  const previewHref = (design: string) => `${previewBase}?${new URLSearchParams({ project: designCtx.projectId, design, screen: String(screen) })}`;
   const { approvals } = useRepositories();
   const { data: req } = useCurrentRequirements();
   const toast = useToast();
@@ -63,7 +61,17 @@ export default function PortalApprovalsPage({ preview = false }: { preview?: boo
   const selectedDesign = preview ? (previewDesign ?? state.design.selected) : state.design.selected;
   // 出す案は A・B・C の 3 つ（2026-11-19 ユーザー指示）
   const portalVariants = offeredVariants(state.design.selected).map((v) => personalize(v, designCtx));
-  const fullscreenVariant = portalVariants.find((v) => v.id === selectedDesign) ?? portalVariants[0];
+  // ページごとの AI 3 案の見本（スタジオの依頼した版と同じ。「デザインを作る」がオンのページ。NC-SO-7）
+  const aiRows = useMemo(
+    () => studioAiPageRows(sitemapCreated(state.sitemap) ? demoAfter(state.sitemap.after.nodes, state.sitemap.after.edges) : null, {}, []).filter((r) => r.target === 'on'),
+    [state.sitemap],
+  );
+  const aiView = useMemo(() => demoManifestView(portalVariants, aiRows, 1), [portalVariants, aiRows]);
+  const [aiPage, setAiPage] = useState<string | null>(null);
+  const [aiDevice, setAiDevice] = useState<'phone' | 'pc'>('phone');
+  const aiPageKey = aiView.pages.find((p) => p.pageKey === aiPage)?.pageKey ?? aiView.pages[0]?.pageKey ?? '';
+  const aiPageInfo = aiView.pages.find((p) => p.pageKey === aiPageKey) ?? { pageKey: aiPageKey, label: '', path: '' };
+  const aiRead = useMemo(() => demoVersionRead(portalVariants, designCtx, aiPageInfo), [portalVariants, designCtx, aiPageInfo]);
   const [confirm, setConfirm] = useState<Exclude<ApprovalKey, 'quality'> | null>(null);
   // 閉じるアニメーションの間も文言を残す（null にすると一瞬空になる）
   const lastConfirm = useRef<Exclude<ApprovalKey, 'quality'>>('requirements');
@@ -195,21 +203,20 @@ export default function PortalApprovalsPage({ preview = false }: { preview?: boo
 
         {/* 4. トップデザイン */}
         <Reveal delay={0.08}>
-          <DesignApprovalSection
+          {/* ページごとの AI 3 案（本番と同じ部品。demo は固定の見本。NC-SO-7）。案はページをまたいで同じ記号 A・B・C。全ページまとめて承認 */}
+          <PortalAiDesignSection
             step={byKey.design}
             action={approveBtn('design', !selectedDesign)}
-            pagesCtx={designCtx}
-            screen={screen}
-            onScreen={setScreen}
-            variants={portalVariants.map((v) => ({
-              id: v.id as DesignId, label: v.label, name: v.name, tagline: v.tagline,
-              frame: <DeviceFrame design={v.id} device="pc" screen={screen} thumbnail viewportHeight={720} />,
-            }))}
+            view={aiView}
+            pageKey={aiPageKey}
+            onPage={setAiPage}
+            device={aiDevice}
+            onDevice={setAiDevice}
+            read={{ loading: false, read: aiRead }}
             selected={selectedDesign}
             locked={!!state.design.approvedAt}
+            allRead="ok"
             onSelect={(id) => { if (preview) setPreviewDesign(id); else dispatch({ type: 'selectDesign', id }); }}
-            fullscreen={fullscreenVariant}
-            previewHref={previewHref(fullscreenVariant.id)}
             // 依頼中・承認済みの間だけ（live の Rules と同じ。下書きの間は出さない）
             memos={state.design.approvedAt || state.approvalRequests?.design ? state.design.memos : undefined}
           />

@@ -275,7 +275,12 @@ test('印の部品はサイトマップの保存経路を import しない。書
 test('demo: 印・AI 区画を渡さない（pageAiToggle は live のサイトマップ画面だけ。demo の画面は studioAi を import しない）', () => {
   assert.ok(!/pageAiToggle|studioAi|StudioAi/.test(read('src/features/sitemap/SitemapPage.tsx')));
   assert.ok(!/studioAi|StudioAi/.test(read('src/features/design/DesignStudioView.tsx')));
-  assert.ok(!/studioAi|StudioAi/.test(read('src/features/design/DesignStudioPage.tsx')));
+  // NC-SO-7（仕様変更 2026-12-13）: demo のデザインスタジオは本番と同じ AI 区画・承認の区画の部品を、見本のデータで描く（通信しない）。
+  // 旧スタジオの View は studioAi を知らないまま。demo の入れ物は Firebase・live・callable を import しない
+  const demoStudio = read('src/features/design/DesignStudioPage.tsx');
+  assert.match(demoStudio, /StudioAiSectionView/);
+  assert.match(demoStudio, /StudioApprovalArea/);
+  assert.ok(!/@\/live\/|firebase|httpsCallable|studioAiApi/.test(demoStudio));
   assert.match(read('src/live/pages/LiveSitemapPage.tsx'), /pageAiToggle,/);
   assert.match(read('src/live/pages/LiveDesignStudioPage.tsx'), /<LiveStudioAiSection/);
   // SitemapView 側は slot が無ければ何も描かない（optional chaining）

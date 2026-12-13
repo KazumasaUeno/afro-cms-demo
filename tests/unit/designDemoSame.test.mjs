@@ -22,23 +22,23 @@ process.env.TZ = 'Asia/Tokyo';
 
 /** 移動前（4b2db71）の出力の sha256（先頭 16 桁） */
 const BASELINE = {
-  'studio-admin-sitemapPending': '59b7fa449079159d',
-  'studio-admin-reqMissing': 'a229deefacd2b56d',
-  'studio-admin-ready': '2206d84edeab1e08',
-  'studio-admin-requested': '4f33c99ed73e1f1c',
-  'studio-admin-approved': '01c54ae2d8ac1523',
-  'studio-admin-built': '7a15abc255952517',
-  'studio-admin-p1': '6b50a29e87cc9482',
+  'studio-admin-sitemapPending': 'af2151e518917892',
+  'studio-admin-reqMissing': '30a227b051e7027a',
+  'studio-admin-ready': '27ab7aeb8ca21a58',
+  'studio-admin-requested': '24f5153873636d57',
+  'studio-admin-approved': '360949c634e3059f',
+  'studio-admin-built': '07ed069dafa6c659',
+  'studio-admin-p1': 'b1aeaee6fd03cb0c',
   'req-admin-editable': '45361262df984c63',
   'req-admin-approved': '632e1c9f530bdb3f',
   'req-admin-empty': '90947737554e2616',
-  'studio-dev-sitemapPending': 'a7e6cd793222f00a',
-  'studio-dev-reqMissing': '77f27f7a8261bf8d',
-  'studio-dev-ready': '8b76c472eff0a7ca',
-  'studio-dev-requested': '387fcc8fb354899f',
-  'studio-dev-approved': '135770c3da5783bb',
-  'studio-dev-built': '7169204e5c59badc',
-  'studio-dev-p1': 'cdc0fd977db2de9d',
+  'studio-dev-sitemapPending': '92ee7a425675fffc',
+  'studio-dev-reqMissing': '5c9306143c5dcdaf',
+  'studio-dev-ready': '615ac162f1c83d1f',
+  'studio-dev-requested': 'd799bdd5b6cf0b59',
+  'studio-dev-approved': '925f49fec4bf6793',
+  'studio-dev-built': 'b24458bb54669547',
+  'studio-dev-p1': '459b423d85b5bb51',
   'req-dev-editable': '9f4dcbfe7e4293b2',
   'req-dev-approved': '901d7c69cedc1711',
   'req-dev-empty': 'ef1f69bbb78bde4f',
@@ -124,11 +124,11 @@ const BASELINE = {
   'petit-frame-premium-0': '3da31b406e490bd7',
   'petit-frame-premium-1': '2b954cd79912f5ca',
   'portal-design-notRequested': '99cb419e3a78e506',
-  'portal-design-beforeSelect': 'fd9787882923f769',
-  'portal-design-selected': '638a64d3984c5891',
-  'portal-design-approved': '0e3176156167d58c',
-  'portal-design-built': '83be26f72c30422e',
-  'portal-design-preview': '6a032937f4e829ee',
+  'portal-design-beforeSelect': '4fb388b8cd2706ad',
+  'portal-design-selected': '9cff5c7550f1fcd5',
+  'portal-design-approved': '707fa0bfe8e3b15b',
+  'portal-design-built': '2cd6949274098361',
+  'portal-design-preview': '5f18fa400cb0d329',
 };
 
 const NOW = Date.parse('2026-11-28T03:00:00.000Z');
@@ -267,11 +267,11 @@ test('demo のデザイン画面・previews・ポータルのトップデザイ�
     const built = (w) => { approved(w); w.design.buildCompletedAt = '2026-11-28T02:00:00.000Z'; };
     const cases = {};
     for (const [area, base] of [['admin', '/ai-studio/design'], ['dev', '/dev/design']]) {
-      cases[`studio-${area}-sitemapPending`] = ['studio', base, withP3(sitemapPending), 'サイトマップのお客様承認の後に作成します'];
-      cases[`studio-${area}-reqMissing`] = ['studio', base, withP3(reqMissing), '先にデザイン要件定義を入力してください'];
-      cases[`studio-${area}-ready`] = ['studio', base, withP3(ready), 'お客様の採用待ち'];
-      cases[`studio-${area}-requested`] = ['studio', base, withP3(() => {}), 'お客様の採用待ち'];
-      cases[`studio-${area}-approved`] = ['studio', base, withP3(approved), '承認済み'];
+      cases[`studio-${area}-sitemapPending`] = ['studio', base, withP3(sitemapPending), 'サイトマップのお客様承認の後に作れます'];
+      cases[`studio-${area}-reqMissing`] = ['studio', base, withP3(reqMissing), area === 'dev' ? 'デザイン要件定義の必須回答があと' : 'お客様への承認依頼'];
+      cases[`studio-${area}-ready`] = ['studio', base, withP3(ready), 'まだお客様へ依頼していません'];
+      cases[`studio-${area}-requested`] = ['studio', base, withP3(() => {}), 'お客様の承認待ち'];
+      cases[`studio-${area}-approved`] = ['studio', base, withP3(approved), 'お客様が承認しました'];
       cases[`studio-${area}-built`] = ['studio', base, withP3(built), '構築が完了しました'];
       cases[`studio-${area}-p1`] = ['studio', base, seed, null];
       cases[`req-${area}-editable`] = ['req', `${base}/requirements`, withP3(ready), 'デザインスタジオで3つのデザイン案を作れます'];
@@ -313,7 +313,7 @@ test('demo のデザイン画面・previews・ポータルのトップデザイ�
     // ポータルのトップデザイン区画（依頼前・選択前・選択後・承認後・構築完了・説明用の表示）
     cases['portal-design-notRequested'] = ['portal', '/portal/approvals', withP3(ready), null];
     cases['portal-design-beforeSelect'] = ['portal', '/portal/approvals', withP3(() => {}), '案を 1 つ選ぶと承認できます'];
-    cases['portal-design-selected'] = ['portal', '/portal/approvals', withP3(selected), '選んだ案・ページを開きます'];
+    cases['portal-design-selected'] = ['portal', '/portal/approvals', withP3(selected), 'をまとめて承認します'];
     cases['portal-design-approved'] = ['portal', '/portal/approvals', withP3(approved), '承認済み 2026/11/28 10:00'];
     cases['portal-design-built'] = ['portal', '/portal/approvals', withP3((w) => { built(w); w.approvalRequests.build = '2026-11-28T02:30:00.000Z'; }), '全ページの制作が'];
     cases['portal-design-preview'] = ['portalPreview', '/client-view/approvals', withP3(() => {}), '説明用の表示'];

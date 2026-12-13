@@ -11,7 +11,7 @@ import { importTsxSource } from './tsxBundle.mjs';
 /** 切り出し前（bc96362）の出力の sha256（先頭 16 桁） */
 const BASELINE = {
   'portal-p1': '883332af1e982dde',
-  'portal-p3-approved': '70c642c8b22b9819',
+  'portal-p3-approved': '4fb388b8cd2706ad',
   'portal-p3-requested': '48d7c902b3220cbf',
   'portal-p3-requested-comment': '0daac92e75f6160c',
   'portal-p3-draft': 'b8cee99308fe775b',
