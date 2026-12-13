@@ -1341,3 +1341,22 @@
 - 検証: typecheck 0。test:unit 1147/1174（失敗 27 件は変更前と同じ。live から useDemo を呼ばない検査も通過）。build・build:live 成功
 - 本番（2026-12-11。ユーザーの判断）: Hosting のみ（index-DKd3rni0.js → index-CuvcHNHb.js・build-meta internal/off/off・main 8e399f4）。配信に /seo・/dev/seo のルートと段階のボタンが入っていることを確認。戻すときは Hosting の版を 1 つ前へ
 - 未確認: live の画面をログインして開いての表示（エミュレータでも未確認）
+
+## ページごとの AI デザイン 3 案（デザインスタジオ・未リリース）— 2026-12-12
+
+- ユーザー指示「ページごとに 3 つのデザイン案を比べるで AI を使って 3 つのデザインを作って」（ライブ提案からではない）。設計は `docs/design/PLAN_STUDIO_AI_DESIGN.md` ほか（REQ・DATA・THREAT・IMPL_PLAN）
+- サイトマップの各ページに「デザインを作る」の印（社内の開発者・管理者が切り替え。初期値はページの種類で決まる）。デザインスタジオで管理者がページごとに Stitch で 3 案を作り、案件に保存する。開発者は閲覧だけ、お客様には出さない
+- 1 回 ¥1,000 の上限（予約して実費で精算）。Stitch はライブ提案と共有の月 300 単位の天井。案件・月の上限は設けない（12-11 ユーザー判断）
+- 保持は案件の削除まで。管理者のボタン（案件 ID の入力で確認）で、その案件の AI 案・印・本文をまとめて消せる。月の使用額の数値だけ残る
+- フラグ `STUDIO_AI_MODE`（off / internal）と許可リスト `STUDIO_AI_PROJECT_ALLOWLIST`。本番の値は off・空。デプロイの関門が法務の行 `AI-SCOPE: design-studio`・費用の値・Secret・削除の配線を確かめる
+- ライブ提案（/present）の動きは変えていない（費用の台帳に「帳簿」の引数を足しただけ。既定値は従来どおり）
+- 検証（feat/studio-ai-design 4189cde。エミュレーター demo-afro-cms）: test:unit 1300/1300・test:functions 1058/1058・test:rules 1492/1492（836dcf9 時点。以降の変更は studio の rules 23/23）・すべて skip 0。build 成功。画面はエミュレーターで印の切り替え・AI 案の表示・権限ごとの出し分けを確認
+- 未確認: 本物の Stitch・Claude での生成（本番で許可リストに入れた後に 1 回で確かめる）、1280px 未満・ダークモード・キーボード操作、一括削除のボタンの見た目
+
+## ページごとの AI デザイン 3 案を本番（internal）へ反映 — 2026-12-13
+
+- 本番（afro-cms-4a6ff）へ反映。main d027c5d → フラグ切替 a6f69e2。順序は Rules・Index → Functions（STUDIO_AI_MODE=off）→ Hosting → 新キュー studioAiTask の invoker 付与 → フラグ `STUDIO_AI_MODE=internal`・許可リスト `r3DKL56HfOq8HmvNBTTX`（アイグランの案件）で Functions 再デプロイ（deploy の関門を通過）
+- 検証: test:unit 1308/1308・test:functions 1070/1070（deploy の中でも同数）。Release Gate PASS（d027c5d）
+- 新しい Functions 7 本（getStudioAiStatus・startStudioAiRun・saveStudioAiTargets・resetStudioAiStyle・deleteStudioAiPage・purgeStudioAiProject・studioAiTask）。worker `studioaitask-00002-tuf`（Secret は ANTHROPIC_API_KEY v3・STITCH_API_KEY v1。値は書かない）。キュー studioAiTask は同時 3・再試行なし
+- 戻し: 前の Rules `6d571c57-ab11-456c-be10-0170b9a6edb5`・前の Hosting 版 `06acac76051648b7`（今回の版 `b478242af55ddf54`）。フラグは STUDIO_AI_MODE=off・許可リスト空で Functions を再デプロイ（データは残る）
+- 未確認: 本物の Stitch・Claude での 1 ページ生成（管理者のブラウザ操作が要る。未実施）

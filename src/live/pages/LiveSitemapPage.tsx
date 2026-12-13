@@ -26,6 +26,7 @@ import {
 import type { ProjectDoc } from '../model';
 import { registerSitemapEditorFlush, useLiveProjects, useLiveSitemap, useLiveSitemapActions, useLiveSitemapSaveStatus } from '../repositories';
 import { useLiveSession } from '../session';
+import { useStudioAiTargetToggle } from '../studioAiTargets';
 import { LoadError } from './shared';
 
 /**
@@ -191,6 +192,8 @@ function LiveSitemap({ doc }: { doc: ProjectDoc }) {
     }
   };
 
+  // デザインスタジオの AI 3 案の「デザインを作る」の印（A1: サイトマップの承認・版・hash の外。書き込みは saveStudioAiTargets だけ）
+  const pageAiToggle = useStudioAiTargetToggle({ projectId: pid, role: account.role, ...(account.affiliation ? { affiliation: account.affiliation } : {}), archived: !!doc.archived });
   const [note, setNote] = useState<NoteDialog | null>(null);
   const [noteText, setNoteText] = useState('');
   const [confirmRegen, setConfirmRegen] = useState(false);
@@ -320,6 +323,7 @@ function LiveSitemap({ doc }: { doc: ProjectDoc }) {
           saveDelayMs: 300,
           onSave,
           flushRef: editorFlush,
+          pageAiToggle,
           // 「AI提案」は AI で作った下書きだけ（OQ-S3）
           aiBadge: origin === 'ai' ? { tooltip: SITEMAP_AI_TEXT.badgeTooltip } : null,
           devCommentPanel: <SitemapDevCommentPanelView saved={shown.devComment} writable={editable} onSave={onSaveComment} />,

@@ -1,0 +1,202 @@
+import { Button, Dialog, DialogActions, DialogContent, TextField, Typography } from '@mui/material';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useToast } from '@/hooks/useToast';
+import { studioNodeHash } from '@/shared/ai/studioAiPage';
+import { presentMonthKey } from '@/shared/ai/presentContract';
+import { STUDIO_AI_VARIANT_IDS } from '@/shared/ai/studioAiVariants';
+import { validateStudioSavedVariant } from '@/shared/ai/studioAiSaved';
+import { StudioAiSectionView, type StudioAiVariantShown } from '@/features/studioAi/StudioAiSectionView';
+import {
+  studioAiCallError, studioAiCanPurge, studioAiPurgeConfirmOk, studioAiHtmlRenderable, studioAiPageRows, studioAiPageState, studioAiRunButtons, studioAiStitchLevel, startRunInput, studioAiTerminalKey, STUDIO_AI_TEXT as T,
+  type StudioAiAfterEdge, type StudioAiAfterNode, type StudioAiNowBasis, type StudioAiVariantDoc,
+} from '@/features/studioAi/studioAiUi';
+import { deleteStudioAiPage, purgeStudioAiProject, resetStudioAiStyle, startStudioAiRun, useNow, useStudioAiSection, useStudioAiStatus, useStudioAiTargets } from './studioAiApi';
+
+type Confirm = null | { kind: 'recreate' } | { kind: 'delete' } | { kind: 'reset' } | { kind: 'purge' };
+
+/**
+ * live のデザインスタジオの AI 区画（U6。管理者・担当の開発者の画面だけ。LiveDesignStudioPage の下に置く）。
+ * getStudioAiStatus が無効（フラグ off・許可リスト外・呼べない）なら何も出さない＝今のスタジオ（テンプレートの 3 案・メモ）は変わらない（AC-01・AC-40）。
+ * 生成・削除・案の型の作り直しは管理者だけ（担当の開発者は見るだけ）。書き込みはすべて callable。承認済みサイトマップのページだけを対象にする
+ */
+export function LiveStudioAiSection(props: {
+  projectId: string; role: string; archived: boolean;
+  sitemapApproved: boolean; sitemapRevision: number | null;
+  sitemapAfter: { nodes: readonly StudioAiAfterNode[]; edges: readonly StudioAiAfterEdge[] } | null;
+  reqRevision: number | null; answersSeq: number | null;
+}) {
+  const { projectId: pid, role, archived, sitemapApproved, sitemapRevision, sitemapAfter, reqRevision, answersSeq } = props;
+  const toast = useToast();
+  const wanted = role === 'admin' || role === 'developer';
+  // 使用量は、作成が終わったとき・月が変わったときに取り直す（AC-29。ポーリングしない）。作成の終わりは下の sec（ページの購読）から bump に入れる
+  const [bump, setBump] = useState<{ pid: string; key: string } | null>(null);
+  const refreshKey = `${presentMonthKey(Date.now())}|${bump && bump.pid === pid ? bump.key : ''}`;
+  const { status } = useStudioAiStatus(pid, wanted, refreshKey);
+  const on = wanted && status.enabled;
+  const targets = useStudioAiTargets(pid, on);
+  const [picked, setPicked] = useState<string | null>(null);
+  const sec = useStudioAiSection(pid, on, picked);
+  const terminalKey = useMemo(() => studioAiTerminalKey(sec.pages), [sec.pages]);
+  const baseline = useRef<{ pid: string; key: string } | null>(null);
+  useEffect(() => {
+    if (!on || sec.loading) return;
+    if (!baseline.current || baseline.current.pid !== pid) { baseline.current = { pid, key: terminalKey }; return; } // 最初の読み込みは取り直さない
+    if (baseline.current.key !== terminalKey) { baseline.current = { pid, key: terminalKey }; setBump({ pid, key: terminalKey }); }
+  }, [on, sec.loading, pid, terminalKey]);
+
+  const rows = useMemo(
+    () => studioAiPageRows(sitemapAfter, targets.data.overrides, sec.pages.map((p) => p.pageKey)),
+    [sitemapAfter, targets.data.overrides, sec.pages],
+  );
+  const selectedKey = picked && rows.some((r) => r.pageKey === picked) ? picked : rows[0]?.pageKey ?? null;
+  // 購読は選んだページの案。picked が無いまま先頭を出すときも、その先頭の案を購読する
+  useEffect(() => { if (picked === null && selectedKey) setPicked(selectedKey); }, [picked, selectedKey]);
+
+  // 前提の今の値: ページごとの nodeHash（承認版のサイトマップから。サーバーと同じ共有の関数）
+  const [hashes, setHashes] = useState<Record<string, string | null>>({});
+  const rowKeys = rows.map((r) => r.pageKey).join(',');
+  useEffect(() => {
+    let alive = true;
+    const keys = rowKeys ? rowKeys.split(',') : [];
+    void Promise.all(keys.map(async (k) => [k, sitemapAfter ? await studioNodeHash(sitemapAfter, k) : null] as const)).then((es) => {
+      if (alive) setHashes(Object.fromEntries(es));
+    });
+    return () => { alive = false; };
+  }, [rowKeys, sitemapAfter]);
+
+  const deadlines = useMemo(
+    () => [sec.lockUntil, ...sec.pages.flatMap((p) => STUDIO_AI_VARIANT_IDS.map((id) => p.variants[id]?.leaseUntil ?? null))],
+    [sec.lockUntil, sec.pages],
+  );
+  const nowMs = useNow(deadlines);
+  const styleVersion = sec.style?.version ?? null;
+  const stateOf = (key: string) => {
+    const basis: StudioAiNowBasis = { sitemapApproved, nodeHash: hashes[key] ?? null, reqRevision, answersSeq, styleVersion };
+    return studioAiPageState(sec.pages.find((p) => p.pageKey === key) ?? null, nowMs, sec.lockUntil, basis);
+  };
+
+  const page = sec.pages.find((p) => p.pageKey === selectedKey) ?? null;
+  const sel = rows.find((r) => r.pageKey === selectedKey) ?? null;
+
+  // 保存された案は、表示の前に必ず検査し直す（T-09 C-09a。保存時の検査を信用しない）。通らなければ出さない
+  const docs = useMemo(() => {
+    const out: { id: (typeof STUDIO_AI_VARIANT_IDS)[number]; doc: StudioAiVariantDoc | null }[] = [];
+    for (const id of STUDIO_AI_VARIANT_IDS) {
+      const cur = page?.variants[id]?.cur;
+      out.push({ id, doc: cur ? sec.variants[`${id}-${cur}`] ?? null : null });
+    }
+    return out;
+  }, [page, sec.variants]);
+  const [checked, setChecked] = useState<Record<string, boolean>>({});
+  useEffect(() => {
+    let alive = true;
+    void Promise.all(docs.map(async ({ id, doc }) => {
+      if (!doc) return [id, false] as const;
+      const r = await validateStudioSavedVariant(doc);
+      return [`${id}:${doc.htmlSha256}`, r.ok && studioAiHtmlRenderable(doc.html)] as const;
+    })).then((es) => { if (alive) setChecked(Object.fromEntries(es)); });
+    return () => { alive = false; };
+  }, [docs]);
+
+  const shown: StudioAiVariantShown[] = docs.map(({ id, doc }) => {
+    const meta = page?.variants[id];
+    const ok = doc ? checked[`${id}:${doc.htmlSha256}`] : undefined;
+    return {
+      id, last: meta?.last ?? null, errorCode: meta?.errorCode ?? null,
+      html: doc && ok === true ? doc.html : null,
+      invalid: !!doc && ok === false,
+      hasPrev: !!meta?.prev,
+      check: doc && ok === true ? { checkStatus: doc.checkStatus, checkCodes: doc.checkCodes, check: doc.check } : null,
+    };
+  });
+  const pendingCheck = docs.some(({ id, doc }) => doc && checked[`${id}:${doc.htmlSha256}`] === undefined);
+
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const run = async (fn: () => Promise<unknown>, done: string) => {
+    if (busyRef.current) return false;
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      await fn();
+      toast(done);
+      return true;
+    } catch (e) {
+      toast(studioAiCallError(e), 'error');
+      return false;
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  };
+  const [confirm, setConfirm] = useState<Confirm>(null);
+  const [typed, setTyped] = useState('');
+  const closeConfirm = () => { setConfirm(null); setTyped(''); };
+
+  if (!on || sec.error) return null;
+
+  const state = sel ? stateOf(sel.pageKey) : { status: 'none' as const, stale: false, expired: false };
+  const anyRunning = rows.some((r) => stateOf(r.pageKey).status === 'running') || sec.pages.some((p) => stateOf(p.pageKey).status === 'running');
+  const buttons = studioAiRunButtons({
+    role, archived, enabled: status.enabled, canGenerate: status.canGenerate, sitemapApproved,
+    targetOn: sel?.target === 'on', state, stitchFull: studioAiStitchLevel(status.stitch) === 'full', anyRunning: anyRunning && state.status !== 'running', busy, nodeExists: !!sel && sel.target !== 'orphan',
+  });
+
+  const start = async (scope: 'all' | 'failed') => {
+    if (!sel || sitemapRevision === null) return;
+    const input = startRunInput({ projectId: pid, pageKey: sel.pageKey, requestId: crypto.randomUUID(), scope, sitemapRevision, styleVersion });
+    const ok = await run(() => startStudioAiRun(input), 'AI が 3 案を作り始めました');
+    if (ok) setConfirm(null);
+  };
+  const onCreate = (scope: 'all' | 'failed') => {
+    if (scope === 'all' && buttons.kind === 'recreate') setConfirm({ kind: 'recreate' });
+    else void start(scope);
+  };
+
+  const dlg = confirm ? {
+    recreate: { title: T.confirmRecreateTitle, body: T.confirmRecreateBody, go: '作り直す', busyGo: '送っています…', danger: false, act: () => start('all') },
+    delete: { title: T.confirmDeleteTitle, body: T.confirmDeleteBody, go: '消す', busyGo: '消しています…', danger: true,
+      act: async () => { if (sel && await run(() => deleteStudioAiPage(pid, sel.pageKey), 'このページの AI 案を消しました')) setConfirm(null); } },
+    reset: { title: T.confirmResetTitle, body: T.confirmResetBody, go: '作り直す', busyGo: '送っています…', danger: true,
+      act: async () => { if (styleVersion !== null && await run(() => resetStudioAiStyle(pid, styleVersion), '案の型を作り直す設定にしました')) setConfirm(null); } },
+    purge: { title: T.confirmPurgeTitle, body: T.confirmPurgeBody, go: 'すべて削除する', busyGo: '消しています…', danger: true,
+      act: async () => { if (studioAiPurgeConfirmOk(typed, pid) && await run(() => purgeStudioAiProject(pid, typed.trim()), 'この案件の AI デザイン案をすべて削除しました')) closeConfirm(); } },
+  }[confirm.kind] : null;
+
+  return (
+    <>
+      <StudioAiSectionView
+        rows={rows} selectedKey={selectedKey} onSelect={setPicked} stateOf={stateOf}
+        variants={shown} variantsLoading={sec.loading || sec.variantsLoading || pendingCheck}
+        siteText={page?.basis.siteText ?? null}
+        buttons={buttons} busy={busy}
+        usage={role === 'admin' ? { monthJpy: status.monthJpy, stitch: status.stitch } : null}
+        canResetStyle={role === 'admin' && !archived && styleVersion !== null && status.canGenerate}
+        onCreate={onCreate}
+        onDelete={() => setConfirm({ kind: 'delete' })}
+        canPurge={studioAiCanPurge(role)}
+        onResetStyle={() => setConfirm({ kind: 'reset' })}
+        onPurge={() => { setTyped(''); setConfirm({ kind: 'purge' }); }}
+      />
+      {confirm && dlg && (
+        <Dialog open onClose={() => !busy && closeConfirm()} maxWidth="xs" fullWidth aria-labelledby="studio-ai-confirm-title">
+          <DialogContent sx={{ pt: 3 }}>
+            <Typography id="studio-ai-confirm-title" variant="h3" sx={{ mb: 1 }}>{dlg.title}</Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{dlg.body}</Typography>
+            <Typography variant="caption" sx={{ display: 'block' }}>{T.stitchRemains}</Typography>
+            {confirm.kind === 'purge' && (
+              <TextField
+                fullWidth size="small" sx={{ mt: 2 }} autoComplete="off" value={typed} onChange={(e) => setTyped(e.target.value)}
+                label={T.purgeInputLabel} helperText={T.purgeInputHelp(pid)} disabled={busy}
+              />
+            )}
+          </DialogContent>
+          <DialogActions sx={{ px: 3, pb: 3, gap: 1 }}>
+            <Button variant="outlined" disabled={busy} onClick={closeConfirm}>キャンセル</Button>
+            <Button variant="contained" color={dlg.danger ? 'error' : 'primary'} disabled={busy || (confirm.kind === 'purge' && !studioAiPurgeConfirmOk(typed, pid))} onClick={() => { void dlg.act(); }}>{busy ? dlg.busyGo : dlg.go}</Button>
+          </DialogActions>
+        </Dialog>
+      )}
+    </>
+  );
+}

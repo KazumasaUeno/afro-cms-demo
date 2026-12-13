@@ -152,6 +152,8 @@ export interface StitchInput {
    * 無い・null＝1.6.0 の指示文（STC_ANSWER_DIRECTIVES=false のときも使わない）
    */
   answers?: PresentAnswers | null;
+  /** スタジオ: 案件の型（style 文書）に固定した案3 の性格。あれば Mood の行はページの brief でなくこれで決める（AC-35）。無ければ brief から */
+  persona?: PresentPersona | null;
 }
 
 export interface StitchScreen {

@@ -1,0 +1,409 @@
+/**
+ * スタジオ AI の worker 本体（IMPL_PLAN U4・DATA §6。1 タスク＝1 段: brief か 1 案）。Secret は index.ts の studioAiTask だけ（M3）。
+ * - 実行権: TX で token と lease を取る。書き込みの TX は run の token・世代（runSeq）・管理者・archived を確かめる
+ * - AI を呼ぶ前に台帳（studioBook）で予約。外部へ送る文字は redactForAi の 1 か所を通る（T-07）
+ * - 保存は buildAfterHtml の出力だけ（リンクは #・unsafeAfterHtml と checkStudioAiHtml で再検査・≤300KB）。a/b スロット＋ cur/prev を 1 つの TX で
+ * - ログは ID・段・種別のコードだけ（T-12）
+ */
+import { createHash } from 'node:crypto';
+import type { Firestore } from 'firebase-admin/firestore';
+import { requirementsForDesign } from '../ai/designPayload';
+import { errorCodeOf, type AiLogger } from '../ai/log';
+import { sha256Hex } from '../ai/shared/answersHash';
+import { PRESENT_LEASE_MS, isPresentPersona, presentMonthKey, presentUsagePath, resolvePresentPersona, type PresentBrief } from '../ai/shared/presentContract';
+import { resolvePresentVariantPalettes } from '../ai/shared/presentPalette';
+import { STUDIO_AI_COLLECTIONS as C, STUDIO_CAPS, studioTaskKey, type StudioAiTaskPayload } from '../ai/shared/studioAiContract';
+import { STUDIO_AI_HTML_MAX_BYTES, checkStudioAiHtml } from '../ai/shared/studioAiSaved';
+import { STUDIO_AI_DIRECTIONS, STUDIO_AI_VARIANT_IDS, isStudioAiVariantId, type StudioAiVariantId } from '../ai/shared/studioAiVariants';
+import { buildAfterHtml, unsafeAfterHtml, type CompileCss } from '../present/afterHtml';
+import { chargeOpenInTx, closeClaudeReservation, createFirestoreLedger } from '../present/cost';
+import type { ClaudeAdapter, StitchGenerator } from '../present/ports';
+import { presentAfterBuildOptions, type PresentPricing } from '../present/task';
+import { LIVE, closeRun as closeRunTx, extendLockInTx, isLive, metaRef, num, obj, pageRef, type Doc } from './common';
+import { studioAiEnabled, type StudioAiFlags } from './flags';
+import type { StudioTaskQueue } from './handlers';
+import { STUDIO_DAY_JPY_ALERT, studioBook, studioDayKey, studioRunPath, studioUsagePath } from './ledger';
+import { fetchStudioPageText, neutralizeLinks, redactForAi, type StudioFetchOnce } from './page';
+
+/** present の Stitch の案 index への対応（minimal=明るい地・premium=暗い地・creative=ポップ。present の役割の配色と方向を合わせる） */
+export const STUDIO_STITCH_INDEX: Record<StudioAiVariantId, 0 | 1 | 2> = { minimal: 0, premium: 1, creative: 2 };
+
+export interface StudioRuntime { claude: ClaudeAdapter; stitch: StitchGenerator; pricing: PresentPricing; compileAfterCss?: CompileCss }
+export interface StudioWorkerDeps {
+  db: Firestore; now: () => number; newToken: () => string; log: AiLogger; flags: () => StudioAiFlags; tasks: StudioTaskQueue;
+  /** null = 設定の誤り・出口なし（段を unavailable で失敗にする） */
+  runtime: () => Promise<StudioRuntime | null>;
+  fetchPage: StudioFetchOnce;
+}
+
+const briefRef = (db: Firestore, pid: string, k: string) => db.doc(`projects/${pid}/${C.pages}/${k}/studioAiParts/brief`);
+const TERMINAL = new Set(['ready', 'failed']);
+/** 保存済みの brief を使い回してよい前提の項目（style は brief に影響しないので入れない） */
+// 使い回しの条件は start の受け入れ条件（handlers.ts）と同じ「ページ単位」の項目だけ。サイトマップ全体の版・ハッシュは入れない（別ページの編集で brief だけ作り直さない）
+const BRIEF_BASIS_KEYS = ['nodeHash', 'reqRevision', 'answersSeq'] as const;
+/** 案件の accent も brief の色も無いときの型の色（固定。ページごとに配色が変わらないための最後の砦） */
+export const STUDIO_FALLBACK_SEED = '#3B5BA9';
+/** 承認済みの要件定義書（approvals の proposal）→ 送る文字（designPayload の requirementsForDesign を再利用。個人名のマスクは redactForAi の側） */
+function requirementsText(proposal: unknown): string {
+  const r = requirementsForDesign(proposal);
+  if (!r) return '';
+  return r.version === 3 ? r.items.map((i) => `${i.label || i.id}: ${i.text}`).join('\n') : [`概要: ${r.summary}`, `目的: ${r.goal}`, `対象: ${r.target}`, `内容: ${r.contents}`].join('\n');
+}
+const callKeyOf = (taskKey: string, call: string) => `${taskKey}:${call}`.replace(/:/g, '_');
+const ledgerOf = (deps: StudioWorkerDeps, pid: string) => createFirestoreLedger(deps.db, { book: studioBook(pid), logger: deps.log });
+
+/** 管理者・案件・フラグの再判定（worker でも。T-01）。書き込みの TX は同じ読みをもう一度行う */
+async function stillAllowed(deps: StudioWorkerDeps, pid: string, by: string): Promise<'ok' | 'disabled' | 'not-admin' | 'archived'> {
+  if (!studioAiEnabled(deps.flags(), pid)) return 'disabled';
+  const [a, p] = await Promise.all([deps.db.doc(`accounts/${by}`).get(), deps.db.doc(`projects/${pid}`).get()]);
+  if (a.data()?.status !== 'active' || a.data()?.role !== 'admin') return 'not-admin';
+  if (!p.exists || p.data()?.archived === true) return 'archived';
+  return 'ok';
+}
+
+/** run の失敗終了: open の予約を最悪値で計上・lock 解放・ページを前の状態へ（共有の closeRun。run が既に終わっていれば何も書かない）。states を渡すとその状態のときだけ */
+export const closeRun = (deps: StudioWorkerDeps, pid: string, runId: string, errorCode: string, states?: readonly string[]): Promise<void> => closeRunTx(deps.db, pid, runId, errorCode, states ? { states } : {});
+
+export async function handleStudioTask(data: unknown, deps: StudioWorkerDeps): Promise<void> {
+  const p = data as Partial<StudioAiTaskPayload> | undefined;
+  if (!p || typeof p.pid !== 'string' || typeof p.runId !== 'string' || (p.stage !== 'brief' && p.stage !== 'variant') || !Number.isInteger(p.attempt)
+    || (p.stage === 'variant' && !isStudioAiVariantId(p.variant))) { deps.log.warn('studio.task.invalid', { event: 'studio.task', status: 'invalid' }); return; }
+  const payload = p as StudioAiTaskPayload;
+  const base = { event: 'studio.task', pid: payload.pid, runId: payload.runId, stage: payload.stage, variant: payload.variant };
+  const started = deps.now();
+  try {
+    if (payload.stage === 'brief') await runBrief(payload, deps); else await runVariant(payload, deps);
+    deps.log.info('studio.task.done', { ...base, durationMs: deps.now() - started });
+  } catch (e) {
+    deps.log.error('studio.task.error', { ...base, errorCode: errorCodeOf(e), durationMs: deps.now() - started });
+    // 閉じるのは brief 段のまま（queued・brief）の run だけ。もう variants へ進んだ run は、遅れて出た brief 段の例外で全体を failed にしない（各案が自分で終わる・取りこぼしは lease の片付けが拾う）
+    if (payload.stage === 'brief') await closeRun(deps, payload.pid, payload.runId, 'unavailable', ['queued', 'brief']).catch((err) => deps.log.error('studio.task.close-failed', { ...base, errorCode: errorCodeOf(err) }));
+  }
+}
+
+async function reserve(deps: StudioWorkerDeps, pid: string, runId: string, taskKey: string, call: string, worstJpy: number, units: number) {
+  const callKey = callKeyOf(taskKey, call);
+  const r = await ledgerOf(deps, pid).reserve({ runId, callKey, worstJpy, stitchUnits: units, nowMs: deps.now() });
+  return r.ok ? { ok: true as const, callKey } : { ok: false as const, code: r.code };
+}
+const isDrop = (code: string) => code === 'not-found' || code === 'deleting' || code === 'bad-state';
+
+/* ---------------- brief ---------------- */
+
+async function runBrief(p: StudioAiTaskPayload, deps: StudioWorkerDeps): Promise<void> {
+  const { db, log } = deps; const { pid, runId } = p;
+  const rRef = db.doc(studioRunPath(pid, runId)); const token = deps.newToken();
+  const run = await db.runTransaction(async (tx) => {
+    const [rs, lk] = await Promise.all([tx.get(rRef), tx.get(metaRef(db, pid, 'lock'))]);
+    const r = rs.data();
+    if (!r || r.state !== 'queued' || r.execToken) return null;
+    tx.update(rRef, { state: 'brief', execToken: token, leaseUntil: deps.now() + PRESENT_LEASE_MS.brief });
+    extendLockInTx(tx, db, pid, runId, String(r.pageKey), lk.data(), deps.now());
+    return r;
+  });
+  if (!run) { log.warn('studio.task.skip', { event: 'studio.task', status: 'not-claimed', pid, runId }); return; }
+  const verdict = await stillAllowed(deps, pid, String(run.by));
+  if (verdict !== 'ok') { log.warn('studio.task.denied', { event: 'studio.task', pid, runId, reason: verdict }); await closeRun(deps, pid, runId, verdict === 'archived' ? 'archived' : 'not-allowed'); return; }
+  const rt = await deps.runtime();
+  if (!rt) { log.error('studio.task.unavailable', { event: 'studio.task', pid, runId }); await closeRun(deps, pid, runId, 'unavailable'); return; }
+  const pageKey = String(run.pageKey); const basis = obj(run.basis);
+  const [pSnap, vSnap, aSnap, rqSnap, bSnap] = await Promise.all([
+    db.doc(`projects/${pid}`).get(), db.doc(`projects/${pid}/sitemapVersions/r${num(basis.sitemapRevision)}`).get(),
+    db.doc(`projects/${pid}/approvals/requirements-r${num(basis.reqRevision)}-approve`).get(), db.doc(`projects/${pid}/design/requirements`).get(),
+    briefRef(db, pid, pageKey).get(),
+  ]);
+  // 前提の確認（P2-1）: 開始時に数えたデザイン要件定義の版（answersSeq）と今の版（editSeq）が違えば、外へ送る前に閉じる（古い前提で生成しない）
+  if (num(rqSnap.data()?.editSeq) !== num(basis.answersSeq)) {
+    log.warn('studio.task.basis-changed', { event: 'studio.task', pid, runId, reason: 'answers-seq' });
+    await closeRun(deps, pid, runId, 'basis-changed'); return;
+  }
+  // 失敗した案だけの作り直し（scope=failed）は、保存済みの brief の前提が同じなら使い回す（同じ型・同じ前提。REQ §11.4）。サイトの取得も brief の呼び出しもしない
+  const stored = obj(bSnap.data()); const sb = obj(stored.basis);
+  const reuse = run.scope === 'failed' && !!stored.brief && BRIEF_BASIS_KEYS.every((k) => sb[k] === basis[k]);
+  // 失敗分だけの作り直しで、保存済みの brief が使えない（前提が違う・無い）なら、新しい brief を作らず（外へ送る前に）閉じる。残す成功案と入力が混ざらないように
+  if (run.scope === 'failed' && !reuse) {
+    log.warn('studio.task.basis-changed', { event: 'studio.task', pid, runId, reason: 'brief-not-reusable' });
+    await closeRun(deps, pid, runId, 'basis-changed'); return;
+  }
+  let brief: PresentBrief; let siteText: string; let siteStatus: string; let kidsOut: string[]; let siteTextAt: number | null;
+  if (reuse) {
+    brief = stored.brief as PresentBrief; siteText = typeof stored.siteText === 'string' ? stored.siteText : '';
+    siteStatus = typeof stored.siteStatus === 'string' ? stored.siteStatus : siteText ? 'read' : 'none';
+    kidsOut = Array.isArray(stored.kids) ? (stored.kids as unknown[]).filter((k): k is string => typeof k === 'string') : [];
+    siteTextAt = typeof stored.siteTextAt === 'number' ? stored.siteTextAt : null;
+    log.info('studio.brief.reused', { event: 'studio.brief', pid, runId });
+  } else {
+    type N = { id: string; data?: Doc }; type E = { source: string; target: string };
+    const after = obj(vSnap.data()?.after) as { nodes?: N[]; edges?: E[] }; const before = obj(vSnap.data()?.before) as { nodes?: N[] };
+    const node = after.nodes?.find((n) => n.id === pageKey);
+    const kids = (after.edges ?? []).filter((e) => e.source === pageKey).map((e) => after.nodes?.find((n) => n.id === e.target)?.data?.label).filter((l): l is string => typeof l === 'string');
+    // 今のページの本文: 現在（before）の図に同じ path があるときだけ・同一 origin・本文だけ（T-05）
+    const hasBefore = !!before.nodes?.some((n) => n.data?.path === node?.data?.path);
+    const page = hasBefore ? await fetchStudioPageText(pSnap.data()?.siteUrl, node?.data?.path, deps.fetchPage) : { status: 'none' as const, code: 'not-in-before', host: '' };
+    log.info('studio.site.fetch', { event: 'studio.site', pid, runId, status: page.status, code: page.status === 'read' ? null : page.code, host: page.host });
+    siteText = page.status === 'read' ? page.text : ''; siteStatus = page.status;
+    // 送る入力（REQ §7）: ヒアリング・承認済みの要件定義書・当該ページ（名前・種類・理由・パス。URL は付けない）・デザイン要件定義・今のページの本文。全部 redactForAi を通す
+    const reqText = Object.entries(obj(aSnap.data()?.answers)).map(([k, v]) => `${k}: ${String(v)}`).join('\n');
+    const designText = Object.entries(obj(rqSnap.data()?.answers)).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`).join('\n');
+    const nd = obj(node?.data);
+    const pageMeta = `名前: ${String(nd.label ?? '')}\n種類: ${String(nd.kind ?? '')}\n理由: ${String(nd.reason ?? '')}\nパス: ${String(nd.path ?? '')}`;
+    const outline = {
+      title: redactForAi(nd.label, 200), headings: kids.map((k) => redactForAi(k, 120)).slice(0, 20), nav: [] as string[],
+      body: redactForAi(`【要件】\n${redactForAi(reqText, 3_000)}\n【要件定義書】\n${redactForAi(requirementsText(aSnap.data()?.proposal), 4_000)}\n【このページ】\n${redactForAi(pageMeta, 800)}\n【デザインの要望】\n${redactForAi(designText, 2_500)}\n【今のページ】\n${siteText}`, 12_000),
+    };
+    const taskKey = studioTaskKey(p);
+    const res = await reserve(deps, pid, runId, taskKey, 'claude-brief', rt.pricing.claudeWorstJpy('brief'), 0);
+    if (!res.ok) { await closeRun(deps, pid, runId, res.code); return; }
+    const out = await rt.claude.brief({ outline, answers: {} }).catch(() => ({ ok: false as const, code: 'brief-failed' as const, sent: true, httpStatus: null, durationMs: 0 }));
+    await closeClaudeReservation(ledgerOf(deps, pid), { runId, callKey: res.callKey }, out, (m) => rt.pricing.claudeActualJpy(m));
+    log.info('studio.ai.claude', { event: 'studio.ai', call: 'brief', pid, runId, ok: out.ok, code: out.ok ? null : out.code });
+    if (!out.ok) { await closeRun(deps, pid, runId, 'brief-failed'); return; }
+    brief = out.value; kidsOut = kids.slice(0, 20).map((k) => redactForAi(k, 60)); siteTextAt = siteText ? deps.now() : null;
+  }
+  const now = deps.now();
+  const queued = await db.runTransaction(async (tx) => {
+    const [rs, ss, ps, ac, pj, lk] = await Promise.all([tx.get(rRef), tx.get(metaRef(db, pid, 'style')), tx.get(pageRef(db, pid, pageKey)), tx.get(db.doc(`accounts/${run.by}`)), tx.get(db.doc(`projects/${pid}`)), tx.get(metaRef(db, pid, 'lock'))]);
+    const cur = rs.data();
+    if (!cur || cur.state !== 'brief' || cur.execToken !== token || num(ps.data()?.runSeq) !== num(cur.gen)) return null;
+    if (ac.data()?.status !== 'active' || ac.data()?.role !== 'admin' || pj.data()?.archived === true) return null;
+    // 案の型: 無い・作り直し直後（variants:null）のときだけ作る。あれば最初のページの型をそのまま使う
+    const st = ss.data(); let style: Doc | undefined = st && st.variants ? st : undefined;
+    if (!style) {
+      // 型の色（seed）は必ず決めて固定する（P2-3）: brief の brandColor → 案件の accent → 固定の色。2 ページ目以降は、そのページの brief の brandColor でなくこの seed を使う（AC-35）
+      const hex = (v: unknown) => (typeof v === 'string' && /^#[0-9A-Fa-f]{6}$/.test(v) ? v.toUpperCase() : null);
+      const seed = hex(brief.brandColor) ?? hex(pj.data()?.accent) ?? STUDIO_FALLBACK_SEED;
+      const pal = resolvePresentVariantPalettes({ pick: seed, brandColor: seed, siteStyle: null, kind: 'renewal' });
+      style = {
+        schemaVersion: 1, version: st ? num(st.version) : 1, seed, persona: resolvePresentPersona(brief, null),
+        variants: Object.fromEntries(STUDIO_AI_VARIANT_IDS.map((v) => {
+          const d = STUDIO_AI_DIRECTIONS[v]; const q = pal?.palettes[STUDIO_STITCH_INDEX[v]];
+          return [v, { palette: q ? [q.background, q.text, q.primary, q.onPrimary, q.accent] : [], font: d.font, mood: d.mood, motion: d.motion }];
+        })),
+        source: { answersSeq: num(basis.answersSeq), siteStyle: 'none' }, createdAt: now, createdBy: cur.by,
+      };
+      tx.set(metaRef(db, pid, 'style'), style);
+    }
+    tx.set(briefRef(db, pid, pageKey), { runId, basis, brief, siteText: siteText || null, siteStatus, siteTextAt, kids: kidsOut, createdAt: now });
+    const v = Object.fromEntries((cur.variants as string[]).map((n) => [n, { ...obj(obj(cur.v)[n]), status: 'queued', leaseUntil: now + PRESENT_LEASE_MS.variant }]));
+    tx.update(rRef, { state: 'variants', execToken: null, leaseUntil: null, v, styleVersion: num(style.version), siteText: siteStatus });
+    extendLockInTx(tx, db, pid, runId, pageKey, lk.data(), now);
+    return cur.variants as StudioAiVariantId[];
+  });
+  if (!queued) { log.warn('studio.write.discarded', { event: 'studio.write', pid, runId, stage: 'brief', reason: 'guard' }); await closeRun(deps, pid, runId, 'not-allowed'); return; }
+  for (const variant of queued) {
+    const vp: StudioAiTaskPayload = { pid, runId, stage: 'variant', variant, attempt: 1 };
+    try { if ((await deps.tasks.enqueue(vp)) === 'exists') log.warn('studio.task.exists', { event: 'studio.task', pid, runId, key: await sha256Hex(studioTaskKey(vp)) }); } catch (e) {
+      log.error('studio.task.enqueue-failed', { event: 'studio.task', pid, runId, variant, errorCode: errorCodeOf(e) });
+      await commit(deps, vp, null, { ok: false, code: 'unavailable' });
+    }
+  }
+}
+
+/* ---------------- variant ---------------- */
+
+type Check = { status: 'ok' | 'failed'; codes: string[]; value: unknown };
+type Outcome = { ok: true; html: string; check: Check } | { ok: false; code: string };
+
+async function runVariant(p: StudioAiTaskPayload, deps: StudioWorkerDeps): Promise<void> {
+  const { db, log } = deps; const { pid, runId } = p; const variant = p.variant as StudioAiVariantId;
+  const rRef = db.doc(studioRunPath(pid, runId)); const token = deps.newToken();
+  const run = await db.runTransaction(async (tx) => {
+    const [rs, lk] = await Promise.all([tx.get(rRef), tx.get(metaRef(db, pid, 'lock'))]);
+    const r = rs.data(); const v = obj(obj(r?.v)[variant]);
+    if (!r || r.state !== 'variants' || v.status !== 'queued' || v.execToken || num(v.attempt) !== p.attempt) return null;
+    tx.update(rRef, { [`v.${variant}.status`]: 'generating', [`v.${variant}.execToken`]: token, [`v.${variant}.leaseUntil`]: deps.now() + PRESENT_LEASE_MS.variant });
+    extendLockInTx(tx, db, pid, runId, String(r.pageKey), lk.data(), deps.now());
+    return r;
+  });
+  if (!run) { log.warn('studio.task.skip', { event: 'studio.task', status: 'not-claimed', pid, runId, variant }); return; }
+  // 実行権を取った後の例外は、この案を unavailable で確定させる（通常の確定の経路。run が最後の案で終われる）。open の予約は最悪値で計上。確定できなければ lease の片付けが拾う
+  try {
+    await generateVariant(p, deps, run, token);
+  } catch (e) {
+    log.error('studio.variant.error', { event: 'studio.variant', pid, runId, variant, errorCode: errorCodeOf(e) });
+    await commit(deps, p, token, { ok: false, code: 'unavailable' }).catch((err) => log.error('studio.variant.commit-failed', { event: 'studio.variant', pid, runId, variant, errorCode: errorCodeOf(err) }));
+    await ledgerOf(deps, pid).chargeOpen(runId, { taskKey: studioTaskKey(p) }).catch((err) => log.error('studio.variant.charge-failed', { event: 'studio.variant', pid, runId, variant, errorCode: errorCodeOf(err) }));
+    throw e;
+  }
+}
+
+async function generateVariant(p: StudioAiTaskPayload, deps: StudioWorkerDeps, run: Doc, token: string): Promise<void> {
+  const { db, log } = deps; const { pid, runId } = p; const variant = p.variant as StudioAiVariantId;
+  const verdict = await stillAllowed(deps, pid, String(run.by));
+  if (verdict !== 'ok') { log.warn('studio.task.denied', { event: 'studio.task', pid, runId, variant, reason: verdict }); await commit(deps, p, token, { ok: false, code: verdict === 'archived' ? 'archived' : 'not-allowed' }); return; }
+  const rt = await deps.runtime();
+  const pageKey = String(run.pageKey);
+  const [bSnap, sSnap] = await Promise.all([briefRef(db, pid, pageKey).get(), metaRef(db, pid, 'style').get()]);
+  const brief = bSnap.data()?.brief as PresentBrief | undefined; const sv = obj(obj(sSnap.data()?.variants)[variant]);
+  if (!rt || !brief) { await commit(deps, p, token, { ok: false, code: 'unavailable' }); return; }
+  const taskKey = studioTaskKey(p); const ledger = ledgerOf(deps, pid);
+  const reserved: string[] = []; let dropped = false;
+  const dir = STUDIO_AI_DIRECTIONS[variant];
+  // 型の主の色: seed（型を作るときに必ず固定）。無い古い型は保存した配色の主の色。ページの brief の brandColor より優先する（AC-35。stitchVariantPalette の pick が先）
+  const hexOf = (v: unknown) => (typeof v === 'string' && /^#[0-9A-Fa-f]{6}$/.test(v) ? v : null);
+  const seed = hexOf(sSnap.data()?.seed) ?? (Array.isArray(sv.palette) ? hexOf(sv.palette[2]) : null);
+  let st;
+  try {
+    st = await rt.stitch.generate({
+      index: STUDIO_STITCH_INDEX[variant], brief, outlineText: String(bSnap.data()?.siteText ?? ''), currentSections: (bSnap.data()?.kids as string[] | undefined) ?? [],
+      siteStyle: { bg: null, text: null, primary: null, accent: null, fontKind: (sv.font as 'sans' | 'serif' | 'rounded') ?? dir.font },
+      ...(seed ? { design: { primaryColor: seed, styleNote: null } } : {}),
+      // 案3 の Mood の行は型に固定した性格で決める（AC-35。ページの brief の語で変えない）。無い古い型だけ brief から
+      ...(isPresentPersona(sSnap.data()?.persona) ? { persona: sSnap.data()?.persona } : {}),
+    }, {
+      reserveUnit: async (call) => {
+        const r = await reserve(deps, pid, runId, taskKey, `stitch-${call}`, rt.pricing.stitchJpyPerCall(), rt.pricing.stitchUnitsPerCall());
+        if (r.ok) { reserved.push(r.callKey); return { ok: true, reused: false }; }
+        if (isDrop(r.code)) dropped = true;
+        return { ok: false, code: r.code };
+      },
+    });
+  } catch { st = { ok: false as const, code: 'stitch-failed' as const, sent: reserved.length > 0, httpStatus: null, units: 0, durationMs: 0 }; }
+  // 外へ出たか: 成功か、送信後の失敗（sent）。reserved.length > 0 は予約した＝このループに入った時点で常に真なので使わない（旧: release が到達不能だった）。
+  // 予約したが送る前に失敗した（sent=false）ときは release（予約と Stitch 単位を戻す）。例外で st を作る経路は sent=予約あり（送ったかもしれない＝最悪値）
+  const wentOut = st.ok || st.sent;
+  for (const callKey of reserved) {
+    if (st.ok) await ledger.settle({ runId, callKey, actualJpy: rt.pricing.stitchJpyPerCall() });
+    else if (wentOut) await ledger.chargeWorst({ runId, callKey });
+    else await ledger.release({ runId, callKey });
+  }
+  log.info('studio.ai.stitch', { event: 'studio.ai', call: 'stitch', pid, runId, variant, ok: st.ok, code: st.ok ? null : st.code, units: st.units });
+  if (!st.ok) { if (!dropped) await commit(deps, p, token, { ok: false, code: st.code }); return; }
+  if (st.screen.html === null) { await commit(deps, p, token, { ok: false, code: 'stitch-failed' }); return; }
+  let built: string | null = null;
+  try { built = (await buildAfterHtml(st.screen.html, st.screen.tailwindConfig ?? null, null, presentAfterBuildOptions(STUDIO_STITCH_INDEX[variant], brief, true, rt.compileAfterCss, null))).html; } catch { built = null; }
+  if (built === null) { await commit(deps, p, token, { ok: false, code: 'build-failed' }); return; }
+  const html = neutralizeLinks(built);
+  const codes = checkStudioAiHtml(html);
+  if (unsafeAfterHtml(html) || codes.length) { log.warn('studio.html.rejected', { event: 'studio.html', pid, runId, variant, codes }); await commit(deps, p, token, { ok: false, code: 'unsafe-html' }); return; }
+  if (Buffer.byteLength(html, 'utf8') > STUDIO_AI_HTML_MAX_BYTES) { await commit(deps, p, token, { ok: false, code: 'too-large' }); return; }
+  // Claude チェック（失敗しても案は出す。指摘は画面に出す）
+  let check: Check = { status: 'failed', codes: [], value: null };
+  const cr = await reserve(deps, pid, runId, taskKey, 'claude-check', rt.pricing.claudeWorstJpy('check'), 0);
+  if (cr.ok) {
+    const known = [String(bSnap.data()?.siteText ?? ''), brief.summary, ...brief.mustKeep, ...brief.sections].join('\n');
+    const c = await rt.claude.check({ brief, visibleText: st.screen.visibleText.slice(0, 4_000), knownText: known }).catch(() => ({ ok: false as const, code: 'check-failed' as const, sent: true, httpStatus: null, durationMs: 0 }));
+    await closeClaudeReservation(ledger, { runId, callKey: cr.callKey }, c, (m) => rt.pricing.claudeActualJpy(m));
+    if (c.ok) check = { status: 'ok', codes: [...(c.value.reflects === 'partial' ? ['partial'] : []), ...(c.value.unknownFacts.length ? ['unknown-facts'] : [])], value: c.value };
+  } else if (isDrop(cr.code)) return;
+  await commit(deps, p, token, { ok: true, html, check });
+}
+
+/** 1 案の確定（TX）。token・runSeq の世代・管理者・archived が合うときだけ書く。最後の案なら run・ページを仕上げて lock を解放 */
+async function commit(deps: StudioWorkerDeps, p: StudioAiTaskPayload, token: string | null, o: Outcome): Promise<boolean> {
+  const { db, log } = deps; const { pid, runId } = p; const variant = p.variant as StudioAiVariantId;
+  const rRef = db.doc(studioRunPath(pid, runId)); const now = deps.now(); const flagsOk = studioAiEnabled(deps.flags(), pid);
+  const done = await db.runTransaction(async (tx) => {
+    const run = (await tx.get(rRef)).data();
+    if (!run) return { ok: false as const, why: 'no-run' };
+    const pk = String(run.pageKey);
+    const [ps, ac, pj, lk] = await Promise.all([tx.get(pageRef(db, pid, pk)), tx.get(db.doc(`accounts/${run.by}`)), tx.get(db.doc(`projects/${pid}`)), tx.get(metaRef(db, pid, 'lock'))]);
+    const page = ps.data(); const mine = obj(obj(run.v)[variant]);
+    if (run.state !== 'variants' || (mine.execToken ?? null) !== token || num(mine.attempt) !== p.attempt) return { ok: false as const, why: 'token' };
+    if (!page || num(page.runSeq) !== num(run.gen) || page.lastRunId !== runId) return { ok: false as const, why: 'stale-runSeq' };
+    const allowed = flagsOk && ac.data()?.status === 'active' && ac.data()?.role === 'admin' && pj.exists && pj.data()?.archived !== true;
+    const out: Outcome = o.ok && !allowed ? { ok: false, code: pj.data()?.archived === true ? 'archived' : 'not-allowed' } : o;
+    const pv = obj(obj(page.variants)[variant]);
+    let pageVariant: Doc = { ...pv, last: 'failed', errorCode: out.ok ? null : out.code, leaseUntil: null };
+    if (out.ok) {
+      const slot = pv.cur === 'a' ? 'b' : 'a';
+      tx.set(db.doc(`projects/${pid}/${C.pages}/${pk}/studioAiVariants/${variant}-${slot}`), {
+        variant, slot, gen: num(run.gen), runId, html: out.html, bytes: Buffer.byteLength(out.html, 'utf8'), htmlSha256: createHash('sha256').update(out.html).digest('hex'),
+        checkStatus: out.check.status, checkCodes: out.check.codes, check: out.check.value, basis: run.basis, styleVersion: run.styleVersion ?? null, createdAt: now, createdBy: run.by,
+      });
+      pageVariant = { cur: slot, prev: pv.cur ?? null, curGen: num(run.gen), prevGen: pv.curGen ?? null, last: 'ready', errorCode: null, checkStatus: out.check.status, leaseUntil: null };
+    }
+    const vNow = { ...obj(run.v), [variant]: { ...mine, status: out.ok ? 'ready' : 'failed', errorCode: out.ok ? null : out.code, execToken: null, leaseUntil: null } } as Record<string, Doc>;
+    const states = (run.variants as string[]).map((n) => String(vNow[n]?.status));
+    const finished = states.every((s) => TERMINAL.has(s)); const readyN = states.filter((s) => s === 'ready').length;
+    const runState = !finished ? 'variants' : readyN === states.length ? 'ready' : readyN > 0 ? 'partial' : 'failed';
+    tx.update(rRef, { [`v.${variant}`]: vNow[variant], ...(finished ? { state: runState, execToken: null, leaseUntil: null, errorCode: readyN > 0 ? null : (Object.values(vNow).map((x) => x.errorCode).find(Boolean) ?? 'failed') } : {}) });
+    const pagePatch: Doc = { [`variants.${variant}`]: pageVariant, updatedAt: now };
+    if (finished) {
+      Object.assign(pagePatch, { status: runState === 'failed' ? (run.prevPageStatus ?? 'failed') : runState, lastRunJpy: num(run.spentJpy) });
+      if (readyN > 0 && run.scope === 'all') pagePatch.basis = { ...obj(run.basis), styleVersion: run.styleVersion ?? null, siteText: run.siteText ?? 'none' };
+      if (lk.data()?.activeRunId === runId) tx.set(metaRef(db, pid, 'lock'), { activeRunId: null, activePageKey: null, lockUntil: null });
+    }
+    tx.update(pageRef(db, pid, pk), pagePatch);
+    return { ok: true as const };
+  });
+  if (!done.ok) log.warn('studio.write.discarded', { event: 'studio.write', pid, runId, variant, reason: done.why });
+  return done.ok;
+}
+
+/* ---------------- lease 切れの片付け（日次ジョブから）・観測 ---------------- */
+
+/** lease を過ぎた段を failed（lease-expired）にして open の予約を最悪値で計上・全部終われば仕上げて lock を解放。変えたら true */
+/** deleting のまま残った run（削除の途中で止まった）: 猶予（deletingAt か createdAt から lockMs）を過ぎたら、open の予約を最悪値で計上してから run 文書を消す（予約は残す。DATA §6.3・§11）。消したら true */
+export async function sweepDeletingRun(db: Firestore, pid: string, runId: string, now: number, log: AiLogger): Promise<boolean> {
+  const rRef = db.doc(studioRunPath(pid, runId));
+  const run = (await rRef.get()).data();
+  if (!run || run.state !== 'deleting' || (num(run.deletingAt) || num(run.createdAt)) + STUDIO_CAPS.lockMs >= now) return false;
+  await createFirestoreLedger(db, { book: studioBook(pid), logger: log }).chargeOpen(runId);
+  await rRef.delete();
+  log.warn('studio.delete.swept', { event: 'studio.delete', pid, runId });
+  return true;
+}
+
+export async function expireStudioRun(db: Firestore, pid: string, runId: string, now: number, log: AiLogger): Promise<boolean> {
+  const rRef = db.doc(studioRunPath(pid, runId));
+  // open の予約の計上は run・lock・ページの更新と同じ TX で行う（別の段にすると、途中で失敗したとき run だけ終わって予約が open のまま残る。P1-3）。読みは全部先・書きは後
+  const keys = await db.runTransaction(async (tx) => {
+    const run = (await tx.get(rRef)).data();
+    if (!run || !isLive(run.state)) return [] as string[];
+    const [lk, ps] = await Promise.all([tx.get(metaRef(db, pid, 'lock')), tx.get(pageRef(db, pid, String(run.pageKey)))]);
+    // ページに触るのは、ページの lastRunId がこの run のときだけ（新しい run のページを書き換えない）
+    const mine = ps.exists && ps.data()?.lastRunId === runId;
+    const release = () => { if (lk.data()?.activeRunId === runId) tx.set(metaRef(db, pid, 'lock'), { activeRunId: null, activePageKey: null, lockUntil: null }); };
+    const stageDead = run.state === 'queued' ? num(run.createdAt) + STUDIO_CAPS.lockMs < now : run.state === 'brief' && num(run.leaseUntil) > 0 && num(run.leaseUntil) < now;
+    if (stageDead) {
+      await chargeOpenInTx(tx, db, runId, {}, studioBook(pid));
+      tx.update(rRef, { state: 'failed', errorCode: 'lease-expired', execToken: null, leaseUntil: null });
+      release();
+      if (mine) tx.update(ps.ref, { status: run.prevPageStatus ?? 'failed' });
+      return [''];
+    }
+    if (run.state !== 'variants') return [];
+    const out: string[] = []; const vNow = { ...obj(run.v) } as Record<string, Doc>; const pageWrites: Doc = {};
+    for (const n of run.variants as string[]) {
+      const v = vNow[n] ?? {};
+      if (['queued', 'generating'].includes(String(v.status)) && num(v.leaseUntil) > 0 && num(v.leaseUntil) < now) {
+        vNow[n] = { ...v, status: 'failed', errorCode: 'lease-expired', execToken: null, leaseUntil: null };
+        out.push(studioTaskKey({ pid, runId, stage: 'variant', variant: n as StudioAiTaskPayload['variant'], attempt: num(v.attempt) }));
+        pageWrites[`variants.${n}.last`] = 'failed'; pageWrites[`variants.${n}.errorCode`] = 'lease-expired';
+      }
+    }
+    if (out.length === 0) return out;
+    await chargeOpenInTx(tx, db, runId, { taskKeys: out }, studioBook(pid));
+    if (mine) tx.update(ps.ref, pageWrites);
+    const states = (run.variants as string[]).map((n) => String(vNow[n]?.status));
+    const finished = states.every((s) => TERMINAL.has(s)); const readyN = states.filter((s) => s === 'ready').length;
+    const state = !finished ? 'variants' : readyN === states.length ? 'ready' : readyN > 0 ? 'partial' : 'failed';
+    tx.update(rRef, { v: vNow, ...(finished ? { state, errorCode: readyN > 0 ? null : 'lease-expired' } : {}) });
+    if (finished) { release(); if (mine) tx.update(ps.ref, { status: state === 'failed' ? (run.prevPageStatus ?? 'failed') : state }); }
+    return out;
+  });
+  if (keys.length === 0) return false;
+  log.warn('studio.lease.expired', { event: 'studio.lease', pid, runId, stages: keys.length });
+  return true;
+}
+
+/** 日次の片付け（purgeAiDraftOutputs の 1 段。DATA §6.3-2）＋ 月の Stitch の観測・前日の円の合計（U7）。失敗はログに残し、ジョブは続ける */
+export async function sweepStudioAiRuns(db: Firestore, now: number, log: AiLogger): Promise<{ swept: number }> {
+  let swept = 0;
+  try {
+    const snap = await db.collectionGroup(C.runs).where('state', 'in', [...LIVE, 'deleting']).limit(50).get();
+    for (const d of snap.docs) { const pid = d.ref.parent.parent?.id; if (!pid) continue; const hit = d.data().state === 'deleting' ? await sweepDeletingRun(db, pid, d.id, now, log) : await expireStudioRun(db, pid, d.id, now, log); if (hit) swept += 1; }
+    log.info('studio.sweep', { event: 'studio.sweep', scanned: snap.size, swept });
+  } catch (e) { log.error('studio.sweep.error', { event: 'studio.sweep', errorCode: errorCodeOf(e) }); }
+  try {
+    const month = presentMonthKey(now);
+    const [pu, su] = await Promise.all([db.doc(presentUsagePath(month)).get(), db.doc(studioUsagePath(month)).get()]);
+    const total = num(pu.data()?.stitchUnits); const studio = num(su.data()?.stitchUnits);
+    const f = { event: 'ai.stitch.monthly', monthKey: month, total, studio, present: Math.max(0, total - studio), ceiling: STUDIO_CAPS.stitchMonthUnits };
+    if (total >= STUDIO_CAPS.stitchMonthUnits * 0.8) log.warn('ai.stitch.monthly', f); else log.info('ai.stitch.monthly', f);
+    const yesterday = studioDayKey(now - 86_400_000); const jpy = num(obj(su.data()?.jpyByDay)[yesterday]);
+    if (jpy > STUDIO_DAY_JPY_ALERT) log.error('studio.cost.daily-exceeded', { event: 'studio.cost.daily-exceeded', dayKey: yesterday, jpy, threshold: STUDIO_DAY_JPY_ALERT });
+  } catch (e) { log.error('studio.metrics.error', { event: 'studio.metrics', errorCode: errorCodeOf(e) }); }
+  return { swept };
+}
