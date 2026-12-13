@@ -387,6 +387,27 @@ test('TEST-07b 会社名は AI へ送らず、AI が「入力に無い」と指�
   }
 });
 
+async function checkWith(unknownFacts, project) {
+  await world({ checkResult: { ok: true, value: { reflects: 'ok', concerns: [], unknownFacts }, usage: { inputTokens: 1, outputTokens: 1 }, costMicroUsd: 1000, durationMs: 1 } });
+  if (project && Object.keys(project).length) await db.doc('projects/p1').update(project);
+  await w.start(); await w.drain();
+  return (await vdocs()).map((d) => d.data());
+}
+test('TEST-07c 長く一般語でない siteName は外す。短い・一般語の siteName は外さない。法人格なしの形も外す', async () => {
+  let r = await checkWith(['サンライズ珈琲店の紹介', '産休制度あり'], { clientName: 'あ', siteName: 'サンライズ珈琲店' });
+  assert.ok(r.length === 3 && r.every((d) => JSON.stringify(d.check.unknownFacts) === JSON.stringify(['産休制度あり'])));
+  r = await checkWith(['採用サイトの更新', '求人あり'], { clientName: 'あい', siteName: '採用サイト' });
+  assert.ok(r.every((d) => d.check.unknownFacts.length === 2), '短い clientName・一般語の siteName は外さない');
+  r = await checkWith(['アイグランの強み'], { clientName: '株式会社アイグラン', siteName: '求人' });
+  assert.ok(r.every((d) => d.check.unknownFacts.length === 0), '法人格を除いた形でも外す');
+});
+test('TEST-07d 全部外れたら指摘なし（codes 空）／名前が空なら何も外さない（案件文書そのものが無い場合は stillAllowed が archived で先に止める）', async () => {
+  let r = await checkWith(['株式会社テストの紹介'], {});
+  assert.ok(r.length === 3 && r.every((d) => d.check.unknownFacts.length === 0 && d.checkCodes.length === 0 && d.checkStatus === 'ok'));
+  r = await checkWith(['株式会社テストの紹介'], { clientName: '', siteName: '' });
+  assert.ok(r.every((d) => d.check.unknownFacts.length === 1 && d.checkCodes.includes('unknown-facts')));
+});
+
 // ---------- TEST-08 敵対的 HTML ----------
 const HOSTILE = [
   ['script・on*・javascript:', '<!DOCTYPE html><html><head><title>t</title><script>alert(1)</script></head><body onload="x()"><header><a href="javascript:alert(1)" onclick="steal()">CANARYHTML</a></header><main><h1 onmouseover="x()">見出し</h1><img src="x" onerror="x()"><svg onload="x()"><text>x</text></svg></main></body></html>'],

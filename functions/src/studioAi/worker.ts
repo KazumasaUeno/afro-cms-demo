@@ -227,6 +227,19 @@ async function runVariant(p: StudioAiTaskPayload, deps: StudioWorkerDeps): Promi
   }
 }
 
+const normName = (x: string): string => x.normalize('NFKC').toLowerCase().trim();
+const GENERIC_SITE_NAMES = ['採用サイト', '採用情報', '求人サイト', '求人情報', '公式サイト', 'ホームページ', 'コーポレートサイト', 'サイト', '求人', '採用', 'トップページ'];
+const CORP_SUFFIX = /^(株式会社|有限会社|合同会社|合資会社|一般社団法人|一般財団法人|社会福祉法人|医療法人|特定非営利活動法人)|(株式会社|有限会社|合同会社|\(株\)|\(有\))$/g;
+/** 「入力に無い」指摘から外す既知の名前（会社名は AI へ送らないため）。過剰に外さない: clientName は 3 字以上、siteName は 4 字以上かつ一般語でないときだけ。法人格を除いた形は残りが 3 字以上のときだけ */
+export function knownNameTerms(clientName: unknown, siteName: unknown): string[] {
+  const out = new Set<string>();
+  const c = typeof clientName === 'string' ? normName(clientName) : '';
+  if (c.length >= 3) { out.add(c); const bare = c.replace(CORP_SUFFIX, '').trim(); if (bare !== c && bare.length >= 3) out.add(bare); }
+  const sn = typeof siteName === 'string' ? normName(siteName) : '';
+  if (sn.length >= 4 && !GENERIC_SITE_NAMES.some((g) => sn === normName(g))) out.add(sn);
+  return [...out];
+}
+
 async function generateVariant(p: StudioAiTaskPayload, deps: StudioWorkerDeps, run: Doc, token: string): Promise<void> {
   const { db, log } = deps; const { pid, runId } = p; const variant = p.variant as StudioAiVariantId;
   const verdict = await stillAllowed(deps, pid, String(run.by));
@@ -287,8 +300,9 @@ async function generateVariant(p: StudioAiTaskPayload, deps: StudioWorkerDeps, r
     if (c.ok) {
       // 会社名・サイト名は AI へ送らない（THREAT S-16 / C-07b）。代わりに、AI が「入力に無い」と指摘した項目のうち会社名を含むものだけをここで外す（既知の語。誤指摘）
       const pj = obj((await db.doc(`projects/${pid}`).get().catch(() => null))?.data());
-      const names = [pj.clientName, pj.siteName].map((x) => (typeof x === 'string' ? x.trim() : '')).filter((x) => x.length >= 2);
-      const facts = c.value.unknownFacts.filter((f) => !names.some((n) => f.includes(n)));
+      const names = knownNameTerms(pj.clientName, pj.siteName);
+      const facts = c.value.unknownFacts.filter((f) => { const t = normName(f); return !names.some((n) => t.includes(n)); });
+      if (facts.length !== c.value.unknownFacts.length) log.info('studio.check.known-name', { event: 'studio.check', pid, runId, variant, dropped: c.value.unknownFacts.length - facts.length });
       const value = { ...c.value, unknownFacts: facts };
       check = { status: 'ok', codes: [...(value.reflects === 'partial' ? ['partial'] : []), ...(facts.length ? ['unknown-facts'] : [])], value };
     }

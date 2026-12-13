@@ -179,7 +179,7 @@ export function StudioAiSectionView(p: StudioAiSectionProps) {
                             ))}
                             {n.toggle && (
                               <Box component="details" data-testid={`studio-ai-check-items-${v.id}`} sx={{ mt: 0.5 }}>
-                                <Typography component="summary" variant="caption" sx={{ cursor: 'pointer', color: tokens.color.warningInk, fontWeight: 700 }}>{n.toggle}</Typography>
+                                <Box component="summary" sx={{ cursor: 'pointer', color: tokens.color.primary, fontWeight: 600, fontSize: 12, minHeight: 28, display: 'flex', alignItems: 'center', '&:focus-visible': { boxShadow: tokens.shadow.focus } }}>{n.toggle}</Box>
                                 {n.items.map((t) => (
                                   <Typography key={t} variant="caption" sx={{ display: 'block', color: tokens.color.warningInk, mt: 0.25 }}>{t}</Typography>
                                 ))}
