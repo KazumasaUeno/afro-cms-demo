@@ -50,10 +50,11 @@ export const sitemapAfter = () => ({
 export async function seed({ sitemap = true } = {}) {
   const acct = (uid, role, o = {}) => db.doc(`accounts/${uid}`).set({
     schemaVersion: 1, status: o.status ?? 'active', email: `${uid}@x.example`, role, name: `名前${uid}`, ...(o.projectId ? { projectId: o.projectId } : {}),
+    ...(o.affiliation ? { affiliation: o.affiliation } : {}),
   });
   await Promise.all([
-    acct('adm', 'admin'), acct('devA', 'developer'), acct('devB', 'developer'), acct('cli', 'client', { projectId: 'p1' }),
-    acct('cli2', 'client', { projectId: 'p2' }), acct('ptn', 'partner'), acct('off', 'developer', { status: 'disabled' }),
+    acct('adm', 'admin'), acct('devA', 'developer', { affiliation: 'internal' }), acct('devB', 'developer', { affiliation: 'internal' }), acct('cli', 'client', { projectId: 'p1' }),
+    acct('cli2', 'client', { projectId: 'p2' }), acct('ptn', 'partner'), acct('off', 'developer', { status: 'disabled', affiliation: 'internal' }),
   ]);
   const smv = { schemaVersion: 1, revision: 1, before: { nodes: [], edges: [] }, after: sitemapAfter() };
   const smHash = sitemapHashOf(smv);
@@ -94,3 +95,54 @@ export const EDITOR_DENY = [
   ['email_verified=false', 'devA', { verified: false }, 'permission-denied'],
 ];
 export const EDITOR_ALLOW = [['admin（担当外）', 'adm'], ['担当の開発者', 'devA']];
+
+// ---------------- スタジオ AI 版（IMPL_PLAN_STUDIO_AI_ONLY U4・U5。末尾に追加だけ。既存の export は変えない） ----------------
+// 注: seed() の devA・devB・off に affiliation: 'internal' を足した（assertInHouseDesignEditor は所属が internal の開発者だけを通す＝所属なしは fail-closed。
+//     build・quality・save は assertDesignEditor のままで所属を見ないので、この追加で挙動は変わらない）
+const { studioNodeHash } = freq('./lib/ai/shared/studioAiPage.js');
+const { PRESENT_AFTER_CSP } = freq('./lib/ai/shared/presentContract.js');
+const { studioDesignWorkHash } = freq('./lib/ai/shared/studioDesignVersion.js');
+const { createHash } = await import('node:crypto');
+
+export const STUDIO_VARIANTS = ['minimal', 'creative', 'premium'];
+export const STUDIO_PAGE_KEYS = ['a-home', 'a-shop', 'a-contact'];
+/** 検査に通る保存形の HTML（CSP の meta あり・script なし・外部 URL なし） */
+export const studioHtml = (tag, extra = '') =>
+  `<!DOCTYPE html><html><head><meta http-equiv="Content-Security-Policy" content="${PRESENT_AFTER_CSP}"><meta charset="utf-8"><style>body{color:#111}</style></head><body><h1>${tag}</h1>${extra}</body></html>`;
+export const sha256hex = (s) => createHash('sha256').update(s, 'utf8').digest('hex');
+
+/** 協力会社の担当の開発者 devP（affiliation partner・p1 の担当）を足す */
+export async function seedPartnerDev() {
+  await db.doc('accounts/devP').set({ schemaVersion: 1, status: 'active', email: 'devP@x.example', role: 'developer', name: '名前devP', affiliation: 'partner', partnerCompany: 'X社' });
+  await db.doc('projects/p1').update({ memberUids: ['devA', 'off', 'devP'] });
+}
+
+/**
+ * seed() の後に呼ぶ: p1 のスタジオの作業状態（3 ページ×3 案がすべて ready・新しい・Claude チェック ok）と、デザイン要件定義の回答（editSeq）を置く。
+ * o.html: {`${pageKey}:${variant}`: html の上書き}・o.checkCodes: {pageKey: [codes]}・o.page: {pageKey: ページ文書の上書き}。slot は常に 'a'・curGen 1
+ */
+export async function seedStudio(o = {}) {
+  const editSeq = o.editSeq ?? 1;
+  const styleVersion = o.styleVersion ?? null;
+  await db.doc('projects/p1/design/requirements').set({ schemaVersion: 1, answers: fullAnswers(), editSeq });
+  if (styleVersion !== null) await db.doc('projects/p1/studioAi/style').set({ version: styleVersion });
+  const after = sitemapAfter();
+  for (const pk of STUDIO_PAGE_KEYS) {
+    const nodeHash = await studioNodeHash(after, pk);
+    const basis = { sitemapRevision: 1, nodeHash, reqRevision: 2, answersSeq: editSeq, styleVersion };
+    const variants = {};
+    for (const v of STUDIO_VARIANTS) {
+      variants[v] = { cur: 'a', prev: null, curGen: 1, prevGen: null, last: 'ready', errorCode: null, checkStatus: 'ok', leaseUntil: null };
+      const html = o.html?.[`${pk}:${v}`] ?? studioHtml(`${pk}-${v}`);
+      await db.doc(`projects/p1/studioAiPages/${pk}/studioAiVariants/${v}-a`).set({
+        variant: v, slot: 'a', gen: 1, runId: 'run1', html, bytes: Buffer.byteLength(html, 'utf8'), htmlSha256: sha256hex(html),
+        checkStatus: 'ok', checkCodes: o.checkCodes?.[pk] ?? [], check: null, basis, styleVersion, createdAt: T, createdBy: 'adm',
+      });
+    }
+    await db.doc(`projects/p1/studioAiPages/${pk}`).set({
+      schemaVersion: 1, pageKey: pk, status: 'ready', runSeq: 1, lastRunId: 'run1', basis: { ...basis, siteText: 'none' }, variants, lastRunJpy: 0, ...(o.page?.[pk] ?? {}),
+    });
+  }
+}
+/** 画面が送る expectWorkHash（対象ページの cur が全部 ['a', 1] のとき） */
+export const studioWorkHash = (keys = STUDIO_PAGE_KEYS) => studioDesignWorkHash(keys.map((pageKey) => ({ pageKey, cur: Object.fromEntries(STUDIO_VARIANTS.map((v) => [v, ['a', 1]])) })));

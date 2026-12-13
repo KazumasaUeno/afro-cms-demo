@@ -12,7 +12,7 @@ import { HttpsError } from 'firebase-functions/https';
 import { resolveCaller, type AuthLike } from '../ai/authz';
 import { errorCodeOf } from '../ai/log';
 import {
-  accountRef, assertDesignEditor, conflict, designMemoEventRef, failureFields, invalid, isObj, memoRef, projectIdOf, projectRef,
+  accountRef, assertInHouseDesignEditor, conflict, designMemoEventRef, failureFields, invalid, isObj, memoRef, projectIdOf, projectRef,
   seqOf, strictInput, tokenEmail, type DesignDeps,
 } from './common';
 
@@ -60,7 +60,7 @@ export async function handleSaveDesignMemo(req: { auth?: AuthLike | null; data: 
       const [pSnap, mSnap, accSnap] = await Promise.all([
         tx.get(projectRef(db, projectId)), tx.get(memoRef(db, projectId)), tx.get(accountRef(db, caller.uid)),
       ]);
-      const { p, actor } = assertDesignEditor(caller, email, pSnap, accSnap);
+      const { p, actor } = assertInHouseDesignEditor(caller, email, pSnap, accSnap); // 協力会社は不可（SO-D4・NC-SO-6。コメントの「協力会社は不可」を実装に合わせた）
       const cur = mSnap.exists ? (mSnap.data() ?? {}) : {};
       const curSeq = mSnap.exists && typeof cur.editSeq === 'number' ? cur.editSeq : 0;
       if (curSeq !== baseEditSeq) throw conflict();
