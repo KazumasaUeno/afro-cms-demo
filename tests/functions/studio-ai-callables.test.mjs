@@ -386,3 +386,52 @@ test('P1-3 purge: 終わった run（failed・ready）に残った open の予�
   const u = await get(`studioUsage/${MONTH()}`);
   assert.equal(u.spentJpy, 165, '生きていた run の 100 ＋ 終わった run の 40・25'); assert.equal(u.reservedJpy, 0);
 });
+
+// ---------- U6 生成側の排他（SO-SEC-20・25 / SO-TEST-08 の生成側・SO-TEST-10） ----------
+const setDesign = (status, extra = {}) => db.doc('projects/p1').update({ design: { status, revision: 1, contentHash: 'h', ...extra } });
+test('SO-TEST-08 生成側: デザインが requested / approved の間は start・deletePage・resetStyle が design-locked（画面を通さない呼び出し・外部 0 回・何も書かない）', async () => {
+  const reset = () => h.handleResetStyle({ auth: auth('adm'), data: { projectId: 'p1', expectVersion: 1 } }, deps());
+  const del = () => h.handleDeletePage({ auth: auth('adm'), data: { projectId: 'p1', pageKey: 'a-shop' } }, deps());
+  // 先に（draft のうちに）ページと型と run を作っておく
+  const o = await start('adm', { requestId: rid(60) }); await closeRun(db, 'p1', o.runId, 'unavailable');
+  await db.doc('projects/p1/studioAiPages/a-shop/studioAiVariants/minimal-a').set({ html: '<p>x</p>' });
+  await db.doc('projects/p1/studioAi/style').set({ version: 1 });
+  enq.length = 0;
+  for (const status of ['requested', 'approved']) {
+    await setDesign(status);
+    await assert.rejects(start('adm', { requestId: rid(61) }), rej('failed-precondition', 'design-locked'), `start ${status}`);
+    await assert.rejects(start('adm', { requestId: rid(61), scope: 'failed' }), rej('failed-precondition', 'design-locked'), `retry ${status}`);
+    await assert.rejects(del(), rej('failed-precondition', 'design-locked'), `delete ${status}`);
+    await assert.rejects(reset(), rej('failed-precondition', 'design-locked'), `reset ${status}`);
+  }
+  assert.equal((await db.doc('projects/p1/studioAiPages/a-shop/studioAiVariants/minimal-a').get()).exists, true, 'ページは消えない');
+  assert.equal((await get('projects/p1/studioAi/style')).version, 1, '型は進まない');
+  assert.equal((await runs()).length, 1, '新しい run なし'); assert.equal(enq.length, 0, 'tasks 0'); assert.equal(external, 0, 'fetch 0');
+  // 下書きに戻る（draft・要約なし）と通る（両方向）
+  await setDesign('draft');
+  assert.equal((await start('adm', { requestId: rid(62), expect: { sitemapRevision: 1, styleVersion: 1 } })).reused, false);
+});
+test('SO-TEST-08 生成側: 要約が壊れている（status が不明値）→ 閉じる側に倒す。requested 中に run が生きている不可能な組は design.invariant（ERROR）を出して拒否', async () => {
+  await setDesign('weird');
+  await assert.rejects(start('adm'), rej('failed-precondition', 'design-locked'));
+  await setDesign('requested');
+  await db.doc('projects/p1/studioAi/lock').set({ activeRunId: 'r-live', activePageKey: 'a-shop', lockUntil: clock + 60_000 });
+  log.logs.length = 0;
+  await assert.rejects(start('adm', { requestId: rid(63) }), rej('failed-precondition', 'design-locked'));
+  assert.equal(log.logs.filter((l) => l[0] === 'error' && l[1] === 'design.invariant').length, 1);
+  noExternal();
+});
+test('SO-TEST-10 天井: status は staff（admin・社内の担当）だけに Stitch の残りを返す。天井到達で ERROR が 1 行（未到達・協力会社は出ない）', async () => {
+  const st = (uid) => h.handleGetStatus({ auth: auth(uid), data: { projectId: 'p1' } }, deps());
+  await db.doc(`presentUsage/${MONTH()}`).set({ stitchUnits: 250 });
+  log.logs.length = 0;
+  assert.equal((await st('adm')).stitch.remaining, 50); assert.equal((await st('inH')).stitch.remaining, 50);
+  assert.equal((await st('devA')).stitch, null, '協力会社には出さない');
+  assert.equal(log.logs.filter((l) => l[0] === 'error').length, 0, '未到達は ERROR なし');
+  await db.doc(`presentUsage/${MONTH()}`).set({ stitchUnits: 300 });
+  log.logs.length = 0;
+  assert.equal((await st('adm')).stitch.remaining, 0);
+  assert.equal(log.logs.filter((l) => l[0] === 'error' && l[1] === 'studio.stitch.ceiling').length, 1);
+  await st('devA');
+  assert.equal(log.logs.filter((l) => l[0] === 'error').length, 1, '協力会社の読みでは増えない');
+});

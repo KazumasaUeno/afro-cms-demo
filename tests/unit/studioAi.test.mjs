@@ -203,3 +203,48 @@ test('C-09c: FRAME_SANDBOX は before・after とも "" ／ frameAttrs の sandb
   assert.match(PRESENT_AFTER_CSP, /^default-src 'none';/);
   assert.ok(!/script-src/.test(PRESENT_AFTER_CSP));
 });
+
+// ---------- U1 検査の穴（SO-SEC-06 / SO-TEST-02） ----------
+test('SO-TEST-02: 追加の拒否 fixture（form・入力・submit・SVG の動き・外部参照の use・値の URL 形・data:image/svg+xml・target）', async () => {
+  const add = (frag) => GOOD.replace('<h1 class="a">', `${frag}<h1 class="a">`);
+  const rejected = {
+    form: [add('<form action="https://evil.example/p"><p>x</p></form>'), 'form'],
+    'form（action なし）': [add('<form></form>'), 'form'],
+    input: [add('<input name="email">'), 'form'],
+    textarea: [add('<textarea></textarea>'), 'form'],
+    select: [add('<select><option>a</option></select>'), 'form'],
+    'button submit': [add('<button type="submit">送信</button>'), 'form'],
+    'button SUBMIT 大文字': [add('<button type="SUBMIT">送信</button>'), 'form'],
+    'svg animate href': [add('<svg><a href="#"><animate attributeName="href" values="https://evil.example"/><text>x</text></a></svg>'), 'svg-active'],
+    'svg animate の値が外部': [add('<svg><a href="#"><animate attributeName="href" values="https://evil.example"/></a></svg>'), 'external-url'],
+    'svg set': [add('<svg><a href="#"><set attributeName="href" to="javascript:alert(1)"/></a></svg>'), 'svg-active'],
+    'svg set の to が javascript:': [add('<svg><a href="#"><set attributeName="href" to="javascript:alert(1)"/></a></svg>'), 'js-url'],
+    animateMotion: [add('<svg><animateMotion path="M0,0"/></svg>'), 'svg-active'],
+    animateTransform: [add('<svg><animateTransform attributeName="transform"/></svg>'), 'svg-active'],
+    foreignObject: [add('<svg><foreignObject><p>x</p></foreignObject></svg>'), 'svg-active'],
+    'use の外部': [add('<svg><use href="https://evil.example/s.svg#a"/></svg>'), 'svg-use'],
+    'use の相対ファイル': [add('<svg><use xlink:href="sprite.svg#a"/></svg>'), 'svg-use'],
+    'from が // 形': [add('<svg><a href="#"><animate from="//evil.example/x" to="#"/></a></svg>'), 'external-url'],
+    'img の data:image/svg+xml': [add('<img src="data:image/svg+xml,%3Csvg%20onload=alert(1)%3E">'), 'svg-data'],
+    'img の data:image/svg+xml（base64）': [add('<img src="data:image/svg+xml;base64,PHN2Zy8+">'), 'svg-data'],
+    'css の data:image/svg+xml': [GOOD.replace('url(data:image/png;base64,AAAA)', 'url("data:image/svg+xml,<svg/>")'), 'svg-data'],
+    'a の target': [add('<a href="#" target="_blank">x</a>'), 'target'],
+    'a の target（大文字）': [add('<a href="#" TARGET=_top>x</a>'), 'target'],
+    'meta refresh': [GOOD.replace('<head>', '<head><meta http-equiv="refresh" content="0;url=#">'), 'bad-tag'],
+  };
+  for (const [name, [html, code]] of Object.entries(rejected)) {
+    const r = await validateStudioSavedVariant(await docOf(html));
+    assert.equal(r.ok, false, name);
+    assert.ok(r.codes.includes(code), `${name}: ${r.codes}`);
+  }
+});
+
+test('SO-TEST-02: 正常な静的 HTML は通る（逆方向）: 静的 SVG・# の use・値が URL でない animate 以外・button（type なし/button）・data:image/png', () => {
+  const ok = [
+    GOOD,
+    GOOD.replace('<h1 class="a">', '<svg viewBox="0 0 10 10"><defs><symbol id="s"><path d="M0 0h10v10z"/></symbol></defs><use href="#s"/><circle cx="5" cy="5" r="2" fill="#c00"/><g transform="scale(2)"><path d="M0,0 L1,1"/></g></svg><h1 class="a">'),
+    GOOD.replace('<h1 class="a">', '<button type="button">詳細</button><button>メニュー</button><h1 class="a">'),
+    GOOD.replace('<h1 class="a">', '<a href="#top">戻る</a><p>お問い合わせは、フォームから。target と input という語を含む本文</p><h1 class="a">'),
+  ];
+  ok.forEach((html, i) => assert.deepEqual(checkStudioAiHtml(html), [], `ok[${i}]`));
+});

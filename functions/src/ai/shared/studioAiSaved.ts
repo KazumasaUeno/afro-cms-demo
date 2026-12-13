@@ -14,11 +14,18 @@ export const STUDIO_AI_HTML_MAX_BYTES = 300 * 1024;
 
 export type StudioSavedCode =
   | 'shape' | 'variant' | 'slot' | 'html-type' | 'too-large' | 'bytes-mismatch' | 'hash-mismatch'
-  | 'script' | 'event-handler' | 'unreadable-lt' | 'bad-tag' | 'external-url' | 'js-url' | 'no-csp';
+  | 'script' | 'event-handler' | 'unreadable-lt' | 'bad-tag' | 'external-url' | 'js-url' | 'no-csp'
+  | 'form' | 'svg-active' | 'svg-use' | 'svg-data' | 'target';
 
 const TAG_RE = /<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g;
 const ATTR_RE = /([^\s"'<>/=]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'=<>`]+))?/g;
 const BAD_TAGS = new Set(['script', 'iframe', 'frame', 'frameset', 'object', 'embed', 'applet', 'base', 'link']);
+/** 入力・送信の部品（SO-SEC-06）。form 自体を使わなくても submit できる button・入力欄も拒否する */
+const FORM_TAGS = new Set(['form', 'input', 'textarea', 'select']);
+/** 動く SVG（href の書き換え・外の文書の埋め込み）。タグ名は小文字で比べる */
+const SVG_ACTIVE_TAGS = new Set(['animate', 'set', 'animatemotion', 'animatetransform', 'foreignobject']);
+/** SMIL の値の属性。URL 形（http・//・javascript:・data:）を拒否する */
+const SMIL_VALUE_ATTRS = new Set(['values', 'to', 'from', 'by']);
 const URL_ATTRS = new Set(['src', 'srcset', 'href', 'action', 'formaction', 'poster', 'data', 'xlink:href', 'background', 'ping']);
 
 function unq(v: string | undefined): string {
@@ -48,10 +55,16 @@ export function checkStudioAiHtml(html: string): StudioSavedCode[] {
     const name = m[2].toLowerCase();
     if (name === 'script') out.add('script');
     else if (BAD_TAGS.has(name)) out.add('bad-tag');
+    if (FORM_TAGS.has(name)) out.add('form');
+    if (SVG_ACTIVE_TAGS.has(name)) out.add('svg-active');
     for (const a of m[3].matchAll(ATTR_RE)) {
       const an = a[1].toLowerCase();
       const av = unq(a[2]);
       if (an.startsWith('on')) out.add('event-handler');
+      if (an === 'target') out.add('target');
+      if (name === 'button' && an === 'type' && av.toLowerCase() === 'submit') out.add('form');
+      if (SMIL_VALUE_ATTRS.has(an) && /(^|[\s;,(])(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(av) && !/^(?:#|data:image\/(?!svg))/i.test(av.trim())) out.add(/^\s*(?:javascript|vbscript):/i.test(av) ? 'js-url' : 'external-url');
+      if (name === 'use' && (an === 'href' || an === 'xlink:href') && !av.trim().startsWith('#')) out.add('svg-use');
       if (an === 'style' && /url\s*\(\s*(?!['"]?\s*data:image\/)/i.test(av)) out.add('external-url');
       if (an === 'style' && /@import|expression\s*\(/i.test(av)) out.add('external-url');
       if (URL_ATTRS.has(an)) {
@@ -70,6 +83,8 @@ export function checkStudioAiHtml(html: string): StudioSavedCode[] {
     if (/@import/i.test(m[1]) || /url\s*\(\s*(?!['"]?\s*data:image\/|['"]?\s*data:font\/|['"]?\s*#)/i.test(m[1])) out.add('external-url');
   }
   if (/<script\b/i.test(text)) out.add('script');
+  // SVG を data: で埋め込むと、その中の script・外部参照が親の検査をすり抜ける（属性・CSS のどちらでも）
+  if (/data:image\/svg/i.test(text.replace(/[\u0000-\u0020\u007F]+/g, ''))) out.add('svg-data');
   if (!text.includes(PRESENT_AFTER_CSP)) out.add('no-csp');
   return [...out];
 }
