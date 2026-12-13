@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import {
   STUDIO_AI_FRAME_CSP, STUDIO_AI_FRAME_SANDBOX, STUDIO_AI_STATUS_LABEL, STUDIO_AI_TEXT,
   parseStudioAiLock, parseStudioAiPage, parseStudioAiStyle, parseStudioAiTargets, parseStudioAiVariant, studioAiCheckNote, studioAiTerminalKey, STUDIO_AI_CHECK_CODE_LABEL, STUDIO_AI_CHECK_TEXT,
-  saveTargetsInput, startRunInput, studioAiCallError, studioAiErrorText, studioAiFrameAttrs, studioAiHtmlRenderable, studioAiNodeOrder,
+  saveTargetsInput, startRunInput, studioAiCallError, studioSubmitErrorText, studioAiErrorText, studioAiFrameAttrs, studioAiHtmlRenderable, studioAiNodeOrder,
   studioAiPageRows, studioAiPageState, studioAiRunButtons, studioAiRunExpired, studioAiStale, studioAiTargetAccess, studioAiTargetChange,
 } from '../../src/features/studioAi/studioAiUi.ts';
 import { PRESENT_AFTER_CSP } from '../../src/shared/ai/presentContract.ts';
@@ -396,4 +396,12 @@ test('useStudioAiStatus: refreshKey（月＋作成の終わり）で取り直す
   const sec = readFileSync(new URL('../../src/live/LiveStudioAiSection.tsx', import.meta.url), 'utf8');
   assert.match(sec, /presentMonthKey\(Date\.now\(\)\)/);
   assert.match(sec, /useStudioAiStatus\(pid, wanted, refreshKey\)/);
+});
+
+test('U7/U8: 失敗コード ai-names-unavailable は専用の文言（汎用に落とさない・コードは出さない）。design-locked の理由も文言がある', () => {
+  const t = studioAiErrorText('ai-names-unavailable');
+  assert.notEqual(t, studioAiErrorText('anything-else'));
+  assert.match(t, /登録|名前|確認/);
+  assert.doesNotMatch(t, /ai-names-unavailable/);
+  assert.match(studioSubmitErrorText({ code: 'functions/failed-precondition', details: { reason: 'design-locked' } }), /制作が始まっている/);
 });

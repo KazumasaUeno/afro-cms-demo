@@ -100,6 +100,7 @@ STUDIO-AI-PURGE: 案件ごと消す場合の最初の段として、管理者が
 | 月 1 回のバックアップ（D8） | 管理者の PC のファイルに残る。世代の期限まで残る |
 | Google 側の記録 | Google の規約に従う。こちらからは消せない [INFERENCE] |
 | 他の人の承認記録の写しに入った回答（D6 の内容） | 承認時の回答の写しが D7 に入る（`BACKEND_FIREBASE.md:271`）。回答だけ消しても写しは残る |
+| デザインの版（`designVersions`。目録・`aiHtml`・親の無い孤児を含む。IMPL_PLAN_STUDIO_AI_ONLY P-6・P-7） | **版を消す経路は無い＝無期限に保持**（今の実装 [FACT]）。`purgeStudioAiProject` は版を消さない（消すのは `studioAi` 等の区画だけ。`STUDIO_AI_COLLECTIONS_EXPECTED` に `designVersions` は無い）。版の保持期間・退会時の扱いは **LEGAL REVIEW REQUIRED**（G-LEGAL の判断待ち）。判断が出るまで削除経路は作らない |
 
 ---
 

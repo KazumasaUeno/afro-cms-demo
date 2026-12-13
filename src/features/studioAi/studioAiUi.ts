@@ -263,6 +263,7 @@ const ERROR_TEXT: Record<string, string> = {
   'lease-expired': '時間内に終わりませんでした', 'cap-run': '1 回あたりの費用の上限に達しました', 'cap-stitch-month': '今月の AI デザインの上限に達しました',
   'too-large': '案が大きすぎて保存できませんでした', archived: '案件が保管されたため中止しました', unavailable: '作成を始められませんでした',
   'unsafe-html': '安全の確認を通らなかったため出していません',
+  'ai-names-unavailable': 'お客様や会社の登録名を確認できなかったため、AI へ送らず中止しました（費用はかかっていません）。しばらくしてからやり直してください',
 };
 export function studioAiErrorText(code: string | null): string {
   return (code && ERROR_TEXT[code]) || '作れませんでした。もう一度お試しください';

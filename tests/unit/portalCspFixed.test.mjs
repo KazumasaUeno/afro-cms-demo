@@ -8,20 +8,23 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { importTsxSource } from './tsxBundle.mjs';
+import { FRAME_ORIGIN_EMULATOR, FRAME_ORIGIN_PROD } from '../../src/shared/ai/siteAvatar.ts';
 import { PRESENT_AFTER_CSP } from '../../src/shared/ai/presentContract.ts';
 import { frameAttrs, FRAME_CSP, FRAME_SANDBOX } from '../../src/features/present/live/presentLiveModel.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
-test('SO-SEC-07: vite.config.ts の親 CSP は frame-src \'none\'・form-action \'self\'（ほかの指示も固定）', () => {
+test('SO-SEC-07: vite.config.ts の親 CSP は frame-src が AI アバターの枠の 1 オリジンだけ（site-avatar 統合）・form-action \'self\'（ほかの指示も固定）', () => {
   const cfg = read('vite.config.ts');
-  assert.ok(cfg.includes(`"frame-src 'none'"`), "frame-src 'none' が無い");
+  // 統合の注記: 12-13 本番反映済みの site-avatar（IMPL_PLAN_SITE_AVATAR LA-6）が frame-src を枠サイト 1 オリジンに変えた。'none' の固定は「1 オリジンだけ」へ置き換える（*・'self'・http の他オリジン・データ URL を許さない）
+  assert.ok(cfg.includes('`frame-src ${emulator ? FRAME_ORIGIN_EMULATOR : FRAME_ORIGIN_PROD}`'), 'frame-src が枠サイトの定数だけでない');
   assert.ok(cfg.includes(`"form-action 'self'"`), "form-action 'self' が無い");
-  // 緩める書き方が増えていない（frame-src・form-action・frame-ancestors は 1 回ずつ）
-  assert.equal((cfg.match(/frame-src/g) ?? []).length, 1);
+  assert.equal((cfg.match(/frame-src/g) ?? []).length, 1, 'frame-src は 1 回だけ');
   assert.equal((cfg.match(/form-action/g) ?? []).length, 1);
-  assert.ok(!/frame-src[^"]*(https?:|\*|'self')/.test(cfg), 'frame-src が外を許している');
+  assert.ok(!/frame-src[^`"]*(\*|'self'|data:|blob:)/.test(cfg.replace(/\/\/.*$/gm, '')), 'frame-src が緩んでいる');
+  assert.match(FRAME_ORIGIN_PROD, /^https:\/\/[a-z0-9-]+\.web\.app$/);
+  assert.equal(FRAME_ORIGIN_EMULATOR, 'http://127.0.0.1:5182');
   assert.ok(cfg.includes(`"object-src 'none'"`) && cfg.includes(`"base-uri 'self'"`));
 });
 
