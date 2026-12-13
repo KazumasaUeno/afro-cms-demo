@@ -1364,3 +1364,12 @@
 ## スタジオ AI の検査メモの文言・折りたたみを改善 — 2026-12-13
 
 - 検査メモの文言と折りたたみを直し、会社名の誤検知（誤った警告）を出さないようにした。main 630d224 を本番へ反映（functions 1073/1073・hosting 版 `19349be507538c69`。前の版 `b478242af55ddf54`。フラグは internal のまま）
+
+## ライブ提案の After に AI アバター（AgentBase）を表示 — 2026-12-13
+
+- ライブ提案の After（AI が作ったサイト）に、管理者が紐づけた AgentBase のアバター（求人の質問に答える）を表示する。アバターは別オリジンの枠サイト `afro-cms-4a6ff-frame.web.app`（sandbox・専用 CSP・frame-ancestors は CMS の 2 オリジンだけ）の中で動き、CMS の画面・Cookie には届かない。紐づけは run ごと（`setPresentAvatar`、管理者・自分の run のみ）。PDF・Before・紐づけなしの After は今までどおり
+- 設計: `docs/design/REQ_SITE_AVATAR.md`・`IMPL_PLAN_SITE_AVATAR.md`（受け入れたリスク LOW-1/2 は §7）
+- 検証: test:unit 1328/1328・test:functions 1079/1079（deploy の中）・test:rules 1511/1512（失敗 1 件は main 側の studio-guard の期待値。e4d9f23 で修正、8/8）・test:storage 5/5・deploy テスト 144/144。E2E（Playwright、スタブの widget）Chromium 11/11・WebKit 10/10。レビュー: code-reviewer Approve・security PASS w/ cond（MED-1 対応済み）・Codex DEEP（P2 1 件 → 修正 → PASS）
+- 本番反映（12-13）: Hosting サイト `afro-cms-4a6ff-frame` を作成 → functions → hosting:frame → hosting:app（枝 feat/site-avatar 9da5ba5。main cfb27ee を含む）
+- 戻し: hosting:app を前の版へ戻す（frame-src が無くなり、5 秒で今までの表示へ戻る）。functions と枠サイトは残っても害がない
+- 未確認: 本物の widget（マイク・SRI・不透明オリジンでの動作。OQ-04）と AC-AV-01・18（Chrome・Safari・iPad）。デモの run は 48 時間で消えるので前日以降に作って紐づける

@@ -229,6 +229,11 @@ export default function LivePresentPage() {
     const runId = s.runId;
     void act(() => port.remove({ runId })).then((r) => { if (r) dispatch({ type: 'deleted' }); });
   };
+  /** AI アバターの紐づけ（作った管理者だけ。失敗は例外のままダイアログが種別の文言にする。busy は共有しない＝ダイアログ内で押下中を持つ） */
+  const saveAvatar = useCallback(async (publicId: string | null) => {
+    if (!port || !s.runId) return;
+    await port.setPresentAvatar({ runId: s.runId, publicId });
+  }, [port, s.runId]);
   // PDF を押した時点でまだ読み込み中のスクリーンショットを待つため、最新の値を ref で読む（C-2）
   const latest = useRef({ variants, shots });
   latest.current = { variants, shots };
@@ -332,7 +337,7 @@ export default function LivePresentPage() {
               run={run} beforeHtml={beforeHtml} pageUrl={pageUrl}
               variants={variants} shots={shotUrls} chosen={s.chosen} ready={summary.ready} onChoose={choose}
               canRetry={generatable} onRetryVariants={() => retry('variants')}
-              onSlides={back}
+              onSlides={back} avatar={port ? { canCall: callable, onSave: saveAvatar } : undefined}
               pdf={{ busy: pdfBusy || s.busy, done: s.pdfDone, error: pdfError, errorMessage: PRESENT_PDF_ERROR_MESSAGE, canCall: callable, onPdf: pdf, onDelete: remove }}
             />
           </>

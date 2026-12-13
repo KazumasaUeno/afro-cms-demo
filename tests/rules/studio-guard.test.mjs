@@ -84,5 +84,8 @@ test('checkAiLegalClearance から呼ばれる（既存の関門は変わらな�
   assert.deepEqual(sourceStudioCollections(real), STUDIO_AI_COLLECTIONS_EXPECTED);
   assert.match(readFileSync(new URL('../../docs/design/DATA_RETENTION_DRAFT.md', import.meta.url), 'utf8'), /^STUDIO-AI-PURGE:/m);
   assert.match(readFileSync(new URL('../../docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md', import.meta.url), 'utf8'), /^AI-SCOPE: design-studio$/m);
-  assert.match(readFileSync(new URL('../../functions/.env.afro-cms-4a6ff', import.meta.url), 'utf8'), /^STUDIO_AI_MODE=off$/m);
+  // 本番の値は段階 1 では off か internal（internal は許可リスト必須）。on は段階 1 で出さない（12-13 a6f69e2 で internal へ）
+  const prodEnv = readFileSync(new URL('../../functions/.env.afro-cms-4a6ff', import.meta.url), 'utf8');
+  assert.match(prodEnv, /^STUDIO_AI_MODE=(off|internal)$/m);
+  if (/^STUDIO_AI_MODE=internal$/m.test(prodEnv)) assert.match(prodEnv, /^STUDIO_AI_PROJECT_ALLOWLIST=\S+$/m);
 });

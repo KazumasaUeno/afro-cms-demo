@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react';
 import { createHash } from 'node:crypto';
 import { fileURLToPath, URL } from 'node:url';
 import { functionsOrigin } from './src/live/functionsRegion';
+import { FRAME_ORIGIN_EMULATOR, FRAME_ORIGIN_PROD } from './src/shared/ai/siteAvatar';
 
 /**
  * データモード（BACKEND_PLAN C1・C2）は **vite の --mode だけ**で決める（.env.local の値では切り替わらない＝demo の回帰 ⑦）。
@@ -44,7 +45,8 @@ function liveHtml(emulator: boolean, build: boolean, projectId: string): Plugin 
           "img-src 'self' data: blob:",
           "font-src 'self' data:",
           `connect-src ${connect.join(' ')}`,
-          "frame-src 'none'",
+          // AI アバターの枠（IMPL_PLAN_SITE_AVATAR LA-6）。足すのは枠サイトの 1 オリジンだけ。script-src・connect-src は変えない（AC-AV-19）
+          `frame-src ${emulator ? FRAME_ORIGIN_EMULATOR : FRAME_ORIGIN_PROD}`,
           "object-src 'none'",
           "base-uri 'self'",
           "form-action 'self'",

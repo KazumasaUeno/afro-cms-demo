@@ -25,6 +25,7 @@ import {
 } from '@/shared/ai/presentContract';
 import { presentAnswerHex, resolvePresentVariantPalettes, type PresentVariantPalette } from '@/shared/ai/presentPalette';
 import { redactText } from '@/shared/ai/redact';
+import { checkAvatarInput } from '@/shared/ai/siteAvatar';
 import type { PresentLivePort, PresentRunView } from './presentPort';
 
 export interface MockOptions {
@@ -275,6 +276,14 @@ export function createMockPresentPort(opt: MockOptions = {}): PresentLivePort {
       variants.delete(runId);
       emitRun(runId);
       return { deleted: true };
+    },
+    async setPresentAvatar({ runId, publicId }) {
+      own(runId);
+      const chk = checkAvatarInput(publicId);
+      if (!chk.ok) fail('bad-request');
+      const avatar = chk.ok && chk.publicId ? { publicId: chk.publicId, by: 'mock', at: Date.now() } : null;
+      patch(runId, { avatar });
+      return { avatar };
     },
     watchRun(runId, next) {
       const set = runSubs.get(runId) ?? new Set();

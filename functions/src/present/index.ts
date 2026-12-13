@@ -20,6 +20,7 @@ import { sha256Hex } from '../ai/shared/answersHash';
 import { presentTaskKey, type PresentTaskPayload } from '../ai/shared/presentContract';
 import { createClaudeAdapter, type ClaudeAdapterDeps } from './claude';
 import { createFirestoreLedger, type PresentCostParams } from './cost';
+import { handleSetPresentAvatar } from './avatar';
 import { handleDeletePresentRun } from './delete';
 import { presentWorkerSecretNames, readPresentConfig } from './flags';
 import { createMockClaude, createMockSiteFetcher, createMockStitch } from './mock';
@@ -87,6 +88,7 @@ export function makePresentFunctions(opts: { region: string; enforceAppCheck: bo
   const submitPresentHearing = onCall(callableOpts, (req) => handleSubmitPresentHearing(req, deps()));
   const retryPresentStage = onCall(callableOpts, (req) => handleRetryPresentStage(req, deps()));
   const deletePresentRun = onCall({ ...callableOpts, timeoutSeconds: 60 }, (req) => handleDeletePresentRun(req, deps()));
+  const setPresentAvatar = onCall(callableOpts, (req) => handleSetPresentAvatar(req, deps()));
   const presentRunTask = onTaskDispatched({
     region: opts.region,
     serviceAccount: AI_WORKER_SERVICE_ACCOUNT,
@@ -115,5 +117,5 @@ export function makePresentFunctions(opts: { region: string; enforceAppCheck: bo
       },
     });
   });
-  return { startPresentRun, submitPresentHearing, retryPresentStage, deletePresentRun, presentRunTask };
+  return { startPresentRun, submitPresentHearing, retryPresentStage, deletePresentRun, setPresentAvatar, presentRunTask };
 }

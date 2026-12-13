@@ -566,6 +566,8 @@ export interface PresentRunDoc {
    * 無い＝design なしで送った run・それより前の run（読む側は必ず isPresentDesignPickDoc を通す）。retry('variants') もこれを使う
    */
   designPick?: PresentDesignPickDoc | null;
+  /** 1211 U2: AgentBase アバターの紐づけ（setPresentAvatar だけが書く。無い＝紐づけなし。読む側は avatarIdOf を通す） */
+  avatar?: SiteAvatarLink | null;
 }
 
 export interface PresentVariantDoc {
@@ -1294,6 +1296,24 @@ export interface DeletePresentRunInput {
 }
 export interface DeletePresentRunOutput {
   deleted: true;
+}
+/** 1211 U2: run・案件に保存する AgentBase アバターの紐づけ（REQ_SITE_AVATAR N-06。siteAvatar.ts が再 export する。読む側は avatarIdOf を通す） */
+export interface SiteAvatarLink {
+  publicId: string;
+  by: string;
+  at: number;
+}
+/** 1211 U2: setPresentAvatar の入力。publicId は検査前の生の値（サーバーが checkAvatarInput で検査する。null・空白だけ＝解除） */
+export interface SetPresentAvatarInput {
+  runId: string;
+  publicId: string | null;
+}
+export interface SetPresentAvatarOutput {
+  avatar: SiteAvatarLink | null;
+}
+/** 形だけ（publicId の形式は checkAvatarInput。文字列・null 以外は bad-request） */
+export function isSetPresentAvatarInput(v: unknown): v is SetPresentAvatarInput {
+  return isPlainObject(v) && isPresentId(v.runId) && Object.keys(v).every((k) => k === 'runId' || k === 'publicId') && (v.publicId === null || typeof v.publicId === 'string');
 }
 
 /** エラーの details（cap-* のときは金額を添える。AC15） */

@@ -1,6 +1,7 @@
 import { Box, type SxProps, type Theme } from '@mui/material';
-import { useLayoutEffect, useRef, useState } from 'react';
-import { frameAttrs, type FrameKind } from './presentLiveModel';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { AVATAR_READY_TIMEOUT_MS } from '@/shared/ai/siteAvatar';
+import { avatarFrameAttrs, avatarRenderMessage, frameAttrs, isAvatarReady, type FrameKind } from './presentLiveModel';
 
 /**
  * Before を描く幅（px）。欄がこれより狭いときは、この幅で描いてから欄の幅に縮小する（0.57.4）。
@@ -25,15 +26,60 @@ export function fixedFrameScale(containerWidth: number, base: number): { width: 
   return { width: base, scale, left: Math.max(0, (containerWidth - base * scale) / 2) };
 }
 
+/** エミュレータのビルドか（vite.config.ts の define。live のビルドでは '0'） */
+const EMULATOR_BUILD = import.meta.env.VITE_FIREBASE_EMULATOR === '1';
+/** load が来ないときの保険（P-9 の 5 秒は load から数える。load が来ない枠はここで戻す） */
+const AVATAR_NO_LOAD_MS = AVATAR_READY_TIMEOUT_MS * 2;
+
+/**
+ * 紐づけありの枠との受け渡し（P-9・LA-3）。枠の ready を 1 回だけ受け（送り主がこの枠・origin 'null'）、{ type, html, agentId } を送って listener を外す。
+ * iframe の load から 5 秒で ready が来なければ fallback（今の srcdoc の After へ戻す）。agentId が無いときは何もしない
+ */
+function useAvatarFrame(agentId: string | null | undefined, html: string) {
+  const ref = useRef<HTMLIFrameElement | null>(null);
+  const latest = useRef({ html, agentId });
+  latest.current = { html, agentId };
+  const [fallback, setFallback] = useState(false);
+  const readyRef = useRef(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const active = !!agentId;
+  useEffect(() => {
+    if (!active) return undefined;
+    const clear = () => { if (timer.current) { clearTimeout(timer.current); timer.current = null; } };
+    const onMessage = (e: MessageEvent) => {
+      const w = ref.current?.contentWindow;
+      if (!isAvatarReady(e, w)) return;
+      window.removeEventListener('message', onMessage);
+      readyRef.current = true;
+      clear();
+      const cur = latest.current;
+      if (cur.agentId) w?.postMessage(avatarRenderMessage(cur.html, cur.agentId), '*');
+    };
+    window.addEventListener('message', onMessage);
+    // load が来ない場合の保険
+    timer.current = setTimeout(() => { if (!readyRef.current) { window.removeEventListener('message', onMessage); setFallback(true); } }, AVATAR_NO_LOAD_MS);
+    return () => { window.removeEventListener('message', onMessage); clear(); };
+  }, [active]);
+  const onLoad = () => {
+    if (readyRef.current) return;
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => { if (!readyRef.current) setFallback(true); }, AVATAR_READY_TIMEOUT_MS);
+  };
+  return { ref, onLoad, fallback: active && fallback, active };
+}
+
 /**
  * 安全化済みの HTML を出す iframe（§7・§15）。アプリの DOM には入れない。
  * sandbox=""（スクリプト・フォーム・同一オリジンなし）＋ CSP meta。live の親 CSP（img-src 'self' data: blob:）を継承するので、
  * 画像は data: のものだけが出る（§15 決定 C）。
  * - kind="before"（既定）: 今のページ（サーバーが画像を data: に埋め込み済み）
  * - kind="after"（0.58.0）: 今のサイトの画像を入れたデザイン案（afterImages.ts の afterSrcDoc）。fixedWidth があればその幅で描く（スマホ向けの案）
+ * - kind="after" ＋ agentId（AI アバター）: 別オリジンの枠（frame-site）へ html と agentId を postMessage で渡す。5 秒で枠が応えなければ srcdoc の After へ戻す。
+ *   案・端末幅が変わったら呼び出し側が key で作り直す（枠ごと）
  */
-export function LiveFrame({ html, title, sx, kind = 'before', fixedWidth }: { html: string; title: string; sx?: SxProps<Theme>; kind?: FrameKind; fixedWidth?: number }) {
+export function LiveFrame({ html, title, sx, kind = 'before', fixedWidth, agentId }: { html: string; title: string; sx?: SxProps<Theme>; kind?: FrameKind; fixedWidth?: number; agentId?: string | null }) {
   const a = frameAttrs(kind, html, title);
+  const av = useAvatarFrame(kind === 'after' ? agentId : null, html);
   const box = useRef<HTMLDivElement | null>(null);
   const [size, setSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   useLayoutEffect(() => {
@@ -46,16 +92,24 @@ export function LiveFrame({ html, title, sx, kind = 'before', fixedWidth }: { ht
     return () => ro.disconnect();
   }, []);
   const { width, scale, left } = fixedWidth ? fixedFrameScale(size.w, fixedWidth) : { ...beforeFrameScale(size.w), left: 0 };
+  const frameSx = {
+    display: 'block', border: 0, bgcolor: '#fff', position: 'absolute', top: 0, left: `${left}px`,
+    width: `${width}px`, height: size.h > 0 ? `${size.h / scale}px` : '100%',
+    transform: scale === 1 ? 'none' : `scale(${scale})`, transformOrigin: '0 0',
+  } as const;
   return (
     <Box ref={box} sx={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden', bgcolor: '#fff', ...sx }}>
-      <Box
-        component="iframe" sandbox={a.sandbox} srcDoc={a.srcDoc} title={a.title} referrerPolicy={a.referrerPolicy} loading={a.loading}
-        sx={{
-          display: 'block', border: 0, bgcolor: '#fff', position: 'absolute', top: 0, left: `${left}px`,
-          width: `${width}px`, height: size.h > 0 ? `${size.h / scale}px` : '100%',
-          transform: scale === 1 ? 'none' : `scale(${scale})`, transformOrigin: '0 0',
-        }}
-      />
+      {av.active && !av.fallback ? (
+        <Box
+          key="avatar" component="iframe" ref={av.ref} onLoad={av.onLoad} {...avatarFrameAttrs(EMULATOR_BUILD, title)}
+          sx={frameSx}
+        />
+      ) : (
+        <Box
+          key="srcdoc" component="iframe" sandbox={a.sandbox} srcDoc={a.srcDoc} title={a.title} referrerPolicy={a.referrerPolicy} loading={a.loading}
+          sx={frameSx}
+        />
+      )}
     </Box>
   );
 }
