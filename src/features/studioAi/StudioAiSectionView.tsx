@@ -174,9 +174,17 @@ export function StudioAiSectionView(p: StudioAiSectionProps) {
                         const n = studioAiCheckNote(v.check);
                         return (
                           <Box data-testid={`studio-ai-check-${v.id}`} data-tone={n.tone} role="note" sx={{ mt: 0.5 }}>
-                            {n.lines.map((t) => (
+                            {n.summary.map((t) => (
                               <Typography key={t} variant="caption" sx={{ display: 'block', color: n.tone === 'warn' ? tokens.color.warningInk : 'text.secondary' }}>{t}</Typography>
                             ))}
+                            {n.toggle && (
+                              <Box component="details" data-testid={`studio-ai-check-items-${v.id}`} sx={{ mt: 0.5 }}>
+                                <Typography component="summary" variant="caption" sx={{ cursor: 'pointer', color: tokens.color.warningInk, fontWeight: 700 }}>{n.toggle}</Typography>
+                                {n.items.map((t) => (
+                                  <Typography key={t} variant="caption" sx={{ display: 'block', color: tokens.color.warningInk, mt: 0.25 }}>{t}</Typography>
+                                ))}
+                              </Box>
+                            )}
                           </Box>
                         );
                       })()}

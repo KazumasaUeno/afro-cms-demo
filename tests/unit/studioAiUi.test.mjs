@@ -351,15 +351,21 @@ test('parseStudioAiVariant: worker が保存した checkStatus / checkCodes / ch
   assert.equal(parseStudioAiVariant({ ...VD, checkStatus: 'weird' }).checkStatus, null);
 });
 test('studioAiCheckNote: 失敗・未実施は warn（成功に見せない）／指摘なしだけ ok／コードは日本語の文言', () => {
-  assert.deepEqual(studioAiCheckNote({ checkStatus: 'failed', checkCodes: [], check: null }), { tone: 'warn', lines: [STUDIO_AI_CHECK_TEXT.failed] });
-  assert.deepEqual(studioAiCheckNote({ checkStatus: null, checkCodes: [], check: null }), { tone: 'warn', lines: [STUDIO_AI_CHECK_TEXT.notDone] });
+  assert.deepEqual(studioAiCheckNote({ checkStatus: 'failed', checkCodes: [], check: null }), { tone: 'warn', summary: [STUDIO_AI_CHECK_TEXT.failed], items: [], toggle: null, lines: [STUDIO_AI_CHECK_TEXT.failed] });
+  assert.deepEqual(studioAiCheckNote({ checkStatus: null, checkCodes: [], check: null }), { tone: 'warn', summary: [STUDIO_AI_CHECK_TEXT.notDone], items: [], toggle: null, lines: [STUDIO_AI_CHECK_TEXT.notDone] });
   assert.equal(studioAiCheckNote({ checkStatus: 'ok', checkCodes: [], check: { reflects: 'ok', concerns: [], unknownFacts: [] } }).tone, 'ok');
   const n = studioAiCheckNote({ checkStatus: 'ok', checkCodes: ['partial', 'unknown-facts', 'zzz'], check: { reflects: 'partial', concerns: ['a'], unknownFacts: ['b'] } });
   assert.equal(n.tone, 'warn');
   assert.ok(n.lines.includes(STUDIO_AI_CHECK_CODE_LABEL.partial) && n.lines.includes(STUDIO_AI_CHECK_CODE_LABEL['unknown-facts']));
   assert.ok(n.lines.includes(STUDIO_AI_CHECK_TEXT.unknownCode), '知らないコードは汎用の文言（コード文字列を見せない）');
   assert.ok(!n.lines.some((l) => l.includes('zzz')));
-  assert.ok(n.lines.includes('気になる点：a') && n.lines.includes('入力に無い数字・連絡先：b'));
+  assert.ok(n.lines.includes('気になる点：a') && n.lines.includes('入力に無い内容：b'));
+  assert.deepEqual(n.items, ['気になる点：a', '入力に無い内容：b'], '個別の指摘は折りたたみ側');
+  assert.equal(n.toggle, '気になる点 1 件・入力に無い内容 1 件を見る');
+  assert.ok(n.summary.includes(STUDIO_AI_CHECK_CODE_LABEL['unknown-facts']) && !n.summary.includes('気になる点：a'), '要約だけ常に見せる');
+  assert.match(STUDIO_AI_CHECK_CODE_LABEL['unknown-facts'], /^入力に無い内容（数字・制度・連絡先など）.*公開前に事実か確認/);
+  assert.ok(!Object.values(STUDIO_AI_CHECK_CODE_LABEL).join('').includes('数字・連絡先（給与'));
+  assert.equal(studioAiCheckNote({ checkStatus: 'ok', checkCodes: [], check: { reflects: 'ok', concerns: [], unknownFacts: ['x'] } }).toggle, '入力に無い内容 1 件を見る');
   for (const l of Object.values(STUDIO_AI_CHECK_CODE_LABEL)) assert.match(l, /[ぁ-ん]/);
 });
 test('studioAiTerminalKey: 作成中は含めず、runSeq・状態が変わると変わる（取り直しの合図）', () => {

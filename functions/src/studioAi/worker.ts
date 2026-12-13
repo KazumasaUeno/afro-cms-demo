@@ -284,7 +284,14 @@ async function generateVariant(p: StudioAiTaskPayload, deps: StudioWorkerDeps, r
     const known = [String(bSnap.data()?.siteText ?? ''), brief.summary, ...brief.mustKeep, ...brief.sections].join('\n');
     const c = await rt.claude.check({ brief, visibleText: st.screen.visibleText.slice(0, 4_000), knownText: known }).catch(() => ({ ok: false as const, code: 'check-failed' as const, sent: true, httpStatus: null, durationMs: 0 }));
     await closeClaudeReservation(ledger, { runId, callKey: cr.callKey }, c, (m) => rt.pricing.claudeActualJpy(m));
-    if (c.ok) check = { status: 'ok', codes: [...(c.value.reflects === 'partial' ? ['partial'] : []), ...(c.value.unknownFacts.length ? ['unknown-facts'] : [])], value: c.value };
+    if (c.ok) {
+      // 会社名・サイト名は AI へ送らない（THREAT S-16 / C-07b）。代わりに、AI が「入力に無い」と指摘した項目のうち会社名を含むものだけをここで外す（既知の語。誤指摘）
+      const pj = obj((await db.doc(`projects/${pid}`).get().catch(() => null))?.data());
+      const names = [pj.clientName, pj.siteName].map((x) => (typeof x === 'string' ? x.trim() : '')).filter((x) => x.length >= 2);
+      const facts = c.value.unknownFacts.filter((f) => !names.some((n) => f.includes(n)));
+      const value = { ...c.value, unknownFacts: facts };
+      check = { status: 'ok', codes: [...(value.reflects === 'partial' ? ['partial'] : []), ...(facts.length ? ['unknown-facts'] : [])], value };
+    }
   } else if (isDrop(cr.code)) return;
   await commit(deps, p, token, { ok: true, html, check });
 }

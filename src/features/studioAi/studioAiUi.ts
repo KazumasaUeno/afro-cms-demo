@@ -131,28 +131,51 @@ export function parseStudioAiVariant(d: unknown): StudioAiVariantDoc | null {
 /** worker が付ける指摘コード → 画面の文言。知らないコードは出さずに汎用の文言へ（コードの文字列をそのまま見せない） */
 export const STUDIO_AI_CHECK_CODE_LABEL: Record<string, string> = {
   partial: '要件の反映が一部だけです。内容を確認してください',
-  'unknown-facts': '入力に無い数字・連絡先（給与・時間・電話番号など）が含まれている可能性があります',
+  'unknown-facts': '入力に無い内容（数字・制度・連絡先など）が含まれている可能性があります。公開前に事実か確認してください',
 };
 export const STUDIO_AI_CHECK_TEXT = {
   failed: 'AI チェックができませんでした。内容を目で確認してください',
   notDone: 'AI チェックは行われていません。内容を目で確認してください',
   unknownCode: 'AI が気になる点を見つけました',
   concern: '気になる点：',
-  unknownFact: '入力に無い数字・連絡先：',
+  unknownFact: '入力に無い内容：',
   clean: 'AI チェック：指摘なし',
 } as const;
 
-export interface StudioAiCheckNote { tone: 'ok' | 'warn'; lines: string[] }
+export interface StudioAiCheckNote {
+  tone: 'ok' | 'warn';
+  /** 常に見せる行（要約。コード由来の文言。無ければ件数の見出し） */
+  summary: string[];
+  /** 折りたたむ個別の指摘（気になる点・入力に無い内容） */
+  items: string[];
+  /** 折りたたみの見出し（items が空なら null） */
+  toggle: string | null;
+  /** summary + items（従来の全行） */
+  lines: string[];
+}
 
-/** 1 案のチェック結果 → 表示する行。失敗・未実施は warn（成功に見せない）。指摘なしだけ ok */
+function note(tone: 'ok' | 'warn', summary: string[], items: string[]): StudioAiCheckNote {
+  const s = [...new Set(summary)]; const it = [...new Set(items)].filter((x) => !s.includes(x));
+  return { tone, summary: s, items: it, toggle: it.length ? studioAiCheckToggle(it) : null, lines: [...s, ...it] };
+}
+/** 折りたたみの見出し: 「気になる点 N 件・入力に無い内容 M 件を見る」（0 件の側は省く） */
+export function studioAiCheckToggle(items: string[]): string {
+  const c = items.filter((t) => t.startsWith(STUDIO_AI_CHECK_TEXT.concern)).length;
+  const u = items.filter((t) => t.startsWith(STUDIO_AI_CHECK_TEXT.unknownFact)).length;
+  const parts = [c ? `気になる点 ${c} 件` : '', u ? `入力に無い内容 ${u} 件` : ''].filter(Boolean);
+  return `${parts.length ? parts.join('・') : `指摘 ${items.length} 件`}を見る`;
+}
+
+/** 1 案のチェック結果 → 表示する行。失敗・未実施は warn（成功に見せない）。指摘なしだけ ok。要約は常に、個別の指摘は折りたたみ */
 export function studioAiCheckNote(v: Pick<StudioAiVariantDoc, 'checkStatus' | 'checkCodes' | 'check'>): StudioAiCheckNote {
-  if (v.checkStatus === 'failed') return { tone: 'warn', lines: [STUDIO_AI_CHECK_TEXT.failed] };
-  if (v.checkStatus !== 'ok') return { tone: 'warn', lines: [STUDIO_AI_CHECK_TEXT.notDone] };
-  const lines: string[] = [];
-  for (const code of v.checkCodes) lines.push(STUDIO_AI_CHECK_CODE_LABEL[code] ?? STUDIO_AI_CHECK_TEXT.unknownCode);
-  for (const t of v.check?.concerns ?? []) lines.push(`${STUDIO_AI_CHECK_TEXT.concern}${t}`);
-  for (const t of v.check?.unknownFacts ?? []) lines.push(`${STUDIO_AI_CHECK_TEXT.unknownFact}${t}`);
-  return lines.length ? { tone: 'warn', lines: [...new Set(lines)] } : { tone: 'ok', lines: [STUDIO_AI_CHECK_TEXT.clean] };
+  if (v.checkStatus === 'failed') return note('warn', [STUDIO_AI_CHECK_TEXT.failed], []);
+  if (v.checkStatus !== 'ok') return note('warn', [STUDIO_AI_CHECK_TEXT.notDone], []);
+  const summary = v.checkCodes.map((code) => STUDIO_AI_CHECK_CODE_LABEL[code] ?? STUDIO_AI_CHECK_TEXT.unknownCode);
+  const items = [
+    ...(v.check?.concerns ?? []).map((t) => `${STUDIO_AI_CHECK_TEXT.concern}${t}`),
+    ...(v.check?.unknownFacts ?? []).map((t) => `${STUDIO_AI_CHECK_TEXT.unknownFact}${t}`),
+  ];
+  return summary.length || items.length ? note('warn', summary, items) : note('ok', [STUDIO_AI_CHECK_TEXT.clean], []);
 }
 
 /**

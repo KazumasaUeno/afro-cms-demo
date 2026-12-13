@@ -376,6 +376,17 @@ test('TEST-07 伏せ字: 電話・メール・URL・素のドメインは Claude
   assert.ok(claudeIn('brief')[0].outline.body.length <= 12_000);
 });
 
+test('TEST-07b 会社名は AI へ送らず、AI が「入力に無い」と指摘した会社名の項目だけ保存前に外す（他の指摘は残る）', async () => {
+  await world({ checkResult: { ok: true, value: { reflects: 'ok', concerns: [], unknownFacts: ['会社名 株式会社テスト', '産休・育休制度あり'] }, usage: { inputTokens: 1, outputTokens: 1 }, costMicroUsd: 1000, durationMs: 1 } });
+  await w.start(); await w.drain();
+  assert.ok(!JSON.stringify(claudeIn('check')).includes('株式会社テスト'), '送らない（S-16 / C-07b）');
+  const docs = await vdocs(); assert.equal(docs.length, 3);
+  for (const d of docs) {
+    assert.deepEqual(d.data().check.unknownFacts, ['産休・育休制度あり']);
+    assert.deepEqual(d.data().checkCodes, ['unknown-facts']);
+  }
+});
+
 // ---------- TEST-08 敵対的 HTML ----------
 const HOSTILE = [
   ['script・on*・javascript:', '<!DOCTYPE html><html><head><title>t</title><script>alert(1)</script></head><body onload="x()"><header><a href="javascript:alert(1)" onclick="steal()">CANARYHTML</a></header><main><h1 onmouseover="x()">見出し</h1><img src="x" onerror="x()"><svg onload="x()"><text>x</text></svg></main></body></html>'],
