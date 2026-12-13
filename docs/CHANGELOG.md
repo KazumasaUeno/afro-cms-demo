@@ -1384,3 +1384,10 @@
 - 本番反映（12-13）: firestore:rules → functions（submitStudioDesign 新設）→ hosting:app（枝 feat/studio-ai-only d64ce29）
 - 戻し: hosting:app を前の版へ戻すと旧スタジオに戻る（functions は旧 submitDesign を internal では閉じないので旧画面と両立）。Rules は前の版へ戻せる
 - 未確認: 本番での実操作（アイグランの代理承認は別セッションが実施予定）
+
+## スタジオの AI 案が「安全の確認を通らなかった」になる・画面が固まる不具合を修正 — 2026-12-13
+
+- 原因 1: Stitch が CSS だけの開閉に使う `<input type="checkbox">` を入力欄として拒否していた（アイグランの 3 案のうち 2 案）。input は type が checkbox / radio のときだけ許す（空白付き・値なし・text・hidden・submit・image などは拒否のまま。sandbox="" と CSP form-action 'none' は変えない）
+- 原因 2: 読み込み中の空の値が毎回新しい参照になり、検査→再描画が終わらなかった。空の値を定数にし、検査の鍵を検査の入力そのものにした
+- 検証: test:unit 1373/1373・test:functions 1127/1127（deploy の中）。security PASS w/ cond（LOW 修正済み）・Codex studio-fix-r1 3 回で未解決 0
+- 本番反映（12-13）: functions → hosting:app（枝 fix/studio-ai-freeze）

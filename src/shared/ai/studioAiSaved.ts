@@ -19,8 +19,11 @@ export type StudioSavedCode =
 const TAG_RE = /<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g;
 const ATTR_RE = /([^\s"'<>/=]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'=<>`]+))?/g;
 const BAD_TAGS = new Set(['script', 'iframe', 'frame', 'frameset', 'object', 'embed', 'applet', 'base', 'link']);
-/** 入力・送信の部品（SO-SEC-06）。form 自体を使わなくても submit できる button・入力欄も拒否する */
-const FORM_TAGS = new Set(['form', 'input', 'textarea', 'select']);
+/** 入力・送信の部品（SO-SEC-06）。form 自体を使わなくても submit できる button・入力欄も拒否する。
+ *  input は下で type を見る: checkbox / radio だけは許す（Stitch は CSS だけの開閉・タブ切替に `<input type=checkbox class=peer>` を使う。
+ *  文字を入れる欄ではなく、form タグも拒否済み・描画は sandbox="" ＋ CSP form-action 'none' なので送信も script も起きない） */
+const FORM_TAGS = new Set(['form', 'textarea', 'select']);
+const SAFE_INPUT_TYPES = new Set(['checkbox', 'radio']);
 /** 動く SVG（href の書き換え・外の文書の埋め込み）。タグ名は小文字で比べる */
 const SVG_ACTIVE_TAGS = new Set(['animate', 'set', 'animatemotion', 'animatetransform', 'foreignobject']);
 /** SMIL の値の属性。URL 形（http・//・javascript:・data:）を拒否する */
@@ -55,6 +58,12 @@ export function checkStudioAiHtml(html: string): StudioSavedCode[] {
     if (name === 'script') out.add('script');
     else if (BAD_TAGS.has(name)) out.add('bad-tag');
     if (FORM_TAGS.has(name)) out.add('form');
+    if (name === 'input') {
+      const t = [...m[3].matchAll(ATTR_RE)].find((x) => x[1].toLowerCase() === 'type');
+      // 前後の空白を削らずに比べる（type=" checkbox" はブラウザでは不正値＝text 入力になるため拒否。sec LOW 12-13）
+      const tv = t?.[2] ?? ''; const raw = tv.startsWith('"') || tv.startsWith("'") ? tv.slice(1, -1) : tv;
+      if (!t || !SAFE_INPUT_TYPES.has(raw.toLowerCase())) out.add('form');
+    }
     if (SVG_ACTIVE_TAGS.has(name)) out.add('svg-active');
     for (const a of m[3].matchAll(ATTR_RE)) {
       const an = a[1].toLowerCase();
