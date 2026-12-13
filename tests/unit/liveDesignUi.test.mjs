@@ -168,8 +168,9 @@ test('画面の配線: no 全ページ構築 in live (OQ-S6)・理由の注意�
     .replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"])\/\/.*$/gm, '$1');
   assert.doesNotMatch(page, /全ページ構築/);
   assert.match(page, /DESIGN_TEXT\.noteVisible/);
-  assert.match(page, /DESIGN_REQUEST_CONFIRM\.body/);
-  assert.match(page, /aiBadge=\{designAiBadge\(frames\.copySource\)\}/);
+  // 仕様変更（AC-SO-01）: 旧スタジオ（DesignStudioView・テンプレの 3 案・AI バッジ・旧の依頼の確認文）を外した。依頼の確認文は AI 版用（STUDIO_APPROVAL_TEXT）
+  assert.doesNotMatch(page, /DesignStudioView|DESIGN_REQUEST_CONFIRM|aiBadge/);
+  assert.match(page, /AT\.confirmBody/);
   const req = readFileSync(new URL('../../src/live/pages/LiveDesignRequirementsPage.tsx', import.meta.url), 'utf8');
   assert.match(req, /designReqNotices\(/);
 });
@@ -183,8 +184,9 @@ test('QA D-1: 規則の文言の下書き・未依頼の説明に「AI が」を
     assert.doesNotMatch(rule, /AI/, `${st}: 規則の文言`);
     assert.match(designLiveDescription(st, false, 'ai'), /AI が作った文言/);
   }
+  // 仕様変更（AC-SO-01）: テンプレの文言の出所（copySource）で説明を書き分けるスタジオは無くなった。live は説明を必ず渡す（状態別の固定文）
   const page = readFileSync(new URL('../../src/live/pages/LiveDesignStudioPage.tsx', import.meta.url), 'utf8');
-  assert.match(page, /designLiveDescription\(status, doc\.archived, frames\.copySource\)/);
+  assert.doesNotMatch(page, /designLiveDescription|frames\.copySource/);
   assert.match(page, /description=\{description\}/);
   assert.doesNotMatch(page, /\.\.\.\(description \?/);
 });

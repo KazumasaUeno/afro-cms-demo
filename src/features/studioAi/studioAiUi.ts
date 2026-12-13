@@ -7,6 +7,7 @@ import { STUDIO_AI_VARIANT_IDS, studioDirectionOf, type StudioAiVariantId } from
 import { STUDIO_CAPS } from '@/shared/ai/studioAiContract';
 import { isStudioAiPageKey, studioTargetOn, studioDefaultOn } from '@/shared/ai/studioAiPage';
 import { frameAttrs, FRAME_SANDBOX, FRAME_CSP } from '@/features/present/live/presentLiveModel';
+import { studioDesignWorkHash } from '@/shared/ai/studioDesignVersion';
 
 /* ---------- 保存された文書（読み取り。DATA §2。知らない項目・欠けた項目は既定で扱う） ---------- */
 
@@ -24,6 +25,10 @@ export interface StudioAiBasisDoc {
 
 export interface StudioAiVariantMeta {
   cur: 'a' | 'b' | null;
+  /** cur の世代（依頼した人が見ていた作業状態の目印 workHash に使う。DATA_STUDIO_AI_ONLY §4.3） */
+  curGen: number | null;
+  /** Claude チェックの結果（ok＝できた／failed＝できなかった／null＝無い）。依頼の前提（未完了・失敗のページは依頼できない） */
+  checkStatus: 'ok' | 'failed' | null;
   prev: 'a' | 'b' | null;
   last: StudioAiVariantLast;
   errorCode: string | null;
@@ -93,7 +98,7 @@ export function parseStudioAiPage(id: string, d: unknown): StudioAiPageDoc | nul
     const v = obj(vs[vid]);
     if (!v) continue;
     variants[vid] = {
-      cur: slotOrNull(v.cur), prev: slotOrNull(v.prev),
+      cur: slotOrNull(v.cur), curGen: intOrNull(v.curGen), checkStatus: v.checkStatus === 'ok' ? 'ok' : v.checkStatus === 'failed' ? 'failed' : null, prev: slotOrNull(v.prev),
       last: (LASTS as readonly unknown[]).includes(v.last) ? (v.last as StudioAiVariantLast) : 'failed',
       errorCode: typeof v.errorCode === 'string' ? v.errorCode : null,
       leaseUntil: msOrNull(v.leaseUntil),
@@ -489,11 +494,11 @@ export function studioAiHtmlRenderable(html: string): boolean {
 
 export const STUDIO_AI_TEXT = {
   sectionTitle: 'AI デザイン案（ページごと）',
-  sectionLead: '承認済みサイトマップの「デザインを作る」がオンのページごとに、AI が 3 案（ミニマル・クリエイティブ・プレミアム）を作ります。お客様にはまだ見えません。',
+  sectionLead: '承認済みサイトマップの「デザインを作る」がオンのページごとに、AI が 3 案（ミニマル・クリエイティブ・プレミアム）を作ります。下の「お客様への承認依頼」で依頼するまで、お客様には見えません。',
   external: '作成のために、ページの情報と今のサイトの本文（連絡先・URL は除きます）を AI サービス（Anthropic・Stitch）へ送ります。',
   stitchRemains: 'AI サービス（Stitch）側に送った内容は、当社の削除では消えません。',
   noAi: 'まだ AI 案がありません',
-  noAiTemplate: '上の今までのデザイン案（テンプレート）はそのまま見られます。',
+  noAiTemplate: '「AI でこのページの 3 案を作る」を押すと、ここに 3 案が並びます。',
   create: 'AI でこのページの 3 案を作る',
   recreate: 'AI で作り直す',
   retryFailed: '失敗した案だけやり直す',
@@ -520,7 +525,7 @@ export const STUDIO_AI_TEXT = {
   usageFullReason: 'Stitch の今月の上限に達したため作れません。来月またはお問い合わせください',
   purgeButton: 'この案件の AI デザイン案をすべて削除',
   confirmPurgeTitle: 'この案件の AI デザイン案をすべて削除しますか？',
-  confirmPurgeBody: 'この案件の AI 案・印・案の型・取得した本文・実行の記録をすべて消します。元に戻せません。使用額の記録は残ります。案件の削除や契約終了のときに使います。',
+  confirmPurgeBody: 'この案件の AI 案・印・案の型・取得した本文・実行の記録をすべて消します。元に戻せません。使用額の記録は残ります。お客様に依頼した版の写し（お客様が見ている案）は残ります。案件の削除や契約終了のときに使います。',
   purgeInputLabel: '確認のため、案件の ID を入力してください',
   purgeInputHelp: (pid: string) => `「${pid}」と入力すると削除できます`,
 } as const;
@@ -530,3 +535,132 @@ export const studioAiCanPurge = (role: string): boolean => role === 'admin';
 
 /** 削除の確認: 入力が案件の ID と（前後の空白を除いて）完全に一致したときだけ実行できる（サーバーも confirm === projectId を要求する） */
 export const studioAiPurgeConfirmOk = (typed: string, projectId: string): boolean => projectId.length > 0 && typed.trim() === projectId;
+
+
+/* ---------- 承認の区画（IMPL_PLAN_STUDIO_AI_ONLY U8。REQ-SO §5.2・§6。判定の正はサーバー（submitStudioDesign）。ここは理由を文字で出すだけ） ---------- */
+
+export const STUDIO_APPROVAL_TEXT = {
+  title: 'お客様への承認依頼',
+  lead: 'できた AI 案（ページごとの 3 案）を、お客様に承認依頼します。お客様は 3 案のうち 1 つを選び、全ページをまとめて承認します。',
+  none: 'まだお客様へ依頼していません',
+  requested: 'お客様の承認待ち（お客様ポータルで選びます）',
+  versionTitle: (n: number) => `お客様に依頼した版（第 ${n} 版）`,
+  differs: '依頼後に作り直したページがあります。お客様に見えているのは依頼した時点の版です（作り直した案は、取り下げて依頼し直すまでお客様には見えません）。',
+  legacyTitle: (n: number) => `旧方式の版（第 ${n} 版・読むだけ）`,
+  legacyNote: 'この案件は旧方式（テンプレートの 3 案）で依頼・承認されています。中身は読むだけで、取り下げ・代理承認・下書きに戻すはできます。',
+  unknown: 'この版は表示できません（種類を判別できませんでした）。取り下げ・下書きに戻すはできます。',
+  versionLoading: '依頼した版を読み込んでいます…',
+  versionFailed: '依頼した版を読み込めませんでした。接続を確かめて、再読み込みしてください。',
+  pageUnreadable: 'このページの案は表示できません',
+  variantUnreadable: '表示できません',
+  aiOff: 'AI の状態を取得できないため（または作成機能がオフのため）、いまは依頼できません。承認の状況の確認・取り下げ・メモは使えます。',
+  aiLoading: 'AI の状態を確認しています…',
+  ackLabel: '各ページの案の下に出ている Claude チェックの指摘（要件の反映・事実の確認）を確認しました',
+  confirmTitle: 'お客様へデザイン案の承認を依頼しますか？',
+  confirmBody: '全ページの 3 案をお客様に依頼します。依頼するとお客様に案が見え、承認待ちの間は作り直せません。直すときは依頼を取り下げてください。',
+  confirmGo: '依頼する',
+  done: 'お客様へデザイン案の承認を依頼しました',
+  recreateLocked: '依頼中・承認済みの間は、作り直しはお客様の版に影響しません（作り直した案は、取り下げて依頼し直したときに反映されます）。',
+} as const;
+
+/** 依頼の失敗（callable の reason）→ 文言。ページ名は承認版サイトマップの after から引く（details は pageKey だけ。本文を入れない） */
+const SUBMIT_REASON_TEXT: Record<string, string> = {
+  'permission-denied': 'この操作は、アフロの管理者または社内の担当者だけができます',
+  archived: 'アーカイブ中の案件は依頼できません',
+  'feature-disabled': 'AI 版の依頼は今は使えません',
+  'ai-version-disabled': 'AI 版の依頼は今は使えません',
+  state: 'すでに依頼済み、または承認済みです。画面を読み込み直してください',
+  'req-not-approved': '要件定義書のお客様承認の後に依頼できます',
+  'sitemap-not-approved': 'サイトマップのお客様承認の後に依頼できます',
+  'answers-missing': 'デザイン要件定義の必須回答が残っています',
+  'no-target-pages': 'デザインを作るページがありません',
+  'page-running': 'AI が案を作っている最中です。終わってから依頼してください',
+  'pages-not-ready': '案がそろっていないページがあります',
+  'checks-unacknowledged': 'Claude チェックの指摘の確認が必要です',
+  conflict: '内容が変わりました。画面を読み込み直して、もう一度お試しください',
+  'revision-limit': 'この案件の依頼の回数の上限に達しました。管理者にご相談ください',
+  'design-locked': '制作が始まっているため、デザインは変更できません',
+  'build-started': '制作が始まっているため、デザインは変更できません',
+  'legacy-flow': '旧方式の依頼口は使えません。AI 版で依頼してください',
+};
+const PAGE_WHY_TEXT: Record<string, string> = {
+  none: 'まだ AI 案を作っていません', partial: '3 案そろっていません', failed: '作れませんでした', stale: '前提が変わっています', unsafe: '安全の確認を通りませんでした',
+};
+
+/** callable の失敗（HttpsError）→ 画面の文言。理由が分からなければ汎用の文言（コード・本文は出さない） */
+export function studioSubmitErrorText(e: unknown, pageLabel: (pageKey: string) => string = (k) => k): string {
+  const o = (e && typeof e === 'object' ? e : {}) as { code?: unknown; details?: unknown; message?: unknown };
+  const d = (o.details && typeof o.details === 'object' ? o.details : {}) as { reason?: unknown; pages?: unknown };
+  const code = typeof o.code === 'string' ? o.code.replace(/^functions\//, '') : '';
+  const reason = typeof d.reason === 'string' ? d.reason : code === 'permission-denied' ? 'permission-denied' : '';
+  const base = SUBMIT_REASON_TEXT[reason];
+  if (!base) return '依頼できませんでした。接続を確かめて、もう一度お試しください';
+  const pages = Array.isArray(d.pages) ? d.pages.filter((p): p is { pageKey: string; why?: unknown } => !!p && typeof p === 'object' && typeof (p as { pageKey?: unknown }).pageKey === 'string') : [];
+  if (reason !== 'pages-not-ready' || pages.length === 0) return base;
+  return `${base}：${pages.slice(0, 5).map((p) => `${pageLabel(p.pageKey)}（${PAGE_WHY_TEXT[String(p.why)] ?? '確認してください'}）`).join('、')}${pages.length > 5 ? ` ほか ${pages.length - 5} ページ` : ''}`;
+}
+
+/** ページごとの「まだ依頼できない」理由（ページ名つき。REQ-SO §5.2 の 3・4）。依頼できるなら null */
+export function studioPageNotReady(row: StudioAiPageRow, state: StudioAiPageState, page: StudioAiPageDoc | null): string | null {
+  const name = row.label;
+  if (state.status === 'running') return `${name}: いま AI が作っています`;
+  if (!page || state.status === 'none') return `${name}: まだ AI 案を作っていません`;
+  if (state.status === 'failed') return `${name}: 作れませんでした（作り直してください）`;
+  if (state.status === 'partial') return `${name}: ${STUDIO_AI_VARIANT_IDS.filter((id) => page.variants[id]?.cur != null).length} 案しかありません`;
+  if (state.stale) return `${name}: 前提が変わっています（作り直してください）`;
+  if (STUDIO_AI_VARIANT_IDS.some((id) => page.variants[id]?.cur == null || page.variants[id]?.last !== 'ready')) return `${name}: 3 案そろっていません`;
+  if (STUDIO_AI_VARIANT_IDS.some((id) => page.variants[id]?.checkStatus !== 'ok')) return `${name}: Claude チェックが終わっていません（または失敗しました）`;
+  return null;
+}
+
+/** 対象ページ（印 on）の理由の一覧。印 on のページが 0 件ならその理由 1 件 */
+export function studioPageBlocks(rows: readonly StudioAiPageRow[], stateOf: (key: string) => StudioAiPageState, pages: readonly StudioAiPageDoc[]): string[] {
+  const on = rows.filter((r) => r.target === 'on');
+  if (on.length === 0) return ['デザインを作るページがありません（サイトマップの「デザインを作る」をオンにしてください）'];
+  return on.flatMap((r) => { const w = studioPageNotReady(r, stateOf(r.pageKey), pages.find((p) => p.pageKey === r.pageKey) ?? null); return w ? [w] : []; });
+}
+
+/**
+ * 依頼ボタンを止める理由の全体（空なら依頼できる。サーバーも同じ前提を TX で判定する）。
+ * 上の条件に当たったら、それ以降（ページごとの理由）は出さない（原因が別のところにあるため）
+ */
+export function studioRequestBlocks(i: {
+  role: string; archived: boolean; reqApproved: boolean; sitemapApproved: boolean; missingA: number;
+  aiEnabled: boolean; aiLoading: boolean; pageBlocks: readonly string[];
+}): string[] {
+  if (i.role !== 'admin' && i.role !== 'developer') return ['依頼できるのは、アフロの管理者と担当者だけです'];
+  if (i.archived) return ['アーカイブ中の案件は、見るだけです'];
+  if (!i.reqApproved) return [STUDIO_SUBMIT_TEXT.reqFirst];
+  if (!i.sitemapApproved) return [STUDIO_SUBMIT_TEXT.sitemapFirst];
+  const out: string[] = [];
+  if (i.missingA > 0) out.push(`デザイン要件定義の必須回答があと ${i.missingA} 件残っています`);
+  if (i.aiLoading) return [...out, STUDIO_APPROVAL_TEXT.aiLoading];
+  if (!i.aiEnabled) return [...out, STUDIO_APPROVAL_TEXT.aiOff];
+  return [...out, ...i.pageBlocks];
+}
+const STUDIO_SUBMIT_TEXT = { reqFirst: '要件定義書のお客様承認の後に依頼できます', sitemapFirst: 'サイトマップのお客様承認の後に依頼できます' } as const;
+
+/** 依頼した人が見ていた作業状態（対象ページ＝印 on のページの cur 世代）。そろっていない（作成中・欠けた案）なら null */
+export async function studioAiWorkHash(rows: readonly StudioAiPageRow[], pages: readonly StudioAiPageDoc[]): Promise<string | null> {
+  const on = rows.filter((r) => r.target === 'on');
+  if (on.length === 0) return null;
+  const work: { pageKey: string; cur: Record<string, readonly [string, number]> }[] = [];
+  for (const r of on) {
+    const p = pages.find((x) => x.pageKey === r.pageKey);
+    if (!p) return null;
+    const cur: Record<string, readonly [string, number]> = {};
+    for (const id of STUDIO_AI_VARIANT_IDS) {
+      const m = p.variants[id];
+      if (!m || m.cur === null || m.curGen === null) return null;
+      cur[id] = [m.cur, m.curGen];
+    }
+    work.push({ pageKey: r.pageKey, cur });
+  }
+  return studioDesignWorkHash(work);
+}
+
+/** 「依頼後に作り直したページがあります」を出すか。今の作業状態が分からない（undefined）ときは出さない（分からないのに断定しない） */
+export function studioVersionDiffers(versionWorkHash: string | null, nowWorkHash: string | null | undefined): boolean {
+  if (nowWorkHash === undefined || versionWorkHash === null) return false;
+  return nowWorkHash !== versionWorkHash;
+}

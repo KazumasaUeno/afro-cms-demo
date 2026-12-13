@@ -1,46 +1,45 @@
 import {
-  Alert, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, FormControlLabel, Radio, RadioGroup, Stack, TextField, Typography,
+  Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, FormControlLabel, Radio, RadioGroup, TextField, Typography,
 } from '@mui/material';
-import { RotateCcw, Sparkles, Undo2, UserCheck } from 'lucide-react';
+import { ArrowLeft, Palette, Wand2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import type { DesignId } from '@/types';
+import { PageHeader } from '@/components/ui';
 import { RouteLoader } from '@/components/layout/RouteLoader';
 import { BuildFlowNavView } from '@/components/layout/BuildFlowNavView';
 import { useToast } from '@/hooks/useToast';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { useRepositories } from '@/repositories';
 import { useProjectRoutes } from '@/features/projects/projectRoutes';
-import { DesignStudioView } from '@/features/design/DesignStudioView';
 import { designReqDone } from '@/features/design/designReq';
 import { DeviceFrameView } from '@/features/design/DeviceFrameView';
-import { RequestApprovalAction } from '@/features/portal/RequestApprovalButtonView';
+import { PageTabs } from '@/features/design/DesignControls';
+import { aiManifestView } from '@/features/design/aiVersionRead';
 import {
-  designAiBadge, designAiCopyUsable, designAiPhase, designApprovedText, designCurrentBasis, designDraftFrames, designLiveButtons, designLiveDescription,
-  designProxyBlock, designProxyStale, designRequestBlock, designShowsVersion, designSitemapNote, designVersionFrames, DESIGN_REQUEST_CONFIRM, DESIGN_TEXT,
+  designApprovedText, designLiveButtons, designProxyBlock, designProxyStale, designShowsVersion, designSitemapNote, designVersionFrames, DESIGN_TEXT,
   type DesignProxyTarget, type DesignViewerRole,
 } from '@/features/design/liveDesignUi';
-import { parseAiFlagMode, type AiFlagMode } from '@/features/requirements/aiDraft/aiDraftState';
 import { designAMissing } from '@/shared/ai/designRules';
+import { designVersionSource } from '@/shared/ai/studioDesignVersion';
 import { PROXY_NOTE_MAX, proxyNoteLength } from '../proxyApproval';
 import { MemoConflictError } from '@/features/design/designMemo';
+import { StudioAiVersionView, StudioApprovalArea, StudioMemoSection } from '@/features/studioAi/StudioApprovalArea';
+import { STUDIO_AI_VARIANT_NAME, STUDIO_APPROVAL_TEXT as AT, studioRequestBlocks, studioSubmitErrorText, studioVersionDiffers } from '@/features/studioAi/studioAiUi';
 import { DesignConflictError, DESIGN_CONFLICT_TEXT, designMemoKey, designProxyNote, designReasonNote } from '../design';
 import type { ProjectDoc } from '../model';
 import { useLiveDesign, useLiveDesignActions, useLiveDesignMemo, useLiveProjects } from '../repositories';
+import { useAiVersionManifest, useAiVersionPage, useAiVersionReader } from '../aiVersionApi';
+import { submitStudioDesign } from '../designStudioSubmitApi';
 import { useLiveSession } from '../session';
 import { LoadError } from './shared';
-import { LiveStudioAiSection } from '../LiveStudioAiSection';
-
-/** 画面の AI ボタンの表示フラグ（VITE_FEATURE_AI_DESIGN。既定 off。表示だけでサーバーの AI_DESIGN_MODE が正） */
-const AI_DESIGN_FLAG: AiFlagMode = parseAiFlagMode(import.meta.env.VITE_FEATURE_AI_DESIGN);
-
-const EMPTY_AFTER = { nodes: [], edges: [] };
+import { LiveStudioAiSection, type StudioAiApprovalCtx } from '../LiveStudioAiSection';
 
 /**
- * live のデザインスタジオ（管理者 /ai-studio/design・担当の開発者 /dev/design。LIVE_DESIGN_IMPL_PLAN U3b・P-2）。
- * 見た目は demo と同じ部品（DesignStudioView・DeviceFrameView・BuildFlowNavView）。下書きは submitDesign と同じ純関数で描き（E-2）、
- * 依頼中・承認済みはお客様に出した版を描く。書き込みはすべて callable。取り下げ・やり直し・代理承認は理由必須でお客様にも見える。
- * 「全ページ構築へ進む」は出さない（OQ-S6）。表示の出し分けだけで、権限の実体は firestore.rules と callable。HearingGate の内側に置く
+ * live のデザインスタジオ（管理者 /ai-studio/design・担当の開発者 /dev/design。IMPL_PLAN_STUDIO_AI_ONLY U8）。
+ * 旧スタジオ（テンプレートの 3 案比較・「AI で文言を作る」）は全案件で出さない。残すのは工程ナビ・ページごとの AI 3 案の区画・承認の区画（依頼・取り下げ・代理承認・下書きに戻す・版の履歴）・メモ。
+ * 承認の区画は AI の状態取得が失敗・off でも出す（出さないのは生成ボタンだけ）。依頼中・承認済みは依頼した版の中身を読むだけで見せる（旧方式の版も読むだけ）。
+ * 書き込みはすべて callable。取り下げ・やり直し・代理承認は理由必須でお客様にも見える。表示の出し分けだけで、権限の実体は firestore.rules と callable。HearingGate の内側に置く
  */
 export default function LiveDesignStudioPage() {
   const currentId = useRepositories().projects.useCurrentId();
@@ -59,6 +58,13 @@ const NOTE_TEXT: Record<NoteKind, { title: string; body: string; label: string; 
   proxy: { title: 'お客様の代わりに承認しますか？', body: 'お客様が選んだ案で、表示しているデザイン案がお客様の承認済みになります。「アフロ（あなたの名前）が代理で承認」と案・理由・日時が承認の履歴に残り、お客様ポータルにも表示されます。', label: '代理で承認する理由', go: '代理で承認する' },
 };
 
+const DESCRIPTION = {
+  archived: 'アーカイブ中のプロジェクトのため、デザイン案は見るだけです。',
+  requested: 'お客様へ依頼したデザイン案です。お客様の承認待ちの間は変更できません。直すときは依頼を取り下げてください。',
+  approved: 'お客様が承認したデザイン案です。直すときは下書きに戻してください（お客様の承認が外れます）。',
+  draft: 'ページごとに AI が作った 3 案をそろえて、お客様へ承認を依頼します。',
+} as const;
+
 function LiveDesignStudio({ doc }: { doc: ProjectDoc }) {
   const { account } = useLiveSession();
   const toast = useToast();
@@ -66,9 +72,8 @@ function LiveDesignStudio({ doc }: { doc: ProjectDoc }) {
   const routes = useProjectRoutes();
   const reduced = useReducedMotion();
   const pid = doc.id;
-  const { requirements, approvals } = useRepositories();
+  const { approvals } = useRepositories();
   const q = useLiveDesign(pid);
-  const hearing = requirements.useCurrent(pid);
   const history = approvals.useHistory(pid);
   const actions = useLiveDesignActions(pid);
   // メモは別の購読（読めなくてもデザインの表示は消さない）。担当の開発者・管理者は常に読める
@@ -79,36 +84,26 @@ function LiveDesignStudio({ doc }: { doc: ProjectDoc }) {
   const status = summary?.status ?? null;
   const reqApproved = doc.requirements.status === 'approved';
   const sitemapApproved = q.sitemap?.status === 'approved';
-  const aiPhase = designAiPhase(q.aiDraft);
-  const aiRunning = aiPhase === 'running';
-  // 実行中のまま lease が切れたら、文書が変わらなくても失敗の表示へ切り替える（サイトマップと同じ）
-  const [, setLeaseTick] = useState(0);
-  const leaseAt = q.aiDraft?.running ? q.aiDraft.leaseUntilMs : undefined;
-  useEffect(() => {
-    if (leaseAt === undefined) return undefined;
-    const wait = leaseAt - Date.now();
-    if (wait <= 0) return undefined;
-    const t = window.setTimeout(() => setLeaseTick((n) => n + 1), Math.min(wait + 50, 2_147_000_000));
-    return () => window.clearTimeout(t);
-  }, [leaseAt]);
-
   const showsVersion = designShowsVersion(status);
-  const basis = designCurrentBasis({ sitemap: q.sitemap, reqStatus: doc.requirements.status, reqRevision: doc.requirements.revision, answersSeq: q.requirements?.editSeq ?? null });
-  const aiUsable = designAiCopyUsable(q.internal, basis);
-  const hasAiCopy = !!q.internal?.aiCopy;
   const designAnswers = q.requirements?.answers;
-  const hearingAnswers = hearing.data.answers;
   const sitemapAfter = q.sitemapVersion?.after;
-  const frames = useMemo(() => {
-    if (showsVersion) return q.version ? designVersionFrames(pid, q.version) : null;
-    return designDraftFrames({
-      projectId: pid,
-      project: { siteName: doc.siteName, clientName: doc.clientName, siteUrl: doc.siteUrl, industry: doc.industry, accent: doc.accent },
-      hearing: hearingAnswers ?? {},
-      designAnswers: designAnswers ?? {},
-      sitemapAfter: sitemapAfter ?? EMPTY_AFTER,
-    }, aiUsable ? q.internal?.aiCopy ?? null : null);
-  }, [showsVersion, q.version, q.internal, aiUsable, pid, doc.siteName, doc.clientName, doc.siteUrl, doc.industry, doc.accent, hearingAnswers, designAnswers, sitemapAfter]);
+
+  // 依頼した版（AI 版か旧版か）。AI 版の目録は raw で読み、種類（source）を見て分ける。知らない種類は表示も承認もしない側へ倒す
+  const rev = showsVersion && summary ? summary.revision : null;
+  const man = useAiVersionManifest(pid, rev);
+  const aiView = useMemo(() => aiManifestView(man.manifest), [man.manifest]);
+  const source = man.manifest ? designVersionSource(man.manifest) : null;
+  const reader = useAiVersionReader(pid, aiView ? rev : null);
+  const [pageKey, setPageKey] = useState<string | null>(null);
+  const curPage = aiView && pageKey && aiView.pages.some((p) => p.pageKey === pageKey) ? pageKey : aiView?.pages[0]?.pageKey ?? null;
+  const pageRead = useAiVersionPage(reader, man.manifest, curPage);
+  const legacyFrames = useMemo(() => (source === 'template' && q.version ? designVersionFrames(pid, q.version) : null), [source, q.version, pid]);
+  const [legacyScreen, setLegacyScreen] = useState(0);
+  const [memoVariant, setMemoVariant] = useState<DesignId>('minimal');
+  // 版の同一性（代理承認が送る目印）と、案の一覧
+  const versionRef = aiView ? { revision: aiView.revision, contentHash: aiView.contentHash, offered: aiView.offered as DesignId[] }
+    : legacyFrames && q.version ? { revision: q.version.revision, contentHash: q.version.contentHash, offered: q.version.offered } : null;
+  const hasVersion = !!versionRef && !!summary && versionRef.revision === summary.revision && versionRef.contentHash === summary.contentHash;
 
   /* ---------- 操作（1 つずつ。二重送信しない） ---------- */
   const [busy, setBusy] = useState(false);
@@ -122,7 +117,7 @@ function LiveDesignStudio({ doc }: { doc: ProjectDoc }) {
       toast(done);
       return true;
     } catch (e) {
-      toast(errText(e), 'error');
+      toast(e instanceof Error && e.message ? e.message : errText(e), 'error');
       return false;
     } finally {
       busyRef.current = false;
@@ -136,96 +131,115 @@ function LiveDesignStudio({ doc }: { doc: ProjectDoc }) {
   // ダイアログを開いた時点の版（取り下げ・やり直しは要約の revision、代理承認は版の revision・contentHash。CX-F1・CX-F2）
   const [noteTarget, setNoteTarget] = useState<DesignProxyTarget | null>(null);
   const [confirmRequest, setConfirmRequest] = useState(false);
-  const [confirmRegen, setConfirmRegen] = useState(false);
+  const [ack, setAck] = useState(false);
+  // 画面を離れて戻っても、依頼の確認の入力（指摘の確認）を引き継がない
+  useEffect(() => { if (!confirmRequest) setAck(false); }, [confirmRequest]);
 
-  if (q.loading || hearing.loading || history.loading) return <RouteLoader label="デザインスタジオ" />;
-  if (q.error || hearing.error) return <LoadError what="デザインスタジオ" />;
+  if (q.loading || history.loading) return <RouteLoader label="デザインスタジオ" />;
+  if (q.error) return <LoadError what="デザインスタジオ" />;
   if (history.error) return <LoadError what="承認の記録" />;
 
   const missingA = showsVersion ? 0 : designAMissing(designAnswers).length;
-  const hasVersion = !!q.version && !!summary && q.version.revision === summary.revision && q.version.contentHash === summary.contentHash;
   const b = designLiveButtons({
-    role, archived: doc.archived, reqApproved, sitemapApproved, status, aiRunning, hasVersion, aiMode: AI_DESIGN_FLAG, missingA, hasAiCopy,
+    role, archived: doc.archived, reqApproved, sitemapApproved, status, aiRunning: false, hasVersion, aiMode: 'off', missingA, hasAiCopy: false,
   });
-  const block = designRequestBlock({ missingA, aiRunning });
-  const offered = q.version?.offered ?? [];
-  const variantName = (id: DesignId | undefined) => frames?.variants.find((v) => v.id === id)?.name;
+  const offered = versionRef?.offered ?? [];
+  const variantLabel = (id: DesignId) => {
+    const v = aiView?.variants[id] ?? q.version?.variants[id]?.meta;
+    return v ? `${STUDIO_AI_VARIANT_NAME[id]}「${v.name}」` : STUDIO_AI_VARIANT_NAME[id];
+  };
+  const pageLabelOf = (key: string) => sitemapAfter?.nodes.find((n) => n.id === key)?.data.label as string | undefined ?? key;
 
   const openNote = (kind: NoteKind) => {
     setNoteText('');
     setProxyVariant(null);
-    const v = q.version;
+    const v = versionRef;
     setNoteTarget(kind === 'proxy'
       ? (v ? { revision: v.revision, contentHash: v.contentHash } : null)
       : (summary ? { revision: summary.revision, contentHash: summary.contentHash ?? '' } : null));
     setNote(kind);
   };
-  const aiStart = () => { void run(() => actions.requestCopy({}), 'AI がデザイン案の文言を作成しています'); };
-  const regenerate = async () => {
-    const ok = await run(() => actions.requestCopy({ regenerate: true, replaceCopy: true, confirmReplace: true }), 'AI がデザイン案の文言を作り直しています');
-    if (ok) setConfirmRegen(false);
-  };
-  const submit = async () => {
+
+  /* ---------- 承認の区画（AI の区画の下。AI が使えなくても出る） ---------- */
+  const sitemapNote = designSitemapNote(summary, q.sitemap);
+  const approvedText = designApprovedText(summary, history.data, proxyVariantName(summary?.selected, variantLabel));
+  const versionNode = ((): ReactNode => {
+    if (!showsVersion) return undefined;
+    if (man.loading || (source === 'template' && q.loading)) return <Typography variant="body2" role="status">{AT.versionLoading}</Typography>;
+    if (man.error) return <Alert severity="error">{AT.versionFailed}</Alert>;
+    if (aiView && curPage) return <StudioAiVersionView view={aiView} pageKey={curPage} onPage={setPageKey} read={pageRead} />;
+    if (legacyFrames && versionRef) {
+      const screen = Math.min(legacyScreen, legacyFrames.ctx.pages.length);
+      return (
+        <Box data-testid="studio-legacy-version">
+          <Typography variant="body2" sx={{ fontWeight: 700 }}>{AT.legacyTitle(versionRef.revision)}</Typography>
+          <Typography variant="caption" sx={{ display: 'block', mb: 1 }}>{AT.legacyNote}</Typography>
+          <PageTabs ctx={legacyFrames.ctx} value={screen} onChange={setLegacyScreen} />
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: `repeat(${legacyFrames.variants.length}, minmax(0, 1fr))` }, gap: 1.5, mt: 1.5 }}>
+            {legacyFrames.variants.map((v) => {
+              const f = legacyFrames.frames[v.id];
+              return f ? (
+                <Box key={v.id}>
+                  <Typography variant="body2" sx={{ fontWeight: 650 }}>{v.label}「{v.name}」</Typography>
+                  <DeviceFrameView variant={v.id} ctx={f.ctx} meta={f.meta} device="pc" reducedMotion={reduced} screen={screen} thumbnail viewportHeight={720} />
+                </Box>
+              ) : null;
+            })}
+          </Box>
+        </Box>
+      );
+    }
+    return <Alert severity="warning" data-testid="studio-version-unknown">{AT.unknown}</Alert>;
+  })();
+
+  const submit = async (workHash: string | null | undefined) => {
+    if (!workHash) return;
     const ok = await run(
-      () => actions.submit({ expectRevision: summary?.revision ?? 0, baseAnswersSeq: q.requirements?.editSeq ?? 0, copy: aiUsable ? 'ai' : 'rule' }),
-      'お客様へデザイン案の承認を依頼しました',
+      () => submitStudioDesign({ projectId: pid, expectRevision: summary?.revision ?? 0, baseAnswersSeq: q.requirements?.editSeq ?? 0, expectWorkHash: workHash, ackCheckNotes: ack })
+        .catch((e: unknown) => { throw new Error(studioSubmitErrorText(e, pageLabelOf)); }),
+      AT.done,
     );
     if (ok) setConfirmRequest(false);
   };
 
-  /* ---------- 見出しの横（依頼・AI） ---------- */
-  const requestAction: ReactNode = b.request || b.aiCreate || b.aiRegenerate ? (
-    <Stack alignItems={{ xs: 'stretch', sm: 'flex-end' }} spacing={0.5}>
-      <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', rowGap: 1, justifyContent: { sm: 'flex-end' } }}>
-        {b.aiCreate && <Button variant="outlined" startIcon={<Sparkles size={16} />} disabled={busy} onClick={aiStart}>AI で文言を作る</Button>}
-        {b.aiRegenerate && <Button variant="outlined" startIcon={<Sparkles size={16} />} disabled={busy} onClick={() => setConfirmRegen(true)}>AI で作り直す</Button>}
-        {/* 押すと DS-4 の確認ダイアログ（お客様に見える文言の確認）を出してから依頼する */}
-        {b.request && <RequestApprovalAction busy={busy} blockedReason={block ?? undefined} onClick={() => setConfirmRequest(true)} />}
-      </Stack>
-      {b.request && block && <Typography variant="caption" role="note">{block}</Typography>}
-      {(b.aiCreate || b.aiRegenerate) && <Typography variant="caption" sx={{ maxWidth: 420 }}>{DESIGN_TEXT.aiExternal}</Typography>}
-    </Stack>
-  ) : undefined;
-
-  /* ---------- 採用待ちの右側 ---------- */
-  const pendingAction: ReactNode = status === 'requested' ? (
-    <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', rowGap: 1, justifyContent: { md: 'flex-end' } }}>
-      {b.withdraw && (
-        <Button variant="outlined" startIcon={<Undo2 size={16} />} disabled={busy} onClick={() => openNote('withdraw')}>依頼を取り下げる</Button>
-      )}
-      {b.proxy && (
-        <Button variant="outlined" startIcon={<UserCheck size={16} />} disabled={busy} onClick={() => openNote('proxy')}>代理で承認</Button>
-      )}
-      {!b.withdraw && !b.proxy && <Typography variant="body2" color="text.secondary" role="status">お客様の承認待ち（お客様ポータルで選びます）</Typography>}
-    </Stack>
-  ) : (
-    <Typography variant="body2" color="text.secondary" role="status" sx={{ flexShrink: 0 }}>まだお客様へ依頼していません</Typography>
-  );
-
-  const approvedAction: ReactNode = b.reopen ? (
-    <Button variant="outlined" startIcon={<RotateCcw size={16} />} disabled={busy} onClick={() => openNote('reopen')}>下書きに戻す</Button>
-  ) : undefined;
-
-  /* ---------- 見出しの下 ---------- */
-  const sitemapNote = designSitemapNote(summary, q.sitemap);
-  const approvedText = designApprovedText(summary, history.data, variantName(summary?.selected));
-  const banner = (
-    <>
-      {aiRunning && (
-        <Stack direction="row" spacing={1.5} alignItems="center" role="status" sx={{ mb: 2, px: 2, py: 1.5, borderRadius: 3, bgcolor: 'action.hover' }}>
-          <CircularProgress size={18} aria-hidden />
-          <Typography variant="body2">{DESIGN_TEXT.aiRunning}</Typography>
-        </Stack>
-      )}
-      {!showsVersion && aiPhase === 'failed' && <Alert severity="warning" sx={{ mb: 2 }}>{DESIGN_TEXT.aiFailed}</Alert>}
-      {!showsVersion && !aiRunning && hasAiCopy && !aiUsable && <Alert severity="info" sx={{ mb: 2 }}>{DESIGN_TEXT.aiStale}</Alert>}
-      {sitemapNote && <Alert severity="warning" sx={{ mb: 2 }}>{sitemapNote}</Alert>}
-      {approvedText && <Typography variant="body2" role="status" sx={{ mb: 2 }}>{approvedText}</Typography>}
-    </>
-  );
-
-  // 版を読めない（依頼中・承認済みなのに版が無い）ときは、空の見本を出さず読み込みの失敗にする
-  if (!frames) return <LoadError what="デザイン案" />;
+  const renderApproval = (ctx: StudioAiApprovalCtx): ReactNode => {
+    const blocks = studioRequestBlocks({
+      role, archived: !!doc.archived, reqApproved, sitemapApproved, missingA,
+      aiEnabled: ctx.aiEnabled, aiLoading: ctx.aiLoading, pageBlocks: ctx.pageBlocks,
+    });
+    const canSubmit = blocks.length === 0 && !!ctx.workHash;
+    return (
+      <>
+        <StudioApprovalArea
+          status={status}
+          approvedText={approvedText}
+          sitemapNote={sitemapNote}
+          version={versionNode}
+          differs={!!aiView && studioVersionDiffers(aiView.workHash, ctx.workHash)}
+          request={{ show: b.request, blocks: canSubmit ? [] : blocks.length > 0 ? blocks : ['3 案がそろっていないページがあります'], busy, onClick: () => setConfirmRequest(true) }}
+          actions={{
+            withdraw: b.withdraw ? () => openNote('withdraw') : null,
+            proxy: b.proxy ? () => openNote('proxy') : null,
+            reopen: b.reopen ? () => openNote('reopen') : null,
+            busy,
+          }}
+        />
+        {confirmRequest && (
+          <Dialog open onClose={() => !busy && setConfirmRequest(false)} maxWidth="xs" fullWidth aria-labelledby="design-request-title">
+            <DialogContent sx={{ pt: 3 }}>
+              <Typography id="design-request-title" variant="h3" sx={{ mb: 1 }}>{AT.confirmTitle}</Typography>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{AT.confirmBody}</Typography>
+              <FormControlLabel control={<Checkbox checked={ack} disabled={busy} onChange={(e) => setAck(e.target.checked)} />} label={AT.ackLabel} />
+            </DialogContent>
+            <DialogActions sx={{ px: 3, pb: 3, gap: 1 }}>
+              <Button variant="outlined" disabled={busy} onClick={() => setConfirmRequest(false)}>キャンセル</Button>
+              <Button variant="contained" disabled={busy || !ack || !canSubmit} onClick={() => { void submit(ctx.workHash); }}>{busy ? '依頼しています…' : AT.confirmGo}</Button>
+            </DialogActions>
+          </Dialog>
+        )}
+      </>
+    );
+  };
 
   const isProxy = note === 'proxy';
   const parsed = note === null ? null : isProxy ? designProxyNote(noteText) : designReasonNote(noteText);
@@ -248,7 +262,7 @@ function LiveDesignStudio({ doc }: { doc: ProjectDoc }) {
     else if (note === 'reopen') ok = await run(closeOnConflict(() => actions.reopen(cleaned, target.revision)), 'デザインを下書きに戻しました。直した後にもう一度お客様へ承認を依頼してください');
     else if (proxyVariant) {
       // 送るのは開いた時点の版（CX-F1）。今の版と違えば送らない
-      if (designProxyStale(target, q.version)) {
+      if (designProxyStale(target, versionRef)) {
         setNote(null);
         toast(DESIGN_CONFLICT_TEXT.approve, 'error');
         return;
@@ -258,87 +272,55 @@ function LiveDesignStudio({ doc }: { doc: ProjectDoc }) {
     if (ok) setNote(null);
   };
   const t = note ? NOTE_TEXT[note] : null;
-  const description = designLiveDescription(status, doc.archived, frames.copySource);
+  const description = doc.archived ? DESCRIPTION.archived : status === 'requested' ? DESCRIPTION.requested : status === 'approved' ? DESCRIPTION.approved : DESCRIPTION.draft;
 
   return (
     <>
-      <DesignStudioView
-        // 開発者画面の /dev/design は戻る導線を出さない（demo と同じ）
-        backTo={routes.dev ? undefined : routes.detail(pid)}
-        nav={<BuildFlowNavView done={{ sitemap: sitemapApproved, designRequirements: designReqDone({ designStatus: status, answers: designAnswers, loaded: true }), design: status === 'approved' }} />}
-        ctx={frames.ctx}
-        variants={frames.variants}
-        selected={status === 'approved' ? summary?.selected ?? null : null}
-        approvedAt={status === 'approved' ? summary?.approvedAt : undefined}
-        sitemapOk={showsVersion || sitemapApproved}
-        sitemapApproved={sitemapApproved}
-        reqOk={showsVersion || missingA === 0}
-        missing={missingA}
-        // 「AI提案」は AI の文言のときだけ（AC-28）
-        aiBadge={designAiBadge(frames.copySource)}
-        // live は必ず説明を渡す（demo の既定文＝「AI が…作ります」を出さない。QA D-1）
-        description={description}
-        requestAction={requestAction}
-        banner={banner}
-        pendingAction={pendingAction}
-        approvedAction={approvedAction}
-        build={null}
-        memo={{
-          notes: memoQ.memo.notes,
-          editSeq: memoQ.memo.editSeq,
-          // 協力会社の開発者・アーカイブ中は読むだけ（サーバーも拒否する）
-          canEdit: !doc.archived && !(account.role === 'developer' && account.affiliation === 'partner'),
-          // 基準の editSeq は入力を始めた時点の値（パネルが持つ）。送る間に別の人が保存していれば競合になる
-          onSave: async (variant, text, baseEditSeq) => {
-            try { return await actions.saveMemo(variant, text, baseEditSeq); } catch (e) { throw e instanceof DesignConflictError ? new MemoConflictError(e.message) : e; }
-          },
-          loading: memoQ.loading,
-          unavailable: !!memoQ.error || memoQ.denied,
-        }}
-        onOpenRequirements={() => navigate(routes.designRequirements)}
-        onOpenSitemap={() => navigate(routes.sitemap)}
-        frame={(p) => {
-          const f = frames.frames[p.design];
-          if (!f) return null;
-          return (
-            <DeviceFrameView
-              variant={p.design} ctx={f.ctx} meta={f.meta} device={p.device} reducedMotion={reduced} screen={p.screen}
-              thumbnail={p.thumbnail} viewportHeight={p.viewportHeight} label={p.label} bare={p.bare}
-            />
-          );
-        }}
-      />
-      {/* ページごとの AI 3 案（U6。getStudioAiStatus が有効なときだけ出る。無効なら上のスタジオは今までどおり） */}
-      <LiveStudioAiSection
-        projectId={pid} role={account.role} archived={!!doc.archived} sitemapApproved={sitemapApproved}
-        sitemapRevision={q.sitemap?.approvedRevision ?? null} sitemapAfter={sitemapAfter ?? null}
-        reqRevision={doc.requirements.revision ?? null} answersSeq={q.requirements?.editSeq ?? null}
-      />
-      {confirmRequest && (
-        <Dialog open onClose={() => !busy && setConfirmRequest(false)} maxWidth="xs" fullWidth aria-labelledby="design-request-title">
-          <DialogContent sx={{ pt: 3 }}>
-            <Typography id="design-request-title" variant="h3" sx={{ mb: 1 }}>{DESIGN_REQUEST_CONFIRM.title}</Typography>
-            <Typography variant="body2" color="text.secondary">{DESIGN_REQUEST_CONFIRM.body}</Typography>
-          </DialogContent>
-          <DialogActions sx={{ px: 3, pb: 3, gap: 1 }}>
-            <Button variant="outlined" disabled={busy} onClick={() => setConfirmRequest(false)}>キャンセル</Button>
-            <Button variant="contained" disabled={busy} onClick={() => { void submit(); }}>{busy ? '依頼しています…' : DESIGN_REQUEST_CONFIRM.go}</Button>
-          </DialogActions>
-        </Dialog>
-      )}
-      {confirmRegen && (
-        <Dialog open onClose={() => !busy && setConfirmRegen(false)} maxWidth="xs" fullWidth aria-labelledby="design-regen-title">
-          <DialogContent sx={{ pt: 3 }}>
-            <Typography id="design-regen-title" variant="h3" sx={{ mb: 1 }}>AI で作り直しますか？</Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{DESIGN_TEXT.regenerateConfirm}</Typography>
-            <Typography variant="caption" sx={{ display: 'block' }}>{DESIGN_TEXT.aiExternal}</Typography>
-          </DialogContent>
-          <DialogActions sx={{ px: 3, pb: 3, gap: 1 }}>
-            <Button variant="outlined" disabled={busy} onClick={() => setConfirmRegen(false)}>キャンセル</Button>
-            <Button variant="contained" color="error" disabled={busy} onClick={() => { void regenerate(); }}>{busy ? '送っています…' : '置き換えて作り直す'}</Button>
-          </DialogActions>
-        </Dialog>
-      )}
+      <Box>
+        {/* 開発者画面の /dev/design は戻る導線を出さない（demo と同じ） */}
+        {!routes.dev && (
+          <Box>
+            <Button component={RouterLink} to={routes.detail(pid)} size="small" startIcon={<ArrowLeft size={16} />} sx={{ mb: 2, ml: -1 }}>プロジェクト詳細</Button>
+          </Box>
+        )}
+        <BuildFlowNavView done={{ sitemap: sitemapApproved, designRequirements: designReqDone({ designStatus: status, answers: designAnswers, loaded: true }), design: status === 'approved' }} />
+        <PageHeader
+          eyebrow="④ 制作"
+          icon={<Wand2 size={14} />}
+          title="ページごとに、3つのデザイン案をお客様へ"
+          description={description}
+          actions={sitemapApproved || showsVersion ? (
+            <Button variant="outlined" size="small" startIcon={<Palette size={15} />} onClick={() => navigate(routes.designRequirements)}>デザイン要件定義</Button>
+          ) : undefined}
+        />
+        {!sitemapApproved && !showsVersion && (
+          <Alert severity="info" sx={{ mb: 2 }}>サイトマップのお客様承認の後に作れます。
+            <Button size="small" onClick={() => navigate(routes.sitemap)}>サイトマップを開く</Button>
+          </Alert>
+        )}
+        {/* ページごとの AI 3 案（getStudioAiStatus が有効なときだけ区画が出る）と、その下の承認の区画（いつも出る） */}
+        <LiveStudioAiSection
+          projectId={pid} role={account.role} archived={!!doc.archived} sitemapApproved={sitemapApproved}
+          sitemapRevision={q.sitemap?.approvedRevision ?? null} sitemapAfter={sitemapAfter ?? null}
+          reqRevision={doc.requirements.revision ?? null} answersSeq={q.requirements?.editSeq ?? null}
+          renderApproval={renderApproval}
+        />
+        <StudioMemoSection
+          variant={memoVariant} onVariant={setMemoVariant}
+          memo={{
+            notes: memoQ.memo.notes,
+            editSeq: memoQ.memo.editSeq,
+            // 協力会社の開発者・アーカイブ中は読むだけ（サーバーも拒否する）
+            canEdit: !doc.archived && !(account.role === 'developer' && account.affiliation === 'partner'),
+            // 基準の editSeq は入力を始めた時点の値（パネルが持つ）。送る間に別の人が保存していれば競合になる
+            onSave: async (variant, text, baseEditSeq) => {
+              try { return await actions.saveMemo(variant, text, baseEditSeq); } catch (e) { throw e instanceof DesignConflictError ? new MemoConflictError(e.message) : e; }
+            },
+            loading: memoQ.loading,
+            unavailable: !!memoQ.error || memoQ.denied,
+          }}
+        />
+      </Box>
       {note && t && (
         <Dialog open onClose={() => !busy && setNote(null)} maxWidth="xs" fullWidth aria-labelledby="design-note-title">
           <DialogContent sx={{ pt: 3 }}>
@@ -348,10 +330,7 @@ function LiveDesignStudio({ doc }: { doc: ProjectDoc }) {
               <Box sx={{ mb: 2 }}>
                 <Typography variant="body2" sx={{ fontWeight: 650 }} id="design-proxy-variant">お客様が選んだ案</Typography>
                 <RadioGroup aria-labelledby="design-proxy-variant" value={proxyVariant ?? ''} onChange={(e) => setProxyVariant(e.target.value as DesignId)}>
-                  {offered.map((id) => {
-                    const v = frames.variants.find((x) => x.id === id);
-                    return <FormControlLabel key={id} value={id} disabled={busy} control={<Radio size="small" />} label={v ? `${v.label}「${v.name}」` : id} />;
-                  })}
+                  {offered.map((id) => <FormControlLabel key={id} value={id} disabled={busy} control={<Radio size="small" />} label={variantLabel(id)} />)}
                 </RadioGroup>
               </Box>
             )}
@@ -369,4 +348,9 @@ function LiveDesignStudio({ doc }: { doc: ProjectDoc }) {
       )}
     </>
   );
+}
+
+/** 代理承認の「案: ○○」の名前（案が版に無ければ出さない） */
+function proxyVariantName(id: DesignId | undefined, labelOf: (id: DesignId) => string): string | undefined {
+  return id ? labelOf(id) : undefined;
 }

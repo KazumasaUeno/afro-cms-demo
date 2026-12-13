@@ -50,10 +50,11 @@ async function readOne(variant: string, sha: string, bytes: unknown, fetchHtml: 
  * 目録の 1 ページ分（offered の全案）を読む。目録が AI 版でない（source が studio-ai でない）・ページが無いときは全案 not-ai-version / no-page
  * （旧版・未知の版の HTML をここで描かない＝INV の戻しの互換）
  */
-export async function loadAiVersionPage(manifest: unknown, pageKey: string, fetchHtml: FetchAiHtml, cache: AiVersionCache = new Map()): Promise<AiVersionPageRead> {
+export async function loadAiVersionPage(manifest: unknown, pageKey: string, fetchHtml: FetchAiHtml, cache: AiVersionCache = new Map(), only?: readonly string[]): Promise<AiVersionPageRead> {
   const fail = (reason: AiVersionReason): AiVersionPageRead => ({ pageKey, variants: {}, allOk: false, reason });
   if (!isObj(manifest) || designVersionSource(manifest) !== 'studio-ai') return fail('not-ai-version');
-  const offered = Array.isArray(manifest.offered) ? manifest.offered.filter((x): x is string => typeof x === 'string') : [];
+  // only: 読む案を絞る（承認前の「選んだ案の全ページ」の確認で、他の案を読まない）
+  const offered = (Array.isArray(manifest.offered) ? manifest.offered.filter((x): x is string => typeof x === 'string') : []).filter((v) => !only || only.includes(v));
   const page = Array.isArray(manifest.pages) ? manifest.pages.find((p) => isObj(p) && p.pageKey === pageKey) : undefined;
   if (!isObj(page) || !isObj(page.html) || offered.length === 0) return fail('no-page');
   const ch = typeof manifest.contentHash === 'string' ? manifest.contentHash : '';
@@ -70,8 +71,45 @@ export async function loadAiVersionPage(manifest: unknown, pageKey: string, fetc
   return { pageKey, variants, allOk: offered.every((v) => variants[v]?.ok === true) };
 }
 
+/** 画面が使う目録の見え方（表示用の最小の項目。本文・費用・uid は持たない。文字列は React のテキストとして描く） */
+export interface AiManifestView {
+  revision: number;
+  contentHash: string;
+  offered: ('minimal' | 'creative' | 'premium')[];
+  variants: Record<string, { label: string; name: string; tagline: string }>;
+  pages: { pageKey: string; label: string; path: string }[];
+  workHash: string | null;
+}
+const OFFERED_IDS = ['minimal', 'creative', 'premium'] as const;
+const txt = (v: unknown, max: number): string => (typeof v === 'string' ? v.slice(0, max) : '');
+
+/**
+ * 目録（生の data）→ 画面が使う形。AI 版でない（旧版・未知の source・形が違う）なら null＝描かない・承認させない（戻しの互換）。
+ * 旧版の目録（designVersionDoc の形）をここへ渡しても throw しない
+ */
+export function aiManifestView(manifest: unknown): AiManifestView | null {
+  if (!isObj(manifest) || designVersionSource(manifest) !== 'studio-ai') return null;
+  const revision = manifest.revision;
+  if (typeof revision !== 'number' || !Number.isInteger(revision) || revision < 1) return null;
+  if (typeof manifest.contentHash !== 'string' || !HEX64.test(manifest.contentHash)) return null;
+  const offered = (Array.isArray(manifest.offered) ? manifest.offered : []).filter((x): x is (typeof OFFERED_IDS)[number] => (OFFERED_IDS as readonly unknown[]).includes(x));
+  if (offered.length === 0 || !Array.isArray(manifest.pages) || manifest.pages.length === 0) return null;
+  const vs = isObj(manifest.variants) ? manifest.variants : {};
+  const variants: AiManifestView['variants'] = {};
+  for (const id of offered) {
+    const m = isObj(vs[id]) ? vs[id] as Record<string, unknown> : {};
+    variants[id] = { label: txt(m.label, 40), name: txt(m.name, 60), tagline: txt(m.tagline, 120) };
+  }
+  const pages: AiManifestView['pages'] = [];
+  for (const p of manifest.pages) {
+    if (!isObj(p) || typeof p.pageKey !== 'string' || !p.pageKey) return null;
+    pages.push({ pageKey: p.pageKey, label: txt(p.label, 100) || p.pageKey, path: txt(p.path, 200) });
+  }
+  return { revision, contentHash: manifest.contentHash, offered, variants, pages, workHash: typeof manifest.workHash === 'string' && HEX64.test(manifest.workHash) ? manifest.workHash : null };
+}
+
 /** 版ごとに 1 つ作る読み口（キャッシュを閉じ込める） */
 export function createAiVersionReader(fetchHtml: FetchAiHtml) {
   const cache: AiVersionCache = new Map();
-  return { loadPage: (manifest: unknown, pageKey: string) => loadAiVersionPage(manifest, pageKey, fetchHtml, cache), cache };
+  return { loadPage: (manifest: unknown, pageKey: string, only?: readonly string[]) => loadAiVersionPage(manifest, pageKey, fetchHtml, cache, only), cache };
 }
