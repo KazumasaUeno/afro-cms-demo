@@ -37,11 +37,9 @@ export interface StudioAiApprovalCtx {
  * 生成・削除・案の型の作り直しは管理者だけ（担当の開発者は見るだけ）。書き込みはすべて callable。承認済みサイトマップのページだけを対象にする
  */
 
-/** 検査結果の鍵: 案 id・自己申告の sha に加え、HTML の中身そのものの FNV-1a（sha が据え置きで中身だけ変わっても検査し直す。Codex studio-fix-r1 P1） */
-function checkKey(id: string, doc: { htmlSha256: string; html: string }): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < doc.html.length; i++) { h ^= doc.html.charCodeAt(i); h = Math.imul(h, 0x01000193); }
-  return `${id}:${doc.htmlSha256}:${doc.html.length}:${(h >>> 0).toString(16)}`;
+/** 検査結果の鍵: 検査の入力そのもの（案 id・variant・slot・gen・自己申告の sha・bytes・HTML 全文）。どれか 1 つでも変われば検査し直す（Codex studio-fix-r1 P1。ハッシュで短くしない＝衝突しない） */
+function checkKey(id: string, doc: { htmlSha256: string; html: string; bytes?: unknown; variant?: unknown; slot?: unknown; gen?: unknown }): string {
+  return JSON.stringify([id, doc.variant ?? null, doc.slot ?? null, doc.gen ?? null, doc.htmlSha256, doc.bytes ?? null, doc.html]);
 }
 
 export function LiveStudioAiSection(props: {
