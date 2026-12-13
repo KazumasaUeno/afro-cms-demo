@@ -36,6 +36,14 @@ export interface StudioAiApprovalCtx {
  * getStudioAiStatus が無効（フラグ off・許可リスト外・呼べない）なら何も出さない＝今のスタジオ（テンプレートの 3 案・メモ）は変わらない（AC-01・AC-40）。
  * 生成・削除・案の型の作り直しは管理者だけ（担当の開発者は見るだけ）。書き込みはすべて callable。承認済みサイトマップのページだけを対象にする
  */
+
+/** 検査結果の鍵: 案 id・自己申告の sha に加え、HTML の中身そのものの FNV-1a（sha が据え置きで中身だけ変わっても検査し直す。Codex studio-fix-r1 P1） */
+function checkKey(id: string, doc: { htmlSha256: string; html: string }): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < doc.html.length; i++) { h ^= doc.html.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return `${id}:${doc.htmlSha256}:${doc.html.length}:${(h >>> 0).toString(16)}`;
+}
+
 export function LiveStudioAiSection(props: {
   projectId: string; role: string; archived: boolean;
   sitemapApproved: boolean; sitemapRevision: number | null;
@@ -119,7 +127,7 @@ export function LiveStudioAiSection(props: {
   }, [page, sec.variants]);
   const [checked, setChecked] = useState<Record<string, boolean>>({});
   // 検査し直すのは「案の id と htmlSha256 の組」が変わったときだけ（docs の参照では回さない＝読み込み中の空の値で回り続けて固まらない）
-  const docsKey = docs.map(({ id, doc }) => `${id}:${doc ? doc.htmlSha256 : '-'}`).join('|');
+  const docsKey = docs.map(({ id, doc }) => (doc ? checkKey(id, doc) : `${id}:-`)).join('|');
   const docsRef = useRef(docs);
   docsRef.current = docs;
   useEffect(() => {
@@ -127,7 +135,7 @@ export function LiveStudioAiSection(props: {
     void Promise.all(docsRef.current.map(async ({ id, doc }) => {
       if (!doc) return [id, false] as const;
       const r = await validateStudioSavedVariant(doc);
-      return [`${id}:${doc.htmlSha256}`, r.ok && studioAiHtmlRenderable(doc.html)] as const;
+      return [checkKey(id, doc), r.ok && studioAiHtmlRenderable(doc.html)] as const;
     })).then((es) => {
       if (!alive) return;
       const next = Object.fromEntries(es);
@@ -142,7 +150,7 @@ export function LiveStudioAiSection(props: {
 
   const shown: StudioAiVariantShown[] = docs.map(({ id, doc }) => {
     const meta = page?.variants[id];
-    const ok = doc ? checked[`${id}:${doc.htmlSha256}`] : undefined;
+    const ok = doc ? checked[checkKey(id, doc)] : undefined;
     return {
       id, last: meta?.last ?? null, errorCode: meta?.errorCode ?? null,
       html: doc && ok === true ? doc.html : null,
@@ -151,7 +159,7 @@ export function LiveStudioAiSection(props: {
       check: doc && ok === true ? { checkStatus: doc.checkStatus, checkCodes: doc.checkCodes, check: doc.check } : null,
     };
   });
-  const pendingCheck = docs.some(({ id, doc }) => doc && checked[`${id}:${doc.htmlSha256}`] === undefined);
+  const pendingCheck = docs.some(({ id, doc }) => doc && checked[checkKey(id, doc)] === undefined);
 
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
