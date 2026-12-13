@@ -293,3 +293,77 @@ test('配線: callable の定義に enforceAppCheck・timeout 300 秒・512MiB�
   const fns = freq('./lib/design/index.js').makeDesignFunctions({ enforceAppCheck: true, cors: false });
   assert.ok(fns.submitStudioDesign && fns.submitDesign);
 });
+
+/* ---------- U4: 画像（IMPL_PLAN_STUDIO_IMAGES_PINS U4・DATA §3.4。AC-I-07・AC-I-08） ---------- */
+const sharp = freq('sharp');
+const mkPng = (w, h, r = 200) => sharp({ create: { width: w, height: h, channels: 3, background: { r, g: 30, b: 30 } } }).jpeg().toBuffer();
+const putImage = async (pageKey, buf, o = {}) => {
+  const sha = o.sha ?? sha256hex2(buf);
+  const m = await sharp(buf).metadata();
+  await db.doc(`projects/p1/studioAiPages/${pageKey}/studioAiImages/${sha}`).set({ schemaVersion: 1, data: buf, mime: 'image/jpeg', w: m.width, h: m.height, bytes: buf.length, role: 'photo', source: 'site', createdAt: T, ...(o.doc ?? {}) });
+  return sha;
+};
+const { createHash } = await import('node:crypto');
+function sha256hex2(b) { return createHash('sha256').update(b).digest('hex'); }
+const imgHtml = (tag, ...shas) => studioHtml(tag, shas.map((s) => `<img data-pimg="${s}" alt="">`).join(''));
+
+test('U4 画像あり: 参照された画像が版の aiImg/{sha} へ写り（重複 1 回）、目録 imgHashes に入る。contentHash の式は変わらない。作業中の画像を全削除しても版に残る（AC-I-07）', async () => {
+  const b1 = await mkPng(40, 30, 10); const b2 = await mkPng(50, 20, 90);
+  const s1 = await putImage('a-home', b1); const s2 = await putImage('a-home', b2); const s3 = await putImage('a-shop', b1);
+  assert.equal(s1, s3); // 同じ中身＝同じ sha（別ページの置き場にも同じ文書）
+  await seedStudio({ html: {
+    'a-home:minimal': imgHtml('h-min', s1, s2), 'a-home:creative': imgHtml('h-cre', s1), 'a-shop:minimal': imgHtml('s-min', s1),
+  } });
+  const out = await submit('devA');
+  const v = await get('projects/p1/designVersions/r1');
+  assert.deepEqual(v.imgHashes, [s1, s2].sort());
+  assert.deepEqual(await ids('projects/p1/designVersions/r1/aiImg'), [s1, s2].sort());
+  assert.equal(v.contentHash, out.contentHash);
+  assert.equal(v.contentHash, await shared.studioDesignContentHashOf({ offered: v.offered, variants: v.variants, pages: v.pages, customerVisible: v.customerVisible }));
+  const d = await get(`projects/p1/designVersions/r1/aiImg/${s2}`);
+  assert.deepEqual(Object.keys(d).sort(), ['bytes', 'createdAt', 'data', 'h', 'mime', 'role', 'schemaVersion', 'source', 'w']);
+  assert.equal(sha256hex2(Buffer.from(d.data)), s2); assert.equal(d.w, 50); assert.equal(d.h, 20);
+  for (const pk of ['a-home', 'a-shop']) for (const x of await ids(`projects/p1/studioAiPages/${pk}/studioAiImages`)) await db.doc(`projects/p1/studioAiPages/${pk}/studioAiImages/${x}`).delete();
+  assert.deepEqual(await ids('projects/p1/designVersions/r1/aiImg'), [s1, s2].sort()); // 版だけで描ける
+});
+
+test('U4 画像なし（関門 off 相当・参照 0 件）: aiImg を作らず imgHashes は []。今までの版と同じ contentHash', async () => {
+  const out = await submit('devA');
+  const v = await get('projects/p1/designVersions/r1');
+  assert.deepEqual(v.imgHashes, []);
+  assert.deepEqual(await ids('projects/p1/designVersions/r1/aiImg'), []);
+  assert.equal(v.contentHash, out.contentHash);
+});
+
+test('U4 AC-I-08: 参照画像が 1 枚欠けると images-missing。版・承認記録・要約は書かない。写した分は孤児として数える', async () => {
+  const s1 = await putImage('a-home', await mkPng(40, 30, 10));
+  const ghost = 'e'.repeat(64);
+  await seedStudio({ html: { 'a-home:minimal': imgHtml('h', s1, ghost) } });
+  await assert.rejects(submit('devA'), reason('images-missing', { count: 1 }));
+  await noWrites();
+  assert.ok(log.logs.some(([l, m, f]) => l === 'warn' && m === 'design.submitAi.orphan' && f.created >= 1));
+});
+
+test('U4 保存物を信用しない: sha 不一致・型の偽り・画素・bytes の食い違いの画像は images-missing', async () => {
+  const buf = await mkPng(40, 30, 10); const other = await mkPng(41, 31, 20);
+  const cases = [
+    ['sha 不一致（別の中身を ID に）', async () => putImage('a-home', buf, { sha: sha256hex2(other) })],
+    ['mime の偽り', async () => putImage('a-home', buf, { doc: { mime: 'image/png' } })],
+    ['w×h の食い違い', async () => putImage('a-home', buf, { doc: { w: 400, h: 300 } })],
+    ['bytes の食い違い', async () => putImage('a-home', buf, { doc: { bytes: buf.length + 1 } })],
+  ];
+  for (const [label, put] of cases) {
+    await reset(); await seed(); await seedStudio(); log.logs.length = 0;
+    const sha = await put();
+    await seedStudio({ html: { 'a-home:minimal': imgHtml('h', sha) } });
+    await assert.rejects(submit('devA'), reason('images-missing'), label);
+    await noWrites();
+  }
+});
+
+test('U4 ログに画像のバイト・sha を出さない（カナリア 0）', async () => {
+  const s1 = await putImage('a-home', await mkPng(40, 30, 10));
+  await seedStudio({ html: { 'a-home:minimal': imgHtml('h', s1) } });
+  await submit('devA');
+  assert.ok(!JSON.stringify(log.logs).includes(s1));
+});
