@@ -1352,3 +1352,11 @@
 - ライブ提案（/present）の動きは変えていない（費用の台帳に「帳簿」の引数を足しただけ。既定値は従来どおり）
 - 検証（feat/studio-ai-design 4189cde。エミュレーター demo-afro-cms）: test:unit 1300/1300・test:functions 1058/1058・test:rules 1492/1492（836dcf9 時点。以降の変更は studio の rules 23/23）・すべて skip 0。build 成功。画面はエミュレーターで印の切り替え・AI 案の表示・権限ごとの出し分けを確認
 - 未確認: 本物の Stitch・Claude での生成（本番で許可リストに入れた後に 1 回で確かめる）、1280px 未満・ダークモード・キーボード操作、一括削除のボタンの見た目
+
+## ページごとの AI デザイン 3 案を本番（internal）へ反映 — 2026-12-13
+
+- 本番（afro-cms-4a6ff）へ反映。main d027c5d → フラグ切替 a6f69e2。順序は Rules・Index → Functions（STUDIO_AI_MODE=off）→ Hosting → 新キュー studioAiTask の invoker 付与 → フラグ `STUDIO_AI_MODE=internal`・許可リスト `r3DKL56HfOq8HmvNBTTX`（アイグランの案件）で Functions 再デプロイ（deploy の関門を通過）
+- 検証: test:unit 1308/1308・test:functions 1070/1070（deploy の中でも同数）。Release Gate PASS（d027c5d）
+- 新しい Functions 7 本（getStudioAiStatus・startStudioAiRun・saveStudioAiTargets・resetStudioAiStyle・deleteStudioAiPage・purgeStudioAiProject・studioAiTask）。worker `studioaitask-00002-tuf`（Secret は ANTHROPIC_API_KEY v3・STITCH_API_KEY v1。値は書かない）。キュー studioAiTask は同時 3・再試行なし
+- 戻し: 前の Rules `6d571c57-ab11-456c-be10-0170b9a6edb5`・前の Hosting 版 `06acac76051648b7`（今回の版 `b478242af55ddf54`）。フラグは STUDIO_AI_MODE=off・許可リスト空で Functions を再デプロイ（データは残る）
+- 未確認: 本物の Stitch・Claude での 1 ページ生成（管理者のブラウザ操作が要る。未実施）
