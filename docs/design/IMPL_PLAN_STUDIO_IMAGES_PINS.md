@@ -111,7 +111,7 @@
 | 23 お客様が work・他版・Revs を get/list → 拒否・client write 全拒否 | U5 | `studio-images-pins.test.mjs` |
 | 24 削除後に本文が文書にも Revs にも無い・purge でピン・Revs 0 | U8a/U8b | `design-pins`・`studio-ai-purge-keeps-version` |
 | 25 `saveDesignMemo` の直呼び出し → 拒否 | U8b | `design-memo.test.mjs` |
-| 26 取得失敗・ピン作成のログに URL のパス・クエリ・本文が無い | U2/U8a | ログを捕まえて検査 |
+| 26 取得失敗・ピン作成のログに URL のパス・クエリ・本文・画像のバイトが無い | U2/U8a | **画像側（U2）＝`tests/functions/studio-images.test.mjs` の「TEST-26」**（ログを捕まえて検査・実装済み）。ピン側は `design-pins.test.mjs`（U8a） |
 
 - **Rules はエミュレータの緑だけを根拠にしない**: お客様の版のピン・`aiImg` の読み取りを本番の Rules で 1 回確認（確認用案件で・qa）
 - E2E: Focused（ピンを置く・版の画像が出る）だけ毎回。Full は Release Gate（`DEFERRED_TO_RELEASE_GATE`）
