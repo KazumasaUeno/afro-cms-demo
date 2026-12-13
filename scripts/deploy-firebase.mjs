@@ -832,9 +832,9 @@ export function sourceDesignPinCollections(src) {
 /**
  * 画像の関門。返り値は mode（off / on）。値の綴り違いは常に throw。
  * on: ①法務の行「AI-SCOPE: studio-images」②STUDIO_AI_MODE が off でない（画像だけ動かさない）③DATA_RETENTION の印（STUDIO-IMAGES-PINS-RETENTION:）
- * 加えて purgeWiring（既定 true。lib を見る段）では、ピンの purge の配線漏れを止める: ④functions/src と lib の DESIGN_PIN_COLLECTIONS が期待値と一致（on でなくても見る＝ピンは画像の関門と無関係に出るため）
+ * ④functions/src と lib（purgeWiring が true のときだけ lib）の DESIGN_PIN_COLLECTIONS が期待値と一致（ピンの purge の配線漏れ）。on のとき、または pinsWiring: true のとき（deploy の本流は常にこれを付ける＝ピンは画像の関門と無関係に出るため）
  */
-export function checkStudioImagesGuard(project, { functionsDir = join(root, 'functions'), legalFile = AI_LEGAL_CLEARANCE_FILE, retentionFile = STUDIO_RETENTION_FILE, purgeWiring = true } = {}) {
+export function checkStudioImagesGuard(project, { functionsDir = join(root, 'functions'), legalFile = AI_LEGAL_CLEARANCE_FILE, retentionFile = STUDIO_RETENTION_FILE, purgeWiring = true, pinsWiring = false } = {}) {
   const env = (k) => readFunctionsEnvValue(k, project, functionsDir);
   const mode = parseStudioImagesStrict(env('STUDIO_AI_IMAGES'));
   if (mode === 'on') {
@@ -845,18 +845,19 @@ export function checkStudioImagesGuard(project, { functionsDir = join(root, 'fun
       throw new Error('STUDIO_AI_IMAGES=on ですが STUDIO_AI_MODE が off です（スタジオ AI が止まっている間は画像だけを動かさない。STUDIO_AI_MODE を internal / on にするか画像を off に戻す）');
     }
   }
-  if (mode === 'on' || purgeWiring) {
+  const wiring = mode === 'on' || pinsWiring;
+  if (wiring) {
     if (!existsSync(retentionFile) || !STUDIO_IMAGES_RETENTION_MARKER.test(readFileSync(retentionFile, 'utf8'))) {
       throw new Error('docs/design/DATA_RETENTION_DRAFT.md に行頭が「STUDIO-IMAGES-PINS-RETENTION:」の行（画像・ピンの保持）がありません');
     }
   }
-  if (purgeWiring) {
+  if (wiring) {
     const srcFile = join(functionsDir, 'src', 'ai', 'shared', 'designPins.ts');
     const src = existsSync(srcFile) ? sourceDesignPinCollections(readFileSync(srcFile, 'utf8')) : null;
     if (!sameSetSorted(src, DESIGN_PIN_COLLECTIONS_EXPECTED)) {
       throw new Error(`functions/src/ai/shared/designPins.ts の DESIGN_PIN_COLLECTIONS が関門の期待値（${DESIGN_PIN_COLLECTIONS_EXPECTED.join(', ')}）と一致しません（コレクションを足したら purge と関門の両方を直す）`);
     }
-    if (!sameSetSorted(readBuiltStringArray(functionsDir, 'designPins.js', 'DESIGN_PIN_COLLECTIONS'), DESIGN_PIN_COLLECTIONS_EXPECTED)) {
+    if (purgeWiring && !sameSetSorted(readBuiltStringArray(functionsDir, 'designPins.js', 'DESIGN_PIN_COLLECTIONS'), DESIGN_PIN_COLLECTIONS_EXPECTED)) {
       throw new Error('functions/lib の DESIGN_PIN_COLLECTIONS が関門の期待値と一致しません（lib が古い。functions をビルドし直す）');
     }
   }
@@ -993,10 +994,12 @@ function main() {
   if (targets.includes('functions')) {
     // ビルド前は src だけで早く止め（lib はまだ古い）、ビルドとテストの後に lib まで確かめる（Q-10）
     checkAiLegalClearance(project, { purgeWiring: false });
+    checkStudioImagesGuard(project, { purgeWiring: false, pinsWiring: true });
     const presentMode = checkPresentGuard(project);
     checkKnowledgeBeforeDeploy();
     checkFunctionsBeforeDeploy();
     checkAiLegalClearance(project);
+    checkStudioImagesGuard(project, { pinsWiring: true });
     const envOf = (key) => readFunctionsEnvValue(key, project) || '(未設定)';
     console.log(`[deploy] AI_SITEMAP_MODE=${envOf('AI_SITEMAP_MODE')} AI_SITEMAP_RETENTION_DAYS=${envOf('AI_SITEMAP_RETENTION_DAYS')}（法務・削除の配線・保持日数の関門を通過）`);
     console.log(`[deploy] AI_DESIGN_MODE=${envOf('AI_DESIGN_MODE')} AI_DESIGN_RETENTION_DAYS=${envOf('AI_DESIGN_RETENTION_DAYS')}（法務・削除の配線・保持日数の関門を通過）`);

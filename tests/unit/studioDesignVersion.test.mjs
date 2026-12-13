@@ -232,3 +232,14 @@ test('P2: 属性値の中の実体参照で隠した連絡先を置き換えて�
   const t = replaceContactsInHtml('<p title="&quot;q&quot;">03-1234-5678</p>');
   assert.ok(t.html.includes('title="&quot;q&quot;"'), t.html);
 });
+
+test('目録: imgHashes（版の画像の sha。省略は []・重複除去・hex64 以外・1,200 超は拒否）。キー一覧に入っており contentHash の式は変えない（AC-I-18）', async () => {
+  assert.ok(STUDIO_DESIGN_MANIFEST_KEYS.includes('imgHashes'));
+  const base = await build();
+  assert.deepEqual(base.manifest.imgHashes, []);
+  const a = 'a'.repeat(64), b = 'b'.repeat(64);
+  const withImg = await build({ imgHashes: [a, b, a] });
+  assert.deepEqual(withImg.manifest.imgHashes, [a, b]);
+  assert.equal(withImg.manifest.contentHash, base.manifest.contentHash, '画像の目録は contentHash の入力に入れない（HTML の sha が束ねる）');
+  for (const bad of [['A'.repeat(64)], ['x'], [5], 'a', Array.from({ length: 1201 }, (_, i) => i.toString(16).padStart(64, '0'))]) await assert.rejects(() => build({ imgHashes: bad }), (e) => e instanceof StudioDesignVersionError && e.code === 'imgHashes');
+});
