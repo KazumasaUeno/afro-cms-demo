@@ -41,41 +41,12 @@ beforeEach(async () => {
   await seed(); await seedPartnerDev(); await seedStudio();
 });
 
-test('SO2-TEST-17 pinPolicy の表（役割 × mode × ctx × 版の状態 × 操作 × 作成者）', () => {
-  const ver = (o = {}) => ({ customerVisible: true, status: 'requested', current: true, approved: false, ...o });
-  const row = (i) => C.pinPolicy({ role: 'admin', mode: 'on', ctx: 'version', ver: ver(), pin: { status: 'open', isAuthor: true }, ...i });
-  const ok = (i) => assert.deepEqual(row(i), { ok: true }, JSON.stringify(i));
-  const no = (i, code, reason) => { const r = row(i); assert.equal(r.ok, false, JSON.stringify(i)); assert.equal(r.code, code, JSON.stringify(i)); if (reason) assert.equal(r.reason, reason, JSON.stringify(i)); };
-  let n = 0;
-  for (const op of C.PIN_OPS) {
-    no({ op, role: 'partner' }, 'permission-denied'); n++;
-    no({ op, role: 'partner', ctx: 'work' }, 'permission-denied'); n++;
-    no({ op, role: 'admin', mode: 'off' }, 'failed-precondition', 'not-open'); n++;
-    no({ op, role: 'client', ctx: 'work' }, 'permission-denied'); n++;
-    for (const mode of ['internal', 'off']) { no({ op, role: 'client', mode }, 'failed-precondition', 'not-open'); n++; }
-    for (const v of [ver({ customerVisible: false }), ver({ status: 'draft' }), ver({ status: 'approved', approved: true }), ver({ current: false })]) { no({ op, role: 'client', ver: v }, 'failed-precondition', 'not-open'); n++; }
-  }
-  ok({ op: 'create', role: 'client', pin: undefined });
-  ok({ op: 'edit', role: 'client' }); ok({ op: 'resolve', role: 'client' }); ok({ op: 'reopen', role: 'client' }); ok({ op: 'delete', role: 'client' }); n += 5;
-  for (const op of ['edit', 'resolve', 'reopen', 'delete']) { no({ op, role: 'client', pin: { status: 'open', isAuthor: false } }, 'permission-denied'); n++; }
-  no({ op: 'delete', role: 'client', pin: { status: 'resolved', isAuthor: true } }, 'permission-denied'); n++;
-  // 社内: 作成・解決は誰のでも／編集は自分のだけ／削除は admin が全部・社内は自分のだけ
-  for (const role of ['admin', 'inhouse']) {
-    ok({ op: 'create', role, pin: undefined }); ok({ op: 'resolve', role, pin: { status: 'open', isAuthor: false } }); ok({ op: 'reopen', role, pin: { status: 'resolved', isAuthor: false } }); n += 3;
-    no({ op: 'edit', role, pin: { status: 'open', isAuthor: false } }, 'permission-denied'); ok({ op: 'edit', role }); n += 2;
-    // 承認済み: resolve / reopen だけ。旧版: create / edit / delete 不可
-    for (const op of ['create', 'edit', 'delete']) {
-      no({ op, role, ver: ver({ status: 'approved', approved: true }) }, 'failed-precondition', 'approved');
-      no({ op, role, ver: ver({ current: false }) }, 'failed-precondition', 'old-version'); n += 2;
-    }
-    for (const op of ['resolve', 'reopen']) { ok({ op, role, ver: ver({ status: 'approved', approved: true }) }); ok({ op, role, ver: ver({ current: false }) }); n += 2; }
-    ok({ op: 'create', role, ctx: 'work', ver: undefined }); n++;
-  }
-  ok({ op: 'delete', role: 'admin', pin: { status: 'resolved', isAuthor: false } }); ok({ op: 'delete', role: 'inhouse' }); n += 2;
-  no({ op: 'delete', role: 'inhouse', pin: { status: 'open', isAuthor: false } }, 'permission-denied'); n++;
-  no({ op: 'edit', role: 'admin', pin: undefined }, 'permission-denied'); n++; // 対象のピンが無い
-  console.log(`pinPolicy rows: ${n}`);
-  assert.ok(n >= 50);
+test('共有の契約を使う（値を二重に持たない）: DESIGN_PIN_COLLECTIONS・上限・端末の H は src/shared と同じ', () => {
+  const shared = freq('./lib/ai/shared/designPins.js');
+  assert.deepEqual([...C.DESIGN_PIN_COLLECTIONS], ['designPins', 'designPinEvents', 'designPinStats', 'designPinMeta', 'designPinRate']);
+  assert.equal(C.pinPolicy, shared.pinPolicy);
+  assert.deepEqual([C.PIN_LIMITS.textMax, C.PIN_LIMITS.revsMax, C.PIN_LIMITS.projectTotalMax, C.PIN_LIMITS.projectDayCreatesMax, C.PIN_LIMITS.perUserPerMinute, C.PIN_LIMITS.perKeyMax], [500, 50, 5000, 600, 30, 200]);
+  assert.deepEqual(Object.values(C.PIN_DEVICES).map((d) => [d.width, d.height]), [[1280, 8000], [820, 10000], [390, 14000]]);
 });
 
 test('work に作成: admin・社内の担当。保存値はサーバーが決める（htmlSha・authorKey・seq・時刻）。uid を文書に出さない', async () => {
@@ -224,7 +195,7 @@ test('SO2-TEST-17 版（依頼中・on）: お客様が作成・自分のピン�
   const r = await act('cli', 'resolve', c.pinId, { ctx: 'r1', baseSeq: 2 });
   assert.equal(r.status, 'resolved');
   assert.deepEqual([(await stats()).open, (await stats()).openClient], [1, 0]);
-  await assert.rejects(act('cli', 'delete', c.pinId, { ctx: 'r1', baseSeq: 3 }), denied, '解決済みの削除は不可');
+  await assert.rejects(act('cli', 'delete', c.pinId, { ctx: 'r1', baseSeq: 3 }), notOpen, '解決済みの削除は不可');
   await act('cli', 'reopen', c.pinId, { ctx: 'r1', baseSeq: 3 });
   assert.deepEqual([(await stats()).open, (await stats()).openClient], [2, 1]);
   await act('cli', 'delete', c.pinId, { ctx: 'r1', baseSeq: 4 });
@@ -287,10 +258,10 @@ test('SO2-TEST-18 承認との競合: 承認が先に入ったら、お客様の
   const id = 'f'.repeat(32);
   await db.doc(`${VER}/${id}`).set(rawPin());
   await db.doc('projects/p1/designPinStats/a-home').set({ open: 1, openClient: 1, keys: { 'r1|minimal|pc1280': 1 } });
-  await assert.rejects(vcreate('adm'), rejects('failed-precondition', { reason: 'approved' }));
+  await assert.rejects(vcreate('adm'), notOpen);
   await assert.rejects(act('cli', 'resolve', id, { ctx: 'r1' }), notOpen, 'お客様は承認後は全拒否');
-  await assert.rejects(act('devA', 'edit', id, { ctx: 'r1', text: 'x' }), rejects('failed-precondition', { reason: 'approved' }), '承認済みは編集不可');
-  await assert.rejects(act('adm', 'delete', id, { ctx: 'r1' }), rejects('failed-precondition', { reason: 'approved' }));
+  await assert.rejects(act('devA', 'edit', id, { ctx: 'r1', text: 'x' }), notOpen, '承認済みは編集不可');
+  await assert.rejects(act('adm', 'delete', id, { ctx: 'r1' }), notOpen);
   assert.equal((await act('devA', 'resolve', id, { ctx: 'r1' })).status, 'resolved');
   assert.equal((await act('devA', 'reopen', id, { ctx: 'r1', baseSeq: 2 })).status, 'open');
 });

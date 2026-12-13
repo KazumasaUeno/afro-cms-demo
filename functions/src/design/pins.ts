@@ -21,7 +21,7 @@ import {
 } from './common';
 import {
   HEX64_RE, PIN_CTX_RE, PIN_DEVICES, PIN_ID_RE, PIN_LIMITS, PIN_OPS, PIN_REQUEST_ID_RE, PIN_VARIANTS, jstDay, normalizePinPoint, normalizePinText, pinPolicy,
-  type PinDevice, type PinMode, type PinOp, type PinRole, type PinVariant, type PinVersionState,
+  type PinDevice, type PinMode, type PinOp, type PinRole, type PinVariant,
 } from './pinsContract';
 
 export interface DesignPinDeps extends DesignDeps { flags: { mode?: unknown } }
@@ -101,7 +101,7 @@ function roleInProject(caller: { uid: string; role: string }, email: string, pid
     return 'client';
   }
   const members = (pSnap.data() as DesignProject).memberUids;
-  if (actor.role === 'developer' && Array.isArray(members) && members.includes(caller.uid)) return acc.affiliation === 'internal' ? 'inhouse' : 'partner';
+  if (actor.role === 'developer' && Array.isArray(members) && members.includes(caller.uid)) return acc.affiliation === 'internal' ? 'internal' : 'partner';
   throw denied();
 }
 
@@ -157,19 +157,19 @@ async function runPin(tx: Tx, db: Firestore, deps: DesignPinDeps, input: Input, 
   if (op !== 'create' && (!pin || pin.ctx !== ctx)) throw denied(); // 他案件・存在しない・置き場違い（区別しない）
   const authorKey = pinAuthorKey(pid, caller.uid);
   const dsg = isObj(p.design) ? p.design : {};
-  const ver: PinVersionState | undefined = isWork ? undefined : {
+  const verStatus = summaryStatus(p);
+  const version = isWork ? undefined : {
     customerVisible: verSnap?.exists === true && (verSnap.data() as Obj).customerVisible === true,
-    status: summaryStatus(p),
+    status: dsg.approvedRevision === rev ? 'approved' as const : verStatus === 'requested' ? 'requested' as const : 'other' as const,
     current: dsg.revision === rev,
-    approved: dsg.approvedRevision === rev,
   };
   if (!isWork && !verSnap?.exists) throw denied();
   const pol = pinPolicy({
-    op, role, mode, ctx: isWork ? 'work' : 'version', ver,
-    pin: pin ? { status: pin.status === 'resolved' ? 'resolved' : 'open', isAuthor: pin.authorKey === authorKey } : undefined,
+    op, role, mode, ctx, archived: p.archived === true, version,
+    pin: pin ? { status: pin.status === 'resolved' ? 'resolved' : 'open', mine: pin.authorKey === authorKey } : undefined,
   });
-  if (!pol.ok) throw pol.code === 'permission-denied' ? denied() : failedPre(pol.reason);
-  if (p.archived === true) throw failedPre('archived');
+  if (!pol.ok) throw pol.code === 'permission-denied' ? denied() : failedPre(pol.reason ?? 'not-open');
+  if (mode === 'off') throw failedPre('not-open'); // 機能が止まっている間は誰も書けない（共有の判定はお客様だけを止めるので、サーバーで全員に）
 
   // 冪等: 同じ requestId で同じ作成者の作成は、何も書かず既存を返す（計数を増やさない）
   if (op === 'create' && pin) {
@@ -230,7 +230,7 @@ async function runPin(tx: Tx, db: Firestore, deps: DesignPinDeps, input: Input, 
   if ((op === 'resolve' && pin?.status === 'resolved') || (op === 'reopen' && pin?.status !== 'resolved')) throw failedPre('state');
 
   // 書き込み
-  const side = role === 'client' ? 'client' : 'afro';
+  const side = pol.side;
   const wasOpen = pin?.status !== 'resolved';
   const pinSide = pin ? String(pin.authorSide) : side;
   let openDelta = 0; // stats.open の増減（authorSide=client は openClient も）
