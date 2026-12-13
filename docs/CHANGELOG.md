@@ -1373,3 +1373,14 @@
 - 本番反映（12-13）: Hosting サイト `afro-cms-4a6ff-frame` を作成 → functions → hosting:frame → hosting:app（枝 feat/site-avatar 9da5ba5。main cfb27ee を含む）
 - 戻し: hosting:app を前の版へ戻す（frame-src が無くなり、5 秒で今までの表示へ戻る）。functions と枠サイトは残っても害がない
 - 未確認: 本物の widget（マイク・SRI・不透明オリジンでの動作。OQ-04）と AC-AV-01・18（Chrome・Safari・iPad）。デモの run は 48 時間で消えるので前日以降に作って紐づける
+
+## デザインスタジオを「ページごとの AI 3 案」だけにし、承認もそこで行う — 2026-12-13
+
+- 管理者 `/ai-studio/design`・開発者 `/dev/design` から旧スタジオ（サイト全体の 3 案比較）を全案件で外した。お客様への承認依頼・取り下げ・代理承認は、ページごとの AI 3 案の欄で、案件で 1 案・全ページまとめて行う
+- 社内のみ（`STUDIO_AI_MODE=internal`）のまま全案件で使える（許可リストは使わない）。依頼は管理者と社内の開発者（協力会社は不可）。**お客様には AI 案を見せない**（ポータルは「社内で確認中」。お客様の承認は拒否、管理者の代理承認は可）。お客様へ見せる `on` は法務の記録（`AI-SCOPE: design-studio-customer`）の後
+- 旧方式で依頼中・承認済みの案件は読むだけで残る（取り下げ・代理承認は可）
+- 設計: `docs/design/REQ_STUDIO_AI_ONLY.md`・`DATA_`・`THREAT_`・`IMPL_PLAN_STUDIO_AI_ONLY.md`（§11 SO-INT）。法務の記録 §3.0.1（12-13 ユーザー決定）
+- 検証: test:unit 1367/1367・test:functions 1127/1127（deploy の中）・test:rules 1533/1533（deploy の中）・E2E（エミュレータ・Chromium/WebKit）on 22/22・internal 2/2。レビュー: code-reviewer Approve・security PASS w/ cond（条件は法務 §3.0.1 で解消）・Codex DEEP 3 回（P1 0。P2 1 件は受け入れた残り THREAT §9）
+- 本番反映（12-13）: firestore:rules → functions（submitStudioDesign 新設）→ hosting:app（枝 feat/studio-ai-only d64ce29）
+- 戻し: hosting:app を前の版へ戻すと旧スタジオに戻る（functions は旧 submitDesign を internal では閉じないので旧画面と両立）。Rules は前の版へ戻せる
+- 未確認: 本番での実操作（アイグランの代理承認は別セッションが実施予定）
