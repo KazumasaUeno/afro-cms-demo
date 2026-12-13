@@ -17,7 +17,8 @@ const P = 'projects/p1';
 const raw = (fn) => env.withSecurityRulesDisabled((ctx) => fn(ctx.firestore()));
 const canGet = (uid, path) => getDoc(doc(uid === 'unauth' ? env.unauthenticatedContext().firestore() : dbAs(env, uid), path));
 const canList = (uid, path) => getDocs(collection(uid === 'unauth' ? env.unauthenticatedContext().firestore() : dbAs(env, uid), path));
-const STAFF = ['admin1', 'admin2', 'devA', 'devB'];   // devB は協力会社の担当（見るだけ）
+const STAFF = ['admin1', 'admin2', 'devA', 'devB'];   // devB は協力会社の担当（見るだけ。revs は読めない）
+const INHOUSE = ['admin1', 'admin2', 'devA'];
 const OUT = ['devC', 'devP2', 'devNoAff', 'devOff', 'adminOff', 'client2', 'clientOff', 'unauth'];
 const IMG = aiSha('a1'); const IMG2 = aiSha('b2'); const ORPHAN = aiSha('c3');
 const imgDoc = (sha) => ({ schemaVersion: 1, data: Bytes.fromUint8Array(new Uint8Array([1, 2, 3])), mime: 'image/png', w: 1, h: 1, bytes: 3, role: 'photo', source: 'stitch', createdAt: 1 });
@@ -44,14 +45,15 @@ async function seedAll(state, { n = 1, customerVisible = true, imgHashes = [IMG,
 
 const WORK = [`${P}/studioAiPages/a-home/studioAiImages/${IMG}`, `${P}/designPins/pin1`, `${P}/designPins/pin1/revs/1`, `${P}/designPinEvents/e1`, `${P}/designPinStats/a-home`];
 const WORK_COL = [`${P}/studioAiPages/a-home/studioAiImages`, `${P}/designPins`, `${P}/designPins/pin1/revs`, `${P}/designPinEvents`, `${P}/designPinStats`];
+const isRevs = (p) => /\/revs(\/|$)/.test(p); // revs（編集前の本文）は admin・社内の担当だけ。協力会社の担当は読めない
 const NOBODY = [`${P}/designPinMeta/project`, `${P}/designPinRate/admin1`];
 
 describe('作業中の画像・ピン（SO2-TEST-12・23）', () => {
   test('admin・担当（協力会社を含む）は get・list できる', async () => {
     await seedAll('requested');
     for (const uid of STAFF) {
-      for (const p of WORK) await assertSucceeds(canGet(uid, p), `${uid} ${p}`);
-      for (const c of WORK_COL) await assertSucceeds(canList(uid, c), `${uid} ${c}`);
+      for (const p of WORK) await (isRevs(p) && !INHOUSE.includes(uid) ? assertFails : assertSucceeds)(canGet(uid, p), `${uid} ${p}`);
+      for (const c of WORK_COL) await (isRevs(c) && !INHOUSE.includes(uid) ? assertFails : assertSucceeds)(canList(uid, c), `${uid} ${c}`);
     }
   });
   test('お客様（依頼中でも）・担当外・他案件のお客様・無効・未ログインは get・list とも不可', async () => {
@@ -130,11 +132,12 @@ describe('版のピン designPins・revs（AC-P-05〜08・12・SO2-TEST-23）', 
     await seedAll('requested');
     for (const uid of OUT) { await assertFails(canGet(uid, PIN(1)), uid); await assertFails(canList(uid, `${P}/designVersions/r1/designPins`), `${uid} list`); }
   });
-  test('admin・担当（協力会社を含む）は版のピンと revs を get・list できる', async () => {
+  test('admin・担当（協力会社を含む）は版のピンを、revs は admin・社内の担当だけ get・list できる', async () => {
     await seedAll('approved');
     for (const uid of STAFF) {
-      await assertSucceeds(canGet(uid, PIN(1)), uid); await assertSucceeds(canGet(uid, `${PIN(1)}/revs/1`), `${uid} revs`);
-      await assertSucceeds(canList(uid, `${P}/designVersions/r1/designPins`), `${uid} list`); await assertSucceeds(canList(uid, `${PIN(1)}/revs`), `${uid} revs list`);
+      const revs = INHOUSE.includes(uid) ? assertSucceeds : assertFails; // revs は admin・社内の担当だけ（協力会社の担当は不可）
+      await assertSucceeds(canGet(uid, PIN(1)), uid); await revs(canGet(uid, `${PIN(1)}/revs/1`), `${uid} revs`);
+      await assertSucceeds(canList(uid, `${P}/designVersions/r1/designPins`), `${uid} list`); await revs(canList(uid, `${PIN(1)}/revs`), `${uid} revs list`);
     }
   });
   test('作業中のピンの Q1（pageKey・variant・device 等号＋createdAt 順＋limit）が admin・担当で通る', async () => {

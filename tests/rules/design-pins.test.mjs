@@ -69,10 +69,10 @@ describe('SO2-TEST-23 作業中のピン・stats・events: admin・担当（協�
     // Rules は通る（Index の有無はエミュレータでは問わない）
     await assertSucceeds(getDocs(q));
   });
-  test('Revs は admin・担当（協力会社を含む。U5 の Rules の決定）だけ。お客様は不可', async () => {
+  test('Revs は admin・社内の担当だけ（協力会社の担当・お客様は不可。DATA §6.5）', async () => {
     await seedPins();
-    for (const uid of STAFF) { await assertSucceeds(get(uid, `${P}/designPins/w1/revs/1`), uid); await assertSucceeds(list(uid, `${P}/designPins/w1/revs`), uid); }
-    for (const uid of ['client1', ...OUT]) { await assertFails(get(uid, `${P}/designPins/w1/revs/1`), uid); await assertFails(list(uid, `${P}/designPins/w1/revs`), uid); }
+    for (const uid of ['devB', 'client1', ...OUT]) { await assertFails(get(uid, `${P}/designPins/w1/revs/1`), uid); await assertFails(list(uid, `${P}/designPins/w1/revs`), uid); }
+    for (const uid of INHOUSE) { await assertSucceeds(get(uid, `${P}/designPins/w1/revs/1`), uid); await assertSucceeds(list(uid, `${P}/designPins/w1/revs`), uid); }
   });
   test('meta・rate は全員拒否（admin を含む）', async () => {
     await seedPins();
@@ -127,8 +127,8 @@ describe('SO2-TEST-23 版のピン: お客様は「お客様が読める版」�
   test('admin・担当（協力会社を含む）は版のピンを get / list、Revs は admin・社内の担当だけ', async () => {
     await seedPins('approved');
     for (const uid of STAFF) { await assertSucceeds(get(uid, V(1)), uid); await assertSucceeds(list(uid, `${P}/designVersions/r1/designPins`), uid); }
-    for (const uid of STAFF) await assertSucceeds(get(uid, `${V(1)}/revs/1`), uid);
-    await assertFails(get('client1', `${V(1)}/revs/1`));
+    for (const uid of INHOUSE) await assertSucceeds(get(uid, `${V(1)}/revs/1`), uid);
+    for (const uid of ['devB', 'client1']) await assertFails(get(uid, `${V(1)}/revs/1`), uid);
   });
 });
 
