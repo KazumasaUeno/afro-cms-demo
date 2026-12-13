@@ -134,6 +134,13 @@ test('checkFrameSite: CSP の違反（worker-src 欠落・frame-ancestors の過
   bad((v) => v.replace("default-src 'none'", "default-src 'self'"), /default-src/);
   bad((v) => v.replace("frame-src 'none'", "frame-src https://agent-base-single.vercel.app"), /frame-src/);
   bad((v) => v.replace('font-src data:', 'font-src data: https://fonts.example'), /font-src/);
+  // codex P2: 先頭に緩い同名指令を足す（ブラウザは最初を使う）・上書き指令を足す
+  bad((v) => `script-src * 'unsafe-inline'; ${v}`, /script-src が 2 回/);
+  bad((v) => `${v}; script-src 'unsafe-inline'`, /script-src が 2 回/);
+  bad((v) => `${v}; script-src-elem * 'unsafe-inline'`, /許可していない指令.*script-src-elem/);
+  bad((v) => `${v}; script-src-attr 'unsafe-inline'`, /許可していない指令.*script-src-attr/);
+  bad((v) => `${v}; style-src-elem *`, /許可していない指令.*style-src-elem/);
+  bad((v) => `${v}; prefetch-src *`, /許可していない指令/);
 });
 
 test('checkFrameSite: abs の script-src は 1 オリジン（hashed な widget-voice 用）でもパス指定でも通る', () => {

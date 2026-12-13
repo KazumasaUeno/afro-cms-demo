@@ -122,7 +122,21 @@ export function readShellConst(src, name) {
   return hits[0][1].trim();
 }
 
-const parseCsp = (v) => new Map(String(v).split(';').map((s) => s.trim()).filter(Boolean).map((s) => { const [k, ...rest] = s.split(/\s+/); return [k.toLowerCase(), rest]; }));
+/**
+ * CSP を読む。ブラウザは同名の 2 つ目以降を無視するので、重複は拒否する（後勝ちで読むと、先頭に足した緩い指定を見落とす。codex P2）
+ */
+const parseCsp = (v) => {
+  const m = new Map();
+  for (const s of String(v).split(';').map((x) => x.trim()).filter(Boolean)) {
+    const [k, ...rest] = s.split(/\s+/);
+    const key = k.toLowerCase();
+    if (m.has(key)) throw new Error(`frame の CSP に ${key} が 2 回あります（ブラウザは最初だけを使う）`);
+    m.set(key, rest);
+  }
+  return m;
+};
+/** 枠の CSP に置いてよい指令（これ以外＝script-src-elem・script-src-attr・style-src-elem 等の上書き指令は拒否する。codex P2） */
+const FRAME_CSP_DIRECTIVES = ['default-src', 'script-src', 'connect-src', 'img-src', 'style-src', 'font-src', 'media-src', 'frame-src', 'form-action', 'base-uri', 'object-src', 'worker-src', 'frame-ancestors'];
 const sameSet = (a, b) => a.length === b.length && new Set(a).size === a.length && b.every((x) => a.includes(x));
 
 /**
@@ -156,6 +170,8 @@ export function checkFrameSite({ firebaseJson = FIREBASE_JSON_FILE, constantsFil
   if (one('permissions-policy').replace(/\s+/g, ' ') !== 'microphone=(), camera=(), geolocation=()') throw new Error('frame の Permissions-Policy が microphone=(), camera=(), geolocation=() ではありません');
 
   const csp = parseCsp(one('content-security-policy'));
+  const extra = [...csp.keys()].filter((k) => !FRAME_CSP_DIRECTIVES.includes(k));
+  if (extra.length) throw new Error(`frame の CSP に許可していない指令があります: ${extra.join(' ')}`);
   const need = (dir) => {
     if (!csp.has(dir)) throw new Error(`frame の CSP に ${dir} がありません`);
     return csp.get(dir);
