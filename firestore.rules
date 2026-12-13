@@ -621,7 +621,7 @@ service cloud.firestore {
         // 版のピン（DATA §6.1・§6.5。書くのは callable designPin だけ）。お客様は aiHtml と同じ式（path の vid だけで判定＝resource.data を使わない）。revs は社内だけ
         match /designPins/{pinId} {
           allow get, list: if isAdmin() || assigned(pid)
-                     || (clientOf(pid) && dsgnVerVisible(proj(pid).design, vid)
+                     || (dsgnVerVisible(proj(pid).design, vid) && clientOf(pid)
                          && get(/databases/$(db)/documents/projects/$(pid)/designVersions/$(vid)).data.get('customerVisible', false) == true);
           allow create, update, delete: if false;
           match /revs/{seq} {
