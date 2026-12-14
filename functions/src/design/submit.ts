@@ -16,13 +16,14 @@ import { HttpsError } from 'firebase-functions/https';
 import { resolveCaller, type AuthLike } from '../ai/authz';
 import { errorCodeOf } from '../ai/log';
 import { jobRunning } from '../ai/request';
+import { expectedRevisionBase } from '../ai/shared/studioRefine';
 import { designAMissing } from '../ai/shared/designRules';
 import { DesignVersionError, type DesignCopy, type DesignCopySource, type DesignVersionBasis } from '../ai/shared/designVersion';
 import type { AnswerValue } from '../ai/shared/types';
 import { contentHashOf as sitemapContentHashOf } from '../sitemap/version';
 import {
   accountRef, approvalRef, approvedRequirements, approvedSitemap, assertInHouseDesignEditor, conflict, designAiDraftRef, designApprovalId,
-  DESIGN_MAX_REVISION, failureFields, internalRef, invalid, isObj, precondition, projectIdOf, projectRef, recordMatches,
+  DESIGN_MAX_REVISION, failureFields, internalRef, invalid, isObj, nextDesignRevision, precondition, projectIdOf, projectRef, recordMatches,
   requirementsRef, sameDesignBasis, seqOf, sitemapVersionRef, strictInput, summaryStatus, summaryUpdate, tokenEmail, versionRef, type DesignDeps,
 } from './common';
 import { buildDesignVersion } from './version';
@@ -78,7 +79,8 @@ export async function handleSubmitDesign(req: { auth?: AuthLike | null; data: un
 
       // 同じ依頼の 2 回目（応答が届かず押し直した等。CR-4）: 版を作り直さず、要約・版・記録の contentHash と人・文言の出どころの一致だけで判定する
       // （依頼後にサイト名・色が変わっても、AI 実行中・文言の鮮度が変わっても、同じ依頼なら同じ結果を返す）。何も書かない
-      if (st === 'requested' && curRev === expectRevision + 1 && editSeq === baseAnswersSeq) {
+      // P-7: 再承認の版の番号（design.refine.revision）を越えた番号でも再送と分かる式
+      if (st === 'requested' && curRev === expectedRevisionBase(p.design, expectRevision) + 1 && editSeq === baseAnswersSeq) {
         const [vSnap, recSnap] = await Promise.all([
           tx.get(versionRef(db, projectId, curRev)), tx.get(approvalRef(db, projectId, designApprovalId(curRev, 'submit'))),
         ]);
@@ -100,7 +102,7 @@ export async function handleSubmitDesign(req: { auth?: AuthLike | null; data: un
       if (curRev !== expectRevision || editSeq !== baseAnswersSeq) throw conflict();
       const missing = designAMissing((isObj(r.answers) ? r.answers : {}) as Record<string, AnswerValue>);
       if (missing.length > 0) throw precondition('answers-missing', missing.length);
-      const revision = curRev + 1;
+      const revision = nextDesignRevision(p.design); // P-7: max(design.revision, design.refine.revision) + 1
       if (revision > DESIGN_MAX_REVISION) throw precondition('revision-limit');
 
       // 承認の写し（hearing）と承認済みサイトマップの版。TX の中で読む（書き込みより前）
