@@ -4,6 +4,7 @@ import { useSearchParams } from 'react-router-dom';
 import { RouteLoader } from '@/components/layout/RouteLoader';
 import { DesignPreviewView } from '@/features/design/DesignPreviewView';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
+import { PORTAL_AI_TEXT } from '@/features/portal/PortalAiDesignSection';
 import { clientDesignView } from '../design';
 import { livePreviewModel, livePreviewTexts, previewProjectToRead, PREVIEW_NOT_FOUND } from '../portalDesign';
 import { useLiveDesign } from '../repositories';
@@ -28,6 +29,8 @@ export default function LiveDesignPreviewPage() {
     cv, loading: q.loading, error: q.error,
   });
 
+  // U-R0: 社内確認用の版（お客様の版の読み取りが拒否された）は「権限なし」ではなく「社内で確認中」
+  if (q.versionDenied) return <Box sx={{ p: 2 }}><EmptyState title={PORTAL_AI_TEXT.internalReview} /></Box>;
   if (model.kind === 'loading') return <RouteLoader label="デザイン案" />;
   if (model.kind === 'error') return <Box sx={{ p: 2 }}><LoadError what="デザイン案" /></Box>;
   if (model.kind === 'notFound') return <Box sx={{ p: 2 }}><EmptyState title={PREVIEW_NOT_FOUND.title} body={PREVIEW_NOT_FOUND.body} /></Box>;

@@ -506,7 +506,7 @@ describe('U1-2: トップデザインの変異テスト（元＝拒否／1 条�
     + "                      || (sid == 'memo' && clientOf(pid) && proj(pid).design.get('status', '') in ['requested','approved']);";
   const DSGN_LIST = 'allow list: if isAdmin() || assigned(pid);                                    // 文書は requirements';
   const VER_LIST = 'allow list: if isAdmin() || assigned(pid);                                    // 一覧は admin';
-  const VER_CLIENT = 'clientOf(pid) && dsgnVerVisible(proj(pid).design, vid)';
+  const VER_CLIENT = 'assigned(pid) || dsgnVerClientOk(pid, vid);';
   const DEV_BASIC = "(mine && ch.hasOnly(['clientName','siteName','industry','accent','launchDate','updatedAt','updatedBy'])";
 
   pair('design subcollections read opened to client ← design/{sid} の get にお客様の分岐が無い（DS-1）',
@@ -523,10 +523,10 @@ describe('U1-2: トップデザインの変異テスト（元＝拒否／1 条�
     () => mutate(BASE, DSGN_GET, "allow get: if sid in ['requirements','internal','memo'] && isAdmin();"));
   pair('designVersions client get widened (any vid) ← dsgnVerVisible（E-5。取り下げた版）',
     async (env) => { await designSeed(env, { state: 'draft', rev: 1 }); return getDoc(doc(dbAs(env, 'client1'), `${P1}/designVersions/r1`)); },
-    () => mutate(BASE, VER_CLIENT, 'clientOf(pid)'));
+    () => mutate(BASE, VER_CLIENT, 'assigned(pid) || clientOf(pid);'));
   pair('designVersions client get widened to other project ← clientOf(pid) の案件の一致',
     async (env) => { await designSeed(env, { state: 'approved' }); return getDoc(doc(dbAs(env, 'client2'), `${P1}/designVersions/r1`)); },
-    () => mutate(BASE, VER_CLIENT, 'isClient() && dsgnVerVisible(proj(pid).design, vid)'));
+    () => mutate(BASE, VER_CLIENT, 'assigned(pid) || (isClient() && dsgnVerVisible(proj(pid).design, vid));'));
   pair('designVersions list opened to client ← designVersions の list にお客様の分岐が無い（E-5）',
     async (env) => { await designSeed(env, { state: 'approved' }); return getDocs(collection(dbAs(env, 'client1'), `${P1}/designVersions`)); },
     () => mutate(BASE, VER_LIST, 'allow list: if isAdmin() || assigned(pid) || clientOf(pid);                                    // 一覧は admin'));
