@@ -29,6 +29,9 @@ export type PreparedHtml =
   | { ok: true; html: string; sha: string; srcSha: string; bytes: number; replaced: number; refs: string[] }
   | { ok: false; codes: string[] };
 
+/** 版へ写すときの変換（neutralizeLinks → 連絡先の置き換え）。prepareVersionHtml と再承認の「変わったページ」の判定（designRefine status）が同じ関数を使う＝単一の正 */
+export const copyHtmlForVersion = (html: string): { html: string; replaced: number } => replaceContactsInHtml(neutralizeLinks(html));
+
 /**
  * 1 案の保存物を版へ写せる形にする（読み書きなし）。保存物を信用しない:
  * 文書（variant・slot・html・bytes・htmlSha256）を検査 → neutralizeLinks → replaceContactsInHtml → 再検査 → sha。
@@ -44,7 +47,7 @@ export async function prepareVersionHtml(d: Obj | undefined, variant: string, sl
     const html = String(d.html);
     return { ok: true, html, sha: srcSha, srcSha, bytes: Buffer.byteLength(html, 'utf8'), replaced: 0, refs: studioImageRefs(html) };
   }
-  const { html, replaced } = replaceContactsInHtml(neutralizeLinks(String(d.html)));
+  const { html, replaced } = copyHtmlForVersion(String(d.html));
   const bytes = Buffer.byteLength(html, 'utf8');
   const sha = sha256Utf8(html);
   const second = await validateStudioSavedVariant({ variant, slot, html, bytes, htmlSha256: sha } as never);

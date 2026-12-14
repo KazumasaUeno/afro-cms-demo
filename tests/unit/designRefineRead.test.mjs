@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { designSummaryOf, designVersionToRead, refineVersionToRead } from '../../src/live/design.ts';
 import {
-  buildRefineExport, createRefineHtmlReader, createRequestIdKeeper, refineCallFailure, refineChangedPageKeys, refineImportInput, refineKnownImgHashes, refineSameAfterCopy, refineRevOf, refineRevertInput, refineRevsOf, refineStatusInput, refineStatusOf,
+  buildRefineExport, createRefineHtmlReader, createRequestIdKeeper, refineCallFailure, refineChangedPageKeys, refineImportInput, refineKnownImgHashes, refineRevOf, refineRevertInput, refineRevsOf, refineStatusInput, refineStatusOf,
   refineWorkHashOfStatus, submitRefineInput, transitionRefineInput,
 } from '../../src/live/designRefineRead.ts';
 import { REFINE_CSP_META } from '../../src/shared/ai/studioRefineHtml.ts';
@@ -89,16 +89,16 @@ test('A: 変わったページは今の承認版（prevSha）と比べる — A 
   assert.deepEqual(refineChangedPageKeys([pg(H2, H)]), ['a-home']);
 });
 
-test('A: 写した後（neutralizeLinks → 連絡先の置き換え）に承認版と同じになるページは「変わっていない」（サーバーと同じ変換）', async () => {
-  const { sha256Hex } = await import('../../src/shared/ai/answersHash.ts');
-  const { replaceContactsInHtml } = await import('../../src/shared/ai/studioDesignVersion.ts');
-  const { neutralizeLinks } = await import('../../src/shared/ai/studioNeutralize.ts');
-  const withMail = '<html><body><p>連絡は info@example.com まで</p></body></html>';
-  const masked = replaceContactsInHtml(neutralizeLinks(withMail)).html;
-  assert.notEqual(masked, withMail);
-  assert.equal(await refineSameAfterCopy(withMail, await sha256Hex(masked)), true, '連絡先だけが違う');
-  assert.equal(await refineSameAfterCopy(withMail, await sha256Hex(withMail)), false, '置き換えた後の sha と比べる（置き換え前の sha とは一致しない）');
-  assert.equal(await refineSameAfterCopy('<p>別</p>', await sha256Hex(masked)), false);
+test('A: 写した後に承認版と同じになるページ（サーバーが changed:false を返す）は変わったページに入れない。ブラウザでは置き換えを走らせない', () => {
+  const pg = (curSha, prevSha, changed) => ({ pageKey: 'a-home', cur: 1, curSha, rootSha: H, prevSha, ...(changed === undefined ? {} : { changed }) });
+  assert.deepEqual(refineChangedPageKeys([pg(H2, H, true)]), ['a-home']);
+  assert.deepEqual(refineChangedPageKeys([pg(H2, H, false)]), [], '連絡先だけが違う（サーバー判定）');
+  assert.deepEqual(refineChangedPageKeys([pg(H2, H)]), ['a-home'], '判定なし（旧サーバー・デモ）は違うとして扱う');
+  assert.deepEqual(refineChangedPageKeys([pg(H, H, true)]), [], 'curSha = prevSha は常に変わっていない');
+  // 状態の読み取り: changed は boolean だけ通す（他の型は無かったことにする）
+  const st = refineStatusOf({ ...STATUS, pages: [{ ...STATUS.pages[0], changed: false }, ...STATUS.pages.slice(1).map((x) => ({ ...x, changed: 'x' }))] });
+  assert.equal(st.pages[0].changed, false);
+  assert.equal('changed' in st.pages[1], false);
 });
 
 test('E: 取り込みで画像を戻してよい sha は根の版の目録（imgHashes）。形が違う値・重複は除く', () => {

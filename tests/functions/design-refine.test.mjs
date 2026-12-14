@@ -503,6 +503,31 @@ test('status: prevSha は今の承認版（再承認の版）のページの sha
   assert.equal(s.pages[0].prevSha, sha256hex(B));
 });
 
+test('status: changed は写した後（copyHtmlForVersion）の sha で比べる。連絡先だけ違うページは false・本文が違うページは true・curSha=prevSha は読まず false（submitRefine と同じ変換）', async () => {
+  const { copyHtmlForVersion } = freq('./lib/design/versionCopy.js');
+  const mail = newHtml('M', '<p>連絡は info@example.com まで</p>');
+  const m = await imp('devA', mail, { pageKey: 'a-shop' });
+  const stored = (await db.doc(`${SERIES}/html/${m.sha}`).get()).data().html; // 取り込みで正規化された後の保存物
+  const masked = copyHtmlForVersion(stored);
+  assert.notEqual(masked.html, stored);
+  assert.ok(masked.replaced > 0);
+  // 承認版（r2）の a-shop は「写した後の mail」＝連絡先を置き換えた形。a-home も手直し（本文が違う）
+  const h = await imp('devA', newHtml('H'), { pageKey: 'a-home' });
+  const pagesOf = () => Object.keys(ROOT).map((pageKey) => ({ pageKey, label: pageKey, path: `/${pageKey.slice(2)}`, html: { creative: { sha: pageKey === 'a-shop' ? sha256hex(masked.html) : ROOT[pageKey] } } }));
+  await db.doc('projects/p1/designVersions/r2').set({ schemaVersion: 1, source: 'studio-ai', kind: 'refine', revision: 2, rootRevision: 1, offered: ['creative'], pages: pagesOf(), contentHash: 'c'.repeat(64) });
+  await db.doc('projects/p1').update({ 'design.revision': 2, 'design.approvedRevision': 2 });
+  for (let i = 0; i < 2; i += 1) { // 2 回目は覚えた値（curSha ごと）。結果は同じ
+    const s = await status('devA');
+    const by = Object.fromEntries(s.pages.map((x) => [x.pageKey, x]));
+    assert.equal(by['a-shop'].curSha, m.sha);
+    assert.notEqual(by['a-shop'].curSha, by['a-shop'].prevSha);
+    assert.equal(by['a-shop'].changed, false, '連絡先だけが違う');
+    assert.equal(by['a-home'].curSha, h.sha);
+    assert.equal(by['a-home'].changed, true, '本文が違う');
+    assert.equal(by['a-contact'].changed, false, 'curSha = prevSha');
+  }
+});
+
 test('HIO-TEST-02: 系列の改ざん（ページの curSha・rootSha・頭の variant・最新の版との食い違い・合意範囲の外のページ）→ status は state で拒否・取り込みも拒否', async () => {
   const v1 = await imp('devA', newHtml('v1'));
   assert.equal((await status('devA')).usable, true);

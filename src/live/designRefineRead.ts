@@ -7,8 +7,6 @@ import {
 } from '@/shared/ai/studioRefine';
 import { buildExportFile, refineStoreGate, type ExportImage, type ExportImageMime } from '@/shared/ai/studioRefineHtml';
 import { refineWorkHashOf } from '@/shared/ai/refineWorkHash';
-import { neutralizeLinks } from '@/shared/ai/studioNeutralize';
-import { replaceContactsInHtml } from '@/shared/ai/studioDesignVersion';
 import type { StudioSavedCode } from '@/shared/ai/studioAiSaved';
 import { studioAiHtmlRenderable } from '@/features/studioAi/studioAiUi';
 import { loadStudioImagesDetailed, type FetchStudioImage } from '@/features/studioAi/studioImages';
@@ -29,7 +27,11 @@ const isInt = (v: unknown, min: number): v is number => typeof v === 'number' &&
 /* ---------- status（callable designRefine の出力。サーバーの形を検査して使う） ---------- */
 
 /** prevSha = 今の承認版（根の版または再承認の版）のページの sha。「変わったページ」・比較表示の基準（サーバーの submitRefine と同じ）。rootSha は根の版（履歴の第 0 版） */
-export interface RefineStatusPageView { pageKey: string; cur: number; curSha: string; rootSha: string; prevSha: string }
+export interface RefineStatusPageView {
+  pageKey: string; cur: number; curSha: string; rootSha: string; prevSha: string;
+  /** サーバーが写した後（連絡先の置き換え後）の sha で比べた「承認版と違う」。curSha ≠ prevSha のページだけ判定する。無い（旧サーバー・デモ）は判定なし＝違うとして扱う */
+  changed?: boolean;
+}
 export interface RefineStatusView {
   mode: RefineMode;
   /** 取り込み・戻すが今できるか（できない理由は reason） */
@@ -58,7 +60,7 @@ export function refineStatusOf(raw: unknown): RefineStatusView | null {
     if (typeof p.curSha !== 'string' || !HEX64.test(p.curSha) || typeof p.rootSha !== 'string' || !HEX64.test(p.rootSha) || typeof p.prevSha !== 'string' || !HEX64.test(p.prevSha)) return null;
     if (p.cur === 0 && p.curSha !== p.rootSha) return null;
     seen.add(p.pageKey);
-    pages.push({ pageKey: p.pageKey, cur: p.cur, curSha: p.curSha, rootSha: p.rootSha, prevSha: p.prevSha });
+    pages.push({ pageKey: p.pageKey, cur: p.cur, curSha: p.curSha, rootSha: p.rootSha, prevSha: p.prevSha, ...(typeof p.changed === 'boolean' ? { changed: p.changed } : {}) });
   }
   return { mode: raw.mode as RefineMode, usable: raw.usable, reason: raw.reason as RefineReason | null, customerVisible: raw.customerVisible, revisionsLeft: raw.revisionsLeft, rootRevision: raw.rootRevision as number | null, approvedRevision: raw.approvedRevision as number | null, pages };
 }
@@ -66,14 +68,9 @@ export function refineStatusOf(raw: unknown): RefineStatusView | null {
 /**
  * 手直しがあるページ候補（今の手直しが**今の承認版**のページと違う＝curSha ≠ prevSha）。根の版（rootSha）とは比べない:
  * 再承認の版 B が承認された後に根の版 A へ戻したページは、curSha=rootSha でも承認版（B）と違う＝変わったページ（サーバーの submitRefine と同じ基準）。
- * 連絡先の置き換えで承認版と同じになるページは refineSameAfterCopy で外す（サーバーは写した後の sha で比べる）
+ * 連絡先の置き換えで承認版と同じになるページはサーバーが changed:false を返す（写した後の sha で比べる。ブラウザでは重い置き換えを走らせない）
  */
-export const refineChangedPageKeys = (pages: readonly Pick<RefineStatusPageView, 'pageKey' | 'curSha' | 'prevSha'>[]): string[] => pages.filter((p) => p.curSha !== p.prevSha).map((p) => p.pageKey);
-
-/** サーバーが版へ写すときと同じ変換（neutralizeLinks → 連絡先の置き換え）をした後の sha が、承認版のページの sha と同じか（同じなら「変わっていない」） */
-export async function refineSameAfterCopy(html: string, prevSha: string): Promise<boolean> {
-  return (await sha256Hex(replaceContactsInHtml(neutralizeLinks(html)).html)) === prevSha;
-}
+export const refineChangedPageKeys = (pages: readonly Pick<RefineStatusPageView, 'pageKey' | 'curSha' | 'prevSha' | 'changed'>[]): string[] => pages.filter((p) => p.curSha !== p.prevSha && p.changed !== false).map((p) => p.pageKey);
 
 /** 根の版の目録の imgHashes（取り込みで埋め込み画像を元に戻してよい sha の目録。B-5）。形が違う値は除く */
 export function refineKnownImgHashes(manifest: unknown): string[] {

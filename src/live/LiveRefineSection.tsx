@@ -10,7 +10,7 @@ import {
 } from '@/features/studioAi/refine/refineUi';
 import { sha256Hex } from '@/shared/ai/answersHash';
 import {
-  buildRefineExport, createRequestIdKeeper, refineCallFailure, refineChangedPageKeys, refineSameAfterCopy, refineWorkHashOfStatus,
+  buildRefineExport, createRequestIdKeeper, refineCallFailure, refineChangedPageKeys, refineWorkHashOfStatus,
 } from './designRefineRead';
 import {
   downloadRefineFile, fetchRefineKnownImgHashes, importRefine, refineImageFetcher, revertRefine, submitDesignRefine, transitionDesignRefine, useRefineHtmlReader, useRefineRevs, useRefineStatus,
@@ -78,30 +78,30 @@ function Inner(p: LiveRefineSectionProps & { viewer: ReturnType<typeof refineVie
 
   /*
    * 変わったページ（今の承認版のページ＝prevSha と違うもの。根の版とは比べない）・連絡先の件数・表示できないページ。
-   * サーバーは写した後（連絡先の置き換え後）の sha で比べるので、候補のうち写した後に承認版と同じになるページは外す（読めたページだけ）
+   * サーバーは写した後（連絡先の置き換え後）の sha で比べ、その結果を status の changed で返す（承認版と同じになるページは候補から外れる。ブラウザでは置き換えを走らせない）
    */
   const candidateKeys = useMemo(() => refineChangedPageKeys(status.pages), [status.pages]);
   const candidates = useMemo(() => status.pages.filter((x) => candidateKeys.includes(x.pageKey)).map((x) => ({ pageKey: x.pageKey, label: p.pageLabelOf(x.pageKey), curSha: x.curSha, prevSha: x.prevSha, cur: x.cur })), [status.pages, candidateKeys, p.pageLabelOf]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [info, setInfo] = useState<{ key: string; same: string[]; contacts: number | null; unreadable: string[] } | null>(null);
+  const [info, setInfo] = useState<{ key: string; contacts: number | null; unreadable: string[] } | null>(null);
   const infoKey = candidates.map((c) => `${c.pageKey}:${c.curSha}:${c.prevSha}`).join(',');
   useEffect(() => {
     if (!reader) return undefined;
     let alive = true;
     void Promise.all(candidates.map(async (c) => {
       const r = await reader.read(c.curSha).catch(() => null);
-      return { c, html: r && r.ok ? r.html : null, same: r && r.ok ? await refineSameAfterCopy(r.html, c.prevSha) : false };
+      return { c, html: r && r.ok ? r.html : null };
     })).then((rs) => {
       if (!alive) return;
       const unreadable = rs.filter((x) => x.html === null).map((x) => x.c.label);
-      const diff = rs.flatMap((x) => (x.html !== null && !x.same ? [x.html] : []));
-      setInfo({ key: infoKey, same: rs.filter((x) => x.same).map((x) => x.c.pageKey), contacts: unreadable.length > 0 ? null : diff.reduce((n, h) => n + countContacts(h), 0), unreadable });
+      const diff = rs.flatMap((x) => (x.html !== null ? [x.html] : []));
+      setInfo({ key: infoKey, contacts: unreadable.length > 0 ? null : diff.reduce((n, h) => n + countContacts(h), 0), unreadable });
     });
     return () => { alive = false; };
     // candidates は infoKey（ページ・sha の並び）と同じ値で決まる
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reader, infoKey]);
   const infoNow = info && info.key === infoKey ? info : null;
-  const changed = useMemo(() => (infoNow ? candidates.filter((c) => !infoNow.same.includes(c.pageKey)) : candidates), [candidates, infoNow]);
+  const changed = candidates;
 
   /* 書き出し */
   const doExport = (pageKey: string, k: number, sha: string) => guard(async () => {

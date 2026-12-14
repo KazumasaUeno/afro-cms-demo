@@ -19,6 +19,7 @@ import { designVersionSource } from '../ai/shared/studioDesignVersion';
 import {
   REFINE_LIMITS, REFINE_SCHEMA_VERSION, refineRevisionsLeft, refineRootOf, refinePolicy, type RefineMode, type RefineOp, type RefinePolicyInput, type RefineReason,
 } from '../ai/shared/studioRefine';
+import { copyHtmlForVersion, sha256Utf8, versionHtmlRef } from './versionCopy';
 import { normalizeRefineImport, refineStoreGate, type RefineFixed } from '../ai/shared/studioRefineHtml';
 import { unsafeAfterHtml } from '../present/afterHtml';
 import { parseStudioHtmlIo, refineCustomerVisible } from '../studioAi/flags';
@@ -31,7 +32,11 @@ import {
 export type DesignRefineDeps = DesignDeps & { flags?: { mode?: unknown }; htmlIo?: unknown };
 
 /** prevSha = 今の承認版（根の版または再承認の版）のページの sha。再承認の依頼の「変わったページ」はこれと比べる（submitRefine と同じ基準）。rootSha は根の版（第 0 版） */
-export interface RefineStatusPage { pageKey: string; cur: number; curSha: string; rootSha: string; prevSha: string }
+export interface RefineStatusPage {
+  pageKey: string; cur: number; curSha: string; rootSha: string; prevSha: string;
+  /** 写した後（neutralizeLinks → 連絡先の置き換え。submitRefine と同じ copyHtmlForVersion）の sha が prevSha と違うか＝再承認の「変わったページ」。curSha = prevSha なら false（HTML を読まない）。読めない・壊れているときは true（submitRefine が pages-not-ready で止める） */
+  changed: boolean;
+}
 export interface DesignRefineStatusOutput {
   mode: RefineMode;
   /** 取り込み・戻すが今できるか（できない理由は reason） */
@@ -242,7 +247,32 @@ async function runStatus(c: Ctx): Promise<DesignRefineStatusOutput> {
   }
   if (!root.ok || hide.includes(viewReason)) return out;
   out.pages = await readSeries(db, pid, root.info);
+  await markChanged(db, pid, root.info, out.pages);
   return out;
+}
+
+/**
+ * 連絡先の置き換えは長い文字の連続に二乗で遅い（40,000 文字で約 1 秒）ので、ブラウザではなくここ（サーバー）で 1 回だけ計算する。
+ * 写した後の sha は curSha（内容アドレス）だけで決まるので、curSha で覚える（インスタンス内。上限つき）。curSha = prevSha のページは読まない
+ */
+const COPY_SHA_MEMO = new Map<string, string>();
+const COPY_SHA_MEMO_MAX = 500;
+async function markChanged(db: Firestore, pid: string, info: RootInfo, pages: RefineStatusPage[]): Promise<void> {
+  for (const pg of pages) {
+    if (pg.curSha === pg.prevSha) { pg.changed = false; continue; }
+    let copied = COPY_SHA_MEMO.get(pg.curSha);
+    if (copied === undefined) {
+      let snap = await refineHtmlRef(db, pid, info.root, pg.curSha).get();
+      if (!snap.exists && pg.curSha === pg.rootSha) snap = await versionHtmlRef(db, pid, info.root, pg.rootSha).get(); // submitRefine の preparePage と同じ探し方
+      const sd = snap.data();
+      const html = snap.exists && isObj(sd) ? sd.html : undefined;
+      if (typeof html !== 'string') { pg.changed = true; continue; }
+      copied = sha256Utf8(copyHtmlForVersion(html).html);
+      if (COPY_SHA_MEMO.size >= COPY_SHA_MEMO_MAX) COPY_SHA_MEMO.clear();
+      COPY_SHA_MEMO.set(pg.curSha, copied);
+    }
+    pg.changed = copied !== pg.prevSha;
+  }
 }
 
 /** 系列のページ一覧（無いページは第 0 版）。系列を改ざんした形（頭・ページ・最新の版の食い違い）は state で拒否する（HIO-TEST-02 の読み口） */
@@ -262,9 +292,9 @@ async function readSeries(db: Firestore, pid: string, info: RootInfo): Promise<R
   const need: { i: number; pageKey: string; cur: number }[] = [];
   for (const pg of info.pages) {
     const d = byKey.get(pg.pageKey);
-    if (!d) { out.push({ pageKey: pg.pageKey, cur: 0, curSha: pg.sha, rootSha: pg.sha, prevSha: pg.prevSha }); continue; }
+    if (!d) { out.push({ pageKey: pg.pageKey, cur: 0, curSha: pg.sha, rootSha: pg.sha, prevSha: pg.prevSha, changed: false }); continue; }
     if (!pageDocOk(d, pg.pageKey, pg.sha)) throw precondition('state');
-    out.push({ pageKey: pg.pageKey, cur: d.cur as number, curSha: d.curSha as string, rootSha: pg.sha, prevSha: pg.prevSha });
+    out.push({ pageKey: pg.pageKey, cur: d.cur as number, curSha: d.curSha as string, rootSha: pg.sha, prevSha: pg.prevSha, changed: false });
     if ((d.cur as number) > 0) need.push({ i: out.length - 1, pageKey: pg.pageKey, cur: d.cur as number });
   }
   if (need.length) {
