@@ -69,27 +69,38 @@ test('SO2-TEST-14 purge: 全ページの作業中の画像（studioAiImages）�
   assert.deepEqual(await ids('projects/p1/designVersions/r1/aiImg'), ['i1'], '版の画像は残る');
 });
 
-test('SO2-TEST-14 deleteStudioAiPage: そのページの作業中の画像が 0 件（他ページは残る）。作業中のピン（＋revs）・stats も消え、meta.total が減る。版のピンは残る', async () => {
+test('SO2-TEST-14 deleteStudioAiPage: そのページの作業中の画像が 0 件（他ページは残る）。作業中のピン（＋revs）が消え、stats は版の計数を残したままピンの分だけ戻り、meta.total が減る。再実行でも正しい', async () => {
   await db.doc('projects/p1/studioAi/lock').set({ activeRunId: null, activePageKey: null, lockUntil: 0 });
   for (const pk of ['a-home', 'a-shop']) {
     await db.doc(`projects/p1/studioAiPages/${pk}`).set({ x: 1 });
     await db.doc(`projects/p1/studioAiPages/${pk}/studioAiImages/${'1'.repeat(64)}`).set({ bytes: 3 });
   }
   await db.doc('projects/p1/designVersions/r1/aiImg/i1').set({ sha: 'i1', bytes: 3 });
-  const put = (p, o = {}) => db.doc(p).set({ text: 'ピン', seq: 1, ...o });
+  const pin = (o) => ({ text: 'ピン', seq: 1, variant: 'minimal', device: 'pc1280', status: 'open', authorSide: 'client', ...o });
+  const put = (p, o = {}) => db.doc(p).set(o);
   await Promise.all([
-    put('projects/p1/designPins/s1', { pageKey: 'a-shop' }), put('projects/p1/designPins/s1/revs/1'), put('projects/p1/designPins/s2', { pageKey: 'a-shop' }),
-    put('projects/p1/designPins/h1', { pageKey: 'a-home' }),
-    put('projects/p1/designVersions/r1/designPins/v1', { pageKey: 'a-shop' }),
-    put('projects/p1/designPinStats/a-shop'), put('projects/p1/designPinStats/a-home'), put('projects/p1/designPinMeta/project', { total: 4 }),
+    put('projects/p1/designPins/s1', pin({ pageKey: 'a-shop', ctx: 'work' })), put('projects/p1/designPins/s1/revs/1', { text: 'old' }),
+    put('projects/p1/designPins/s2', pin({ pageKey: 'a-shop', ctx: 'work', status: 'resolved', authorSide: 'internal' })),
+    put('projects/p1/designPins/h1', pin({ pageKey: 'a-home', ctx: 'work' })),
+    put('projects/p1/designVersions/r1/designPins/v1', pin({ pageKey: 'a-shop', ctx: 'r1' })),
+    put('projects/p1/designPinStats/a-shop', { open: 2, openClient: 2, keys: { 'work|minimal|pc1280': 2, 'r1|minimal|pc1280': 1 } }),
+    put('projects/p1/designPinStats/a-home', { open: 1, openClient: 1, keys: { 'work|minimal|pc1280': 1 } }),
+    put('projects/p1/designPinMeta/project', { total: 4 }),
   ]);
+  // 途中で止まった後の再実行: s1 だけ先に消えている（同じ関数）。続きから正しく数える
+  const { deleteWorkPinForPageDelete } = freq('./lib/design/pins.js');
+  assert.equal(await deleteWorkPinForPageDelete(db, log.logger, 'p1', 's1'), true);
+  assert.equal(await deleteWorkPinForPageDelete(db, log.logger, 'p1', 's1'), false, '既に無ければ何もしない（二重に引かない）');
   await h.handleDeletePage({ auth: auth('adm'), data: { projectId: 'p1', pageKey: 'a-shop' } }, deps());
   assert.deepEqual(await ids('projects/p1/studioAiPages/a-shop/studioAiImages'), [], '消したページの画像 0 件');
   assert.equal((await ids('projects/p1/studioAiPages/a-home/studioAiImages')).length, 1, '他ページは残る');
   assert.deepEqual(await ids('projects/p1/designPins'), ['h1']);
   assert.deepEqual(await ids('projects/p1/designPins/s1/revs'), []);
-  assert.deepEqual(await ids('projects/p1/designPinStats'), ['a-home']);
-  assert.equal((await get('projects/p1/designPinMeta/project')).total, 2, '総数から削除した件数を引く');
+  const st = await get('projects/p1/designPinStats/a-shop');
+  assert.deepEqual([st.open, st.openClient, st.keys['work|minimal|pc1280'], st.keys['r1|minimal|pc1280']], [1, 1, 0, 1], '版の計数は残り、作業中の分だけ戻る');
+  assert.deepEqual((await get('projects/p1/designPinStats/a-home')).keys, { 'work|minimal|pc1280': 1 }, '他ページの stats は無傷');
+  assert.equal((await get('projects/p1/designPinMeta/project')).total, 2, '版のピン 1 ＋ 他ページ 1');
+  assert.ok(!log.logs.some((x) => x[1] === 'design.invariant'), '計数が負にならない');
   assert.deepEqual(await ids('projects/p1/designVersions/r1/designPins'), ['v1'], '版のピンは版の持ち物');
   assert.deepEqual(await ids('projects/p1/designVersions/r1/aiImg'), ['i1']);
 });

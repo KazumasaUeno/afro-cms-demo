@@ -267,20 +267,39 @@ test('保存: sha を ID に create だけ。2 回目は already-exists とし�
   assert.equal(bad.failed, 1, '中身と ID が違うものは書かない');
   assert.equal((await db.doc(path('e'.repeat(64))).get()).exists, false);
 });
-test('保存の関門（guard）: 書く前に false → 1 枚も書かない。書いた後に false → 作った分を消す（rejected・warn）。既存の sha は消さない', async () => {
+test('保存の関門（guard。1 枚ごとの TX）: 閉じていれば 1 枚も書かない。途中で閉じたらそれ以降を書かず、書いた分も消さない。読めなければ閉じる。新しい worker の同じ sha は消さない', async () => {
   const r1 = await img.reencodeStudioImage(await png(210, 130)); const r2 = await img.reencodeStudioImage(await png(220, 140));
   const b1 = { ...r1, role: 'photo', source: 'site' }; const b2 = { ...r2, role: 'photo', source: 'site' };
   const l = logs();
-  const before = await img.saveStudioImages(db, PID, PK, [b1], { now: () => T, log: l.logger, guard: async () => false });
-  assert.deepEqual(before, { created: 0, existed: 0, failed: 1, rejected: true });
-  assert.equal((await db.doc(path(r1.sha)).get()).exists, false, '書く前に拒否');
-  let calls = 0;
-  const after = await img.saveStudioImages(db, PID, PK, [b1, b2], { now: () => T, log: l.logger, guard: async () => (++calls) === 1 });
-  assert.equal(after.rejected, true); assert.equal(after.created, 0);
-  for (const x of [r1.sha, r2.sha]) assert.equal((await db.doc(path(x)).get()).exists, false, '書いた後の拒否で作った分を消す');
-  assert.ok(l.logs.some((x) => x[1] === 'studio.images.save-rejected' && x[2].when === 'after'), 'warn に出る');
-  const ok = await img.saveStudioImages(db, PID, PK, [b1], { now: () => T, log: l.logger, guard: async () => true });
-  assert.equal(ok.created, 1);
+  const gref = db.doc(`projects/${PID}/studioAiGuardTest/g`); await gref.set({ open: true });
+  const guard = (ok) => ({ refs: [gref], ok: ok ?? (([g]) => g.data()?.open === true) });
+  // 1) 閉じている: 1 枚も書かない。新しい worker が先に作った同じ sha は残る（後始末の削除をしない）
+  await db.doc(path(r1.sha)).set({ marker: 'newer-worker' });
+  await gref.set({ open: false });
+  const closed = await img.saveStudioImages(db, PID, PK, [b1, b2], { now: () => T, log: l.logger, guard: guard() });
+  assert.deepEqual(closed, { created: 0, existed: 0, failed: 2, rejected: true });
+  assert.equal((await db.doc(path(r2.sha)).get()).exists, false, '書かない');
+  assert.equal((await db.doc(path(r1.sha)).get()).data().marker, 'newer-worker', '他の worker の文書を消さない');
+  await db.doc(path(r1.sha)).delete();
+  // 2) 開いている: 作る。既にある sha は existed
+  await gref.set({ open: true });
+  const ok = await img.saveStudioImages(db, PID, PK, [b1], { now: () => T, log: l.logger, guard: guard() });
+  assert.deepEqual(ok, { created: 1, existed: 0, failed: 0 });
+  const again = await img.saveStudioImages(db, PID, PK, [b1, b2], { now: () => T, log: l.logger, guard: guard() });
+  assert.deepEqual([again.created, again.existed, again.failed], [1, 1, 0]);
+  await db.doc(path(r1.sha)).delete(); await db.doc(path(r2.sha)).delete();
+  // 3) 1 枚目の後で閉じる: 2 枚目以降は書かない・1 枚目は消さない
+  let n = 0;
+  const half = await img.saveStudioImages(db, PID, PK, [b1, b2], { now: () => T, log: l.logger, guard: guard(() => ++n === 1) });
+  assert.equal(half.rejected, true); assert.equal(half.created, 1); assert.equal(half.failed, 1);
+  assert.equal([r1.sha, r2.sha].filter(Boolean).length, 2);
+  assert.equal(((await db.doc(path(r1.sha)).get()).exists ? 1 : 0) + ((await db.doc(path(r2.sha)).get()).exists ? 1 : 0), 1, '書いたのは 1 枚だけ');
+  await db.doc(path(r1.sha)).delete().catch(() => {}); await db.doc(path(r2.sha)).delete().catch(() => {});
+  // 4) 関門の判定が例外（読めない）: 書かない（閉じる側）
+  const broken = await img.saveStudioImages(db, PID, PK, [b1, b2], { now: () => T, log: l.logger, guard: guard(() => { throw new Error('boom'); }) });
+  assert.equal(broken.created, 0); assert.equal(broken.failed, 2);
+  assert.equal((await db.doc(path(r1.sha)).get()).exists, false);
+  assert.ok(l.logs.some((x) => x[1] === 'studio.images.save-rejected'), 'warn に出る');
 });
 test('GC: 参照が無く猶予（30 分）を過ぎたものだけ消す。参照ありと新しいものは残す', async () => {
   const mk = async (c, createdAt) => { const r = await img.reencodeStudioImage(await png(50 + c, 50)); await db.doc(path(r.sha)).set({ schemaVersion: 1, data: r.data, mime: r.mime, w: r.w, h: r.h, bytes: r.bytes, role: 'photo', source: 'site', createdAt }); return r.sha; };

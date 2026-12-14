@@ -18,6 +18,7 @@ import {
 } from '../ai/shared/studioAiContract';
 import { isStudioAiPageKey, studioNodeHash, studioTargetOn } from '../ai/shared/studioAiPage';
 import { STUDIO_AI_VARIANT_IDS, type StudioAiVariantId } from '../ai/shared/studioAiVariants';
+import { deleteWorkPinForPageDelete } from '../design/pins';
 import { DESIGN_PIN_COLLECTIONS } from '../design/pinsContract';
 import { assertActiveAccount, approvedRequirements, approvedSitemap, accountRef, projectRef, sitemapVersionRef, summaryStatus, tokenEmail, type DesignProject } from '../design/common';
 import { projectIdOf, seqOf, strictInput, invalid } from '../sitemap/common';
@@ -307,17 +308,10 @@ export function handleDeletePage(req: { auth?: AuthLike | null; data: unknown },
       for (const r of runRefs.refs) await ledger.chargeOpen(r.id);
       // 予約（run の下の studioAiReservations）は残す＝run 文書だけ消す（AC-28・T-13）。ページの下（案・本文）を先に再帰削除し、印のあるページ文書は最後に消す（印が先に消えて start が通るのを防ぐ）
       for (const col of await pageRef(deps.db, pid, pageKey).listCollections()) await deps.db.recursiveDelete(col);
-      // 作業中のピン（＋ revs）とそのページの集計を消す（データ最小化。版のピンは版の持ち物なので残す）。件数は案件の総数（designPinMeta.total）から引く。ページの印（deleting）が新しい作成を止めている
-      const pins = await deps.db.collection(`projects/${pid}/designPins`).where('pageKey', '==', pageKey).get();
-      for (const d of pins.docs) await deps.db.recursiveDelete(d.ref);
-      await deps.db.doc(`projects/${pid}/designPinStats/${pageKey}`).delete();
-      if (pins.size > 0) {
-        await deps.db.runTransaction(async (tx) => {
-          const mr = deps.db.doc(`projects/${pid}/designPinMeta/project`);
-          const m = await tx.get(mr);
-          if (m.exists) tx.update(mr, { total: Math.max(0, num(m.data()?.total) - pins.size) });
-        });
-      }
+      // 作業中のピンを 1 件ずつ 1 TX で消す（revs・ピン・stats の鍵と open・meta.total を同じ TX で引く。designPinStats/{pageKey} 自体は版のピンの計数も持つので消さない）。
+      // 既に無いピンは飛ばす＝再実行で続きから。ページの印（deleting）が新しい作成を止めている。版のピンは版の持ち物なので残す
+      const pins = await deps.db.collection(`projects/${pid}/designPins`).where('pageKey', '==', pageKey).select().get();
+      for (const d of pins.docs) await deleteWorkPinForPageDelete(deps.db, deps.log, pid, d.id);
       await pageRef(deps.db, pid, pageKey).delete();
       for (const r of runRefs.refs) await r.delete();
     } finally {

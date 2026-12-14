@@ -24,7 +24,7 @@ import { presentAfterBuildOptions, type PresentPricing } from '../present/task';
 import { LIVE, PURGE_LOCK_ID, closeRun as closeRunTx, extendLockInTx, isLive, metaRef, num, obj, pageRef, type Doc } from './common';
 import { studioAiEnabled, studioImagesEnabled, type StudioAiFlags, type StudioImagesMode } from './flags';
 import { STUDIO_IMAGE_LIMITS, STUDIO_IMAGE_ROLES, STUDIO_SITE_PHOTO_MIN, isStudioImageSha, type StudioImageRef } from '../ai/shared/studioAiImages';
-import { assignStudioImages, fetchStitchImages, fetchStudioSiteImages, gcStudioImages, saveStudioImages, stitchSlotUrls, studioImagePath, type SiteImageDeps, type SiteImageStatus, type StitchFetchDeps, type StudioImageBlob } from './images';
+import { assignStudioImages, fetchStitchImages, fetchStudioSiteImages, gcStudioImages, saveStudioImages, stitchSlotUrls, studioImagePath, type SaveGuard, type SiteImageDeps, type SiteImageStatus, type StitchFetchDeps, type StudioImageBlob } from './images';
 import type { StudioTaskQueue } from './handlers';
 import { STUDIO_DAY_JPY_ALERT, studioBook, studioDayKey, studioRunPath, studioUsagePath } from './ledger';
 import { fetchStudioPageText, maskNamesOnly, neutralizeLinks, redactForAi, type StudioFetchOnce } from './page';
@@ -252,13 +252,15 @@ const isBriefSiteImage = (x: unknown): x is BriefSiteImage => {
 };
 const siteImagesOf = (brief: unknown): BriefSiteImage[] => (Array.isArray(obj(brief).siteImages) ? (obj(brief).siteImages as unknown[]).filter(isBriefSiteImage).slice(0, STUDIO_IMAGE_LIMITS.perRun) : []);
 /** 画像を書いてよいか（commit と同じ照合: run が brief/variants・ページが削除中でない・runSeq と lastRunId が一致・purge の lock が無い）。false なら遅れた worker */
-function imageWriteGuard(deps: StudioWorkerDeps, pid: string, runId: string, pageKey: string): () => Promise<boolean> {
-  return async () => {
-    const [rs, ps, lk] = await Promise.all([deps.db.doc(studioRunPath(pid, runId)).get(), pageRef(deps.db, pid, pageKey).get(), metaRef(deps.db, pid, 'lock').get()]);
-    const run = rs.data(); const page = ps.data();
-    if (!run || !['brief', 'variants'].includes(String(run.state)) || String(run.pageKey) !== pageKey) return false;
-    if (!page || page.deleting === true || num(page.runSeq) !== num(run.gen) || page.lastRunId !== runId) return false;
-    return lk.data()?.activeRunId !== PURGE_LOCK_ID;
+function imageWriteGuard(deps: StudioWorkerDeps, pid: string, runId: string, pageKey: string): SaveGuard {
+  return {
+    refs: [deps.db.doc(studioRunPath(pid, runId)), pageRef(deps.db, pid, pageKey), metaRef(deps.db, pid, 'lock')],
+    ok: ([rs, ps, lk]) => {
+      const run = rs.data(); const page = ps.data();
+      if (!run || !['brief', 'variants'].includes(String(run.state)) || String(run.pageKey) !== pageKey) return false;
+      if (!page || page.deleting === true || num(page.runSeq) !== num(run.gen) || page.lastRunId !== runId) return false;
+      return lk.data()?.activeRunId !== PURGE_LOCK_ID;
+    },
   };
 }
 const noSiteImages = (status: SiteImageStatus): Doc => ({ siteImages: [], siteImageStatus: status, siteLogo: null });

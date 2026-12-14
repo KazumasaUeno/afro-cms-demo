@@ -137,6 +137,49 @@ export async function handleDesignPin(req: { auth?: AuthLike | null; data: unkno
 
 type Tx = FirebaseFirestore.Transaction;
 
+/** stats / meta の計数を delta で進める（create・delete・ページ削除で同じ意味にする。負になるときは design.invariant を error で出す＝無音で丸めない） */
+export function nextPinCounts(log: DesignDeps['log'], pid: string, pageKey: string, i: { stats: Obj; keyName: string; pinSide: string; openDelta: number; keyDelta: number; total: number; totalDelta: number }): { open: number; openClient: number; keyCount: number; total: number } {
+  const keys = isObj(i.stats.keys) ? i.stats.keys : {};
+  const fixed = (name: string, cur: number, delta: number): number => {
+    const n = cur + delta;
+    if (n < 0) { log.error('design.invariant', { event: 'design.invariant', what: name, projectId: pid, pageKey }); return 0; }
+    return n;
+  };
+  return {
+    open: fixed('stats.open', num(i.stats.open), i.openDelta),
+    openClient: fixed('stats.openClient', num(i.stats.openClient), i.pinSide === 'client' ? i.openDelta : 0),
+    keyCount: fixed('stats.keys', num(keys[i.keyName]), i.keyDelta),
+    total: fixed('meta.total', i.total, i.totalDelta),
+  };
+}
+
+/**
+ * ページ削除から呼ぶ: 作業中のピン 1 件を、revs・ピン・stats・meta ごと 1 TX で消す（designPin の delete と同じ計数）。
+ * ピンが既に無ければ何もしない（再実行・designPin の delete との競合でも二重に引かない）。版（r{rev}）のピンの計数は触らない（stats の鍵が分かれる）
+ */
+export async function deleteWorkPinForPageDelete(db: Firestore, log: DesignDeps['log'], pid: string, pinId: string): Promise<boolean> {
+  const pinRef = db.doc(`${pinCollectionPath(pid, 'work')}/${pinId}`);
+  const metaRef = db.doc(`projects/${pid}/designPinMeta/project`);
+  return db.runTransaction(async (tx) => {
+    const pinSnap = await tx.get(pinRef);
+    if (!pinSnap.exists) return false;
+    const pin = pinSnap.data() as Obj;
+    const pageKey = String(pin.pageKey);
+    const statsRef = db.doc(`projects/${pid}/designPinStats/${pageKey}`);
+    const [statsSnap, metaSnap, revs] = await Promise.all([tx.get(statsRef), tx.get(metaRef), tx.get(pinRef.collection('revs'))]);
+    const wasOpen = pin.status !== 'resolved';
+    const nx = nextPinCounts(log, pid, pageKey, {
+      stats: (statsSnap.data() ?? {}) as Obj, keyName: `work|${String(pin.variant)}|${String(pin.device)}`, pinSide: String(pin.authorSide),
+      openDelta: wasOpen ? -1 : 0, keyDelta: -1, total: num((metaSnap.data() ?? {}).total), totalDelta: -1,
+    });
+    for (const r of revs.docs) tx.delete(r.ref);
+    tx.delete(pinRef);
+    if (statsSnap.exists) tx.set(statsRef, { open: nx.open, openClient: nx.openClient, keys: { [`work|${String(pin.variant)}|${String(pin.device)}`]: nx.keyCount }, updatedAt: Timestamp.fromMillis(Date.now()) }, { merge: true });
+    if (metaSnap.exists) tx.set(metaRef, { total: nx.total, updatedAt: Timestamp.fromMillis(Date.now()) }, { merge: true });
+    return true;
+  });
+}
+
 async function runPin(tx: Tx, db: Firestore, deps: DesignPinDeps, input: Input, caller: { uid: string; role: string }, email: string, mode: PinMode): Promise<DesignPinOutput> {
   const { projectId: pid, op, ctx } = input;
   const isWork = ctx === 'work';
@@ -153,6 +196,7 @@ async function runPin(tx: Tx, db: Firestore, deps: DesignPinDeps, input: Input, 
   ]);
   const role = roleInProject(caller, email, pid, pSnap, accSnap);
   // purge の最中はピンを書かせない（purge がピンのコレクションを消している間に作る・直すのを防ぐ。TX で読むので purge の lock 取得と直列化される）
+  // lockUntil は見ない: 他の経路（start・deletePage・worker の関門）も purging は lockUntil に関わらず拒否する（途中で落ちた purge は再実行で閉じる）。purge 開始側だけが切れた残骸を引き継げる
   if (lockSnap.data()?.activeRunId === PURGE_LOCK_ID) throw failedPre('purging');
   const p = pSnap.data() as DesignProject;
   const pin = pinSnap.exists ? (pinSnap.data() as Obj) : null;
@@ -270,15 +314,9 @@ async function runPin(tx: Tx, db: Firestore, deps: DesignPinDeps, input: Input, 
     tx.delete(pinRef);
     openDelta = wasOpen ? -1 : 0; keyDelta = -1; totalDelta = -1; status = 'deleted';
   }
-  const fixed = (name: string, cur: number, delta: number): number => {
-    const n = cur + delta;
-    if (n < 0) { deps.log.error('design.invariant', { event: 'design.invariant', what: name, projectId: pid, pageKey }); return 0; } // 無音で丸めない
-    return n;
-  };
-  const open = fixed('stats.open', num(stats.open), openDelta);
-  const openClient = fixed('stats.openClient', num(stats.openClient), pinSide === 'client' ? openDelta : 0);
-  const keyCount = fixed('stats.keys', num(keys[keyName]), keyDelta);
-  total = fixed('meta.total', total, totalDelta);
+  const nx = nextPinCounts(deps.log, pid, pageKey, { stats, keyName, pinSide, openDelta, keyDelta, total, totalDelta });
+  const { open, openClient, keyCount } = nx;
+  total = nx.total;
   tx.set(statsRef, { schemaVersion: 1, open, openClient, keys: { [keyName]: keyCount }, updatedAt: ts }, { merge: true });
   tx.set(metaRef, { schemaVersion: 1, total, day: today, dayCreates: dayCreates + (op === 'create' ? 1 : 0), updatedAt: ts }, { merge: true });
   tx.set(rateRef, { schemaVersion: 1, windowStart: inWindow ? num(rate.windowStart) : now, count: rateCount + 1 });
