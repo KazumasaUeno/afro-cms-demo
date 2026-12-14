@@ -250,3 +250,8 @@
 | 最初の rebase（main 1ccfc5f の品質の代理） | §2.4（重なり: U5 `quality/check.ts`・U10 `LiveQualityData.tsx`） |
 
 - 残る [UNKNOWN]（実装を止めない・出す前に platform）: 本番 Rules のドリフト・本番の CSP ヘッダ・`customerVisible` を持たない本番の AI 版の件数。未計測: 取り込み時間・競合の再試行率・月額（qa / platform）
+
+## U1 の実装結果（C-2・C-3。2026-12-14）
+
+- **C-3（実測。HIO-TEST-07）**: `checkStudioAiHtml` の時間は「タグ数 × 文字数」で増える（3,000 タグ×300KB ≒ 0.4 秒・6,000 ≒ 0.8〜1.1 秒・12,000 ≒ 1.7 秒。DOCTYPE がある文書で遅く、無いと 10ms 台）。**P-12 を発動**: 正規化の前（S-1 の後）に `<` の数が 12,000 超、または **`<` の数 × 文字数 > 0.9e9（300KB なら約 3,000 タグ。100KB なら 9,000）** → `too-complex`（`REFINE_PARSE_LIMITS`）。`<select` 200 超・空白の連続 1,000 超も `too-complex`（neutralizeLinks / fcCollapseSelects の二乗）。読めない `<` の判定は検査の TAG_RE と同じ文法の線形走査（作業量 50×文字数＋20 万で打ち切り）。最悪形 17 種（300KB）で 1 件も 2 秒を超えない（最大は 2,900 タグの通る形で約 0.4〜0.6 秒（並列の負荷で全体の unit を回すと 2 倍近く遅くなるため余裕を取った））。**`replaceContactsInHtml`（U0 の共有関数）は長い本文の連続に二乗**（40,000 文字で約 1 秒・`a.` の連続だと 5 秒）→ 取り込みの `contacts` は写しの上で 400 文字ごとに区切って数える（`countContacts`）。U3 が保存物へ `replaceContactsInHtml` を掛けるときも同じ注意（AI が作った HTML なので当面は実害なし。別途 TODO）
+- **C-2（承認版の往復の実データ）: 未実施**。本番の読み取りの許可も emulator の seed の承認済み AI 版も無い。fixture（`tests/fixtures/studio-refine/approved-home.html`）での `normalize(x).html === x`・`unembed(embed(x)) === x` は緑。**実データで確かめる点**: 背景の枠 `data-pbg` の保存形（検査が `url(data:,)` を外部 URL と読むので、保存形は url() を持たないはず。書き出しは `background-image:url(data:…)` を style の末尾に足し、取り込みが外す）・style が `;` で終わる版は往復で `;` が 1 つ減る
