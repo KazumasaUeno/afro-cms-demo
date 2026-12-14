@@ -5,7 +5,7 @@
 import { checksDigest, checksHash as checksHashOf, QUALITY_OPS_MAX, resolveChecklist } from '@/shared/quality/registry';
 
 export interface CheckOp { itemId: string; checked: boolean }
-export interface CheckQualityInput { projectId: string; checklistVersion: number; ops: CheckOp[] }
+export interface CheckQualityInput { projectId: string; checklistVersion: number; ops: CheckOp[]; proxyClient?: true }
 export type QualityAction = 'submit' | 'withdraw' | 'complete' | 'proxyComplete';
 export interface TransitionQualityInput {
   projectId: string;
@@ -27,6 +27,21 @@ export function checkQualityInputs(projectId: string, checklistVersion: number, 
   }
   return out;
 }
+
+/**
+ * お客様側の代理チェック（admin だけ・依頼後だけ。サーバーが拒否する）。まだお客様側の印も対象外も無い項目に checked:true を送る入力（上限ごとに分ける）。
+ * 対象が無ければ空配列
+ */
+export function proxyClientInputs(
+  projectId: string, checklistVersion: number, itemIds: readonly string[],
+  items: Readonly<Record<string, { client?: { at?: string }; na?: unknown }>> | undefined,
+): CheckQualityInput[] {
+  const ops = itemIds.filter((id) => !items?.[id]?.client?.at && !items?.[id]?.na).map((itemId) => ({ itemId, checked: true }));
+  return checkQualityInputs(projectId, checklistVersion, ops).map((i) => ({ ...i, proxyClient: true as const }));
+}
+
+/** 代理で付いたお客様側の印の表示名（アフロの担当者名＋代理） */
+export const proxyMarkLabel = (name: string | undefined): string => `${name ?? 'アフロ'}（アフロ代理）`;
 
 /** 依頼（見ている版 revision を送る。初回は 0） */
 export const qualitySubmitInput = (projectId: string, revision: number): TransitionQualityInput => ({ projectId, action: 'submit', revision });

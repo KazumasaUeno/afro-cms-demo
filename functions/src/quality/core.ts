@@ -2,7 +2,8 @@
  * 品質チェックの純粋ロジック（LIVE_STAGES_5_8_DATA §2.4。AC Q07・Q08・Q09・Q14・Q16）。DB に触らない
  */
 export type Side = 'afro' | 'client';
-export interface SideMark { uid: string; at: string; name: string }
+/** proxy: true は、アフロの admin がお客様側を代理で付けた印（checksDigest・hash の入力には入らない＝uid・at だけ） */
+export interface SideMark { uid: string; at: string; name: string; proxy?: true }
 /** 対象外（N/A）。at は ISO 文字列（Timestamp にしない。checksHash の canon が ISO 以外の at を拒否する） */
 export interface NaMark { uid: string; at: string; name: string; reason: string }
 export type ItemMarks = { afro?: SideMark; client?: SideMark; na?: NaMark };
@@ -17,16 +18,17 @@ export function sideOfRole(role: unknown): Side | null {
 }
 
 /** 自分の側のキーだけ付け外しする（元を変更しない）。両側とも無くなった項目は消す。付いている印は付け直さない（最初の確認者・時刻を残す） */
-export function applyOps(items: Items, ops: readonly CheckOp[], who: { side: Side; uid: string; name: string; at: string }): Items {
+export function applyOps(items: Items, ops: readonly CheckOp[], who: { side: Side; uid: string; name: string; at: string; proxy?: boolean }): Items {
   const next: Items = {};
   for (const [k, v] of Object.entries(items)) next[k] = { ...v };
   for (const op of ops) {
     const cur = next[op.itemId] ?? {};
     if (op.checked) {
-      if (!cur[who.side]) cur[who.side] = { uid: who.uid, at: who.at, name: who.name };
+      if (!cur[who.side]) cur[who.side] = { uid: who.uid, at: who.at, name: who.name, ...(who.proxy ? { proxy: true as const } : {}) };
       next[op.itemId] = cur;
     } else {
-      delete cur[who.side];
+      // 代理は、代理で付けた印（proxy: true）だけ外せる。お客様本人の印は代理では消さない
+      if (!who.proxy || cur[who.side]?.proxy === true) delete cur[who.side];
       if (cur.afro || cur.client || cur.na) next[op.itemId] = cur; // 対象外の理由は印を外しても残す
       else delete next[op.itemId];
     }

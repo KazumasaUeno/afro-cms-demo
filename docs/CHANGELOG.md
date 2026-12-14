@@ -1414,3 +1414,10 @@
 - 注意: パスを変えると、そのページのスタジオ AI 案は「古い」になる（作り直す）。素材・CMS の紐づけはパスなので外れる（TODO）
 - 検証: test:unit 1373/1373・tsc・build。code-reviewer Approve with comments（Minor は TODO へ）
 - 本番反映（12-14）: hosting:app のみ（main 916c466 ＋ 9bab9fc）
+
+## 品質管理・納品検収: 管理者がお客様側を代理でチェックできるように — 2026-12-14
+
+- 理由: お客様のアカウントが無くても、管理者だけで納品検収まで完了できるようにする（ユーザー決定 12-14「代理承認も可能に」。管理者は全案件で開発者と同じ操作＋代理承認）
+- 変更: checkQuality に `proxyClient: true`（admin のみ・依頼後のみ）。お客様側の印を `proxy:true` で記録（完了の hash の入力は変わらない）。/quality に「お客様側を代理で一括チェック」（確認ダイアログ）。印は「（アフロ代理）」と表示（お客様ポータルも同じ）。揃えば既存の「代理で完了」が押せる
+- 変えない: Rules・hash の式・お客様本人のチェック・proxyComplete
+- 検証: test:functions（quality 3 ファイル 43/43）・test:unit・tsc（未デプロイ）

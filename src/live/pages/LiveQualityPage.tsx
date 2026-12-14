@@ -1,4 +1,4 @@
-import { Button } from '@mui/material';
+import { Button, Dialog, DialogActions, DialogContent, DialogTitle, Typography } from '@mui/material';
 import { Send, Undo2, UserCheck } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { RouteLoader } from '@/components/layout/RouteLoader';
@@ -9,7 +9,7 @@ import { CategoryDetailView } from '@/features/quality/CategoryDetailView';
 import { QualityView } from '@/features/quality/QualityView';
 import { SitePreviewPendingButton } from '@/features/quality/SitePreviewButton';
 import { useProjectRoutes } from '@/features/projects/projectRoutes';
-import { checkQualityInputs, qualityCompleteInput, qualityLockText, qualitySubmitInput, qualityWithdrawInput, setQualityNaInput, type CheckOp } from '../quality';
+import { checkQualityInputs, proxyClientInputs, qualityCompleteInput, qualityLockText, qualitySubmitInput, qualityWithdrawInput, setQualityNaInput, type CheckOp } from '../quality';
 import { qualityModelOf } from '../qualityV1';
 import { useLiveProjects } from '../repositories';
 import { useLiveSession } from '../session';
@@ -42,7 +42,7 @@ function LiveQuality({ pid, archived }: { pid: string; archived: boolean }) {
   const logs = approvals.useHistory(pid);
   const [selected, setSelected] = useState<QualityCategory | null>(null);
   const [busy, setBusy] = useState(false);
-  const [ask, setAsk] = useState<null | 'withdraw' | 'proxy'>(null);
+  const [ask, setAsk] = useState<null | 'withdraw' | 'proxy' | 'proxyChecks'>(null);
   const checks = useMemo(() => checksOf(q.current?.items), [q.current]);
 
   if (stage.loading || q.loading) return <RouteLoader label="品質チェック" />;
@@ -99,10 +99,17 @@ function LiveQuality({ pid, archived }: { pid: string; archived: boolean }) {
     if (!(await guard(() => stageCall('setQualityNa', setQualityNaInput(pid, version, ids, reason)), done))) throw new Error('failed');
   };
 
+  // お客様側を代理で一括チェック（admin・依頼後。お客様側が未チェックで対象外でない項目だけ。サーバーが admin 以外・依頼前を拒否する）
+  const proxyInputs = proxyClientInputs(pid, version, model.items.map((i) => i.id), q.current?.items);
+  const proxyChecks = async () => {
+    if (!(await guard(async () => { for (const input of proxyInputs) await stageCall('checkQuality', input); }, 'お客様側を代理でチェックしました（アフロ代理として記録）'))) throw new Error('failed');
+  };
+
   const hash = completeHashOf(pid, quality.revision, q.current);
   const requestSlot = archived || !buildApproved || completed ? null : quality.status === 'requested' ? (
     <>
       <Button startIcon={<Undo2 size={16} />} disabled={busy} onClick={() => setAsk('withdraw')}>依頼を取り下げる</Button>
+      {admin && <Button startIcon={<UserCheck size={16} />} disabled={busy || proxyInputs.length === 0} onClick={() => setAsk('proxyChecks')}>お客様側を代理で一括チェック</Button>}
       {admin && <Button startIcon={<UserCheck size={16} />} disabled={busy || !hash} onClick={() => setAsk('proxy')}>代理で完了</Button>}
     </>
   ) : quality.status !== 'draft' ? null : (
@@ -147,6 +154,9 @@ function LiveQuality({ pid, archived }: { pid: string; archived: boolean }) {
           onConfirm={async (note) => { if (!(await guard(() => stageCall('transitionQuality', qualityWithdrawInput(pid, quality.revision, note)), '取り下げました'))) throw new Error('failed'); }}
         />
       )}
+      {ask === 'proxyChecks' && (
+        <ConfirmProxyChecks count={proxyInputs.reduce((n, i) => n + i.ops.length, 0)} onClose={() => setAsk(null)} onConfirm={proxyChecks} />
+      )}
       {ask === 'proxy' && hash && q.current && (
         <ReasonDialog
           title="お客様に代わって完了しますか" body="お客様の納品検収として記録されます（代理の記録が残ります）。" label="代理で完了する理由" confirmLabel="代理で完了する"
@@ -158,5 +168,34 @@ function LiveQuality({ pid, archived }: { pid: string; archived: boolean }) {
         />
       )}
     </>
+  );
+}
+
+/** お客様側の代理チェックの確認（理由は不要。印は「アフロ代理」として残り、お客様本人の印とは区別される） */
+function ConfirmProxyChecks({ count, onClose, onConfirm }: { count: number; onClose: () => void; onConfirm: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await onConfirm();
+      onClose();
+    } catch {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog open onClose={busy ? undefined : onClose} fullWidth maxWidth="xs">
+      <DialogTitle>お客様側を代理でチェックしますか</DialogTitle>
+      <DialogContent>
+        <Typography variant="body2" color="text.secondary">
+          お客様側が未チェックの {count} 件を、アフロの管理者が代理でチェックします。「代理で確認（アフロ）」として記録され、お客様本人の確認とは区別されます。
+        </Typography>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose} disabled={busy}>やめる</Button>
+        <Button variant="contained" onClick={run} disabled={busy}>代理でチェックする</Button>
+      </DialogActions>
+    </Dialog>
   );
 }
