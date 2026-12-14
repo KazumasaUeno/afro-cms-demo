@@ -109,5 +109,5 @@ export function pinRoleOf(account: { role: string; affiliation?: string } | null
 /**
  * 画面の mode（表示の信号にすぎない。ピンを置く・読む・消すの可否の門番はサーバーの designPin と Rules。
  * customerVisible は「依頼の時点で STUDIO_AI_MODE=on だった版」の印で、お客様の画面ではこれが on のときだけピンの入り口を出す）
- * 画面の mode: 社内は判定に使われない（サーバーが止める）。お客様は版が customerVisible（依頼の時点で STUDIO_AI_MODE=on だった版だけ true。SO-INT）のときだけ on と見なす */
+ * 社内は判定に使われない（サーバーが止める）。SO-INT */
 export const pinModeFor = (role: PinRole, customerVisible: boolean): PinMode => (role === 'client' ? (customerVisible ? 'on' : 'off') : 'on');

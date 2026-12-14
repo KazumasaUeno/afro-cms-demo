@@ -61,11 +61,11 @@ export function PinWorkspace(p: PinWorkspaceProps) {
   useEffect(() => { setDraft(null); setError(null); setNotice(null); void reload(); }, [reload]);
   // 下書きの途中で表示中の案の sha が変わったら（作り直された等）、古い案に置いた下書きを捨てて知らせる
   useEffect(() => {
-    setDraft((d) => {
-      if (d && ctx === 'work' && d.sha !== p.curSha) { setNotice('案が作り直されたため、書きかけのピンを破棄しました。もう一度置いてください'); return null; }
-      return d;
-    });
-  }, [p.curSha, ctx]);
+    if (draft && ctx === 'work' && draft.sha !== p.curSha) {
+      setDraft(null);
+      setNotice('案が作り直されたため、書きかけのピンを破棄しました。もう一度置いてください');
+    }
+  }, [p.curSha, ctx, draft]);
 
   /** 作業中の案で sha が分からない（古い案）ときは置けない。版では sha を送らない */
   const noSha = ctx === 'work' && !p.curSha;
@@ -84,8 +84,15 @@ export function PinWorkspace(p: PinWorkspaceProps) {
     }));
     if (ok) setDraft(null);
   };
-  const doOp = (op: 'edit' | 'resolve' | 'reopen' | 'delete', pin: PinView, text?: string) =>
-    void run(() => port.call(buildPinOpInput(op, { projectId: p.projectId, pin, ...(text !== undefined ? { text } : {}) })), pin.id);
+  /** 編集: 成功なら null・失敗なら画面に出す文言（入力欄は呼び出し側が開いたまま保つ） */
+  const editPin = async (pin: PinView, text: string): Promise<string | null> => {
+    setBusy(true); setBusyId(pin.id);
+    try { await port.call(buildPinOpInput('edit', { projectId: p.projectId, pin, text })); await reload(); p.onChanged?.(); return null; }
+    catch (e) { return pinErrorText(pinFailureReason(e)); }
+    finally { setBusy(false); setBusyId(null); }
+  };
+  const doOp = (op: 'resolve' | 'reopen' | 'delete', pin: PinView) =>
+    void run(() => port.call(buildPinOpInput(op, { projectId: p.projectId, pin })), pin.id);
 
   if (!p.html) return <Alert severity="info" data-testid="pin-no-html">この案はまだ表示できません。</Alert>;
   const pins = load.state === 'ready' ? splitPins(load.pins, { pageKey, variant, device, curSha: p.curSha }) : { current: [], previous: [] };
@@ -111,7 +118,7 @@ export function PinWorkspace(p: PinWorkspaceProps) {
           opsFor={(pin) => pinRowOps(access, pin, ctx)}
           onToggleResolved={(pin) => doOp(pin.status === 'resolved' ? 'reopen' : 'resolve', pin)}
           onDelete={(pin) => doOp('delete', pin)}
-          onEdit={(pin, text) => doOp('edit', pin, text)}
+          onEdit={editPin}
         />
       ) : null}
     </Stack>

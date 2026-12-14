@@ -3,6 +3,7 @@
  * ピンはブラウザの localStorage（案件ごとの 1 キー）に持つ。権限・状態の判定は本番と同じ pinPolicy（src/shared/ai/designPins.ts・読むだけ）を使う
  */
 import { PIN_LIMITS, parsePinInput, pinPolicy, type PinCallInput, type PinRole, type PinStatus, type PinSide } from '@/shared/ai/designPins';
+import { previousRevisions } from '@/features/studioAi/pins/pinDocs';
 import type { DesignPinsPort } from '@/features/studioAi/pins/pinPort';
 import type { PinView } from '@/features/studioAi/pins/pinGeometry';
 
@@ -52,6 +53,10 @@ export interface DemoPortArgs {
   role: PinRole;
   /** 版（r1）の今の状態（承認の依頼・承認済みなど）。呼ぶたびに最新を返す */
   versionInfo: () => DemoVersionInfo;
+  /** 版の ctx（r{N}）・ページ・案 → 画面が出している版の案の sha（デモの版の目録から）。無ければ null */
+  versionSha: (ctx: string, pageKey: string, variant: string) => string | null;
+  /** 「前の版のピン」を読む最新の版の番号（本番の previousUpTo と同じ。null なら無し） */
+  previousUpTo: number | null;
   now?: () => number;
 }
 const fail = (reason: string): Error => Object.assign(new Error(reason), { reason });
@@ -64,7 +69,7 @@ export function createDemoPinsPort(a: DemoPortArgs): DesignPinsPort {
   const byTime = (x: DemoPinRec, y: DemoPinRec) => x.createdAt - y.createdAt || x.id.localeCompare(y.id);
   return {
     async list(q) { return at(q.ctx, q.pageKey, q.variant, q.device).sort(byTime).map(view); },
-    async listPrevious(q) { return a.store.all().filter((p) => p.ctx !== 'work' && p.pageKey === q.pageKey && p.variant === q.variant && p.device === q.device && p.ctx !== 'r1').sort(byTime).map(view); },
+    async listPrevious(q) { return a.store.all().filter((p) => p.ctx !== 'work' && p.pageKey === q.pageKey && p.variant === q.variant && p.device === q.device && previousRevisions(a.previousUpTo).some((n) => p.ctx === `r${n}`)).sort(byTime).map(view); },
     async call(raw: PinCallInput) {
       const parsed = parsePinInput(raw);
       if (!parsed.ok) throw fail('invalid');
@@ -79,7 +84,7 @@ export function createDemoPinsPort(a: DemoPortArgs): DesignPinsPort {
         const id = idOf(`${a.projectId}:${myKey}:${i.requestId}`);
         if (a.store.all().some((p) => p.id === id)) return; // 同じ requestId の再送は何もしない
         if (a.store.all().filter((p) => p.ctx === i.ctx && p.pageKey === i.pageKey && p.variant === i.variant && p.device === i.device).length >= PIN_LIMITS.readVersion) throw fail('limit');
-        a.store.put({ id, pageKey: i.pageKey!, variant: i.variant!, device: i.device!, ctx: i.ctx, htmlSha: i.expectHtmlSha ?? '0'.repeat(64), x: i.x!, y: i.y!, text: i.text!, status: 'open', authorSide: pol.side as PinSide, mine: true, seq: 1, createdAt: t, authorKey: myKey });
+        a.store.put({ id, pageKey: i.pageKey!, variant: i.variant!, device: i.device!, ctx: i.ctx, htmlSha: i.ctx === 'work' ? (i.expectHtmlSha ?? '0'.repeat(64)) : (a.versionSha(i.ctx, i.pageKey!, i.variant!) ?? '0'.repeat(64)), x: i.x!, y: i.y!, text: i.text!, status: 'open', authorSide: pol.side as PinSide, mine: true, seq: 1, createdAt: t, authorKey: myKey });
         return;
       }
       const r = rec as DemoPinRec;

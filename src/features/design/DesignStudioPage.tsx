@@ -96,7 +96,14 @@ export default function DesignStudioPage() {
   const pinRole = dev ? 'internal' as const : 'admin' as const;
   const verStatusRef = useRef<'requested' | 'approved' | 'other'>('other');
   verStatusRef.current = status === 'approved' ? 'approved' : status === 'requested' ? 'requested' : 'other';
-  const pinPort = useMemo(() => createDemoPinsPort({ store: pinStore, projectId, role: pinRole, versionInfo: () => ({ status: verStatusRef.current, current: true }) }), [pinStore, projectId, pinRole]);
+  const versionShaRef = useRef<(ctx: string, pageKey: string, variant: string) => string | null>(() => null);
+  const mkPort = (previousUpTo: number | null) => createDemoPinsPort({
+    store: pinStore, projectId, role: pinRole, previousUpTo, versionInfo: () => ({ status: verStatusRef.current, current: true }),
+    versionSha: (c, k, v) => versionShaRef.current(c, k, v),
+  });
+  // 作業中の画面は今の版（第 1 版。依頼後だけ存在）まで、版の画面はその 1 つ前（第 1 版なので無し）まで「前の版のピン」を読む（本番と同じ前提）
+  const workPinPort = useMemo(mkPort.bind(null, status === 'draft' ? null : 1), [pinStore, projectId, pinRole, status === 'draft']); // eslint-disable-line react-hooks/exhaustive-deps
+  const versionPinPort = useMemo(mkPort.bind(null, 0), [pinStore, projectId, pinRole]); // eslint-disable-line react-hooks/exhaustive-deps
   const openByPage = demoOpenByPage(pinStore);
 
   const start = () => {
@@ -155,6 +162,7 @@ export default function DesignStudioPage() {
     () => (curVersionPage ? demoVersionRead(variants, ctx, curVersionPage) : null),
     [variants, ctx, curVersionPage],
   );
+  versionShaRef.current = (_c, pk, v) => { const pg = manifest.pages.find((x) => x.pageKey === pk); const r = pg ? demoVersionRead(variants, ctx, pg).variants[v as DesignId] : undefined; return r && r.ok ? r.sha : null; };
   const selectedVariant = variants.find((v) => v.id === design.selected);
   const approvedText = locked
     ? `お客様が承認しました。案: ${design.selected ? `${STUDIO_AI_VARIANT_NAME[design.selected]}「${selectedVariant?.name ?? ''}」` : ''}・${formatDateTime(design.approvedAt)}・第 ${rev} 版`
@@ -162,7 +170,7 @@ export default function DesignStudioPage() {
   const versionNode: ReactNode = status !== 'draft' && versionRead && curVersionPage
     ? <StudioAiVersionView view={manifest} pageKey={curVersionPage.pageKey} onPage={setVersionPage} read={{ loading: false, read: versionRead }}
       pins={{
-        port: pinPort, projectId, showPrevious: true,
+        port: versionPinPort, projectId, showPrevious: true,
         access: pinAccessOf({ role: pinRole, mode: 'on', ctx: `r${rev}`, archived: false, version: { customerVisible: true, status: verStatusRef.current, current: true } }),
         unresolved: openByPage[curVersionPage.pageKey] ?? 0,
       }} />
@@ -271,7 +279,7 @@ export default function DesignStudioPage() {
           onPurge={() => undefined}
           pins={sel && shown.some((v) => v.html !== null) ? (
             <PinsSection
-              port={pinPort} projectId={projectId} ctx="work" pageKey={sel.pageKey} testId="studio-work-pins" showPrevious
+              port={workPinPort} projectId={projectId} ctx="work" pageKey={sel.pageKey} testId="studio-work-pins" showPrevious
               variants={shown.map((v) => ({ id: v.id, name: STUDIO_AI_VARIANT_NAME[v.id], html: v.html, curSha: v.html ? demoHtmlSha(v.html) : null }))}
               access={pinAccessOf({ role: pinRole, mode: 'on', ctx: 'work', archived: false })}
               unresolved={openByPage[sel.pageKey] ?? 0}

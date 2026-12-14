@@ -20,7 +20,7 @@ export interface PinListProps {
   onToggleResolved?: (p: PinView) => void;
   onDelete?: (p: PinView) => void;
   /** 本文の編集（自分のピンだけ。保存は呼び出し側） */
-  onEdit?: (p: PinView, text: string) => void;
+  onEdit?: (p: PinView, text: string) => Promise<string | null>;
   /** ピンごとに出す操作（無ければ上の 3 つを全件に出す）。権限の判定表は pinRowOps */
   opsFor?: (p: PinView) => PinRowOps;
   busyId?: string | null;
@@ -30,11 +30,13 @@ const ALL_OPS: PinRowOps = { toggle: true, edit: true, delete: true };
 
 function PinRow({ p, n, selected, onSelect, onJump, onToggleResolved, onDelete, onEdit, ops, busy }: {
   p: PinView; n: number; selected: boolean; onSelect: (id: string) => void; onJump?: (id: string) => void; onToggleResolved?: (p: PinView) => void; onDelete?: (p: PinView) => void;
-  onEdit?: (p: PinView, text: string) => void; ops: PinRowOps; busy?: boolean;
+  onEdit?: (p: PinView, text: string) => Promise<string | null>; ops: PinRowOps; busy?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(p.text);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const c = checkPinText(text);
   return (
     <Box component="li" data-pin-row={p.id} sx={{ listStyle: 'none', p: 1, borderRadius: 1, border: 1, borderColor: selected ? 'primary.main' : 'divider', mb: 1 }}>
@@ -43,11 +45,12 @@ function PinRow({ p, n, selected, onSelect, onJump, onToggleResolved, onDelete, 
         <Typography component="span" variant="caption" color="text.secondary">{SIDE_LABEL[p.authorSide]}・{p.status === 'resolved' ? '解決済み' : '未解決'}</Typography>
       </Stack>
       {editing ? (
-        <Stack spacing={1} component="form" aria-label={`ピン ${n} の内容を直す`} onSubmit={(e) => { e.preventDefault(); if (c.ok && !busy && onEdit) { onEdit(p, text.trim()); setEditing(false); } }}>
+        <Stack spacing={1} component="form" aria-label={`ピン ${n} の内容を直す`} onSubmit={(e) => { e.preventDefault(); if (c.ok && !busy && !saving && onEdit) { setSaving(true); setEditError(null); void onEdit(p, text.trim()).then((err) => { if (err === null) setEditing(false); else setEditError(err); }).catch(() => setEditError('保存できませんでした')).finally(() => setSaving(false)); } }}>
           <TextField multiline minRows={2} size="small" label="ピンの内容" value={text} onChange={(e) => setText(e.target.value)} autoFocus error={!c.ok && c.reason !== 'empty'} helperText={`${c.count} / ${PIN_LIMITS.textChars}`} />
+          {editError ? <Alert severity="error" data-testid="pin-edit-error">{editError}</Alert> : null}
           <Stack direction="row" spacing={1}>
-            <Button type="submit" size="small" variant="contained" disabled={!c.ok || busy}>保存する</Button>
-            <Button size="small" onClick={() => { setEditing(false); setText(p.text); }}>キャンセル</Button>
+            <Button type="submit" size="small" variant="contained" disabled={!c.ok || busy || saving}>保存する</Button>
+            <Button size="small" disabled={saving} onClick={() => { setEditing(false); setText(p.text); setEditError(null); }}>キャンセル</Button>
           </Stack>
         </Stack>
       ) : <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{p.text}</Typography>}
