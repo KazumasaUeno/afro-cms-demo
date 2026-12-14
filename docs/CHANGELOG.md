@@ -1435,3 +1435,13 @@
 - ピン: 案を作り直した後の古い作業中ピンは「解決・未解決に戻す」だけ（編集・削除はサーバーでも old-version で拒否。12-14 ユーザー判断）
 - 検証: test:unit 1443/1443・test:functions 1188/1188（deploy の中）・design-pins 24/24。code-reviewer Approve（2 件とも）
 - 本番反映（12-14）: functions → hosting:app（枝 rel/1214b 586964e。main 1ccfc5f を含む）
+
+## 0.65.0 — 2026-12-14（未デプロイ。スタジオの HTML の書き出し・取り込み・再承認。feat/studio-html-io。STUDIO_HTML_IO=internal の値を .env に置いた）
+
+- 目的: 承認済みの AI 版を HTML で書き出し → 手で直す → 取り込み → 再承認（変更したページの印つき・お客様のワンクリック承認）まで、サイトの中で回せるようにする（IMPL_PLAN_STUDIO_HTML_IO U0〜U12）
+- 土台（U0・U1）: 機能フラグ `STUDIO_HTML_IO`（off / internal / on。既定 off・不明は off）と、取り込みの正規化・書き出しの純関数（300KB 上限・CSP 不変条件・画像の出し入れ・連絡先の置き換え）
+- サーバー（U2〜U5p・U-R0・U6）: callable `designRefine`（状態・取り込み・戻す）・`submitDesignRefine`（再承認の依頼）・`transitionDesignRefine`（取り下げ・承認・代理承認）。系列は `designRefine/r{N}`（冪等の鍵・履歴 50 版・rate）。Rules: 系列は admin・担当だけが読み、お客様は全拒否、書き込みは全員拒否。お客様の版の目録の読み取りを fail-closed に。品質チェック・ピンへの追加条件
+- 画面（U8〜U12）: 書き出し・取り込みダイアログ・手直しの区画をデザインスタジオへ（承認済みの AI 版・mode が off でないときだけ）、制作の「手直しの再承認待ち」の理由と取り下げ、お客様の承認画面（再承認の版・変更ページの印・ワンクリック承認。社内確認中は「社内で確認中」）、デモの手直しの区画（保存しない）
+- 配線・運用（U7）: 3 callable を `design/index.ts`・`index.ts` から export（依頼は timeout 300 秒・512MiB）。deploy 前の検査 `checkStudioHtmlIoGuard`（綴り違い・STUDIO_AI_MODE off・保持の印・3 callable の export・on は法務の行 `AI-SCOPE: studio-html-io` と Rules のテスト）。RUNBOOK §13・SECURITY.md R-2026-12-14-01（協力会社の書き出し禁止は画面だけ）・保持の印・法務の候補（行は書かない）
+- 影響: `STUDIO_HTML_IO` を internal にして functions を出すまで本番の挙動は変わらない（未設定は off）。on は法務の行が無いと deploy が止まる
+- 出す順: Rules → functions → hosting。戻し方は RUNBOOK §13（off ＋再 deploy・依頼中は先に取り下げ）

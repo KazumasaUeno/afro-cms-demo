@@ -2,3 +2,7 @@
 - [ ] **U-R0 後、下書き・調整中で approvedRevision が社内確認用の版を指すとき、お客様の承認画面は「何も無い」、preview は「見つからない」になる**（以前は「社内で確認中」）。design.ts:196 designVersionDeniedView の対象を requested/approved 以外にも広げるか判断（ui-ux-designer / frontend）
 - [ ] **品質チェックの代理の印（12-14）: お客様本人が完了したとき、承認記録に代理の印の件数が残らない**（CR Minor。proxy は hash に入らない。transition.ts の complete の record）: 監査用に `proxyClientCount` を記録へ足すか判断する（backend-engineer）
 - [ ] **代理の印をお客様本人の印に付け直すには一度外す必要がある**（core.ts の applyOps。テストで固定）: 本人が付けたら代理の印を本人の印に置き換える仕様にするか、ユーザーに確認する（product-manager）
+- [ ] **スタジオの手直し（STUDIO_HTML_IO。0.65.0）: HTML のドラッグ＆ドロップ取り込みは未実装**（ファイル選択と貼り付けだけ）。必要になったら取り込みダイアログへ足す（frontend-engineer）
+- [ ] **スタジオの手直し: 画像の「既知の画像」の判定（B-5）は一部だけ**（画面側は根の版の aiImg の sha だけ。最終の判定はサーバー＝`isStudioImageDoc` が正）。画面の事前判定を広げるか判断する（backend / frontend）
+- [ ] **スタジオの手直しの画面（U9〜U12）は実ブラウザで確認していない**（単体テスト・型・ビルドのみ）。internal へ出す前に Playwright の Focused で取り込み・戻す・再承認・お客様の承認画面を一巡する（qa-engineer）
+- [ ] **スタジオの手直し: `LiveDesignPreviewPage` の AI 版（再承認の版のプレビュー）は対象外のまま**（承認画面と全画面プレビューの手直し版の見せ方は U11 の範囲だけ）。必要なら別単位で扱う（ui-ux-designer / frontend）

@@ -174,3 +174,5 @@ STUDIO-IMAGES-PINS-RETENTION: スタジオ AI の画像とピンの保持（DATA
 - 本当のお客様は招待しない（`RUNBOOK_FIREBASE.md:57-61` 段階 C の条件に「保存期間（LEGAL REVIEW REQUIRED）を決める」がある）
 - 社内試用のデータは、試用の終了時に §3.2 の手順で消すか、そのまま本番に使うかを決める（**ユーザー確認事項**）
 - 決まったら、この文書を「決定」に書き換え、`BACKEND_FIREBASE.md` §17 と §22 の NC-11 に結果を反映する
+
+STUDIO-HTML-IO-RETENTION: スタジオの手直しの系列の保持（DATA_STUDIO_HTML_IO §6）。系列（designRefine/r{N} の頭・pages・revs・html・req・ack・audit）＝承認版に結びつく社内の作業物。purgeStudioAiProject では消さない（Retain）。案件の削除の経路は無い（DF-4）ため無期限に残る。系列は置き換え前の本当の連絡先を含みうる。読めるのは admin・担当（協力会社を含む。audit・req・ack は社内の担当まで）。再承認の取り下げ・reopen では不変の記録として残す。LEGAL REVIEW REQUIRED: 系列（本当の連絡先を含みうる）の保持期間と退会時の扱い（結論なし）

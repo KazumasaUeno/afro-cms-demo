@@ -7,13 +7,16 @@
 import { getFirestore } from 'firebase-admin/firestore';
 import { onCall } from 'firebase-functions/https';
 import { functionsLogger } from '../ai/log';
-import { readStudioAiFlags } from '../studioAi/flags';
+import { readStudioAiFlags, readStudioHtmlIoMode } from '../studioAi/flags';
 import { handleSaveDesignAnswers } from './save';
 import { handleSaveDesignMemo } from './memo';
 import { handleDesignPin } from './pins';
 import { handleSubmitDesign } from './submit';
 import { handleSubmitStudioDesign } from './submitStudio';
 import { handleTransitionDesign } from './transition';
+import { handleDesignRefine } from './refine';
+import { handleSubmitDesignRefine } from './submitRefine';
+import { handleTransitionDesignRefine } from './transitionRefine';
 
 export function makeDesignFunctions(opts: { enforceAppCheck: boolean; cors: boolean | string[] }) {
   const callableOpts = { enforceAppCheck: opts.enforceAppCheck, cors: opts.cors };
@@ -26,5 +29,11 @@ export function makeDesignFunctions(opts: { enforceAppCheck: boolean; cors: bool
   const saveDesignMemo = onCall(callableOpts, (req) => handleSaveDesignMemo(req, deps()));
   // ピン（U8a。メモの置き換え）。1 TX・requestId の冪等。mode はサーバーの設定値（deps().flags）
   const designPin = onCall(callableOpts, (req) => handleDesignPin(req, deps()));
-  return { saveDesignAnswers, saveDesignMemo, designPin, submitDesign, submitStudioDesign, transitionDesign };
+  // 手直し（STUDIO_HTML_IO。IMPL_PLAN_STUDIO_HTML_IO U7）。htmlIo は呼び出しごとに読む（off・不明は off＝fail-closed。withdraw だけは off でも通る＝P-21）
+  const refineDeps = () => ({ ...deps(), htmlIo: readStudioHtmlIoMode() });
+  const designRefine = onCall(callableOpts, (req) => handleDesignRefine(req, refineDeps()));
+  // 再承認の依頼: 依頼 callable（submitStudioDesign）と同じ timeout 300 秒・512MiB
+  const submitDesignRefine = onCall({ ...callableOpts, timeoutSeconds: 300, memory: '512MiB' }, (req) => handleSubmitDesignRefine(req, refineDeps()));
+  const transitionDesignRefine = onCall(callableOpts, (req) => handleTransitionDesignRefine(req, refineDeps()));
+  return { saveDesignAnswers, saveDesignMemo, designPin, submitDesign, submitStudioDesign, transitionDesign, designRefine, submitDesignRefine, transitionDesignRefine };
 }

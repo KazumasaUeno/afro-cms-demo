@@ -306,3 +306,14 @@ Rules は番号（`seq` = 文書 ID `000001`〜`005000`）の重複を「上書�
 
 - 状態: 同日夜に全工程が完了（CHANGELOG の「R0〜R3 完了」を参照）。下の戻し方はそのまま使える
 - 戻し方: Rules は `firebase` で前 ruleset `b61644ff-5a8c-4551-bb61-c3769b140c93` を release（`firestore.rules` を 23fc082 のものに戻して `--only firestore:rules`）。Functions は 23fc082 で `--only functions`（新規関数の削除は `--force` が要るので聞いてから）。Hosting は未反映なので不要（前版 `18d116f8d57fc689`）
+
+## 13. スタジオの手直し（`STUDIO_HTML_IO`。`docs/design/IMPL_PLAN_STUDIO_HTML_IO.md` §2.4 U7・§5）
+
+- **値**（`functions/.env.afro-cms-4a6ff`。未設定・空・不明は **off**）: `off`＝手直しの callable は `disabled`（取り下げだけ通る）／`internal`＝社内（admin・担当）が取り込み・戻す・再承認の依頼ができ、承認は**代理承認だけ**（お客様には見せない）／`on`＝お客様の承認画面にも出る（`STUDIO_AI_MODE=on` も要る）。**`STUDIO_AI_MODE` が off の間は何も動かない**（A-HIO-1）
+- **deploy 前の検査**（`checkStudioHtmlIoGuard`。綴り違いは常に止める）: internal・on は ①`STUDIO_AI_MODE` が off でない ②`DATA_RETENTION_DRAFT.md` の印 `STUDIO-HTML-IO-RETENTION:` ③3 callable（`designRefine`・`submitDesignRefine`・`transitionDesignRefine`）が src と lib の index から export されている。**on は加えて** 法務の行 `AI-SCOPE: studio-html-io`（ユーザーの判断の記録。行は今ない＝on は出せない）・Rules のテスト件数 1 以上・失敗 0
+- **出す順**: **Rules → functions → hosting**（画面が callable を呼ぶので functions が先。Rules は読み取りの式を足しただけで、先に出しても既存の画面に影響しない）。生成物（`functions/lib`）はビルドし直してから
+- **止める・戻す（速い順）**:
+  1. `.env.afro-cms-4a6ff` を `STUDIO_HTML_IO=off` にして `--only functions` で再 deploy。以後 import・revert・submit・approve は `disabled`。**取り下げ（withdraw）は off でも通る**（P-21）ので、依頼中（`design.refine.status === 'requested'`）の再承認は**先に画面から取り下げる**のが基本
+  2. 依頼した後（R-A4）は、Functions を**前の版へ戻せない**（再承認の依頼が入った版を知らない版では扱えない。IMPL_PLAN §5 戻し方 3.）。戻すときは off ＋取り下げで止める
+  3. データ（系列）は消さない（Retain）。見えなくするだけなら 1.
+- **監視（HIO-TEST-19。設定は platform）**: 手直しの拒否（`permission-denied`・`resource-exhausted`・`invalid-argument` の `design.refine.*`）が短時間に多発したら WARN
