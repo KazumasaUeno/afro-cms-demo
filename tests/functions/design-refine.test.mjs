@@ -126,7 +126,7 @@ test('REF-04・HIO-TEST-09: 権限（協力会社・affiliation 無し・担当�
   }
   // 他案件（存在しない pid）・承認版に無い pageKey は同じ permission-denied（文言も同じ）
   const other = await imp('devA', newHtml('x'), { extra: { projectId: 'p9' } }).catch((e) => e);
-  const unknownPage = await imp('devA', newHtml('x'), { pageKey: 'a-nope' }).catch((e) => e);
+  const unknownPage = await imp('devA', newHtml('x'), { pageKey: 'a-nope', expectCurSha: ROOT['a-home'] }).catch((e) => e);
   const partner = await imp('devP', newHtml('x')).catch((e) => e);
   for (const e of [other, unknownPage, partner]) { assert.equal(e.code, 'permission-denied', JSON.stringify([e.message, e.details])); assert.equal(e.message, 'not allowed'); assert.equal(e.details, undefined); }
   await noWrites();
@@ -160,7 +160,6 @@ test('REF-05・HIO-TEST-01: script・on*・iframe・svg・javascript:・base・m
     svg: `<svg><animate attributeName="href" values="javascript:alert(1)"/></svg><p>${CANARY}</p>`,
     iframe: `<iframe srcdoc="<script>1</script>"></iframe><p>${CANARY}</p>`,
     base: `<base href="https://evil.example/"><p>${CANARY}</p>`,
-    refresh: `<meta http-equiv="refresh" content="0;url=https://evil.example/"><p>${CANARY}</p>`,
     extimg: `<img src="https://evil.example/a.png"><p>${CANARY}</p>`,
     importcss: `<style>@import url(https://evil.example/x.css);</style><p>${CANARY}</p>`,
     cssurl: `<div style="background:url(https://evil.example/a.png)">${CANARY}</div>`,
@@ -178,11 +177,21 @@ test('REF-05・HIO-TEST-01: script・on*・iframe・svg・javascript:・base・m
   assert.ok(!JSON.stringify(log.logs).includes(CANARY));
 });
 
+test('REF-05: meta refresh は拒否ではなく S-2 で除去される（meta-http-equiv）。保存された HTML に refresh が残らない', async () => {
+  const out = await imp('devA', newHtml('x', `<meta http-equiv="refresh" content="0;url=https://evil.example/"><p>r</p>`));
+  assert.ok(out.fixed.includes('meta-http-equiv'));
+  const saved = (await get(`${SERIES}/html/${out.sha}`)).html;
+  assert.ok(!/refresh/i.test(saved) && !/evil\.example/.test(saved));
+});
+
 test('REF-05: javascript: のリンクは # に直される（拒否ではなく links の自動修正）。保存された HTML に残らない', async () => {
-  const out = await imp('devA', newHtml('x', '<a href="javascript:alert(1)">x</a><a href="https://example.com/" target="_blank">y</a>'));
+  const out = await imp('devA', newHtml('x', '<a href="javascript:alert(1)">x</a><a href="https://example.com/">y</a>'));
   assert.ok(out.fixed.includes('links'));
   const saved = (await get(`${SERIES}/html/${out.sha}`)).html;
-  assert.ok(!/javascript:/i.test(saved) && !/target=/i.test(saved));
+  assert.ok(!/javascript:/i.test(saved) && !/example\.com/.test(saved));
+  // target 属性は自動修正の対象外（既存の検査が unsafe-html/target で拒否する）
+  const t = await imp('devA', newHtml('y', '<a href="#" target="_blank">z</a>'), { expectCurSha: out.sha }).then(() => null, (x) => x);
+  assert.ok(t && t.details?.reason === 'unsafe-html' && t.details.codes.includes('target'));
 });
 
 test('REF-05: スクリプトは unsafe-html＋codes[]（件数と種類だけ）', async () => {
@@ -355,7 +364,7 @@ test('REF-01: 要約が none / draft / requested のとき not-approved（status
     await assert.rejects(imp('devA', newHtml('x')), reason('not-approved'), st);
     const s = await status('devA'); assert.equal(s.usable, false); assert.equal(s.reason, 'not-approved'); assert.deepEqual(s.pages, []);
   }
-  await noSeries();
+  await noWrites();
 });
 
 test('REF-12: 下書きに戻した後は古い系列が読むだけ（取り込み・戻すは base-not-approved）。status は理由つきで系列を返す', async () => {
@@ -425,11 +434,14 @@ test('STUDIO_HTML_IO / STUDIO_AI_MODE: off・不明値・STUDIO_AI_MODE=off → 
 test('history-full: cur ≥ 50 で取り込み・戻すとも history-full。同じ中身（unchanged）は通る', async () => {
   const sha = sha256hex(newHtml('v50'));
   await db.doc(`${SERIES}/pages/a-home`).update({ cur: 50, curSha: sha });
+  await db.doc(`${SERIES}/pages/a-home/revs/50`).set({ schemaVersion: 1, k: 50, htmlSha: sha, prevSha: ROOT['a-home'], origin: 'import', byUid: 'devA', at: T, bytes: 1, imgRefs: [] });
   await assert.rejects(imp('devA', newHtml('next'), { expectCurSha: sha }), reason('history-full'));
   await assert.rejects(rev('devA', 0, { expectCurSha: sha }), reason('history-full'));
   assert.equal((await imp('devA', newHtml('v50'), { expectCurSha: sha })).unchanged, true);
   // 49 → 50 は通る
+  await db.doc(`${SERIES}/pages/a-home/revs/50`).delete();
   await db.doc(`${SERIES}/pages/a-home`).update({ cur: 49, curSha: sha });
+  await db.doc(`${SERIES}/pages/a-home/revs/49`).set({ schemaVersion: 1, k: 49, htmlSha: sha, prevSha: ROOT['a-home'], origin: 'import', byUid: 'devA', at: T, bytes: 1, imgRefs: [] });
   assert.equal((await imp('devA', newHtml('next'), { expectCurSha: sha })).k, 50);
 });
 
