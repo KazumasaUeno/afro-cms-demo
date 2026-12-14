@@ -72,6 +72,7 @@ function Inner(p: LiveRefineSectionProps & { viewer: ReturnType<typeof refineVie
   }, []);
   const fail = (e: unknown) => {
     const f = refineCallFailure(e);
+    setNotice(null); // 前の成功の表示を残さない
     toast(refineFailureLines(f, '操作できませんでした。接続を確かめて、もう一度お試しください')[0], 'error');
     if (f.conflict || f.reason === 'state-moved' || f.reason === 'state') reload();
   };
