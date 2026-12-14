@@ -210,5 +210,5 @@ test('images: checkAiLegalClearance から呼ばれる（関門の配線。on �
   assert.match(readFileSync(new URL('../../docs/design/DATA_RETENTION_DRAFT.md', import.meta.url), 'utf8'), /^STUDIO-IMAGES-PINS-RETENTION:/m);
   assert.match(readFileSync(new URL('../../docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md', import.meta.url), 'utf8'), /^AI-SCOPE: studio-images\r?$/m);
   const prodEnv = readFileSync(new URL('../../functions/.env.afro-cms-4a6ff', import.meta.url), 'utf8');
-  assert.match(prodEnv, /^STUDIO_AI_IMAGES=off\r?$/m, '本番の既定は off（on にするのはユーザー GO の後）');
+  assert.match(prodEnv, /^STUDIO_AI_IMAGES=on\r?$/m, '本番は on（2026-12-14 ユーザー GO。アイグランのデモ。戻すときは off にして functions を再 deploy）');
 });
