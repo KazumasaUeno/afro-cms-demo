@@ -3,7 +3,7 @@ import { doc, onSnapshot } from 'firebase/firestore';
 import { connectFunctionsEmulator, getFunctions, httpsCallable, type Functions } from 'firebase/functions';
 import type { QualityCheck } from '@/types';
 import { resolveChecklist } from '@/shared/quality/registry';
-import { completeHashFor } from '../quality';
+import { completeHashFor, proxyMarkLabel } from '../quality';
 import { app, db, EMULATOR } from '../firebase';
 import { FUNCTIONS_REGION } from '../functionsRegion';
 import { useSnapshot } from '../useSnapshot';
@@ -106,7 +106,7 @@ export function useLiveStageDoc(pid: string | null): { data: StageDoc | null; lo
   return q;
 }
 
-export interface QualityMark { uid?: string; at?: string; name?: string }
+export interface QualityMark { uid?: string; at?: string; name?: string; proxy?: boolean }
 /** 対象外（アフロ側が理由つきで付ける。at は ISO 文字列。両側とも済み扱い） */
 export interface QualityNaMark { reason: string; uid?: string; at?: string; name?: string }
 export type QualityItems = Record<string, { afro?: QualityMark; client?: QualityMark; na?: QualityNaMark }>;
@@ -116,7 +116,7 @@ const markOf = (v: unknown): QualityMark | undefined => {
   if (!v || typeof v !== 'object') return undefined;
   const m = v as Record<string, unknown>;
   const at = iso(m.at);
-  return { ...(typeof m.uid === 'string' ? { uid: m.uid } : {}), ...(at ? { at } : {}), ...(typeof m.name === 'string' ? { name: m.name } : {}) };
+  return { ...(typeof m.uid === 'string' ? { uid: m.uid } : {}), ...(at ? { at } : {}), ...(typeof m.name === 'string' ? { name: m.name } : {}), ...(m.proxy === true ? { proxy: true } : {}) };
 };
 
 const naOf = (v: unknown): QualityNaMark | undefined => {
@@ -154,7 +154,7 @@ export function checksOf(items: QualityItems | undefined): Record<string, Qualit
   const out: Record<string, QualityCheck> = {};
   for (const [id, m] of Object.entries(items ?? {})) {
     out[id] = {
-      afroAt: m.afro?.at, afroBy: m.afro?.name, clientAt: m.client?.at, clientBy: m.client?.name,
+      afroAt: m.afro?.at, afroBy: m.afro?.name, clientAt: m.client?.at, clientBy: m.client?.proxy ? proxyMarkLabel(m.client.name) : m.client?.name,
       ...(m.na ? { na: { reason: m.na.reason, by: m.na.name ?? '', at: m.na.at ?? '' } } : {}),
     };
   }

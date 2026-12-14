@@ -182,3 +182,16 @@ test('ナビ: お客様に レポート が追加され、品質・公開承認�
   assert.ok(LIVE_NAV.developer.some((i) => isActive(i, '/dev/quality')), '/dev/quality が選択中にならない');
   assert.ok(LIVE_NAV.admin.some((i) => isActive(i, '/quality')), '/quality が選択中にならない');
 });
+
+test('代理チェック: proxyClientInputs は、お客様側が未チェック・対象外でない項目だけに proxyClient:true で送る。200 件ごとに分ける。代理の印は「（アフロ代理）」表示', async () => {
+  const { proxyClientInputs, proxyMarkLabel, CHECK_OPS_MAX } = await import('@/live/quality');
+  const items = { a: { client: { at: '2026-12-14T00:00:00.000Z' } }, b: { na: { reason: 'x' } }, c: {} };
+  const one = proxyClientInputs('p1', 1, ['a', 'b', 'c', 'd'], items);
+  assert.deepEqual(one, [{ projectId: 'p1', checklistVersion: 1, ops: [{ itemId: 'c', checked: true }, { itemId: 'd', checked: true }], proxyClient: true }]);
+  assert.deepEqual(proxyClientInputs('p1', 1, ['a', 'b'], items), []);
+  const many = Array.from({ length: CHECK_OPS_MAX + 1 }, (_, i) => `i${i}`);
+  const chunks = proxyClientInputs('p1', 1, many, undefined);
+  assert.deepEqual(chunks.map((i) => i.ops.length), [CHECK_OPS_MAX, 1]);
+  assert.ok(chunks.every((i) => i.proxyClient === true));
+  assert.equal(proxyMarkLabel('藤井 慎'), '藤井 慎（アフロ代理）');
+});

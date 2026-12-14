@@ -161,6 +161,7 @@ ST-16〜ST-25 は本書の範囲外の条件（R-1・U-AI・platform の証跡 C
 
 - 大きさ [INFERENCE]: 110 項目 × 2 側 × 約 90B ≒ **約 20KB**（1 MiB の 2%）。版が 300 問になっても 60KB
 - `name` は TX で読んだ `accounts/{uid}.name`（入力で受け取らない）。**側（afro/client）は役割から決める**（AC-Q08）
+- **お客様側の代理チェック（[DECISION] 2026-12-14・ユーザー指示「代理承認も可能に」）**: `checkQuality` の入力に任意の `proxyClient: true`。**admin だけ**（developer・お客様は permission-denied）・**依頼後（requested）だけ**（それ以外は not-requested／completed）。印は `client` キーに admin の uid・name で書き、`proxy: true` を足す（`{at, uid, name, proxy:true}`）。**`checksHash` の入力は uid・at だけなので hash の式・形式は変わらない**（`proxy` は入らない）。代理の `checked:false` は代理で付けた印（`proxy:true`）だけ外し、お客様本人の印は外さない。ログは `quality.check` に `side:'client', proxy:true`（本文・名前は出さない）。画面（/quality）は admin に「お客様側を代理で一括チェック」（未チェック・対象外でない項目だけ。確認ダイアログ）を出し、印は「（氏名）（アフロ代理）」と表示する（お客様ポータルも同じ）。揃ったあとの完了は既存の `proxyComplete`（note 必須・承認記録に `proxy:true`）。Rules は変更なし（quality/current は callable のみ書く）
 - 付け外しの全履歴は持たない（REQ OQ-05 の既定）。必要になったら追記専用 `qualityEvents` を足す（1 操作 1 Write・購読しない。TH-4）
 
 ### 2.5 `approvals`（既存コレクション・追記のみ）に足す kind
