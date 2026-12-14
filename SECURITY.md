@@ -46,3 +46,21 @@
 ### 条件
 1. 補足を案1 以外へ広げる、または上限を 80 字より増やすときは受容を見直す
 2. `sanitizeStitchHtml` と CHK を通さない経路を作らない
+
+## R-2026-12-14-01: スタジオの手直し（STUDIO_HTML_IO）— 協力会社の開発者への「書き出し禁止」は画面だけ（D-1）
+
+| 項目 | 内容 |
+|---|---|
+| 状態 | **受容（条件つき）**。判断: lead-architect（PLAN_REVIEW D-1。2026-12-14、ユーザー「残課題を終わらせて」を受けた既定） |
+| 残るリスク | 協力会社の開発者に「HTML を書き出す」ボタンを出さないのは**画面（UI）だけ**。サーバー（Rules・callable）は書き出しを止めていない |
+| Rules が実際に止めていること（`firestore.rules` の `designRefine/{rid}`） | 頭・`pages`・`pages/*/revs`・`html` の get / list は **admin または `assigned(pid)`（協力会社の担当者を含む）**。`audit`・`req`・`ack` は admin または `assignedInternal(pid)`（協力会社は不可）。`designRefineMeta` は admin のみ。お客様・未担当・未ログインは全て拒否。クライアントからの書き込みはすべて `false`（書くのは Admin SDK の callable だけ） |
+| 何が起きうるか | 担当の協力会社の開発者は、Firestore を直接読めば系列の HTML（置き換え前の本当の連絡先を含みうる）を手元に写せる。callable `designRefine` の取り込み・戻す・`submitDesignRefine` は社内（internal）の担当だけ。協力会社は読み取りのみ |
+| 受容の理由 | 協力会社の担当者は同じ案件の承認版・作業中の案をすでに読める（`designVersions`・`aiHtml`）ため、系列を足しても読み取れる範囲の質は変わらない。書き出しの記録（誰がいつ写したか）は取らない設計（A-HIO-5） |
+
+### 条件（1 つでも満たさなくなったら受容を取り消して対応する）
+1. 協力会社の読み取りの範囲を広げる（`designRefine` の `audit`・`req`・`ack` を `assigned` へ緩める等）ときは見直す
+2. 書き出しの記録が要る案件（契約上・個人情報の委託先管理）が出たら、取り消して書き出し callable ＋記録へ変える
+3. `firestore.rules` の `designRefine` の式を変えたら、この表の「Rules が実際に止めていること」を直す
+
+### 出す前の必須（STUDIO_HTML_IO を on にする条件）
+- **SO-SEC-HIO-19 の警報**: 拒否の多発（`design.refine` の `unsafe-html`）が **1 日 50 件を超えたら WARN** を出す設定（ログベースの警報。担当: platform-engineer）が**入っていること**が、`STUDIO_HTML_IO` を on にする前の条件。未設定のまま on にしない（拒否の総当たり・攻撃の試行を見逃す。THREAT HIO-T-15・REQ §11）。設定したらこの行に設定日・警報名を記録する（`docs/TODO.md` の同名の項目が閉じるまで未設定として扱う）

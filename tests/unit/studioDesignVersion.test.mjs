@@ -243,3 +243,21 @@ test('目録: imgHashes（版の画像の sha。省略は []・重複除去・he
   assert.equal(withImg.manifest.contentHash, base.manifest.contentHash, '画像の目録は contentHash の入力に入れない（HTML の sha が束ねる）');
   for (const bad of [['A'.repeat(64)], ['x'], [5], 'a', Array.from({ length: 1201 }, (_, i) => i.toString(16).padStart(64, '0'))]) await assert.rejects(() => build({ imgHashes: bad }), (e) => e instanceof StudioDesignVersionError && e.code === 'imgHashes');
 });
+
+/* ---------- 再承認の版（kind: 'refine'。IMPL_PLAN_STUDIO_HTML_IO U0） ---------- */
+test('refine の目録: offered は [selected] 1 つ・srcGen なし・kind/rootRevision/prevApprovedRevision/changedPages を持ち、項目集合は固定（系列の番号・取り込んだ人・ack が無い）。既存の 3 案の項目集合は不変', async () => {
+  const { buildStudioRefineManifest, STUDIO_REFINE_MANIFEST_KEYS } = await import('../../src/shared/ai/studioDesignVersion.ts');
+  const a = await sha256Hex(page('<p>A</p>')); const b = await sha256Hex(page('<p>B</p>'));
+  const pages = [{ pageKey: 'top', label: 'トップ', path: '/', html: { creative: { sha: a, bytes: 10 } } }, { pageKey: 'about', label: '会社概要', path: '/about', html: { creative: { sha: b, bytes: 20 } } }];
+  const variants = studioDesignVariantMetas(['creative']);
+  const contentHash = await studioDesignContentHashOf({ offered: ['creative'], variants, pages });
+  const input = { revision: 5, selected: 'creative', rootRevision: 2, prevApprovedRevision: 2, changedPages: ['about'], pages, workHash: 'c'.repeat(64), contentHash, submittedAt: 'TS', submittedBy: 'devA', customerVisible: false, basis: { sitemapRevision: 1, sitemapContentHash: 'a'.repeat(64), reqRevision: 2, answersSeq: 3, styleVersion: 1 } };
+  const m = buildStudioRefineManifest({ ...input, srcGen: { creative: 9 }, ackBy: 'x', series: { k: 3 } });
+  assert.deepEqual(Object.keys(m).sort(), [...STUDIO_REFINE_MANIFEST_KEYS].sort());
+  for (const k of ['srcGen', 'ackBy', 'series', 'k']) assert.ok(!(k in m), k);
+  assert.deepEqual(m.offered, ['creative']); assert.deepEqual(Object.keys(m.variants), ['creative']); assert.equal(m.kind, 'refine'); assert.deepEqual(m.changedPages, ['about']);
+  assert.ok(m.pages.every((p) => !('srcGen' in p) && Object.keys(p.html).join() === 'creative')); assert.equal(m.bytesTotal, 30); assert.deepEqual(m.htmlHashes.sort(), [a, b].sort());
+  assert.equal(m.contentHash, contentHash, 'contentHash の式は変えない（offered を [selected] で計算）');
+  assert.deepEqual(Object.keys((await build()).manifest).sort(), [...STUDIO_DESIGN_MANIFEST_KEYS].sort(), '既存の 3 案の目録の項目集合は不変');
+  for (const bad of [{ selected: 'nope' }, { rootRevision: 0 }, { changedPages: ['zzz'] }, { changedPages: ['top', 'top'] }, { pages: [] }]) assert.throws(() => buildStudioRefineManifest({ ...input, ...bad }), StudioDesignVersionError, JSON.stringify(bad));
+});

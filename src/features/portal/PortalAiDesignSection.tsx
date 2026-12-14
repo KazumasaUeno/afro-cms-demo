@@ -9,6 +9,7 @@ import type { DesignMemoNotes } from '@/features/design/designMemo';
 import { PinsSection, type PinsSectionProps } from '@/features/studioAi/pins/PinsSection';
 import { studioImageView, type LoadedStudioImage } from '@/features/studioAi/studioImages';
 import type { DesignId } from '@/types';
+import { REFINE_PORTAL_TEXT } from './refinePortalText';
 import { DesignMemosForCustomer, StepCard } from './PortalApprovalParts';
 import type { ApprovalStep } from './portalSteps';
 
@@ -47,6 +48,8 @@ export interface PortalAiDesignSectionProps {
   memos?: DesignMemoNotes;
   /** 版の画像（検査済み。U7）。無ければ画像の枠はプレースホルダー */
   images?: ReadonlyMap<string, LoadedStudioImage>;
+  /** 再承認（デザインの変更の確認。U11）: 変わったページに印を付ける。案は 1 つで固定（選び直さない）。前の承認版は出さない（D-4） */
+  refine?: { changedKeys: readonly string[] };
   /** ピン（U10）。on かつ版が依頼中・承認済みの間だけ呼び出し側が渡す（未指定なら出さない）。お客様には件数（stats）を渡さない */
   pins?: Omit<PinsSectionProps, 'ctx' | 'pageKey' | 'variants' | 'unresolved' | 'showPrevious'>;
 }
@@ -59,12 +62,23 @@ export function PortalAiDesignSection(p: PortalAiDesignSectionProps) {
     <StepCard step={p.step} action={p.action} {...(p.keepWhenLocked !== undefined ? { keepWhenLocked: p.keepWhenLocked } : {})} {...(p.approvedLabel !== undefined ? { approvedLabel: p.approvedLabel } : {})}>
       {p.notice}
       <Box data-testid="portal-ai-design">
+        {p.refine && (
+          <Box data-testid="portal-refine-summary" sx={{ mb: 1.5 }}>
+            <Typography variant="body2" sx={{ fontWeight: 650 }}>{REFINE_PORTAL_TEXT.heading(p.refine.changedKeys.length)}</Typography>
+            <Typography variant="caption" sx={{ display: 'block', color: tokens.color.muted }}>{REFINE_PORTAL_TEXT.contacts}</Typography>
+          </Box>
+        )}
         <Typography variant="overline" component="p" sx={{ color: AREA.color, mb: 0.5 }}>{PORTAL_AI_TEXT.pageHeading}</Typography>
         <ToggleButtonGroup
           exclusive size="small" value={page?.pageKey ?? null} aria-label="表示するページ" onChange={(_, v: string | null) => v && p.onPage(v)}
           sx={{ flexWrap: 'wrap', gap: 0.5, mb: 2, '& .MuiToggleButton-root': { borderRadius: 2, border: `1px solid ${tokens.color.border}`, textTransform: 'none', minHeight: 44 } }}
         >
-          {p.view.pages.map((pg) => <ToggleButton key={pg.pageKey} value={pg.pageKey}>{pg.label}</ToggleButton>)}
+          {p.view.pages.map((pg) => (
+            <ToggleButton key={pg.pageKey} value={pg.pageKey}>
+              {pg.label}
+              {p.refine && <Typography component="span" variant="caption" data-testid={`portal-refine-mark-${pg.pageKey}`} sx={{ ml: 0.75, fontWeight: 700, color: p.refine.changedKeys.includes(pg.pageKey) ? AREA.color : tokens.color.muted }}>{p.refine.changedKeys.includes(pg.pageKey) ? REFINE_PORTAL_TEXT.changedMark : REFINE_PORTAL_TEXT.unchangedMark}</Typography>}
+            </ToggleButton>
+          ))}
         </ToggleButtonGroup>
         <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }} justifyContent="space-between" sx={{ mb: 1 }}>
           <Typography variant="overline" component="p" sx={{ color: AREA.color }}>{PORTAL_AI_TEXT.compareHeading(page?.label ?? '')}</Typography>
@@ -114,7 +128,7 @@ export function PortalAiDesignSection(p: PortalAiDesignSectionProps) {
         )}
         {p.selected ? (
           <Typography variant="caption" role="status" data-testid="portal-ai-allread" sx={{ display: 'block', mt: 1.5 }}>
-            {p.allRead === 'loading' || p.allRead === 'idle' ? PORTAL_AI_TEXT.checking : p.allRead === 'failed' ? PORTAL_AI_TEXT.blocked : PORTAL_AI_TEXT.allPages(p.view.pages.length)}
+            {p.allRead === 'loading' || p.allRead === 'idle' ? PORTAL_AI_TEXT.checking : p.allRead === 'failed' ? PORTAL_AI_TEXT.blocked : (p.refine ? REFINE_PORTAL_TEXT.allPages : PORTAL_AI_TEXT.allPages)(p.view.pages.length)}
           </Typography>
         ) : (
           <Typography variant="caption" sx={{ display: 'block', mt: 1.5 }}>{PORTAL_AI_TEXT.pickFirst}</Typography>

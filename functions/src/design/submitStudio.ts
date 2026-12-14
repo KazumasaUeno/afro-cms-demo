@@ -11,7 +11,6 @@
  *   ページの削除（deleteStudioAiPage の recursiveDelete）でこの ack も消える＝受け入れた（P-2。承認の証跡は版の目録・承認記録側にある）
  * - 孤児の aiHtml（④が失敗したとき）は P-7 で受け入れ、warn `design.submitAi.orphan` で数える。ログに HTML・理由・名前を出さない
  */
-import { createHash } from 'node:crypto';
 import { Timestamp, type DocumentSnapshot, type Firestore, type Transaction } from 'firebase-admin/firestore';
 import { HttpsError } from 'firebase-functions/https';
 import { resolveCaller, type AuthLike } from '../ai/authz';
@@ -19,23 +18,20 @@ import { errorCodeOf } from '../ai/log';
 import { designAMissing } from '../ai/shared/designRules';
 import { OFFERED_DESIGN_IDS } from '../ai/shared/designVariants';
 import { studioNodeHash, studioTargetOn, isStudioAiPageKey } from '../ai/shared/studioAiPage';
-import { STUDIO_IMAGE_LIMITS, STUDIO_IMAGE_SCHEMA_VERSION, isStudioImageDoc, sniffStudioImageMime, studioImageRefs } from '../ai/shared/studioAiImages';
-import { validateStudioSavedVariant } from '../ai/shared/studioAiSaved';
+import { expectedRevisionBase } from '../ai/shared/studioRefine';
 import {
-  buildStudioDesignManifest, replaceContactsInHtml, studioDesignContentHashOf, studioDesignVariantMetas, studioDesignWorkHash,
+  buildStudioDesignManifest, studioDesignContentHashOf, studioDesignVariantMetas, studioDesignWorkHash,
   StudioDesignVersionError, type StudioDesignManifestPage,
 } from '../ai/shared/studioDesignVersion';
 import type { AnswerValue } from '../ai/shared/types';
 import { contentHashOf as sitemapContentHashOf } from '../sitemap/version';
-import { SHRINK_LIMIT_INPUT_PIXELS } from '../present/shrink';
-import { loadSharp, serialSharp } from '../present/svg';
-import { neutralizeLinks } from '../studioAi/page';
 import { studioAiCustomerEnabled, studioAiEnabled } from '../studioAi/flags';
 import {
   accountRef, approvalRef, approvedRequirements, approvedSitemap, assertInHouseDesignEditor, conflict, designApprovalId, DESIGN_MAX_REVISION,
-  failureFields, invalid, isObj, precondition, projectIdOf, projectRef, recordMatches, requirementsRef, seqOf, sitemapVersionRef, strictInput,
+  failureFields, invalid, isObj, nextDesignRevision, precondition, projectIdOf, projectRef, recordMatches, requirementsRef, seqOf, sitemapVersionRef, strictInput,
   summaryStatus, summaryUpdate, tokenEmail, versionRef, type Actor, type DesignDeps, type DesignProject,
 } from './common';
+import { isAlreadyExists, prepareVersionHtml, putVersionHtml, putVersionImage, verifiedImage } from './versionCopy';
 
 export interface SubmitStudioDesignOutput { revision: number; contentHash: string }
 /** deps.flags は design/index.ts が読む（呼び出し時に評価）。無い・on でない＝AI 版の依頼は不可（fail-closed） */
@@ -51,10 +47,8 @@ const GET_ALL_CHUNK = 30;
 type Obj = Record<string, unknown>;
 const obj = (v: unknown): Obj => (isObj(v) ? v : {});
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
-const sha256 = (s: string) => createHash('sha256').update(s, 'utf8').digest('hex');
 /** reason は固定の語彙だけ（入力の文字列を入れない） */
 const reasonError = (reason: string, extra: Obj = {}) => new HttpsError('failed-precondition', reason, { reason, ...extra });
-const isAlreadyExists = (e: unknown) => { const c = errorCodeOf(e); return c === '6' || c === 'already-exists'; };
 
 export type NotReadyWhy = 'none' | 'partial' | 'failed' | 'stale' | 'unsafe';
 
@@ -76,7 +70,6 @@ const txReader = (tx: Transaction): Reader => ({ get: (r) => tx.get(r) });
 const pageRef = (db: Firestore, pid: string, k: string) => db.doc(`projects/${pid}/studioAiPages/${k}`);
 const slotRef = (db: Firestore, pid: string, k: string, v: string, slot: string) => db.doc(`projects/${pid}/studioAiPages/${k}/studioAiVariants/${v}-${slot}`);
 const ackRef = (db: Firestore, pid: string, k: string, rev: number) => db.doc(`projects/${pid}/studioAiPages/${k}/studioAiParts/ack-r${rev}`);
-const htmlRef = (db: Firestore, pid: string, rev: number, sha: string) => db.doc(`projects/${pid}/designVersions/r${rev}/aiHtml/${sha}`);
 
 interface TargetPage {
   pageKey: string; label: string; path: string;
@@ -115,7 +108,8 @@ async function evaluate(rd: Reader, deps: SubmitStudioDeps, db: Firestore, pid: 
   const editSeq = reqSnap.exists && typeof r.editSeq === 'number' ? r.editSeq : 0;
 
   // 同じ依頼の 2 回目（応答が届かず押し直した等）: 何も書かない。他人の依頼・別の作業状態は state（他人の依頼を自分の成功に見せない）
-  if (st === 'requested' && curRev === input.expectRevision + 1) {
+  // P-7: 再承認の版の番号（design.refine.revision）を越えた番号でも再送と分かる式
+  if (st === 'requested' && curRev === expectedRevisionBase(p.design, input.expectRevision) + 1) {
     const [vSnap, recSnap] = await Promise.all([rd.get(versionRef(db, pid, curRev)), rd.get(approvalRef(db, pid, designApprovalId(curRev, 'submit')))]);
     const v = obj(vSnap.data());
     const contentHash = b.contentHash;
@@ -133,7 +127,7 @@ async function evaluate(rd: Reader, deps: SubmitStudioDeps, db: Firestore, pid: 
   const smOk = approvedSitemap(p);
   if (!smOk) throw precondition('sitemap-not-approved');
   const [aprSnap, smvSnap, doneSnap] = await Promise.all([
-    rd.get(approvalRef(db, pid, reqOk.approvalId)), rd.get(sitemapVersionRef(db, pid, smOk.revision)), rd.get(approvalRef(db, pid, designApprovalId(curRev + 1, 'submit'))),
+    rd.get(approvalRef(db, pid, reqOk.approvalId)), rd.get(sitemapVersionRef(db, pid, smOk.revision)), rd.get(approvalRef(db, pid, designApprovalId(nextDesignRevision(p.design), 'submit'))),
   ]);
   const apr = aprSnap.data();
   if (!aprSnap.exists || !apr || apr.kind !== 'requirements' || apr.action !== 'approve' || apr.revision !== reqOk.revision) throw precondition('req-not-approved');
@@ -175,7 +169,7 @@ async function evaluate(rd: Reader, deps: SubmitStudioDeps, db: Firestore, pid: 
   // 11: 画面が見ていた状態と今が同じ
   if (curRev !== input.expectRevision || editSeq !== input.baseAnswersSeq || workHash !== input.expectWorkHash) throw conflict();
   // 12: 版の上限（既に同じ番号の依頼記録があれば食い違い）
-  const revision = curRev + 1;
+  const revision = nextDesignRevision(p.design); // P-7: max(design.revision, design.refine.revision) + 1
   if (revision > DESIGN_MAX_REVISION) throw precondition('revision-limit');
   if (doneSnap.exists) throw precondition('state');
   return { p, actor, duplicate: null, revision, smRevision: smOk.revision, smContentHash: smOk.contentHash, reqRevision: reqOk.revision, editSeq, styleVersion, targets, workHash };
@@ -207,7 +201,6 @@ class StateMoved extends Error {}
 interface Copied { sha: string; bytes: number; srcSha: string; refs: string[] }
 const IMG_CONCURRENCY = 4;
 const workImageRef = (db: Firestore, pid: string, pageKey: string, sha: string) => db.doc(`projects/${pid}/studioAiPages/${pageKey}/studioAiImages/${sha}`);
-const versionImageRef = (db: Firestore, pid: string, rev: number, sha: string) => db.doc(`projects/${pid}/designVersions/r${rev}/aiImg/${sha}`);
 
 export async function handleSubmitStudioDesign(req: { auth?: AuthLike | null; data: unknown }, deps: SubmitStudioDeps): Promise<SubmitStudioDesignOutput> {
   const started = deps.now();
@@ -371,29 +364,15 @@ async function readSlotMeta(db: Firestore, pid: string, view: View): Promise<{ n
 
 /**
  * 1 案を版へ写す（保存物を信用しない）: スロット文書を読む → 保存の検査 → neutralizeLinks → replaceContactsInHtml → 再検査 → aiHtml/{sha} を create。
- * 通らなければ why を返す（呼び出し側が版を作らない）。already-exists は同じ中身の再利用（created=false）
+ * 検査・置き換えの本体は versionCopy.ts（P-9。再承認の依頼と同じ関数）。通らなければ why を返す（呼び出し側が版を作らない）。already-exists は同じ中身の再利用（created=false）
  */
 async function copyOne(db: Firestore, pid: string, rev: number, pageKey: string, v: string, slot: string):
   Promise<{ why: false; sha: string; srcSha: string; bytes: number; created: boolean; replaced: number; refs: string[] } | { why: true; codes: string[]; sha: ''; srcSha: ''; bytes: 0; created: false; replaced: 0 }> {
   const snap = await slotRef(db, pid, pageKey, v, slot).get();
-  const d = obj(snap.data());
-  const bad = (codes: string[]) => ({ why: true as const, codes, sha: '' as const, srcSha: '' as const, bytes: 0 as const, created: false as const, replaced: 0 as const });
-  if (!snap.exists) return bad(['missing']);
-  const first = await validateStudioSavedVariant(d);
-  if (!first.ok) return bad(first.codes);
-  const { html, replaced } = replaceContactsInHtml(neutralizeLinks(String(d.html)));
-  const bytes = Buffer.byteLength(html, 'utf8');
-  const sha = sha256(html);
-  const second = await validateStudioSavedVariant({ variant: v, slot, html, bytes, htmlSha256: sha });
-  if (!second.ok) return bad(second.codes);
-  let created = true;
-  try {
-    await htmlRef(db, pid, rev, sha).create({ schemaVersion: 1, html, bytes, htmlSha256: sha, createdAt: Timestamp.now() });
-  } catch (e) {
-    if (!isAlreadyExists(e)) throw e;
-    created = false; // 文書 ID＝sha（内容アドレス）。同じ中身として再利用（呼び出し側が warn で数える）
-  }
-  return { why: false, sha, srcSha: String(d.htmlSha256), bytes, created, replaced, refs: studioImageRefs(html) };
+  const prepared = await prepareVersionHtml(snap.exists ? obj(snap.data()) : undefined, v, slot);
+  if (!prepared.ok) return { why: true, codes: prepared.codes, sha: '', srcSha: '', bytes: 0, created: false, replaced: 0 };
+  const { created } = await putVersionHtml(db, pid, rev, prepared);
+  return { why: false, sha: prepared.sha, srcSha: prepared.srcSha, bytes: prepared.bytes, created, replaced: prepared.replaced, refs: prepared.refs };
 }
 
 /** 写した HTML が参照する画像の sha の和集合（重複なし）。ページごとに作業中の置き場が違うので、sha → 最初に参照したページ */
@@ -401,20 +380,6 @@ function imageSources(targets: readonly TargetPage[], copied: Map<string, Record
   const out = new Map<string, string>();
   for (const t of targets) for (const v of VARIANTS) for (const sha of (copied.get(t.pageKey) as Record<string, Copied>)[v].refs) if (!out.has(sha)) out.set(sha, t.pageKey);
   return out;
-}
-
-/** 作業中の画像を読み、sha・型・画素を再検査する（保存物を信用しない）。通れば版へ書く文書、通らなければ null */
-async function verifiedImage(d: Obj | undefined, sha: string): Promise<Obj | null> {
-  if (!d || !isStudioImageDoc(d)) return null;
-  const raw = (d as Obj).data;
-  if (!(raw instanceof Uint8Array) || raw.length !== d.bytes || raw.length === 0 || raw.length > STUDIO_IMAGE_LIMITS.eachBytes) return null;
-  if (createHash('sha256').update(raw).digest('hex') !== sha) return null;
-  if (sniffStudioImageMime(raw) !== d.mime) return null;
-  try {
-    const meta = await serialSharp(() => (loadSharp() as unknown as (i: Uint8Array, o: object) => { metadata(): Promise<{ width?: number; height?: number }> })(raw, { limitInputPixels: SHRINK_LIMIT_INPUT_PIXELS.other, failOn: 'error' }).metadata());
-    if (meta.width !== d.w || meta.height !== d.h || (meta.width ?? 0) * (meta.height ?? 0) > STUDIO_IMAGE_LIMITS.maxPixels) return null;
-  } catch { return null; }
-  return d;
 }
 
 /**
@@ -435,12 +400,7 @@ async function copyImages(db: Firestore, pid: string, rev: number, targets: read
       const snap = await workImageRef(db, pid, pageKey, sha).get();
       const d = await verifiedImage(snap.exists ? obj(snap.data()) : undefined, sha);
       if (!d) { res.missing.push(sha); continue; }
-      try {
-        await versionImageRef(db, pid, rev, sha).create({
-          schemaVersion: STUDIO_IMAGE_SCHEMA_VERSION, data: d.data, mime: d.mime, w: d.w, h: d.h, bytes: d.bytes, role: d.role, source: d.source, createdAt: nowMs,
-        });
-        res.created += 1;
-      } catch (err) { if (!isAlreadyExists(err)) throw err; res.reused += 1; } // 同じ sha は同じ中身（再利用）。件数を design.submitAi に出す
+      if (await putVersionImage(db, pid, rev, sha, d, nowMs) === 'created') res.created += 1; else res.reused += 1; // 同じ sha は同じ中身（再利用）。件数を design.submitAi に出す
       res.hashes.push(sha);
     }
   };

@@ -30,6 +30,8 @@ export interface StudioApprovalAreaProps {
   actions: { withdraw: (() => void) | null; proxy: (() => void) | null; reopen: (() => void) | null; busy: boolean };
   /** 未解決のピンの件数（社内だけ。null / 未指定なら出さない。U10） */
   unresolvedPins?: number | null;
+  /** 承認済みの AI 版の下に置く区画（採用デザインの手直し。U10。出さないときは未指定） */
+  after?: ReactNode;
 }
 
 export function StudioApprovalArea(p: StudioApprovalAreaProps) {
@@ -65,6 +67,7 @@ export function StudioApprovalArea(p: StudioApprovalAreaProps) {
       {typeof p.unresolvedPins === 'number' && <Typography variant="body2" role="status" data-testid="studio-pins-unresolved" sx={{ mb: 1.5 }}>未解決のピン {p.unresolvedPins} 件</Typography>}
       {p.differs && <Alert severity="info" sx={{ mb: 1.5 }} data-testid="studio-version-differs">{T.differs}</Alert>}
       {p.version}
+      {p.after}
     </Surface>
   );
 }

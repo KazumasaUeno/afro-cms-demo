@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DESIGN_PIN_COLLECTIONS_EXPECTED, STUDIO_AI_COLLECTIONS_EXPECTED, checkAiLegalClearance, checkDesignStudioGuard, checkStudioImagesGuard, parseStudioImagesStrict, sourceDesignPinCollections, parseStudioAllowlist, parseStudioModeStrict, sourceStudioCollections, studioRedactWiringOk } from '../../scripts/deploy-firebase.mjs';
+import { DESIGN_PIN_COLLECTIONS_EXPECTED, STUDIO_AI_COLLECTIONS_EXPECTED, checkAiLegalClearance, checkDesignStudioGuard, checkStudioHtmlIoGuard, checkStudioImagesGuard, parseStudioHtmlIoStrict, parseStudioImagesStrict, sourceDesignPinCollections, parseStudioAllowlist, parseStudioModeStrict, sourceStudioCollections, studioRedactWiringOk } from '../../scripts/deploy-firebase.mjs';
 
 const P = 'afro-test-proj';
 const ENV = 'STUDIO_AI_MODE=internal\nSTUDIO_AI_PROJECT_ALLOWLIST=p1\nPRESENT_JPY_PER_USD=160\nPRESENT_STITCH_JPY_PER_SCREEN=50\n';
@@ -211,4 +211,67 @@ test('images: checkAiLegalClearance から呼ばれる（関門の配線。on �
   assert.match(readFileSync(new URL('../../docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md', import.meta.url), 'utf8'), /^AI-SCOPE: studio-images\r?$/m);
   const prodEnv = readFileSync(new URL('../../functions/.env.afro-cms-4a6ff', import.meta.url), 'utf8');
   assert.match(prodEnv, /^STUDIO_AI_IMAGES=on\r?$/m, '本番は on（2026-12-14 ユーザー GO。アイグランのデモ。戻すときは off にして functions を再 deploy）');
+});
+
+// ---- STUDIO_HTML_IO の関門（IMPL_PLAN_STUDIO_HTML_IO U7・D-3） ----
+const HIO_NAMES = ['designRefine', 'submitDesignRefine', 'transitionDesignRefine'];
+const HIO_FILES = {
+  'src/index.ts': `export const { purgeStudioAiProject } = make();\nexport const { ${HIO_NAMES.join(', ')} } = design;\n`,
+  'lib/index.js': `exports.purgeStudioAiProject = x.purgeStudioAiProject;\n${HIO_NAMES.map((n) => `exports.${n} = d.${n};\n`).join('')}`,
+};
+const HIO_RETENTION = 'x\nSTUDIO-HTML-IO-RETENTION: 系列の保持\n';
+const HIO_LEGAL = 'AI-SCOPE: studio-html-io\n';
+const hioRun = (cfg = {}, o = {}) => {
+  const { files, ...rest } = cfg;
+  return withDir({ env: 'STUDIO_HTML_IO=on\nSTUDIO_AI_MODE=internal\n', legal: HIO_LEGAL, retention: HIO_RETENTION, files: { ...HIO_FILES, ...(files ?? {}) }, ...rest }, (d) => checkStudioHtmlIoGuard(P, { rulesTests: okRules, ...d, ...o }));
+};
+
+test('html-io: 値は off / internal / on。綴り違いは常に止める。未設定・空・off は何も見ない', () => {
+  for (const v of ['onn', 'true', '1', 'enabled']) assert.throws(() => parseStudioHtmlIoStrict(v), /不正/, v);
+  assert.equal(parseStudioHtmlIoStrict(' ON '), 'on'); assert.equal(parseStudioHtmlIoStrict('Internal'), 'internal'); assert.equal(parseStudioHtmlIoStrict(undefined), 'off'); assert.equal(parseStudioHtmlIoStrict(''), 'off');
+  for (const env of [null, 'STUDIO_HTML_IO=off\n', 'STUDIO_HTML_IO=\n']) assert.equal(hioRun({ env, legal: null, retention: null, files: { 'src/index.ts': null, 'lib/index.js': null } }, { rulesTests: () => { throw new Error('called'); } }), 'off');
+  assert.throws(() => hioRun({ env: 'STUDIO_HTML_IO=onn\n' }), /STUDIO_HTML_IO=onn/);
+});
+test('html-io: on はすべてそろえば通る（Rules のテストは件数つきで確かめる）。internal は法務の行も Rules も要らない', () => {
+  assert.equal(hioRun(), 'on');
+  assert.equal(hioRun({ env: 'STUDIO_HTML_IO=internal\nSTUDIO_AI_MODE=internal\n', legal: null }, { rulesTests: () => { throw new Error('called'); } }), 'internal');
+});
+test('html-io on: 法務の行 AI-SCOPE: studio-html-io が無い・別の語・コードブロック内 → 止まる（D-3）。internal は止まらない', () => {
+  for (const legal of [null, '# x\n', 'AI-SCOPE: design-studio\n', 'AI-SCOPE: studio-html-io-x\n', '```\nAI-SCOPE: studio-html-io\n```\n']) assert.throws(() => hioRun({ legal }), /AI-SCOPE: studio-html-io/, String(legal));
+  assert.equal(hioRun({ legal: 'AI-SCOPE: design-studio, studio-html-io\n' }), 'on');
+  assert.equal(hioRun({ env: 'STUDIO_HTML_IO=internal\nSTUDIO_AI_MODE=on\n', legal: 'AI-SCOPE: design-studio\n' }), 'internal');
+});
+test('html-io: STUDIO_AI_MODE が off・未設定なら internal も on も止まる', () => {
+  for (const mode of ['internal', 'on']) for (const env of [`STUDIO_HTML_IO=${mode}\n`, `STUDIO_HTML_IO=${mode}\nSTUDIO_AI_MODE=off\n`]) assert.throws(() => hioRun({ env }), /STUDIO_AI_MODE が off/, env);
+});
+test('html-io: 保持の印 STUDIO-HTML-IO-RETENTION: が無い（行頭でない・ファイル無し）→ internal も on も止まる', () => {
+  for (const env of ['STUDIO_HTML_IO=on\nSTUDIO_AI_MODE=internal\n', 'STUDIO_HTML_IO=internal\nSTUDIO_AI_MODE=internal\n']) {
+    assert.throws(() => hioRun({ env, retention: '  STUDIO-HTML-IO-RETENTION: 先頭が空白\n' }), /STUDIO-HTML-IO-RETENTION/);
+    assert.throws(() => hioRun({ env, retention: null }), /STUDIO-HTML-IO-RETENTION/);
+  }
+});
+test('html-io: 3 callable の配線漏れ（src の export 欠け・lib の export 欠け）→ 止まる。purgeWiring:false は lib を見ない', () => {
+  for (const name of HIO_NAMES) {
+    assert.throws(() => hioRun({ files: { 'src/index.ts': HIO_FILES['src/index.ts'].replace(name, 'other') } }), new RegExp(`src/index.ts が ${name}`), name);
+    assert.throws(() => hioRun({ files: { 'lib/index.js': HIO_FILES['lib/index.js'].replace(`exports.${name} =`, 'var x =') } }), new RegExp(`lib/index.js が ${name}`), name);
+  }
+  assert.throws(() => hioRun({ files: { 'src/index.ts': null } }), /src\/index\.ts が designRefine/);
+  assert.throws(() => hioRun({ files: { 'lib/index.js': null } }), /lib\/index\.js が designRefine/);
+  assert.equal(hioRun({ files: { 'lib/index.js': null } }, { purgeWiring: false }), 'on');
+});
+test('html-io on: Rules のテストが 0 件・失敗あり・終了コード≠0・実行できない → 止まる', () => {
+  for (const c of [{ tests: 0, pass: 0, fail: 0, status: 0 }, { tests: 3, pass: 2, fail: 1, status: 1 }, { tests: 3, pass: 3, fail: 0, status: 1 }, null]) assert.throws(() => hioRun({}, { rulesTests: () => c }), /Rules のテストが通りません/);
+  assert.throws(() => hioRun({}, { rulesTests: () => { throw new Error('boom'); } }), /実行できません: boom/);
+});
+test('html-io: checkAiLegalClearance から呼ばれる（関門の配線）。実物の保持の印・本番の値・3 callable の export がある', () => {
+  withDir({ env: 'AI_REQUIREMENTS_MODE=off\nSTUDIO_HTML_IO=internal\nSTUDIO_AI_MODE=off\n' }, (d) => assert.throws(() => checkAiLegalClearance(P, { functionsDir: d.functionsDir, legalFile: d.legalFile, purgeWiring: false }), /STUDIO_HTML_IO=internal ですが STUDIO_AI_MODE が off/));
+  assert.match(readFileSync(new URL('../../docs/design/DATA_RETENTION_DRAFT.md', import.meta.url), 'utf8'), /^STUDIO-HTML-IO-RETENTION:/m);
+  assert.doesNotMatch(readFileSync(new URL('../../docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md', import.meta.url), 'utf8'), /^AI-SCOPE:.*studio-html-io/m, '法務の行はユーザーの判断まで書かない');
+  const prodEnv = readFileSync(new URL('../../functions/.env.afro-cms-4a6ff', import.meta.url), 'utf8');
+  assert.match(prodEnv, /^STUDIO_HTML_IO=internal\r?$/m, '本番は internal（on は法務の行が要る）');
+  const src = readFileSync(new URL('../../functions/src/index.ts', import.meta.url), 'utf8');
+  for (const name of HIO_NAMES) assert.match(src, new RegExp(`\\b${name}\\b`), name);
+  const design = readFileSync(new URL('../../functions/src/design/index.ts', import.meta.url), 'utf8');
+  for (const name of HIO_NAMES) assert.match(design, new RegExp(`const ${name} = onCall\\(`), `${name} は onCall（enforceAppCheck は callableOpts）`);
+  assert.match(design, /const callableOpts = \{ enforceAppCheck: opts\.enforceAppCheck/);
 });

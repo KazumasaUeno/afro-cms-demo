@@ -54,3 +54,25 @@ export function readStudioImagesMode(): StudioImagesMode { return parseStudioIma
 
 /** 画像を取得・保存してよいか: 画像の関門が on かつ スタジオ AI 自体が有効（mode が off の間は画像も動かさない） */
 export const studioImagesEnabled = (flags: { mode?: unknown } | undefined, images: unknown): boolean => images === 'on' && (flags?.mode === 'on' || flags?.mode === 'internal');
+
+/**
+ * STUDIO_HTML_IO: off | internal | on（IMPL_PLAN_STUDIO_HTML_IO U0・P-13・DATA §5。既定 off・不明は off＝fail-closed）。
+ * defineString なので値の変更・戻しは functions の再 deploy が要る。関門（綴り違いで throw・on は法務の行が必須）は scripts/deploy-firebase.mjs（U7）
+ */
+export type StudioHtmlIoMode = 'off' | 'internal' | 'on';
+const htmlIoParam = defineString('STUDIO_HTML_IO', { default: 'off' });
+
+export function parseStudioHtmlIo(raw: unknown): StudioHtmlIoMode {
+  const v = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  return v === 'internal' || v === 'on' ? v : 'off';
+}
+
+/** 関数の中でだけ呼ぶ */
+export function readStudioHtmlIoMode(): StudioHtmlIoMode { return parseStudioHtmlIo(htmlIoParam.value()); }
+
+/** 手直し（取り込み・戻す・書き出し・依頼）が使えるか: STUDIO_HTML_IO が internal / on かつ STUDIO_AI_MODE が internal / on（A-HIO-1） */
+export const studioHtmlIoEnabled = (htmlIo: unknown, studio: { mode?: unknown } | undefined): boolean =>
+  (htmlIo === 'internal' || htmlIo === 'on') && (studio?.mode === 'internal' || studio?.mode === 'on');
+
+/** 再承認の版の customerVisible: STUDIO_HTML_IO が on かつ STUDIO_AI_MODE が on のときだけ true（それ以外は代理承認だけ） */
+export const refineCustomerVisible = (htmlIo: unknown, studio: { mode?: unknown } | undefined): boolean => htmlIo === 'on' && studio?.mode === 'on';

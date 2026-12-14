@@ -340,6 +340,7 @@ export function checkAiLegalClearance(project, { functionsDir = join(root, 'func
   checkDiagnosisGuard(project, { functionsDir, legalFile, purgeWiring });
   checkDesignStudioGuard(project, { functionsDir, legalFile, purgeWiring });
   checkStudioImagesGuard(project, { functionsDir, legalFile, purgeWiring });
+  checkStudioHtmlIoGuard(project, { functionsDir, legalFile, purgeWiring });
   return mode;
 }
 
@@ -864,6 +865,61 @@ export function checkStudioImagesGuard(project, { functionsDir = join(root, 'fun
   return mode;
 }
 
+// ---------------- スタジオの手直し（STUDIO_HTML_IO。IMPL_PLAN_STUDIO_HTML_IO U7・D-3・SO-SEC-HIO-*） ----------------
+export const STUDIO_HTML_IO_SCOPE = 'studio-html-io';
+export const STUDIO_HTML_IO_RETENTION_MARKER = /^STUDIO-HTML-IO-RETENTION:/m;
+export const STUDIO_HTML_IO_CALLABLES = ['designRefine', 'submitDesignRefine', 'transitionDesignRefine'];
+
+/** STUDIO_HTML_IO の値。未設定・空は off。off / internal / on 以外は throw（綴り違いを黙って off にしない。functions/src/studioAi/flags.ts は不明を off に倒す） */
+export function parseStudioHtmlIoStrict(raw) {
+  const v = String(raw ?? '').trim().toLowerCase();
+  if (v === '' || v === 'off') return 'off';
+  if (v === 'internal' || v === 'on') return v;
+  throw new Error(`STUDIO_HTML_IO=${raw} は不正です（off / internal / on）`);
+}
+
+/**
+ * 手直しの関門。返り値は mode。off・未設定は何も見ない（綴り違いだけ throw）。
+ * internal・on: ①STUDIO_AI_MODE が off でない（手直しだけ動かさない）②DATA_RETENTION の印（STUDIO-HTML-IO-RETENTION:）③3 callable が src の index.ts から export されている（purgeWiring: true のときは lib の index.js も。配線漏れ）
+ * on: ④法務の行「AI-SCOPE: studio-html-io」⑤Rules のテスト件数 1 以上・失敗 0（lib を見る段だけ）。rulesTests はテスト用に差し替えられる
+ */
+export function checkStudioHtmlIoGuard(project, { functionsDir = join(root, 'functions'), legalFile = AI_LEGAL_CLEARANCE_FILE, retentionFile = STUDIO_RETENTION_FILE, purgeWiring = true, rulesTests = runRulesTestsForGuard } = {}) {
+  const env = (k) => readFunctionsEnvValue(k, project, functionsDir);
+  const mode = parseStudioHtmlIoStrict(env('STUDIO_HTML_IO'));
+  if (mode === 'off') return mode;
+  const label = `STUDIO_HTML_IO=${mode}`;
+  if (parseStudioModeStrict(env('STUDIO_AI_MODE')) === 'off') {
+    throw new Error(`${label} ですが STUDIO_AI_MODE が off です（スタジオ AI が止まっている間は手直しだけを動かさない。STUDIO_AI_MODE を internal / on にするか STUDIO_HTML_IO を off に戻す）`);
+  }
+  if (!existsSync(retentionFile) || !STUDIO_HTML_IO_RETENTION_MARKER.test(readFileSync(retentionFile, 'utf8'))) {
+    throw new Error(`${label} ですが docs/design/DATA_RETENTION_DRAFT.md に行頭が「STUDIO-HTML-IO-RETENTION:」の行（手直しの系列の保持）がありません`);
+  }
+  if (mode === 'on' && (!existsSync(legalFile) || !hasAiScopeLine(readFileSync(legalFile, 'utf8'), STUDIO_HTML_IO_SCOPE))) {
+    throw new Error(`STUDIO_HTML_IO=on ですが docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md に行「AI-SCOPE: ${STUDIO_HTML_IO_SCOPE}」（手直しの法務の記録）がありません。internal のままにするか、ユーザーの判断の記録後に出す`);
+  }
+  const read = (rel) => {
+    const p = join(functionsDir, ...rel.split('/'));
+    return existsSync(p) ? readFileSync(p, 'utf8') : null;
+  };
+  const idx = read('src/index.ts');
+  for (const name of STUDIO_HTML_IO_CALLABLES) {
+    if (idx === null || !sourceExportsPurge(idx, name)) throw new Error(`${label} ですが functions/src/index.ts が ${name} を export していません（配線漏れ）`);
+  }
+  if (purgeWiring) {
+    const libIdx = read('lib/index.js');
+    for (const name of STUDIO_HTML_IO_CALLABLES) {
+      if (libIdx === null || !builtIndexExportsPurge(libIdx, name)) throw new Error(`${label} ですが functions/lib/index.js が ${name} を export していません（lib が古い。functions をビルドし直す）`);
+    }
+    if (mode === 'on') {
+      let c;
+      try { c = rulesTests(); } catch (e) { throw new Error(`STUDIO_HTML_IO=on ですが Rules のテストを実行できません: ${e.message}`); }
+      if (!c || !c.tests || c.fail !== 0 || c.pass !== c.tests || (c.status !== undefined && c.status !== 0)) throw new Error('STUDIO_HTML_IO=on ですが Rules のテストが通りません（件数 0 件・失敗あり・終了コード 0 以外）');
+      console.log(`[deploy] studio-html-io on: Rules tests=${c.tests} pass=${c.pass} fail=${c.fail}`);
+    }
+  }
+  return mode;
+}
+
 /** test:rules（エミュレータ）を実行して件数を返す（on の関門 ⑥。既定の実装） */
 function runRulesTestsForGuard() {
   const t = runNode('test-rules.mjs');
@@ -995,11 +1051,13 @@ function main() {
     // ビルド前は src だけで早く止め（lib はまだ古い）、ビルドとテストの後に lib まで確かめる（Q-10）
     checkAiLegalClearance(project, { purgeWiring: false });
     checkStudioImagesGuard(project, { purgeWiring: false, pinsWiring: true });
+    checkStudioHtmlIoGuard(project, { purgeWiring: false });
     const presentMode = checkPresentGuard(project);
     checkKnowledgeBeforeDeploy();
     checkFunctionsBeforeDeploy();
     checkAiLegalClearance(project);
     checkStudioImagesGuard(project, { pinsWiring: true });
+    checkStudioHtmlIoGuard(project);
     const envOf = (key) => readFunctionsEnvValue(key, project) || '(未設定)';
     console.log(`[deploy] AI_SITEMAP_MODE=${envOf('AI_SITEMAP_MODE')} AI_SITEMAP_RETENTION_DAYS=${envOf('AI_SITEMAP_RETENTION_DAYS')}（法務・削除の配線・保持日数の関門を通過）`);
     console.log(`[deploy] AI_DESIGN_MODE=${envOf('AI_DESIGN_MODE')} AI_DESIGN_RETENTION_DAYS=${envOf('AI_DESIGN_RETENTION_DAYS')}（法務・削除の配線・保持日数の関門を通過）`);

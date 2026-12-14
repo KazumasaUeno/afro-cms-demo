@@ -4,9 +4,11 @@ import { validateDesignAnswers } from '@/shared/ai/designAnswers';
 import { DESIGN_QUESTIONS } from '@/shared/ai/designQuestions';
 import { HEX_COLOR } from '@/shared/ai/designRules';
 import { DESIGN_VARIANTS, OFFERED_DESIGN_IDS } from '@/shared/ai/designVariants';
+import { designRefineOf, type DesignRefine } from '@/shared/ai/studioRefine';
 import type { DesignCopy, DesignCopySource, DesignInternalBasis, DesignVersionBasis, DesignVersionCtx, DesignVersionMeta } from '@/shared/ai/designVersion';
 import { MEMO_CHECK_TEXT, MEMO_VARIANTS, type DesignMemoNotes } from '@/features/design/designMemo';
 import { toIso } from './model';
+import { isPermissionDenied } from './portalSchedule';
 import { cleanProxyNote, PROXY_NOTE_MAX, proxyNoteLength, validateProxyNote } from './proxyApproval';
 import { createSaveQueue, sitemapAiDraftOf, type SaveQueueTimer, type SitemapAiDraft, type SitemapSummary } from './sitemap';
 
@@ -32,6 +34,8 @@ export interface DesignSummary {
   approvalId?: string;
   approvedVia?: 'proxy';
   selected?: DesignId;
+  /** 手直しの再承認の待ち（design.refine。許可リストの形だけ。無い・壊れていれば付けない）。お客様も読める要約の値 */
+  refine?: DesignRefine;
 }
 
 const obj = (v: unknown): DocumentData | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as DocumentData) : null);
@@ -54,7 +58,15 @@ export function designSummaryOf(v: unknown): DesignSummary | null {
     ...(typeof s.approvalId === 'string' ? { approvalId: s.approvalId } : {}),
     ...(s.approvedVia === 'proxy' ? { approvedVia: 'proxy' as const } : {}),
     ...(isDesignId(s.selected) ? { selected: s.selected } : {}),
+    ...refineSummaryOf(s.refine),
   };
+}
+
+/** design.refine（requestedAt は ISO 文字列へ。壊れた形は付けない＝再承認の履歴なしと同じ扱い） */
+function refineSummaryOf(v: unknown): { refine?: DesignRefine } {
+  const r = designRefineOf(v);
+  if (!r) return {};
+  return { refine: r.status === 'requested' ? { ...r, requestedAt: iso(r.requestedAt) ?? null } : r };
 }
 
 /* ---------- 文書（読み取り。表示用に形を確かめる） ---------- */
@@ -186,6 +198,32 @@ export function designVersionToRead(summary: DesignSummary | null): number | nul
   if (summary.status === 'requested' || summary.status === 'approved') return summary.revision;
   return summary.approvedRevision ?? null;
 }
+
+/**
+ * U-R0: お客様が版の目録・版文書を読めない（permission-denied）とき、エラーではなく「社内で確認中」として扱うか。
+ * Rules は社内確認用の版（customerVisible が true でない AI 版）の目録をお客様に読ませない。依頼中・承認済みの要約で、お客様の版の読み取りが拒否されたときだけ true。
+ * 案件の購読の拒否・担当の読み取りの拒否・下書きの要約は対象外（今までどおりエラー）。useLiveDesign・PortalApprovalPage・LiveDesignPreviewPage が同じ関数を呼ぶ
+ */
+export function designVersionDeniedView(role: string, summaryStatus: string | null | undefined, error: unknown): boolean {
+  return role === 'client' && (summaryStatus === 'requested' || summaryStatus === 'approved') && isPermissionDenied(error);
+}
+
+/**
+ * 再承認（手直しの版）をお客様が読む版の番号（THREAT §2.2・SO-SEC-HIO-10）。承認済み（status が approved）で design.refine が requested のときだけ refine.revision。
+ * designVersionToRead は変えない（今の承認版の表示を壊さない）。承認前・取り下げ後（none）・形が壊れた refine は null。
+ * 値が返っても、その版の目録が customerVisible でなければ HTML を読まない（Rules も拒否する。画面は「社内で確認中」）
+ */
+export function refineVersionToRead(summary: DesignSummary | null): number | null {
+  if (!summary || summary.status !== 'approved') return null;
+  return summary.refine?.status === 'requested' ? summary.refine.revision : null;
+}
+
+/**
+ * 「今の承認版」の読み取りが拒否された（useLiveDesign の versionDenied）を、お客様の画面の判定に使うか（B）。
+ * 再承認の版（refRev≠null）は別の版を読むので、前の承認版の拒否を持ち込まない（版の目録が読めるのに「社内で確認中」になり、再承認を見られなくなる）。
+ * 再承認の版の可否は、その版の目録の読み取りの結果（designVersionDeniedView）だけで決める
+ */
+export const designOldVersionDenied = (refRev: number | null, versionDenied: boolean): boolean => refRev === null && versionDenied;
 
 export type ClientDesignView =
   | { kind: 'none' }

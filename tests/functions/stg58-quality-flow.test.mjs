@@ -157,3 +157,30 @@ test('ST-15 ②: 2 件目の approve 記録の prevHash は直前の build/quali
   assert.equal(typeof rec.prevHash, 'string'); assert.equal(rec.prevHash.length, 64);
   assert.ok((await qApprovals()).includes('quality-r1-approve'));
 });
+
+// ---------- U5（IMPL_PLAN_STUDIO_HTML_IO REF-28・P-17）: 依頼中の再承認があるときの品質チェック。追記だけ ----------
+test('REF-28 refine requested: check（開発者・お客様）・submit・complete・proxyComplete は design-refine-pending。withdraw は止めない。none に戻せば進む', async () => {
+  const REQ = { status: 'requested', revision: 2, requestedAt: T, contentHash: 'f'.repeat(64), changedPages: ['a-home'] };
+  const pend = rejects('failed-precondition', { reason: 'design-refine-pending' });
+  await db.doc('projects/p1').update({ 'design.refine': REQ });
+  await assert.rejects(chk('devA', all()), pend);
+  await assert.rejects(chk('adm', all()), pend);
+  assert.equal(await current(), undefined);
+  await db.doc('projects/p1').update({ 'design.refine': { status: 'none', revision: 2 } });
+  await chk('devA', all());
+  await db.doc('projects/p1').update({ 'design.refine': REQ });
+  await assert.rejects(trn('devA', { action: 'submit', revision: 0 }), pend);
+  assert.equal((await get('projects/p1')).quality.status, 'draft');
+  await db.doc('projects/p1').update({ 'design.refine': { status: 'none', revision: 2 } });
+  await trn('devA', { action: 'submit', revision: 0 });
+  await chk('cli', all());
+  const c = await current();
+  const h = checksHash({ projectId: 'p1', revision: 1, checklistVersion: 1, checklistHash: 'hash-v1', items: freq('./lib/shared/quality/registry.js').checksDigest(c.items, CL.itemIds) });
+  await db.doc('projects/p1').update({ 'design.refine': REQ });
+  await assert.rejects(trn('cli', { action: 'complete', revision: 1, editSeq: c.editSeq, checksHash: h }), pend);
+  await assert.rejects(trn('adm', { action: 'proxyComplete', revision: 1, editSeq: c.editSeq, checksHash: h, note: '代理で完了' }), pend);
+  await assert.rejects(chk('cli', all(false)), pend);
+  assert.equal((await get('projects/p1')).quality.status, 'requested');
+  await trn('devA', { action: 'withdraw', revision: 1, note: '差し戻し' });
+  assert.equal((await get('projects/p1')).quality.status, 'draft');
+});

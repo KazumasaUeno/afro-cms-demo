@@ -25,13 +25,16 @@ import { clientScheduleView, type ScheduleCurrent } from '../schedule';
 import { clientApprovalShown, clientScheduleState, isPermissionDenied } from '../portalSchedule';
 import { toProject, type ProjectDoc } from '../model';
 import { useLiveDesign, useLiveDesignActions, useLiveDesignMemo, useLiveProjects, useLiveSchedule, useLiveScheduleActions, useLiveSitemap, useLiveSitemapActions } from '../repositories';
-import { clientDesignView, designMemoKey, designVersionToRead, DesignConflictError, liveDesignProjectState, type DesignShown } from '../design';
+import { clientDesignView, designMemoKey, designOldVersionDenied, designVersionDeniedView, designVersionToRead, refineVersionToRead, DesignConflictError, liveDesignProjectState, type DesignShown } from '../design';
 import { fetchAiImageFor, useAiVariantAllPages, useAiVersionManifest, useAiVersionPage, useAiVersionReader } from '../aiVersionApi';
 import { useLoadedStudioImages } from '../studioAiApi';
 import { useDesignPinsPort } from '../designPinsApi';
+import { refineCallFailure } from '../designRefineRead';
+import { transitionDesignRefine } from '../designRefineApi';
+import { versionPinStatus } from '@/shared/ai/studioRefine';
 import { useLiveSession } from '../session';
 import { pinAccessOf } from '@/features/studioAi/pins/pinGeometry';
-import { aiDesignShown, clientAiDesignView, clientDesignSelected, clientDesignShown, clientDesignStep, clientDesignVariants, designApproveCheck, designGateSitemap, designVersionText } from '../portalDesign';
+import { aiDesignShown, clientAiDesignView, clientRefineDesignView, refineApproveCheck, refineApproveShown, refineChangedPages, REFINE_PORTAL_TEXT, clientDesignSelected, clientDesignShown, clientDesignStep, clientDesignVariants, designApproveCheck, designGateSitemap, designVersionText } from '../portalDesign';
 import { clientSitemapView, type SitemapShown } from '../sitemap';
 import { clientSitemapShown, clientSitemapState, clientSitemapStep, LIVE_SITEMAP_CONFIRM_BODY, sitemapApproveBlock, sitemapGateSchedule } from '../portalSitemap';
 import { liveProjectView } from '../projectView';
@@ -303,21 +306,28 @@ function DesignApproval({ doc, req }: { doc: ProjectDoc; req: RequirementSession
   const previewBase = useHref('/design-preview');
   const denied = isPermissionDenied(dz.error);
   // 版の種類（旧版＝template・AI 版＝studio-ai・それ以外＝unknown）。AI 版の目録は raw で読み、種類で分ける。知らない種類は表示も承認もしない
-  const rev = designVersionToRead(dz.summary);
-  const man = useAiVersionManifest(pid, denied ? null : rev);
+  // 再承認（デザインの変更の確認。U11）: 承認済みで再承認が依頼中のときだけ、その版（r{refine.revision}）を読む。前の承認版は見せない（D-4）
+  const refRev = denied ? null : refineVersionToRead(dz.summary);
+  const rev = refRev ?? designVersionToRead(dz.summary);
+  // dz.versionDenied は「今の承認版（designVersionToRead）」の読み取り結果。再承認の版（refRev）を読むときは別の版なので、その結果は使わない（B。再承認の版の可否は man.error で判定する）
+  const oldDenied = designOldVersionDenied(refRev, dz.versionDenied);
+  const man = useAiVersionManifest(pid, denied || oldDenied ? null : rev);
   const source = man.manifest ? designVersionSource(man.manifest) : null;
   const aiView = useMemo(() => aiManifestView(man.manifest), [man.manifest]);
   const unsupported = !!man.manifest && source !== 'template' && !aiView;
-  const aiCv = useMemo(() => clientAiDesignView(denied ? null : dz.summary, aiView), [denied, dz.summary, aiView]);
-  const cv = useMemo(() => (denied || source === 'studio-ai' || unsupported ? { kind: 'none' as const } : clientDesignView(dz.summary, dz.version)), [denied, source, unsupported, dz.summary, dz.version]);
-  const internalOnly = !!aiView && !aiView.customerVisible; // SO-INT: 社内確認用の版（お客様には見せない）
+  const aiCv = useMemo(() => (refRev !== null ? clientRefineDesignView(dz.summary, aiView) : clientAiDesignView(denied ? null : dz.summary, aiView)), [denied, refRev, dz.summary, aiView]);
+  const cv = useMemo(() => (denied || refRev !== null || source === 'studio-ai' || unsupported ? { kind: 'none' as const } : clientDesignView(dz.summary, dz.version)), [denied, refRev, source, unsupported, dz.summary, dz.version]);
+  // U-R0: Rules が社内確認用の版の目録を拒否した（版・目録の permission-denied）も同じ「社内で確認中」。エラー表示・承認ボタン・HTML の reader・トーストは出さない
+  const versionDenied = oldDenied || designVersionDeniedView('client', dz.summary?.status, man.error);
+  const internalOnly = versionDenied || (!!aiView && !aiView.customerVisible); // SO-INT: 社内確認用の版（お客様には見せない）
   const reader = useAiVersionReader(pid, aiView && !internalOnly ? rev : null);
   const [aiPage, setAiPage] = useState<string | null>(null);
   const [aiDevice, setAiDevice] = useState<'phone' | 'pc'>('phone');
   const [aiPicked, setAiPicked] = useState<{ revision: number; id: DesignId } | null>(null);
   const curPage = aiView && aiPage && aiView.pages.some((p) => p.pageKey === aiPage) ? aiPage : aiView?.pages[0]?.pageKey ?? null;
   const aiRead = useAiVersionPage(reader, man.manifest, curPage);
-  const aiSelected = clientDesignSelected(aiCv, aiPicked);
+  const refineMode = refRev !== null && aiCv.kind === 'shown';
+  const aiSelected = refineMode ? (aiCv.kind === 'shown' ? aiCv.selected ?? null : null) : clientDesignSelected(aiCv, aiPicked);
   // 版の画像（U7）: 今のページの 3 案が参照する sha を aiImg から読み、画面で sha 等を再検査して差し込む。お客様は目録の imgHashes に載った分だけ読める（Rules）
   const aiHtmls = useMemo(() => (aiRead.loading || !aiRead.read ? [] : Object.values(aiRead.read.variants).map((v) => (v.ok ? v.html : null))), [aiRead]);
   const aiImages = useLoadedStudioImages(aiHtmls, reader && rev !== null ? fetchAiImageFor(pid, rev) : null, `${pid}:${rev}`);
@@ -350,10 +360,15 @@ function DesignApproval({ doc, req }: { doc: ProjectDoc; req: RequirementSession
   if (dz.loading || man.loading) return null;
   if ((dz.error && !denied) || (man.error && !isPermissionDenied(man.error))) return <LoadError what="トップデザイン" />;
 
-  const base = approvalSteps(view).find((s) => s.key === 'design');
-  if (!base) return null;
+  const base0 = approvalSteps(view).find((s) => s.key === 'design');
+  if (!base0) return null;
+  // 再承認は承認待ちの段として見せる（承認済みの印・前の承認日を出さない）
+  const base = refineMode
+    ? (() => { const { approvedAt: _a, ...rest } = base0; void _a; return { ...rest, title: REFINE_PORTAL_TEXT.title, ask: REFINE_PORTAL_TEXT.ask, status: 'waiting' as const, ...(dz.summary?.refine?.status === 'requested' && typeof dz.summary.refine.requestedAt === 'string' ? { requestedAt: dz.summary.refine.requestedAt } : {}) }; })()
+    : base0;
   // 知らない種類の版（source が template でも studio-ai でもない・形が違う）は、表示も承認もしない
-  if (unsupported) {
+  // 再承認の版が要約と食い違う・案が 1 つでない・読めない目録のときも、表示も承認もしない
+  if (unsupported || (refRev !== null && !internalOnly && !refineMode)) {
     return (
       <StepCard step={base} keepWhenLocked>
         <Typography variant="body2" role="status" data-testid="design-unsupported">{PORTAL_AI_TEXT.unsupported}</Typography>
@@ -377,17 +392,20 @@ function DesignApproval({ doc, req }: { doc: ProjectDoc; req: RequirementSession
   // 押す前に分かる止まる理由（依頼中にサイトマップが再計画になった＝AC-15 など）。案の選択とは別に見る
   const reqView = isAi ? aiCv : cv;
   const blocked = reqView.kind === 'shown' && reqView.status === 'requested'
-    ? designApproveCheck({ revision: reqView.version.revision, contentHash: reqView.version.contentHash, variant: reqView.version.offered[0] }, dz.summary, reqView.version, dz.sitemap)
+    ? refineMode ? refineApproveCheck({ revision: reqView.version.revision, contentHash: reqView.version.contentHash, variant: reqView.version.offered[0] }, dz.summary) : designApproveCheck({ revision: reqView.version.revision, contentHash: reqView.version.contentHash, variant: reqView.version.offered[0] }, dz.summary, reqView.version, dz.sitemap)
     : null;
   // AI 版は、選んだ案の全ページを読めて sha 一致・検査通過のときだけ承認できる（SO-D2）
-  const pickedShown = isAi
+  const allReadState = aiAll.state === 'ok' ? 'ok' : aiAll.state === 'failed' ? 'failed' : 'loading';
+  const pickedShown = refineMode
+    ? refineApproveShown(aiCv, !!doc.archived, allReadState)
+    : isAi
     ? aiDesignShown(aiCv, selected, !!doc.archived, aiAll.state === 'ok' ? 'ok' : aiAll.state === 'failed' ? 'failed' : 'loading')
     : clientDesignShown(cv, selected, !!doc.archived);
   const canApprove = !blocked && !!pickedShown;
   const approve = async () => {
     if (!shown || busyRef.current) return;
     // 確認の間に版が変わった（取り下げ・依頼し直し）・サイトマップの再計画なら送らない（AC-09・AC-15）
-    const block = designApproveCheck(shown, dz.summary, isAi ? aiView : dz.version, dz.sitemap);
+    const block = refineMode ? refineApproveCheck(shown, dz.summary) : designApproveCheck(shown, dz.summary, isAi ? aiView : dz.version, dz.sitemap);
     if (block) {
       setProblem(block);
       toast(block, 'error');
@@ -399,11 +417,20 @@ function DesignApproval({ doc, req }: { doc: ProjectDoc; req: RequirementSession
     busyRef.current = true;
     setBusy(true);
     try {
-      await actions.approve(shown);
-      toast(CONFIRM.design.done);
+      if (refineMode) await transitionDesignRefine(pid, 'approve', shown, null);
+      else await actions.approve(shown);
+      toast(refineMode ? REFINE_PORTAL_TEXT.done : CONFIRM.design.done);
       setProblem(null);
       setShown(null);
     } catch (e) {
+      if (refineMode) {
+        const f = refineCallFailure(e);
+        const msg = f.conflict || f.reason === 'state-moved' || f.reason === 'state' ? REFINE_PORTAL_TEXT.conflict : f.reason === 'permission-denied' ? '権限がありません（担当が変わった・アーカイブされた可能性があります）' : '承認できませんでした。接続を確かめて、もう一度お試しください';
+        if (msg === REFINE_PORTAL_TEXT.conflict) setProblem(msg);
+        toast(msg, 'error');
+        setShown(null);
+        return;
+      }
       const msg = e instanceof Error ? e.message : '承認できませんでした。接続を確かめてください';
       if (e instanceof DesignConflictError) {
         setProblem(msg);
@@ -419,7 +446,7 @@ function DesignApproval({ doc, req }: { doc: ProjectDoc; req: RequirementSession
   };
 
   const full = variants.find((v) => v.id === selected) ?? variants[0];
-  const versionText = designVersionText(reqView);
+  const versionText = refineMode ? null : designVersionText(reqView);
   const alertText = problem ?? blocked;
   const notice = versionText || alertText ? (
     <Box sx={{ mb: 2, display: 'grid', gap: 0.75 }}>
@@ -441,7 +468,7 @@ function DesignApproval({ doc, req }: { doc: ProjectDoc; req: RequirementSession
       承認する
     </Button>
   );
-  const memos = reqView.kind === 'shown' && !memoQ.denied && !memoQ.error ? memoQ.memo.notes : undefined;
+  const memos = !refineMode && reqView.kind === 'shown' && !memoQ.denied && !memoQ.error ? memoQ.memo.notes : undefined;
 
   return (
     <>
@@ -453,11 +480,12 @@ function DesignApproval({ doc, req }: { doc: ProjectDoc; req: RequirementSession
           onSelect={(id) => { setAiPicked({ revision: aiView.revision, id }); setProblem(null); }}
           {...(memos ? { memos } : {})} notice={notice} action={action}
           images={aiImages.loaded}
+          {...(refineMode ? { refine: { changedKeys: refineChangedPages(dz.summary, aiView).map((x) => x.pageKey) } } : {})}
           // customerVisible（依頼の時点で機能が on だった版の印）を mode の信号として使い、入り口を出す。ピンの可否の門番はサーバー（designPin・Rules）で、これは表示の出し分けだけ
           {...(aiView.customerVisible && (aiCv.status === 'requested' || aiCv.status === 'approved') ? {
             pins: {
               port: pinPort, projectId: pid,
-              access: pinAccessOf({ role: 'client', mode: 'on', ctx: `r${aiView.revision}`, archived: !!doc.archived, version: { customerVisible: true, status: aiCv.status === 'approved' ? 'approved' : 'requested', current: dz.summary?.revision === aiView.revision } }),
+              access: pinAccessOf({ role: 'client', mode: 'on', ctx: `r${aiView.revision}`, archived: !!doc.archived, version: { customerVisible: true, ...(refineMode ? versionPinStatus(dz.summary, aiView.revision) : { status: aiCv.status === 'approved' ? 'approved' as const : 'requested' as const, current: dz.summary?.revision === aiView.revision }) } }),
             },
           } : {})}
         />
@@ -497,8 +525,8 @@ function DesignApproval({ doc, req }: { doc: ProjectDoc; req: RequirementSession
       )}
       <ConfirmDialog
         open={!!shown && !busy}
-        title={CONFIRM.design.title}
-        body={CONFIRM.design.body}
+        title={refineMode ? REFINE_PORTAL_TEXT.confirmTitle : CONFIRM.design.title}
+        body={refineMode ? REFINE_PORTAL_TEXT.confirmBody : CONFIRM.design.body}
         onClose={() => setShown(null)}
         onConfirm={() => { void approve(); }}
       />

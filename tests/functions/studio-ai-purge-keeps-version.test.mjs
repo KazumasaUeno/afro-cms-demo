@@ -104,3 +104,20 @@ test('SO2-TEST-14 deleteStudioAiPage: そのページの作業中の画像が 0 
   assert.deepEqual(await ids('projects/p1/designVersions/r1/designPins'), ['v1'], '版のピンは版の持ち物');
   assert.deepEqual(await ids('projects/p1/designVersions/r1/aiImg'), ['i1']);
 });
+
+// U7（IMPL_PLAN_STUDIO_HTML_IO ⑤）: purge は手直しの系列（designRefine・designRefineMeta）を消さない（Retain）
+test('HIO purge 後も手直しの系列（頭・pages・html・audit）と designRefineMeta が残る', async () => {
+  assert.ok(!STUDIO_AI_PROJECT_COLLECTIONS.includes('designRefine') && !STUDIO_AI_PROJECT_COLLECTIONS.includes('designRefineMeta'));
+  await db.doc('projects/p1/studioAi/lock').set({ activeRunId: null, activePageKey: null, lockUntil: 0 });
+  await db.doc('projects/p1/designRefine/r1').set({ root: 1, cur: 1 });
+  await db.doc('projects/p1/designRefine/r1/pages/a-shop').set({ cur: 1, curSha: 'h1' });
+  await db.doc('projects/p1/designRefine/r1/html/h1').set({ html: '<p>x</p>', bytes: 8 });
+  await db.doc('projects/p1/designRefine/r1/audit/a1').set({ op: 'import' });
+  await db.doc('projects/p1/designRefineMeta/m1').set({ n: 1 });
+  await h.handlePurgeProject({ auth: auth('adm'), data: { projectId: 'p1', confirm: 'p1' } }, deps());
+  assert.equal((await get('projects/p1/designRefine/r1')).cur, 1);
+  assert.deepEqual(await ids('projects/p1/designRefine/r1/pages'), ['a-shop']);
+  assert.deepEqual(await ids('projects/p1/designRefine/r1/html'), ['h1']);
+  assert.deepEqual(await ids('projects/p1/designRefine/r1/audit'), ['a1']);
+  assert.deepEqual(await ids('projects/p1/designRefineMeta'), ['m1']);
+});

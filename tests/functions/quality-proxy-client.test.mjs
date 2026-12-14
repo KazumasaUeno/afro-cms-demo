@@ -102,3 +102,15 @@ test('お客様本人のチェックは従来どおり（proxy フラグなし�
   await proxy('adm', [{ itemId: 'a1', checked: true }]); // 既にある印は付け直さない
   assert.equal((await current()).items.a1.client.proxy, undefined);
 });
+
+// ---------- U5（IMPL_PLAN_STUDIO_HTML_IO REF-28・P-17）: 代理のチェックも依頼中の再承認で止まる。追記だけ ----------
+test('REF-28 proxyClient × refine requested → design-refine-pending（印を付けない）。none なら通る', async () => {
+  await chk('devA', all());
+  await trn('devA', { action: 'submit', revision: 0 });
+  await db.doc('projects/p1').update({ 'design.refine': { status: 'requested', revision: 2, requestedAt: T, contentHash: 'f'.repeat(64), changedPages: ['a-home'] } });
+  await assert.rejects(proxy('adm', all()), rejects('failed-precondition', { reason: 'design-refine-pending' }));
+  const c = await current();
+  assert.ok(CL.itemIds.every((id) => !c.items[id].client));
+  await db.doc('projects/p1').update({ 'design.refine': { status: 'none', revision: 2 } });
+  assert.equal((await proxy('adm', all())).changed, 3);
+});

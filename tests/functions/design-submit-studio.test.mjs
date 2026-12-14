@@ -367,3 +367,26 @@ test('U4 ログに画像のバイト・sha を出さない（カナリア 0）',
   await submit('devA');
   assert.ok(!JSON.stringify(log.logs).includes(s1));
 });
+
+/* ---------- HIO U3: 版の番号の式（P-7。design.refine.revision を越える。追記だけ） ---------- */
+test('HIO P-7: refine 取り下げの後（design.revision 1・refine {none, 2}）の 3 案の依頼は r3。2 回目の送信は duplicate として前の結果を返し何も書かない', async () => {
+  await db.doc('projects/p1').update({ design: { status: 'draft', revision: 1, approvedRevision: 1, selected: 'creative', refine: { status: 'none', revision: 2 } } });
+  const first = await submit('devA', { expectRevision: 1 });
+  assert.equal(first.revision, 3);
+  assert.deepEqual(await ids('projects/p1/designVersions'), ['r3']);
+  assert.ok((await ids('projects/p1/approvals')).includes('design-r3-submit'));
+  const before = JSON.stringify([await ids('projects/p1/approvals'), await htmlIds(3), await get('projects/p1')]);
+  log.logs.length = 0;
+  assert.deepEqual(await submit('devA', { expectRevision: 1 }), first);
+  assert.ok(log.logs.some(([l, m]) => l === 'warn' && m === 'design.submitAi.duplicate'));
+  assert.equal(JSON.stringify([await ids('projects/p1/approvals'), await htmlIds(3), await get('projects/p1')]), before);
+  await assert.rejects(submit('adm', { expectRevision: 1 }), reason('state')); // 別人の 2 回目は成功に見せない
+});
+
+test('HIO P-19: 版の上限は再承認と共有。refine.revision 49 → 50 は通り、50 → 51 は revision-limit（何も書かない）', async () => {
+  await db.doc('projects/p1').update({ design: { status: 'draft', revision: 1, refine: { status: 'none', revision: 50 } } });
+  await assert.rejects(submit('devA', { expectRevision: 1 }), reason('revision-limit'));
+  await noWrites().catch(() => {}); assert.deepEqual(await ids('projects/p1/designVersions'), []);
+  await db.doc('projects/p1').update({ 'design.refine': { status: 'none', revision: 49 } });
+  assert.equal((await submit('devA', { expectRevision: 1 })).revision, 50);
+});

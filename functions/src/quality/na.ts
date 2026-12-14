@@ -12,7 +12,7 @@ import { resolveCaller, type AuthLike } from '../ai/authz';
 import { errorCodeOf } from '../ai/log';
 import { QUALITY_OPS_MAX, resolveChecklist as registryResolve, validateItemIds } from '../shared/quality/registry';
 import {
-  accountRef, assertDesignEditor, buildApproved, failureFields, invalid, noteOf, precondition, projectIdOf, projectRef, strictInput, tokenEmail,
+  accountRef, assertDesignEditor, buildApproved, designRefinePending, failureFields, invalid, noteOf, precondition, projectIdOf, projectRef, strictInput, tokenEmail,
   type StageProject,
 } from '../build/common';
 import { applyNa, doneCount, type Items } from './core';
@@ -67,6 +67,7 @@ export async function handleSetQualityNa(req: { auth?: AuthLike | null; data: un
       const { p, actor } = assertDesignEditor(caller, email, pSnap, accSnap);
       const project = p as StageProject;
       if (!buildApproved(project)) throw precondition('build-not-approved');
+      if (designRefinePending(project)) throw precondition('design-refine-pending'); // 依頼中の再承認が済むまで対象外の設定もできない（P-17）
       const q = project.quality ?? {};
       if (q.status === 'completed') throw precondition('completed');
 

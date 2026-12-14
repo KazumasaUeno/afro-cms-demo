@@ -11,6 +11,7 @@ import type { DocumentSnapshot, Firestore } from 'firebase-admin/firestore';
 import { HttpsError } from 'firebase-functions/https';
 import { assertCanEdit, type Caller, type ProjectLike } from '../ai/authz';
 import type { AiLogger } from '../ai/log';
+import { designRefineIsRequested, nextDesignRevision as sharedNextDesignRevision } from '../ai/shared/studioRefine';
 
 export { conflict, failureFields, invalid, isObj, projectIdOf, seqOf, strictInput, type Issue, type Obj } from '../sitemap/common';
 
@@ -22,7 +23,7 @@ export interface DesignDeps {
 
 export type DesignReason =
   | 'archived' | 'req-not-approved' | 'sitemap-not-approved' | 'state' | 'job-running' | 'answers-missing'
-  | 'ai-copy-stale' | 'revision-limit' | 'sitemap-version-mismatch' | 'not-customer-visible';
+  | 'ai-copy-stale' | 'revision-limit' | 'sitemap-version-mismatch' | 'not-customer-visible' | 'refine-pending';
 
 /** 版の上限（DATA §2.1。要約の revision ≦ 50） */
 export const DESIGN_MAX_REVISION = 50;
@@ -75,17 +76,27 @@ export interface DesignProject extends ProjectLike {
   design?: DesignSummary | null;
 }
 
+/**
+ * 要約の key の許可リスト用の action（P-20）。承認記録の ID の語彙（DesignRecordAction・designApprovalId）は増やさない。
+ * 再承認の記録 ID も design-r{M}-{submit|withdraw|approve|proxyApprove}。代理承認も refineApprove のキー（approvedVia で区別）
+ */
+export type DesignSummaryAction = DesignRecordAction | 'refineSubmit' | 'refineWithdraw' | 'refineApprove';
+
 /** action ごとに要約へ書いてよいキー（定数。これ以外を書こうとしたら実装の誤りとして throw） */
-export const SUMMARY_KEYS: Readonly<Record<DesignRecordAction, readonly string[]>> = {
+export const SUMMARY_KEYS: Readonly<Record<DesignSummaryAction, readonly string[]>> = {
   submit: ['status', 'revision', 'requestedAt', 'contentHash', 'sitemapRevision'],
   withdraw: ['status'],
   reopen: ['status'],
   approve: ['status', 'approvedRevision', 'approvedAt', 'approvedBy', 'approvalId', 'selected', 'approvedVia'],
   proxyApprove: ['status', 'approvedRevision', 'approvedAt', 'approvedBy', 'approvalId', 'selected', 'approvedVia'],
+  // 再承認（status・selected・sitemapRevision は変えない。DATA §3）
+  refineSubmit: ['refine'],
+  refineWithdraw: ['refine'],
+  refineApprove: ['refine', 'revision', 'contentHash', 'approvedRevision', 'approvedAt', 'approvedBy', 'approvalId', 'approvedVia'],
 };
 
 /** 要約の差分を dotted path の更新にする（allowlist 外のキーは throw。案件の updatedAt/By も足す） */
-export function summaryUpdate(action: DesignRecordAction, fields: Record<string, unknown>, ts: unknown, uid: string): Record<string, unknown> {
+export function summaryUpdate(action: DesignSummaryAction, fields: Record<string, unknown>, ts: unknown, uid: string): Record<string, unknown> {
   const allowed = SUMMARY_KEYS[action];
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(fields)) {
@@ -94,6 +105,21 @@ export function summaryUpdate(action: DesignRecordAction, fields: Record<string,
   }
   return { ...out, updatedAt: ts, updatedBy: uid };
 }
+
+/** 次の版の番号: max(design.revision, design.refine.revision) + 1（P-7。3 つの依頼が同じ式を使う）。共有の式の写し */
+export const nextDesignRevision = (design: unknown): number => sharedNextDesignRevision(design);
+
+/** 依頼中の再承認があるか（制作・品質の関門が使う。`designApproved` は変えず別の判定を足す。P-17） */
+export const designRefinePending = (p: { design?: unknown } | null | undefined): boolean => designRefineIsRequested(p?.design);
+
+/* ---------- 手直しの系列の参照（すべて projects/{pid} の下。designVersions の下に置かない＝SO-SEC-HIO-10。ID はサーバーが組む） ---------- */
+export const refineRootRef = (db: Firestore, pid: string, root: number) => db.doc(`projects/${pid}/designRefine/r${root}`);
+export const refinePageRef = (db: Firestore, pid: string, root: number, pageKey: string) => db.doc(`projects/${pid}/designRefine/r${root}/pages/${pageKey}`);
+export const refineRevRef = (db: Firestore, pid: string, root: number, pageKey: string, k: number) => db.doc(`projects/${pid}/designRefine/r${root}/pages/${pageKey}/revs/${k}`);
+export const refineHtmlRef = (db: Firestore, pid: string, root: number, sha: string) => db.doc(`projects/${pid}/designRefine/r${root}/html/${sha}`);
+export const refineReqRef = (db: Firestore, pid: string, root: number, qHex40: string) => db.doc(`projects/${pid}/designRefine/r${root}/req/q-${qHex40}`);
+export const refineAckRef = (db: Firestore, pid: string, root: number, rev: number) => db.doc(`projects/${pid}/designRefine/r${root}/ack/r${rev}`);
+export const refineRateRef = (db: Firestore, pid: string) => db.doc(`projects/${pid}/designRefineMeta/rate`);
 
 /** 要約の状態（キー無し＝none） */
 export function summaryStatus(p: DesignProject): DesignStatus | 'none' | 'invalid' {

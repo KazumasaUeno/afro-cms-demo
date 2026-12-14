@@ -15,7 +15,7 @@ import { errorCodeOf } from '../ai/log';
 import { operationInitOf, qualityApprovalId } from '../shared/stage58/stage';
 import { checksDigest, checksHash as checksHashOf, resolveChecklist as registryResolve } from '../shared/quality/registry';
 import {
-  accountRef, approvalRef, assertDesignEditor, assertProjectClient, assertProxyAdmin, buildApproved, conflict, failureFields, invalid, noteOf,
+  accountRef, approvalRef, assertDesignEditor, assertProjectClient, assertProxyAdmin, buildApproved, conflict, designRefinePending, failureFields, invalid, noteOf,
   chainLinkOf, precondition, projectIdOf, projectRef, recordMatches, seqOf, strictInput, STAGE_MAX_REVISION, tokenEmail, type StageProject,
 } from '../build/common';
 import { currentRef, type QualityDeps } from './check';
@@ -121,6 +121,7 @@ export async function handleTransitionQuality(req: { auth?: AuthLike | null; dat
       if (st !== from) throw precondition(st === 'completed' ? 'completed' : 'state');
       if (qRev !== (action === 'submit' ? input.revision : rev)) throw conflict();
       if ((action === 'submit' || completing) && !buildApproved(project)) throw precondition('build-not-approved');
+      if ((action === 'submit' || completing) && designRefinePending(project)) throw precondition('design-refine-pending'); // 依頼中の再承認が済むまで品質の依頼・完了はしない（P-17）
       if (completing && rev < 1) throw precondition('state');
 
       // submit・withdraw の記録に対象外の件数を残す（TX の読み取りは書き込みの前に済ませる）

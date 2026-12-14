@@ -25,6 +25,7 @@ import type { DesignId } from '@/types';
 import { BuildSequence } from './BuildSequence';
 import { designBlockers } from './designReq';
 import { personalize, useDesignContext } from './designContext';
+import { DemoRefineSection } from './DemoRefineSection';
 import { DEMO_VARIANT_IDS, demoAfter, demoManifestView, demoVariantHtml, demoVersionRead } from './demoStudioAi';
 
 import { createDemoPinStore, createDemoPinsPort, demoHtmlSha, demoOpenByPage, type DemoPinStore } from './demoPins';
@@ -165,6 +166,11 @@ export default function DesignStudioPage() {
   );
   versionShaRef.current = (_c, pk, v) => { const pg = manifest.pages.find((x) => x.pageKey === pk); const r = pg ? demoVersionRead(variants, ctx, pg).variants[v as DesignId] : undefined; return r && r.ok ? r.sha : null; };
   const selectedVariant = variants.find((v) => v.id === design.selected);
+  // 手直し（デモ。U12）: 承認済みの案の各ページの見本。手直しはこの画面の表示だけ（保存しない）
+  const refinePages = useMemo(
+    () => (selectedVariant ? onRows.map((r) => ({ pageKey: r.pageKey, label: r.label, html: demoVariantHtml(selectedVariant, ctx, r.label, r.path) })) : []),
+    [selectedVariant, onRows, ctx],
+  );
   const approvedText = locked
     ? `お客様が承認しました。案: ${design.selected ? `${STUDIO_AI_VARIANT_NAME[design.selected]}「${selectedVariant?.name ?? ''}」` : ''}・${formatDateTime(design.approvedAt)}・第 ${rev} 版`
     : undefined;
@@ -292,6 +298,7 @@ export default function DesignStudioPage() {
           approvedText={approvedText}
           sitemapNote={null}
           version={versionNode}
+          after={locked && selectedVariant ? <DemoRefineSection pages={refinePages} /> : undefined}
           differs={false}
           request={{ show: canRequest, blocks, busy: false, onClick: () => setConfirmRequest(true) }}
           actions={{

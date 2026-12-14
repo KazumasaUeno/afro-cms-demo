@@ -659,3 +659,85 @@ describe('AI 版 designVersions/{vid}/aiHtml/{h}（SO-TEST-04）', () => {
     assert.ok(!/clientOf|isClient|dsgnVerVisible/.test(block), 'studioAi* にお客様の分岐が無い');
   });
 });
+
+// ================= U-R0: お客様の版の目録の get を fail-closed に（IMPL_PLAN_STUDIO_HTML_IO P-18・PLAN_REVIEW r1 SEC-1〜3・CR-H3） =================
+// 述語 dsgnVerClientOk: お客様の get は dsgnVerVisible に加え、customerVisible が true、または旧テンプレ（source も kind も無い）の版だけ。
+describe('U-R0 designVersions/{vid} お客様の get は customerVisible が true の版か旧テンプレだけ', () => {
+  const canGet = (uid, path) => getDoc(doc(dbAs(env, uid), path));
+  const STAFF = ['admin1', 'admin2', 'devA', 'devB'];
+  const OUT = ['devC', 'devP2', 'devNoAff', 'devOff', 'adminOff', 'client2', 'clientOff'];
+  const CV = [[true, true], [false, false], ['absent', false], ['true', false]];   // [customerVisible の値, お客様が読めるか]
+  const seedAi = async (state, o = {}) => { await designSeed(env, { state, rev: o.rev }); await aiVersionSeed(env, { n: o.rev ?? 1, ...o.ai }); };
+  const putVer = (n, over) => raw((db) => setDoc(doc(db, VER(n)), { ...designVersionDoc(n), ...over }));
+
+  test('studio-ai の目録 × {依頼中の今の版, 承認済みの今の版} × customerVisible {true, false, 無し, "true"} → true だけ通る', async () => {
+    for (const state of ['requested', 'approved']) {
+      for (const [cv, ok] of CV) {
+        await seedAi(state, { ai: { customerVisible: cv } });
+        const label = `${state} customerVisible=${String(cv)}`;
+        if (ok) await assertSucceeds(canGet('client1', VER(1)), label); else await assertFails(canGet('client1', VER(1)), label);
+        for (const uid of STAFF) await assertSucceeds(canGet(uid, VER(1)), `${uid} ${label}`);
+      }
+    }
+  });
+
+  test('前回承認の版（approvedRevision）: 依頼中の r2 の下の r1 も customerVisible が true だけ通る（dsgnVerVisible の範囲は変えない）。r2 も同じ', async () => {
+    for (const [cv, ok] of CV) {
+      await designSeed(env, { state: 'requested', rev: 2 });
+      await raw((db) => updateDoc(doc(db, P), { design: { ...designSummary({ state: 'requested', rev: 2 }), approvedRevision: 1, approvedAt: T0, approvedBy: 'client1', approvalId: 'design-r1-approve', selected: 'minimal' } }));
+      await aiVersionSeed(env, { n: 1, customerVisible: cv });
+      await aiVersionSeed(env, { n: 2, hashes: [aiSha('e5')], extra: [], customerVisible: cv });
+      for (const n of [1, 2]) {
+        const label = `r${n} customerVisible=${String(cv)}`;
+        if (ok) await assertSucceeds(canGet('client1', VER(n)), label); else await assertFails(canGet('client1', VER(n)), label);
+      }
+      await assertFails(canGet('client1', VER(3)), 'r3 は dsgnVerVisible の外');
+    }
+  });
+
+  test('旧テンプレ（source・kind・customerVisible が無い版）は requested・approved でお客様が読める（今どおり）', async () => {
+    for (const state of ['requested', 'approved']) {
+      await designSeed(env, { state });
+      await assertSucceeds(canGet('client1', VER(1)), `${state} legacy`);
+      // source も kind も無い版は customerVisible の値に関わらず旧テンプレ扱い（計画の述語どおり。旧版にこのキーは付かない）
+      await putVer(1, { customerVisible: false });
+      await assertSucceeds(canGet('client1', VER(1)), `${state} legacy+customerVisible=false`);
+    }
+  });
+
+  test('未知の source・kind（customerVisible が無い・true でない）は拒否。customerVisible=true なら通る（fail-closed。source != studio-ai の判定にしない）', async () => {
+    for (const state of ['requested', 'approved']) {
+      for (const extra of [{ source: 'x' }, { kind: 'refine' }, { source: 'studio-ai', kind: 'refine' }, { source: 'template' }, { source: 'x', customerVisible: false }, { kind: 'refine', customerVisible: 'true' }]) {
+        await designSeed(env, { state });
+        await putVer(1, extra);
+        await assertFails(canGet('client1', VER(1)), `${state} ${JSON.stringify(extra)}`);
+        for (const uid of STAFF) await assertSucceeds(canGet(uid, VER(1)), `${uid} ${JSON.stringify(extra)}`);
+      }
+      await designSeed(env, { state });
+      await putVer(1, { source: 'x', kind: 'refine', customerVisible: true });
+      await assertSucceeds(canGet('client1', VER(1)), `${state} unknown+customerVisible=true`);
+    }
+  });
+
+  test('他案件のお客様・無効・担当外・未ログイン・メール未確認は、customerVisible=true の版でも拒否', async () => {
+    await seedAi('requested');
+    for (const uid of OUT) await assertFails(canGet(uid, VER(1)), uid);
+    await assertFails(getDoc(doc(env.unauthenticatedContext().firestore(), VER(1))), 'anon');
+    await assertFails(getDoc(doc(dbAs(env, 'client1', { email_verified: false }), VER(1))), 'unverified');
+  });
+
+  test('draft（取り下げ後）・承認歴の無い版は customerVisible=true でも拒否（dsgnVerVisible は変えない）。list は今までどおりお客様不可', async () => {
+    await seedAi('draft', { rev: 1 });
+    await assertFails(canGet('client1', VER(1)));
+    await seedAi('requested');
+    await assertFails(getDocs(collection(dbAs(env, 'client1'), `${P}/designVersions`)));
+  });
+
+  test('依頼中・承認済みで summary が指す版の doc が存在しない get は、お客様には permission-denied（not-found にならない）', async () => {
+    for (const state of ['requested', 'approved']) {
+      await seedAi(state);
+      await raw((db) => deleteDoc(doc(db, VER(1))));
+      await assertFails(canGet('client1', VER(1)), `${state} 版 doc 無し`);
+    }
+  });
+});
