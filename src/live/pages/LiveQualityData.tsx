@@ -3,6 +3,7 @@ import { doc, onSnapshot } from 'firebase/firestore';
 import { connectFunctionsEmulator, getFunctions, httpsCallable, type Functions } from 'firebase/functions';
 import type { QualityCheck } from '@/types';
 import { resolveChecklist } from '@/shared/quality/registry';
+import { designRefineOf } from '@/shared/ai/studioRefine';
 import { completeHashFor, proxyMarkLabel } from '../quality';
 import { app, db, EMULATOR } from '../firebase';
 import { FUNCTIONS_REGION } from '../functionsRegion';
@@ -27,6 +28,7 @@ function functions(): Functions {
 }
 
 const REASONS: Record<string, string> = {
+  'design-refine-pending': 'デザインの変更をお客様が確認中です',
   'build-not-approved': '制作の完了がお客様に承認されてから行えます',
   'checklist-missing': '品質チェック項目が未登録です',
   'quality-started': '品質チェックが始まっているため、制作の完了はやり直せません',
@@ -79,7 +81,9 @@ const nat = (v: unknown): number | undefined => (typeof v === 'number' && Number
 
 export interface StageBuild { status: 'declared' | 'requested' | 'approved' | null; revision: number; stagingUrl?: string }
 export interface StageQuality { status: 'draft' | 'requested' | 'completed' | null; revision: number; completedAt?: string }
-export interface StageDoc { build: StageBuild; quality: StageQuality; /** デザインが承認済みか（制作の完了を宣言できる前提。サーバーの declare と同じ） */ designApproved: boolean }
+/** 手直しの再承認の依頼中（design.refine が requested。制作の宣言・依頼・承認を止める理由と、取り下げに使う版の目印。THREAT P-17・P-21） */
+export interface StageDesignRefine { revision: number; contentHash: string }
+export interface StageDoc { build: StageBuild; quality: StageQuality; /** デザインが承認済みか（制作の完了を宣言できる前提。サーバーの declare と同じ） */ designApproved: boolean; designRefine: StageDesignRefine | null }
 
 /** 案件文書の build・quality（要約に無い stagingUrl・completedAt を含む。案件文書は役割どおりに読める） */
 export function useLiveStageDoc(pid: string | null): { data: StageDoc | null; loading: boolean; error: Error | null } {
@@ -89,8 +93,10 @@ export function useLiveStageDoc(pid: string | null): { data: StageDoc | null; lo
       const d = s.data({ serverTimestamps: 'estimate' }) as Record<string, unknown>;
       const b = (d.build ?? {}) as Record<string, unknown>;
       const k = (d.quality ?? {}) as Record<string, unknown>;
+      const rf = designRefineOf((d.design as { refine?: unknown } | undefined)?.refine);
       next({
         designApproved: (d.design as { status?: unknown } | undefined)?.status === 'approved',
+        designRefine: rf && rf.status === 'requested' ? { revision: rf.revision, contentHash: rf.contentHash } : null,
         build: {
           status: b.status === 'declared' || b.status === 'requested' || b.status === 'approved' ? b.status : null,
           revision: nat(b.revision) ?? 0,

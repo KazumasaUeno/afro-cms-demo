@@ -9,7 +9,9 @@ import { PREPARING } from '@/features/portal/portalSteps';
 import { buildApproveInput, buildLead, buildReasonInput, buildSubmitInput, buildUrlInput, isStagingUrl } from '../build';
 import { BUILD_DECLARE_NOT_YET, canDeclareBuild } from '../stageGates';
 import { cleanProxyNote, PROXY_NOTE_MAX, proxyNoteLength, validateProxyNote } from '../proxyApproval';
-import type { LiveRole } from '../session';
+import { useLiveSession, type LiveRole } from '../session';
+import { transitionDesignRefine } from '../designRefineApi';
+import { buildRefineGate, REFINE_TEXT } from '@/features/studioAi/refine/refineUi';
 import { stageCall, useLiveStageDoc } from './LiveQualityData';
 
 /** 理由つきの確認ダイアログ（取り下げ・やり直し・代理承認・代理完了。理由は必須で、お客様にも見える） */
@@ -48,7 +50,7 @@ export function ReasonDialog({ title, body, label, confirmLabel, onClose, onConf
   );
 }
 
-type Ask = null | 'withdraw' | 'reopen' | 'proxy';
+type Ask = null | 'withdraw' | 'reopen' | 'proxy' | 'refine-withdraw';
 
 /**
  * 制作の完了（段階 5。LIVE_STAGES_5_8_DATA §2.1）。アフロ（管理者・担当の開発者）が staging URL を宣言 → 承認を依頼 → お客様が確認して承認（管理者は理由つきで代理承認）。
@@ -56,6 +58,7 @@ type Ask = null | 'withdraw' | 'reopen' | 'proxy';
  */
 export function LiveBuildPanel({ pid, role }: { pid: string; role: LiveRole }) {
   const toast = useToast();
+  const { account } = useLiveSession();
   const { data, loading, error } = useLiveStageDoc(pid);
   // 品質チェックを依頼した後・完了した後は、制作の完了をやり直せない（サーバーも quality-started で拒否する）
   const qualityStarted = data?.quality.status === 'requested' || data?.quality.status === 'completed';
@@ -92,6 +95,8 @@ export function LiveBuildPanel({ pid, role }: { pid: string; role: LiveRole }) {
     }
   };
   const safe = (input: object, done: string) => run(input, done).catch(() => false);
+  // 手直しの再承認の依頼中（P-17）: 制作パネルは出したまま、押せないボタンに理由を出す。取り下げは社内・admin（mode に依らない＝P-21）
+  const gate = buildRefineGate({ refineRequested: !!data.designRefine, role, affiliation: account.affiliation });
   const urlOk = isStagingUrl(url);
   const shown = b.stagingUrl ? { revision: b.revision, stagingUrl: b.stagingUrl } : null;
 
@@ -117,6 +122,15 @@ export function LiveBuildPanel({ pid, role }: { pid: string; role: LiveRole }) {
         </Box>
       )}
 
+      {gate.pending && (
+        <Alert severity="info" sx={{ mb: 1.5 }} data-testid="build-refine-pending" role="status">
+          <Typography variant="body2" sx={{ fontWeight: 700 }}>{gate.text}</Typography>
+          <Typography variant="caption" component="div">{REFINE_TEXT.buildPendingBody}</Typography>
+          {gate.canWithdraw && data.designRefine && (
+            <Button size="small" startIcon={<Undo2 size={14} />} sx={{ mt: 0.5, ml: -1 }} disabled={busy} onClick={() => setAsk('refine-withdraw')}>{REFINE_TEXT.buildWithdrawBtn}</Button>
+          )}
+        </Alert>
+      )}
       {afro && !b.status && !canDeclare && (
         <Typography variant="body2" color="text.secondary" data-testid="build-declare-not-yet" sx={{ mb: 1 }}>{BUILD_DECLARE_NOT_YET}</Typography>
       )}
@@ -127,7 +141,7 @@ export function LiveBuildPanel({ pid, role }: { pid: string; role: LiveRole }) {
             error={url.length > 0 && !urlOk} helperText={url.length > 0 && !urlOk ? 'https で始まる URL を入力してください' : ' '}
           />
           <Button
-            variant={b.status ? 'outlined' : 'contained'} disabled={!urlOk || busy} sx={{ flexShrink: 0, alignSelf: 'flex-start', minHeight: 40 }}
+            variant={b.status ? 'outlined' : 'contained'} disabled={!urlOk || busy || gate.pending} sx={{ flexShrink: 0, alignSelf: 'flex-start', minHeight: 40 }}
             onClick={() => safe(buildUrlInput(pid, b.status ? 'updateUrl' : 'declare', url), '確認用 URL を登録しました').then((ok) => ok && setUrl(''))}
           >
             {b.status ? 'URL を変更' : '制作の完了を宣言'}
@@ -135,23 +149,41 @@ export function LiveBuildPanel({ pid, role }: { pid: string; role: LiveRole }) {
         </Stack>
       )}
       {afro && b.status === 'declared' && (
-        <Button variant="contained" startIcon={<BadgeCheck size={16} />} disabled={busy} onClick={() => safe(buildSubmitInput(pid), 'お客様へ承認を依頼しました')}>
+        <Button variant="contained" startIcon={<BadgeCheck size={16} />} disabled={busy || gate.pending} onClick={() => safe(buildSubmitInput(pid), 'お客様へ承認を依頼しました')}>
           お客様へ承認を依頼
         </Button>
       )}
       {afro && b.status === 'requested' && (
         <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', rowGap: 1 }}>
           <Button startIcon={<Undo2 size={16} />} onClick={() => setAsk('withdraw')} disabled={busy}>依頼を取り下げる</Button>
-          {role === 'admin' && shown && <Button startIcon={<UserCheck size={16} />} onClick={() => setAsk('proxy')} disabled={busy}>代理で承認</Button>}
+          {role === 'admin' && shown && <Button startIcon={<UserCheck size={16} />} onClick={() => setAsk('proxy')} disabled={busy || gate.pending}>代理で承認</Button>}
         </Stack>
       )}
       {afro && b.status === 'approved' && !qualityStarted && <Button startIcon={<Undo2 size={16} />} onClick={() => setAsk('reopen')} disabled={busy}>やり直す（下書きに戻す）</Button>}
       {role === 'client' && b.status === 'requested' && shown && (
-        <Button variant="contained" startIcon={<BadgeCheck size={16} />} disabled={busy} onClick={() => safe(buildApproveInput(pid, shown, null), '制作の完了を承認しました')}>
+        <Button variant="contained" startIcon={<BadgeCheck size={16} />} disabled={busy || gate.pending} onClick={() => safe(buildApproveInput(pid, shown, null), '制作の完了を承認しました')}>
           仕上がりを確認して承認する
         </Button>
       )}
 
+      {ask === 'refine-withdraw' && data.designRefine && (
+        <ReasonDialog
+          title="手直しの確認の依頼を取り下げますか" body="取り下げると制作を進められます。理由はお客様にも表示されます。" label="取り下げの理由" confirmLabel="取り下げる"
+          onClose={() => setAsk(null)}
+          onConfirm={async (note) => {
+            setBusy(true);
+            try {
+              await transitionDesignRefine(pid, 'withdraw', { revision: data.designRefine!.revision, contentHash: data.designRefine!.contentHash, variant: '' }, note);
+              toast('手直しの確認の依頼を取り下げました', 'success');
+            } catch (e) {
+              toast(e instanceof Error ? e.message : '操作できませんでした', 'error');
+              throw e;
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
+      )}
       {ask === 'withdraw' && (
         <ReasonDialog
           title="承認の依頼を取り下げますか" body="理由はお客様にも表示されます。" label="取り下げの理由" confirmLabel="取り下げる"

@@ -37,6 +37,7 @@ import { submitStudioDesign } from '../designStudioSubmitApi';
 import { useLiveSession } from '../session';
 import { LoadError } from './shared';
 import { LiveStudioAiSection, type StudioAiApprovalCtx } from '../LiveStudioAiSection';
+import { LiveRefineSection } from '../LiveRefineSection';
 
 /**
  * live のデザインスタジオ（管理者 /ai-studio/design・担当の開発者 /dev/design。IMPL_PLAN_STUDIO_AI_ONLY U8）。
@@ -243,6 +244,7 @@ function LiveDesignStudio({ doc }: { doc: ProjectDoc }) {
           approvedText={approvedText}
           sitemapNote={sitemapNote}
           version={versionNode}
+          after={status === 'approved' && aiView ? <LiveRefineSection pid={pid} role={account.role} affiliation={account.affiliation} approved summary={summary} pageLabelOf={pageLabelOf} /> : undefined}
           differs={!!aiView && studioVersionDiffers(aiView.workHash, ctx.workHash)}
           request={{ show: b.request, blocks: canSubmit ? [] : blocks.length > 0 ? blocks : ['3 案がそろっていないページがあります'], busy, onClick: () => setConfirmRequest(true) }}
           actions={{
