@@ -8,7 +8,7 @@ import {
   parseStudioAiUsage, parseStudioAiLock, parseStudioAiPage, parseStudioAiStyle, parseStudioAiTargets, parseStudioAiVariant,
   type StudioAiUsage, type StudioAiLockDoc, type StudioAiPageDoc, type StudioAiStyleDoc, type StudioAiTargetsDoc, type StudioAiVariantDoc,
 } from '@/features/studioAi/studioAiUi';
-import { loadStudioImages, refsOfStudioHtml, type FetchStudioImage, type LoadedStudioImage } from '@/features/studioAi/studioImages';
+import { loadStudioImagesDetailed, refsOfStudioHtml, type FetchStudioImage, type LoadedStudioImage } from '@/features/studioAi/studioImages';
 
 /**
  * デザインスタジオのページごと AI 3 案（段階 1）の live 側の入り口（U6）。callable の呼び出しと Firestore の購読を 1 か所にまとめる
@@ -160,8 +160,29 @@ export function useLoadedStudioImages(htmls: readonly (string | null | undefined
   useEffect(() => {
     if (!key || !fetchImage) return undefined;
     let alive = true;
-    void loadStudioImages(shas, fetchImage).then((map) => { if (alive) setRes({ key, map }); });
-    return () => { alive = false; };
+    let running = false;
+    let failed: string[] = [];
+    const run = (want: readonly string[]) => {
+      if (running) return;
+      running = true;
+      void loadStudioImagesDetailed(want, fetchImage).then((r) => {
+        running = false;
+        if (!alive) return;
+        failed = r.failed;
+        // 通信エラーで読めなかった分は、画面に戻ったとき（visible / focus）に 1 回ずつ読み直す。読めたものはキャッシュから返る
+        setRes((prev) => {
+          const base = prev && prev.key === key ? prev.map : null;
+          const merged = new Map(base ?? []);
+          for (const [k, v] of r.loaded) merged.set(k, v);
+          return { key, map: merged };
+        });
+      }, () => { running = false; });
+    };
+    const retry = () => { if (alive && failed.length > 0 && document.visibilityState === 'visible') run(failed); };
+    run(shas);
+    document.addEventListener('visibilitychange', retry);
+    window.addEventListener('focus', retry);
+    return () => { alive = false; document.removeEventListener('visibilitychange', retry); window.removeEventListener('focus', retry); };
     // fetchImage は scopeKey に対応する（呼び出し側が毎回作り直すため依存に入れない）
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);

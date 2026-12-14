@@ -50,7 +50,7 @@ test('loadStudioImages: 読めたものだけ・キャッシュ・失敗は握�
   let calls = 0;
   const cache = createStudioImageCache();
   const fetchImage = async (s) => { calls++; if (s === SC) throw new Error('boom'); return ({ [SA]: doc(A), [SB]: doc(B, { source: 'stitch' }) })[s] ?? null; };
-  const m = await loadStudioImages([SA, SB, SC, 'bad', SA], fetchImage, { cache });
+  const m = await loadStudioImages([SA, SB, SC, 'bad', SA], fetchImage, { cache, retryDelaysMs: [] });
   assert.deepEqual([...m.keys()].sort(), [SA, SB].sort()); assert.equal(calls, 3);
   await loadStudioImages([SA, SB], fetchImage, { cache });
   assert.equal(calls, 3, '検査を通ったものはキャッシュ');
@@ -108,4 +108,31 @@ test('AC-I-13: 差し込み後も iframe は sandbox="" と CSP（LiveFrame kind
   const v = studioSrcDoc(HTML(SA, SB), loaded);
   const a = frameAttrs('after', v.html, 't');
   assert.equal(a.sandbox, ''); assert.ok(a.srcDoc.includes('Content-Security-Policy')); assert.ok(a.srcDoc.includes("img-src data:"));
+});
+
+test('loadStudioImagesDetailed: 通信エラーは再試行・確定 null（無い・検査落ち）は再試行しない', async () => {
+  const { loadStudioImagesDetailed } = await import('../../src/features/studioAi/studioImages.ts');
+  const sleeps = [];
+  const sleep = async (ms) => { sleeps.push(ms); };
+  // 2 回投げて 3 回目に成功
+  let n = 0;
+  const flaky = async () => { if (n++ < 2) throw new Error('unavailable'); return doc(A); };
+  let r = await loadStudioImagesDetailed([SA], flaky, { cache: createStudioImageCache(), sleep });
+  assert.equal(r.loaded.size, 1); assert.deepEqual(r.failed, []); assert.equal(n, 3); assert.deepEqual(sleeps, [500, 1500]);
+  // 常に失敗: 4 回試して failed。キャッシュには入らず、後の呼び直しで読める
+  sleeps.length = 0; n = 0;
+  const cache = createStudioImageCache();
+  r = await loadStudioImagesDetailed([SA], async () => { n++; throw new Error('x'); }, { cache, sleep });
+  assert.equal(n, 4); assert.deepEqual(r.failed, [SA]); assert.equal(r.loaded.size, 0); assert.deepEqual(sleeps, [500, 1500, 4000]);
+  r = await loadStudioImagesDetailed(r.failed, store({ [SA]: doc(A) }), { cache, sleep });
+  assert.equal(r.loaded.size, 1); assert.deepEqual(r.failed, []);
+  // 無い・sha 不一致は 1 回だけ・failed に入らない
+  n = 0;
+  const tampered = Uint8Array.from(B); tampered[20] ^= 1;
+  r = await loadStudioImagesDetailed([SB, SC], async (s) => { n++; return s === SB ? doc(tampered) : null; }, { cache: createStudioImageCache(), sleep });
+  assert.equal(n, 2); assert.equal(r.loaded.size, 0); assert.deepEqual(r.failed, []);
+  // 読めた分はキャッシュから返り再取得しない
+  n = 0;
+  await loadStudioImagesDetailed([SA], async () => { n++; return null; }, { cache, sleep });
+  assert.equal(n, 0);
 });

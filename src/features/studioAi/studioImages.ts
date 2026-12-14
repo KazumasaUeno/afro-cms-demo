@@ -86,21 +86,44 @@ const defaultCache = createStudioImageCache();
 export async function loadStudioImages(
   shas: readonly string[],
   fetchImage: FetchStudioImage,
-  opts: { cache?: Map<string, LoadedStudioImage>; hash?: Sha256Hex } = {},
+  opts: { cache?: Map<string, LoadedStudioImage>; hash?: Sha256Hex; retryDelaysMs?: readonly number[]; sleep?: (ms: number) => Promise<void> } = {},
 ): Promise<Map<string, LoadedStudioImage>> {
+  return (await loadStudioImagesDetailed(shas, fetchImage, opts)).loaded;
+}
+
+/** 通信エラーの再試行の間隔（0.5s・1.5s・4s の後に諦める＝最大 4 回試す） */
+export const STUDIO_IMAGE_RETRY_DELAYS_MS: readonly number[] = [500, 1500, 4000];
+
+/**
+ * loadStudioImages の詳細版。「無い・検査に落ちた」（確定。再試行しない）と「通信エラー」（一時的。間隔を空けて再試行し、それでも駄目なら failed に入れる）を分ける。
+ * failed の sha は画面が戻ってきたとき（visible / focus）に呼び直せば、読めていないものだけ読み直す（キャッシュ済みは読まない）
+ */
+export async function loadStudioImagesDetailed(
+  shas: readonly string[],
+  fetchImage: FetchStudioImage,
+  opts: { cache?: Map<string, LoadedStudioImage>; hash?: Sha256Hex; retryDelaysMs?: readonly number[]; sleep?: (ms: number) => Promise<void> } = {},
+): Promise<{ loaded: Map<string, LoadedStudioImage>; failed: string[] }> {
   const cache = opts.cache ?? defaultCache;
+  const delays = opts.retryDelaysMs ?? STUDIO_IMAGE_RETRY_DELAYS_MS;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => { setTimeout(r, ms); }));
   const out = new Map<string, LoadedStudioImage>();
+  const failed: string[] = [];
   const want = [...new Set(shas.filter(isStudioImageSha))].slice(0, STUDIO_IMAGE_LIMITS.perRun);
   await Promise.all(want.map(async (sha) => {
     const hit = cache.get(sha);
     if (hit) { out.set(sha, hit); return; }
     let doc: unknown | null = null;
-    try { doc = await fetchImage(sha); } catch { doc = null; }
+    let errored = true;
+    for (let i = 0; i <= delays.length && errored; i++) {
+      if (i > 0) await sleep(delays[i - 1]);
+      try { doc = await fetchImage(sha); errored = false; } catch { errored = true; }
+    }
+    if (errored) { failed.push(sha); return; }
     if (doc == null) return;
     const ok = await verifyStudioImage(sha, doc, opts.hash);
     if (ok) { cache.set(sha, ok); out.set(sha, ok); }
   }));
-  return out;
+  return { loaded: out, failed };
 }
 
 /** 案の HTML が参照する sha（作業中の案・版とも同じ関数。サーバーの参照集合と同じ式） */
