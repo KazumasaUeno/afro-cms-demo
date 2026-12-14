@@ -76,3 +76,10 @@
   - **r1 反映済み**: IMPL §2.2 U6・§6 K-9／DATA §2.2（last を統合）・§4・§7
 - 未計測: 取り込み時間・競合再試行率・月額（qa / platform）
   - **r1 反映済み**: IMPL §10 の未計測（qa / platform）
+
+## 実装中の lead 決定（2026-12-14 放置モード）
+- U3: 承認記録の `kind` は 'design' のまま（recordMatches と src/live/model.ts:389 が kind==='design' 前提）。再承認の印は `versionKind:'refine'`・`changedPageCount`。DATA §4 の `kind:'refine'` は統合時にこの形へ直す
+- U3: `refineWorkHashOf` は U2 の status が同じ値を返すなら shared へ移す（統合で判断）
+- U3: 画像の欠け・改ざんは `pages-not-ready`（details にページ名）。`images-missing` ではない
+- U6: 子（aiHtml・aiImg・designPins）は親目録の customerVisible==true のみ（旧方式の例外なし）。目録 get は U-R0 の述語（旧方式は通す）
+- U1: P-12 は `<` > 12,000 に加えて `<` 数 × 文字数 > 0.9e9 で too-complex。実データ（C-2）で密な承認ページが弾かれないか未確認
