@@ -109,17 +109,55 @@ function fcText(s: string): string {
 }
 
 /**
+ * textarea の中身は文字（RCDATA）。div にするとタグとして読まれるので、先に < > を逃がす。
+ * 終わりはブラウザと同じく「</textarea」＋空白・/・> のどれか（属性つきの </textarea x> も終わり）。終わりが無ければ文書の最後まで中身（Codex forms-r1 P2）
+ */
+function fcEscapeTextareas(html: string): string {
+  // 開始は検査と同じタグの読み方で探す（属性値の中の "<textarea>" を開始と読まない。CR forms-r1 Minor 2）
+  const TAG = new RegExp(FC_TAG_RE.source, 'g');
+  const CLOSE = /<\/textarea(?=[\s/>])[^>]*>/gi;
+  let out = '';
+  let pos = 0;
+  for (;;) {
+    TAG.lastIndex = pos;
+    let o: RegExpExecArray | null;
+    while ((o = TAG.exec(html)) && !(o[1] === '' && o[2].toLowerCase() === 'textarea'));
+    if (!o) return out + html.slice(pos);
+    const bodyStart = o.index + o[0].length;
+    CLOSE.lastIndex = bodyStart;
+    const c = CLOSE.exec(html);
+    const bodyEnd = c ? c.index : html.length;
+    out += html.slice(pos, bodyStart) + fcText(html.slice(bodyStart, bodyEnd)) + (c ? '</textarea>' : '');
+    pos = c ? c.index + c[0].length : html.length;
+  }
+}
+
+/**
+ * select の中は、選ばれた 1 つ（無ければ先頭）の option の文字だけにする（全部の選択肢が並ぶと選択欄に見えない。CR forms-r1 Minor 3）。
+ * 文字はタグを外して < > を逃がす。閉じの無い select は触らない（後の置き換えで div になる）
+ */
+function fcCollapseSelects(html: string): string {
+  return html.replace(/(<select(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>)([\s\S]*?)(<\/select(?=[\s/>])[^>]*>)/gi, (_m, open: string, body: string, close: string) => {
+    const opts = [...body.matchAll(/<option\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)(?=<option\b|<\/option|<\/optgroup|$)/gi)];
+    const pick = opts.find((o) => fcAttrs(o[1]).some((a) => a.name === 'selected')) ?? opts[0];
+    const text = pick ? fcText(pick[2].replace(/<[^>]*>/g, '').trim()) : '';
+    return `${open}<span>${text}</span>${close}`;
+  });
+}
+
+/** button に残さない属性（送信・入力の属性。見た目には効かない） */
+const FC_BUTTON_DROP = /^(type|name|value|form|formaction|formenctype|formmethod|formnovalidate|formtarget)$/i;
+
+/**
  * form・select・textarea を div に、入力欄（checkbox・radio 以外の input）を中身の見えない span（placeholder か value の文字）に、
  * button を type="button" にする。hidden の input は消す。デザイン案は sandbox="" ＋ CSP form-action 'none' で描画されるが、
  * 保存の検査（SO-SEC-06）は入力の部品そのものを拒否するので、見た目を残したまま部品でなくする
  */
 export function neutralizeFormControls(html: string): string {
-  // textarea の中身は文字（RCDATA）。div にするとタグとして読まれるので、先に < > を逃がす
-  const escaped = html.replace(/(<textarea\b(?:[^>"']|"[^"]*"|'[^']*')*>)([\s\S]*?)(<\/textarea\s*>)/gi, (_m, open: string, body: string, close: string) => `${open}${fcText(body)}${close}`);
-  return escaped.replace(FC_TAG_RE, (m, close: string, tag: string, attrs: string) => {
+  return fcCollapseSelects(fcEscapeTextareas(html)).replace(FC_TAG_RE, (m, close: string, tag: string, attrs: string) => {
     const t = tag.toLowerCase();
     if (t === 'form' || t === 'select' || t === 'textarea') return close ? '</div>' : `<div${fcKeep(attrs)}>`;
-    if (t === 'button') return close ? m : `<button${fcAttrs(attrs).filter((a) => a.name !== 'type').map((a) => ` ${a.text}`).join('')} type="button">`;
+    if (t === 'button') return close ? m : `<button${fcAttrs(attrs).filter((a) => !FC_BUTTON_DROP.test(a.name)).map((a) => ` ${a.text}`).join('')} type="button">`;
     if (t !== 'input' || close) return m;
     const list = fcAttrs(attrs);
     const typeAttr = list.find((a) => a.name === 'type');

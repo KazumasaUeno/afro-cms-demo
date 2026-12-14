@@ -873,6 +873,21 @@ test('FORMS-02 neutralizeFormControls は検査を緩めない: 飾りにした�
   assert.ok(!/<script/i.test(x), 'textarea の中の script はタグにならない');
   assert.ok(!/onfocus/.test(x), 'input の on* は飾りにするとき落ちる');
 });
+test('FORMS-04 textarea の終わりの形（属性つき・/・終わり無し・大文字）でも中身はタグにならない（Codex forms-r1 P2）', () => {
+  for (const src of [
+    '<textarea><input type="checkbox"></textarea x>',
+    '<textarea><input type="checkbox"></TEXTAREA/>',
+    '<TEXTAREA class="a"><input type="checkbox"><b>x</b>',
+    '<textarea><input type="checkbox"></textarea\n>after<input type="checkbox" id="keep">',
+  ]) {
+    const x = neutralizeFormControls(src);
+    const inputs = x.match(/<input\b[^>]*>/gi) ?? [];
+    assert.ok(inputs.every((i) => /id="keep"/.test(i)), `中身の input が要素にならない: ${src} → ${x}`);
+    assert.ok(!/<b>/.test(x), `中身の b が要素にならない: ${x}`);
+    assert.ok(!/<\s*textarea\b/i.test(x), `textarea が残らない: ${x}`);
+  }
+  assert.match(neutralizeFormControls('<textarea><input type="checkbox"></textarea\n>after<input type="checkbox" id="keep">'), /after<input type="checkbox" id="keep">/, '終わりの後は普通に読む');
+});
 test('FORMS-03 worker: Stitch の HTML に検索欄・応募フォームがあっても 3 案が ready で保存され、保存形の検査を通る', async () => {
   await world({ html: FORM_PAGE }); await w.start(); await w.drain();
   const r = await run();
@@ -883,4 +898,11 @@ test('FORMS-03 worker: Stitch の HTML に検索欄・応募フォームがあ�
     assert.deepEqual(checkStudioAiHtml(x), [], '保存形の検査');
     assert.ok(!/<\s*(form|select|textarea)\b/i.test(x)); assert.ok(x.includes('キーワード'));
   }
+});
+test('FORMS-05 select は選ばれた 1 つの文字だけ・属性値の中の <textarea> は開始と読まない・button の送信属性は落ちる（CR forms-r1）', () => {
+  assert.equal(neutralizeFormControls('<select class="s"><option>A</option><option selected>B</option></select>'), '<div class="s"><span>B</span></div>');
+  assert.equal(neutralizeFormControls('<select><option value="1">先頭<b>x</b><option>次</select>'), '<div><span>先頭x</span></div>');
+  const t = neutralizeFormControls('<div title="<textarea>" class="a">本文 <b>太字</b></div>');
+  assert.equal(t, '<div title="<textarea>" class="a">本文 <b>太字</b></div>', '属性値の中は触らない');
+  assert.equal(neutralizeFormControls('<button class="b" name="n" value="v" form="f" formmethod="post" TYPE="SUBMIT">送る</button>'), '<button class="b" type="button">送る</button>');
 });
