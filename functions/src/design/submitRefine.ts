@@ -85,6 +85,8 @@ interface SeriesPage {
   pageKey: string; label: string; path: string;
   /** 根の版のページの sha・前の承認版のページの sha・系列の今の sha（'' は壊れている＝写せない） */
   rootSha: string; prevSha: string; curSha: string;
+  /** 系列のページ文書が壊れている・根の版と食い違う（写さない。pages-not-ready） */
+  broken: boolean;
 }
 interface View {
   p: DesignProject;
@@ -139,8 +141,9 @@ async function evaluate(rd: Reader, deps: SubmitRefineDeps, db: Firestore, pid: 
     const ps = pageSnaps[i];
     const d = ps.exists ? obj(ps.data()) : null;
     // 系列のページ文書が無い＝まだ手直ししていない（第 0 版＝根の版のまま）。あるのに形が壊れている・根の版と食い違うページは写せない（curSha ''）
-    const curSha = d === null ? rootSha : (typeof d.curSha === 'string' && HEX64.test(d.curSha) && d.rootSha === rootSha ? d.curSha : '');
-    return { pageKey, label: typeof pg.label === 'string' ? pg.label : '', path: typeof pg.path === 'string' ? pg.path : '', rootSha, prevSha, curSha };
+    const curSha = d === null ? rootSha : (typeof d.curSha === 'string' && HEX64.test(d.curSha) ? d.curSha : '');
+    const broken = d !== null && (curSha === '' || d.rootSha !== rootSha);
+    return { pageKey, label: typeof pg.label === 'string' ? pg.label : '', path: typeof pg.path === 'string' ? pg.path : '', rootSha, prevSha, curSha, broken };
   });
   if (pages.some((pg) => !HEX64.test(pg.rootSha) || !HEX64.test(pg.prevSha))) throw precondition('state');
   const seriesHash = await refineWorkHashOf(pages);
@@ -197,7 +200,7 @@ interface PageCopy { page: SeriesPage; prepared: Extract<PreparedHtml, { ok: tru
 /** 1 ページを写せる形にする（読み取りだけ）。変わっていないページ（系列の今の sha ＝前の承認版の sha）は前の承認版の aiHtml から、変わったページは系列の HTML から */
 async function preparePage(db: Firestore, pid: string, view: View, pg: SeriesPage): Promise<{ ok: true; prepared: Extract<PreparedHtml, { ok: true }> } | { ok: false; codes: string[] }> {
   const variant = view.selected;
-  if (!HEX64.test(pg.curSha)) return { ok: false, codes: ['series-shape'] };
+  if (pg.broken || !HEX64.test(pg.curSha)) return { ok: false, codes: ['series-shape'] };
   const unchanged = pg.curSha === pg.prevSha;
   let snap: DocumentSnapshot;
   if (unchanged) {

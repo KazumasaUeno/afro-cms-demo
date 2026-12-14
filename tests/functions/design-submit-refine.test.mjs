@@ -20,7 +20,7 @@ const seriesHash = async () => {
   return refineWorkHashOf(pages);
 };
 const submit = async (uid, data = {}, o = {}) => handleSubmitDesignRefine(
-  { auth: uid ? auth(uid, o.auth) : null, data: { projectId: 'p1', expectRefineHash: await seriesHash(), acks: [], ...data } }, deps(o.deps),
+  { auth: uid ? auth(uid, o.auth) : null, data: { projectId: 'p1', expectRefineHash: data.expectRefineHash ?? await seriesHash(), acks: [], ...data } }, deps(o.deps),
 );
 /** 系列の 1 ページを手直し済みにする（html を designRefine/r1/html/{sha} へ・ページの cur/curSha を進める） */
 const edit = async (pageKey, html, o = {}) => {
@@ -102,7 +102,7 @@ test('REF-23 条件: no-changes・refine-pending・build-locked・state（approv
   await assert.rejects(submit('devA', { acks }), reason('archived'));
   await noNewVersion();
   await setup({ legacy: true });
-  await assert.rejects(submit('devA'), reason('legacy-version'));
+  await assert.rejects(submit('devA', { expectRefineHash: 'a'.repeat(64) }), reason('legacy-version'));
 });
 
 test('認可: 協力会社・担当外・無効・お客様・他案件・未ログインは拒否（同じ permission-denied）。admin・担当の社内開発者は通る', async () => {
