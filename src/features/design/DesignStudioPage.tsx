@@ -2,7 +2,7 @@ import {
   Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, FormControlLabel, Radio, RadioGroup, Stack, TextField, Typography,
 } from '@mui/material';
 import { ArrowLeft, ArrowRight, BadgeCheck, ListTodo, Palette, PenLine, ShieldCheck, Wand2 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import { BuildFlowNav } from '@/components/layout/BuildFlowNav';
 import { PageHeader, Surface } from '@/components/ui';
@@ -97,13 +97,14 @@ export default function DesignStudioPage() {
   const verStatusRef = useRef<'requested' | 'approved' | 'other'>('other');
   verStatusRef.current = status === 'approved' ? 'approved' : status === 'requested' ? 'requested' : 'other';
   const versionShaRef = useRef<(ctx: string, pageKey: string, variant: string) => string | null>(() => null);
-  const mkPort = (previousUpTo: number | null) => createDemoPinsPort({
+  const mkPort = useCallback((previousUpTo: number | null) => createDemoPinsPort({
     store: pinStore, projectId, role: pinRole, previousUpTo, versionInfo: () => ({ status: verStatusRef.current, current: true }),
     versionSha: (c, k, v) => versionShaRef.current(c, k, v),
-  });
+  }), [pinStore, projectId, pinRole]);
   // 作業中の画面は今の版（第 1 版。依頼後だけ存在）まで、版の画面はその 1 つ前（第 1 版なので無し）まで「前の版のピン」を読む（本番と同じ前提）
-  const workPinPort = useMemo(mkPort.bind(null, status === 'draft' ? null : 1), [pinStore, projectId, pinRole, status === 'draft']); // eslint-disable-line react-hooks/exhaustive-deps
-  const versionPinPort = useMemo(mkPort.bind(null, 0), [pinStore, projectId, pinRole]); // eslint-disable-line react-hooks/exhaustive-deps
+  const isDraft = status === 'draft';
+  const workPinPort = useMemo(() => mkPort(isDraft ? null : 1), [mkPort, isDraft]);
+  const versionPinPort = useMemo(() => mkPort(0), [mkPort]);
   const openByPage = demoOpenByPage(pinStore);
 
   const start = () => {

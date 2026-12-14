@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PinDeviceId, PinVariant } from '@/shared/ai/designPins';
 import { PinComposer, PinCoordForm, PinList, PinReadOnlyNotice } from './PinList';
 import { PinStage } from './PinStage';
-import { PIN_NO_SHA_TEXT, buildPinOpInput, newPinRequestId, pinErrorText, pinRowOps, splitPins, type PinAccess, type PinView } from './pinGeometry';
+import { buildPinOpInput, newPinRequestId, pinErrorText, pinRowOps, splitPins, type PinAccess, type PinView } from './pinGeometry';
 import { pinFailureReason, type DesignPinsPort } from './pinPort';
 
 /**
@@ -67,7 +67,7 @@ export function PinWorkspace(p: PinWorkspaceProps) {
     }
   }, [p.curSha, ctx, draft]);
 
-  /** 作業中の案で sha が分からない（古い案）ときは置けない。版では sha を送らない */
+  /** 作業中の案で sha が無ければ置けない（画面側は sha 検査を通った案だけをここへ渡すので通常は起きない。防御）。版では sha を送らない */
   const noSha = ctx === 'work' && !p.curSha;
   const canPlace = access.canCreate && !noSha;
   const startDraft = (pos: { x: number; y: number }) => { if (!canPlace) return; reqId.current = newPinRequestId(); setError(null); setNotice(null); setDraft({ ...pos, sha: ctx === 'work' ? p.curSha : null }); };
@@ -107,7 +107,6 @@ export function PinWorkspace(p: PinWorkspaceProps) {
         html={p.html} title={p.title} device={device} onDeviceChange={p.onDeviceChange} pins={pins.current} selectedId={selectedId}
         onSelect={(id) => setSelectedId(id)} onPlace={canPlace && !busy ? startDraft : undefined} scrollToId={scrollToId} draft={draft}
       />
-      {noSha && access.canCreate ? <Alert severity="info" data-testid="pin-no-sha">{PIN_NO_SHA_TEXT}</Alert> : null}
       {notice ? <Alert severity="warning" data-testid="pin-draft-discarded">{notice}</Alert> : null}
       {canPlace && !draft ? <PinCoordForm device={device} onPlace={startDraft} disabled={busy} /> : null}
       {draft ? <PinComposer onSubmit={(t) => void submitDraft(t)} onCancel={() => { setDraft(null); setError(null); }} busy={busy} error={error} /> : (error ? <Alert severity="error">{error}</Alert> : null)}

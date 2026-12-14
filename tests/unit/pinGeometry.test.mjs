@@ -156,8 +156,8 @@ test('effectiveWorkSha: curSha(hex64) 優先・無ければスロットの htmlS
   const at = { pageKey: 'p', variant: 'minimal', device: 'pc1280', curSha: effectiveWorkSha(undefined, H) };
   assert.equal(splitPins([mkPin()], at).current.length, 1);
 });
-test('PinWorkspace: 下書きは開始時の sha を送り、sha 変化で破棄・sha 無しは置けない文言', () => {
+test('PinWorkspace: 下書きは開始時の sha を送り、sha 変化で破棄', () => {
   const src = readFileSync(new URL('../../src/features/studioAi/pins/PinWorkspace.tsx', import.meta.url), 'utf8');
-  assert.ok(/expectHtmlSha: draft\.sha/.test(src)); assert.ok(/draft\.sha !== p\.curSha/.test(src)); assert.ok(/PIN_NO_SHA_TEXT/.test(src));
+  assert.ok(/expectHtmlSha: draft\.sha/.test(src)); assert.ok(/draft\.sha !== p\.curSha/.test(src));
   assert.ok(pinErrorText('state').length > 0);
 });

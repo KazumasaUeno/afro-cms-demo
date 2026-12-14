@@ -217,5 +217,4 @@ export const PIN_ERROR_TEXT: Record<string, string> = {
   state: '状態がすでに変わっています。読み込み直してください',
   'memo-readonly': 'メモは読むだけになりました。ピンをお使いください',
 };
-export const PIN_NO_SHA_TEXT = 'この案は作り直すとピンを置けます';
 export const pinErrorText = (reason: unknown): string => (typeof reason === 'string' && PIN_ERROR_TEXT[reason]) || 'ピンを保存できませんでした。時間をおいてもう一度お試しください';
