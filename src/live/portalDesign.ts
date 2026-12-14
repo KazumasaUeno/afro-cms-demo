@@ -2,7 +2,9 @@ import type { ApprovalStep } from '@/features/portal/portalSteps';
 import type { DesignContext } from '@/shared/ai/designRules';
 import type { DesignVersionCtx, DesignVersionMeta } from '@/shared/ai/designVersion';
 import type { DesignId } from '@/types';
-import { designApproveBlock, designConflict, designVersionToRead, DESIGN_CONFLICT_TEXT, type ClientDesignView, type DesignShown, type DesignSummary, type DesignVersion } from './design';
+import { REFINE_PORTAL_TEXT } from '@/features/portal/refinePortalText';
+export { REFINE_PORTAL_TEXT };
+import { designApproveBlock, designConflict, designVersionToRead, refineVersionToRead, DESIGN_CONFLICT_TEXT, type ClientDesignView, type DesignShown, type DesignSummary, type DesignVersion } from './design';
 import type { AiManifestView } from '@/features/design/aiVersionRead';
 import type { LiveSitemapProjectState, SitemapSummary } from './sitemap';
 
@@ -97,6 +99,40 @@ export function clientDesignShown(cv: ClientDesignView, selected: DesignId | nul
 export function designApproveCheck(shown: DesignShown, summary: DesignSummary | null, version: Pick<DesignVersion, 'offered'> | null, sitemap: SitemapSummary | null): string | null {
   if (designConflict(shown, summary, version)) return DESIGN_CONFLICT_TEXT.approve;
   return designApproveBlock(summary, sitemap);
+}
+
+/* ---------- 再承認（デザインの変更の確認。IMPL_PLAN_STUDIO_HTML_IO U11） ---------- */
+
+/**
+ * 再承認の版（refineVersionToRead が指す版）のお客様の見え方。目録が要約の refine と同じ版・同じ contentHash・customerVisible・案が 1 つのときだけ shown（requested）。
+ * 前の承認版は返さない（D-4）。採用案は目録の唯一の案
+ */
+export function clientRefineDesignView(summary: DesignSummary | null, view: AiManifestView | null): ClientAiDesignView {
+  const rev = refineVersionToRead(summary);
+  const r = summary?.refine;
+  if (rev === null || r?.status !== 'requested' || !view || view.revision !== rev || view.contentHash !== r.contentHash || !view.customerVisible || view.offered.length !== 1) return { kind: 'none' };
+  return { kind: 'shown', status: 'requested', version: view, selected: view.offered[0] };
+}
+
+/** 変わったページ（要約 refine.changedPages ∩ 目録のページ。目録の順）。要約に無いキー・目録に無いキーは出さない */
+export function refineChangedPages(summary: DesignSummary | null, view: Pick<AiManifestView, 'pages'>): { pageKey: string; label: string }[] {
+  const r = summary?.refine;
+  if (r?.status !== 'requested') return [];
+  const set = new Set(r.changedPages);
+  return view.pages.filter((p) => set.has(p.pageKey)).map((p) => ({ pageKey: p.pageKey, label: p.label }));
+}
+
+/** 再承認で「承認する」を押せるときの表示（全ページを読めて sha 一致・検査通過のときだけ。依頼中でない・アーカイブは null） */
+export function refineApproveShown(cv: ClientAiDesignView, archived: boolean, allRead: 'idle' | 'loading' | 'ok' | 'failed'): DesignShown | null {
+  if (archived || allRead !== 'ok' || cv.kind !== 'shown' || cv.status !== 'requested' || cv.version.offered.length !== 1) return null;
+  return { revision: cv.version.revision, contentHash: cv.version.contentHash, variant: cv.version.offered[0] };
+}
+
+/** 送る直前の確かめ。確認の間に依頼が変わった（取り下げ・依頼し直し・承認済み）なら文言、送ってよければ null。正は transitionDesignRefine */
+export function refineApproveCheck(shown: DesignShown, summary: DesignSummary | null): string | null {
+  const r = summary?.refine;
+  if (summary?.status !== 'approved' || r?.status !== 'requested' || r.revision !== shown.revision || r.contentHash !== shown.contentHash) return REFINE_PORTAL_TEXT.conflict;
+  return null;
 }
 
 /* ---------- 全画面プレビュー（P-4・DS-9・AC-04） ---------- */
