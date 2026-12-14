@@ -165,3 +165,5 @@ AI-SCOPE: design-studio-customer
 - qa-engineer: §4 の SO-TEST-01〜13
 - platform-engineer: §7 の取り寄せ
 - impact-analyzer: INV-SO-4（PDF）
+
+- **U-R0 追記（12-14）**: SO-INT（社内確認用の版をお客様に見せない）は子（aiHtml・aiImg）だけでなく、親の目録 `designVersions/{vid}` の get でも Rules で強制する（`dsgnVerClientOk`。`customerVisible == true` か旧テンプレ＝source・kind が無い版だけ。fail-closed）。画面は拒否を「社内で確認中」と扱う。

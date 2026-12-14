@@ -588,6 +588,12 @@ service cloud.firestore {
         return (g.get('status', '') in ['requested','approved'] && vid == 'r' + string(g.get('revision', 0)))
           || (g.get('approvedRevision', 0) >= 1 && vid == 'r' + string(g.get('approvedRevision', 0)));
       }
+      // U-R0（fail-closed）: お客様が版の目録を get できるのは、customerVisible が true の版、または旧テンプレ（source も kind も無い版）だけ。
+      // 未知の source・kind（社内確認用の AI 版・refine など）で customerVisible が無い・true でない目録は読ませない。resource.data を見る＝get の既存文書だけ（文書が無ければ拒否）
+      function dsgnVerClientOk(pid, vid) {
+        return clientOf(pid) && dsgnVerVisible(proj(pid).design, vid)
+          && (resource.data.get('customerVisible', false) == true || (!('source' in resource.data) && !('kind' in resource.data)));
+      }
       match /design/{sid} {
         // memo（スタッフが案ごとに書くメモ。saveDesignMemo だけが書く）はお客様も読める: 依頼中・承認済みの間だけ（取り下げ・やり直し中の draft は不可＝版文書と同じ公開の考え方。
         // approvedRevision は見ない＝前回承認の版のメモは出さない。design 要約が無い案件は式のエラー＝拒否）。requirements・internal はお客様の分岐を書かない（DS-1）
@@ -597,7 +603,7 @@ service cloud.firestore {
         allow create, update, delete: if false;                                       // 段 0: どれも書けない
       }
       match /designVersions/{vid} {
-        allow get: if isAdmin() || assigned(pid) || (clientOf(pid) && dsgnVerVisible(proj(pid).design, vid));
+        allow get: if isAdmin() || assigned(pid) || dsgnVerClientOk(pid, vid);
         allow list: if isAdmin() || assigned(pid);                                    // 一覧は admin・担当だけ（お客様は get だけ＝E-5）
         allow create, update, delete: if false;                                       // 段 0: 版文書も書けない（段 1 でも submitDesign の create() だけ・以後不変）
         // AI 版の HTML（DATA_STUDIO_AI_ONLY §8。1 案 1 文書・文書 ID＝sha256）。書くのは submitStudioDesign（Admin SDK）だけ。

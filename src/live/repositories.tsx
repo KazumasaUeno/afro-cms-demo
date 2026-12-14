@@ -33,7 +33,7 @@ import { TASK_LIMIT, newestTasksInOrder, type NewTaskInput } from './tasks';
 import {
   createDesignAnswersSaver, designAiDraftOf, designBackPlan, designAnswersForSave, designApproveBlock, designApproveInput, designCallableError, DesignConflictError, designConflict,
   designCopyRequestInput, designInternalDoc, designProxyNote, designReasonNote, designRequirementsDoc, designSubmitInput, designTransitionResult, designVersionDoc,
-  designVersionToRead, DESIGN_CONFLICT_TEXT, designMemoDoc, EMPTY_DESIGN_MEMO, type DesignMemoDoc,
+  designVersionDeniedView, designVersionToRead, DESIGN_CONFLICT_TEXT, designMemoDoc, EMPTY_DESIGN_MEMO, type DesignMemoDoc,
   type DesignAiDraft, type DesignCopyOptions, type DesignInternal, type DesignRequirements, type DesignSaveStatus, type DesignShown, type DesignSubmitArgs,
   type DesignSummary, type DesignVersion,
 } from './design';
@@ -911,6 +911,8 @@ export interface LiveDesignQuery {
   sitemapVersion: SitemapVersion | null;
   loading: boolean;
   error: Error | null;
+  /** U-R0: お客様の版の読み取りが拒否された（社内確認用の版）。error には混ぜない。画面は「社内で確認中」 */
+  versionDenied: boolean;
 }
 
 /**
@@ -937,12 +939,15 @@ export function useLiveDesign(projectId: string | null): LiveDesignQuery {
   const sv = useSnapshot<SitemapVersion | null>(smRev !== null ? `dssv:${projectId}:${smRev}` : null, (next, fail) =>
     onSnapshot(siteVersionRef(projectId!, smRev!), (s) => next(s.exists() ? sitemapVersionDoc(s.data({ serverTimestamps: 'estimate' })) : null), fail), null);
   const approvedVersion = v.data && summary?.approvedRevision === v.data.revision ? v.data : null;
+  // U-R0: お客様の版の拒否は error に混ぜず versionDenied にする（案件の購読 p の拒否は今までどおり error）
+  const versionDenied = designVersionDeniedView(client ? 'client' : 'staff', summary?.status, v.error);
   return useMemo(() => ({
     summary, sitemap, requirements: r.data, internal: i.data, aiDraft: a.data, version: v.data, approvedVersion, sitemapVersion: sv.data,
+    versionDenied,
     loading: p.loading || v.loading || r.loading || i.loading || a.loading || sv.loading,
-    error: p.error ?? v.error ?? r.error ?? i.error ?? a.error ?? sv.error,
+    error: p.error ?? (versionDenied ? null : v.error) ?? r.error ?? i.error ?? a.error ?? sv.error,
   }), [summary, sitemap, r.data, i.data, a.data, v.data, approvedVersion, sv.data, p.loading, v.loading, r.loading, i.loading, a.loading, sv.loading,
-    p.error, v.error, r.error, i.error, a.error, sv.error]);
+    p.error, v.error, r.error, i.error, a.error, sv.error, versionDenied]);
 }
 
 /**

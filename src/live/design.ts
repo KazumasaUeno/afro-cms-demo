@@ -7,6 +7,7 @@ import { DESIGN_VARIANTS, OFFERED_DESIGN_IDS } from '@/shared/ai/designVariants'
 import type { DesignCopy, DesignCopySource, DesignInternalBasis, DesignVersionBasis, DesignVersionCtx, DesignVersionMeta } from '@/shared/ai/designVersion';
 import { MEMO_CHECK_TEXT, MEMO_VARIANTS, type DesignMemoNotes } from '@/features/design/designMemo';
 import { toIso } from './model';
+import { isPermissionDenied } from './portalSchedule';
 import { cleanProxyNote, PROXY_NOTE_MAX, proxyNoteLength, validateProxyNote } from './proxyApproval';
 import { createSaveQueue, sitemapAiDraftOf, type SaveQueueTimer, type SitemapAiDraft, type SitemapSummary } from './sitemap';
 
@@ -185,6 +186,15 @@ export function designVersionToRead(summary: DesignSummary | null): number | nul
   if (!summary || summary.revision < 1) return null;
   if (summary.status === 'requested' || summary.status === 'approved') return summary.revision;
   return summary.approvedRevision ?? null;
+}
+
+/**
+ * U-R0: お客様が版の目録・版文書を読めない（permission-denied）とき、エラーではなく「社内で確認中」として扱うか。
+ * Rules は社内確認用の版（customerVisible が true でない AI 版）の目録をお客様に読ませない。依頼中・承認済みの要約で、お客様の版の読み取りが拒否されたときだけ true。
+ * 案件の購読の拒否・担当の読み取りの拒否・下書きの要約は対象外（今までどおりエラー）。useLiveDesign・PortalApprovalPage・LiveDesignPreviewPage が同じ関数を呼ぶ
+ */
+export function designVersionDeniedView(role: string, summaryStatus: string | null | undefined, error: unknown): boolean {
+  return role === 'client' && (summaryStatus === 'requested' || summaryStatus === 'approved') && isPermissionDenied(error);
 }
 
 export type ClientDesignView =
