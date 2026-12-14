@@ -115,7 +115,7 @@ function fcText(s: string): string {
 function fcEscapeTextareas(html: string): string {
   // 開始は検査と同じタグの読み方で探す（属性値の中の "<textarea>" を開始と読まない。CR forms-r1 Minor 2）
   const TAG = new RegExp(FC_TAG_RE.source, 'g');
-  const CLOSE = /<\/textarea(?=[\s/>])[^>]*>/gi;
+  const CLOSE = /<\/textarea(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>/gi; // 閉じタグの属性値の中の > では終わらない（Codex forms-r1 r2）
   let out = '';
   let pos = 0;
   for (;;) {

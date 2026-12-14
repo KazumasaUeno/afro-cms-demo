@@ -879,6 +879,7 @@ test('FORMS-04 textarea の終わりの形（属性つき・/・終わり無し�
     '<textarea><input type="checkbox"></TEXTAREA/>',
     '<TEXTAREA class="a"><input type="checkbox"><b>x</b>',
     '<textarea><input type="checkbox"></textarea\n>after<input type="checkbox" id="keep">',
+    '<textarea>本文</textarea x="><input type=\'checkbox\'>">',
   ]) {
     const x = neutralizeFormControls(src);
     const inputs = x.match(/<input\b[^>]*>/gi) ?? [];
