@@ -16,7 +16,7 @@ import type { SitemapEdge, SitemapNode, SitemapState, SitemapVariant } from '@/t
 import { KIND_META, type PageFlowNode } from './PageNode';
 import { defaultEdgeOptions, nodeTypes, toFlow } from './flowConfig';
 import { AddPageDialog, type NewPageInput } from './AddPageDialog';
-import { sitemapMetrics, validateLabel } from './metrics';
+import { sitemapMetrics, validateLabel, validatePath } from './metrics';
 import { createPendingSave } from './pendingSave';
 
 const toStoreNodes = (ns: PageFlowNode[]): SitemapNode[] =>
@@ -140,6 +140,8 @@ function Editor({ variant, onVariant, source }: { variant: SitemapVariant; onVar
 
   const reasons = nodes.filter((n) => n.data.reason);
   const labelErr = selected ? validateLabel(selected.data.label) : null;
+  // URL パスも編集できる（12-14 ユーザー決定。AI の作ったパスが今のサイトと違うと、スタジオ AI が今のページを読めない）。検査は追加と同じ validatePath
+  const pathErr = selected && !locked ? validatePath(selected.data.path, nodes, selected.id) : null;
 
   return (
     <>
@@ -228,6 +230,8 @@ function Editor({ variant, onVariant, source }: { variant: SitemapVariant; onVar
               </Stack>
               <TextField fullWidth size="small" label="ページ名" value={selected.data.label} error={!!labelErr} helperText={labelErr ?? ' '}
                 inputProps={{ maxLength: 30, readOnly: locked }} onChange={(e) => patchSelected({ label: e.target.value })} />
+              <TextField fullWidth size="small" label="URL パス" value={selected.data.path} error={!!pathErr} helperText={pathErr ?? '例：/recruit'}
+                inputProps={{ maxLength: 60, readOnly: locked, spellCheck: false }} onChange={(e) => patchSelected({ path: e.target.value.trim() })} sx={{ mt: 1 }} />
               {variant === 'after' ? (
                 <TextField fullWidth size="small" multiline minRows={3} label="改善理由" value={selected.data.reason ?? ''} inputProps={{ maxLength: 140, readOnly: locked }}
                   helperText={`${(selected.data.reason ?? '').length} / 140`} onChange={(e) => patchSelected({ reason: e.target.value || undefined })} sx={{ mt: 1 }} />
