@@ -924,3 +924,70 @@ for (const [label, mutate] of [
     assert.ok(!brief || (brief.siteImages ?? []).length === 0);
   });
 }
+
+// ---------- 入力の部品を飾りにする（12-14。検索欄・応募フォームの案が 'form' で全部拒否されていた） ----------
+const { neutralizeFormControls, neutralizeLinks } = freq('./lib/studioAi/page.js');
+const FORM_PAGE = '<!DOCTYPE html><html><head><title>t</title></head><body><main>'
+  + '<form class="search" action="https://evil.example/post" method="post"><label>職種</label><select name="job" class="sel"><option>保育士</option></select>'
+  + '<input type="text" name="q" class="w-full border" placeholder="キーワード" style="width:200px"><input type="hidden" name="csrf" value="x">'
+  + '<input class="noType" placeholder="種類なし"><input type=" checkbox" placeholder="空白つき"><input type="SUBMIT" value="検索する">'
+  + '<input type="checkbox" class="peer" id="t1"><textarea name="msg" placeholder="ご質問">初期 <b>太字</b> 値</textarea>'
+  + '<button type="submit" class="btn">応募する</button><button class="btn2">戻る</button><input type="image" src="https://evil.example/b.png" alt="送信"></form>'
+  + '</main></body></html>';
+test('FORMS-01 neutralizeFormControls: 入力の部品が無くなり、見た目の属性と文字は残る。checkbox は残す。検査の form は消える', () => {
+  const x = neutralizeFormControls(neutralizeLinks(FORM_PAGE));
+  assert.ok(!/<\s*(form|select|textarea)\b/i.test(x), 'form・select・textarea が無い');
+  const inputs = x.match(/<input\b[^>]*>/gi) ?? [];
+  assert.deepEqual(inputs, ['<input type="checkbox" class="peer" id="t1">'], 'checkbox だけ残る（空白つきの type は残さない）');
+  assert.ok(!/type\s*=\s*["']?submit/i.test(x), 'submit が無い');
+  assert.equal((x.match(/<button\b[^>]*type="button"/g) ?? []).length, 2, 'button は全部 type="button"');
+  assert.ok(!/\sname\s*=|\svalue\s*=|\splaceholder\s*=|\saction\s*=|\smethod\s*=|evil\.example/i.test(x), '入力・送信・外部の属性が無い');
+  assert.match(x, /<div class="search">/); assert.match(x, /<div class="sel">/);
+  assert.match(x, /<span class="w-full border" style="display:inline-block;width:200px">キーワード<\/span>/);
+  for (const s of ['種類なし', '空白つき', '検索する', '送信', '保育士']) assert.ok(x.includes(s), `文字が残る: ${s}`);
+  assert.match(x, /初期 &lt;b&gt;太字&lt;\/b&gt; 値/, 'textarea の中身は文字のまま（タグにしない）');
+  assert.ok(!x.includes('csrf'), 'hidden は消える');
+  assert.deepEqual(checkStudioAiHtml(x).filter((c) => c !== 'no-csp'), [], '検査の form・外部 URL が消える（CSP は buildAfterHtml が入れる）');
+});
+test('FORMS-02 neutralizeFormControls は検査を緩めない: 飾りにした後も script・on*・外部 src は検査で拒否される', () => {
+  const x = neutralizeFormControls('<form><input placeholder="a" onfocus="x()"><button onclick="y()" type="submit">b</button><textarea><script>alert(1)</script></textarea><img src="https://evil.example/a.png"></form>');
+  const codes = checkStudioAiHtml(x);
+  assert.ok(codes.includes('event-handler'), 'button の on* は残り拒否される');
+  assert.ok(codes.includes('external-url'), '外部 src は拒否される');
+  assert.ok(!/<script/i.test(x), 'textarea の中の script はタグにならない');
+  assert.ok(!/onfocus/.test(x), 'input の on* は飾りにするとき落ちる');
+});
+test('FORMS-04 textarea の終わりの形（属性つき・/・終わり無し・大文字）でも中身はタグにならない（Codex forms-r1 P2）', () => {
+  for (const src of [
+    '<textarea><input type="checkbox"></textarea x>',
+    '<textarea><input type="checkbox"></TEXTAREA/>',
+    '<TEXTAREA class="a"><input type="checkbox"><b>x</b>',
+    '<textarea><input type="checkbox"></textarea\n>after<input type="checkbox" id="keep">',
+    '<textarea>本文</textarea x="><input type=\'checkbox\'>">',
+  ]) {
+    const x = neutralizeFormControls(src);
+    const inputs = x.match(/<input\b[^>]*>/gi) ?? [];
+    assert.ok(inputs.every((i) => /id="keep"/.test(i)), `中身の input が要素にならない: ${src} → ${x}`);
+    assert.ok(!/<b>/.test(x), `中身の b が要素にならない: ${x}`);
+    assert.ok(!/<\s*textarea\b/i.test(x), `textarea が残らない: ${x}`);
+  }
+  assert.match(neutralizeFormControls('<textarea><input type="checkbox"></textarea\n>after<input type="checkbox" id="keep">'), /after<input type="checkbox" id="keep">/, '終わりの後は普通に読む');
+});
+test('FORMS-03 worker: Stitch の HTML に検索欄・応募フォームがあっても 3 案が ready で保存され、保存形の検査を通る', async () => {
+  await world({ html: FORM_PAGE }); await w.start(); await w.drain();
+  const r = await run();
+  assert.equal(r.state, 'ready');
+  const docs = await vdocs(); assert.equal(docs.length, 3);
+  for (const d of docs) {
+    const x = d.data().html;
+    assert.deepEqual(checkStudioAiHtml(x), [], '保存形の検査');
+    assert.ok(!/<\s*(form|select|textarea)\b/i.test(x)); assert.ok(x.includes('キーワード'));
+  }
+});
+test('FORMS-05 select は選ばれた 1 つの文字だけ・属性値の中の <textarea> は開始と読まない・button の送信属性は落ちる（CR forms-r1）', () => {
+  assert.equal(neutralizeFormControls('<select class="s"><option>A</option><option selected>B</option></select>'), '<div class="s"><span>B</span></div>');
+  assert.equal(neutralizeFormControls('<select><option value="1">先頭<b>x</b><option>次</select>'), '<div><span>先頭x</span></div>');
+  const t = neutralizeFormControls('<div title="<textarea>" class="a">本文 <b>太字</b></div>');
+  assert.equal(t, '<div title="<textarea>" class="a">本文 <b>太字</b></div>', '属性値の中は触らない');
+  assert.equal(neutralizeFormControls('<button class="b" name="n" value="v" form="f" formmethod="post" TYPE="SUBMIT">送る</button>'), '<button class="b" type="button">送る</button>');
+});

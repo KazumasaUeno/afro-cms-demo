@@ -27,7 +27,7 @@ import { STUDIO_IMAGE_LIMITS, STUDIO_IMAGE_ROLES, STUDIO_SITE_PHOTO_MIN, isStudi
 import { assignStudioImages, fetchStitchImages, fetchStudioSiteImages, gcStudioImages, saveStudioImages, stitchSlotUrls, studioImagePath, type SaveGuard, type SiteImageDeps, type SiteImageStatus, type StitchFetchDeps, type StudioImageBlob } from './images';
 import type { StudioTaskQueue } from './handlers';
 import { STUDIO_DAY_JPY_ALERT, studioBook, studioDayKey, studioRunPath, studioUsagePath } from './ledger';
-import { fetchStudioPageText, maskNamesOnly, neutralizeLinks, redactForAi, type StudioFetchOnce } from './page';
+import { fetchStudioPageText, maskNamesOnly, neutralizeFormControls, neutralizeLinks, redactForAi, type StudioFetchOnce } from './page';
 
 /** present の Stitch の案 index への対応（minimal=明るい地・premium=暗い地・creative=ポップ。present の役割の配色と方向を合わせる） */
 export const STUDIO_STITCH_INDEX: Record<StudioAiVariantId, 0 | 1 | 2> = { minimal: 0, premium: 1, creative: 2 };
@@ -439,7 +439,8 @@ async function generateVariant(p: StudioAiTaskPayload, deps: StudioWorkerDeps, r
   let built: string | null = null; let img: ImageResult | null = null;
   try { ({ html: built, img } = await buildVariantHtml(deps, p, variant, rt, bSnap.data(), sendBrief, st.screen.html, st.screen.tailwindConfig ?? null, pageKey)); } catch { built = null; img = null; }
   if (built === null) { await commit(deps, p, token, { ok: false, code: 'build-failed' }); return; }
-  const html = neutralizeLinks(built);
+  // 入力の部品を飾りにしてから検査する（検査は緩めない。12-14）
+  const html = neutralizeFormControls(neutralizeLinks(built));
   const codes = checkStudioAiHtml(html);
   if (unsafeAfterHtml(html) || codes.length) { log.warn('studio.html.rejected', { event: 'studio.html', pid, runId, variant, codes }); await commit(deps, p, token, { ok: false, code: 'unsafe-html' }); return; }
   if (Buffer.byteLength(html, 'utf8') > STUDIO_AI_HTML_MAX_BYTES) { await commit(deps, p, token, { ok: false, code: 'too-large' }); return; }
