@@ -840,3 +840,47 @@ test('P2-3 AC-35: 1 ページ目の brief に brandColor が無くても型の�
   assert.notEqual(moodOf({ ...boldB, persona: alt }), moodOf(bold));
   void other;
 });
+
+// ---------- 入力の部品を飾りにする（12-14。検索欄・応募フォームの案が 'form' で全部拒否されていた） ----------
+const { neutralizeFormControls, neutralizeLinks } = freq('./lib/studioAi/page.js');
+const FORM_PAGE = '<!DOCTYPE html><html><head><title>t</title></head><body><main>'
+  + '<form class="search" action="https://evil.example/post" method="post"><label>職種</label><select name="job" class="sel"><option>保育士</option></select>'
+  + '<input type="text" name="q" class="w-full border" placeholder="キーワード" style="width:200px"><input type="hidden" name="csrf" value="x">'
+  + '<input class="noType" placeholder="種類なし"><input type=" checkbox" placeholder="空白つき"><input type="SUBMIT" value="検索する">'
+  + '<input type="checkbox" class="peer" id="t1"><textarea name="msg" placeholder="ご質問">初期 <b>太字</b> 値</textarea>'
+  + '<button type="submit" class="btn">応募する</button><button class="btn2">戻る</button><input type="image" src="https://evil.example/b.png" alt="送信"></form>'
+  + '</main></body></html>';
+test('FORMS-01 neutralizeFormControls: 入力の部品が無くなり、見た目の属性と文字は残る。checkbox は残す。検査の form は消える', () => {
+  const x = neutralizeFormControls(neutralizeLinks(FORM_PAGE));
+  assert.ok(!/<\s*(form|select|textarea)\b/i.test(x), 'form・select・textarea が無い');
+  const inputs = x.match(/<input\b[^>]*>/gi) ?? [];
+  assert.deepEqual(inputs, ['<input type="checkbox" class="peer" id="t1">'], 'checkbox だけ残る（空白つきの type は残さない）');
+  assert.ok(!/type\s*=\s*["']?submit/i.test(x), 'submit が無い');
+  assert.equal((x.match(/<button\b[^>]*type="button"/g) ?? []).length, 2, 'button は全部 type="button"');
+  assert.ok(!/\sname\s*=|\svalue\s*=|\splaceholder\s*=|\saction\s*=|\smethod\s*=|evil\.example/i.test(x), '入力・送信・外部の属性が無い');
+  assert.match(x, /<div class="search">/); assert.match(x, /<div class="sel">/);
+  assert.match(x, /<span class="w-full border" style="display:inline-block;width:200px">キーワード<\/span>/);
+  for (const s of ['種類なし', '空白つき', '検索する', '送信', '保育士']) assert.ok(x.includes(s), `文字が残る: ${s}`);
+  assert.match(x, /初期 &lt;b&gt;太字&lt;\/b&gt; 値/, 'textarea の中身は文字のまま（タグにしない）');
+  assert.ok(!x.includes('csrf'), 'hidden は消える');
+  assert.deepEqual(checkStudioAiHtml(x).filter((c) => c !== 'no-csp'), [], '検査の form・外部 URL が消える（CSP は buildAfterHtml が入れる）');
+});
+test('FORMS-02 neutralizeFormControls は検査を緩めない: 飾りにした後も script・on*・外部 src は検査で拒否される', () => {
+  const x = neutralizeFormControls('<form><input placeholder="a" onfocus="x()"><button onclick="y()" type="submit">b</button><textarea><script>alert(1)</script></textarea><img src="https://evil.example/a.png"></form>');
+  const codes = checkStudioAiHtml(x);
+  assert.ok(codes.includes('event-handler'), 'button の on* は残り拒否される');
+  assert.ok(codes.includes('external-url'), '外部 src は拒否される');
+  assert.ok(!/<script/i.test(x), 'textarea の中の script はタグにならない');
+  assert.ok(!/onfocus/.test(x), 'input の on* は飾りにするとき落ちる');
+});
+test('FORMS-03 worker: Stitch の HTML に検索欄・応募フォームがあっても 3 案が ready で保存され、保存形の検査を通る', async () => {
+  await world({ html: FORM_PAGE }); await w.start(); await w.drain();
+  const r = await run();
+  assert.equal(r.state, 'ready');
+  const docs = await vdocs(); assert.equal(docs.length, 3);
+  for (const d of docs) {
+    const x = d.data().html;
+    assert.deepEqual(checkStudioAiHtml(x), [], '保存形の検査');
+    assert.ok(!/<\s*(form|select|textarea)\b/i.test(x)); assert.ok(x.includes('キーワード'));
+  }
+});

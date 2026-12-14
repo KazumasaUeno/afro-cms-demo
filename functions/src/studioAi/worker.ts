@@ -25,7 +25,7 @@ import { LIVE, closeRun as closeRunTx, extendLockInTx, isLive, metaRef, num, obj
 import { studioAiEnabled, type StudioAiFlags } from './flags';
 import type { StudioTaskQueue } from './handlers';
 import { STUDIO_DAY_JPY_ALERT, studioBook, studioDayKey, studioRunPath, studioUsagePath } from './ledger';
-import { fetchStudioPageText, maskNamesOnly, neutralizeLinks, redactForAi, type StudioFetchOnce } from './page';
+import { fetchStudioPageText, maskNamesOnly, neutralizeFormControls, neutralizeLinks, redactForAi, type StudioFetchOnce } from './page';
 
 /** present の Stitch の案 index への対応（minimal=明るい地・premium=暗い地・creative=ポップ。present の役割の配色と方向を合わせる） */
 export const STUDIO_STITCH_INDEX: Record<StudioAiVariantId, 0 | 1 | 2> = { minimal: 0, premium: 1, creative: 2 };
@@ -321,7 +321,8 @@ async function generateVariant(p: StudioAiTaskPayload, deps: StudioWorkerDeps, r
   let built: string | null = null;
   try { built = (await buildAfterHtml(st.screen.html, st.screen.tailwindConfig ?? null, null, presentAfterBuildOptions(STUDIO_STITCH_INDEX[variant], sendBrief, true, rt.compileAfterCss, null))).html; } catch { built = null; }
   if (built === null) { await commit(deps, p, token, { ok: false, code: 'build-failed' }); return; }
-  const html = neutralizeLinks(built);
+  // 入力の部品を飾りにしてから検査する（検査は緩めない。12-14）
+  const html = neutralizeFormControls(neutralizeLinks(built));
   const codes = checkStudioAiHtml(html);
   if (unsafeAfterHtml(html) || codes.length) { log.warn('studio.html.rejected', { event: 'studio.html', pid, runId, variant, codes }); await commit(deps, p, token, { ok: false, code: 'unsafe-html' }); return; }
   if (Buffer.byteLength(html, 'utf8') > STUDIO_AI_HTML_MAX_BYTES) { await commit(deps, p, token, { ok: false, code: 'too-large' }); return; }
