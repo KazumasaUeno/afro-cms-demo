@@ -732,4 +732,12 @@ describe('U-R0 designVersions/{vid} お客様の get は customerVisible が tru
     await seedAi('requested');
     await assertFails(getDocs(collection(dbAs(env, 'client1'), `${P}/designVersions`)));
   });
+
+  test('依頼中・承認済みで summary が指す版の doc が存在しない get は、お客様には permission-denied（not-found にならない）', async () => {
+    for (const state of ['requested', 'approved']) {
+      await seedAi(state);
+      await raw((db) => deleteDoc(doc(db, VER(1))));
+      await assertFails(canGet('client1', VER(1)), `${state} 版 doc 無し`);
+    }
+  });
 });
