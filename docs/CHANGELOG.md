@@ -1391,3 +1391,10 @@
 - 原因 2: 読み込み中の空の値が毎回新しい参照になり、検査→再描画が終わらなかった。空の値を定数にし、検査の鍵を検査の入力そのものにした
 - 検証: test:unit 1373/1373・test:functions 1127/1127（deploy の中）。security PASS w/ cond（LOW 修正済み）・Codex studio-fix-r1 3 回で未解決 0
 - 本番反映（12-13）: functions → hosting:app（枝 fix/studio-ai-freeze）
+
+## スタジオの AI 案で検索欄・応募フォームのあるページが必ず「安全の確認を通らなかった」になる不具合を修正 — 2026-12-14
+
+- 原因: 安全の確認（SO-SEC-06）は入力欄・送信ボタンを含む案を拒否する。Stitch は検索欄・応募フォームのページで入力欄を作るため、アイグランの求人一覧（クリエイティブ案 2 回）・応募フォームの案が作れず、承認の依頼ができなかった
+- 対応: 保存の前に `neutralizeFormControls` で入力の部品を飾りに置き換える（form・select・textarea は div、入力欄は文字の span、button は type="button"、hidden は削除、textarea の中身は文字に）。**安全の確認は緩めない**（置き換えの後に検査。残った部品は従来どおり拒否）。THREAT SO-SEC-06a
+- 検証: test:functions 1132/1132（deploy の中）・FORMS-01〜05 追加。security PASS w/ cond（文書の追記で充足）・code-reviewer Approve・Codex forms-r1 3 回目 PASS
+- 本番反映（12-14 11:05）: functions のみ（枝 fix/studio-neutralize-forms 235792f）。戻し: 前の版の functions を出すと元の拒否に戻る（保存済みの案はそのまま）
