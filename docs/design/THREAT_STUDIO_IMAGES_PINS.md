@@ -64,7 +64,7 @@
 | SO2-T-17 | 認可の抜け: お客様が internal で作る／作業中の案に作る／他人のピンを編集・削除／協力会社が書く／他案件の pid | HIGH | **SO2-SEC-17** すべての操作を callable の**トランザクション内**で判定: 役割（accounts）・担当（協力会社は書き込み不可）・archived・**mode（サーバーの設定値。クライアントの申告を使わない）**・context が version なら版の `customerVisible==true` と status `requested`（作成・編集・削除）/ approved は社内の解決のみ・お客様は context=work を常に拒否・編集削除は作成者 uid 一致（admin・社内は REQ §7.2 のとおり）。他案件・存在しない id は区別せず `permission-denied` |
 | SO2-T-18 | 承認との競合（承認の直後にお客様のピンが入る・承認後に編集） | MEDIUM | **SO2-SEC-18** 版の status をピンの書き込みと同じ TX で読む（approve と同じ文書を読むので Firestore の TX で直列化） |
 | SO2-T-19 | 入力の偽装: htmlSha・作成者・状態・日時を送る／座標・端末に範囲外の値 | MEDIUM | **SO2-SEC-19** strictInput（未知のキーで `invalid-argument`）。htmlSha・uid・role・時刻はサーバーが決める。device は 3 値の enum、x は有限数 0〜1、y は整数 0〜固定の高さ（REQ §7.4 [TARGET] の最大 14,000）、variant 3 値、pageKey は既存の形の検査 |
-| SO2-T-20 | 保存型 XSS: 本文が他の利用者の画面（スタジオ・ポータル・一覧・ツールチップ）で HTML として解釈される | HIGH | **SO2-SEC-20** 本文はプレーンテキスト。表示は React のテキストノードだけ（`dangerouslySetInnerHTML`・`innerHTML`・Markdown 描画を使わない。Grep で固定）。サーバーで NFC 正規化・制御文字（改行以外）と双方向上書き文字（U+202A–202E, U+2066–2069）を除去・1〜1,000 字。`title` 属性や `aria-label` へも文字列としてだけ渡す。将来メール通知を足すときは別の脅威分析 |
+| SO2-T-20 | 保存型 XSS: 本文が他の利用者の画面（スタジオ・ポータル・一覧・ツールチップ）で HTML として解釈される | HIGH | **SO2-SEC-20** 本文はプレーンテキスト。表示は React のテキストノードだけ（`dangerouslySetInnerHTML`・`innerHTML`・Markdown 描画を使わない。Grep で固定）。サーバーで NFC 正規化・制御文字（改行以外）と双方向上書き文字（U+202A–202E, U+2066–2069）を含む本文は**拒否**（除去ではなく `invalid-argument`。実装が正）・trim 後 1〜**500 字**。`title` 属性や `aria-label` へも文字列としてだけ渡す。将来メール通知を足すときは別の脅威分析 |
 | SO2-T-21 | ピンの層・クリック座標を経由した iframe への干渉 | MEDIUM | **SO2-SEC-21** ピンの層は iframe の外の DOM（REQ §7.4）。sandbox・CSP を変えない・iframe の中へ書き込まない（AC-P-11）。描画方式 (b)（別オリジンの shell と postMessage）を選ぶ場合は**採用前に別の脅威分析**（origin・`event.source` の照合・数値の範囲検査・T-09 の見直し）。(a)/(c) なら postMessage 不要 |
 | SO2-T-22 | 大量作成（スパム・費用・一覧の DoS） | MEDIUM | **SO2-SEC-22** レート制限（既存の `functions/src/studioAi/index.ts` 等の rateLimit の型を流用。値は INV-2、無ければ 1 人 1 分 30 件）・鍵ごと 200 件・**案件ごとの総数上限**（[TARGET] 5,000）・Revs は 1 ピン 50 件まで。超過は `resource-exhausted` と理由 |
 | SO2-T-23 | ピンの閲覧の漏れ: お客様が作業中のピン・他版のピン・社内専用の Revs を読む | HIGH | **SO2-SEC-23** ピン文書に `context`・`rev` を必ず持たせ、お客様の read は `context` が version かつ版の 4 条件（F-6 と同じ）を Rules で判定（お客様のクエリは rev で絞る＝Rules はフィルタではない）。**Revs（前の本文・削除記録）は admin・社内の担当だけ**。client write はすべて false |
@@ -120,6 +120,13 @@
 - R-1: 協力会社の担当開発者は今のサイトの人物写真を含む作業中の画像を読める（SO2-T-13。REQ §6 の決定）
 - R-2: 許可リストのホスト上の画像は、Stitch が選んだものであっても内容は保証されない（不適切な画像の可能性）。人が見てから版にする運用で受ける（SO2-T-04）
 - R-3: 版の画像・ピンは版と同じく無期限に残る（SO2-T-14・T-24。法務の結論待ち）
+- R-4: ピンの `authorKey` ＝ `sha256("{pid}:{uid}")`（塩なし）は、版のピンをお客様が読めるので、お客様にも見える（SO2-T-17・23 のレビュー指摘 LOW。**受容**）。理由: uid そのものはお客様へ出ない（逆算は uid の候補を知らないと不可能）、同じ作成者かどうか（自分のピンか）を Rules・画面が判定するのに要る。**見直す条件**: uid が別の経路で外へ漏れる場合（候補が分かれば照合できるため。塩の導入か HMAC への変更を検討）
+
+### 6.1 実装との差（実装が正。レビュー指摘 INFO）
+
+- ピンの本文: 実装は **500 字まで**・不正な文字は**拒否**（`PIN_LIMITS.textChars`。サーバー・shared とも）。当初案の「1,000 字・除去」より厳しい側で実装している（実装を正とし、SO2-SEC-20 の行を更新済み）
+- `edit` は `expectHtmlSha` を受けない（サーバーの strictInput が拒否。shared の `parsePinInput` も同じ＝拒否に揃えた）
+- ピンの作成・編集・解決・削除はすべて、purge の lock（`activeRunId='purging'`）を TX で読んで `failed-precondition: purging` で拒否する（purge が消している最中の作り直しを防ぐ）
 
 ## 7. リポジトリに無い設定（未確認。取り寄せ先）
 

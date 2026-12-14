@@ -411,3 +411,44 @@ test('stats は ctx と端末で鍵が分かれる・ページごと。open / op
   assert.equal((await stats('a-shop')).open, 1);
   assert.equal((await meta()).total, 6);
 });
+
+// ---- 製品レビュー修正（purge の lock・curSha の無い旧ページ・削除中のページ） ----
+test('purge の lock（activeRunId=purging）の間は全 op が failed-precondition purging。何も書かない（作成・編集・解決・削除）', async () => {
+  const out = await create('devA');
+  await db.doc('projects/p1/studioAi/lock').set({ activeRunId: 'purging', activePageKey: null, lockUntil: T + 60_000, owner: 'o1' });
+  const before = { pins: await ids(WORK), meta: await meta(), stats: await stats(), ev: (await events()).length };
+  const purging = rejects('failed-precondition', { reason: 'purging' });
+  await assert.rejects(create('devA'), purging, 'create');
+  await assert.rejects(act('devA', 'edit', out.pinId, { text: '直す' }), purging, 'edit');
+  await assert.rejects(act('devA', 'resolve', out.pinId), purging, 'resolve');
+  await assert.rejects(act('devA', 'reopen', out.pinId), purging, 'reopen');
+  await assert.rejects(act('devA', 'delete', out.pinId), purging, 'delete');
+  assert.deepEqual({ pins: await ids(WORK), meta: await meta(), stats: await stats(), ev: (await events()).length }, before, '何も書かれていない');
+  // 版のピンも同じ（lock は案件単位）
+  await seedVersion();
+  await assert.rejects(vcreate('cli'), purging, 'version create');
+  assert.deepEqual(await ids(VER), []);
+  // 通常の lock（別の run が持つ）は止めない
+  await db.doc('projects/p1/studioAi/lock').set({ activeRunId: 'run-x', activePageKey: 'a-home', lockUntil: T + 60_000 });
+  await create('devA');
+});
+
+test('curSha の無い旧ページ（12-13 より前）: 今の枠（variants.{v}.cur）の文書の htmlSha256 を使う。違う sha は html-changed。枠の文書が無ければ html-changed', async () => {
+  const premSha = sha256hex(studioHtml('a-home-premium'));
+  await db.doc('projects/p1/studioAiPages/a-home').update({ 'variants.premium.curSha': null });
+  const ok = await create('devA', { variant: 'premium', expectHtmlSha: premSha });
+  assert.equal((await get(`${WORK}/${ok.pinId}`)).htmlSha, premSha, '保存値は枠の文書の htmlSha256');
+  await assert.rejects(create('devA', { variant: 'premium', expectHtmlSha: SHA }), rejects('failed-precondition', { reason: 'html-changed' }));
+  await db.doc('projects/p1/studioAiPages/a-home/studioAiVariants/premium-a').delete();
+  await assert.rejects(create('devA', { variant: 'premium', expectHtmlSha: premSha }), rejects('failed-precondition', { reason: 'html-changed' }));
+  // curSha があればそれが優先（枠の文書は読まなくてよい）
+  await db.doc('projects/p1/studioAiPages/a-home').update({ 'variants.premium.curSha': 'd'.repeat(64) });
+  const ok2 = await create('devA', { variant: 'premium', expectHtmlSha: 'd'.repeat(64) });
+  assert.equal((await get(`${WORK}/${ok2.pinId}`)).htmlSha, 'd'.repeat(64));
+});
+
+test('ページ削除の最中（deleting 印）は work のピンを作らせない', async () => {
+  await db.doc('projects/p1/studioAiPages/a-home').update({ deleting: true, deletingUntil: T + 60_000 });
+  await assert.rejects(create('devA'), rejects('failed-precondition', { reason: 'deleting' }));
+  assert.deepEqual(await ids(WORK), []);
+});

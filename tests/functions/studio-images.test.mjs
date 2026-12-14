@@ -50,7 +50,7 @@ async function bigClaimPng(w, h) {
 }
 
 // ---------- ①再エンコード（SO2-TEST-06・07・08・AC-I-10・17） ----------
-test('TEST-07: GPS 入り JPEG は 300KB 未満でも再エンコードされ、EXIF（GPS）が消える', async () => {
+test('SO2-TEST-07: GPS 入り JPEG は 300KB 未満でも再エンコードされ、EXIF（GPS）が消える', async () => {
   const src = await sharp(await jpg(640, 480)).withExif({ IFD0: { Copyright: 'CANARY-EXIF-COPYRIGHT' }, IFD3: { GPSLatitudeRef: 'N', GPSLatitude: '35/1 41/1 22/1', GPSLongitudeRef: 'E', GPSLongitude: '139/1 41/1 30/1' } }).jpeg().toBuffer();
   assert.ok(src.length < 300 * 1024);
   assert.ok((await meta(src)).exif, '前提: 元は EXIF を持つ');
@@ -62,7 +62,7 @@ test('TEST-07: GPS 入り JPEG は 300KB 未満でも再エンコードされ、
   assert.notEqual(r.sha, sha(src), '元のバイトのまま通さない');
   assert.equal(r.sha, sha(r.data)); assert.equal(r.bytes, r.data.length);
 });
-test('TEST-07: SVG・GIF・script 入り SVG・HTML は不採用。ポリグロット（PNG の後ろに script）は再エンコードで script が消える', async () => {
+test('SO2-TEST-07: SVG・GIF・script 入り SVG・HTML は不採用。ポリグロット（PNG の後ろに script）は再エンコードで script が消える', async () => {
   assert.equal(await img.reencodeStudioImage(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><script>alert(1)</script></svg>')), null);
   assert.equal(await img.reencodeStudioImage(Buffer.from('GIF89a\x01\x00\x01\x00\x00\x00\x00;', 'latin1')), null);
   assert.equal(await img.reencodeStudioImage(Buffer.from('<!doctype html><script>alert(1)</script>')), null);
@@ -70,18 +70,18 @@ test('TEST-07: SVG・GIF・script 入り SVG・HTML は不採用。ポリグロ�
   const r = await img.reencodeStudioImage(poly);
   if (r) assert.ok(!r.data.includes(Buffer.from('<script')), 'ポリグロットの後ろは出力に残らない');
 });
-test('TEST-08: image/png を名乗る HTML・.png の HTML は不採用（先頭のバイトで決める）', async () => {
+test('SO2-TEST-08: image/png を名乗る HTML・.png の HTML は不採用（先頭のバイトで決める）', async () => {
   assert.equal(await img.reencodeStudioImage(Buffer.from('<html><body>x</body></html>')), null);
   assert.equal(await img.reencodeStudioImage(Buffer.from('\x89PNG\r\n\x1a\n<html>', 'latin1')), null);
   assert.equal(await img.reencodeStudioImage(new Uint8Array(0)), null);
 });
-test('TEST-06: 300KB 未満で 30000×30000 を名乗る PNG は拒否。5MB 超は読まない', async () => {
+test('SO2-TEST-06: 300KB 未満で 30000×30000 を名乗る PNG は拒否。5MB 超は読まない', async () => {
   const big = await bigClaimPng(30000, 30000);
   assert.ok(big.length < 300 * 1024);
   assert.equal(await img.reencodeStudioImage(big), null);
   assert.equal(await img.reencodeStudioImage(Buffer.alloc(STUDIO_IMAGE_LIMITS.fetchBytes + 1, 0xff)), null);
 });
-test('TEST-06・AC-I-10: 大きい画像は ≤1200 幅・≤800 万画素・≤300KB に縮み、w/h は実寸。縦長でも 800 万画素以下', async () => {
+test('SO2-TEST-06・AC-I-10: 大きい画像は ≤1200 幅・≤800 万画素・≤300KB に縮み、w/h は実寸。縦長でも 800 万画素以下', async () => {
   const r = await img.reencodeStudioImage(await png(3000, 2000));
   assert.ok(r); assert.ok(r.w <= 1200 && r.w * r.h <= 8_000_000 && r.bytes <= 300 * 1024);
   const m = await meta(r.data); assert.equal(m.width, r.w); assert.equal(m.height, r.h);
@@ -96,7 +96,7 @@ test('TEST-06・AC-I-10: 大きい画像は ≤1200 幅・≤800 万画素・≤
 const siteDeps = (extra = {}) => ({ resolve: fixed(PUB), route: route(), ...extra });
 const logs = () => makeLog();
 
-test('AC-I-02・TEST-07: site の SVG ロゴは使わない（rasterizeSvg は常に拒否）。写真は再エンコードされ role を持つ', async () => {
+test('AC-I-02・SO2-TEST-07: site の SVG ロゴは使わない（rasterizeSvg は常に拒否）。写真は再エンコードされ role を持つ', async () => {
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="30"><rect width="80" height="30" fill="#06c"/></svg>';
   const photo = await sharp(await jpg(900, 600)).withExif({ IFD0: { Copyright: 'SITE-EXIF' } }).jpeg().toBuffer();
   routes.set('site1.example/', html('<html><body><header><a href="/"><img class="logo" src="/logo.svg" alt="ロゴ" width="80" height="30"></a></header><img src="/p1.jpg" alt="a" width="900" height="600"></body></html>'));
@@ -143,7 +143,7 @@ test('finalHost が違えば画像を使わない・origin をまたぐ path は
   assert.equal((await img.fetchStudioSiteImages({ siteUrl: 'https://a.example', path: '//evil.example/x' }, siteDeps({ snapshot }), l.logger)).status, 'none');
   assert.equal((await img.fetchStudioSiteImages({ siteUrl: 'not a url', path: '/' }, siteDeps({ snapshot }), l.logger)).status, 'none');
 });
-test('TEST-09・AC-I-17: 30 枚・合計 10MB の入力でも 20 枚・4MB 以下に収まる', async () => {
+test('SO2-TEST-09・AC-I-17: 30 枚・合計 10MB の入力でも 20 枚・4MB 以下に収まる', async () => {
   const one = (await img.reencodeStudioImage(await noisePng(500, 500)));
   assert.ok(one && one.bytes > 100 * 1024, `前提: 1 枚が大きい (${one?.bytes})`);
   const url = `data:image/${one.mime === 'image/webp' ? 'webp' : 'jpeg'};base64,${one.data.toString('base64')}`;
@@ -165,13 +165,13 @@ test('許可リスト: 定数は空（Stitch の画像は取らない）。stitc
   const m = await img.fetchStitchImages(['https://img.stitch.example/g/hero.png'], { resolve: fixed(PUB), route: route() }, { maxCount: 6, maxBytes: 1e6 }, logs().logger);
   assert.equal(m.size, 0); assert.equal(hits.size, before0);
 });
-test('TEST-04: 許可ホストの完全一致＋パス接頭辞だけ。evil サブドメイン・別パス・応答に無い URL は対象外', () => {
+test('SO2-TEST-04: 許可ホストの完全一致＋パス接頭辞だけ。evil サブドメイン・別パス・応答に無い URL は対象外', () => {
   assert.deepEqual(img.stitchImageUrls(RAW, ALLOW), [
     'https://img.stitch.example/g/logo.png', 'https://img.stitch.example/g/hero.png', 'https://img.stitch.example/g/card.png', 'https://img.stitch.example/g/bg.png',
   ]);
   assert.deepEqual(img.stitchImageUrls('<img src="https://img.stitch.example.evil.example/g/a.png"><img src="http://img.stitch.example/g/a.png"><img src="https://img.stitch.example/g/../x.png">', ALLOW), []);
 });
-test('TEST-02・05: 取得は鍵・Authorization・Cookie を付けず、302 は不採用（追わない）', async () => {
+test('SO2-TEST-02・05: 取得は鍵・Authorization・Cookie を付けず、302 は不採用（追わない）', async () => {
   const good = await png(400, 300);
   routes.set('img.stitch.example/g/ok.png', bin(good, 'image/png'));
   routes.set('img.stitch.example/g/ok.png?sig=SECRETSIG', bin(good, 'image/png'));
@@ -184,7 +184,7 @@ test('TEST-02・05: 取得は鍵・Authorization・Cookie を付けず、302 は
   for (const { headers } of seenHeaders) for (const k of ['authorization', 'cookie', 'x-goog-api-key', 'x-api-key', 'proxy-authorization']) assert.equal(headers[k], undefined, k);
   const v = [...m2.values()][0]; assert.equal(v.source, 'stitch'); assert.equal(v.role, 'photo');
 });
-test('TEST-01・03: 私設 IP・メタデータ IP に解決される名前は取らない（毎回解決を検査）', async () => {
+test('SO2-TEST-01・03: 私設 IP・メタデータ IP に解決される名前は取らない（毎回解決を検査）', async () => {
   routes.set('img.stitch.example/g/priv.png', bin(await png(100, 100), 'image/png'));
   const before1 = hit('img.stitch.example/g/priv.png');
   for (const ip of ['10.0.0.5', '169.254.169.254', '127.0.0.1', '192.168.1.1']) {
@@ -197,7 +197,7 @@ test('TEST-01・03: 私設 IP・メタデータ IP に解決される名前は�
   assert.equal(m.size, 1, '公開の 1 回目だけ'); assert.equal(hit('img.stitch.example/g/priv.png'), before1 + 1);
   assert.equal(hit('169.254.169.254/'), 0);
 });
-test('TEST-09: 遅い応答は打ち切り・件数と合計バイトの予算を守る・壊れた/SVG/HTML は捨てる', async () => {
+test('SO2-TEST-09: 遅い応答は打ち切り・件数と合計バイトの予算を守る・壊れた/SVG/HTML は捨てる', async () => {
   for (let i = 0; i < 4; i += 1) routes.set(`img.stitch.example/g/n${i}.png`, bin(await png(300 + i, 200), 'image/png'));
   routes.set('img.stitch.example/g/svg.png', bin('<svg xmlns="http://www.w3.org/2000/svg"/>', 'image/png'));
   routes.set('img.stitch.example/g/slow.png', () => { /* 応答しない */ });
@@ -267,6 +267,21 @@ test('保存: sha を ID に create だけ。2 回目は already-exists とし�
   assert.equal(bad.failed, 1, '中身と ID が違うものは書かない');
   assert.equal((await db.doc(path('e'.repeat(64))).get()).exists, false);
 });
+test('保存の関門（guard）: 書く前に false → 1 枚も書かない。書いた後に false → 作った分を消す（rejected・warn）。既存の sha は消さない', async () => {
+  const r1 = await img.reencodeStudioImage(await png(210, 130)); const r2 = await img.reencodeStudioImage(await png(220, 140));
+  const b1 = { ...r1, role: 'photo', source: 'site' }; const b2 = { ...r2, role: 'photo', source: 'site' };
+  const l = logs();
+  const before = await img.saveStudioImages(db, PID, PK, [b1], { now: () => T, log: l.logger, guard: async () => false });
+  assert.deepEqual(before, { created: 0, existed: 0, failed: 1, rejected: true });
+  assert.equal((await db.doc(path(r1.sha)).get()).exists, false, '書く前に拒否');
+  let calls = 0;
+  const after = await img.saveStudioImages(db, PID, PK, [b1, b2], { now: () => T, log: l.logger, guard: async () => (++calls) === 1 });
+  assert.equal(after.rejected, true); assert.equal(after.created, 0);
+  for (const x of [r1.sha, r2.sha]) assert.equal((await db.doc(path(x)).get()).exists, false, '書いた後の拒否で作った分を消す');
+  assert.ok(l.logs.some((x) => x[1] === 'studio.images.save-rejected' && x[2].when === 'after'), 'warn に出る');
+  const ok = await img.saveStudioImages(db, PID, PK, [b1], { now: () => T, log: l.logger, guard: async () => true });
+  assert.equal(ok.created, 1);
+});
 test('GC: 参照が無く猶予（30 分）を過ぎたものだけ消す。参照ありと新しいものは残す', async () => {
   const mk = async (c, createdAt) => { const r = await img.reencodeStudioImage(await png(50 + c, 50)); await db.doc(path(r.sha)).set({ schemaVersion: 1, data: r.data, mime: r.mime, w: r.w, h: r.h, bytes: r.bytes, role: 'photo', source: 'site', createdAt }); return r.sha; };
   const now = T + 10 * 3_600_000;
@@ -279,7 +294,7 @@ test('GC: 参照が無く猶予（30 分）を過ぎたものだけ消す。参�
 });
 
 // ---------- SO2-TEST-26 ログに URL のパス・クエリ・本文・画像のバイトが無い ----------
-test('TEST-26: 取得失敗・成功のどちらでも、ログに URL のパス・クエリ・ページ本文・画像のバイトが出ない', async () => {
+test('SO2-TEST-26: 取得失敗・成功のどちらでも、ログに URL のパス・クエリ・ページ本文・画像のバイトが出ない', async () => {
   const l = logs();
   routes.set('img.stitch.example/g/leak-path-CANARYPATH.png', bin(await png(120, 90), 'image/png'));
   await img.fetchStitchImages([

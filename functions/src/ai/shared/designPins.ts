@@ -59,7 +59,7 @@ export type PinParse = { ok: true; value: PinCallInput } | { ok: false; field: s
 
 const KEYS: Record<PinOp, { required: readonly string[]; optional: readonly string[] }> = {
   create: { required: ['projectId', 'op', 'ctx', 'pageKey', 'variant', 'device', 'x', 'y', 'text', 'requestId'], optional: ['expectHtmlSha'] },
-  edit: { required: ['projectId', 'op', 'ctx', 'pinId', 'baseSeq', 'text'], optional: ['expectHtmlSha'] },
+  edit: { required: ['projectId', 'op', 'ctx', 'pinId', 'baseSeq', 'text'], optional: [] },
   resolve: { required: ['projectId', 'op', 'ctx', 'pinId', 'baseSeq'], optional: [] },
   reopen: { required: ['projectId', 'op', 'ctx', 'pinId', 'baseSeq'], optional: [] },
   delete: { required: ['projectId', 'op', 'ctx', 'pinId', 'baseSeq'], optional: [] },

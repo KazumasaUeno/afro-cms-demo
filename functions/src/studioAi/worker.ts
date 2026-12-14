@@ -21,7 +21,7 @@ import { buildAfterHtml, unsafeAfterHtml, type CompileCss } from '../present/aft
 import { chargeOpenInTx, closeClaudeReservation, createFirestoreLedger } from '../present/cost';
 import type { ClaudeAdapter, StitchGenerator } from '../present/ports';
 import { presentAfterBuildOptions, type PresentPricing } from '../present/task';
-import { LIVE, closeRun as closeRunTx, extendLockInTx, isLive, metaRef, num, obj, pageRef, type Doc } from './common';
+import { LIVE, PURGE_LOCK_ID, closeRun as closeRunTx, extendLockInTx, isLive, metaRef, num, obj, pageRef, type Doc } from './common';
 import { studioAiEnabled, studioImagesEnabled, type StudioAiFlags, type StudioImagesMode } from './flags';
 import { STUDIO_IMAGE_LIMITS, STUDIO_IMAGE_ROLES, STUDIO_SITE_PHOTO_MIN, isStudioImageSha, type StudioImageRef } from '../ai/shared/studioAiImages';
 import { assignStudioImages, fetchStitchImages, fetchStudioSiteImages, gcStudioImages, saveStudioImages, stitchSlotUrls, studioImagePath, type SiteImageDeps, type SiteImageStatus, type StitchFetchDeps, type StudioImageBlob } from './images';
@@ -251,6 +251,16 @@ const isBriefSiteImage = (x: unknown): x is BriefSiteImage => {
   return isInt0(o.id) && isStudioImageSha(o.sha) && (STUDIO_IMAGE_ROLES as readonly unknown[]).includes(o.role) && isInt0(o.w) && isInt0(o.h) && isInt0(o.bytes);
 };
 const siteImagesOf = (brief: unknown): BriefSiteImage[] => (Array.isArray(obj(brief).siteImages) ? (obj(brief).siteImages as unknown[]).filter(isBriefSiteImage).slice(0, STUDIO_IMAGE_LIMITS.perRun) : []);
+/** 画像を書いてよいか（commit と同じ照合: run が brief/variants・ページが削除中でない・runSeq と lastRunId が一致・purge の lock が無い）。false なら遅れた worker */
+function imageWriteGuard(deps: StudioWorkerDeps, pid: string, runId: string, pageKey: string): () => Promise<boolean> {
+  return async () => {
+    const [rs, ps, lk] = await Promise.all([deps.db.doc(studioRunPath(pid, runId)).get(), pageRef(deps.db, pid, pageKey).get(), metaRef(deps.db, pid, 'lock').get()]);
+    const run = rs.data(); const page = ps.data();
+    if (!run || !['brief', 'variants'].includes(String(run.state)) || String(run.pageKey) !== pageKey) return false;
+    if (!page || page.deleting === true || num(page.runSeq) !== num(run.gen) || page.lastRunId !== runId) return false;
+    return lk.data()?.activeRunId !== PURGE_LOCK_ID;
+  };
+}
 const noSiteImages = (status: SiteImageStatus): Doc => ({ siteImages: [], siteImageStatus: status, siteLogo: null });
 
 /** brief 段: 今のサイトの写真を取って保存し、brief に足す項目を返す。例外・保存失敗は「画像なし」（run は続ける） */
@@ -259,7 +269,7 @@ async function briefSiteImages(deps: StudioWorkerDeps, pid: string, runId: strin
   try {
     const r = await fetchStudioSiteImages(input, deps.images!.site, deps.log, { pid, runId });
     if (r.images.length === 0) return noSiteImages(r.status);
-    const sv = await saveStudioImages(deps.db, pid, pageKey, r.images, { now: deps.now, log: deps.log }, { pid, runId });
+    const sv = await saveStudioImages(deps.db, pid, pageKey, r.images, { now: deps.now, log: deps.log, guard: imageWriteGuard(deps, pid, runId, pageKey) }, { pid, runId });
     if (sv.failed > 0) return noSiteImages('failed');
     return { siteImages: r.images.map((i) => ({ id: i.id, sha: i.sha, role: i.role, w: i.w, h: i.h, bytes: i.bytes })), siteImageStatus: r.status, siteLogo: r.logo };
   } catch (e) {
@@ -312,7 +322,7 @@ async function buildVariantHtml(deps: StudioWorkerDeps, p: StudioAiTaskPayload, 
         const siteBytes = site.reduce((n, s) => n + s.bytes, 0);
         blobs = await fetchStitchImages(urls, sd, { maxCount: Math.max(0, STUDIO_IMAGE_LIMITS.perRun - new Set(site.map((s) => s.sha)).size), maxBytes: Math.max(0, Math.floor((STUDIO_IMAGE_LIMITS.totalBytes - siteBytes) / 3)) }, deps.log, { pid, runId, variant });
         if (blobs.size > 0) {
-          const sv = await saveStudioImages(deps.db, pid, pageKey, [...blobs.values()], { now: deps.now, log: deps.log }, { pid, runId, variant });
+          const sv = await saveStudioImages(deps.db, pid, pageKey, [...blobs.values()], { now: deps.now, log: deps.log, guard: imageWriteGuard(deps, pid, runId, pageKey) }, { pid, runId, variant });
           if (sv.failed > 0) { blobs = new Map(); notes.push('save-failed'); }
         }
         if (blobs.size < urls.length && !notes.includes('save-failed')) notes.push('stitch-partial');
@@ -551,6 +561,7 @@ export async function expireStudioRun(db: Firestore, pid: string, runId: string,
     const finished = states.every((s) => TERMINAL.has(s)); const readyN = states.filter((s) => s === 'ready').length;
     const state = !finished ? 'variants' : readyN === states.length ? 'ready' : readyN > 0 ? 'partial' : 'failed';
     tx.update(rRef, { v: vNow, ...(finished ? { state, errorCode: readyN > 0 ? null : 'lease-expired' } : {}) });
+    // 注: 作業中の画像の GC は commit の経路（gcRunImages）だけ。lease 切れでの終了はここで GC しない（残った分は次の run の commit の GC が消す）
     if (finished) { release(); if (mine) tx.update(ps.ref, { status: state === 'failed' ? (run.prevPageStatus ?? 'failed') : state }); }
     return out;
   });

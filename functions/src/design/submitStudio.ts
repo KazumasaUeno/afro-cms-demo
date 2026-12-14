@@ -320,7 +320,7 @@ export async function handleSubmitStudioDesign(req: { auth?: AuthLike | null; da
         });
         deps.log.info('design.submitAi', {
           ...base, status: 'submitted', projectId, uid: caller.uid, revision: out.revision, pages: view.targets.length, htmlDocs: view.targets.length * VARIANTS.length,
-          bytes: bytesTotal, images: imgs.hashes.length, contactsReplaced: replaced, ack: input.ackCheckNotes && notes.pagesWithNotes.length > 0, durationMs: deps.now() - started,
+          bytes: bytesTotal, images: imgs.hashes.length, imagesCreated: imgs.created, imagesReused: imgs.reused, contactsReplaced: replaced, ack: input.ackCheckNotes && notes.pagesWithNotes.length > 0, durationMs: deps.now() - started,
         });
         return out;
       } catch (e) {
@@ -422,10 +422,10 @@ async function verifiedImage(d: Obj | undefined, sha: string): Promise<Obj | nul
  * already-exists は同じ中身の再利用。imgHashes は目録へ（画像なし＝[]）
  */
 async function copyImages(db: Firestore, pid: string, rev: number, targets: readonly TargetPage[], copied: Map<string, Record<string, Copied>>, nowMs: number):
-  Promise<{ hashes: string[]; created: number; missing: string[] }> {
+  Promise<{ hashes: string[]; created: number; reused: number; missing: string[] }> {
   const src = imageSources(targets, copied);
   const entries = [...src.entries()];
-  const res = { hashes: [] as string[], created: 0, missing: [] as string[] };
+  const res = { hashes: [] as string[], created: 0, reused: 0, missing: [] as string[] };
   let next = 0;
   const run = async () => {
     for (;;) {
@@ -440,7 +440,7 @@ async function copyImages(db: Firestore, pid: string, rev: number, targets: read
           schemaVersion: STUDIO_IMAGE_SCHEMA_VERSION, data: d.data, mime: d.mime, w: d.w, h: d.h, bytes: d.bytes, role: d.role, source: d.source, createdAt: nowMs,
         });
         res.created += 1;
-      } catch (err) { if (!isAlreadyExists(err)) throw err; }
+      } catch (err) { if (!isAlreadyExists(err)) throw err; res.reused += 1; } // 同じ sha は同じ中身（再利用）。件数を design.submitAi に出す
       res.hashes.push(sha);
     }
   };

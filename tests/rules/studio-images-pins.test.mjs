@@ -48,7 +48,7 @@ const WORK_COL = [`${P}/studioAiPages/a-home/studioAiImages`, `${P}/designPins`,
 const isRevs = (p) => /\/revs(\/|$)/.test(p); // revs（編集前の本文）は admin・社内の担当だけ。協力会社の担当は読めない
 const NOBODY = [`${P}/designPinMeta/project`, `${P}/designPinRate/admin1`];
 
-describe('作業中の画像・ピン（SO2-TEST-12・23）', () => {
+describe('作業中の画像・ピン（SO2-TEST-12・13・23）', () => {
   test('admin・担当（協力会社を含む）は get・list できる', async () => {
     await seedAll('requested');
     for (const uid of STAFF) {
@@ -76,7 +76,7 @@ describe('作業中の画像・ピン（SO2-TEST-12・23）', () => {
   });
 });
 
-describe('版の画像 aiImg（AC-I-14・SO2-TEST-12）', () => {
+describe('版の画像 aiImg（AC-I-14・SO2-TEST-11・12）', () => {
   const IM = (n, h) => `${P}/designVersions/r${n}/aiImg/${h}`;
   test('お客様: 今の版（依頼中・承認済み）の目録 imgHashes に載った sha は読める。載っていない sha（孤児）・存在しない sha は不可', async () => {
     for (const state of ['requested', 'approved']) {

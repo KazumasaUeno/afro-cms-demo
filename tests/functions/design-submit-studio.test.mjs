@@ -335,7 +335,7 @@ test('U4 画像なし（関門 off 相当・参照 0 件）: aiImg を作らず 
   assert.equal(v.contentHash, out.contentHash);
 });
 
-test('U4 AC-I-08: 参照画像が 1 枚欠けると images-missing。版・承認記録・要約は書かない。写した分は孤児として数える', async () => {
+test('SO2-TEST-11 U4 AC-I-08: 参照画像が 1 枚欠けると images-missing。版・承認記録・要約は書かない。写した分は孤児として数える', async () => {
   const s1 = await putImage('a-home', await mkPng(40, 30, 10));
   const ghost = 'e'.repeat(64);
   await seedStudio({ html: { 'a-home:minimal': imgHtml('h', s1, ghost) } });

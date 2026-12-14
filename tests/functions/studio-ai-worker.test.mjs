@@ -850,14 +850,14 @@ async function imgDeps(o = {}) {
   const calls = { snap: 0, resolve: 0 };
   const photos = Array.from({ length: o.photos ?? 3 }, (_, i) => ({ id: i, role: 'photo', w: 600 + i, h: 400, bytes: 10 }));
   const imgs = await Promise.all(photos.map(async (p, i) => `<img data-pid="${p.id}" src="${await dataPng(p.w, p.h, { r: 10 * i, g: 90, b: 160 })}" alt="">`));
-  const snapshot = async () => { calls.snap += 1; if (o.fail) return { ok: false, code: 'url-unreachable', elapsedMs: 1 }; return { ok: true, snapshot: { finalHost: 'test.example', beforeHtml: `<body>${imgs.join('')}</body>`, beforeImages: photos } }; };
+  const snapshot = async () => { calls.snap += 1; if (o.onSnap) await o.onSnap(); if (o.fail) return { ok: false, code: 'url-unreachable', elapsedMs: 1 }; return { ok: true, snapshot: { finalHost: 'test.example', beforeHtml: `<body>${imgs.join('')}</body>`, beforeImages: photos } }; };
   return { calls, build: () => ({ mode: () => o.mode ?? 'on', site: { resolve: async () => [{ address: '93.184.216.34', family: 4 }], snapshot }, stitch: { resolve: async () => { calls.resolve += 1; return [{ address: '93.184.216.34', family: 4 }]; } } }) };
 }
 const imgDocs = async () => (await db.collection(`${PAGE}/studioAiImages`).get()).docs;
 const variantDocs = async () => Object.fromEntries((await vdocs()).map((d) => [d.id, d.data()]));
 const strip = (h) => h.replace(/data-pimg="[^"]*"/g, 'data-pimg=""');
 
-test('画像 AC-I-01・05・11・16: 3 枚の site 写真 → 3 案すべて site だけ・Stitch の取得 0 回・HTML は hex64 か空・外へ送る入力と台帳の額は画像 off と同じ', async () => {
+test('SO2-TEST-16 画像 AC-I-01・05・11・16: 3 枚の site 写真 → 3 案すべて site だけ・Stitch の取得 0 回・HTML は hex64 か空・外へ送る入力と台帳の額は画像 off と同じ', async () => {
   const off = await imgDeps({ mode: 'off' });
   await world({ html: HTML_IMG, images: off.build }); await w.start(); await w.drain();
   const offStitch = JSON.stringify(w.stitch); const offClaude = JSON.stringify(w.claude); const offSpent = (await run()).spentJpy;
@@ -908,3 +908,19 @@ test('画像 GC: run が終わったとき参照の無い古い作業中の画�
   assert.equal((await imgDocs()).length, 3, '参照中の画像は残る');
   assert.ok(logsOf('studio.images.gc').length >= 1);
 });
+
+// 遅れて来た worker（取得の最中にページ削除・purge が走った）は、消えた／消している最中のページの下へ画像を作らない
+for (const [label, mutate] of [
+  ['ページ削除の印（deleting）', () => db.doc(PAGE).update({ deleting: true, deletingUntil: Date.now() + 60_000 })],
+  ['purge の lock', () => db.doc('projects/p1/studioAi/lock').set({ activeRunId: 'purging', activePageKey: null, lockUntil: Date.now() + 60_000, owner: 'o' })],
+  ['ページ文書の削除', () => db.doc(PAGE).delete()],
+]) {
+  test(`画像 保存の関門（P1-2）: 取得の最中に ${label} → 作業中の画像は 0 件・brief に目録を入れない`, async () => {
+    const a = await imgDeps({ mode: 'on', onSnap: mutate });
+    await world({ html: HTML_IMG, images: a.build }); await w.start(); await w.drain();
+    assert.ok(a.calls.snap >= 1);
+    assert.equal((await imgDocs()).length, 0, '1 枚も残らない');
+    const brief = await get(`${PAGE}/studioAiParts/brief`);
+    assert.ok(!brief || (brief.siteImages ?? []).length === 0);
+  });
+}

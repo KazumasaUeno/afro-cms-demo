@@ -90,7 +90,7 @@
 
 STUDIO-AI-PURGE: 案件ごと消す場合の最初の段として、管理者が、スタジオ AI 区画の「この案件の AI デザイン案をすべて削除」ボタン（案件の ID を入力して確認。現在、案件そのものを削除する画面・関数は無いため、これが唯一の入口）から purgeStudioAiProject（デザインスタジオ AI の印・案の型・ページ・案の HTML・本文・run・予約を一括削除。月の使用額は残る。Stitch 側のデータは消えない）を実行してから下へ進む
 
-STUDIO-IMAGES-PINS-RETENTION: スタジオ AI の画像とピンの保持（DATA_STUDIO_IMAGES_PINS §7）。作業中の画像（studioAiImages）＝ページ削除・purgeStudioAiProject まで。版の画像（designVersions/r{rev}/aiImg）・版の文書・aiHtml＝無期限（版と同じ。purge では消さない）。ピン（designPins・各版の designPins と revs・designPinEvents・designPinStats・designPinMeta・designPinRate）＝purgeStudioAiProject まで（本文は削除時に revs ごと消し、event には本文を残さない）。既存のメモ（design/memo）は移行せず消さない。LEGAL REVIEW REQUIRED: 版の画像・版のピンの保持期間と退会時の扱い（結論なし）
+STUDIO-IMAGES-PINS-RETENTION: スタジオ AI の画像とピンの保持（DATA_STUDIO_IMAGES_PINS §7）。作業中の画像（studioAiImages）＝ページ削除・purgeStudioAiProject まで。版の画像（designVersions/r{rev}/aiImg）・版の文書・aiHtml＝無期限（版と同じ。purge では消さない）。ピン（designPins・各版の designPins と revs・designPinEvents・designPinStats・designPinMeta・designPinRate）＝purgeStudioAiProject まで（本文は削除時に revs ごと消し、event には本文を残さない）。作業中のピン（＋revs）とそのページの designPinStats は **ページ削除（deleteStudioAiPage）でも消す**（データ最小化。版のピンは版の持ち物なので残す。designPinMeta.total は削除した件数だけ減らす）。purge の最中は designPin が書けない（lock を TX で読んで拒否）。既存のメモ（design/memo）は移行せず消さない。LEGAL REVIEW REQUIRED: 版の画像・版のピンの保持期間と退会時の扱い（結論なし）
 7. **削除の記録を残す**（いつ・誰の・何を・誰が消したか。氏名は書かず uid と依頼番号で）。置き場所は未決
 8. **バックアップ（D8）**: すでに書き出したファイルからは消さない（ファイルの書き換えは証拠力を損なう）。古い世代が期間で消えるのを待つ（案）。**LEGAL REVIEW REQUIRED**: この扱いで足りるか
 

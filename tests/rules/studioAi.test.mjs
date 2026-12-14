@@ -167,6 +167,7 @@ describe('C-04c design/{sid} の中に新しい文書を入れない', () => {
   test('studioAi のコレクション名の一覧は Rules の match と一致（新しいコレクションの追加漏れ＝既定拒否に気づく）', () => {
     const rules = readFileSync(new URL('../../firestore.rules', import.meta.url), 'utf8');
     const names = [...rules.matchAll(/match \/(studio[A-Za-z]*)\//g)].map((m) => m[1]).sort();
-    assert.deepEqual([...new Set(names)], ['studioAi', 'studioAiParts', 'studioAiPages', 'studioAiReservations', 'studioAiRuns', 'studioAiTargetLog', 'studioAiVariants', 'studioUsage'].sort());
+    // studioAiImages は studioAiPages の下位コレクション（purge・ページ削除の再帰削除で消える）。STUDIO_AI_COLLECTIONS_EXPECTED は意図して増やさない
+    assert.deepEqual([...new Set(names)], ['studioAi', 'studioAiImages', 'studioAiParts', 'studioAiPages', 'studioAiReservations', 'studioAiRuns', 'studioAiTargetLog', 'studioAiVariants', 'studioUsage'].sort());
   });
 });

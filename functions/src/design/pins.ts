@@ -14,7 +14,7 @@ import { HttpsError } from 'firebase-functions/https';
 import { resolveCaller, type AuthLike } from '../ai/authz';
 import { errorCodeOf } from '../ai/log';
 import { isStudioAiPageKey } from '../ai/shared/studioAiPage';
-import { pageRef } from '../studioAi/common';
+import { PURGE_LOCK_ID, metaRef as studioMetaRef, pageRef } from '../studioAi/common';
 import {
   accountRef, assertActiveAccount, conflict, failureFields, invalid, isObj, projectIdOf, projectRef, seqOf, strictInput, summaryStatus, tokenEmail, versionRef,
   type DesignDeps, type DesignProject, type Obj,
@@ -147,11 +147,13 @@ async function runPin(tx: Tx, db: Firestore, deps: DesignPinDeps, input: Input, 
   // 読み（TX の先頭に集める）。stats の pageKey は create なら入力、それ以外はピンの文書から決まるので、ピンを先に読む
   const metaRef = db.doc(`projects/${pid}/designPinMeta/project`);
   const rateRef = db.doc(`projects/${pid}/designPinRate/${caller.uid}`);
-  const [pSnap, accSnap, pinSnap, verSnap, metaSnap, rateSnap] = await Promise.all([
+  const [pSnap, accSnap, pinSnap, verSnap, metaSnap, rateSnap, lockSnap] = await Promise.all([
     tx.get(projectRef(db, pid)), tx.get(accountRef(db, caller.uid)), tx.get(pinRef),
-    isWork ? Promise.resolve(null) : tx.get(versionRef(db, pid, rev)), tx.get(metaRef), tx.get(rateRef),
+    isWork ? Promise.resolve(null) : tx.get(versionRef(db, pid, rev)), tx.get(metaRef), tx.get(rateRef), tx.get(studioMetaRef(db, pid, 'lock')),
   ]);
   const role = roleInProject(caller, email, pid, pSnap, accSnap);
+  // purge の最中はピンを書かせない（purge がピンのコレクションを消している間に作る・直すのを防ぐ。TX で読むので purge の lock 取得と直列化される）
+  if (lockSnap.data()?.activeRunId === PURGE_LOCK_ID) throw failedPre('purging');
   const p = pSnap.data() as DesignProject;
   const pin = pinSnap.exists ? (pinSnap.data() as Obj) : null;
   if (op !== 'create' && (!pin || pin.ctx !== ctx)) throw denied(); // 他案件・存在しない・置き場違い（区別しない）
@@ -184,8 +186,14 @@ async function runPin(tx: Tx, db: Firestore, deps: DesignPinDeps, input: Input, 
     if (isWork) {
       const ps = await tx.get(pageRef(db, pid, cc.pageKey));
       const v = isObj(ps.data()?.variants) ? ((ps.data()?.variants as Obj)[cc.variant]) : null;
-      const cur = isObj(v) ? v.curSha : null;
+      let cur: unknown = isObj(v) ? v.curSha : null;
       if (!ps.exists) throw invalid({ field: 'pageKey', code: 'unknown' });
+      if (ps.data()?.deleting === true) throw failedPre('deleting'); // ページ削除の最中は作らせない（削除がピンを消すので）
+      // 12-13 より前のページは curSha を持たない: 今の枠（variants.{v}.cur）の文書の htmlSha256 を使う（1 回余分に読む）
+      if (!(typeof cur === 'string' && HEX64_RE.test(cur)) && isObj(v) && (v.cur === 'a' || v.cur === 'b')) {
+        const slot = await tx.get(db.doc(`${pageRef(db, pid, cc.pageKey).path}/studioAiVariants/${cc.variant}-${v.cur}`));
+        cur = slot.exists ? slot.data()?.htmlSha256 : null;
+      }
       if (typeof cur !== 'string' || !HEX64_RE.test(cur) || cur !== cc.expectHtmlSha) throw failedPre('html-changed');
       htmlSha = cur;
     } else {

@@ -308,11 +308,20 @@ export function assignStudioImages(i: AssignInput): AssignResult {
 
 export const studioImagePath = (pid: string, pageKey: string, sha: string) => `projects/${pid}/studioAiPages/${pageKey}/${STUDIO_IMAGES_COLLECTION}/${sha}`;
 
-export interface SaveResult { created: number; existed: number; failed: number }
+export interface SaveResult { created: number; existed: number; failed: number; rejected?: boolean }
 /** 作成だけ（同じ sha は already-exists＝再利用。件数を info に出す）。並行 4。失敗は件数だけ（呼び出し側が save-failed の注記にする） */
-export async function saveStudioImages(db: Firestore, pid: string, pageKey: string, images: readonly StudioImageBlob[], deps: { now: () => number; log: AiLogger }, ctx: Record<string, unknown> = {}): Promise<SaveResult> {
+export async function saveStudioImages(db: Firestore, pid: string, pageKey: string, images: readonly StudioImageBlob[], deps: { now: () => number; log: AiLogger; guard?: () => Promise<boolean> }, ctx: Record<string, unknown> = {}): Promise<SaveResult> {
   const uniq = [...new Map(images.map((x) => [x.sha, x])).values()];
   const res: SaveResult = { created: 0, existed: 0, failed: 0 };
+  const createdIds: string[] = [];
+  /** 書く前: run が今も有効・ページが削除中でない・purge の lock が無いことを確かめる（遅れて来た worker が消えたページの下へ作り直さない）。落ちたら 1 枚も書かない */
+  const reject = async (when: 'before' | 'after'): Promise<SaveResult> => {
+    const gone = createdIds.length;
+    for (const id of createdIds) await db.doc(studioImagePath(pid, pageKey, id)).delete().catch((e) => deps.log.warn('studio.images.reject-cleanup-failed', { event: 'studio.images', ...ctx, errorCode: errorCodeOf(e) }));
+    deps.log.warn('studio.images.save-rejected', { event: 'studio.images', ...ctx, when, cleaned: gone });
+    return { created: 0, existed: 0, failed: uniq.length, rejected: true };
+  };
+  if (deps.guard && !(await deps.guard())) return reject('before');
   let next = 0;
   const run = async () => {
     for (;;) {
@@ -321,13 +330,15 @@ export async function saveStudioImages(db: Firestore, pid: string, pageKey: stri
       const doc = { schemaVersion: STUDIO_IMAGE_SCHEMA_VERSION, data: x.data, mime: x.mime, w: x.w, h: x.h, bytes: x.bytes, role: x.role, source: x.source, createdAt: deps.now() };
       // 中身と ID の一致・上限をここでも確かめる（呼び出し側の誤りを書かない）
       if (!isStudioImageDoc(doc) || x.data.length !== x.bytes || createHash('sha256').update(x.data).digest('hex') !== x.sha) { res.failed += 1; continue; }
-      try { await db.doc(studioImagePath(pid, pageKey, x.sha)).create(doc); res.created += 1; } catch (e) {
+      try { await db.doc(studioImagePath(pid, pageKey, x.sha)).create(doc); res.created += 1; createdIds.push(x.sha); } catch (e) {
         if ((e as { code?: unknown }).code === 6 || (e as { code?: unknown }).code === 'already-exists') res.existed += 1;
         else { res.failed += 1; deps.log.warn('studio.images.save-failed', { event: 'studio.images', ...ctx, errorCode: errorCodeOf(e) }); }
       }
     }
   };
   await Promise.all(Array.from({ length: Math.min(4, uniq.length) }, run));
+  // 書いた後にもう一度（確認と書き込みの間に削除・purge が走った場合。作った分は消す＝GC が走らない経路の取りこぼしを残さない）
+  if (deps.guard && createdIds.length > 0 && !(await deps.guard())) return reject('after');
   deps.log.info('studio.images.saved', { event: 'studio.images', ...ctx, ...res });
   return res;
 }
