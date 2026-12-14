@@ -189,7 +189,7 @@ function ConfirmProxyChecks({ count, onClose, onConfirm }: { count: number; onCl
       <DialogTitle>お客様側を代理でチェックしますか</DialogTitle>
       <DialogContent>
         <Typography variant="body2" color="text.secondary">
-          お客様側が未チェックの {count} 件を、アフロの管理者が代理でチェックします。「代理で確認（アフロ）」として記録され、お客様本人の確認とは区別されます。
+          お客様側が未チェックの {count} 件を、アフロの管理者が代理でチェックします。「氏名（アフロ代理）」と表示され、お客様本人の確認とは区別されます。
         </Typography>
       </DialogContent>
       <DialogActions>
