@@ -19,6 +19,7 @@ import { errorCodeOf } from '../ai/log';
 import { designAMissing } from '../ai/shared/designRules';
 import { OFFERED_DESIGN_IDS } from '../ai/shared/designVariants';
 import { studioNodeHash, studioTargetOn, isStudioAiPageKey } from '../ai/shared/studioAiPage';
+import { STUDIO_IMAGE_LIMITS, STUDIO_IMAGE_SCHEMA_VERSION, isStudioImageDoc, sniffStudioImageMime, studioImageRefs } from '../ai/shared/studioAiImages';
 import { validateStudioSavedVariant } from '../ai/shared/studioAiSaved';
 import {
   buildStudioDesignManifest, replaceContactsInHtml, studioDesignContentHashOf, studioDesignVariantMetas, studioDesignWorkHash,
@@ -26,6 +27,8 @@ import {
 } from '../ai/shared/studioDesignVersion';
 import type { AnswerValue } from '../ai/shared/types';
 import { contentHashOf as sitemapContentHashOf } from '../sitemap/version';
+import { SHRINK_LIMIT_INPUT_PIXELS } from '../present/shrink';
+import { loadSharp, serialSharp } from '../present/svg';
 import { neutralizeLinks } from '../studioAi/page';
 import { studioAiCustomerEnabled, studioAiEnabled } from '../studioAi/flags';
 import {
@@ -201,7 +204,10 @@ async function pageWhy(snap: DocumentSnapshot, after: { nodes: never[]; edges: n
 /** TX の中で、事前読みと今が違った（生成・印・同時の依頼）。1 回だけやり直す */
 class StateMoved extends Error {}
 
-interface Copied { sha: string; bytes: number; srcSha: string }
+interface Copied { sha: string; bytes: number; srcSha: string; refs: string[] }
+const IMG_CONCURRENCY = 4;
+const workImageRef = (db: Firestore, pid: string, pageKey: string, sha: string) => db.doc(`projects/${pid}/studioAiPages/${pageKey}/studioAiImages/${sha}`);
+const versionImageRef = (db: Firestore, pid: string, rev: number, sha: string) => db.doc(`projects/${pid}/designVersions/r${rev}/aiImg/${sha}`);
 
 export async function handleSubmitStudioDesign(req: { auth?: AuthLike | null; data: unknown }, deps: SubmitStudioDeps): Promise<SubmitStudioDesignOutput> {
   const started = deps.now();
@@ -253,9 +259,16 @@ export async function handleSubmitStudioDesign(req: { auth?: AuthLike | null; da
             }
             if (r.created) created += 1; else reused += 1;
             replaced += r.replaced; bytesTotal += r.bytes;
-            row[v] = { sha: r.sha, bytes: r.bytes, srcSha: r.srcSha };
+            row[v] = { sha: r.sha, bytes: r.bytes, srcSha: r.srcSha, refs: r.refs };
           }
           copied.set(t.pageKey, row);
+        }
+        // ②b 画像（DATA §3.4・IMPL U4）: 写した HTML の参照（data-pimg / data-pbg の sha）を、作業中の画像から版の aiImg/{sha} へ。画像が無い版は何もしない（参照 0 件）
+        const imgs = await copyImages(db, projectId, revision, view.targets, copied, deps.now());
+        created += imgs.created;
+        if (imgs.missing.length > 0) {
+          deps.log.error('design.invariant', { ...base, projectId, why: 'images-missing', count: imgs.missing.length });
+          throw reasonError('images-missing', { count: imgs.missing.length });
         }
         if (reused > 0) deps.log.warn('design.submitAi.htmlReuse', { ...base, status: 'reuse', projectId, revision, reused });
 
@@ -287,7 +300,7 @@ export async function handleSubmitStudioDesign(req: { auth?: AuthLike | null; da
           const manifest = buildStudioDesignManifest({
             revision: v.revision, pages,
             basis: { sitemapRevision: v.smRevision, sitemapContentHash: v.smContentHash, reqRevision: v.reqRevision, answersSeq: v.editSeq, styleVersion: v.styleVersion ?? 0 },
-            workHash: v.workHash, contentHash, submittedAt: ts, submittedBy: v.actor.uid, customerVisible,
+            workHash: v.workHash, contentHash, submittedAt: ts, submittedBy: v.actor.uid, customerVisible, imgHashes: imgs.hashes,
           });
           tx.create(versionRef(db, projectId, v.revision), manifest as unknown as Record<string, unknown>);
           tx.create(approvalRef(db, projectId, designApprovalId(v.revision, 'submit')), {
@@ -307,7 +320,7 @@ export async function handleSubmitStudioDesign(req: { auth?: AuthLike | null; da
         });
         deps.log.info('design.submitAi', {
           ...base, status: 'submitted', projectId, uid: caller.uid, revision: out.revision, pages: view.targets.length, htmlDocs: view.targets.length * VARIANTS.length,
-          bytes: bytesTotal, contactsReplaced: replaced, ack: input.ackCheckNotes && notes.pagesWithNotes.length > 0, durationMs: deps.now() - started,
+          bytes: bytesTotal, images: imgs.hashes.length, contactsReplaced: replaced, ack: input.ackCheckNotes && notes.pagesWithNotes.length > 0, durationMs: deps.now() - started,
         });
         return out;
       } catch (e) {
@@ -361,7 +374,7 @@ async function readSlotMeta(db: Firestore, pid: string, view: View): Promise<{ n
  * 通らなければ why を返す（呼び出し側が版を作らない）。already-exists は同じ中身の再利用（created=false）
  */
 async function copyOne(db: Firestore, pid: string, rev: number, pageKey: string, v: string, slot: string):
-  Promise<{ why: false; sha: string; srcSha: string; bytes: number; created: boolean; replaced: number } | { why: true; codes: string[]; sha: ''; srcSha: ''; bytes: 0; created: false; replaced: 0 }> {
+  Promise<{ why: false; sha: string; srcSha: string; bytes: number; created: boolean; replaced: number; refs: string[] } | { why: true; codes: string[]; sha: ''; srcSha: ''; bytes: 0; created: false; replaced: 0 }> {
   const snap = await slotRef(db, pid, pageKey, v, slot).get();
   const d = obj(snap.data());
   const bad = (codes: string[]) => ({ why: true as const, codes, sha: '' as const, srcSha: '' as const, bytes: 0 as const, created: false as const, replaced: 0 as const });
@@ -380,5 +393,58 @@ async function copyOne(db: Firestore, pid: string, rev: number, pageKey: string,
     if (!isAlreadyExists(e)) throw e;
     created = false; // 文書 ID＝sha（内容アドレス）。同じ中身として再利用（呼び出し側が warn で数える）
   }
-  return { why: false, sha, srcSha: String(d.htmlSha256), bytes, created, replaced };
+  return { why: false, sha, srcSha: String(d.htmlSha256), bytes, created, replaced, refs: studioImageRefs(html) };
+}
+
+/** 写した HTML が参照する画像の sha の和集合（重複なし）。ページごとに作業中の置き場が違うので、sha → 最初に参照したページ */
+function imageSources(targets: readonly TargetPage[], copied: Map<string, Record<string, Copied>>): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const t of targets) for (const v of VARIANTS) for (const sha of (copied.get(t.pageKey) as Record<string, Copied>)[v].refs) if (!out.has(sha)) out.set(sha, t.pageKey);
+  return out;
+}
+
+/** 作業中の画像を読み、sha・型・画素を再検査する（保存物を信用しない）。通れば版へ書く文書、通らなければ null */
+async function verifiedImage(d: Obj | undefined, sha: string): Promise<Obj | null> {
+  if (!d || !isStudioImageDoc(d)) return null;
+  const raw = (d as Obj).data;
+  if (!(raw instanceof Uint8Array) || raw.length !== d.bytes || raw.length === 0 || raw.length > STUDIO_IMAGE_LIMITS.eachBytes) return null;
+  if (createHash('sha256').update(raw).digest('hex') !== sha) return null;
+  if (sniffStudioImageMime(raw) !== d.mime) return null;
+  try {
+    const meta = await serialSharp(() => (loadSharp() as unknown as (i: Uint8Array, o: object) => { metadata(): Promise<{ width?: number; height?: number }> })(raw, { limitInputPixels: SHRINK_LIMIT_INPUT_PIXELS.other, failOn: 'error' }).metadata());
+    if (meta.width !== d.w || meta.height !== d.h || (meta.width ?? 0) * (meta.height ?? 0) > STUDIO_IMAGE_LIMITS.maxPixels) return null;
+  } catch { return null; }
+  return d;
+}
+
+/**
+ * 参照された画像を版の aiImg/{sha} へ create（並行 4・同じ sha は 1 回）。欠け・検査不合格は missing（呼び出し側が images-missing）。
+ * already-exists は同じ中身の再利用。imgHashes は目録へ（画像なし＝[]）
+ */
+async function copyImages(db: Firestore, pid: string, rev: number, targets: readonly TargetPage[], copied: Map<string, Record<string, Copied>>, nowMs: number):
+  Promise<{ hashes: string[]; created: number; missing: string[] }> {
+  const src = imageSources(targets, copied);
+  const entries = [...src.entries()];
+  const res = { hashes: [] as string[], created: 0, missing: [] as string[] };
+  let next = 0;
+  const run = async () => {
+    for (;;) {
+      const e = entries[next++];
+      if (!e) return;
+      const [sha, pageKey] = e;
+      const snap = await workImageRef(db, pid, pageKey, sha).get();
+      const d = await verifiedImage(snap.exists ? obj(snap.data()) : undefined, sha);
+      if (!d) { res.missing.push(sha); continue; }
+      try {
+        await versionImageRef(db, pid, rev, sha).create({
+          schemaVersion: STUDIO_IMAGE_SCHEMA_VERSION, data: d.data, mime: d.mime, w: d.w, h: d.h, bytes: d.bytes, role: d.role, source: d.source, createdAt: nowMs,
+        });
+        res.created += 1;
+      } catch (err) { if (!isAlreadyExists(err)) throw err; }
+      res.hashes.push(sha);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(IMG_CONCURRENCY, entries.length) }, run));
+  res.hashes.sort();
+  return res;
 }

@@ -31,6 +31,8 @@ service cloud.firestore {
     function proj(pid)         { return get(projPath(pid)).data; }
     function assigned(pid)     { return isDev() && request.auth.uid in proj(pid).memberUids; }
     // projects/{pid} の中では自分自身を get しない（get の回数を節約）
+    // 社内（internal）の担当開発者だけ。協力会社・affiliation 無しは false（ピンの revs＝編集前の本文は社内だけ。DATA §6.3・§6.5）
+    function assignedInternal(pid) { return internalDev() && request.auth.uid in proj(pid).memberUids; }
     function assignedHere()    { return isDev() && request.auth.uid in resource.data.memberUids; }
     function clientOf(pid)     { return isClient() && acct().projectId == pid; }
     function canRead(pid)      { return isAdmin() || assigned(pid) || clientOf(pid); }
@@ -625,19 +627,19 @@ service cloud.firestore {
                          && get(/databases/$(db)/documents/projects/$(pid)/designVersions/$(vid)).data.get('customerVisible', false) == true);
           allow create, update, delete: if false;
           match /revs/{seq} {
-            allow get, list: if isAdmin() || assigned(pid);
+            allow get, list: if isAdmin() || assignedInternal(pid);
             allow write: if false;
           }
         }
       }
 
       // 作業中の案のピン・付随文書（IMPL_PLAN_STUDIO_IMAGES_PINS U5・DATA §6.3。書くのは callable designPin だけ＝クライアントは全員拒否）。
-      // designPins・revs・designPinEvents・designPinStats は admin・担当（協力会社を含む＝見るだけ）。お客様は作業中のピンを読めない。meta・rate は誰も読めない
+      // designPins・designPinEvents・designPinStats は admin・担当（協力会社を含む＝見るだけ）。revs（編集前の本文）は admin・社内の担当だけ（協力会社は不可）。お客様は作業中のピンを読めない。meta・rate は誰も読めない
       match /designPins/{pinId} {
         allow get, list: if isAdmin() || assigned(pid);
         allow write: if false;
         match /revs/{seq} {
-          allow get, list: if isAdmin() || assigned(pid);
+          allow get, list: if isAdmin() || assignedInternal(pid);
           allow write: if false;
         }
       }
