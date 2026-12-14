@@ -469,12 +469,18 @@ test('status: mode・customerVisible の見込み・revisionsLeft・ページ一
   const a = await imp('devA', newHtml('v1'));
   const s = await status('devA');
   assert.deepEqual({ mode: s.mode, usable: s.usable, reason: s.reason, customerVisible: s.customerVisible, revisionsLeft: s.revisionsLeft, rootRevision: s.rootRevision }, { mode: 'internal', usable: true, reason: null, customerVisible: false, revisionsLeft: 49, rootRevision: 1 });
-  assert.deepEqual(s.pages.map((p) => [p.pageKey, p.cur, p.curSha, p.rootSha]), [['a-home', 1, a.sha, ROOT['a-home']], ['a-shop', 0, ROOT['a-shop'], ROOT['a-shop']], ['a-contact', 0, ROOT['a-contact'], ROOT['a-contact']]]);
+  assert.deepEqual(s.pages.map((p) => [p.pageKey, p.cur, p.curSha, p.rootSha, p.prevSha]), [['a-home', 1, a.sha, ROOT['a-home'], ROOT['a-home']], ['a-shop', 0, ROOT['a-shop'], ROOT['a-shop'], ROOT['a-shop']], ['a-contact', 0, ROOT['a-contact'], ROOT['a-contact'], ROOT['a-contact']]]);
+  assert.equal(s.approvedRevision, 1);
   assert.equal((await status('devA', { deps: { htmlIo: 'on' } })).customerVisible, true);
   assert.equal((await status('devA', { deps: { htmlIo: 'on', flags: { mode: 'internal' } } })).customerVisible, false);
   assert.equal((await status('adm')).usable, true);
-  const p = await status('devP'); // 協力会社: 見るだけ（使えない・系列は返さない）
-  assert.equal(p.usable, false); assert.equal(p.reason, 'permission-denied'); assert.deepEqual(p.pages, []);
+  // 協力会社: 見るだけ（操作は使えない＝usable:false・reason は permission-denied のまま。ページと履歴の読み取りは出す）
+  const p = await status('devP');
+  assert.equal(p.usable, false); assert.equal(p.reason, 'permission-denied');
+  assert.deepEqual(p.pages.map((x) => [x.pageKey, x.cur, x.curSha]), s.pages.map((x) => [x.pageKey, x.cur, x.curSha]));
+  // 機能が off・未承認のときは協力会社にもページを出さない（社内の開発者と同じ判定）
+  assert.deepEqual((await status('devP', { deps: { htmlIo: 'off' } })).pages, []);
+  await assert.rejects(imp('devP', newHtml('x'), { expectCurSha: s.pages[0].curSha }), rejects('permission-denied')); // 操作は拒否のまま
   for (const [name, uid, ao] of [['担当外', 'devB', {}], ['お客様', 'cli', {}], ['他案件のお客様', 'cli2', {}], ['無効', 'off', {}], ['メール不一致', 'adm', { email: 'o@x.example' }], ['未確認', 'devA', { verified: false }]]) {
     await assert.rejects(status(uid, { auth: ao }), rejects('permission-denied'), name);
   }
@@ -483,6 +489,18 @@ test('status: mode・customerVisible の見込み・revisionsLeft・ページ一
   // 49 版目の後は残りが減る
   await db.doc('projects/p1').update({ 'design.revision': 47, 'design.refine': { status: 'none', revision: 48 } });
   assert.equal((await status('devA')).revisionsLeft, 2);
+});
+
+test('status: prevSha は今の承認版（再承認の版）のページの sha。根の版の sha と違うことがある（A→B を再承認 → A に戻すと curSha=rootSha でも prevSha と違う）', async () => {
+  const B = newHtml('B');
+  const pagesOf = (shaHome) => Object.keys(ROOT).map((pageKey) => ({ pageKey, label: pageKey, path: `/${pageKey.slice(2)}`, html: { creative: { sha: pageKey === 'a-home' ? shaHome : ROOT[pageKey] } } }));
+  await db.doc('projects/p1/designVersions/r2').set({ schemaVersion: 1, source: 'studio-ai', kind: 'refine', revision: 2, rootRevision: 1, offered: ['creative'], pages: pagesOf(sha256hex(B)), contentHash: 'c'.repeat(64) });
+  await db.doc('projects/p1').update({ 'design.revision': 2, 'design.approvedRevision': 2 });
+  const s = await status('devA');
+  assert.equal(s.approvedRevision, 2);
+  assert.equal(s.rootRevision, 1);
+  assert.deepEqual(s.pages.map((x) => [x.pageKey, x.curSha === x.rootSha, x.prevSha === x.rootSha]), [['a-home', true, false], ['a-shop', true, true], ['a-contact', true, true]]);
+  assert.equal(s.pages[0].prevSha, sha256hex(B));
 });
 
 test('HIO-TEST-02: 系列の改ざん（ページの curSha・rootSha・頭の variant・最新の版との食い違い・合意範囲の外のページ）→ status は state で拒否・取り込みも拒否', async () => {

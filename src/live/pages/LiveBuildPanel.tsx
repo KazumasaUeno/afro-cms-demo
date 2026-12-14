@@ -11,7 +11,8 @@ import { BUILD_DECLARE_NOT_YET, canDeclareBuild } from '../stageGates';
 import { cleanProxyNote, PROXY_NOTE_MAX, proxyNoteLength, validateProxyNote } from '../proxyApproval';
 import { useLiveSession, type LiveRole } from '../session';
 import { transitionDesignRefine } from '../designRefineApi';
-import { buildRefineGate, REFINE_TEXT } from '@/features/studioAi/refine/refineUi';
+import { refineCallFailure } from '../designRefineRead';
+import { buildRefineGate, refineFailureLines, REFINE_TEXT } from '@/features/studioAi/refine/refineUi';
 import { stageCall, useLiveStageDoc } from './LiveQualityData';
 
 /** 理由つきの確認ダイアログ（取り下げ・やり直し・代理承認・代理完了。理由は必須で、お客様にも見える） */
@@ -95,7 +96,7 @@ export function LiveBuildPanel({ pid, role }: { pid: string; role: LiveRole }) {
     }
   };
   const safe = (input: object, done: string) => run(input, done).catch(() => false);
-  // 手直しの再承認の依頼中（P-17）: 制作パネルは出したまま、押せないボタンに理由を出す。取り下げは社内・admin（mode に依らない＝P-21）
+  // 手直しの再承認の依頼中（P-17）: 制作パネルは出したまま、押せないボタンに理由を出す（宣言・承認依頼・承認・代理承認。URL の変更は依頼中でもできる）。取り下げは社内・admin（mode に依らない＝P-21）
   const gate = buildRefineGate({ refineRequested: !!data.designRefine, role, affiliation: account.affiliation });
   const urlOk = isStagingUrl(url);
   const shown = b.stagingUrl ? { revision: b.revision, stagingUrl: b.stagingUrl } : null;
@@ -141,7 +142,7 @@ export function LiveBuildPanel({ pid, role }: { pid: string; role: LiveRole }) {
             error={url.length > 0 && !urlOk} helperText={url.length > 0 && !urlOk ? 'https で始まる URL を入力してください' : ' '}
           />
           <Button
-            variant={b.status ? 'outlined' : 'contained'} disabled={!urlOk || busy || gate.pending} sx={{ flexShrink: 0, alignSelf: 'flex-start', minHeight: 40 }}
+            variant={b.status ? 'outlined' : 'contained'} disabled={!urlOk || busy || (gate.pending && !b.status)} sx={{ flexShrink: 0, alignSelf: 'flex-start', minHeight: 40 }}
             onClick={() => safe(buildUrlInput(pid, b.status ? 'updateUrl' : 'declare', url), '確認用 URL を登録しました').then((ok) => ok && setUrl(''))}
           >
             {b.status ? 'URL を変更' : '制作の完了を宣言'}
@@ -176,7 +177,7 @@ export function LiveBuildPanel({ pid, role }: { pid: string; role: LiveRole }) {
               await transitionDesignRefine(pid, 'withdraw', { revision: data.designRefine!.revision, contentHash: data.designRefine!.contentHash, variant: '' }, note);
               toast('手直しの確認の依頼を取り下げました', 'success');
             } catch (e) {
-              toast(e instanceof Error ? e.message : '操作できませんでした', 'error');
+              toast(refineFailureLines(refineCallFailure(e), '操作できませんでした。接続を確かめて、もう一度お試しください')[0], 'error');
               throw e;
             } finally {
               setBusy(false);

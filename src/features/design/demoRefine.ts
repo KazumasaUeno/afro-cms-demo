@@ -41,8 +41,8 @@ export async function demoRefineSeed(pages: readonly { pageKey: string; html: st
 export function demoRefineStatus(store: DemoRefineStore): RefineStatusView {
   const used = store.pages.reduce((n, p) => n + p.entries.length, 0);
   return {
-    mode: 'on', usable: true, reason: null, customerVisible: true, revisionsLeft: Math.max(0, REFINE_LIMITS.maxRevision - 1 - used), rootRevision: 1,
-    pages: store.pages.map((p) => ({ pageKey: p.pageKey, cur: curOf(p).cur, curSha: curOf(p).sha, rootSha: p.rootSha })),
+    mode: 'on', usable: true, reason: null, customerVisible: true, revisionsLeft: Math.max(0, REFINE_LIMITS.maxRevision - 1 - used), rootRevision: 1, approvedRevision: 1,
+    pages: store.pages.map((p) => ({ pageKey: p.pageKey, cur: curOf(p).cur, curSha: curOf(p).sha, rootSha: p.rootSha, prevSha: p.rootSha })), // デモは再承認が通らない＝承認版は第 0 版のまま
   };
 }
 

@@ -7,6 +7,8 @@ import {
 } from '@/shared/ai/studioRefine';
 import { buildExportFile, refineStoreGate, type ExportImage, type ExportImageMime } from '@/shared/ai/studioRefineHtml';
 import { refineWorkHashOf } from '@/shared/ai/refineWorkHash';
+import { neutralizeLinks } from '@/shared/ai/studioNeutralize';
+import { replaceContactsInHtml } from '@/shared/ai/studioDesignVersion';
 import type { StudioSavedCode } from '@/shared/ai/studioAiSaved';
 import { studioAiHtmlRenderable } from '@/features/studioAi/studioAiUi';
 import { loadStudioImagesDetailed, type FetchStudioImage } from '@/features/studioAi/studioImages';
@@ -26,7 +28,8 @@ const isInt = (v: unknown, min: number): v is number => typeof v === 'number' &&
 
 /* ---------- status（callable designRefine の出力。サーバーの形を検査して使う） ---------- */
 
-export interface RefineStatusPageView { pageKey: string; cur: number; curSha: string; rootSha: string }
+/** prevSha = 今の承認版（根の版または再承認の版）のページの sha。「変わったページ」・比較表示の基準（サーバーの submitRefine と同じ）。rootSha は根の版（履歴の第 0 版） */
+export interface RefineStatusPageView { pageKey: string; cur: number; curSha: string; rootSha: string; prevSha: string }
 export interface RefineStatusView {
   mode: RefineMode;
   /** 取り込み・戻すが今できるか（できない理由は reason） */
@@ -36,6 +39,8 @@ export interface RefineStatusView {
   customerVisible: boolean;
   revisionsLeft: number;
   rootRevision: number | null;
+  /** 今の承認版の番号（比較表示が承認版の HTML を読む） */
+  approvedRevision: number | null;
   pages: RefineStatusPageView[];
 }
 
@@ -44,22 +49,37 @@ const MODES: readonly string[] = ['off', 'internal', 'on'];
 /** 形が違えば null（画面は区画を出さない＝fail-closed）。cur=0 は curSha=rootSha でなければ壊れた系列として全体を null にする */
 export function refineStatusOf(raw: unknown): RefineStatusView | null {
   if (!isObj(raw) || typeof raw.mode !== 'string' || !MODES.includes(raw.mode) || typeof raw.usable !== 'boolean' || typeof raw.customerVisible !== 'boolean') return null;
-  if (!(raw.reason === null || isRefineReason(raw.reason)) || !isInt(raw.revisionsLeft, -1000) || !(raw.rootRevision === null || isInt(raw.rootRevision, 1))) return null;
+  if (!(raw.reason === null || isRefineReason(raw.reason)) || !isInt(raw.revisionsLeft, -1000) || !(raw.rootRevision === null || isInt(raw.rootRevision, 1)) || !(raw.approvedRevision === null || isInt(raw.approvedRevision, 1))) return null;
   if (!Array.isArray(raw.pages) || raw.pages.length > 60) return null;
   const pages: RefineStatusPageView[] = [];
   const seen = new Set<string>();
   for (const p of raw.pages) {
     if (!isObj(p) || !isStudioAiPageKey(p.pageKey) || seen.has(p.pageKey) || !isInt(p.cur, 0) || p.cur > REFINE_LIMITS.maxHistory) return null;
-    if (typeof p.curSha !== 'string' || !HEX64.test(p.curSha) || typeof p.rootSha !== 'string' || !HEX64.test(p.rootSha)) return null;
+    if (typeof p.curSha !== 'string' || !HEX64.test(p.curSha) || typeof p.rootSha !== 'string' || !HEX64.test(p.rootSha) || typeof p.prevSha !== 'string' || !HEX64.test(p.prevSha)) return null;
     if (p.cur === 0 && p.curSha !== p.rootSha) return null;
     seen.add(p.pageKey);
-    pages.push({ pageKey: p.pageKey, cur: p.cur, curSha: p.curSha, rootSha: p.rootSha });
+    pages.push({ pageKey: p.pageKey, cur: p.cur, curSha: p.curSha, rootSha: p.rootSha, prevSha: p.prevSha });
   }
-  return { mode: raw.mode as RefineMode, usable: raw.usable, reason: raw.reason as RefineReason | null, customerVisible: raw.customerVisible, revisionsLeft: raw.revisionsLeft, rootRevision: raw.rootRevision as number | null, pages };
+  return { mode: raw.mode as RefineMode, usable: raw.usable, reason: raw.reason as RefineReason | null, customerVisible: raw.customerVisible, revisionsLeft: raw.revisionsLeft, rootRevision: raw.rootRevision as number | null, approvedRevision: raw.approvedRevision as number | null, pages };
 }
 
-/** 手直しがあるページ（今の手直しが承認版と違う＝cur ≥ 1 で sha も違う。戻して同じ sha になったページは変更なし） */
-export const refineChangedPageKeys = (pages: readonly RefineStatusPageView[]): string[] => pages.filter((p) => p.curSha !== p.rootSha).map((p) => p.pageKey);
+/**
+ * 手直しがあるページ候補（今の手直しが**今の承認版**のページと違う＝curSha ≠ prevSha）。根の版（rootSha）とは比べない:
+ * 再承認の版 B が承認された後に根の版 A へ戻したページは、curSha=rootSha でも承認版（B）と違う＝変わったページ（サーバーの submitRefine と同じ基準）。
+ * 連絡先の置き換えで承認版と同じになるページは refineSameAfterCopy で外す（サーバーは写した後の sha で比べる）
+ */
+export const refineChangedPageKeys = (pages: readonly Pick<RefineStatusPageView, 'pageKey' | 'curSha' | 'prevSha'>[]): string[] => pages.filter((p) => p.curSha !== p.prevSha).map((p) => p.pageKey);
+
+/** サーバーが版へ写すときと同じ変換（neutralizeLinks → 連絡先の置き換え）をした後の sha が、承認版のページの sha と同じか（同じなら「変わっていない」） */
+export async function refineSameAfterCopy(html: string, prevSha: string): Promise<boolean> {
+  return (await sha256Hex(replaceContactsInHtml(neutralizeLinks(html)).html)) === prevSha;
+}
+
+/** 根の版の目録の imgHashes（取り込みで埋め込み画像を元に戻してよい sha の目録。B-5）。形が違う値は除く */
+export function refineKnownImgHashes(manifest: unknown): string[] {
+  const h = isObj(manifest) ? manifest.imgHashes : undefined;
+  return Array.isArray(h) ? [...new Set(h.filter((x): x is string => typeof x === 'string' && HEX64.test(x)))] : [];
+}
 
 /* ---------- 履歴（designRefine/r{N}/pages/{pageKey}/revs/{k}。社内だけ読める） ---------- */
 
@@ -204,6 +224,27 @@ export function transitionRefineInput(projectId: string, action: RefineTransitio
   if (action === 'withdraw') return { projectId, action, revision: shown.revision, note: note ?? '' };
   if (action === 'approve') return { projectId, action, revision: shown.revision, contentHash: shown.contentHash, variant: shown.variant };
   return { projectId, action, revision: shown.revision, contentHash: shown.contentHash, variant: shown.variant, note: note ?? '' };
+}
+
+/**
+ * 書き込みの requestId を「同じ操作の入力」ごとに保つ（M）。応答が届かなかった押し直しが毎回別の鍵になると、サーバーの冪等（requestId）が効かず二重に書かれうる。
+ * 呼び出し側は操作の入力から opKey を作り、idFor(opKey) を送り、結果が出たら done(opKey)（通信の失敗のときは残す＝同じ操作の再試行は同じ鍵）
+ */
+export function createRequestIdKeeper(make: () => string, max = 64) {
+  const ids = new Map<string, string>();
+  return {
+    idFor(opKey: string): string {
+      let id = ids.get(opKey);
+      if (!id) {
+        if (ids.size >= max) ids.delete(ids.keys().next().value as string);
+        id = make();
+        ids.set(opKey, id);
+      }
+      return id;
+    },
+    done(opKey: string): void { ids.delete(opKey); },
+    size: () => ids.size,
+  };
 }
 
 /* ---------- 失敗の分類（文言は持たない。画面 U9 が reason から作る） ---------- */

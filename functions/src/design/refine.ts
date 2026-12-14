@@ -30,7 +30,8 @@ import {
 /** deps.flags は STUDIO_AI_MODE、deps.htmlIo は STUDIO_HTML_IO（どちらも呼び出しごとに読む。U7 が design/index.ts で渡す）。不明・無し＝off（fail-closed） */
 export type DesignRefineDeps = DesignDeps & { flags?: { mode?: unknown }; htmlIo?: unknown };
 
-export interface RefineStatusPage { pageKey: string; cur: number; curSha: string; rootSha: string }
+/** prevSha = 今の承認版（根の版または再承認の版）のページの sha。再承認の依頼の「変わったページ」はこれと比べる（submitRefine と同じ基準）。rootSha は根の版（第 0 版） */
+export interface RefineStatusPage { pageKey: string; cur: number; curSha: string; rootSha: string; prevSha: string }
 export interface DesignRefineStatusOutput {
   mode: RefineMode;
   /** 取り込み・戻すが今できるか（できない理由は reason） */
@@ -40,6 +41,8 @@ export interface DesignRefineStatusOutput {
   customerVisible: boolean;
   revisionsLeft: number;
   rootRevision: number | null;
+  /** 今の承認版の番号（比較表示が承認版の HTML を読む）。承認版が無い・壊れていれば null */
+  approvedRevision: number | null;
   pages: RefineStatusPage[];
 }
 export interface DesignRefineWriteOutput {
@@ -113,8 +116,8 @@ interface RootInfo {
   approvedRev: number;
   root: number;
   selected: string;
-  /** 根の版の pages[]（pageKey → 採用案の sha） */
-  pages: { pageKey: string; sha: string }[];
+  /** 根の版の pages[]（pageKey → 採用案の sha）と、今の承認版の同じページの sha（prevSha。承認版が根の版なら sha と同じ） */
+  pages: { pageKey: string; sha: string; prevSha: string }[];
   approvedSource: 'template' | 'studio-ai' | 'unknown' | null;
 }
 type RootResult = { ok: true; info: RootInfo } | { ok: false; reason: RefineReason; approvedSource: RootInfo['approvedSource'] };
@@ -136,11 +139,20 @@ async function loadRoot(db: Firestore, pid: string, design: Obj): Promise<RootRe
   if (!rSnap.exists || !isObj(m) || m.source !== 'studio-ai' || m.kind !== undefined || m.revision !== r.root) return { ok: false, reason: 'not-approved', approvedSource };
   const selected = design.selected;
   if (typeof selected !== 'string' || !Array.isArray(m.offered) || !m.offered.includes(selected) || !Array.isArray(m.pages)) return { ok: false, reason: 'not-approved', approvedSource };
-  const pages: { pageKey: string; sha: string }[] = [];
-  for (const pg of m.pages as unknown[]) {
+  const shaOf = (pg: unknown): string | null => {
     const html = isObj(pg) && isObj(pg.html) ? (pg.html[selected] as unknown) : undefined;
-    if (!isObj(pg) || typeof pg.pageKey !== 'string' || !isObj(html) || typeof html.sha !== 'string' || !HEX64.test(html.sha)) return { ok: false, reason: 'not-approved', approvedSource };
-    pages.push({ pageKey: pg.pageKey, sha: html.sha });
+    return isObj(html) && typeof html.sha === 'string' && HEX64.test(html.sha) ? html.sha : null;
+  };
+  const prevByKey = new Map<string, string>();
+  const am = aSnap.data();
+  if (isObj(am) && Array.isArray(am.pages)) for (const pg of am.pages as unknown[]) { const s = shaOf(pg); if (isObj(pg) && typeof pg.pageKey === 'string' && s) prevByKey.set(pg.pageKey, s); }
+  const pages: { pageKey: string; sha: string; prevSha: string }[] = [];
+  for (const pg of m.pages as unknown[]) {
+    const sha = shaOf(pg);
+    if (!isObj(pg) || typeof pg.pageKey !== 'string' || !sha) return { ok: false, reason: 'not-approved', approvedSource };
+    const prevSha = r.root === approvedRev ? sha : prevByKey.get(pg.pageKey);
+    if (!prevSha) return { ok: false, reason: 'not-approved', approvedSource };
+    pages.push({ pageKey: pg.pageKey, sha, prevSha });
   }
   return { ok: true, info: { approvedRev, root: r.root, selected, pages, approvedSource } };
 }
@@ -207,10 +219,10 @@ async function runStatus(c: Ctx): Promise<DesignRefineStatusOutput> {
   if (refinePolicy(pol0).ok === false) throw denied(); // admin・担当の開発者（協力会社を含む）だけ
   const design: Obj = isObj(p.design) ? p.design : {};
   const customerVisible = refineCustomerVisible(c.htmlIo, { mode: c.studioMode });
-  const out: DesignRefineStatusOutput = { mode: c.htmlIo, usable: false, reason: null, customerVisible, revisionsLeft: refineRevisionsLeft(design), rootRevision: null, pages: [] };
+  const out: DesignRefineStatusOutput = { mode: c.htmlIo, usable: false, reason: null, customerVisible, revisionsLeft: refineRevisionsLeft(design), rootRevision: null, approvedRevision: null, pages: [] };
   const root = await loadRoot(db, pid, design);
   const headExists = root.ok ? (await refineRootRef(db, pid, root.info.root).get()).exists : false;
-  if (root.ok) out.rootRevision = root.info.root;
+  if (root.ok) { out.rootRevision = root.info.root; out.approvedRevision = root.info.approvedRev; }
   // 取り込み・戻すが今できるか（対象ページ・expectCurSha・rate は見ない）
   let reason: RefineReason | null;
   if (root.ok && baseGone(design, headExists)) reason = 'base-not-approved';
@@ -220,9 +232,15 @@ async function runStatus(c: Ctx): Promise<DesignRefineStatusOutput> {
   }
   out.usable = reason === null;
   out.reason = reason;
-  // 系列を出すのは、使えない理由が機能・権限・承認の有無でないとき（読むだけの画面のため。協力会社・off・未承認・旧方式には出さない）
-  const hide: (RefineReason | null)[] = ['disabled', 'permission-denied', 'not-approved', 'legacy-version'];
-  if (!root.ok || hide.includes(reason)) return out;
+  // 系列を出すのは、使えない理由が機能・承認の有無でないとき（読むだけの画面のため。off・未承認・旧方式には出さない）。
+  // 協力会社の開発者は「見るだけ」: 操作の権限が無い（permission-denied）だけなら、機能・承認の状態は社内の開発者として判定し、通れば系列を出す（usable:false・reason は permission-denied のまま）
+  const hide: (RefineReason | null)[] = ['disabled', 'not-approved', 'legacy-version'];
+  let viewReason = reason;
+  if (reason === 'permission-denied' && root.ok) {
+    const vp = refinePolicy({ ...policyBase(c, 'import', p, acc, root, undefined), affiliation: 'internal' });
+    viewReason = vp.ok ? null : vp.reason;
+  }
+  if (!root.ok || hide.includes(viewReason)) return out;
   out.pages = await readSeries(db, pid, root.info);
   return out;
 }
@@ -244,9 +262,9 @@ async function readSeries(db: Firestore, pid: string, info: RootInfo): Promise<R
   const need: { i: number; pageKey: string; cur: number }[] = [];
   for (const pg of info.pages) {
     const d = byKey.get(pg.pageKey);
-    if (!d) { out.push({ pageKey: pg.pageKey, cur: 0, curSha: pg.sha, rootSha: pg.sha }); continue; }
+    if (!d) { out.push({ pageKey: pg.pageKey, cur: 0, curSha: pg.sha, rootSha: pg.sha, prevSha: pg.prevSha }); continue; }
     if (!pageDocOk(d, pg.pageKey, pg.sha)) throw precondition('state');
-    out.push({ pageKey: pg.pageKey, cur: d.cur as number, curSha: d.curSha as string, rootSha: pg.sha });
+    out.push({ pageKey: pg.pageKey, cur: d.cur as number, curSha: d.curSha as string, rootSha: pg.sha, prevSha: pg.prevSha });
     if ((d.cur as number) > 0) need.push({ i: out.length - 1, pageKey: pg.pageKey, cur: d.cur as number });
   }
   if (need.length) {

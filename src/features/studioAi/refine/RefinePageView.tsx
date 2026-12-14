@@ -24,7 +24,7 @@ type DeviceId = (typeof DEVICES)[number]['id'];
 
 export interface RefinePageViewProps {
   label: string;
-  page: { pageKey: string; cur: number; curSha: string; rootSha: string };
+  page: { pageKey: string; cur: number; curSha: string; rootSha: string; prevSha: string };
   reader: RefineHtmlReader | null;
   fetchImage: FetchStudioImage | null;
   imageScope: string;
@@ -78,10 +78,10 @@ export function RefinePageView(p: RefinePageViewProps) {
   const [revertBusy, setRevertBusy] = useState(false);
   const width = DEVICES.find((d) => d.id === device)?.width;
   const cur = useRefineHtml(p.reader, p.page.curSha);
-  const root = useRefineHtml(p.reader, compare ? p.page.rootSha : null);
-  const htmls = useMemo(() => [okHtml(cur), okHtml(root)], [cur, root]);
+  const approved = useRefineHtml(p.reader, compare ? p.page.prevSha : null); // 比べる相手は今の承認版（最新の承認）
+  const htmls = useMemo(() => [okHtml(cur), okHtml(approved)], [cur, approved]);
   const images = useRefineImages(htmls, p.fetchImage, p.imageScope);
-  const changed = p.page.curSha !== p.page.rootSha;
+  const changed = p.page.curSha !== p.page.prevSha;
   const blockText = !p.usable ? refineReasonText(p.reason) : null;
   const canAct = p.usable && !p.busy;
   const rows = useMemo(() => [{ k: 0, sha: p.page.rootSha, label: T.historyBase, at: '' }, ...p.revs.map((r) => ({ k: r.k, sha: r.htmlSha, label: refineRevLabel(r), at: refineAtText(r.at) }))], [p.revs, p.page.rootSha]);
@@ -106,7 +106,7 @@ export function RefinePageView(p: RefinePageViewProps) {
       {p.buttons.import && <Typography variant="caption" role="note" sx={{ display: 'block', mb: 1 }}>{T.tailwindNote}</Typography>}
       {blockText && p.buttons.import && <Typography variant="caption" role="status" data-testid="refine-block-reason" sx={{ display: 'block', mb: 1, fontWeight: 700 }}>{blockText}</Typography>}
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: compare ? 'repeat(2, minmax(0, 1fr))' : '1fr' }, gap: 2 }}>
-        {compare && <Frame title={T.approvedVersion} state={root} images={images} width={width} />}
+        {compare && <Frame title={T.approvedVersion} state={approved} images={images} width={width} />}
         <Frame title={`${T.current}（${p.page.cur === 0 ? T.unchanged : T.changed(p.page.cur)}）`} state={cur} images={images} width={width} />
       </Box>
 

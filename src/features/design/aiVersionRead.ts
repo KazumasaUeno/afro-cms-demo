@@ -109,7 +109,9 @@ export function aiManifestView(manifest: unknown): AiManifestView | null {
     if (!isObj(p) || typeof p.pageKey !== 'string' || !p.pageKey) return null;
     pages.push({ pageKey: p.pageKey, label: txt(p.label, 100) || p.pageKey, path: txt(p.path, 200) });
   }
-  return { revision, contentHash: manifest.contentHash, offered, variants, pages, workHash: typeof manifest.workHash === 'string' && HEX64.test(manifest.workHash) ? manifest.workHash : null, customerVisible: manifest.customerVisible === true };
+  // 再承認の版（kind 'refine'）の workHash は手直しの系列の組の hash で、3 案の作業状態の hash とは別物（比べると「依頼後に作り直したページがあります」が常に出る）。比べる相手が無いので null
+  const workHash = manifest.kind !== 'refine' && typeof manifest.workHash === 'string' && HEX64.test(manifest.workHash) ? manifest.workHash : null;
+  return { revision, contentHash: manifest.contentHash, offered, variants, pages, workHash, customerVisible: manifest.customerVisible === true };
 }
 
 /** 版ごとに 1 つ作る読み口（キャッシュを閉じ込める） */

@@ -48,9 +48,9 @@ export interface PortalAiDesignSectionProps {
   memos?: DesignMemoNotes;
   /** 版の画像（検査済み。U7）。無ければ画像の枠はプレースホルダー */
   images?: ReadonlyMap<string, LoadedStudioImage>;
-  /** ピン（U10）。on かつ版が依頼中・承認済みの間だけ呼び出し側が渡す（未指定なら出さない）。お客様には件数（stats）を渡さない */
   /** 再承認（デザインの変更の確認。U11）: 変わったページに印を付ける。案は 1 つで固定（選び直さない）。前の承認版は出さない（D-4） */
   refine?: { changedKeys: readonly string[] };
+  /** ピン（U10）。on かつ版が依頼中・承認済みの間だけ呼び出し側が渡す（未指定なら出さない）。お客様には件数（stats）を渡さない */
   pins?: Omit<PinsSectionProps, 'ctx' | 'pageKey' | 'variants' | 'unresolved' | 'showPrevious'>;
 }
 
@@ -76,7 +76,7 @@ export function PortalAiDesignSection(p: PortalAiDesignSectionProps) {
           {p.view.pages.map((pg) => (
             <ToggleButton key={pg.pageKey} value={pg.pageKey}>
               {pg.label}
-              {p.refine && <Box component="span" data-testid={`portal-refine-mark-${pg.pageKey}`} sx={{ ml: 0.75, fontSize: 11, fontWeight: 700, color: p.refine.changedKeys.includes(pg.pageKey) ? AREA.color : tokens.color.muted }}>{p.refine.changedKeys.includes(pg.pageKey) ? REFINE_PORTAL_TEXT.changedMark : REFINE_PORTAL_TEXT.unchangedMark}</Box>}
+              {p.refine && <Typography component="span" variant="caption" data-testid={`portal-refine-mark-${pg.pageKey}`} sx={{ ml: 0.75, fontWeight: 700, color: p.refine.changedKeys.includes(pg.pageKey) ? AREA.color : tokens.color.muted }}>{p.refine.changedKeys.includes(pg.pageKey) ? REFINE_PORTAL_TEXT.changedMark : REFINE_PORTAL_TEXT.unchangedMark}</Typography>}
             </ToggleButton>
           ))}
         </ToggleButtonGroup>

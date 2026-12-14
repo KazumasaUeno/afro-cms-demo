@@ -294,6 +294,15 @@ test('HIO-TEST-07 / P-12: 最悪形（300KB）で正規化＋検査が 2 秒以�
   assert.equal(await reasonOf(shapes.longSpaces), 'too-complex');
 });
 
+test('HIO-TEST-07: <select の数の上限（maxSelect ちょうどは通り、maxSelect+1 は未閉じでも正規化の前に too-complex）', async () => {
+  const L = REFINE_PARSE_LIMITS;
+  const shell = (body) => `<!DOCTYPE html><html><head>${REFINE_CSP_META}</head><body>${body}</body></html>`;
+  assert.equal(await reasonOf(shell('<select><option>a'.repeat(L.maxSelect))) === 'too-complex', false);
+  assert.equal(await reasonOf(shell('<select><option>a'.repeat(L.maxSelect + 1))), 'too-complex');
+  assert.equal(await reasonOf(shell('<SELECT>'.repeat(L.maxSelect + 1))), 'too-complex');
+  assert.equal(await reasonOf(shell('<selector>'.repeat(L.maxSelect + 1))) === 'too-complex', false); // select で始まる別のタグ名は数えない
+});
+
 test('S-1: 読めない < の判定は検査と同じ文法 — 引用符の入れ子・> を含む属性値・大文字のタグを正しく読む（読み違えて通さない）', async () => {
   const r = await norm(withBody('<A TITLE=\'a>b\' data-x="<b>">c</A><p>1<2</p>'));
   assert.equal(r.ok, true, JSON.stringify(r));

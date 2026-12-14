@@ -244,3 +244,23 @@ test('番号の衝突（P-7）: 再承認を取り下げた後の 3 案の依頼
   await db.doc('projects/p1').update({ design: { status: 'draft', revision: 1, refine: { status: 'none', revision: 50 } } });
   await assert.rejects(handleSubmitDesign({ auth: auth('devA'), data: ld }, { ...deps(), flags: { mode: 'off' } }), reason('revision-limit'));
 });
+
+test('系列の頭が採用案・根の版と食い違う（古い系列・改ざん）→ state（status・取り込みと同じ）。版は作らない', async () => {
+  await edit('a-shop', EDITED);
+  const hash = await seriesHash();
+  for (const [patch, fix] of [[{ variant: 'minimal' }, { variant: REFINE_SELECTED }], [{ rootRevision: 9 }, { rootRevision: 1 }]]) {
+    await db.doc('projects/p1/designRefine/r1').update(patch);
+    await assert.rejects(submit('devA', { expectRefineHash: hash, acks: [ackOf('a-shop', sha256hex(EDITED))] }), reason('state'));
+    await noNewVersion();
+    await db.doc('projects/p1/designRefine/r1').update(fix);
+  }
+  assert.equal((await submit('devA', { expectRefineHash: hash, acks: [ackOf('a-shop', sha256hex(EDITED))] })).revision, 2);
+});
+
+test('H: 写した後の HTML にも保存の関所（refineStoreGate）を通す — 負荷の上限（`<` が 12,000 超）に落ちるページは pages-not-ready（版を作らない・ログのコードに store-gate）', async () => {
+  const heavy = studioHtml('x', '<i></i>'.repeat(6100)); // 保存の検査（validateStudioSavedVariant）は通るが、取り込みの負荷の上限（too-complex）には落ちる
+  const sha = await edit('a-shop', heavy);
+  await assert.rejects(submit('devA', { acks: [ackOf('a-shop', sha)] }), (e) => { assert.equal(e.details.reason, 'pages-not-ready'); assert.deepEqual(e.details.pages, [{ pageKey: 'a-shop', why: 'unsafe' }]); return true; });
+  await noNewVersion();
+  assert.ok(log.logs.some(([l, m, f]) => l === 'error' && m === 'design.invariant' && JSON.stringify(f.codes).includes('store-gate')), JSON.stringify(log.logs.map((x) => x.slice(0, 3))));
+});

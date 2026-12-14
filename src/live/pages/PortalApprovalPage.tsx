@@ -25,7 +25,7 @@ import { clientScheduleView, type ScheduleCurrent } from '../schedule';
 import { clientApprovalShown, clientScheduleState, isPermissionDenied } from '../portalSchedule';
 import { toProject, type ProjectDoc } from '../model';
 import { useLiveDesign, useLiveDesignActions, useLiveDesignMemo, useLiveProjects, useLiveSchedule, useLiveScheduleActions, useLiveSitemap, useLiveSitemapActions } from '../repositories';
-import { clientDesignView, designMemoKey, designVersionDeniedView, designVersionToRead, refineVersionToRead, DesignConflictError, liveDesignProjectState, type DesignShown } from '../design';
+import { clientDesignView, designMemoKey, designOldVersionDenied, designVersionDeniedView, designVersionToRead, refineVersionToRead, DesignConflictError, liveDesignProjectState, type DesignShown } from '../design';
 import { fetchAiImageFor, useAiVariantAllPages, useAiVersionManifest, useAiVersionPage, useAiVersionReader } from '../aiVersionApi';
 import { useLoadedStudioImages } from '../studioAiApi';
 import { useDesignPinsPort } from '../designPinsApi';
@@ -309,14 +309,16 @@ function DesignApproval({ doc, req }: { doc: ProjectDoc; req: RequirementSession
   // 再承認（デザインの変更の確認。U11）: 承認済みで再承認が依頼中のときだけ、その版（r{refine.revision}）を読む。前の承認版は見せない（D-4）
   const refRev = denied ? null : refineVersionToRead(dz.summary);
   const rev = refRev ?? designVersionToRead(dz.summary);
-  const man = useAiVersionManifest(pid, denied || dz.versionDenied ? null : rev);
+  // dz.versionDenied は「今の承認版（designVersionToRead）」の読み取り結果。再承認の版（refRev）を読むときは別の版なので、その結果は使わない（B。再承認の版の可否は man.error で判定する）
+  const oldDenied = designOldVersionDenied(refRev, dz.versionDenied);
+  const man = useAiVersionManifest(pid, denied || oldDenied ? null : rev);
   const source = man.manifest ? designVersionSource(man.manifest) : null;
   const aiView = useMemo(() => aiManifestView(man.manifest), [man.manifest]);
   const unsupported = !!man.manifest && source !== 'template' && !aiView;
   const aiCv = useMemo(() => (refRev !== null ? clientRefineDesignView(dz.summary, aiView) : clientAiDesignView(denied ? null : dz.summary, aiView)), [denied, refRev, dz.summary, aiView]);
   const cv = useMemo(() => (denied || refRev !== null || source === 'studio-ai' || unsupported ? { kind: 'none' as const } : clientDesignView(dz.summary, dz.version)), [denied, refRev, source, unsupported, dz.summary, dz.version]);
   // U-R0: Rules が社内確認用の版の目録を拒否した（版・目録の permission-denied）も同じ「社内で確認中」。エラー表示・承認ボタン・HTML の reader・トーストは出さない
-  const versionDenied = dz.versionDenied || designVersionDeniedView('client', dz.summary?.status, man.error);
+  const versionDenied = oldDenied || designVersionDeniedView('client', dz.summary?.status, man.error);
   const internalOnly = versionDenied || (!!aiView && !aiView.customerVisible); // SO-INT: 社内確認用の版（お客様には見せない）
   const reader = useAiVersionReader(pid, aiView && !internalOnly ? rev : null);
   const [aiPage, setAiPage] = useState<string | null>(null);

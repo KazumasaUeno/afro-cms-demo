@@ -91,12 +91,13 @@ test('書き出しの印 B-6: 別のページ・別の版は拒否・印が無�
 
 test('ページ一覧: 第 0 版は「承認のまま」・戻して同じ sha になれば変更なし', () => {
   const rows = refinePageRows([
-    { pageKey: 'a-home', cur: 0, curSha: H, rootSha: H },
-    { pageKey: 'a-about', cur: 2, curSha: H2, rootSha: H },
-    { pageKey: 'a-faq', cur: 3, curSha: H, rootSha: H },
+    { pageKey: 'a-home', cur: 0, curSha: H, rootSha: H, prevSha: H },
+    { pageKey: 'a-about', cur: 2, curSha: H2, rootSha: H, prevSha: H },
+    { pageKey: 'a-faq', cur: 3, curSha: H, rootSha: H, prevSha: H },
+    { pageKey: 'a-back', cur: 4, curSha: H, rootSha: H, prevSha: H2 }, // 承認版が再承認の版（H2）で、根の版（H）へ戻した＝変わったページ
   ], (k) => k.toUpperCase());
   assert.deepEqual(rows.map((r) => [r.pageKey, r.changed, r.text]), [
-    ['a-home', false, '承認のまま'], ['a-about', true, '手直し 2 版'], ['a-faq', false, '手直し 3 版（承認と同じ内容）'],
+    ['a-home', false, '承認のまま'], ['a-about', true, '手直し 2 版'], ['a-faq', false, '手直し 3 版（承認と同じ内容）'], ['a-back', true, '手直し 4 版'],
   ]);
 });
 
@@ -198,4 +199,14 @@ test('U10: 手直しの区画は承認済みの表示の中にだけ置く（承
   assert.match(panel, /REFINE_TEXT\.buildPending|gate\.text/);
   const data = read('src/live/pages/LiveQualityData.tsx');
   assert.match(data, /designRefine/);
+});
+
+test('G・J: 制作パネル — 依頼中でも URL の変更はできる（宣言だけ止める）・取り下げの失敗は生の message ではなく分類した文言', () => {
+  const panel = read('src/live/pages/LiveBuildPanel.tsx');
+  assert.match(panel, /disabled=\{!urlOk \|\| busy \|\| \(gate\.pending && !b\.status\)\}/);
+  assert.doesNotMatch(panel, /disabled=\{!urlOk \|\| busy \|\| gate\.pending\}/);
+  const at = panel.indexOf("ask === 'refine-withdraw'");
+  const block = panel.slice(at, panel.indexOf("ask === 'withdraw'", at));
+  assert.match(block, /refineFailureLines\(refineCallFailure\(e\)/);
+  assert.doesNotMatch(block, /e\.message/);
 });

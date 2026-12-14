@@ -95,3 +95,13 @@ test('配線の固定（AC-HIO-37）: ポータルは系列・監査を読まず
   assert.match(page, /refineVersionToRead\(dz\.summary\)/);
   assert.match(sec, /kind="after"/);
 });
+
+test('I: 再承認の版（kind refine）の workHash は 3 案の作業状態と比べない（null）＝「依頼後に作り直したページがあります」が常に出ない。3 案の版は今までどおり', async () => {
+  const { studioVersionDiffers } = await import('../../src/features/studioAi/studioAiUi.ts');
+  const wh = 'c'.repeat(64);
+  assert.equal(aiManifestView(manifest({ workHash: wh })).workHash, null);
+  assert.equal(studioVersionDiffers(aiManifestView(manifest({ workHash: wh })).workHash, 'd'.repeat(64)), false);
+  const plain = aiManifestView(manifest({ kind: undefined, workHash: wh }));
+  assert.equal(plain.workHash, wh);
+  assert.equal(studioVersionDiffers(plain.workHash, 'd'.repeat(64)), true);
+});

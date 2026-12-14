@@ -270,9 +270,9 @@ export const REFINE_MARK_REJECT: Record<'reject-page' | 'reject-root', string> =
 
 export interface RefinePageRowView { pageKey: string; label: string; cur: number; changed: boolean; text: string }
 
-export function refinePageRows(pages: readonly { pageKey: string; cur: number; curSha: string; rootSha: string }[], labelOf: (k: string) => string): RefinePageRowView[] {
+export function refinePageRows(pages: readonly { pageKey: string; cur: number; curSha: string; prevSha: string }[], labelOf: (k: string) => string): RefinePageRowView[] {
   return pages.map((p) => {
-    const changed = p.curSha !== p.rootSha;
+    const changed = p.curSha !== p.prevSha;
     return { pageKey: p.pageKey, label: labelOf(p.pageKey), cur: p.cur, changed, text: p.cur === 0 ? REFINE_TEXT.unchanged : changed ? REFINE_TEXT.changed(p.cur) : `${REFINE_TEXT.changed(p.cur)}（承認と同じ内容）` };
   });
 }

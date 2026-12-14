@@ -3,9 +3,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { designRevisionsLeft, designSummaryOf, designVersionToRead, refineVersionToRead } from '../../src/live/design.ts';
+import { designSummaryOf, designVersionToRead, refineVersionToRead } from '../../src/live/design.ts';
 import {
-  buildRefineExport, createRefineHtmlReader, refineCallFailure, refineChangedPageKeys, refineImportInput, refineRevOf, refineRevertInput, refineRevsOf, refineStatusInput, refineStatusOf,
+  buildRefineExport, createRefineHtmlReader, createRequestIdKeeper, refineCallFailure, refineChangedPageKeys, refineImportInput, refineKnownImgHashes, refineSameAfterCopy, refineRevOf, refineRevertInput, refineRevsOf, refineStatusInput, refineStatusOf,
   refineWorkHashOfStatus, submitRefineInput, transitionRefineInput,
 } from '../../src/live/designRefineRead.ts';
 import { REFINE_CSP_META } from '../../src/shared/ai/studioRefineHtml.ts';
@@ -59,32 +59,65 @@ test('refineVersionToRead（THREAT §2.2）: approved かつ refine.requested �
   assert.equal(designVersionToRead({ status: 'approved', revision: 2, approvedRevision: 2, refine: req }), 2);
 });
 
-test('designRevisionsLeft（P-19）: サーバーの式 50 - (max(revision, refine.revision))。要約が無ければ null', () => {
-  assert.equal(designRevisionsLeft(null), null);
-  assert.equal(designRevisionsLeft({ status: 'approved', revision: 1 }), 49);
-  assert.equal(designRevisionsLeft({ status: 'approved', revision: 1, refine: { status: 'none', revision: 4 } }), 46);
-  assert.equal(designRevisionsLeft({ status: 'approved', revision: 49 }), 1);
-  assert.equal(designRevisionsLeft({ status: 'approved', revision: 50 }), 0);
-});
-
 /* ---------- status ---------- */
 
-const STATUS = { mode: 'internal', usable: true, reason: null, customerVisible: false, revisionsLeft: 40, rootRevision: 2, pages: [{ pageKey: 'a-home', cur: 0, curSha: H, rootSha: H }, { pageKey: 'a-about', cur: 2, curSha: H2, rootSha: H }] };
+const STATUS = { mode: 'internal', usable: true, reason: null, customerVisible: false, revisionsLeft: 40, rootRevision: 2, approvedRevision: 2, pages: [{ pageKey: 'a-home', cur: 0, curSha: H, rootSha: H, prevSha: H }, { pageKey: 'a-about', cur: 2, curSha: H2, rootSha: H, prevSha: H }] };
 
 test('refineStatusOf: サーバーの形だけ通す（壊れた系列・語彙外・未知の mode は null＝区画を出さない）', () => {
   assert.deepEqual(refineStatusOf(STATUS), STATUS);
   assert.deepEqual(refineStatusOf({ ...STATUS, extra: 1, pages: [{ ...STATUS.pages[0], uid: 'u' }] }).pages[0], STATUS.pages[0], '余計なキーは持たない');
   assert.equal(refineStatusOf({ ...STATUS, reason: 'refine-pending' }).reason, 'refine-pending');
   const bad = [
-    null, 'x', { ...STATUS, mode: 'all' }, { ...STATUS, usable: 'yes' }, { ...STATUS, reason: 'whatever' }, { ...STATUS, revisionsLeft: 1.5 }, { ...STATUS, rootRevision: 0 },
-    { ...STATUS, pages: [{ pageKey: 'bad key', cur: 0, curSha: H, rootSha: H }] },
-    { ...STATUS, pages: [{ pageKey: 'a-home', cur: 0, curSha: H2, rootSha: H }] }, // cur=0 なのに sha が違う
-    { ...STATUS, pages: [{ pageKey: 'a-home', cur: 51, curSha: H, rootSha: H }] },
-    { ...STATUS, pages: [{ pageKey: 'a-home', cur: 1, curSha: 'zz', rootSha: H }] },
+    null, 'x', { ...STATUS, mode: 'all' }, { ...STATUS, usable: 'yes' }, { ...STATUS, reason: 'whatever' }, { ...STATUS, revisionsLeft: 1.5 }, { ...STATUS, rootRevision: 0 }, { ...STATUS, approvedRevision: 0 },
+    { ...STATUS, pages: [{ pageKey: 'bad key', cur: 0, curSha: H, rootSha: H, prevSha: H }] },
+    { ...STATUS, pages: [{ pageKey: 'a-home', cur: 0, curSha: H2, rootSha: H, prevSha: H }] }, // cur=0 なのに sha が違う
+    { ...STATUS, pages: [{ pageKey: 'a-home', cur: 51, curSha: H, rootSha: H, prevSha: H }] },
+    { ...STATUS, pages: [{ pageKey: 'a-home', cur: 1, curSha: 'zz', rootSha: H, prevSha: H }] },
     { ...STATUS, pages: [STATUS.pages[0], STATUS.pages[0]] },
   ];
   bad.forEach((b, i) => assert.equal(refineStatusOf(b), null, `bad ${i}`));
   assert.deepEqual(refineChangedPageKeys(STATUS.pages), ['a-about']);
+  // prevSha が無い・形が違うページは壊れた状態として全体を null
+  for (const prevSha of [undefined, 'zz', 5]) assert.equal(refineStatusOf({ ...STATUS, pages: [{ ...STATUS.pages[0], prevSha }] }), null, `prevSha ${String(prevSha)}`);
+});
+
+test('A: 変わったページは今の承認版（prevSha）と比べる — A を承認 → B を再承認 → A へ戻すと curSha=rootSha でも変わったページ（依頼できる）', () => {
+  const pg = (curSha, prevSha) => ({ pageKey: 'a-home', cur: 3, curSha, rootSha: H, prevSha });
+  assert.deepEqual(refineChangedPageKeys([pg(H, H2)]), ['a-home'], 'B が承認版・A へ戻した（旧実装は rootSha 比較で空）');
+  assert.deepEqual(refineChangedPageKeys([pg(H2, H2)]), [], 'B が承認版・B のまま＝変更なし');
+  assert.deepEqual(refineChangedPageKeys([pg(H, H)]), [], '承認版が根のまま・戻して同じ sha＝変更なし');
+  assert.deepEqual(refineChangedPageKeys([pg(H2, H)]), ['a-home']);
+});
+
+test('A: 写した後（neutralizeLinks → 連絡先の置き換え）に承認版と同じになるページは「変わっていない」（サーバーと同じ変換）', async () => {
+  const { sha256Hex } = await import('../../src/shared/ai/answersHash.ts');
+  const { replaceContactsInHtml } = await import('../../src/shared/ai/studioDesignVersion.ts');
+  const { neutralizeLinks } = await import('../../src/shared/ai/studioNeutralize.ts');
+  const withMail = '<html><body><p>連絡は info@example.com まで</p></body></html>';
+  const masked = replaceContactsInHtml(neutralizeLinks(withMail)).html;
+  assert.notEqual(masked, withMail);
+  assert.equal(await refineSameAfterCopy(withMail, await sha256Hex(masked)), true, '連絡先だけが違う');
+  assert.equal(await refineSameAfterCopy(withMail, await sha256Hex(withMail)), false, '置き換えた後の sha と比べる（置き換え前の sha とは一致しない）');
+  assert.equal(await refineSameAfterCopy('<p>別</p>', await sha256Hex(masked)), false);
+});
+
+test('E: 取り込みで画像を戻してよい sha は根の版の目録（imgHashes）。形が違う値・重複は除く', () => {
+  assert.deepEqual(refineKnownImgHashes({ imgHashes: [H, H2, H, 'zz', 5, null] }), [H, H2]);
+  assert.deepEqual(refineKnownImgHashes({}), []);
+  assert.deepEqual(refineKnownImgHashes(null), []);
+  assert.deepEqual(refineKnownImgHashes({ imgHashes: 'x' }), []);
+});
+
+test('M: 同じ操作の押し直しは同じ requestId・結果が出たら次は別の鍵・別の操作は別の鍵・上限で古いものを捨てる', () => {
+  let n = 0;
+  const k = createRequestIdKeeper(() => `id${++n}`, 3);
+  const a = k.idFor('import:a-home:x:y');
+  assert.equal(k.idFor('import:a-home:x:y'), a, '再試行は同じ鍵');
+  assert.notEqual(k.idFor('revert:a-home:0:x'), a);
+  k.done('import:a-home:x:y');
+  assert.notEqual(k.idFor('import:a-home:x:y'), a, '結果が出たあとは新しい鍵');
+  for (const x of ['1', '2', '3', '4']) k.idFor(x);
+  assert.ok(k.size() <= 3);
 });
 
 /* ---------- 履歴 ---------- */

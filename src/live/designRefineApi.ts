@@ -5,7 +5,7 @@ import { app, db, EMULATOR } from './firebase';
 import { FUNCTIONS_REGION } from './functionsRegion';
 import { fetchAiImageFor } from './aiVersionApi';
 import {
-  createRefineHtmlReader, refineImportInput, refineRevertInput, refineRevsOf, refineStatusInput, refineStatusOf, submitRefineInput, transitionRefineInput,
+  createRefineHtmlReader, refineImportInput, refineKnownImgHashes, refineRevertInput, refineRevsOf, refineStatusInput, refineStatusOf, submitRefineInput, transitionRefineInput,
   type RefineHtmlDoc, type RefineHtmlReader, type RefineRevView, type RefineStatusView, type RefineTransitionAction,
 } from './designRefineRead';
 import { REFINE_LIMITS } from '@/shared/ai/studioRefine';
@@ -78,14 +78,28 @@ const seriesHtmlDoc = (projectId: string, root: number) => async (sha: string): 
   const s = await getDoc(doc(db, 'projects', projectId, 'designRefine', `r${root}`, 'html', sha));
   return s.exists() ? (s.data() as RefineHtmlDoc) : null;
 };
-const rootHtmlDoc = (projectId: string, root: number) => async (sha: string): Promise<RefineHtmlDoc | null> => {
-  const s = await getDoc(doc(db, 'projects', projectId, 'designVersions', `r${root}`, 'aiHtml', sha));
+const versionHtmlDoc = (projectId: string, rev: number) => async (sha: string): Promise<RefineHtmlDoc | null> => {
+  const s = await getDoc(doc(db, 'projects', projectId, 'designVersions', `r${rev}`, 'aiHtml', sha));
   return s.exists() ? (s.data() as RefineHtmlDoc) : null;
 };
 
-/** 系列 r{root} の HTML の読み口（系列の html → 根の版の aiHtml の順。案件・根の版が変わったら作り直す＝キャッシュを捨てる） */
-export function useRefineHtmlReader(projectId: string | null, root: number | null): RefineHtmlReader | null {
-  return useMemo(() => (projectId && root !== null ? createRefineHtmlReader([seriesHtmlDoc(projectId, root), rootHtmlDoc(projectId, root)]) : null), [projectId, root]);
+/**
+ * 系列 r{root} の HTML の読み口（系列の html → 根の版の aiHtml → 今の承認版の aiHtml の順。案件・根の版・承認版が変わったら作り直す＝キャッシュを捨てる）。
+ * 承認版が再承認の版（根の版と別）のとき、比較表示が読む「承認版のページ」はその版の aiHtml にある
+ */
+export function useRefineHtmlReader(projectId: string | null, root: number | null, approvedRevision: number | null = null): RefineHtmlReader | null {
+  return useMemo(() => {
+    if (!projectId || root === null) return null;
+    const fetches = [seriesHtmlDoc(projectId, root), versionHtmlDoc(projectId, root)];
+    if (approvedRevision !== null && approvedRevision !== root) fetches.push(versionHtmlDoc(projectId, approvedRevision));
+    return createRefineHtmlReader(fetches);
+  }, [projectId, root, approvedRevision]);
+}
+
+/** 根の版の目録の imgHashes（取り込みで埋め込み画像を元に戻してよい sha。B-5）。読めなければ空（呼び出し側は HTML の参照からも集める） */
+export async function fetchRefineKnownImgHashes(projectId: string, root: number): Promise<string[]> {
+  const s = await getDoc(doc(db, 'projects', projectId, 'designVersions', `r${root}`));
+  return s.exists() ? refineKnownImgHashes(s.data()) : [];
 }
 
 /** 画像の読み口（根の版の aiImg。書き出し・プレビューの画像。検査は studioImages が行う） */
@@ -121,10 +135,27 @@ function useLoaded<T>(key: string | null, load: () => Promise<T>, empty: T): Loa
   return { data: current ? state.data : empty, loading: key !== null && !current, error: current ? state.error : null, reload };
 }
 
-/** designRefine の状態（enabled=false なら呼ばない＝区画を出さない役割・承認前）。取り込み・依頼・取り下げの後は reload。失敗・形が違うときは status=null（区画を出さない） */
-export function useRefineStatus(projectId: string | null, enabled: boolean): { status: RefineStatusView | null; loading: boolean; error: Error | null; reload: () => void } {
-  const q = useLoaded<RefineStatusView | null>(enabled && projectId ? `rst:${projectId}` : null, () => fetchRefineStatus(projectId!), null);
-  return useMemo(() => ({ status: q.data, loading: q.loading, error: q.error, reload: q.reload }), [q.data, q.loading, q.error, q.reload]);
+/**
+ * designRefine の状態（enabled=false なら呼ばない＝区画を出さない役割・承認前）。取り込み・依頼・取り下げの後は reload。失敗・形が違うときは status=null（区画を出さない）。
+ * stamp は状態を変える外の値（要約の再承認の状態・承認版の番号・制作の状態）をつないだ文字列: 変わったら取り直す（古い usable・pages を出し続けない。D）。
+ * 取り直している間は直前の状態を出したまま（区画が消えて開いたダイアログが閉じない）。案件が変わったら捨てる
+ */
+export function useRefineStatus(projectId: string | null, enabled: boolean, stamp = ''): { status: RefineStatusView | null; loading: boolean; error: Error | null; reload: () => void } {
+  const pid = enabled && projectId ? projectId : null;
+  const [tick, setTick] = useState(0);
+  const [st, setSt] = useState<{ pid: string; data: RefineStatusView | null; error: Error | null } | null>(null);
+  useEffect(() => {
+    if (pid === null) return undefined;
+    let alive = true;
+    fetchRefineStatus(pid).then((data) => { if (alive) setSt({ pid, data, error: null }); }, (e: unknown) => {
+      console.warn('design.refine load failed', { key: 'status' });
+      if (alive) setSt({ pid, data: null, error: e instanceof Error ? e : new Error(String(e)) });
+    });
+    return () => { alive = false; };
+  }, [pid, stamp, tick]);
+  const reload = useCallback(() => setTick((n) => n + 1), []);
+  const cur = pid !== null && st !== null && st.pid === pid ? st : null;
+  return useMemo(() => ({ status: cur?.data ?? null, loading: pid !== null && cur === null, error: cur?.error ?? null, reload }), [cur, pid, reload]);
 }
 
 /** ページの履歴（root・pageKey が決まっているときだけ読む） */

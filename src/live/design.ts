@@ -4,7 +4,7 @@ import { validateDesignAnswers } from '@/shared/ai/designAnswers';
 import { DESIGN_QUESTIONS } from '@/shared/ai/designQuestions';
 import { HEX_COLOR } from '@/shared/ai/designRules';
 import { DESIGN_VARIANTS, OFFERED_DESIGN_IDS } from '@/shared/ai/designVariants';
-import { designRefineOf, refineRevisionsLeft, type DesignRefine } from '@/shared/ai/studioRefine';
+import { designRefineOf, type DesignRefine } from '@/shared/ai/studioRefine';
 import type { DesignCopy, DesignCopySource, DesignInternalBasis, DesignVersionBasis, DesignVersionCtx, DesignVersionMeta } from '@/shared/ai/designVersion';
 import { MEMO_CHECK_TEXT, MEMO_VARIANTS, type DesignMemoNotes } from '@/features/design/designMemo';
 import { toIso } from './model';
@@ -218,10 +218,12 @@ export function refineVersionToRead(summary: DesignSummary | null): number | nul
   return summary.refine?.status === 'requested' ? summary.refine.revision : null;
 }
 
-/** 版の上限の残り（P-19。画面は revisionsLeftWarn 以下で「あと n 回」）。サーバーの式（nextDesignRevision）と同じ。要約が無ければ null */
-export function designRevisionsLeft(summary: DesignSummary | null): number | null {
-  return summary ? refineRevisionsLeft({ revision: summary.revision, ...(summary.refine ? { refine: summary.refine } : {}) }) : null;
-}
+/**
+ * 「今の承認版」の読み取りが拒否された（useLiveDesign の versionDenied）を、お客様の画面の判定に使うか（B）。
+ * 再承認の版（refRev≠null）は別の版を読むので、前の承認版の拒否を持ち込まない（版の目録が読めるのに「社内で確認中」になり、再承認を見られなくなる）。
+ * 再承認の版の可否は、その版の目録の読み取りの結果（designVersionDeniedView）だけで決める
+ */
+export const designOldVersionDenied = (refRev: number | null, versionDenied: boolean): boolean => refRev === null && versionDenied;
 
 export type ClientDesignView =
   | { kind: 'none' }

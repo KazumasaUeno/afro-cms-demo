@@ -309,7 +309,7 @@ function tooComplex(html: string): boolean {
     const c = html.charCodeAt(i);
     if (c === 60) {
       if (++lt > L.maxLt || lt * html.length > L.maxLtWork) return true;
-      if ((html.charCodeAt(i + 1) | 32) === 115 && /^select(?![A-Za-z0-9_])/i.test(html.slice(i + 2, i + 8)) && ++sel > L.maxSelect) return true;
+      if ((html.charCodeAt(i + 1) | 32) === 115 && /^select(?![A-Za-z0-9_])/i.test(html.slice(i + 1, i + 8)) && ++sel > L.maxSelect) return true;
     }
     if (isWs(c)) { if (++run > L.maxWhitespaceRun) return true; } else run = 0;
   }

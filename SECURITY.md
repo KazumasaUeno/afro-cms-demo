@@ -61,3 +61,6 @@
 1. 協力会社の読み取りの範囲を広げる（`designRefine` の `audit`・`req`・`ack` を `assigned` へ緩める等）ときは見直す
 2. 書き出しの記録が要る案件（契約上・個人情報の委託先管理）が出たら、取り消して書き出し callable ＋記録へ変える
 3. `firestore.rules` の `designRefine` の式を変えたら、この表の「Rules が実際に止めていること」を直す
+
+### 出す前の必須（STUDIO_HTML_IO を on にする条件）
+- **SO-SEC-HIO-19 の警報**: 拒否の多発（`design.refine` の `unsafe-html`）が **1 日 50 件を超えたら WARN** を出す設定（ログベースの警報。担当: platform-engineer）が**入っていること**が、`STUDIO_HTML_IO` を on にする前の条件。未設定のまま on にしない（拒否の総当たり・攻撃の試行を見逃す。THREAT HIO-T-15・REQ §11）。設定したらこの行に設定日・警報名を記録する（`docs/TODO.md` の同名の項目が閉じるまで未設定として扱う）

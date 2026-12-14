@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { designVersionDeniedView } from '../../src/live/design.ts';
+import { designOldVersionDenied, designVersionDeniedView } from '../../src/live/design.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const denied = { code: 'permission-denied' };
@@ -29,6 +29,15 @@ test('対象外は false（今までどおりエラー・通常表示）: 担当
   assert.equal(designVersionDeniedView('client', 'requested', null), false);
 });
 
+test('B: 前の承認版の拒否は再承認の版へ持ち込まない（承認版 false/再承認 true の組み合わせ）。再承認の版の可否はその版の目録の結果だけ', () => {
+  assert.equal(designOldVersionDenied(null, true), true, '通常: 今の承認版の拒否はそのまま');
+  assert.equal(designOldVersionDenied(null, false), false);
+  assert.equal(designOldVersionDenied(3, true), false, '再承認の版を読むときは、前の承認版の拒否を使わない（旧実装は true で再承認の目録を読まなかった）');
+  assert.equal(designOldVersionDenied(3, false), false);
+  assert.equal(designVersionDeniedView('client', 'approved', denied), true, '再承認の版の目録自体が拒否されたら社内で確認中');
+  assert.equal(designVersionDeniedView('client', 'approved', null), false, '再承認の版が読めれば表示する');
+});
+
 test('画面の配線: 3 か所が同じ関数を使い、denied を「社内で確認中」にする（承認ボタン・reader・トーストを出さない）', () => {
   const repo = read('src/live/repositories.tsx');
   assert.match(repo, /designVersionDeniedView\(client \? 'client' : 'staff', summary\?\.status, v\.error\)/);
@@ -36,7 +45,9 @@ test('画面の配線: 3 か所が同じ関数を使い、denied を「社内で
   const portal = read('src/live/pages/PortalApprovalPage.tsx');
   assert.match(portal, /designVersionDeniedView\('client', dz\.summary\?\.status, man\.error\)/);
   assert.match(portal, /const internalOnly = versionDenied \|\|/);
-  assert.match(portal, /useAiVersionManifest\(pid, denied \|\| dz\.versionDenied \? null : rev\)/, '拒否された版の目録を読み直さない');
+  assert.match(portal, /const oldDenied = designOldVersionDenied\(refRev, dz\.versionDenied\);/, '今の承認版の拒否は、再承認の版（別の版）の読み取りに持ち込まない（B）');
+  assert.match(portal, /useAiVersionManifest\(pid, denied \|\| oldDenied \? null : rev\)/, '拒否された版の目録を読み直さない');
+  assert.match(portal, /const versionDenied = oldDenied \|\| designVersionDeniedView/);
   assert.match(portal, /useAiVersionReader\(pid, aiView && !internalOnly \? rev : null\)/, 'HTML の reader を張らない');
   const prev = read('src/live/pages/LiveDesignPreviewPage.tsx');
   assert.match(prev, /if \(q\.versionDenied\)/);

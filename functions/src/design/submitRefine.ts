@@ -21,6 +21,7 @@ import { isStudioAiPageKey } from '../ai/shared/studioAiPage';
 import {
   buildStudioRefineManifest, studioDesignContentHashOf, studioDesignVariantMetas, StudioDesignVersionError, type StudioRefineManifestPage,
 } from '../ai/shared/studioDesignVersion';
+import { refineStoreGate } from '../ai/shared/studioRefineHtml';
 import { designRefineOf, refinePolicy, refineRevisionsLeft, refineRootOf, type RefineMode, type RefineReason } from '../ai/shared/studioRefine';
 import { refineCustomerVisible, studioHtmlIoEnabled } from '../studioAi/flags';
 import {
@@ -129,7 +130,8 @@ async function evaluate(rd: Reader, deps: SubmitRefineDeps, db: Firestore, pid: 
   if (rootPages.length < 1 || rootPages.length > MAX_PAGES || rootPages.some((pg) => !isStudioAiPageKey(pg.pageKey))) throw precondition('state');
   const prevByKey = new Map((Array.isArray(prev.pages) ? (prev.pages as unknown[]).map(obj) : []).map((pg) => [pg.pageKey, pg] as const));
   const [headSnap, ...pageSnaps] = await Promise.all([rd.get(refineRootRef(db, pid, root)), ...rootPages.map((pg) => rd.get(refinePageRef(db, pid, root, pg.pageKey as string)))]);
-  if (headSnap.exists && obj(headSnap.data()).variant !== selected) throw reasonError('base-not-approved'); // 下書きに戻した後の古い系列
+  // 系列の頭が根の版・採用案と食い違う（古い系列・改ざん）は status・取り込みと同じ state（下書きに戻した後は要約が approved でなく、上の not-approved で止まる）
+  if (headSnap.exists) { const h = obj(headSnap.data()); if (h.rootRevision !== root || h.variant !== selected) throw precondition('state'); }
   const pages: SeriesPage[] = rootPages.map((pg, i) => {
     const pageKey = pg.pageKey as string;
     const rootSha = String(obj(obj(pg.html)[selected]).sha ?? '');
@@ -210,6 +212,9 @@ async function preparePage(db: Firestore, pid: string, view: View, pg: SeriesPag
   const s = obj(snap.data());
   const r = await prepareVersionHtml({ variant, slot: 'a', html: s.html, bytes: s.bytes, htmlSha256: s.htmlSha256 }, variant, 'a', { verbatim: unchanged });
   if (!r.ok) return { ok: false, codes: r.codes };
+  // 多層防御（H）: 写した後の HTML にも取り込みと同じ保存の関所（安全検査・CSP の不変条件・負荷の上限）を通す。写しの規則（versionCopy）の検査と別の層で、通らなければ版を作らない
+  const gate = refineStoreGate(r.html);
+  if (!gate.ok) return { ok: false, codes: ['store-gate', gate.reason, ...gate.codes] };
   // 系列の記録の sha と中身から再計算した sha が違えば写さない（SO-SEC-HIO-13）
   if (r.srcSha !== pg.curSha) return { ok: false, codes: ['hash-mismatch'] };
   return { ok: true, prepared: r };

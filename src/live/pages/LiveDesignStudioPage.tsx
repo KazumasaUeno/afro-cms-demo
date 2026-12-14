@@ -244,7 +244,7 @@ function LiveDesignStudio({ doc }: { doc: ProjectDoc }) {
           approvedText={approvedText}
           sitemapNote={sitemapNote}
           version={versionNode}
-          after={status === 'approved' && aiView ? <LiveRefineSection pid={pid} role={account.role} affiliation={account.affiliation} approved summary={summary} pageLabelOf={pageLabelOf} /> : undefined}
+          after={status === 'approved' && aiView ? <LiveRefineSection pid={pid} role={account.role} affiliation={account.affiliation} approved summary={summary} buildStatus={buildStatus} pageLabelOf={pageLabelOf} /> : undefined}
           differs={!!aiView && studioVersionDiffers(aiView.workHash, ctx.workHash)}
           request={{ show: b.request, blocks: canSubmit ? [] : blocks.length > 0 ? blocks : ['3 案がそろっていないページがあります'], busy, onClick: () => setConfirmRequest(true) }}
           actions={{
