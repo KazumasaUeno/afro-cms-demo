@@ -14,9 +14,10 @@ import { HttpsError } from 'firebase-functions/https';
 import { resolveCaller, type AuthLike } from '../ai/authz';
 import { errorCodeOf } from '../ai/log';
 import { isStudioAiPageKey } from '../ai/shared/studioAiPage';
+import { versionPinStatus } from '../ai/shared/studioRefine';
 import { PURGE_LOCK_ID, metaRef as studioMetaRef, pageRef } from '../studioAi/common';
 import {
-  accountRef, assertActiveAccount, conflict, failureFields, invalid, isObj, projectIdOf, projectRef, seqOf, strictInput, summaryStatus, tokenEmail, versionRef,
+  accountRef, assertActiveAccount, conflict, failureFields, invalid, isObj, projectIdOf, projectRef, seqOf, strictInput, tokenEmail, versionRef,
   type DesignDeps, type DesignProject, type Obj,
 } from './common';
 import {
@@ -215,11 +216,9 @@ async function runPin(tx: Tx, db: Firestore, deps: DesignPinDeps, input: Input, 
   if (op !== 'create' && (!pin || pin.ctx !== ctx)) throw denied(); // 他案件・存在しない・置き場違い（区別しない）
   const authorKey = pinAuthorKey(pid, caller.uid);
   const dsg = isObj(p.design) ? p.design : {};
-  const verStatus = summaryStatus(p);
   const version = isWork ? undefined : {
     customerVisible: verSnap?.exists === true && (verSnap.data() as Obj).customerVisible === true,
-    status: dsg.approvedRevision === rev ? 'approved' as const : verStatus === 'requested' ? 'requested' as const : 'other' as const,
-    current: dsg.revision === rev,
+    ...versionPinStatus(dsg, rev), // 再承認の依頼中の版は requested・current（DF-7・REF-30）。他は今と同じ
   };
   if (!isWork && !verSnap?.exists) throw denied();
   // 作業中のピンで htmlSha が今の案と違う（作り直し後の「前の版のピン」）は、編集・削除できない（解決・未解決に戻すだけ。版の古いピンと同じ）。今の sha が分からないときも古い扱い

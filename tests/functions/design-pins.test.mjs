@@ -475,3 +475,28 @@ test('作り直された案の前の work ピン（htmlSha≠今の sha）: 編�
   await db.doc('projects/p1/studioAiPages/a-home/studioAiVariants/creative-a').update({ htmlSha256: 'd'.repeat(64) });
   await assert.rejects(act('devA', 'edit', p3.pinId, { text: 'x', baseSeq: 2 }), oldRej, '枠の sha が変われば古い');
 });
+
+test('REF-30 再承認の依頼中の版（refine.requested）: お客様が mode on でピンを置ける。承認後は見るだけ・internal は拒否・承認版の旧ピンは今まで通り', async () => {
+  await seedVersion({ status: 'approved', revision: 1, approvedRevision: 1 });
+  const html = Object.fromEntries(['minimal', 'premium', 'creative'].map((v) => [v, { sha: VSHA, bytes: 10 }]));
+  await db.doc('projects/p1/designVersions/r2').set({ revision: 2, source: 'ai', kind: 'refine', rootRevision: 1, customerVisible: true, pages: [{ pageKey: 'a-home', label: 'ホーム', path: '/', html }] });
+  const refine = { status: 'requested', revision: 2, requestedAt: T, contentHash: 'c'.repeat(64), changedPages: ['a-home'] };
+  const V2 = 'projects/p1/designVersions/r2/designPins';
+  await db.doc('projects/p1').update({ design: { status: 'approved', revision: 1, approvedRevision: 1, refine } });
+  await assert.rejects(create('cli', { ctx: 'r2', expectHtmlSha: undefined }, { deps: { flags: { mode: 'internal' } } }), notOpen, 'internal はお客様拒否');
+  const c = await create('cli', { ctx: 'r2', expectHtmlSha: undefined, text: '再承認の版へ' });
+  assert.equal((await get(`${V2}/${c.pinId}`)).authorSide, 'client');
+  assert.deepEqual([(await get(`${V2}/${c.pinId}`)).ctx, (await get(`${V2}/${c.pinId}`)).htmlSha], ['r2', VSHA]);
+  await act('cli', 'resolve', c.pinId, { ctx: 'r2' }); // 自分のピンの操作も依頼中は可
+  // 承認版（r1）は依頼中でも従来どおりお客様は置けない
+  await assert.rejects(vcreate('cli'), notOpen, '承認済みの版');
+  // 依頼が取り下げ（none）になると r2 は見るだけ
+  await db.doc('projects/p1').update({ design: { status: 'approved', revision: 1, approvedRevision: 1, refine: { status: 'none', revision: 2 } } });
+  await assert.rejects(create('cli', { ctx: 'r2', expectHtmlSha: undefined, y: 9 }), notOpen, '依頼が無い');
+  // 承認された（approvedRevision=2）後は見るだけ
+  await db.doc('projects/p1').update({ design: { status: 'approved', revision: 2, approvedRevision: 2, refine: { status: 'none', revision: 2 } } });
+  await assert.rejects(create('cli', { ctx: 'r2', expectHtmlSha: undefined, y: 9 }), notOpen, '承認後は見るだけ');
+  // refine が壊れた形なら従来の判定（r2 は current でも requested でもない）
+  await db.doc('projects/p1').update({ design: { status: 'approved', revision: 1, approvedRevision: 1, refine: { status: 'requested', revision: 2 } } });
+  await assert.rejects(create('cli', { ctx: 'r2', expectHtmlSha: undefined, y: 9 }), notOpen, '壊れた refine');
+});
