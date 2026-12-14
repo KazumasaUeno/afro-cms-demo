@@ -2,7 +2,7 @@ import {
   Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, FormControlLabel, Radio, RadioGroup, Stack, TextField, Typography,
 } from '@mui/material';
 import { ArrowLeft, ArrowRight, BadgeCheck, ListTodo, Palette, PenLine, ShieldCheck, Wand2 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import { BuildFlowNav } from '@/components/layout/BuildFlowNav';
 import { PageHeader, Surface } from '@/components/ui';
@@ -19,11 +19,15 @@ import { PastMemosView, StudioAiVersionView, StudioApprovalArea } from '@/featur
 import {
   STUDIO_AI_TEXT as T, STUDIO_AI_VARIANT_NAME, STUDIO_APPROVAL_TEXT as AT, studioAiPageRows, studioAiRunButtons, studioRequestBlocks, type StudioAiPageState,
 } from '@/features/studioAi/studioAiUi';
+import { PinsSection } from '@/features/studioAi/pins/PinsSection';
+import { pinAccessOf } from '@/features/studioAi/pins/pinGeometry';
 import type { DesignId } from '@/types';
 import { BuildSequence } from './BuildSequence';
 import { designBlockers } from './designReq';
 import { personalize, useDesignContext } from './designContext';
 import { DEMO_VARIANT_IDS, demoAfter, demoManifestView, demoVariantHtml, demoVersionRead } from './demoStudioAi';
+
+import { createDemoPinStore, createDemoPinsPort, demoHtmlSha, demoOpenByPage, type DemoPinStore } from './demoPins';
 
 // 営業プレゼンのプチ要件定義（PetitResult）が使う（本体は View。U3a）
 export { DeviceToggle } from './DesignStudioView';
@@ -84,6 +88,16 @@ export default function DesignStudioPage() {
   const timers = useRef<number[]>([]);
   useEffect(() => () => { timers.current.forEach((t) => window.clearTimeout(t)); }, []);
   const [confirm, setConfirm] = useState<Confirm>(null);
+
+  /* ---------- ピン（本番と同じ部品。デモはブラウザの localStorage に持つ。権限の判定表は本番と同じ pinPolicy） ---------- */
+  const projectId = currentProject(state).id;
+  const pinStore = useMemo<DemoPinStore>(() => createDemoPinStore(typeof window === 'undefined' ? null : window.localStorage, `afro-cms-demo:pins:${projectId}`), [projectId]);
+  useSyncExternalStore(pinStore.subscribe, pinStore.version, pinStore.version);
+  const pinRole = dev ? 'internal' as const : 'admin' as const;
+  const verStatusRef = useRef<'requested' | 'approved' | 'other'>('other');
+  verStatusRef.current = status === 'approved' ? 'approved' : status === 'requested' ? 'requested' : 'other';
+  const pinPort = useMemo(() => createDemoPinsPort({ store: pinStore, projectId, role: pinRole, versionInfo: () => ({ status: verStatusRef.current, current: true }) }), [pinStore, projectId, pinRole]);
+  const openByPage = demoOpenByPage(pinStore);
 
   const start = () => {
     if (!sel) return;
@@ -146,7 +160,12 @@ export default function DesignStudioPage() {
     ? `お客様が承認しました。案: ${design.selected ? `${STUDIO_AI_VARIANT_NAME[design.selected]}「${selectedVariant?.name ?? ''}」` : ''}・${formatDateTime(design.approvedAt)}・第 ${rev} 版`
     : undefined;
   const versionNode: ReactNode = status !== 'draft' && versionRead && curVersionPage
-    ? <StudioAiVersionView view={manifest} pageKey={curVersionPage.pageKey} onPage={setVersionPage} read={{ loading: false, read: versionRead }} />
+    ? <StudioAiVersionView view={manifest} pageKey={curVersionPage.pageKey} onPage={setVersionPage} read={{ loading: false, read: versionRead }}
+      pins={{
+        port: pinPort, projectId, showPrevious: true,
+        access: pinAccessOf({ role: pinRole, mode: 'on', ctx: `r${rev}`, archived: false, version: { customerVisible: true, status: verStatusRef.current, current: true } }),
+        unresolved: openByPage[curVersionPage.pageKey] ?? 0,
+      }} />
     : undefined;
 
   const [confirmRequest, setConfirmRequest] = useState(false);
@@ -250,6 +269,14 @@ export default function DesignStudioPage() {
           canPurge={false}
           onResetStyle={() => undefined}
           onPurge={() => undefined}
+          pins={sel && shown.some((v) => v.html !== null) ? (
+            <PinsSection
+              port={pinPort} projectId={projectId} ctx="work" pageKey={sel.pageKey} testId="studio-work-pins" showPrevious
+              variants={shown.map((v) => ({ id: v.id, name: STUDIO_AI_VARIANT_NAME[v.id], html: v.html, curSha: v.html ? demoHtmlSha(v.html) : null }))}
+              access={pinAccessOf({ role: pinRole, mode: 'on', ctx: 'work', archived: false })}
+              unresolved={openByPage[sel.pageKey] ?? 0}
+            />
+          ) : null}
         />
         <StudioApprovalArea
           status={status}
