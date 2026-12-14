@@ -1406,3 +1406,11 @@
 - デモ（GitHub Pages）にもピン（ブラウザ内保存。本番と同じ画面）
 - 検証: test:unit 1439/1439・test:functions 1181/1181・test:rules 1562/1562（deploy の中）・storage 5/5・E2E S1〜S8 PASS（エミュレータ）。Codex img-pins-r1 3 回目 PASS・code-reviewer Approve w/ comments・security PASS
 - 本番反映（12-14）: firestore:rules,indexes → functions → hosting:app（枝 feat/studio-images-pins-ui b60d53f。main ccfc385 を含む）。戻し: 画像だけ止めるなら `STUDIO_AI_IMAGES=off` で functions を再 deploy。全体は hosting → functions を前の版へ（ピンのデータは残るが壊れない）
+
+## サイトマップのページの URL パスを画面で直せるように — 2026-12-14
+
+- 理由: AI が作ったサイトマップのパスが今のサイトと違うと（アイグランの求人一覧・応募フォーム・よくある質問が 404）、スタジオの AI が今のページを読めず、ページに合わないデザインになっていた
+- 変更: ページの横の欄に「URL パス」を追加（現在・改善後の両方。検査はページ追加と同じ validatePath。承認済みは読み取りのみ）。サーバーの保存処理は変更なし
+- 注意: パスを変えると、そのページのスタジオ AI 案は「古い」になる（作り直す）。素材・CMS の紐づけはパスなので外れる（TODO）
+- 検証: test:unit 1373/1373・tsc・build。code-reviewer Approve with comments（Minor は TODO へ）
+- 本番反映（12-14）: hosting:app のみ（main 916c466 ＋ 9bab9fc）

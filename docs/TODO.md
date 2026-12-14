@@ -205,3 +205,5 @@
 
 - [ ] designVersions の目録 get はお客様に対して customerVisible で絞っていない（ページ名・パス・案の名前だけ。HTML は無い）。SO-INT 12-13 では受容。あとで `source!='studio-ai'||customerVisible==true` で絞る（ポータルの一覧クエリを確認してから）
 - [ ] 法務の記録 `AI-SCOPE: design-studio` の文言は許可リストの範囲で書かれている（§3.0.1 で全案件へ拡大を記録済み）。本文の整理・§3.1 の判断はユーザーの作業
+- [ ] (12-14) サイトマップの URL パスを変えると、素材（src/data/assets.ts:95-100）・CMS の sitemapPaths（CmsEditorPage.tsx:70）の紐づけが外れる。パス変更時に付け替えるか警告する（CR path-edit Minor-2）
+- [ ] (12-14) SitemapView の URL パス欄のテストが無い（編集で path が変わる・重複でエラー・locked で変えられない）。入力途中の不正なパス・ページ名で自動保存がサーバー拒否の通知を出す（既存の動き。検査エラー中は保存しない案）（CR path-edit Minor-1/3）
