@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Alert, Box, Button, Chip, CircularProgress, Stack, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
 import { RefreshCw, Sparkles, Trash2 } from 'lucide-react';
 import { Surface } from '@/components/ui';
@@ -6,8 +7,8 @@ import { LiveFrame } from '@/features/present/live/LiveFrame';
 import type { StudioAiVariantId } from '@/shared/ai/studioAiVariants';
 import {
   STUDIO_AI_STALE_LABEL, STUDIO_AI_STATUS_LABEL, STUDIO_AI_TEXT as T, STUDIO_AI_VARIANT_LAST_LABEL, STUDIO_AI_VARIANT_NAME,
-  studioAiCheckNote, studioAiErrorText, studioAiStitchLevel, studioAiVariantMood,
-  type StudioAiPageRow, type StudioAiPageState, type StudioAiRunButtons, type StudioAiUsage, type StudioAiVariantLast, type StudioAiVariantDoc,
+  studioAiCheckNote, studioAiErrorText, studioAiImageNoteLines, studioAiStitchLevel, studioAiVariantMood,
+  type StudioAiPageRow, type StudioAiPageState, type StudioImageNote, type StudioAiRunButtons, type StudioAiUsage, type StudioAiVariantLast, type StudioAiVariantDoc,
 } from './studioAiUi';
 
 /** 1 案の表示（html が null なら枠は出さず理由を書く） */
@@ -23,6 +24,10 @@ export interface StudioAiVariantShown {
   hasPrev: boolean;
   /** Claude チェックの結果（社内の画面だけ。html を出している案のとき。REQ §11.8） */
   check?: Pick<StudioAiVariantDoc, 'checkStatus' | 'checkCodes' | 'check'> | null;
+  /** 「イメージ画像（AI 生成）を含みます」（その案が生成画像を使うときだけ。U7・AC-I-12） */
+  imageLabel?: string | null;
+  /** 画像の注記（社内の画面だけ。お客様の画面には渡らない） */
+  imageNotes?: readonly StudioImageNote[];
 }
 
 export interface StudioAiSectionProps {
@@ -45,6 +50,8 @@ export interface StudioAiSectionProps {
   onDelete: () => void;
   onResetStyle: () => void;
   onPurge: () => void;
+  /** ピンの入り口（U10。選んだページの案の下。本番の画面だけが渡す） */
+  pins?: ReactNode;
 }
 
 const TONE: Record<string, 'default' | 'info' | 'success' | 'warning' | 'error'> = {
@@ -170,6 +177,16 @@ export function StudioAiSectionView(p: StudioAiSectionProps) {
                           <Typography variant="caption">{v.invalid ? T.invalidVariant : v.last === 'queued' || v.last === 'generating' || v.last === 'checking' ? STUDIO_AI_VARIANT_LAST_LABEL[v.last] : T.variantNone}</Typography>
                         </Box>
                       )}
+                      {v.html !== null && v.imageLabel && (
+                        <Typography variant="caption" data-testid={`studio-ai-image-label-${v.id}`} sx={{ display: 'block', mt: 0.5 }}>{v.imageLabel}</Typography>
+                      )}
+                      {v.html !== null && studioAiImageNoteLines(v.imageNotes).length > 0 && (
+                        <Box data-testid={`studio-ai-image-notes-${v.id}`} role="note" sx={{ mt: 0.5 }}>
+                          {studioAiImageNoteLines(v.imageNotes).map((t) => (
+                            <Typography key={t} variant="caption" sx={{ display: 'block', color: 'text.secondary' }}>{t}</Typography>
+                          ))}
+                        </Box>
+                      )}
                       {v.html !== null && v.check && (() => {
                         const n = studioAiCheckNote(v.check);
                         return (
@@ -197,6 +214,7 @@ export function StudioAiSectionView(p: StudioAiSectionProps) {
                   ))}
                 </Box>
               )}
+              {p.pins}
             </>
           )}
         </>

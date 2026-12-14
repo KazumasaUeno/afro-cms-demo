@@ -10,8 +10,7 @@ import { buildProposal } from '@/features/requirements/buildProposal';
 import { isAnswered, validateAnswer } from '@/features/requirements/validation';
 import { projectFromDraft, siteHost } from '@/features/projects/projectForm';
 import type { Query, Repositories } from '@/repositories/types';
-import type { AnswerValue, ApprovalLog, ClientAccount, DesignId, DevUser, WbsId, WbsItem } from '@/types';
-import { checkMemo, MEMO_CHECK_TEXT, normalizeMemo } from '@/features/design/designMemo';
+import type { AnswerValue, ApprovalLog, ClientAccount, DevUser, WbsId, WbsItem } from '@/types';
 import { isPermissionDenied } from './portalSchedule';
 import type { ScheduleDraft } from '@/data/schedule';
 import type { AiDraftDoc, AiEditableV3, StoredProposal } from '@/types/aiDraft';
@@ -886,7 +885,7 @@ const designAiRef = (pid: string) => doc(db, 'projects', pid, 'aiDrafts', 'desig
 /** 回答の保存をまとめる時間（ヒアリングの回答 ANSWER_DEBOUNCE_MS と同じ） */
 const DESIGN_SAVE_DELAY_MS = 1200;
 
-type DesignCallableName = 'saveDesignAnswers' | 'submitDesign' | 'transitionDesign' | 'requestDesignCopy' | 'saveDesignMemo';
+type DesignCallableName = 'saveDesignAnswers' | 'submitDesign' | 'transitionDesign' | 'requestDesignCopy';
 async function designCall<O>(name: DesignCallableName, input: Record<string, unknown>, op: 'save' | 'approve' | 'submit' | 'memo'): Promise<O> {
   try {
     const { data } = await httpsCallable<Record<string, unknown>, O>(siteFns(), name, { timeout: SITE_CALL_TIMEOUT_MS })(input);
@@ -1023,8 +1022,6 @@ export interface LiveDesignActions {
   approve: (shown: DesignShown) => Promise<void>;
   proxyApprove: (shown: DesignShown, note: string) => Promise<void>;
   requestCopy: (o: DesignCopyOptions) => Promise<{ state: string; requestId: string }>;
-  /** 案のメモの保存（承認の後も可。空で削除）。baseEditSeq は画面が持つ design/memo の editSeq。競合は DesignConflictError（メモの文言） */
-  saveMemo: (variant: DesignId, text: string, baseEditSeq: number) => Promise<number>;
 }
 
 /**
@@ -1113,15 +1110,6 @@ export function useLiveDesignActions(projectId: string): LiveDesignActions {
         // AI は回答の editSeq を前提にするので、待っている回答を先に書き切る
         await saver.flush();
         return designCall<{ state: string; requestId: string }>('requestDesignCopy', designCopyRequestInput(pid, crypto.randomUUID(), o), 'submit');
-      },
-      saveMemo: async (variant, text, baseEditSeq) => {
-        afro();
-        // 先回りの検査（正はサーバー）。送る前に正規化する
-        const check = checkMemo(text);
-        if (check !== 'ok') throw new Error(MEMO_CHECK_TEXT[check]);
-        const out = await designCall<{ editSeq?: unknown }>('saveDesignMemo', { projectId: pid, baseEditSeq, variant, text: normalizeMemo(text) }, 'memo');
-        if (!out || typeof out.editSeq !== 'number') throw new Error('saveDesignMemo: unexpected result');
-        return out.editSeq;
       },
     };
   }, [session, projectId]);

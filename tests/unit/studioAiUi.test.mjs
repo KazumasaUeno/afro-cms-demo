@@ -2,7 +2,7 @@
 // React・Firebase を import しない（純関数と、ファイルの静的な検査）。実行: npm run test:unit
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import {
   STUDIO_AI_FRAME_CSP, STUDIO_AI_FRAME_SANDBOX, STUDIO_AI_STATUS_LABEL, STUDIO_AI_TEXT,
@@ -16,6 +16,7 @@ import { studioDefaultOn, studioTargetOn } from '../../src/shared/ai/studioAiPag
 import { validateStudioSavedVariant } from '../../src/shared/ai/studioAiSaved.ts';
 import { sha256Hex } from '../../src/shared/ai/answersHash.ts';
 
+const readdirSyncDeep = (d) => readdirSync(new URL(`../../${d}`, import.meta.url), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? readdirSyncDeep(`${d}/${e.name}`) : /\.(ts|tsx)$/.test(e.name) ? [`${d}/${e.name}`] : []));
 const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
 
 const BASIS = { sitemapRevision: 3, nodeHash: 'h1', reqRevision: 2, answersSeq: 5, styleVersion: 1, siteText: 'read' };
@@ -409,4 +410,73 @@ test('U7/U8: 失敗コード ai-names-unavailable は専用の文言（汎用に
   assert.match(t, /登録|名前|確認/);
   assert.doesNotMatch(t, /ai-names-unavailable/);
   assert.match(studioSubmitErrorText({ code: 'functions/failed-precondition', details: { reason: 'design-locked' } }), /承認を依頼中または承認済み/);
+});
+
+// ---------- U7: 画像の配線（AC-I-12・AC-I-18。ラベルは 3 か所・imageNotes は社内だけ） ----------
+import { STUDIO_AI_IMAGE_LABEL, studioImageView } from '../../src/features/studioAi/studioImages.ts';
+import { STUDIO_AI_IMAGE_NOTE_TEXT, studioAiImageNoteLines } from '../../src/features/studioAi/studioAiUi.ts';
+
+const SHA_A = 'a'.repeat(64), SHA_B = 'b'.repeat(64);
+const loadedImg = (sha, source) => ({ sha, dataUrl: 'data:image/png;base64,AAAA', mime: 'image/png', w: 10, h: 10, role: 'photo', source });
+const IMG_HTML = (sha) => `<html><body><img data-pimg="${sha}" src="data:," alt="x"></body></html>`;
+
+test('U7 AC-I-12: ラベルは読めて検査を通った source=stitch の画像を使う案だけ（site だけ・読めない・画像なしは出ない）', () => {
+  assert.equal(studioImageView(IMG_HTML(SHA_A), new Map([[SHA_A, loadedImg(SHA_A, 'stitch')]])).label, STUDIO_AI_IMAGE_LABEL);
+  assert.equal(STUDIO_AI_IMAGE_LABEL, 'イメージ画像（AI 生成）を含みます');
+  assert.equal(studioImageView(IMG_HTML(SHA_A), new Map([[SHA_A, loadedImg(SHA_A, 'site')]])).label, null);
+  assert.equal(studioImageView(IMG_HTML(SHA_A), new Map()).label, null, '読めていない間は出さない');
+  assert.equal(studioImageView(IMG_HTML(SHA_A), undefined).label, null);
+  assert.equal(studioImageView('<html><body><p>x</p></body></html>', new Map([[SHA_B, loadedImg(SHA_B, 'stitch')]])).label, null, '参照が無い案');
+});
+
+test('U7 AC-I-18: 画像の参照が無い既存の案・版は HTML がそのまま（差し込みで変わらない）', () => {
+  const old = '<!DOCTYPE html><html><body><h1>既存</h1><img src="data:," alt="x"></body></html>';
+  assert.equal(studioImageView(old, new Map()).html, old);
+  const v = studioImageView(IMG_HTML(SHA_A), new Map([[SHA_A, loadedImg(SHA_A, 'stitch')]]));
+  assert.ok(v.html.includes('data:image/png;base64,AAAA'), '読めた画像は差し込まれる');
+  assert.ok(!v.html.includes('data-pimg="' + SHA_B));
+});
+
+test('U7: 3 か所（作業中・承認欄・ポータル）が同じ入り口 studioImageView でラベルを出す', () => {
+  const work = read('src/features/studioAi/StudioAiSectionView.tsx');
+  const ver = read('src/features/studioAi/StudioApprovalArea.tsx');
+  const portal = read('src/features/portal/PortalAiDesignSection.tsx');
+  assert.match(work, /studio-ai-image-label-/);
+  assert.match(ver, /studioImageView\(/); assert.match(ver, /studio-version-image-label-/);
+  assert.match(portal, /studioImageView\(/); assert.match(portal, /portal-ai-image-label-/);
+  assert.match(read('src/live/LiveStudioAiSection.tsx'), /studioImageView\(/);
+});
+
+test('U7: imageNotes は社内の作業中の案だけ。承認欄・ポータル・お客様の経路に無い。知らないコードは捨てる', () => {
+  const v = parseStudioAiVariant({ variant: 'minimal', slot: 'a', html: '<p>x</p>', bytes: 8, htmlSha256: 'h', imageNotes: ['site-partial', 'evil<script>', 7, 'site-partial', 'save-failed'] });
+  assert.deepEqual(v.imageNotes, ['site-partial', 'save-failed']);
+  assert.deepEqual(parseStudioAiVariant({ variant: 'minimal', slot: 'a', html: '<p>x</p>', bytes: 8, htmlSha256: 'h' }).imageNotes, []);
+  assert.deepEqual(studioAiImageNoteLines(['site-failed']), [STUDIO_AI_IMAGE_NOTE_TEXT['site-failed']]);
+  assert.deepEqual(studioAiImageNoteLines(undefined), []);
+  for (const f of ['src/features/studioAi/StudioApprovalArea.tsx', 'src/features/portal/PortalAiDesignSection.tsx', 'src/live/pages/PortalApprovalPage.tsx', 'src/features/portal/PortalApprovalParts.tsx', 'src/live/aiVersionApi.ts']) {
+    assert.equal(/imageNotes|studioAiImageNoteLines|STUDIO_AI_IMAGE_NOTE_TEXT/.test(read(f)), false, f);
+  }
+  assert.match(read('src/features/studioAi/StudioAiSectionView.tsx'), /studioAiImageNoteLines\(v\.imageNotes\)/);
+});
+
+test('U7 AC-I-13: 画像を足しても srcdoc は LiveFrame kind="after" だけ（dangerouslySetInnerHTML・innerHTML を新規コードに持たない）', () => {
+  for (const f of ['src/features/studioAi/studioImages.ts', 'src/features/studioAi/pins/PinsSection.tsx', 'src/features/studioAi/pins/pinDocs.ts', 'src/live/designPinsApi.ts']) {
+    assert.equal(/dangerouslySetInnerHTML|innerHTML/.test(read(f)), false, f);
+  }
+  assert.match(read('src/features/studioAi/StudioApprovalArea.tsx'), /kind="after"/);
+});
+
+test('U10 AC-P-01: メモ欄（StudioMemoSection）と saveDesignMemo の口は src/ に無い。「以前のメモ（読むだけ）」は折りたたみ', () => {
+  const grep = (dir) => readdirSyncDeep(dir).filter((f) => /saveDesignMemo|saveMemo\b|StudioMemoSection/.test(read(f)));
+  assert.deepEqual(grep('src'), []);
+  assert.match(read('src/features/studioAi/StudioApprovalArea.tsx'), /以前のメモ（読むだけ）/);
+  assert.match(read('src/features/studioAi/StudioApprovalArea.tsx'), /component="details"/);
+  for (const f of ['src/live/pages/LiveDesignStudioPage.tsx', 'src/features/design/DesignStudioPage.tsx']) assert.match(read(f), /<PastMemosView\b/);
+});
+
+test('U10: ポータルはお客様の版が customerVisible かつ依頼中・承認済みの間だけピンを渡す。未解決の件数（stats）は社内だけ', () => {
+  const pp = read('src/live/pages/PortalApprovalPage.tsx');
+  assert.match(pp, /aiView\.customerVisible && \(aiCv\.status === 'requested' \|\| aiCv\.status === 'approved'\)/);
+  assert.equal(/usePinStats|unresolved/.test(pp), false, 'お客様に件数の購読を張らない');
+  assert.match(read('src/live/pages/LiveDesignStudioPage.tsx'), /usePinStats\(pid, true\)/);
 });

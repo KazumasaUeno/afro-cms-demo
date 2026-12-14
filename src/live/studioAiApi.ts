@@ -8,6 +8,7 @@ import {
   parseStudioAiUsage, parseStudioAiLock, parseStudioAiPage, parseStudioAiStyle, parseStudioAiTargets, parseStudioAiVariant,
   type StudioAiUsage, type StudioAiLockDoc, type StudioAiPageDoc, type StudioAiStyleDoc, type StudioAiTargetsDoc, type StudioAiVariantDoc,
 } from '@/features/studioAi/studioAiUi';
+import { loadStudioImages, refsOfStudioHtml, type FetchStudioImage, type LoadedStudioImage } from '@/features/studioAi/studioImages';
 
 /**
  * デザインスタジオのページごと AI 3 案（段階 1）の live 側の入り口（U6）。callable の呼び出しと Firestore の購読を 1 か所にまとめる
@@ -138,3 +139,32 @@ export const fetchSlotHtml = (projectId: string) => async (pageKey: string, slot
   const h = s.exists() ? s.data().html : null;
   return typeof h === 'string' ? h : null;
 };
+
+/** 作業中の案の画像（studioAiPages/{pageKey}/studioAiImages/{sha}。U7）を 1 件 get する。社内（admin・担当）だけ読める。無い・読めないは null（その枠はプレースホルダー）。購読は張らない */
+export const fetchWorkImage = (projectId: string, pageKey: string): FetchStudioImage => async (sha) => {
+  const s = await getDoc(doc(db, 'projects', projectId, 'studioAiPages', pageKey, 'studioAiImages', sha));
+  return s.exists() ? s.data() : null;
+};
+
+const NO_LOADED: ReadonlyMap<string, LoadedStudioImage> = new Map();
+
+/**
+ * 案の HTML が参照する画像（data-pimg / data-pbg の sha）を読み、sha・型・画素を再検査して通ったものを返す（U6 の loadStudioImages。作業中・版・ポータルで共通）。
+ * fetchImage が null（読めない状況）・参照 0 件なら何も読まない。読み込み中は loading=true（枠はプレースホルダーのまま描ける）。
+ * scopeKey は「どの案件・ページ・版か」（変わったら読み直す。同じ sha はセッション中キャッシュ＝中身が同じなら検査済み）。htmls は useMemo で安定させて渡す
+ */
+export function useLoadedStudioImages(htmls: readonly (string | null | undefined)[], fetchImage: FetchStudioImage | null, scopeKey: string): { loaded: ReadonlyMap<string, LoadedStudioImage>; loading: boolean } {
+  const shas = useMemo(() => [...new Set(htmls.flatMap((h) => (typeof h === 'string' ? refsOfStudioHtml(h) : [])))].sort(), [htmls]);
+  const key = fetchImage && shas.length > 0 ? `${scopeKey}|${shas.join(',')}` : null;
+  const [res, setRes] = useState<{ key: string; map: ReadonlyMap<string, LoadedStudioImage> } | null>(null);
+  useEffect(() => {
+    if (!key || !fetchImage) return undefined;
+    let alive = true;
+    void loadStudioImages(shas, fetchImage).then((map) => { if (alive) setRes({ key, map }); });
+    return () => { alive = false; };
+    // fetchImage は scopeKey に対応する（呼び出し側が毎回作り直すため依存に入れない）
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  if (!key) return { loaded: NO_LOADED, loading: false };
+  return res && res.key === key ? { loaded: res.map, loading: false } : { loaded: NO_LOADED, loading: true };
+}

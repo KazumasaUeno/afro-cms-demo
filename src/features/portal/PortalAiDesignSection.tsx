@@ -6,6 +6,8 @@ import { tokens } from '@/theme/tokens';
 import { LiveFrame } from '@/features/present/live/LiveFrame';
 import type { AiManifestView, AiVersionPageRead } from '@/features/design/aiVersionRead';
 import type { DesignMemoNotes } from '@/features/design/designMemo';
+import { PinsSection, type PinsSectionProps } from '@/features/studioAi/pins/PinsSection';
+import { studioImageView, type LoadedStudioImage } from '@/features/studioAi/studioImages';
 import type { DesignId } from '@/types';
 import { DesignMemosForCustomer, StepCard } from './PortalApprovalParts';
 import type { ApprovalStep } from './portalSteps';
@@ -43,6 +45,10 @@ export interface PortalAiDesignSectionProps {
   read: { loading: true; read: null } | { loading: false; read: AiVersionPageRead };
   selected: DesignId | null; onSelect: (id: DesignId) => void; locked: boolean; allRead: PortalAiAllRead;
   memos?: DesignMemoNotes;
+  /** 版の画像（検査済み。U7）。無ければ画像の枠はプレースホルダー */
+  images?: ReadonlyMap<string, LoadedStudioImage>;
+  /** ピン（U10）。on かつ版が依頼中・承認済みの間だけ呼び出し側が渡す（未指定なら出さない）。お客様には件数（stats）を渡さない */
+  pins?: Omit<PinsSectionProps, 'ctx' | 'pageKey' | 'variants' | 'unresolved' | 'showPrevious'>;
 }
 
 export function PortalAiDesignSection(p: PortalAiDesignSectionProps) {
@@ -75,17 +81,19 @@ export function PortalAiDesignSection(p: PortalAiDesignSectionProps) {
               const r = readOf(v.id);
               const isSelected = p.selected === v.id;
               const mark = PORTAL_AI_VARIANT_MARK[v.id] ?? '';
+              const iv = r?.ok ? studioImageView(r.html, p.images) : null;
               return (
                 <Box key={v.id} data-testid={`portal-ai-variant-${v.id}`} sx={{ minWidth: 0, p: 1, borderRadius: 3, border: `2px solid ${isSelected ? AREA.color : tokens.color.border}` }}>
                   {r?.ok ? (
                     <Box sx={{ height: { xs: 360, md: p.device === 'phone' ? 520 : 320 }, border: `1px solid ${tokens.color.border}`, borderRadius: 2, overflow: 'hidden' }}>
-                      <LiveFrame html={r.html} kind="after" title={`案${mark}（${v.name}）の${page?.label ?? ''}`} {...(p.device === 'phone' ? { fixedWidth: 390 } : {})} />
+                      <LiveFrame html={iv?.html ?? r.html} kind="after" title={`案${mark}（${v.name}）の${page?.label ?? ''}`} {...(p.device === 'phone' ? { fixedWidth: 390 } : {})} />
                     </Box>
                   ) : (
                     <Box sx={{ display: 'grid', placeItems: 'center', height: 140, border: `1px dashed ${tokens.color.border}`, borderRadius: 2, p: 1.5, textAlign: 'center' }}>
                       <Typography variant="caption" role="status">{PORTAL_AI_TEXT.unreadable}</Typography>
                     </Box>
                   )}
+                  {iv?.label && <Typography variant="caption" data-testid={`portal-ai-image-label-${v.id}`} sx={{ display: 'block', mt: 0.5 }}>{iv.label}</Typography>}
                   <ButtonBase
                     role="radio" aria-checked={isSelected} disabled={p.locked && !isSelected} onClick={() => { if (!p.locked) p.onSelect(v.id); }}
                     sx={{ display: 'block', width: '100%', textAlign: 'left', mt: 1, p: 1, borderRadius: 2, minHeight: 44, '&.Mui-disabled': { opacity: 0.5 } }}
@@ -110,6 +118,15 @@ export function PortalAiDesignSection(p: PortalAiDesignSectionProps) {
           </Typography>
         ) : (
           <Typography variant="caption" sx={{ display: 'block', mt: 1.5 }}>{PORTAL_AI_TEXT.pickFirst}</Typography>
+        )}
+        {p.pins && !p.read.loading && p.read.read && (
+          <PinsSection
+            {...p.pins} ctx={`r${p.view.revision}`} pageKey={page?.pageKey ?? p.pageKey} testId="portal-ai-pins"
+            variants={variants.map((v) => {
+              const r = readOf(v.id);
+              return { id: v.id, name: `案${PORTAL_AI_VARIANT_MARK[v.id] ?? ''}（${v.name}）`, html: r?.ok ? studioImageView(r.html, p.images).html : null, curSha: r?.ok ? r.sha : null };
+            })}
+          />
         )}
         <DesignMemosForCustomer memos={p.memos} variants={variants.map((v) => ({ id: v.id, label: `案${PORTAL_AI_VARIANT_MARK[v.id] ?? ''}`, name: v.name }))} selected={p.selected} />
       </Box>

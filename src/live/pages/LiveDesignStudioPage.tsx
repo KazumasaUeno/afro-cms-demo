@@ -23,13 +23,16 @@ import {
 import { designAMissing } from '@/shared/ai/designRules';
 import { designVersionSource } from '@/shared/ai/studioDesignVersion';
 import { PROXY_NOTE_MAX, proxyNoteLength } from '../proxyApproval';
-import { MemoConflictError } from '@/features/design/designMemo';
-import { StudioAiVersionView, StudioApprovalArea, StudioMemoSection } from '@/features/studioAi/StudioApprovalArea';
+import { PastMemosView, StudioAiVersionView, StudioApprovalArea } from '@/features/studioAi/StudioApprovalArea';
+import { pinAccess } from '@/features/studioAi/pins/pinGeometry';
+import { pinRoleOf } from '@/features/studioAi/pins/pinDocs';
 import { STUDIO_AI_VARIANT_NAME, STUDIO_APPROVAL_TEXT as AT, studioRequestBlocks, studioSubmitErrorText, studioVersionDiffers } from '@/features/studioAi/studioAiUi';
 import { DesignConflictError, DESIGN_CONFLICT_TEXT, designMemoKey, designProxyNote, designReasonNote } from '../design';
 import type { ProjectDoc } from '../model';
 import { useLiveDesign, useLiveDesignActions, useLiveDesignMemo, useLiveProjects } from '../repositories';
-import { useAiVersionManifest, useAiVersionPage, useAiVersionReader } from '../aiVersionApi';
+import { fetchAiImageFor, useAiVersionManifest, useAiVersionPage, useAiVersionReader } from '../aiVersionApi';
+import { useLoadedStudioImages } from '../studioAiApi';
+import { useDesignPinsPort, usePinStats } from '../designPinsApi';
 import { submitStudioDesign } from '../designStudioSubmitApi';
 import { useLiveSession } from '../session';
 import { LoadError } from './shared';
@@ -37,7 +40,7 @@ import { LiveStudioAiSection, type StudioAiApprovalCtx } from '../LiveStudioAiSe
 
 /**
  * live のデザインスタジオ（管理者 /ai-studio/design・担当の開発者 /dev/design。IMPL_PLAN_STUDIO_AI_ONLY U8）。
- * 旧スタジオ（テンプレートの 3 案比較・「AI で文言を作る」）は全案件で出さない。残すのは工程ナビ・ページごとの AI 3 案の区画・承認の区画（依頼・取り下げ・代理承認・下書きに戻す・版の履歴）・メモ。
+ * 旧スタジオ（テンプレートの 3 案比較・「AI で文言を作る」）は全案件で出さない。残すのは工程ナビ・ページごとの AI 3 案の区画・承認の区画（依頼・取り下げ・代理承認・下書きに戻す・版の履歴）・ピン（見る / 置く）・以前のメモ（読むだけ）。
  * 承認の区画は AI の状態取得が失敗・off でも出す（出さないのは生成ボタンだけ）。依頼中・承認済みは依頼した版の中身を読むだけで見せる（旧方式の版も読むだけ）。
  * 書き込みはすべて callable。取り下げ・やり直し・代理承認は理由必須でお客様にも見える。表示の出し分けだけで、権限の実体は firestore.rules と callable。HearingGate の内側に置く
  */
@@ -99,7 +102,11 @@ function LiveDesignStudio({ doc }: { doc: ProjectDoc }) {
   const pageRead = useAiVersionPage(reader, man.manifest, curPage);
   const legacyFrames = useMemo(() => (source === 'template' && q.version ? designVersionFrames(pid, q.version) : null), [source, q.version, pid]);
   const [legacyScreen, setLegacyScreen] = useState(0);
-  const [memoVariant, setMemoVariant] = useState<DesignId>('minimal');
+  // 版の画像（U7）と、ピンの port・未解決の件数（U10）。早期 return より前に置く（フックの順）
+  const verHtmls = useMemo(() => (pageRead.loading || !pageRead.read ? [] : Object.values(pageRead.read.variants).map((v) => (v.ok ? v.html : null))), [pageRead]);
+  const verImages = useLoadedStudioImages(verHtmls, reader && rev !== null ? fetchAiImageFor(pid, rev) : null, `${pid}:${rev}`);
+  const pinPort = useDesignPinsPort(pid, account.uid, rev);
+  const pinStats = usePinStats(pid, true);
   // 版の同一性（代理承認が送る目印）と、案の一覧
   const versionRef = aiView ? { revision: aiView.revision, contentHash: aiView.contentHash, offered: aiView.offered as DesignId[] }
     : legacyFrames && q.version ? { revision: q.version.revision, contentHash: q.version.contentHash, offered: q.version.offered } : null;
@@ -171,7 +178,20 @@ function LiveDesignStudio({ doc }: { doc: ProjectDoc }) {
     if (!showsVersion) return undefined;
     if (man.loading || (source === 'template' && q.loading)) return <Typography variant="body2" role="status">{AT.versionLoading}</Typography>;
     if (man.error) return <Alert severity="error">{AT.versionFailed}</Alert>;
-    if (aiView && curPage) return <StudioAiVersionView view={aiView} pageKey={curPage} onPage={setPageKey} read={pageRead} />;
+    if (aiView && curPage) {
+      const pinRole = pinRoleOf(account);
+      const verStatus = status === 'approved' ? 'approved' as const : 'requested' as const;
+      return (
+        <StudioAiVersionView
+          view={aiView} pageKey={curPage} onPage={setPageKey} read={pageRead} images={verImages.loaded}
+          pins={{
+            port: pinPort, projectId: pid, showPrevious: true,
+            access: pinAccess({ role: pinRole, mode: 'on', ctx: `r${aiView.revision}`, archived: !!doc.archived, version: { customerVisible: aiView.customerVisible, status: verStatus, current: summary?.revision === aiView.revision } }),
+            unresolved: pinStats.error || pinStats.loading ? null : pinStats.stats.byPage[curPage]?.open ?? 0,
+          }}
+        />
+      );
+    }
     if (legacyFrames && versionRef) {
       const screen = Math.min(legacyScreen, legacyFrames.ctx.pages.length);
       return (
@@ -219,6 +239,7 @@ function LiveDesignStudio({ doc }: { doc: ProjectDoc }) {
       <>
         <StudioApprovalArea
           status={status}
+          unresolvedPins={pinStats.error || pinStats.loading ? null : pinStats.stats.total.open}
           approvedText={approvedText}
           sitemapNote={sitemapNote}
           version={versionNode}
@@ -310,23 +331,10 @@ function LiveDesignStudio({ doc }: { doc: ProjectDoc }) {
           projectId={pid} role={account.role} archived={!!doc.archived} sitemapApproved={sitemapApproved}
           sitemapRevision={q.sitemap?.approvedRevision ?? null} sitemapAfter={sitemapAfter ?? null}
           reqRevision={doc.requirements.revision ?? null} answersSeq={q.requirements?.editSeq ?? null}
+          pinsRev={summary && summary.revision >= 1 ? summary.revision : null}
           renderApproval={renderApproval}
         />
-        <StudioMemoSection
-          variant={memoVariant} onVariant={setMemoVariant}
-          memo={{
-            notes: memoQ.memo.notes,
-            editSeq: memoQ.memo.editSeq,
-            // 協力会社の開発者・アーカイブ中は読むだけ（サーバーも拒否する）
-            canEdit: !doc.archived && !(account.role === 'developer' && account.affiliation === 'partner'),
-            // 基準の editSeq は入力を始めた時点の値（パネルが持つ）。送る間に別の人が保存していれば競合になる
-            onSave: async (variant, text, baseEditSeq) => {
-              try { return await actions.saveMemo(variant, text, baseEditSeq); } catch (e) { throw e instanceof DesignConflictError ? new MemoConflictError(e.message) : e; }
-            },
-            loading: memoQ.loading,
-            unavailable: !!memoQ.error || memoQ.denied,
-          }}
-        />
+        <PastMemosView notes={memoQ.memo.notes} loading={memoQ.loading} unavailable={!!memoQ.error || memoQ.denied} />
       </Box>
       {note && t && (
         <Dialog open onClose={() => !busy && setNote(null)} maxWidth="xs" fullWidth aria-labelledby="design-note-title">

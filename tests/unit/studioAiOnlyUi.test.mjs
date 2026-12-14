@@ -26,7 +26,8 @@ test('AC-SO-01: スタジオの画面は DesignStudioView を import しない�
   assert.ok(!/AI_DESIGN_FLAG|VITE_FEATURE_AI_DESIGN|requestCopy|DESIGN_REQUEST_CONFIRM/.test(page), '旧の AI 文言・旧の依頼');
   assert.match(page, /<BuildFlowNavView done=/);
   assert.match(page, /<LiveStudioAiSection/);
-  assert.match(page, /<StudioMemoSection/);
+  assert.match(page, /<PastMemosView/); // U10: メモ欄は読むだけの「以前のメモ」へ
+  assert.ok(!/<StudioMemoSection/.test(page));
   assert.match(page, /submitStudioDesign\(/);
   assert.ok(!/actions\.submit\(/.test(page), '旧の依頼口（submitDesign）を呼ばない');
   // DesignStudioView 本体は demo のため残す

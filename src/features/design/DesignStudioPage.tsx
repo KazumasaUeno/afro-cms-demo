@@ -15,7 +15,7 @@ import { tokens } from '@/theme/tokens';
 import { useProjectRoutes } from '@/features/projects/projectRoutes';
 import { useQualityDevBy } from '@/features/quality/useQualityDevBy';
 import { StudioAiSectionView, type StudioAiVariantShown } from '@/features/studioAi/StudioAiSectionView';
-import { StudioAiVersionView, StudioApprovalArea, StudioMemoSection } from '@/features/studioAi/StudioApprovalArea';
+import { PastMemosView, StudioAiVersionView, StudioApprovalArea } from '@/features/studioAi/StudioApprovalArea';
 import {
   STUDIO_AI_TEXT as T, STUDIO_AI_VARIANT_NAME, STUDIO_APPROVAL_TEXT as AT, studioAiPageRows, studioAiRunButtons, studioRequestBlocks, type StudioAiPageState,
 } from '@/features/studioAi/studioAiUi';
@@ -149,7 +149,6 @@ export default function DesignStudioPage() {
     ? <StudioAiVersionView view={manifest} pageKey={curVersionPage.pageKey} onPage={setVersionPage} read={{ loading: false, read: versionRead }} />
     : undefined;
 
-  const [memoVariant, setMemoVariant] = useState<DesignId>('minimal');
   const [confirmRequest, setConfirmRequest] = useState(false);
   const [ack, setAck] = useState(false);
   useEffect(() => { if (!confirmRequest) setAck(false); }, [confirmRequest]);
@@ -267,14 +266,7 @@ export default function DesignStudioPage() {
           }}
         />
         {buildArea}
-        <StudioMemoSection
-          variant={memoVariant} onVariant={setMemoVariant}
-          memo={{
-            notes: design.memos ?? {}, editSeq: 0, canEdit: true,
-            // メモは承認の後も書ける（保存は即時。demo は通信しない）
-            onSave: async (id, text) => { dispatch({ type: 'setDesignMemo', id, text }); },
-          }}
-        />
+        <PastMemosView notes={design.memos ?? {}} />
       </Box>
 
       {confirm && dlg && (

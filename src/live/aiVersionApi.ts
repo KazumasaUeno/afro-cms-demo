@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { doc, getDoc, onSnapshot } from 'firebase/firestore';
 import { db } from './firebase';
 import { useSnapshot } from './useSnapshot';
+import type { FetchStudioImage } from '@/features/studioAi/studioImages';
 import { createAiVersionReader, type AiHtmlDoc, type AiVersionPageRead, type FetchAiHtml } from '@/features/design/aiVersionRead';
 
 /**
@@ -21,6 +22,12 @@ export function useAiVersionManifest(projectId: string | null, rev: number | nul
 export const fetchAiHtmlFor = (projectId: string, rev: number): FetchAiHtml => async (sha: string) => {
   const s = await getDoc(doc(db, 'projects', projectId, 'designVersions', `r${rev}`, 'aiHtml', sha));
   return s.exists() ? (s.data() as AiHtmlDoc) : null;
+};
+
+/** aiImg/{sha}（版の画像の写し。U7）を get する関数（版ごと）。お客様は目録の imgHashes に載った sha だけ読める（Rules）。無い・読めないは null */
+export const fetchAiImageFor = (projectId: string, rev: number): FetchStudioImage => async (sha: string) => {
+  const s = await getDoc(doc(db, 'projects', projectId, 'designVersions', `r${rev}`, 'aiImg', sha));
+  return s.exists() ? s.data() : null;
 };
 
 /** 版ごとの読み口（版が変わったら作り直す＝キャッシュを捨てる） */

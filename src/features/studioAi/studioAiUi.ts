@@ -9,6 +9,9 @@ import { isStudioAiPageKey, studioTargetOn, studioDefaultOn } from '@/shared/ai/
 import { frameAttrs, FRAME_SANDBOX, FRAME_CSP } from '@/features/present/live/presentLiveModel';
 import { studioDesignWorkHash } from '@/shared/ai/studioDesignVersion';
 import { sha256Hex } from '@/shared/ai/answersHash';
+import { STUDIO_IMAGE_NOTES } from '@/shared/ai/studioAiImages';
+
+export type StudioImageNote = (typeof STUDIO_IMAGE_NOTES)[number];
 
 /* ---------- 保存された文書（読み取り。DATA §2。知らない項目・欠けた項目は既定で扱う） ---------- */
 
@@ -58,6 +61,8 @@ export interface StudioAiVariantDoc {
   checkStatus: 'ok' | 'failed' | null;
   checkCodes: string[];
   check: StudioAiCheckResult | null;
+  /** 社内の画面だけの画像の注記（U7・DATA §3.2）。知らないコードは捨てる。お客様の画面・版の文書には出ない */
+  imageNotes?: StudioImageNote[];
 }
 
 const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
@@ -131,6 +136,7 @@ export function parseStudioAiVariant(d: unknown): StudioAiVariantDoc | null {
   return {
     variant: o.variant as StudioAiVariantId, slot, html: o.html, bytes: o.bytes, htmlSha256: o.htmlSha256,
     checkStatus: o.checkStatus === 'ok' ? 'ok' : o.checkStatus === 'failed' ? 'failed' : null, checkCodes: strs(o.checkCodes), check,
+    imageNotes: Array.isArray(o.imageNotes) ? [...new Set(o.imageNotes.filter((c): c is StudioImageNote => (STUDIO_IMAGE_NOTES as readonly unknown[]).includes(c)))] : [],
   };
 }
 
@@ -497,6 +503,16 @@ export const STUDIO_AI_FRAME_CSP = FRAME_CSP.after;
 export function studioAiHtmlRenderable(html: string): boolean {
   return html.length > 0 && !/<script\b/i.test(html);
 }
+
+/** 画像の注記（imageNotes）→ 社内の画面の文言（お客様には出さない。コードの文字列をそのまま見せない） */
+export const STUDIO_AI_IMAGE_NOTE_TEXT: Record<StudioImageNote, string> = {
+  'site-partial': '今のサイトの写真を一部だけ使いました（取得できなかった枠はグレーです）',
+  'site-failed': '今のサイトの写真を取得できませんでした（画像の枠はグレーです）',
+  'stitch-partial': 'AI 生成の画像を一部だけ使いました（取得できなかった枠はグレーです）',
+  'save-failed': '画像の保存に失敗した枠があります（その枠はグレーです）',
+};
+/** 画像の注記の行（社内の画面だけ） */
+export const studioAiImageNoteLines = (notes: readonly StudioImageNote[] | undefined): string[] => (notes ?? []).map((c) => STUDIO_AI_IMAGE_NOTE_TEXT[c]).filter(Boolean);
 
 export const STUDIO_AI_TEXT = {
   sectionTitle: 'AI デザイン案（ページごと）',

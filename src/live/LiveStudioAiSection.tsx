@@ -6,12 +6,19 @@ import { presentMonthKey } from '@/shared/ai/presentContract';
 import { STUDIO_AI_VARIANT_IDS } from '@/shared/ai/studioAiVariants';
 import { validateStudioSavedVariant } from '@/shared/ai/studioAiSaved';
 import { StudioAiSectionView, type StudioAiVariantShown } from '@/features/studioAi/StudioAiSectionView';
+import { STUDIO_AI_VARIANT_NAME } from '@/features/studioAi/studioAiUi';
 import {
   studioAiCallError, studioAiCanPurge, studioAiPurgeConfirmOk, studioAiHtmlRenderable, studioAiPageRows, studioAiPageState, studioAiRunButtons, studioAiStitchLevel, startRunInput, studioAiTerminalKey, STUDIO_AI_TEXT as T,
   fillMissingCurShas, studioAiWorkHash, studioPageBlocks, type StudioAiPageRow,
   type StudioAiAfterEdge, type StudioAiAfterNode, type StudioAiNowBasis, type StudioAiVariantDoc,
 } from '@/features/studioAi/studioAiUi';
-import { fetchSlotHtml, deleteStudioAiPage, purgeStudioAiProject, resetStudioAiStyle, startStudioAiRun, useNow, useStudioAiSection, useStudioAiStatus, useStudioAiTargets } from './studioAiApi';
+import { useLiveSession } from './session';
+import { useDesignPinsPort, usePinStats } from './designPinsApi';
+import { PinsSection } from '@/features/studioAi/pins/PinsSection';
+import { pinAccess } from '@/features/studioAi/pins/pinGeometry';
+import { pinRoleOf } from '@/features/studioAi/pins/pinDocs';
+import { studioImageView } from '@/features/studioAi/studioImages';
+import { fetchWorkImage, useLoadedStudioImages, fetchSlotHtml, deleteStudioAiPage, purgeStudioAiProject, resetStudioAiStyle, startStudioAiRun, useNow, useStudioAiSection, useStudioAiStatus, useStudioAiTargets } from './studioAiApi';
 
 type Confirm = null | { kind: 'recreate' } | { kind: 'delete' } | { kind: 'reset' } | { kind: 'purge' };
 
@@ -47,11 +54,14 @@ export function LiveStudioAiSection(props: {
   sitemapApproved: boolean; sitemapRevision: number | null;
   sitemapAfter: { nodes: readonly StudioAiAfterNode[]; edges: readonly StudioAiAfterEdge[] } | null;
   reqRevision: number | null; answersSeq: number | null;
+  /** 今の版の番号（design 要約の revision。「前の版のピン」を読む範囲。版が無ければ null。U10） */
+  pinsRev?: number | null;
   /** 承認の区画（常に描く。AI の区画より下） */
   renderApproval: (ctx: StudioAiApprovalCtx) => ReactNode;
 }) {
   const { projectId: pid, role, archived, sitemapApproved, sitemapRevision, sitemapAfter, reqRevision, answersSeq, renderApproval } = props;
   const toast = useToast();
+  const { uid, account } = useLiveSession();
   const wanted = role === 'admin' || role === 'developer';
   // 使用量は、作成が終わったとき・月が変わったときに取り直す（AC-29。ポーリングしない）。作成の終わりは下の sec（ページの購読）から bump に入れる
   const [bump, setBump] = useState<{ pid: string; key: string } | null>(null);
@@ -69,6 +79,8 @@ export function LiveStudioAiSection(props: {
     if (baseline.current.key !== terminalKey) { baseline.current = { pid, key: terminalKey }; setBump({ pid, key: terminalKey }); }
   }, [on, sec.loading, pid, terminalKey]);
 
+  const pinPort = useDesignPinsPort(pid, uid, props.pinsRev ?? null);
+  const pinStats = usePinStats(pid, on);
   const rows = useMemo(
     () => studioAiPageRows(sitemapAfter, targets.data.overrides, sec.pages.map((p) => p.pageKey)),
     [sitemapAfter, targets.data.overrides, sec.pages],
@@ -123,6 +135,9 @@ export function LiveStudioAiSection(props: {
     }
     return out;
   }, [page, sec.variants]);
+  // 作業中の案の画像（U7）: 参照された sha を studioAiImages から読み、画面で検査して差し込む（読めない枠はプレースホルダー）
+  const workHtmls = useMemo(() => docs.map(({ doc }) => doc?.html ?? null), [docs]);
+  const workImages = useLoadedStudioImages(workHtmls, selectedKey ? fetchWorkImage(pid, selectedKey) : null, `${pid}:${selectedKey}`);
   const [checked, setChecked] = useState<Record<string, boolean>>({});
   // 検査し直すのは「案の id と htmlSha256 の組」が変わったときだけ（docs の参照では回さない＝読み込み中の空の値で回り続けて固まらない）
   const docsKey = docs.map(({ id, doc }) => (doc ? checkKey(id, doc) : `${id}:-`)).join('|');
@@ -149,9 +164,11 @@ export function LiveStudioAiSection(props: {
   const shown: StudioAiVariantShown[] = docs.map(({ id, doc }) => {
     const meta = page?.variants[id];
     const ok = doc ? checked[checkKey(id, doc)] : undefined;
+    const iv = doc && ok === true ? studioImageView(doc.html, workImages.loaded) : null;
     return {
       id, last: meta?.last ?? null, errorCode: meta?.errorCode ?? null,
-      html: doc && ok === true ? doc.html : null,
+      html: iv ? iv.html : null,
+      imageLabel: iv?.label ?? null, imageNotes: doc && ok === true ? doc.imageNotes ?? [] : [],
       invalid: !!doc && ok === false,
       hasPrev: !!meta?.prev,
       check: doc && ok === true ? { checkStatus: doc.checkStatus, checkCodes: doc.checkCodes, check: doc.check } : null,
@@ -222,7 +239,7 @@ export function LiveStudioAiSection(props: {
     <>
       <StudioAiSectionView
         rows={rows} selectedKey={selectedKey} onSelect={setPicked} stateOf={stateOf}
-        variants={shown} variantsLoading={sec.loading || sec.variantsLoading || pendingCheck}
+        variants={shown} variantsLoading={sec.loading || sec.variantsLoading || pendingCheck || workImages.loading}
         siteText={page?.basis.siteText ?? null}
         buttons={buttons} busy={busy}
         usage={role === 'admin' ? { monthJpy: status.monthJpy, stitch: status.stitch } : null}
@@ -232,6 +249,14 @@ export function LiveStudioAiSection(props: {
         canPurge={studioAiCanPurge(role)}
         onResetStyle={() => setConfirm({ kind: 'reset' })}
         onPurge={() => { setTyped(''); setConfirm({ kind: 'purge' }); }}
+        pins={sel && shown.some((v) => v.html !== null) ? (
+          <PinsSection
+            port={pinPort} projectId={pid} ctx="work" pageKey={sel.pageKey} testId="studio-work-pins" showPrevious
+            variants={shown.map((v) => ({ id: v.id, name: STUDIO_AI_VARIANT_NAME[v.id], html: v.html, curSha: page?.variants[v.id]?.curSha ?? null }))}
+            access={pinAccess({ role: pinRoleOf(account), mode: 'on', ctx: 'work', archived })}
+            unresolved={pinStats.error || pinStats.loading ? null : pinStats.stats.byPage[sel.pageKey]?.open ?? 0}
+          />
+        ) : null}
       />
       {confirm && dlg && (
         <Dialog open onClose={() => !busy && closeConfirm()} maxWidth="xs" fullWidth aria-labelledby="studio-ai-confirm-title">

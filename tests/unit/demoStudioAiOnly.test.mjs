@@ -68,7 +68,8 @@ test('demo の画面: スタジオ・ポータルは本番と同じ部品を使�
   const studio = read('src/features/design/DesignStudioPage.tsx');
   assert.match(studio, /<StudioAiSectionView\b/);
   assert.match(studio, /<StudioApprovalArea\b/);
-  assert.match(studio, /<StudioMemoSection\b/);
+  assert.match(studio, /<PastMemosView\b/); // U10: メモ欄は読むだけの「以前のメモ」へ
+  assert.ok(!/<StudioMemoSection\b/.test(studio));
   assert.ok(!/<DesignStudioView\b/.test(studio));
   const portal = read('src/features/portal/PortalApprovalsPage.tsx');
   assert.match(portal, /<PortalAiDesignSection\b/);

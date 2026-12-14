@@ -26,7 +26,11 @@ import { clientApprovalShown, clientScheduleState, isPermissionDenied } from '..
 import { toProject, type ProjectDoc } from '../model';
 import { useLiveDesign, useLiveDesignActions, useLiveDesignMemo, useLiveProjects, useLiveSchedule, useLiveScheduleActions, useLiveSitemap, useLiveSitemapActions } from '../repositories';
 import { clientDesignView, designMemoKey, designVersionToRead, DesignConflictError, liveDesignProjectState, type DesignShown } from '../design';
-import { useAiVariantAllPages, useAiVersionManifest, useAiVersionPage, useAiVersionReader } from '../aiVersionApi';
+import { fetchAiImageFor, useAiVariantAllPages, useAiVersionManifest, useAiVersionPage, useAiVersionReader } from '../aiVersionApi';
+import { useLoadedStudioImages } from '../studioAiApi';
+import { useDesignPinsPort } from '../designPinsApi';
+import { useLiveSession } from '../session';
+import { pinAccess } from '@/features/studioAi/pins/pinGeometry';
 import { aiDesignShown, clientAiDesignView, clientDesignSelected, clientDesignShown, clientDesignStep, clientDesignVariants, designApproveCheck, designGateSitemap, designVersionText } from '../portalDesign';
 import { clientSitemapView, type SitemapShown } from '../sitemap';
 import { clientSitemapShown, clientSitemapState, clientSitemapStep, LIVE_SITEMAP_CONFIRM_BODY, sitemapApproveBlock, sitemapGateSchedule } from '../portalSitemap';
@@ -314,6 +318,12 @@ function DesignApproval({ doc, req }: { doc: ProjectDoc; req: RequirementSession
   const curPage = aiView && aiPage && aiView.pages.some((p) => p.pageKey === aiPage) ? aiPage : aiView?.pages[0]?.pageKey ?? null;
   const aiRead = useAiVersionPage(reader, man.manifest, curPage);
   const aiSelected = clientDesignSelected(aiCv, aiPicked);
+  // 版の画像（U7）: 今のページの 3 案が参照する sha を aiImg から読み、画面で sha 等を再検査して差し込む。お客様は目録の imgHashes に載った分だけ読める（Rules）
+  const aiHtmls = useMemo(() => (aiRead.loading || !aiRead.read ? [] : Object.values(aiRead.read.variants).map((v) => (v.ok ? v.html : null))), [aiRead]);
+  const aiImages = useLoadedStudioImages(aiHtmls, reader && rev !== null ? fetchAiImageFor(pid, rev) : null, `${pid}:${rev}`);
+  // ピン（U10）: お客様の版が customerVisible（依頼の時点で on だった版）で、依頼中・承認済みの間だけ入口を出す。置けるのは依頼中の今の版だけ（判定の正はサーバー）
+  const { uid } = useLiveSession();
+  const pinPort = useDesignPinsPort(pid, uid, null);
   const aiAll = useAiVariantAllPages(reader, man.manifest, useMemo(() => aiView?.pages.map((p) => p.pageKey) ?? [], [aiView]), aiCv.kind === 'shown' && aiCv.status === 'requested' ? aiSelected : null);
   const project = useMemo(() => toProject(doc), [doc]);
   const work = useMemo(() => blankWork(pid), [pid]);
@@ -442,6 +452,13 @@ function DesignApproval({ doc, req }: { doc: ProjectDoc; req: RequirementSession
           selected={selected} locked={aiCv.status !== 'requested'} allRead={aiAll.state}
           onSelect={(id) => { setAiPicked({ revision: aiView.revision, id }); setProblem(null); }}
           {...(memos ? { memos } : {})} notice={notice} action={action}
+          images={aiImages.loaded}
+          {...(aiView.customerVisible && (aiCv.status === 'requested' || aiCv.status === 'approved') ? {
+            pins: {
+              port: pinPort, projectId: pid,
+              access: pinAccess({ role: 'client', mode: 'on', ctx: `r${aiView.revision}`, archived: !!doc.archived, version: { customerVisible: true, status: aiCv.status === 'approved' ? 'approved' : 'requested', current: dz.summary?.revision === aiView.revision } }),
+            },
+          } : {})}
         />
       ) : (
       <DesignApprovalSection

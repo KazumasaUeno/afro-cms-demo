@@ -181,3 +181,23 @@ export const aiImageLabel = (html: string, loaded: ReadonlyMap<string, LoadedStu
 
 // 契約の属性名が afterHtml の data-pimg / data-pbg と同じであること（型の確認用の再エクスポート）
 export const STUDIO_ATTRS_MATCH_PRESENT = STUDIO_IMAGE_ATTRS.img === PRESENT_AFTER_ATTRS.pimg && STUDIO_IMAGE_ATTRS.bg === PRESENT_AFTER_ATTRS.pbg;
+
+const NO_IMAGES: ReadonlyMap<string, LoadedStudioImage> = new Map();
+
+export interface StudioImageView {
+  /** iframe の srcdoc 用の HTML（画像を入れたもの。入れる画像が無ければ元のまま） */
+  html: string;
+  /** 「イメージ画像（AI 生成）を含みます」（読めて検査を通った source==='stitch' の画像を使う案だけ。それ以外は null） */
+  label: string | null;
+}
+
+/**
+ * 作業中の案・承認欄の版・ポータルの版の 3 か所が使う 1 つの入り口（U7）。画像を差し込み、AI 生成のラベルを決める。
+ * studioSrcDoc が null（`<script` を含む・上限超）のときは元の HTML を返す＝今までの表示のまま（既存の版・案はそのまま描ける。AC-I-18。
+ * 元の HTML は保存・読み込み時に検査済みで、描画は sandbox="" ＋ CSP の枠だけ）。画像が読めていない間は枠がプレースホルダーのまま（ラベルも出ない）
+ */
+export function studioImageView(html: string, loaded: ReadonlyMap<string, LoadedStudioImage> | undefined): StudioImageView {
+  const m = loaded ?? NO_IMAGES;
+  const v = studioSrcDoc(html, m);
+  return { html: v ? v.html : html, label: aiImageLabel(html, m) };
+}

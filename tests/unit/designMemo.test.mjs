@@ -119,9 +119,10 @@ test('メモの購読の鍵（お客様）: 承認済み → 下書きに戻す�
   assert.equal(designMemoKey('p1', { status: 'draft', revision: 1 }, false), 'dsm:p1');
 });
 
-test('callable only: saveDesignMemo は callable の名前で呼び、Firestore へ直接書かない。useLiveDesign にメモを混ぜない', () => {
+test('read only (U10): saveDesignMemo を呼ぶ口は src/ に無い（サーバーは memo-readonly）。Firestore へ直接書かない。useLiveDesign にメモを混ぜない', () => {
   const s = read('src/live/repositories.tsx');
-  assert.ok(s.includes("'saveDesignMemo'"));
+  assert.equal(s.includes('saveDesignMemo'), false);
+  assert.equal(/saveMemo\b/.test(s), false);
   const a = s.indexOf('/* ---------- デザイン（');
   const b = s.indexOf('/* ---------- デザイン ここまで ---------- */');
   const sec = s.slice(a, b);
