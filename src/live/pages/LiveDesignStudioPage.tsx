@@ -24,8 +24,8 @@ import { designAMissing } from '@/shared/ai/designRules';
 import { designVersionSource } from '@/shared/ai/studioDesignVersion';
 import { PROXY_NOTE_MAX, proxyNoteLength } from '../proxyApproval';
 import { PastMemosView, StudioAiVersionView, StudioApprovalArea } from '@/features/studioAi/StudioApprovalArea';
-import { pinAccess } from '@/features/studioAi/pins/pinGeometry';
-import { pinRoleOf } from '@/features/studioAi/pins/pinDocs';
+import { pinAccessOf } from '@/features/studioAi/pins/pinGeometry';
+import { pinRoleOf, previousUpToForVersion } from '@/features/studioAi/pins/pinDocs';
 import { STUDIO_AI_VARIANT_NAME, STUDIO_APPROVAL_TEXT as AT, studioRequestBlocks, studioSubmitErrorText, studioVersionDiffers } from '@/features/studioAi/studioAiUi';
 import { DesignConflictError, DESIGN_CONFLICT_TEXT, designMemoKey, designProxyNote, designReasonNote } from '../design';
 import type { ProjectDoc } from '../model';
@@ -105,7 +105,7 @@ function LiveDesignStudio({ doc }: { doc: ProjectDoc }) {
   // 版の画像（U7）と、ピンの port・未解決の件数（U10）。早期 return より前に置く（フックの順）
   const verHtmls = useMemo(() => (pageRead.loading || !pageRead.read ? [] : Object.values(pageRead.read.variants).map((v) => (v.ok ? v.html : null))), [pageRead]);
   const verImages = useLoadedStudioImages(verHtmls, reader && rev !== null ? fetchAiImageFor(pid, rev) : null, `${pid}:${rev}`);
-  const pinPort = useDesignPinsPort(pid, account.uid, rev);
+  const pinPort = useDesignPinsPort(pid, account.uid, previousUpToForVersion(rev));
   const pinStats = usePinStats(pid, true);
   // 版の同一性（代理承認が送る目印）と、案の一覧
   const versionRef = aiView ? { revision: aiView.revision, contentHash: aiView.contentHash, offered: aiView.offered as DesignId[] }
@@ -180,13 +180,13 @@ function LiveDesignStudio({ doc }: { doc: ProjectDoc }) {
     if (man.error) return <Alert severity="error">{AT.versionFailed}</Alert>;
     if (aiView && curPage) {
       const pinRole = pinRoleOf(account);
-      const verStatus = status === 'approved' ? 'approved' as const : 'requested' as const;
+      const verStatus = status === 'approved' ? 'approved' as const : status === 'requested' ? 'requested' as const : 'other' as const;
       return (
         <StudioAiVersionView
           view={aiView} pageKey={curPage} onPage={setPageKey} read={pageRead} images={verImages.loaded}
           pins={{
             port: pinPort, projectId: pid, showPrevious: true,
-            access: pinAccess({ role: pinRole, mode: 'on', ctx: `r${aiView.revision}`, archived: !!doc.archived, version: { customerVisible: aiView.customerVisible, status: verStatus, current: summary?.revision === aiView.revision } }),
+            access: pinAccessOf({ role: pinRole, mode: 'on', ctx: `r${aiView.revision}`, archived: !!doc.archived, version: { customerVisible: aiView.customerVisible, status: verStatus, current: summary?.revision === aiView.revision } }),
             unresolved: pinStats.error || pinStats.loading ? null : pinStats.stats.byPage[curPage]?.open ?? 0,
           }}
         />

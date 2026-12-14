@@ -1,7 +1,7 @@
 import { Alert, Box, Button, Stack, TextField, Typography } from '@mui/material';
 import { useState } from 'react';
 import { PIN_LIMITS } from '@/shared/ai/designPins';
-import { PIN_READONLY_TEXT, checkPinText, deviceFrame, parseCoordInput, pinNumber, type PinReadOnlyReason, type PinView } from './pinGeometry';
+import { PIN_READONLY_TEXT, checkPinText, deviceFrame, parseCoordInput, pinNumber, type PinReadOnlyReason, type PinRowOps, type PinView } from './pinGeometry';
 import type { PinDeviceId } from '@/shared/ai/designPins';
 
 /** 本文は {text} の子（React が文字としてエスケープ）だけで出す。innerHTML・dangerouslySetInnerHTML は使わない（AC-P-10・SO2-TEST-20） */
@@ -19,29 +19,54 @@ export interface PinListProps {
   /** 解決・未解決に戻す（できるときだけ渡す。サーバーが最終判定） */
   onToggleResolved?: (p: PinView) => void;
   onDelete?: (p: PinView) => void;
+  /** 本文の編集（自分のピンだけ。保存は呼び出し側） */
+  onEdit?: (p: PinView, text: string) => void;
+  /** ピンごとに出す操作（無ければ上の 3 つを全件に出す）。権限の判定表は pinRowOps */
+  opsFor?: (p: PinView) => PinRowOps;
   busyId?: string | null;
 }
 
-function PinRow({ p, n, selected, onSelect, onJump, onToggleResolved, onDelete, busy }: {
-  p: PinView; n: number; selected: boolean; onSelect: (id: string) => void; onJump?: (id: string) => void; onToggleResolved?: (p: PinView) => void; onDelete?: (p: PinView) => void; busy?: boolean;
+const ALL_OPS: PinRowOps = { toggle: true, edit: true, delete: true };
+
+function PinRow({ p, n, selected, onSelect, onJump, onToggleResolved, onDelete, onEdit, ops, busy }: {
+  p: PinView; n: number; selected: boolean; onSelect: (id: string) => void; onJump?: (id: string) => void; onToggleResolved?: (p: PinView) => void; onDelete?: (p: PinView) => void;
+  onEdit?: (p: PinView, text: string) => void; ops: PinRowOps; busy?: boolean;
 }) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState(p.text);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const c = checkPinText(text);
   return (
     <Box component="li" data-pin-row={p.id} sx={{ listStyle: 'none', p: 1, borderRadius: 1, border: 1, borderColor: selected ? 'primary.main' : 'divider', mb: 1 }}>
       <Stack direction="row" spacing={1} alignItems="baseline" flexWrap="wrap">
         <Typography component="span" variant="subtitle2">ピン {n}</Typography>
         <Typography component="span" variant="caption" color="text.secondary">{SIDE_LABEL[p.authorSide]}・{p.status === 'resolved' ? '解決済み' : '未解決'}</Typography>
       </Stack>
-      <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{p.text}</Typography>
+      {editing ? (
+        <Stack spacing={1} component="form" aria-label={`ピン ${n} の内容を直す`} onSubmit={(e) => { e.preventDefault(); if (c.ok && !busy && onEdit) { onEdit(p, text.trim()); setEditing(false); } }}>
+          <TextField multiline minRows={2} size="small" label="ピンの内容" value={text} onChange={(e) => setText(e.target.value)} autoFocus error={!c.ok && c.reason !== 'empty'} helperText={`${c.count} / ${PIN_LIMITS.textChars}`} />
+          <Stack direction="row" spacing={1}>
+            <Button type="submit" size="small" variant="contained" disabled={!c.ok || busy}>保存する</Button>
+            <Button size="small" onClick={() => { setEditing(false); setText(p.text); }}>キャンセル</Button>
+          </Stack>
+        </Stack>
+      ) : <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{p.text}</Typography>}
       <Stack direction="row" spacing={1} sx={{ mt: 0.5 }} flexWrap="wrap">
         <Button size="small" onClick={() => { onSelect(p.id); onJump?.(p.id); }} aria-label={`ピン ${n} の位置へ移る`}>位置へ</Button>
-        {onToggleResolved ? <Button size="small" disabled={busy} onClick={() => onToggleResolved(p)}>{p.status === 'resolved' ? '未解決に戻す' : '解決にする'}</Button> : null}
-        {onDelete ? <Button size="small" color="error" disabled={busy} onClick={() => onDelete(p)}>削除</Button> : null}
+        {onToggleResolved && ops.toggle ? <Button size="small" disabled={busy} onClick={() => onToggleResolved(p)}>{p.status === 'resolved' ? '未解決に戻す' : '解決にする'}</Button> : null}
+        {onEdit && ops.edit && !editing ? <Button size="small" disabled={busy} onClick={() => { setText(p.text); setEditing(true); }} aria-label={`ピン ${n} の内容を直す`}>直す</Button> : null}
+        {onDelete && ops.delete ? (confirmDelete ? (
+          <>
+            <Button size="small" color="error" variant="contained" disabled={busy} onClick={() => { setConfirmDelete(false); onDelete(p); }}>本当に削除する</Button>
+            <Button size="small" onClick={() => setConfirmDelete(false)}>やめる</Button>
+          </>
+        ) : <Button size="small" color="error" disabled={busy} onClick={() => setConfirmDelete(true)} aria-label={`ピン ${n} を削除`}>削除</Button>) : null}
       </Stack>
     </Box>
   );
 }
 
-export function PinList({ pins, previous = [], selectedId, onSelect, onJump, onToggleResolved, onDelete, busyId }: PinListProps) {
+export function PinList({ pins, previous = [], selectedId, onSelect, onJump, onToggleResolved, onDelete, onEdit, opsFor, busyId }: PinListProps) {
   return (
     <Box>
       <Typography variant="subtitle2" component="h3" sx={{ mb: 1 }}>ピン（{pins.length}）</Typography>
@@ -51,7 +76,7 @@ export function PinList({ pins, previous = [], selectedId, onSelect, onJump, onT
         <Box component="ul" sx={{ p: 0, m: 0 }} aria-label="ピンの一覧">
           {pins.map((p) => (
             <PinRow key={p.id} p={p} n={pinNumber(pins, p.id)} selected={p.id === selectedId} onSelect={onSelect} onJump={onJump}
-              onToggleResolved={onToggleResolved} onDelete={onDelete} busy={busyId === p.id} />
+              onToggleResolved={onToggleResolved} onDelete={onDelete} onEdit={onEdit} ops={opsFor ? opsFor(p) : ALL_OPS} busy={busyId === p.id} />
           ))}
         </Box>
       )}
@@ -61,7 +86,8 @@ export function PinList({ pins, previous = [], selectedId, onSelect, onJump, onT
           <Typography variant="caption" color="text.secondary">案が作り直されたため、位置には出さず一覧だけで残しています。</Typography>
           <Box component="ul" sx={{ p: 0, m: 0, mt: 1 }} aria-label="前の版のピンの一覧">
             {previous.map((p) => (
-              <PinRow key={p.id} p={p} n={pinNumber(previous, p.id)} selected={false} onSelect={onSelect} />
+              <PinRow key={p.id} p={p} n={pinNumber(previous, p.id)} selected={false} onSelect={onSelect}
+                onToggleResolved={onToggleResolved} onDelete={onDelete} onEdit={onEdit} ops={opsFor ? opsFor(p) : { toggle: false, edit: false, delete: false }} busy={busyId === p.id} />
             ))}
           </Box>
         </Box>

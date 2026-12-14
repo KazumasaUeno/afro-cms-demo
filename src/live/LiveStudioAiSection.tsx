@@ -15,7 +15,7 @@ import {
 import { useLiveSession } from './session';
 import { useDesignPinsPort, usePinStats } from './designPinsApi';
 import { PinsSection } from '@/features/studioAi/pins/PinsSection';
-import { pinAccess } from '@/features/studioAi/pins/pinGeometry';
+import { effectiveWorkSha, pinAccessOf } from '@/features/studioAi/pins/pinGeometry';
 import { pinRoleOf } from '@/features/studioAi/pins/pinDocs';
 import { studioImageView } from '@/features/studioAi/studioImages';
 import { fetchWorkImage, useLoadedStudioImages, fetchSlotHtml, deleteStudioAiPage, purgeStudioAiProject, resetStudioAiStyle, startStudioAiRun, useNow, useStudioAiSection, useStudioAiStatus, useStudioAiTargets } from './studioAiApi';
@@ -252,8 +252,8 @@ export function LiveStudioAiSection(props: {
         pins={sel && shown.some((v) => v.html !== null) ? (
           <PinsSection
             port={pinPort} projectId={pid} ctx="work" pageKey={sel.pageKey} testId="studio-work-pins" showPrevious
-            variants={shown.map((v) => ({ id: v.id, name: STUDIO_AI_VARIANT_NAME[v.id], html: v.html, curSha: page?.variants[v.id]?.curSha ?? null }))}
-            access={pinAccess({ role: pinRoleOf(account), mode: 'on', ctx: 'work', archived })}
+            variants={shown.map((v) => ({ id: v.id, name: STUDIO_AI_VARIANT_NAME[v.id], html: v.html, curSha: effectiveWorkSha(page?.variants[v.id]?.curSha, docs.find((d) => d.id === v.id)?.doc?.htmlSha256) }))}
+            access={pinAccessOf({ role: pinRoleOf(account), mode: 'on', ctx: 'work', archived })}
             unresolved={pinStats.error || pinStats.loading ? null : pinStats.stats.byPage[sel.pageKey]?.open ?? 0}
           />
         ) : null}

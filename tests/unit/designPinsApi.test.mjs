@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import {
-  pinAuthorKeyOf, pinCtxRevision, pinModeFor, pinReadLimit, pinRoleOf, pinStatsFromDocs, pinViewFromDoc, pinViewsFromDocs, previousRevisions,
+  pinAuthorKeyOf, pinCtxRevision, pinModeFor, pinReadLimit, pinRoleOf, pinStatsFromDocs, pinViewFromDoc, pinViewsFromDocs, previousRevisions, previousUpToForVersion,
 } from '../../src/features/studioAi/pins/pinDocs.ts';
 
 const ID = 'a'.repeat(32), SHA = 'c'.repeat(64);
@@ -59,7 +59,12 @@ test('pinStatsFromDocs: 合計とページ別。負数・数でない値は数�
 
 test('pinRoleOf / pinModeFor: 協力会社は partner・お客様の mode は版の customerVisible', () => {
   assert.equal(pinRoleOf({ role: 'admin' }), 'admin'); assert.equal(pinRoleOf({ role: 'developer', affiliation: 'partner' }), 'partner');
-  assert.equal(pinRoleOf({ role: 'developer', affiliation: 'internal' }), 'internal'); assert.equal(pinRoleOf({ role: 'developer' }), 'internal');
+  assert.equal(pinRoleOf({ role: 'developer', affiliation: 'internal' }), 'internal'); assert.equal(pinRoleOf({ role: 'developer' }), 'partner');
   assert.equal(pinRoleOf({ role: 'client' }), 'client'); assert.equal(pinRoleOf(null), 'none'); assert.equal(pinRoleOf({ role: 'x' }), 'none');
   assert.equal(pinModeFor('client', true), 'on'); assert.equal(pinModeFor('client', false), 'off'); assert.equal(pinModeFor('admin', false), 'on');
+});
+
+test('previousUpToForVersion: 版 N を見るとき前の版は N-1 から（今の版のピンを混ぜない）', () => {
+  assert.equal(previousUpToForVersion(null), null); assert.deepEqual(previousRevisions(previousUpToForVersion(3)), [2, 1]);
+  assert.ok(!previousRevisions(previousUpToForVersion(3)).includes(3)); assert.deepEqual(previousRevisions(previousUpToForVersion(1)), []);
 });

@@ -6,7 +6,7 @@
  */
 import {
   PIN_DEVICES, PIN_DEVICE_IDS, PIN_LIMITS, PIN_REQUEST_ID_RE, isPinTextSafe, pinPolicy, roundPinX,
-  type PinDeviceId, type PinMode, type PinPolicyInput, type PinRole, type PinStatus, type PinSide, type PinVariant,
+  type PinCallInput, type PinDeviceId, type PinMode, type PinPolicyInput, type PinRole, type PinStatus, type PinSide, type PinVariant,
 } from '@/shared/ai/designPins';
 
 export type { PinDeviceId, PinRole, PinMode };
@@ -147,7 +147,12 @@ export function newPinRequestId(rand: (n: number) => Uint8Array = (n) => globalT
 /* ---------------- 政策の表示（置ける / 読むだけ。サーバーの pinPolicy と同じ表を画面でも使う。権限の境界はサーバー） ---------------- */
 
 export type PinReadOnlyReason = 'role' | 'mode' | 'archived' | 'not-open' | 'old-version' | null;
-export interface PinAccess { canCreate: boolean; readOnlyReason: PinReadOnlyReason }
+export interface PinAccess {
+  canCreate: boolean;
+  readOnlyReason: PinReadOnlyReason;
+  /** 行ごとの操作（編集・解決・削除）の判定に使う入力（pinAccessOf が付ける。無ければ行の操作は出さない）。権限の境界はサーバー */
+  policy?: Omit<PinPolicyInput, 'op' | 'pin'>;
+}
 
 /** 画面の表示用: このときピンを置けるか。読むだけなら理由。pinPolicy の create を呼ぶ（協力会社・担当外は role） */
 export function pinAccess(i: Omit<PinPolicyInput, 'op' | 'pin'>): PinAccess {
@@ -157,6 +162,37 @@ export function pinAccess(i: Omit<PinPolicyInput, 'op' | 'pin'>): PinAccess {
   if (r.code === 'permission-denied') return { canCreate: false, readOnlyReason: 'role' };
   if (i.role === 'client' && i.mode !== 'on') return { canCreate: false, readOnlyReason: 'mode' };
   return { canCreate: false, readOnlyReason: r.reason ?? 'not-open' };
+}
+
+/** pinAccess に、行ごとの判定用の入力（policy）を付ける（画面の入り口はこちらを使う） */
+export const pinAccessOf = (i: Omit<PinPolicyInput, 'op' | 'pin'>): PinAccess => ({ ...pinAccess(i), policy: i });
+
+export interface PinRowOps { toggle: boolean; edit: boolean; delete: boolean }
+const NO_OPS: PinRowOps = { toggle: false, edit: false, delete: false };
+/**
+ * ピン 1 件に対して今の画面から出す操作（pinPolicy の判定表。サーバーが最終判定）。
+ * 別の版（pin.ctx が今の ctx と違う＝前の版のピン）は解決・未解決に戻すだけ（Q-1: 版は status=other・current=false として判定）
+ */
+export function pinRowOps(access: PinAccess, pin: PinView, ctx: string): PinRowOps {
+  const base = access.policy;
+  if (!base) return NO_OPS;
+  const other = pin.ctx !== ctx;
+  const input = other ? { ...base, ctx: pin.ctx, version: { customerVisible: false, status: 'other' as const, current: false } } : base;
+  const ok = (op: PinCallInput['op']) => pinPolicy({ ...input, op, pin: { status: pin.status, mine: pin.mine } }).ok;
+  return { toggle: ok(pin.status === 'resolved' ? 'reopen' : 'resolve'), edit: ok('edit'), delete: ok('delete') };
+}
+
+/** edit / resolve / reopen / delete の callable 入力（ctx は**そのピンの置き場**・baseSeq はそのピンの seq。余分なキーを足さない） */
+export function buildPinOpInput(op: 'edit' | 'resolve' | 'reopen' | 'delete', a: { projectId: string; pin: Pick<PinView, 'id' | 'ctx' | 'seq'>; text?: string }): PinCallInput {
+  const base: PinCallInput = { projectId: a.projectId, op, ctx: a.pin.ctx, pinId: a.pin.id, baseSeq: a.pin.seq };
+  return op === 'edit' ? { ...base, text: (a.text ?? '').trim() } : base;
+}
+
+/** 作業中の案の「今の HTML の sha」: ページ文書の curSha（hex64）。無い古いページは保存された案の文書の htmlSha256 から補う。どちらも無ければ null（ピンを置けない） */
+export function effectiveWorkSha(curSha: unknown, slotSha: unknown): string | null {
+  const hex = /^[0-9a-f]{64}$/;
+  if (typeof curSha === 'string' && hex.test(curSha)) return curSha;
+  return typeof slotSha === 'string' && hex.test(slotSha) ? slotSha : null;
 }
 
 export const PIN_READONLY_TEXT: Record<Exclude<PinReadOnlyReason, null>, string> = {
@@ -176,6 +212,8 @@ export const PIN_ERROR_TEXT: Record<string, string> = {
   limit: 'ピンの数の上限に達しました',
   rate: '短い時間に操作しすぎました。少し待ってからお試しください',
   conflict: '他の人が先に変更しました。読み込み直してください',
+  state: '状態がすでに変わっています。読み込み直してください',
   'memo-readonly': 'メモは読むだけになりました。ピンをお使いください',
 };
+export const PIN_NO_SHA_TEXT = 'この案は作り直すとピンを置けます';
 export const pinErrorText = (reason: unknown): string => (typeof reason === 'string' && PIN_ERROR_TEXT[reason]) || 'ピンを保存できませんでした。時間をおいてもう一度お試しください';

@@ -60,6 +60,9 @@ export function pinViewsFromDocs(docs: readonly { id: string; data: unknown }[],
   return { pins, skipped };
 }
 
+/** 版の画面で「前の版のピン」を読む最新の番号＝表示中の版の 1 つ前（今の版のピンを前の版に混ぜない）。作業中は今の版（summary.revision）をそのまま渡す */
+export const previousUpToForVersion = (rev: number | null): number | null => (rev === null ? null : rev - 1);
+
 /** ctx（`work` | `r{N}`）→ 版の番号（work・不正は null） */
 export const pinCtxRevision = (ctx: string): number | null => {
   const m = /^r([1-9][0-9]{0,5})$/.exec(ctx);
@@ -94,14 +97,17 @@ export function pinStatsFromDocs(docs: readonly { id: string; data: unknown }[])
   return { total, byPage, bad };
 }
 
-/** 画面の役割 → ピンの役割（表示の出し分け用。権限の実体はサーバーの designPin と Rules）。協力会社は partner（見るだけ）、社内の開発者は internal */
+/** 画面の役割 → ピンの役割（表示の出し分け用。権限の実体はサーバーの designPin と Rules）。社内の開発者（affiliation=internal）だけ internal。所属が無い・協力会社は partner（見るだけ。サーバーの roleInProject と同じ） */
 export function pinRoleOf(account: { role: string; affiliation?: string } | null | undefined): PinRole {
   if (!account) return 'none';
   if (account.role === 'admin') return 'admin';
   if (account.role === 'client') return 'client';
-  if (account.role === 'developer') return account.affiliation === 'partner' ? 'partner' : 'internal';
+  if (account.role === 'developer') return account.affiliation === 'internal' ? 'internal' : 'partner';
   return 'none';
 }
 
-/** 画面の mode: 社内は判定に使われない（サーバーが止める）。お客様は版が customerVisible（依頼の時点で STUDIO_AI_MODE=on だった版だけ true。SO-INT）のときだけ on と見なす */
+/**
+ * 画面の mode（表示の信号にすぎない。ピンを置く・読む・消すの可否の門番はサーバーの designPin と Rules。
+ * customerVisible は「依頼の時点で STUDIO_AI_MODE=on だった版」の印で、お客様の画面ではこれが on のときだけピンの入り口を出す）
+ * 画面の mode: 社内は判定に使われない（サーバーが止める）。お客様は版が customerVisible（依頼の時点で STUDIO_AI_MODE=on だった版だけ true。SO-INT）のときだけ on と見なす */
 export const pinModeFor = (role: PinRole, customerVisible: boolean): PinMode => (role === 'client' ? (customerVisible ? 'on' : 'off') : 'on');

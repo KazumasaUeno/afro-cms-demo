@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   DEVICE_CHOICES, checkPinText, clickToPin, countOpen, newPinRequestId, parseCoordInput, pinAccess, pinErrorText, pinNumber, pinToBox,
-  pinViewportOverride, scrollTopForPin, splitPins, stageBox, stageScale, withPinViewport, PIN_READONLY_TEXT,
+  pinViewportOverride, scrollTopForPin, pinAccessOf, pinRowOps, buildPinOpInput, effectiveWorkSha, splitPins, stageBox, stageScale, withPinViewport, PIN_READONLY_TEXT,
 } from '../../src/features/studioAi/pins/pinGeometry.ts';
 import { PIN_DEVICES, PIN_DEVICE_IDS, PIN_REQUEST_ID_RE, parsePinInput } from '../../src/shared/ai/designPins.ts';
 import { frameAttrs } from '../../src/features/present/live/presentLiveModel.ts';
@@ -111,4 +111,38 @@ test('AC-P-10・AC-P-11・SO2-TEST-20/21: ピン部品に innerHTML 系が無い
   const stage = readFileSync(new URL('../../src/features/studioAi/pins/PinStage.tsx', import.meta.url), 'utf8');
   assert.ok(/<LiveFrame kind="after"/.test(stage));
   const a = frameAttrs('after', '<p>x</p>', 't'); assert.equal(a.sandbox, '');
+});
+
+const H = 'a'.repeat(64), H2 = 'b'.repeat(64);
+const mkPin = (o = {}) => ({ id: 'f'.repeat(32), pageKey: 'p', variant: 'minimal', device: 'pc1280', ctx: 'work', htmlSha: H, x: 0.5, y: 10, text: 't', status: 'open', authorSide: 'afro', mine: true, seq: 3, createdAt: 1, ...o });
+test('buildPinOpInput: pinId・baseSeq(=pin.seq)・ピンの ctx。edit だけ text(trim)。余分なキー無し', () => {
+  const pin = mkPin({ ctx: 'r2' });
+  assert.deepEqual(buildPinOpInput('resolve', { projectId: 'P', pin }), { projectId: 'P', op: 'resolve', ctx: 'r2', pinId: pin.id, baseSeq: 3 });
+  assert.deepEqual(buildPinOpInput('edit', { projectId: 'P', pin, text: ' hi ' }), { projectId: 'P', op: 'edit', ctx: 'r2', pinId: pin.id, baseSeq: 3, text: 'hi' });
+  for (const op of ['resolve', 'reopen', 'delete', 'edit']) assert.ok(parsePinInput(buildPinOpInput(op, { projectId: 'P', pin, text: 'x' })).ok, op);
+});
+test('pinRowOps: 社内は自分のピンを編集・削除・解決／他人のピンは解決のみ／admin は削除可／お客様は自分の未解決ピン／前の版は解決のみ／協力会社は無し', () => {
+  const work = { mode: 'on', ctx: 'work', archived: false };
+  const int = pinAccessOf({ ...work, role: 'internal' });
+  assert.deepEqual(pinRowOps(int, mkPin(), 'work'), { toggle: true, edit: true, delete: true });
+  assert.deepEqual(pinRowOps(int, mkPin({ mine: false }), 'work'), { toggle: true, edit: false, delete: false });
+  assert.equal(pinRowOps(pinAccessOf({ ...work, role: 'admin' }), mkPin({ mine: false }), 'work').delete, true);
+  assert.deepEqual(pinRowOps(pinAccessOf({ ...work, role: 'partner' }), mkPin(), 'work'), { toggle: false, edit: false, delete: false });
+  assert.deepEqual(pinRowOps(int, mkPin({ ctx: 'r1' }), 'work'), { toggle: true, edit: false, delete: false });
+  const cli = pinAccessOf({ mode: 'on', ctx: 'r2', archived: false, role: 'client', version: { customerVisible: true, status: 'requested', current: true } });
+  assert.deepEqual(pinRowOps(cli, mkPin({ ctx: 'r2', authorSide: 'client' }), 'r2'), { toggle: true, edit: true, delete: true });
+  assert.equal(pinRowOps(cli, mkPin({ ctx: 'r2', status: 'resolved' }), 'r2').delete, false);
+  assert.deepEqual(pinRowOps({ canCreate: true, readOnlyReason: null }, mkPin(), 'work'), { toggle: false, edit: false, delete: false });
+  assert.equal(pinRowOps(pinAccessOf({ ...work, archived: true, role: 'internal' }), mkPin(), 'work').toggle, false);
+});
+test('effectiveWorkSha: curSha(hex64) 優先・無ければスロットの htmlSha256・どちらも無ければ null。古いページのピンは「前の版」に落ちない', () => {
+  assert.equal(effectiveWorkSha(H, H2), H); assert.equal(effectiveWorkSha(null, H2), H2); assert.equal(effectiveWorkSha('zz', H2), H2);
+  assert.equal(effectiveWorkSha(null, undefined), null); assert.equal(effectiveWorkSha(undefined, 'short'), null);
+  const at = { pageKey: 'p', variant: 'minimal', device: 'pc1280', curSha: effectiveWorkSha(undefined, H) };
+  assert.equal(splitPins([mkPin()], at).current.length, 1);
+});
+test('PinWorkspace: 下書きは開始時の sha を送り、sha 変化で破棄・sha 無しは置けない文言', () => {
+  const src = readFileSync(new URL('../../src/features/studioAi/pins/PinWorkspace.tsx', import.meta.url), 'utf8');
+  assert.ok(/expectHtmlSha: draft\.sha/.test(src)); assert.ok(/d\.sha !== p\.curSha/.test(src)); assert.ok(/PIN_NO_SHA_TEXT/.test(src));
+  assert.ok(pinErrorText('state').length > 0);
 });

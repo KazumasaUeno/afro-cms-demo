@@ -30,7 +30,7 @@ import { fetchAiImageFor, useAiVariantAllPages, useAiVersionManifest, useAiVersi
 import { useLoadedStudioImages } from '../studioAiApi';
 import { useDesignPinsPort } from '../designPinsApi';
 import { useLiveSession } from '../session';
-import { pinAccess } from '@/features/studioAi/pins/pinGeometry';
+import { pinAccessOf } from '@/features/studioAi/pins/pinGeometry';
 import { aiDesignShown, clientAiDesignView, clientDesignSelected, clientDesignShown, clientDesignStep, clientDesignVariants, designApproveCheck, designGateSitemap, designVersionText } from '../portalDesign';
 import { clientSitemapView, type SitemapShown } from '../sitemap';
 import { clientSitemapShown, clientSitemapState, clientSitemapStep, LIVE_SITEMAP_CONFIRM_BODY, sitemapApproveBlock, sitemapGateSchedule } from '../portalSitemap';
@@ -453,10 +453,11 @@ function DesignApproval({ doc, req }: { doc: ProjectDoc; req: RequirementSession
           onSelect={(id) => { setAiPicked({ revision: aiView.revision, id }); setProblem(null); }}
           {...(memos ? { memos } : {})} notice={notice} action={action}
           images={aiImages.loaded}
+          // customerVisible（依頼の時点で機能が on だった版の印）を mode の信号として使い、入り口を出す。ピンの可否の門番はサーバー（designPin・Rules）で、これは表示の出し分けだけ
           {...(aiView.customerVisible && (aiCv.status === 'requested' || aiCv.status === 'approved') ? {
             pins: {
               port: pinPort, projectId: pid,
-              access: pinAccess({ role: 'client', mode: 'on', ctx: `r${aiView.revision}`, archived: !!doc.archived, version: { customerVisible: true, status: aiCv.status === 'approved' ? 'approved' : 'requested', current: dz.summary?.revision === aiView.revision } }),
+              access: pinAccessOf({ role: 'client', mode: 'on', ctx: `r${aiView.revision}`, archived: !!doc.archived, version: { customerVisible: true, status: aiCv.status === 'approved' ? 'approved' : 'requested', current: dz.summary?.revision === aiView.revision } }),
             },
           } : {})}
         />

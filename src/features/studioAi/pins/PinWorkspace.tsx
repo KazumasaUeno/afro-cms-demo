@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PinDeviceId, PinVariant } from '@/shared/ai/designPins';
 import { PinComposer, PinCoordForm, PinList, PinReadOnlyNotice } from './PinList';
 import { PinStage } from './PinStage';
-import { newPinRequestId, pinErrorText, splitPins, type PinAccess, type PinView } from './pinGeometry';
+import { PIN_NO_SHA_TEXT, buildPinOpInput, newPinRequestId, pinErrorText, pinRowOps, splitPins, type PinAccess, type PinView } from './pinGeometry';
 import { pinFailureReason, type DesignPinsPort } from './pinPort';
 
 /**
@@ -36,7 +36,9 @@ export function PinWorkspace(p: PinWorkspaceProps) {
   const [load, setLoad] = useState<Load>({ state: 'loading' });
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [scrollToId, setScrollToId] = useState<string | null>(null);
-  const [draft, setDraft] = useState<{ x: number; y: number } | null>(null);
+  /** 下書きは置いた時点の sha（work の expectHtmlSha）を持つ。表示中の案が変わったら捨てる */
+  const [draft, setDraft] = useState<{ x: number; y: number; sha: string | null } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -56,9 +58,19 @@ export function PinWorkspace(p: PinWorkspaceProps) {
       if (my === seqRef.current) setLoad({ state: 'error' });
     }
   }, [port, ctx, pageKey, variant, device, p.showPrevious]);
-  useEffect(() => { setDraft(null); setError(null); void reload(); }, [reload]);
+  useEffect(() => { setDraft(null); setError(null); setNotice(null); void reload(); }, [reload]);
+  // 下書きの途中で表示中の案の sha が変わったら（作り直された等）、古い案に置いた下書きを捨てて知らせる
+  useEffect(() => {
+    setDraft((d) => {
+      if (d && ctx === 'work' && d.sha !== p.curSha) { setNotice('案が作り直されたため、書きかけのピンを破棄しました。もう一度置いてください'); return null; }
+      return d;
+    });
+  }, [p.curSha, ctx]);
 
-  const startDraft = (pos: { x: number; y: number }) => { if (!access.canCreate) return; reqId.current = newPinRequestId(); setError(null); setDraft(pos); };
+  /** 作業中の案で sha が分からない（古い案）ときは置けない。版では sha を送らない */
+  const noSha = ctx === 'work' && !p.curSha;
+  const canPlace = access.canCreate && !noSha;
+  const startDraft = (pos: { x: number; y: number }) => { if (!canPlace) return; reqId.current = newPinRequestId(); setError(null); setNotice(null); setDraft({ ...pos, sha: ctx === 'work' ? p.curSha : null }); };
 
   const run = async (fn: () => Promise<void>, id?: string) => {
     setError(null); setBusy(true); setBusyId(id ?? null);
@@ -68,10 +80,12 @@ export function PinWorkspace(p: PinWorkspaceProps) {
     if (!draft) return;
     const ok = await run(() => port.call({
       projectId: p.projectId, op: 'create', ctx, pageKey, variant, device, x: draft.x, y: draft.y, text, requestId: reqId.current,
-      ...(ctx === 'work' && p.curSha ? { expectHtmlSha: p.curSha } : {}),
+      ...(ctx === 'work' && draft.sha ? { expectHtmlSha: draft.sha } : {}),
     }));
     if (ok) setDraft(null);
   };
+  const doOp = (op: 'edit' | 'resolve' | 'reopen' | 'delete', pin: PinView, text?: string) =>
+    void run(() => port.call(buildPinOpInput(op, { projectId: p.projectId, pin, ...(text !== undefined ? { text } : {}) })), pin.id);
 
   if (!p.html) return <Alert severity="info" data-testid="pin-no-html">この案はまだ表示できません。</Alert>;
   const pins = load.state === 'ready' ? splitPins(load.pins, { pageKey, variant, device, curSha: p.curSha }) : { current: [], previous: [] };
@@ -84,14 +98,20 @@ export function PinWorkspace(p: PinWorkspaceProps) {
       {load.state === 'loading' ? <Stack direction="row" spacing={1} alignItems="center" data-testid="pin-loading"><CircularProgress size={18} /><Typography variant="body2">ピンを読み込んでいます…</Typography></Stack> : null}
       <PinStage
         html={p.html} title={p.title} device={device} onDeviceChange={p.onDeviceChange} pins={pins.current} selectedId={selectedId}
-        onSelect={(id) => setSelectedId(id)} onPlace={access.canCreate && !busy ? startDraft : undefined} scrollToId={scrollToId} draft={draft}
+        onSelect={(id) => setSelectedId(id)} onPlace={canPlace && !busy ? startDraft : undefined} scrollToId={scrollToId} draft={draft}
       />
-      {access.canCreate && !draft ? <PinCoordForm device={device} onPlace={startDraft} disabled={busy} /> : null}
+      {noSha && access.canCreate ? <Alert severity="info" data-testid="pin-no-sha">{PIN_NO_SHA_TEXT}</Alert> : null}
+      {notice ? <Alert severity="warning" data-testid="pin-draft-discarded">{notice}</Alert> : null}
+      {canPlace && !draft ? <PinCoordForm device={device} onPlace={startDraft} disabled={busy} /> : null}
       {draft ? <PinComposer onSubmit={(t) => void submitDraft(t)} onCancel={() => { setDraft(null); setError(null); }} busy={busy} error={error} /> : (error ? <Alert severity="error">{error}</Alert> : null)}
       {load.state === 'ready' ? (
         <PinList
           pins={pins.current} previous={previous} selectedId={selectedId} onSelect={setSelectedId} onJump={(id) => { setScrollToId(null); setTimeout(() => setScrollToId(id), 0); }}
           busyId={busyId}
+          opsFor={(pin) => pinRowOps(access, pin, ctx)}
+          onToggleResolved={(pin) => doOp(pin.status === 'resolved' ? 'reopen' : 'resolve', pin)}
+          onDelete={(pin) => doOp('delete', pin)}
+          onEdit={(pin, text) => doOp('edit', pin, text)}
         />
       ) : null}
     </Stack>
