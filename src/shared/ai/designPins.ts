@@ -143,7 +143,7 @@ export interface PinPolicyInput {
   /** ctx が版のとき。customerVisible・status（requested / approved / その他）・current（rev === design.revision）。work では省略 */
   version?: { customerVisible: boolean; status: 'requested' | 'approved' | 'other'; current: boolean };
   /** edit / resolve / reopen / delete のとき。status・自分のピンか（authorKey の照合はサーバー） */
-  pin?: { status: PinStatus; mine: boolean };
+  pin?: { status: PinStatus; mine: boolean; /** work のピンで htmlSha が今の案の sha と違う（作り直し後の「前の版のピン」）。解決・未解決に戻すだけ */ stale?: boolean };
 }
 export type PinPolicyResult =
   | { ok: true; side: PinSide }
@@ -180,6 +180,8 @@ export function pinPolicy(i: PinPolicyInput): PinPolicyResult {
     const readOnlyOps = i.op === 'resolve' || i.op === 'reopen';
     if (v.status === 'approved') { if (!readOnlyOps) return pre('not-open'); } // 承認済み: 社内は解決・未解決に戻すだけ
     else if (!v.current || v.status !== 'requested') { if (!readOnlyOps) return pre('old-version'); }
+  } else if (i.pin?.stale && i.op !== 'resolve' && i.op !== 'reopen') {
+    return pre('old-version'); // 作り直された案の前のピン（work）: 版の古いピンと同じ＝解決・未解決に戻すだけ
   }
   if (needsPin) {
     const p = i.pin!;
