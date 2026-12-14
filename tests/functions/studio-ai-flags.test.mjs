@@ -49,3 +49,34 @@ test('studioImagesEnabled: 画像 on かつ スタジオ AI の mode が interna
   for (const img of ['off', undefined, 'x']) assert.equal(studioImagesEnabled({ mode: 'on' }, img), false, String(img));
   assert.equal(studioImagesEnabled(undefined, 'on'), false);
 });
+
+// ---- STUDIO_HTML_IO（IMPL_PLAN_STUDIO_HTML_IO U0・P-13・P-20）----
+const { parseStudioHtmlIo, studioHtmlIoEnabled, refineCustomerVisible } = freq('./lib/studioAi/flags.js');
+const { SUMMARY_KEYS, summaryUpdate, nextDesignRevision, designRefinePending, designApprovalId } = freq('./lib/design/common.js');
+test('parseStudioHtmlIo: internal / on だけ（空白・大文字小文字は吸収）。未設定・空・不明値は off', () => {
+  assert.equal(parseStudioHtmlIo('internal'), 'internal'); assert.equal(parseStudioHtmlIo(' ON '), 'on'); assert.equal(parseStudioHtmlIo('off'), 'off');
+  for (const v of [undefined, null, '', 'true', '1', 'enabled', 'onn', 'internal,on', 5, {}]) assert.equal(parseStudioHtmlIo(v), 'off', String(v));
+});
+test('表（DATA §5）: 使える＝HTML_IO が internal/on かつ STUDIO_AI_MODE が internal/on。customerVisible は on × on だけ', () => {
+  for (const io of ['internal', 'on']) for (const m of ['internal', 'on']) assert.equal(studioHtmlIoEnabled(io, { mode: m }), true, `${io}×${m}`);
+  for (const [io, m] of [['off', 'on'], ['off', 'internal'], ['internal', 'off'], ['on', 'off'], ['x', 'on'], ['on', undefined]]) assert.equal(studioHtmlIoEnabled(io, { mode: m }), false, `${io}×${m}`);
+  assert.equal(studioHtmlIoEnabled('on', undefined), false);
+  assert.equal(refineCustomerVisible('on', { mode: 'on' }), true);
+  for (const [io, m] of [['on', 'internal'], ['internal', 'on'], ['internal', 'internal'], ['off', 'on'], ['on', 'off']]) assert.equal(refineCustomerVisible(io, { mode: m }), false, `${io}×${m}`);
+});
+test('SUMMARY_KEYS: 既存の 5 行は不変・再承認の 3 行を足した（型の分離。承認記録の ID の語彙は増えない）', () => {
+  assert.deepEqual(SUMMARY_KEYS.submit, ['status', 'revision', 'requestedAt', 'contentHash', 'sitemapRevision']); assert.deepEqual(SUMMARY_KEYS.withdraw, ['status']); assert.deepEqual(SUMMARY_KEYS.reopen, ['status']);
+  const appr = ['status', 'approvedRevision', 'approvedAt', 'approvedBy', 'approvalId', 'selected', 'approvedVia'];
+  assert.deepEqual(SUMMARY_KEYS.approve, appr); assert.deepEqual(SUMMARY_KEYS.proxyApprove, appr);
+  assert.deepEqual(SUMMARY_KEYS.refineSubmit, ['refine']); assert.deepEqual(SUMMARY_KEYS.refineWithdraw, ['refine']);
+  assert.deepEqual(SUMMARY_KEYS.refineApprove, ['refine', 'revision', 'contentHash', 'approvedRevision', 'approvedAt', 'approvedBy', 'approvalId', 'approvedVia']);
+  assert.equal(Object.keys(SUMMARY_KEYS).length, 8); assert.equal(designApprovalId(3, 'approve'), 'design-r3-approve');
+  assert.deepEqual(summaryUpdate('refineSubmit', { refine: { status: 'requested' } }, 'TS', 'u1'), { 'design.refine': { status: 'requested' }, updatedAt: 'TS', updatedBy: 'u1' });
+  assert.throws(() => summaryUpdate('refineSubmit', { status: 'draft' }, 'TS', 'u1'), /not allowed/); assert.throws(() => summaryUpdate('refineApprove', { selected: 'x' }, 'TS', 'u1'), /not allowed/);
+  assert.throws(() => summaryUpdate('submit', { refine: 1 }, 'TS', 'u1'), /not allowed/);
+});
+test('nextDesignRevision / designRefinePending（common.ts）: refine が無ければ今と同じ・refine の番号を越える・none は依頼中でない', () => {
+  assert.equal(nextDesignRevision({ revision: 3 }), 4); assert.equal(nextDesignRevision({ revision: 3, refine: { status: 'none', revision: 5 } }), 6);
+  assert.equal(designRefinePending({ design: { refine: { status: 'requested', revision: 4 } } }), true); assert.equal(designRefinePending({ design: { refine: { status: 'none', revision: 4 } } }), false);
+  assert.equal(designRefinePending({}), false); assert.equal(designRefinePending(null), false);
+});

@@ -187,10 +187,59 @@ export function buildStudioDesignManifest(input: StudioDesignManifestInput): Stu
   };
 }
 
+/* ---------- 再承認の版（kind: 'refine'。IMPL_PLAN_STUDIO_HTML_IO U0・DATA §4。C-1: 既存の build は offered を 3 案に固定しているので別関数にした） ---------- */
+
+export const STUDIO_REFINE_KIND = 'refine';
+export interface StudioRefineManifestPage { pageKey: string; label: string; path: string; html: Record<string, StudioDesignHtmlRef> }
+export interface StudioRefineManifest extends Omit<StudioDesignManifest, 'pages'> {
+  kind: 'refine';
+  rootRevision: number;
+  prevApprovedRevision: number;
+  changedPages: string[];
+  pages: StudioRefineManifestPage[];
+}
+export interface StudioRefineManifestInput extends Omit<StudioDesignManifestInput, 'pages'> {
+  selected: string;
+  rootRevision: number;
+  prevApprovedRevision: number;
+  changedPages: readonly string[];
+  /** html は採用案 1 つだけ（srcGen は持たない＝系列の版の番号を版に入れない。AC-HIO-27） */
+  pages: readonly StudioRefineManifestPage[];
+}
+
+/** 再承認の版の目録: offered は [selected] 1 つ・pages は採用案の html だけ・srcGen なし。許可リスト型（入力をスプレッドしない） */
+export function buildStudioRefineManifest(input: StudioRefineManifestInput): StudioRefineManifest {
+  if (!(OFFERED_DESIGN_IDS as readonly string[]).includes(input.selected)) throw new StudioDesignVersionError('variant');
+  if (!isInt(input.rootRevision, 1) || !isInt(input.prevApprovedRevision, 1)) throw new StudioDesignVersionError('revision');
+  // 共通部分の検査は既存の組み立てに通す（採用案を 3 案分に見立てた入力を作り、検査だけ流用する）
+  const sel = input.selected;
+  if (!Array.isArray(input.pages)) throw new StudioDesignVersionError('pages');
+  const asThree = input.pages.map((p) => {
+    const r: unknown = isObj(p) && isObj(p.html) ? p.html[sel] : undefined;
+    if (!isObj(r)) throw new StudioDesignVersionError('html');
+    return { pageKey: p.pageKey, label: p.label, path: p.path, html: Object.fromEntries(OFFERED_DESIGN_IDS.map((v) => [v, r])) as unknown as Record<string, StudioDesignHtmlRef>, srcGen: Object.fromEntries(OFFERED_DESIGN_IDS.map((v) => [v, 0])) as Record<string, number> };
+  });
+  const base = buildStudioDesignManifest({ ...input, pages: asThree });
+  const keys = new Set(base.pages.map((p) => p.pageKey));
+  const changed = [...input.changedPages];
+  if (changed.some((k) => typeof k !== 'string' || !keys.has(k)) || new Set(changed).size !== changed.length) throw new StudioDesignVersionError('changedPages');
+  const pages: StudioRefineManifestPage[] = base.pages.map((p) => ({ pageKey: p.pageKey, label: p.label, path: p.path, html: { [sel]: p.html[sel] } }));
+  const bytesTotal = pages.reduce((n, p) => n + p.html[sel].bytes, 0);
+  return {
+    schemaVersion: base.schemaVersion, source: base.source, kind: STUDIO_REFINE_KIND, revision: base.revision, rootRevision: input.rootRevision, prevApprovedRevision: input.prevApprovedRevision,
+    offered: [sel], variants: studioDesignVariantMetas([sel]), pages, changedPages: changed,
+    htmlHashes: [...new Set(pages.map((p) => p.html[sel].sha))], imgHashes: base.imgHashes, pageCount: pages.length, bytesTotal, basis: base.basis,
+    workHash: base.workHash, contentHash: base.contentHash, submittedAt: base.submittedAt, submittedBy: base.submittedBy, customerVisible: base.customerVisible,
+  };
+}
+
 /** 目録の項目集合（テストで固定する。DATA §2.2） */
 export const STUDIO_DESIGN_MANIFEST_KEYS = [
   'schemaVersion', 'source', 'revision', 'offered', 'variants', 'pages', 'htmlHashes', 'imgHashes', 'pageCount', 'bytesTotal', 'basis', 'workHash', 'contentHash', 'submittedAt', 'submittedBy', 'customerVisible',
 ] as const;
+
+/** 再承認の版の項目集合（テストで固定。系列の版の番号・取り込んだ人・ack を含まない） */
+export const STUDIO_REFINE_MANIFEST_KEYS = [...STUDIO_DESIGN_MANIFEST_KEYS, 'kind', 'rootRevision', 'prevApprovedRevision', 'changedPages'] as const;
 
 /* ---------- 表示文字の連絡先の置き換え（P-1 / SO-SEC-22） ---------- */
 
