@@ -116,6 +116,14 @@
 - [ ] **ユーザーはアプリの招待からだけ作る**（security L3）: Console で大文字を含むメールのユーザーを作ると招待（小文字の ID）を受け取れない。運用手順に書く（例外は最初の管理者。設計書 §2.5 の手順で小文字のメールで作る）
 - [ ] **保存期間・削除の方針**（承認の記録・アカウント・回答をいつまで持つか）: **LEGAL REVIEW REQUIRED**。決まるまで C に出さない
 
+## スタジオの画像とピン（2026-12-14 本番反映後の残り）
+
+- 画像の on 後の実測（platform）: worker のメモリ（1024Mi・concurrency 3・sharp）と、画像 1 枚ずつの TX の混み具合（CR Minor）。画像なしに落ちる案の件数をログ `studio.images.save-rejected` で見る
+- INV-1: Stitch の画像 URL（ホスト・鍵・リダイレクト・期限）を調べて許可定数を Review（それまで Stitch の画像は使わない）
+- 仕様の確認: 作り直した後の古い作業中ピンも編集・削除できる（E2E 1c）。読むだけにするか、文言をそろえるか
+- PIN_NO_SHA_TEXT（「この案は作り直すとピンを置けます」）は表示中の案では届かない（E2E 2）。消すか条件を見直す
+- Nit: デモの port を useMemo(mkPort.bind) で作っている（DesignStudioPage）
+
 ## 既知の制限（live）
 
 - [ ] **段階 5〜8（2026-12-09 feat/live-stages-5-8）の残り**（lead-architect 判断で非ブロッキング）:

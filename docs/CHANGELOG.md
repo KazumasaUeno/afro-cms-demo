@@ -1398,3 +1398,11 @@
 - 対応: 保存の前に `neutralizeFormControls` で入力の部品を飾りに置き換える（form・select・textarea は div、入力欄は文字の span、button は type="button"、hidden は削除、textarea の中身は文字に）。**安全の確認は緩めない**（置き換えの後に検査。残った部品は従来どおり拒否）。THREAT SO-SEC-06a
 - 検証: test:functions 1132/1132（deploy の中）・FORMS-01〜05 追加。security PASS w/ cond（文書の追記で充足）・code-reviewer Approve・Codex forms-r1 3 回目 PASS
 - 本番反映（12-14 11:05）: functions のみ（枝 fix/studio-neutralize-forms 235792f）。戻し: 前の版の functions を出すと元の拒否に戻る（保存済みの案はそのまま）
+
+## スタジオの AI 3 案に画像（今のサイトの画像）とピンを追加・メモ欄をピンに置き換え — 2026-12-14
+
+- 画像（F1）: 今のサイトの画像をサーバーで取得・再エンコード（EXIF 除去・上限あり）して案に差し込む。依頼で版へ写す（aiImg・imgHashes）。作業中の案・承認欄・ポータルに「イメージ画像（AI 生成）を含みます」。Stitch の画像は許可リストが空のため使わない（INV-1 待ち）。本番は `STUDIO_AI_IMAGES=on`（12-14 ユーザー GO。アイグランのデモ）
+- ピン（F2）: 画面の位置に指摘を置く（作成・編集・解決・未解決に戻す・削除）。お客様は依頼中・承認済みで customerVisible の版だけ。協力会社は見るだけ。メモ欄は「以前のメモ（読むだけ）」、`saveDesignMemo` は memo-readonly
+- デモ（GitHub Pages）にもピン（ブラウザ内保存。本番と同じ画面）
+- 検証: test:unit 1439/1439・test:functions 1181/1181・test:rules 1562/1562（deploy の中）・storage 5/5・E2E S1〜S8 PASS（エミュレータ）。Codex img-pins-r1 3 回目 PASS・code-reviewer Approve w/ comments・security PASS
+- 本番反映（12-14）: firestore:rules,indexes → functions → hosting:app（枝 feat/studio-images-pins-ui b60d53f。main ccfc385 を含む）。戻し: 画像だけ止めるなら `STUDIO_AI_IMAGES=off` で functions を再 deploy。全体は hosting → functions を前の版へ（ピンのデータは残るが壊れない）
