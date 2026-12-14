@@ -15,7 +15,7 @@ import { Timestamp, type DocumentSnapshot, type Firestore, type Transaction } fr
 import { HttpsError } from 'firebase-functions/https';
 import { resolveCaller, type AuthLike } from '../ai/authz';
 import { errorCodeOf } from '../ai/log';
-import { canonicalJson, sha256Hex } from '../ai/shared/answersHash';
+import { refineWorkHashOf } from '../ai/shared/refineWorkHash';
 import { OFFERED_DESIGN_IDS } from '../ai/shared/designVariants';
 import { isStudioAiPageKey } from '../ai/shared/studioAiPage';
 import {
@@ -69,11 +69,7 @@ export function parseSubmitDesignRefine(data: unknown): { projectId: string; exp
   return { projectId, expectRefineHash: d.expectRefineHash, acks };
 }
 
-/** 系列の今の組の hash（DATA §4 の workHash）: ページを pageKey 順に {pageKey, curSha} を並べた sha256。画面（expectRefineHash）・版の workHash・再送の判定が同じ式 */
-export function refineWorkHashOf(pages: readonly { pageKey: string; curSha: string }[]): Promise<string> {
-  const sorted = [...pages].sort((a, b) => (a.pageKey < b.pageKey ? -1 : a.pageKey > b.pageKey ? 1 : 0));
-  return sha256Hex(canonicalJson(sorted.map((p) => ({ pageKey: p.pageKey, curSha: p.curSha }))));
-}
+export { refineWorkHashOf };
 
 /* ---------- 読み（TX の中・外で同じ判定を使うための薄い口） ---------- */
 

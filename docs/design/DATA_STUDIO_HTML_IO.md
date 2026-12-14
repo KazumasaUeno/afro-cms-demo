@@ -117,7 +117,7 @@
 - `kind` の無い既存の版は今までどおり（`source` 無し＝旧方式・`source: 'studio-ai'`＝AI 版）。`kind` を足すのは再承認の版だけ
 - `contentHash` の式は**変えない**（`dsg-ai@1`。offered を 1 つで計算）[DECISION lead-architect: 版の番号と refine.revision の一致を承認の TX が別に見るので、kind を式に入れなくても取り違えは起きない。式を変えると既存の版の検査に触る]
 - 入れない: 系列の版の番号・取り込んだ人・監査・ファイル名・ack（AC-HIO-27 の項目の集合をテストで固定）
-- 承認記録: `approvals/design-r{M}-{submit|withdraw|approve|proxyApprove}` に `kind: 'refine'`・`changedPageCount` を足す（お客様が読んでよい値だけ）
+- 承認記録: `approvals/design-r{M}-{submit|withdraw|approve|proxyApprove}` は `kind: 'design'` のまま、`versionKind: 'refine'`・`changedPageCount` を足す（お客様が読んでよい値だけ。承認の判定・画面の分類が `kind==='design'` 前提のため。lead 決定 2026-12-14）
 
 ## 5. フラグと `customerVisible`
 
