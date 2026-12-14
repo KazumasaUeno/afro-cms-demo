@@ -343,3 +343,21 @@ test('P-3: STUDIO_AI_MODE=on では旧 submitDesign は legacy-flow（権限の�
     assert.equal((await submit('devA', {}, { deps: { flags } })).revision, 1, JSON.stringify(flags));
   }
 });
+
+/* ---------- HIO U3: 版の番号の式（P-7。design.refine.revision を越える。追記だけ） ---------- */
+test('HIO P-7: refine 取り下げの後（design.revision 1・refine {none, 2}）の旧方式の依頼は r3。2 回目の送信は duplicate（同じ結果・何も書かない）。上限は共有', async () => {
+  await answered();
+  await db.doc('projects/p1').update({ design: { status: 'draft', revision: 1, approvedRevision: 1, selected: 'creative', refine: { status: 'none', revision: 2 } } });
+  const first = await submit('devA', { expectRevision: 1 });
+  assert.equal(first.revision, 3);
+  assert.deepEqual(await versionIds(), ['r3']);
+  const before = JSON.stringify([await designApprovals(), await project()]);
+  log.logs.length = 0;
+  assert.deepEqual(await submit('devA', { expectRevision: 1 }), first);
+  assert.ok(log.logs.some(([l, m]) => l === 'warn' && m === 'design.submit.duplicate'));
+  assert.equal(JSON.stringify([await designApprovals(), await project()]), before);
+  await db.doc('projects/p1').update({ design: { status: 'draft', revision: 1, refine: { status: 'none', revision: 50 } } });
+  await assert.rejects(submit('devA', { expectRevision: 1 }), rejects('failed-precondition', { reason: 'revision-limit' }));
+  await db.doc('projects/p1').update({ design: { status: 'draft', revision: 1, refine: { status: 'none', revision: 49 } } });
+  assert.equal((await submit('devA', { expectRevision: 1 })).revision, 50);
+});
