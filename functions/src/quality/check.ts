@@ -12,7 +12,7 @@ import { resolveCaller, type AuthLike } from '../ai/authz';
 import { errorCodeOf } from '../ai/log';
 import { QUALITY_OPS_MAX, resolveChecklist as registryResolve, validateItemIds, type ResolveChecklist } from '../shared/quality/registry';
 import {
-  accountRef, assertDesignEditor, assertProxyAdmin, assertProjectClient, buildApproved, failureFields, invalid, precondition, projectIdOf, projectRef, strictInput,
+  accountRef, assertDesignEditor, assertProxyAdmin, assertProjectClient, buildApproved, designRefinePending, failureFields, invalid, precondition, projectIdOf, projectRef, strictInput,
   tokenEmail, type StageDeps, type StageProject,
 } from '../build/common';
 import { applyOps, doneCount, sideOfRole, type CheckOp, type Items } from './core';
@@ -75,6 +75,7 @@ export async function handleCheckQuality(req: { auth?: AuthLike | null; data: un
         : assertDesignEditor(caller, email, pSnap, accSnap);
       const project = p as StageProject;
       if (!buildApproved(project)) throw precondition('build-not-approved');
+      if (designRefinePending(project)) throw precondition('design-refine-pending'); // 依頼中の再承認が済むまで品質チェックは進めない（代理を含む。P-17）
       const q = project.quality ?? {};
       if (q.status === 'completed') throw precondition('completed');
       if ((side === 'client' || proxy) && q.status !== 'requested') throw precondition('not-requested');

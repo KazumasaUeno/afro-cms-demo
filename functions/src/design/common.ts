@@ -23,7 +23,7 @@ export interface DesignDeps {
 
 export type DesignReason =
   | 'archived' | 'req-not-approved' | 'sitemap-not-approved' | 'state' | 'job-running' | 'answers-missing'
-  | 'ai-copy-stale' | 'revision-limit' | 'sitemap-version-mismatch' | 'not-customer-visible';
+  | 'ai-copy-stale' | 'revision-limit' | 'sitemap-version-mismatch' | 'not-customer-visible' | 'refine-pending';
 
 /** 版の上限（DATA §2.1。要約の revision ≦ 50） */
 export const DESIGN_MAX_REVISION = 50;

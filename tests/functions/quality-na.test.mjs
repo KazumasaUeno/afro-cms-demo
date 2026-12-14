@@ -245,3 +245,14 @@ test('MED-1: 一部だけ対象外の proxyComplete は INFO＋naCount、対象�
   const i = log.logs.filter(([, m]) => m === 'quality.transition');
   assert.equal(i[0][0], 'info'); assert.equal(i[0][2].naCount, 1);
 });
+
+// ---------- U5（IMPL_PLAN_STUDIO_HTML_IO REF-28・P-17）: 依頼中の再承認があるときの対象外。追記だけ ----------
+test('REF-28 na × refine requested → design-refine-pending（書かない）。none なら通る', async () => {
+  await db.doc('projects/p1').update({ 'design.refine': { status: 'requested', revision: 2, requestedAt: T, contentHash: 'f'.repeat(64), changedPages: ['a-home'] } });
+  await assert.rejects(na('devA', {}), rejects('failed-precondition', { reason: 'design-refine-pending' }));
+  await assert.rejects(na('adm', {}), rejects('failed-precondition', { reason: 'design-refine-pending' }));
+  assert.equal(await current(), undefined);
+  await db.doc('projects/p1').update({ 'design.refine': { status: 'none', revision: 2 } });
+  await na('devA', {});
+  assert.equal((await current()).items.a1.na.uid, 'devA');
+});

@@ -9,14 +9,14 @@ import { sha256Hex } from '../shared/quality/registry';
 import type { DesignProject } from '../design/common';
 
 export {
-  accountRef, approvalRef, assertDesignEditor, assertProjectClient, assertProxyAdmin, conflict, failureFields, invalid, isObj,
+  accountRef, approvalRef, assertDesignEditor, assertProjectClient, assertProxyAdmin, conflict, designRefinePending, failureFields, invalid, isObj,
   projectIdOf, projectRef, recordMatches, seqOf, strictInput, tokenEmail, type Actor, type DesignDeps as StageDeps, type Obj,
 } from '../design/common';
 export { noteOf } from '../design/transition';
 
 export type StageReason =
   | 'archived' | 'state' | 'design-not-approved' | 'build-not-approved' | 'quality-started' | 'revision-limit' | 'checklist-missing'
-  | 'checklist-mismatch' | 'not-requested' | 'completed' | 'incomplete';
+  | 'checklist-mismatch' | 'not-requested' | 'completed' | 'incomplete' | 'design-refine-pending';
 
 export const precondition = (reason: StageReason, count?: number) =>
   new HttpsError('failed-precondition', reason, { reason, ...(count !== undefined ? { count } : {}) });

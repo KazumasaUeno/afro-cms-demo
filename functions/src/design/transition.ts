@@ -19,7 +19,7 @@ import { resolveCaller, type AuthLike } from '../ai/authz';
 import { errorCodeOf } from '../ai/log';
 import {
   accountRef, approvalRef, approvedRequirements, approvedSitemap, assertInHouseDesignEditor, assertProjectClient, assertProxyAdmin, conflict,
-  designApprovalId, DESIGN_MAX_REVISION, failureFields, invalid, precondition, projectIdOf, projectRef, recordMatches, strictInput,
+  designApprovalId, designRefinePending, DESIGN_MAX_REVISION, failureFields, invalid, precondition, projectIdOf, projectRef, recordMatches, strictInput,
   summaryStatus, summaryUpdate, tokenEmail, versionRef, type DesignDeps, type DesignStatus, type Obj,
 } from './common';
 
@@ -139,6 +139,8 @@ export async function handleTransitionDesign(req: { auth?: AuthLike | null; data
       if (action === 'reopen') {
         const bs = (p as { build?: { status?: unknown } | null }).build?.status;
         if (bs === 'requested' || bs === 'approved') throw new HttpsError('failed-precondition', 'build-started', { reason: 'build-started' });
+        // 依頼中の再承認（design.refine.status === 'requested'）があるときは下書きに戻せない（先に取り下げるか承認する。U5・REF-28）
+        if (designRefinePending(p)) throw precondition('refine-pending');
       }
 
       let variant: string | undefined;

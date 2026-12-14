@@ -562,3 +562,16 @@ test('build・quality・回答保存は assertDesignEditor のまま: 協力会�
   const out = await handleSaveDesignAnswers({ auth: auth('devP'), data: { projectId: 'p1', baseEditSeq: 0, answers: fullAnswers() } }, deps());
   assert.equal(out.editSeq, 1);
 });
+
+// ---------- U5（IMPL_PLAN_STUDIO_HTML_IO REF-28）: 依頼中の再承認があるときの reopen。追記だけ ----------
+test('REF-28 reopen × refine requested → refine-pending（要約・記録は不変）。refine が none なら今までどおり通る', async () => {
+  await approved();
+  await db.doc('projects/p1').update({ 'design.refine': { status: 'requested', revision: 2, requestedAt: T, contentHash: 'f'.repeat(64), changedPages: ['a-home'] } });
+  const before = JSON.stringify(await project());
+  await assert.rejects(reopen('devA'), rejects('failed-precondition', { reason: 'refine-pending' }));
+  await assert.rejects(reopen('adm'), rejects('failed-precondition', { reason: 'refine-pending' }));
+  assert.equal(JSON.stringify(await project()), before);
+  assert.ok(!(await designApprovals()).includes('design-r1-reopen'));
+  await db.doc('projects/p1').update({ 'design.refine': { status: 'none', revision: 2 } });
+  assert.deepEqual(await reopen('devA'), { status: 'draft', revision: 1 });
+});

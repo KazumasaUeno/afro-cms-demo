@@ -121,3 +121,41 @@ test('Q04: 承認後の updateUrl は再承認不要・urlSeq+1・記録 build-u
   const rec = await get('projects/p1/approvals/build-u1');
   assert.equal(rec.previousUrl, URL_OK);
 });
+
+// ---------- U5（IMPL_PLAN_STUDIO_HTML_IO REF-28）: 依頼中の再承認があるときの制作。追記だけ ----------
+const REFINE_REQ = { status: 'requested', revision: 2, requestedAt: T, contentHash: 'f'.repeat(64), changedPages: ['a-home'] };
+test('REF-28 declare・submit・approve・proxyApprove は refine requested で design-refine-pending（何も書かない）。none なら通る', async () => {
+  await db.doc('projects/p1').update({ 'design.refine': REFINE_REQ });
+  const pend = rejects('failed-precondition', { reason: 'design-refine-pending' });
+  await assert.rejects(call('devA', { action: 'declare', stagingUrl: URL_OK }), pend);
+  assert.equal((await get('projects/p1')).build, undefined);
+  await db.doc('projects/p1').update({ 'design.refine': { status: 'none', revision: 2 } });
+  await call('devA', { action: 'declare', stagingUrl: URL_OK });
+  await db.doc('projects/p1').update({ 'design.refine': REFINE_REQ });
+  await assert.rejects(call('devA', { action: 'submit' }), pend);
+  assert.equal((await get('projects/p1')).build.status, 'declared');
+  await db.doc('projects/p1').update({ 'design.refine': { status: 'none', revision: 2 } });
+  await call('devA', { action: 'submit' });
+  await db.doc('projects/p1').update({ 'design.refine': REFINE_REQ });
+  await assert.rejects(call('cli', { action: 'approve', revision: 1 }), pend);
+  await assert.rejects(call('adm', { action: 'proxyApprove', revision: 1, note: '電話で承認' }), pend);
+  assert.equal((await get('projects/p1')).build.status, 'requested');
+  assert.ok(!(await buildApprovals()).includes('build-r1-approve'));
+  await db.doc('projects/p1').update({ 'design.refine': { status: 'none', revision: 2 } });
+  await call('cli', { action: 'approve', revision: 1 });
+  assert.equal((await get('projects/p1')).build.status, 'approved');
+});
+
+test('REF-28 updateUrl・withdraw・reopen は refine requested でも止めない（P-17）', async () => {
+  await call('devA', { action: 'declare', stagingUrl: URL_OK }); await call('devA', { action: 'submit' });
+  await db.doc('projects/p1').update({ 'design.refine': REFINE_REQ });
+  await call('devA', { action: 'withdraw', note: '差し戻し' });
+  assert.equal((await get('projects/p1')).build.status, 'declared');
+  await call('devA', { action: 'updateUrl', stagingUrl: 'https://staging3.example.jp' });
+  await db.doc('projects/p1').update({ 'design.refine': { status: 'none', revision: 2 } });
+  await call('devA', { action: 'submit' }); await call('cli', { action: 'approve', revision: 2 });
+  await db.doc('projects/p1').update({ 'design.refine': REFINE_REQ });
+  await call('devA', { action: 'updateUrl', stagingUrl: 'https://staging4.example.jp' });
+  await call('devA', { action: 'reopen', note: 'やり直し' });
+  assert.equal((await get('projects/p1')).build.status, 'declared');
+});

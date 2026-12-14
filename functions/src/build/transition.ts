@@ -13,7 +13,7 @@ import { errorCodeOf } from '../ai/log';
 import { buildApprovalId } from '../shared/stage58/stage';
 import { isStagingUrl, STAGING_URL_MAX } from '../shared/stage58/url';
 import {
-  accountRef, approvalRef, assertDesignEditor, assertProjectClient, assertProxyAdmin, conflict, designApproved, failureFields, invalid, noteOf,
+  accountRef, approvalRef, assertDesignEditor, assertProjectClient, assertProxyAdmin, conflict, designApproved, designRefinePending, failureFields, invalid, noteOf,
   chainLinkOf, precondition, projectIdOf, projectRef, recordMatches, strictInput, STAGE_MAX_REVISION, STAGE_MAX_URL_CHANGES, tokenEmail,
   type StageDeps, type StageProject,
 } from './common';
@@ -103,6 +103,7 @@ export async function handleTransitionBuild(req: { auth?: AuthLike | null; data:
           throw precondition('state');
         }
         if (action === 'declare' && !designApproved(project)) throw precondition('design-not-approved');
+        if (action === 'declare' && designRefinePending(project)) throw precondition('design-refine-pending'); // 依頼中の再承認が済むまで制作を始めない（P-17）
         if (st === 'approved') {
           if (b.stagingUrl === url) return done('approved', bRev, true);
           const seq = (typeof b.urlSeq === 'number' ? b.urlSeq : 0) + 1;
@@ -148,6 +149,7 @@ export async function handleTransitionBuild(req: { auth?: AuthLike | null; data:
       if (st !== from) throw precondition('state');
       if (action === 'submit' || approving) {
         if (!designApproved(project)) throw precondition('design-not-approved');
+        if (designRefinePending(project)) throw precondition('design-refine-pending'); // 依頼中の再承認が済むまで制作の依頼・承認はしない（P-17）
       }
       if (action === 'submit' && typeof b.stagingUrl !== 'string') throw precondition('state');
       if (approving) {
