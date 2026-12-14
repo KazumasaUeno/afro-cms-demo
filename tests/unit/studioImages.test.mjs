@@ -136,3 +136,17 @@ test('loadStudioImagesDetailed: 通信エラーは再試行・確定 null（無�
   await loadStudioImagesDetailed([SA], async () => { n++; return null; }, { cache, sleep });
   assert.equal(n, 0);
 });
+
+test('loadStudioImagesDetailed: 1 回目（待ち 0）は再試行を待たず返り、失敗分を後から読み直すと足せる', async () => {
+  const { loadStudioImagesDetailed } = await import('../../src/features/studioAi/studioImages.ts');
+  const cache = createStudioImageCache();
+  const sleeps = [];
+  const sleep = async (ms) => { sleeps.push(ms); };
+  let bOk = false, calls = 0;
+  const fetchImage = async (s) => { calls++; if (s === SB && !bOk) throw new Error('x'); return s === SA ? doc(A) : doc(B); };
+  const first = await loadStudioImagesDetailed([SA, SB], fetchImage, { cache, sleep, retryDelaysMs: [] });
+  assert.equal(calls, 2); assert.deepEqual(sleeps, []); assert.deepEqual([...first.loaded.keys()], [SA]); assert.deepEqual(first.failed, [SB]);
+  bOk = true;
+  const bg = await loadStudioImagesDetailed(first.failed, fetchImage, { cache, sleep });
+  assert.deepEqual([...bg.loaded.keys()], [SB]); assert.deepEqual(bg.failed, []);
+});

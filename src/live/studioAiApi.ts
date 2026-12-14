@@ -162,24 +162,27 @@ export function useLoadedStudioImages(htmls: readonly (string | null | undefined
     let alive = true;
     let running = false;
     let failed: string[] = [];
-    const run = (want: readonly string[]) => {
+    const publish = (loaded: ReadonlyMap<string, LoadedStudioImage>) => {
+      if (!alive) return;
+      setRes((prev) => {
+        const merged = new Map(prev && prev.key === key ? prev.map : []);
+        for (const [k, v] of loaded) merged.set(k, v);
+        return { key, map: merged };
+      });
+    };
+    // 1 回目は待たずに公開（失敗した枠はプレースホルダーのまま loading=false）。失敗分は裏で間隔を空けて再試行し、同じ key の map へ足す
+    const run = (want: readonly string[], background: boolean) => {
       if (running) return;
       running = true;
-      void loadStudioImagesDetailed(want, fetchImage).then((r) => {
+      void loadStudioImagesDetailed(want, fetchImage, background ? {} : { retryDelaysMs: [] }).then((r) => {
         running = false;
-        if (!alive) return;
         failed = r.failed;
-        // 通信エラーで読めなかった分は、画面に戻ったとき（visible / focus）に 1 回ずつ読み直す。読めたものはキャッシュから返る
-        setRes((prev) => {
-          const base = prev && prev.key === key ? prev.map : null;
-          const merged = new Map(base ?? []);
-          for (const [k, v] of r.loaded) merged.set(k, v);
-          return { key, map: merged };
-        });
-      }, () => { running = false; });
+        publish(r.loaded);
+        if (!background && r.failed.length > 0) run(r.failed, true);
+      }, () => { running = false; publish(new Map()); });
     };
-    const retry = () => { if (alive && failed.length > 0 && document.visibilityState === 'visible') run(failed); };
-    run(shas);
+    const retry = () => { if (alive && failed.length > 0 && document.visibilityState === 'visible') run(failed, false); };
+    run(shas, false);
     document.addEventListener('visibilitychange', retry);
     window.addEventListener('focus', retry);
     return () => { alive = false; document.removeEventListener('visibilitychange', retry); window.removeEventListener('focus', retry); };
