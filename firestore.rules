@@ -586,13 +586,25 @@ service cloud.firestore {
       // お客様が読める版（E-5・DS-1）: 依頼中・承認済みの今の版、または前回承認した版。design 要約が無い案件は式のエラー＝拒否
       function dsgnVerVisible(g, vid) {
         return (g.get('status', '') in ['requested','approved'] && vid == 'r' + string(g.get('revision', 0)))
-          || (g.get('approvedRevision', 0) >= 1 && vid == 'r' + string(g.get('approvedRevision', 0)));
+          || (g.get('approvedRevision', 0) >= 1 && vid == 'r' + string(g.get('approvedRevision', 0)))
+          // HTML IO U6（THREAT §2.2）: 承認済みの案件で再承認が依頼中のとき、その再承認の版（refine.revision）。refine が無い・map でない案件は false（評価エラーにしない）。
+          // 目録の customerVisible は dsgnVerClientOk・子の dsgnVerParentOk が要求する
+          || (g.get('status', '') == 'approved' && g.get('refine', null) is map
+              && g.refine.get('status', '') == 'requested' && vid == 'r' + string(g.refine.get('revision', 0)));
       }
       // U-R0（fail-closed）: お客様が版の目録を get できるのは、customerVisible が true の版、または旧テンプレ（source も kind も無い版）だけ。
       // 未知の source・kind（社内確認用の AI 版・refine など）で customerVisible が無い・true でない目録は読ませない。resource.data を見る＝get の既存文書だけ（文書が無ければ拒否）
       function dsgnVerClientOk(pid, vid) {
         return clientOf(pid) && dsgnVerVisible(proj(pid).design, vid)
           && (resource.data.get('customerVisible', false) == true || (!('source' in resource.data) && !('kind' in resource.data)));
+      }
+      // 子（aiHtml・aiImg・designPins）用: 親の目録に dsgnVerClientOk と同じ条件を当てる（resource は子なので親を get する）。目録が無ければ拒否
+      function dsgnVerParentOk(pid, vid) {
+        return clientOf(pid) && dsgnVerVisible(proj(pid).design, vid)
+          && exists(/databases/$(db)/documents/projects/$(pid)/designVersions/$(vid))
+          && (get(/databases/$(db)/documents/projects/$(pid)/designVersions/$(vid)).data.get('customerVisible', false) == true
+              || (!('source' in get(/databases/$(db)/documents/projects/$(pid)/designVersions/$(vid)).data)
+                  && !('kind' in get(/databases/$(db)/documents/projects/$(pid)/designVersions/$(vid)).data)));
       }
       match /design/{sid} {
         // memo（スタッフが案ごとに書くメモ。saveDesignMemo だけが書く）はお客様も読める: 依頼中・承認済みの間だけ（取り下げ・やり直し中の draft は不可＝版文書と同じ公開の考え方。
@@ -611,32 +623,64 @@ service cloud.firestore {
         // 旧版の目録には htmlHashes が無い → get('htmlHashes', []) で拒否側に倒れる。お客様の get は accounts・project・目録の 3 回
         match /aiHtml/{h} {
           allow get: if isAdmin() || assigned(pid)
-                     || (dsgnVerVisible(proj(pid).design, vid) && clientOf(pid)
-                         && h in get(/databases/$(db)/documents/projects/$(pid)/designVersions/$(vid)).data.get('htmlHashes', [])
-                         && get(/databases/$(db)/documents/projects/$(pid)/designVersions/$(vid)).data.get('customerVisible', false) == true);   // SO-INT: 社内確認用の版（customerVisible が true でない・旧版）はお客様に読ませない
+                     || (dsgnVerParentOk(pid, vid)
+                         && h in get(/databases/$(db)/documents/projects/$(pid)/designVersions/$(vid)).data.get('htmlHashes', []));   // SO-INT: 社内確認用の版（customerVisible が true でない・旧版）はお客様に読ませない
           allow list: if isAdmin() || assigned(pid);
           allow create, update, delete: if false;
         }
         // 版の画像（DATA §5。ID＝内容の sha・不変の写し。書くのは submitStudioDesign だけ）。お客様は aiHtml と同じ式に加え、目録の imgHashes に載った sha だけ（list は不可。孤児・旧版・社内確認用の版は不可）
         match /aiImg/{h} {
           allow get: if isAdmin() || assigned(pid)
-                     || (dsgnVerVisible(proj(pid).design, vid) && clientOf(pid)
-                         && h in get(/databases/$(db)/documents/projects/$(pid)/designVersions/$(vid)).data.get('imgHashes', [])
-                         && get(/databases/$(db)/documents/projects/$(pid)/designVersions/$(vid)).data.get('customerVisible', false) == true);
+                     || (dsgnVerParentOk(pid, vid)
+                         && h in get(/databases/$(db)/documents/projects/$(pid)/designVersions/$(vid)).data.get('imgHashes', []));
           allow list: if isAdmin() || assigned(pid);
           allow create, update, delete: if false;
         }
         // 版のピン（DATA §6.1・§6.5。書くのは callable designPin だけ）。お客様は aiHtml と同じ式（path の vid だけで判定＝resource.data を使わない）。revs は社内だけ
         match /designPins/{pinId} {
           allow get, list: if isAdmin() || assigned(pid)
-                     || (dsgnVerVisible(proj(pid).design, vid) && clientOf(pid)
-                         && get(/databases/$(db)/documents/projects/$(pid)/designVersions/$(vid)).data.get('customerVisible', false) == true);
+                     || dsgnVerParentOk(pid, vid);
           allow create, update, delete: if false;
           match /revs/{seq} {
             allow get, list: if isAdmin() || assignedInternal(pid);
             allow write: if false;
           }
         }
+      }
+
+      // 再承認の系列（作業中の手直し。HTML IO DATA §2・§7）: designVersions の下には置かない（子の分岐・dsgnVerVisible に入らない）。お客様の分岐は書かない・{document=**} を使わない。書くのは callable designRefine（Admin SDK）だけ。
+      // 頭・pages・revs・html は admin・担当（協力会社を含む＝D-1 受容）。audit・req・ack は admin・社内の担当だけ
+      match /designRefine/{rid} {
+        allow get, list: if isAdmin() || assigned(pid);
+        allow write: if false;
+        match /pages/{k} {
+          allow get, list: if isAdmin() || assigned(pid);
+          allow write: if false;
+          match /revs/{n} {
+            allow get, list: if isAdmin() || assigned(pid);
+            allow write: if false;
+          }
+        }
+        match /html/{sha} {
+          allow get, list: if isAdmin() || assigned(pid);
+          allow write: if false;
+        }
+        match /audit/{id} {
+          allow get, list: if isAdmin() || assignedInternal(pid);
+          allow write: if false;
+        }
+        match /req/{id} {
+          allow get, list: if isAdmin() || assignedInternal(pid);
+          allow write: if false;
+        }
+        match /ack/{id} {
+          allow get, list: if isAdmin() || assignedInternal(pid);
+          allow write: if false;
+        }
+      }
+      match /designRefineMeta/{id} {
+        allow get, list: if isAdmin();
+        allow write: if false;
       }
 
       // 作業中の案のピン・付随文書（IMPL_PLAN_STUDIO_IMAGES_PINS U5・DATA §6.3。書くのは callable designPin だけ＝クライアントは全員拒否）。
