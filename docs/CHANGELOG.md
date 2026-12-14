@@ -1421,3 +1421,11 @@
 - 変更: checkQuality に `proxyClient: true`（admin のみ・依頼後のみ）。お客様側の印を `proxy:true` で記録（完了の hash の入力は変わらない）。/quality に「お客様側を代理で一括チェック」（確認ダイアログ）。印は「（アフロ代理）」と表示（お客様ポータルも同じ）。揃えば既存の「代理で完了」が押せる
 - 変えない: Rules・hash の式・お客様本人のチェック・proxyComplete
 - 検証: test:functions（quality 3 ファイル 43/43）・test:unit・tsc（未デプロイ）
+
+## お客様の版の目録の読み取りを fail-closed に（U-R0） — 2026-12-14
+
+- 理由: 今の Rules は `dsgnVerVisible` だけで、社内確認用の AI 版（`customerVisible: false`）の目録をお客様が get できた（レビュー r1 SEC-1〜3・CR-H3）
+- 変更: `firestore.rules` の `designVersions/{vid}` の get のお客様の分岐を `dsgnVerClientOk(pid, vid)` に（`customerVisible == true`、または source も kind も無い旧テンプレだけ通す。未知の source・kind は拒否）。画面: お客様の版の読み取りが permission-denied のとき、エラーにせず「社内で確認中です」（`useLiveDesign` の `versionDenied`・承認の画面・全画面プレビュー。承認ボタン・HTML の読み取り・トーストなし）
+- 影響: お客様は `customerVisible` が true でない AI 版の目録を読めなくなる（意図どおり）。子の aiHtml・aiImg・designPins の式は変更なし（U6）
+- 出す順: Hosting → Rules（画面が denied を扱えるようになってから Rules を締める）。出す前に本番 Rules のドリフト確認・本番の studio-ai の版で customerVisible 無しの件数を確認
+- 検証: tests/rules/design.test.mjs（U-R0 を追記）・tests/unit/designVersionDenied.test.mjs・tsc・build:live（未デプロイ）
