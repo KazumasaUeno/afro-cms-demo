@@ -452,3 +452,26 @@ test('ページ削除の最中（deleting 印）は work のピンを作らせ�
   await assert.rejects(create('devA'), rejects('failed-precondition', { reason: 'deleting' }));
   assert.deepEqual(await ids(WORK), []);
 });
+
+test('作り直された案の前の work ピン（htmlSha≠今の sha）: 編集・削除は old-version で拒否・解決と未解決に戻すは可。今の案のピンは従来どおり。curSha の無い旧ページも枠の sha で判定', async () => {
+  const old = await create('devA');
+  const ok = await create('devA', { variant: 'premium', expectHtmlSha: sha256hex(studioHtml('a-home-premium')) });
+  await db.doc('projects/p1/studioAiPages/a-home').update({ 'variants.minimal.curSha': 'c'.repeat(64) }); // minimal を作り直した
+  const oldRej = rejects('failed-precondition', { reason: 'old-version' });
+  await assert.rejects(act('devA', 'edit', old.pinId, { text: '直す' }), oldRej, 'edit');
+  await assert.rejects(act('devA', 'delete', old.pinId), oldRej, 'delete（作成者本人でも）');
+  await assert.rejects(act('adm', 'delete', old.pinId), oldRej, 'delete（admin でも）');
+  assert.equal((await get(`${WORK}/${old.pinId}`)).text, 'ここを直す', '本文は変わらない');
+  const r = await act('devA', 'resolve', old.pinId); assert.equal(r.status, 'resolved');
+  const o2 = await act('devA', 'reopen', old.pinId, { baseSeq: r.seq }); assert.equal(o2.status, 'open');
+  // 作り直していない案のピンは今までどおり編集・削除できる
+  const e = await act('devA', 'edit', ok.pinId, { text: '直す' }); assert.equal(e.status, 'open');
+  await act('devA', 'delete', ok.pinId, { baseSeq: e.seq });
+  // curSha の無い旧ページ: 枠の文書の htmlSha256 で判定（同じなら編集可・違えば old-version）
+  await db.doc('projects/p1/studioAiPages/a-home').update({ 'variants.premium.curSha': null });
+  const p3 = await create('devA', { variant: 'creative', expectHtmlSha: sha256hex(studioHtml('a-home-creative')) });
+  await db.doc('projects/p1/studioAiPages/a-home').update({ 'variants.creative.curSha': null });
+  await act('devA', 'edit', p3.pinId, { text: '旧ページでも編集可' });
+  await db.doc('projects/p1/studioAiPages/a-home/studioAiVariants/creative-a').update({ htmlSha256: 'd'.repeat(64) });
+  await assert.rejects(act('devA', 'edit', p3.pinId, { text: 'x', baseSeq: 2 }), oldRej, '枠の sha が変われば古い');
+});

@@ -1429,3 +1429,9 @@
 - 影響: お客様は `customerVisible` が true でない AI 版の目録を読めなくなる（意図どおり）。子の aiHtml・aiImg・designPins の式は変更なし（U6）
 - 出す順: Hosting → Rules（画面が denied を扱えるようになってから Rules を締める）。出す前に本番 Rules のドリフト確認・本番の studio-ai の版で customerVisible 無しの件数を確認
 - 検証: tests/rules/design.test.mjs（U-R0 を追記）・tests/unit/designVersionDenied.test.mjs・tsc・build:live（未デプロイ）
+## スタジオの画像の読み込みのやり直し・作り直した後の古いピンは解決だけ — 2026-12-14
+
+- 画像: 一時的な読み込みの失敗を、まず表示してから裏で最大 3 回やり直す（0.5・1.5・4 秒）。タブを開き直したときも読み直す。画像が無い・中身が違うものはやり直さない。1 回の失敗で灰色のまま残らない
+- ピン: 案を作り直した後の古い作業中ピンは「解決・未解決に戻す」だけ（編集・削除はサーバーでも old-version で拒否。12-14 ユーザー判断）
+- 検証: test:unit 1443/1443・test:functions 1188/1188（deploy の中）・design-pins 24/24。code-reviewer Approve（2 件とも）
+- 本番反映（12-14）: functions → hosting:app（枝 rel/1214b 586964e。main 1ccfc5f を含む）

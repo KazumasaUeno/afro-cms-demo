@@ -8,7 +8,7 @@ import {
   parseStudioAiUsage, parseStudioAiLock, parseStudioAiPage, parseStudioAiStyle, parseStudioAiTargets, parseStudioAiVariant,
   type StudioAiUsage, type StudioAiLockDoc, type StudioAiPageDoc, type StudioAiStyleDoc, type StudioAiTargetsDoc, type StudioAiVariantDoc,
 } from '@/features/studioAi/studioAiUi';
-import { loadStudioImages, refsOfStudioHtml, type FetchStudioImage, type LoadedStudioImage } from '@/features/studioAi/studioImages';
+import { loadStudioImagesDetailed, refsOfStudioHtml, type FetchStudioImage, type LoadedStudioImage } from '@/features/studioAi/studioImages';
 
 /**
  * デザインスタジオのページごと AI 3 案（段階 1）の live 側の入り口（U6）。callable の呼び出しと Firestore の購読を 1 か所にまとめる
@@ -160,8 +160,32 @@ export function useLoadedStudioImages(htmls: readonly (string | null | undefined
   useEffect(() => {
     if (!key || !fetchImage) return undefined;
     let alive = true;
-    void loadStudioImages(shas, fetchImage).then((map) => { if (alive) setRes({ key, map }); });
-    return () => { alive = false; };
+    let running = false;
+    let failed: string[] = [];
+    const publish = (loaded: ReadonlyMap<string, LoadedStudioImage>) => {
+      if (!alive) return;
+      setRes((prev) => {
+        const merged = new Map(prev && prev.key === key ? prev.map : []);
+        for (const [k, v] of loaded) merged.set(k, v);
+        return { key, map: merged };
+      });
+    };
+    // 1 回目は待たずに公開（失敗した枠はプレースホルダーのまま loading=false）。失敗分は裏で間隔を空けて再試行し、同じ key の map へ足す
+    const run = (want: readonly string[], background: boolean) => {
+      if (running) return;
+      running = true;
+      void loadStudioImagesDetailed(want, fetchImage, background ? {} : { retryDelaysMs: [] }).then((r) => {
+        running = false;
+        failed = r.failed;
+        publish(r.loaded);
+        if (!background && r.failed.length > 0) run(r.failed, true);
+      }, () => { running = false; publish(new Map()); });
+    };
+    const retry = () => { if (alive && failed.length > 0 && document.visibilityState === 'visible') run(failed, false); };
+    run(shas, false);
+    document.addEventListener('visibilitychange', retry);
+    window.addEventListener('focus', retry);
+    return () => { alive = false; document.removeEventListener('visibilitychange', retry); window.removeEventListener('focus', retry); };
     // fetchImage は scopeKey に対応する（呼び出し側が毎回作り直すため依存に入れない）
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);

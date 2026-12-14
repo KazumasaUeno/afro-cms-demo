@@ -115,7 +115,7 @@ export function PinWorkspace(p: PinWorkspaceProps) {
         <PinList
           pins={pins.current} previous={previous} selectedId={selectedId} onSelect={setSelectedId} onJump={(id) => { setScrollToId(null); setTimeout(() => setScrollToId(id), 0); }}
           busyId={busyId}
-          opsFor={(pin) => pinRowOps(access, pin, ctx)}
+          opsFor={(pin) => pinRowOps(access, pin, ctx, p.curSha)}
           onToggleResolved={(pin) => doOp(pin.status === 'resolved' ? 'reopen' : 'resolve', pin)}
           onDelete={(pin) => doOp('delete', pin)}
           onEdit={editPin}

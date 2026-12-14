@@ -171,14 +171,16 @@ export interface PinRowOps { toggle: boolean; edit: boolean; delete: boolean }
 const NO_OPS: PinRowOps = { toggle: false, edit: false, delete: false };
 /**
  * ピン 1 件に対して今の画面から出す操作（pinPolicy の判定表。サーバーが最終判定）。
- * 別の版（pin.ctx が今の ctx と違う＝前の版のピン）は解決・未解決に戻すだけ（Q-1: 版は status=other・current=false として判定）
+ * 別の版（pin.ctx が今の ctx と違う＝前の版のピン）と、作り直された案の前のピン（work で htmlSha ≠ curSha）は解決・未解決に戻すだけ（Q-1: 版は status=other・current=false として判定）
  */
-export function pinRowOps(access: PinAccess, pin: PinView, ctx: string): PinRowOps {
+export function pinRowOps(access: PinAccess, pin: PinView, ctx: string, curSha?: string | null): PinRowOps {
   const base = access.policy;
   if (!base) return NO_OPS;
   const other = pin.ctx !== ctx;
   const input = other ? { ...base, ctx: pin.ctx, version: { customerVisible: false, status: 'other' as const, current: false } } : base;
-  const ok = (op: PinCallInput['op']) => pinPolicy({ ...input, op, pin: { status: pin.status, mine: pin.mine } }).ok;
+  // 作業中の案で htmlSha が今の案と違う（作り直し後の「前の版のピン」）は解決・未解決に戻すだけ。curSha=null（今の sha が不明）も同じ。curSha を渡さない呼び出しは判定しない
+  const stale = !other && ctx === 'work' && curSha !== undefined && pin.htmlSha !== curSha;
+  const ok = (op: PinCallInput['op']) => pinPolicy({ ...input, op, pin: { status: pin.status, mine: pin.mine, stale } }).ok;
   return { toggle: ok(pin.status === 'resolved' ? 'reopen' : 'resolve'), edit: ok('edit'), delete: ok('delete') };
 }
 

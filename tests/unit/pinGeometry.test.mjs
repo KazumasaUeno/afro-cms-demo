@@ -6,7 +6,7 @@ import {
   DEVICE_CHOICES, checkPinText, clickToPin, countOpen, newPinRequestId, parseCoordInput, pinAccess, pinErrorText, pinNumber, pinToBox,
   pinViewportOverride, scrollTopForPin, pinAccessOf, pinRowOps, buildPinOpInput, effectiveWorkSha, splitPins, stageBox, stageScale, withPinViewport, PIN_READONLY_TEXT,
 } from '../../src/features/studioAi/pins/pinGeometry.ts';
-import { PIN_DEVICES, PIN_DEVICE_IDS, PIN_REQUEST_ID_RE, parsePinInput } from '../../src/shared/ai/designPins.ts';
+import { PIN_DEVICES, PIN_DEVICE_IDS, PIN_REQUEST_ID_RE, parsePinInput, pinPolicy } from '../../src/shared/ai/designPins.ts';
 import { frameAttrs } from '../../src/features/present/live/presentLiveModel.ts';
 
 test('端末: 幅 1280/820/390・固定の高さ 8000/10000/14000', () => {
@@ -120,6 +120,21 @@ test('buildPinOpInput: pinId・baseSeq(=pin.seq)・ピンの ctx。edit だけ t
   assert.deepEqual(buildPinOpInput('resolve', { projectId: 'P', pin }), { projectId: 'P', op: 'resolve', ctx: 'r2', pinId: pin.id, baseSeq: 3 });
   assert.deepEqual(buildPinOpInput('edit', { projectId: 'P', pin, text: ' hi ' }), { projectId: 'P', op: 'edit', ctx: 'r2', pinId: pin.id, baseSeq: 3, text: 'hi' });
   for (const op of ['resolve', 'reopen', 'delete', 'edit']) assert.ok(parsePinInput(buildPinOpInput(op, { projectId: 'P', pin, text: 'x' })).ok, op);
+});
+test('pinRowOps: 作り直された案の前のピン（work・htmlSha≠curSha）は解決・未解決に戻すだけ。今の案のピン・curSha を渡さない呼び出しは従来どおり', () => {
+  const int = pinAccessOf({ mode: 'on', ctx: 'work', archived: false, role: 'internal' });
+  const adm = pinAccessOf({ mode: 'on', ctx: 'work', archived: false, role: 'admin' });
+  const NEW = 'b'.repeat(64);
+  for (const acc of [int, adm]) {
+    assert.deepEqual(pinRowOps(acc, mkPin(), 'work', NEW), { toggle: true, edit: false, delete: false }, '前の版（sha が違う）');
+    assert.deepEqual(pinRowOps(acc, mkPin({ status: 'resolved' }), 'work', NEW), { toggle: true, edit: false, delete: false }, '解決済みも未解決に戻すだけ');
+    assert.deepEqual(pinRowOps(acc, mkPin(), 'work', null), { toggle: true, edit: false, delete: false }, '今の sha が不明');
+    assert.deepEqual(pinRowOps(acc, mkPin(), 'work', H), { toggle: true, edit: true, delete: true }, '今の案のピン');
+    assert.deepEqual(pinRowOps(acc, mkPin(), 'work'), { toggle: true, edit: true, delete: true }, 'curSha 無しは判定しない');
+  }
+  const r = pinPolicy({ op: 'edit', role: 'internal', mode: 'on', ctx: 'work', archived: false, pin: { status: 'open', mine: true, stale: true } });
+  assert.deepEqual([r.ok, r.reason], [false, 'old-version']);
+  assert.equal(pinPolicy({ op: 'resolve', role: 'internal', mode: 'on', ctx: 'work', archived: false, pin: { status: 'open', mine: true, stale: true } }).ok, true);
 });
 test('pinRowOps: 社内は自分のピンを編集・削除・解決／他人のピンは解決のみ／admin は削除可／お客様は自分の未解決ピン／前の版は解決のみ／協力会社は無し', () => {
   const work = { mode: 'on', ctx: 'work', archived: false };
