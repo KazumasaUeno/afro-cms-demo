@@ -137,6 +137,18 @@ export async function handleDesignPin(req: { auth?: AuthLike | null; data: unkno
 
 type Tx = FirebaseFirestore.Transaction;
 
+/** 作業中の案の「今の HTML の sha」: ページ文書の variants.{v}.curSha（hex64）。12-13 より前のページは無いので、今の枠（variants.{v}.cur）の文書の htmlSha256 を使う（1 回余分に読む）。無ければ null */
+async function workCurrentSha(tx: Tx, db: Firestore, pid: string, pageKey: string, variant: string): Promise<{ exists: boolean; deleting: boolean; sha: string | null }> {
+  const ps = await tx.get(pageRef(db, pid, pageKey));
+  const v = isObj(ps.data()?.variants) ? ((ps.data()?.variants as Obj)[variant]) : null;
+  let cur: unknown = isObj(v) ? v.curSha : null;
+  if (!(typeof cur === 'string' && HEX64_RE.test(cur)) && isObj(v) && (v.cur === 'a' || v.cur === 'b')) {
+    const slot = await tx.get(db.doc(`${pageRef(db, pid, pageKey).path}/studioAiVariants/${variant}-${v.cur}`));
+    cur = slot.exists ? slot.data()?.htmlSha256 : null;
+  }
+  return { exists: ps.exists, deleting: ps.data()?.deleting === true, sha: typeof cur === 'string' && HEX64_RE.test(cur) ? cur : null };
+}
+
 /** stats / meta の計数を delta で進める（create・delete・ページ削除で同じ意味にする。負になるときは design.invariant を error で出す＝無音で丸めない） */
 export function nextPinCounts(log: DesignDeps['log'], pid: string, pageKey: string, i: { stats: Obj; keyName: string; pinSide: string; openDelta: number; keyDelta: number; total: number; totalDelta: number }): { open: number; openClient: number; keyCount: number; total: number } {
   const keys = isObj(i.stats.keys) ? i.stats.keys : {};
@@ -210,9 +222,12 @@ async function runPin(tx: Tx, db: Firestore, deps: DesignPinDeps, input: Input, 
     current: dsg.revision === rev,
   };
   if (!isWork && !verSnap?.exists) throw denied();
+  // 作業中のピンで htmlSha が今の案と違う（作り直し後の「前の版のピン」）は、編集・削除できない（解決・未解決に戻すだけ。版の古いピンと同じ）。今の sha が分からないときも古い扱い
+  let stale = false;
+  if (isWork && pin && (op === 'edit' || op === 'delete')) stale = (await workCurrentSha(tx, db, pid, String(pin.pageKey), String(pin.variant))).sha !== pin.htmlSha;
   const pol = pinPolicy({
     op, role, mode, ctx, archived: p.archived === true, version,
-    pin: pin ? { status: pin.status === 'resolved' ? 'resolved' : 'open', mine: pin.authorKey === authorKey } : undefined,
+    pin: pin ? { status: pin.status === 'resolved' ? 'resolved' : 'open', mine: pin.authorKey === authorKey, stale } : undefined,
   });
   if (!pol.ok) throw pol.code === 'permission-denied' ? denied() : failedPre(pol.reason ?? 'not-open');
   if (mode === 'off') throw failedPre('not-open'); // 機能が止まっている間は誰も書けない（共有の判定はお客様だけを止めるので、サーバーで全員に）
@@ -228,18 +243,11 @@ async function runPin(tx: Tx, db: Firestore, deps: DesignPinDeps, input: Input, 
   if (op === 'create') {
     const cc = c as NonNullable<typeof c>;
     if (isWork) {
-      const ps = await tx.get(pageRef(db, pid, cc.pageKey));
-      const v = isObj(ps.data()?.variants) ? ((ps.data()?.variants as Obj)[cc.variant]) : null;
-      let cur: unknown = isObj(v) ? v.curSha : null;
-      if (!ps.exists) throw invalid({ field: 'pageKey', code: 'unknown' });
-      if (ps.data()?.deleting === true) throw failedPre('deleting'); // ページ削除の最中は作らせない（削除がピンを消すので）
-      // 12-13 より前のページは curSha を持たない: 今の枠（variants.{v}.cur）の文書の htmlSha256 を使う（1 回余分に読む）
-      if (!(typeof cur === 'string' && HEX64_RE.test(cur)) && isObj(v) && (v.cur === 'a' || v.cur === 'b')) {
-        const slot = await tx.get(db.doc(`${pageRef(db, pid, cc.pageKey).path}/studioAiVariants/${cc.variant}-${v.cur}`));
-        cur = slot.exists ? slot.data()?.htmlSha256 : null;
-      }
-      if (typeof cur !== 'string' || !HEX64_RE.test(cur) || cur !== cc.expectHtmlSha) throw failedPre('html-changed');
-      htmlSha = cur;
+      const w = await workCurrentSha(tx, db, pid, cc.pageKey, cc.variant);
+      if (!w.exists) throw invalid({ field: 'pageKey', code: 'unknown' });
+      if (w.deleting) throw failedPre('deleting'); // ページ削除の最中は作らせない（削除がピンを消すので）
+      if (w.sha === null || w.sha !== cc.expectHtmlSha) throw failedPre('html-changed');
+      htmlSha = w.sha;
     } else {
       const pages = Array.isArray((verSnap?.data() as Obj).pages) ? ((verSnap?.data() as Obj).pages as unknown[]) : [];
       const pg = pages.find((x) => isObj(x) && x.pageKey === cc.pageKey) as Obj | undefined;
