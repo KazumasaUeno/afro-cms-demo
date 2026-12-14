@@ -598,13 +598,10 @@ service cloud.firestore {
         return clientOf(pid) && dsgnVerVisible(proj(pid).design, vid)
           && (resource.data.get('customerVisible', false) == true || (!('source' in resource.data) && !('kind' in resource.data)));
       }
-      // 子（aiHtml・aiImg・designPins）用: 親の目録に dsgnVerClientOk と同じ条件を当てる（resource は子なので親を get する）。目録が無ければ拒否
+      // 子（aiHtml・aiImg・designPins）用: 親の目録の customerVisible が true のときだけ（従来どおり。旧方式の例外は子には作らない）。resource は子なので親を get する
       function dsgnVerParentOk(pid, vid) {
         return clientOf(pid) && dsgnVerVisible(proj(pid).design, vid)
-          && exists(/databases/$(db)/documents/projects/$(pid)/designVersions/$(vid))
-          && (get(/databases/$(db)/documents/projects/$(pid)/designVersions/$(vid)).data.get('customerVisible', false) == true
-              || (!('source' in get(/databases/$(db)/documents/projects/$(pid)/designVersions/$(vid)).data)
-                  && !('kind' in get(/databases/$(db)/documents/projects/$(pid)/designVersions/$(vid)).data)));
+          && get(/databases/$(db)/documents/projects/$(pid)/designVersions/$(vid)).data.get('customerVisible', false) == true;
       }
       match /design/{sid} {
         // memo（スタッフが案ごとに書くメモ。saveDesignMemo だけが書く）はお客様も読める: 依頼中・承認済みの間だけ（取り下げ・やり直し中の draft は不可＝版文書と同じ公開の考え方。

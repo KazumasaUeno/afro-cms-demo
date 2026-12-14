@@ -109,6 +109,18 @@ describe('再承認の版の読み取り（HIO-TEST-10・AC-HIO-37）', () => {
       await assertFails(canGet('client1', `${P}/designVersions/r1/aiHtml/${aiSha('a1')}`), `cv=${cv}`);
     }
   });
+  test('旧方式（source・kind 無し）の版は、子（aiHtml・aiImg・designPins）をお客様に読ませない（目録は読める。子に旧方式の例外は無い）', async () => {
+    await designSeed(env, { state: 'requested', rev: 1 });
+    const V = `${P}/designVersions/r1`;
+    await raw(async (db) => {
+      await updateDoc(doc(db, V), { htmlHashes: [H], imgHashes: [IM] });
+      await setDoc(doc(db, `${V}/aiHtml/${H}`), { schemaVersion: 1, html: '<p>x</p>', bytes: 8, htmlSha256: H, createdAt: T0 });
+      await setDoc(doc(db, `${V}/aiImg/${IM}`), { schemaVersion: 1, mime: 'image/png', w: 1, h: 1, bytes: 3, createdAt: T0 });
+      await setDoc(doc(db, `${V}/designPins/pin1`), { schemaVersion: 1, pageKey: 'a-home', text: 'x', status: 'open', createdAt: T0 });
+    });
+    await assertSucceeds(canGet('client1', V));
+    for (const p of [`${V}/aiHtml/${H}`, `${V}/aiImg/${IM}`, `${V}/designPins/pin1`]) { await assertFails(canGet('client1', p), p); await assertSucceeds(canGet('admin1', p), p); }
+  });
   test('自分の affiliation を internal に変える・design を書き換える・再承認の版を書く → 拒否（クライアント書き込みは全拒否）', async () => {
     await seedRefine();
     await assertFails(updateDoc(doc(dbOf('devB'), 'accounts/devB'), { affiliation: 'internal' }));
