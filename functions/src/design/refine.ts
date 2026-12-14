@@ -386,6 +386,12 @@ async function txWrite(tx: Transaction, c: Ctx, input: Exclude<Input, { op: 'sta
     if (!pageDocOk(d, input.pageKey, rootSha)) throw precondition('state');
     cur = d.cur as number;
     curSha = d.curSha as string;
+    // 最新の版が無い・sha が違う（cur と revs の食い違い＝系列の改ざん）は state（DATA §2.2 の不変条件）
+    if (cur > 0) {
+      const [last] = await tx.getAll(refineRevRef(db, pid, info.root, input.pageKey, cur), { fieldMask: ['htmlSha', 'k'] });
+      const ld = last.data();
+      if (!last.exists || !ld || ld.htmlSha !== curSha || ld.k !== cur) throw precondition('state');
+    }
   }
   if (htmlSnap.exists && htmlSnap.data()?.htmlSha256 !== prep.sha) throw precondition('state');
 

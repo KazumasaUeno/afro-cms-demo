@@ -23,7 +23,7 @@ const reason = (r, extra) => rejects('failed-precondition', { reason: r, ...extr
 const invalidReason = (r, extra) => rejects('invalid-argument', { reason: r, ...extra });
 const SERIES = 'projects/p1/designRefine/r1';
 const revIds = (k = 'a-home') => ids(`${SERIES}/pages/${k}/revs`);
-const noSeries = async () => { assert.deepEqual(await ids(`${SERIES}`), []); assert.deepEqual(await ids(`${SERIES}/audit`), []); assert.deepEqual(await ids(`${SERIES}/req`), []); assert.equal((await db.doc('projects/p1/designRefineMeta/rate').get()).exists, false); };
+const noSeries = async () => { assert.equal((await db.doc(SERIES).get()).exists, false); assert.deepEqual(await ids(`${SERIES}/audit`), []); assert.deepEqual(await ids(`${SERIES}/req`), []); assert.equal((await db.doc('projects/p1/designRefineMeta/rate').get()).exists, false); };
 const noWrites = async () => { assert.deepEqual(await revIds(), []); assert.deepEqual(await ids(`${SERIES}/audit`), []); assert.deepEqual(await ids(`${SERIES}/req`), []); assert.deepEqual(await ids(`${SERIES}/html`), []); assert.equal((await db.doc('projects/p1/designRefineMeta/rate').get()).exists, false); };
 
 // 案件の全文書（designRefine・designRefineMeta を除く）の写し。承認版・承認記録・要約・作業中の 3 案・lock・台帳が 1 バイトも変わらないことの確認
@@ -128,19 +128,25 @@ test('REF-04・HIO-TEST-09: 権限（協力会社・affiliation 無し・担当�
   const other = await imp('devA', newHtml('x'), { extra: { projectId: 'p9' } }).catch((e) => e);
   const unknownPage = await imp('devA', newHtml('x'), { pageKey: 'a-nope' }).catch((e) => e);
   const partner = await imp('devP', newHtml('x')).catch((e) => e);
-  for (const e of [other, unknownPage, partner]) { assert.equal(e.code, 'permission-denied'); assert.equal(e.message, 'not allowed'); assert.equal(e.details, undefined); }
+  for (const e of [other, unknownPage, partner]) { assert.equal(e.code, 'permission-denied', JSON.stringify([e.message, e.details])); assert.equal(e.message, 'not allowed'); assert.equal(e.details, undefined); }
   await noWrites();
 });
 
 test('REF-04: 認可は TX の中の値で判定する（TX の直前に無効化・所属変更・担当解除）', async () => {
   const racing = (path, patch) => { const w = Object.create(db); w.runTransaction = async (fn) => { await db.doc(path).update(patch); return db.runTransaction(fn); }; return w; };
-  await assert.rejects(imp('devA', newHtml('x'), { deps: { db: racing('accounts/devA', { status: 'disabled' }) } }), rejects('permission-denied'));
-  await assert.rejects(imp('devA', newHtml('x'), { deps: { db: racing('accounts/devA', { affiliation: 'partner' }) } }), rejects('permission-denied'));
-  await assert.rejects(imp('devA', newHtml('x'), { deps: { db: racing('projects/p1', { memberUids: [] }) } }), rejects('permission-denied'));
-  await assert.rejects(imp('devA', newHtml('x'), { deps: { db: racing('projects/p1', { archived: true }) } }), reason('archived'));
-  await assert.rejects(imp('devA', newHtml('x'), { deps: { db: racing('projects/p1', { 'build.status': 'requested' }) } }), reason('build-locked'));
-  await assert.rejects(imp('devA', newHtml('x'), { deps: { db: racing('projects/p1', { 'design.refine': { status: 'requested', revision: 2, requestedAt: T, contentHash: 'f'.repeat(64), changedPages: ['a-home'] } }) } }), reason('refine-pending'));
-  await assert.rejects(imp('devA', newHtml('x'), { deps: { db: racing('projects/p1', { 'design.status': 'draft' }) } }), reason('base-not-approved'));
+  const cases = [
+    ['accounts/devA', { status: 'disabled' }, { status: 'active' }, rejects('permission-denied')],
+    ['accounts/devA', { affiliation: 'partner' }, { affiliation: 'internal' }, rejects('permission-denied')],
+    ['projects/p1', { memberUids: [] }, { memberUids: ['devA', 'off', 'devP'] }, rejects('permission-denied')],
+    ['projects/p1', { archived: true }, { archived: false }, reason('archived')],
+    ['projects/p1', { 'build.status': 'requested' }, { 'build.status': 'draft' }, reason('build-locked')],
+    ['projects/p1', { 'design.refine': { status: 'requested', revision: 2, requestedAt: T, contentHash: 'f'.repeat(64), changedPages: ['a-home'] } }, { 'design.refine': { status: 'none', revision: 2 } }, reason('refine-pending')],
+    ['projects/p1', { 'design.status': 'draft' }, { 'design.status': 'approved' }, reason('base-not-approved')],
+  ];
+  for (const [path, patch, undo, expected] of cases) {
+    await assert.rejects(imp('devA', newHtml('x'), { deps: { db: racing(path, patch) } }), expected, `${path} ${JSON.stringify(patch).slice(0, 40)}`);
+    await db.doc(path).update(undo);
+  }
   await noWrites();
 });
 
@@ -152,7 +158,6 @@ test('REF-05・HIO-TEST-01: script・on*・iframe・svg・javascript:・base・m
     onclick: `<p onclick="x()">${CANARY}</p>`,
     'on 大文字': `<p ONCLICK = 'x()'>${CANARY}</p>`,
     svg: `<svg><animate attributeName="href" values="javascript:alert(1)"/></svg><p>${CANARY}</p>`,
-    jsurl: `<a href="javascript:alert(1)">${CANARY}</a>`,
     iframe: `<iframe srcdoc="<script>1</script>"></iframe><p>${CANARY}</p>`,
     base: `<base href="https://evil.example/"><p>${CANARY}</p>`,
     refresh: `<meta http-equiv="refresh" content="0;url=https://evil.example/"><p>${CANARY}</p>`,
@@ -171,6 +176,13 @@ test('REF-05・HIO-TEST-01: script・on*・iframe・svg・javascript:・base・m
   }
   await noWrites();
   assert.ok(!JSON.stringify(log.logs).includes(CANARY));
+});
+
+test('REF-05: javascript: のリンクは # に直される（拒否ではなく links の自動修正）。保存された HTML に残らない', async () => {
+  const out = await imp('devA', newHtml('x', '<a href="javascript:alert(1)">x</a><a href="https://example.com/" target="_blank">y</a>'));
+  assert.ok(out.fixed.includes('links'));
+  const saved = (await get(`${SERIES}/html/${out.sha}`)).html;
+  assert.ok(!/javascript:/i.test(saved) && !/target=/i.test(saved));
 });
 
 test('REF-05: スクリプトは unsafe-html＋codes[]（件数と種類だけ）', async () => {
