@@ -124,8 +124,9 @@ export const livePresentPort: PresentLivePort = {
   },
   async loadPhotos(runId, photos) {
     // presentParts/photo-{slot}（owner だけ get。Rules は parts と同じ）。{ mime, data: Bytes }。mime は信用せず先頭のバイトで決める
+    // 1 枚の読み込みの失敗（無い・拒否・通信）で他の写真まで落とさない（allSettled。読めなかった slot は Map に入らない＝写真なしの枠になる。SEC LOW-1）
     const out = new Map<number, string>();
-    await Promise.all(photos.map(async (p) => {
+    await Promise.allSettled(photos.map(async (p) => {
       const d = await getDoc(doc(db, presentRunPath(runId), PRESENT_COLLECTIONS.parts, presentPhotoPartId(p.slot)));
       const b = d.exists() ? d.get(BLOB_FIELD) : null;
       if (!b || typeof b.toUint8Array !== 'function') return;

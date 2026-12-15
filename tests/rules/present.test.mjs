@@ -11,7 +11,8 @@ before(async () => { env = await createRulesEnv(); });
 after(async () => { await env?.clearFirestore(); await env?.cleanup(); });
 
 const RUN = 'presentRuns/run1';
-const CHILDREN = ['presentParts/before', 'presentVariants/0', 'presentBlobs/0-0', 'presentReservations/k1'];
+// 0.66.0: 写真（photo-{n}）とスマホ案（m{i} / m{i}-{n}）も同じ規則で守られること（SEC MEDIUM-1）
+const CHILDREN = ['presentParts/before', 'presentVariants/0', 'presentBlobs/0-0', 'presentReservations/k1', 'presentParts/photo-0', 'presentVariants/m0', 'presentBlobs/m0-0'];
 const base = { by: 'admin1', expireAt: T0 };
 
 beforeEach(async () => {
@@ -22,6 +23,9 @@ beforeEach(async () => {
     await setDoc(doc(db, `${RUN}/presentParts/before`), { ...base, html: '<p>x</p>' });
     await setDoc(doc(db, `${RUN}/presentVariants/0`), { ...base, status: 'ready', attempt: 0 });
     await setDoc(doc(db, `${RUN}/presentBlobs/0-0`), { ...base, n: 0 });
+    await setDoc(doc(db, `${RUN}/presentParts/photo-0`), { ...base, data: 'data:image/webp;base64,AA==' });
+    await setDoc(doc(db, `${RUN}/presentVariants/m0`), { ...base, status: 'ready', attempt: 0 });
+    await setDoc(doc(db, `${RUN}/presentBlobs/m0-0`), { ...base, n: 0 });
     await setDoc(doc(db, `${RUN}/presentReservations/k1`), { ...base, monthKey: '2026-12', worstJpy: 37, stitchUnits: 0, state: 'settled' });
     await setDoc(doc(db, 'presentRuns/run2'), { by: 'admin2', expireAt: T0, requestId: 'r2', createdAt: T0, state: 'ready' });
     await setDoc(doc(db, 'presentUsage/2026-12'), { spentJpy: 10, reservedJpy: 0, stitchUnits: 0, runs: 1 });
@@ -29,7 +33,7 @@ beforeEach(async () => {
 });
 
 describe('作った管理者（admin1）', () => {
-  test('run と子 4 種を get できる', async () => {
+  test('run と子（photo-{n}・m{i} を含む）を get できる', async () => {
     const db = dbAs(env, 'admin1');
     await assertSucceeds(getDoc(doc(db, RUN)));
     for (const c of CHILDREN) await assertSucceeds(getDoc(doc(db, `${RUN}/${c}`)));
@@ -46,7 +50,7 @@ describe('作った管理者（admin1）', () => {
 });
 
 describe('他の管理者（admin2）', () => {
-  test('admin1 の run と子 4 種の get は拒否', async () => {
+  test('admin1 の run と子（photo-{n}・m{i} を含む）の get は拒否', async () => {
     const db = dbAs(env, 'admin2');
     await assertFails(getDoc(doc(db, RUN)));
     for (const c of CHILDREN) await assertFails(getDoc(doc(db, `${RUN}/${c}`)));

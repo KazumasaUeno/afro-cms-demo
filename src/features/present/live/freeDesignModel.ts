@@ -20,6 +20,8 @@ import type { AfterPhotos } from './afterImages';
 export const FREE_DESIGN_TEXT = {
   title: '自由設計',
   hint: '色・雰囲気・載せたい要素・動き・参考にしたいことなど自由に。AIが読み取って3案に反映します',
+  /** 自由記述の注意（SEC MEDIUM-2。自由記述は伏せ字のうえで外部 AI へ送る。入力欄のすぐ上に出す） */
+  textNotice: '個人名・連絡先・社外秘は書かないでください（外部AIへ送信されます）',
   photosTitle: '写真・ロゴ（任意）',
   photosHint: `${PRESENT_FREE_DESIGN_LIMITS.photosMax}枚まで。デザイン案の画像の枠にそのまま入れます（AIへ画像は送りません）`,
   /** 注意書き（PRESENT_NEW_SITE_INFO_NOTICE と同じ趣旨。人が写る写真は本人の了承があるものだけ） */
@@ -98,7 +100,7 @@ export function photoBase64Of(src: string): string | null {
 /** 写真の失敗の日本語（setPresentPhoto の details.code） */
 export function photoErrorMessage(code: PresentErrorCode): string {
   switch (code) {
-    case 'bad-request': return 'この画像は使えません（PNG・JPEG・WebP で、大きすぎないものを選んでください）';
+    case 'bad-request': return 'この画像は使えません（送る前に WebP へ変換できなかったか、大きすぎます。別の PNG・JPEG・WebP の画像をお試しください）';
     case 'not-found': return 'このライブ提案が見つかりません。最初からやり直してください';
     case 'deleting': return 'このライブ提案は削除中です';
     case 'answers-locked': return '3案を作り始めた後は写真を変えられません';

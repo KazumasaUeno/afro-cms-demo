@@ -1340,6 +1340,8 @@ export const presentPhotoId = (slot: number): number => PRESENT_PHOTO_ID_BASE + 
 export const isPresentPhotoImageId = (id: number): boolean => id >= PRESENT_PHOTO_ID_BASE && id < PRESENT_PHOTO_ID_BASE + PRESENT_FREE_DESIGN_LIMITS.photosMax;
 /** presentParts の文書 ID（PRESENT_BEFORE_PART_ID の before / before-n と重ならない） */
 export const presentPhotoPartId = (slot: number): string => `photo-${slot}`;
+/** setPresentPhoto が受け付ける種類（画面は必ず canvas で WebP に作り直して送る＝それ以外は送られない。SEC LOW-2 で WebP だけに絞った） */
+export const PRESENT_PHOTO_UPLOAD_MIME = 'image/webp' as const;
 export const isPresentPhotoSlot = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < PRESENT_FREE_DESIGN_LIMITS.photosMax;
 
 /** run.photos の 1 件（書くのは setPresentPhoto だけ。usage は redactText 済み。w・h はサーバーが先頭のバイトで測った値。bytes は復号後のバイト数） */
@@ -1403,14 +1405,19 @@ export function isPresentPhotoMetas(v: unknown): v is PresentPhotoMeta[] {
   if (!Array.isArray(v) || v.length > PRESENT_FREE_DESIGN_LIMITS.photosMax) return false;
   const slots = new Set<number>();
   for (const x of v) {
-    if (!isPlainObject(x)) return false;
-    if (!isPresentPhotoSlot(x.slot) || slots.has(x.slot) || !isPresentPhotoKind(x.kind)) return false;
-    if (typeof x.usage !== 'string' || x.usage.length > PRESENT_FREE_DESIGN_LIMITS.usageMax * 2) return false;
-    if (!(PRESENT_IMAGE_MIMES as readonly unknown[]).includes(x.mime)) return false;
-    if (!isNonNegInt(x.w) || !isNonNegInt(x.h) || !isNonNegInt(x.bytes)) return false;
+    if (!isPresentPhotoMeta(x) || slots.has(x.slot)) return false;
     slots.add(x.slot);
   }
   return true;
+}
+
+/** run.photos の 1 件の形の検査（setPresentPhoto は 1 件ずつ通して、通った件だけ残す＝1 件の破損で全部を捨てない） */
+export function isPresentPhotoMeta(x: unknown): x is PresentPhotoMeta {
+  if (!isPlainObject(x)) return false;
+  if (!isPresentPhotoSlot(x.slot) || !isPresentPhotoKind(x.kind)) return false;
+  if (typeof x.usage !== 'string' || x.usage.length > PRESENT_FREE_DESIGN_LIMITS.usageMax * 2) return false;
+  if (!(PRESENT_IMAGE_MIMES as readonly unknown[]).includes(x.mime)) return false;
+  return isNonNegInt(x.w) && isNonNegInt(x.h) && isNonNegInt(x.bytes);
 }
 
 /** 保存済みの run.freeDesign（文字列で、redact の伸びを見込んで textMax の 2 倍以内。それ以外は使わない＝自由記述なし） */

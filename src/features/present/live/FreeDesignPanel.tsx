@@ -9,7 +9,7 @@
  */
 import { Box, Button, CircularProgress, IconButton, Stack, TextField, Typography } from '@mui/material';
 import { ImagePlus, Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ChipSelect } from '@/features/requirements/AnswerInput';
 import { tokens } from '@/theme/tokens';
 import { PRESENT_FREE_DESIGN_LIMITS, PRESENT_PHOTO_KINDS, presentFreeDesignOf, type PresentPhotoKind, type PresentPhotoMeta } from '@/shared/ai/presentContract';
@@ -233,14 +233,16 @@ function PhotoRow({ f, disabled, free }: { f: PhotoForm; disabled: boolean; free
 export function FreeDesignPanel({ free, disabled }: { free: FreeDesignState; disabled: boolean }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const full = nextPhotoSlot(free.forms) === null;
+  const noticeId = useId();
   return (
     <Stack spacing={2}>
       <Box>
-        <Typography component="div" sx={{ fontSize: 13, color: c.muted, mb: 0.75 }}>{FREE_DESIGN_TEXT.hint}</Typography>
+        <Typography component="div" sx={{ fontSize: 13, color: c.muted }}>{FREE_DESIGN_TEXT.hint}</Typography>
+        <Typography component="div" id={noticeId} sx={{ fontSize: 13, fontWeight: 700, color: c.ink, mb: 0.75 }}>{FREE_DESIGN_TEXT.textNotice}</Typography>
         <TextField
           fullWidth multiline minRows={6} maxRows={18} value={free.text} onChange={(e) => free.setText(e.target.value)} disabled={disabled}
           error={!!free.textError} helperText={free.textError ?? freeDesignCounter(free.text)}
-          inputProps={{ maxLength: PRESENT_FREE_DESIGN_LIMITS.textMax, 'aria-label': FREE_DESIGN_TEXT.title }}
+          inputProps={{ maxLength: PRESENT_FREE_DESIGN_LIMITS.textMax, 'aria-label': FREE_DESIGN_TEXT.title, 'aria-describedby': noticeId }}
         />
       </Box>
       <Box>

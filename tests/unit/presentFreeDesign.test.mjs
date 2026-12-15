@@ -35,6 +35,8 @@ test('自由記述: 上限・見えない文字・空は送らない・残り字
   assert.equal(freeDesignForSubmit('a'.repeat(PRESENT_FREE_DESIGN_LIMITS.textMax + 1)), undefined);
   assert.equal(freeDesignCounter('あいう'), '3 / 10,000字');
   assert.match(FREE_DESIGN_TEXT.hint, /AIが読み取って3案に反映します/);
+  // SEC MEDIUM-2: 自由記述は外部 AI へ送る旨と、書かないでほしいものを入力欄のそばに出す
+  assert.equal(FREE_DESIGN_TEXT.textNotice, '個人名・連絡先・社外秘は書かないでください（外部AIへ送信されます）');
 });
 
 test('写真の使い方: 100 字・改行は不可', () => {
@@ -63,6 +65,7 @@ test('写真の枠: 空いている一番小さい slot・保存値からの復�
 test('写真の失敗の日本語（details.code）', () => {
   for (const code of ['bad-request', 'not-found', 'deleting', 'answers-locked', 'permission-denied']) assert.match(photoErrorMessage(code), /[ぁ-んァ-ン一-龥]/);
   assert.match(photoErrorMessage('answers-locked'), /3案を作り始めた後/);
+  assert.match(photoErrorMessage('bad-request'), /WebP へ変換/);
   assert.notEqual(photoErrorMessage('internal'), photoErrorMessage('bad-request'));
 });
 
@@ -128,16 +131,18 @@ test('見本の通信口: 写真を置く・使い方を送り直す・消す・
   flush();
   await assert.rejects(port.setPhoto({ runId, slot: 5, kind: 'photo', usage: '', data: WEBP_B64 }), (e) => presentErrorFrom(e).code === 'bad-request');
   await assert.rejects(port.setPhoto({ runId, slot: 0, kind: 'photo', usage: '', data: 'R0lGODlhAQABAAAA' }), (e) => presentErrorFrom(e).code === 'bad-request');
+  // SEC LOW-2: サーバーと同じく WebP だけ（PNG・JPEG は画面が WebP に作り直すので送られない）
+  await assert.rejects(port.setPhoto({ runId, slot: 0, kind: 'photo', usage: '', data: PNG_B64 }), (e) => presentErrorFrom(e).code === 'bad-request');
   await assert.rejects(port.setPhoto({ runId: 'nope00001', slot: 0, kind: 'photo', usage: '', data: WEBP_B64 }), (e) => presentErrorFrom(e).code === 'not-found');
   const r1 = await port.setPhoto({ runId, slot: 1, kind: 'photo', usage: 'トップのメイン', data: WEBP_B64 });
-  await port.setPhoto({ runId, slot: 0, kind: 'logo', usage: '', data: PNG_B64 });
+  await port.setPhoto({ runId, slot: 0, kind: 'logo', usage: '', data: WEBP_B64 });
   assert.deepEqual(r1.photos.map((p) => p.slot), [1]);
-  assert.deepEqual(run.photos.map((p) => [p.slot, p.kind, p.mime]), [[0, 'logo', 'image/png'], [1, 'photo', 'image/webp']]);
+  assert.deepEqual(run.photos.map((p) => [p.slot, p.kind, p.mime]), [[0, 'logo', 'image/webp'], [1, 'photo', 'image/webp']]);
   // メタだけの更新は無い: 同じ画像ごと送り直す
   await port.setPhoto({ runId, slot: 1, kind: 'photo', usage: '会社概要の横', data: WEBP_B64 });
   assert.equal(run.photos.find((p) => p.slot === 1).usage, '会社概要の横');
   const srcs = await port.loadPhotos(runId, run.photos);
-  assert.deepEqual([...srcs.entries()], [[0, PNG], [1, WEBP]]);
+  assert.deepEqual([...srcs.entries()], [[0, WEBP], [1, WEBP]]);
   await port.setPhoto({ runId, slot: 0, data: null });
   assert.deepEqual(run.photos.map((p) => p.slot), [1]);
   assert.equal((await port.loadPhotos(runId, [meta(0)])).size, 0);

@@ -7,6 +7,7 @@
 import {
   PRESENT_AFTER_CSP,
   PRESENT_FREE_DESIGN_LIMITS,
+  PRESENT_PHOTO_UPLOAD_MIME,
   isSetPresentPhotoInput,
   presentFreeDesignOf,
   sniffImageMime,
@@ -361,7 +362,8 @@ export function createMockPresentPort(opt: MockOptions = {}): PresentLivePort {
           fail('bad-request');
         }
         const mime = sniffImageMime(bytes);
-        if (!mime || bytes.length > PRESENT_FREE_DESIGN_LIMITS.photoBytes) fail('bad-request');
+        // サーバーと同じく WebP だけ（画面は必ず WebP に作り直して送る）
+        if (mime !== PRESENT_PHOTO_UPLOAD_MIME || bytes.length > PRESENT_FREE_DESIGN_LIMITS.photoBytes) fail('bad-request');
         meta = { slot: input.slot, kind: input.kind, usage: u.value ? redactText(u.value).trim() : '', mime, w: 1200, h: 800, bytes: bytes.length };
         store.set(input.slot, `data:${mime};base64,${input.data}`);
       } else store.delete(input.slot);

@@ -64,3 +64,20 @@
 
 ### 出す前の必須（STUDIO_HTML_IO を on にする条件）
 - **SO-SEC-HIO-19 の警報**: 拒否の多発（`design.refine` の `unsafe-html`）が **1 日 50 件を超えたら WARN** を出す設定（ログベースの警報。担当: platform-engineer）が**入っていること**が、`STUDIO_HTML_IO` を on にする前の条件。未設定のまま on にしない（拒否の総当たり・攻撃の試行を見逃す。THREAT HIO-T-15・REQ §11）。設定したらこの行に設定日・警報名を記録する（`docs/TODO.md` の同名の項目が閉じるまで未設定として扱う）
+
+## R-2026-12-15-01: ライブ提案の「自由設計」の自由記述（0.66.0）が Claude・Stitch の指示文へ入る
+
+| 項目 | 内容 |
+|---|---|
+| 状態 | **受容（条件つき）**。判断: **ユーザー決定 2026-12-15**（自由設計を 10,000 字まで送る）。これにより `functions/src/present/task.ts` の security LOW-1「Stitch へ送る入力に自由記述を持たせない」を、自由設計の自由記述（`run.freeDesign`）に限って上書きする（ヒアリングのチップ以外の自由記述は従来どおり落とす） |
+| 残るリスク | 担当者が入力した自由記述（≤10,000 字）は外部 AI（Claude の brief・Stitch の指示文）へ送られる。(1) 個人名・連絡先・社外秘が書かれると外部へ出る（redactText はメール・電話などの形だけを伏せ、人名・社外秘は伏せない）。(2) `<client_request>` のデータ欄に入れて「指示として読まない」と分けているが、生成 AI がデータ欄の文に従う可能性は残る（**封じ込めは弱い**＝soft containment）。影響は 3 案の見た目と文まで |
+| 入口の対策 | `validatePresentFreeDesign`（画面と callable が同じ関数）: 改行以外の見えない文字・制御文字・bidi・TAG 文字を拒否 → NFKC → もう一度拒否 → trim → ≤10,000 字。保存前に `redactText`（submit。`request.ts`） |
+| 出口の対策 | 指示文へ入れる直前にもう一度 `redactText`（2 回目）→ `<client_request>` に JSON（引用・`<` のエスケープ）で入れる。生成物は従来どおり `sanitizeStitchHtml` と CHK を通る。画面の入力欄のすぐ上に「個人名・連絡先・社外秘は書かないでください（外部AIへ送信されます）」を出す（`FREE_DESIGN_TEXT.textNotice`。SEC MEDIUM-2）。写真の画像は外部 AI へ送らない（種類・使い方 ≤100 字だけ） |
+| 保持 | 自由記述・写真（`presentRuns` と子 `presentParts`・`presentVariants`・`presentBlobs`・`presentReservations`）は `expireAt` の TTL で消える。[FACT 2026-12-15 `gcloud firestore fields ttls list --project afro-cms-4a6ff`: presentBlobs / presentParts / presentReservations / presentRuns / presentVariants の expireAt が ACTIVE] |
+
+### 条件（1 つでも満たさなくなったら受容を取り消して対応する）
+1. 上限を 10,000 字より増やす、または自由記述を present 以外の経路（スタジオ・制作）へ広げるときは受容を見直す
+2. `redactText` の 2 回（保存前・指示文の直前）と `<client_request>` の引用を外さない
+3. 画面の注意書き（textNotice）を消さない
+4. `sanitizeStitchHtml` と CHK を通さない経路を作らない
+5. 上記の TTL が ACTIVE でなくなったら（コレクション名の変更を含む）受容を見直す

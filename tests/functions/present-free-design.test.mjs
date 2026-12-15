@@ -20,6 +20,8 @@ const BRIEF = validateBrief(GOOD_BRIEF, ANSWERS) ?? GOOD_BRIEF;
 const meta = (slot, kind, usage, w = 1600, h = 900) => ({ slot, kind, usage, mime: 'image/webp', w, h, bytes: 1000 + slot });
 // 1×1 の PNG（IHDR まで）
 const PNG_1x1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+// 2×3 の WebP（VP8L の見出しまで。寸法は imageInventory の webpDims が読む位置）
+const WEBP_2x3 = Buffer.concat([Buffer.from('RIFF'), Buffer.from([24, 0, 0, 0]), Buffer.from('WEBPVP8L'), Buffer.from([12, 0, 0, 0, 0x2f, 1, 0x80, 0, 0]), Buffer.alloc(8)]).toString('base64');
 
 test('validatePresentFreeDesign: NFKC・改行可・見えない文字は拒否・10,000 字', () => {
   assert.equal(C.PRESENT_FREE_DESIGN_LIMITS.textMax, 10_000);
@@ -49,8 +51,13 @@ test('写真のメタ・使い方・入力の形', () => {
   assert.equal(C.isSetPresentPhotoInput({ ...ok, data: 'A'.repeat(Math.ceil(900 * 1024 / 3) * 4 + 4) }), false, 'サイズ上限');
 });
 
-test('inspectPresentPhoto: magic byte・寸法・壊れた base64・上限', () => {
-  assert.deepEqual({ ...inspectPresentPhoto(PNG_1x1), bytes: undefined }, { bytes: undefined, mime: 'image/png', w: 1, h: 1 });
+test('inspectPresentPhoto: WebP だけ（SEC LOW-2）・寸法・壊れた base64・上限', () => {
+  assert.deepEqual({ ...inspectPresentPhoto(WEBP_2x3), bytes: undefined }, { bytes: undefined, mime: 'image/webp', w: 2, h: 3 });
+  assert.equal(inspectPresentPhoto(PNG_1x1), null, 'PNG は不可（画面は必ず WebP に作り直して送る）');
+  assert.equal(inspectPresentPhoto(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10]).toString('base64')), null, 'JPEG は不可');
+  assert.equal(C.PRESENT_PHOTO_UPLOAD_MIME, 'image/webp');
+  assert.equal(C.isPresentPhotoMeta(meta(0, 'photo', '')), true);
+  assert.equal(C.isPresentPhotoMeta({ ...meta(0, 'photo', ''), w: -1 }), false);
   assert.equal(inspectPresentPhoto(Buffer.from('GIF89a........').toString('base64')), null, 'gif は不可');
   assert.equal(inspectPresentPhoto(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString('base64')), null);
   assert.equal(inspectPresentPhoto('not base64!'), null);
