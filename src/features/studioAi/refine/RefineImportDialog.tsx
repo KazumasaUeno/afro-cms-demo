@@ -7,7 +7,7 @@ import { normalizeRefineImport, unembedForImport, type RefineNormalizeOk } from 
 import { studioImageView, type FetchStudioImage } from '../studioImages';
 import { useRefineImages } from './useRefineHtml';
 import {
-  REFINE_MARK_REJECT, REFINE_TEXT as T, refineCodeText, refineFixedText, refineMarkCheck, refinePrecheck, refineReasonText, type RefineFailureView,
+  REFINE_MARK_REJECT, REFINE_TEXT as T, refineCodeText, refineDroppedFile, refineFixedText, refineMarkCheck, refinePrecheck, refineReasonText, type RefineFailureView,
 } from './refineUi';
 
 /**
@@ -42,6 +42,7 @@ const MAX_LINES = 6;
 
 export function RefineImportDialog(p: RefineImportDialogProps) {
   const [fileName, setFileName] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
   const [checking, setChecking] = useState(false);
   const [prepared, setPrepared] = useState<Prepared | null>(null);
   const [confirmed, setConfirmed] = useState(false);
@@ -115,13 +116,28 @@ export function RefineImportDialog(p: RefineImportDialogProps) {
       <DialogContent sx={{ pt: 3 }}>
         <Typography id="refine-import-title" variant="h3" sx={{ mb: 1 }}>{T.importTitle(p.label)}</Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>{T.importPickHint}</Typography>
-        <Box sx={{ mb: 1.5 }}>
+        {/* ドラッグ＆ドロップ（ファイル選択と同じ pick を通す＝検査は同じ。処理中・取り込み後は受け付けない） */}
+        <Box
+          data-testid="refine-import-drop"
+          onDragOver={(e) => { if (busy || done) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; setDragging(true); }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragging(false);
+            if (busy || done) return;
+            const r = refineDroppedFile(e.dataTransfer.files);
+            if (r.ok) void pick(r.file);
+            else { ++seq.current; setChecking(false); setFileName(null); setConfirmed(false); setPrepared({ kind: 'ng', lines: [r.message] }); }
+          }}
+          sx={{ mb: 1.5, p: 1.5, border: `1px dashed ${dragging ? tokens.color.primary : tokens.color.border}`, borderRadius: 2, bgcolor: dragging ? tokens.color.primarySoft : 'transparent' }}
+        >
           <input
             ref={input} type="file" accept=".html,.htm,text/html" hidden data-testid="refine-import-file" aria-label={T.importPick}
             onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = ''; }}
           />
           <Button variant="outlined" disabled={busy || !!done} onClick={() => input.current?.click()}>{T.importPick}</Button>
           {fileName && <Typography component="span" variant="body2" sx={{ ml: 1.5, overflowWrap: 'anywhere' }}>{fileName}</Typography>}
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>{T.importDrop}</Typography>
         </Box>
 
         <Box role="status" aria-live="polite" data-testid="refine-import-status">

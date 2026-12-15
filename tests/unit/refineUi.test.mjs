@@ -229,3 +229,15 @@ test('12-15 QA: デモの依頼中は「ポータルに出ています」と言�
   assert.match(read('src/features/design/DemoRefineSection.tsx'), /customerVisible: true, demo: true/);
   assert.match(read('src/features/studioAi/refine/RefineRequestArea.tsx'), /p\.pending\.demo \? T\.pendingDemo/);
 });
+
+test('D&D の取り込み: 1 つだけ受け付ける（0 個・2 個以上は文言）。ドロップもファイル選択と同じ pick を通す', async () => {
+  const { refineDroppedFile } = await import('../../src/features/studioAi/refine/refineUi.ts');
+  assert.deepEqual(refineDroppedFile(['a.html']), { ok: true, file: 'a.html' });
+  assert.deepEqual(refineDroppedFile([]), { ok: false, message: REFINE_TEXT.importDropOne });
+  assert.deepEqual(refineDroppedFile(['a.html', 'b.html']), { ok: false, message: REFINE_TEXT.importDropOne });
+  assert.deepEqual(refineDroppedFile(null), { ok: false, message: REFINE_TEXT.importDropOne });
+  const dlg = read('src/features/studioAi/refine/RefineImportDialog.tsx');
+  assert.match(dlg, /if \(r\.ok\) void pick\(r\.file\)/, 'ドロップの中身の検査は選んだときと同じ');
+  assert.match(dlg, /onDrop=\{\(e\) => \{\s*e\.preventDefault\(\);/, 'ブラウザがファイルを開かない');
+  assert.ok(!/innerHTML|createObjectURL/.test(dlg), 'ファイルの中身を DOM・Blob URL へ出さない');
+});

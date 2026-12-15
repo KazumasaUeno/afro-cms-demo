@@ -80,6 +80,8 @@ export const REFINE_TEXT = {
   importTitle: (label: string) => `「${label}」の HTML を取り込む`,
   importPick: 'HTML ファイルを選ぶ',
   importPickHint: 'この手直しのページを書き出した .html ファイル（10MB まで）を選びます。',
+  importDrop: 'または、ここへ .html ファイルをドラッグ＆ドロップ',
+  importDropOne: 'ファイルは 1 つだけドロップしてください',
   importChecking: '内容を確認しています…',
   importPreviewTitle: '取り込む内容（確認に通った HTML だけをここに表示します）',
   importBefore: '今の手直し',
@@ -234,6 +236,14 @@ const BINARY_MAGIC: readonly (readonly number[])[] = [
 ];
 const startsWith = (b: Uint8Array, m: readonly number[]) => b.length >= m.length && m.every((x, i) => b[i] === x);
 const NOT_UTF8 = '文字コードは UTF-8 で保存してください';
+
+/**
+ * ドロップされたファイル（TODO 0.65.0 の D&D）。1 つだけ受け付ける（0 個・2 個以上は文言を返す）。中身の検査は選んだときと同じ pick → refinePrecheck
+ */
+export function refineDroppedFile<F>(files: ArrayLike<F> | null | undefined): { ok: true; file: F } | { ok: false; message: string } {
+  if (!files || files.length !== 1) return { ok: false, message: REFINE_TEXT.importDropOne };
+  return { ok: true, file: files[0] };
+}
 
 export const refineFileNameOk = (name: string): boolean => /\.html?$/i.test(name.trim());
 
