@@ -151,7 +151,7 @@ export function DemoRefineSection({ pages }: DemoRefineSectionProps) {
         viewer="write" admin status={status} pageLabelOf={labelOf}
         selectedKey={selectedKey} onSelect={setPicked} reader={reader} fetchImage={null} imageScope="demo-refine"
         busy={busy} revs={selectedKey ? demoRefineRevs(store, selectedKey) : []} revsBad={0} revsLoading={false} revsError={false}
-        pending={pending ? { changedCount: pending.changedCount, customerVisible: true } : null}
+        pending={pending ? { changedCount: pending.changedCount, customerVisible: true, demo: true } : null}
         request={{
           changed, contacts: infoNow?.contacts ?? null, unreadable: infoNow?.unreadable ?? [], acks,
           onAck: (pageKey, sha, on) => setAcks((a) => { const n = { ...a }; if (on) n[pageKey] = sha; else delete n[pageKey]; return n; }),

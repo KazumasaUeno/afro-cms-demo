@@ -27,7 +27,8 @@ export interface RefineRequestAreaProps {
   onCompare: (pageKey: string) => void;
   onSubmit: () => void;
   /** 依頼中（design.refine が requested）のとき */
-  pending: { changedCount: number; customerVisible: boolean } | null;
+  /** demo: デモ（保存しない）。お客様のポータルには出ないので、その旨の文言にする（12-15 QA） */
+  pending: { changedCount: number; customerVisible: boolean; demo?: boolean } | null;
   onWithdraw: () => void;
   onProxy: () => void;
 }
@@ -40,7 +41,7 @@ export function RefineRequestArea(p: RefineRequestAreaProps) {
           <Typography variant="body2" sx={{ fontWeight: 700 }} component="h4">{T.requestTitle}</Typography>
           <StatusPill tone="info">{T.pendingTitle}</StatusPill>
         </Stack>
-        <Typography variant="body2" role="status" sx={{ mb: 0.5 }}>{p.pending.customerVisible ? T.pendingCustomer : T.pendingInternal}</Typography>
+        <Typography variant="body2" role="status" sx={{ mb: 0.5 }}>{p.pending.demo ? T.pendingDemo : p.pending.customerVisible ? T.pendingCustomer : T.pendingInternal}</Typography>
         <Typography variant="caption" sx={{ display: 'block', mb: 1 }}>{T.pendingChanged(p.pending.changedCount)}</Typography>
         <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', rowGap: 1 }}>
           {p.buttons.withdraw && <Button variant="outlined" size="small" startIcon={<Undo2 size={16} />} disabled={p.busy} onClick={p.onWithdraw}>{T.withdrawBtn}</Button>}

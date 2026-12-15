@@ -8,8 +8,6 @@ export interface LiveReleaseInput {
   stagingUrl?: string;
   qualityStatus: 'draft' | 'requested' | 'completed' | null;
   qualityCompletedAt?: string;
-  siteLaunchedAt?: string;
-  releaseDate?: string;
 }
 
 export interface LiveReleaseCondition { label: string; done: boolean; at?: string; todo: string }
@@ -17,11 +15,14 @@ export interface LiveReleaseCondition { label: string; done: boolean; at?: strin
 export interface LiveReleaseView {
   status: { tone: 'success' | 'primary' | 'neutral' | 'warning'; text: string };
   launched: boolean;
+  /** リリースの段階の前（制作より前）。demo と同じ段階前の説明文を出す */
+  notYet: boolean;
   conditions: LiveReleaseCondition[];
   stagingUrl: string | null;
 }
 
 export const LIVE_RELEASE_NOTE = '公開の承認はありません（納品検収のあと運用へ）';
+export const LIVE_RELEASE_DESCRIPTION = '公開までの条件と進み具合を確認します（この画面は見るだけです）。';
 
 export function liveReleaseView(i: LiveReleaseInput): LiveReleaseView {
   const launched = i.stage === 'operation' || i.stage === 'improvement';
@@ -30,10 +31,11 @@ export function liveReleaseView(i: LiveReleaseInput): LiveReleaseView {
     { label: 'お客様の納品検収（品質チェックの完了）', done: i.qualityStatus === 'completed' || launched, at: i.qualityCompletedAt, todo: 'お客様がポータルの品質確認で「完了する」を押す' },
   ];
   const allDone = conditions.every((c) => c.done);
+  const notYet = !launched && !allDone && i.stage !== 'build' && i.stage !== 'quality';
   const status: LiveReleaseView['status'] = launched
     ? { tone: 'success', text: i.stage === 'improvement' ? '公開済み（改善の段階）' : '公開済み（運用中）' }
     : allDone ? { tone: 'primary', text: '運用へ進めます' }
-    : i.stage === 'build' || i.stage === 'quality' ? { tone: 'warning', text: '公開の準備中' }
-    : { tone: 'neutral', text: 'リリースの段階の前' };
-  return { status, launched, conditions, stagingUrl: i.stagingUrl ?? null };
+    : notYet ? { tone: 'neutral', text: 'リリースの段階の前' }
+    : { tone: 'warning', text: '公開の準備中' };
+  return { status, launched, notYet, conditions, stagingUrl: i.stagingUrl ?? null };
 }

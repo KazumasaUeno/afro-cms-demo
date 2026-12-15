@@ -210,3 +210,22 @@ test('G・J: 制作パネル — 依頼中でも URL の変更はできる（宣
   assert.match(block, /refineFailureLines\(refineCallFailure\(e\)/);
   assert.doesNotMatch(block, /e\.message/);
 });
+
+test('12-15 QA: 手直しの承認後は第 0 版を「最初の承認版」、今の承認版の行に印（見た目だけ）', async () => {
+  const { refineHistoryRows } = await import('../../src/features/studioAi/refine/refineUi.ts');
+  const revs = [{ k: 1, htmlSha: H2, origin: 'import' }, { k: 2, htmlSha: H, origin: 'revert', revertTo: 0 }, { k: 3, htmlSha: H2, origin: 'revert', revertTo: 1 }];
+  const before = refineHistoryRows({ rootSha: H, prevSha: H }, revs);
+  assert.equal(before[0].label, REFINE_TEXT.historyBase);
+  assert.deepEqual(before.map((r) => r.approved), [true, false, false, false], '承認前は第 0 版が承認のまま');
+  const after = refineHistoryRows({ rootSha: H, prevSha: H2 }, revs);
+  assert.equal(after[0].label, REFINE_TEXT.historyFirstApproved);
+  assert.deepEqual(after.map((r) => r.approved), [false, false, false, true], '同じ内容の行のうち一番新しい行だけに印');
+  assert.deepEqual(after.map((r) => r.k), [0, 1, 2, 3]);
+  assert.match(read('src/features/studioAi/refine/RefinePageView.tsx'), /refineHistoryRows\(p\.page, p\.revs\)/);
+});
+
+test('12-15 QA: デモの依頼中は「ポータルに出ています」と言わない', () => {
+  assert.match(REFINE_TEXT.pendingDemo, /デモ/);
+  assert.match(read('src/features/design/DemoRefineSection.tsx'), /customerVisible: true, demo: true/);
+  assert.match(read('src/features/studioAi/refine/RefineRequestArea.tsx'), /p\.pending\.demo \? T\.pendingDemo/);
+});

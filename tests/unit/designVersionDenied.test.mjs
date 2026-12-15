@@ -11,17 +11,18 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const denied = { code: 'permission-denied' };
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 
-test('お客様・要約 requested/approved・permission-denied → 社内で確認中（true）', () => {
-  for (const s of ['requested', 'approved']) {
+test('お客様・要約 requested/approved/draft・permission-denied → 社内で確認中（true）', () => {
+  for (const s of ['requested', 'approved', 'draft']) {
     assert.equal(designVersionDeniedView('client', s, denied), true, s);
     assert.equal(designVersionDeniedView('client', s, { code: 'firestore/permission-denied' }), true, `${s} prefixed`);
   }
 });
 
-test('対象外は false（今までどおりエラー・通常表示）: 担当・下書き・要約なし・別のエラー・エラーなし', () => {
+test('対象外は false（今までどおりエラー・通常表示）: 担当・知らない状態・要約なし・別のエラー・エラーなし', () => {
   assert.equal(designVersionDeniedView('admin', 'requested', denied), false);
   assert.equal(designVersionDeniedView('developer', 'approved', denied), false);
-  assert.equal(designVersionDeniedView('client', 'draft', denied), false);
+  assert.equal(designVersionDeniedView('client', 'withdrawn', denied), false, '知らない状態は対象外');
+  assert.equal(designVersionDeniedView('admin', 'draft', denied), false, '担当の下書きは今までどおり');
   assert.equal(designVersionDeniedView('client', null, denied), false);
   assert.equal(designVersionDeniedView('client', undefined, denied), false);
   assert.equal(designVersionDeniedView('client', 'requested', { code: 'unavailable' }), false);

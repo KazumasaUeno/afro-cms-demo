@@ -64,6 +64,9 @@ export const REFINE_TEXT = {
   historyFailed: '履歴を読み込めませんでした。再読み込みしてください',
   historyEmpty: 'まだ手直しはありません（承認のままです）',
   historyBase: '承認のまま（第 0 版）',
+  /** 手直しを（代理で）承認した後は、第 0 版はもう「今の承認」ではない（12-15 QA） */
+  historyFirstApproved: '最初の承認版（第 0 版）',
+  approvedTag: '今の承認版',
   historyImport: '取り込み',
   historyRevert: (to: number) => (to === 0 ? '承認版へ戻した' : `${to} 版へ戻した`),
   nowTag: '今',
@@ -111,6 +114,7 @@ export const REFINE_TEXT = {
   requestAckNeeded: '変わったページをすべて確認すると依頼できます',
   pendingTitle: 'お客様の確認待ち',
   pendingCustomer: 'お客様のポータルに「デザインの変更」として出ています。',
+  pendingDemo: 'デモのため保存していません（本番では、お客様のポータルに「デザインの変更」として出ます）。',
   pendingInternal: 'お客様には見えません（社内の確認用です）。代理で承認すると、承認済みのデザインが更新されます。',
   pendingChanged: (n: number) => `変更のあるページ: ${n} ページ`,
   withdrawBtn: '依頼を取り下げる',
@@ -302,6 +306,23 @@ export const refineRevisionsLeftNote = (left: number | null | undefined): string
 /** 履歴の 1 行の文言 */
 export function refineRevLabel(r: { k: number; origin: 'import' | 'revert'; revertTo?: number }): string {
   return r.origin === 'revert' ? `${REFINE_TEXT.changed(r.k)}（${REFINE_TEXT.historyRevert(r.revertTo ?? 0)}）` : `${REFINE_TEXT.changed(r.k)}（${REFINE_TEXT.historyImport}）`;
+}
+
+/**
+ * 履歴の行の見出し（12-15 QA: 手直しを承認した後も第 0 版が「承認のまま」と出ていた）。
+ * 今の承認版（prevSha）が第 0 版（rootSha）と違えば、第 0 版は「最初の承認版」、prevSha と同じ内容の行のうち一番新しい行に「今の承認版」の印を付ける。
+ * 見た目だけ（系列・版の番号は変えない）
+ */
+export function refineHistoryRows(
+  page: { rootSha: string; prevSha: string },
+  revs: readonly { k: number; htmlSha: string; origin: 'import' | 'revert'; revertTo?: number; at?: string }[],
+): { k: number; sha: string; label: string; at: string; approved: boolean }[] {
+  const moved = page.prevSha !== page.rootSha;
+  const approvedK = moved ? revs.reduce((m, r) => (r.htmlSha === page.prevSha && r.k > m ? r.k : m), -1) : 0;
+  return [
+    { k: 0, sha: page.rootSha, label: moved ? REFINE_TEXT.historyFirstApproved : REFINE_TEXT.historyBase, at: '', approved: approvedK === 0 && !moved },
+    ...revs.map((r) => ({ k: r.k, sha: r.htmlSha, label: refineRevLabel(r), at: refineAtText(r.at), approved: moved && r.k === approvedK })),
+  ];
 }
 
 export function refineAtText(at: string | undefined): string {

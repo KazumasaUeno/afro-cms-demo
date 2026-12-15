@@ -114,3 +114,33 @@ test('REF-28 proxyClient × refine requested → design-refine-pending（印を�
   await db.doc('projects/p1').update({ 'design.refine': { status: 'none', revision: 2 } });
   assert.equal((await proxy('adm', all())).changed, 3);
 });
+
+// ---------- 12-15 CR Minor: 完了の承認記録にお客様側の代理の印の件数（proxyClientCount）を残す。本人の完了でも。0 件なら置かない ----------
+test('proxyClientCount: 代理 2 件＋本人 1 件でお客様本人が完了 → 記録に 2。代理で全件の proxyComplete → 3。代理なし → 置かない', async () => {
+  await chk('devA', all());
+  await trn('devA', { action: 'submit', revision: 0 });
+  await proxy('adm', [{ itemId: 'a1', checked: true }, { itemId: 'a2', checked: true }]);
+  await chk('cli', [{ itemId: 'a3', checked: true }]);
+  let c = await current();
+  await trn('cli', { action: 'complete', revision: 1, editSeq: c.editSeq, checksHash: hashOf(c) });
+  const rec = await get('projects/p1/approvals/quality-r1-approve');
+  assert.equal(rec.proxyClientCount, 2); assert.equal(rec.proxy, undefined);
+});
+
+test('proxyClientCount: 代理で全件 → proxyComplete の記録に 3 ／ お客様本人だけ → 記録に無い', async () => {
+  await chk('devA', all());
+  await trn('devA', { action: 'submit', revision: 0 });
+  await proxy('adm', all());
+  const c = await current();
+  await trn('adm', { action: 'proxyComplete', revision: 1, editSeq: c.editSeq, checksHash: hashOf(c), note: '代理で完了' });
+  assert.equal((await get('projects/p1/approvals/quality-r1-approve')).proxyClientCount, 3);
+});
+
+test('proxyClientCount: お客様本人だけで完了 → 記録に置かない', async () => {
+  await chk('devA', all());
+  await trn('devA', { action: 'submit', revision: 0 });
+  await chk('cli', all());
+  const c = await current();
+  await trn('cli', { action: 'complete', revision: 1, editSeq: c.editSeq, checksHash: hashOf(c) });
+  assert.equal('proxyClientCount' in (await get('projects/p1/approvals/quality-r1-approve')), false);
+});

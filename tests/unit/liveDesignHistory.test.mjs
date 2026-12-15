@@ -79,3 +79,17 @@ test('unknown kind build stays unknown', () => {
   assert.equal('note' in l, false);
   assert.equal(countsAsLastCheck({ side: 'client', kind: l.kind }), false);
 });
+
+test('12-15 QA: 手直しの再承認の記録（versionKind:refine）は「デザインの変更」と出す。通常の記録は今までどおり', async () => {
+  const { approvalLogFrom } = await import('../../src/live/model.ts');
+  const at = '2026-12-15T00:00:00.000Z';
+  const sub = approvalLogFrom('p1', 'design-r3-submit', { kind: 'design', action: 'submit', revision: 3, versionKind: 'refine', actorName: 'A', at });
+  assert.equal(sub.action, 'デザインの変更の確認を依頼');
+  assert.equal(sub.target, 'デザインの変更（第3版）');
+  assert.equal(approvalLogFrom('p1', 'x', { kind: 'design', action: 'approve', revision: 3, versionKind: 'refine', side: 'client', at }).action, 'デザインの変更を承認');
+  assert.equal(approvalLogFrom('p1', 'x', { kind: 'design', action: 'withdraw', revision: 3, versionKind: 'refine', at }).action, 'デザインの変更の確認の依頼を取り下げ');
+  const plain = approvalLogFrom('p1', 'design-r2-submit', { kind: 'design', action: 'submit', revision: 2, at });
+  assert.equal(plain.action, 'トップデザインの承認を依頼');
+  assert.equal(plain.target, 'トップデザイン（第2版）');
+  assert.equal(approvalLogFrom('p1', 'x', { kind: 'sitemap', action: 'submit', revision: 1, versionKind: 'refine', at }).action, 'サイトマップの承認を依頼', 'design 以外は versionKind を見ない');
+});

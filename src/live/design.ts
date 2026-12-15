@@ -201,11 +201,12 @@ export function designVersionToRead(summary: DesignSummary | null): number | nul
 
 /**
  * U-R0: お客様が版の目録・版文書を読めない（permission-denied）とき、エラーではなく「社内で確認中」として扱うか。
- * Rules は社内確認用の版（customerVisible が true でない AI 版）の目録をお客様に読ませない。依頼中・承認済みの要約で、お客様の版の読み取りが拒否されたときだけ true。
- * 案件の購読の拒否・担当の読み取りの拒否・下書きの要約は対象外（今までどおりエラー）。useLiveDesign・PortalApprovalPage・LiveDesignPreviewPage が同じ関数を呼ぶ
+ * Rules は社内確認用の版（customerVisible が true でない AI 版）の目録をお客様に読ませない。依頼中・承認済み・下書きの要約で、お客様の版の読み取りが拒否されたときだけ true。
+ * 下書き（調整中）は approvedRevision の版を読むときだけ読み取りが起きる（designVersionToRead）。その版が社内確認用（代理承認した internal の版など）なら「社内で確認中」（U-R0 前と同じ。12-15 TODO）。
+ * 案件の購読の拒否・担当の読み取りの拒否は対象外（今までどおりエラー）。useLiveDesign・PortalApprovalPage・LiveDesignPreviewPage が同じ関数を呼ぶ
  */
 export function designVersionDeniedView(role: string, summaryStatus: string | null | undefined, error: unknown): boolean {
-  return role === 'client' && (summaryStatus === 'requested' || summaryStatus === 'approved') && isPermissionDenied(error);
+  return role === 'client' && (summaryStatus === 'requested' || summaryStatus === 'approved' || summaryStatus === 'draft') && isPermissionDenied(error);
 }
 
 /**

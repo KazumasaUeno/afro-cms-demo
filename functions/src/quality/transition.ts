@@ -19,7 +19,7 @@ import {
   chainLinkOf, precondition, projectIdOf, projectRef, recordMatches, seqOf, strictInput, STAGE_MAX_REVISION, tokenEmail, type StageProject,
 } from '../build/common';
 import { currentRef, type QualityDeps } from './check';
-import { missingItems, naIdsOf, type Items } from './core';
+import { missingItems, naIdsOf, proxyClientCountOf, type Items } from './core';
 
 export type QualityAction = 'submit' | 'withdraw' | 'complete' | 'proxyComplete';
 export interface TransitionQualityInput { projectId: string; action: QualityAction; revision: number; editSeq?: number; checksHash?: string; note?: string }
@@ -164,6 +164,9 @@ export async function handleTransitionQuality(req: { auth?: AuthLike | null; dat
         const hash = checksHashOf({ projectId, revision: rev, checklistVersion: cl.version, checklistHash: cl.hash, items: digest });
         if (hash !== input.checksHash) throw conflict();
         Object.assign(record, { checklistVersion: cl.version, total: cl.itemIds.length, done: cl.itemIds.length, checksHash: hash, naCount: naIds.length, naIds });
+        // お客様側の代理の印の件数（本人の完了でも残す。hash の入力には入らないので記録で監査できるようにする。0 件なら置かない）
+        const proxyClientCount = proxyClientCountOf(items, cl.itemIds);
+        if (proxyClientCount > 0) Object.assign(record, { proxyClientCount });
         Object.assign(fields, {
           'quality.done': cl.itemIds.length, 'quality.completedAt': ts, 'quality.completedBy': actor.uid, 'quality.approvalId': id,
           'quality.completedVia': action === 'proxyComplete' ? 'proxy' : FieldValue.delete(),

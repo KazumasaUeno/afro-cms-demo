@@ -7,7 +7,7 @@ import type { RefineReason } from '@/shared/ai/studioRefine';
 import type { RefineHtmlRead, RefineHtmlReader, RefineRevView } from '@/live/designRefineRead';
 import { studioImageView, type FetchStudioImage } from '../studioImages';
 import { useRefineHtml, useRefineImages, type RefineHtmlState } from './useRefineHtml';
-import { REFINE_TEXT as T, refineAtText, refineReasonText, refineRevLabel, type RefineButtons } from './refineUi';
+import { REFINE_TEXT as T, refineHistoryRows, refineReasonText, type RefineButtons } from './refineUi';
 
 /**
  * 1 ページの手直し（IMPL_PLAN_STUDIO_HTML_IO U9。REQ §12-3）。今の手直しを LiveFrame kind="after"（sandbox="" ＋ CSP。アプリの DOM には入れない）だけで描く。
@@ -84,7 +84,7 @@ export function RefinePageView(p: RefinePageViewProps) {
   const changed = p.page.curSha !== p.page.prevSha;
   const blockText = !p.usable ? refineReasonText(p.reason) : null;
   const canAct = p.usable && !p.busy;
-  const rows = useMemo(() => [{ k: 0, sha: p.page.rootSha, label: T.historyBase, at: '' }, ...p.revs.map((r) => ({ k: r.k, sha: r.htmlSha, label: refineRevLabel(r), at: refineAtText(r.at) }))], [p.revs, p.page.rootSha]);
+  const rows = useMemo(() => refineHistoryRows(p.page, p.revs), [p.revs, p.page]);
   const lastK = p.page.cur;
 
   return (
@@ -125,7 +125,7 @@ export function RefinePageView(p: RefinePageViewProps) {
             return (
               <Box component="li" key={r.k} data-testid={`refine-rev-${r.k}`} sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, py: 0.75, borderTop: `1px solid ${tokens.color.border}` }}>
                 <Typography variant="body2" sx={{ flex: '1 1 200px', overflowWrap: 'anywhere' }}>
-                  {r.label}{isNow ? `（${T.nowTag}）` : ''}{r.at ? <Typography component="span" variant="caption" sx={{ ml: 1 }}>{r.at}</Typography> : null}
+                  {r.label}{isNow ? `（${T.nowTag}）` : ''}{r.approved && r.k > 0 ? `（${T.approvedTag}）` : ''}{r.at ? <Typography component="span" variant="caption" sx={{ ml: 1 }}>{r.at}</Typography> : null}
                 </Typography>
                 {p.buttons.export && <Button size="small" variant="text" startIcon={<Download size={14} />} disabled={p.busy} onClick={() => p.onExport(r.k, r.sha)}>{T.exportBtn}</Button>}
                 {p.buttons.revert && !isNow && r.sha !== p.page.curSha && (
@@ -142,7 +142,7 @@ export function RefinePageView(p: RefinePageViewProps) {
           <DialogContent sx={{ pt: 3 }}>
             <Typography id="refine-revert-title" variant="h3" sx={{ mb: 1 }}>{T.revertTitle}</Typography>
             <Typography variant="body2" color="text.secondary">{T.revertBody}</Typography>
-            <Typography variant="body2" sx={{ mt: 1.5, fontWeight: 700 }}>{revert.k === 0 ? T.historyBase : T.changed(revert.k)}</Typography>
+            <Typography variant="body2" sx={{ mt: 1.5, fontWeight: 700 }}>{revert.k === 0 ? (p.page.prevSha !== p.page.rootSha ? T.historyFirstApproved : T.historyBase) : T.changed(revert.k)}</Typography>
           </DialogContent>
           <DialogActions sx={{ px: 3, pb: 3, gap: 1 }}>
             <Button variant="outlined" disabled={revertBusy} onClick={() => setRevert(null)}>{T.cancel}</Button>

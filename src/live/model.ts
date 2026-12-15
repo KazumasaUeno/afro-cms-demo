@@ -320,6 +320,8 @@ export function approvalLogFrom(projectId: string, id: string, d: DocumentData):
   const proxy = d.proxy === true && action === 'approve';
   const kind = approvalKindOf(d);
   const rev = Number(d.revision) || 0;
+  // 手直しの再承認（versionKind:'refine'。STUDIO_HTML_IO）は「トップデザインの承認」ではなく「デザインの変更の確認」と出す（12-15 QA。お客様の画面の見出しと同じ語）
+  const refine = kind === 'design' && d.versionKind === 'refine';
   // 品質チェックの対象外（QUALITY_CHECKLIST_V1 §2.5）。件数は記録にあるものだけ。ID は approve の記録だけ（理由の本文は記録に無い。正は quality/current）
   const naCount = kind === 'quality' && typeof d.naCount === 'number' && Number.isInteger(d.naCount) && d.naCount > 0 ? d.naCount : undefined;
   const naIds = kind === 'quality' && action === 'approve' && Array.isArray(d.naIds) ? d.naIds.filter((x): x is string => typeof x === 'string') : [];
@@ -331,8 +333,8 @@ export function approvalLogFrom(projectId: string, id: string, d: DocumentData):
     at: toIso(d.at) ?? new Date().toISOString(),
     actor,
     side: proxy ? 'afro' : d.side === 'client' ? 'client' : 'afro',
-    action: (proxy ? proxyApprovalText(actor) : kind === 'unknown' ? UNKNOWN_LOG : (KIND_ACTION[kind][action] ?? action)) + naSuffix,
-    target: kind === 'unknown' ? UNKNOWN_LOG : `${KIND_TARGET[kind]}（第${rev}版）`,
+    action: (proxy ? proxyApprovalText(actor) : kind === 'unknown' ? UNKNOWN_LOG : ((refine ? REFINE_ACTION[action] : undefined) ?? KIND_ACTION[kind][action] ?? action)) + naSuffix,
+    target: kind === 'unknown' ? UNKNOWN_LOG : `${refine ? REFINE_TARGET : KIND_TARGET[kind]}（第${rev}版）`,
     projectId,
     kind,
     ...(note !== undefined ? { note } : {}),
@@ -356,6 +358,12 @@ const SITEMAP_ACTION: Record<string, string> = {
 const DESIGN_ACTION: Record<string, string> = {
   submit: 'トップデザインの承認を依頼', approve: 'トップデザインを承認', withdraw: 'トップデザインの承認の依頼を取り下げ', reopen: 'トップデザインをやり直し',
 };
+
+/** 手直しの再承認の記録の操作の文（versionKind:'refine'。お客様の画面の見出し「デザインの変更の確認」と同じ語。reopen は無い） */
+const REFINE_ACTION: Record<string, string> = {
+  submit: 'デザインの変更の確認を依頼', approve: 'デザインの変更を承認', withdraw: 'デザインの変更の確認の依頼を取り下げ',
+};
+const REFINE_TARGET = 'デザインの変更';
 
 /** 制作の完了・品質チェック（納品検収）の承認の記録の操作の文（段階 5〜8） */
 const BUILD_ACTION: Record<string, string> = {

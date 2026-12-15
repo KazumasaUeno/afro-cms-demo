@@ -61,7 +61,21 @@ test('戻る導線: AI SEO と インサイトの「まだ無い」状態にも�
 });
 
 test('live のリリース画面は demo の store と書き込みを使わない', () => {
-  for (const f of ['src/live/pages/LiveReleasePage.tsx', 'src/features/release/ReleaseLiveView.tsx', 'src/live/release.ts']) {
+  for (const f of ['src/live/pages/LiveReleasePage.tsx', 'src/features/release/ReleaseView.tsx', 'src/live/release.ts']) {
     assert.ok(!/useDemo|DemoStore|RequestApprovalButton|dispatch\(/.test(read(f)), f);
   }
+});
+
+test('12-15 CR Minor: リリース画面は demo と live が同じ部品（ReleaseView）。複製を持たない・段階前の説明文も同じ', () => {
+  const demo = read('src/features/release/ReleasePage.tsx');
+  const live = read('src/live/pages/LiveReleasePage.tsx');
+  assert.match(demo, /<ReleaseView/);
+  assert.match(live, /<ReleaseView/);
+  assert.ok(!/<Surface|<PageHeader/.test(demo) && !/<Surface|<PageHeader/.test(live), '見た目は ReleaseView だけが持つ');
+  assert.match(live, /deliveryDate=\{dates\?\.deliveryDate \?\? null\}/, '納品予定日の行も demo と同じ');
+  const v = liveReleaseView({ stage: 'design', buildStatus: null, qualityStatus: null });
+  assert.equal(v.notYet, true);
+  assert.equal(v.status.text, 'リリースの段階の前');
+  assert.equal(liveReleaseView({ stage: 'build', buildStatus: null, qualityStatus: null }).notYet, false);
+  assert.equal(liveReleaseView({ stage: 'operation', buildStatus: null, qualityStatus: null }).notYet, false);
 });
