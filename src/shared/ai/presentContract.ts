@@ -521,7 +521,7 @@ export interface PresentBrief {
   directions: [string, string, string];
   /**
    * 2026-12-15（BRF-001@1.3.0・BRF-NEW-001@1.2.0）: 3 案それぞれ「なぜこのデザインにしたか」（色・書体・配置の意図。各 ≤160 字）。
-   * 画面の「AI デザイナー」の吹き出しと PDF に出す。これより前の run には無い（画面は directions で代用）。Stitch・check・art には送らない
+   * 画面の「AI デザイナー」の吹き出しと PDF に出す。これより前の run には無い（画面は吹き出しを出さない。PDF は directions だけ）。Stitch・check・art には送らない
    */
   rationales?: [string, string, string];
 }

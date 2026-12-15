@@ -60,6 +60,12 @@ test('ルール層: 3 件そろえば付ける（≤160 字に切る）。無い
   assert.equal(validateBrief({ ...GOOD, rationales: WHY, extra: 1 }, ANSWERS), null, '知らないキーは今までどおり拒否');
 });
 
+test('CR m3: 4 件以上（空が混じる）は付けない（案と理由がずれない）', () => {
+  const r = validateBrief({ ...GOOD, rationales: ['', ...WHY] }, ANSWERS);
+  assert.ok(r, 'brief は落とさない');
+  assert.equal(r.rationales, undefined, '件数が 3 でなければ付けない');
+});
+
 test('check・art・Stitch へは rationales を送らない（文は rationales の有無で 1 バイトも変わらない）', () => {
   const a = validateBrief(GOOD, ANSWERS);
   const b = validateBrief({ ...GOOD, rationales: WHY }, ANSWERS);

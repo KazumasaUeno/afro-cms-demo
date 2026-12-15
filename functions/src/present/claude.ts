@@ -158,8 +158,9 @@ export function validateBrief(raw: unknown, answers: PresentAnswers, kind: 'rene
   const sections = cleanList(r.sections, 10, 40);
   const directions = cleanList(r.directions, 3, 160);
   if (!summary || !goal || sections.length < 3 || directions.length !== 3) return null;
-  // 理由は「無くても案は作れる」補足なので、形や件数が崩れていたら brief を失敗にせず付けないだけ（run を落とさない。画面は directions で代用）
-  const rationales = isStrArr(r.rationales) ? cleanList(r.rationales, 3, PRESENT_RATIONALE_MAX_CHARS) : [];
+  // 理由は「無くても案は作れる」補足なので、形や件数が崩れていたら brief を失敗にせず付けないだけ（run を落とさない。画面は吹き出しを出さない）
+  // 生の件数が 3 のときだけ使う（4 件以上で空が混じると案と理由がずれるため。CR m3）
+  const rationales = isStrArr(r.rationales) && r.rationales.length === 3 ? cleanList(r.rationales, 3, PRESENT_RATIONALE_MAX_CHARS) : [];
 
   const colorAns = choiceOf(answers, 'd2-color');
   const colorPolicy = colorAns === 'keep' || colorAns === 'change' ? colorAns : r.colorPolicy;

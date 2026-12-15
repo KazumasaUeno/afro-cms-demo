@@ -21,7 +21,7 @@ import { LiveFrame } from './LiveFrame';
 import type { PresentRunView } from './presentPort';
 import {
   LIVE_TEXT, NEW_SITE_ERROR_TEXT, avatarFrameKey, cleanDirections, improvementPoints, improvementTitle, RUN_STATE_LABEL, START_KIND_TEXT, checkMemoOf, checkNewSiteForm, customHexOf, cycleIndex, designPreviewOf, emptyNewSiteForm, infoExcerpt, liveErrorMessage, choiceLabels,
-  missingRequired, NEW_SITE_INFO_FIELDS, newSiteInfoPartsLength, newSiteOf, newSiteTitle, questionsOf, referenceLink, referencesLoadedText, runLabel, setChoices, setFreeText, showNoStyleNote,
+  missingRequired, NEW_SITE_INFO_FIELDS, composeNewSiteInfo, newSiteInfoPartsLength, newSiteOf, newSiteTitle, questionsOf, referenceLink, referencesLoadedText, runLabel, setChoices, setFreeText, showNoStyleNote,
   summarizeVariants, variantButtonLabel, variantButtonState, type DesignPickForm, type NewSiteForm, type ProgressRow, type StartKind, type VariantSummary,
   AFTER_DEVICE_LABEL, MOBILE_TEXT, afterDeviceFor, mobileAt, mobileViewState, showDeviceToggle, type AfterDevice,
   RATIONALE_TITLE, rationaleOf,
@@ -167,7 +167,8 @@ export function NewSiteStep({ busy, disabled, error, errorCode, onSubmit, onBack
   const baseId = useId();
   const { infoMin, infoMax, urlMax, refsMax } = PRESENT_NEW_SITE_LIMITS;
   const n = newSiteInfoPartsLength(form.infoParts);
-  const countBad = n > infoMax || (n > 0 && n < infoMin);
+  // 上限は見出し込みの合成後の文字数で検査する（contract）。表示が 4,000 未満でも合成後が超えたら赤くする（CR m1）
+  const countBad = composeNewSiteInfo(form.infoParts).length > infoMax || n > infoMax || (n > 0 && n < infoMin);
   const set = (p: Partial<NewSiteForm>) => { setForm((f) => ({ ...f, ...p })); setInvalid(null); };
   const refsError = (errorCode !== null && isPresentStartStepError(errorCode)) || invalid === 'refs-count' || invalid === 'url-invalid' || invalid === 'url-duplicate';
   const infoError = invalid === 'info-length' || invalid === 'control-char';
@@ -856,7 +857,7 @@ function DesignerAvatar() {
   return (
     <Box component="svg" viewBox="0 0 56 56" aria-hidden sx={{ width: 56, height: 56, flexShrink: 0, display: 'block' }}>
       <circle cx="28" cy="28" r="28" fill={c.primarySoft} />
-      <circle cx="28" cy="31" r="14" fill="#FBE3D1" />
+      <circle cx="28" cy="31" r="14" fill={DESIGNER_SKIN} />
       <path d="M13 24c1-8 8-13 16-13 7 0 13 4 14 10-6-2-12-1-17 1-5 2-9 3-13 2z" fill={c.primary} />
       <circle cx="40" cy="14" r="2.5" fill={c.primary} />
       <circle cx="23" cy="31" r="1.8" fill={c.ink} />
@@ -867,9 +868,12 @@ function DesignerAvatar() {
   );
 }
 
+/** AI デザイナーの絵の肌の色（tokens に肌色が無い。この絵だけで使う固定の色） */
+const DESIGNER_SKIN = '#FBE3D1';
+
 /**
  * ④ の左の枠: 「AI デザイナー」が選んでいる案を「なぜこのデザインにしたか」を吹き出しで話す（2026-12-15 打合せ: お客様が案を決める決め手）。
- * 文は brief.rationales[index]（AI を呼ばない。前の run は directions で代用）。案1/2/3 で切り替わる（key で読み上げ直す）
+ * 文は brief.rationales[index]（AI を呼ばない。rationales の無い前の run は吹き出しを出さない＝上の説明と重ねない）。案1/2/3 で切り替わる（key で読み上げ直す）
  */
 function DesignerNote({ index, text }: { index: PresentVariantIndex; text: string }) {
   return (
