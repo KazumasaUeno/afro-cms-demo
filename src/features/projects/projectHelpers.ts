@@ -26,8 +26,8 @@ export const STAGE_LINKS: Record<Stage, { label: string; to: string }[]> = {
   // ページとお知らせは別の画面（2026-11-18 ユーザー指示「ページとお知らせを別物に」）。フォームは外した（同日「フォームは不要」。画面のコードは残す）
   // AI SEO は運用にも置く（2026-12-11 ユーザー指示「運用の中に AI SEO を追加」）
   operation: [{ label: 'ページを編集', to: '/portal/pages' }, { label: 'お知らせを編集', to: '/portal/news' }, { label: 'AI SEO', to: '/seo' }],
-  // AI SEO（2026-12-11 ユーザー指示「AI SEO はプロジェクト内の 8 番に」。見た目だけのモック）
-  improvement: [{ label: 'インサイト・改善提案', to: '/insights' }, { label: 'AI SEO', to: '/seo' }],
+  // AI SEO は運用だけに置く（2026-12-15 ユーザー指示「AI SEO は運用の下だけ」。改善からは外した）
+  improvement: [{ label: 'インサイト・改善提案', to: '/insights' }],
 };
 
 export const stageLabel = (s: Stage): string => STAGES.find((x) => x.id === s)?.label ?? s;

@@ -1,5 +1,6 @@
 import { Box, Button, Collapse, Stack, Typography } from '@mui/material';
-import { Bot, Check, FileCode, RefreshCw, SearchCheck, Sparkles } from 'lucide-react';
+import { ArrowLeft, Bot, Check, FileCode, RefreshCw, SearchCheck, Sparkles } from 'lucide-react';
+import { Link as RouterLink } from 'react-router-dom';
 import { useState } from 'react';
 import { useToast } from '@/hooks/useToast';
 import { tokens } from '@/theme/tokens';
@@ -104,7 +105,7 @@ function CodeBox({ label, text, tone }: { label: string; text: string; tone: 'be
 }
 
 /** AI SEO の見た目（demo・live 共通。store を読まない） */
-export function AiSeoView({ siteName, industry }: { siteName: string; industry: string }) {
+export function AiSeoView({ siteName, industry, detailTo }: { siteName: string; industry: string; /** プロジェクト詳細へ戻る行き先（インサイトの戻る導線と同じ。2026-12-15） */ detailTo: string }) {
   const project = { siteName, industry };
   const toast = useToast();
   const proposals = proposalsOf(project.siteName, project.industry);
@@ -125,8 +126,11 @@ export function AiSeoView({ siteName, industry }: { siteName: string; industry: 
 
   return (
     <Box>
+      <Button component={RouterLink} to={detailTo} size="small" startIcon={<ArrowLeft size={16} />} sx={{ mb: 2, ml: -1 }}>
+        プロジェクト詳細
+      </Button>
       <PageHeader
-        eyebrow="⑦ 運用・⑧ 改善" icon={<SearchCheck size={15} />}
+        eyebrow="⑦ 運用" icon={<SearchCheck size={15} />}
         title="AI SEO"
         description={`${project.siteName} が Google 検索と AI 検索（ChatGPT・Gemini・Perplexity など）で見つかり、引用されるように、AI が診断して直し方を提案します。`}
         actions={<>

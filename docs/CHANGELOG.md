@@ -1445,3 +1445,10 @@
 - 配線・運用（U7）: 3 callable を `design/index.ts`・`index.ts` から export（依頼は timeout 300 秒・512MiB）。deploy 前の検査 `checkStudioHtmlIoGuard`（綴り違い・STUDIO_AI_MODE off・保持の印・3 callable の export・on は法務の行 `AI-SCOPE: studio-html-io` と Rules のテスト）。RUNBOOK §13・SECURITY.md R-2026-12-14-01（協力会社の書き出し禁止は画面だけ）・保持の印・法務の候補（行は書かない）
 - 影響: `STUDIO_HTML_IO` を internal にして functions を出すまで本番の挙動は変わらない（未設定は off）。on は法務の行が無いと deploy が止まる
 - 出す順: Rules → functions → hosting。戻し方は RUNBOOK §13（off ＋再 deploy・依頼中は先に取り下げ）
+
+## 0.65.1 — 2026-12-15（未デプロイ。fix/ui-gaps-1215）
+
+- リリース画面を live にも追加（/release・/dev/release。demo と同じ見た目の読み取り専用。公開の承認はなく、納品検収のあと運用へ）
+- live の管理者の運用のボタン（ページ・お知らせ）が効かなかったのを修正（/cms・/cms/news へ）。live に無い素材ドライブのボタンは出さない
+- AI SEO・インサイトに「プロジェクト詳細」へ戻るボタンを追加（インサイトは「まだ無い」状態にも）
+- AI SEO は運用だけに置く（改善の段階のボタンから外した）

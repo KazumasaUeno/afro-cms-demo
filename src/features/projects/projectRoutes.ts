@@ -6,6 +6,8 @@ import { workView } from '@/store/projectWork';
 import { stageApprovals, type ApprovalKey } from '@/features/portal/portalSteps';
 import { useHearingRoutes, type HearingRoutes } from '@/features/requirements/hearingRoutes';
 import { nextBestAction, qualityCompletion, STAGE_LINKS } from './projectHelpers';
+import { DATA_MODE } from '@/repositories/mode';
+import { toLiveRoutes } from './liveRoutes';
 
 export interface StageLink { label: string; to: string }
 
@@ -81,8 +83,8 @@ function devRoutes(h: HearingRoutes): ProjectRoutes {
       // ページとお知らせは別の画面（2026-11-18 ユーザー指示）。フォームは外した（同日「フォームは不要」）
       // AI SEO は運用にも置く（2026-12-11 ユーザー指示「運用の中に AI SEO を追加」）
       operation: [{ label: 'ページを編集', to: cms }, { label: 'お知らせを編集', to: news }, { label: 'AI SEO', to: '/dev/seo' }],
-      // AI SEO（2026-12-11 ユーザー指示「AI SEO はプロジェクト内の 8 番に」。見た目だけのモック）
-      improvement: [{ label: 'インサイト・改善提案', to: insights }, { label: 'AI SEO', to: '/dev/seo' }],
+      // AI SEO は運用だけに置く（2026-12-15 ユーザー指示。改善からは外した）
+      improvement: [{ label: 'インサイト・改善提案', to: insights }],
     },
     requirements: h.doc,
     sitemap,
@@ -107,7 +109,9 @@ function devRoutes(h: HearingRoutes): ProjectRoutes {
 export function useProjectRoutes(): ProjectRoutes {
   const { pathname } = useLocation();
   const hearing = useHearingRoutes();
-  return areaOf(pathname) === 'dev' ? devRoutes(hearing) : ADMIN;
+  const base = areaOf(pathname) === 'dev' ? devRoutes(hearing) : ADMIN;
+  // live は demo と別の URL の画面がある（管理者の /cms・素材ドライブ無し）ので、行き先を live の画面へ合わせる（demo は変えない）
+  return DATA_MODE === 'live' ? toLiveRoutes(base) : base;
 }
 
 /**

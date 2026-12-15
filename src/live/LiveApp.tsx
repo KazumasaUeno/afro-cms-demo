@@ -33,6 +33,8 @@ const LiveCmsPage = lazy(() => import('./pages/LiveCmsPage'));
 const LivePublishApprovalsPage = lazy(() => import('./pages/LivePublishApprovalsPage'));
 const LiveInsightsPage = lazy(() => import('./pages/LiveInsightsPage'));
 const LiveAiSeoPage = lazy(() => import('./pages/LiveAiSeoPage'));
+// リリース（読み取り専用。公開の承認は持たない。2026-12-15）
+const LiveReleasePage = lazy(() => import('./pages/LiveReleasePage'));
 const LivePortalReportsPage = lazy(() => import('./pages/LivePortalReportsPage'));
 // 営業プレゼンモード（2026-12-01 ユーザー指示「管理者画面にプレゼンボタンを追加して、内容も一旦一緒で」）。demo と同じ画面・同じ見本データ。全画面（LiveShell の枠を出さない）
 const PresentPage = lazy(() => import('@/features/present/PresentPage'));
@@ -98,6 +100,7 @@ const router = createBrowserRouter([{
       { path: 'cms/news', element: <RoleRoute roles={admin}><HearingGate><LiveCmsPage kind="news" /></HearingGate></RoleRoute> },
       { path: 'insights', element: <RoleRoute roles={admin}><HearingGate><LiveInsightsPage /></HearingGate></RoleRoute> },
       // AI SEO（2026-12-11。見た目だけのモック。運用・改善の段階のボタンから開く）
+      { path: 'release', element: <RoleRoute roles={admin}><HearingGate><LiveReleasePage /></HearingGate></RoleRoute> },
       { path: 'seo', element: <RoleRoute roles={admin}><HearingGate><LiveAiSeoPage /></HearingGate></RoleRoute> },
       { path: 'users', element: <RoleRoute roles={admin}><LiveUsersPage /></RoleRoute> },
       { path: 'present', element: <RoleRoute roles={admin}><PresentPage /></RoleRoute> },
@@ -119,6 +122,7 @@ const router = createBrowserRouter([{
       { path: 'dev/cms', element: <RoleRoute roles={dev}><HearingGate><LiveCmsPage kind="page" /></HearingGate></RoleRoute> },
       { path: 'dev/news', element: <RoleRoute roles={dev}><HearingGate><LiveCmsPage kind="news" /></HearingGate></RoleRoute> },
       { path: 'dev/insights', element: <RoleRoute roles={dev}><HearingGate><LiveInsightsPage /></HearingGate></RoleRoute> },
+      { path: 'dev/release', element: <RoleRoute roles={dev}><HearingGate><LiveReleasePage /></HearingGate></RoleRoute> },
       { path: 'dev/seo', element: <RoleRoute roles={dev}><HearingGate><LiveAiSeoPage /></HearingGate></RoleRoute> },
       { path: 'portal/approvals', element: <RoleRoute roles={client}><PortalApprovalPage /></RoleRoute> },
       { path: 'portal/schedule', element: <RoleRoute roles={client}><LivePortalSchedulePage /></RoleRoute> },

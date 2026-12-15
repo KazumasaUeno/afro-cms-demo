@@ -118,6 +118,10 @@ export function InsightsView(p: InsightsViewProps) {
   ) : null;
   return (
     <>
+      {/* 戻る導線（2026-11-16 ユーザー指示）。まだインサイトが無い案件の案内にも出す（2026-12-15。以前は指標がある案件だけ） */}
+      <Button component={RouterLink} to={p.detailTo} size="small" startIcon={<ArrowLeft size={16} />} sx={{ mb: 2, ml: -1 }}>
+        プロジェクト詳細
+      </Button>
       {/* 見本の数値が無い案件（新しく作った案件など）も、改善の段階の前と同じ案内にする（0.30.0） */}
       {!p.improvement || !metrics ? (
         <Box>
@@ -145,7 +149,7 @@ export function InsightsView(p: InsightsViewProps) {
           {p.live && <Box sx={{ mt: 3 }}>{p.reportSend}</Box>}
         </Box>
       ) : (
-        <InsightsBody key={p.projectId} metrics={metrics} followUpButton={followUpButton} diagnoses={p.diagnoses} nextAtText={p.nextAtText} detailTo={p.detailTo} reportSend={p.reportSend} renderDiagnosisDialog={p.renderDiagnosisDialog} />
+        <InsightsBody key={p.projectId} metrics={metrics} followUpButton={followUpButton} diagnoses={p.diagnoses} nextAtText={p.nextAtText} reportSend={p.reportSend} renderDiagnosisDialog={p.renderDiagnosisDialog} />
       )}
       {p.renderDiagnosisDialog({ open: firstDiagnosis, report: null, onClose: () => setFirstDiagnosis(false) })}
       {p.extra}
@@ -153,8 +157,8 @@ export function InsightsView(p: InsightsViewProps) {
   );
 }
 
-function InsightsBody({ metrics, followUpButton, diagnoses, nextAtText, detailTo, reportSend, renderDiagnosisDialog }: {
-  metrics: ProjectMetrics; followUpButton: ReactNode; diagnoses: DiagnosisReport[]; nextAtText: string; detailTo: string; reportSend: ReactNode; renderDiagnosisDialog: RenderDiagnosisDialog;
+function InsightsBody({ metrics, followUpButton, diagnoses, nextAtText, reportSend, renderDiagnosisDialog }: {
+  metrics: ProjectMetrics; followUpButton: ReactNode; diagnoses: DiagnosisReport[]; nextAtText: string; reportSend: ReactNode; renderDiagnosisDialog: RenderDiagnosisDialog;
 }) {
   const { last, before } = pointsOf(metrics);
   const TRAFFIC_SOURCES = metrics.traffic;
@@ -176,10 +180,6 @@ function InsightsBody({ metrics, followUpButton, diagnoses, nextAtText, detailTo
 
   return (
     <>
-      {/* 戻る導線（2026-11-16 ユーザー指示）。まだインサイトが無い案件の案内には「プロジェクト詳細を開く」がある */}
-      <Button component={RouterLink} to={detailTo} size="small" startIcon={<ArrowLeft size={16} />} sx={{ mb: 2, ml: -1 }}>
-        プロジェクト詳細
-      </Button>
       <PageHeader
         eyebrow="⑧ 改善"
         icon={<BarChart3 size={15} />}
