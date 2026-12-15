@@ -1,0 +1,25 @@
+# PLAN 0.66.0 ライブ提案: device=both で PC＋スマホのデザインを作る（バックエンド）
+
+状態: 実装中（バックエンド）。画面側は別担当（src/features 配下）。
+
+## 目的
+ヒアリング d5 が「両方（both）」のとき、PC 3 案に加えてスマホ 3 案を Stitch で作る。
+
+## 設計（lead 承認済み）
+1. 別ドキュメント `presentVariants/m{i}`（PresentMobileDoc: by, expireAt, index, status queued|generating|ready|failed,
+   attempt, errorCode, execToken, leaseUntil, html, afterHtml, screenshot{mime,bytes,chunks}）。画像は `presentBlobs/m{i}-{n}`。
+   Contract: presentMobilePath / presentMobileBlobPath / presentMobileTaskKey `present:{runId}:m{i}:{attempt}` / payload kind 'mobile' /
+   presentWantsMobile(brief) = device==='both'。
+2. runMobile タスクは runVariant と同じ形（claim・execToken・lease は PRESENT_LEASE_MS.variant）。Stitch 入力の組み立てと
+   予約→精算ループは共通化（PC の挙動は不変）。StitchInput.deviceType（任意）で MOBILE を指定。Claude チェックはしない。
+   claim 時に run が失敗・期限切れなら Stitch を呼ばずに m を failed にする。
+3. run の ready 判定は PC 3 案のみ（finalizePatch は不変）。runBrief: both なら m0..m2 を queued で作り 3 件 enqueue、
+   それ以外は古い m を消す。expireStale は lease 切れの m も失効させ予約を charge。retry('variants') は失敗した m も
+   attempt+1 で再投入。run を generating に戻すのは PC 案を再投入したときだけ（スマホのみの再試行は run=ready のまま動く）。
+4. 費用: runJpy 1000 → 2000（ユーザー承認: both は Stitch が約 2 倍）。monthJpy / stitchMonthUnits は不変。
+   Worker maxInstances 4 → 6。
+5. mock: createMockStitch は MOBILE で縦長 PNG、fail.stitchMobile で失敗させられる。
+
+## 変更しない部分
+- ヒアリング質問・designPick・プロンプト本文・Rules（ownerFields を持つので既存の汎用ルールで足りる）・削除処理（recursiveDelete）。
+- PC 案の生成・Claude チェック・run の完了判定。
