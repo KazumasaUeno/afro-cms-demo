@@ -7,7 +7,7 @@ import { useLiveSession } from '@/live/session';
 import { useForceLightMode } from '@/theme/ThemeMode';
 import { tokens } from '@/theme/tokens';
 import { LANDSCAPE_PHONE } from '@/theme/media';
-import { presentErrorMessage, presentRunKind, sniffImageMime, type PresentAnswers, type PresentErrorCode, type PresentMobileDoc, type PresentRetryTarget, type PresentVariantDoc, type PresentVariantIndex } from '@/shared/ai/presentContract';
+import { presentErrorMessage, presentRunKind, PRESENT_RECENT_PAGE, sniffImageMime, type PresentAnswers, type PresentErrorCode, type PresentMobileDoc, type PresentRetryTarget, type PresentVariantDoc, type PresentVariantIndex } from '@/shared/ai/presentContract';
 import { exportPresentPdf, PRESENT_PDF_ERROR_MESSAGE } from './pdf';
 import type { PresentLivePort, PresentRunView } from './presentPort';
 import {
@@ -62,7 +62,13 @@ export default function LivePresentPage() {
   const [s, dispatch] = useReducer(liveReducer, initialLiveState);
   const [run, setRun] = useState<PresentRunView | null>(null);
   const [variants, setVariants] = useState<PresentVariantDoc[]>([]);
-  const [recent, setRecent] = useState<PresentRunView[]>([]);
+  /** 最近のライブ提案（0.68.0 期限なし。1 ページ PRESENT_RECENT_PAGE 件ずつ読み、「もっと見る」で続ける） */
+  const [recentRaw, setRecentRaw] = useState<PresentRunView[]>([]);
+  const [recentMore, setRecentMore] = useState(false);
+  const [recentMoreBusy, setRecentMoreBusy] = useState(false);
+  const [recentDeletingId, setRecentDeletingId] = useState<string | null>(null);
+  const [recentError, setRecentError] = useState<PresentErrorCode | null>(null);
+  const recent = useMemo(() => recentRuns(recentRaw, Date.now()), [recentRaw]);
   const [beforeHtml, setBeforeHtml] = useState<string | null>(null);
   const [answers, setAnswers] = useState<PresentAnswers>({});
   /** 1208 U4: d2 の主の色とスタイルの補足（run ごとに初期化） */
@@ -101,7 +107,8 @@ export default function LivePresentPage() {
   useEffect(() => {
     if (!port || s.step !== 'intro') return;
     let alive = true;
-    port.listRecent(account.uid).then((r) => { if (alive) setRecent(recentRuns(r, Date.now())); }, () => { if (alive) setRecent([]); });
+    setRecentError(null);
+    port.listRecent(account.uid).then((r) => { if (alive) { setRecentRaw(r); setRecentMore(r.length >= PRESENT_RECENT_PAGE); } }, () => { if (alive) { setRecentRaw([]); setRecentMore(false); } });
     return () => { alive = false; };
   }, [port, s.step, account.uid]);
 
@@ -244,6 +251,32 @@ export default function LivePresentPage() {
     const runId = s.runId;
     void act(() => port.remove({ runId })).then((r) => { if (r) dispatch({ type: 'deleted' }); });
   };
+  /** 最近のライブ提案の続き（最後に読んだ createdAt の次から 1 ページ） */
+  const recentLoadMore = () => {
+    if (!port || recentMoreBusy || recentRaw.length === 0) return;
+    const after = recentRaw[recentRaw.length - 1].createdAt;
+    setRecentMoreBusy(true);
+    port.listRecent(account.uid, after).then(
+      (r) => { setRecentRaw((cur) => [...cur, ...r.filter((x) => !cur.some((c) => c.id === x.id))]); setRecentMore(r.length >= PRESENT_RECENT_PAGE); setRecentMoreBusy(false); },
+      () => { setRecentMore(false); setRecentMoreBusy(false); },
+    );
+  };
+  /** 最近のライブ提案から 1 件削除（確認はダイアログで済み。deletePresentRun を使う＝予約の精算・子の削除は今までどおり。管理者だけ） */
+  const recentRemove = (r: PresentRunView) => {
+    if (!port || recentDeletingId) return;
+    setRecentDeletingId(r.id);
+    setRecentError(null);
+    port.remove({ runId: r.id }).then(
+      () => { setRecentRaw((cur) => cur.filter((x) => x.id !== r.id)); setRecentDeletingId(null); },
+      (e) => {
+        const { code } = presentErrorFrom(e);
+        // もう無い（別の画面で削除済み）なら一覧から外す。それ以外は残して失敗を出す
+        if (code === 'not-found') setRecentRaw((cur) => cur.filter((x) => x.id !== r.id));
+        else setRecentError(code);
+        setRecentDeletingId(null);
+      },
+    );
+  };
   /** AI アバターの紐づけ（作った管理者だけ。失敗は例外のままダイアログが種別の文言にする。busy は共有しない＝ダイアログ内で押下中を持つ） */
   const saveAvatar = useCallback(async (publicId: string | null) => {
     if (!port || !s.runId) return;
@@ -324,7 +357,13 @@ export default function LivePresentPage() {
         {s.step === 'intro' && (
           <>
             {error && <Box sx={{ maxWidth: 1120, mx: 'auto', mb: 2 }}>{error}</Box>}
-            <IntroStep recent={recent} disabled={!port} onStart={() => dispatch({ type: 'begin' })} onOpen={(r) => dispatch({ type: 'reopen', runId: r.id, state: r.state })} />
+            <IntroStep
+              recent={recent} disabled={!port} onStart={() => dispatch({ type: 'begin' })} onOpen={(r) => dispatch({ type: 'reopen', runId: r.id, state: r.state })}
+              actions={port ? {
+                canCall: callable, deletingId: recentDeletingId, hasMore: recentMore, moreBusy: recentMoreBusy, onMore: recentLoadMore, onDelete: recentRemove,
+                error: recentError ? <ErrorBanner code={recentError}><Button onClick={() => setRecentError(null)}>閉じる</Button></ErrorBanner> : null,
+              } : undefined}
+            />
           </>
         )}
         {s.step === 'url' && (

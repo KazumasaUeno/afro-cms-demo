@@ -179,7 +179,9 @@ export function handleStartPresentRun(req: { auth?: AuthLike | null; data: unkno
       snap = r.snapshot;
     }
     const t = now();
-    const expireAt = Timestamp.fromMillis(t + cfg.ttlHours * 3_600_000);
+    // 期限なし（ttlHours='none'）は expireAt を書かない（TTL policy は expireAt の無い文書を消さない。管理者の削除だけで消える）
+    const expireAt = cfg.ttlHours === 'none' ? undefined : Timestamp.fromMillis(t + cfg.ttlHours * 3_600_000);
+    const ttl = expireAt ? { expireAt } : {};
     const created = await db.runTransaction(async (tx) => {
       const runSnap = await tx.get(ref);
       if (runSnap.exists) return false;
@@ -189,13 +191,13 @@ export function handleStartPresentRun(req: { auth?: AuthLike | null; data: unkno
       // （古い run 文書・開いたままの古い画面が読む。insightsStatus 'ok' ＝ 画面は待たず、retry も出さない）
       // 0.63.0 新設: outline・Before は無し。kind・newSite を足す。リニューアルの文書の形は変えない
       const run = fresh ? {
-        by: uid, requestId: input.requestId, createdAt: t, expireAt, state: 'hearing', stage: 'analyze', gen: 0, errorCode: null,
+        by: uid, requestId: input.requestId, createdAt: t, ...ttl, state: 'hearing', stage: 'analyze', gen: 0, errorCode: null,
         targetHost: null, outline: null, insights: [], insightsStatus: 'ok',
         answers: null, brief: null, spentJpy: 0, reservedJpy: 0, execToken: null, leaseUntil: null,
         analyzeGen: 0, analyzeToken: null, analyzeLeaseUntil: null,
         beforeImages: null, siteStyle: fresh.siteStyle, kind: 'new', newSite: fresh.newSite,
       } : {
-        by: uid, requestId: input.requestId, createdAt: t, expireAt, state: 'hearing', stage: 'analyze', gen: 0, errorCode: null,
+        by: uid, requestId: input.requestId, createdAt: t, ...ttl, state: 'hearing', stage: 'analyze', gen: 0, errorCode: null,
         targetHost: snap?.finalHost ?? null, outline: snap?.outline ?? null, insights: [], insightsStatus: 'ok',
         answers: null, brief: null, spentJpy: 0, reservedJpy: 0, execToken: null, leaseUntil: null,
         analyzeGen: 0, analyzeToken: null, analyzeLeaseUntil: null,
@@ -207,7 +209,7 @@ export function handleStartPresentRun(req: { auth?: AuthLike | null; data: unkno
       tx.create(ref, run);
       if (snap?.beforeHtml) {
         chunkUtf8(snap.beforeHtml).forEach((html, n) =>
-          tx.set(ref.collection(PRESENT_COLLECTIONS.parts).doc(n === 0 ? PRESENT_BEFORE_PART_ID : `${PRESENT_BEFORE_PART_ID}-${n}`), { by: uid, expireAt, html }));
+          tx.set(ref.collection(PRESENT_COLLECTIONS.parts).doc(n === 0 ? PRESENT_BEFORE_PART_ID : `${PRESENT_BEFORE_PART_ID}-${n}`), { by: uid, ...ttl, html }));
       }
       const day = new Date(t0 + 9 * 3_600_000).toISOString().slice(8, 10);
       tx.set(usageRef, { runs: FieldValue.increment(1), byDay: { [day]: FieldValue.increment(1) } }, { merge: true });

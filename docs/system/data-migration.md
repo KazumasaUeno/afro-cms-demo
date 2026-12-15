@@ -62,7 +62,7 @@ superseded_by: null
 | データ | 消え方 | 保持 | 根拠 |
 |---|---|---|---|
 | `aiDrafts/{sitemap,design}` の `generated`・`generatedAt` | 毎日の削除ジョブで項目だけ消す（文書は残す） | 環境変数の日数（コードに既定なし） | [FACT:code functions/src/ai/purge.ts:3] [FACT:code functions/src/ai/purge.ts:4] |
-| 営業プレゼン（`presentRuns` と下位の 4 種） | Firestore の TTL（`expireAt`） | `PRESENT_RUN_TTL_HOURS`（1〜72） | [FACT:code functions/src/ai/shared/presentContract.ts:105] [FACT:code functions/src/present/flags.ts:7] |
+| 営業プレゼン（`presentRuns` と下位の 4 種） | Firestore の TTL（`expireAt`） | `PRESENT_RUN_TTL_HOURS`（1〜72、または `none`＝期限なし。本番は none） | [FACT:code functions/src/ai/shared/presentContract.ts:105] [FACT:code functions/src/present/flags.ts:7] |
 | `presentUsage`（月の集計） | 消さない | — | RUNBOOK §11.3 |
 | `aiDrafts/requirements` | 削除の対象外 | 無期限 | [FACT:code functions/src/ai/purge.ts:3] |
 | `aiDrafts/diagnosis` の `generated`・`generatedAt` | sitemap・design と同じ削除ジョブ | `AI_DIAGNOSIS_RETENTION_DAYS`（コードに既定なし） | [FACT:code functions/src/ai/purge.ts:16] [FACT:code functions/src/ai/purge.ts:24] |

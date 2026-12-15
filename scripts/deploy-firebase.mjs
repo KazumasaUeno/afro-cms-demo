@@ -663,10 +663,11 @@ export function parsePresentModeStrict(raw) {
   throw new Error(`PRESENT_AI_MODE=${raw} は不正です（off / mock / on）`);
 }
 
-/** flags.ts parsePresentTtlHours と同じ（10 進の整数・1〜72）。不正なら null */
+/** flags.ts parsePresentTtlHours と同じ（10 進の整数 1〜72、または 'none'＝期限なし）。不正なら null */
 export function parsePresentTtlHours(raw) {
   if (raw === undefined || raw === null) return null;
   const s = String(raw).trim();
+  if (s.toLowerCase() === 'none') return 'none';
   if (!/^[0-9]+$/.test(s)) return null;
   const n = Number(s);
   return Number.isSafeInteger(n) && n >= 1 && n <= 72 ? n : null;
@@ -702,7 +703,7 @@ export function checkPresentGuard(project, { functionsDir = join(root, 'function
   const mode = parsePresentModeStrict(env('PRESENT_AI_MODE'));
   if (mode === 'off') return mode;
   if (parsePresentTtlHours(env('PRESENT_RUN_TTL_HOURS')) === null) {
-    throw new Error(`PRESENT_AI_MODE=${mode} ですが PRESENT_RUN_TTL_HOURS が 1〜72 の整数ではありません（functions/.env.${project} に書く。推奨 48）`);
+    throw new Error(`PRESENT_AI_MODE=${mode} ですが PRESENT_RUN_TTL_HOURS が 1〜72 の整数または none（期限なし）ではありません（functions/.env.${project} に書く）`);
   }
   if (mode === 'mock') return mode;
   const badCost = ['PRESENT_JPY_PER_USD', 'PRESENT_STITCH_JPY_PER_SCREEN'].filter((k) => parsePresentPositive(env(k)) === null);

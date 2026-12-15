@@ -44,7 +44,7 @@ superseded_by: null
 | P8 | タスク・スケジュール・サイトマップ・デザイン（担当者の uid・名前の欄を含む） | `projects/{pid}/tasks`・`schedule`・`sitemap*`・`design*` | INTERNAL〜CONFIDENTIAL | 制作の管理 | 制作期間 | アプリからは消せない [FACT:code firestore.rules:515] [FACT:code firestore.rules:526] |
 | P9 | AI の下書き（入力の要約・生出力） | `projects/{pid}/aiDrafts/{requirements|sitemap|design}` | CONFIDENTIAL | 下書きの表示・編集 | 下書きの作成〜編集 | サイトマップ・デザインの生出力だけ期限で削除（現在 30 日） [FACT:code functions/src/ai/purge.ts:16] [FACT:code functions/.env.afro-cms-4a6ff:13] [FACT:code functions/.env.afro-cms-4a6ff:14]。**要件定義書の生出力は期限削除の対象外** [FACT:code functions/src/ai/purge.ts:3] [OPEN Q-203] |
 | P10 | AI の利用回数（利用者の uid ごとの日の回数） | `aiUsage/{yyyymm}`（`byUid`） [FACT:code functions/src/ai/quota.ts:4] | INTERNAL（uid は個人に紐づく） | 回数の上限 | 生成のたび | 削除の仕組みなし [INFERENCE: purge の対象に無い] |
-| P11 | 営業提案（見込み客のサイトの写し・ヒアリング回答・新設サイトの追加情報・生成した案） | `presentRuns/{runId}` と子コレクション 4 つ | CONFIDENTIAL（見込み客の情報。サイトに人名が載ることがある） | 営業提案 | 提案の当日 | 作成から 48 時間で期限（`expireAt`） [FACT:code functions/src/present/request.ts:182] [FACT:code functions/.env.afro-cms-4a6ff:17]。Firestore の TTL で消える（TTL policy 5 件は運用で設定。`docs/operations/RUNBOOK_FIREBASE.md` §11）。作った管理者は手で消せる [FACT:code functions/src/present/delete.ts:26] |
+| P11 | 営業提案（見込み客のサイトの写し・ヒアリング回答・新設サイトの追加情報・生成した案） | `presentRuns/{runId}` と子コレクション 4 つ | CONFIDENTIAL（見込み客の情報。サイトに人名が載ることがある） | 営業提案 | 提案の当日 | **期限なし**（2026-12-15 ユーザー判断。`PRESENT_RUN_TTL_HOURS=none`＝`expireAt` を書かない） [FACT:code functions/src/present/request.ts expireAt] [FACT:code functions/.env.afro-cms-4a6ff]。管理者が消すまで残る（それ以前の run は 48 時間の期限が付いていた。TTL policy 5 件は時間を入れた設定に戻したときのために残す。`docs/operations/RUNBOOK_FIREBASE.md` §11）。保存期間の適否は **LEGAL REVIEW REQUIRED**（`docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md` §1）。作った管理者は手で消せる [FACT:code functions/src/present/delete.ts:26] |
 | P12 | 関数のログ（uid・種別・件数・時刻） | Cloud Logging | INTERNAL | 障害の調査 | 障害時 | Cloud Logging の保持期間に従う [INFERENCE] |
 | P13 | ブラウザに残るログイン状態 | sessionStorage [FACT:code src/live/firebase.ts:32] | 本人の端末 | ログインの維持 | 利用中 | タブを閉じると消える |
 
@@ -65,7 +65,7 @@ superseded_by: null
 | P7 相談 | 同上 [FACT:code firestore.rules:630] | — | 同上 | 未決 | 未実装 | なし | Console の手作業だけ |
 | P9 AI の下書き | admin・担当の開発者だけ（お客様は不可） [FACT:code firestore.rules:498] | 費用・回数 | 同上 | サイトマップ・デザインは 30 日。要件定義書は無期限 | 未実装 | なし | 期限削除（一部） |
 | P14 CMS の画像 | admin・担当の開発者・その案件のお客様。`getDownloadURL` を使わない（恒久 URL を作らない）[FACT:code storage.rules:16] | — | Google の保存時暗号化 [INFERENCE] | 未決 | 未実装 | なし | `deleteCmsAsset` |
-| P11 営業提案 | 作った管理者本人だけ [FACT:code firestore.rules:1088] | `present.delete` に uid と runId [FACT:code functions/src/present/delete.ts:27] | 同上 | 48 時間 | なし | PDF（画面） | TTL・手動削除 |
+| P11 営業提案 | 作った管理者本人だけ [FACT:code firestore.rules:1088] | `present.delete` に uid と runId [FACT:code functions/src/present/delete.ts:27] | 同上 | 期限なし（管理者が削除するまで。2026-12-15〜） | なし | PDF（画面） | 手動削除（一覧の「削除」・PDF 後の確認）。時間を入れた設定では TTL |
 
 ## 3. 外部送信
 

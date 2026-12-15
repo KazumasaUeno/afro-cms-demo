@@ -4,7 +4,8 @@
  *   off  = callable は feature-disabled、worker は何もしない（0.57.0 の静的スライドだけ）
  *   mock = 架空の固定データで全工程を通す（外部 AI へ送らない・費用 0・Stitch のキー不要）
  *   on   = Claude + Stitch。費用の params（cost.ts）と TTL が正しくなければ始めない
- * - PRESENT_RUN_TTL_HOURS: 1〜72 の整数（推奨 48）。コードに既定値を置かない（無い・不正なら始めない）
+ * - PRESENT_RUN_TTL_HOURS: 1〜72 の整数（推奨 48）または 'none'（期限なし＝0.68.0 ユーザー判断 2026-12-15。管理者が削除するまで残す。expireAt を書かない）。
+ *   コードに既定値を置かない（無い・不正なら始めない）
  * - 値の置き場は functions/.env.<projectId>（秘密ではない値だけ）。実行時の値は関数の中でだけ読む
  * - worker の Secret の結び付け（presentWorkerSecretNames）だけは読み込み時の process.env を見る（firebase-tools は
  *   functions/.env* を discovery に渡す: firebase-tools lib/deploy/functions/prepare.js の discoverBuild({...userEnvs})）。
@@ -13,6 +14,9 @@
 import { defineString } from 'firebase-functions/params';
 import { PRESENT_TTL_HOURS } from '../ai/shared/presentContract';
 import { readPresentCostParams, type PresentCostParams } from './cost';
+
+/** 期限なしの値（PRESENT_RUN_TTL_HOURS=none） */
+export const PRESENT_TTL_NONE = 'none';
 
 export type PresentMode = 'off' | 'mock' | 'on';
 
@@ -46,10 +50,11 @@ export function readPresentDesignProvider(): PresentDesignProvider {
   return parsePresentDesignProvider(providerParam.value());
 }
 
-/** TTL（時間）。10 進の整数だけ・1〜72。それ以外は null */
-export function parsePresentTtlHours(raw: unknown): number | null {
+/** TTL（時間）。10 進の整数 1〜72、または 'none'（期限なし）。それ以外は null（不正） */
+export function parsePresentTtlHours(raw: unknown): number | 'none' | null {
   if (typeof raw !== 'string' && typeof raw !== 'number') return null;
   const s = String(raw).trim();
+  if (typeof raw === 'string' && s.toLowerCase() === PRESENT_TTL_NONE) return 'none';
   if (!/^[0-9]+$/.test(s)) return null;
   const n = Number(s);
   return Number.isSafeInteger(n) && n >= PRESENT_TTL_HOURS.min && n <= PRESENT_TTL_HOURS.max ? n : null;
@@ -61,8 +66,8 @@ export function readPresentMode(): PresentMode {
 }
 
 export type PresentConfig =
-  | { ok: true; mode: 'mock'; ttlHours: number; cost: null }
-  | { ok: true; mode: 'on'; ttlHours: number; cost: PresentCostParams }
+  | { ok: true; mode: 'mock'; ttlHours: number | 'none'; cost: null }
+  | { ok: true; mode: 'on'; ttlHours: number | 'none'; cost: PresentCostParams }
   | { ok: false; mode: PresentMode; invalid: string[] };
 
 /** mode と、その mode に要る設定の検査（純関数）。off は常に ok:false（invalid は空） */

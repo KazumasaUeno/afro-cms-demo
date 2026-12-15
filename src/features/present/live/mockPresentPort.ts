@@ -414,9 +414,9 @@ export function createMockPresentPort(opt: MockOptions = {}): PresentLivePort {
     async loadScreenshot(runId, index) {
       return runs.has(runId) ? mockShot(index) : null;
     },
-    async listRecent() {
+    async listRecent(_uid, after) {
       // 見本は 1 人だけ（呼び出し側の uid は見ない）
-      return [...runs.values()].sort((a, b) => b.createdAt - a.createdAt).slice(0, 5);
+      return [...runs.values()].sort((a, b) => b.createdAt - a.createdAt).filter((r) => after == null || r.createdAt < after).slice(0, 20);
     },
   };
 }

@@ -59,6 +59,9 @@ export interface PresentLivePort {
   loadBefore(runId: string): Promise<string | null>;
   /** スクリーンショットのバイト（塊をつないだもの。無ければ null。画面が先頭のバイトを確かめてから表示する） */
   loadScreenshot(runId: string, index: PresentVariantIndex, chunks: number, device?: 'desktop' | 'mobile'): Promise<Uint8Array | null>;
-  /** 自分の run（新しい順 PRESENT_RECENT_LIMIT 件。期限切れの除外は画面の recentRuns） */
-  listRecent(uid: string): Promise<PresentRunView[]>;
+  /**
+   * 自分の run（新しい順 1 ページ PRESENT_RECENT_PAGE 件）。after = 前のページの最後の createdAt（無ければ先頭から）。
+   * 期限なしで全部残す（0.68.0）ので件数で切らず、続きは「もっと見る」で読む。削除中の除外・並べ替えは画面の recentRuns
+   */
+  listRecent(uid: string, after?: number | null): Promise<PresentRunView[]>;
 }

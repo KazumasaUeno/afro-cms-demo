@@ -65,8 +65,8 @@ superseded_by: null
 | FR-004-11e | ビフォーアフターの主ボタンは「スライドに戻る」。ビフォーアフター・おわりにから戻るとスライド「④ 制作 — サイト構成」（/present?slide=sitemap）を開く。それより前の段で戻るとスライドの先頭 | [FACT:code src/features/present/live/LiveSteps.tsx:702] [FACT:code src/features/present/slideLink.ts:31] |
 | FR-004-12 | PDF は 3 案の After だけ（作れなかった案は飛ばす）。ブラウザの中で作る（サーバーへ送らない） | [FACT:code src/features/present/live/pdf/presentPdfDoc.ts:3] |
 | FR-004-13 | 「提案データを削除して終了」（PDF 前は「保存せず削除」）で run と子を全部消す | [FACT:code src/features/present/live/LiveSteps.tsx:699] [FACT:code functions/src/present/delete.ts:26] |
-| FR-004-14 | 「最近のライブ提案」: 自分の run を新しい順に 5 件まで開き直せる | [FACT:code src/features/present/live/presentApi.ts:115] |
-| FR-004-15 | 保存期間（PRESENT_RUN_TTL_HOURS、1〜72 時間。本番は 48）を過ぎた run は TTL と開始時の掃除で消える | [FACT:code functions/src/present/flags.ts:33] [FACT:code functions/.env.afro-cms-4a6ff:17] |
+| FR-004-14 | 「最近のライブ提案」: 自分の run を新しい順に**すべて**開き直せる（1 ページ 20 件・「もっと見る」で続き）。各行に「開く」と「削除」（確認あり）（0.68.0） | [FACT:code src/features/present/live/presentApi.ts listRecent] [FACT:code src/features/present/live/LiveSteps.tsx IntroStep] |
+| FR-004-15 | 保存期間（PRESENT_RUN_TTL_HOURS。1〜72 時間、または `none`＝期限なし。本番は 2026-12-15 から `none`＝管理者が削除するまで残す）。時間を入れたときは過ぎた run が TTL と開始時の掃除で消える | [FACT:code functions/src/present/flags.ts parsePresentTtlHours] [FACT:code functions/.env.afro-cms-4a6ff] |
 | FR-004-16 | /present は ?slide=<キー> で開くスライドを選べる（番号でなくキーで指す）。読んだら ?slide= を URL から消す（再読込では先頭）。知らないキーは先頭 | [FACT:code src/features/present/slideLink.ts:5] [FACT:code src/features/present/slideLink.ts:19] [FACT:code src/features/present/PresentPage.tsx:578] |
 | FR-004-17 | ヒアリングを送ると（run が作成前のときだけ）、作成待ちの間に紹介動画（同じオリジンの mp4。約 3 分）をモーダルで流す。2 回流したら止める。動きを減らす設定では自動再生しない。いつでも閉じられ、作成は続く。案ができたら「N案ができました（結果を見る）」を出す。エラー・止まった段・案の失敗が出たら閉じ、閉じた後は開き直さない（2026-12-09 U8） | [FACT:code src/features/present/live/presentLiveModel.ts:841] [FACT:code src/features/present/live/presentLiveModel.ts:808] [FACT:code src/features/present/live/presentLiveModel.ts:819] [FACT:code src/features/present/live/presentLiveModel.ts:846] [FACT:code src/features/present/live/LivePresentPage.tsx:212] |
 
@@ -145,7 +145,7 @@ lease・タイムアウトの値は [FACT:code functions/src/ai/shared/presentCo
 |---|---|---|---|---|
 | Q-300 | IMPORTANT | 生成中の費用表示（今回・今月の円）を画面に出すか | A 出す（計画 AC11 どおり）／B 出さない（今の動き）。推奨 A（上限で止まったとき理由が分かる） | watchMonthUsage の利用 0 件 |
 | Q-301 | NON-BLOCKING | 契約の url-* 文言に残る「URLなしで進める」を消すか | A 契約の文言を直す（推奨）／B そのまま | 画面は別文言で回避している |
-| Q-302 | IMPORTANT | 見込み客サイトの画像を取得して Before に埋め込み保存する（最大 48 時間）ことの説明・同意の要否 | A プライバシー記録に追記して説明文を出す（推奨）／B 今のまま | 計画 §3 は「画像は送らない」だが取得・保存はしている（site.ts） |
+| Q-302 | IMPORTANT | 見込み客サイトの画像を取得して Before に埋め込み保存する（2026-12-15 から期限なし。管理者が削除するまで）ことの説明・同意の要否 | A プライバシー記録に追記して説明文を出す（推奨）／B 今のまま | 計画 §3 は「画像は送らない」だが取得・保存はしている（site.ts） |
 | Q-600 | NON-BLOCKING | 改善ポイントの固定文とサーバーの配色・役割の設定の食い違いを、テストで自動検知するか | A 両方の版をテストで照合（推奨）／B 今のまま注記で運用 | presentLiveModel.ts:507 の注記 |
 | Q-303 | NON-BLOCKING | 上限値（¥1,000／¥10,000／300 回／20 回）を正式値として承認するか | 承認／変更 | presentContract.ts の注記「変更はユーザー確認」 |
 

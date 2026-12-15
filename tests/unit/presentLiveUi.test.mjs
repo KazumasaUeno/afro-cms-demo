@@ -209,7 +209,8 @@ test('最近のライブ提案（AC9）', () => {
     { id: 'a', createdAt: 1, expireAt: 50, state: 'ready' }, { id: 'b', createdAt: 5, expireAt: 200, state: 'ready' },
     { id: 'c', createdAt: 9, expireAt: 200, state: 'deleting' }, ...[10, 11, 12, 13, 14].map((t) => ({ id: `r${t}`, createdAt: t, expireAt: 200, state: 'hearing' })),
   ];
-  assert.deepEqual(recentRuns(runs, 100).map((r) => r.id), ['r14', 'r13', 'r12', 'r11', 'r10']);
+  // 0.68.0: 期限なしで全部残す＝件数で切らない（読み込みの 1 ページは presentApi の PRESENT_RECENT_PAGE）
+  assert.deepEqual(recentRuns(runs, 100).map((r) => r.id), ['r14', 'r13', 'r12', 'r11', 'r10', 'b']);
   assert.deepEqual(recentRuns(runs.slice(0, 3), 100).map((r) => r.id), ['b'], '期限切れと削除中は出さない');
 });
 
@@ -326,7 +327,9 @@ test('通信口は 1 か所（presentApi.ts）: callable 名と Firestore の読
   const api = read('src/features/present/live/presentApi.ts');
   for (const n of ['startPresentRun', 'submitPresentHearing', 'retryPresentStage', 'deletePresentRun']) assert.match(api, new RegExp(`'${n}'`));
   assert.doesNotMatch(api, /\b(setDoc|updateDoc|addDoc|deleteDoc|writeBatch|runTransaction)\b/);
-  assert.match(api, /where\('by', '==', uid\), orderBy\('createdAt', 'desc'\), limit\(PRESENT_RECENT_LIMIT\)/);
+  // 0.68.0: 1 ページ PRESENT_RECENT_PAGE 件（全件取得しない）＋ startAfter で続き
+  assert.match(api, /where\('by', '==', uid\), orderBy\('createdAt', 'desc'\)/);
+  assert.match(api, /limit\(PRESENT_RECENT_PAGE\)/);
   const page = read('src/features/present/live/LivePresentPage.tsx');
   assert.doesNotMatch(page, /firebase\//, '画面は Firebase を直接 import しない');
   assert.match(page, /import\.meta\.env\.DEV && env\.VITE_PRESENT_UI_MOCK === '1'/, '見本は dev だけ');

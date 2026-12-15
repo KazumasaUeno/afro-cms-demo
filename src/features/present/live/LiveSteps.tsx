@@ -52,7 +52,21 @@ export function OfflineBanner() {
 const fmtTime = (ms: number): string => new Date(ms).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 /* はじめに（AC1・AC9） */
-export function IntroStep({ recent, disabled, onStart, onOpen }: { recent: PresentRunView[]; disabled: boolean; onStart: () => void; onOpen: (r: PresentRunView) => void }) {
+/** 最近のライブ提案の削除と続きの読み込み（0.68.0。無ければ「開く」だけ） */
+export interface IntroRecentActions {
+  canCall: boolean;
+  /** 削除中の run（その行のボタンを止める） */
+  deletingId: string | null;
+  /** 削除の失敗（ErrorBanner。無ければ null） */
+  error: ReactNode;
+  onDelete: (r: PresentRunView) => void;
+  hasMore: boolean;
+  moreBusy: boolean;
+  onMore: () => void;
+}
+
+export function IntroStep({ recent, disabled, onStart, onOpen, actions }: { recent: PresentRunView[]; disabled: boolean; onStart: () => void; onOpen: (r: PresentRunView) => void; actions?: IntroRecentActions }) {
+  const [target, setTarget] = useState<PresentRunView | null>(null);
   return (
     <SlideFrame eyebrow="ライブ提案" title={LIVE_TEXT.introTitle} lead={LIVE_TEXT.introLead}>
       <Button variant="contained" size="large" startIcon={<Sparkles size={18} />} onClick={onStart} disabled={disabled}>{LIVE_TEXT.start}</Button>
@@ -65,10 +79,32 @@ export function IntroStep({ recent, disabled, onStart, onOpen }: { recent: Prese
                 <Typography variant="body2" sx={{ fontWeight: 600, flex: 1, minWidth: 0 }} noWrap>{runLabel(r) ?? 'URLなし'}・{fmtTime(r.createdAt)}</Typography>
                 <StatusPill tone={r.state === 'ready' ? 'success' : r.state === 'failed' ? 'danger' : 'neutral'}>{RUN_STATE_LABEL[r.state]}</StatusPill>
                 <Button size="small" variant="outlined" onClick={() => onOpen(r)}>開く</Button>
+                {actions && (
+                  <Button size="small" variant="outlined" color="error" onClick={() => setTarget(r)} disabled={!actions.canCall || actions.deletingId !== null} aria-label={`${runLabel(r) ?? 'URLなし'}・${fmtTime(r.createdAt)} を${LIVE_TEXT.recentDelete}`}>
+                    {actions.deletingId === r.id ? <CircularProgress size={16} color="inherit" /> : LIVE_TEXT.recentDelete}
+                  </Button>
+                )}
               </Stack>
             ))}
           </Stack>
+          {actions?.error && <Box sx={{ mt: 1.5 }}>{actions.error}</Box>}
+          {actions?.hasMore && (
+            <Button sx={{ mt: 1.5 }} variant="text" onClick={actions.onMore} disabled={actions.moreBusy || !actions.canCall} startIcon={actions.moreBusy ? <CircularProgress size={16} color="inherit" /> : undefined}>{LIVE_TEXT.recentMore}</Button>
+          )}
         </Surface>
+      )}
+      {actions && (
+        <Dialog open={target !== null} onClose={() => setTarget(null)} aria-labelledby="live-recent-delete-title">
+          <DialogTitle id="live-recent-delete-title">{LIVE_TEXT.recentDeleteTitle}</DialogTitle>
+          <DialogContent>
+            <Typography variant="body2" sx={{ fontWeight: 600, mb: 1 }}>{target ? `${runLabel(target) ?? 'URLなし'}・${fmtTime(target.createdAt)}` : ''}</Typography>
+            <Typography variant="body2">{LIVE_TEXT.recentDeleteNote}</Typography>
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={() => setTarget(null)} autoFocus>やめる</Button>
+            <Button variant="contained" color="error" onClick={() => { const r = target; setTarget(null); if (r) actions.onDelete(r); }}>{LIVE_TEXT.recentDelete}</Button>
+          </DialogActions>
+        </Dialog>
       )}
     </SlideFrame>
   );
@@ -731,7 +767,7 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
   const [leftTab, setLeftTab] = useState<'before' | 'comment'>('before');
   // 描画時に再検査した紐づけ（V-04）。見えている 1 枠にだけ渡す（P-8: 全画面を開いている間は全画面、閉じていればインライン）
   const avatarId = avatarIdOf(run);
-  // PDF ができたら削除の確認を開く（AC7。既定は削除。PDF の段にあった動きをそのまま移した）
+  // PDF ができたら削除の確認を開く（AC7。0.68.0: 既定は「残しておく」。削除は押したときだけ）
   const pdfDone = pdf?.done ?? false;
   useEffect(() => { if (pdfDone) setConfirmOpen(true); }, [pdfDone]);
   const h = { xs: 360, md: 520 };
@@ -937,15 +973,22 @@ function ImprovementList({ kind, points }: { kind: 'renewal' | 'new'; points: { 
   );
 }
 
+/** 0.68.0: PDF の後は「残しておく」が既定（主ボタン・初期フォーカス）。削除は押したときだけ。PDF 前の削除はこれまでどおり（やめる＝何も起きない） */
+export function DeleteDialogActions({ pdfDone, busy, onClose, onDelete }: { pdfDone: boolean; busy: boolean; onClose: () => void; onDelete: () => void }) {
+  return (
+    <DialogActions>
+      <Button variant={pdfDone ? 'contained' : 'text'} onClick={onClose} autoFocus={pdfDone}>{pdfDone ? LIVE_TEXT.keep : 'やめる'}</Button>
+      <Button variant={pdfDone ? 'outlined' : 'contained'} color="error" onClick={onDelete} disabled={busy} autoFocus={!pdfDone}>削除して終了</Button>
+    </DialogActions>
+  );
+}
+
 function DeleteDialog({ open, pdfDone, busy, onClose, onDelete }: { open: boolean; pdfDone: boolean; busy: boolean; onClose: () => void; onDelete: () => void }) {
   return (
     <Dialog open={open} onClose={onClose} aria-labelledby="live-delete-title">
       <DialogTitle id="live-delete-title">{pdfDone ? LIVE_TEXT.deleteConfirm : 'PDFを保存せずに削除しますか'}</DialogTitle>
       <DialogContent><Typography variant="body2">{pdfDone ? LIVE_TEXT.deleteNote : '削除すると、この提案（読み込んだページ・回答・デザイン案）は戻せません。'}</Typography></DialogContent>
-      <DialogActions>
-        <Button onClick={onClose}>{pdfDone ? '残しておく' : 'やめる'}</Button>
-        <Button variant="contained" color="error" onClick={onDelete} disabled={busy} autoFocus>削除して終了</Button>
-      </DialogActions>
+      <DeleteDialogActions pdfDone={pdfDone} busy={busy} onClose={onClose} onDelete={onDelete} />
     </Dialog>
   );
 }

@@ -64,7 +64,7 @@ export function handleSetPresentPhoto(req: { auth?: AuthLike | null; data: unkno
         kept.push(p);
       }
       const next = (meta ? [...kept, meta] : kept).sort((a, b) => a.slot - b.slot);
-      if (meta && bytes) tx.set(partRef, { by: uid, expireAt: run.expireAt, mime: meta.mime, data: bytes });
+      if (meta && bytes) tx.set(partRef, { by: uid, ...(run.expireAt === undefined || run.expireAt === null ? {} : { expireAt: run.expireAt }), mime: meta.mime, data: bytes });
       // 目録に無い slot の画像は消す（捨てた件・今回の削除。無い文書の delete は何もしない）
       const live = new Set(next.map((p) => p.slot));
       for (let n = 0; n < PRESENT_FREE_DESIGN_LIMITS.photosMax; n++) if (!live.has(n)) tx.delete(parts.doc(presentPhotoPartId(n)));

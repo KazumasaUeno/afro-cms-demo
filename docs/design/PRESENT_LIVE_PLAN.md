@@ -55,7 +55,7 @@ Normal flow
 - AC5 Before/After: choose 1 of 3 → side-by-side (demo BeforeAfter look).
 - AC6 "PDFをダウンロード" → one PDF (A4 landscape): 表紙 / ヒアリング要約 / 今のページの気づき / 3案 / Before-After / AIチェック / 次の一歩（4か月ごとの自動改善提案）. Japanese rasterized via html2canvas.
 - AC7 After PDF success, "提案データを削除して終了しますか" (default delete) → server delete (§4). Closing slide = "4か月ごとに自動で改善提案、育てるサイト".
-- AC8 Retention: undeleted runs removed ≤ TTL (`PRESENT_RUN_TTL_HOURS` 1–72, recommended 48) by Firestore TTL policy (required precondition for mode on, §4) + sweep at `startPresentRun`. Logs: ids, stage, fixed codes, HTTP status, durations, JPY only.
+- AC8 Retention (amended 2026-12-15, user decision: no expiry — `PRESENT_RUN_TTL_HOURS=none` writes no `expireAt`; runs are kept until the admin deletes them; the list shows all runs, paged 20): when a number is set, undeleted runs removed ≤ TTL (`PRESENT_RUN_TTL_HOURS` 1–72, recommended 48) by Firestore TTL policy (required precondition for mode on, §4) + sweep at `startPresentRun`. Logs: ids, stage, fixed codes, HTTP status, durations, JPY only.
 - AC9 "最近のライブ提案" (own runs, newest 5, not expired) lets admin reopen a pre-generated run on any device.
 
 Cost

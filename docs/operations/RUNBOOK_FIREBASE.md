@@ -257,7 +257,7 @@ Rules は番号（`seq` = 文書 ID `000001`〜`005000`）の重複を「上書�
 | 値 | 動き | 要るもの |
 |---|---|---|
 | `off`（未設定・空も off。実行時は不明な値も off） | callable は feature-disabled、worker は何もしない（0.57.0 の静的スライドだけ） | なし |
-| `mock` | 架空の固定データで全工程を通す。外部 AI へ送らない・費用 0・Secret 不要 | `PRESENT_RUN_TTL_HOURS`（1〜72 の整数。推奨 48） |
+| `mock` | 架空の固定データで全工程を通す。外部 AI へ送らない・費用 0・Secret 不要 | `PRESENT_RUN_TTL_HOURS`（1〜72 の整数。または `none`＝期限なし。本番は 2026-12-15 から none） |
 | `on` | Claude + Stitch | 上に加えて `PRESENT_JPY_PER_USD`・`PRESENT_STITCH_JPY_PER_SCREEN`（正の数。変更はユーザー確認）・Secret `STITCH_API_KEY`（有効な版・accessor は `afro-cms-ai-worker@` だけ）・TTL policy 5 件 ACTIVE・法務の記録の行 `AI-SCOPE: present` |
 
 - 置き場は **`functions/.env.afro-cms-4a6ff`**（秘密ではない値だけ）。**シェルの環境変数では効かない**: firebase-tools がデプロイの解析（discovery）に渡すのは `functions/.env`・`.env.<projectId>` と FIREBASE_CONFIG 等だけ（firebase-tools 15.35 `lib/deploy/functions/prepare.js:542-551`・`runtimes/node/index.js:116-123`）。worker の Secret の結び付けはこの値が `on` のときだけ（`functions/src/present/flags.ts` presentWorkerSecretNames）
@@ -276,7 +276,7 @@ Rules は番号（`seq` = 文書 ID `000001`〜`005000`）の重複を「上書�
 
 1. **mode を off**: `.env.afro-cms-4a6ff` を `PRESENT_AI_MODE=off`（または `mock`）にして `--only functions`。新しい開始は止まり、キューに残ったタスクは worker が何もせずに終わる（Secret の結び付けも外れる）。途中の run は lease 切れの後、次の開始時の sweep で failed になり、open の予約は最悪値で計上される（安全側）
 2. Stitch / Anthropic のキーを失効（呼び出しはすべて失敗。費用は止まる）
-3. データは TTL（既定 48 時間）で消える。急ぎは画面の削除（`deletePresentRun`。本人の run だけ）。`presentUsage` は月の数値だけで残す
+3. データは `PRESENT_RUN_TTL_HOURS` が時間のときだけ TTL で消える（2026-12-15 から本番は `none`＝期限なし。管理者が「最近のライブ提案」の「削除」か PDF 後の確認で消す＝`deletePresentRun`。本人の run だけ）。`none` にする前の run（expireAt あり）を期限なしにするのは一度きりの `node scripts/present-clear-expiry.mjs --project <ID>`（既定は読むだけ。`--apply` で書く。先に functions を none で deploy する）。`presentUsage` は月の数値だけで残す
 - 既知の制限: TTL が sweep より先に open の予約を消すと、月の `reservedJpy` が戻らず過大計上になる（安全側。`docs/TODO.md`）
 
 ### 11.4 リリースの記録

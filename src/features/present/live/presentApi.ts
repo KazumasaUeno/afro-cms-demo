@@ -6,14 +6,14 @@
  * 塊の中身のフィールド名（U5 と突き合わせ済み: functions/src/present/request.ts の parts への tx.set { html }・task.ts の presentBlobPath への tx.set { data }）: presentParts/{before|before-n}.html（文字列）、presentBlobs/{i}-{n}.data（Bytes）
  * 接続先は aiDraftPort.ts と同じ（エミュレータは 127.0.0.1:5001）。src/live/firebase を読むので live のビルド（遅延読み込みのルート）からだけ使う
  */
-import { collection, doc, getDoc, getDocs, limit, onSnapshot, orderBy, query, where } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, limit, onSnapshot, orderBy, query, startAfter, where } from 'firebase/firestore';
 import { connectFunctionsEmulator, getFunctions, httpsCallable, type Functions } from 'firebase/functions';
 import { app, db, EMULATOR } from '@/live/firebase';
 import { FUNCTIONS_REGION } from '@/live/functionsRegion';
 import {
   PRESENT_BEFORE_PART_ID,
   PRESENT_COLLECTIONS,
-  PRESENT_RECENT_LIMIT,
+  PRESENT_RECENT_PAGE,
   isPresentPhotoMetas,
   presentBlobPath,
   presentMobileBlobPath,
@@ -154,8 +154,10 @@ export const livePresentPort: PresentLivePort = {
     }
     return out;
   },
-  async listRecent(uid) {
-    const s = await getDocs(query(collection(db, PRESENT_COLLECTIONS.runs), where('by', '==', uid), orderBy('createdAt', 'desc'), limit(PRESENT_RECENT_LIMIT)));
+  async listRecent(uid, after) {
+    // 1 ページ PRESENT_RECENT_PAGE 件（全件取得しない）。続きは createdAt の cursor（同じ index: by + createdAt desc）
+    const base = [collection(db, PRESENT_COLLECTIONS.runs), where('by', '==', uid), orderBy('createdAt', 'desc')] as const;
+    const s = await getDocs(typeof after === 'number' ? query(...base, startAfter(after), limit(PRESENT_RECENT_PAGE)) : query(...base, limit(PRESENT_RECENT_PAGE)));
     return s.docs.map((d) => toRun(d.id, d.data()));
   },
 };

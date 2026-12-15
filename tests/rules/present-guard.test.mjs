@@ -49,7 +49,7 @@ test('mode: 未設定・空は off、off/mock/on は大文字・空白も可、�
 });
 
 test('TTL 時間と費用 params の解釈は flags.ts・cost.ts と同じ（境界）', () => {
-  for (const [raw, v] of [['1', 1], ['48', 48], [' 72 ', 72], ['0', null], ['73', null], ['4.5', null], ['-1', null], ['', null], [undefined, null], ['1e1', null]]) assert.equal(parsePresentTtlHours(raw), v, String(raw));
+  for (const [raw, v] of [['1', 1], ['48', 48], [' 72 ', 72], ['0', null], ['73', null], ['4.5', null], ['-1', null], ['', null], [undefined, null], ['1e1', null], ['none', 'none'], [' None ', 'none'], ['forever', null]]) assert.equal(parsePresentTtlHours(raw), v, String(raw));
   for (const [raw, v] of [['160', 160], ['0.5', 0.5], ['0', null], ['-1', null], ['', null], [undefined, null], ['1e3', null], ['abc', null]]) assert.equal(parsePresentPositive(raw), v, String(raw));
 });
 
@@ -262,4 +262,14 @@ test('gemini: 法務の記録に行「AI-SCOPE: present-gemini」が無ければ
   });
   withDir({ env, legal: LEGAL_GEM }, (o) => assert.equal(checkPresentGuard(P, { ...o, exec: fakeExec().exec }), 'on'));
   withDir({ env: ON_ENV + 'PRESENT_DESIGN_PROVIDER=stitch\n', legal: LEGAL_OK }, (o) => assert.equal(checkPresentGuard(P, { ...o, exec: fakeExec().exec }), 'on'));
+});
+
+test('期限なし（PRESENT_RUN_TTL_HOURS=none。0.68.0）: mock・on とも通す。on は TTL policy 5 件の確認を残す（既存の run のため）。綴り違いは拒否', () => {
+  withDir({ env: 'PRESENT_AI_MODE=mock\nPRESENT_RUN_TTL_HOURS=none\n', legal: null, flags: null }, (o) => assert.equal(checkPresentGuard(P, { ...o, exec: fakeExec().exec }), 'mock'));
+  withDir({ env: ON_ENV.replace('=48', '=none') }, (o) => {
+    const f = fakeExec();
+    assert.equal(checkPresentGuard(P, { ...o, exec: f.exec }), 'on');
+    assert.equal(f.calls.length, 2, 'Secret の版と TTL policy を見る');
+  });
+  withDir({ env: ON_ENV.replace('=48', '=forever') }, (o) => assert.throws(() => checkPresentGuard(P, { ...o, exec: fakeExec().exec }), /none/));
 });

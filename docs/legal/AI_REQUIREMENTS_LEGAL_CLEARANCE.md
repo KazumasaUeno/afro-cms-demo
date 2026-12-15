@@ -14,6 +14,7 @@ AI-SCOPE: present
   - Stitch の規約上の**学習利用・保持期間は未確認**（[UNKNOWN]。事実の記録は `docs/design/AI_ROUTER.md` の Google Stitch の節、verifiedAt 2026-12-01）
   - **Stitch 側のプロジェクトは削除できない**（削除 API が無い）。画面の「履歴削除」が消すのは**当社のシステム内のデータだけ**であり、Stitch 側に送った内容は残りうる
 - 費用の上限: **1 回あたり 1,000 円**、**月 10,000 円**（`src/shared/ai/presentContract.ts` の `PRESENT_CAPS.runJpy` / `PRESENT_CAPS.monthJpy`。変更はユーザー確認）
+- 保存期間: **期限なし（管理者が「削除」ボタンで削除するまで当社のシステムに残す）**。ユーザー判断 2026-12-15（記録: lead-architect。**法的結論ではない**。個人情報の保存期間としての適否は別途 **LEGAL REVIEW REQUIRED**）。それまでは 48 時間（`PRESENT_RUN_TTL_HOURS`）。実装は `PRESENT_RUN_TTL_HOURS=none`（0.68.0）。Stitch・Gemini 側に送った内容の保持・削除は当社では制御できない（上の「Stitch 側は削除できない」と同じ。Gemini 側の保持は 1.2 のとおり未検証）
 
 ### 1.1 新設サイト対応（0.63.0）で増える送信 — **LEGAL REVIEW REQUIRED（未判断）**
 

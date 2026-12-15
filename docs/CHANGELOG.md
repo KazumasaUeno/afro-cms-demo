@@ -1515,3 +1515,16 @@
 - PDF・After の枠・スマホの並びは変更なし。functions / Rules は触っていない
 - テスト: tests/unit/presentWhyComment.test.mjs（新設＝コメントのみ、リニューアル＝タブ・既定ビフォー）
 - 戻し方: 98f6557 から hosting:app を再 deploy
+
+## 0.68.0 — 2026-12-15（ライブ提案をすべて残す: 期限なし・一覧に全件と「削除」・PDF 後の確認は「残しておく」が既定。feat/present-keep-runs）
+
+- ユーザー判断 2026-12-15: ライブ提案は**期限なし**（自動では消さない。管理者が「削除」を押したときだけ消える）
+- サーバー: `PRESENT_RUN_TTL_HOURS=none` で `expireAt` を書かない（run・Before・3 案・画像・スマホ案・写真・予約のすべて）。1〜72 の整数は今までどおり。コードに既定値は置かない（未設定・不正は始めない）。`functions/.env.afro-cms-4a6ff` は `none` にした
+- 予約の帳簿（`presentReservations`）は run の下にあり、run の `expireAt` を写す＝run と同じ寿命（run の削除で消える）。月の集計（`presentUsage`）は今までどおり数字だけで残る
+- deploy 関門（scripts/deploy-firebase.mjs）: `none` を受け付ける（綴り違いは拒否）。TTL policy 5 件 ACTIVE の確認は残す（それ以前の run と、時間へ戻したとき用。無害）
+- 一度きりの script `scripts/present-clear-expiry.mjs`: 既存の run（48 時間の期限つき）とその下の文書から `expireAt` だけを消す。`--project` 必須・既定は読むだけ・`--apply` で書く・`--uid` で絞れる。**本番へは未実行**
+- 画面: 「最近のライブ提案」は**すべて**出す（1 ページ 20 件・「もっと見る」。全件取得はしない）。各行の「開く」の横に「削除」（確認ダイアログ。管理者のみ・今までの deletePresentRun。削除中・失敗の表示あり）
+- PDF のあとの確認: 既定は「**残しておく**」（主ボタン・初期フォーカス）。削除は押したときだけ。説明に「はじめにの最近のライブ提案からいつでも開ける」を追記。PDF 前の「保存せず削除」は従来どおり
+- 記録: 法務の記録 §1 に保存期間（期限なし・ユーザー判断）を追記。Stitch・Gemini 側の保持は当社では制御できない。privacy-review・database・RUNBOOK ほか 48 時間と書いた事実を直した
+- テスト: tests/unit/presentKeepRuns.test.mjs（8 件）、tests/functions/present-keep-runs.test.mjs（4 件・エミュレータ）、present-guard（none の 2 件を追加）、presentLiveUi（一覧は件数で切らない）
+- 戻し方: `PRESENT_RUN_TTL_HOURS=48` に戻して functions を再 deploy（新しい run から 48 時間。すでに期限なしにした run は残る）

@@ -12,7 +12,6 @@ import {
 import {
   PRESENT_AFTER_CSP,
   PRESENT_NEW_SITE_LIMITS,
-  PRESENT_RECENT_LIMIT,
   PRESENT_SITE_TYPE_LABELS,
   PRESENT_VARIANT_INDEXES,
   isPresentCapError,
@@ -432,14 +431,13 @@ export function summarizeVariants(variants: PresentVariantDoc[]): VariantSummary
 }
 
 // ---------------------------------------------------------------------------
-// 最近のライブ提案（AC9。自分の run・新しい順 5 件・期限切れと削除中を除く）
+// 最近のライブ提案（AC9。0.68.0: 期限なしで全部残す。自分の run・新しい順・削除中を除く。expireAt が 0 = 期限なし。期限が入った古い run だけ期限切れを除く）
 // ---------------------------------------------------------------------------
 
 export function recentRuns<T extends Pick<PresentRunDoc, 'createdAt' | 'expireAt' | 'state'>>(runs: T[], now: number): T[] {
   return runs
-    .filter((r) => r.expireAt > now && r.state !== 'deleting')
-    .sort((a, b) => b.createdAt - a.createdAt)
-    .slice(0, PRESENT_RECENT_LIMIT);
+    .filter((r) => (!r.expireAt || r.expireAt > now) && r.state !== 'deleting')
+    .sort((a, b) => b.createdAt - a.createdAt);
 }
 
 export const RUN_STATE_LABEL: Record<PresentRunState, string> = {
@@ -974,7 +972,12 @@ export const LIVE_TEXT = {
   introLead: 'URLを入れて10の質問に答えるだけ。AIが要件を整理し、デザインAIが3つの案をつくります。',
   start: 'ライブ提案を始める',
   deleteConfirm: '提案データを削除して終了しますか',
-  deleteNote: '削除すると、この提案（読み込んだページ・回答・デザイン案）はこのシステムから消えます。PDFはお手元に残ります。',
+  deleteNote: '削除すると、この提案（読み込んだページ・回答・デザイン案）はこのシステムから消えます。PDFはお手元に残ります。残しておくと、はじめにの「最近のライブ提案」からいつでも開けます（期限はありません）。',
+  keep: '残しておく',
+  recentDelete: '削除',
+  recentDeleteTitle: 'このライブ提案を削除しますか',
+  recentDeleteNote: '削除すると、この提案（読み込んだページ・回答・デザイン案）はこのシステムから消え、戻せません。',
+  recentMore: 'もっと見る',
   closingTitle: '4か月ごとに、自動で改善提案。',
   closingTitle2: '「育てる」Webサイトへ。',
   closingLead: '公開したあとも、AIが4か月ごとにサイトを診断して改善案をお届けします。',

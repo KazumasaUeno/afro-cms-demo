@@ -46,7 +46,7 @@ export const PRESENT_LEASE_MS = {
   variant: 1_680_000,
 } as const;
 
-/** 保持（AC8）。実際の時間は params PRESENT_RUN_TTL_HOURS（既定値をコードに置かない）。ここは許す範囲と推奨だけ */
+/** 保持（AC8）。実際の時間は params PRESENT_RUN_TTL_HOURS（既定値をコードに置かない。'none'＝期限なし＝expireAt を書かない・0.68.0）。ここは許す範囲と推奨だけ */
 export const PRESENT_TTL_HOURS = { min: 1, max: 72, recommended: 48 } as const;
 
 /** 案の数（AC3） */
@@ -89,6 +89,8 @@ export const PRESENT_SIZE_LIMITS = {
 /** 「最近のライブ提案」の件数（AC9）と startPresentRun の sweep の件数（§4） */
 export const PRESENT_RECENT_LIMIT = 5;
 export const PRESENT_SWEEP_LIMIT = 20;
+/** 0.68.0 「最近のライブ提案」の 1 ページの件数（期限なしで全部残すため、全件取得せず「もっと見る」で続きを読む） */
+export const PRESENT_RECENT_PAGE = 20;
 
 // ---------------------------------------------------------------------------
 // コレクション（§4。名前は他の機能と衝突しないよう present 接頭辞）

@@ -169,8 +169,8 @@ type DesignPayload = Extract<PresentTaskPayload, { kind: 'variant' | 'mobile' }>
 /** run が書ける状態か（ある・deleting でない） */
 export const runAlive = (run: RunData | undefined): run is RunData => !!run && run.state !== 'deleting';
 
-/** 全文書に付ける by と expireAt（run の値をそのまま写す。expireAt は TTL のため Timestamp） */
-export const ownerFields = (run: RunData) => ({ by: String(run.by ?? ''), expireAt: run.expireAt as Timestamp });
+/** 全文書に付ける by と expireAt（run の値をそのまま写す。expireAt は TTL のため Timestamp。run に無い＝期限なしなら書かない: undefined は Firestore が拒否する） */
+export const ownerFields = (run: RunData) => ({ by: String(run.by ?? ''), ...(run.expireAt === undefined || run.expireAt === null ? {} : { expireAt: run.expireAt as Timestamp }) });
 
 // ---------------------------------------------------------------------------
 // 仕上げ（3 案がそろったら run を ready / failed に。§3・AC14）
