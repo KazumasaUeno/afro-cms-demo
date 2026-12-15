@@ -12,8 +12,10 @@ import {
 import { PRESENT_PRIMARY_SWATCHES } from '@/shared/ai/presentPalette';
 import { avatarIdOf } from '@/shared/ai/siteAvatar';
 import { SlideFrame } from '../PresentPage';
-import { AFTER_MOBILE_WIDTH, AFTER_TEXT, afterSrcDoc, hasAfterParts, shownAfterView, type AfterView } from './afterImages';
+import { AFTER_MOBILE_WIDTH, AFTER_TEXT, afterPhotosKey, afterSrcDoc, hasAfterParts, shownAfterView, type AfterPhotos, type AfterView } from './afterImages';
 import { AvatarDialog } from './AvatarDialog';
+import { FreeDesignPanel, type FreeDesignState } from './FreeDesignPanel';
+import { afterPhotosOf } from './freeDesignModel';
 import { FullView } from './FullView';
 import { LiveFrame } from './LiveFrame';
 import type { PresentRunView } from './presentPort';
@@ -332,10 +334,12 @@ function DesignPicker({ run, answers, value, onChange }: { run: PresentRunView; 
 }
 
 /* ② ヒアリング（AC2）。要件 5 問 + デザイン 5 問。2026-12-08: AI による今のページの分析結果（気づき）は画面に出さない（分析の結果に関係なく答えられる） */
-export function HearingStep({ run, beforeHtml, pageUrl, answers, onChange, design, onDesignChange, canSubmit, busy, onSubmit, error }: {
+export function HearingStep({ run, beforeHtml, pageUrl, answers, onChange, design, onDesignChange, free, canSubmit, busy, onSubmit, error }: {
   run: PresentRunView; beforeHtml: string | null; pageUrl?: string | null; answers: PresentAnswers; onChange: (a: PresentAnswers) => void;
   /** 1208 U4: d2 の主の色とスタイルの補足（無ければ出さない） */
   design?: DesignPickForm; onDesignChange?: (d: DesignPickForm) => void;
+  /** 0.66.0: 自由設計（自由記述＋写真）。無ければ列を出さない（戻すときは渡さない） */
+  free?: FreeDesignState;
   canSubmit: boolean; busy: boolean; onSubmit: () => void; error: ReactNode;
 }) {
   // 0.63.0: 新設は r2・d2 の文言と選択肢が違う（契約の presentQuestionsFor）。左側は参考サイトと追加情報（AC10。気づきは出さない）
@@ -356,7 +360,8 @@ export function HearingStep({ run, beforeHtml, pageUrl, answers, onChange, desig
   );
   return (
     <SlideFrame eyebrow="② ヒアリング" title="10の質問で、要件とデザインの方向を決めます">
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2.5 }}>
+      {/* 0.66.0: lg 以上は 要件｜デザイン｜自由設計 の 3 列。md は 2 列で自由設計は下に全幅。xs は縦積み */}
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr', ...(free ? { lg: '1fr 1fr 1fr' } : {}) }, gap: 2.5 }}>
         <Surface padding={{ xs: 2, md: 2.5 }} sx={{ gridColumn: { md: '1 / -1' } }}>
           {kind === 'new' ? (
             <>
@@ -382,6 +387,12 @@ export function HearingStep({ run, beforeHtml, pageUrl, answers, onChange, desig
           <Typography variant="overline" sx={{ display: 'block', mb: 1 }}>デザイン</Typography>
           <Stack spacing={2.5}>{questionsOf('design', kind).map(renderQ)}</Stack>
         </Surface>
+        {free && (
+          <Surface padding={{ xs: 2, md: 2.5 }} sx={{ gridColumn: { md: '1 / -1', lg: 'auto' } }}>
+            <Typography variant="overline" sx={{ display: 'block', mb: 1 }}>自由設計</Typography>
+            <FreeDesignPanel free={free} disabled={busy} />
+          </Surface>
+        )}
       </Box>
       {error && <Box sx={{ mt: 2 }}>{error}</Box>}
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }} justifyContent="flex-end" sx={{ mt: 2.5 }}>
@@ -453,10 +464,12 @@ export interface AfterParts {
   beforeHtml: string | null;
   beforeImages: unknown;
   device: 'mobile' | 'desktop';
+  /** 0.66.0: お客様の写真（run.photos ＋ 画面が読み込んだ画像 photoSrcs。無ければ null。新設でも写真があれば After を組み立てる） */
+  photos: AfterPhotos | null;
 }
 
-export const afterPartsOf = (run: Pick<PresentRunView, 'beforeImages' | 'brief'>, beforeHtml: string | null): AfterParts => ({
-  beforeHtml, beforeImages: run.beforeImages ?? null, device: run.brief?.device === 'mobile' ? 'mobile' : 'desktop',
+export const afterPartsOf = (run: Pick<PresentRunView, 'beforeImages' | 'brief' | 'photos' | 'photoSrcs'>, beforeHtml: string | null): AfterParts => ({
+  beforeHtml, beforeImages: run.beforeImages ?? null, device: run.brief?.device === 'mobile' ? 'mobile' : 'desktop', photos: afterPhotosOf(run.photos, run.photoSrcs),
 });
 
 /** 表示する案だけ組み立てる（画像を埋めた HTML は数 MB になりうる。§4 画面のメモリ）。beforeImages は購読のたびに別の配列になるので中身で比べる */
@@ -464,7 +477,10 @@ function useAfterView(v: PresentVariantDoc | undefined, parts: AfterParts | unde
   const afterHtml = v?.afterHtml;
   const beforeHtml = parts?.beforeHtml ?? null;
   const imagesKey = JSON.stringify(parts?.beforeImages ?? null);
-  return useMemo(() => shownAfterView(afterSrcDoc(afterHtml, beforeHtml, parts?.beforeImages)), [afterHtml, beforeHtml, imagesKey]);
+  // 写真は src が数 MB になりうるので、ID と長さの鍵で比べる（中身が変われば長さか ID が変わる）
+  const photos = parts?.photos ?? null;
+  const photosKey = afterPhotosKey(photos);
+  return useMemo(() => shownAfterView(afterSrcDoc(afterHtml, beforeHtml, parts?.beforeImages, photos)), [afterHtml, beforeHtml, imagesKey, photosKey]);
 }
 
 /**
@@ -474,6 +490,8 @@ function useAfterView(v: PresentVariantDoc | undefined, parts: AfterParts | unde
 function useAfterViewable(variants: PresentVariantDoc[], parts: AfterParts | undefined): ReadonlySet<PresentVariantIndex> {
   const beforeHtml = parts?.beforeHtml ?? null;
   const imagesKey = JSON.stringify(parts?.beforeImages ?? null);
+  const photos = parts?.photos ?? null;
+  const photosKey = afterPhotosKey(photos);
   // 案は 3 つまで（番号で固定の長さにする。文字列は値で比べられる）
   const [h0, h1, h2] = ([0, 1, 2] as const).map((i) => variants.find((x) => x.index === i)?.afterHtml ?? null);
   const hasParts = !!parts;
@@ -482,10 +500,10 @@ function useAfterViewable(variants: PresentVariantDoc[], parts: AfterParts | und
     if (!hasParts) return out;
     const images = JSON.parse(imagesKey) as unknown;
     ([h0, h1, h2] as const).forEach((h, i) => {
-      if (hasAfterParts(h, beforeHtml, images) && shownAfterView(afterSrcDoc(h, beforeHtml, images)) !== null) out.add(i as PresentVariantIndex);
+      if (hasAfterParts(h, beforeHtml, images, photos) && shownAfterView(afterSrcDoc(h, beforeHtml, images, photos)) !== null) out.add(i as PresentVariantIndex);
     });
     return out;
-  }, [h0, h1, h2, beforeHtml, imagesKey, hasParts]);
+  }, [h0, h1, h2, beforeHtml, imagesKey, photosKey, hasParts]);
 }
 
 /** その案を出せるか（スクリーンショットか、実際に組み立てられる After の HTML がある）。全画面が空にならないように、材料の有無ではなく組み立ての結果で決める */

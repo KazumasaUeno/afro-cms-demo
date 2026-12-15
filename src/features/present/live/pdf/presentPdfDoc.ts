@@ -5,10 +5,11 @@
  *   画面がスクリーンショットに戻る案（shownAfterView が null）は PDF も Stitch のスクリーンショット。どちらも無い案は飛ばす
  * - 縦に長い After は縮めずに A4 の複数ページに分ける（読める大きさ）。スマホ向けは A4 縦・パソコン向けは A4 横
  * - 各案の 1 ページ目の上に、その案の説明（brief.directions[index]。画面の「After：案N」の横と同じ文）を省略せずに入れ、その分 After を下げる
+ * - 0.66.0: 自由設計（自由記述・写真の使い方）があれば、3 案の後ろに文字だけのページを足す（画像は入れない。無い run の PDF は今まで通り）
  * - 描画（隔離した iframe → html2canvas-pro → jsPDF）は presentPdfRender.ts。ここは DOM を使わないので単体テストできる
  */
-import { PRESENT_SITE_TYPE_LABELS, PRESENT_SIZE_LIMITS, isPresentSiteType, sniffImageMime, type PresentRunKind, type PresentSiteType, type PresentVariantIndex } from '@/shared/ai/presentContract';
-import { AFTER_MOBILE_WIDTH, afterSrcDoc, shownAfterView } from '../afterImages';
+import { PRESENT_SITE_TYPE_LABELS, PRESENT_SIZE_LIMITS, isPresentSiteType, sniffImageMime, type PresentPhotoKind, type PresentRunKind, type PresentSiteType, type PresentVariantIndex } from '@/shared/ai/presentContract';
+import { AFTER_MOBILE_WIDTH, afterSrcDoc, shownAfterView, type AfterPhotos } from '../afterImages';
 import { frameSrcDoc } from '../presentLiveModel';
 
 /** パソコン向けの After を描く幅（LiveFrame.tsx の BEFORE_DESKTOP_WIDTH と同じ。LiveFrame は React を読むのでここでは値を持つ。テストで一致を確かめる） */
@@ -37,12 +38,18 @@ export interface PresentPdfInput {
   /** After の材料（画面の afterPartsOf と同じ） */
   beforeHtml: string | null;
   beforeImages: unknown;
+  /** 0.66.0: お客様の写真（画面の afterPartsOf と同じ。無ければ Before だけ） */
+  photos?: AfterPhotos | null;
   /** 3 案（index の順でなくてよい） */
   variants: PresentPdfVariant[];
   /** 0.63.0: 新設の run だけ 'new'（無い＝リニューアル。ファイル名を「新設-{種類}」にする） */
   kind?: PresentRunKind;
   /** 0.63.0: 新設のサイトの種類（ファイル名） */
   siteType?: PresentSiteType | null;
+  /** 0.66.0: ヒアリングの自由設計の自由記述（無い・空＝ページを足さない） */
+  freeDesign?: string | null;
+  /** 0.66.0: 写真の種類と使い方（slot 順。画像は入れない） */
+  photoUses?: { kind: PresentPhotoKind; usage: string }[];
 }
 
 /** PDF の 1 案の元（画面の After と同じ HTML か、スクリーンショット） */
@@ -81,7 +88,7 @@ export function presentPdfSources(input: PresentPdfInput): PresentPdfSource[] {
   for (const i of [0, 1, 2] as const) {
     const v = input.variants.find((x) => x.index === i);
     if (!v || !v.ok) continue;
-    const view = shownAfterView(afterSrcDoc(v.afterHtml, input.beforeHtml, input.beforeImages));
+    const view = shownAfterView(afterSrcDoc(v.afterHtml, input.beforeHtml, input.beforeImages, input.photos));
     const dataUrl = imageDataUrl(v.screenshot);
     const description = typeof v.description === 'string' ? v.description.trim() : '';
     if (view) out.push({ index: i, kind: 'html', srcdoc: frameSrcDoc(view.html, 'after'), fallbackDataUrl: dataUrl, description });
@@ -249,6 +256,42 @@ export function presentPdfDescBlock(text: string, layout: Pick<PresentPdfLayout,
   const lines = [...block.lines.slice(0, maxLines - 1), chars.join('').trimEnd() + '…'];
   const h = lines.length * lineMm;
   return { lines, fontMm, lineMm, y: layout.contentY, h, contentY: layout.contentY + h + gapMm, contentH: Math.max(10, layout.contentH - h - gapMm), truncated: true };
+}
+
+/** 0.66.0 自由設計のページの見出し（ラベル） */
+export const PRESENT_PDF_FREE_DESIGN_LABEL = 'ヒアリング：自由設計';
+/** 自由設計のページの上限（10,000 字でも収まる数。超えた分は入れない） */
+export const PRESENT_PDF_FREE_DESIGN_MAX_PAGES = 12;
+
+/** 自由設計のページの本文（自由記述と写真の使い方の一覧。どちらも無ければ null＝ページを足さない） */
+export function presentPdfFreeDesignText(input: Pick<PresentPdfInput, 'freeDesign' | 'photoUses'>): string | null {
+  const text = (input.freeDesign ?? '').trim();
+  const uses = input.photoUses ?? [];
+  if (!text && uses.length === 0) return null;
+  const parts: string[] = [];
+  if (text) parts.push('■ 自由設計', text);
+  if (uses.length) {
+    if (parts.length) parts.push('');
+    parts.push('■ 写真・ロゴの使い方');
+    uses.forEach((u, i) => parts.push(`${i + 1}. ${u.kind === 'logo' ? 'ロゴ' : '写真'}：${u.usage.trim() || '（使い方の指定なし）'}`));
+  }
+  return parts.join('\n');
+}
+
+/** 自由設計の本文をページに分ける（11pt・説明と同じ行の高さ。1 ページ = contentH に入る行数）。本文が無ければ [] */
+export function presentPdfTextPages(text: string | null, layout: Pick<PresentPdfLayout, 'contentW' | 'contentY' | 'contentH'>, measure: (s: string, fontMm: number) => number): PresentPdfDescBlock[] {
+  if (!text || !text.trim()) return [];
+  const fontMm = PRESENT_PDF_DESC.fontPt * PT_MM;
+  const lineMm = fontMm * PRESENT_PDF_DESC.lineRatio;
+  const lines = wrapLines(text, layout.contentW - fontMm, (s) => measure(s, fontMm));
+  const per = Math.max(1, Math.floor(layout.contentH / lineMm + 1e-9));
+  const out: PresentPdfDescBlock[] = [];
+  for (let i = 0; i < lines.length && out.length < PRESENT_PDF_FREE_DESIGN_MAX_PAGES; i += per) {
+    const page = lines.slice(i, i + per);
+    const h = page.length * lineMm;
+    out.push({ lines: page, fontMm, lineMm, y: layout.contentY, h, contentY: layout.contentY + h, contentH: 0, truncated: false });
+  }
+  return out;
 }
 
 /** 上限（maxPages）で途中までしか入らなかったか */

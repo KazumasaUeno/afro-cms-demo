@@ -19,6 +19,7 @@ import {
   PRESENT_SIZE_LIMITS,
   isPresentAfterDataUrl,
   type PresentMotionLevel,
+  isPresentPhotoImageId,
   presentMascotPick,
   presentUsableImageIds,
   type PresentAfterPackKey,
@@ -437,13 +438,18 @@ export interface AfterSlots {
 }
 
 /**
- * 写真・イラストの割り当て（文書の順に呼ぶ）。写真は面積の大きい順 → イラスト 1 回 → 写真の使い回し（1 枚 photoUses 回まで）→ null。
+ * 写真・イラストの割り当て（文書の順に呼ぶ）。0.66.0: お客様の写真を目録の順で先に → Before の写真は面積の大きい順 → イラスト 1 回 → 写真の使い回し（1 枚 photoUses 回まで）→ null。
  * 0.60.0 mascotPlaced（afterDecorPlan で飾りがマスコットを置くと決まったときだけ）: マスコット（presentMascotPick の mascotId）は写真の枠に入れない。
  * イラスト 1 回の枠は 2 番目のイラスト（decoId）が使う。置かない（section が無い等）なら 0.59.0 と同じ（Codex P2）
  */
 function photoPicker(images: readonly PresentBeforeImage[], mascotPlaced = false) {
   const usable = presentUsableImageIds(images);
-  const photos = images.filter((i) => usable.has(i.id) && i.role === 'photo').sort((a, b) => b.w * b.h - a.w * a.h || b.bytes - a.bytes || a.id - b.id);
+  // 0.66.0: お客様の写真（id 9000+slot）は目録の順（presentPhotoImages: メインの写真が先）で先に、Before の写真は今まで通り面積の大きい順
+  const usablePhotos = images.filter((i) => usable.has(i.id) && i.role === 'photo');
+  const photos = [
+    ...usablePhotos.filter((i) => isPresentPhotoImageId(i.id)),
+    ...usablePhotos.filter((i) => !isPresentPhotoImageId(i.id)).sort((a, b) => b.w * b.h - a.w * a.h || b.bytes - a.bytes || a.id - b.id),
+  ];
   const decoId = mascotPlaced ? presentMascotPick(images).decoId : null;
   const illustration = mascotPlaced
     ? images.find((i) => i.id === decoId)

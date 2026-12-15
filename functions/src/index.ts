@@ -267,7 +267,7 @@ const purge = makePurgeFunctions({ region: REGION });
 export const { purgeAiDraftOutputs } = purge;
 
 // ライブ営業プレゼン（docs/design/PRESENT_LIVE_PLAN.md §8 U5）。PRESENT_AI_MODE（off / mock / on）で止まる。worker の Secret は on のときだけ結ぶ
-export const { startPresentRun, submitPresentHearing, retryPresentStage, deletePresentRun, setPresentAvatar, presentRunTask } = makePresentFunctions({ region: REGION, enforceAppCheck: ENFORCE_APP_CHECK, cors: callableCors(process.env) });
+export const { startPresentRun, submitPresentHearing, retryPresentStage, deletePresentRun, setPresentAvatar, setPresentPhoto, presentRunTask } = makePresentFunctions({ region: REGION, enforceAppCheck: ENFORCE_APP_CHECK, cors: callableCors(process.env) });
 
 // デザインスタジオのページごと AI 3 案（段階 1。docs/design/IMPL_PLAN_STUDIO_AI_DESIGN.md U3）。STUDIO_AI_MODE=off（既定）では何も動かない
 export const { getStudioAiStatus, saveStudioAiTargets, startStudioAiRun, deleteStudioAiPage, resetStudioAiStyle, purgeStudioAiProject, studioAiTask } = makeStudioAiFunctions({ region: REGION, enforceAppCheck: ENFORCE_APP_CHECK, cors: callableCors(process.env) });

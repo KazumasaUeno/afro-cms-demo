@@ -18,6 +18,8 @@ import {
 import { liveReturnPath } from '../slideLink';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { IntroVideoModal } from './IntroVideoModal';
+import { useFreeDesign } from './FreeDesignPanel';
+import { freeDesignForSubmit } from './freeDesignModel';
 import { BeforeAfterStep, ClosingStep, ErrorBanner, GeneratingStep, HearingStep, IntroStep, OfflineBanner, StartStep, afterPartsOf } from './LiveSteps';
 
 const c = tokens.color;
@@ -77,6 +79,10 @@ export default function LivePresentPage() {
   const [clock, setClock] = useState(() => Date.now());
   /** 3 案の作成待ちの紹介動画（U8）。ヒアリングを送った押下で開く。開き直した run では開かない（音ありで始められる操作が無いため） */
   const [videoOpen, setVideoOpen] = useState(false);
+  /** 0.66.0 自由設計（自由記述＋写真）。run ごとに保存済みの値から作り直す */
+  const free = useFreeDesign(port, run);
+  /** After と PDF の材料に写真の画像を足した run（BeforeAfterStep の中は変えない＝afterPartsOf が読む） */
+  const runView = useMemo(() => (run && free.srcs.size ? { ...run, photoSrcs: free.srcs } : run), [run, free.srcs]);
   const reduced = useReducedMotion();
   const loadedShots = useRef(new Set<string>());
   const mainRef = useRef<HTMLElement>(null);
@@ -205,11 +211,16 @@ export default function LivePresentPage() {
   const submit = () => {
     const ok = hearingReady(answers, kind);
     const d = designForSubmit(design);
-    if (!port || !s.runId || !ok || d === null) return;
+    if (!port || !s.runId || !ok || d === null || free.textError) return;
     const runId = s.runId;
     const runStateAtSubmit = run?.state;
+    // 0.66.0: 自由記述は空なら付けない（今まで通りの送信）。写真の種類・使い方で送っていない変更は先に送る（失敗したら止める＝枠に理由が出る）
+    const freeDesign = freeDesignForSubmit(free.text);
     // 1208 U4: 色も補足も無ければ design を付けない（今まで通りの送信）
-    void act(() => port.submitHearing(d ? { runId, answers: ok, design: d } : { runId, answers: ok })).then((r) => { if (r && introVideoShouldOpen(runStateAtSubmit)) setVideoOpen(true); });
+    void act(async () => {
+      if (!(await free.flush())) return null;
+      return port.submitHearing({ runId, answers: ok, ...(d ? { design: d } : {}), ...(freeDesign ? { freeDesign } : {}) });
+    }).then((r) => { if (r && introVideoShouldOpen(runStateAtSubmit)) setVideoOpen(true); });
   };
   /**
    * 作り直す（AC14・AC20）。stalled は lease 切れの段から押したとき: サーバの expireStale が先に切るので、
@@ -247,7 +258,7 @@ export default function LivePresentPage() {
       return latest.current;
     };
     // 2026-12-08: PDF は 3 案の After だけ（画面と同じ材料で組み立てる）
-    ready().then((cur) => exportPresentPdf(buildPdfInput(run, cur.variants, cur.shots, afterPartsOf(run, beforeHtml)))).then(
+    ready().then((cur) => exportPresentPdf(buildPdfInput(runView ?? run, cur.variants, cur.shots, afterPartsOf(runView ?? run, beforeHtml)))).then(
       () => { setPdfBusy(false); dispatch({ type: 'pdfDone' }); },
       () => { setPdfBusy(false); setPdfError(true); },
     );
@@ -321,7 +332,8 @@ export default function LivePresentPage() {
         {s.step === 'hearing' && run && (
           <HearingStep
             run={run} beforeHtml={beforeHtml} pageUrl={pageUrl} answers={answers} onChange={setAnswers} design={design} onDesignChange={setDesign} busy={s.busy} error={stageError([])}
-            canSubmit={generatable && !!hearingReady(answers, kind) && designForSubmit(design) !== null} onSubmit={submit}
+            free={free}
+            canSubmit={generatable && !!hearingReady(answers, kind) && designForSubmit(design) !== null && !free.textError && !free.busy} onSubmit={submit}
           />
         )}
         {s.step === 'generating' && run && (
@@ -334,7 +346,7 @@ export default function LivePresentPage() {
           <>
             {stageError(['variants']) && <Box sx={{ maxWidth: 1120, mx: 'auto', mb: 2 }}>{stageError(['variants'])}</Box>}
             <BeforeAfterStep
-              run={run} beforeHtml={beforeHtml} pageUrl={pageUrl}
+              run={runView ?? run} beforeHtml={beforeHtml} pageUrl={pageUrl}
               variants={variants} shots={shotUrls} chosen={s.chosen} ready={summary.ready} onChoose={choose}
               canRetry={generatable} onRetryVariants={() => retry('variants')}
               onSlides={back} avatar={port ? { canCall: callable, onSave: saveAvatar } : undefined}

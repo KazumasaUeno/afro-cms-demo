@@ -12,6 +12,7 @@ import {
   PRESENT_AFTER_LIMITS,
   isPresentAfterDataUrl,
   isPresentBeforeImages,
+  isPresentPhotoImageId,
   presentUsableImageIds,
   sniffImageMime,
   type PresentBeforeImage,
@@ -224,19 +225,51 @@ export function placeholderStyleAttr(raw: string | undefined, quote: '"' | "'" |
 }
 
 /**
+ * 0.66.0 自由設計の写真（docs/design/PLAN_0.66.0_PRESENT_FREE_DESIGN_PHOTOS.md §2）。
+ * images = presentPhotoImages(run.photos)（id = 9000 + slot）、srcs = id → data URL（presentParts/photo-{slot} から画面が作る）
+ */
+export interface AfterPhotos {
+  images: PresentBeforeImage[];
+  srcs: ReadonlyMap<number, string>;
+}
+
+const hasBeforeParts = (beforeHtml: unknown, beforeImages: unknown): boolean =>
+  typeof beforeHtml === 'string' && beforeHtml.length > 0 && isPresentBeforeImages(beforeImages);
+
+/** 写真の ID → data URL（目録にある写真の ID で、先頭のバイトが宣言と一致するものだけ。Firestore の値を信用しない） */
+export function photoImageTable(photos: AfterPhotos | null | undefined): Map<number, string> {
+  const out = new Map<number, string>();
+  if (!photos) return out;
+  for (const img of photos.images) {
+    if (!isPresentPhotoImageId(img.id) || img.w <= 0 || img.h <= 0 || img.w * img.h > PRESENT_AFTER_LIMITS.maxPixels) continue;
+    const src = photos.srcs.get(img.id);
+    if (src !== undefined && sniffDataUrl(src)) out.set(img.id, src);
+  }
+  return out;
+}
+
+/** useMemo の依存に使う写真の鍵（ID と src の長さ。src そのものは数 MB になりうるので並べない） */
+export const afterPhotosKey = (photos: AfterPhotos | null | undefined): string =>
+  photos ? photos.images.map((i) => `${i.id}:${i.role}:${photos.srcs.get(i.id)?.length ?? 0}`).join(',') : '';
+
+/**
  * After の HTML に Before の画像を入れる（§5-9）。
  * - `<img data-pimg="n">`: 表にあれば src を data URL に、無ければ（`data-pimg=""` も）AFTER_PLACEHOLDER_IMG_SRC ＋ style に AFTER_PLACEHOLDER_BG。
  *   srcset / sizes は消す（src より優先されるため）。afterHtml の印 data:, は srcdoc に残さない（壊れた画像のアイコンが出る）
  * - `data-pbg="n"`（CSS の背景）: 表にあれば style の印 url(data:,) だけを画像に置き換える（グラデーション等の層は残す。印が無ければ末尾に足す）。`data-pbg=""` は触らない
  * - 1 枚を使う回数は PRESENT_AFTER_LIMITS.photoUses まで、全体が srcdocBytes を超えるなら残りの枠はプレースホルダー
+ * 0.66.0: photos（お客様の写真。ID 9000+slot）を同じ表に足す。Before が無くても写真があれば組み立てる。
  * 何か欠けたら null（スクリーンショット表示）。afterHtml に `<script` があれば使わない（サーバーで消しているはず。多重の防御）
  */
-export function afterSrcDoc(afterHtml: unknown, beforeHtml: unknown, beforeImages: unknown): AfterView | null {
+export function afterSrcDoc(afterHtml: unknown, beforeHtml: unknown, beforeImages: unknown, photos?: AfterPhotos | null): AfterView | null {
   if (typeof afterHtml !== 'string' || afterHtml.length === 0 || afterHtml.length > PRESENT_AFTER_LIMITS.srcdocBytes) return null;
-  if (typeof beforeHtml !== 'string' || beforeHtml.length === 0) return null;
-  if (!isPresentBeforeImages(beforeImages)) return null;
   if (/<script\b/i.test(afterHtml)) return null;
-  const table = beforeImageTable(beforeHtml, presentUsableImageIds(beforeImages));
+  // 0.66.0: Before（HTML と目録）が無い（新設）・壊れていても、お客様の写真が 1 枚でもあれば組み立てる
+  const before = typeof beforeHtml === 'string' && beforeHtml.length > 0 && isPresentBeforeImages(beforeImages);
+  const own = photoImageTable(photos);
+  if (!before && own.size === 0) return null;
+  const table = before ? beforeImageTable(beforeHtml, presentUsableImageIds(beforeImages)) : new Map<number, string>();
+  for (const [id, src] of own) table.set(id, src);
   const uses = new Map<number, number>();
   let budget = PRESENT_AFTER_LIMITS.srcdocBytes - afterHtml.length - 512;
   let swapped = 0;
@@ -293,8 +326,8 @@ export function afterSrcDoc(afterHtml: unknown, beforeHtml: unknown, beforeImage
 /**
  * 差し替えの材料がそろっていそうか（全画面の前後・ボタンの可否に使う軽い判定。組み立ては表示する案だけ）
  */
-export function hasAfterParts(afterHtml: unknown, beforeHtml: unknown, beforeImages: unknown): boolean {
-  return typeof afterHtml === 'string' && afterHtml.length > 0 && typeof beforeHtml === 'string' && beforeHtml.length > 0 && isPresentBeforeImages(beforeImages);
+export function hasAfterParts(afterHtml: unknown, beforeHtml: unknown, beforeImages: unknown, photos?: AfterPhotos | null): boolean {
+  return typeof afterHtml === 'string' && afterHtml.length > 0 && (hasBeforeParts(beforeHtml, beforeImages) || (photos?.srcs.size ?? 0) > 0);
 }
 
 /**

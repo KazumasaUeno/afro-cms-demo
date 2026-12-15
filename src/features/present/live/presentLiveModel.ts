@@ -5,6 +5,7 @@
  * - エラーは種別のコード（PresentErrorCode）だけを扱い、文言は契約の presentErrorMessage（サーバの例外文を出さない。§7 SEC-M6）
  * - iframe の sandbox と CSP（§7）。サーバ（U2・U3）が CSP meta を入れるが、画面でも先頭に同じ meta を足す（多重の CSP は両方が効く＝緩まない）
  */
+import type { AfterPhotos } from './afterImages';
 import {
   AVATAR_FRAME_SANDBOX, AVATAR_MSG, FRAME_ORIGIN_EMULATOR, FRAME_ORIGIN_PROD, FRAME_PATH,
 } from '@/shared/ai/siteAvatar';
@@ -21,6 +22,8 @@ import {
   presentErrorMessage,
   presentQuestionsFor,
   presentRunKind,
+  isPresentPhotoMetas,
+  presentFreeDesignOf,
   sniffImageMime,
   validateAnswers,
   validateNewSiteInput,
@@ -509,18 +512,24 @@ export function cleanDirections(list: readonly string[] | null | undefined): str
 
 /** 各案の説明は brief.directions[index]（画面の After の見出しと同じ。PDF の各案の 1 ページ目に入れる。brief が無い run は null） */
 export function buildPdfInput(
-  run: Pick<PresentRunDoc, 'targetHost' | 'createdAt' | 'kind' | 'newSite'> & { brief?: { directions?: readonly string[] } | null },
+  run: Pick<PresentRunDoc, 'targetHost' | 'createdAt' | 'kind' | 'newSite'> & { brief?: { directions?: readonly string[] } | null; freeDesign?: unknown; photos?: unknown },
   variants: PresentVariantDoc[],
   shots: Partial<Record<PresentVariantIndex, Uint8Array | null>>,
   /** 画面の After と同じ材料（LiveSteps の afterPartsOf） */
-  after: { beforeHtml: string | null; beforeImages: unknown; device: 'mobile' | 'desktop' },
+  after: { beforeHtml: string | null; beforeImages: unknown; device: 'mobile' | 'desktop'; photos?: AfterPhotos | null },
 ): PresentPdfInput {
+  // 0.66.0: 自由設計（文字だけ。無ければキーを付けない＝今までと同じ入力）
+  const free = presentFreeDesignOf(run.freeDesign);
+  const uses = isPresentPhotoMetas(run.photos) && run.photos.length ? [...run.photos].sort((a, b) => a.slot - b.slot).map((p) => ({ kind: p.kind, usage: p.usage })) : null;
   // 0.63.0: 新設はファイル名を「新設-{種類}」にする（リニューアルの入力は今までと同じ形）
   const ns = presentRunKind(run) === 'new' ? { kind: 'new' as const, siteType: newSiteOf(run.newSite)?.siteType ?? null } : {};
   return {
     ...ns,
     targetHost: run.targetHost, createdAt: run.createdAt, device: after.device, beforeHtml: after.beforeHtml, beforeImages: after.beforeImages,
     variants: variants.map((v) => ({ index: v.index, ok: v.status === 'ready', afterHtml: v.afterHtml ?? null, screenshot: shots[v.index] ?? null, description: run.brief?.directions?.[v.index] != null ? cleanDirection(run.brief.directions[v.index]) : null })),
+    ...(after.photos ? { photos: after.photos } : {}),
+    ...(free ? { freeDesign: free } : {}),
+    ...(uses ? { photoUses: uses } : {}),
   };
 }
 

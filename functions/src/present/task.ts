@@ -20,6 +20,9 @@ import {
   isPresentBeforeImages,
   isPresentDesignPickDoc,
   isPresentErrorCode,
+  isPresentPhotoMetas,
+  presentDesignImages,
+  presentFreeDesignOf,
   isPresentSiteStyle,
   isPresentSiteType,
   isPresentTaskPayload,
@@ -61,7 +64,7 @@ import {
 } from '../ai/shared/presentContract';
 import { claudeWorstJpy, closeClaudeReservation, microUsdToJpy, stitchWorstJpyPerCall, type PresentCostParams, type PresentLedger } from './cost';
 import { buildAfterHtml, type AfterBuildOptions, type CompileCss, type TailwindConfigData } from './afterHtml';
-import type { AiUsage, ClaudeAdapter, ClaudeResult, PresentArtSite, PresentTaskQueue, StitchGenerator, StitchResult } from './ports';
+import type { AiUsage, ClaudeAdapter, ClaudeResult, PresentArtSite, PresentClientRequest, PresentTaskQueue, StitchGenerator, StitchResult } from './ports';
 import { selectDesignKnowledge, type KnowledgeBriefInput, type KnowledgeSelection } from './designKnowledge';
 import { PRESENT_PROMPT_VERSIONS, STC_ANSWER_DIRECTIVES } from './prompts';
 
@@ -277,9 +280,26 @@ export function outlineText(o: PresentOutline | null): string {
  * Claude チェックの「入力にあった文字」（outline・回答の自由記述・brief。数字・連絡先の照合用）。
  * 0.63.0: 新設は outline が無いので、追加情報（newSite.info・redact 済み）を根拠に含める（AC8・Re-review 1 条件 4）
  */
-export function knownText(o: PresentOutline | null, answers: PresentAnswers | null, brief: PresentBrief, newSiteInfo: string | null = null): string {
+export function knownText(o: PresentOutline | null, answers: PresentAnswers | null, brief: PresentBrief, newSiteInfo: string | null = null, freeDesign: string | null = null): string {
   const a = answers ? Object.values(answers).map((x) => x.text ?? '').filter(Boolean) : [];
-  return [outlineText(o), ...(newSiteInfo ? [newSiteInfo] : []), ...a, brief.summary, ...brief.mustKeep, ...brief.sections].join('\n');
+  // 0.66.0: 自由設計の自由記述（redact 済み）も入力にあった事実として扱う
+  return [outlineText(o), ...(newSiteInfo ? [newSiteInfo] : []), ...(freeDesign ? [freeDesign] : []), ...a, brief.summary, ...brief.mustKeep, ...brief.sections].join('\n');
+}
+
+/**
+ * 0.66.0 自由設計（run.freeDesign・run.photos の種類と使い方。画像は持たない）。形が違う値は使わない。どちらも無ければ null
+ * （＝ AI へ渡すキーを足さない＝今の版と同じ文）
+ */
+export function presentClientRequestOf(run: RunData): PresentClientRequest | null {
+  const freeDesign = presentFreeDesignOf(run.freeDesign);
+  const photos = isPresentPhotoMetas(run.photos) ? [...run.photos].sort((a, b) => a.slot - b.slot).map((x) => ({ kind: x.kind, usage: x.usage })) : [];
+  return freeDesign || photos.length ? { freeDesign, photos } : null;
+}
+
+/** 0.66.0: After の枠に使う目録（写真があれば [...写真, ...Before]。無ければ Before のまま＝null も null のまま） */
+export function presentDesignImagesOf(run: RunData, beforeImages: PresentBeforeImage[] | null): PresentBeforeImage[] | null {
+  const photos = isPresentPhotoMetas(run.photos) ? run.photos : [];
+  return photos.length ? presentDesignImages(beforeImages, photos) : beforeImages;
 }
 
 /** 0.63.0: 新設の run の newSite（kind が new で形が合うものだけ。種類と追加情報だけ取り出す）。リニューアル・形が違えば null */
@@ -398,7 +418,9 @@ async function runBrief(p: Extract<PresentTaskPayload, { kind: 'brief' }>, taskK
   const outline = (claimed.outline ?? null) as PresentOutline | null;
   // 0.63.0: 新設は newSite（種類と redact 済みの追加情報）を渡す。リニューアルは今まで通り（キーを足さない）
   const ns = newSiteOf(claimed);
-  const r = await callClaude(deps, rt, p.runId, taskKey, 'brief', () => rt.claude.brief(ns ? { outline, answers, newSite: ns } : { outline, answers }));
+  // 0.66.0: 自由設計があるときだけ client を足す（retry も保存値を読む）
+  const client = presentClientRequestOf(claimed);
+  const r = await callClaude(deps, rt, p.runId, taskKey, 'brief', () => rt.claude.brief({ ...(ns ? { outline, answers, newSite: ns } : { outline, answers }), ...(client ? { client } : {}) }));
   if (!r.ok) {
     if (!r.drop) await fail(r.code);
     return;
@@ -536,7 +558,8 @@ async function runArtStage(
     }
     callKey = res.callKey;
     stage = 'call';
-    const r = await safeClaude('art', () => rt.claude.artDirection!({ brief, persona, site, knowledge: sel!.text, maxInputChars }));
+    const client = presentClientRequestOf(run);
+    const r = await safeClaude('art', () => rt.claude.artDirection!({ brief, persona, site, knowledge: sel!.text, maxInputChars, ...(client ? { client } : {}) }));
     stage = 'close';
     await closeClaudeReservation(deps.ledger, { runId, callKey }, r, (micro) => rt.pricing.claudeActualJpy(micro));
     closed = true;
@@ -762,6 +785,7 @@ async function runVariant(p: DesignPayload, taskKey: string, rt: PresentRuntime 
   // run の kind（検査）と Stitch の文の kind（newSiteOf）が食い違えば回答を使わない（1208 lead nit）
   const kindMismatch = da.answers !== null && (presentRunKind(claimed) === 'new') !== (newSite !== null);
   const designAnswers = kindMismatch ? null : da.answers;
+  const client = presentClientRequestOf(claimed);
   // 1208 lead M4: 保存済みの回答が検査に通らない（1.6.0 の文に落ちる）ときは warn。問いの id と理由のコードだけ（値は出さない）
   if (da.invalid || kindMismatch) {
     log.warn('present.answers.invalid', { event: 'present.answers', runId: p.runId, taskKey, qid: da.invalid?.qid ?? null, reason: da.invalid?.reason ?? 'kind-mismatch' });
@@ -788,6 +812,8 @@ async function runVariant(p: DesignPayload, taskKey: string, rt: PresentRuntime 
       ...(designAnswers ? { answers: designAnswers } : {}),
       // 0.66.0: スマホ案は MOBILE で固定（PC 案はキーを足さない＝brief.device から）
       ...(mobile ? { deviceType: 'MOBILE' as const } : {}),
+      // 0.66.0: 自由設計（自由記述・写真の種類と使い方）があるときだけ
+      ...(client ? { client } : {}),
     }, {
       reserveUnit: async (call) => {
         const r = await reserveFor(deps, p.runId, taskKey, `stitch-${call}`, rt.pricing.stitchJpyPerCall(), rt.pricing.stitchUnitsPerCall());
@@ -827,7 +853,8 @@ async function runVariant(p: DesignPayload, taskKey: string, rt: PresentRuntime 
     return;
   }
   // 0.58.0 After 用の HTML（失敗は null + warn。案は失敗にしない）
-  const afterHtml = await afterHtmlFor(deps, rt, p.runId, p.index, html, screen.tailwindConfig ?? null, beforeImages, brief, designAnswers, mobile);
+  // 0.66.0: 写真があれば After の枠は写真を先に（presentDesignImagesOf。無ければ今まで通り Before だけ）
+  const afterHtml = await afterHtmlFor(deps, rt, p.runId, p.index, html, screen.tailwindConfig ?? null, presentDesignImagesOf(claimed, beforeImages), brief, designAnswers, mobile);
   const writeBlobs = (tx: Transaction, run: RunData) => {
     if (!imgOk) return;
     for (let n = 0; n < chunks; n++) {
@@ -856,7 +883,7 @@ async function runVariant(p: DesignPayload, taskKey: string, rt: PresentRuntime 
   // Claude チェック（失敗しても案は ready のまま見せる。AC4）
   const visible = screen.visibleText.slice(0, PRESENT_TEXT_LIMITS.checkVisibleChars);
   const answers = (claimed.answers ?? null) as PresentAnswers | null;
-  const c = await callClaude(deps, rt, p.runId, taskKey, 'check', () => rt.claude.check({ brief, visibleText: visible, knownText: knownText(outline, answers, brief, newSite?.info ?? null) }));
+  const c = await callClaude(deps, rt, p.runId, taskKey, 'check', () => rt.claude.check({ brief, visibleText: visible, knownText: knownText(outline, answers, brief, newSite?.info ?? null, presentFreeDesignOf(claimed.freeDesign)) }));
   if (!c.ok && c.drop) return;
   const done = await writeVariant(db, p, token, () => ({
     status: 'ready', execToken: null, leaseUntil: null,

@@ -23,7 +23,7 @@ import {
 } from '../ai/shared/presentContract';
 import { numbersIn, toHalfDigits } from '../ai/shared/numbersIn';
 import { presentAnswerHex } from '../ai/shared/presentPalette';
-import type { ClaudeAdapter, ClaudeResult, PresentArtInput, PresentNewSiteBriefInput } from './ports';
+import type { ClaudeAdapter, ClaudeResult, PresentArtInput, PresentClientRequest, PresentNewSiteBriefInput } from './ports';
 import {
   ART_SYSTEM,
   BRIEF_SYSTEM,
@@ -40,7 +40,9 @@ import {
   buildArtSystem,
   buildBriefMessage,
   buildCheckMessage,
+  CLIENT_REQUEST_PROMPT_CHARS,
   cleanText,
+  clientRequestJson,
   dataJson,
   outlineForPrompt,
   siteSummaryForArt,
@@ -60,11 +62,15 @@ export const PRESENT_CLAUDE_CONFIG = {
   timeoutMs: { brief: 150_000, check: 60_000, art: PRESENT_ART_LIMITS.timeoutMs } satisfies Record<PresentClaudeCall, number>,
 };
 
-/** 入力の上限文字（§5: brief 12,000 + 3,000 / check 4,000 + 4,000 / art 知識 12,000 + brief 4,000 + サイト 1,500） */
-const INPUT_CAP_CHARS: Record<PresentClaudeCall, number> = {
-  brief: PRESENT_PROMPT_CAPS.outlineJsonChars + PRESENT_PROMPT_CAPS.answersJsonChars,
+/**
+ * 入力の上限文字（§5: brief 12,000 + 3,000 / check 4,000 + 4,000 / art 知識 12,000 + brief 4,000 + サイト 1,500）。
+ * 0.66.0: brief・art に <client_request>（JSON ≤11,000 ＋ 1 文 ＋ タグ = CLIENT_REQUEST_PROMPT_CHARS）を足す（自由記述 ≤10,000 字。2026-12-15 ユーザー決定）。
+ * 予約の最悪値はこの分だけ上がる（自由設計の無い run も同じ予約。精算は実際のトークン）
+ */
+export const INPUT_CAP_CHARS: Record<PresentClaudeCall, number> = {
+  brief: PRESENT_PROMPT_CAPS.outlineJsonChars + PRESENT_PROMPT_CAPS.answersJsonChars + CLIENT_REQUEST_PROMPT_CHARS,
   check: PRESENT_PROMPT_CAPS.briefJsonChars + PRESENT_PROMPT_CAPS.visibleChars,
-  art: PRESENT_ART_LIMITS.knowledgeChars + PRESENT_ART_LIMITS.briefJsonChars + PRESENT_ART_LIMITS.siteJsonChars,
+  art: PRESENT_ART_LIMITS.knowledgeChars + PRESENT_ART_LIMITS.briefJsonChars + PRESENT_ART_LIMITS.siteJsonChars + CLIENT_REQUEST_PROMPT_CHARS,
 };
 /** art の system は ART_SYSTEM（規則）＋ <design_knowledge>（呼び出しごと。buildArtSystem）。ここは規則の部分（最悪値の計算に使う） */
 const SYSTEMS: Record<PresentClaudeCall, string> = { brief: BRIEF_SYSTEM, check: CHECK_SYSTEM, art: ART_SYSTEM };
@@ -467,14 +473,16 @@ export function createClaudeAdapter(deps: ClaudeAdapterDeps): ClaudeAdapter {
   }
 
   return {
-    brief({ outline, answers, newSite }: { outline: PresentOutline | null; answers: PresentAnswers; newSite?: PresentNewSiteBriefInput | null }) {
+    brief({ outline, answers, newSite, client }: { outline: PresentOutline | null; answers: PresentAnswers; newSite?: PresentNewSiteBriefInput | null; client?: PresentClientRequest | null }) {
+      // 0.66.0: 自由設計（無ければ null＝今の文と同じ）
+      const cj = clientRequestJson(client);
       // 0.63.0 新設: <new_site>（種類＋redact 済みの追加情報）と新設の設問の文言・新設の system（リニューアルは下の今の文のまま）
       if (newSite) {
-        const msg = buildNewSiteBriefMessage(newSiteForPrompt(newSite), answersForPrompt(answers, 'new').json);
+        const msg = buildNewSiteBriefMessage(newSiteForPrompt(newSite), answersForPrompt(answers, 'new').json, cj);
         return run('brief', msg, BRIEF_SCHEMA, (raw) => validateBrief(raw, answers, 'new'), BRIEF_SYSTEM_NEW);
       }
       const o = outline ? outlineForPrompt(outline).json : null;
-      return run('brief', buildBriefMessage(o, answersForPrompt(answers).json), BRIEF_SCHEMA, (raw) => validateBrief(raw, answers));
+      return run('brief', buildBriefMessage(o, answersForPrompt(answers).json, cj), BRIEF_SCHEMA, (raw) => validateBrief(raw, answers));
     },
     check({ brief, visibleText, knownText }: { brief: PresentBrief; visibleText: string; knownText: string }) {
       const visible = cleanText(visibleText, PRESENT_PROMPT_CAPS.visibleChars);
@@ -493,7 +501,7 @@ export function createClaudeAdapter(deps: ClaudeAdapterDeps): ClaudeAdapter {
       let msg: string;
       try {
         system = buildArtSystem(input.knowledge);
-        msg = buildArtMessage(briefForArt(input.brief), siteSummaryForArt(input.site), input.persona);
+        msg = buildArtMessage(briefForArt(input.brief), siteSummaryForArt(input.site), input.persona, clientRequestJson(input.client));
       } catch {
         deps.logger?.warn('present claude failed', { call: 'art', code: 'art-failed', sent: false, httpStatus: null, durationMs: now() - started });
         return { ok: false, code: 'art-failed', sent: false, httpStatus: null, durationMs: now() - started };
