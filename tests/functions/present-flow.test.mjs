@@ -236,17 +236,16 @@ test('一部の案が失敗 → ready、作り直しは失敗した案だけ（a
   assert.deepEqual(w.queue.map((q) => [q.index, q.attempt]), [[1, 1]]);
 });
 
-test('上限: run の上限を超える予約は AI を呼ばずに failed（cap-run）', async () => {
-  // 2026-12-08: analyze が無くなったので、brief 1 回の予約だけで run の上限（¥1,000）を超える値にする
-  const w = await world({ pricing: { claudeJpy: PRESENT_CAPS.runJpy + 1 } });
+test('上限なし（12-15）: 旧い run の上限（¥2,000）を超える予約でも止めずに進む', async () => {
+  assert.equal(PRESENT_CAPS.runJpy, Infinity);
+  const w = await world({ pricing: { claudeJpy: 2_001 } });
   const s = await w.start();
   await w.submit(s.runId);
   await w.drain();
   const r = await run(s.runId);
-  assert.equal(r.state, 'failed');
-  assert.equal(r.errorCode, 'cap-run');
-  assert.equal(r.spentJpy, 0);
-  assert.equal(r.brief ?? null, null);
+  assert.notEqual(r.errorCode, 'cap-run');
+  assert.ok(r.spentJpy >= 2_001, `spent ${r.spentJpy}`);
+  assert.notEqual(r.brief ?? null, null);
 });
 
 test('生成中の削除: 予約は最悪値で計上・月の reserved は 0・worker の書き込みは捨てる', async () => {

@@ -13,12 +13,12 @@
 
 /** 費用と回数の上限（D-3・AC10・AC12。変更はユーザー確認） */
 export const PRESENT_CAPS = {
-  /** 1 回のライブ提案（run）の上限（円）。0.66.0: device=both で スマホ 3 案の Stitch が増えるため 1,000 → 2,000（ユーザー承認） */
-  runJpy: 2_000,
-  /** 月（JST）の上限（円） */
-  monthJpy: 10_000,
-  /** 月の Stitch 呼び出し回数（1 単位 = generate 1 回 または poll / list 1 回） */
-  stitchMonthUnits: 300,
+  /** 1 回のライブ提案（run）の上限（円）。0.66.0: device=both で スマホ 3 案の Stitch が増えるため 1,000 → 2,000（ユーザー承認）。12-15 ユーザー決定で上限なし */
+  runJpy: Number.POSITIVE_INFINITY,
+  /** 月（JST）の上限（円）。12-15 ユーザー決定で上限なし（Infinity＝比較で拒否しない。使った額は presentUsage に記録し続ける） */
+  monthJpy: Number.POSITIVE_INFINITY,
+  /** 月の Stitch 呼び出し回数（1 単位 = generate 1 回 または poll / list 1 回）。12-15 ユーザー決定で上限なし */
+  stitchMonthUnits: Number.POSITIVE_INFINITY,
   /** startPresentRun の回数（1 時間・管理者 1 人あたり） */
   startsPerHour: 20,
 } as const;
@@ -1616,8 +1616,9 @@ export interface PresentCostView {
 }
 
 const yen = (n: number): string => `¥${String(Math.max(0, Math.ceil(n))).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}`;
+const capYen = (n: number): string => (Number.isFinite(n) ? yen(n) : '上限なし');
 
 /** 「今回 ¥x / ¥1,000・今月 ¥y / ¥10,000」（spent + reserved を渡す） */
 export function presentCostLine(c: PresentCostView): string {
-  return `今回 ${yen(c.runJpy)} / ${yen(PRESENT_CAPS.runJpy)}・今月 ${yen(c.monthJpy)} / ${yen(PRESENT_CAPS.monthJpy)}`;
+  return `今回 ${yen(c.runJpy)} / ${capYen(PRESENT_CAPS.runJpy)}・今月 ${yen(c.monthJpy)} / ${capYen(PRESENT_CAPS.monthJpy)}`;
 }

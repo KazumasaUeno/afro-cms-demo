@@ -121,37 +121,17 @@ test('reserve: run が無い（not-found）・deleting は拒否し、予約も�
   assert.deepEqual(lines.filter((l) => l.level === 'warn').map((l) => l.fields.code), ['not-found', 'deleting']);
 });
 
-test('reserve: run の上限 — spent + reserved + worst が ¥2,000（0.66.0）ちょうどは通し、超えたら cap-run（呼ぶ前に止める）', async () => {
-  const { ms } = await freshMonth();
-  const ledger = createFirestoreLedger(db, { logger: capture().logger });
-  const runId = await seedRun({ spentJpy: 1900, reservedJpy: 50 });
-  assert.deepEqual(await ledger.reserve({ runId, callKey: key(runId, 'claude-analyze'), worstJpy: 51, stitchUnits: 0, nowMs: ms }), { ok: false, code: 'cap-run' });
-  assert.equal((await resv(runId, key(runId, 'claude-analyze'))).exists, false);
-  assert.deepEqual(await ledger.reserve({ runId, callKey: key(runId, 'claude-brief'), worstJpy: 50, stitchUnits: 0, nowMs: ms }), { ok: true, reused: false });
-  assert.equal((await run(runId)).reservedJpy, 100);
-  assert.equal(PRESENT_CAPS.runJpy, 2000);
-});
-
-test('reserve: 月の上限 ¥10,000 を超えるなら cap-month（別の run でも）', async () => {
+test('reserve: 12-15 上限なし — 旧い run（¥2,000）・月（¥10,000）・Stitch 月 300 単位を超えても予約できる（使った額は記録し続ける）', async () => {
+  assert.deepEqual([PRESENT_CAPS.runJpy, PRESENT_CAPS.monthJpy, PRESENT_CAPS.stitchMonthUnits], [Infinity, Infinity, Infinity]);
   const { ms, key: mk } = await freshMonth();
-  await db.doc(`presentUsage/${mk}`).set({ spentJpy: 9_980, reservedJpy: 10, stitchUnits: 0 });
+  await db.doc(`presentUsage/${mk}`).set({ spentJpy: 50_000, reservedJpy: 10, stitchUnits: 900 });
   const ledger = createFirestoreLedger(db, { logger: capture().logger });
-  const runId = await seedRun();
-  assert.deepEqual(await ledger.reserve({ runId, callKey: key(runId), worstJpy: 11, stitchUnits: 0, nowMs: ms }), { ok: false, code: 'cap-month' });
-  assert.deepEqual(await ledger.reserve({ runId, callKey: key(runId), worstJpy: 10, stitchUnits: 0, nowMs: ms }), { ok: true, reused: false });
-  assert.equal((await usage(mk)).reservedJpy, 20);
-  assert.equal(PRESENT_CAPS.monthJpy, 10_000);
-});
-
-test('reserve: 月の Stitch 単位 300（poll も 1 単位）を超えるなら cap-stitch-month', async () => {
-  const { ms, key: mk } = await freshMonth();
-  await db.doc(`presentUsage/${mk}`).set({ spentJpy: 0, reservedJpy: 0, stitchUnits: 299 });
-  const ledger = createFirestoreLedger(db, { logger: capture().logger });
-  const runId = await seedRun();
+  const runId = await seedRun({ spentJpy: 5_000, reservedJpy: 50 });
+  assert.deepEqual(await ledger.reserve({ runId, callKey: key(runId, 'claude-brief'), worstJpy: 3_000, stitchUnits: 0, nowMs: ms }), { ok: true, reused: false });
   assert.deepEqual(await ledger.reserve({ runId, callKey: key(runId, 'stitch-0'), worstJpy: 0, stitchUnits: 1, nowMs: ms }), { ok: true, reused: false });
-  assert.deepEqual(await ledger.reserve({ runId, callKey: key(runId, 'stitch-1'), worstJpy: 0, stitchUnits: 1, nowMs: ms }), { ok: false, code: 'cap-stitch-month' });
-  assert.equal((await usage(mk)).stitchUnits, 300);
-  assert.equal(PRESENT_CAPS.stitchMonthUnits, 300);
+  assert.equal((await run(runId)).reservedJpy, 3_050);
+  assert.equal((await usage(mk)).reservedJpy, 3_010);
+  assert.equal((await usage(mk)).stitchUnits, 901);
 });
 
 test('reserve: 同じ callKey は二重に予約しない（reused:true・warn で鍵を出す）', async () => {
@@ -383,10 +363,10 @@ test('T-T-4: run の最悪値（brief + art + check×3 + Stitch 9 単位。analy
   assert.equal(art, claudeWorstJpy(artWorst, PARAMS));
   assert.ok(art > 0 && art <= 15, `art の最悪値 ¥${art}（§9 ≈ ¥11）`);
   const total = p.claudeWorstJpy('brief') + art + 3 * p.claudeWorstJpy('check') + 9 * p.stitchJpyPerCall();
-  assert.ok(total < PRESENT_CAPS.runJpy, `run の最悪値 ¥${total} < ¥${PRESENT_CAPS.runJpy}`);
-  // 0.66.0: device=both はスマホ 3 案の Stitch（9 単位。Claude チェックなし）が増える。それでも上限 ¥2,000 の内側
+  assert.ok(total < 2000, `run の最悪値 ¥${total} < ¥2,000`);
+  // 0.66.0: device=both はスマホ 3 案の Stitch（9 単位。Claude チェックなし）が増える。旧い上限 ¥2,000 の内側（12-15 から上限なし。目安として残す）
   const both = total + 9 * p.stitchJpyPerCall();
-  assert.ok(both < PRESENT_CAPS.runJpy, `both の最悪値 ¥${both} < ¥${PRESENT_CAPS.runJpy}`);
+  assert.ok(both < 2000, `both の最悪値 ¥${both} < ¥2,000`);
   const noArt = livePricing({ ...real, artWorstCase: undefined }, PARAMS);
   assert.throws(() => noArt.claudeWorstJpy('art'), /art-not-priced/);
   assert.equal(noArt.claudeWorstJpy('brief'), p.claudeWorstJpy('brief'), '他の呼び出しの値段は変わらない');

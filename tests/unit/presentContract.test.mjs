@@ -29,7 +29,7 @@ function minimal() {
 }
 
 test('caps / timeouts / ttl = plan §5・AC1・AC8・AC12・AC14', () => {
-  assert.deepEqual({ ...PRESENT_CAPS }, { runJpy: 2000, monthJpy: 10000, stitchMonthUnits: 300, startsPerHour: 20 });
+  assert.deepEqual({ ...PRESENT_CAPS }, { runJpy: Infinity, monthJpy: Infinity, stitchMonthUnits: Infinity, startsPerHour: 20 });
   assert.equal(PRESENT_TIMEOUTS.siteFetchMs, 15000);
   assert.equal(PRESENT_TIMEOUTS.displayMs, 20000);
   assert.equal(PRESENT_TIMEOUTS.stitchPerVariantMs, 480000);
@@ -190,8 +190,8 @@ test('sniffImageMime: png / jpeg / webp, else null', () => {
 });
 
 test('presentCostLine (AC11)', () => {
-  assert.equal(presentCostLine({ runJpy: 187, monthJpy: 1234.2 }), '今回 ¥187 / ¥2,000・今月 ¥1,235 / ¥10,000');
-  assert.equal(presentCostLine({ runJpy: -1, monthJpy: 0 }), '今回 ¥0 / ¥2,000・今月 ¥0 / ¥10,000');
+  assert.equal(presentCostLine({ runJpy: 187, monthJpy: 1234.2 }), '今回 ¥187 / 上限なし・今月 ¥1,235 / 上限なし');
+  assert.equal(presentCostLine({ runJpy: -1, monthJpy: 0 }), '今回 ¥0 / 上限なし・今月 ¥0 / 上限なし');
 });
 
 test('generated copy for functions is in sync and contract imports nothing outside', () => {

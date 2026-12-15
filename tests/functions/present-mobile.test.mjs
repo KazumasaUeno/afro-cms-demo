@@ -183,8 +183,8 @@ test('0.66.0 二重実行: 同じスマホ案のタスクをもう一度受け�
   assert.equal(mobileClaimOf({ ...live, brief: { device: 'pc' } }, q, { gen: 1, attempt: 0 }), 'close');
 });
 
-test('0.66.0 費用: スマホ案の Stitch も予約→精算（失敗は最悪値）。上限 ¥2,000 を超える呼び出しは cap-run で止め、PC 案と run は ready のまま', async () => {
-  assert.equal(PRESENT_CAPS.runJpy, 2000);
+test('0.66.0 費用: スマホ案の Stitch も予約→精算（失敗は最悪値）。12-15 上限なし: 旧い ¥2,000 を超えても 6 案とも作る', async () => {
+  assert.equal(PRESENT_CAPS.runJpy, Infinity);
   {
     const w = await world({ pricing: { stitchJpy: 50, stitchUnits: 1 }, fail: { stitchMobile: [1] } });
     const runId = await submitted(w);
@@ -202,8 +202,8 @@ test('0.66.0 費用: スマホ案の Stitch も予約→精算（失敗は最悪
     await w.drain();
     const r = await run(runId);
     assert.equal(r.state, 'ready');
-    assert.equal(r.spentJpy, 2000, 'PC 3 × 400 + スマホ 2 × 400 = ¥2,000 ちょうどまで通る');
-    assert.deepEqual((await mobiles(runId)).map((m) => [m.status, m.errorCode]), [['ready', null], ['ready', null], ['failed', 'cap-run']]);
+    assert.equal(r.spentJpy, 2400, 'PC 3 × 400 + スマホ 3 × 400 = ¥2,400（旧い上限を超えても止めない）');
+    assert.deepEqual((await mobiles(runId)).map((m) => [m.status, m.errorCode]), [['ready', null], ['ready', null], ['ready', null]]);
     assert.deepEqual((await desktops(runId)).map((v) => v.status), ['ready', 'ready', 'ready']);
   }
 });
