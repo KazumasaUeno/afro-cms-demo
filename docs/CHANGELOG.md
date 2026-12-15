@@ -1506,3 +1506,4 @@
   - 関門（deploy-firebase.mjs）: provider=gemini のとき法務の記録に行「AI-SCOPE: present-gemini」を要求（行はまだ書かない＝ユーザーの承認まで本番へ gemini は出ない）。`GEMINI_API_KEY` の worker への結び付けも provider=gemini のときだけ（関門の版の確認と同じ条件）。stitch へ戻すと Gemini の鍵は要らない
 - 戻し方: `functions/.env.afro-cms-4a6ff` を `PRESENT_DESIGN_PROVIDER=stitch` にして functions を再 deploy（Secret・メモリはそのままで動く）。完全に戻すなら 0.66.3（ba7cd91）から functions を deploy
 - 出す前の確認（未実施）: Cloud Functions 第 2 世代の Linux での Chromium の起動・日本語フォント・コールドスタート（docs の報告参照）
+- 12-15 追記: 実データ（求人サイト）で出力 16,000・24,000 トークンは途中で打ち切り（MAX_TOKENS）、48,000 で 3 案とも完了（64〜109 秒・約 ¥23〜34）→ GEMINI_MAX_OUTPUT_TOKENS 48,000（最悪 約 ¥68/案）。法務の記録に `AI-SCOPE: present-gemini`（ユーザー判断 12-15・有料プロジェクトの鍵）

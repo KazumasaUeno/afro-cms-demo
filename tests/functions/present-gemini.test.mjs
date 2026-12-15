@@ -222,11 +222,11 @@ test('gemini: oversize screenshot → resized by sharp hook; without resizer or 
   assert.equal(stillBig.ok, false);
 });
 
-test('gemini: worst-case price = (40k in × $1.5 + 16k out × $7.5)/1M × jpyPerUsd, rounded up; generator exposes it', () => {
+test('gemini: worst-case price = (40k in × $1.5 + 48k out × $7.5)/1M × jpyPerUsd, rounded up; generator exposes it', () => {
   const expect = Math.ceil(((GEMINI_MAX_INPUT_TOKENS * 1.5 + GEMINI_MAX_OUTPUT_TOKENS * 7.5) / 1e6) * 160);
   assert.equal(geminiWorstJpyPerCall(PARAMS), expect);
-  assert.equal(expect, 29);
-  assert.equal(createGeminiGenerator({ apiKey: KEY, costParams: PARAMS, renderer: fakeRenderer() }).worstJpyPerCall(), 29);
+  assert.equal(expect, 68);
+  assert.equal(createGeminiGenerator({ apiKey: KEY, costParams: PARAMS, renderer: fakeRenderer() }).worstJpyPerCall(), 68);
   assert.equal(geminiJpy({ input: 5000, output: 9000 }, PARAMS), Math.ceil(((5000 * 1.5 + 9000 * 7.5) / 1e6) * 160));
   assert.throws(() => geminiJpy({ input: -1, output: 0 }, PARAMS));
 });
@@ -250,7 +250,7 @@ test('resolveLiveAdapters: default provider = stitch (needs STITCH key, not Gemi
   assert.equal(s.provider, 'stitch'); assert.equal(s.stitch.worstJpyPerCall(), 50);
   assert.equal(resolveLiveAdapters({ anthropic: 'a', stitch: '', gemini: 'g' }, PARAMS, log), null);
   const g = resolveLiveAdapters({ anthropic: 'a', stitch: '', gemini: 'g' }, PARAMS, log, { provider: 'gemini', renderer });
-  assert.equal(g.provider, 'gemini'); assert.equal(g.stitch.worstJpyPerCall(), 29);
+  assert.equal(g.provider, 'gemini'); assert.equal(g.stitch.worstJpyPerCall(), 68);
   assert.equal(resolveLiveAdapters({ anthropic: 'a', stitch: 's', gemini: '' }, PARAMS, log, { provider: 'gemini', renderer }), null);
   assert.equal(resolveLiveAdapters({ anthropic: '', stitch: 's', gemini: 'g' }, PARAMS, log, { provider: 'gemini', renderer }), null);
 });

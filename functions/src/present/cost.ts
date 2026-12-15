@@ -139,7 +139,8 @@ export function claudeWorstJpy(worst: { inputTokens: number; outputTokens: numbe
  */
 export const GEMINI_INPUT_USD_PER_MTOK = 1.5;
 export const GEMINI_OUTPUT_USD_PER_MTOK = 7.5;
-export const GEMINI_MAX_OUTPUT_TOKENS = 16_000;
+/** 12-15 実データ（求人サイト）で 16,000・24,000 は MAX_TOKENS、48,000 で 3 案とも STOP（最大 約 25,300 + 思考 3,116）→ 48,000（ユーザー承認） */
+export const GEMINI_MAX_OUTPUT_TOKENS = 48_000;
 export const GEMINI_MAX_INPUT_TOKENS = 40_000;
 
 /** Gemini の使用トークン → 円（切り上げ。過小に数えない） */
