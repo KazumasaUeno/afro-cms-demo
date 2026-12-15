@@ -7,3 +7,4 @@
 - [ ] **スタジオの手直しの画面（U9〜U12）は実ブラウザで確認していない**（単体テスト・型・ビルドのみ）。internal へ出す前に Playwright の Focused で取り込み・戻す・再承認・お客様の承認画面を一巡する（qa-engineer）
 - [ ] **スタジオの手直し: `LiveDesignPreviewPage` の AI 版（再承認の版のプレビュー）は対象外のまま**（承認画面と全画面プレビューの手直し版の見せ方は U11 の範囲だけ）。必要なら別単位で扱う（ui-ux-designer / frontend）
 - [ ] 手直し（HTML IO）E2E の軽微 3 点（12-15 QA）: 代理承認後も履歴に「承認のまま（第 0 版）」等が残る（系列を新しい承認版へ寄せる表示）／承認の履歴で手直しの依頼が「トップデザインの承認を依頼」と出る／デモの文言「お客様のポータルに…出ています」（デモは保存しない）
+- [ ] live リリース画面（0.65.1）を demo の ReleasePage と揃える: ReleaseLiveView は複製（共通部品に寄せる）・納品予定日の行と SitePreviewButton・段階前の説明文が demo と違う／release.ts の siteLaunchedAt・releaseDate は判定に未使用（12-15 CR Minor）

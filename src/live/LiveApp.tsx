@@ -99,8 +99,9 @@ const router = createBrowserRouter([{
       { path: 'cms', element: <RoleRoute roles={admin}><HearingGate><LiveCmsPage kind="page" /></HearingGate></RoleRoute> },
       { path: 'cms/news', element: <RoleRoute roles={admin}><HearingGate><LiveCmsPage kind="news" /></HearingGate></RoleRoute> },
       { path: 'insights', element: <RoleRoute roles={admin}><HearingGate><LiveInsightsPage /></HearingGate></RoleRoute> },
-      // AI SEO（2026-12-11。見た目だけのモック。運用・改善の段階のボタンから開く）
+      // リリース（2026-12-15。見るだけ。公開の承認は無い）
       { path: 'release', element: <RoleRoute roles={admin}><HearingGate><LiveReleasePage /></HearingGate></RoleRoute> },
+      // AI SEO（2026-12-11。見た目だけのモック。運用の段階のボタンから開く）
       { path: 'seo', element: <RoleRoute roles={admin}><HearingGate><LiveAiSeoPage /></HearingGate></RoleRoute> },
       { path: 'users', element: <RoleRoute roles={admin}><LiveUsersPage /></RoleRoute> },
       { path: 'present', element: <RoleRoute roles={admin}><PresentPage /></RoleRoute> },

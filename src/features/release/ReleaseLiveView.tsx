@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, CheckCircle2, Circle, ExternalLink, Rocket } fro
 import { Link as RouterLink } from 'react-router-dom';
 import { PageHeader, SectionTitle, StatusPill, Surface } from '@/components/ui';
 import { formatDateTime } from '@/services/time';
+import { ymdText } from '@/features/requirements/requirementsDoc';
 import { tokens } from '@/theme/tokens';
 import { LIVE_RELEASE_NOTE, type LiveReleaseView } from '@/live/release';
 
@@ -37,7 +38,7 @@ export function ReleaseLiveView({ siteName, view, releaseDate, detailTo, quality
             </Box>
             <Box component="dl" sx={{ m: 0, display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, auto))', columnGap: 3, rowGap: 0.5, minWidth: 0 }}>
               <Typography component="dt" variant="caption" color="text.secondary">公開予定日</Typography>
-              <Typography component="dd" variant="body2" sx={{ m: 0, fontWeight: 650 }}>{releaseDate ?? '未入力'}</Typography>
+              <Typography component="dd" variant="body2" sx={{ m: 0, fontWeight: 650 }}>{releaseDate ? ymdText(releaseDate) : '未入力'}</Typography>
               <Typography component="dt" variant="caption" color="text.secondary">制作中のサイト</Typography>
               <Typography component="dd" variant="body2" sx={{ m: 0, fontWeight: 650, minWidth: 0, overflowWrap: 'anywhere' }}>
                 {view.stagingUrl ? (
