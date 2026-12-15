@@ -708,6 +708,15 @@ test('F4 stitch: deviceType は mobile → MOBILE、pc・both → DESKTOP', asyn
   }
 });
 
+test('0.66.0 stitch: input.deviceType があれば brief.device より優先（both のスマホ案 = MOBILE）。無ければ F4 のまま', async () => {
+  for (const [device, override, want] of [['both', 'MOBILE', 'MOBILE'], ['pc', 'MOBILE', 'MOBILE'], ['mobile', 'DESKTOP', 'DESKTOP'], ['both', undefined, 'DESKTOP']]) {
+    const f = fakeStitch();
+    await gen(f).generate({ index: 1, brief: { ...BRIEF, device }, outlineText: '', ...(override ? { deviceType: override } : {}) }, okReserve());
+    const g = f.log.find((l) => l.args);
+    assert.equal(g.args.deviceType, want, `${device}/${override}`);
+  }
+});
+
 test('F2 stitch prompt: 写真・イラスト単体ではなく Web ページの UI 画面を指示する', () => {
   const p = buildStitchPrompt({ index: 0, brief: BRIEF, outlineText: '' });
   assert.ok(p.includes('single web page UI design screen'));

@@ -29,7 +29,7 @@ function minimal() {
 }
 
 test('caps / timeouts / ttl = plan §5・AC1・AC8・AC12・AC14', () => {
-  assert.deepEqual({ ...PRESENT_CAPS }, { runJpy: 1000, monthJpy: 10000, stitchMonthUnits: 300, startsPerHour: 20 });
+  assert.deepEqual({ ...PRESENT_CAPS }, { runJpy: 2000, monthJpy: 10000, stitchMonthUnits: 300, startsPerHour: 20 });
   assert.equal(PRESENT_TIMEOUTS.siteFetchMs, 15000);
   assert.equal(PRESENT_TIMEOUTS.displayMs, 20000);
   assert.equal(PRESENT_TIMEOUTS.stitchPerVariantMs, 480000);
@@ -190,8 +190,8 @@ test('sniffImageMime: png / jpeg / webp, else null', () => {
 });
 
 test('presentCostLine (AC11)', () => {
-  assert.equal(presentCostLine({ runJpy: 187, monthJpy: 1234.2 }), '今回 ¥187 / ¥1,000・今月 ¥1,235 / ¥10,000');
-  assert.equal(presentCostLine({ runJpy: -1, monthJpy: 0 }), '今回 ¥0 / ¥1,000・今月 ¥0 / ¥10,000');
+  assert.equal(presentCostLine({ runJpy: 187, monthJpy: 1234.2 }), '今回 ¥187 / ¥2,000・今月 ¥1,235 / ¥10,000');
+  assert.equal(presentCostLine({ runJpy: -1, monthJpy: 0 }), '今回 ¥0 / ¥2,000・今月 ¥0 / ¥10,000');
 });
 
 test('generated copy for functions is in sync and contract imports nothing outside', () => {
@@ -482,4 +482,26 @@ test('T-U0-1e: designKnowledge の stub は署名だけ（本体は Unit K）', 
   // 既定引数（files = DESIGN_KNOWLEDGE）を除いた必須の引数の数
   assert.equal(detectIndustries.length, 1);
   assert.equal(selectDesignKnowledge.length, 2);
+});
+
+// ---------- 0.66.0 device=both のスマホ案（PLAN_0.66.0_PRESENT_BOTH_DEVICES） ----------
+import * as C066 from '../../src/shared/ai/presentContract.ts';
+
+test('0.66.0 スマホ案の path・タスク鍵・payload・device 判定・文書 ID の見分け', () => {
+  assert.equal(C066.presentMobilePath('r1', 2), 'presentRuns/r1/presentVariants/m2');
+  assert.equal(C066.presentMobileBlobPath('r1', 0, 3), 'presentRuns/r1/presentBlobs/m0-3');
+  assert.equal(C066.presentMobileTaskKey('r1', 1, 4), 'present:r1:m1:4');
+  const p = { kind: 'mobile', runId: 'run-0001', requestId: 'req-00000001', gen: 1, index: 1, attempt: 0 };
+  assert.equal(C066.isPresentTaskPayload(p), true);
+  assert.equal(C066.presentTaskKey(p), 'present:run-0001:m1:0');
+  assert.equal(C066.presentTaskKey({ ...p, kind: 'variant' }), 'present:run-0001:v1:0', 'PC 案の鍵は変わらない');
+  assert.equal(C066.isPresentTaskPayload({ ...p, index: 3 }), false);
+  assert.equal(C066.isPresentTaskPayload({ ...p, extra: 1 }), false);
+  assert.equal(C066.presentWantsMobile({ device: 'both' }), true);
+  assert.equal(C066.presentWantsMobile({ device: 'pc' }), false);
+  assert.equal(C066.presentWantsMobile({ device: 'mobile' }), false);
+  assert.equal(C066.presentWantsMobile(null), false);
+  assert.deepEqual(C066.presentVariantDocKind('0'), { kind: 'desktop', index: 0 });
+  assert.deepEqual(C066.presentVariantDocKind('m2'), { kind: 'mobile', index: 2 });
+  for (const bad of ['3', 'm3', 'mm0', '', '00', 'x1']) assert.equal(C066.presentVariantDocKind(bad), null, bad);
 });

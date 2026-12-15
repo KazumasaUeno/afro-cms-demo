@@ -51,7 +51,7 @@ async function runScenario(clock, requestId, afterSubmit = null) {
   const prompts = new Map();
   const inputs = new Map();
   const mockStitch = createMockStitch(o);
-  const stitch = { ...mockStitch, generate: async (input, hooks) => { prompts.set(input.index, buildStitchPrompt(input)); inputs.set(input.index, input); return mockStitch.generate(input, hooks); } };
+  const stitch = { ...mockStitch, generate: async (input, hooks) => { if (input.deviceType === 'MOBILE') return mockStitch.generate(input, hooks); prompts.set(input.index, buildStitchPrompt(input)); inputs.set(input.index, input); return mockStitch.generate(input, hooks); } };
   const tdeps = { db, now: () => clock, newToken: () => `tok${++seq}`, ledger, tasks, log,
     runtime: async () => ({ mode: 'mock', claude: createMockClaude(o), stitch, pricing: mockPricing({}) }) };
   const auth = { uid, token: { email: `${uid}@x.example`, email_verified: true } };
@@ -86,7 +86,7 @@ test('0.60.0 統合: あたたかい保育園の brief → 案3 の指示文は 
     for (const k of Object.keys(STC_MOOD_EN)) assert.ok(!prompts.get(i).includes(STC_MOOD_EN[k]) && !prompts.get(i).includes(STC_MOOD_ANSWER_EN[k]), `案${i + 1} に性格の Mood は無い`);
   }
 
-  const vs = (await db.collection(`presentRuns/${s.runId}/presentVariants`).get()).docs.map((d) => d.data());
+  const vs = (await db.collection(`presentRuns/${s.runId}/presentVariants`).get()).docs.filter((d) => /^[0-2]$/.test(d.id)).map((d) => d.data());
   const v3 = vs.find((v) => v.index === 2);
   assert.ok(v3 && typeof v3.afterHtml === 'string', '案3 の afterHtml');
   assert.match(v3.afterHtml, /<body class="[^"]*\bpw-p-v3-storybook\b/, '案3 の After は storybook のパック');
@@ -98,7 +98,8 @@ test('1208 lead M4: 送信後に保存済みの回答が壊れたら、タスク
     await db.doc(`presentRuns/${id}`).update({ answers: { ...ANSWERS, 'r1-action': { choices: [MARK] } } });
   });
   assert.equal(prompts.size, 3, 'Stitch は 3 案（回答が壊れても止めない）');
-  const inv = warns.filter(([m]) => m === 'present.answers.invalid');
+  // 0.66.0: d5=both のスマホ案も同じ warn を出す（PC 案のタスク鍵 :v{i}: だけを数える）
+  const inv = warns.filter(([m, f]) => m === 'present.answers.invalid' && /:v[0-2]:/.test(f.taskKey));
   assert.equal(inv.length, 3, '案ごとに 1 回');
   for (const [, f] of inv) {
     assert.deepEqual(Object.keys(f).sort(), ['event', 'qid', 'reason', 'runId', 'taskKey']);

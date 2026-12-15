@@ -12,7 +12,7 @@ import { errorCodeOf, type AiLogger } from '../ai/log';
 import {
   PRESENT_BEFORE_PART_ID, PRESENT_CAPS, PRESENT_COLLECTIONS, PRESENT_LEASE_MS, PRESENT_RECENT_LIMIT, PRESENT_SIZE_LIMITS, PRESENT_SWEEP_LIMIT, PRESENT_TTL_FIELD,
   isPresentErrorCode, isPresentSiteStyle, isRetryPresentStageInput, isRunIdInput, isStartPresentRunInput, presentHourKey, presentMonthKey, presentReferenceUrl,
-  isPresentDesignPickDoc, presentRunKind, presentUsagePath, validateAnswers, validateNewSiteInput, validatePresentDesign,
+  isPresentDesignPickDoc, presentRunKind, presentUsagePath, presentWantsMobile, validateAnswers, validateNewSiteInput, validatePresentDesign,
   type PresentDesignPickDoc, type PresentErrorCode, type PresentNewSiteDoc, type PresentNewSiteInput, type PresentSiteStyle, type PresentVariantIndex, type RetryPresentStageOutput,
   type StartPresentRunOutput, type SubmitPresentHearingOutput,
 } from '../ai/shared/presentContract';
@@ -20,7 +20,7 @@ import { redactText } from '../ai/shared/redact';
 import type { PresentLedger } from './cost';
 import type { PresentConfig } from './flags';
 import type { PresentTaskQueue, SiteFetcher } from './ports';
-import { enqueuePresentTask, enqueueVariant, expireStale, num, ownerFields, runAlive, runRef, variantRef, type RunData, type VariantData } from './task';
+import { enqueuePresentTask, enqueueVariant, expireStale, mobileRef, num, ownerFields, runAlive, runRef, variantRef, type RunData, type VariantData } from './task';
 
 export interface PresentCallableDeps {
   db: Firestore;
@@ -302,8 +302,12 @@ export function handleRetryPresentStage(req: { auth?: AuthLike | null; data: unk
     // 止まった段（lease 切れ）を先に failed（lease-expired）へ。画面は leaseUntil / analyzeLeaseUntil を過ぎたらこの retry を呼ぶ（CR-Blocker）
     const expired = await expireStale(db, deps.ledger, input.runId, now(), log);
     const vrefs = ([0, 1, 2] as const).map((i) => variantRef(db, input.runId, i));
+    // 0.66.0: スマホ案（m0..m2）も読む（brief.device が both のときだけ積み直す）
+    const mrefs = ([0, 1, 2] as const).map((i) => mobileRef(db, input.runId, i));
     const plan = await db.runTransaction(async (tx) => {
-      const [runSnap, ...vSnaps] = await Promise.all([tx.get(ref), ...vrefs.map((r) => tx.get(r))]);
+      const [runSnap, ...dSnaps] = await Promise.all([tx.get(ref), ...vrefs.map((r) => tx.get(r)), ...mrefs.map((r) => tx.get(r))]);
+      const vSnaps = dSnaps.slice(0, vrefs.length);
+      const mSnaps = dSnaps.slice(vrefs.length);
       const run = runSnap.data() as RunData | undefined;
       if (!run || run.by !== uid) throw presentError('not-found');
       if (run.state === 'deleting') throw presentError('deleting');
@@ -313,26 +317,37 @@ export function handleRetryPresentStage(req: { auth?: AuthLike | null; data: unk
       // 古い文書の failed / 止まった pending は ok（気づき 0 件）にして閉じ、成功として返す（古い画面の再試行の表示を消す）
       if (input.target === 'analyze') {
         if (run.insightsStatus !== 'ok') tx.update(ref, { insightsStatus: 'ok', insights: [], analyzeToken: null, analyzeLeaseUntil: null });
-        return { kind: 'analyze' as const, gen: num(run.gen), requestId, variants: [] as PresentVariantIndex[] };
+        return { kind: 'analyze' as const, gen: num(run.gen), requestId, variants: [] as PresentVariantIndex[], mobiles: [] as PresentVariantIndex[] };
       }
       if (input.target === 'brief') {
         if (run.state !== 'failed' || run.stage !== 'brief' || !run.answers) throw presentError('bad-state');
         const gen = num(run.gen) + 1;
         tx.update(ref, { state: 'generating', gen, errorCode: null, execToken: null, leaseUntil: t + PRESENT_LEASE_MS.brief });
-        return { kind: 'brief' as const, gen, requestId, variants: [] as PresentVariantIndex[] };
+        return { kind: 'brief' as const, gen, requestId, variants: [] as PresentVariantIndex[], mobiles: [] as PresentVariantIndex[] };
       }
       if (run.stage !== 'variants' || !run.brief) throw presentError('bad-state');
       const failed = vSnaps.map((s, i) => ({ s, i: i as PresentVariantIndex, v: s.data() as VariantData | undefined })).filter((x) => x.v?.status === 'failed');
-      if (failed.length === 0) {
+      // 0.66.0: 失敗したスマホ案（device が both の run だけ）。スマホ案だけの再試行は run の state を変えない（ready のまま。worker は ready でも取る）
+      const failedMobile = presentWantsMobile(run.brief as { device: 'mobile' | 'pc' | 'both' })
+        ? mSnaps.map((s, i) => ({ s, i: i as PresentVariantIndex, v: s.data() as VariantData | undefined })).filter((x) => x.v?.status === 'failed')
+        : [];
+      if (failed.length === 0 && failedMobile.length === 0) {
         // lease 切れの案が checking（画像はできている）だった ⇒ ready（チェック失敗）で回復済み。作り直すものは無いが成功として返す
-        if (expired.some((k) => /:v\d+:\d+$/.test(k))) return { kind: 'variants' as const, gen: num(run.gen), requestId, variants: [] as PresentVariantIndex[], attempts: [] as number[] };
+        if (expired.some((k) => /:[vm]\d+:\d+$/.test(k))) return { kind: 'variants' as const, gen: num(run.gen), requestId, variants: [] as PresentVariantIndex[], attempts: [] as number[], mobiles: [] as PresentVariantIndex[], mobileAttempts: [] as number[] };
         throw presentError('bad-state');
       }
       for (const f of failed) {
         tx.update(f.s.ref, { ...ownerFields(run), status: 'queued', attempt: num(f.v?.attempt) + 1, errorCode: null, execToken: null, leaseUntil: t + PRESENT_LEASE_MS.variant, html: null, checkStatus: 'pending', check: null, screenshot: null });
       }
-      tx.update(ref, { state: 'generating', errorCode: null });
-      return { kind: 'variants' as const, gen: num(run.gen), requestId, variants: failed.map((f) => f.i), attempts: failed.map((f) => num(f.v?.attempt) + 1) };
+      for (const f of failedMobile) {
+        tx.update(f.s.ref, { ...ownerFields(run), status: 'queued', attempt: num(f.v?.attempt) + 1, errorCode: null, execToken: null, leaseUntil: t + PRESENT_LEASE_MS.variant, html: null, afterHtml: null, screenshot: null });
+      }
+      // run を generating に戻すのは PC 案を積み直したときだけ（PC 案がそろった run を作り直し中に見せない）
+      if (failed.length > 0) tx.update(ref, { state: 'generating', errorCode: null });
+      return {
+        kind: 'variants' as const, gen: num(run.gen), requestId, variants: failed.map((f) => f.i), attempts: failed.map((f) => num(f.v?.attempt) + 1),
+        mobiles: failedMobile.map((f) => f.i), mobileAttempts: failedMobile.map((f) => num(f.v?.attempt) + 1),
+      };
     });
     if (plan.kind === 'analyze') {
       log.warn('present.retry.analyze-removed', { event: 'present.retry', status: 'analyze-removed', runId: input.runId, target: input.target });
@@ -352,12 +367,18 @@ export function handleRetryPresentStage(req: { auth?: AuthLike | null; data: unk
         const ok = await enqueueVariant(deps, { kind: 'variant', runId: input.runId, requestId: plan.requestId, gen: plan.gen, index: i, attempt: plan.attempts[k] });
         (ok ? queued : notQueued).push(i);
       }
-      if (plan.variants.length > 0 && queued.length === 0) {
-        log.error('present.retry.unavailable', { event: 'present.retry', runId: input.runId, target: input.target, notQueued });
+      const mobiles: PresentVariantIndex[] = [];
+      const mobileNotQueued: PresentVariantIndex[] = [];
+      for (const [k, i] of plan.mobiles.entries()) {
+        const ok = await enqueueVariant(deps, { kind: 'mobile', runId: input.runId, requestId: plan.requestId, gen: plan.gen, index: i, attempt: plan.mobileAttempts[k] });
+        (ok ? mobiles : mobileNotQueued).push(i);
+      }
+      if (plan.variants.length + plan.mobiles.length > 0 && queued.length + mobiles.length === 0) {
+        log.error('present.retry.unavailable', { event: 'present.retry', runId: input.runId, target: input.target, notQueued, mobileNotQueued });
         throw presentError('unavailable');
       }
-      log.info('present.retry', { event: 'present.retry', runId: input.runId, target: input.target, variants: queued, notQueued, expired: expired.length });
-      return { runId: input.runId, gen: plan.gen, variants: queued };
+      log.info('present.retry', { event: 'present.retry', runId: input.runId, target: input.target, variants: queued, notQueued, mobiles, mobileNotQueued, expired: expired.length });
+      return { runId: input.runId, gen: plan.gen, variants: queued, mobiles };
     }
     log.info('present.retry', { event: 'present.retry', runId: input.runId, target: input.target, variants: plan.variants, expired: expired.length });
     return { runId: input.runId, gen: plan.gen, variants: plan.variants };

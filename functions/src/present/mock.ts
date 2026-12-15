@@ -19,7 +19,8 @@ export interface MockOptions {
   /** 1 回の待ち（ミリ秒）。既定は brief 800 / check 400 / art 600 / stitch 1500 */
   delayMs?: number;
   /** 失敗させる呼び出し（テスト用） */
-  fail?: { brief?: boolean; check?: boolean; art?: boolean; stitch?: PresentVariantIndex[] };
+  /** stitch = PC 案の番号・stitchMobile = 0.66.0 スマホ案（deviceType MOBILE）の番号 */
+  fail?: { brief?: boolean; check?: boolean; art?: boolean; stitch?: PresentVariantIndex[]; stitchMobile?: PresentVariantIndex[] };
   sleep?: (ms: number) => Promise<void>;
 }
 
@@ -128,7 +129,8 @@ export function createMockStitch(o: MockOptions = {}): StitchGenerator {
       const r = await hooks.reserveUnit(0);
       if (!r.ok) return { ok: false, code: r.code, sent: false, httpStatus: null, units: 0, durationMs: Date.now() - t };
       await wait(o, 1500);
-      if (o.fail?.stitch?.includes(input.index)) return { ok: false, code: 'stitch-failed', sent: true, httpStatus: 500, units: 1, durationMs: Date.now() - t };
+      const isMobile = input.deviceType === 'MOBILE';
+      if ((isMobile ? o.fail?.stitchMobile : o.fail?.stitch)?.includes(input.index)) return { ok: false, code: 'stitch-failed', sent: true, httpStatus: 500, units: 1, durationMs: Date.now() - t };
       // 1208 U4: 本物の指示文と同じ配色（STC_VARIANT_PALETTES が true で P があるとき。無ければ今までの見本の色）
       const palette = STC_VARIANT_PALETTES ? stitchVariantPalette(input) : null;
       const html = mockVariantHtml(input.index, palette);
@@ -139,7 +141,8 @@ export function createMockStitch(o: MockOptions = {}): StitchGenerator {
         screen: {
           html: sanitizeStitchHtml(html),
           tailwindConfig: parseTailwindConfig(html),
-          screenshot: { mime: 'image/png', bytes: mockScreenshotPng(input.index, palette?.background ?? null) },
+          // 0.66.0: スマホ案は縦長の見本（PC 案は今までどおり 320×200）
+          screenshot: { mime: 'image/png', bytes: mockScreenshotPng(input.index, palette?.background ?? null, isMobile ? MOCK_MOBILE_SIZE : undefined) },
           visibleText: mockVisibleText(input.index).slice(0, PRESENT_TEXT_LIMITS.checkVisibleChars),
         },
       };
@@ -209,9 +212,11 @@ export function mockBeforeHtmlWithImages(): string {
 }
 
 /** 320×200 の RGB PNG（決定的。magic byte は sniffImageMime が image/png と判定する） */
-export function mockScreenshotPng(index: number, tone: string | null = null): Uint8Array {
-  const w = 320;
-  const h = 200;
+/** 0.66.0: スマホ案の見本の大きさ（縦長） */
+export const MOCK_MOBILE_SIZE = { w: 180, h: 360 } as const;
+
+export function mockScreenshotPng(index: number, tone: string | null = null, size: { w: number; h: number } = { w: 320, h: 200 }): Uint8Array {
+  const { w, h } = size;
   const [r, g, b] = hexRgb(tone ?? MOCK_TONES[index % MOCK_TONES.length]);
   const raw = Buffer.alloc((w * 3 + 1) * h);
   for (let y = 0; y < h; y++) {

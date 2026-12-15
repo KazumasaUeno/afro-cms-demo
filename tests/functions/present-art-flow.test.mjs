@@ -113,7 +113,7 @@ async function world({ claude, art, pricing = {}, fail = {} } = {}) {
   return w;
 }
 const run = async (id) => (await db.doc(`presentRuns/${id}`).get()).data();
-const variants = async (id) => (await db.collection(`presentRuns/${id}/presentVariants`).get()).docs.map((d) => d.data()).sort((a, b) => a.index - b.index);
+const variants = async (id) => (await db.collection(`presentRuns/${id}/presentVariants`).get()).docs.filter((d) => /^[0-2]$/.test(d.id)).map((d) => d.data()).sort((a, b) => a.index - b.index);
 const artResv = async (id, gen = 1) => (await db.doc(`presentRuns/${id}/presentReservations/${presentCallKey(presentBriefTaskKey(id, gen), 'claude-art')}`).get());
 const artOf = (w, i) => w.stitchInputs.filter((x) => x.index === i).at(-1)?.art;
 const artLogs = (w) => w.logs.filter(([, m]) => m === 'present.ai.art');
@@ -238,9 +238,9 @@ test('T-T-3: art-too-large（送信前）は予約を戻す・run の上限な�
   assert.equal(r.state, 'ready');
   assert.equal(artLogs(w)[0][2].code, 'art-too-large');
 
-  // brief 600、art 600 で 1,200 > 1,000 → cap-run（呼ばない）（2026-12-08: analyze 廃止で brief + art の 2 回で上限を超える値に）
+  // brief 1,100、art 1,100 で 2,200 > 2,000 → cap-run（呼ばない）（2026-12-08: analyze 廃止で brief + art の 2 回で上限を超える値に。0.66.0: 上限 2,000）
   const capped = artClaude();
-  const w2 = await world({ claude: capped.adapter, pricing: { claudeJpy: 600 } });
+  const w2 = await world({ claude: capped.adapter, pricing: { claudeJpy: 1100 } });
   const runId2 = await w2.full();
   assert.equal(capped.calls.length, 0, '上限なら呼ばない');
   const r2 = await run(runId2);

@@ -29,7 +29,8 @@ const ANSWERS = {
 };
 let monthSeq = 0;
 /** 0.59.0: Stitch へ渡る入力（StitchInput）を記録する（inputs が無ければそのまま） */
-const spyStitch = (g, inputs) => (inputs ? { ...g, generate: (input, hooks) => { inputs.push(input); return g.generate(input, hooks); } } : g);
+// 0.66.0: 記録するのは PC 案だけ（スマホ案 deviceType MOBILE は present-mobile.test.mjs で見る）
+const spyStitch = (g, inputs) => (inputs ? { ...g, generate: (input, hooks) => { if (input.deviceType !== 'MOBILE') inputs.push(input); return g.generate(input, hooks); } } : g);
 
 async function world({ mode = 'mock', fail = {}, pricing = {}, compileAfterCss, stitchInputs } = {}) {
   const i = monthSeq++;
@@ -62,7 +63,7 @@ async function world({ mode = 'mock', fail = {}, pricing = {}, compileAfterCss, 
 }
 const code = (c) => (e) => { assert.equal(e.details?.code, c, `got ${e.details?.code}`); return true; };
 const run = async (id) => (await db.doc(`presentRuns/${id}`).get()).data();
-const variants = async (id) => (await db.collection(`presentRuns/${id}/presentVariants`).get()).docs.map((d) => d.data()).sort((a, b) => a.index - b.index);
+const variants = async (id) => (await db.collection(`presentRuns/${id}/presentVariants`).get()).docs.filter((d) => /^[0-2]$/.test(d.id)).map((d) => d.data()).sort((a, b) => a.index - b.index);
 
 test('mock e2e: start → hearing → brief → 3 案 ready（画像の塊・Before の塊・費用 0）', async () => {
   const w = await world();
@@ -321,8 +322,8 @@ test('止まった案（タスクが届かず lease 切れ）: retry(variants) �
   const s = await w.start();
   await w.drain();
   await w.submit(s.runId);
-  await handlePresentTask(w.queue.shift(), w.tdeps); // brief → 3 案 queued
-  assert.equal(w.queue.length, 3);
+  await handlePresentTask(w.queue.shift(), w.tdeps); // brief → 3 案 queued（0.66.0: d5=both なのでスマホ 3 案も）
+  assert.equal(w.queue.length, 6);
   w.queue.length = 0; // 案のタスクが届かなかった
   const vs0 = await variants(s.runId);
   assert.ok(vs0.every((v) => typeof v.leaseUntil === 'number' && v.leaseUntil > w.deps.now()), 'variant.leaseUntil は epoch ms');
@@ -330,8 +331,9 @@ test('止まった案（タスクが届かず lease 切れ）: retry(variants) �
   w.advance(PRESENT_LEASE_MS.variant + 1);
   const r = await w.retry(s.runId, 'variants');
   assert.deepEqual(r.variants, [0, 1, 2]);
-  assert.deepEqual(w.queue.map((q) => [q.index, q.attempt]), [[0, 1], [1, 1], [2, 1]]);
-  assert.equal(w.logs.filter(([l, m]) => l === 'warn' && m === 'present.lease.expired').length, 3);
+  assert.deepEqual(r.mobiles, [0, 1, 2]);
+  assert.deepEqual(w.queue.map((q) => [q.kind, q.index, q.attempt]), [['variant', 0, 1], ['variant', 1, 1], ['variant', 2, 1], ['mobile', 0, 1], ['mobile', 1, 1], ['mobile', 2, 1]]);
+  assert.equal(w.logs.filter(([l, m]) => l === 'warn' && m === 'present.lease.expired').length, 6);
   await w.drain();
   assert.equal((await run(s.runId)).state, 'ready');
 });
@@ -396,7 +398,7 @@ test('0.58.0 After の CSS が投げても案は ready・afterHtml は null・wa
   await w.drain();
   const vs = await variants(s.runId);
   assert.deepEqual(vs.map((v) => [v.status, v.checkStatus, v.afterHtml]), [['ready', 'ok', null], ['ready', 'ok', null], ['ready', 'ok', null]]);
-  assert.equal(w.logs.filter(([lv, m, f]) => lv === 'warn' && m === 'present.after' && f.status === 'error').length, 3);
+  assert.equal(w.logs.filter(([lv, m, f]) => lv === 'warn' && m === 'present.after' && f.status === 'error' && !f.mobile).length, 3);
 });
 
 // 0.59.0（PLAN_0.59.0_RESEMBLANCE §11.1 AC-11・AC-8）: run.siteStyle は fixture で直接置く（A の抽出を待たない）。色は合成の値だけ

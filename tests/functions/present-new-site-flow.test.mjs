@@ -62,7 +62,7 @@ async function world(byHost = {}) {
   let seq = 0;
   const stitch = createMockStitch({ delayMs: 0 });
   const tdeps = { db, now: () => clock, newToken: () => `tok${++seq}`, ledger, tasks, log,
-    runtime: async () => ({ mode: 'mock', claude: createMockClaude({ delayMs: 0 }), stitch: { ...stitch, generate: (input, hooks) => { stitchInputs.push(input); return stitch.generate(input, hooks); } }, pricing: mockPricing() }) };
+    runtime: async () => ({ mode: 'mock', claude: createMockClaude({ delayMs: 0 }), stitch: { ...stitch, generate: (input, hooks) => { if (input.deviceType !== 'MOBILE') stitchInputs.push(input); return stitch.generate(input, hooks); } }, pricing: mockPricing() }) };
   const auth = { uid, token: { email: `${uid}@x.example`, email_verified: true } };
   return {
     uid, queue, logs, calls, stitchInputs,

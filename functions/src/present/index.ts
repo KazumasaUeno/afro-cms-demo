@@ -1,7 +1,7 @@
 /**
  * ライブ営業プレゼンの関数の配線（PRESENT_LIVE_PLAN §3・§8 U5）。functions/src/index.ts は makePresentFunctions を呼んで export するだけ。
  * - callable 4 本（全体既定の SA afro-cms-functions@・Secret なし。startPresentRun だけ 60 秒＝サイト取得 15 秒 + 書き込み）
- * - worker presentRunTask: SA afro-cms-ai-worker@・maxInstances 4・concurrency 1・再試行なし・540 秒。
+ * - worker presentRunTask: SA afro-cms-ai-worker@・maxInstances 6（0.66.0: スマホ案 3 件ぶん 4 → 6）・concurrency 1・再試行なし・540 秒。
  *   Secret は PRESENT_AI_MODE=on のときだけ結ぶ（flags.ts presentWorkerSecretNames。mock は STITCH_API_KEY 無しでデプロイできる）。
  *   [FACT] discovery の子プロセスに渡る env は functions/.env・.env.<projectId>（loadUserEnvs）＋ FIREBASE_CONFIG・GCLOUD_PROJECT（loadFirebaseEnvs）
  *   ＋ GOOGLE_CLOUD_QUOTA_PROJECT と HOME・PATH・NODE_ENV だけ（firebase-tools 15.35 lib/deploy/functions/prepare.js:542-551・
@@ -39,7 +39,7 @@ export const PRESENT_TASK_FUNCTION = 'presentRunTask';
  * timeout 720 s（0.63.1。540 から）: Stitch 1 案の予算 480 s ＋ Claude チェック・書き込み（案の lease 600 s）の外側。
  *   task queue 関数の timeout の上限 1800 s、Cloud Tasks の dispatchDeadline の上限も 1800 s（dispatch は timeout ＋ 60 s）
  */
-export const PRESENT_WORKER = { timeoutSeconds: 720, memory: '1GiB', maxInstances: 4, dispatchDeadlineSeconds: 780 } as const;
+export const PRESENT_WORKER = { timeoutSeconds: 720, memory: '1GiB', maxInstances: 6, dispatchDeadlineSeconds: 780 } as const;
 
 const SECRETS = presentWorkerSecretNames(process.env).map((n) => defineSecret(n));
 const secretValue = (name: string): string => SECRETS.find((s) => s.name === name)?.value() ?? '';

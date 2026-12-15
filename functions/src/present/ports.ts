@@ -154,6 +154,8 @@ export interface StitchInput {
   answers?: PresentAnswers | null;
   /** スタジオ: 案件の型（style 文書）に固定した案3 の性格。あれば Mood の行はページの brief でなくこれで決める（AC-35）。無ければ brief から */
   persona?: PresentPersona | null;
+  /** 0.66.0: generate の deviceType を固定する（スマホ案は 'MOBILE'）。無い＝brief.device から（stitchDeviceType） */
+  deviceType?: 'MOBILE' | 'DESKTOP';
 }
 
 export interface StitchScreen {

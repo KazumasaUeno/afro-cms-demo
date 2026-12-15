@@ -19,6 +19,7 @@ import {
   isPresentArtDirection,
   isPresentBeforeImages,
   isPresentDesignPickDoc,
+  isPresentErrorCode,
   isPresentSiteStyle,
   isPresentSiteType,
   isPresentTaskPayload,
@@ -31,11 +32,15 @@ import {
   presentBriefTaskKey,
   presentCallKey,
   presentImageSummary,
+  presentMobileBlobPath,
+  presentMobilePath,
+  presentMobileTaskKey,
   presentMotionLevel,
   presentRunPath,
   presentTaskKey,
   presentVariantPath,
   presentVariantTaskKey,
+  presentWantsMobile,
   sniffImageMime,
   type PresentAnswers,
   type PresentArtDirection,
@@ -44,6 +49,7 @@ import {
   type PresentBrief,
   type PresentCallName,
   type PresentErrorCode,
+  type PresentMobileDoc,
   type PresentOutline,
   type PresentPersona,
   type PresentRunState,
@@ -150,6 +156,12 @@ const LIVE_VARIANT: ReadonlySet<unknown> = new Set(['queued', 'generating', 'che
 export const runRef = (db: Firestore, runId: string) => db.doc(presentRunPath(runId));
 export const variantRef = (db: Firestore, runId: string, i: PresentVariantIndex) => db.doc(presentVariantPath(runId, i));
 const variantRefs = (db: Firestore, runId: string) => PRESENT_VARIANT_INDEXES.map((i) => variantRef(db, runId, i));
+/** 0.66.0: スマホ案 presentVariants/m{i}（brief.device が both のときだけある） */
+export const mobileRef = (db: Firestore, runId: string, i: PresentVariantIndex) => db.doc(presentMobilePath(runId, i));
+const mobileRefs = (db: Firestore, runId: string) => PRESENT_VARIANT_INDEXES.map((i) => mobileRef(db, runId, i));
+
+/** 1 案の worker のタスク（PC 案 = variant・スマホ案 = mobile） */
+type DesignPayload = Extract<PresentTaskPayload, { kind: 'variant' | 'mobile' }>;
 
 /** run が書ける状態か（ある・deleting でない） */
 export const runAlive = (run: RunData | undefined): run is RunData => !!run && run.state !== 'deleting';
@@ -181,11 +193,14 @@ export function finalizePatch(run: RunData, variants: (VariantData | undefined)[
  * - analyze（廃止前の古い文書だけ）: insightsStatus=ok・insights=[]（気づき 0 件で閉じる。open の予約は他の段と同じく計上）
  * - brief: run を failed（stage brief）
  * - 案: queued / generating は failed。checking（HTML はできている）は ready + checkStatus failed（AC4: 案は隠さない）
+ * - 0.66.0 スマホ案: queued / generating は failed（run の仕上げには数えない。run が ready / failed でも失効させる）
  */
 export async function expireStale(db: Firestore, ledger: PresentLedger, runId: string, now: number, log: AiLogger): Promise<string[]> {
   const ref = runRef(db, runId);
   const expired = await db.runTransaction(async (tx) => {
-    const [runSnap, ...vSnaps] = await Promise.all([tx.get(ref), ...variantRefs(db, runId).map((r) => tx.get(r))]);
+    const [runSnap, ...dSnaps] = await Promise.all([tx.get(ref), ...variantRefs(db, runId).map((r) => tx.get(r)), ...mobileRefs(db, runId).map((r) => tx.get(r))]);
+    const vSnaps = dSnaps.slice(0, PRESENT_VARIANT_INDEXES.length);
+    const mSnaps = dSnaps.slice(PRESENT_VARIANT_INDEXES.length);
     const run = runSnap.data() as RunData | undefined;
     if (!runAlive(run)) return [];
     const keys: string[] = [];
@@ -211,6 +226,13 @@ export async function expireStale(db: Firestore, ledger: PresentLedger, runId: s
         after.push({ ...v, ...patch } as VariantData);
         keys.push(presentVariantTaskKey(runId, PRESENT_VARIANT_INDEXES[idx], num(v.attempt)));
       } else after.push(v);
+    });
+    mSnaps.forEach((s, idx) => {
+      const m = s.data() as VariantData | undefined;
+      if (m && LIVE_VARIANT.has(m.status) && num(m.leaseUntil) > 0 && num(m.leaseUntil) < now) {
+        writes.push([s.ref, { status: 'failed', errorCode: 'lease-expired', execToken: null, leaseUntil: null }]);
+        keys.push(presentMobileTaskKey(runId, PRESENT_VARIANT_INDEXES[idx], num(m.attempt)));
+      }
     });
     if (keys.length === 0) return [];
     const fin = finalizePatch({ ...run, ...runPatch } as RunData, after);
@@ -400,12 +422,17 @@ async function runBrief(p: Extract<PresentTaskPayload, { kind: 'brief' }>, taskK
     artDirection = art;
   }
   // 書く: brief・stage=variants・3 案（queued）。attempt は前の値 + 1（同じ鍵のタスク ID を作り直さない）
-  const queued = await db.runTransaction(async (tx) => {
-    const [runSnap, ...vSnaps] = await Promise.all([tx.get(ref), ...variantRefs(db, p.runId).map((v) => tx.get(v))]);
+  // 0.66.0: device が both ならスマホ 3 案（m0..m2）も queued で作る。both でなければ前の gen のスマホ案を消す（画像の塊は TTL・削除に任せる）
+  const wantsMobile = presentWantsMobile(brief);
+  const written = await db.runTransaction(async (tx) => {
+    const [runSnap, ...dSnaps] = await Promise.all([tx.get(ref), ...variantRefs(db, p.runId).map((v) => tx.get(v)), ...mobileRefs(db, p.runId).map((m) => tx.get(m))]);
+    const vSnaps = dSnaps.slice(0, PRESENT_VARIANT_INDEXES.length);
+    const mSnaps = dSnaps.slice(PRESENT_VARIANT_INDEXES.length);
     const run = runSnap.data() as RunData | undefined;
     if (!guard(run)) return null;
     const now = deps.now();
     const attempts = vSnaps.map((s) => (s.exists ? num((s.data() as VariantData).attempt) + 1 : 0));
+    const mobileAttempts = mSnaps.map((s) => (s.exists ? num((s.data() as VariantData).attempt) + 1 : 0));
     tx.update(ref, { brief, artDirection, stage: 'variants', execToken: null, leaseUntil: null, errorCode: null });
     PRESENT_VARIANT_INDEXES.forEach((i, idx) => {
       const doc: PresentVariantDoc = {
@@ -414,14 +441,29 @@ async function runBrief(p: Extract<PresentTaskPayload, { kind: 'brief' }>, taskK
       } as unknown as PresentVariantDoc;
       tx.set(vSnaps[idx].ref, doc);
     });
-    return attempts;
+    PRESENT_VARIANT_INDEXES.forEach((i, idx) => {
+      if (!wantsMobile) {
+        if (mSnaps[idx].exists) tx.delete(mSnaps[idx].ref);
+        return;
+      }
+      const doc: PresentMobileDoc = {
+        ...ownerFields(run), index: i, status: 'queued', attempt: mobileAttempts[idx], errorCode: null, execToken: null,
+        leaseUntil: now + PRESENT_LEASE_MS.variant, html: null, afterHtml: null, screenshot: null,
+      } as unknown as PresentMobileDoc;
+      tx.set(mSnaps[idx].ref, doc);
+    });
+    return { attempts, mobileAttempts };
   });
-  if (!queued) {
+  if (!written) {
     deps.log.warn('present.task.dropped', { event: 'present.task', status: 'write-dropped', runId: p.runId, taskKey });
     return;
   }
   for (const i of PRESENT_VARIANT_INDEXES) {
-    await enqueueVariant(deps, { kind: 'variant', runId: p.runId, requestId: p.requestId, gen: p.gen, index: i, attempt: queued[i] });
+    await enqueueVariant(deps, { kind: 'variant', runId: p.runId, requestId: p.requestId, gen: p.gen, index: i, attempt: written.attempts[i] });
+  }
+  if (!wantsMobile) return;
+  for (const i of PRESENT_VARIANT_INDEXES) {
+    await enqueueVariant(deps, { kind: 'mobile', runId: p.runId, requestId: p.requestId, gen: p.gen, index: i, attempt: written.mobileAttempts[i] });
   }
 }
 
@@ -531,8 +573,8 @@ async function runArtStage(
   }
 }
 
-/** 1 案を積む。積めなければその案を failed（unavailable）にして仕上げる */
-export async function enqueueVariant(deps: Pick<PresentTaskDeps, 'db' | 'tasks' | 'log'>, payload: Extract<PresentTaskPayload, { kind: 'variant' }>): Promise<boolean> {
+/** 1 案（PC 案・0.66.0 スマホ案）を積む。積めなければその案を failed（unavailable）にして仕上げる */
+export async function enqueueVariant(deps: Pick<PresentTaskDeps, 'db' | 'tasks' | 'log'>, payload: DesignPayload): Promise<boolean> {
   try {
     await enqueuePresentTask(deps.tasks, payload, deps.log);
     return true;
@@ -545,13 +587,29 @@ export async function enqueueVariant(deps: Pick<PresentTaskDeps, 'db' | 'tasks' 
 
 /**
  * 1 案の書き込み（transaction）。run・3 案を読み、ガード（run が生きている・gen 一致・attempt 一致・token 一致（null なら未取得のまま））を通ったら
- * patch を書いて、3 案がそろえば run を仕上げる。patch が null なら何もしない
+ * patch を書いて、3 案がそろえば run を仕上げる。patch が null なら何もしない。
+ * 0.66.0 スマホ案（kind mobile）は run とその 1 件だけを読み、run は仕上げない（run の ready は PC 案だけで決まる）
  */
 async function writeVariant(
-  db: Firestore, p: Extract<PresentTaskPayload, { kind: 'variant' }>, token: string | null,
+  db: Firestore, p: DesignPayload, token: string | null,
   patchOf: (v: VariantData, run: RunData) => Record<string, unknown> | null, extra?: (tx: Transaction, run: RunData) => void,
 ): Promise<boolean> {
   const ref = runRef(db, p.runId);
+  if (p.kind === 'mobile') {
+    const mref = mobileRef(db, p.runId, p.index);
+    return db.runTransaction(async (tx) => {
+      const [runSnap, mSnap] = await Promise.all([tx.get(ref), tx.get(mref)]);
+      const run = runSnap.data() as RunData | undefined;
+      const mine = mSnap.data() as VariantData | undefined;
+      if (!runAlive(run) || num(run.gen) !== p.gen || !mine || num(mine.attempt) !== p.attempt) return false;
+      if ((mine.execToken ?? null) !== token) return false;
+      const patch = patchOf(mine, run);
+      if (!patch) return false;
+      extra?.(tx, run);
+      tx.update(mref, patch);
+      return true;
+    });
+  }
   return db.runTransaction(async (tx) => {
     const [runSnap, ...vSnaps] = await Promise.all([tx.get(ref), ...variantRefs(db, p.runId).map((v) => tx.get(v))]);
     const run = runSnap.data() as RunData | undefined;
@@ -618,38 +676,68 @@ export function answersForDesign(run: RunData, flag: boolean = STC_ANSWER_DIRECT
 
 async function afterHtmlFor(
   deps: PresentTaskDeps, rt: PresentRuntime, runId: string, index: PresentVariantIndex, html: string | null,
-  config: TailwindConfigData | null, beforeImages: PresentBeforeImage[] | null, brief: PresentBrief | null, answers: PresentAnswers | null = null,
+  config: TailwindConfigData | null, beforeImages: PresentBeforeImage[] | null, brief: PresentBrief | null, answers: PresentAnswers | null = null, mobile: boolean = false,
 ): Promise<string | null> {
   if (html === null) return null;
+  // 0.66.0: スマホ案のログには mobile: true（PC 案のログの形は変えない）
+  const dev = mobile ? { mobile: true } : {};
   try {
     const r = await buildAfterHtml(html, config, beforeImages, presentAfterBuildOptions(index, brief, AFTER_WOW_PACKS, rt.compileAfterCss, answers));
     // 中身（HTML・alt・URL・語）は出さない。件数・バイト・ms・status・パックの鍵（列挙）・マスコットの枠の数だけ
-    const pack = r.pack ? { pack: r.pack.key, mascotSlots: r.pack.mascotSlots } : {};
+    const pack = { ...(r.pack ? { pack: r.pack.key, mascotSlots: r.pack.mascotSlots } : {}), ...dev };
     if (r.html === null) deps.log.warn('present.after', { event: 'present.after', status: r.status, runId, index, bytes: r.bytes, ms: r.ms, ...pack });
     else deps.log.info('present.after', { event: 'present.after', status: r.status, runId, index, bytes: r.bytes, ms: r.ms, ...r.slots, ...pack });
     return r.html;
   } catch (e) {
-    deps.log.warn('present.after', { event: 'present.after', status: 'error', runId, index, errorCode: errorCodeOf(e) });
+    deps.log.warn('present.after', { event: 'present.after', status: 'error', runId, index, errorCode: errorCodeOf(e), ...dev });
     return null;
   }
 }
 
-// ---------- 1 案（Stitch → 保存 → Claude チェック） ----------
+// ---------- 1 案（Stitch → 保存 → Claude チェック）。0.66.0: スマホ案（kind mobile）も同じ道（deviceType MOBILE・Claude チェックなし） ----------
 
-async function runVariant(p: Extract<PresentTaskPayload, { kind: 'variant' }>, taskKey: string, rt: PresentRuntime | null, deps: PresentTaskDeps): Promise<void> {
+/**
+ * 0.66.0 スマホ案の実行権の判定（transaction の中で読んだ値から）。PC 案と違い run が ready でも取れる（スマホ案だけの再試行）。
+ * run が failed などで作る意味が無い ⇒ 'close'（Stitch を呼ばずに failed）。古い・二重のタスク ⇒ null（何もしない）
+ */
+export function mobileClaimOf(run: RunData | undefined, m: VariantData | undefined, p: { gen: number; attempt: number }): 'claim' | 'close' | null {
+  if (!runAlive(run) || num(run.gen) !== p.gen) return null;
+  if (!m || num(m.attempt) !== p.attempt || m.status !== 'queued' || str(m.execToken)) return null;
+  if ((run.state === 'generating' || run.state === 'ready') && run.stage === 'variants' && run.brief && presentWantsMobile(run.brief as PresentBrief)) return 'claim';
+  return 'close';
+}
+
+async function runVariant(p: DesignPayload, taskKey: string, rt: PresentRuntime | null, deps: PresentTaskDeps): Promise<void> {
   const { db, log } = deps;
+  const mobile = p.kind === 'mobile';
   const ref = runRef(db, p.runId);
-  const vref = variantRef(db, p.runId, p.index);
+  const vref = mobile ? mobileRef(db, p.runId, p.index) : variantRef(db, p.runId, p.index);
   const token = deps.newToken();
   const claimed = await db.runTransaction(async (tx) => {
     const [runSnap, vSnap] = await Promise.all([tx.get(ref), tx.get(vref)]);
     const run = runSnap.data() as RunData | undefined;
     const v = vSnap.data() as VariantData | undefined;
+    if (mobile) {
+      const c = mobileClaimOf(run, v, p);
+      if (c === null) return null;
+      if (c === 'close') {
+        // run が失敗している等: Stitch を呼ばずに閉じる（run の errorCode を写す。無ければ stitch-failed）
+        const code: PresentErrorCode = isPresentErrorCode(run?.errorCode) ? run.errorCode : 'stitch-failed';
+        tx.update(vref, { status: 'failed', errorCode: code, execToken: null, leaseUntil: null });
+        return 'closed' as const;
+      }
+      tx.update(vref, { status: 'generating', execToken: token, leaseUntil: deps.now() + PRESENT_LEASE_MS.variant });
+      return run as RunData;
+    }
     if (!runAlive(run) || run.state !== 'generating' || num(run.gen) !== p.gen || !run.brief) return null;
     if (!v || num(v.attempt) !== p.attempt || v.status !== 'queued' || str(v.execToken)) return null;
     tx.update(vref, { status: 'generating', execToken: token, leaseUntil: deps.now() + PRESENT_LEASE_MS.variant });
     return run;
   });
+  if (claimed === 'closed') {
+    log.warn('present.task.skip', { event: 'present.task', status: 'mobile-closed', runId: p.runId, taskKey });
+    return;
+  }
   if (!claimed) {
     log.warn('present.task.skip', { event: 'present.task', status: 'not-claimed', runId: p.runId, taskKey });
     return;
@@ -698,6 +786,8 @@ async function runVariant(p: Extract<PresentTaskPayload, { kind: 'variant' }>, t
       ...(isPresentDesignPickDoc(claimed.designPick) ? { design: claimed.designPick } : {}),
       // 1208: 検査済みの回答（フラグ off・検査に通らないときはキーを足さない）
       ...(designAnswers ? { answers: designAnswers } : {}),
+      // 0.66.0: スマホ案は MOBILE で固定（PC 案はキーを足さない＝brief.device から）
+      ...(mobile ? { deviceType: 'MOBILE' as const } : {}),
     }, {
       reserveUnit: async (call) => {
         const r = await reserveFor(deps, p.runId, taskKey, `stitch-${call}`, rt.pricing.stitchJpyPerCall(), rt.pricing.stitchUnitsPerCall());
@@ -720,7 +810,7 @@ async function runVariant(p: Extract<PresentTaskPayload, { kind: 'variant' }>, t
     else if (wentOut) await deps.ledger.chargeWorst(key);
     else await deps.ledger.release(key);
   }
-  log.info('present.ai.stitch', { event: 'present.ai', call: 'stitch', runId: p.runId, taskKey, ok: st.ok, code: st.ok ? null : st.code, httpStatus: st.ok ? null : st.httpStatus, units: st.units, art: art !== null, durationMs: st.durationMs });
+  log.info('present.ai.stitch', { event: 'present.ai', call: 'stitch', runId: p.runId, taskKey, ok: st.ok, code: st.ok ? null : st.code, httpStatus: st.ok ? null : st.httpStatus, units: st.units, art: art !== null, mobile, durationMs: st.durationMs });
   if (!st.ok) {
     if (!dropped && st.code !== 'deleting' && st.code !== 'not-found') await failVariant(st.code);
     return;
@@ -737,17 +827,27 @@ async function runVariant(p: Extract<PresentTaskPayload, { kind: 'variant' }>, t
     return;
   }
   // 0.58.0 After 用の HTML（失敗は null + warn。案は失敗にしない）
-  const afterHtml = await afterHtmlFor(deps, rt, p.runId, p.index, html, screen.tailwindConfig ?? null, beforeImages, brief, designAnswers);
-  const saved = await writeVariant(db, p, token, () => ({
-    status: 'checking', html, afterHtml, checkStatus: 'pending', check: null, errorCode: null,
-    screenshot: imgOk ? { mime: imgOk.mime, bytes: imgOk.bytes.length, chunks } : null,
-  }), (tx, run) => {
+  const afterHtml = await afterHtmlFor(deps, rt, p.runId, p.index, html, screen.tailwindConfig ?? null, beforeImages, brief, designAnswers, mobile);
+  const writeBlobs = (tx: Transaction, run: RunData) => {
     if (!imgOk) return;
     for (let n = 0; n < chunks; n++) {
       const part = Buffer.from(imgOk.bytes.subarray(n * PRESENT_SIZE_LIMITS.chunkBytes, (n + 1) * PRESENT_SIZE_LIMITS.chunkBytes));
-      tx.set(db.doc(presentBlobPath(p.runId, p.index, n)), { ...ownerFields(run), data: part });
+      tx.set(db.doc(mobile ? presentMobileBlobPath(p.runId, p.index, n) : presentBlobPath(p.runId, p.index, n)), { ...ownerFields(run), data: part });
     }
-  });
+  };
+  if (mobile) {
+    // 0.66.0 スマホ案は Claude チェックをしない（保存したら ready）
+    const done = await writeVariant(db, p, token, () => ({
+      status: 'ready', html, afterHtml, errorCode: null, execToken: null, leaseUntil: null,
+      screenshot: imgOk ? { mime: imgOk.mime, bytes: imgOk.bytes.length, chunks } : null,
+    }), writeBlobs);
+    if (!done) log.warn('present.task.dropped', { event: 'present.task', status: 'write-dropped', runId: p.runId, taskKey });
+    return;
+  }
+  const saved = await writeVariant(db, p, token, () => ({
+    status: 'checking', html, afterHtml, checkStatus: 'pending', check: null, errorCode: null,
+    screenshot: imgOk ? { mime: imgOk.mime, bytes: imgOk.bytes.length, chunks } : null,
+  }), writeBlobs);
   if (!saved) {
     log.warn('present.task.dropped', { event: 'present.task', status: 'write-dropped', runId: p.runId, taskKey });
     return;

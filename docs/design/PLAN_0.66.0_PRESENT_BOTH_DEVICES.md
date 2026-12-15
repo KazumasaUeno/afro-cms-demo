@@ -1,6 +1,7 @@
 # PLAN 0.66.0 ライブ提案: device=both で PC＋スマホのデザインを作る（バックエンド）
 
-状態: 実装中（バックエンド）。画面側は別担当（src/features 配下）。
+状態: バックエンド実装済み（2026-12-15・未レビュー・未デプロイ）。画面側は別担当（src/features 配下）。
+**デプロイ順の注意**: 画面の watchVariants（presentApi.ts）はコレクションを丸ごと読むため、m{i} を除く修正（presentVariantDocKind）より先にバックエンドを出さない。
 
 ## 目的
 ヒアリング d5 が「両方（both）」のとき、PC 3 案に加えてスマホ 3 案を Stitch で作る。
@@ -23,3 +24,9 @@
 ## 変更しない部分
 - ヒアリング質問・designPick・プロンプト本文・Rules（ownerFields を持つので既存の汎用ルールで足りる）・削除処理（recursiveDelete）。
 - PC 案の生成・Claude チェック・run の完了判定。
+
+## 実装メモ（バックエンド）
+- runVariant を PC 案・スマホ案の共通の道にした（kind で分岐: 実行権・書き込み先・画像の塊・Claude チェックの有無）。PC 案の挙動は不変。
+- スマホ案の実行権 mobileClaimOf: run が generating / ready・stage variants・brief が both なら取る。run が failed 等なら Stitch を呼ばずに failed（run の errorCode を写す）。
+- After のログは スマホ案だけ mobile: true。retry の戻り値に mobiles（任意）。
+- 検証: test:unit 1538/1538・test:functions 1278/1278（新規 present-mobile 8 件＋present-ai 1 件）・typecheck・build。

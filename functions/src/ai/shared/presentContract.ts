@@ -13,8 +13,8 @@
 
 /** 費用と回数の上限（D-3・AC10・AC12。変更はユーザー確認） */
 export const PRESENT_CAPS = {
-  /** 1 回のライブ提案（run）の上限（円） */
-  runJpy: 1_000,
+  /** 1 回のライブ提案（run）の上限（円）。0.66.0: device=both で スマホ 3 案の Stitch が増えるため 1,000 → 2,000（ユーザー承認） */
+  runJpy: 2_000,
   /** 月（JST）の上限（円） */
   monthJpy: 10_000,
   /** 月の Stitch 呼び出し回数（1 単位 = generate 1 回 または poll / list 1 回） */
@@ -119,6 +119,22 @@ export const PRESENT_BEFORE_PART_ID = 'before';
 export const presentRunPath = (runId: string): string => `${PRESENT_COLLECTIONS.runs}/${runId}`;
 export const presentVariantPath = (runId: string, i: PresentVariantIndex): string => `${presentRunPath(runId)}/${PRESENT_COLLECTIONS.variants}/${i}`;
 export const presentBlobPath = (runId: string, i: PresentVariantIndex, n: number): string => `${presentRunPath(runId)}/${PRESENT_COLLECTIONS.blobs}/${i}-${n}`;
+/**
+ * 0.66.0: スマホ案（brief.device が 'both' のときだけ作る）。PC 案と同じ presentVariants の中に `m{i}`、画像は presentBlobs の `m{i}-{n}`。
+ * ID が数字でないので PC 案の読み取り（0〜2）とは混ざらない
+ */
+export const presentMobileId = (i: PresentVariantIndex): string => `m${i}`;
+/**
+ * 0.66.0: presentVariants の文書 ID の見分け（コレクションを丸ごと読む側は必ずこれで分ける。m{i} を PC 案に混ぜない）。
+ * PC 案 '0'〜'2' → { kind: 'desktop', index }・スマホ案 'm0'〜'm2' → { kind: 'mobile', index }・それ以外 null
+ */
+export function presentVariantDocKind(id: string): { kind: 'desktop' | 'mobile'; index: PresentVariantIndex } | null {
+  const m = /^(m?)([0-2])$/.exec(id);
+  if (!m) return null;
+  return { kind: m[1] ? 'mobile' : 'desktop', index: Number(m[2]) as PresentVariantIndex };
+}
+export const presentMobilePath = (runId: string, i: PresentVariantIndex): string => `${presentRunPath(runId)}/${PRESENT_COLLECTIONS.variants}/${presentMobileId(i)}`;
+export const presentMobileBlobPath = (runId: string, i: PresentVariantIndex, n: number): string => `${presentRunPath(runId)}/${PRESENT_COLLECTIONS.blobs}/${presentMobileId(i)}-${n}`;
 export const presentReservationPath = (runId: string, callKey: string): string => `${presentRunPath(runId)}/${PRESENT_COLLECTIONS.reservations}/${callKey}`;
 export const presentUsagePath = (monthKey: string): string => `${PRESENT_COLLECTIONS.usage}/${monthKey}`;
 
@@ -592,6 +608,30 @@ export interface PresentVariantDoc {
    */
   afterHtml?: string | null;
 }
+
+/**
+ * 0.66.0: スマホ案 presentVariants/m{i}（brief.device が 'both' のときだけ）。Claude チェックは無い。
+ * run の ready は PC 案だけで決まる（スマホ案は run が ready のあとも生成中・失敗のことがある）
+ */
+export interface PresentMobileDoc {
+  by: string;
+  expireAt: number;
+  index: PresentVariantIndex;
+  status: PresentVariantStatus;
+  attempt: number;
+  errorCode: PresentErrorCode | null;
+  execToken: string | null;
+  leaseUntil: number | null;
+  /** 安全化 + CSP meta 済みの HTML（300 KB 超なら null でスクリーンショットだけ） */
+  html: string | null;
+  /** After 用の HTML（PC 案と同じ作り方。作れなければ null） */
+  afterHtml: string | null;
+  /** スクリーンショット（本体は presentBlobs/m{i}-{n} の塊） */
+  screenshot: { mime: PresentImageMime; bytes: number; chunks: number } | null;
+}
+
+/** 0.66.0: スマホ案を作るか（brief.device が 'both' のときだけ。'mobile' / 'pc' は今までどおり 3 案だけ） */
+export const presentWantsMobile = (brief: Pick<PresentBrief, 'device'> | null | undefined): boolean => brief?.device === 'both';
 
 export interface PresentReservationDoc {
   by: string;
@@ -1290,6 +1330,8 @@ export interface RetryPresentStageOutput {
   gen: number;
   /** 積み直した案（variants のとき） */
   variants: PresentVariantIndex[];
+  /** 0.66.0: 積み直したスマホ案（variants のとき。無い＝0 件） */
+  mobiles?: PresentVariantIndex[];
 }
 
 export interface DeletePresentRunInput {
@@ -1347,15 +1389,19 @@ export function isRetryPresentStageInput(v: unknown): v is RetryPresentStageInpu
 export type PresentTaskPayload =
   | { kind: 'analyze'; runId: string; requestId: string; gen: number }
   | { kind: 'brief'; runId: string; requestId: string; gen: number }
-  | { kind: 'variant'; runId: string; requestId: string; gen: number; index: PresentVariantIndex; attempt: number };
+  | { kind: 'variant'; runId: string; requestId: string; gen: number; index: PresentVariantIndex; attempt: number }
+  /** 0.66.0: スマホ案（presentVariants/m{i}） */
+  | { kind: 'mobile'; runId: string; requestId: string; gen: number; index: PresentVariantIndex; attempt: number };
 
 export const presentAnalyzeTaskKey = (runId: string, gen: number): string => `present:${runId}:analyze:${gen}`;
 export const presentBriefTaskKey = (runId: string, gen: number): string => `present:${runId}:brief:${gen}`;
 export const presentVariantTaskKey = (runId: string, index: PresentVariantIndex, attempt: number): string => `present:${runId}:v${index}:${attempt}`;
+export const presentMobileTaskKey = (runId: string, index: PresentVariantIndex, attempt: number): string => `present:${runId}:m${index}:${attempt}`;
 
 export function presentTaskKey(p: PresentTaskPayload): string {
   if (p.kind === 'analyze') return presentAnalyzeTaskKey(p.runId, p.gen);
   if (p.kind === 'brief') return presentBriefTaskKey(p.runId, p.gen);
+  if (p.kind === 'mobile') return presentMobileTaskKey(p.runId, p.index, p.attempt);
   return presentVariantTaskKey(p.runId, p.index, p.attempt);
 }
 
@@ -1370,7 +1416,7 @@ const isNonNegInt = (v: unknown): v is number => typeof v === 'number' && Number
 export function isPresentTaskPayload(v: unknown): v is PresentTaskPayload {
   if (!isPlainObject(v) || !isPresentId(v.runId) || !isPresentId(v.requestId) || !isNonNegInt(v.gen)) return false;
   if (v.kind === 'analyze' || v.kind === 'brief') return Object.keys(v).length === 4;
-  if (v.kind === 'variant') return (PRESENT_VARIANT_INDEXES as readonly unknown[]).includes(v.index) && isNonNegInt(v.attempt) && Object.keys(v).length === 6;
+  if (v.kind === 'variant' || v.kind === 'mobile') return (PRESENT_VARIANT_INDEXES as readonly unknown[]).includes(v.index) && isNonNegInt(v.attempt) && Object.keys(v).length === 6;
   return false;
 }
 

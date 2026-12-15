@@ -395,7 +395,7 @@ export function createStitchGenerator(deps: StitchGeneratorDeps): StitchGenerato
 
     try {
       await initialize();
-      const created = await tool('create_project', { title: `afro-present-v${input.index}` }, 'create_project');
+      const created = await tool('create_project', { title: `afro-present-${input.deviceType === 'MOBILE' ? 'm' : 'v'}${input.index}` }, 'create_project');
       const projectId = bareProjectId(created.projectId ?? (created.project as Screen | undefined)?.projectId ?? created.name ?? (created.project as Screen | undefined)?.name);
       if (!projectId) throw new StitchStop('stitch-failed', null, 'create_project-shape');
 
@@ -403,7 +403,8 @@ export function createStitchGenerator(deps: StitchGeneratorDeps): StitchGenerato
       const args: Record<string, unknown> = { projectId, prompt };
       // F4（2026-12-02 ユーザー決定）: mobile → MOBILE、pc・both → DESKTOP。
       // K-7 の「DESKTOP は画面なしで返ることがあった」は live run 2026-12-02 の DESKTOP 3 回では再現せず（画面なしで返っても list_screens で回収する）
-      args.deviceType = stitchDeviceType(input.brief.device);
+      // 0.66.0: スマホ案は input.deviceType='MOBILE' で固定（brief.device が both でも）
+      args.deviceType = input.deviceType ?? stitchDeviceType(input.brief.device);
 
       /** generate 1 回 +（画面が無ければ）list_screens で回収。seen の画面（前の生成）は回収の対象にしない */
       const seen = new Set<string>();
