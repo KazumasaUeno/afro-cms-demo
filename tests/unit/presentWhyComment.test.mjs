@@ -33,8 +33,29 @@ test('rationaleOf: rationales[index] を優先・前の run は directions で�
   assert.equal(rationaleOf({ directions: [1, 2, 3] }, 0), null, '文字以外は出さない');
 });
 
-test('④ 左の枠: 「AI デザイナー」の吹き出しに選んでいる案の理由（案で切り替わる）。Before の枠の中・改善ポイントは残る', async () => {
-  const run = runOf({ directions: DIRS, rationales: WHYS, mustKeep: ['営業時間'] });
+test('④ 左の枠（新設）: コメントだけ。タブ・全画面・参考サイト一覧は出さない', async () => {
+  const run = { ...runOf({ directions: DIRS, rationales: WHYS }), kind: 'new', newSite: { siteName: 'S', references: [{ url: 'https://ref.example/', title: 'R' }] } };
+  const h = await renderBA(run, 0);
+  assert.match(h, /data-testid="ba-why"/);
+  assert.doesNotMatch(h, /ba-left-tabs/);
+  assert.doesNotMatch(h, /参考サイトを全画面で見る/);
+});
+
+test('④ 左の枠（リニューアル）: コメント／ビフォーのタブ。既定はビフォー（コメントは隠れる）。コメントの無い run はタブ無し', async () => {
+  const run = runOf({ directions: DIRS, rationales: WHYS });
+  const h = await renderBA(run, 0);
+  assert.match(h, /role="tablist"/);
+  assert.match(h, /コメント/);
+  assert.match(h, /ビフォー/);
+  assert.match(h, /aria-selected="true"[^>]*id="ba-tab-before"|id="ba-tab-before"[^>]*aria-selected="true"/);
+  assert.doesNotMatch(h, /data-testid="ba-why"/, '既定のビフォーではコメントを出さない');
+  assert.match(h, /今のページを全画面で見る/);
+  const old = await renderBA(runOf({ directions: DIRS }), 0);
+  assert.doesNotMatch(old, /ba-left-tabs/);
+});
+
+test('④ 左の枠: 「AI デザイナー」の吹き出しに選んでいる案の理由（案で切り替わる）。改善ポイントは残る', async () => {
+  const run = { ...runOf({ directions: DIRS, rationales: WHYS, mustKeep: ['営業時間'] }), kind: 'new', newSite: { siteName: 'S', references: [] } };
   const h0 = await renderBA(run, 0);
   const b0 = whyBlock(h0);
   assert.ok(b0, '吹き出しがある');
@@ -44,9 +65,6 @@ test('④ 左の枠: 「AI デザイナー」の吹き出しに選んでいる�
   assert.match(b0, new RegExp(`案1：${RATIONALE_TITLE}`));
   assert.ok(b0.includes(WHYS[0]));
   assert.match(b0, /role="note"/);
-  // 左（Before）の枠の中: 吹き出しは Before の見出しより後・After の見出しより前
-  const iBefore = h0.indexOf('Before：現在のページ');
-  assert.ok(iBefore >= 0 && h0.indexOf('data-testid="ba-why"') > iBefore && h0.indexOf('data-testid="ba-why"') < h0.indexOf('After：案1'), '左の枠の中');
   assert.match(h0, /data-testid="ba-points"/, '「この案のポイント」は残す');
   const h2 = await renderBA(run, 2);
   const b2 = whyBlock(h2);

@@ -1507,3 +1507,11 @@
 - 戻し方: `functions/.env.afro-cms-4a6ff` を `PRESENT_DESIGN_PROVIDER=stitch` にして functions を再 deploy（Secret・メモリはそのままで動く）。完全に戻すなら 0.66.3（ba7cd91）から functions を deploy
 - 出す前の確認（未実施）: Cloud Functions 第 2 世代の Linux での Chromium の起動・日本語フォント・コールドスタート（docs の報告参照）
 - 12-15 追記: 実データ（求人サイト）で出力 16,000・24,000 トークンは途中で打ち切り（MAX_TOKENS）、48,000 で 3 案とも完了（64〜109 秒・約 ¥23〜34）→ GEMINI_MAX_OUTPUT_TOKENS 48,000（最悪 約 ¥68/案）。法務の記録に `AI-SCOPE: present-gemini`（ユーザー判断 12-15・有料プロジェクトの鍵）
+
+## 0.67.1 — 2026-12-15（ライブ提案 ④ の左の枠: リニューアルは「コメント／ビフォー」のタブ・新設はコメントだけ。feat/present-before-tabs）
+
+- リニューアルのプレゼン: 左の枠に「コメント」「ビフォー」のタブ（MUI Tabs＝矢印キーで移動）。**既定はビフォー**。AI デザイナーの吹き出しとビフォーの画面を重ねず、切り替えて見せる。「全画面」はビフォーのときだけ。コメントの無い前の run はタブなし（今まで通りビフォーのみ）
+- 新設のプレゼン: 左の枠は**コメントだけ**（タブなし・参考サイト一覧と「参考サイトを全画面で見る」は出さない）。コメントの無い前の run だけ今まで通り参考サイト一覧
+- PDF・After の枠・スマホの並びは変更なし。functions / Rules は触っていない
+- テスト: tests/unit/presentWhyComment.test.mjs（新設＝コメントのみ、リニューアル＝タブ・既定ビフォー）
+- 戻し方: 98f6557 から hosting:app を再 deploy

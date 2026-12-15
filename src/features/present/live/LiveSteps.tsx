@@ -1,4 +1,4 @@
-import { Box, Button, ButtonBase, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, InputAdornment, Popover, Stack, TextField, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
+import { Box, Button, ButtonBase, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, InputAdornment, Popover, Stack, Tab, Tabs, TextField, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
 import { ArrowLeft, ArrowRight, Check, ClipboardList, Download, ExternalLink, FilePlus2, Globe, Maximize2, Monitor, RefreshCw, Smartphone, Sparkles, Trash2, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { StatusPill, Surface } from '@/components/ui';
@@ -727,6 +727,8 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
   const v = variants.find((x) => x.index === chosen);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [avatarOpen, setAvatarOpen] = useState(false);
+  // 2026-12-15: リニューアルの左の枠は「コメント／ビフォー」のタブ（既定はビフォー）。新設はコメントだけ
+  const [leftTab, setLeftTab] = useState<'before' | 'comment'>('before');
   // 描画時に再検査した紐づけ（V-04）。見えている 1 枠にだけ渡す（P-8: 全画面を開いている間は全画面、閉じていればインライン）
   const avatarId = avatarIdOf(run);
   // PDF ができたら削除の確認を開く（AC7。既定は削除。PDF の段にあった動きをそのまま移した）
@@ -775,6 +777,7 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
   // それは見出しの下（lead）に既に出ているので吹き出しは出さない（12-08 決定「説明は 1 回だけ」）
   const whyOf = rationaleOf(run.brief, chosen);
   const why = whyOf && !whyOf.fromDirection ? whyOf : null;
+  const tabbed = !isNew && !!why && chosen !== null;
   const beforeTitle = isNew ? `参考サイト（${runLabel(run)}）` : `Before：現在のページ${run.targetHost ? `（${run.targetHost}）` : ''}`;
   const fullBtn = (label: string, onClick: () => void, disabled = false) => (
     <Button size="small" variant="outlined" startIcon={<Maximize2 size={14} />} onClick={onClick} disabled={disabled} aria-label={label}>全画面</Button>
@@ -802,17 +805,38 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
       </Box>
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2.5 }}>
         <Box sx={{ p: 2.5, borderRadius: 4, bgcolor: c.bgSubtle, border: `1px solid ${c.border}` }}>
-          <Stack direction="row" justifyContent="space-between" alignItems="center">
-            <StatusPill tone="neutral">{isNew ? '参考サイト' : 'Before：現在のページ'}</StatusPill>
-            {fullBtn(isNew ? '参考サイトを全画面で見る' : '今のページを全画面で見る', () => setFull('before'))}
-          </Stack>
-          {pageUrl && !isNew && (
-            <Stack direction="row" alignItems="center" sx={{ mt: 1.5, flexWrap: 'wrap', gap: 1 }}>
-              <OpenPageButton url={pageUrl} />
-            </Stack>
+          {/* 新設: コメントだけ（参考サイトの一覧・全画面は出さない。コメントの無い前の run だけ今までの参考サイト一覧）。
+              リニューアル: コメントがあれば「コメント／ビフォー」のタブ（既定はビフォー） */}
+          {isNew && why && chosen !== null ? (
+            <DesignerNote key={chosen} index={chosen} text={why.text} />
+          ) : (
+            <>
+              <Stack direction="row" justifyContent="space-between" alignItems="center">
+                <StatusPill tone="neutral">{isNew ? '参考サイト' : 'Before：現在のページ'}</StatusPill>
+                {(!tabbed || leftTab === 'before') && fullBtn(isNew ? '参考サイトを全画面で見る' : '今のページを全画面で見る', () => setFull('before'))}
+              </Stack>
+              {tabbed && (
+                <Tabs value={leftTab} onChange={(_, v: 'before' | 'comment') => setLeftTab(v)} aria-label="左の枠の表示" data-testid="ba-left-tabs" sx={{ mt: 1, minHeight: 44 }}>
+                  <Tab value="comment" label="コメント" id="ba-tab-comment" aria-controls="ba-panel-left" data-testid="ba-tab-comment" sx={{ minHeight: 44 }} />
+                  <Tab value="before" label="ビフォー" id="ba-tab-before" aria-controls="ba-panel-left" data-testid="ba-tab-before" sx={{ minHeight: 44 }} />
+                </Tabs>
+              )}
+              <Box role={tabbed ? 'tabpanel' : undefined} id={tabbed ? 'ba-panel-left' : undefined} aria-labelledby={tabbed ? `ba-tab-${leftTab}` : undefined}>
+                {tabbed && leftTab === 'comment' && chosen !== null && why
+                  ? <DesignerNote key={chosen} index={chosen} text={why.text} />
+                  : (
+                    <>
+                      {pageUrl && !isNew && (
+                        <Stack direction="row" alignItems="center" sx={{ mt: 1.5, flexWrap: 'wrap', gap: 1 }}>
+                          <OpenPageButton url={pageUrl} />
+                        </Stack>
+                      )}
+                      <Box sx={{ mt: 2 }}>{isNew ? <NewSiteSummary run={run} height={h} /> : <BeforeView run={run} beforeHtml={beforeHtml} height={h} />}</Box>
+                    </>
+                  )}
+              </Box>
+            </>
           )}
-          {why && chosen !== null && <DesignerNote key={chosen} index={chosen} text={why.text} />}
-          <Box sx={{ mt: 2 }}>{isNew ? <NewSiteSummary run={run} height={h} /> : <BeforeView run={run} beforeHtml={beforeHtml} height={h} />}</Box>
         </Box>
         <Box sx={{ p: 2.5, borderRadius: 4, bgcolor: '#fff', border: `1px solid ${c.primary}` }}>
           <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ flexWrap: 'wrap', gap: 1 }}>
