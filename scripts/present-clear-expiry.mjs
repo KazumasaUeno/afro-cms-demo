@@ -8,8 +8,8 @@
 //   node scripts/present-clear-expiry.mjs --project <projectId> --uid <uid> [--apply]  … その uid の run だけ
 //
 // - --project は必須（既定のプロジェクトを使わない。この PC の gcloud 既定は本番）。--apply が無ければ読み取りだけ
-// - 先に functions を PRESENT_RUN_TTL_HOURS=none で再 deploy してから --apply する（deploy 前は新しい run に期限が付く・
-//   startPresentRun の掃除が期限切れの run を消す）。期限が過ぎても TTL の削除は遅れる（最大 24 時間前後）ので、その間なら救える
+// - 先に functions を PRESENT_RUN_TTL_HOURS=none で再 deploy し、**その直後に** --apply する（deploy 前は新しい run に期限が付く。
+//   deploy 後も startPresentRun の掃除（sweep）は期限切れの run を消すので、間が空くとその間に期限が来た run は失われる）。期限が過ぎても TTL の削除は遅れる（最大 24 時間前後）ので、その間なら救える
 // - 何度流しても同じ結果（expireAt を消すだけ）。認証は ADC（gcloud auth application-default login）か GOOGLE_APPLICATION_CREDENTIALS
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
@@ -62,11 +62,15 @@ export async function run(argv) {
   let failed = 0;
   if (writer) writer.onWriteError((e) => { failed++; console.error(`失敗 ${e.documentRef.path}: ${e.message}`); return false; });
   for (const d of targets) {
-    const paths = [d.ref];
+    // レビュー Minor1: 先に run から消す（worker は子を書くとき run の expireAt を写すため、run を先に消せば後から書かれる子に期限が付かない）
+    if (args.apply) {
+      try { await d.ref.update({ [FIELD]: FieldValue.delete() }); } catch (e) { failed++; console.error(`失敗 ${d.ref.path}: ${e.message}`); continue; }
+    }
+    const paths = [];
     for await (const c of subtree(d.ref)) paths.push(c);
-    docs += paths.length;
+    docs += paths.length + 1;
     const exp = d.get(FIELD);
-    console.log(`  ${d.id} 作成 ${d.get('createdAt') ?? '?'} 期限 ${exp?.toDate ? exp.toDate().toISOString() : exp} 文書 ${paths.length} 件`);
+    console.log(`  ${d.id} 作成 ${d.get('createdAt') ?? '?'} 期限 ${exp?.toDate ? exp.toDate().toISOString() : exp} 文書 ${paths.length + 1} 件`);
     if (writer) for (const ref of paths) void writer.update(ref, { [FIELD]: FieldValue.delete() }).catch(() => undefined);
   }
   if (writer) await writer.close();

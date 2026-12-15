@@ -21,3 +21,5 @@
 - task.ts:473: スマホ案の lease が brief 時刻起点。同時 2 run（12 タスク）で着手前に lease が切れ「作り直し」を促しうる
 - tests/functions/present-ai.test.mjs: 'BRF は変えない'・'ART は変えない' の文言を版上げに合わせて直す
 - 実ブラウザ（Safari 含む）での写真の縮小・PDF の向き混在、本物の Stitch のスマホ版の出来は未確認
+
+- [ ] ライブ提案 0.68.0 レビュー残り（12-15）: 削除中の行の「開く」を止める（LiveSteps.tsx:81）・「もっと見る」の失敗表示（LivePresentPage.tsx:261）・startAfter を (createdAt, id) に
