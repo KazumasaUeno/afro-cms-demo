@@ -529,3 +529,26 @@ test('1209 U7: 回答で選んだパックが After の HTML（クラスと CSS�
     assert.ok(!r.html.includes('pw-p-v2'), '上品にポップのパックが入らない');
   }
 });
+
+test('0.66.0 スマホ案（deviceType MOBILE）: 段組みの行は mobile-first。PC 案（deviceType なし・DESKTOP）の文は変わらない', () => {
+  for (const { kind, base, extra } of KINDS) {
+    for (const index of [0, 1, 2]) {
+      // 回答あり: d5 が both でもスマホ案は smartphone 優先の行
+      const pc = sp(index, base, extra);
+      const mob = sp(index, base, { ...extra, deviceType: 'MOBILE' });
+      assert.equal(sp(index, base, { ...extra, deviceType: 'DESKTOP' }), pc, `${kind} 案${index + 1}: DESKTOP は今の文`);
+      assert.ok(lines(pc).includes(`- ${STC_ANSWER_DEVICE_EN.both}`));
+      assert.ok(lines(mob).includes(`- ${STC_ANSWER_DEVICE_EN.mobile}`), `${kind} 案${index + 1}: スマホ案は mobile の行`);
+      assert.ok(!lines(mob).includes(`- ${STC_ANSWER_DEVICE_EN.both}`));
+      // スマホ案と PC 案の違いは d5 の 1 行だけ
+      assert.deepEqual(lines(mob).filter((l) => !lines(pc).includes(l)), [`- ${STC_ANSWER_DEVICE_EN.mobile}`]);
+      // 回答なし（1.6.0 の Layout 行）: mobile-first
+      const pc0 = sp(index, null, extra);
+      const mob0 = sp(index, null, { ...extra, deviceType: 'MOBILE' });
+      assert.match(pc0, /Layout: responsive for mobile and desktop\./);
+      assert.match(mob0, /Layout: mobile-first\./);
+      assert.equal(mob0.replace('Layout: mobile-first.', 'Layout: responsive for mobile and desktop.'), pc0);
+    }
+  }
+  assert.equal(PRESENT_PROMPT_VERSIONS.stitch, 'PRM-PRES-STC-001@1.8.0', '同じ未公開の 0.66.0 なので版は上げない');
+});

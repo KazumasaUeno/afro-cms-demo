@@ -190,8 +190,12 @@ test('P-8: AfterDesign はインラインと全画面の 2 か所で avatarId �
   const src = read('src/features/present/live/LiveSteps.tsx');
   assert.match(src, /const avatarId = avatarIdOf\(run\)/);
   assert.match(src, /agentId=\{typeof full === 'number' \? null : avatarId\}/);
-  assert.match(src, /device=\{after\.device\} agentId=\{avatarId\} \/>\}/);
-  assert.equal((src.match(/<AfterDesign\b/g) ?? []).length, 2);
+  assert.match(src, /device=\{after\.device\} agentId=\{avatarId\} \/>\)\}/);
+  // 0.66.0: スマホ版（MobileAfter）も同じ 2 か所（インラインは全画面の間は null）。MobileAfter の中の AfterDesign は受け取った agentId をそのまま渡す
+  assert.match(src, /view=\{mView\} agentId=\{typeof full === 'number' \? null : avatarId\}/);
+  assert.match(src, /view=\{fullMView\} agentId=\{avatarId\}/);
+  assert.match(src, /device="mobile" agentId=\{agentId\} \/>/);
+  assert.equal((src.match(/<AfterDesign\b/g) ?? []).length, 3);
 });
 
 test('設定 UI: avatar を渡したときだけ「AI アバター」ボタン。渡さなければ出ない（AC-AV-22）', async () => {

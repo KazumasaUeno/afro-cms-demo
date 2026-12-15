@@ -160,7 +160,7 @@ test('C-2: 読み込み中のスクリーンショットは待つ（上限つき
   assert.deepEqual(pendingShots(vs.slice(0, 3), { 0: PNG, 1: null }), []);
   assert.deepEqual(pendingShots([vs[3]], {}), []);
   assert.ok(PDF_SHOT_WAIT_MS > 0 && PDF_SHOT_WAIT_MS <= 15000);
-  assert.match(read('src/features/present/live/LivePresentPage.tsx'), /pendingShots\(latest\.current\.variants, latest\.current\.shots\)\.length && Date\.now\(\) < until/);
+  assert.match(read('src/features/present/live/LivePresentPage.tsx'), /pendingShots\(latest\.current\.variants, latest\.current\.shots, \{ docs: latest\.current\.mobiles, shots: latest\.current\.mobileShots \}\)\.length && Date\.now\(\) < until/);
 });
 
 test('S-2: CSS の外部参照はエスケープ・image-set・@import も無効にする。data: と危なくない CSS はそのまま', () => {
@@ -188,7 +188,7 @@ test('buildPdfInput: 画面の After と同じ材料（afterPartsOf）・ready �
   assert.equal(input2.beforeHtml, BEFORE);
   assert.equal(input2.beforeImages, IMAGES);
   const page = read('src/features/present/live/LivePresentPage.tsx');
-  assert.match(page, /buildPdfInput\(runView \?\? run, cur\.variants, cur\.shots, afterPartsOf\(runView \?\? run, beforeHtml\)\)/, '画面の After と同じ afterPartsOf（0.66.0: 写真の画像を足した runView）');
+  assert.match(page, /buildPdfInput\(runView \?\? run, cur\.variants, cur\.shots, afterPartsOf\(runView \?\? run, beforeHtml\), \{ docs: cur\.mobiles, shots: cur\.mobileShots \}\)/, '画面の After と同じ afterPartsOf（0.66.0: 写真の画像を足した runView）');
   assert.match(page, /<BeforeAfterStep\s+run=\{runView \?\? run\}/, '画面の After も同じ runView');
 });
 

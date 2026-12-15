@@ -288,7 +288,7 @@ async function variantPages(source: PresentPdfSource, layout: PresentPdfLayout, 
         jpeg: canvas.toDataURL('image/jpeg', JPEG_QUALITY),
         yMm: n === 0 && desc ? desc.contentY : layout.contentY,
         hMm: (pg.h / r.widthPx) * layout.contentW,
-        label: presentPdfPageLabel(source.index, n + 1, pages.length, truncated),
+        label: presentPdfPageLabel(source.index, n + 1, pages.length, truncated, source.device === 'mobile'),
         desc: n === 0 && desc ? { png: descImage(desc, layout.contentW), yMm: desc.y, hMm: desc.h } : null,
       });
       canvas.width = 0;
@@ -316,33 +316,37 @@ export async function renderPresentPdf(input: PresentPdfInput): Promise<void> {
   const work = async () => {
     await document.fonts?.ready;
     const layout = presentPdfLayout(input.device);
-    const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: layout.orientation, compress: true });
+    // 0.66.0: スマホ案のページは A4 縦・390px（PC 案と向きが違えばページごとに向きを変える）。最初のページの向きで PDF を作る
+    const layoutOf = (src: PresentPdfSource) => (src.device === 'mobile' ? presentPdfLayout('mobile') : layout);
+    const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: layoutOf(sources[0]).orientation, compress: true });
     const logo = await loadLogo();
-    const logoBox = presentPdfLogoBox(layout);
     let count = 0;
     for (const source of sources) {
       check();
+      const sl = layoutOf(source);
+      const dev: PresentPdfInput['device'] = source.device ?? input.device;
+      const logoBox = presentPdfLogoBox(sl);
       let pages: Awaited<ReturnType<typeof variantPages>> = [];
       try {
-        pages = await variantPages(source, layout, input.device, check);
+        pages = await variantPages(source, sl, dev, check);
       } catch (e) {
         if (timedOut) throw e;
         const shot = source.kind === 'html' ? source.fallbackDataUrl : null;
-        if (shot) pages = await variantPages({ index: source.index, kind: 'image', dataUrl: shot, description: source.description }, layout, input.device, check).catch(() => []);
+        if (shot) pages = await variantPages({ index: source.index, kind: 'image', dataUrl: shot, description: source.description, device: source.device }, sl, dev, check).catch(() => []);
       }
       for (const pg of pages) {
         check();
-        if (count > 0) pdf.addPage('a4', layout.orientation);
+        if (count > 0) pdf.addPage('a4', sl.orientation);
         count += 1;
-        pdf.addImage(pg.jpeg, 'JPEG', layout.contentX, pg.yMm, layout.contentW, pg.hMm);
+        pdf.addImage(pg.jpeg, 'JPEG', sl.contentX, pg.yMm, sl.contentW, pg.hMm);
         if (count === 1 && logo) {
           // 最初のページだけ左上に会社ロゴ。ラベルはロゴの右へ
           pdf.addImage(logo, 'PNG', logoBox.x, logoBox.y, logoBox.w, logoBox.h);
-          pdf.addImage(labelImage(pg.label, logoBox.labelW, layout.labelH), 'PNG', logoBox.labelX, layout.labelY, logoBox.labelW, layout.labelH);
+          pdf.addImage(labelImage(pg.label, logoBox.labelW, sl.labelH), 'PNG', logoBox.labelX, sl.labelY, logoBox.labelW, sl.labelH);
         } else {
-          pdf.addImage(labelImage(pg.label, layout.contentW, layout.labelH), 'PNG', layout.contentX, layout.labelY, layout.contentW, layout.labelH);
+          pdf.addImage(labelImage(pg.label, sl.contentW, sl.labelH), 'PNG', sl.contentX, sl.labelY, sl.contentW, sl.labelH);
         }
-        if (pg.desc) pdf.addImage(pg.desc.png, 'PNG', layout.contentX, pg.desc.yMm, layout.contentW, pg.desc.hMm);
+        if (pg.desc) pdf.addImage(pg.desc.png, 'PNG', sl.contentX, pg.desc.yMm, sl.contentW, pg.desc.hMm);
       }
     }
     if (count === 0) throw new Error('present pdf: no pages');

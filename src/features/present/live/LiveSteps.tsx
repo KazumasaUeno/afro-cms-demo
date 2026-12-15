@@ -1,5 +1,5 @@
-import { Box, Button, ButtonBase, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, InputAdornment, Popover, Stack, TextField, Typography } from '@mui/material';
-import { ArrowLeft, ArrowRight, Check, ClipboardList, Download, ExternalLink, FilePlus2, Globe, Maximize2, RefreshCw, Sparkles, Trash2, X } from 'lucide-react';
+import { Box, Button, ButtonBase, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, InputAdornment, Popover, Stack, TextField, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
+import { ArrowLeft, ArrowRight, Check, ClipboardList, Download, ExternalLink, FilePlus2, Globe, Maximize2, Monitor, RefreshCw, Smartphone, Sparkles, Trash2, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { StatusPill, Surface } from '@/components/ui';
 import { ChipSelect } from '@/features/requirements/AnswerInput';
@@ -7,7 +7,7 @@ import { tokens } from '@/theme/tokens';
 import {
   PRESENT_D2_NO_STYLE_NOTE, PRESENT_NEW_SITE_INFO_NOTICE, PRESENT_NEW_SITE_LIMITS, PRESENT_SITE_TYPES, PRESENT_SITE_TYPE_LABELS, PRESENT_TEXT_LIMITS,
   PRESENT_DESIGN_LIMITS, isPresentStartStepError, presentErrorMessage, presentRunKind, validatePresentDesign,
-  type PresentAnswers, type PresentErrorCode, type PresentQuestion, type PresentVariantDoc, type PresentVariantIndex,
+  type PresentAnswers, type PresentErrorCode, type PresentMobileDoc, type PresentQuestion, type PresentVariantDoc, type PresentVariantIndex,
 } from '@/shared/ai/presentContract';
 import { PRESENT_PRIMARY_SWATCHES } from '@/shared/ai/presentPalette';
 import { avatarIdOf } from '@/shared/ai/siteAvatar';
@@ -23,6 +23,7 @@ import {
   LIVE_TEXT, NEW_SITE_ERROR_TEXT, avatarFrameKey, cleanDirections, improvementPoints, improvementTitle, RUN_STATE_LABEL, START_KIND_TEXT, checkMemoOf, checkNewSiteForm, customHexOf, cycleIndex, designPreviewOf, emptyNewSiteForm, infoExcerpt, liveErrorMessage, choiceLabels,
   missingRequired, newSiteInfoLength, newSiteOf, newSiteTitle, questionsOf, referenceLink, referencesLoadedText, runLabel, setChoices, setFreeText, showNoStyleNote,
   summarizeVariants, variantButtonLabel, variantButtonState, type DesignPickForm, type NewSiteForm, type ProgressRow, type StartKind, type VariantSummary,
+  AFTER_DEVICE_LABEL, MOBILE_TEXT, afterDeviceFor, mobileAt, mobileViewState, showDeviceToggle, type AfterDevice,
 } from './presentLiveModel';
 
 const c = tokens.color;
@@ -444,17 +445,20 @@ export function GeneratingStep({ rows, summary, error, canRetry, onRetryVariants
 }
 
 /** 画像が無いときの表示（失敗・画像なし・作成中） */
-function ShotPlaceholder({ v }: { v: PresentVariantDoc | undefined }) {
+/** 画像の表示に要る案の項目（PC 案・スマホ案で共通） */
+type ShotDoc = Pick<PresentVariantDoc, 'status' | 'screenshot'>;
+
+function ShotPlaceholder({ v }: { v: ShotDoc | undefined }) {
   const text = v?.status === 'failed' ? '作成できませんでした' : v?.status === 'ready' && !v.screenshot ? LIVE_TEXT.noShot : LIVE_TEXT.notReady;
   return <Box sx={{ height: '100%', display: 'grid', placeItems: 'center', bgcolor: c.bgSubtle, color: c.muted, fontSize: 13 }}>{text}</Box>;
 }
 
 /** 全体表示（縦に長いページはスクロールで見る） */
-function ShotView({ v, shot, title }: { v: PresentVariantDoc | undefined; shot: string | null; title: string }) {
+function ShotView({ v, shot, title, maxWidth }: { v: ShotDoc | undefined; shot: string | null; title: string; maxWidth?: number }) {
   if (!shot) return <ShotPlaceholder v={v} />;
   return (
     <Box tabIndex={0} aria-label={`${title}（スクロールできます）`} sx={{ height: '100%', overflowY: 'auto', bgcolor: '#fff' }}>
-      <Box component="img" src={shot} alt={title} sx={{ width: '100%', height: 'auto', display: 'block' }} />
+      <Box component="img" src={shot} alt={title} sx={{ width: '100%', maxWidth, mx: 'auto', height: 'auto', display: 'block' }} />
     </Box>
   );
 }
@@ -473,7 +477,7 @@ export const afterPartsOf = (run: Pick<PresentRunView, 'beforeImages' | 'brief' 
 });
 
 /** 表示する案だけ組み立てる（画像を埋めた HTML は数 MB になりうる。§4 画面のメモリ）。beforeImages は購読のたびに別の配列になるので中身で比べる */
-function useAfterView(v: PresentVariantDoc | undefined, parts: AfterParts | undefined): AfterView | null {
+function useAfterView(v: Pick<PresentVariantDoc, 'afterHtml'> | undefined, parts: AfterParts | undefined): AfterView | null {
   const afterHtml = v?.afterHtml;
   const beforeHtml = parts?.beforeHtml ?? null;
   const imagesKey = JSON.stringify(parts?.beforeImages ?? null);
@@ -515,7 +519,7 @@ const canShowAfter = (i: PresentVariantIndex, shot: string | null | undefined, a
  * 0.59.0: 「今のサイトの画像 ⇔ 元のデザイン」の切り替えはなくした（2026-12-04 ユーザー指示）
  */
 function AfterDesign({ v, shot, title, view, device, agentId }: {
-  v: PresentVariantDoc | undefined; shot: string | null; title: string; view: AfterView | null; device: AfterParts['device'];
+  v: ShotDoc | undefined; shot: string | null; title: string; view: AfterView | null; device: AfterParts['device'];
   /** AI アバター（avatarIdOf を通した値）。見えている 1 枠にだけ渡す（P-8）。案・端末幅が変わったら枠ごと作り直す（key） */
   agentId?: string | null;
 }) {
@@ -526,7 +530,53 @@ function AfterDesign({ v, shot, title, view, device, agentId }: {
       <LiveFrame kind="after" html={view.html} title={`${title}（${AFTER_TEXT.site}）`} fixedWidth={device === 'mobile' ? AFTER_MOBILE_WIDTH : undefined} agentId={agentId} key={frameKey} />
     );
   }
-  return <ShotView v={v} shot={shot} title={title} />;
+  return <ShotView v={v} shot={shot} title={title} maxWidth={device === 'mobile' ? AFTER_MOBILE_WIDTH : undefined} />;
+}
+
+/**
+ * 0.66.0 PC / スマホの切り替え（brief.device が both のときだけ出す。既定は PC＝先にできる）。
+ * 押した値は After の枠と全画面で共通。選び直しは無い（exclusive で null を返したときは変えない）
+ */
+function DeviceToggle({ value, onChange, mobileState }: { value: AfterDevice; onChange: (d: AfterDevice) => void; mobileState: ReturnType<typeof mobileViewState> }) {
+  return (
+    <ToggleButtonGroup
+      size="small" exclusive value={value} aria-label="After の表示（PC／スマホ）"
+      onChange={(_, d: AfterDevice | null) => { if (d) onChange(d); }}
+      sx={{ '& .MuiToggleButton-root': { minHeight: 36, px: 1.25, gap: 0.5, fontWeight: 600, textTransform: 'none' } }}
+    >
+      <ToggleButton value="desktop" aria-label="PC の表示"><Monitor size={14} aria-hidden />{AFTER_DEVICE_LABEL.desktop}</ToggleButton>
+      <ToggleButton value="mobile" aria-label={`スマホの表示${mobileState === 'pending' ? '（作成中）' : mobileState === 'failed' ? '（失敗）' : ''}`}>
+        {mobileState === 'pending' ? <CircularProgress size={12} color="inherit" aria-hidden /> : <Smartphone size={14} aria-hidden />}{AFTER_DEVICE_LABEL.mobile}
+      </ToggleButton>
+    </ToggleButtonGroup>
+  );
+}
+
+/**
+ * 0.66.0 スマホ版の After（390px）。できていれば PC 案と同じ組み立て（同じ写真・同じ画像）の HTML、無ければスクリーンショット。
+ * 作成中は「スマホ版を作成中…」（購読で ready になれば切り替わる。PC 案は見られる）、失敗は文言＋作り直し（retry('variants')＝失敗したスマホ案も積み直す）
+ */
+function MobileAfter({ m, shot, title, view, agentId, canRetry, onRetry }: {
+  m: PresentMobileDoc | undefined; shot: string | null; title: string; view: AfterView | null; agentId?: string | null; canRetry: boolean; onRetry?: () => void;
+}) {
+  const state = mobileViewState(m);
+  if (state === 'ready') return <AfterDesign v={m} shot={shot} title={`${title}（スマホ）`} view={view} device="mobile" agentId={agentId} />;
+  return (
+    <Stack role="status" spacing={1.5} alignItems="center" justifyContent="center" sx={{ height: '100%', bgcolor: c.bgSubtle, color: c.muted, px: 2, textAlign: 'center' }}>
+      {state === 'pending' ? (
+        <>
+          <CircularProgress size={24} aria-hidden />
+          <Typography variant="body2">{MOBILE_TEXT.pending}</Typography>
+        </>
+      ) : (
+        <>
+          <Typography variant="body2" sx={{ color: c.dangerInk, fontWeight: 600 }}>{MOBILE_TEXT.failed}</Typography>
+          {m?.errorCode && <Typography variant="caption">{liveErrorMessage(m.errorCode)}</Typography>}
+          {onRetry && <Button size="small" startIcon={<RefreshCw size={14} />} onClick={onRetry} disabled={!canRetry}>{MOBILE_TEXT.retry}</Button>}
+        </>
+      )}
+    </Stack>
+  );
 }
 
 /** AIチェック（AC4。失敗しても案は出す）。0.60.0: 本文には並べず「確認メモ」の popover の中だけ（UI r1 M2・M3） */
@@ -634,8 +684,11 @@ export interface BeforeAfterAvatarProps {
 
 /* ④ ビフォーアフター（AC5。デモの BeforeAfter の見た目）。0.60.0 C1: 3 案の一覧の段の代わりに、ここで案1/2/3 を選ぶ。
    2026-12-08: 「PDFをダウンロード」はこの段に置き、「次へ」はおわりにへ（PDF の段はなくした）。2026-12-10: 「次へ」をやめ、主ボタンは「スライドに戻る」（おわりには削除の後だけ） */
-export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, chosen, ready, onChoose, onSlides, canRetry = false, onRetryVariants, pdf, avatar }: {
+export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, chosen, ready, onChoose, onSlides, canRetry = false, onRetryVariants, pdf, avatar, mobiles, mobileShots }: {
   run: PresentRunView; beforeHtml: string | null; variants: PresentVariantDoc[]; shots: Partial<Record<PresentVariantIndex, string | null>>;
+  /** 0.66.0: スマホ案と画像（brief.device が both のときだけ。無ければ PC だけ＝今までどおり） */
+  mobiles?: PresentMobileDoc[];
+  mobileShots?: Partial<Record<PresentVariantIndex, string | null>>;
   chosen: PresentVariantIndex | null; ready: PresentVariantIndex[]; onChoose: (i: PresentVariantIndex) => void;
   /** 2026-12-09: スライド「④ 制作 — サイト構成」へ戻る。2026-12-10: この段の主ボタン（必須） */
   onSlides: () => void;
@@ -664,15 +717,31 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
   // 0.58.0: After は今のサイトの画像を入れた HTML（作れれば）。作れない案は Stitch のスクリーンショット（0.59.0: 切り替えはなし）
   const after = afterPartsOf(run, beforeHtml);
   const shot = chosen === null ? null : shots[chosen] ?? null;
-  const view = useAfterView(v, after);
+  // 0.66.0 PC / スマホ（切り替えが出ないときは常に PC）。組み立てるのは見えている端末の案だけ（数 MB になりうる）
+  const toggleShown = showDeviceToggle(run.brief, mobiles);
+  const [deviceSel, setDeviceSel] = useState<AfterDevice>('desktop');
+  const device = afterDeviceFor(deviceSel, toggleShown);
+  const isMobile = device === 'mobile';
+  const m = mobileAt(mobiles, chosen);
+  const mShot = chosen === null ? null : mobileShots?.[chosen] ?? null;
+  const mView = useAfterView(isMobile ? m : undefined, after);
+  const view = useAfterView(isMobile ? undefined : v, after);
   const afterViewable = useAfterViewable(variants, after);
   const showable = (i: PresentVariantIndex) => canShowAfter(i, shots[i], afterViewable);
   // 全画面の前後は案ボタンと同じ順（案1→2→3。UI r1 M4）
   const viewable = VARIANT_ORDER.filter((i) => ready.includes(i) && showable(i));
   const fullShot = typeof full === 'number' ? shots[full] ?? null : null;
   const fullV = typeof full === 'number' ? variants.find((x) => x.index === full) : undefined;
-  const fullOwn = useAfterView(full === chosen ? undefined : fullV, after);
+  const fullOwn = useAfterView(full === chosen || isMobile ? undefined : fullV, after);
   const fullView = full === chosen ? view : fullOwn;
+  const fullM = typeof full === 'number' ? mobileAt(mobiles, full) : undefined;
+  const fullMOwn = useAfterView(full === chosen || !isMobile ? undefined : fullM, after);
+  const fullMView = full === chosen ? mView : fullMOwn;
+  const fullMShot = typeof full === 'number' ? mobileShots?.[full] ?? null : null;
+  // スマホ版の全画面は、できていて出せるもの（HTML か画像）があるときだけ
+  const mobileShowable = mobileViewState(m) === 'ready' && (!!mView || !!mShot);
+  const deviceToggle = toggleShown ? <DeviceToggle value={device} onChange={setDeviceSel} mobileState={mobileViewState(m)} /> : null;
+  const retryMobile = onRetryVariants;
   const step = typeof full === 'number' && viewable.length > 1 ? (dir: 1 | -1) => setFull((cur) => (typeof cur === 'number' ? cycleIndex(viewable, cur, dir) : cur)) : null;
   const directions = cleanDirections(run.brief?.directions);
   const direction = chosen === null ? '' : directions[chosen] ?? '';
@@ -720,15 +789,18 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
         </Box>
         <Box sx={{ p: 2.5, borderRadius: 4, bgcolor: '#fff', border: `1px solid ${c.primary}` }}>
           <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ flexWrap: 'wrap', gap: 1 }}>
-            <Box sx={{ flexShrink: 0 }}><StatusPill tone="primary">After：{chosen === null ? '案' : `案${chosen + 1}`}</StatusPill></Box>
-            <Stack direction="row" spacing={1} sx={{ flexShrink: 0 }}>
+            <Box sx={{ flexShrink: 0 }}><StatusPill tone="primary">After：{chosen === null ? '案' : `案${chosen + 1}`}{isMobile ? '（スマホ）' : ''}</StatusPill></Box>
+            <Stack direction="row" spacing={1} sx={{ flexShrink: 0, flexWrap: 'wrap', rowGap: 1 }}>
+              {deviceToggle}
               {avatar && <Button size="small" variant="outlined" onClick={() => setAvatarOpen(true)} aria-label="AI アバターの設定">AI アバター{avatarId ? '（設定済み）' : ''}</Button>}
-              {v && summary.ready.includes(v.index) && <CheckMemo key={v.index} v={v} />}
-              {fullBtn('新しいデザインを全画面で見る', () => setFull(chosen), chosen === null || !showable(chosen))}
+              {!isMobile && v && summary.ready.includes(v.index) && <CheckMemo key={v.index} v={v} />}
+              {fullBtn('新しいデザインを全画面で見る', () => setFull(chosen), chosen === null || (isMobile ? !mobileShowable : !showable(chosen)))}
             </Stack>
           </Stack>
           <Box sx={{ mt: 2, height: h, borderRadius: 3, overflow: 'hidden', border: `1px solid ${c.border}` }}>
-            <AfterDesign v={v} shot={shot} title={chosen === null ? 'After' : `案${chosen + 1}`} view={view} device={after.device} agentId={typeof full === 'number' ? null : avatarId} />
+            {isMobile
+              ? <MobileAfter m={m} shot={mShot} title={chosen === null ? 'After' : `案${chosen + 1}`} view={mView} agentId={typeof full === 'number' ? null : avatarId} canRetry={canRetry} onRetry={retryMobile} />
+              : <AfterDesign v={v} shot={shot} title={chosen === null ? 'After' : `案${chosen + 1}`} view={view} device={after.device} agentId={typeof full === 'number' ? null : avatarId} />}
           </Box>
         </Box>
       </Box>
@@ -741,11 +813,13 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
       </Stack>
       {avatar && <AvatarDialog open={avatarOpen} current={avatarId} canCall={avatar.canCall} onClose={() => setAvatarOpen(false)} onSave={avatar.onSave} />}
       {pdf && <DeleteDialog open={confirmOpen} pdfDone={pdfDone} busy={pdf.busy} onClose={() => setConfirmOpen(false)} onDelete={() => { setConfirmOpen(false); pdf.onDelete(); }} />}
-      <FullView open={full === 'before' || (typeof full === 'number' && showable(full))} title={full === 'before' ? beforeTitle : `After：案${(typeof full === 'number' ? full : 0) + 1}${typeof full === 'number' && directions[full] ? `：${directions[full]}` : ''}`}
+      <FullView open={full === 'before' || (typeof full === 'number' && (isMobile || showable(full)))} title={full === 'before' ? beforeTitle : `After：案${(typeof full === 'number' ? full : 0) + 1}${isMobile ? '（スマホ）' : ''}${typeof full === 'number' && directions[full] ? `：${directions[full]}` : ''}`}
         onClose={() => setFull(null)} onPrev={step && (() => step(-1))} onNext={step && (() => step(1))}
-        actions={full === 'before' && !isNew ? <OpenPageButton url={pageUrl} /> : null}>
+        actions={full === 'before' ? (!isNew ? <OpenPageButton url={pageUrl} /> : null) : deviceToggle}>
         {full === 'before' && (isNew ? <NewSiteSummary run={run} height="100%" /> : <BeforeView run={run} beforeHtml={beforeHtml} height="100%" />)}
-        {typeof full === 'number' && <AfterDesign key={full} v={fullV} shot={fullShot} title={`案${full + 1}`} view={fullView} device={after.device} agentId={avatarId} />}
+        {typeof full === 'number' && (isMobile
+          ? <MobileAfter key={`m${full}`} m={fullM} shot={fullMShot} title={`案${full + 1}`} view={fullMView} agentId={avatarId} canRetry={canRetry} onRetry={retryMobile} />
+          : <AfterDesign key={full} v={fullV} shot={fullShot} title={`案${full + 1}`} view={fullView} device={after.device} agentId={avatarId} />)}
       </FullView>
     </SlideFrame>
   );

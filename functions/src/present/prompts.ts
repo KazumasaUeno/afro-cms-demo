@@ -53,6 +53,8 @@
  *   SE LOW-1 の「自由記述は Stitch へ送らない」をこのフィールドだけ 2026-12-15 ユーザー判断で上書き。Stitch の文が上限（stitchPromptChars）を超えるときは
  *   先に <content>（今のページの文字）を stitchContentMinChars まで縮め、それでも入らなければ自由記述の後ろを切る（clientRequestJson。黙って全部は落とさない）。
  *   戻し方: 画面が freeDesign を送らず写真を載せなければ今の版と同じ文（版の文字列だけ戻すなら下の PRESENT_PROMPT_VERSIONS）。評価結果: 未実施 [n=0]（mock のみ）
+ * - 0.66.0 PC＋スマホ（PLAN_0.66.0_PRESENT_BOTH_DEVICES）: STC-001@1.8.0 のまま（同じ未公開の 0.66.0）。スマホ案（StitchInput.deviceType 'MOBILE'）だけ
+ *   段組みの行（DEVICE_EN・d5 の回答の行）を mobile-first に固定する。PC 案の文は 1 バイトも変えない（既存の sha256 のテストで縛る）。評価結果: 未実施 [n=0]
  * - 評価結果: **未実施**（[n=0]）。評価セット・合否基準は prototype-engineer へ渡す評価設計で決める。版を上げたら同じセットを回し直す
  * - 有効期間 / Status: CURRENT（verifiedAt は評価の実施日に入れる）／ Owner: ai-engineer
  * - 構造分離（§7 プロンプトインジェクション）: ページ由来の文字は `<untrusted_page>` 等のデータ欄に JSON で入れ、`<` を < にしてタグを閉じられないようにする。
@@ -380,6 +382,8 @@ export function systemTokensOf(system: string): number {
 const IMAGERY_EN: Record<PresentBrief['imagery'], string> = { photo: 'photo-centric', illustration: 'illustration-centric', minimal: 'minimal imagery' };
 const DENSITY_EN: Record<PresentBrief['density'], string> = { rich: 'rich explanatory copy', glance: 'short copy that reads at a glance' };
 const DEVICE_EN: Record<PresentBrief['device'], string> = { mobile: 'mobile-first', pc: 'desktop-first', both: 'responsive for mobile and desktop' };
+/** 0.66.0: スマホ案（deviceType 'MOBILE'）は段組みの行を mobile-first にする。PC 案（deviceType なし・DESKTOP）は undefined＝brief.device のまま */
+const mobileDevice = (input: Pick<StitchInput, 'deviceType'>): PresentBrief['device'] | undefined => (input.deviceType === 'MOBILE' ? 'mobile' : undefined);
 
 /** 0〜20 の整数に丸める（S6: 件数の型の値だけを数字として出す） */
 const count20 = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? Math.min(20, Math.max(0, Math.floor(v))) : 0);
@@ -753,7 +757,11 @@ function impressionLine(answers: PresentAnswers, persona: PresentPersona, keepTy
 }
 
 /** 回答の指示の節（行の配列。answers が無ければ空）。kind で r2・d2 の表を替える。persona は resolvePresentPersona の答え */
-export function stitchAnswerDirectiveLines(answers: PresentAnswers | null, brief: PresentBrief, role: PresentVariantRole, kind: PresentRunKind, persona: PresentPersona = resolvePresentPersona(brief, answers)): string[] {
+/**
+ * device: 0.66.0 スマホ案（StitchInput.deviceType 'MOBILE'）だけ 'mobile' を渡す＝d5 の行を mobile-first に固定する（回答が both でも）。
+ * 渡さなければ今までどおり（PC 案の文は 1 バイトも変えない）
+ */
+export function stitchAnswerDirectiveLines(answers: PresentAnswers | null, brief: PresentBrief, role: PresentVariantRole, kind: PresentRunKind, persona: PresentPersona = resolvePresentPersona(brief, answers), device?: PresentBrief['device']): string[] {
   if (!answers) return [];
   const pick = (qid: string, table: Readonly<Record<string, string>>, max: number) => chipsOf(answers, qid, table).slice(0, max).map((id) => `- ${table[id]}`);
   const colorTable = role !== 'resemble' ? STC_ANSWER_COLOR_INTENSITY_EN : kind === 'new' ? STC_ANSWER_COLOR_PLACE_NEW_EN : STC_ANSWER_COLOR_PLACE_EN;
@@ -766,7 +774,7 @@ export function stitchAnswerDirectiveLines(answers: PresentAnswers | null, brief
     ...pick('d2-color', colorTable, 1),
     `- ${STC_ANSWER_IMAGERY_EN[single(answers, 'd3-imagery', STC_ANSWER_IMAGERY_EN, brief.imagery)] ?? STC_ANSWER_IMAGERY_EN.photo}`,
     `- ${STC_ANSWER_DENSITY_EN[single(answers, 'd4-density', STC_ANSWER_DENSITY_EN, brief.density)] ?? STC_ANSWER_DENSITY_EN.glance}`,
-    `- ${STC_ANSWER_DEVICE_EN[single(answers, 'd5-device', STC_ANSWER_DEVICE_EN, brief.device)] ?? STC_ANSWER_DEVICE_EN.both}`,
+    `- ${device ? STC_ANSWER_DEVICE_EN[device] : STC_ANSWER_DEVICE_EN[single(answers, 'd5-device', STC_ANSWER_DEVICE_EN, brief.device)] ?? STC_ANSWER_DEVICE_EN.both}`,
   ];
   const note = role !== 'resemble' ? [] : kind === 'renewal' ? [STC_ANSWER_RESEMBLE_NOTE] : [STC_ANSWER_RESEMBLE_NOTE_NEW];
   return [kind === 'new' ? STC_ANSWER_HEADER_NEW : STC_ANSWER_HEADER, ...note, ...lines];
@@ -830,7 +838,7 @@ function buildNewSiteStitchPrompt(input: StitchInput, siteType: PresentSiteType,
   const nuance = line(b.directions[input.index] ?? '', 120);
   const moodLine = moodLineOf(role, b, vp, ans, isPresentPersona(input.persona) ? input.persona : null);
   const noteJson = vp ? styleNoteJson(input) : null;
-  const answerLines = stitchAnswerDirectiveLines(ans, b, role, 'new');
+  const answerLines = stitchAnswerDirectiveLines(ans, b, role, 'new', undefined, mobileDevice(input));
   const head = [
     'Design one new web page in Japanese for a small business that does not have a website yet. All visible copy must be Japanese.',
     'Output must be a single web page UI design screen (layout, navigation, sections and text), not a standalone photo or illustration.',
@@ -846,7 +854,7 @@ function buildNewSiteStitchPrompt(input: StitchInput, siteType: PresentSiteType,
     `Audience: ${line(b.audience, 80)}`,
     `Impression: ${list(b.impressions, 3, 16).join(', ')}`,
     // 1208（1.7.0）: 回答の指示の節があるときは、この 1 行は節の d3・d4・d5 の行に置き換える
-    ...(answerLines.length ? [] : [`Imagery: ${IMAGERY_EN[b.imagery]}. Text density: ${DENSITY_EN[b.density]}. Layout: ${DEVICE_EN[b.device]}.`]),
+    ...(answerLines.length ? [] : [`Imagery: ${IMAGERY_EN[b.imagery]}. Text density: ${DENSITY_EN[b.density]}. Layout: ${DEVICE_EN[mobileDevice(input) ?? b.device]}.`]),
     colorLine,
     ...(noteJson ? [STC_STYLE_NOTE_LINE] : []),
     ...(fontLine ? [fontLine] : []),
@@ -898,7 +906,7 @@ export function buildStitchPrompt(input: StitchInput, opts: StitchPromptOptions 
   // 1.7.0: 案1・案2 は明るさだけの Tone 行・案3 の性格は d1 のチップから（回答が無ければ 1.6.0 と同じ）
   const moodLine = moodLineOf(role, b, vp, ans, isPresentPersona(input.persona) ? input.persona : null);
   const noteJson = vp ? styleNoteJson(input) : null;
-  const answerLines = stitchAnswerDirectiveLines(ans, b, role, 'renewal');
+  const answerLines = stitchAnswerDirectiveLines(ans, b, role, 'renewal', undefined, mobileDevice(input));
 
   const head = [
     'Design one renewed web page in Japanese for a small business. All visible copy must be Japanese.',
@@ -914,7 +922,7 @@ export function buildStitchPrompt(input: StitchInput, opts: StitchPromptOptions 
     `Audience: ${line(b.audience, 80)}`,
     `Impression: ${list(b.impressions, 3, 16).join(', ')}`,
     // 1208（1.7.0）: 回答の指示の節があるときは、この 1 行は節の d3・d4・d5 の行に置き換える
-    ...(answerLines.length ? [] : [`Imagery: ${IMAGERY_EN[b.imagery]}. Text density: ${DENSITY_EN[b.density]}. Layout: ${DEVICE_EN[b.device]}.`]),
+    ...(answerLines.length ? [] : [`Imagery: ${IMAGERY_EN[b.imagery]}. Text density: ${DENSITY_EN[b.density]}. Layout: ${DEVICE_EN[mobileDevice(input) ?? b.device]}.`]),
     colorLine,
     ...(noteJson ? [STC_STYLE_NOTE_LINE] : []),
     ...(fontLine ? [fontLine] : []),

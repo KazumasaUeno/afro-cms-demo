@@ -43,6 +43,9 @@ import {
   type PresentVariantDoc,
   type PresentVariantIndex,
   isPresentSiteStyle,
+  presentVariantDocKind,
+  presentWantsMobile,
+  type PresentMobileDoc,
 } from '@/shared/ai/presentContract';
 import { PRESENT_PRIMARY_SWATCHES, presentAnswerHex, resolvePresentVariantPalettes, type PresentVariantPalettes } from '@/shared/ai/presentPalette';
 import type { PresentPdfInput } from './pdf';
@@ -225,10 +228,12 @@ export function stalledTarget(
   run: (Pick<PresentRunDoc, 'state' | 'stage' | 'leaseUntil' | 'insightsStatus'> & { analyzeLeaseUntil?: number | null }) | null,
   variants: Pick<PresentVariantDoc, 'status' | 'leaseUntil'>[],
   now: number,
+  /** 0.66.0: スマホ案（lease 切れはサーバの expireStale が failed にし、retry('variants') が積み直す） */
+  mobiles: readonly Pick<PresentMobileDoc, 'status' | 'leaseUntil'>[] = [],
 ): PresentRetryTarget | null {
   if (!run || run.state === 'deleting') return null;
   if (run.state === 'generating' && run.stage === 'brief' && leaseOver(run.leaseUntil, now)) return 'brief';
-  if (run.stage === 'variants' && variants.some((v) => LIVE_VARIANT_STATUS.has(v.status) && leaseOver(v.leaseUntil, now))) return 'variants';
+  if (run.stage === 'variants' && [...variants, ...mobiles].some((v) => LIVE_VARIANT_STATUS.has(v.status) && leaseOver(v.leaseUntil, now))) return 'variants';
   if (run.insightsStatus === 'pending' && leaseOver(run.analyzeLeaseUntil, now)) return 'analyze';
   return null;
 }
@@ -314,7 +319,7 @@ export const missingRequired = (answers: PresentAnswers, kind: PresentRunKind = 
 
 export type RowStatus = 'waiting' | 'running' | 'done' | 'failed';
 export interface ProgressRow {
-  key: 'brief' | 'v0' | 'v1' | 'v2' | 'check';
+  key: 'brief' | 'v0' | 'v1' | 'v2' | 'check' | 'm0' | 'm1' | 'm2';
   label: string;
   status: RowStatus;
   index?: PresentVariantIndex;
@@ -323,7 +328,15 @@ export interface ProgressRow {
 
 const variantAt = (variants: PresentVariantDoc[], i: PresentVariantIndex): PresentVariantDoc | undefined => variants.find((v) => v.index === i);
 
-export function progressRows(run: Pick<PresentRunDoc, 'state' | 'stage' | 'brief' | 'errorCode'>, variants: PresentVariantDoc[]): ProgressRow[] {
+/** 案の状態 → 行の状態（PC 案・スマホ案で同じ） */
+const rowStatusOf = (status: PresentVariantDoc['status'] | undefined): RowStatus =>
+  !status || status === 'queued' ? 'waiting' : status === 'generating' ? 'running' : status === 'failed' ? 'failed' : 'done';
+
+/**
+ * 0.66.0: brief.device が both のときは「スマホ版 案N」の行を AIチェックの後ろに足す（PC 案の行・「できた案を見る」はスマホ案を待たない）。
+ * mobiles を渡さない・both でない run は今までと同じ 5 行
+ */
+export function progressRows(run: Pick<PresentRunDoc, 'state' | 'stage' | 'brief' | 'errorCode'>, variants: PresentVariantDoc[], mobiles: readonly PresentMobileDoc[] = []): ProgressRow[] {
   const briefFailed = run.state === 'failed' && run.stage === 'brief';
   const brief: ProgressRow = {
     key: 'brief', label: '要件整理',
@@ -332,7 +345,7 @@ export function progressRows(run: Pick<PresentRunDoc, 'state' | 'stage' | 'brief
   };
   const rows: ProgressRow[] = PRESENT_VARIANT_INDEXES.map((i) => {
     const v = variantAt(variants, i);
-    const status: RowStatus = !v || v.status === 'queued' ? 'waiting' : v.status === 'generating' ? 'running' : v.status === 'failed' ? 'failed' : 'done';
+    const status = rowStatusOf(v?.status);
     return { key: `v${i}` as ProgressRow['key'], label: `案${i + 1}`, status, index: i, errorCode: v?.status === 'failed' ? v.errorCode : null };
   });
   const made = variants.filter((v) => v.status === 'checking' || v.status === 'ready');
@@ -340,8 +353,60 @@ export function progressRows(run: Pick<PresentRunDoc, 'state' | 'stage' | 'brief
     key: 'check', label: 'AIチェック',
     status: made.length === 0 ? 'waiting' : made.some((v) => v.status === 'checking' || v.checkStatus === 'pending') ? 'running' : 'done',
   };
-  return [brief, ...rows, check];
+  if (!presentWantsMobile(run.brief)) return [brief, ...rows, check];
+  const mrows: ProgressRow[] = PRESENT_VARIANT_INDEXES.map((i) => {
+    const m = mobileAt(mobiles, i);
+    return { key: `m${i}` as ProgressRow['key'], label: `スマホ版 案${i + 1}`, status: rowStatusOf(m?.status), index: i, errorCode: m?.status === 'failed' ? m.errorCode : null };
+  });
+  return [brief, ...rows, check, ...mrows];
 }
+
+// ---------------------------------------------------------------------------
+// 0.66.0 PC＋スマホ（PLAN_0.66.0_PRESENT_BOTH_DEVICES。brief.device が both のときだけスマホ案 presentVariants/m{i} がある）
+// ---------------------------------------------------------------------------
+
+/**
+ * presentVariants を丸ごと読んだ文書を PC 案（'0'〜'2'）とスマホ案（'m0'〜'm2'）に分ける（どちらも番号の順）。
+ * それ以外の ID は捨てる（m{i} を PC 案に混ぜない＝バックエンドより先にこれを出す。PLAN のデプロイ順）
+ */
+export function splitVariantDocs<D extends { id: string }>(docs: readonly D[]): { desktop: D[]; mobile: D[] } {
+  const desktop: { i: number; d: D }[] = [];
+  const mobile: { i: number; d: D }[] = [];
+  for (const d of docs) {
+    const k = presentVariantDocKind(d.id);
+    if (k) (k.kind === 'mobile' ? mobile : desktop).push({ i: k.index, d });
+  }
+  const sorted = (xs: { i: number; d: D }[]) => xs.sort((a, b) => a.i - b.i).map((x) => x.d);
+  return { desktop: sorted(desktop), mobile: sorted(mobile) };
+}
+
+export const mobileAt = (mobiles: readonly PresentMobileDoc[] | undefined, i: PresentVariantIndex | null | undefined): PresentMobileDoc | undefined =>
+  i === null || i === undefined ? undefined : mobiles?.find((m) => m.index === i);
+
+/** After を見せる端末（PC / スマホの切り替え。既定は PC＝先にできる） */
+export type AfterDevice = 'desktop' | 'mobile';
+export const AFTER_DEVICE_LABEL: Record<AfterDevice, string> = { desktop: 'PC', mobile: 'スマホ' };
+
+/** PC / スマホの切り替えを出すか（brief が both か、スマホ案が 1 つでもある） */
+export const showDeviceToggle = (brief: Pick<NonNullable<PresentRunDoc['brief']>, 'device'> | null | undefined, mobiles: readonly unknown[] | undefined): boolean =>
+  presentWantsMobile(brief) || (mobiles?.length ?? 0) > 0;
+
+/** 実際に見せる端末（切り替えが出ていなければ常に PC。選んだ値が残っていても戻す） */
+export const afterDeviceFor = (selected: AfterDevice, toggleShown: boolean): AfterDevice => (toggleShown ? selected : 'desktop');
+
+/** スマホ案の見え方: ready＝出せる・pending＝作成中（まだ文書が無いのも作成中）・failed＝作れなかった */
+export type MobileViewState = 'ready' | 'pending' | 'failed';
+export function mobileViewState(m: Pick<PresentMobileDoc, 'status'> | undefined): MobileViewState {
+  if (m?.status === 'ready') return 'ready';
+  if (m?.status === 'failed') return 'failed';
+  return 'pending';
+}
+
+export const MOBILE_TEXT = {
+  pending: 'スマホ版を作成中…',
+  failed: 'スマホ版を作れませんでした',
+  retry: 'スマホ版を作り直す',
+} as const;
 
 export interface VariantSummary {
   ready: PresentVariantIndex[];
@@ -491,8 +556,14 @@ export function typedUrlFor(typed: { runId: string; url: string } | null, runId:
 // ---------------------------------------------------------------------------
 
 /** PDF を作る前に待つ案: 作成できた案のうち、スクリーンショットの読み込みがまだ終わっていない（成功も失敗も記録されていない）もの */
-export function pendingShots(variants: PresentVariantDoc[], shots: Partial<Record<PresentVariantIndex, Uint8Array | null>>): PresentVariantIndex[] {
-  return variants.filter((v) => v.status === 'ready' && v.screenshot && !(v.index in shots)).map((v) => v.index);
+export function pendingShots(
+  variants: PresentVariantDoc[], shots: Partial<Record<PresentVariantIndex, Uint8Array | null>>,
+  /** 0.66.0: できたスマホ案の画像も待つ（無ければ今までどおり PC 案だけ） */
+  mobile?: { docs: readonly PresentMobileDoc[]; shots: Partial<Record<PresentVariantIndex, Uint8Array | null>> },
+): PresentVariantIndex[] {
+  const pc = variants.filter((v) => v.status === 'ready' && v.screenshot && !(v.index in shots)).map((v) => v.index);
+  if (!mobile) return pc;
+  return [...pc, ...mobile.docs.filter((m) => m.status === 'ready' && m.screenshot && !(m.index in mobile.shots)).map((m) => m.index)];
 }
 
 /** スクリーンショットの読み込みを待つ上限（ミリ秒）。過ぎたらある分で作る */
@@ -517,7 +588,13 @@ export function buildPdfInput(
   shots: Partial<Record<PresentVariantIndex, Uint8Array | null>>,
   /** 画面の After と同じ材料（LiveSteps の afterPartsOf） */
   after: { beforeHtml: string | null; beforeImages: unknown; device: 'mobile' | 'desktop'; photos?: AfterPhotos | null },
+  /** 0.66.0: スマホ案（できた案だけ PDF の各案の PC の後ろに入れる。無い・まだの案はキーを付けない＝今までと同じ入力） */
+  mobile?: { docs: readonly PresentMobileDoc[]; shots: Partial<Record<PresentVariantIndex, Uint8Array | null>> },
 ): PresentPdfInput {
+  const mobileOf = (i: PresentVariantIndex) => {
+    const m = mobileAt(mobile?.docs, i);
+    return m?.status === 'ready' ? { mobile: { afterHtml: m.afterHtml ?? null, screenshot: mobile?.shots[i] ?? null } } : {};
+  };
   // 0.66.0: 自由設計（文字だけ。無ければキーを付けない＝今までと同じ入力）
   const free = presentFreeDesignOf(run.freeDesign);
   const uses = isPresentPhotoMetas(run.photos) && run.photos.length ? [...run.photos].sort((a, b) => a.slot - b.slot).map((p) => ({ kind: p.kind, usage: p.usage })) : null;
@@ -526,7 +603,7 @@ export function buildPdfInput(
   return {
     ...ns,
     targetHost: run.targetHost, createdAt: run.createdAt, device: after.device, beforeHtml: after.beforeHtml, beforeImages: after.beforeImages,
-    variants: variants.map((v) => ({ index: v.index, ok: v.status === 'ready', afterHtml: v.afterHtml ?? null, screenshot: shots[v.index] ?? null, description: run.brief?.directions?.[v.index] != null ? cleanDirection(run.brief.directions[v.index]) : null })),
+    variants: variants.map((v) => ({ index: v.index, ok: v.status === 'ready', afterHtml: v.afterHtml ?? null, screenshot: shots[v.index] ?? null, description: run.brief?.directions?.[v.index] != null ? cleanDirection(run.brief.directions[v.index]) : null, ...mobileOf(v.index) })),
     ...(after.photos ? { photos: after.photos } : {}),
     ...(free ? { freeDesign: free } : {}),
     ...(uses ? { photoUses: uses } : {}),

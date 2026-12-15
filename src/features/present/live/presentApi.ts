@@ -16,16 +16,18 @@ import {
   PRESENT_RECENT_LIMIT,
   isPresentPhotoMetas,
   presentBlobPath,
+  presentMobileBlobPath,
   presentPhotoPartId,
   presentRunKind,
   presentRunPath,
   presentUsagePath,
   sniffImageMime,
+  type PresentMobileDoc,
   type PresentUsageDoc,
   type PresentVariantDoc,
 } from '@/shared/ai/presentContract';
 import { afterHtmlOf, beforeImagesOf } from './afterImages';
-import { newSiteOf } from './presentLiveModel';
+import { newSiteOf, splitVariantDocs } from './presentLiveModel';
 import type { PresentLivePort, PresentRunView } from './presentPort';
 
 const PART_FIELD = 'html';
@@ -71,6 +73,11 @@ function toVariant(d: Record<string, unknown>): PresentVariantDoc {
   return { ...(d as unknown as PresentVariantDoc), expireAt: ms(d.expireAt), leaseUntil: msOrNull(d.leaseUntil), afterHtml: afterHtmlOf(d.afterHtml) };
 }
 
+/** 0.66.0: スマホ案（PC 案と同じ時刻の変換。afterHtml も同じ検査） */
+function toMobile(d: Record<string, unknown>): PresentMobileDoc {
+  return { ...(d as unknown as PresentMobileDoc), expireAt: ms(d.expireAt), leaseUntil: msOrNull(d.leaseUntil), afterHtml: afterHtmlOf(d.afterHtml) ?? null };
+}
+
 /** 'before' → 0、'before-2' → 2（塊の順） */
 const partOrder = (id: string): number => (id === PRESENT_BEFORE_PART_ID ? 0 : Number(id.slice(PRESENT_BEFORE_PART_ID.length + 1)) || 0);
 
@@ -95,7 +102,11 @@ export const livePresentPort: PresentLivePort = {
   watchVariants(runId, next, fail) {
     return onSnapshot(
       collection(db, presentRunPath(runId), PRESENT_COLLECTIONS.variants),
-      (s) => next(s.docs.map((d) => toVariant(d.data())).sort((a, b) => a.index - b.index)),
+      // 0.66.0: m{i}（スマホ案）を PC 案に混ぜない。ID で分ける（presentVariantDocKind）
+      (s) => {
+        const { desktop, mobile } = splitVariantDocs(s.docs);
+        next(desktop.map((d) => toVariant(d.data())), mobile.map((d) => toMobile(d.data())));
+      },
       fail,
     );
   },
@@ -124,9 +135,10 @@ export const livePresentPort: PresentLivePort = {
     }));
     return out;
   },
-  async loadScreenshot(runId, index, chunks) {
+  async loadScreenshot(runId, index, chunks, device = 'desktop') {
     if (!Number.isInteger(chunks) || chunks < 1 || chunks > 8) return null;
-    const docs = await Promise.all(Array.from({ length: chunks }, (_, n) => getDoc(doc(db, presentBlobPath(runId, index, n)))));
+    const path = device === 'mobile' ? presentMobileBlobPath : presentBlobPath;
+    const docs = await Promise.all(Array.from({ length: chunks }, (_, n) => getDoc(doc(db, path(runId, index, n)))));
     const parts: Uint8Array[] = [];
     for (const d of docs) {
       const b = d.exists() ? d.get(BLOB_FIELD) : null;

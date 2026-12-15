@@ -141,7 +141,7 @@ test('止まった段（lease 切れ。AC20）: 余裕を過ぎたら「もう�
 test('止まった段の配線: 時計で見直し、retry は bad-state を黙る・案ごとの失敗を契約の文言で出す', () => {
   const src = read('src/features/present/live/LivePresentPage.tsx');
   assert.match(src, /setInterval\(\(\) => setClock\(Date\.now\(\)\), STALL_TICK_MS\)/);
-  assert.match(src, /stalledTarget\(run, variants, clock\)/);
+  assert.match(src, /stalledTarget\(run, variants, clock, mobiles\)/);
   assert.match(src, /stalledRetry && presentErrorFrom\(e\)\.code === 'bad-state'/);
   assert.match(src, /retry\(stalled, true\)/);
   assert.deepEqual(retryFailuresFrom({ runId: 'r', gen: 1, variants: [0] }), []);

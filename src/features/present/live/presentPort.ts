@@ -8,6 +8,7 @@
 import type {
   DeletePresentRunInput,
   DeletePresentRunOutput,
+  PresentMobileDoc,
   PresentPhotoMeta,
   PresentRunDoc,
   PresentUsageDoc,
@@ -47,14 +48,17 @@ export interface PresentLivePort {
   loadPhotos(runId: string, photos: readonly PresentPhotoMeta[]): Promise<Map<number, string>>;
   /** run の購読（無い・読めない＝null） */
   watchRun(runId: string, next: (run: PresentRunView | null) => void, fail: (e: unknown) => void): Unsub;
-  /** 3 案の購読（まだ作られていない案は配列に入らない） */
-  watchVariants(runId: string, next: (variants: PresentVariantDoc[]) => void, fail: (e: unknown) => void): Unsub;
+  /**
+   * 3 案の購読（まだ作られていない案は配列に入らない）。0.66.0: 2 つ目の引数はスマホ案（presentVariants/m{i}。brief.device が both のときだけ。番号の順）。
+   * PC 案の配列にスマホ案は混ぜない（splitVariantDocs）
+   */
+  watchVariants(runId: string, next: (variants: PresentVariantDoc[], mobiles: PresentMobileDoc[]) => void, fail: (e: unknown) => void): Unsub;
   /** 月の使用量の購読（AC11。presentUsage/{yyyymm}。無ければ null） */
   watchMonthUsage(monthKey: string, next: (usage: PresentUsageDoc | null) => void, fail: (e: unknown) => void): Unsub;
   /** 安全化 + CSP 済みの Before HTML（塊をつないだもの。無ければ null = outline カード） */
   loadBefore(runId: string): Promise<string | null>;
   /** スクリーンショットのバイト（塊をつないだもの。無ければ null。画面が先頭のバイトを確かめてから表示する） */
-  loadScreenshot(runId: string, index: PresentVariantIndex, chunks: number): Promise<Uint8Array | null>;
+  loadScreenshot(runId: string, index: PresentVariantIndex, chunks: number, device?: 'desktop' | 'mobile'): Promise<Uint8Array | null>;
   /** 自分の run（新しい順 PRESENT_RECENT_LIMIT 件。期限切れの除外は画面の recentRuns） */
   listRecent(uid: string): Promise<PresentRunView[]>;
 }

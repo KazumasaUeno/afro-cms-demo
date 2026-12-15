@@ -7,7 +7,7 @@ import { useLiveSession } from '@/live/session';
 import { useForceLightMode } from '@/theme/ThemeMode';
 import { tokens } from '@/theme/tokens';
 import { LANDSCAPE_PHONE } from '@/theme/media';
-import { presentErrorMessage, presentRunKind, sniffImageMime, type PresentAnswers, type PresentErrorCode, type PresentRetryTarget, type PresentVariantDoc, type PresentVariantIndex } from '@/shared/ai/presentContract';
+import { presentErrorMessage, presentRunKind, sniffImageMime, type PresentAnswers, type PresentErrorCode, type PresentMobileDoc, type PresentRetryTarget, type PresentVariantDoc, type PresentVariantIndex } from '@/shared/ai/presentContract';
 import { exportPresentPdf, PRESENT_PDF_ERROR_MESSAGE } from './pdf';
 import type { PresentLivePort, PresentRunView } from './presentPort';
 import {
@@ -69,6 +69,9 @@ export default function LivePresentPage() {
   const [design, setDesign] = useState<DesignPickForm>(emptyDesignPick);
   /** スクリーンショットの生のバイト（PDF へ）。表示は確かめた blob: URL（shotUrls） */
   const [shots, setShots] = useState<Partial<Record<PresentVariantIndex, Uint8Array | null>>>({});
+  /** 0.66.0: スマホ案（brief.device が both のときだけ）とその画像 */
+  const [mobiles, setMobiles] = useState<PresentMobileDoc[]>([]);
+  const [mobileShots, setMobileShots] = useState<Partial<Record<PresentVariantIndex, Uint8Array | null>>>({});
   /** この画面で入力した URL（「ページを開く」。サーバーは host しか持たないので、開き直した run では出さない。0.57.4） */
   const [typedUrl, setTypedUrl] = useState<{ runId: string; url: string } | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
@@ -110,9 +113,11 @@ export default function LivePresentPage() {
     setVariants([]);
     setBeforeHtml(null);
     setShots({});
+    setMobiles([]);
+    setMobileShots({});
     loadedShots.current = new Set();
     const u1 = port.watchRun(id, (r) => { setRun(r); dispatch({ type: 'run', run: r }); }, (e) => dispatch({ type: 'failed', ...presentErrorFrom(e) }));
-    const u2 = port.watchVariants(id, setVariants, () => undefined);
+    const u2 = port.watchVariants(id, (v, m) => { setVariants(v); setMobiles(m); }, () => undefined);
     port.loadBefore(id).then(setBeforeHtml, () => setBeforeHtml(null));
     return () => { u1(); u2(); };
   }, [port, s.runId]);
@@ -141,29 +146,28 @@ export default function LivePresentPage() {
         () => setShots((cur) => ({ ...cur, [v.index]: null })),
       );
     }
-  }, [port, s.runId, variants]);
-
-  // 表示用の blob: URL（§15 決定 C。live の CSP は img-src 'self' data: blob:）。作り直すとき・画面を離れるときに revoke する。
-  // useMemo ではなく effect の中で作る（StrictMode の 2 回目の mount で、revoke 済みの URL を使い回さないため）
-  const [shotUrls, setShotUrls] = useState<Partial<Record<PresentVariantIndex, string | null>>>({});
-  useEffect(() => {
-    const out: Partial<Record<PresentVariantIndex, string | null>> = {};
-    const made: string[] = [];
-    for (const [k, b] of Object.entries(shots)) {
-      const blob = imageBlob(b);
-      const url = blob ? URL.createObjectURL(blob) : null;
-      if (url) made.push(url);
-      out[Number(k) as PresentVariantIndex] = url;
+    // 0.66.0: スマホ案の画像（presentBlobs/m{i}-{n}）
+    for (const m of mobiles) {
+      if (m.status !== 'ready' || !m.screenshot) continue;
+      const key = `${id}:m${m.index}:${m.attempt}`;
+      if (loadedShots.current.has(key)) continue;
+      loadedShots.current.add(key);
+      port.loadScreenshot(id, m.index, m.screenshot.chunks, 'mobile').then(
+        (b) => setMobileShots((cur) => ({ ...cur, [m.index]: b && sniffImageMime(b) ? b : null })),
+        () => setMobileShots((cur) => ({ ...cur, [m.index]: null })),
+      );
     }
-    setShotUrls(out);
-    return () => { for (const u of made) URL.revokeObjectURL(u); };
-  }, [shots]);
+  }, [port, s.runId, variants, mobiles]);
+
+  // 表示用の blob: URL（useBlobUrls。PC 案・スマホ案）
+  const shotUrls = useBlobUrls(shots);
+  const mobileShotUrls = useBlobUrls(mobileShots);
 
   const pageUrl = typedUrlFor(typedUrl, s.runId);
 
   const summary = useMemo(() => summarizeVariants(variants), [variants]);
-  const rows = useMemo(() => (run ? progressRows(run, variants) : []), [run, variants]);
-  const stalled = useMemo(() => stalledTarget(run, variants, clock), [run, variants, clock]);
+  const rows = useMemo(() => (run ? progressRows(run, variants, mobiles) : []), [run, variants, mobiles]);
+  const stalled = useMemo(() => stalledTarget(run, variants, clock, mobiles), [run, variants, clock, mobiles]);
   const callable = canCall(online, s.busy);
   const generatable = canGenerate(online, s.busy, s.capped);
 
@@ -246,19 +250,19 @@ export default function LivePresentPage() {
     await port.setPresentAvatar({ runId: s.runId, publicId });
   }, [port, s.runId]);
   // PDF を押した時点でまだ読み込み中のスクリーンショットを待つため、最新の値を ref で読む（C-2）
-  const latest = useRef({ variants, shots });
-  latest.current = { variants, shots };
+  const latest = useRef({ variants, shots, mobiles, mobileShots });
+  latest.current = { variants, shots, mobiles, mobileShots };
   const pdf = () => {
     if (!run || pdfBusy) return;
     setPdfBusy(true);
     setPdfError(false);
     const until = Date.now() + PDF_SHOT_WAIT_MS;
     const ready = async () => {
-      while (pendingShots(latest.current.variants, latest.current.shots).length && Date.now() < until) await new Promise((r) => window.setTimeout(r, 200));
+      while (pendingShots(latest.current.variants, latest.current.shots, { docs: latest.current.mobiles, shots: latest.current.mobileShots }).length && Date.now() < until) await new Promise((r) => window.setTimeout(r, 200));
       return latest.current;
     };
-    // 2026-12-08: PDF は 3 案の After だけ（画面と同じ材料で組み立てる）
-    ready().then((cur) => exportPresentPdf(buildPdfInput(runView ?? run, cur.variants, cur.shots, afterPartsOf(runView ?? run, beforeHtml)))).then(
+    // 2026-12-08: PDF は 3 案の After だけ（画面と同じ材料で組み立てる）。0.66.0: できたスマホ案は各案の PC の後ろ
+    ready().then((cur) => exportPresentPdf(buildPdfInput(runView ?? run, cur.variants, cur.shots, afterPartsOf(runView ?? run, beforeHtml), { docs: cur.mobiles, shots: cur.mobileShots }))).then(
       () => { setPdfBusy(false); dispatch({ type: 'pdfDone' }); },
       () => { setPdfBusy(false); setPdfError(true); },
     );
@@ -348,6 +352,7 @@ export default function LivePresentPage() {
             <BeforeAfterStep
               run={runView ?? run} beforeHtml={beforeHtml} pageUrl={pageUrl}
               variants={variants} shots={shotUrls} chosen={s.chosen} ready={summary.ready} onChoose={choose}
+              mobiles={mobiles} mobileShots={mobileShotUrls}
               canRetry={generatable} onRetryVariants={() => retry('variants')}
               onSlides={back} avatar={port ? { canCall: callable, onSave: saveAvatar } : undefined}
               pdf={{ busy: pdfBusy || s.busy, done: s.pdfDone, error: pdfError, errorMessage: PRESENT_PDF_ERROR_MESSAGE, canCall: callable, onPdf: pdf, onDelete: remove }}
@@ -362,4 +367,25 @@ export default function LivePresentPage() {
       <IntroVideoModal phase={videoPhase} readyCount={summary.ready.length} reducedMotion={reduced} onClose={() => setVideoOpen(false)} />
     </Box>
   );
+}
+
+/**
+ * 表示用の blob: URL（§15 決定 C。live の CSP は img-src 'self' data: blob:）。作り直すとき・画面を離れるときに revoke する。
+ * useMemo ではなく effect の中で作る（StrictMode の 2 回目の mount で、revoke 済みの URL を使い回さないため）。0.66.0: PC 案・スマホ案で共用
+ */
+function useBlobUrls(shots: Partial<Record<PresentVariantIndex, Uint8Array | null>>): Partial<Record<PresentVariantIndex, string | null>> {
+  const [urls, setUrls] = useState<Partial<Record<PresentVariantIndex, string | null>>>({});
+  useEffect(() => {
+    const out: Partial<Record<PresentVariantIndex, string | null>> = {};
+    const made: string[] = [];
+    for (const [k, b] of Object.entries(shots)) {
+      const blob = imageBlob(b);
+      const url = blob ? URL.createObjectURL(blob) : null;
+      if (url) made.push(url);
+      out[Number(k) as PresentVariantIndex] = url;
+    }
+    setUrls(out);
+    return () => { for (const u of made) URL.revokeObjectURL(u); };
+  }, [shots]);
+  return urls;
 }

@@ -18,6 +18,8 @@ import {
   presentMonthKey,
   presentReferenceUrl,
   presentRunKind,
+  presentWantsMobile,
+  type PresentMobileDoc,
   isPresentDesignPickDoc,
   validateAnswers,
   validateNewSiteInput,
@@ -41,6 +43,8 @@ export interface MockOptions {
   now?: () => number;
   /** 初回に失敗させる案（「残りを作り直す」の確認用） */
   failOnce?: PresentVariantIndex[];
+  /** 0.66.0: 初回に失敗させるスマホ案（「スマホ版を作れませんでした」と作り直しの確認用） */
+  failMobileOnce?: PresentVariantIndex[];
   uid?: string;
 }
 
@@ -97,19 +101,22 @@ export function createMockPresentPort(opt: MockOptions = {}): PresentLivePort {
   const now = opt.now ?? (() => Date.now());
   const uid = opt.uid ?? 'mock-admin';
   const failOnce = new Set(opt.failOnce ?? []);
+  const failMobileOnce = new Set(opt.failMobileOnce ?? []);
   const runs = new Map<string, PresentRunView>();
   const variants = new Map<string, PresentVariantDoc[]>();
+  /** 0.66.0: スマホ案（presentVariants/m{i} の代わり。brief.device が both のときだけ） */
+  const mobiles = new Map<string, PresentMobileDoc[]>();
   const byRequest = new Map<string, string>();
   /** 0.66.0: 写真の画像（runId → slot → data URL。presentParts/photo-{slot} の代わり） */
   const photoBytes = new Map<string, Map<number, string>>();
   const runSubs = new Map<string, Set<(r: PresentRunView | null) => void>>();
-  const varSubs = new Map<string, Set<(v: PresentVariantDoc[]) => void>>();
+  const varSubs = new Map<string, Set<(v: PresentVariantDoc[], m: PresentMobileDoc[]) => void>>();
   const usageSubs = new Set<(u: PresentUsageDoc | null) => void>();
   let usage: PresentUsageDoc = { spentJpy: 0, reservedJpy: 0, stitchUnits: 0, runs: 0, byDay: {}, startsByUidHour: {} };
   let seq = 0;
 
   const emitRun = (id: string) => runSubs.get(id)?.forEach((f) => f(runs.get(id) ?? null));
-  const emitVars = (id: string) => varSubs.get(id)?.forEach((f) => f([...(variants.get(id) ?? [])]));
+  const emitVars = (id: string) => varSubs.get(id)?.forEach((f) => f([...(variants.get(id) ?? [])], [...(mobiles.get(id) ?? [])]));
   const emitUsage = () => usageSubs.forEach((f) => f({ ...usage }));
   const patch = (id: string, p: Partial<PresentRunView>) => {
     const r = runs.get(id);
@@ -129,6 +136,34 @@ export function createMockPresentPort(opt: MockOptions = {}): PresentLivePort {
     const list = (variants.get(id) ?? []).filter((x) => x.index !== v.index);
     variants.set(id, [...list, v].sort((a, b) => a.index - b.index));
     emitVars(id);
+  };
+
+  const setMobile = (id: string, m: PresentMobileDoc) => {
+    if (!runs.has(id)) return;
+    const list = (mobiles.get(id) ?? []).filter((x) => x.index !== m.index);
+    mobiles.set(id, [...list, m].sort((a, b) => a.index - b.index));
+    emitVars(id);
+  };
+
+  /** 0.66.0: スマホ案（サーバと同じ: queued → generating → ready / failed。Claude チェックなし・run の ready は待たない） */
+  const runMobile = (id: string, i: PresentVariantIndex, attempt: number) => {
+    const base: PresentMobileDoc = {
+      by: uid, expireAt: now() + 48 * 3600_000, index: i, status: 'queued', attempt, errorCode: null, execToken: null, leaseUntil: null,
+      html: null, afterHtml: null, screenshot: null,
+    };
+    setMobile(id, base);
+    schedule(() => {
+      setMobile(id, { ...base, status: 'generating' });
+      schedule(() => {
+        if (failMobileOnce.has(i) && attempt === 0) {
+          setMobile(id, { ...base, status: 'failed', errorCode: 'stitch-failed' });
+          return;
+        }
+        spend(id, 50);
+        const tone = TONES[i];
+        setMobile(id, { ...base, status: 'ready', html: variantHtml(i, tone), afterHtml: afterHtmlOf(i, tone), screenshot: { mime: 'image/png', bytes: mockShot(i).length, chunks: 1 } });
+      }, 1200 + i * 300);
+    }, 300);
   };
 
   const runVariant = (id: string, i: PresentVariantIndex, attempt: number) => {
@@ -267,6 +302,9 @@ export function createMockPresentPort(opt: MockOptions = {}): PresentLivePort {
           },
         });
         for (const i of PRESENT_VARIANT_INDEXES) runVariant(runId, i, 0);
+        // 0.66.0: both ならスマホ案も 3 つ（それ以外は古いスマホ案を消す。サーバの runBrief と同じ）
+        if (presentWantsMobile(runs.get(runId)?.brief)) for (const i of PRESENT_VARIANT_INDEXES) runMobile(runId, i, 0);
+        else mobiles.delete(runId);
       }, 500);
       return { runId, gen };
     },
@@ -274,10 +312,13 @@ export function createMockPresentPort(opt: MockOptions = {}): PresentLivePort {
       const r = own(runId);
       if (target === 'variants') {
         const failed = (variants.get(runId) ?? []).filter((v) => v.status === 'failed');
-        if (failed.length === 0) fail('bad-state');
-        patch(runId, { state: 'generating', errorCode: null });
+        // 0.66.0: 失敗したスマホ案も積み直す。run を generating に戻すのは PC 案を積み直すときだけ（スマホ案だけなら ready のまま）
+        const failedM = (mobiles.get(runId) ?? []).filter((m) => m.status === 'failed');
+        if (failed.length === 0 && failedM.length === 0) fail('bad-state');
+        if (failed.length) patch(runId, { state: 'generating', errorCode: null });
         for (const v of failed) runVariant(runId, v.index, v.attempt + 1);
-        return { runId, gen: r.gen, variants: failed.map((v) => v.index) };
+        for (const m of failedM) runMobile(runId, m.index, m.attempt + 1);
+        return { runId, gen: r.gen, variants: failed.map((v) => v.index), ...(failedM.length ? { mobiles: failedM.map((m) => m.index) } : {}) };
       }
       if (target === 'analyze') {
         // サーバと同じ: 積まずに ok（気づき 0 件）で閉じる
@@ -290,6 +331,7 @@ export function createMockPresentPort(opt: MockOptions = {}): PresentLivePort {
       own(runId);
       runs.delete(runId);
       variants.delete(runId);
+      mobiles.delete(runId);
       photoBytes.delete(runId);
       emitRun(runId);
       return { deleted: true };
@@ -348,7 +390,7 @@ export function createMockPresentPort(opt: MockOptions = {}): PresentLivePort {
       const set = varSubs.get(runId) ?? new Set();
       set.add(next);
       varSubs.set(runId, set);
-      schedule(() => next([...(variants.get(runId) ?? [])]), 0);
+      schedule(() => next([...(variants.get(runId) ?? [])], [...(mobiles.get(runId) ?? [])]), 0);
       return () => set.delete(next);
     },
     watchMonthUsage(monthKey, next) {

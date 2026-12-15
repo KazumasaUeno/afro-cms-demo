@@ -205,7 +205,8 @@ test('T-C-5（2026-12-08 改）: PDF は選んだ案によらず 3 案の After�
   assert.deepEqual(input.variants.map((v) => v.index), [0, 1]);
   assert.equal('chosenIndex' in input, false);
   const page = read('src/features/present/live/LivePresentPage.tsx');
-  assert.match(page, /buildPdfInput\(runView \?\? run, cur\.variants, cur\.shots, afterPartsOf\(runView \?\? run, beforeHtml\)\)/);
+  // 0.66.0: できたスマホ案も渡す（無ければ今までと同じ入力。presentBothDevices.test.mjs）
+  assert.match(page, /buildPdfInput\(runView \?\? run, cur\.variants, cur\.shots, afterPartsOf\(runView \?\? run, beforeHtml\), \{ docs: cur\.mobiles, shots: cur\.mobileShots \}\)/);
 });
 
 test('lead F3: 3 案の一覧の段（designs・DesignsStep）が無い', () => {

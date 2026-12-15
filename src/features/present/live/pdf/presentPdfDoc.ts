@@ -26,6 +26,8 @@ export interface PresentPdfVariant {
   screenshot: Uint8Array | null;
   /** その案の説明（brief.directions[index]。画面の After の見出しと同じ文）。無ければ null */
   description: string | null;
+  /** 0.66.0: できたスマホ案（brief.device が both のときだけ。無い＝今までどおり PC 案だけ）。PC の After の後ろに A4 縦・390px で入れる */
+  mobile?: { afterHtml: string | null; screenshot: Uint8Array | null };
 }
 
 export interface PresentPdfInput {
@@ -53,10 +55,14 @@ export interface PresentPdfInput {
 }
 
 /** PDF の 1 案の元（画面の After と同じ HTML か、スクリーンショット） */
-export type PresentPdfSource =
+export type PresentPdfSource = (
   /** fallbackDataUrl: HTML を描けなかったときに使うその案のスクリーンショット（無ければ飛ばす） */
   | { index: PresentVariantIndex; kind: 'html'; srcdoc: string; fallbackDataUrl: string | null; description: string }
-  | { index: PresentVariantIndex; kind: 'image'; dataUrl: string; description: string };
+  | { index: PresentVariantIndex; kind: 'image'; dataUrl: string; description: string }
+) & {
+  /** 0.66.0: スマホ案のときだけ 'mobile'（A4 縦・390px・ラベル「案N（スマホ）」）。無い＝input.device の割り付け */
+  device?: 'mobile';
+};
 
 /** PDF が作れなかったときの文言（AC18。画面は「もう一度」と並べる） */
 export const PRESENT_PDF_ERROR_MESSAGE = 'PDFを作成できませんでした。もう一度お試しください。';
@@ -87,12 +93,17 @@ export function presentPdfSources(input: PresentPdfInput): PresentPdfSource[] {
   const out: PresentPdfSource[] = [];
   for (const i of [0, 1, 2] as const) {
     const v = input.variants.find((x) => x.index === i);
-    if (!v || !v.ok) continue;
-    const view = shownAfterView(afterSrcDoc(v.afterHtml, input.beforeHtml, input.beforeImages, input.photos));
-    const dataUrl = imageDataUrl(v.screenshot);
+    if (!v) continue;
     const description = typeof v.description === 'string' ? v.description.trim() : '';
-    if (view) out.push({ index: i, kind: 'html', srcdoc: frameSrcDoc(view.html, 'after'), fallbackDataUrl: dataUrl, description });
-    else if (dataUrl) out.push({ index: i, kind: 'image', dataUrl, description });
+    const push = (afterHtml: string | null, shot: Uint8Array | null, extra: Pick<PresentPdfSource, 'device'>) => {
+      const view = shownAfterView(afterSrcDoc(afterHtml, input.beforeHtml, input.beforeImages, input.photos));
+      const dataUrl = imageDataUrl(shot);
+      if (view) out.push({ index: i, kind: 'html', srcdoc: frameSrcDoc(view.html, 'after'), fallbackDataUrl: dataUrl, description, ...extra });
+      else if (dataUrl) out.push({ index: i, kind: 'image', dataUrl, description, ...extra });
+    };
+    if (v.ok) push(v.afterHtml, v.screenshot, {});
+    // 0.66.0: スマホ案は PC の後ろ（同じ写真・同じ画像の材料。説明も同じ文。PC 案が失敗していてもできたスマホ案は入れる）
+    if (v.mobile) push(v.mobile.afterHtml, v.mobile.screenshot, { device: 'mobile' });
   }
   return out;
 }
@@ -301,8 +312,8 @@ export function isTruncated(totalPx: number, pages: readonly { y: number; h: num
 }
 
 /** 各ページの小さなラベル（例: 「案1　2 / 5」）。上限で切った案は最後のページに「（以降省略）」 */
-export function presentPdfPageLabel(index: PresentVariantIndex, page: number, pages: number, truncated = false): string {
-  return `案${index + 1}　${page} / ${pages}${truncated && page === pages ? '（以降省略）' : ''}`;
+export function presentPdfPageLabel(index: PresentVariantIndex, page: number, pages: number, truncated = false, mobile = false): string {
+  return `案${index + 1}${mobile ? '（スマホ）' : ''}　${page} / ${pages}${truncated && page === pages ? '（以降省略）' : ''}`;
 }
 
 /**
