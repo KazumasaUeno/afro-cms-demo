@@ -362,7 +362,7 @@ export function HearingStep({ run, beforeHtml, pageUrl, answers, onChange, desig
   return (
     <SlideFrame eyebrow="② ヒアリング" title="10の質問で、要件とデザインの方向を決めます">
       {/* 0.66.0: lg 以上は 要件｜デザイン｜自由設計 の 3 列。md は 2 列で自由設計は下に全幅。xs は縦積み */}
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr', ...(free ? { lg: '1fr 1fr 1fr' } : {}) }, gap: 2.5 }}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr', ...(free ? { lg: '1fr 1fr 1.6fr' } : {}) }, gap: 2.5 }}>
         <Surface padding={{ xs: 2, md: 2.5 }} sx={{ gridColumn: { md: '1 / -1' } }}>
           {kind === 'new' ? (
             <>

@@ -240,7 +240,7 @@ export function FreeDesignPanel({ free, disabled }: { free: FreeDesignState; dis
         <Typography component="div" sx={{ fontSize: 13, color: c.muted }}>{FREE_DESIGN_TEXT.hint}</Typography>
         <Typography component="div" id={noticeId} sx={{ fontSize: 13, fontWeight: 700, color: c.ink, mb: 0.75 }}>{FREE_DESIGN_TEXT.textNotice}</Typography>
         <TextField
-          fullWidth multiline minRows={6} maxRows={18} value={free.text} onChange={(e) => free.setText(e.target.value)} disabled={disabled}
+          fullWidth multiline minRows={14} maxRows={40} value={free.text} onChange={(e) => free.setText(e.target.value)} disabled={disabled}
           error={!!free.textError} helperText={free.textError ?? freeDesignCounter(free.text)}
           inputProps={{ maxLength: PRESENT_FREE_DESIGN_LIMITS.textMax, 'aria-label': FREE_DESIGN_TEXT.title, 'aria-describedby': noticeId }}
         />
