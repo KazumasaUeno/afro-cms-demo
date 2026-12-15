@@ -164,7 +164,8 @@ test('非管理者・他の管理者は拒否、mode off は feature-disabled', 
   const off = await world({ mode: 'off' });
   await assert.rejects(off.start(), code('feature-disabled'));
   assert.deepEqual(presentWorkerSecretNames({ PRESENT_AI_MODE: 'mock' }), []);
-  assert.deepEqual(presentWorkerSecretNames({ PRESENT_AI_MODE: 'on' }), ['ANTHROPIC_API_KEY', 'STITCH_API_KEY', 'GEMINI_API_KEY']);
+  assert.deepEqual(presentWorkerSecretNames({ PRESENT_AI_MODE: 'on' }), ['ANTHROPIC_API_KEY', 'STITCH_API_KEY']);
+  assert.deepEqual(presentWorkerSecretNames({ PRESENT_AI_MODE: 'on', PRESENT_DESIGN_PROVIDER: 'gemini' }), ['ANTHROPIC_API_KEY', 'STITCH_API_KEY', 'GEMINI_API_KEY']);
 });
 
 test('二重配信のタスクは実行権が取れず捨てる（warn）', async () => {

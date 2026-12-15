@@ -82,7 +82,13 @@ export function readPresentConfig(): PresentConfig {
   return parsePresentConfig(readPresentMode(), ttlParam.value(), readPresentCostParams);
 }
 
-/** worker に結ぶ Secret の名前（読み込み時の env の mode から。on だけ 3 つ全部＝出口の切替は再 deploy なしでも鍵が要る。mock / off / 未設定は結ばない） */
+/**
+ * worker に結ぶ Secret の名前（読み込み時の env から。on だけ ANTHROPIC・STITCH。GEMINI_API_KEY は PRESENT_DESIGN_PROVIDER=gemini のときだけ足す
+ * ＝stitch へ戻したとき Gemini の鍵は要らない・関門（deploy-firebase.mjs）も同じ条件で版を確かめる。mock / off / 未設定は結ばない）
+ */
 export function presentWorkerSecretNames(env: NodeJS.ProcessEnv): string[] {
-  return parsePresentMode(env[PRESENT_MODE_PARAM]) === 'on' ? ['ANTHROPIC_API_KEY', 'STITCH_API_KEY', 'GEMINI_API_KEY'] : [];
+  if (parsePresentMode(env[PRESENT_MODE_PARAM]) !== 'on') return [];
+  const names = ['ANTHROPIC_API_KEY', 'STITCH_API_KEY'];
+  if (parsePresentDesignProvider(env[PRESENT_DESIGN_PROVIDER_PARAM]) === 'gemini') names.push('GEMINI_API_KEY');
+  return names;
 }

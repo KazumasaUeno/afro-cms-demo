@@ -9,8 +9,9 @@ import {
 } from '../../scripts/deploy-firebase.mjs';
 
 const P = 'afro-test-proj';
-const FLAGS_SRC = "export function presentWorkerSecretNames(env) { return on ? ['ANTHROPIC_API_KEY', 'STITCH_API_KEY', 'GEMINI_API_KEY'] : []; }\n";
+const FLAGS_SRC = "export function presentWorkerSecretNames(env) { return on ? ['ANTHROPIC_API_KEY', 'STITCH_API_KEY'].concat(gemini ? ['GEMINI_API_KEY'] : []) : []; }\n";
 const LEGAL_OK = '# 法務\nAI-SCOPE: requirements, present\n';
+const LEGAL_GEM = '# 法務\nAI-SCOPE: requirements, present, present-gemini\n';
 const ON_ENV = 'PRESENT_AI_MODE=on\nPRESENT_RUN_TTL_HOURS=48\nPRESENT_JPY_PER_USD=160\nPRESENT_STITCH_JPY_PER_SCREEN=50\n';
 const ttlField = (g, state = 'ACTIVE', field = 'expireAt') => ({ name: `projects/${P}/databases/(default)/collectionGroups/${g}/fields/${field}`, ttlConfig: { state } });
 const ALL_ACTIVE = PRESENT_TTL_GROUPS.map((g) => ttlField(g));
@@ -192,7 +193,11 @@ test('on: gcloud に渡せない形の project ID は gcloud を呼ばずに拒�
 
 test('本番の functions/.env.afro-cms-4a6ff は PRESENT_AI_MODE=on（2026-12-02 NC-4 の段 6・NC-1 の値）。on は Secret（0.67.0: provider=gemini なので STITCH と GEMINI の 2 つ）と TTL を gcloud で 1 回ずつ確かめる', () => {
   const f = fakeExec();
-  assert.equal(checkPresentGuard('afro-cms-4a6ff', { exec: f.exec }), 'on');
+  // 実際の法務の記録には「AI-SCOPE: present-gemini」がまだ無い（ユーザーの承認後に書く。それまで本番へ gemini は出ない＝意図どおり）ので、記録は一時ファイルで代える
+  const dir = mkdtempSync(join(tmpdir(), 'afro-present-legal-'));
+  const legalFile = join(dir, 'legal.md');
+  writeFileSync(legalFile, LEGAL_GEM);
+  try { assert.equal(checkPresentGuard('afro-cms-4a6ff', { exec: f.exec, legalFile }), 'on'); } finally { rmSync(dir, { recursive: true, force: true }); }
   assert.deepEqual(f.calls.filter((a) => a[0] === 'secrets').map((a) => a[3]), ['STITCH_API_KEY', 'GEMINI_API_KEY']);
   assert.equal(f.calls.length, 3);
   assert.ok(f.calls.every((a) => a.includes('afro-cms-4a6ff')));
@@ -224,18 +229,18 @@ test('provider: 未設定・空・stitch は stitch（Gemini の Secret を見�
 
 test('gemini: Secret GEMINI_API_KEY の有効な版を要求する（STITCH も従来どおり）。無い・gcloud 失敗は拒否', () => {
   const env = ON_ENV + 'PRESENT_DESIGN_PROVIDER=gemini\n';
-  withDir({ env }, (o) => {
+  withDir({ env, legal: LEGAL_GEM }, (o) => {
     const f = fakeExec();
     assert.equal(checkPresentGuard(P, { ...o, exec: f.exec }), 'on');
     const names = f.calls.filter((a) => a[0] === 'secrets').map((a) => a[3]);
     assert.deepEqual(names, ['STITCH_API_KEY', 'GEMINI_API_KEY']);
   });
-  withDir({ env }, (o) => {
+  withDir({ env, legal: LEGAL_GEM }, (o) => {
     const f = fakeExec({ secrets: (a) => ({ status: 0, stdout: a[3] === 'GEMINI_API_KEY' ? '[]' : JSON.stringify([{ state: 'ENABLED' }]) }) });
     assert.throws(() => checkPresentGuard(P, { ...o, exec: f.exec }), /GEMINI_API_KEY に有効な版がありません/);
     assert.equal(f.calls.filter((a) => a[0] === 'firestore').length, 0);
   });
-  withDir({ env }, (o) => {
+  withDir({ env, legal: LEGAL_GEM }, (o) => {
     const f = fakeExec({ secrets: (a) => (a[3] === 'GEMINI_API_KEY' ? { status: 1, stdout: '' } : { status: 0, stdout: JSON.stringify([{ state: 'ENABLED' }]) }) });
     assert.throws(() => checkPresentGuard(P, { ...o, exec: f.exec }), /GEMINI_API_KEY を確認できません/);
   });
@@ -244,6 +249,17 @@ test('gemini: Secret GEMINI_API_KEY の有効な版を要求する（STITCH も�
 
 test('gemini: flags.ts が GEMINI_API_KEY を結んでいなければ拒否（stitch のときは問わない）', () => {
   const noGem = "export function presentWorkerSecretNames(env) { return ['ANTHROPIC_API_KEY', 'STITCH_API_KEY']; }\n";
-  withDir({ env: ON_ENV + 'PRESENT_DESIGN_PROVIDER=gemini\n', flags: noGem }, (o) => assert.throws(() => checkPresentGuard(P, { ...o, exec: fakeExec().exec }), /GEMINI_API_KEY を結んでいません/));
+  withDir({ env: ON_ENV + 'PRESENT_DESIGN_PROVIDER=gemini\n', flags: noGem, legal: LEGAL_GEM }, (o) => assert.throws(() => checkPresentGuard(P, { ...o, exec: fakeExec().exec }), /GEMINI_API_KEY を結んでいません/));
   withDir({ env: ON_ENV, flags: noGem }, (o) => assert.equal(checkPresentGuard(P, { ...o, exec: fakeExec().exec }), 'on'));
+});
+
+test('gemini: 法務の記録に行「AI-SCOPE: present-gemini」が無ければ拒否（「present」だけでは通さない）。stitch のときは問わない', () => {
+  const env = ON_ENV + 'PRESENT_DESIGN_PROVIDER=gemini\n';
+  withDir({ env, legal: LEGAL_OK }, (o) => {
+    const f = fakeExec();
+    assert.throws(() => checkPresentGuard(P, { ...o, exec: f.exec }), /AI-SCOPE: present-gemini/);
+    assert.equal(f.calls.length, 0, 'gcloud の前に止める');
+  });
+  withDir({ env, legal: LEGAL_GEM }, (o) => assert.equal(checkPresentGuard(P, { ...o, exec: fakeExec().exec }), 'on'));
+  withDir({ env: ON_ENV + 'PRESENT_DESIGN_PROVIDER=stitch\n', legal: LEGAL_OK }, (o) => assert.equal(checkPresentGuard(P, { ...o, exec: fakeExec().exec }), 'on'));
 });

@@ -11,13 +11,13 @@
  */
 import type { AiLogger } from '../ai/log';
 import { PRESENT_SIZE_LIMITS, sniffImageMime, type PresentImageMime } from '../ai/shared/presentContract';
-import { parseTailwindConfig } from './afterHtml';
+import { classTokens, compileTailwindCss, parseTailwindConfig, type CompileCss } from './afterHtml';
 import { GEMINI_MAX_INPUT_TOKENS, GEMINI_MAX_OUTPUT_TOKENS, geminiJpy, geminiWorstJpyPerCall, type PresentCostParams } from './cost';
 import type { ReserveResult, StitchGenerator, StitchInput, StitchResult, StitchScreen } from './ports';
 import { buildStitchPrompt } from './prompts';
 import { RenderError, RENDER_MAX_HEIGHT_PX, type PresentRenderer } from './render';
 import { readCapped, stitchDeviceType, STITCH_HTML_DOWNLOAD_MAX_BYTES, STITCH_RESIZE_MIN_REMAINING_MS } from './stitch';
-import { PRESENT_STITCH_CSP, sanitizeStitchHtml, visibleTextOf } from './stitchHtml';
+import { sanitizeStitchHtml, visibleTextOf } from './stitchHtml';
 
 export const GEMINI_HOST = 'generativelanguage.googleapis.com';
 export const GEMINI_MODEL = 'gemini-4-hydrogen';
@@ -31,7 +31,25 @@ export const GEMINI_RESPONSE_MAX_BYTES = 4 * 1024 * 1024;
 
 const INSTRUCTION =
   'あなたはWebデザイナーです。次の依頼に従い、完全に自己完結した1ページのHTML（<!DOCTYPE html>から</html>まで）を日本語で作ってください。' +
-  'Tailwind CDN（https://cdn.tailwindcss.com）とGoogle Fontsは使って構いませんが、他の外部スクリプトは使わないでください。日本語の書体は必ずGoogle FontsのNoto Sans JP（または Noto Serif JP）を<link>で読み込んでください。説明文やコードフェンスは出さず、HTMLだけを返してください。\n\n';
+  'スタイルはTailwindのクラス（<script>のtailwind.configでの色・フォントの拡張も可）とインラインSVG・CSSだけで表現してください。JavaScriptは実行されません。' +
+  '外部の画像（https://…のimg・background-image・動画）は読み込めません。写真が要る場所は、色面・グラデーション・インラインSVG・プレースホルダーの枠で表してください。' +
+  '日本語の書体はGoogle FontsのNoto Sans JP（または Noto Serif JP）を<link>で読み込んでください。他の外部リソースは使わないでください。説明文やコードフェンスは出さず、HTMLだけを返してください。\n\n';
+
+/** サーバが必ず入れる日本語フォント（モデルの出力に頼らない。gen2 の Linux には日本語フォントが無く豆腐になるため）。Noto Sans JP の CSS は fonts.googleapis.com（render.ts の許可ホスト） */
+export const GEMINI_FONT_LINK = '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700;900&display=swap">';
+export const GEMINI_FONT_CSS = 'html,body{font-family:"Noto Sans JP","Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic","Meiryo",sans-serif}';
+
+/** 安全化済みの HTML の <head> へ、フォントの <link> とコンパイル済み CSS を入れる（</head> の直前。無ければ <head> の直後・DOCTYPE の後。DOCTYPE の前には置かない＝quirks mode にしない） */
+export function injectRenderHead(html: string, css: string): string {
+  const inject = GEMINI_FONT_LINK + `<style>${css.replace(/<\/style/gi, '<\\/style')}\n${GEMINI_FONT_CSS}</style>`;
+  const close = /<\/head\s*>/i.exec(html);
+  if (close) return html.slice(0, close.index) + inject + html.slice(close.index);
+  const open = /<head(?:\s[^>]*)?>/i.exec(html);
+  if (open) return html.slice(0, open.index + open[0].length) + inject + html.slice(open.index + open[0].length);
+  const dt = /^\s*<!doctype[^>]*>/i.exec(html);
+  const at = dt ? dt[0].length : 0;
+  return html.slice(0, at) + `<head>${inject}</head>` + html.slice(at);
+}
 
 type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body: string; redirect: 'manual'; signal: AbortSignal }) => Promise<Response>;
 
@@ -46,6 +64,8 @@ export interface GeminiGeneratorDeps {
   /** テスト用（既定 GEMINI_BUDGET_MS / GEMINI_REQUEST_TIMEOUT_MS） */
   budgetMs?: number;
   requestTimeoutMs?: number;
+  /** テスト用: Tailwind の静的 CSS（既定 afterHtml.ts の compileTailwindCss） */
+  compileCss?: CompileCss;
   /** 4 MiB 超の PNG の縮小（stitch.ts と同じ。resize.ts の createImageResizer） */
   resizeImage?: (bytes: Uint8Array, mime: PresentImageMime, opts?: { timeoutMs?: number }) => Promise<{ bytes: Uint8Array; mime: PresentImageMime }>;
 }
@@ -152,12 +172,23 @@ export function createGeminiGenerator(deps: GeminiGeneratorDeps): StitchGenerato
       }
       const html = sanitizeStitchHtml(rawHtml);
 
-      // 描画: tailwind.config（inline script）を効かせるため、安全化の前の HTML に CSP を足して描く（ネットワークは render.ts が許可 3 ホストだけ・connect-src none）
+      // 描画: **安全化済みの HTML だけ**を、JavaScript 無効で描く（render.ts）。Tailwind CDN は動かないので、ここでサーバ側にコンパイルして <style> で入れる
+      // （inline の tailwind.config は sanitize の前に parseTailwindConfig で取った検査済みのデータ。0.58.0 の After と同じ経路）
+      if (!html) throw new GeminiStop('stitch-failed', null, 'sanitize');
       if (remaining() <= 1_000) throw new GeminiStop('ai-timeout', null, 'render-budget');
-      const csp = `<meta http-equiv="Content-Security-Policy" content="${PRESENT_STITCH_CSP.replace(/"/g, '&quot;')}">`;
+      const classes = classTokens(html);
+      if (!classes) throw new GeminiStop('stitch-failed', null, 'class-overflow');
+      let css: string;
+      try {
+        css = await (deps.compileCss ?? compileTailwindCss)(classes, tailwindConfig);
+      } catch {
+        throw new GeminiStop('stitch-failed', null, 'tailwind-compile');
+      }
+      // 描画用には script を全部外す（sanitizeStitchHtml が戻す Tailwind CDN の script も。JS 無効でも読み込み要求を出さない）
+      const renderHtml = injectRenderHead(html.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, ''), css);
       let shot: { mime: PresentImageMime; bytes: Uint8Array };
       try {
-        const out = await deps.renderer.render(csp + rawHtml, {
+        const out = await deps.renderer.render(renderHtml, {
           width: device === 'MOBILE' ? 390 : 1280,
           deviceScaleFactor: device === 'MOBILE' ? 2 : 1,
           maxHeight: RENDER_MAX_HEIGHT_PX,
@@ -184,10 +215,10 @@ export function createGeminiGenerator(deps: GeminiGeneratorDeps): StitchGenerato
         throw new GeminiStop('stitch-failed', null, 'screenshot-oversize');
       }
 
-      const screen: StitchScreen = { html, screenshot: shot, visibleText: html ? visibleTextOf(html) : visibleTextOf(rawHtml), tailwindConfig };
+      const screen: StitchScreen = { html, screenshot: shot, visibleText: visibleTextOf(html), tailwindConfig };
       const durationMs = now() - started;
       deps.logger?.info('present stitch ok', {
-        provider: 'gemini', index: input.index, units, durationMs, htmlBytes: html ? html.length : 0, screenshot: shot.mime,
+        provider: 'gemini', index: input.index, units, durationMs, htmlBytes: html.length, screenshot: shot.mime,
         promptTokens: tokens.input, outputTokens: tokens.output, estimatedJpy: geminiJpy(tokens, deps.costParams),
       });
       return { ok: true, screen, units, durationMs };

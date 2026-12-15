@@ -615,8 +615,10 @@ export function checkDiagnosisGuard(project, { functionsDir = join(root, 'functi
 export const PRESENT_TTL_GROUPS = ['presentRuns', 'presentParts', 'presentVariants', 'presentBlobs', 'presentReservations'];
 export const PRESENT_TTL_FIELD = 'expireAt';
 export const PRESENT_STITCH_SECRET = 'STITCH_API_KEY';
-/** 0.67.0: PRESENT_DESIGN_PROVIDER=gemini のときに要る Secret（worker には on のとき常に結ぶ＝flags.ts presentWorkerSecretNames） */
+/** 0.67.0: PRESENT_DESIGN_PROVIDER=gemini のときに要る Secret（flags.ts presentWorkerSecretNames も provider=gemini のときだけ結ぶ） */
 export const PRESENT_GEMINI_SECRET = 'GEMINI_API_KEY';
+/** 0.67.0: provider=gemini のときに法務の記録へ要る行（AI-SCOPE: present-gemini。「present」とは別の行） */
+export const PRESENT_GEMINI_SCOPE = 'present-gemini';
 
 /** PRESENT_DESIGN_PROVIDER の値。未設定・空は stitch。stitch / gemini 以外（綴り違い）は throw（実行時は stitch に倒れるが、意図せず戻ったまま出さない） */
 export function parsePresentProviderStrict(raw) {
@@ -709,6 +711,10 @@ export function checkPresentGuard(project, { functionsDir = join(root, 'function
     throw new Error('PRESENT_AI_MODE=on ですが docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md に行「AI-SCOPE: present」（ライブ営業プレゼンの法務の結論。NC-3）がありません。mock までにするか、ユーザーの判断の記録後に出す');
   }
   const provider = parsePresentProviderStrict(env('PRESENT_DESIGN_PROVIDER'));
+  // 0.67.0 sec M3: Gemini（Google への実データの送信・Chromium でのサーバ描画）は別の法務の結論が要る。Stitch 用の「present」の行では通さない
+  if (provider === 'gemini' && !hasAiScopeLine(readFileSync(legalFile, 'utf8'), PRESENT_GEMINI_SCOPE)) {
+    throw new Error(`PRESENT_DESIGN_PROVIDER=gemini ですが docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md に行「AI-SCOPE: ${PRESENT_GEMINI_SCOPE}」（Gemini へのデータ送信の法務の結論）がありません。stitch のままにするか、ユーザーの判断の記録後に出す`);
+  }
   const flagsSrc = join(functionsDir, 'src', 'present', 'flags.ts');
   if (!existsSync(flagsSrc) || !stripJsComments(readFileSync(flagsSrc, 'utf8')).includes(`'${PRESENT_STITCH_SECRET}'`)) {
     throw new Error(`PRESENT_AI_MODE=on ですが functions/src/present/flags.ts が worker に ${PRESENT_STITCH_SECRET} を結んでいません`);

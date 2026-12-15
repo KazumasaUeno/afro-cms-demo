@@ -9,9 +9,9 @@ import { fileURLToPath } from 'node:url';
 
 const req = createRequire(import.meta.url);
 const libDir = process.env.PRESENT_TEST_LIB_DIR ? resolve(process.env.PRESENT_TEST_LIB_DIR) : join(fileURLToPath(new URL('../../functions/lib', import.meta.url)));
-const { createGeminiGenerator, extractHtml, GEMINI_URL } = req(join(libDir, 'present/gemini.js'));
+const { createGeminiGenerator, extractHtml, injectRenderHead, GEMINI_URL } = req(join(libDir, 'present/gemini.js'));
 const { validateBrief } = req(join(libDir, 'present/claude.js'));
-const { RenderError, renderRequestAllowed, createChromiumRenderer } = req(join(libDir, 'present/render.js'));
+const { RenderError, renderRequestAllowed, renderChildEnv, createChromiumRenderer, RENDER_HARDENING_ARGS } = req(join(libDir, 'present/render.js'));
 const { parsePresentDesignProvider, presentWorkerSecretNames } = req(join(libDir, 'present/flags.js'));
 const { geminiWorstJpyPerCall, geminiJpy, GEMINI_MAX_INPUT_TOKENS, GEMINI_MAX_OUTPUT_TOKENS } = req(join(libDir, 'present/cost.js'));
 const { resolveLiveAdapters, PRESENT_WORKER } = req(join(libDir, 'present/index.js'));
@@ -84,8 +84,12 @@ test('gemini: ok path — reserve once before the call, key only in header to ge
   assert.ok(!out.screen.html.includes('tailwind.config'), 'inline config is stripped from the stored html');
   assert.ok(out.screen.tailwindConfig, 'but the config is kept as data');
   assert.equal(out.screen.visibleText, '焼きたて');
-  // 描画は CSP つきの生 HTML（inline の tailwind.config を効かせる）。DESKTOP は 1280・DSF 1
-  assert.ok(r.calls[0].html.includes('Content-Security-Policy') && r.calls[0].html.includes('tailwind.config'));
+  // 描画は**安全化済みの HTML**（生の script・inline の tailwind.config は無い）＋サーバでコンパイルした Tailwind の <style>（text-brand が brand 色になる）＋ Noto Sans JP の <link>。DESKTOP は 1280・DSF 1
+  const rh = r.calls[0].html;
+  assert.ok(rh.includes('Content-Security-Policy') && !rh.includes('tailwind.config') && !rh.includes('<script'), 'sanitized html only (no script)');
+  assert.ok(/\.text-brand\s*\{[^}]*#1e88e5/i.test(rh) || /\.text-brand\s*\{[^}]*rgb\(30 136 229/i.test(rh), 'tailwind compiled server-side with the parsed config');
+  assert.ok(rh.includes('fonts.googleapis.com/css2?family=Noto+Sans+JP') && rh.includes('"Noto Sans JP"'), 'server always injects Noto Sans JP');
+  assert.ok(/^<!DOCTYPE html>/i.test(rh.trim()), 'DOCTYPE stays first (no quirks mode)');
   assert.equal(r.calls[0].opts.width, 1280);
   assert.equal(r.calls[0].opts.deviceScaleFactor, 1);
   // ログ: provider つき・本文もキーも出さない
@@ -94,6 +98,27 @@ test('gemini: ok path — reserve once before the call, key only in header to ge
   assert.equal(ok.fields.promptTokens, 5000);
   assert.equal(ok.fields.outputTokens, 9000);
   assert.ok(!JSON.stringify(lines).includes(KEY) && !JSON.stringify(lines).includes('焼きたて'));
+});
+
+test('gemini: injectRenderHead — before </head>; never before DOCTYPE; no-head fallbacks; </style> in css is neutralised', () => {
+  const a = injectRenderHead('<!DOCTYPE html><html><head><title>x</title></head><body></body></html>', '.a{color:red}');
+  assert.ok(a.startsWith('<!DOCTYPE html>') && a.indexOf('<style>') < a.indexOf('</head>') && a.indexOf('</head>') > 0);
+  const b = injectRenderHead('<!DOCTYPE html><html><body>hi</body></html>', '.a{}');
+  assert.ok(b.startsWith('<!DOCTYPE html><head>'), b.slice(0, 40));
+  const c = injectRenderHead('<html><head lang="ja"><meta charset="utf-8"></html>', '.a{}');
+  assert.ok(c.indexOf('<head lang="ja">') < c.indexOf('<link'));
+  const d = injectRenderHead('<!DOCTYPE html><html><head></head></html>', '.a{}</style><script>x</script>');
+  assert.ok(!/<\/style><script>/i.test(d));
+});
+
+test('gemini: tailwind compile failure / sanitize null → stitch-failed, renderer not called; prompt forbids external images', async () => {
+  const r = fakeRenderer();
+  const out = await gen(fakeFetch(), r, { compileCss: async () => { throw new Error(CANARY); } }).generate(INPUT, okReserve());
+  assert.equal(out.ok, false); assert.equal(out.code, 'stitch-failed'); assert.equal(r.calls.length, 0);
+  const f = fakeFetch();
+  await gen(f, fakeRenderer()).generate(INPUT, okReserve());
+  const prompt = f.log[0].body.contents[0].parts[0].text;
+  assert.ok(prompt.includes('外部の画像') && prompt.includes('読み込めません'));
 });
 
 test('gemini: MOBILE → viewport 390 (DSF 2). input.deviceType wins over brief.device', async () => {
@@ -230,8 +255,9 @@ test('resolveLiveAdapters: default provider = stitch (needs STITCH key, not Gemi
   assert.equal(resolveLiveAdapters({ anthropic: '', stitch: 's', gemini: 'g' }, PARAMS, log, { provider: 'gemini', renderer }), null);
 });
 
-test('worker secrets (on): Anthropic + Stitch + Gemini; mock/off: none. Worker memory 2GiB, timeouts unchanged', () => {
-  assert.deepEqual(presentWorkerSecretNames({ PRESENT_AI_MODE: 'on' }), ['ANTHROPIC_API_KEY', 'STITCH_API_KEY', 'GEMINI_API_KEY']);
+test('worker secrets (on): Anthropic + Stitch (+ Gemini only when provider=gemini); mock/off: none. Worker memory 2GiB, timeouts unchanged', () => {
+  assert.deepEqual(presentWorkerSecretNames({ PRESENT_AI_MODE: 'on' }), ['ANTHROPIC_API_KEY', 'STITCH_API_KEY']);
+  assert.deepEqual(presentWorkerSecretNames({ PRESENT_AI_MODE: 'on', PRESENT_DESIGN_PROVIDER: 'gemini' }), ['ANTHROPIC_API_KEY', 'STITCH_API_KEY', 'GEMINI_API_KEY']);
   assert.deepEqual(presentWorkerSecretNames({ PRESENT_AI_MODE: 'mock' }), []);
   assert.deepEqual(presentWorkerSecretNames({}), []);
   assert.equal(PRESENT_WORKER.memory, '2GiB');
@@ -239,32 +265,51 @@ test('worker secrets (on): Anthropic + Stitch + Gemini; mock/off: none. Worker m
   assert.equal(PRESENT_WORKER.dispatchDeadlineSeconds, 1800);
 });
 
-test('render: network allowlist (tailwind + google fonts only, https); metadata server / others blocked', () => {
-  for (const u of ['https://cdn.tailwindcss.com/', 'https://cdn.tailwindcss.com/?plugins=forms', 'https://fonts.googleapis.com/css2?family=Noto+Sans+JP', 'https://fonts.gstatic.com/s/x.woff2', 'data:image/png;base64,AAAA', 'about:blank']) {
+test('render: network allowlist (google fonts only, https); tailwind CDN / metadata server / others blocked', () => {
+  for (const u of ['https://fonts.googleapis.com/css2?family=Noto+Sans+JP', 'https://fonts.gstatic.com/s/x.woff2', 'data:image/png;base64,AAAA', 'about:blank']) {
     assert.equal(renderRequestAllowed(u), true, u);
   }
-  for (const u of ['http://cdn.tailwindcss.com/', 'https://cdn.tailwindcss.com.evil.example/', 'http://169.254.169.254/computeMetadata/v1/', 'https://metadata.google.internal/', 'https://images.unsplash.com/a.jpg', 'https://u:p@fonts.googleapis.com/', 'file:///etc/passwd', 'not a url', 'https://fonts.googleapis.com:8443/']) {
+  for (const u of ['https://cdn.tailwindcss.com/', 'http://cdn.tailwindcss.com/', 'https://cdn.tailwindcss.com.evil.example/', 'http://169.254.169.254/computeMetadata/v1/', 'https://metadata.google.internal/', 'https://images.unsplash.com/a.jpg', 'https://u:p@fonts.googleapis.com/', 'file:///etc/passwd', 'not a url', 'https://fonts.googleapis.com:8443/']) {
     assert.equal(renderRequestAllowed(u), false, u);
   }
 });
 
 test('render: browser is always closed (success, failure, hard timeout); request interception blocks non-allowlisted', async () => {
   const mk = (page, closes) => ({
-    loadPuppeteer: async () => ({ launch: async () => ({ newPage: async () => page, close: async () => { closes.n++; }, process: () => null }) }),
-    executablePath: 'dummy',
+    loadPuppeteer: async () => ({ launch: async (o) => { launches.push(o); return { newPage: async () => page, close: async () => { closes.n++; }, process: () => ({ kill: () => { kills.n++; return true; } }), on: (_e, fn) => targetHandlers.push(fn) }; } }),
+    executablePath: 'dummy', extraArgs: ['--disable-web-security'],
+    env: { PATH: '/bin', HOME: '/tmp', ANTHROPIC_API_KEY: 'sk-ant-SECRET', STITCH_API_KEY: 's', GEMINI_API_KEY: 'g', MY_TOKEN: 't', FONTCONFIG_PATH: '/fonts' },
   });
+  const launches = []; const kills = { n: 0 }; const targetHandlers = [];
   const handlers = [];
   const goodPage = () => ({
-    setViewport: async () => {}, setRequestInterception: async () => {}, on: (_e, fn) => handlers.push(fn),
+    setViewport: async () => {}, setJavaScriptEnabled: async (v) => { goodPage.js = v; }, setRequestInterception: async () => {}, on: (_e, fn) => handlers.push(fn),
     setContent: async () => {}, evaluate: async () => 20000,
     screenshot: async (o) => { goodPage.clip = o.clip; return PNG; },
   });
   const c1 = { n: 0 };
   const out = await createChromiumRenderer(mk(goodPage(), c1)).render('<html></html>', { width: 390 });
   assert.equal(c1.n, 1); assert.equal(out.mime, 'image/png');
+  assert.equal(kills.n, 0, 'no SIGKILL after a successful close');
+  assert.equal(goodPage.js, false, 'JavaScript disabled in the page');
+  // 子プロセスの環境: 許可リストだけ。*_API_KEY・*_TOKEN・*_SECRET は渡さない
+  const env = launches[0].env;
+  assert.deepEqual(Object.keys(env).sort(), ['FONTCONFIG_PATH', 'HOME', 'PATH']);
+  assert.ok(!Object.keys(env).some((k) => /KEY|SECRET|TOKEN|PASSWORD/i.test(k)) && !JSON.stringify(env).includes('SECRET'));
+  assert.ok(!Object.keys(renderChildEnv({ PATH: 'p', GEMINI_API_KEY: 'x', ANTHROPIC_API_KEY: 'y', STITCH_API_KEY: 'z' })).some((k) => /KEY/.test(k)));
+  // 起動引数: ハードニングあり・--disable-web-security なし
+  for (const a of RENDER_HARDENING_ARGS) assert.ok(launches[0].args.includes(a), a);
+  assert.ok(launches[0].args.includes('--dns-prefetch-disable') && launches[0].args.some((a) => a.startsWith('--js-flags=--max-old-space-size=')));
+  assert.ok(!launches[0].args.some((a) => a.startsWith('--disable-web-security')));
+  // popup（opener あり）は閉じる・自分の page（opener なし）は閉じない
+  const popupClosed = []; 
+  targetHandlers[0]({ opener: () => ({}), page: async () => ({ close: async () => { popupClosed.push('popup'); } }) });
+  targetHandlers[0]({ opener: () => null, page: async () => ({ close: async () => { popupClosed.push('own'); } }) });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(popupClosed, ['popup']);
   assert.equal(goodPage.clip.height, 6000, 'height capped'); assert.equal(goodPage.clip.width, 390);
   const seen = [];
-  for (const [url, allowed] of [['https://cdn.tailwindcss.com/', true], ['http://169.254.169.254/', false]]) {
+  for (const [url, allowed] of [['https://fonts.googleapis.com/css2?family=Noto+Sans+JP', true], ['https://cdn.tailwindcss.com/', false], ['http://169.254.169.254/', false]]) {
     handlers[0]({ url: () => url, continue: async () => seen.push(['c', url]), abort: async () => seen.push(['a', url]) });
     assert.deepEqual(seen.at(-1), [allowed ? 'c' : 'a', url]);
   }
@@ -272,6 +317,7 @@ test('render: browser is always closed (success, failure, hard timeout); request
   const bad = { ...goodPage(), setContent: async () => { throw new Error(CANARY); } };
   await assert.rejects(createChromiumRenderer(mk(bad, c2)).render('x', { width: 1280 }), (e) => e.code === 'render-failed' && !String(e.message).includes(CANARY));
   assert.equal(c2.n, 1);
+  assert.equal(kills.n, 0);
   const c3 = { n: 0 };
   const hang = { ...goodPage(), setContent: () => new Promise(() => {}) };
   await assert.rejects(createChromiumRenderer(mk(hang, c3)).render('x', { width: 1280, timeoutMs: 1 }), (e) => e.code === 'render-timeout');

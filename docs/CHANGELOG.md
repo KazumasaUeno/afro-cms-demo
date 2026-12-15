@@ -1496,5 +1496,13 @@
 - worker のメモリ 1GiB → 2GiB（Chromium のため）。timeout 1,740 秒・dispatchDeadline 1,800 秒は据え置き
 - ログ: 既存のメッセージ（present stitch ok / failed）に provider を足した。指示文・HTML・応答本文・キーは出さない
 - テスト: tests/functions/present-gemini.test.mjs（17 件・エミュレータ不要）、tests/rules/present-guard.test.mjs（3 件追加）
+- コードレビュー・セキュリティレビューの指摘を反映（同じ 0.67.0）:
+  - 描画は**安全化済みの HTML だけ**を **JavaScript 無効**（`setJavaScriptEnabled(false)`）で行う。AI が作った生のスクリプトは実行しない。Tailwind CDN は動かないので、サーバ側で `tailwindcss` 3.4.19（functions の既存依存）を使い、検査済みの `tailwind.config`（parseTailwindConfig）＋ HTML の class でコンパイルして `<style>` で入れる。許可ホストから `cdn.tailwindcss.com` を外した（`fonts.googleapis.com` / `fonts.gstatic.com` のみ）
+  - Chromium の環境変数は許可リストだけ（`PATH`・`HOME`・`TMPDIR`・`FONTCONFIG_PATH`・`LD_LIBRARY_PATH` 等）。`*_API_KEY` を継承させない（テストで固定）
+  - 起動引数: `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`・`--disable-webrtc`・`--dns-prefetch-disable`・`--js-flags=--max-old-space-size=256`。`--disable-web-security` は外す。popup（opener のある target）は開いた瞬間に閉じる。close が成功したら SIGKILL しない
+  - 日本語フォント: サーバが必ず Noto Sans JP の `<link>` と font-family の CSS を入れ、描画前に `document.fonts.ready` を待つ（締め切りの中）
+  - 以前の CSP meta を `<!DOCTYPE>` の前へ置いていた問題（quirks mode）は、安全化済み HTML（CSP は head の中）を描くようにして解消。DOCTYPE が先頭のままであることをテストで固定
+  - 指示文に「外部の画像は読み込めない（色面・SVG・プレースホルダーで）」を追加
+  - 関門（deploy-firebase.mjs）: provider=gemini のとき法務の記録に行「AI-SCOPE: present-gemini」を要求（行はまだ書かない＝ユーザーの承認まで本番へ gemini は出ない）。`GEMINI_API_KEY` の worker への結び付けも provider=gemini のときだけ（関門の版の確認と同じ条件）。stitch へ戻すと Gemini の鍵は要らない
 - 戻し方: `functions/.env.afro-cms-4a6ff` を `PRESENT_DESIGN_PROVIDER=stitch` にして functions を再 deploy（Secret・メモリはそのままで動く）。完全に戻すなら 0.66.3（ba7cd91）から functions を deploy
 - 出す前の確認（未実施）: Cloud Functions 第 2 世代の Linux での Chromium の起動・日本語フォント・コールドスタート（docs の報告参照）
