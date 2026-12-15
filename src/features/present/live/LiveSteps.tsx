@@ -208,7 +208,7 @@ export function NewSiteStep({ busy, disabled, error, errorCode, onSubmit, onBack
             <Stack spacing={1.5}>
               {NEW_SITE_INFO_FIELDS.map(({ key, label, placeholder }) => (
                 <TextField
-                  key={key} label={label} multiline minRows={3} fullWidth value={form.infoParts[key]} error={infoError} placeholder={placeholder} sx={fillSx(form.infoParts[key])}
+                  key={key} label={label} multiline minRows={3} fullWidth value={form.infoParts[key]} error={infoError} placeholder={placeholder} InputLabelProps={{ shrink: true }} sx={fillSx(form.infoParts[key])}
                   onChange={(e) => set({ infoParts: { ...form.infoParts, [key]: e.target.value } })}
                   inputProps={{ maxLength: infoMax * 2, 'aria-describedby': `${baseId}-count ${baseId}-notice` }}
                 />
