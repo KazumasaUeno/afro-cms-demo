@@ -32,11 +32,11 @@ test('caps / timeouts / ttl = plan §5・AC1・AC8・AC12・AC14', () => {
   assert.deepEqual({ ...PRESENT_CAPS }, { runJpy: Infinity, monthJpy: Infinity, stitchMonthUnits: Infinity, startsPerHour: 20 });
   assert.equal(PRESENT_TIMEOUTS.siteFetchMs, 15000);
   assert.equal(PRESENT_TIMEOUTS.displayMs, 20000);
-  assert.equal(PRESENT_TIMEOUTS.stitchPerVariantMs, 900000);
-  // 0.63.1: 案の lease は Stitch 予算 + チェック・書き込み 120 s。worker の timeout（functions/src/present/index.ts PRESENT_WORKER 1140 s。0.66.2）の内側
-  assert.equal(PRESENT_LEASE_MS.variant, 1020000);
+  assert.equal(PRESENT_TIMEOUTS.stitchPerVariantMs, 1560000);
+  // 0.63.1: 案の lease は Stitch 予算 + チェック・書き込み 120 s。worker の timeout（functions/src/present/index.ts PRESENT_WORKER 1740 s。0.66.3）の内側
+  assert.equal(PRESENT_LEASE_MS.variant, 1680000);
   assert.ok(PRESENT_LEASE_MS.variant - PRESENT_TIMEOUTS.stitchPerVariantMs >= 120000);
-  assert.ok(PRESENT_LEASE_MS.variant <= 1140000);
+  assert.ok(PRESENT_LEASE_MS.variant <= 1740000);
   assert.deepEqual({ ...PRESENT_TTL_HOURS }, { min: 1, max: 72, recommended: 48 });
   assert.equal(PRESENT_TEXT_LIMITS.answerFreeText, 300);
 });

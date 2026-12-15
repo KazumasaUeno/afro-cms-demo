@@ -1479,3 +1479,8 @@
 - 18:24 以降、6 案すべてが 480 秒の ai-timeout（Stitch 上には画面ができていた）。1 案の Stitch の待ち時間 480 → 900 秒、案の lease 600 → 1,020 秒、worker の timeout 720 → 1,140 秒・dispatchDeadline 780 → 1,200 秒（上限 1,800 秒の内側）
 - 切り分け用のログ `present stitch list`（list_screens の件数・項目名・残り時間だけ。中身・URL は出さない）
 - 出す順: functions だけ。戻し方: f38d43e から functions を deploy
+
+## 0.66.3 — 2026-12-15（ライブ提案の Stitch の待ち時間を 26 分に。fix/present-stitch-wait-26）
+
+- ユーザー指示「待ち時間を 30 分に」。task queue の timeout・Cloud Tasks の dispatchDeadline の上限が 1,800 秒のため、その内側で最大の値にした: 1 案の Stitch 900 → 1,560 秒（26 分）、案の lease 1,020 → 1,680 秒、worker の timeout 1,140 → 1,740 秒、dispatchDeadline 1,200 → 1,800 秒
+- 出す順: functions だけ。戻し方: ae1791c から functions を deploy

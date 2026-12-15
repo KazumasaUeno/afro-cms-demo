@@ -40,7 +40,7 @@ export const PRESENT_TASK_FUNCTION = 'presentRunTask';
  * timeout 720 s（0.63.1。540 から）: Stitch 1 案の予算 480 s ＋ Claude チェック・書き込み（案の lease 600 s）の外側。
  *   task queue 関数の timeout の上限 1800 s、Cloud Tasks の dispatchDeadline の上限も 1800 s（dispatch は timeout ＋ 60 s）
  */
-export const PRESENT_WORKER = { timeoutSeconds: 1140, memory: '1GiB', maxInstances: 6, dispatchDeadlineSeconds: 1200 } as const;
+export const PRESENT_WORKER = { timeoutSeconds: 1740, memory: '1GiB', maxInstances: 6, dispatchDeadlineSeconds: 1800 } as const;
 
 const SECRETS = presentWorkerSecretNames(process.env).map((n) => defineSecret(n));
 const secretValue = (name: string): string => SECRETS.find((s) => s.name === name)?.value() ?? '';
