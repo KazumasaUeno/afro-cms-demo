@@ -36,7 +36,7 @@ import {
   type PresentNewSiteReference,
   type PresentQuestion,
   type PresentRunKind,
-  type PresentSiteType,
+  type PresentNewSiteType,
   type PresentRetryTarget,
   type PresentRunDoc,
   type PresentRunState,
@@ -737,25 +737,60 @@ export const NEW_SITE_ERROR_TEXT: Record<NewSiteReason, string> = {
   'refs-count': `参考サイトのURLを${PRESENT_NEW_SITE_LIMITS.refsMax}件入力してください`,
   'url-invalid': '参考サイトのURLは http:// か https:// から始まる形で入力してください（1件2,048文字まで）',
   'url-duplicate': '同じ参考サイトのURLが2回入っています',
-  'info-length': `追加情報は${PRESENT_NEW_SITE_LIMITS.infoMin}〜${PRESENT_NEW_SITE_LIMITS.infoMax.toLocaleString('en-US')}文字で入力してください`,
-  'control-char': '追加情報に使えない文字（制御文字）が含まれています',
+  'info-length': `求人概要・サービスの特徴・会社の特徴は、合わせて${PRESENT_NEW_SITE_LIMITS.infoMin}〜${PRESENT_NEW_SITE_LIMITS.infoMax.toLocaleString('en-US')}文字で入力してください`,
+  'control-char': '求人概要・サービスの特徴・会社の特徴に使えない文字（制御文字）が含まれています',
 };
+
+/**
+ * 追加情報の 3 つの欄（2026-12-15 ユーザー決定: 1 つの欄をやめ、最初から 3 つの見出し付きの欄を出す）。
+ * 送るときは「【見出し】\n本文」を空行でつないだ 1 つの info にする（契約・サーバー・AI の経路は 0.63.0 のまま）。どの欄も単独では必須にしない
+ */
+export const NEW_SITE_INFO_FIELDS = [
+  { key: 'job', label: '求人概要', placeholder: '例：職種・勤務地・働き方・給与・募集の背景など' },
+  { key: 'service', label: 'サービスの特徴', placeholder: '例：製品・サービスの内容、強み、お客様に選ばれている理由など' },
+  { key: 'company', label: '会社の特徴', placeholder: '例：事業内容、沿革、理念、社風、拠点など' },
+] as const;
+export type NewSiteInfoKey = (typeof NEW_SITE_INFO_FIELDS)[number]['key'];
+export type NewSiteInfoParts = Record<NewSiteInfoKey, string>;
 
 /** 新設の入力欄の値（URL は 3 行。空の行は送らない） */
 export interface NewSiteForm {
-  siteType: PresentSiteType | null;
+  siteType: PresentNewSiteType | null;
   references: string[];
-  info: string;
+  infoParts: NewSiteInfoParts;
 }
-export const emptyNewSiteForm = (): NewSiteForm => ({ siteType: null, references: Array.from({ length: PRESENT_NEW_SITE_LIMITS.refsMax }, () => ''), info: '' });
+export const emptyNewSiteForm = (): NewSiteForm => ({
+  siteType: null, references: Array.from({ length: PRESENT_NEW_SITE_LIMITS.refsMax }, () => ''), infoParts: { job: '', service: '', company: '' },
+});
 
-/** 入力欄 → 契約の検査（validateNewSiteInput。サーバーと同じ関数）。空の URL の行は落とす */
+/** 欄の値をそろえる（契約と同じ: 改行・タブ・trim） */
+const normInfo = (t: string): string => t.replace(/\r\n?/g, '\n').replace(/\t/g, ' ').trim();
+
+/** 3 つの欄 → 送る info（空の欄は見出しも出さない） */
+export function composeNewSiteInfo(parts: NewSiteInfoParts): string {
+  return NEW_SITE_INFO_FIELDS.map(({ key, label }) => ({ label, text: normInfo(parts[key] ?? '') }))
+    .filter((x) => x.text.length > 0)
+    .map((x) => `【${x.label}】\n${x.text}`)
+    .join('\n\n');
+}
+
+/** 3 つの欄の文字数の合計（見出しは数えない。画面の文字数の表示と 20 文字以上の判定に使う） */
+export const newSiteInfoPartsLength = (parts: NewSiteInfoParts): number =>
+  NEW_SITE_INFO_FIELDS.reduce((n, { key }) => n + newSiteInfoLength(parts[key] ?? ''), 0);
+
+/**
+ * 入力欄 → 契約の検査（validateNewSiteInput。サーバーと同じ関数）。空の URL の行は落とす。
+ * 20 文字以上は見出しを除いた欄の合計で判定する（見出しだけで 20 文字に届かないように）。上限は送る info（見出し込み）で契約が判定する
+ */
 export function checkNewSiteForm(form: NewSiteForm): ReturnType<typeof validateNewSiteInput> {
-  return validateNewSiteInput({ siteType: form.siteType, references: form.references.map((r) => r.trim()).filter(Boolean), info: form.info });
+  const info = composeNewSiteInfo(form.infoParts);
+  const r = validateNewSiteInput({ siteType: form.siteType, references: form.references.map((x) => x.trim()).filter(Boolean), info });
+  if (r.ok && newSiteInfoPartsLength(form.infoParts) < PRESENT_NEW_SITE_LIMITS.infoMin) return { ok: false, reason: 'info-length' };
+  return r;
 }
 
 /** 追加情報の文字数（契約と同じ数え方: 改行・タブをそろえて trim した後のコードポイント） */
-export const newSiteInfoLength = (info: string): number => [...info.replace(/\r\n?/g, '\n').replace(/\t/g, ' ').trim()].length;
+export const newSiteInfoLength = (info: string): number => [...normInfo(info)].length;
 
 /**
  * run の newSite を読む（Firestore から来た値の形を確かめる。形が違えば null。参考は形の正しいものだけ・最大 refsMax 件）。

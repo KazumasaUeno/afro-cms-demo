@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  NEW_SITE_ERROR_TEXT, START_KIND_TEXT, LIVE_STEP_LABEL, buildPdfInput, checkNewSiteForm, emptyNewSiteForm, hearingReady, infoExcerpt, missingRequired, newSiteInfoLength,
+  NEW_SITE_ERROR_TEXT, START_KIND_TEXT, LIVE_STEP_LABEL, buildPdfInput, checkNewSiteForm, emptyNewSiteForm, hearingReady, infoExcerpt, missingRequired, newSiteInfoLength, composeNewSiteInfo, newSiteInfoPartsLength, NEW_SITE_INFO_FIELDS,
   newSiteOf, newSiteTitle, presentErrorFrom, questionsOf, referenceLink, referencesLoadedText, runLabel, setChoices, showNoStyleNote,
 } from '../../src/features/present/live/presentLiveModel.ts';
 import { presentPdfFileName } from '../../src/features/present/live/pdf/presentPdfDoc.ts';
@@ -71,18 +71,42 @@ test('0.63.0 入力の検査: 空の URL 行は送らない・理由ごとの日
   assert.equal(f.references.length, 3);
   assert.equal(checkNewSiteForm(f).reason, 'site-type');
   assert.equal(checkNewSiteForm({ ...f, siteType: 'recruit' }).reason, 'refs-count');
-  assert.equal(checkNewSiteForm({ ...f, siteType: 'recruit', references: ['https://a.example', 'ftp://x.example', 'https://c.example'], info: INFO }).reason, 'url-invalid');
-  assert.equal(checkNewSiteForm({ ...f, siteType: 'recruit', references: ['https://A.example', 'https://a.example/', 'https://c.example'], info: INFO }).reason, 'url-duplicate');
-  assert.equal(checkNewSiteForm({ ...f, siteType: 'recruit', references: ['https://a.example', 'https://b.example', 'https://c.example'], info: '短い' }).reason, 'info-length');
+  const P = (job = INFO, service = '', company = '') => ({ job, service, company });
+  assert.equal(checkNewSiteForm({ ...f, siteType: 'recruit', references: ['https://a.example', 'ftp://x.example', 'https://c.example'], infoParts: P() }).reason, 'url-invalid');
+  assert.equal(checkNewSiteForm({ ...f, siteType: 'recruit', references: ['https://A.example', 'https://a.example/', 'https://c.example'], infoParts: P() }).reason, 'url-duplicate');
+  assert.equal(checkNewSiteForm({ ...f, siteType: 'recruit', references: ['https://a.example', 'https://b.example', 'https://c.example'], infoParts: P('短い') }).reason, 'info-length');
   // 3 件ちょうど（2026-12-08 ユーザー指示）: 1 行でも空なら refs-count
-  assert.equal(checkNewSiteForm({ ...f, siteType: 'recruit', references: ['https://a.example', '', 'https://c.example'], info: INFO }).reason, 'refs-count');
-  const ok = checkNewSiteForm({ siteType: 'recruit', references: [' https://a.example ', 'https://b.example', 'https://c.example'], info: ` ${INFO} ` });
+  assert.equal(checkNewSiteForm({ ...f, siteType: 'recruit', references: ['https://a.example', '', 'https://c.example'], infoParts: P() }).reason, 'refs-count');
+  const ok = checkNewSiteForm({ siteType: 'recruit', references: [' https://a.example ', 'https://b.example', 'https://c.example'], infoParts: P(` ${INFO} `) });
   assert.equal(ok.ok, true);
-  assert.deepEqual(ok.value, { siteType: 'recruit', references: ['https://a.example/', 'https://b.example/', 'https://c.example/'], info: INFO });
+  assert.deepEqual(ok.value, { siteType: 'recruit', references: ['https://a.example/', 'https://b.example/', 'https://c.example/'], info: `【求人概要】\n${INFO}` });
+  // 旧い種類は新しい入力で選べない
+  assert.equal(checkNewSiteForm({ ...f, siteType: 'brand', references: ['https://a.example', 'https://b.example', 'https://c.example'], infoParts: P() }).reason, 'site-type');
   for (const reason of ['shape', 'site-type', 'refs-count', 'url-invalid', 'url-duplicate', 'info-length', 'control-char']) {
     assert.ok(NEW_SITE_ERROR_TEXT[reason] && !/[a-z]-[a-z]/.test(NEW_SITE_ERROR_TEXT[reason]), reason);
   }
   assert.match(NEW_SITE_ERROR_TEXT['info-length'], /20〜4,000文字/);
+});
+
+test('2026-12-15 追加情報の 3 欄: 見出し付きで 1 つの info にまとめる・空の欄は出さない・20 文字は見出しを除いた合計・上限は見出し込みで契約が判定', () => {
+  assert.deepEqual(NEW_SITE_INFO_FIELDS.map((x) => x.label), ['求人概要', 'サービスの特徴', '会社の特徴']);
+  const f = { ...emptyNewSiteForm(), siteType: 'corporate', references: ['https://a.example', 'https://b.example', 'https://c.example'] };
+  assert.deepEqual(f.infoParts, emptyNewSiteForm().infoParts, '最初は 3 欄とも空');
+  assert.equal(composeNewSiteInfo({ job: '', service: '', company: '' }), '');
+  assert.equal(composeNewSiteInfo({ job: ' 看護師\r\n日勤 ', service: '\t', company: '創業50年' }), '【求人概要】\n看護師\n日勤\n\n【会社の特徴】\n創業50年');
+  // 1 欄だけでもよい（どの欄も単独では必須にしない）
+  for (const key of ['job', 'service', 'company']) {
+    const parts = { job: '', service: '', company: '', [key]: 'あ'.repeat(20) };
+    assert.equal(checkNewSiteForm({ ...f, infoParts: parts }).ok, true, key);
+  }
+  // 合計で数える（10 + 10 = 20 は通る・19 は通らない。見出しの文字では届かない）
+  assert.equal(checkNewSiteForm({ ...f, infoParts: { job: 'あ'.repeat(10), service: 'い'.repeat(10), company: '' } }).ok, true);
+  assert.equal(checkNewSiteForm({ ...f, infoParts: { job: 'あ'.repeat(10), service: 'い'.repeat(9), company: '' } }).reason, 'info-length');
+  assert.equal(newSiteInfoPartsLength({ job: ' あ😀 ', service: '', company: 'い' }), 3);
+  // 上限は送る info（見出し込み）で 4,000
+  assert.equal(checkNewSiteForm({ ...f, infoParts: { job: 'あ'.repeat(3993), service: '', company: '' } }).ok, true, '【求人概要】\n の 7 字＋3,993 = 4,000');
+  assert.equal(checkNewSiteForm({ ...f, infoParts: { job: 'あ'.repeat(3994), service: '', company: '' } }).reason, 'info-length');
+  assert.equal(checkNewSiteForm({ ...f, infoParts: { job: `${'あ'.repeat(20)}\u0007`, service: '', company: '' } }).reason, 'control-char');
 });
 
 test('0.63.0 ヒアリング: kind の設問（新設は r2・d2 が違う）・d2 の補足は新設で色が取れなかった run だけ（AC7）', () => {
@@ -104,7 +128,7 @@ test('0.63.0 ヒアリング: kind の設問（新設は r2・d2 が違う）・
 test('0.63.0 PDF のファイル名: 新設は ライブ提案_新設-{種類}_{日付}.pdf・リニューアルは今まで通り（AC10）', () => {
   const t = Date.UTC(2026, 11, 8, 3);
   assert.equal(presentPdfFileName({ kind: 'new', siteType: 'recruit', targetHost: null, createdAt: t }), 'ライブ提案_新設-採用_2026-12-08.pdf');
-  assert.equal(presentPdfFileName({ kind: 'new', siteType: 'product', targetHost: null, createdAt: t }), 'ライブ提案_新設-製品・サービス_2026-12-08.pdf');
+  assert.equal(presentPdfFileName({ kind: 'new', siteType: 'product', targetHost: null, createdAt: t }), 'ライブ提案_新設-製品・サービス・ブランド_2026-12-08.pdf');
   assert.equal(presentPdfFileName({ kind: 'new', siteType: null, targetHost: null, createdAt: t }), 'ライブ提案_新設_2026-12-08.pdf');
   assert.equal(presentPdfFileName({ targetHost: 'ex.example', createdAt: t }), 'ライブ提案_ex.example_2026-12-08.pdf');
   const after = { beforeHtml: null, beforeImages: null, device: 'desktop' };
@@ -166,11 +190,18 @@ test('0.63.0 描画: ①の選択・新設の入力（注意書き・文字数�
 
   const form = renderToStaticMarkup(createElement(NewSiteStep, { busy: false, disabled: false, error: null, errorCode: 'refs-unreachable', onSubmit: noop }));
   assert.ok(form.includes(PRESENT_NEW_SITE_INFO_NOTICE), '注意書き（AC4）');
-  assert.match(form, /0 \/ 4,000文字（20文字以上）/);
+  assert.match(form, /合計 0 \/ 4,000文字（20文字以上）/);
   assert.match(form, /aria-label="サイトの種類"/);
-  for (const l of ['採用', 'ブランド・会社紹介', '製品・サービス', '店舗・施設', 'その他']) assert.ok(form.includes(l), l);
+  // 2026-12-15: 種類は 5 つ（旧い「ブランド・会社紹介」「店舗・施設」は出さない）
+  for (const l of ['コーポレート', '採用', '製品・サービス・ブランド', 'IR', 'その他']) assert.ok(form.includes(`>${l}<`), l);
+  for (const l of ['ブランド・会社紹介', '店舗・施設']) assert.ok(!form.includes(l), l);
   assert.equal((form.match(/type="url"/g) ?? []).length, 3, 'URL は 3 行');
-  assert.match(form, /参考サイト1（必須）/);
+  assert.match(form, /参考サイトのURL（3件）<\/div><span[^>]*>[^]*?必須/, '参考サイトの見出しの横に「必須」');
+  assert.equal((form.match(/>必須</g) ?? []).length, 3, '種類・参考サイト・追加情報の見出しに「必須」');
+  // 追加情報は最初から 3 欄（見出し付き・複数行）
+  for (const l of ['求人概要', 'サービスの特徴', '会社の特徴']) assert.match(form, new RegExp(`<label[^>]*>${l}</label>`), l);
+  assert.equal((form.match(/<textarea/g) ?? []).length >= 3, true, '3 欄とも複数行');
+  assert.doesNotMatch(form, /追加情報（必須）/);
   assert.match(form, /aria-invalid="true"/, 'refs-unreachable のとき URL の欄を赤くする');
 
   const run = { id: 'r1', kind: 'new', targetHost: null, outline: null, insights: [], insightsStatus: 'ok', newSite: NS({ styleFound: false, info: 'あ'.repeat(130) }), brief: null, createdAt: 0 };

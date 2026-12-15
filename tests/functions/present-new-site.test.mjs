@@ -133,8 +133,13 @@ test('0.63.0 STC 新設（Re-review 1 条件 3）: 役割・種類の英文は�
     middle: 'Use the standard, proven structure for this type of site and organize the sections to serve the goal.',
     bold: 'Make a bold design that maximizes the desired impression. Colors, layout and structure are free. Do not use the colors of the reference sites.',
   }, {
+    // 2026-12-15: corporate・ir を追加・product は brand を含む文。recruit・other は 0.63.0 の文のまま。brand・store は旧い run 用
+    corporate: 'corporate website top page (company overview, business areas, message from the representative, news and contact)',
     recruit: 'recruiting page (job details, the people who work here and a clear path to apply)',
-    brand: 'company and brand introduction page', product: 'products and services page', store: 'shop or facility page', other: 'business page',
+    product: 'products, services and brand page (what is offered, its features and the brand story)',
+    ir: 'investor relations page (financial highlights, IR news, IR library and shareholder information)',
+    other: 'business page',
+    brand: 'company and brand introduction page', store: 'shop or facility page',
   }])));
   const roles = ['resemble', 'middle', 'bold'];
   for (const index of [0, 1, 2]) {

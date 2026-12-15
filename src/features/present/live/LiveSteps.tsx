@@ -21,7 +21,7 @@ import { LiveFrame } from './LiveFrame';
 import type { PresentRunView } from './presentPort';
 import {
   LIVE_TEXT, NEW_SITE_ERROR_TEXT, avatarFrameKey, cleanDirections, improvementPoints, improvementTitle, RUN_STATE_LABEL, START_KIND_TEXT, checkMemoOf, checkNewSiteForm, customHexOf, cycleIndex, designPreviewOf, emptyNewSiteForm, infoExcerpt, liveErrorMessage, choiceLabels,
-  missingRequired, newSiteInfoLength, newSiteOf, newSiteTitle, questionsOf, referenceLink, referencesLoadedText, runLabel, setChoices, setFreeText, showNoStyleNote,
+  missingRequired, NEW_SITE_INFO_FIELDS, newSiteInfoPartsLength, newSiteOf, newSiteTitle, questionsOf, referenceLink, referencesLoadedText, runLabel, setChoices, setFreeText, showNoStyleNote,
   summarizeVariants, variantButtonLabel, variantButtonState, type DesignPickForm, type NewSiteForm, type ProgressRow, type StartKind, type VariantSummary,
   AFTER_DEVICE_LABEL, MOBILE_TEXT, afterDeviceFor, mobileAt, mobileViewState, showDeviceToggle, type AfterDevice,
 } from './presentLiveModel';
@@ -138,8 +138,23 @@ export function StartStep({ busy, disabled, error, errorCode, onSubmitUrl, onSub
 
 const SITE_TYPE_OPTIONS = PRESENT_SITE_TYPES.map((t) => PRESENT_SITE_TYPE_LABELS[t]);
 
+/** 欄の見出し（2026-12-15: 「必須」は見出しの横にはっきり出す） */
+function FieldHeading({ children, required, note }: { children: ReactNode; required?: boolean; note?: ReactNode }) {
+  return (
+    <Stack direction="row" spacing={1} alignItems="center" useFlexGap flexWrap="wrap" sx={{ mb: 0.75 }}>
+      <Typography component="div" sx={{ fontWeight: 700, fontSize: 14 }}>{children}</Typography>
+      {required && <StatusPill tone="danger" dot={false}>必須</StatusPill>}
+      {note && <Typography component="span" variant="caption" sx={{ color: c.muted }}>{note}</Typography>}
+    </Stack>
+  );
+}
+
+/** 入力前の欄はグレーの地・入れたら通常の地（2026-12-15 ユーザー決定） */
+const fillSx = (value: string) => ({ '& .MuiInputBase-root': { bgcolor: value.trim() ? c.surface : c.bgSubtle, transition: 'background-color .15s' } });
+
 /**
  * ① 新設（0.63.0 AC2〜AC4）: サイトの種類（必須）・参考サイトの URL 3 行（3 件とも必須）・追加情報（20〜4,000 字・文字数・注意書き）。
+ * 2026-12-15: 種類は 5 つ・追加情報は 求人概要／サービスの特徴／会社の特徴 の 3 欄（合計 20 文字以上。どれか 1 つでもよい）。
  * 検査は契約の validateNewSiteInput（サーバーと同じ）。押したときに通らなければ理由を出して送らない。
  * 開始のエラー（refs-unreachable 等。isPresentStartStepError）は URL の欄を赤くし、error（ErrorBanner）で文言を出す
  */
@@ -150,7 +165,7 @@ export function NewSiteStep({ busy, disabled, error, errorCode, onSubmit, onBack
   const [invalid, setInvalid] = useState<keyof typeof NEW_SITE_ERROR_TEXT | null>(null);
   const baseId = useId();
   const { infoMin, infoMax, urlMax, refsMax } = PRESENT_NEW_SITE_LIMITS;
-  const n = newSiteInfoLength(form.info);
+  const n = newSiteInfoPartsLength(form.infoParts);
   const countBad = n > infoMax || (n > 0 && n < infoMin);
   const set = (p: Partial<NewSiteForm>) => { setForm((f) => ({ ...f, ...p })); setInvalid(null); };
   const refsError = (errorCode !== null && isPresentStartStepError(errorCode)) || invalid === 'refs-count' || invalid === 'url-invalid' || invalid === 'url-duplicate';
@@ -167,18 +182,18 @@ export function NewSiteStep({ busy, disabled, error, errorCode, onSubmit, onBack
       <Box component="form" noValidate onSubmit={(e) => { e.preventDefault(); submit(); }} sx={{ maxWidth: 760 }}>
         <Stack spacing={3}>
           <Box>
-            <Typography component="div" sx={{ fontWeight: 700, fontSize: 14, mb: 0.75 }}>サイトの種類（必須）</Typography>
+            <FieldHeading required>サイトの種類</FieldHeading>
             <ChipSelect
               label="サイトの種類" options={SITE_TYPE_OPTIONS} multiple={false} value={form.siteType ? [PRESENT_SITE_TYPE_LABELS[form.siteType]] : []}
               onChange={(v) => set({ siteType: PRESENT_SITE_TYPES.find((t) => PRESENT_SITE_TYPE_LABELS[t] === v[v.length - 1]) ?? null })}
             />
           </Box>
           <Box>
-            <Typography component="div" sx={{ fontWeight: 700, fontSize: 14, mb: 0.75 }}>参考サイトのURL（{refsMax}件）</Typography>
+            <FieldHeading required note={`${refsMax}件すべて入力してください`}>参考サイトのURL（{refsMax}件）</FieldHeading>
             <Stack spacing={1.5}>
               {form.references.map((r, i) => (
                 <TextField
-                  key={i} label={`参考サイト${i + 1}（必須）`} type="url" value={r} placeholder="https://example.co.jp/" fullWidth error={refsError}
+                  key={i} label={`参考サイト${i + 1}`} type="url" value={r} placeholder="https://example.co.jp/" fullWidth error={refsError} sx={fillSx(r)}
                   onChange={(e) => set({ references: form.references.map((x, j) => (j === i ? e.target.value : x)) })}
                   inputProps={{ maxLength: urlMax, inputMode: 'url', autoComplete: 'off' }}
                   InputProps={{ startAdornment: <InputAdornment position="start"><Globe size={16} /></InputAdornment> }}
@@ -187,15 +202,20 @@ export function NewSiteStep({ busy, disabled, error, errorCode, onSubmit, onBack
             </Stack>
           </Box>
           <Box>
-            <TextField
-              label="追加情報（必須）" multiline minRows={5} fullWidth value={form.info} error={infoError} onChange={(e) => set({ info: e.target.value })}
-              placeholder="例：求人の概要（職種・勤務地・働き方）、製品・サービスの特徴、会社の特徴など"
-              inputProps={{ maxLength: infoMax * 2, 'aria-describedby': `${baseId}-count ${baseId}-notice` }}
-            />
+            <FieldHeading required note={`3つの欄の合計で${infoMin}文字以上（すべて埋める必要はありません）`}>追加情報</FieldHeading>
+            <Stack spacing={1.5}>
+              {NEW_SITE_INFO_FIELDS.map(({ key, label, placeholder }) => (
+                <TextField
+                  key={key} label={label} multiline minRows={3} fullWidth value={form.infoParts[key]} error={infoError} placeholder={placeholder} sx={fillSx(form.infoParts[key])}
+                  onChange={(e) => set({ infoParts: { ...form.infoParts, [key]: e.target.value } })}
+                  inputProps={{ maxLength: infoMax * 2, 'aria-describedby': `${baseId}-count ${baseId}-notice` }}
+                />
+              ))}
+            </Stack>
             <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" sx={{ mt: 0.75, gap: 0.5 }}>
               <Typography id={`${baseId}-notice`} variant="caption" sx={{ color: c.muted }}>{PRESENT_NEW_SITE_INFO_NOTICE}</Typography>
               <Typography id={`${baseId}-count`} variant="caption" sx={{ flexShrink: 0, fontWeight: 600, color: countBad ? c.dangerInk : c.muted }}>
-                {n.toLocaleString('ja-JP')} / {infoMax.toLocaleString('ja-JP')}文字（{infoMin}文字以上）
+                合計 {n.toLocaleString('ja-JP')} / {infoMax.toLocaleString('ja-JP')}文字（{infoMin}文字以上）
               </Typography>
             </Stack>
           </Box>

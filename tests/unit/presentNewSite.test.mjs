@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  PRESENT_QUESTIONS, PRESENT_SITE_TYPES, PRESENT_SITE_TYPE_LABELS, PRESENT_NEW_SITE_LIMITS, PRESENT_ERROR_MESSAGES, PRESENT_D2_NO_STYLE_NOTE,
+  PRESENT_QUESTIONS, PRESENT_SITE_TYPES, PRESENT_LEGACY_SITE_TYPES, PRESENT_SITE_TYPE_LABELS, isPresentSiteType, isPresentNewSiteType, PRESENT_NEW_SITE_LIMITS, PRESENT_ERROR_MESSAGES, PRESENT_D2_NO_STYLE_NOTE,
   validateNewSiteInput, isStartPresentRunInput, presentQuestionsFor, presentRunKind, validateAnswers, presentReferenceUrl,
   isPresentStartStepError, isPresentUrlError, presentErrorMessage,
 } from '../../src/shared/ai/presentContract.ts';
@@ -27,9 +27,18 @@ test('validateNewSiteInput: 正常・正規化（href・trim・改行とタブ�
 });
 
 test('validateNewSiteInput: 種類', () => {
-  assert.deepEqual([...PRESENT_SITE_TYPES], ['recruit', 'brand', 'product', 'store', 'other']);
-  assert.deepEqual({ ...PRESENT_SITE_TYPE_LABELS }, { recruit: '採用', brand: 'ブランド・会社紹介', product: '製品・サービス', store: '店舗・施設', other: 'その他' });
+  // 2026-12-15 ユーザー決定: 選べるのは 5 つ（並びも画面の順）。brand・store は旧い run を読むためだけ
+  assert.deepEqual([...PRESENT_SITE_TYPES], ['corporate', 'recruit', 'product', 'ir', 'other']);
+  assert.deepEqual(PRESENT_SITE_TYPES.map((t) => PRESENT_SITE_TYPE_LABELS[t]), ['コーポレート', '採用', '製品・サービス・ブランド', 'IR', 'その他']);
+  assert.deepEqual([...PRESENT_LEGACY_SITE_TYPES], ['brand', 'store']);
+  assert.equal(PRESENT_SITE_TYPE_LABELS.brand, 'ブランド・会社紹介');
+  assert.equal(PRESENT_SITE_TYPE_LABELS.store, '店舗・施設');
   for (const t of PRESENT_SITE_TYPES) assert.equal(validateNewSiteInput(base({ siteType: t })).ok, true);
+  for (const t of PRESENT_LEGACY_SITE_TYPES) {
+    assert.equal(reason(base({ siteType: t })), 'site-type', `旧い種類 ${t} は新しい入力では受け付けない`);
+    assert.equal(isPresentSiteType(t), true, '保存済みの run は読める');
+    assert.equal(isPresentNewSiteType(t), false);
+  }
   assert.equal(reason(base({ siteType: 'blog' })), 'site-type');
   assert.equal(reason(base({ siteType: undefined })), 'site-type');
 });

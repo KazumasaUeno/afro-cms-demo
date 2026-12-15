@@ -1127,16 +1127,30 @@ export const isPresentId = (v: unknown): v is string => typeof v === 'string' &&
 
 // ---- 0.63.0 新設サイトの入力（PLAN_0.63.0_NEW_SITE §4.1・AC2〜AC4。画面とサーバーが同じ validateNewSiteInput を使う） ----
 
-export const PRESENT_SITE_TYPES = ['recruit', 'brand', 'product', 'store', 'other'] as const;
-export type PresentSiteType = (typeof PRESENT_SITE_TYPES)[number];
+/**
+ * 新しく選べるサイトの種類（2026-12-15 ユーザー決定: コーポレート／採用／製品・サービス・ブランド／IR／その他 の 5 つ）。
+ * 'brand'・'store' は 0.63.0〜12-15 の旧い種類（保存済みの run を読むためだけに残す。新しい入力では受け付けない）
+ */
+export const PRESENT_SITE_TYPES = ['corporate', 'recruit', 'product', 'ir', 'other'] as const;
+export const PRESENT_LEGACY_SITE_TYPES = ['brand', 'store'] as const;
+/** 新しい入力で選べる種類 */
+export type PresentNewSiteType = (typeof PRESENT_SITE_TYPES)[number];
+/** 保存済みの run が持ちうる種類（旧い種類を含む） */
+export type PresentSiteType = PresentNewSiteType | (typeof PRESENT_LEGACY_SITE_TYPES)[number];
 export const PRESENT_SITE_TYPE_LABELS: Readonly<Record<PresentSiteType, string>> = Object.freeze({
+  corporate: 'コーポレート',
   recruit: '採用',
-  brand: 'ブランド・会社紹介',
-  product: '製品・サービス',
-  store: '店舗・施設',
+  product: '製品・サービス・ブランド',
+  ir: 'IR',
   other: 'その他',
+  brand: 'ブランド・会社紹介',
+  store: '店舗・施設',
 });
-export const isPresentSiteType = (v: unknown): v is PresentSiteType => (PRESENT_SITE_TYPES as readonly unknown[]).includes(v);
+/** 保存済みの値を読むとき（旧い種類も true） */
+export const isPresentSiteType = (v: unknown): v is PresentSiteType =>
+  (PRESENT_SITE_TYPES as readonly unknown[]).includes(v) || (PRESENT_LEGACY_SITE_TYPES as readonly unknown[]).includes(v);
+/** 新しい入力の検査（5 つだけ） */
+export const isPresentNewSiteType = (v: unknown): v is PresentNewSiteType => (PRESENT_SITE_TYPES as readonly unknown[]).includes(v);
 
 /** 参考サイト 3 件（2026-12-08 ユーザー指示: 新設は 3 つ選ぶ）・追加情報 trim 後 20〜4,000 コードポイント・URL 1 件 2,048 字 */
 export const PRESENT_NEW_SITE_LIMITS = { refsMin: 3, refsMax: 3, infoMin: 20, infoMax: 4000, urlMax: 2048 } as const;
@@ -1145,7 +1159,7 @@ export const PRESENT_NEW_SITE_LIMITS = { refsMin: 3, refsMax: 3, infoMin: 20, in
 export const PRESENT_NEW_SITE_INFO_NOTICE = '入力した内容は提案の作成のため AI（Anthropic・Google）へ送られます。個人の氏名・電話番号・メールアドレスや社外秘の情報は入れないでください';
 
 export interface PresentNewSiteInput {
-  siteType: PresentSiteType;
+  siteType: PresentNewSiteType;
   /** 参考サイトの URL（validateNewSiteInput の後は new URL() の href・重複なし） */
   references: string[];
   /** 追加情報（validateNewSiteInput の後は改行を \n にそろえて trim 済み） */
@@ -1185,7 +1199,7 @@ export function presentReferenceUrl(href: string): { host: string; url: string }
 
 /**
  * 新設の入力の検査と正規化（純粋関数）。
- * - siteType は PRESENT_SITE_TYPES のどれか
+ * - siteType は PRESENT_SITE_TYPES のどれか（旧い 'brand'・'store' は拒否。2026-12-15）
  * - references は 3 件ちょうど。trim 後 2,048 字以内・new URL() で読める・http(s) だけ・href で重複不可（大文字のホスト・末尾 / の有無は href で同じになる）
  * - info は改行（\r\n・\r）を \n に、タブを空白にそろえてから trim。20〜4,000 コードポイント。それ以外の制御文字・双方向制御は拒否
  *   （[DECISION backend-engineer 0.63.0] 貼り付けの \r\n とタブは拒否せずそろえる＝Excel・Word からの貼り付けで止めない）
@@ -1198,7 +1212,7 @@ export function validateNewSiteInput(v: unknown): ValidateNewSiteResult {
   const fail = (reason: Extract<ValidateNewSiteResult, { ok: false }>['reason']): ValidateNewSiteResult => ({ ok: false, reason });
   if (!isPlainObject(v)) return fail('shape');
   if (Object.keys(v).some((k) => k !== 'siteType' && k !== 'references' && k !== 'info')) return fail('shape');
-  if (!isPresentSiteType(v.siteType)) return fail('site-type');
+  if (!isPresentNewSiteType(v.siteType)) return fail('site-type');
   if (!Array.isArray(v.references) || v.references.some((r) => typeof r !== 'string')) return fail('shape');
   if (typeof v.info !== 'string') return fail('shape');
   const { refsMin, refsMax, infoMin, infoMax, urlMax } = PRESENT_NEW_SITE_LIMITS;

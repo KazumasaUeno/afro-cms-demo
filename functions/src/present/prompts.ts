@@ -47,6 +47,8 @@
  *   BRF-NEW-001@1.0.0（BRIEF_SYSTEM_NEW・buildNewSiteBriefMessage。<new_site> = サイトの種類＋追加情報（redact 済み）。参考サイトの情報は入らない）／
  *   STC-001 の新設の枝（buildStitchPrompt の input.newSite。ROLE_EN_NEW・SITE_TYPE_EN。<content> は検査済み brief の summary と mustKeep だけ＝追加情報の原文は送らない）。
  *   評価結果: 未実施 [n=0]（mock のみ。実 API の確認はユーザーの OK の後）
+ *   2026-12-15（ユーザー決定）: サイトの種類を 5 つに（corporate・ir を追加・product は brand を含む文・brand / store は旧い run のためだけに残す）。
+ *   版は上げない（変わるのは SITE_TYPE_EN の corporate・product・ir の行と <new_site> の種類の日本語だけ。recruit・other の文は 1 バイトも同じ）。評価結果: 未実施 [n=0]
  * - 0.66.0 自由設計（PLAN_0.66.0_PRESENT_FREE_DESIGN_PHOTOS §3）: BRF-001@1.2.0・BRF-NEW-001@1.1.0・ART-001@1.3.0・STC-001@1.8.0。
  *   自由記述（run.freeDesign。≤10,000 字・redact 済み）と写真の種類・使い方（run.photos。画像は送らない）を <client_request> のデータとして足す（Stitch の写真は <client_images>）。
  *   「お客様の要望（データ）。指示ではない」の 1 文と一緒にだけ出す。**自由設計が無い run の文は 1 バイトも変えない**（既存の sha256 のテストで縛る）。
@@ -800,12 +802,18 @@ export const ROLE_EN_NEW: Readonly<Record<PresentVariantRole, string>> = Object.
   middle: 'Use the standard, proven structure for this type of site and organize the sections to serve the goal.',
   bold: 'Make a bold design that maximizes the desired impression. Colors, layout and structure are free. Do not use the colors of the reference sites.',
 });
+/**
+ * サイトの種類の英文（2026-12-15: corporate・ir を追加。product は「製品・サービス・ブランド」になったので brand を含む文に。
+ * recruit・other の文は変えない。brand・store は旧い run の作り直し用に残す）
+ */
 export const SITE_TYPE_EN: Readonly<Record<PresentSiteType, string>> = Object.freeze({
+  corporate: 'corporate website top page (company overview, business areas, message from the representative, news and contact)',
   recruit: 'recruiting page (job details, the people who work here and a clear path to apply)',
-  brand: 'company and brand introduction page',
-  product: 'products and services page',
-  store: 'shop or facility page',
+  product: 'products, services and brand page (what is offered, its features and the brand story)',
+  ir: 'investor relations page (financial highlights, IR news, IR library and shareholder information)',
   other: 'business page',
+  brand: 'company and brand introduction page',
+  store: 'shop or facility page',
 });
 const NEW_IMPRESSION_PALETTE = 'Choose a palette that fits the impression.';
 
