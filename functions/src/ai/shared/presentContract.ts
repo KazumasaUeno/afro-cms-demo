@@ -520,6 +520,11 @@ export interface PresentBrief {
   sections: string[];
   /** 3 案それぞれの方向性（案1〜3） */
   directions: [string, string, string];
+  /**
+   * 2026-12-15（BRF-001@1.3.0・BRF-NEW-001@1.2.0）: 3 案それぞれ「なぜこのデザインにしたか」（色・書体・配置の意図。各 ≤160 字）。
+   * 画面の「AI デザイナー」の吹き出しと PDF に出す。これより前の run には無い（画面は directions で代用）。Stitch・check・art には送らない
+   */
+  rationales?: [string, string, string];
 }
 
 /** 1 案の Claude チェック（AC4: 要件の反映 ○/△・気になる点・入力に無い数字や連絡先） */

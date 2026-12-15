@@ -24,12 +24,20 @@ export const MOCK_BEFORE_HTML = `<!DOCTYPE html><html lang="ja"><head><meta char
 export const MOCK_TONES = ['#2563eb', '#0f766e', '#c2410c'] as const;
 export const MOCK_DIRECTIONS: [string, string, string] = ['清潔感のあるブルーで信頼を伝える', '自然を感じるグリーンで安心を伝える', 'あたたかいオレンジで親しみを伝える'];
 
+/** 2026-12-15 BRF-001@1.3.0: 3 案の「なぜこのデザインにしたか」の見本（架空の園。各 ≤160 字） */
+export const MOCK_RATIONALES: [string, string, string] = [
+  '今のページの落ち着いた雰囲気を残しつつ、清潔感のあるブルーと広めの余白で情報を整理しました。はじめての保護者の方でも迷わず見学予約までたどり着けるよう、ボタンの位置をそろえています。',
+  '自然を感じるグリーンをベースに、写真を大きく使って園での一日が伝わる構成にしました。やわらかい丸ゴシックで、安心して預けられる園の印象を伝えます。',
+  'あたたかいオレンジと手描き風のあしらいで、親しみやすさを大胆に打ち出しました。見出しを大きくし、スマホでもひと目で園の特長が分かるようにしています。',
+];
+
 export const MOCK_BRIEF_BASE: Omit<PresentBrief, 'goal' | 'impressions' | 'imagery' | 'density' | 'device' | 'colorPolicy' | 'brandColor'> = {
   summary: '見学の予約を増やすための、やさしく信頼できるトップページ（架空の園の見本）',
   audience: '近くに住む、はじめて園を探す保護者',
   mustKeep: ['入園説明会の日程', 'アクセス', 'お問い合わせ'],
   sections: ['ヒーロー（見学予約）', '園の特長', '一日の流れ', '入園説明会', 'アクセス'],
   directions: MOCK_DIRECTIONS,
+  rationales: MOCK_RATIONALES,
 };
 
 export const MOCK_CHECK: PresentCheck = {

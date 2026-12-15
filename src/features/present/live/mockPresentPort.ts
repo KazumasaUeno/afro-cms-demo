@@ -300,6 +300,12 @@ export function createMockPresentPort(opt: MockOptions = {}): PresentLivePort {
             summary: '予約を増やすための、やさしく信頼できるトップページ', goal: '予約', audience: '近くに住む家族', mustKeep: ['診療時間', 'アクセス'],
             impressions: ['信頼', 'あたたかい'], colorPolicy: 'change', brandColor: presentAnswerHex(v.answers['d2-color']?.text), imagery: 'photo', density: 'glance', device: 'both',
             sections: ['ヒーロー', '診療案内', 'はじめての方へ', 'アクセス'], directions: ['清潔感のあるブルー', '落ち着いたグリーン', '親しみのあるローズ'],
+            // 2026-12-15: 3 案の「なぜこのデザインにしたか」（AI デザイナーの吹き出し・PDF。見本の文）
+            rationales: [
+              '今のページの雰囲気を残しつつ、清潔感のあるブルーと広めの余白で診療案内を整理しました。はじめての方でも迷わず予約ボタンにたどり着けます。',
+              '落ち着いたグリーンを基調に、写真を大きく使って院内の雰囲気が伝わる構成にしました。やわらかな書体で、通いやすい安心感を伝えます。',
+              '親しみのあるローズを大胆に使い、見出しを大きくして印象に残るページにしました。スマホでもひと目で診療時間と予約が分かる配置です。',
+            ],
           },
         });
         for (const i of PRESENT_VARIANT_INDEXES) runVariant(runId, i, 0);
