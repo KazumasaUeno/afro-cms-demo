@@ -53,11 +53,17 @@ import {
 // 2026-12-08: analyze（PRM-PRES-ANL-001・今のページの気づき）は廃止（ユーザー判断。画面に出さず、brief・Stitch も使っていなかった）
 export type PresentClaudeCall = 'brief' | 'check' | 'art';
 
+/**
+ * brief の max_tokens。2026-12-15 BRF-001@1.3.0: rationales（3 件 × ≤160 字 ≒ 最悪 500 トークン）の分だけ 4,000 → 4,500。
+ * 予約の最悪値の差は出力 +500 トークン × Sonnet $10/M × 160 円/$ ≒ +0.8 円（切り上げで 1 円）
+ */
+export const PRESENT_BRIEF_MAX_TOKENS = 4_500;
+
 /** [PENDING 評価] モデル・effort は既存の既定（Sonnet 5.5・effort low）。max_tokens は §5 の最悪値の前提 */
 export const PRESENT_CLAUDE_CONFIG = {
   model: DEFAULT_AI_CONFIG.model,
   effort: 'low' as const,
-  maxTokens: { brief: 4_000, check: 1_500, art: PRESENT_ART_LIMITS.maxTokens } satisfies Record<PresentClaudeCall, number>,
+  maxTokens: { brief: PRESENT_BRIEF_MAX_TOKENS, check: 1_500, art: PRESENT_ART_LIMITS.maxTokens } satisfies Record<PresentClaudeCall, number>,
   /** 1 回の締め切り（lease: brief 180 s / variant 420 s の内側。variant は Stitch 300 s + check） */
   timeoutMs: { brief: 150_000, check: 60_000, art: PRESENT_ART_LIMITS.timeoutMs } satisfies Record<PresentClaudeCall, number>,
 };
@@ -97,6 +103,8 @@ export const BRIEF_SCHEMA: Record<string, unknown> = obj({
   device: { type: 'string', enum: ['mobile', 'pc', 'both'] },
   sections: strArr,
   directions: strArr,
+  // 2026-12-15 BRF-001@1.3.0: 3 案それぞれ「なぜこのデザインにしたか」（件数・字数はルール層で切る）
+  rationales: strArr,
 });
 export const CHECK_SCHEMA: Record<string, unknown> = obj({ reflects: { type: 'string', enum: ['ok', 'partial'] }, concerns: strArr, unknownFacts: strArr });
 /**
@@ -136,7 +144,8 @@ const choiceOf = (answers: PresentAnswers, qid: string): string | undefined => a
  */
 export function validateBrief(raw: unknown, answers: PresentAnswers, kind: 'renewal' | 'new' = 'renewal'): PresentBrief | null {
   const keys = ['summary', 'goal', 'audience', 'mustKeep', 'impressions', 'colorPolicy', 'brandColor', 'imagery', 'density', 'device', 'sections', 'directions'];
-  if (!isObj(raw) || !hasExactKeys(raw, keys)) return null;
+  // 2026-12-15: rationales は BRF-001@1.3.0 から（Schema では必須。無い出力も受け付け、そのときは brief に付けない＝画面は directions で代用）
+  if (!isObj(raw) || !(hasExactKeys(raw, keys) || hasExactKeys(raw, [...keys, 'rationales']))) return null;
   const r = raw;
   if (typeof r.summary !== 'string' || typeof r.goal !== 'string' || typeof r.audience !== 'string') return null;
   if (!isStrArr(r.mustKeep) || !isStrArr(r.impressions) || !isStrArr(r.sections) || !isStrArr(r.directions)) return null;
@@ -149,6 +158,8 @@ export function validateBrief(raw: unknown, answers: PresentAnswers, kind: 'rene
   const sections = cleanList(r.sections, 10, 40);
   const directions = cleanList(r.directions, 3, 160);
   if (!summary || !goal || sections.length < 3 || directions.length !== 3) return null;
+  // 理由は「無くても案は作れる」補足なので、形や件数が崩れていたら brief を失敗にせず付けないだけ（run を落とさない。画面は directions で代用）
+  const rationales = isStrArr(r.rationales) ? cleanList(r.rationales, 3, PRESENT_RATIONALE_MAX_CHARS) : [];
 
   const colorAns = choiceOf(answers, 'd2-color');
   const colorPolicy = colorAns === 'keep' || colorAns === 'change' ? colorAns : r.colorPolicy;
@@ -176,8 +187,12 @@ export function validateBrief(raw: unknown, answers: PresentAnswers, kind: 'rene
     device: oneOf(deviceAns, ['mobile', 'pc', 'both'] as const) ? deviceAns : r.device,
     sections,
     directions: [directions[0], directions[1], directions[2]],
+    ...(rationales.length === 3 ? { rationales: [rationales[0], rationales[1], rationales[2]] as [string, string, string] } : {}),
   };
 }
+
+/** 1 案の「なぜこのデザインにしたか」の字数の上限（BRF の指示は 140 字以内。切るのは 160 字） */
+export const PRESENT_RATIONALE_MAX_CHARS = 160;
 
 const CONTACT_MARKS: Array<[string, string]> = [
   ['[電話]', '電話番号'],

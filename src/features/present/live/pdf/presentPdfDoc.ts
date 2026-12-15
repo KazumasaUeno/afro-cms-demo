@@ -24,7 +24,7 @@ export interface PresentPdfVariant {
   afterHtml: string | null;
   /** スクリーンショットの生のバイト（塊をつないだもの）。After の HTML が出せないときに使う */
   screenshot: Uint8Array | null;
-  /** その案の説明（brief.directions[index]。画面の After の見出しと同じ文）。無ければ null */
+  /** その案の説明（brief.directions[index]。画面の After の見出しと同じ文。2026-12-15: brief.rationales があれば改行して「なぜこのデザインにしたか：…」を足す）。無ければ null */
   description: string | null;
   /** 0.66.0: できたスマホ案（brief.device が both のときだけ。無い＝今までどおり PC 案だけ）。PC の After の後ろに A4 縦・390px で入れる */
   mobile?: { afterHtml: string | null; screenshot: Uint8Array | null };

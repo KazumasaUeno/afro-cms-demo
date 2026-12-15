@@ -24,6 +24,7 @@ import {
   missingRequired, NEW_SITE_INFO_FIELDS, newSiteInfoPartsLength, newSiteOf, newSiteTitle, questionsOf, referenceLink, referencesLoadedText, runLabel, setChoices, setFreeText, showNoStyleNote,
   summarizeVariants, variantButtonLabel, variantButtonState, type DesignPickForm, type NewSiteForm, type ProgressRow, type StartKind, type VariantSummary,
   AFTER_DEVICE_LABEL, MOBILE_TEXT, afterDeviceFor, mobileAt, mobileViewState, showDeviceToggle, type AfterDevice,
+  RATIONALE_TITLE, rationaleOf,
 } from './presentLiveModel';
 
 const c = tokens.color;
@@ -769,6 +770,10 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
   const isNew = presentRunKind(run) === 'new';
   // 2026-12-10: 選んでいる案の「改善ポイント」（AI を呼ばない。run の保存済みの値だけで組む）
   const points = useMemo(() => (chosen === null ? [] : improvementPoints(run, chosen)), [run, chosen]);
+  // 2026-12-15: 選んでいる案の「なぜこのデザインにしたか」（brief.rationales）。rationales の無い前の run は directions の文になるが、
+  // それは見出しの下（lead）に既に出ているので吹き出しは出さない（12-08 決定「説明は 1 回だけ」）
+  const whyOf = rationaleOf(run.brief, chosen);
+  const why = whyOf && !whyOf.fromDirection ? whyOf : null;
   const beforeTitle = isNew ? `参考サイト（${runLabel(run)}）` : `Before：現在のページ${run.targetHost ? `（${run.targetHost}）` : ''}`;
   const fullBtn = (label: string, onClick: () => void, disabled = false) => (
     <Button size="small" variant="outlined" startIcon={<Maximize2 size={14} />} onClick={onClick} disabled={disabled} aria-label={label}>全画面</Button>
@@ -805,6 +810,7 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
               <OpenPageButton url={pageUrl} />
             </Stack>
           )}
+          {why && chosen !== null && <DesignerNote key={chosen} index={chosen} text={why.text} />}
           <Box sx={{ mt: 2 }}>{isNew ? <NewSiteSummary run={run} height={h} /> : <BeforeView run={run} beforeHtml={beforeHtml} height={h} />}</Box>
         </Box>
         <Box sx={{ p: 2.5, borderRadius: 4, bgcolor: '#fff', border: `1px solid ${c.primary}` }}>
@@ -842,6 +848,48 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
           : <AfterDesign key={full} v={fullV} shot={fullShot} title={`案${full + 1}`} view={fullView} device={after.device} agentId={avatarId} />)}
       </FullView>
     </SlideFrame>
+  );
+}
+
+/** 「AI デザイナー」の顔（外部画像・依存なしのインライン SVG。ベレー帽と丸い顔。色はトークン） */
+function DesignerAvatar() {
+  return (
+    <Box component="svg" viewBox="0 0 56 56" aria-hidden sx={{ width: 56, height: 56, flexShrink: 0, display: 'block' }}>
+      <circle cx="28" cy="28" r="28" fill={c.primarySoft} />
+      <circle cx="28" cy="31" r="14" fill="#FBE3D1" />
+      <path d="M13 24c1-8 8-13 16-13 7 0 13 4 14 10-6-2-12-1-17 1-5 2-9 3-13 2z" fill={c.primary} />
+      <circle cx="40" cy="14" r="2.5" fill={c.primary} />
+      <circle cx="23" cy="31" r="1.8" fill={c.ink} />
+      <circle cx="33" cy="31" r="1.8" fill={c.ink} />
+      <path d="M23.5 36.5c2.6 2.4 6.4 2.4 9 0" stroke={c.ink} strokeWidth="1.6" strokeLinecap="round" fill="none" />
+      <path d="M17 50c2-5 6-7 11-7s9 2 11 7" fill={c.primary} />
+    </Box>
+  );
+}
+
+/**
+ * ④ の左の枠: 「AI デザイナー」が選んでいる案を「なぜこのデザインにしたか」を吹き出しで話す（2026-12-15 打合せ: お客様が案を決める決め手）。
+ * 文は brief.rationales[index]（AI を呼ばない。前の run は directions で代用）。案1/2/3 で切り替わる（key で読み上げ直す）
+ */
+function DesignerNote({ index, text }: { index: PresentVariantIndex; text: string }) {
+  return (
+    <Stack direction="row" spacing={1.5} alignItems="flex-start" data-testid="ba-why" sx={{ mt: 2 }}>
+      <Stack alignItems="center" spacing={0.5} sx={{ flexShrink: 0, width: 64 }}>
+        <DesignerAvatar />
+        <Typography sx={{ fontSize: 11, fontWeight: 700, color: c.muted, whiteSpace: 'nowrap' }}>AI デザイナー</Typography>
+      </Stack>
+      <Box
+        role="note" aria-live="polite" aria-label={`案${index + 1}：${RATIONALE_TITLE}`}
+        sx={{
+          position: 'relative', flex: 1, minWidth: 0, p: 1.75, borderRadius: 3, bgcolor: '#fff', border: `1px solid ${c.border}`,
+          // 吹き出しのしっぽ（顔の側）
+          '&::before': { content: '""', position: 'absolute', left: -7, top: 20, width: 12, height: 12, bgcolor: '#fff', borderLeft: `1px solid ${c.border}`, borderBottom: `1px solid ${c.border}`, transform: 'rotate(45deg)' },
+        }}
+      >
+        <Typography sx={{ fontSize: 12, fontWeight: 700, color: c.primary, letterSpacing: '0.04em' }}>案{index + 1}：{RATIONALE_TITLE}</Typography>
+        <Typography sx={{ mt: 0.5, fontSize: { xs: 14, md: 15 }, lineHeight: 1.7, color: c.ink, overflowWrap: 'anywhere' }}>{text}</Typography>
+      </Box>
+    </Stack>
   );
 }
 

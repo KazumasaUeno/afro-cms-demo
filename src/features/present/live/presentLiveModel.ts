@@ -581,9 +581,36 @@ export function cleanDirections(list: readonly string[] | null | undefined): str
   return (list ?? []).map(cleanDirection);
 }
 
-/** 各案の説明は brief.directions[index]（画面の After の見出しと同じ。PDF の各案の 1 ページ目に入れる。brief が無い run は null） */
+/** ④ の「AI デザイナー」の吹き出しの見出し（PDF の説明の 2 段目の頭にも使う） */
+export const RATIONALE_TITLE = 'なぜこのデザインにしたか';
+
+/**
+ * 選んでいる案の「なぜこのデザインにしたか」（2026-12-15 BRF-001@1.3.0 の brief.rationales[index]。AI を呼ばない）。
+ * rationales が無い前の run は directions[index] で代用（fromDirection: true）。どちらも無い・空なら null
+ */
+export function rationaleOf(
+  brief: { directions?: readonly unknown[] | null; rationales?: readonly unknown[] | null } | null | undefined,
+  index: PresentVariantIndex | null,
+): { text: string; fromDirection: boolean } | null {
+  if (index === null || !brief) return null;
+  const r = brief.rationales?.[index];
+  if (typeof r === 'string' && r.trim()) return { text: cleanDirection(r), fromDirection: false };
+  const d = brief.directions?.[index];
+  if (typeof d === 'string' && d.trim()) return { text: cleanDirection(d), fromDirection: true };
+  return null;
+}
+
+/** PDF の各案の説明: directions[index]。rationales があれば改行して「なぜこのデザインにしたか：…」を足す（無い run は今までと同じ文） */
+function pdfDescriptionOf(brief: { directions?: readonly string[]; rationales?: readonly string[] } | null | undefined, index: PresentVariantIndex): string | null {
+  const d = brief?.directions?.[index];
+  if (d == null) return null;
+  const why = rationaleOf(brief, index);
+  return why && !why.fromDirection ? `${cleanDirection(d)}\n${RATIONALE_TITLE}：${why.text}` : cleanDirection(d);
+}
+
+/** 各案の説明は brief.directions[index]（画面の After の見出しと同じ。PDF の各案の 1 ページ目に入れる。brief が無い run は null）。2026-12-15: rationales があれば 2 段目に足す */
 export function buildPdfInput(
-  run: Pick<PresentRunDoc, 'targetHost' | 'createdAt' | 'kind' | 'newSite'> & { brief?: { directions?: readonly string[] } | null; freeDesign?: unknown; photos?: unknown },
+  run: Pick<PresentRunDoc, 'targetHost' | 'createdAt' | 'kind' | 'newSite'> & { brief?: { directions?: readonly string[]; rationales?: readonly string[] } | null; freeDesign?: unknown; photos?: unknown },
   variants: PresentVariantDoc[],
   shots: Partial<Record<PresentVariantIndex, Uint8Array | null>>,
   /** 画面の After と同じ材料（LiveSteps の afterPartsOf） */
@@ -603,7 +630,7 @@ export function buildPdfInput(
   return {
     ...ns,
     targetHost: run.targetHost, createdAt: run.createdAt, device: after.device, beforeHtml: after.beforeHtml, beforeImages: after.beforeImages,
-    variants: variants.map((v) => ({ index: v.index, ok: v.status === 'ready', afterHtml: v.afterHtml ?? null, screenshot: shots[v.index] ?? null, description: run.brief?.directions?.[v.index] != null ? cleanDirection(run.brief.directions[v.index]) : null, ...mobileOf(v.index) })),
+    variants: variants.map((v) => ({ index: v.index, ok: v.status === 'ready', afterHtml: v.afterHtml ?? null, screenshot: shots[v.index] ?? null, description: pdfDescriptionOf(run.brief, v.index), ...mobileOf(v.index) })),
     ...(after.photos ? { photos: after.photos } : {}),
     ...(free ? { freeDesign: free } : {}),
     ...(uses ? { photoUses: uses } : {}),
