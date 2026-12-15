@@ -115,18 +115,18 @@ test('TEST-10 台帳: 1 run の予約は ¥1,000 まで（cap-run）。月の円
   await db.doc(`projects/p1/studioAiRuns/run2`).set({ by: 'adm', state: 'variants', spentJpy: 0, reservedJpy: 0 });
   assert.equal((await led.reserve({ runId: 'run2', callKey: 'd1', worstJpy: 1000, stitchUnits: 0, nowMs: clock })).ok, true, '月の円は判定しない');
 });
-test('M1 スタジオが Stitch を 300 に押し上げると present の予約が cap-stitch-month で拒否される（逆も）', async () => {
+test('M1 Stitch の単位は presentUsage で共有: present は 12-15 から上限なしで 300 を超えて予約できる・スタジオは合計 300 で cap-stitch-month', async () => {
   const led = createFirestoreLedger(db, { book: studioBook('p1'), logger: log.logger });
   const present = createFirestoreLedger(db, { logger: log.logger });
   await db.doc('projects/p1/studioAiRuns/m1').set({ by: 'adm', state: 'variants', spentJpy: 0, reservedJpy: 0 });
   await db.doc('presentRuns/pm1').set({ by: 'adm', state: 'generating', spentJpy: 0, reservedJpy: 0 });
   assert.equal((await led.reserve({ runId: 'm1', callKey: 's1', worstJpy: 50, stitchUnits: 298, nowMs: clock })).ok, true);
   assert.equal((await present.reserve({ runId: 'pm1', callKey: 'p1', worstJpy: 50, stitchUnits: 2, nowMs: clock })).ok, true);
-  assert.deepEqual(await present.reserve({ runId: 'pm1', callKey: 'p2', worstJpy: 50, stitchUnits: 1, nowMs: clock }), { ok: false, code: 'cap-stitch-month' });
+  assert.deepEqual(await present.reserve({ runId: 'pm1', callKey: 'p2', worstJpy: 50, stitchUnits: 1, nowMs: clock }), { ok: true, reused: false }, 'present は上限なし');
   assert.deepEqual(await led.reserve({ runId: 'm1', callKey: 's2', worstJpy: 50, stitchUnits: 1, nowMs: clock }), { ok: false, code: 'cap-stitch-month' });
-  assert.equal((await get(`presentUsage/${MONTH()}`)).stitchUnits, 300);
+  assert.equal((await get(`presentUsage/${MONTH()}`)).stitchUnits, 301);
   assert.equal((await get(`studioUsage/${MONTH()}`)).reservedJpy, 50, '円は studioUsage だけ');
-  assert.equal((await get(`presentUsage/${MONTH()}`)).reservedJpy, 50, 'present の円は present の分だけ');
+  assert.equal((await get(`presentUsage/${MONTH()}`)).reservedJpy, 100, 'present の円は present の分だけ');
 });
 // ---------- TEST-03 ----------
 test('TEST-03 印の保存: 協力会社・担当外・お客様は拒否、社内の担当開発者・admin は可。archived 拒否・conflict・記録は社内の文書だけ', async () => {

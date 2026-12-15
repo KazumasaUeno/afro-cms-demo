@@ -1471,5 +1471,5 @@
 
 - ライブ提案の上限 3 つをなくした: 1 回 ¥2,000・月 ¥10,000・Stitch の月 300 単位（`PRESENT_CAPS` を Infinity。比較で拒否しない）。「上限に達しました」で止まらない
 - 使った額・単位は今までどおり presentUsage / presentRuns に記録する（集計・ログは変えない）。1 時間 20 回の連打防止（startsPerHour）は残す
-- スタジオの AI 3 案の Stitch の天井（STUDIO_CAPS 300。presentUsage の単位を共有）は変えていない
+- スタジオの AI 3 案の Stitch の天井（STUDIO_CAPS 300）は変えていない（12-15 ユーザー決定「ライブ提案のみ」）。単位は presentUsage で共有するため、ライブ提案を多く使った月はスタジオが合計 300 で cap-stitch-month になりうる
 - 出す順: functions だけ（画面は上限を表示していない）。戻し方: 032ccc4 から functions を deploy

@@ -16,6 +16,7 @@ const cost = freq('./lib/present/cost.js');
 const { PRESENT_CAPS, presentCallKey, presentVariantTaskKey, presentAnalyzeTaskKey, presentMonthKey } = freq('./lib/ai/shared/presentContract.js');
 const {
   createFirestoreLedger,
+  PRESENT_BOOK,
   chargeOpenInTx,
   parsePresentCostParams,
   presentWorstTokens,
@@ -184,9 +185,12 @@ test('reserve: 形の不正（小数の円・負・/ を含む鍵）は throw（
 });
 
 // ---------- 同時 ----------
-test('同時: 同じ run へ ¥300 を 8 本同時に予約 → ちょうど 6 本だけ通り、reserved は 1,800（上限 ¥2,000 を超えない）', async () => {
+// 12-15 からライブ提案は上限なし。上限の判定（cost.ts の reserve）はスタジオの帳簿が使い続けるため、有限の上限を持つ帳簿で同時の正しさを確かめる
+const FINITE_BOOK = { ...PRESENT_BOOK, caps: { runJpy: 2_000, monthJpy: 10_000, stitchMonthUnits: 300 } };
+
+test('同時（有限の上限の帳簿）: 同じ run へ ¥300 を 8 本同時に予約 → ちょうど 6 本だけ通り、reserved は 1,800（上限 ¥2,000 を超えない）', async () => {
   const { ms, key: mk } = await freshMonth();
-  const ledger = createFirestoreLedger(db, { logger: capture().logger });
+  const ledger = createFirestoreLedger(db, { logger: capture().logger, book: FINITE_BOOK });
   const runId = await seedRun();
   const rs = await Promise.all(Array.from({ length: 8 }, (_, i) => ledger.reserve({ runId, callKey: key(runId, `stitch-${i}`), worstJpy: 300, stitchUnits: 1, nowMs: ms })));
   assert.equal(rs.filter((r) => r.ok).length, 6);
@@ -195,10 +199,10 @@ test('同時: 同じ run へ ¥300 を 8 本同時に予約 → ちょうど 6 �
   assert.deepEqual(await usage(mk), { reservedJpy: 1800, stitchUnits: 6 });
 });
 
-test('同時: 月の残り ¥300 に 5 つの run から ¥100 を同時に → 3 本だけ通る', async () => {
+test('同時（有限の上限の帳簿）: 月の残り ¥300 に 5 つの run から ¥100 を同時に → 3 本だけ通る', async () => {
   const { ms, key: mk } = await freshMonth();
   await db.doc(`presentUsage/${mk}`).set({ spentJpy: 9_700, reservedJpy: 0, stitchUnits: 0 });
-  const ledger = createFirestoreLedger(db, { logger: capture().logger });
+  const ledger = createFirestoreLedger(db, { logger: capture().logger, book: FINITE_BOOK });
   const runs = await Promise.all(Array.from({ length: 5 }, () => seedRun()));
   const rs = await Promise.all(runs.map((runId) => ledger.reserve({ runId, callKey: key(runId), worstJpy: 100, stitchUnits: 0, nowMs: ms })));
   assert.equal(rs.filter((r) => r.ok).length, 3);

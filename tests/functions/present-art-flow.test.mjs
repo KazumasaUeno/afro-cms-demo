@@ -238,16 +238,14 @@ test('T-T-3: art-too-large（送信前）は予約を戻す・run の上限な�
   assert.equal(r.state, 'ready');
   assert.equal(artLogs(w)[0][2].code, 'art-too-large');
 
-  // brief 1,100、art 1,100 で 2,200 > 2,000 → cap-run（呼ばない）（2026-12-08: analyze 廃止で brief + art の 2 回で上限を超える値に。0.66.0: 上限 2,000）
-  const capped = artClaude();
-  const w2 = await world({ claude: capped.adapter, pricing: { claudeJpy: 1100 } });
+  // 12-15 上限なし: brief 1,100、art 1,100 で 2,200（旧い上限 ¥2,000 超）でも art を呼ぶ
+  const uncapped = artClaude();
+  const w2 = await world({ claude: uncapped.adapter, pricing: { claudeJpy: 1100 } });
   const runId2 = await w2.full();
-  assert.equal(capped.calls.length, 0, '上限なら呼ばない');
+  assert.equal(uncapped.calls.length, 1, '上限なしなので呼ぶ');
   const r2 = await run(runId2);
-  assert.equal(r2.artDirection, null);
   assert.equal(r2.stage, 'variants', 'run は失敗にしない');
-  assert.equal(artLogs(w2)[0][2].code, 'cap-run');
-  assert.equal((await artResv(runId2)).exists, false);
+  assert.ok(!artLogs(w2).some((l) => l[2]?.code === 'cap-run'), 'cap-run は出ない');
 });
 
 test('T-T-5: retry(variants) は保存済みを使い呼び直さない／壊れた artDirection は null 扱い', async () => {
