@@ -6,6 +6,13 @@
  */
 import {
   PRESENT_AFTER_CSP,
+  PRESENT_FREE_DESIGN_LIMITS,
+  isSetPresentPhotoInput,
+  presentFreeDesignOf,
+  sniffImageMime,
+  validatePresentFreeDesign,
+  validatePresentPhotoUsage,
+  type PresentPhotoMeta,
   PRESENT_VARIANT_INDEXES,
   isPresentId,
   presentMonthKey,
@@ -93,6 +100,8 @@ export function createMockPresentPort(opt: MockOptions = {}): PresentLivePort {
   const runs = new Map<string, PresentRunView>();
   const variants = new Map<string, PresentVariantDoc[]>();
   const byRequest = new Map<string, string>();
+  /** 0.66.0: 写真の画像（runId → slot → data URL。presentParts/photo-{slot} の代わり） */
+  const photoBytes = new Map<string, Map<number, string>>();
   const runSubs = new Map<string, Set<(r: PresentRunView | null) => void>>();
   const varSubs = new Map<string, Set<(v: PresentVariantDoc[]) => void>>();
   const usageSubs = new Set<(u: PresentUsageDoc | null) => void>();
@@ -221,7 +230,14 @@ export function createMockPresentPort(opt: MockOptions = {}): PresentLivePort {
       emitUsage();
       return { runId: id, state: 'hearing', created: true };
     },
-    async submitHearing({ runId, answers, design }) {
+    async submitHearing({ runId, answers, design, freeDesign }) {
+      // 0.66.0: サーバ（request.ts presentFreeDesignFor）と同じ: 検査 → redact → trim。空は書かない
+      let free: string | null = null;
+      if (freeDesign !== undefined) {
+        const f = validatePresentFreeDesign(freeDesign);
+        if (!f.ok) fail('bad-request');
+        free = f.value ? redactText(f.value).trim() || null : null;
+      }
       // 1208 U4: サーバ（request.ts presentDesignPickOf）と同じ: 形が違えば bad-request・補足は redact
       let pick: PresentDesignPickDoc | null = null;
       if (design !== undefined) {
@@ -235,11 +251,11 @@ export function createMockPresentPort(opt: MockOptions = {}): PresentLivePort {
       // サーバと同じ: 案を作った後は同じ回答・同じ design なら何もしない（同じ gen）・違えば answers-locked（2026-12-08）
       if (r.state !== 'hearing' && r.state !== 'fetched') {
         const same = (x: unknown) => JSON.stringify(isPresentDesignPickDoc(x) ? x : null);
-        if (JSON.stringify(r.answers) === JSON.stringify(v.answers) && same(r.designPick) === same(pick)) return { runId, gen: r.gen };
+        if (JSON.stringify(r.answers) === JSON.stringify(v.answers) && same(r.designPick) === same(pick) && presentFreeDesignOf(r.freeDesign) === free) return { runId, gen: r.gen };
         fail('answers-locked');
       }
       const gen = r.gen + 1;
-      patch(runId, { state: 'generating', stage: 'brief', gen, answers: v.answers, ...(pick ? { designPick: pick } : {}) });
+      patch(runId, { state: 'generating', stage: 'brief', gen, answers: v.answers, ...(pick ? { designPick: pick } : {}), ...(free ? { freeDesign: free } : {}) });
       schedule(() => {
         spend(runId, 12);
         patch(runId, {
@@ -274,6 +290,7 @@ export function createMockPresentPort(opt: MockOptions = {}): PresentLivePort {
       own(runId);
       runs.delete(runId);
       variants.delete(runId);
+      photoBytes.delete(runId);
       emitRun(runId);
       return { deleted: true };
     },
@@ -284,6 +301,41 @@ export function createMockPresentPort(opt: MockOptions = {}): PresentLivePort {
       const avatar = chk.ok && chk.publicId ? { publicId: chk.publicId, by: 'mock', at: Date.now() } : null;
       patch(runId, { avatar });
       return { avatar };
+    },
+    async setPhoto(input) {
+      // サーバ（photo.ts handleSetPresentPhoto）と同じ順の検査。寸法は測らない（見本は 1200×800 と仮に置く）
+      if (!isSetPresentPhotoInput(input)) fail('bad-request');
+      const r = own(input.runId);
+      if (r.state !== 'fetched' && r.state !== 'hearing') fail('answers-locked');
+      const store = photoBytes.get(input.runId) ?? new Map<number, string>();
+      let meta: PresentPhotoMeta | null = null;
+      if (input.data !== null) {
+        const u = validatePresentPhotoUsage(input.usage);
+        if (!u.ok || !input.kind) fail('bad-request');
+        let bytes: Uint8Array;
+        try {
+          bytes = Uint8Array.from(atob(input.data), (ch) => ch.charCodeAt(0));
+        } catch {
+          fail('bad-request');
+        }
+        const mime = sniffImageMime(bytes);
+        if (!mime || bytes.length > PRESENT_FREE_DESIGN_LIMITS.photoBytes) fail('bad-request');
+        meta = { slot: input.slot, kind: input.kind, usage: u.value ? redactText(u.value).trim() : '', mime, w: 1200, h: 800, bytes: bytes.length };
+        store.set(input.slot, `data:${mime};base64,${input.data}`);
+      } else store.delete(input.slot);
+      photoBytes.set(input.runId, store);
+      const next = [...(r.photos ?? []).filter((p) => p.slot !== input.slot), ...(meta ? [meta] : [])].sort((a, b) => a.slot - b.slot);
+      patch(input.runId, { photos: next.length ? next : undefined });
+      return { photos: next };
+    },
+    async loadPhotos(runId, photos) {
+      const store = photoBytes.get(runId);
+      const out = new Map<number, string>();
+      for (const p of photos) {
+        const src = store?.get(p.slot);
+        if (src) out.set(p.slot, src);
+      }
+      return out;
     },
     watchRun(runId, next) {
       const set = runSubs.get(runId) ?? new Set();

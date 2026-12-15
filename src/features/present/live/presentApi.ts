@@ -1,6 +1,6 @@
 /**
  * ライブ提案の通信口の本番実装（callable + Firestore の購読）。U5（functions/src/present/）と配線を合わせるのはこのファイルだけ。
- * - callable の名前: startPresentRun / submitPresentHearing / retryPresentStage / deletePresentRun（PRESENT_LIVE_PLAN §8 U5）
+ * - callable の名前: startPresentRun / submitPresentHearing / retryPresentStage / deletePresentRun（PRESENT_LIVE_PLAN §8 U5）・setPresentPhoto（0.66.0）
  * - 読み取り（Rules: owner の管理者だけ。§7）: presentRuns/{id}・presentVariants・presentParts（Before の塊）・presentBlobs（画像の塊）・presentUsage/{yyyymm}
  * - 「最近のライブ提案」: by==uid orderBy createdAt desc limit 5（複合 index は U5 の firestore.indexes.json）
  * 塊の中身のフィールド名（U5 と突き合わせ済み: functions/src/present/request.ts の parts への tx.set { html }・task.ts の presentBlobPath への tx.set { data }）: presentParts/{before|before-n}.html（文字列）、presentBlobs/{i}-{n}.data（Bytes）
@@ -14,10 +14,13 @@ import {
   PRESENT_BEFORE_PART_ID,
   PRESENT_COLLECTIONS,
   PRESENT_RECENT_LIMIT,
+  isPresentPhotoMetas,
   presentBlobPath,
+  presentPhotoPartId,
   presentRunKind,
   presentRunPath,
   presentUsagePath,
+  sniffImageMime,
   type PresentUsageDoc,
   type PresentVariantDoc,
 } from '@/shared/ai/presentContract';
@@ -59,6 +62,8 @@ function toRun(id: string, d: Record<string, unknown>): PresentRunView {
     beforeImages: beforeImagesOf(d.beforeImages),
     // 0.63.0: kind（無い・知らない値は renewal）と新設の入力（形を確かめる。違えば null）
     kind: presentRunKind(d), newSite: newSiteOf(d.newSite),
+    // 0.66.0: 写真の目録（形が違えば無いことにする）
+    photos: isPresentPhotoMetas(d.photos) ? d.photos : undefined,
   };
 }
 
@@ -69,12 +74,20 @@ function toVariant(d: Record<string, unknown>): PresentVariantDoc {
 /** 'before' → 0、'before-2' → 2（塊の順） */
 const partOrder = (id: string): number => (id === PRESENT_BEFORE_PART_ID ? 0 : Number(id.slice(PRESENT_BEFORE_PART_ID.length + 1)) || 0);
 
+/** バイト → base64（大きい配列で String.fromCharCode の引数が溢れないよう 32KB ずつ） */
+function base64Of(bytes: Uint8Array): string {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
 export const livePresentPort: PresentLivePort = {
   start: (input) => call('startPresentRun', input),
   submitHearing: (input) => call('submitPresentHearing', input),
   retry: (input) => call('retryPresentStage', input),
   remove: (input) => call('deletePresentRun', input),
   setPresentAvatar: (input) => call('setPresentAvatar', input),
+  setPhoto: (input) => call('setPresentPhoto', input),
 
   watchRun(runId, next, fail) {
     return onSnapshot(doc(db, presentRunPath(runId)), (s) => next(s.exists() ? toRun(s.id, s.data()) : null), fail);
@@ -97,6 +110,19 @@ export const livePresentPort: PresentLivePort = {
       .map((d) => d.get(PART_FIELD));
     if (parts.length === 0 || parts.some((p) => typeof p !== 'string')) return null;
     return parts.join('');
+  },
+  async loadPhotos(runId, photos) {
+    // presentParts/photo-{slot}（owner だけ get。Rules は parts と同じ）。{ mime, data: Bytes }。mime は信用せず先頭のバイトで決める
+    const out = new Map<number, string>();
+    await Promise.all(photos.map(async (p) => {
+      const d = await getDoc(doc(db, presentRunPath(runId), PRESENT_COLLECTIONS.parts, presentPhotoPartId(p.slot)));
+      const b = d.exists() ? d.get(BLOB_FIELD) : null;
+      if (!b || typeof b.toUint8Array !== 'function') return;
+      const bytes: Uint8Array = b.toUint8Array();
+      const mime = sniffImageMime(bytes);
+      if (mime) out.set(p.slot, `data:${mime};base64,${base64Of(bytes)}`);
+    }));
+    return out;
   },
   async loadScreenshot(runId, index, chunks) {
     if (!Number.isInteger(chunks) || chunks < 1 || chunks > 8) return null;

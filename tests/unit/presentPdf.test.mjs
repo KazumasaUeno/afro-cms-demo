@@ -188,7 +188,8 @@ test('buildPdfInput: 画面の After と同じ材料（afterPartsOf）・ready �
   assert.equal(input2.beforeHtml, BEFORE);
   assert.equal(input2.beforeImages, IMAGES);
   const page = read('src/features/present/live/LivePresentPage.tsx');
-  assert.match(page, /buildPdfInput\(run, cur\.variants, cur\.shots, afterPartsOf\(run, beforeHtml\)\)/, '画面の After と同じ afterPartsOf');
+  assert.match(page, /buildPdfInput\(runView \?\? run, cur\.variants, cur\.shots, afterPartsOf\(runView \?\? run, beforeHtml\)\)/, '画面の After と同じ afterPartsOf（0.66.0: 写真の画像を足した runView）');
+  assert.match(page, /<BeforeAfterStep\s+run=\{runView \?\? run\}/, '画面の After も同じ runView');
 });
 
 test('AC4 描画: script を動かさない（sandbox は allow-same-origin だけ）・CSP の meta を残す・data: 以外の画像は消す・外部へ読みに行かない', () => {

@@ -1,7 +1,7 @@
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas-pro';
 import {
-  isTruncated, listenersRunIn, neutralizeCss, pageOverlap, pageSliceHeight, presentPdfDescBlock, presentPdfFileName, presentPdfLayout, presentPdfLogoBox, presentPdfPageLabel, presentPdfSources, splitPages,
+  isTruncated, listenersRunIn, neutralizeCss, pageOverlap, pageSliceHeight, presentPdfDescBlock, presentPdfFileName, presentPdfLayout, presentPdfLogoBox, presentPdfPageLabel, presentPdfSources, splitPages, PRESENT_PDF_FREE_DESIGN_LABEL, presentPdfFreeDesignText, presentPdfTextPages,
   PRESENT_PDF_MAX_PAGES_PER_VARIANT, type PresentPdfDescBlock, type PresentPdfInput, type PresentPdfLayout, type PresentPdfSource,
 } from './presentPdfDoc';
 
@@ -346,6 +346,19 @@ export async function renderPresentPdf(input: PresentPdfInput): Promise<void> {
       }
     }
     if (count === 0) throw new Error('present pdf: no pages');
+    // 0.66.0: 自由設計（文字だけ。3 案の後ろ。無ければ足さない）
+    const freeText = presentPdfFreeDesignText(input);
+    if (freeText) {
+      await loadTextFont(freeText);
+      const blocks = presentPdfTextPages(freeText, layout, measureMm());
+      for (const [n, b] of blocks.entries()) {
+        check();
+        pdf.addPage('a4', layout.orientation);
+        const label = blocks.length > 1 ? `${PRESENT_PDF_FREE_DESIGN_LABEL}（${n + 1}/${blocks.length}）` : PRESENT_PDF_FREE_DESIGN_LABEL;
+        pdf.addImage(labelImage(label, layout.contentW, layout.labelH), 'PNG', layout.contentX, layout.labelY, layout.contentW, layout.labelH);
+        pdf.addImage(descImage(b, layout.contentW), 'PNG', layout.contentX, b.y, layout.contentW, b.h);
+      }
+    }
     check();
     pdf.save(presentPdfFileName(input));
   };

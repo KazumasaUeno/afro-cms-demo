@@ -39,7 +39,7 @@ NFKC・見えない文字の拒否・redactText を保存前と送信前（clean
 
 ## 5. 画面
 
-HearingStep の grid を lg で 3 列（要件｜デザイン｜自由設計）、それ未満は縦積み。自由設計 = 複数行 TextField（maxLength 2,000・残り字数）＋写真 5 枠（input file accept=image/*、ChipSelect で 写真/ロゴ、usage の TextField ≤100、削除）。注意書きは PRESENT_NEW_SITE_INFO_NOTICE と同じ趣旨。mockPresentPort はメモリに保持。PDF のヒアリングの要約に自由記述と写真の使い方の一覧（画像なし）
+HearingStep の grid を lg で 3 列（要件｜デザイン｜自由設計）、それ未満は縦積み。自由設計 = 複数行 TextField（maxLength 10,000・字数）＋写真 5 枠（input file accept=image/*、ChipSelect で 写真/ロゴ、usage の TextField ≤100、削除）。注意書きは PRESENT_NEW_SITE_INFO_NOTICE と同じ趣旨。mockPresentPort はメモリに保持。PDF のヒアリングの要約に自由記述と写真の使い方の一覧（画像なし）
 
 ## 6. 戻し
 
@@ -59,3 +59,15 @@ unit: validatePresentFreeDesign / 写真のメタの検査 / presentPhotoImages 
 - [DECISION 実装者] 写真の削除・送信後: fetched / hearing 以外は answers-locked。data の検査に通らない画像は bad-request
 - 予約の最悪値（自由設計の無い run も同じ予約。精算は実際のトークン）: brief ¥12 → ¥16、art ¥11 → ¥14（art は PRESENT_ART_DIRECTION=false で通常は呼ばない）
 - 未: 画面（§5・mockPresentPort・presentApi の port・afterSrcDoc・PDF）、エミュレータのテスト（setPresentPhoto の owner・state・delete が parts/photo-* を消す。この worktree では root の node_modules が空で firebase-tools が無く未実施）、root の typecheck・test:unit（同じ理由で未実施）、security-engineer のレビュー
+
+## 9. 実装の状態（2026-12-15 画面側）
+
+- 列: HearingStep の grid を lg で 3 列（要件｜デザイン｜自由設計）、md は 2 列＋自由設計を下に全幅、xs は縦積み。部品は FreeDesignPanel.tsx（useFreeDesign ＋ FreeDesignPanel。描画の外で定義＝フォーカスが外れない）
+- 自由記述: validatePresentFreeDesign で検査（送れない理由を欄の下に出し、ボタンを止める）。空は freeDesign を省く。run.freeDesign から復元
+- 写真: 選んだ時点で圧縮（photoCompress.ts。createImageBitmap(imageOrientation: from-image) → canvas → WebP、長辺 1600、品質 0.82 → 0.72 → 0.62 → 0.5、下限でも 900 KB を超えれば失敗の文言）→ setPresentPhoto。slot は空いている一番小さい番号
+- [DECISION 実装者] callable はメタだけの更新ができない（data が無い＝削除）。種類を変えたとき・使い方の欄を離れたときに手元の画像（base64）ごと送り直す。送っていない変更は submit の前に flush（失敗したら submit しない）。サーバーを変えない・送るバイトは最大 900 KB × 5
+- 読み込み: port.loadPhotos（presentParts/photo-{slot} の Bytes。mime は先頭のバイトで決める）。run ごとに保持し、LivePresentPage が run に photoSrcs を足して afterPartsOf へ（BeforeAfterStep の本体は変えない）
+- After: afterSrcDoc(afterHtml, beforeHtml, beforeImages, photos)。Before が無い・壊れていても写真が 1 枚でも入れば組み立てる（写真も Before も無ければ今まで通り null）
+- PDF: 自由設計（自由記述・写真の種類と使い方）があれば 3 案の後ろに文字だけのページ「ヒアリング：自由設計」（12 ページまで）。無い run は今まで通り
+- mockPresentPort: setPhoto / loadPhotos をメモリで（寸法は測らず 1200×800）。submit の freeDesign を検査・redact・二重送信の比較に含む
+- 未: エミュレータのテスト（test:functions）・実機での圧縮の確認（HEIC 等ブラウザーが読めない形式は「読み込めませんでした」）・security-engineer のレビュー

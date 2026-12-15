@@ -8,6 +8,7 @@
 import type {
   DeletePresentRunInput,
   DeletePresentRunOutput,
+  PresentPhotoMeta,
   PresentRunDoc,
   PresentUsageDoc,
   PresentVariantDoc,
@@ -16,6 +17,8 @@ import type {
   RetryPresentStageOutput,
   SetPresentAvatarInput,
   SetPresentAvatarOutput,
+  SetPresentPhotoInput,
+  SetPresentPhotoOutput,
   StartPresentRunInput,
   StartPresentRunOutput,
   SubmitPresentHearingInput,
@@ -25,6 +28,8 @@ import type {
 /** avatar（AI アバターの紐づけ）は PresentRunDoc.avatar が正（契約側。読む側は avatarIdOf を通す） */
 export interface PresentRunView extends PresentRunDoc {
   id: string;
+  /** 0.66.0: 画面が読み込んだ写真の画像（slot → data URL。Firestore には無い。LivePresentPage が足す＝afterPartsOf が読む） */
+  photoSrcs?: ReadonlyMap<number, string>;
 }
 
 export type Unsub = () => void;
@@ -36,6 +41,10 @@ export interface PresentLivePort {
   remove(input: DeletePresentRunInput): Promise<DeletePresentRunOutput>;
   /** run に AI アバターを紐づける・解除する（作った管理者だけ。形式はサーバでも検査する） */
   setPresentAvatar(input: SetPresentAvatarInput): Promise<SetPresentAvatarOutput>;
+  /** 0.66.0 自由設計の写真を置く・消す（data null = 削除。メタだけの更新はできない＝種類・使い方を変えたら画像ごと送り直す） */
+  setPhoto(input: SetPresentPhotoInput): Promise<SetPresentPhotoOutput>;
+  /** 0.66.0 run.photos の画像（slot → data URL。読めない・先頭のバイトが png/jpeg/webp でない slot は入れない） */
+  loadPhotos(runId: string, photos: readonly PresentPhotoMeta[]): Promise<Map<number, string>>;
   /** run の購読（無い・読めない＝null） */
   watchRun(runId: string, next: (run: PresentRunView | null) => void, fail: (e: unknown) => void): Unsub;
   /** 3 案の購読（まだ作られていない案は配列に入らない） */
