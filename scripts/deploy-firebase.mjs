@@ -615,6 +615,16 @@ export function checkDiagnosisGuard(project, { functionsDir = join(root, 'functi
 export const PRESENT_TTL_GROUPS = ['presentRuns', 'presentParts', 'presentVariants', 'presentBlobs', 'presentReservations'];
 export const PRESENT_TTL_FIELD = 'expireAt';
 export const PRESENT_STITCH_SECRET = 'STITCH_API_KEY';
+/** 0.67.0: PRESENT_DESIGN_PROVIDER=gemini のときに要る Secret（worker には on のとき常に結ぶ＝flags.ts presentWorkerSecretNames） */
+export const PRESENT_GEMINI_SECRET = 'GEMINI_API_KEY';
+
+/** PRESENT_DESIGN_PROVIDER の値。未設定・空は stitch。stitch / gemini 以外（綴り違い）は throw（実行時は stitch に倒れるが、意図せず戻ったまま出さない） */
+export function parsePresentProviderStrict(raw) {
+  const v = String(raw ?? '').trim().toLowerCase();
+  if (v === '' || v === 'stitch') return 'stitch';
+  if (v === 'gemini') return 'gemini';
+  throw new Error(`PRESENT_DESIGN_PROVIDER=${raw} は不正です（stitch / gemini）`);
+}
 
 /** gcloud を 1 回だけ呼ぶ（読み取りのみ。--project を必ず渡す。既定のプロジェクトに頼らない）。Windows の gcloud は .cmd なので shell 経由（引数は固定の文字列と検査済みの ID だけ） */
 export function runGcloud(args) {
@@ -698,13 +708,21 @@ export function checkPresentGuard(project, { functionsDir = join(root, 'function
   if (!existsSync(legalFile) || !hasAiScopeLine(readFileSync(legalFile, 'utf8'), 'present')) {
     throw new Error('PRESENT_AI_MODE=on ですが docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md に行「AI-SCOPE: present」（ライブ営業プレゼンの法務の結論。NC-3）がありません。mock までにするか、ユーザーの判断の記録後に出す');
   }
+  const provider = parsePresentProviderStrict(env('PRESENT_DESIGN_PROVIDER'));
   const flagsSrc = join(functionsDir, 'src', 'present', 'flags.ts');
   if (!existsSync(flagsSrc) || !stripJsComments(readFileSync(flagsSrc, 'utf8')).includes(`'${PRESENT_STITCH_SECRET}'`)) {
     throw new Error(`PRESENT_AI_MODE=on ですが functions/src/present/flags.ts が worker に ${PRESENT_STITCH_SECRET} を結んでいません`);
   }
+  if (provider === 'gemini' && !stripJsComments(readFileSync(flagsSrc, 'utf8')).includes(`'${PRESENT_GEMINI_SECRET}'`)) {
+    throw new Error(`PRESENT_DESIGN_PROVIDER=gemini ですが functions/src/present/flags.ts が worker に ${PRESENT_GEMINI_SECRET} を結んでいません`);
+  }
   if (!/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(project)) throw new Error(`--project ${project} は gcloud に渡せる ID の形ではありません`);
   const versions = gcloudJson(exec, ['secrets', 'versions', 'list', PRESENT_STITCH_SECRET, '--project', project, '--filter=state=ENABLED', '--format=json'], `Secret ${PRESENT_STITCH_SECRET}`);
   if (versions.length === 0) throw new Error(`PRESENT_AI_MODE=on ですが Secret ${PRESENT_STITCH_SECRET} に有効な版がありません（NC-1。ユーザーが Secret Manager に作る）`);
+  if (provider === 'gemini') {
+    const gv = gcloudJson(exec, ['secrets', 'versions', 'list', PRESENT_GEMINI_SECRET, '--project', project, '--filter=state=ENABLED', '--format=json'], `Secret ${PRESENT_GEMINI_SECRET}`, 'PRESENT_DESIGN_PROVIDER=gemini');
+    if (gv.length === 0) throw new Error(`PRESENT_DESIGN_PROVIDER=gemini ですが Secret ${PRESENT_GEMINI_SECRET} に有効な版がありません（Secret Manager に作る。stitch へ戻すなら PRESENT_DESIGN_PROVIDER=stitch）`);
+  }
   const fields = gcloudJson(exec, ['firestore', 'fields', 'ttls', 'list', '--project', project, '--format=json'], 'TTL policy');
   const missing = missingActiveTtlGroups(fields);
   if (missing.length) throw new Error(`PRESENT_AI_MODE=on ですが TTL policy（${PRESENT_TTL_FIELD}）が ACTIVE ではない collection group があります: ${missing.join(', ')}（5 件すべて ACTIVE になってから on にする）`);

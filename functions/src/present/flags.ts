@@ -29,6 +29,23 @@ export function parsePresentMode(raw: unknown): PresentMode {
   return v === 'mock' || v === 'on' ? v : 'off';
 }
 
+/**
+ * デザイン生成の出口（0.67.0）。stitch（既定）| gemini。未設定・空・知らない値は stitch（fail-safe: 今までと同じ出口）。
+ * 戻すとき: functions/.env.<projectId> を PRESENT_DESIGN_PROVIDER=stitch にして functions を再 deploy
+ */
+export type PresentDesignProvider = 'stitch' | 'gemini';
+export const PRESENT_DESIGN_PROVIDER_PARAM = 'PRESENT_DESIGN_PROVIDER';
+const providerParam = defineString(PRESENT_DESIGN_PROVIDER_PARAM, { default: 'stitch' });
+
+export function parsePresentDesignProvider(raw: unknown): PresentDesignProvider {
+  return typeof raw === 'string' && raw.trim().toLowerCase() === 'gemini' ? 'gemini' : 'stitch';
+}
+
+/** 実行時の出口（関数の中でだけ呼ぶ） */
+export function readPresentDesignProvider(): PresentDesignProvider {
+  return parsePresentDesignProvider(providerParam.value());
+}
+
 /** TTL（時間）。10 進の整数だけ・1〜72。それ以外は null */
 export function parsePresentTtlHours(raw: unknown): number | null {
   if (typeof raw !== 'string' && typeof raw !== 'number') return null;
@@ -65,7 +82,7 @@ export function readPresentConfig(): PresentConfig {
   return parsePresentConfig(readPresentMode(), ttlParam.value(), readPresentCostParams);
 }
 
-/** worker に結ぶ Secret の名前（読み込み時の env の mode から。on だけ両方。mock / off / 未設定は結ばない） */
+/** worker に結ぶ Secret の名前（読み込み時の env の mode から。on だけ 3 つ全部＝出口の切替は再 deploy なしでも鍵が要る。mock / off / 未設定は結ばない） */
 export function presentWorkerSecretNames(env: NodeJS.ProcessEnv): string[] {
-  return parsePresentMode(env[PRESENT_MODE_PARAM]) === 'on' ? ['ANTHROPIC_API_KEY', 'STITCH_API_KEY'] : [];
+  return parsePresentMode(env[PRESENT_MODE_PARAM]) === 'on' ? ['ANTHROPIC_API_KEY', 'STITCH_API_KEY', 'GEMINI_API_KEY'] : [];
 }

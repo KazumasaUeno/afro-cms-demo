@@ -111,7 +111,7 @@ const bareProjectId = (v: unknown): string | null => {
 };
 
 /** 応答の本文を上限つきで読む（超えたら null） */
-async function readCapped(res: Response, max: number): Promise<Uint8Array | null> {
+export async function readCapped(res: Response, max: number): Promise<Uint8Array | null> {
   const len = Number(res.headers.get('content-length') ?? '');
   if (Number.isFinite(len) && len > max) {
     await res.body?.cancel().catch(() => undefined);

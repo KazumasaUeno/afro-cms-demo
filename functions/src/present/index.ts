@@ -19,11 +19,13 @@ import { functionsLogger, type AiLogger } from '../ai/log';
 import { sha256Hex } from '../ai/shared/answersHash';
 import { presentTaskKey, type PresentTaskPayload } from '../ai/shared/presentContract';
 import { createClaudeAdapter, type ClaudeAdapterDeps } from './claude';
-import { createFirestoreLedger, type PresentCostParams } from './cost';
+import { createFirestoreLedger, geminiWorstJpyPerCall, type PresentCostParams } from './cost';
 import { handleSetPresentAvatar } from './avatar';
 import { handleDeletePresentRun } from './delete';
 import { handleSetPresentPhoto } from './photo';
-import { presentWorkerSecretNames, readPresentConfig } from './flags';
+import { presentWorkerSecretNames, readPresentConfig, readPresentDesignProvider, type PresentDesignProvider } from './flags';
+import { createGeminiGenerator, type GeminiGeneratorDeps } from './gemini';
+import { createChromiumRenderer, type PresentRenderer } from './render';
 import { createMockClaude, createMockSiteFetcher, createMockStitch } from './mock';
 import type { ClaudeAdapter, PresentTaskQueue, StitchGenerator } from './ports';
 import { handleRetryPresentStage, handleStartPresentRun, handleSubmitPresentHearing, type PresentCallableDeps } from './request';
@@ -37,10 +39,11 @@ export const PRESENT_TASK_FUNCTION = 'presentRunTask';
  * memory 1GiB（0.57.1。512MiB から）: 縦長の DESKTOP の画像 1 枚の最悪 約 700 MB = 取得（塊 + 連結）43×2 + 文字列化・JSON 43×2 + base64 復号（Buffer + Uint8Array の写し）32×2
  *   + sharp の展開（2560×24000 RGBA で最大約 245 MB）+ 基礎 約 200 MB。512MiB では足りない（GC の時期によっては写しが同時に残る）。
  * concurrency 1・1 タスク 1 案なので 1 インスタンスで縮小は同時に 1 枚
+ * memory 2GiB（0.67.0）: Gemini 版は同じインスタンスでヘッドレス Chromium（@sparticuz/chromium。展開 約 200 MB・描画中 数百 MB）を動かしてから sharp で縮小する
  * timeout 720 s（0.63.1。540 から）: Stitch 1 案の予算 480 s ＋ Claude チェック・書き込み（案の lease 600 s）の外側。
  *   task queue 関数の timeout の上限 1800 s、Cloud Tasks の dispatchDeadline の上限も 1800 s（dispatch は timeout ＋ 60 s）
  */
-export const PRESENT_WORKER = { timeoutSeconds: 1740, memory: '1GiB', maxInstances: 6, dispatchDeadlineSeconds: 1800 } as const;
+export const PRESENT_WORKER = { timeoutSeconds: 1740, memory: '2GiB', maxInstances: 6, dispatchDeadlineSeconds: 1800 } as const;
 
 const SECRETS = presentWorkerSecretNames(process.env).map((n) => defineSecret(n));
 const secretValue = (name: string): string => SECRETS.find((s) => s.name === name)?.value() ?? '';
@@ -49,12 +52,24 @@ const secretValue = (name: string): string => SECRETS.find((s) => s.name === nam
  * U3 の本物の出口（createClaudeAdapter・createStitchGenerator）を作る。鍵のどちらかが空なら null → worker は段を unavailable で失敗にする（fail-closed）。
  * 鍵が空になるのは PRESENT_AI_MODE=on でない読み込み（Secret を結んでいない）か、Secret の値が空のとき。費用の params は readPresentConfig が検査した値
  */
-export function resolveLiveAdapters(keys: { anthropic: string; stitch: string }, costParams: PresentCostParams, log: AiLogger): { claude: ClaudeAdapter; stitch: StitchGenerator } | null {
-  if (!keys.anthropic || !keys.stitch) return null;
+export function resolveLiveAdapters(
+  keys: { anthropic: string; stitch: string; gemini?: string },
+  costParams: PresentCostParams,
+  log: AiLogger,
+  opts: { provider?: PresentDesignProvider; renderer?: PresentRenderer } = {},
+): { claude: ClaudeAdapter; stitch: StitchGenerator; provider: PresentDesignProvider } | null {
+  const provider = opts.provider ?? 'stitch';
+  // 選んだ出口の鍵だけを要る（選ばなかった方の鍵が空でも動く）。どちらも空なら null → worker は段を unavailable で失敗にする（fail-closed）
+  if (!keys.anthropic || !(provider === 'gemini' ? keys.gemini : keys.stitch)) return null;
   const claudeDeps: ClaudeAdapterDeps = { apiKey: keys.anthropic, logger: log };
   // F5: 復号後 4 MiB を超えるスクリーンショット（DESKTOP 2560px 幅）は sharp で幅 1280 の JPEG へ縮小（resize.ts）。mock は画像が小さいので使わない
-  const stitchDeps: StitchGeneratorDeps = { apiKey: keys.stitch, costParams, logger: log, resizeImage: createImageResizer({ logger: log }) };
-  return { claude: createClaudeAdapter(claudeDeps), stitch: createStitchGenerator(stitchDeps) };
+  const resizeImage = createImageResizer({ logger: log });
+  if (provider === 'gemini') {
+    const geminiDeps: GeminiGeneratorDeps = { apiKey: keys.gemini as string, costParams, logger: log, resizeImage, renderer: opts.renderer ?? createChromiumRenderer({ logger: log }) };
+    return { claude: createClaudeAdapter(claudeDeps), stitch: createGeminiGenerator(geminiDeps), provider };
+  }
+  const stitchDeps: StitchGeneratorDeps = { apiKey: keys.stitch, costParams, logger: log, resizeImage };
+  return { claude: createClaudeAdapter(claudeDeps), stitch: createStitchGenerator(stitchDeps), provider };
 }
 
 export function createTaskQueue(region: string): PresentTaskQueue {
@@ -115,8 +130,13 @@ export function makePresentFunctions(opts: { region: string; enforceAppCheck: bo
           return null;
         }
         if (cfg.mode === 'mock') return { mode: 'mock', claude: createMockClaude(), stitch: createMockStitch(), pricing: mockPricing() };
-        const live = resolveLiveAdapters({ anthropic: secretValue('ANTHROPIC_API_KEY'), stitch: secretValue('STITCH_API_KEY') }, cfg.cost, functionsLogger);
-        return live ? { mode: 'on', ...live, pricing: livePricing(live.claude, cfg.cost) } : null;
+        const provider = readPresentDesignProvider();
+        const live = resolveLiveAdapters({ anthropic: secretValue('ANTHROPIC_API_KEY'), stitch: secretValue('STITCH_API_KEY'), gemini: secretValue('GEMINI_API_KEY') }, cfg.cost, functionsLogger, { provider });
+        if (!live) return null;
+        functionsLogger.info('present.provider', { event: 'present.provider', provider: live.provider });
+        const pricing = livePricing(live.claude, cfg.cost);
+        // Gemini の予約額は Gemini の最悪値（円）。台帳の「Stitch 単位」は 1 のまま（上限は無制限 PRESENT_CAPS）
+        return { mode: 'on', claude: live.claude, stitch: live.stitch, pricing: live.provider === 'gemini' ? { ...pricing, stitchJpyPerCall: () => geminiWorstJpyPerCall(cfg.cost) } : pricing };
       },
     });
   });

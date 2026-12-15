@@ -5,11 +5,11 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  PRESENT_TTL_GROUPS, checkPresentGuard, missingActiveTtlGroups, parsePresentModeStrict, parsePresentPositive, parsePresentTtlHours, readFunctionsEnvValue,
+  PRESENT_TTL_GROUPS, checkPresentGuard, parsePresentProviderStrict, missingActiveTtlGroups, parsePresentModeStrict, parsePresentPositive, parsePresentTtlHours, readFunctionsEnvValue,
 } from '../../scripts/deploy-firebase.mjs';
 
 const P = 'afro-test-proj';
-const FLAGS_SRC = "export function presentWorkerSecretNames(env) { return on ? ['ANTHROPIC_API_KEY', 'STITCH_API_KEY'] : []; }\n";
+const FLAGS_SRC = "export function presentWorkerSecretNames(env) { return on ? ['ANTHROPIC_API_KEY', 'STITCH_API_KEY', 'GEMINI_API_KEY'] : []; }\n";
 const LEGAL_OK = '# 法務\nAI-SCOPE: requirements, present\n';
 const ON_ENV = 'PRESENT_AI_MODE=on\nPRESENT_RUN_TTL_HOURS=48\nPRESENT_JPY_PER_USD=160\nPRESENT_STITCH_JPY_PER_SCREEN=50\n';
 const ttlField = (g, state = 'ACTIVE', field = 'expireAt') => ({ name: `projects/${P}/databases/(default)/collectionGroups/${g}/fields/${field}`, ttlConfig: { state } });
@@ -190,10 +190,11 @@ test('on: gcloud に渡せない形の project ID は gcloud を呼ばずに拒�
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('本番の functions/.env.afro-cms-4a6ff は PRESENT_AI_MODE=on（2026-12-02 NC-4 の段 6・NC-1 の値）。on は Secret と TTL を gcloud で 1 回ずつ確かめる', () => {
+test('本番の functions/.env.afro-cms-4a6ff は PRESENT_AI_MODE=on（2026-12-02 NC-4 の段 6・NC-1 の値）。on は Secret（0.67.0: provider=gemini なので STITCH と GEMINI の 2 つ）と TTL を gcloud で 1 回ずつ確かめる', () => {
   const f = fakeExec();
   assert.equal(checkPresentGuard('afro-cms-4a6ff', { exec: f.exec }), 'on');
-  assert.equal(f.calls.length, 2);
+  assert.deepEqual(f.calls.filter((a) => a[0] === 'secrets').map((a) => a[3]), ['STITCH_API_KEY', 'GEMINI_API_KEY']);
+  assert.equal(f.calls.length, 3);
   assert.ok(f.calls.every((a) => a.includes('afro-cms-4a6ff')));
 });
 
@@ -205,4 +206,44 @@ test('main(): checkPresentGuard はビルド・テストの前（早く止める
   assert.ok(guardAt > 0 && build > guardAt, `guard=${guardAt} build=${build}`);
   assert.equal(main.split('checkPresentGuard(').length - 1, 1);
   assert.match(main, /PRESENT_AI_MODE=\$\{presentMode\}/);
+});
+
+// ---- 0.67.0: PRESENT_DESIGN_PROVIDER ----
+test('provider: 未設定・空・stitch は stitch（Gemini の Secret を見ない）。綴り違いは throw', () => {
+  assert.equal(parsePresentProviderStrict(undefined), 'stitch');
+  assert.equal(parsePresentProviderStrict(''), 'stitch');
+  assert.equal(parsePresentProviderStrict(' Stitch '), 'stitch');
+  assert.equal(parsePresentProviderStrict('gemini'), 'gemini');
+  assert.throws(() => parsePresentProviderStrict('gemni'), /PRESENT_DESIGN_PROVIDER/);
+  withDir({ env: ON_ENV + 'PRESENT_DESIGN_PROVIDER=stitch\n' }, (o) => {
+    const f = fakeExec();
+    assert.equal(checkPresentGuard(P, { ...o, exec: f.exec }), 'on');
+    assert.equal(f.calls.filter((a) => a[0] === 'secrets').length, 1);
+  });
+});
+
+test('gemini: Secret GEMINI_API_KEY の有効な版を要求する（STITCH も従来どおり）。無い・gcloud 失敗は拒否', () => {
+  const env = ON_ENV + 'PRESENT_DESIGN_PROVIDER=gemini\n';
+  withDir({ env }, (o) => {
+    const f = fakeExec();
+    assert.equal(checkPresentGuard(P, { ...o, exec: f.exec }), 'on');
+    const names = f.calls.filter((a) => a[0] === 'secrets').map((a) => a[3]);
+    assert.deepEqual(names, ['STITCH_API_KEY', 'GEMINI_API_KEY']);
+  });
+  withDir({ env }, (o) => {
+    const f = fakeExec({ secrets: (a) => ({ status: 0, stdout: a[3] === 'GEMINI_API_KEY' ? '[]' : JSON.stringify([{ state: 'ENABLED' }]) }) });
+    assert.throws(() => checkPresentGuard(P, { ...o, exec: f.exec }), /GEMINI_API_KEY に有効な版がありません/);
+    assert.equal(f.calls.filter((a) => a[0] === 'firestore').length, 0);
+  });
+  withDir({ env }, (o) => {
+    const f = fakeExec({ secrets: (a) => (a[3] === 'GEMINI_API_KEY' ? { status: 1, stdout: '' } : { status: 0, stdout: JSON.stringify([{ state: 'ENABLED' }]) }) });
+    assert.throws(() => checkPresentGuard(P, { ...o, exec: f.exec }), /GEMINI_API_KEY を確認できません/);
+  });
+  withDir({ env: ON_ENV + 'PRESENT_DESIGN_PROVIDER=gemni\n' }, (o) => assert.throws(() => checkPresentGuard(P, { ...o, exec: fakeExec().exec }), /PRESENT_DESIGN_PROVIDER=gemni は不正/));
+});
+
+test('gemini: flags.ts が GEMINI_API_KEY を結んでいなければ拒否（stitch のときは問わない）', () => {
+  const noGem = "export function presentWorkerSecretNames(env) { return ['ANTHROPIC_API_KEY', 'STITCH_API_KEY']; }\n";
+  withDir({ env: ON_ENV + 'PRESENT_DESIGN_PROVIDER=gemini\n', flags: noGem }, (o) => assert.throws(() => checkPresentGuard(P, { ...o, exec: fakeExec().exec }), /GEMINI_API_KEY を結んでいません/));
+  withDir({ env: ON_ENV, flags: noGem }, (o) => assert.equal(checkPresentGuard(P, { ...o, exec: fakeExec().exec }), 'on'));
 });

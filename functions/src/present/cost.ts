@@ -132,6 +132,27 @@ export function claudeWorstJpy(worst: { inputTokens: number; outputTokens: numbe
   return microUsdToJpy(micro, params);
 }
 
+/**
+ * Gemini（gemini-4-hydrogen。0.67.0 ライブ提案のデザイン生成）の単価と最悪値。
+ * [FACT 2026-12-15 プロトタイプ proto/present-gemini-spike の実測] 入力 1.50 USD / 100 万トークン・出力 7.50 USD / 100 万トークン・1 案 ¥10〜15。
+ * 出力の最悪 = maxOutputTokens（思考トークンを含む）。入力の最悪 = GEMINI_MAX_INPUT_TOKENS（これを超える指示文は呼ばずに失敗にする。gemini.ts）
+ */
+export const GEMINI_INPUT_USD_PER_MTOK = 1.5;
+export const GEMINI_OUTPUT_USD_PER_MTOK = 7.5;
+export const GEMINI_MAX_OUTPUT_TOKENS = 16_000;
+export const GEMINI_MAX_INPUT_TOKENS = 40_000;
+
+/** Gemini の使用トークン → 円（切り上げ。過小に数えない） */
+export function geminiJpy(tokens: { input: number; output: number }, params: PresentCostParams): number {
+  if (!Number.isFinite(tokens.input) || !Number.isFinite(tokens.output) || tokens.input < 0 || tokens.output < 0) throw new Error('geminiJpy: invalid tokens');
+  return Math.ceil(((tokens.input * GEMINI_INPUT_USD_PER_MTOK + tokens.output * GEMINI_OUTPUT_USD_PER_MTOK) / 1_000_000) * params.jpyPerUsd);
+}
+
+/** Gemini 1 回の予約額（円）= 最悪の入力 + 最大の出力 */
+export function geminiWorstJpyPerCall(params: PresentCostParams): number {
+  return geminiJpy({ input: GEMINI_MAX_INPUT_TOKENS, output: GEMINI_MAX_OUTPUT_TOKENS }, params);
+}
+
 /** Stitch 1 回の呼び出しの予約額（円） */
 export function stitchWorstJpyPerCall(params: PresentCostParams): number {
   return Math.ceil(params.stitchJpyPerScreen);

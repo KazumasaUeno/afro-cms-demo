@@ -1484,3 +1484,17 @@
 
 - ユーザー指示「待ち時間を 30 分に」。task queue の timeout・Cloud Tasks の dispatchDeadline の上限が 1,800 秒のため、その内側で最大の値にした: 1 案の Stitch 900 → 1,560 秒（26 分）、案の lease 1,020 → 1,680 秒、worker の timeout 1,140 → 1,740 秒、dispatchDeadline 1,200 → 1,800 秒
 - 出す順: functions だけ。戻し方: ae1791c から functions を deploy
+
+## 0.67.0 — 2026-12-15（ライブ提案のデザイン生成を Stitch から Gemini（gemini-4-hydrogen）へ切替可能に。feat/present-gemini-2）
+
+- 背景: Stitch が 1 案 8〜15 分超かかる。プロトタイプ（proto/present-gemini-spike）の実測で Gemini は 1 案 73〜133 秒・約 ¥10〜15・finishReason=STOP
+- 出口の切替: 環境変数 `PRESENT_DESIGN_PROVIDER`（stitch | gemini。未設定・不明は stitch）。`functions/.env.afro-cms-4a6ff` は `gemini`
+- Gemini 出口（`functions/src/present/gemini.ts`）: 指示文（STC の buildStitchPrompt + 完全な 1 ページの HTML だけ）→ generateContent 1 回（再試行なし・timeout 300 秒以内）→ HTML を安全化（既存の sanitizeStitchHtml）→ サーバで描画して PNG にする。スクリーンショットが取れない案は Stitch と同じく失敗（画像だけを見せる §15）
+- サーバ描画（`render.ts`）: 新規依存 `puppeteer-core` 26.1.0・`@sparticuz/chromium` 158.0.1（ユーザー承認・版固定）。全ページ PNG・高さ 6,000px まで・MOBILE は幅 390（2 倍の精細）・それ以外 1280。ネットワークは cdn.tailwindcss.com / fonts.googleapis.com / fonts.gstatic.com 以外を遮断（メタデータサーバへも届かない）。45 秒で打ち切り・Chromium は必ず閉じる
+- 費用: Gemini を呼ぶ前に 1 単位を予約（予約額は最悪値 = 入力 4 万トークン × $1.5 + 出力 1.6 万トークン × $7.5 / 100 万 × 160 円 = 29 円）。精算は予約額（台帳に実費の精算口が無いため）。実際のトークン数と円の見積りはログへ。上限（PRESENT_CAPS）は変えていない
+- Secret: `GEMINI_API_KEY` を worker に結ぶ（PRESENT_AI_MODE=on のとき STITCH_API_KEY と両方）。deploy 前の検査（deploy-firebase.mjs）は provider=gemini のとき GEMINI_API_KEY の有効な版を要求する
+- worker のメモリ 1GiB → 2GiB（Chromium のため）。timeout 1,740 秒・dispatchDeadline 1,800 秒は据え置き
+- ログ: 既存のメッセージ（present stitch ok / failed）に provider を足した。指示文・HTML・応答本文・キーは出さない
+- テスト: tests/functions/present-gemini.test.mjs（17 件・エミュレータ不要）、tests/rules/present-guard.test.mjs（3 件追加）
+- 戻し方: `functions/.env.afro-cms-4a6ff` を `PRESENT_DESIGN_PROVIDER=stitch` にして functions を再 deploy（Secret・メモリはそのままで動く）。完全に戻すなら 0.66.3（ba7cd91）から functions を deploy
+- 出す前の確認（未実施）: Cloud Functions 第 2 世代の Linux での Chromium の起動・日本語フォント・コールドスタート（docs の報告参照）
