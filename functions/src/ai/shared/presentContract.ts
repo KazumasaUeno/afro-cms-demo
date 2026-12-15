@@ -569,6 +569,10 @@ export interface PresentRunDoc {
   designPick?: PresentDesignPickDoc | null;
   /** 1211 U2: AgentBase アバターの紐づけ（setPresentAvatar だけが書く。無い＝紐づけなし。読む側は avatarIdOf を通す） */
   avatar?: SiteAvatarLink | null;
+  /** 0.66.0: 自由設計の自由記述（submit の freeDesign を redactText したもの。空なら書かない。retry もこれを読む。読む側は presentFreeDesignOf を通す） */
+  freeDesign?: string;
+  /** 0.66.0: 自由設計の写真の目録（setPresentPhoto だけが書く。画像は presentParts/photo-{slot}。読む側は isPresentPhotoMetas を通す） */
+  photos?: PresentPhotoMeta[];
 }
 
 export interface PresentVariantDoc {
@@ -1268,11 +1272,167 @@ export function isPresentDesignPickDoc(v: unknown): v is PresentDesignPickDoc {
   return colorOk && noteOk;
 }
 
+// ---------------------------------------------------------------------------
+// 0.66.0 自由設計（docs/design/PLAN_0.66.0_PRESENT_FREE_DESIGN_PHOTOS.md。ライブ提案 /present だけ）
+// 自由記述は submit の freeDesign（AI へ送る。保存前と送信前の 2 回 redact）。写真は setPresentPhoto で presentParts/photo-{slot} へ
+// （画像そのものは外部 AI へ送らない。After の枠に画面で入れるだけ。AI へは kind と usage の文字だけ）
+// ---------------------------------------------------------------------------
+
+/** 2026-12-15 ユーザー決定: 自由記述は 10,000 字まで（検証中のため。NFKC・trim の後で数える）。写真は 5 枚・使い方 100 字 */
+export const PRESENT_FREE_DESIGN_LIMITS = {
+  textMax: 10_000,
+  photosMax: 5,
+  usageMax: 100,
+  /** 1 枚の上限（復号後のバイト。presentParts の 1 文書に入る＝chunkBytes） */
+  photoBytes: PRESENT_SIZE_LIMITS.chunkBytes,
+  /** 画面の圧縮（canvas → WebP。長辺・品質。サーバーは検査しない＝画素数は PRESENT_AFTER_LIMITS.maxPixels で見る） */
+  photoLongEdge: 1600,
+  photoWebpQuality: 0.82,
+} as const;
+
+export const PRESENT_PHOTO_KINDS = ['photo', 'logo'] as const;
+export type PresentPhotoKind = (typeof PRESENT_PHOTO_KINDS)[number];
+export const isPresentPhotoKind = (v: unknown): v is PresentPhotoKind => (PRESENT_PHOTO_KINDS as readonly unknown[]).includes(v);
+
+/** 写真の画像 ID（After の枠の data-pid）= 9000 + slot（Before は 0〜19 なので重ならない） */
+export const PRESENT_PHOTO_ID_BASE = 9000;
+export const presentPhotoId = (slot: number): number => PRESENT_PHOTO_ID_BASE + slot;
+export const isPresentPhotoImageId = (id: number): boolean => id >= PRESENT_PHOTO_ID_BASE && id < PRESENT_PHOTO_ID_BASE + PRESENT_FREE_DESIGN_LIMITS.photosMax;
+/** presentParts の文書 ID（PRESENT_BEFORE_PART_ID の before / before-n と重ならない） */
+export const presentPhotoPartId = (slot: number): string => `photo-${slot}`;
+export const isPresentPhotoSlot = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < PRESENT_FREE_DESIGN_LIMITS.photosMax;
+
+/** run.photos の 1 件（書くのは setPresentPhoto だけ。usage は redactText 済み。w・h はサーバーが先頭のバイトで測った値。bytes は復号後のバイト数） */
+export interface PresentPhotoMeta {
+  slot: number;
+  kind: PresentPhotoKind;
+  usage: string;
+  mime: PresentImageMime;
+  w: number;
+  h: number;
+  bytes: number;
+}
+
+/** presentParts/photo-{slot} の文書（owner だけ get。書くのは functions だけ。data は Firestore の Bytes） */
+export interface PresentPhotoPartDoc {
+  by: string;
+  expireAt: unknown;
+  mime: PresentImageMime;
+  data: unknown;
+}
+
+export type ValidatePresentFreeDesignResult = { ok: true; value: string } | { ok: false; reason: 'type' | 'control-char' | 'too-long' };
+
+/** 改行（\r\n・\r は \n に寄せる）とタブ（空白にする）を除いた見えない文字・制御文字 */
+const FREE_DESIGN_BAD = (t: string): boolean => PRESENT_INVISIBLE_CHAR_RE.test(t.replace(/\n/g, '')) || NEW_SITE_INVISIBLE.test(t);
+
+/**
+ * 自由記述の検査（画面と callable が同じ関数を使う）。改行は可（\r\n・\r → \n）・タブは空白。
+ * 見えない文字（PRESENT_INVISIBLE_CHAR_RE）を拒否 → NFKC → もう一度拒否 → trim → ≤ textMax。返す値は NFKC 済み（空文字＝自由記述なし）
+ */
+export function validatePresentFreeDesign(v: unknown): ValidatePresentFreeDesignResult {
+  if (typeof v !== 'string') return { ok: false, reason: 'type' };
+  const pre = v.replace(/\r\n?/g, '\n').replace(/\t/g, ' ');
+  if (FREE_DESIGN_BAD(pre)) return { ok: false, reason: 'control-char' };
+  const normalized = pre.normalize('NFKC');
+  if (FREE_DESIGN_BAD(normalized)) return { ok: false, reason: 'control-char' };
+  const text = normalized.trim();
+  if (text.length > PRESENT_FREE_DESIGN_LIMITS.textMax) return { ok: false, reason: 'too-long' };
+  return { ok: true, value: text };
+}
+
+export type ValidatePresentPhotoUsageResult = { ok: true; value: string } | { ok: false; reason: 'type' | 'control-char' | 'too-long' };
+
+/** 写真の使い方（1 行。改行・見えない文字を拒否 → NFKC → もう一度拒否 → trim → ≤ usageMax。空文字可） */
+export function validatePresentPhotoUsage(v: unknown): ValidatePresentPhotoUsageResult {
+  if (typeof v !== 'string') return { ok: false, reason: 'type' };
+  const bad = (t: string) => CONTROL.test(t) || /\n/.test(t) || NEW_SITE_INVISIBLE.test(t) || PRESENT_INVISIBLE_CHAR_RE.test(t);
+  if (bad(v)) return { ok: false, reason: 'control-char' };
+  const normalized = v.normalize('NFKC');
+  if (bad(normalized)) return { ok: false, reason: 'control-char' };
+  const usage = normalized.trim();
+  if (usage.length > PRESENT_FREE_DESIGN_LIMITS.usageMax) return { ok: false, reason: 'too-long' };
+  return { ok: true, value: usage };
+}
+
+/**
+ * 保存済みの run.photos の形の検査（画面・worker は Firestore の値を信用しない。形が違えば写真を使わない）。
+ * usage の上限が 2 倍なのは保存値が redactText の後で伏せ字により伸びうるため（isPresentDesignPickDoc と同じ考え）
+ */
+export function isPresentPhotoMetas(v: unknown): v is PresentPhotoMeta[] {
+  if (!Array.isArray(v) || v.length > PRESENT_FREE_DESIGN_LIMITS.photosMax) return false;
+  const slots = new Set<number>();
+  for (const x of v) {
+    if (!isPlainObject(x)) return false;
+    if (!isPresentPhotoSlot(x.slot) || slots.has(x.slot) || !isPresentPhotoKind(x.kind)) return false;
+    if (typeof x.usage !== 'string' || x.usage.length > PRESENT_FREE_DESIGN_LIMITS.usageMax * 2) return false;
+    if (!(PRESENT_IMAGE_MIMES as readonly unknown[]).includes(x.mime)) return false;
+    if (!isNonNegInt(x.w) || !isNonNegInt(x.h) || !isNonNegInt(x.bytes)) return false;
+    slots.add(x.slot);
+  }
+  return true;
+}
+
+/** 保存済みの run.freeDesign（文字列で、redact の伸びを見込んで textMax の 2 倍以内。それ以外は使わない＝自由記述なし） */
+export const presentFreeDesignOf = (v: unknown): string | null =>
+  typeof v === 'string' && v.trim().length > 0 && v.length <= PRESENT_FREE_DESIGN_LIMITS.textMax * 2 ? v : null;
+
+/** usage がメインの写真を指しているか（並びで先にする。メイン・トップ・キービジュアル・ヒーロー） */
+const PHOTO_MAIN_RE = /メイン|トップ|キービジュアル|ヒーロー/;
+
+/**
+ * 写真の目録（After の枠に使う PresentBeforeImage。id = 9000 + slot・role = kind）。
+ * 並び: ロゴ（slot 順）→ usage にメイン・トップ・キービジュアル・ヒーローを含む写真（slot 順）→ 残りの写真（slot 順）。
+ * サーバーの photoPicker はこの順で写真の枠に入れる（Before の写真より先）。bytes は復号後のバイト数
+ */
+export function presentPhotoImages(photos: readonly PresentPhotoMeta[] | null | undefined): PresentBeforeImage[] {
+  const list = [...(photos ?? [])].sort((a, b) => a.slot - b.slot);
+  const rank = (p: PresentPhotoMeta): number => (p.kind === 'logo' ? 0 : PHOTO_MAIN_RE.test(p.usage) ? 1 : 2);
+  return list
+    .map((p, i) => ({ p, i }))
+    .sort((a, b) => rank(a.p) - rank(b.p) || a.i - b.i)
+    .map(({ p }) => ({ id: presentPhotoId(p.slot), role: p.kind, w: p.w, h: p.h, bytes: p.bytes }));
+}
+
+/** After の枠に使う目録 = [...写真, ...Before]（写真のロゴが Before のロゴより先に当たる） */
+export function presentDesignImages(before: readonly PresentBeforeImage[] | null | undefined, photos: readonly PresentPhotoMeta[] | null | undefined): PresentBeforeImage[] {
+  return [...presentPhotoImages(photos), ...(before ?? [])];
+}
+
+/**
+ * setPresentPhoto の入力。data = 画像の base64（data: の接頭辞なし。png・jpeg・webp。画面で WebP に圧縮）／null = その slot を消す。
+ * 画面の申告（mime・寸法）は受け取らない（サーバーが先頭のバイトで測る）
+ */
+export interface SetPresentPhotoInput {
+  runId: string;
+  slot: number;
+  kind?: PresentPhotoKind;
+  usage?: string;
+  data: string | null;
+}
+export interface SetPresentPhotoOutput {
+  /** 書いた後の run.photos（slot 順） */
+  photos: PresentPhotoMeta[];
+}
+
+/** base64 の文字数の上限（photoBytes を base64 にした長さ） */
+const PHOTO_B64_MAX = Math.ceil(PRESENT_FREE_DESIGN_LIMITS.photoBytes / 3) * 4;
+
+/** 形だけ（中身＝usage・画像の検査は callable）。data があるときは kind と usage が要る。知らないキーは拒否 */
+export function isSetPresentPhotoInput(v: unknown): v is SetPresentPhotoInput {
+  if (!isPlainObject(v) || !isPresentId(v.runId) || !isPresentPhotoSlot(v.slot)) return false;
+  if (Object.keys(v).some((k) => k !== 'runId' && k !== 'slot' && k !== 'kind' && k !== 'usage' && k !== 'data')) return false;
+  if (v.data === null) return (v.kind === undefined || isPresentPhotoKind(v.kind)) && (v.usage === undefined || typeof v.usage === 'string');
+  return typeof v.data === 'string' && v.data.length > 0 && v.data.length <= PHOTO_B64_MAX && isPresentPhotoKind(v.kind) && typeof v.usage === 'string';
+}
+
 export interface SubmitPresentHearingInput {
   runId: string;
   answers: PresentAnswers;
   /** 1208 U4: 無い＝今まで通り（designPick を書かない）。知らない 0.63 以前のサーバーは bad-request にするので functions を先にデプロイする */
   design?: PresentDesignPick;
+  /** 0.66.0 自由設計の自由記述（validatePresentFreeDesign。無い・空＝今まで通り＝run.freeDesign を書かない）。知らない 0.65 以前のサーバーは bad-request にするので functions を先にデプロイする */
+  freeDesign?: string;
 }
 export interface SubmitPresentHearingOutput {
   runId: string;

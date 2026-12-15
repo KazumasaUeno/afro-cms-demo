@@ -1,6 +1,6 @@
 /**
  * ライブ営業プレゼンの関数の配線（PRESENT_LIVE_PLAN §3・§8 U5）。functions/src/index.ts は makePresentFunctions を呼んで export するだけ。
- * - callable 4 本（全体既定の SA afro-cms-functions@・Secret なし。startPresentRun だけ 60 秒＝サイト取得 15 秒 + 書き込み）
+ * - callable 6 本（0.66.0: setPresentPhoto を追加）（全体既定の SA afro-cms-functions@・Secret なし。startPresentRun だけ 60 秒＝サイト取得 15 秒 + 書き込み）
  * - worker presentRunTask: SA afro-cms-ai-worker@・maxInstances 4・concurrency 1・再試行なし・540 秒。
  *   Secret は PRESENT_AI_MODE=on のときだけ結ぶ（flags.ts presentWorkerSecretNames。mock は STITCH_API_KEY 無しでデプロイできる）。
  *   [FACT] discovery の子プロセスに渡る env は functions/.env・.env.<projectId>（loadUserEnvs）＋ FIREBASE_CONFIG・GCLOUD_PROJECT（loadFirebaseEnvs）
@@ -22,6 +22,7 @@ import { createClaudeAdapter, type ClaudeAdapterDeps } from './claude';
 import { createFirestoreLedger, type PresentCostParams } from './cost';
 import { handleSetPresentAvatar } from './avatar';
 import { handleDeletePresentRun } from './delete';
+import { handleSetPresentPhoto } from './photo';
 import { presentWorkerSecretNames, readPresentConfig } from './flags';
 import { createMockClaude, createMockSiteFetcher, createMockStitch } from './mock';
 import type { ClaudeAdapter, PresentTaskQueue, StitchGenerator } from './ports';
@@ -89,6 +90,8 @@ export function makePresentFunctions(opts: { region: string; enforceAppCheck: bo
   const retryPresentStage = onCall(callableOpts, (req) => handleRetryPresentStage(req, deps()));
   const deletePresentRun = onCall({ ...callableOpts, timeoutSeconds: 60 }, (req) => handleDeletePresentRun(req, deps()));
   const setPresentAvatar = onCall(callableOpts, (req) => handleSetPresentAvatar(req, deps()));
+  // 0.66.0 自由設計の写真（AI を呼ばない。画像 ≤900 KB の base64 を受ける。復号・検査・1 文書の書き込みだけなので既定のメモリ）
+  const setPresentPhoto = onCall(callableOpts, (req) => handleSetPresentPhoto(req, deps()));
   const presentRunTask = onTaskDispatched({
     region: opts.region,
     serviceAccount: AI_WORKER_SERVICE_ACCOUNT,
@@ -117,5 +120,5 @@ export function makePresentFunctions(opts: { region: string; enforceAppCheck: bo
       },
     });
   });
-  return { startPresentRun, submitPresentHearing, retryPresentStage, deletePresentRun, setPresentAvatar, presentRunTask };
+  return { startPresentRun, submitPresentHearing, retryPresentStage, deletePresentRun, setPresentAvatar, setPresentPhoto, presentRunTask };
 }

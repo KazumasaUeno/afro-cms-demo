@@ -12,7 +12,7 @@ import { errorCodeOf, type AiLogger } from '../ai/log';
 import {
   PRESENT_BEFORE_PART_ID, PRESENT_CAPS, PRESENT_COLLECTIONS, PRESENT_LEASE_MS, PRESENT_RECENT_LIMIT, PRESENT_SIZE_LIMITS, PRESENT_SWEEP_LIMIT, PRESENT_TTL_FIELD,
   isPresentErrorCode, isPresentSiteStyle, isRetryPresentStageInput, isRunIdInput, isStartPresentRunInput, presentHourKey, presentMonthKey, presentReferenceUrl,
-  isPresentDesignPickDoc, presentRunKind, presentUsagePath, validateAnswers, validateNewSiteInput, validatePresentDesign,
+  isPresentDesignPickDoc, presentFreeDesignOf, presentRunKind, presentUsagePath, validateAnswers, validateNewSiteInput, validatePresentDesign, validatePresentFreeDesign,
   type PresentDesignPickDoc, type PresentErrorCode, type PresentNewSiteDoc, type PresentNewSiteInput, type PresentSiteStyle, type PresentVariantIndex, type RetryPresentStageOutput,
   type StartPresentRunOutput, type SubmitPresentHearingOutput,
 } from '../ai/shared/presentContract';
@@ -222,8 +222,20 @@ export function handleStartPresentRun(req: { auth?: AuthLike | null; data: unkno
   });
 }
 
-const isSubmitInput = (v: unknown): v is { runId: string; answers: unknown; design?: unknown } =>
-  isRunIdInput(v) && Object.keys(v).every((k) => k === 'runId' || k === 'answers' || k === 'design') && 'answers' in v;
+const isSubmitInput = (v: unknown): v is { runId: string; answers: unknown; design?: unknown; freeDesign?: unknown } =>
+  isRunIdInput(v) && Object.keys(v).every((k) => k === 'runId' || k === 'answers' || k === 'design' || k === 'freeDesign') && 'answers' in v;
+
+/**
+ * 0.66.0: submit の freeDesign を保存する形にする（validatePresentFreeDesign → redactText → trim。空なら null＝run.freeDesign を書かない）。
+ * 形が違えば bad-request（AI へは送らない）
+ */
+export function presentFreeDesignFor(raw: unknown): { ok: true; value: string | null } | { ok: false } {
+  if (raw === undefined) return { ok: true, value: null };
+  const v = validatePresentFreeDesign(raw);
+  if (!v.ok) return { ok: false };
+  const text = v.value ? redactText(v.value).trim() : '';
+  return { ok: true, value: text || null };
+}
 
 /**
  * 1208 U4: submit の design を保存する形にする（styleNote は redactText。空になれば null）。design が無い＝null（designPick を書かない）。
@@ -246,6 +258,9 @@ export function handleSubmitPresentHearing(req: { auth?: AuthLike | null; data: 
     const dp = presentDesignPickOf(input.design);
     if (!dp.ok) throw presentError('bad-request');
     const design = dp.value;
+    const fd = presentFreeDesignFor(input.freeDesign);
+    if (!fd.ok) throw presentError('bad-request');
+    const freeDesign = fd.value;
     const { db, now, log } = deps;
     const ref = runRef(db, input.runId);
     const out = await db.runTransaction(async (tx) => {
@@ -257,7 +272,8 @@ export function handleSubmitPresentHearing(req: { auth?: AuthLike | null; data: 
       if (!v.ok) throw presentError('bad-answers');
       if (run.state !== 'fetched' && run.state !== 'hearing') {
         // 二重送信（同じ回答・同じ design）は同じ gen を返す。違う回答・違う色は作り直さない（2026-12-08 ユーザー決定: 新しいライブ提案から。answers-locked）
-        if (JSON.stringify(run.answers) === JSON.stringify(v.answers) && designKey(run.designPick) === designKey(design)) return { gen: num(run.gen), fresh: false, requestId: String(run.requestId) };
+        // 0.66.0: 自由記述も比べる（保存値は redact 済み。同じ入力なら同じ値になる）
+        if (JSON.stringify(run.answers) === JSON.stringify(v.answers) && designKey(run.designPick) === designKey(design) && presentFreeDesignOf(run.freeDesign) === freeDesign) return { gen: num(run.gen), fresh: false, requestId: String(run.requestId) };
         throw presentError('answers-locked');
       }
       const gen = num(run.gen) + 1;
@@ -265,6 +281,8 @@ export function handleSubmitPresentHearing(req: { auth?: AuthLike | null; data: 
       tx.update(ref, {
         state: 'generating', stage: 'brief', gen, answers: v.answers, brief: null, errorCode: null, execToken: null, leaseUntil: now() + PRESENT_LEASE_MS.brief,
         ...(design ? { designPick: design } : {}),
+        // 0.66.0: 自由記述があるときだけ書く（無い＝今まで通りの文書＝指示文も今の版と同じ）。retry（brief）は保存した値を読む
+        ...(freeDesign ? { freeDesign } : {}),
       });
       return { gen, fresh: true, requestId: String(run.requestId) };
     });

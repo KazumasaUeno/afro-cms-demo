@@ -31,6 +31,12 @@ import type { TailwindConfigData } from './afterHtml';
 // U2 サイト取得（SSRF 対策は functions/src/ai/site/* をそのまま使う。§7）
 // ---------------------------------------------------------------------------
 
+/** 0.66.0 自由設計（prompts.ts の PresentClientRequest と同じ形。ports は prompts を import しないのでここに置き、prompts が再利用する） */
+export interface PresentClientRequest {
+  freeDesign: string | null;
+  photos: readonly { kind: unknown; usage: unknown }[];
+}
+
 export interface SiteSnapshot {
   /** リダイレクト後の最終ホスト（表示用。AI へは送らない） */
   finalHost: string;
@@ -99,6 +105,8 @@ export interface PresentArtInput {
   knowledge: string;
   /** system ＋ message の字数の上限（予約の入力の上限。超えたら送らずに art-too-large・sent:false） */
   maxInputChars: number;
+  /** 0.66.0: 自由設計（無い・null＝ART-001@1.2.0 と同じ文） */
+  client?: PresentClientRequest | null;
 }
 
 /** 0.63.0: 新設の brief の入力（run.newSite の種類と redact 済みの追加情報だけ。参考サイトの情報は持たない） */
@@ -109,7 +117,8 @@ export interface PresentNewSiteBriefInput {
 
 export interface ClaudeAdapter {
   /** ヒアリング回答（検査済み）と outline から要件整理 */
-  brief(input: { outline: PresentOutline | null; answers: PresentAnswers; newSite?: PresentNewSiteBriefInput | null }): Promise<ClaudeResult<PresentBrief>>;
+  /** 0.66.0 client: 自由設計（run.freeDesign・run.photos の種類と使い方）。無い・null＝今の文（BRF-001@1.1.0・BRF-NEW-001@1.0.0 と同じ） */
+  brief(input: { outline: PresentOutline | null; answers: PresentAnswers; newSite?: PresentNewSiteBriefInput | null; client?: PresentClientRequest | null }): Promise<ClaudeResult<PresentBrief>>;
   /** 1 案の見える文字（≤ PRESENT_TEXT_LIMITS.checkVisibleChars）を brief と照らす */
   check(input: { brief: PresentBrief; visibleText: string; knownText: string }): Promise<ClaudeResult<PresentCheck>>;
   /** 予約の最悪値（円）を出すための上限（入力文字・出力トークン）。cost.ts が pricing.json で円にする */
@@ -154,6 +163,8 @@ export interface StitchInput {
   answers?: PresentAnswers | null;
   /** スタジオ: 案件の型（style 文書）に固定した案3 の性格。あれば Mood の行はページの brief でなくこれで決める（AC-35）。無ければ brief から */
   persona?: PresentPersona | null;
+  /** 0.66.0: 自由設計（自由記述は <client_request>・写真は種類と使い方だけ <client_images>）。無い・null＝STC-001@1.7.0 と同じ文 */
+  client?: PresentClientRequest | null;
 }
 
 export interface StitchScreen {

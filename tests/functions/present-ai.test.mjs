@@ -771,7 +771,7 @@ test('S6 stitch prompt: 画像の節は許可リストの正規表現 2 行だ�
   const p = buildStitchPrompt({ index: 0, brief: BRIEF, outlineText: '', images: summary });
   assert.ok(p.includes(`${lines[0]}\n${lines[1]}\nAdd CSS-only motion`));
   assert.ok(!p.includes('秘密') && !p.includes('evil.example'));
-  assert.equal(PRESENT_PROMPT_VERSIONS.stitch, 'PRM-PRES-STC-001@1.7.0'); // 1208: 1.7.0（STC_ANSWER_DIRECTIVES=true・回答の指示の節）。U4 の 1.6.0 は回答なしの文・false の文は 1.5.0（下の sha256 のテストは false で回す）
+  assert.equal(PRESENT_PROMPT_VERSIONS.stitch, 'PRM-PRES-STC-001@1.8.0'); // 1208: 1.7.0（STC_ANSWER_DIRECTIVES=true・回答の指示の節）。U4 の 1.6.0 は回答なしの文・false の文は 1.5.0（下の sha256 のテストは false で回す）
 });
 
 // ---------------------------------------------------------------------------
@@ -790,7 +790,7 @@ const roleLine = (p) => lineOf(p, 'Role for this variant');
 const sectionsOf = (p) => { const m = /<current_sections>(\[[\s\S]*?)<\/current_sections>/.exec(p); return m ? JSON.parse(m[1]) : null; };
 
 test('AC-12 (C3): STC-001 は 1.3.0（0.60.0 B2）・STC_SITE_COLORS は既定 true', () => {
-  assert.equal(PRESENT_PROMPT_VERSIONS.stitch, 'PRM-PRES-STC-001@1.7.0'); // 1208: 1.7.0（STC_ANSWER_DIRECTIVES=true・回答の指示の節）。U4 の 1.6.0 は回答なしの文・false の文は 1.5.0（下の sha256 のテストは false で回す）
+  assert.equal(PRESENT_PROMPT_VERSIONS.stitch, 'PRM-PRES-STC-001@1.8.0'); // 1208: 1.7.0（STC_ANSWER_DIRECTIVES=true・回答の指示の節）。U4 の 1.6.0 は回答なしの文・false の文は 1.5.0（下の sha256 のテストは false で回す）
   assert.equal(STC_SITE_COLORS, true);
 });
 
@@ -965,8 +965,8 @@ test('動きの行: 3 案とも CSS だけ・<style> に @keyframes（tailwind.c
 const { BRIEF_SYSTEM } = req(join(libDir, 'present/prompts.js'));
 
 test('AC-12 (C4): BRF-001 は 1.1.0・directions は 3 案の役割の中のニュアンス（件数・字数は同じ）', () => {
-  assert.equal(PRESENT_PROMPT_VERSIONS.brief, 'PRM-PRES-BRF-001@1.1.0');
-  assert.equal(PRESENT_PROMPT_VERSIONS.stitch, 'PRM-PRES-STC-001@1.7.0'); // 1208: 1.7.0（STC_ANSWER_DIRECTIVES=true・回答の指示の節）。U4 の 1.6.0 は回答なしの文・false の文は 1.5.0（下の sha256 のテストは false で回す）
+  assert.equal(PRESENT_PROMPT_VERSIONS.brief, 'PRM-PRES-BRF-001@1.2.0');
+  assert.equal(PRESENT_PROMPT_VERSIONS.stitch, 'PRM-PRES-STC-001@1.8.0'); // 1208: 1.7.0（STC_ANSWER_DIRECTIVES=true・回答の指示の節）。U4 の 1.6.0 は回答なしの文・false の文は 1.5.0（下の sha256 のテストは false で回す）
   const d = BRIEF_SYSTEM.split('\n').find((l) => l.startsWith('- directions:'));
   assert.ok(d.includes('ちょうど 3 件・各 100 字以内'));
   assert.ok(d.includes('案1 = 今の見た目を残して整える') && d.includes('案2 = 色と雰囲気を残して構成を変える') && d.includes('案3 = 色も構成も大胆に変える'));
@@ -1105,7 +1105,7 @@ test('T-P-1: ART_SCHEMA は additionalProperties:false・全 required・列挙�
   assert.deepEqual(v.items.properties.typeScale.enum, [...PRESENT_TYPE_SCALES]);
   assert.equal(PRESENT_CLAUDE_CONFIG.maxTokens.art, 2_500);
   assert.equal(PRESENT_CLAUDE_CONFIG.timeoutMs.art, 60_000);
-  assert.equal(PRESENT_PROMPT_VERSIONS.art, 'PRM-PRES-ART-001@1.2.0');
+  assert.equal(PRESENT_PROMPT_VERSIONS.art, 'PRM-PRES-ART-001@1.3.0');
 });
 
 test('T-P-2b: artClip は上限を超えたら句の区切りで切る（数字の途中で切らない）・上限内はそのまま', () => {
