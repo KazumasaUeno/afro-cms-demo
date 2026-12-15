@@ -423,6 +423,8 @@ export function createStitchGenerator(deps: StitchGeneratorDeps): StitchGenerato
           await sleep(pollMs);
           const listed = await tool('list_screens', { projectId }, 'list_screens');
           const screens = Array.isArray(listed.screens) ? (listed.screens as Screen[]) : [];
+          // 0.66.2: 回収できないときの切り分け（数と項目名だけ。中身・URL は出さない）
+          deps.logger?.info('present stitch list', { index: input.index, count: screens.length, listedKeys: Object.keys(listed).slice(0, 10), screenKeys: screens[0] && typeof screens[0] === 'object' ? Object.keys(screens[0]).slice(0, 15) : [], remainingMs: remaining() });
           got = screens.find((s) => {
             const sid = screenIdOf(s);
             return !!sid && !seen.has(sid);

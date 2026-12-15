@@ -1473,3 +1473,9 @@
 - 使った額・単位は今までどおり presentUsage / presentRuns に記録する（集計・ログは変えない）。1 時間 20 回の連打防止（startsPerHour）は残す
 - スタジオの AI 3 案の Stitch の天井（STUDIO_CAPS 300）は変えていない（12-15 ユーザー決定「ライブ提案のみ」）。単位は presentUsage で共有するため、ライブ提案を多く使った月はスタジオが合計 300 で cap-stitch-month になりうる
 - 出す順: functions だけ（画面は上限を表示していない）。戻し方: 032ccc4 から functions を deploy
+
+## 0.66.2 — 2026-12-15（ライブ提案の Stitch の待ち時間を延ばす。fix/present-stitch-wait）
+
+- 18:24 以降、6 案すべてが 480 秒の ai-timeout（Stitch 上には画面ができていた）。1 案の Stitch の待ち時間 480 → 900 秒、案の lease 600 → 1,020 秒、worker の timeout 720 → 1,140 秒・dispatchDeadline 780 → 1,200 秒（上限 1,800 秒の内側）
+- 切り分け用のログ `present stitch list`（list_screens の件数・項目名・残り時間だけ。中身・URL は出さない）
+- 出す順: functions だけ。戻し方: f38d43e から functions を deploy

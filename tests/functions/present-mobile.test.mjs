@@ -239,4 +239,6 @@ test('0.66.0 lease 切れ: expireStale はスマホ案を lease-expired にし�
 
 test('0.66.0 worker: スマホ案 3 件ぶん maxInstances 4 → 6', () => {
   assert.equal(PRESENT_WORKER.maxInstances, 6);
+  // 0.66.2: Stitch 900 s・lease 1020 s の外側。dispatch は timeout + 60 s（上限 1800 s）
+  assert.deepEqual([PRESENT_WORKER.timeoutSeconds, PRESENT_WORKER.dispatchDeadlineSeconds], [1140, 1200]);
 });

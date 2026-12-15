@@ -29,8 +29,9 @@ export const PRESENT_TIMEOUTS = {
   /** 送信から「現在のページ」表示まで [TARGET]（書き込み・snapshot を含む） */
   displayMs: 20_000,
   /** 1 案の Stitch 予算（生成 + poll + 取得 + DESIGN でないときの作り直し 1 回）。live run 2026-12-02: generate 1 回 83〜116 秒 → 作り直し込みで 300 秒。
-   * 0.63.1（2026-12-08）: 本番 7 日の成功 42 件で最大 297 秒、300 秒の ai-timeout（step poll）が 12-03・12-08 に各 1 件 → 480 秒（worker 720 s の内側） */
-  stitchPerVariantMs: 480_000,
+   * 0.63.1（2026-12-08）: 本番 7 日の成功 42 件で最大 297 秒、300 秒の ai-timeout（step poll）が 12-03・12-08 に各 1 件 → 480 秒（worker 720 s の内側）。
+   * 0.66.2（2026-12-15）: 18:24 以降 6 案すべて 480 秒の ai-timeout（Stitch 上には画面ができていた）→ 900 秒（worker 1140 s の内側） */
+  stitchPerVariantMs: 900_000,
 } as const;
 
 /**
@@ -40,8 +41,8 @@ export const PRESENT_TIMEOUTS = {
 export const PRESENT_LEASE_MS = {
   analyze: 120_000,
   brief: 180_000,
-  /** Stitch 480 s + Claude チェック + 書き込み（worker 720 s 以内） */
-  variant: 600_000,
+  /** Stitch 900 s + Claude チェック + 書き込み（worker 1140 s 以内。0.66.2: 600 → 1020 s） */
+  variant: 1_020_000,
 } as const;
 
 /** 保持（AC8）。実際の時間は params PRESENT_RUN_TTL_HOURS（既定値をコードに置かない）。ここは許す範囲と推奨だけ */

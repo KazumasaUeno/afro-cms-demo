@@ -441,12 +441,12 @@ test('0.63.1 stitch: 既定の予算 480 s（本番 12-08 の ai-timeout step po
   };
   const late = mk(400_000);
   const ok = await late.g.generate(IN0, okReserve());
-  assert.equal(ok.ok, true, '300 s では ai-timeout になった待ち時間でも 480 s の予算なら取れる');
+  assert.equal(ok.ok, true, '300 s では ai-timeout になった待ち時間でも 900 s の予算なら取れる');
   const never = mk(Number.POSITIVE_INFINITY);
   const r = await never.g.generate(IN0, okReserve());
   assert.equal(r.code, 'ai-timeout');
   const polls = never.f.log.filter((l) => l.method === 'tools/call').length - 2; // create_project + generate を除く
-  assert.ok(polls <= 480_000 / 15_000 && polls >= 30, `list_screens ${polls}`);
+  assert.ok(polls <= 900_000 / 15_000 && polls >= 58, `list_screens ${polls}`);
   assert.equal(r.units, polls + 2);
 });
 
