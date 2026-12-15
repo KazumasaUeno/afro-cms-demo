@@ -320,7 +320,7 @@ export function refineHistoryRows(
   const moved = page.prevSha !== page.rootSha;
   const approvedK = moved ? revs.reduce((m, r) => (r.htmlSha === page.prevSha && r.k > m ? r.k : m), -1) : 0;
   return [
-    { k: 0, sha: page.rootSha, label: moved ? REFINE_TEXT.historyFirstApproved : REFINE_TEXT.historyBase, at: '', approved: approvedK === 0 && !moved },
+    { k: 0, sha: page.rootSha, label: moved ? REFINE_TEXT.historyFirstApproved : REFINE_TEXT.historyBase, at: '', approved: false }, // 第 0 版の「承認のまま」は見出しで表す（印は付けない）
     ...revs.map((r) => ({ k: r.k, sha: r.htmlSha, label: refineRevLabel(r), at: refineAtText(r.at), approved: moved && r.k === approvedK })),
   ];
 }

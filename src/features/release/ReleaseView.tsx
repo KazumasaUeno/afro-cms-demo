@@ -33,6 +33,8 @@ export interface ReleaseViewProps {
   qualityTo: string;
   /** リリースの段階の前（段階前の説明文を出す） */
   notYet: boolean;
+  /** 段階前の説明文（既定は demo の文。live は運用へ進む文を渡す） */
+  notYetText?: string;
 }
 
 export function ReleaseView(p: ReleaseViewProps) {
@@ -95,7 +97,7 @@ export function ReleaseView(p: ReleaseViewProps) {
           </Box>
         </Surface>
 
-        {p.notYet && <Typography variant="body2" color="text.secondary">{RELEASE_NOT_YET_TEXT}</Typography>}
+        {p.notYet && <Typography variant="body2" color="text.secondary">{p.notYetText ?? RELEASE_NOT_YET_TEXT}</Typography>}
       </Stack>
     </>
   );

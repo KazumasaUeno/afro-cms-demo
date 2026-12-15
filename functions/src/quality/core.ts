@@ -39,12 +39,12 @@ export function applyOps(items: Items, ops: readonly CheckOp[], who: { side: Sid
 /** 済み＝両側の印、または対象外（両側とも済み扱い） */
 const both = (m: ItemMarks | undefined): boolean => Boolean((m?.afro && m?.client) || m?.na);
 
-/** 対象外の項目 ID（版の並び順） */
 /** お客様側の印のうち、admin が代理で付けた物（proxy: true）の件数（完了の承認記録の監査用。12-15 CR Minor） */
 export function proxyClientCountOf(items: Items, itemIds: readonly string[]): number {
   return itemIds.filter((id) => items[id]?.client?.proxy === true).length;
 }
 
+/** 対象外の項目 ID（版の並び順） */
 export function naIdsOf(items: Items, itemIds: readonly string[]): string[] {
   return itemIds.filter((id) => Boolean(items[id]?.na));
 }

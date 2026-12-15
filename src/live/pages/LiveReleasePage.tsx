@@ -4,7 +4,7 @@ import { ReleaseView } from '@/features/release/ReleaseView';
 import { useProjectRoutes } from '@/features/projects/projectRoutes';
 import { useLiveCurrentProject, useLiveProjects, useLiveSchedule } from '../repositories';
 import { toProject } from '../model';
-import { LIVE_RELEASE_DESCRIPTION, LIVE_RELEASE_NOTE, liveReleaseView } from '../release';
+import { LIVE_RELEASE_DESCRIPTION, LIVE_RELEASE_NOT_YET_TEXT, LIVE_RELEASE_NOTE, liveReleaseView } from '../release';
 import { EmptyState, LoadError } from './shared';
 import { useLiveStageDoc } from './LiveQualityData';
 
@@ -45,6 +45,7 @@ export default function LiveReleasePage() {
       detailTo={routes.detail(doc.id)}
       qualityTo={routes.quality}
       notYet={view.notYet}
+      notYetText={LIVE_RELEASE_NOT_YET_TEXT}
     />
   );
 }

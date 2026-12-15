@@ -76,6 +76,7 @@ test('12-15 CR Minor: リリース画面は demo と live が同じ部品（Rele
   const v = liveReleaseView({ stage: 'design', buildStatus: null, qualityStatus: null });
   assert.equal(v.notYet, true);
   assert.equal(v.status.text, 'リリースの段階の前');
+  assert.match(live, /notYetText=\{LIVE_RELEASE_NOT_YET_TEXT\}/, 'live は運用へ進む文（公開の準備には進まない）');
   assert.equal(liveReleaseView({ stage: 'build', buildStatus: null, qualityStatus: null }).notYet, false);
   assert.equal(liveReleaseView({ stage: 'operation', buildStatus: null, qualityStatus: null }).notYet, false);
 });

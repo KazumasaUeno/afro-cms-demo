@@ -142,7 +142,7 @@ export function RefinePageView(p: RefinePageViewProps) {
           <DialogContent sx={{ pt: 3 }}>
             <Typography id="refine-revert-title" variant="h3" sx={{ mb: 1 }}>{T.revertTitle}</Typography>
             <Typography variant="body2" color="text.secondary">{T.revertBody}</Typography>
-            <Typography variant="body2" sx={{ mt: 1.5, fontWeight: 700 }}>{revert.k === 0 ? (p.page.prevSha !== p.page.rootSha ? T.historyFirstApproved : T.historyBase) : T.changed(revert.k)}</Typography>
+            <Typography variant="body2" sx={{ mt: 1.5, fontWeight: 700 }}>{revert.k === 0 ? rows[0].label : T.changed(revert.k)}</Typography>
           </DialogContent>
           <DialogActions sx={{ px: 3, pb: 3, gap: 1 }}>
             <Button variant="outlined" disabled={revertBusy} onClick={() => setRevert(null)}>{T.cancel}</Button>

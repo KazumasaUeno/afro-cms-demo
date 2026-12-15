@@ -1,4 +1,4 @@
-// live のリリース画面（読み取り専用）の表示用の判定。純粋な関数（画面は features/release/ReleaseLiveView.tsx）。
+// live のリリース画面（読み取り専用）の表示用の判定。純粋な関数（画面は live/pages/LiveReleasePage.tsx → features/release/ReleaseView.tsx。demo と同じ部品）。
 // live はリリース段（公開の承認）を飛ばす（releaseSkipped。納品検収の完了で運用の段階へ進む）ので、公開の操作・承認の依頼は持たない。
 
 export interface LiveReleaseInput {
@@ -22,6 +22,8 @@ export interface LiveReleaseView {
 }
 
 export const LIVE_RELEASE_NOTE = '公開の承認はありません（納品検収のあと運用へ）';
+/** live の段階前の説明（live は納品検収の完了で運用へ進む。demo の「公開の準備に進みます」は使わない） */
+export const LIVE_RELEASE_NOT_YET_TEXT = 'この案件はまだ制作の段階ではありません。制作の完了とお客様の納品検収が終わると運用へ進みます。';
 export const LIVE_RELEASE_DESCRIPTION = '公開までの条件と進み具合を確認します（この画面は見るだけです）。';
 
 export function liveReleaseView(i: LiveReleaseInput): LiveReleaseView {
