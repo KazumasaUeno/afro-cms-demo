@@ -32,8 +32,31 @@ export const GEMINI_RESPONSE_MAX_BYTES = 4 * 1024 * 1024;
 const INSTRUCTION =
   'あなたはWebデザイナーです。次の依頼に従い、完全に自己完結した1ページのHTML（<!DOCTYPE html>から</html>まで）を日本語で作ってください。' +
   'スタイルはTailwindのクラス（<script>のtailwind.configでの色・フォントの拡張も可）とインラインSVG・CSSだけで表現してください。JavaScriptは実行されません。' +
-  '外部の画像（https://…のimg・background-image・動画）は読み込めません。写真が要る場所は、色面・グラデーション・インラインSVG・プレースホルダーの枠で表してください。' +
+  '外部の動画・外部のCSSや画像ファイルは読み込めません。ただし写真が入る場所（ヒーロー・商品・店内・スタッフ・メニューなどの写真）は、必ず<img>で作り、' +
+  'srcは必ず https://placehold.co/幅x高さ（例: https://placehold.co/1200x600）、altに写真の内容、width・height属性、class（object-cover等）を付けてください。' +
+  '背景として写真を敷く場所は、style属性のbackground-image:url(https://placehold.co/幅x高さ)で表してください。この画像は後で実際の写真に差し替えられます（色面やグラデーションだけで済ませず、写真の枠を1ページに複数入れてください）。' +
+  'ロゴ・アイコン・装飾はインラインSVGやCSSで作り、<img>は写真の場所だけに使ってください。' +
   '日本語の書体はGoogle FontsのNoto Sans JP（または Noto Serif JP）を<link>で読み込んでください。他の外部リソースは使わないでください。説明文やコードフェンスは出さず、HTMLだけを返してください。\n\n';
+
+/** 指示文（INSTRUCTION）の版。0.68.3: 1.1.0（写真の枠を <img src=placehold.co> で出させる）。戻し方: 0.68.2 の文（外部画像を禁止）= デプロイを 5173bdf へ */
+export const GEMINI_INSTRUCTION_VERSION = '1.1.0';
+
+/** 描画（スクリーンショット）だけで使う灰色の 1 枚（SVG。外部通信なし）。保存する HTML の src は placehold.co のまま（afterHtml が <img> を画像の枠にする） */
+export const GEMINI_RENDER_GRAY_SRC = 'data:image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#e5e7eb"/></svg>').toString('base64');
+
+/**
+ * 描画用だけ: <img> の src を灰色の SVG に、srcset を消し、style 属性の url(外部) も灰色に置き換える（render.ts は外部画像を遮断するので、
+ * そのままだと壊れた画像のアイコンがスクリーンショットに入る）。保存する html には使わない
+ */
+export function inlineSlotImagesForRender(html: string): string {
+  const imgs = html.replace(/<img\b[^>]*>/gi, (tag) => {
+    let t = tag.replace(/\s(?:srcset|sizes|src)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+)/gi, '');
+    t = t.replace(/^<img\b/i, `<img src="${GEMINI_RENDER_GRAY_SRC}"`);
+    return t;
+  });
+  return imgs.replace(/(\sstyle\s*=\s*)("[^"]*"|'[^']*')/gi, (_m, pre: string, val: string) =>
+    pre + val.replace(/url\(\s*(?:&quot;|&#39;|["'])?\s*(?:https?:)?\/\/[^)]*\)/gi, `url(${GEMINI_RENDER_GRAY_SRC})`));
+}
 
 /** サーバが必ず入れる日本語フォント（モデルの出力に頼らない。gen2 の Linux には日本語フォントが無く豆腐になるため）。Noto Sans JP の CSS は fonts.googleapis.com（render.ts の許可ホスト） */
 export const GEMINI_FONT_LINK = '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700;900&display=swap">';
@@ -185,7 +208,7 @@ export function createGeminiGenerator(deps: GeminiGeneratorDeps): StitchGenerato
         throw new GeminiStop('stitch-failed', null, 'tailwind-compile');
       }
       // 描画用には script を全部外す（sanitizeStitchHtml が戻す Tailwind CDN の script も。JS 無効でも読み込み要求を出さない）
-      const renderHtml = injectRenderHead(html.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, ''), css);
+      const renderHtml = injectRenderHead(inlineSlotImagesForRender(html.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '')), css);
       let shot: { mime: PresentImageMime; bytes: Uint8Array };
       try {
         const out = await deps.renderer.render(renderHtml, {
@@ -218,7 +241,7 @@ export function createGeminiGenerator(deps: GeminiGeneratorDeps): StitchGenerato
       const screen: StitchScreen = { html, screenshot: shot, visibleText: visibleTextOf(html), tailwindConfig };
       const durationMs = now() - started;
       deps.logger?.info('present stitch ok', {
-        provider: 'gemini', index: input.index, units, durationMs, htmlBytes: html.length, screenshot: shot.mime,
+        provider: 'gemini', promptVersion: GEMINI_INSTRUCTION_VERSION, index: input.index, units, durationMs, htmlBytes: html.length, screenshot: shot.mime,
         promptTokens: tokens.input, outputTokens: tokens.output, estimatedJpy: geminiJpy(tokens, deps.costParams),
       });
       return { ok: true, screen, units, durationMs };

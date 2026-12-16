@@ -1538,3 +1538,14 @@
 - 「ライブ提案」ボタン（プレゼン画面の上のバー・PresentPage.tsx）は**新しいタブ**で開く。Auth は sessionStorage 保存（live/firebase.ts）のため `noopener` は付けず（付けると新しいタブは未ログイン）、同じ origin の `window.open` で開いた直後に `opener` を切る。ポップアップが止められたら今のタブで開く。一覧の「開く」は変えない
 - テスト: 版・上限・max_tokens・最悪値（+2 円）・system の sha256（systems・brief だけ。check・Stitch・ART は不変）を更新
 - 戻し方: functions と hosting:app を 93461bc から deploy し直す（コメントは 1.3.0 の短い文に戻る。保存済みの長い文は表示のみで影響なし）
+
+## 0.68.3 — 2026-12-16（ライブ提案 Gemini: 写真の枠を出させ、今のサイトの写真と AI アバターを復活。feat/present-gemini-img-slots）
+
+- 原因: Gemini の指示文が外部画像を禁止していたため `<img>` が 0 件 → afterImages.ts の画像の枠が 0 → swapped=0 → スクリーンショット表示（アバターは HTML の After 表示のときだけ）
+- 変更（functions/src/present/gemini.ts のみ。画面側 afterImages.ts・LiveFrame・LiveSteps は不変）:
+  - 指示文 1.1.0: 写真が入る場所は `<img src="https://placehold.co/幅x高さ" alt width height class>`、背景写真は style の `background-image:url(https://placehold.co/…)`。ロゴ・装飾は SVG/CSS。`GEMINI_INSTRUCTION_VERSION` を追加し成功ログに出す
+  - サーバーの buildAfterHtml は既存のまま `<img>`（src 不問）と style の url() を画像の枠（data-pimg / data-pbg）にする
+  - 描画（スクリーンショット）用の HTML だけ `inlineSlotImagesForRender` で img の src・srcset・style の url(外部) を灰色のインライン SVG に置換（壊れた画像のアイコンを防ぐ）。保存する html は placehold.co のまま。render.ts（JS 無効・通信の許可リスト・安全化）は不変
+- 実測（ダミー brief で Gemini 1 回・¥11）: `<img>` 10 枚・描画に外部 img 0 件・壊れたアイコンなし・afterHtml の枠 10・ダミー画像 4 枚で swapped=8
+- テスト: tests/functions/present-gemini.test.mjs（21 件）・tests/unit/presentGeminiSlots.test.mjs（1 件）
+- 戻し方: functions を 5173bdf から deploy し直す

@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const req = createRequire(import.meta.url);
 const libDir = process.env.PRESENT_TEST_LIB_DIR ? resolve(process.env.PRESENT_TEST_LIB_DIR) : join(fileURLToPath(new URL('../../functions/lib', import.meta.url)));
-const { createGeminiGenerator, extractHtml, injectRenderHead, GEMINI_URL } = req(join(libDir, 'present/gemini.js'));
+const { createGeminiGenerator, extractHtml, injectRenderHead, inlineSlotImagesForRender, GEMINI_RENDER_GRAY_SRC, GEMINI_INSTRUCTION_VERSION, GEMINI_URL } = req(join(libDir, 'present/gemini.js'));
 const { validateBrief } = req(join(libDir, 'present/claude.js'));
 const { RenderError, renderRequestAllowed, renderChildEnv, createChromiumRenderer, RENDER_HARDENING_ARGS } = req(join(libDir, 'present/render.js'));
 const { parsePresentDesignProvider, presentWorkerSecretNames } = req(join(libDir, 'present/flags.js'));
@@ -111,14 +111,17 @@ test('gemini: injectRenderHead — before </head>; never before DOCTYPE; no-head
   assert.ok(!/<\/style><script>/i.test(d));
 });
 
-test('gemini: tailwind compile failure / sanitize null → stitch-failed, renderer not called; prompt forbids external images', async () => {
+test('gemini: tailwind compile failure / sanitize null → stitch-failed, renderer not called; prompt asks for placehold.co photo slots', async () => {
   const r = fakeRenderer();
   const out = await gen(fakeFetch(), r, { compileCss: async () => { throw new Error(CANARY); } }).generate(INPUT, okReserve());
   assert.equal(out.ok, false); assert.equal(out.code, 'stitch-failed'); assert.equal(r.calls.length, 0);
   const f = fakeFetch();
   await gen(f, fakeRenderer()).generate(INPUT, okReserve());
   const prompt = f.log[0].body.contents[0].parts[0].text;
-  assert.ok(prompt.includes('外部の画像') && prompt.includes('読み込めません'));
+  assert.ok(prompt.includes('読み込めません'));
+  assert.ok(prompt.includes('https://placehold.co/') && prompt.includes('<img>') && prompt.includes('alt') && prompt.includes('width') && prompt.includes('background-image:url('));
+  assert.ok(!prompt.includes('写真が要る場所は、色面'));
+  assert.equal(GEMINI_INSTRUCTION_VERSION, '1.1.0');
 });
 
 test('gemini: MOBILE → viewport 390 (DSF 2). input.deviceType wins over brief.device', async () => {
@@ -324,4 +327,26 @@ test('render: browser is always closed (success, failure, hard timeout); request
   assert.equal(c3.n, 1);
   const launchFail = { loadPuppeteer: async () => ({ launch: async () => { throw new Error(CANARY); } }), executablePath: 'dummy' };
   await assert.rejects(createChromiumRenderer(launchFail).render('x', { width: 1280 }), (e) => e.code === 'render-launch');
+});
+
+const SLOT_HTML = '<!DOCTYPE html><html><head></head><body><img src="https://placehold.co/1200x600" alt="店内" width="1200" height="600" class="object-cover" srcset="https://x.example/a.png 2x"><div style="background-image:url(https://placehold.co/800x400);height:200px"></div><img src="data:image/png;base64,AAAA" alt="x"><h1>焼きたて</h1></body></html>';
+
+test('gemini: inlineSlotImagesForRender swaps every img src / style url(external) for the inline gray SVG, keeps other attrs', () => {
+  const out = inlineSlotImagesForRender(SLOT_HTML);
+  assert.ok(!/https?:\/\/(?!www\.w3\.org)/.test(out), out);
+  assert.ok(!/srcset/i.test(out));
+  assert.equal(out.split(GEMINI_RENDER_GRAY_SRC).length - 1, 3);
+  assert.ok(out.includes('alt="店内"') && out.includes('width="1200"') && out.includes('class="object-cover"') && out.includes('height:200px'));
+  assert.ok(GEMINI_RENDER_GRAY_SRC.startsWith('data:image/svg+xml;base64,'));
+});
+
+test('gemini: screenshot HTML has no external img; stored html keeps the slot srcs', async () => {
+  const f = fakeFetch({ text: SLOT_HTML });
+  const r = fakeRenderer();
+  const out = await gen(f, r).generate(INPUT, okReserve());
+  assert.equal(out.ok, true);
+  const shot = r.calls[0].html;
+  assert.ok(!/<img\b[^>]*\ssrc="https?:/i.test(shot));
+  assert.ok(!/url\(https?:/i.test(shot));
+  assert.ok(/<img\b[^>]*\ssrc="https:\/\/placehold\.co\/1200x600"/i.test(out.screen.html));
 });
