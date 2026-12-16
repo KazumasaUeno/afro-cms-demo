@@ -619,13 +619,16 @@ export const PRESENT_STITCH_SECRET = 'STITCH_API_KEY';
 export const PRESENT_GEMINI_SECRET = 'GEMINI_API_KEY';
 /** 0.67.0: provider=gemini のときに法務の記録へ要る行（AI-SCOPE: present-gemini。「present」とは別の行） */
 export const PRESENT_GEMINI_SCOPE = 'present-gemini';
+/** 0.69.0: provider=image2html のときに更に要る行（お客様の写真を Gemini へ送る） */
+export const PRESENT_IMAGE2HTML_SCOPE = 'present-image2html';
 
 /** PRESENT_DESIGN_PROVIDER の値。未設定・空は stitch。stitch / gemini 以外（綴り違い）は throw（実行時は stitch に倒れるが、意図せず戻ったまま出さない） */
 export function parsePresentProviderStrict(raw) {
   const v = String(raw ?? '').trim().toLowerCase();
   if (v === '' || v === 'stitch') return 'stitch';
   if (v === 'gemini') return 'gemini';
-  throw new Error(`PRESENT_DESIGN_PROVIDER=${raw} は不正です（stitch / gemini）`);
+  if (v === 'image2html') return 'image2html';
+  throw new Error(`PRESENT_DESIGN_PROVIDER=${raw} は不正です（stitch / gemini / image2html）`);
 }
 
 /** gcloud を 1 回だけ呼ぶ（読み取りのみ。--project を必ず渡す。既定のプロジェクトに頼らない）。Windows の gcloud は .cmd なので shell 経由（引数は固定の文字列と検査済みの ID だけ） */
@@ -713,22 +716,26 @@ export function checkPresentGuard(project, { functionsDir = join(root, 'function
   }
   const provider = parsePresentProviderStrict(env('PRESENT_DESIGN_PROVIDER'));
   // 0.67.0 sec M3: Gemini（Google への実データの送信・Chromium でのサーバ描画）は別の法務の結論が要る。Stitch 用の「present」の行では通さない
-  if (provider === 'gemini' && !hasAiScopeLine(readFileSync(legalFile, 'utf8'), PRESENT_GEMINI_SCOPE)) {
-    throw new Error(`PRESENT_DESIGN_PROVIDER=gemini ですが docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md に行「AI-SCOPE: ${PRESENT_GEMINI_SCOPE}」（Gemini へのデータ送信の法務の結論）がありません。stitch のままにするか、ユーザーの判断の記録後に出す`);
+  const usesGemini = provider === 'gemini' || provider === 'image2html';
+  if (usesGemini && !hasAiScopeLine(readFileSync(legalFile, 'utf8'), PRESENT_GEMINI_SCOPE)) {
+    throw new Error(`PRESENT_DESIGN_PROVIDER=${provider} ですが docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md に行「AI-SCOPE: ${PRESENT_GEMINI_SCOPE}」（Gemini へのデータ送信の法務の結論）がありません。stitch のままにするか、ユーザーの判断の記録後に出す`);
+  }
+  if (provider === 'image2html' && !hasAiScopeLine(readFileSync(legalFile, 'utf8'), PRESENT_IMAGE2HTML_SCOPE)) {
+    throw new Error(`PRESENT_DESIGN_PROVIDER=image2html ですが docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md に行「AI-SCOPE: ${PRESENT_IMAGE2HTML_SCOPE}」（お客様の写真を Gemini へ送ることの記録）がありません。ユーザーの判断の記録後に出す`);
   }
   const flagsSrc = join(functionsDir, 'src', 'present', 'flags.ts');
   if (!existsSync(flagsSrc) || !stripJsComments(readFileSync(flagsSrc, 'utf8')).includes(`'${PRESENT_STITCH_SECRET}'`)) {
     throw new Error(`PRESENT_AI_MODE=on ですが functions/src/present/flags.ts が worker に ${PRESENT_STITCH_SECRET} を結んでいません`);
   }
-  if (provider === 'gemini' && !stripJsComments(readFileSync(flagsSrc, 'utf8')).includes(`'${PRESENT_GEMINI_SECRET}'`)) {
-    throw new Error(`PRESENT_DESIGN_PROVIDER=gemini ですが functions/src/present/flags.ts が worker に ${PRESENT_GEMINI_SECRET} を結んでいません`);
+  if (usesGemini && !stripJsComments(readFileSync(flagsSrc, 'utf8')).includes(`'${PRESENT_GEMINI_SECRET}'`)) {
+    throw new Error(`PRESENT_DESIGN_PROVIDER=${provider} ですが functions/src/present/flags.ts が worker に ${PRESENT_GEMINI_SECRET} を結んでいません`);
   }
   if (!/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(project)) throw new Error(`--project ${project} は gcloud に渡せる ID の形ではありません`);
   const versions = gcloudJson(exec, ['secrets', 'versions', 'list', PRESENT_STITCH_SECRET, '--project', project, '--filter=state=ENABLED', '--format=json'], `Secret ${PRESENT_STITCH_SECRET}`);
   if (versions.length === 0) throw new Error(`PRESENT_AI_MODE=on ですが Secret ${PRESENT_STITCH_SECRET} に有効な版がありません（NC-1。ユーザーが Secret Manager に作る）`);
-  if (provider === 'gemini') {
-    const gv = gcloudJson(exec, ['secrets', 'versions', 'list', PRESENT_GEMINI_SECRET, '--project', project, '--filter=state=ENABLED', '--format=json'], `Secret ${PRESENT_GEMINI_SECRET}`, 'PRESENT_DESIGN_PROVIDER=gemini');
-    if (gv.length === 0) throw new Error(`PRESENT_DESIGN_PROVIDER=gemini ですが Secret ${PRESENT_GEMINI_SECRET} に有効な版がありません（Secret Manager に作る。stitch へ戻すなら PRESENT_DESIGN_PROVIDER=stitch）`);
+  if (usesGemini) {
+    const gv = gcloudJson(exec, ['secrets', 'versions', 'list', PRESENT_GEMINI_SECRET, '--project', project, '--filter=state=ENABLED', '--format=json'], `Secret ${PRESENT_GEMINI_SECRET}`, `PRESENT_DESIGN_PROVIDER=${provider}`);
+    if (gv.length === 0) throw new Error(`PRESENT_DESIGN_PROVIDER=${provider} ですが Secret ${PRESENT_GEMINI_SECRET} に有効な版がありません（Secret Manager に作る。stitch へ戻すなら PRESENT_DESIGN_PROVIDER=stitch）`);
   }
   const fields = gcloudJson(exec, ['firestore', 'fields', 'ttls', 'list', '--project', project, '--format=json'], 'TTL policy');
   const missing = missingActiveTtlGroups(fields);

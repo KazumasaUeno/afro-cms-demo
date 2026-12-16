@@ -40,7 +40,7 @@ function harness(o = {}) {
   const renderer = { async render(html) { rendered.push(html); return { bytes: PNG_SHOT, mime: 'image/png', heightPx: 900 }; } };
   const logs = [];
   const rec = (l) => (m, f) => logs.push({ l, m, f });
-  const gen = createImage2HtmlGenerator({ apiKey: KEY, costParams: PARAMS, fetchImpl, renderer, logger: { info: rec('info'), warn: rec('warn'), error: rec('error') }, crop: async () => new Uint8Array(o.cropBytes ?? 800), compileCss: async () => '.a{color:red}', htmlBudgetBytes: o.htmlBudgetBytes });
+  const gen = createImage2HtmlGenerator({ apiKey: KEY, costParams: PARAMS, fetchImpl, renderer, logger: { info: rec('info'), warn: rec('warn'), error: rec('error') }, crop: async () => new Uint8Array(o.cropBytes ?? 800), compileCss: async () => '.a{color:red}', htmlBudgetBytes: o.htmlBudgetBytes, promptMaxChars: o.promptMaxChars });
   return { gen, events, rendered, logs, reserveUnit };
 }
 
@@ -82,6 +82,17 @@ test('image2html: reserve refused at call 1 → no HTML request; code from ledge
   assert.equal(out.ok, false);
   assert.equal(out.code, 'cap-run');
   assert.equal(h.events.filter((e) => e.ev === 'fetch').length, 1);
+});
+
+test('image2html: oversize prompt fails before reserve/fetch (prompt-oversize)', async () => {
+  const h = harness({ promptMaxChars: 500 });
+  const out = await h.gen.generate(INPUT, { reserveUnit: h.reserveUnit });
+  assert.equal(out.ok, false);
+  assert.equal(out.code, 'stitch-failed');
+  assert.equal(out.sent, false);
+  assert.equal(out.units, 0);
+  assert.equal(h.events.length, 0, 'no reserve, no fetch');
+  assert.ok(h.logs.some((l) => l.l === 'warn' && l.f?.step === 'prompt-oversize'));
 });
 
 test('image2html: HTTP 500 on image call → stitch-failed, no second reserve, logs carry no body/key', async () => {

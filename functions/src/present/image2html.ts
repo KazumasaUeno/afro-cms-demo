@@ -12,7 +12,7 @@
 import type { AiLogger } from '../ai/log';
 import { PRESENT_I2H_ATTRS, PRESENT_SIZE_LIMITS, sniffImageMime, type PresentImageMime } from '../ai/shared/presentContract';
 import { classTokens, compileTailwindCss, parseTailwindConfig, type CompileCss } from './afterHtml';
-import { GEMINI_MAX_OUTPUT_TOKENS, geminiImageJpy, geminiJpy, image2htmlWorstJpyPerCall, type PresentCostParams } from './cost';
+import { GEMINI_IMAGE_MAX_INPUT_TOKENS, GEMINI_MAX_INPUT_TOKENS, GEMINI_MAX_OUTPUT_TOKENS, geminiImageJpy, geminiJpy, image2htmlWorstJpyPerCall, type PresentCostParams } from './cost';
 import { GEMINI_HOST, extractHtml, injectRenderHead, inlineSlotImagesForRender } from './gemini';
 import type { ReserveResult, StitchGenerator, StitchInput, StitchResult, StitchScreen } from './ports';
 import { buildImage2HtmlHtmlPrompt, buildImage2HtmlImagePrompt, IMAGE2HTML_PROMPT_VERSION } from './image2htmlPrompts';
@@ -57,6 +57,8 @@ export interface Image2HtmlDeps {
   resizeImage?: (bytes: Uint8Array, mime: PresentImageMime, opts?: { timeoutMs?: number }) => Promise<{ bytes: Uint8Array; mime: PresentImageMime }>;
   crop?: CropFn;
   htmlBudgetBytes?: number;
+  /** テスト用: 指示文の上限（字）を絞る。省略時は cost.ts の GEMINI_IMAGE_MAX_INPUT_TOKENS / GEMINI_MAX_INPUT_TOKENS */
+  promptMaxChars?: number;
 }
 
 type FailCode = Extract<StitchResult, { ok: false }>['code'];
@@ -162,6 +164,8 @@ export function createImage2HtmlGenerator(deps: Image2HtmlDeps): StitchGenerator
     }
 
     try {
+      // 最悪値の前提（cost.ts）を守る: 指示文が入力の上限を超えるなら予約も送信もしない（1 トークン/字の保守的な見積り。gemini.ts と同じ）
+      if (buildImage2HtmlImagePrompt(input).length > (deps.promptMaxChars ?? GEMINI_IMAGE_MAX_INPUT_TOKENS) || buildImage2HtmlHtmlPrompt(input).length > (deps.promptMaxChars ?? GEMINI_MAX_INPUT_TOKENS)) throw new Stop('stitch-failed', null, 'prompt-oversize');
       const photoParts = photos.map((p) => ({ inlineData: { mimeType: p.mime, data: b64(p.bytes) } }));
       // ① デザイン画像
       const first = await call(0, IMAGE2HTML_IMAGE_MODEL, {

@@ -1558,3 +1558,18 @@
 - 実測（ダミー brief で Gemini 1 回・¥11）: `<img>` 10 枚・描画に外部 img 0 件・壊れたアイコンなし・afterHtml の枠 10・ダミー画像 4 枚で swapped=8
 - テスト: tests/functions/present-gemini.test.mjs（21 件）・tests/unit/presentGeminiSlots.test.mjs（1 件）
 - 戻し方: functions を 5173bdf から deploy し直す
+
+## 0.69.0 — 2026-12-16（ライブ提案: デザイン生成に image2html を追加。feat/present-image2html）
+
+- 目的: ライブ提案のデザインを「お客様の要望を先頭に置いた画像生成 → その画像を HTML 化」の流れに切り替えられるようにする（2026-12-16 会議。プロトタイプ prototypes/present-image2html で品質確認済み）
+- 変更:
+  - `PRESENT_DESIGN_PROVIDER=image2html`（既定は stitch のまま。知らない値も stitch）。① gemini-3-pro-image が 9:16・2K のデザイン画像 → ② gemini-4-hydrogen が画像と写真を見て 1 ページの HTML → ③ AI の写真をデザイン画像から切り出して埋め込み（`img[data-i2h-crop]`）→ 安全化 → サーバ描画
+  - お客様がアップロードした写真の画像は Gemini へ送る（Before の画像は送らない）。「写真を使うな」の指示は廃止
+  - 動きは AI が書いた CSS だけ（JS なし）。描画では animation・transition を止める
+  - 外部呼び出しごとに予約（画像 → HTML 化）。指示文が入力の上限を超えるときは予約も送信もしない（prompt-oversize）
+  - 画面: AI の写真だけのページ（Before・お客様の写真なし）もスクリーンショットに戻さず HTML で表示（afterImages.ts。stitch / gemini は変わらない）
+  - デプロイ関門: image2html は法務の行「AI-SCOPE: present-gemini」と「AI-SCOPE: present-image2html」、GEMINI_API_KEY の有効な版を要求
+  - 法務の記録 1.3（ユーザー判断 2026-12-16。法的結論ではない）
+- 費用の上限（月・案件）は設けない（ユーザー決定）
+- 未検証: 実費・Linux での描画・エミュレータ試験（docs/TODO.md 0.69.0）。設計メモ: docs/design/PLAN_0.69.0_IMAGE2HTML.md
+- 戻し方: functions/.env の PRESENT_DESIGN_PROVIDER を stitch / gemini に戻して functions を deploy し直す（コードは残してよい）

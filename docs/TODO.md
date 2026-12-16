@@ -15,6 +15,13 @@
 - [ ] **法務の記録に行「AI-SCOPE: present-gemini」が無い**: ユーザーの承認後に docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md へ書く。それまで provider=gemini のデプロイは関門が止める
 - [ ] Cloud Functions 第 2 世代（Linux）での Chromium の起動・日本語フォント（Noto Sans JP の Google Fonts 読み込み）・コールドスタートの実機確認
 
+## 0.69.0（image2html）の残り
+
+- [ ] **実費の確認**: 1 案の実費（画像モデル＋HTML 化）を Google Cloud の請求で確認する。プロトタイプの実測は約 ¥35/案だが公式の単価表は資料間で食い違う [UNKNOWN]（cost.ts の最悪値との差）。担当: platform-engineer
+- [ ] **Cloud Functions 第 2 世代（Linux）での描画確認**: CSS アニメーション（animation-timeline: view() 等）を止めて描いたスクリーンショットが崩れないこと・日本語フォント。実機で 1 回通す（backend-engineer / qa-engineer）
+- [ ] **エミュレータ試験**: loadPhotoImages（お客様の写真の読み出し）と、呼び出しごとの予約（reserveUnit 0/1 の settle）を Firestore エミュレータで通す。今は Stub のみ（backend-engineer）
+- [ ] 画面（実ブラウザ）で img[data-i2h-crop] だけのページが iframe 表示になり CSS アニメーションが動くことの確認（frontend-engineer / qa-engineer）
+
 ## 0.66.0 の残り（2026-12-15 コードレビュー Minor）
 
 - task.ts:466-469: brief が both 以外のとき m{i} を消すため、次の both で attempt 0 が再利用される（今は到達しない）。消さずに failed の墓標にする
