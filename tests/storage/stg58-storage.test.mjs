@@ -57,10 +57,10 @@ describe('ST-07・G-3: cms-uploads/{pid}/{uid}/{uploadId} への upload（役割
     await assertFails(up(ctxOf('admin1', { email_verified: false }), 'cms-uploads/p1/admin1/u1'));
     await assertFails(env.unauthenticatedContext() && up(env.unauthenticatedContext(), 'cms-uploads/p1/admin1/u1'));
   });
-  test('他人の uid の下・6MB・image 以外の contentType・上書き・削除は拒否', async () => {
+  test('他人の uid の下・20MB 超・image 以外の contentType・上書き・削除は拒否', async () => {
     await world(ACCTS);
     await assertFails(up(ctxOf('admin1'), 'cms-uploads/p1/dev1/u1'));
-    await assertFails(up(ctxOf('admin1'), 'cms-uploads/p1/admin1/big', new Uint8Array(5 * 1024 * 1024 + 1)));
+    await assertFails(up(ctxOf('admin1'), 'cms-uploads/p1/admin1/big', new Uint8Array(20 * 1024 * 1024 + 1)));
     await assertFails(up(ctxOf('admin1'), 'cms-uploads/p1/admin1/html', new TextEncoder().encode('<html></html>'), 'text/html'));
     await assertFails(up(ctxOf('admin1'), 'cms-uploads/p1/admin1/svg', new TextEncoder().encode('<svg/>'), 'image/svg+xml'));
     await assertSucceeds(up(ctxOf('admin1'), 'cms-uploads/p1/admin1/once'));

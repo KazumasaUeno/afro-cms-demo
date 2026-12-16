@@ -2,7 +2,7 @@
 import sharp from 'sharp';
 import { CmsError, fail, ID_RE } from './common';
 
-export const MAX_STAGING_BYTES = 5 * 1024 * 1024;
+export const MAX_STAGING_BYTES = 20 * 1024 * 1024;
 const MAX_PIXELS = 40_000_000; // limitInputPixels と同じ値
 const MAX_EDGE = 2560;
 

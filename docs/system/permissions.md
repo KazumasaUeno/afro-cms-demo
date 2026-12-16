@@ -206,7 +206,7 @@ superseded_by: null
 | デザインのすべての書き込み（承認・代理承認を含む） | ボタン | ○（境界） | クライアントは全拒否 [FACT:code firestore.rules:333] [FACT:code firestore.rules:553] |
 | AI 下書き | ボタン | ○（境界） | クライアントは全拒否 |
 | 制作の完了・品質チェック・CMS・診断（段階 5〜8） | ボタン | ○（境界） | クライアントは全拒否（読み取りだけ §3） |
-| CMS の画像のアップロード | ファイル選択 | ○（`finalizeCmsAsset` が形式を再判定） | Storage Rules（本人のパス・5MB・形式）[FACT:code storage.rules:22] |
+| CMS の画像のアップロード | ファイル選択 | ○（`finalizeCmsAsset` が形式を再判定） | Storage Rules（本人のパス・20MB・形式）[FACT:code storage.rules:22] |
 | 招待・アカウント作成 | ユーザー管理画面 | ○（`provisionInvitee`） | ○（`invites`・`claimOk`） |
 
 ## 6. 代理承認（管理者がお客様の代わりに承認する）

@@ -94,7 +94,7 @@ stateDiagram-v2
 | DSN-FEAT013-44 | projects/{pid}/publishJobs/{jobId} | 配信の仕事 | admin・担当 [FACT:code firestore.rules:609] |
 | DSN-FEAT013-45 | publishTargets/{pid} | 公開先（mode・aws の 5 項目・baseUrl・除外パス・レイアウトの場所） | admin・担当（list は admin） [FACT:code firestore.rules:1118] |
 | DSN-FEAT013-46 | system/cmsTick | 全件再配信の最終時刻 | （Rules の該当は本書の範囲外） [FACT:code functions/src/cms/callables.ts:501] |
-| DSN-FEAT013-47 | Storage cms-uploads/{pid}/{uid}/{uploadId} | 画像の受け口。本人・5MB・jpeg/png/webp・新規作成だけ。誰も読めない | [FACT:code storage.rules:19] [FACT:code storage.rules:20] |
+| DSN-FEAT013-47 | Storage cms-uploads/{pid}/{uid}/{uploadId} | 画像の受け口。本人・20MB・jpeg/png/webp・新規作成だけ。誰も読めない | [FACT:code storage.rules:19] [FACT:code storage.rules:20] |
 | DSN-FEAT013-48 | Storage cms/{pid}/assets/・cms-dryrun/{pid}/・cms/{pid}/layout/ | 画像（案件を読める人）・DryRun の出力とレイアウト（admin・担当）。クライアントは書けない | [FACT:code storage.rules:31] [FACT:code storage.rules:36] [FACT:code storage.rules:40] |
 
 - Index: 予約の到来（status＋scheduledAt）と仕事（state＋nextAttemptAt・state＋leaseUntil）は collection group、全件再配信は hasPublished の fieldOverride [FACT:code firestore.indexes.json:44] [FACT:code firestore.indexes.json:60] [FACT:code firestore.indexes.json:68] [FACT:code firestore.indexes.json:94]

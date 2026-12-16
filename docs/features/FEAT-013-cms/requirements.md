@@ -88,7 +88,7 @@ superseded_by: null
 ### 13.3 画像
 | ID | 要件 | 根拠 |
 |---|---|---|
-| FR-013-40 | 画面は JPEG・PNG・WebP の 5MB 以下だけを受け付け、Storage の受け口（cms-uploads/{案件}/{本人}/{ID}）へ置く | [FACT:code src/live/pages/LiveCmsPage.tsx:250] [FACT:code src/live/pages/LiveCmsPage.tsx:256] [FACT:code storage.rules:22] |
+| FR-013-40 | 画面は JPEG・PNG・WebP の 20MB 以下だけを受け付け、Storage の受け口（cms-uploads/{案件}/{本人}/{ID}）へ置く [DECISION: user 2026-12-16 上限を 5MB から 20MB へ。画素数の上限 4,000 万は変更なし] | [FACT:code src/live/pages/LiveCmsPage.tsx:250] [FACT:code src/live/pages/LiveCmsPage.tsx:256] [FACT:code storage.rules:22] |
 | FR-013-41 | サーバー（finalizeCmsAsset）が中身で形式を判定し（申告の種類は使わない）、4,000 万画素まで、長辺 2,560px 以内の WebP に作り直す（位置情報などのメタデータは落ちる）。受け口の原本は消す | [FACT:code functions/src/cms/image.ts:24] [FACT:code functions/src/cms/image.ts:25] [FACT:code functions/src/cms/image.ts:26] [FACT:code functions/src/cms/callables.ts:231] |
 | FR-013-42 | 画面は画像を Storage から読んだ bytes で表示する（期限の無いダウンロード URL を使わない） | [FACT:code src/live/pages/LiveCms/useCmsData.ts:52] |
 | FR-013-43 | 画像の削除（deleteCmsAsset）は、どのページ（本文・公開版）も使っていないときだけ。画面からは呼ばれない | [FACT:code functions/src/cms/callables.ts:252] [FACT:code functions/src/cms/callables.ts:253] [OPEN Q-526] |
@@ -128,7 +128,7 @@ superseded_by: null
 | EX-013-3 | スラッグの重複 | 「この URL はすでに使われています」 | [FACT:code src/live/pages/LiveCms/cmsErrors.ts:21] |
 | EX-013-4 | スラッグの形式・本文の不正 | 理由の文言を出す（入力の値はエラーに入れない） | [FACT:code src/live/pages/LiveCms/cmsErrors.ts:23] [FACT:code functions/src/cms/callables.ts:40] |
 | EX-013-5 | 運用の段階でない | 「サイトの公開後（運用の段階）から使えます」 | [FACT:code src/live/pages/LiveCms/cmsErrors.ts:19] |
-| EX-013-6 | 画像が 5MB 超・形式外・壊れている | 画面で止めるか、サーバーが拒否し受け口と途中の画像を消す | [FACT:code src/live/pages/LiveCmsPage.tsx:251] [FACT:code functions/src/cms/callables.ts:236] |
+| EX-013-6 | 画像が 20MB 超・形式外・壊れている | 画面で止めるか、サーバーが拒否し受け口と途中の画像を消す | [FACT:code src/live/pages/LiveCmsPage.tsx:251] [FACT:code functions/src/cms/callables.ts:236] |
 | EX-013-7 | 配信の失敗 | 再試行、8 回で失敗。ページに配信の状態（deliveryState）が残るが、画面には出ない（src を grep して deliveryState の表示 0 件）。**決定 2026-12-11: 管理者とお客様の画面に出す（FR-013-61。未実装）** | [FACT:code functions/src/cms/callables.ts:347] [INFERENCE] |
 | EX-013-8 | 予約の時刻に定期処理が止まっていた | 次の実行で拾う。30 分以上遅れた予約の件数を WARN に出す | [FACT:code functions/src/cms/tick.ts:25] [FACT:code functions/src/cms/callables.ts:450] |
 | EX-013-9 | 画面の入力の検査とサーバーの検査が違う（9 節） | 画面で通ってもサーバーが拒否する | [OPEN Q-523] |
@@ -155,7 +155,7 @@ superseded_by: null
 | AC-FEAT013-14 | スラッグの重複・形式外・予約語は保存できない（O15） | 異常 |
 | AC-FEAT013-15 | 管理者の代理は理由必須で、記録に代理と残る（O16） | 正常／異常 |
 | AC-FEAT013-16 | 公開は既定で DryRun の記録だけ。両方の条件が揃ったときだけ AWS へ書き、CMS のパスの外へは書かない（O17） | 正常／異常 |
-| AC-FEAT013-17 | 画像は本人の受け口へ 5MB 以下の画像だけ置け、サーバーが WebP に作り直してメタデータを落とす | 正常／異常 |
+| AC-FEAT013-17 | 画像は本人の受け口へ 20MB 以下の画像だけ置け、サーバーが WebP に作り直してメタデータを落とす | 正常／異常 |
 | AC-FEAT013-18 | 配信の失敗は 8 回まで再試行し、止まった仕事は再送できる | 異常 |
 | AC-FEAT013-19 | 公開を取り消す・ページを削除すると、そのページだけが使っていた画像の URL も見えなくなる（公開先から消え、キャッシュも無効化）。ほかのページが使う画像は消えない（FR-013-57。未実装） | 正常／異常 |
 | AC-FEAT013-20 | スラッグ `p`・`api` は保存できない（FR-013-58。未実装） | 異常 |

@@ -41,7 +41,7 @@ superseded_by: null
 | AC-FEAT013-15 | 管理者の代理は理由 1〜200 字必須、記録に proxy・note | tests/unit/stg58Cms.transition.test.mjs:110 ／ tests/unit/stg58Cms.client.test.mjs:47 ／ tests/unit/stg58UiCms.test.mjs:69 | 既存 |
 | AC-FEAT013-16 | DryRun が既定、両方の条件で AWS。キーは news/・_cms/・p/ だけ、Content-Type・無効化の上限、ACL 不使用、古い公開で上書き・削除しない、audience を保存しない、STS 900 秒、SDK は動的 import | tests/unit/stg58Publish.test.mjs:51〜:334 ／ tests/unit/stg58Cms.deliver.test.mjs:17 ／ :31 ／ :38 ／ :54 ／ :60 | 既存 |
 | AC-FEAT013-16 | 公開版が参照する画像を HTML より先に置き、読めなければ公開済みにしない | tests/unit/stg58Cms.fixes.test.mjs:161 ／ :168 | 既存 |
-| AC-FEAT013-17 | 画像: 5MB 超・GIF・SVG・偽の宣言を拒否、Exif が落ちる、4,000 万画素の上限、パスの uid は呼び出し者 | tests/unit/stg58Cms.image.test.mjs:15〜:51 | 既存 |
+| AC-FEAT013-17 | 画像: 20MB 超・GIF・SVG・偽の宣言を拒否、Exif が落ちる、4,000 万画素の上限、パスの uid は呼び出し者 | tests/unit/stg58Cms.image.test.mjs:15〜:51 | 既存 |
 | AC-FEAT013-18 | 再試行 8 回（1・2・4・8・15… 分）、lease 回復も失敗に数える、全件再配信は admin・1 時間に 1 回・100 件で区切る | tests/unit/stg58Cms.tick.test.mjs:36 ／ :50 ／ :55 ／ tests/unit/stg58Cms.fixes.test.mjs:196〜:213 ／ :267〜:281 | 既存 |
 | （非機能・構成） | publisher SA は 3 本だけ、ユーザー向け callable は AWS を import しない、記録は create() だけ、enqueue の失敗は WARN だけ | tests/unit/stg58Cms.wiring.test.mjs:17 ／ :24 ／ :39 ／ :47 | 既存 |
 | （画面） | 保存直後に「未保存」と出ない、作成 → 承認依頼が実 ID へ届く、記録の操作名がすべて日本語 | tests/unit/finalFix58.test.mjs:36 ／ :68 ／ :84 | 既存 |

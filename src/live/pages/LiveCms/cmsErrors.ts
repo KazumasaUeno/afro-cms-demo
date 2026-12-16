@@ -24,6 +24,6 @@ export function cmsErrorText(e: unknown): string {
     if (reason.startsWith('doc')) return '本文に使えない内容が含まれています';
     return '入力内容を確認してください';
   }
-  if (code === 'resource-exhausted') return '画像が大きすぎます（5MB 以下）';
+  if (code === 'resource-exhausted') return '画像が大きすぎます（20MB 以下）';
   return '保存できませんでした。接続を確かめてもう一度お試しください';
 }
