@@ -25,8 +25,8 @@ export const PRESENT_CAPS = {
 
 /** 時間の上限（AC1・AC14。ミリ秒） */
 export const PRESENT_TIMEOUTS = {
-  /** サイト取得の全体の締め切り（ページ + CSS を並行で） */
-  siteFetchMs: 15_000,
+  /** サイト取得の全体の締め切り（ページ + CSS を並行で）。2026-12-16: 15 秒 → 18 秒（画像の配信が遅いサイトの写真を落とさないため。displayMs 20 秒の内側） */
+  siteFetchMs: 18_000,
   /** 送信から「現在のページ」表示まで [TARGET]（書き込み・snapshot を含む） */
   displayMs: 20_000,
   /** 1 案の Stitch 予算（生成 + poll + 取得 + DESIGN でないときの作り直し 1 回）。live run 2026-12-02: generate 1 回 83〜116 秒 → 作り直し込みで 300 秒。
@@ -529,7 +529,53 @@ export interface PresentBrief {
    * 画面の「AI デザイナー」の吹き出しと PDF に出す。これより前の run には無い（画面は吹き出しを出さない。PDF は directions だけ）。Stitch・check・art には送らない
    */
   rationales?: [string, string, string];
+  /**
+   * 方式B（PRESENT_DESIGN_STRATEGY=angles）: 3 案を「訴求の切り口」で分ける。案ごとの主役・言葉・構成・書体・地の色・ボタンの文言。
+   * あるときは prompts.ts が役割（resemble/middle/bold）と明るさの固定の代わりにこれで指示文を組む。無い run は今までどおり
+   */
+  angles?: [PresentAngle, PresentAngle, PresentAngle];
 }
+
+/** 方式B の 1 案の切り口（brief の angles。文字はルール層で長さを切る） */
+export interface PresentAngle {
+  /** 切り口の名前（例: 職種と働き方からすぐ探す） */
+  name: string;
+  /** ファーストビューの主役（何を一番に見せるか） */
+  heroSubject: string;
+  /** ファーストビューの見出し（日本語・入力にある事実だけ） */
+  message: string;
+  /** セクションの順（上から） */
+  sectionOrder: string[];
+  /** ファーストビューの組み方 */
+  firstView: string;
+  /** ページ全体の組み方 */
+  layout: string;
+  typeface: PresentAngleTypeface;
+  /** 地の色の使い方（どの色を広い面に使うか） */
+  ground: string;
+  /** 主ボタンの文言（日本語・短く） */
+  cta: string;
+  photos: 'many' | 'some' | 'few';
+  /** この案でやらないこと */
+  avoid: string[];
+  /** オープニングの型（切り口・雰囲気で AI が選ぶ。無い・3 案とも同じ → 案の番号で決める） */
+  opening?: PresentOpening;
+  /** 業種・切り口にちなんだ背景の題材（英語の一般名詞。例: soft shadows of eyeglasses）。画像生成の背景に使う */
+  motif?: string;
+  /** 動く背景（コードの型。ファーストビューの奥に重ねる） */
+  bgMotion?: PresentBgMotion;
+}
+
+/** 方式B の動く背景（SVG・CSS だけ。費用なし）: circuit＝線の上を点が走る（未来的・技術）／geometric＝幾何学の線がゆっくり動く（知的・建築・デザイン）／glow＝やわらかい光がゆっくり漂う（やさしさ・美容・暮らし）／none */
+export const PRESENT_BG_MOTIONS = ['none', 'circuit', 'geometric', 'glow'] as const;
+export type PresentBgMotion = (typeof PRESENT_BG_MOTIONS)[number];
+
+/** 方式B のオープニング（CSS だけ）: wipe＝色の幕が上へ（きびきび・実用）／iris＝中心から円で開く（親しみ・楽しさ）／fade＝ロゴと線のあとゆっくり消える（上品・信頼） */
+export const PRESENT_OPENINGS = ['wipe', 'iris', 'fade'] as const;
+export type PresentOpening = (typeof PRESENT_OPENINGS)[number];
+
+export const PRESENT_ANGLE_TYPEFACES = ['gothic', 'serif', 'rounded'] as const;
+export type PresentAngleTypeface = (typeof PRESENT_ANGLE_TYPEFACES)[number];
 
 /** 1 案の Claude チェック（AC4: 要件の反映 ○/△・気になる点・入力に無い数字や連絡先） */
 export interface PresentCheck {
@@ -694,6 +740,12 @@ export interface PresentBeforeImage {
   w: number;
   h: number;
   bytes: number;
+  /** 方式B: JPEG の画像（写真らしい。全面の背景の枠には JPEG だけを入れる＝画面のキャプチャ・図を背景にしない）。無い＝不明 */
+  jpeg?: true;
+  /** 方式B: マスコット・キャラクターらしい（alt・class・id・ファイル名の手がかり。オープニングに出す）。無い＝不明 */
+  mascot?: true;
+  /** 方式B: ロゴの色の明るさ（透過の上の線が白っぽい＝light。オープニングの幕の色を決める）。無い＝不明（dark 扱い） */
+  tone?: 'light' | 'dark';
 }
 
 /** After の HTML に使う属性名（完全一致でだけ扱う。サーバーは付ける前に、元からある同名の属性を全部消す） */
@@ -1596,7 +1648,7 @@ export function presentTaskKey(p: PresentTaskPayload): string {
 }
 
 /** 1 つのタスクの中の AI 呼び出しの名前（予約の callKey = タスク鍵 + 呼び出し名。同じ鍵の予約は使い回す） */
-export type PresentCallName = 'claude-analyze' | 'claude-brief' | 'claude-check' | 'claude-art' | `stitch-${number}`;
+export type PresentCallName = 'claude-analyze' | 'claude-brief' | 'claude-check' | 'claude-art' | `stitch-${number}` | `image-${number}` | 'gemini-review';
 /** Firestore の文書 ID に使えるよう ':' を '_' にする */
 export const presentCallKey = (taskKey: string, call: PresentCallName): string => `${taskKey}:${call}`.replace(/:/g, '_');
 

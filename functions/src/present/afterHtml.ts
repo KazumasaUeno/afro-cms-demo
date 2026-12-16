@@ -10,6 +10,7 @@
  * - script・link・meta http-equiv を全部消す・a の href は "#"（S7）・Material Symbols / Icons は中身を空にして隠す・外部の画像の URL は全部消す
  * - 失敗（例外・上限超え・締め切り）は null を返すだけ（呼ぶ側 task.ts が warn を出し、案は失敗にしない）。HTML・alt・URL は記録しない
  */
+import { geminiAngleCss } from './angleCss';
 import {
   PRESENT_AFTER_ATTRS,
   PRESENT_AFTER_CONFIG_KEY_RE,
@@ -24,7 +25,12 @@ import {
   presentUsableImageIds,
   type PresentAfterPackKey,
   type PresentBeforeImage,
+  type PresentOpening,
+  type PresentBgMotion,
+  type PresentAngleTypeface,
 } from '../ai/shared/presentContract';
+import { paletteOf } from './artFill';
+import { applyBgMotion } from './bgMotion';
 import { afterDecorPlan, afterPackCss, afterPackKeyOf, decorateAfterHtml, type AfterPackOption } from './afterPacks';
 import { parseAttrsKeep, rebuildTag } from './imageInventory';
 import { LOGO_RE, TAG_RE, cleanCss, injectCspMeta, parseAttrs, type Attr } from './sanitize';
@@ -442,7 +448,7 @@ export interface AfterSlots {
  * 0.60.0 mascotPlaced（afterDecorPlan で飾りがマスコットを置くと決まったときだけ）: マスコット（presentMascotPick の mascotId）は写真の枠に入れない。
  * イラスト 1 回の枠は 2 番目のイラスト（decoId）が使う。置かない（section が無い等）なら 0.59.0 と同じ（Codex P2）
  */
-function photoPicker(images: readonly PresentBeforeImage[], mascotPlaced = false) {
+function photoPicker(images: readonly PresentBeforeImage[], mascotPlaced = false, noIllustration = false) {
   const usable = presentUsableImageIds(images);
   // 0.66.0: お客様の写真（id 9000+slot）は目録の順（presentPhotoImages: メインの写真が先）で先に、Before の写真は今まで通り面積の大きい順
   const usablePhotos = images.filter((i) => usable.has(i.id) && i.role === 'photo');
@@ -451,12 +457,20 @@ function photoPicker(images: readonly PresentBeforeImage[], mascotPlaced = false
     ...usablePhotos.filter((i) => !isPresentPhotoImageId(i.id)).sort((a, b) => b.w * b.h - a.w * a.h || b.bytes - a.bytes || a.id - b.id),
   ];
   const decoId = mascotPlaced ? presentMascotPick(images).decoId : null;
-  const illustration = mascotPlaced
+  const illustration = noIllustration ? undefined : mascotPlaced
     ? images.find((i) => i.id === decoId)
     : images.find((i) => usable.has(i.id) && i.role === 'illustration');
   const uses = new Map<number, number>();
   let illusDone = false;
-  return (): { id: number; fit: 'cover' | 'contain'; kind: 'photo' | 'illustration' } | null => {
+  return (only?: (img: PresentBeforeImage) => boolean): { id: number; fit: 'cover' | 'contain'; kind: 'photo' | 'illustration' } | null => {
+    if (only) {
+      // 方式B の全面の枠: 条件に合う写真だけ（使っていないもの→上限まで）。イラストは入れない
+      const ok = photos.filter(only);
+      const p = ok.find((x) => !uses.has(x.id)) ?? ok.find((x) => (uses.get(x.id) ?? 0) < PRESENT_AFTER_LIMITS.photoUses);
+      if (!p) return null;
+      uses.set(p.id, (uses.get(p.id) ?? 0) + 1);
+      return { id: p.id, fit: 'cover', kind: 'photo' };
+    }
     const fresh = photos.find((p) => !uses.has(p.id));
     if (fresh) {
       uses.set(fresh.id, 1);
@@ -507,6 +521,113 @@ export interface AfterBuildOptions {
    * 無いときは 0.59.0 と同じ出力。ここでは AFTER_WOW_PACKS を見ない（task.ts だけが決める。lead F2）
    */
   pack?: AfterPackOption;
+  /**
+   * 方式B（brief.angles がある案）。pack と一緒には使わない（飾り・マスコットを置かない）。
+   * 全面の背景の枠には JPEG の写真だけ（無ければ枠を消して地の色）／data-slot="art|flag|map" の枠に写真を入れない／
+   * 主ボタン（cta と同じ文言の a・button）は ctaKeep 個まで（先頭 2 つと最後。ほかは文字リンク）
+   */
+  angles?: { cta: string; opening?: PresentOpening; bgMotion?: PresentBgMotion; typeface?: PresentAngleTypeface };
+}
+
+export { PRESENT_OPENINGS, type PresentOpening } from '../ai/shared/presentContract';
+
+/** tailwind.config の primary（#rgb / #rrggbb だけ。無ければ null） */
+function configPrimary(config: TailwindConfigData | null): string | null {
+  const colors = config?.extend?.colors;
+  if (!colors || typeof colors !== 'object') return null;
+  const c = colors as Record<string, unknown>;
+  const hexOf = (v: unknown): string | null => {
+    const x = typeof v === 'string' ? v : v && typeof v === 'object' ? (v as Record<string, unknown>).DEFAULT ?? (v as Record<string, unknown>)['600'] ?? (v as Record<string, unknown>)['500'] : null;
+    return typeof x === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(x.trim()) ? x.trim() : null;
+  };
+  // primary → 1 段の入れ子の primary（brand.primary 等）→ brand → accent
+  const nested = Object.values(c).map((v) => (v && typeof v === 'object' ? hexOf((v as Record<string, unknown>).primary) : null)).find((x) => x);
+  return hexOf(c.primary) ?? nested ?? hexOf(c.brand) ?? hexOf(c.accent);
+}
+
+/** オープニングの見た目の手がかり（ロゴの明るさ・マスコットの有無） */
+export interface PresentOpeningLook {
+  /** ロゴが白抜き（light）なら色の幕、そうでなければ白い幕（ロゴが消えないように） */
+  tone?: 'light' | 'dark';
+  mascot?: boolean;
+}
+
+/**
+ * オープニングの CSS。幕のふだんの形は「見えない」（動きを止める PDF・動きを減らす設定では幕が出ない）。
+ * 動くときだけ keyframes の始まりで幕が見え、最後に消える（forwards）。そのあと最初のセクションがふわっと上がる。
+ * 2026-12-16: 白い札にロゴを小さく載せる形をやめた（安っぽい・白抜きのロゴが消える）。ロゴは大きく札なし、幕の色はロゴの明るさで決める。
+ * マスコットがいれば、ロゴの上にぴょんと出る
+ */
+export function presentOpeningCss(kind: PresentOpening, color: string, look: PresentOpeningLook = {}): string {
+  const light = look.tone === 'light';
+  // 幕の色: 白抜きのロゴ → ブランド色の幕に白の線 ／ それ以外 → 白い幕にブランド色の線（幕の下端にブランド色の帯）
+  const curtain = light ? `background:${color}` : `background:#fff;box-shadow:inset 0 -6px 0 ${color}`;
+  const lineColor = light ? '#fff' : color;
+  const extra = look.mascot ? 0.5 : 0;
+  const base = `.popen{position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;pointer-events:none;visibility:hidden;opacity:0}` +
+    `.popen-in{display:flex;flex-direction:column;align-items:center;gap:20px}` +
+    `.popen-logo{height:clamp(64px,9vw,112px);width:auto;max-width:min(64vw,440px);object-fit:contain}` +
+    `.popen-mascot{height:clamp(96px,14vw,168px);width:auto;max-width:40vw;object-fit:contain}` +
+    `.popen-line{display:block;height:3px;width:0;border-radius:3px;background:${lineColor}}`;
+  const parts = `@keyframes popen-logo{from{opacity:0;transform:translateY(10px) scale(.94)}}` +
+    `@keyframes popen-line{from{width:0}to{width:min(40vw,200px)}}` +
+    `@keyframes popen-hop{0%{opacity:0;transform:translateY(48px) scale(.6)}55%{opacity:1;transform:translateY(-14px) scale(1.06)}75%{transform:translateY(4px) scale(.98)}100%{transform:none}}` +
+    `.popen-logo{animation:popen-logo .6s ${look.mascot ? '.35s' : '.05s'} cubic-bezier(.2,.8,.2,1) both}` +
+    `.popen-line{animation:popen-line .7s ${look.mascot ? '.6s' : '.3s'} ease-out both}` +
+    `.popen-mascot{animation:popen-hop .7s .05s cubic-bezier(.3,.7,.3,1) both}`;
+  const anim: Record<PresentOpening, string> = {
+    wipe: `.popen{${curtain}}` +
+      `@keyframes popen-wipe{0%,55%{visibility:visible;opacity:1;transform:translateY(0)}99%{visibility:visible;opacity:1;transform:translateY(-100%)}100%{visibility:hidden;opacity:0;transform:translateY(-100%)}}` +
+      `.popen{animation:popen-wipe ${1.6 + extra}s cubic-bezier(.7,0,.3,1) both}`,
+    iris: `.popen{${curtain}}` +
+      `@keyframes popen-iris{0%,50%{visibility:visible;opacity:1;clip-path:circle(150% at 50% 50%)}99%{visibility:visible;opacity:1;clip-path:circle(0% at 50% 50%)}100%{visibility:hidden;opacity:0}}` +
+      `.popen{animation:popen-iris ${1.7 + extra}s cubic-bezier(.6,0,.2,1) both}`,
+    fade: `.popen{${light ? `background:${color}` : 'background:#fff'}}` +
+      `@keyframes popen-fade{0%,62%{visibility:visible;opacity:1}99%{visibility:visible;opacity:0}100%{visibility:hidden;opacity:0}}` +
+      `.popen{animation:popen-fade ${1.9 + extra}s ease both}`,
+  };
+  const delay = (kind === 'fade' ? 1.5 : 1.2) + extra;
+  const rise = `@keyframes popen-rise{from{opacity:0;transform:translateY(16px)}}` +
+    `:where(body > main > section:first-child,body > section:first-of-type){animation:popen-rise .8s ${delay.toFixed(1)}s ease-out backwards}`;
+  return base + `@media (prefers-reduced-motion: no-preference){${anim[kind]}${parts}${rise}}`;
+}
+
+const placeholderImg = (cls: string, id: number) => rebuildTag('img', [
+  { name: 'class', value: cls }, { name: PRESENT_AFTER_ATTRS.pimg, value: String(id) }, { name: 'src', value: PRESENT_AFTER_PLACEHOLDER_SRC }, { name: 'alt', value: '' },
+], '');
+
+/** オープニングの幕（body の直後に入れる）。マスコット・ロゴの画像があれば入れる（画面が data-pimg を置き換える） */
+function openingMarkup(logoId: number | null, mascotId: number | null = null): string {
+  const mascot = mascotId === null ? '' : placeholderImg('popen-mascot', mascotId);
+  const logo = logoId === null ? '' : placeholderImg('popen-logo', logoId);
+  return `<div class="popen" aria-hidden="true"><div class="popen-in">${mascot}${logo}<i class="popen-line"></i></div></div>`;
+}
+
+/** 方式B の画像の枠の印（デザイン AI が付ける）。写真の枠は photo（＝今のページの写真を入れてよい） */
+export const PRESENT_SLOT_KINDS = ['photo', 'art', 'flag', 'map', 'bg'] as const;
+const NON_PHOTO_SLOT = new Set(['art', 'flag', 'map', 'bg']);
+/** 方式B: 全面の背景らしい img（absolute で枠いっぱい） */
+const FULL_BLEED_IMG = (cls: string) => /(?:^|\s)absolute(?:\s|$)/.test(cls) && (/(?:^|\s)inset-0(?:\s|$)/.test(cls) || (/(?:^|\s)w-full(?:\s|$)/.test(cls) && /(?:^|\s)h-full(?:\s|$)/.test(cls)));
+/** 方式B の主ボタンの数の上限 */
+export const PRESENT_CTA_KEEP = 3;
+const CTA_LINK_CLASS = 'underline underline-offset-4 font-semibold';
+const normCta = (s: string) => s.replace(/<[^>]*>/g, '').replace(/&[a-z#0-9]+;/gi, '').replace(/[\s→›>＞→]+/g, '');
+
+/** 方式B: cta と同じ文言の a・button を数え、先頭 2 つと最後の 1 つ以外を文字リンクにする（ボタンの見た目の class・style を外す） */
+export function limitCtaButtons(html: string, cta: string, keep: number = PRESENT_CTA_KEEP): string {
+  const label = normCta(cta);
+  if (!label) return html;
+  const re = /<(a|button)\b([^>]*)>([\s\S]*?)<\/\1\s*>/gi;
+  const hits: number[] = [];
+  for (const m of html.matchAll(re)) if (normCta(m[3]) === label) hits.push(m.index ?? 0);
+  if (hits.length <= keep) return html;
+  const keepSet = new Set([...hits.slice(0, keep - 1), hits[hits.length - 1]]);
+  return html.replace(re, (m, tag: string, attrStr: string, inner: string, at: number) => {
+    if (normCta(inner) !== label || keepSet.has(at)) return m;
+    const attrs = parseAttrsKeep(attrStr).filter((a) => a.name !== 'style');
+    setAttr(attrs, 'class', CTA_LINK_CLASS);
+    return `${rebuildTag(tag.toLowerCase(), attrs, '')}${inner.replace(/<svg\b[\s\S]*?<\/svg\s*>/gi, '')}</${tag}>`;
+  });
 }
 
 const TIMEOUT = Symbol('timeout');
@@ -544,6 +665,7 @@ export async function buildAfterHtml(
     const images = beforeImages ?? [];
     const usable = presentUsableImageIds(images);
     const logo = images.find((i) => usable.has(i.id) && i.role === 'logo') ?? null;
+    const angles = opts.pack ? undefined : opts.angles;
     const pack = opts.pack;
 
     // 1. script・link・meta http-equiv を消し、<style> は退避（S1 を通して head に戻す）
@@ -555,7 +677,7 @@ export async function buildAfterHtml(
       return '';
     });
     // 0.60.0: 飾りがマスコットを置くかを先に決めてから写真の枠を選ぶ（置かないならイラストは 0.59.0 と同じく写真の枠へ。Codex P2）
-    const nextPhoto = photoPicker(images, pack !== undefined && afterDecorPlan(h, images, pack, PRESENT_AFTER_LIMITS.photoUses).mascot);
+    const nextPhoto = photoPicker(images, pack !== undefined && afterDecorPlan(h, images, pack, PRESENT_AFTER_LIMITS.photoUses).mascot, angles !== undefined);
 
     // 2. タグを 1 回だけ文書の順に書き換える
     const header = /<header\b[\s\S]*?(<\/header\s*>|$)/i.exec(h);
@@ -589,7 +711,10 @@ export async function buildAfterHtml(
       if (styleAttr && styleAttr.value !== null) {
         const bgSlot = name !== 'img' && isBgStyle(styleAttr.value);
         let style = cleanInlineStyle(styleAttr.value, bgSlot);
-        if (bgSlot) {
+        if (bgSlot && angles) {
+          // 方式B: 背景の画像は今のページの写真で埋めない（キャプチャ・図が背景に入るため）。url は消して地の色のまま
+          style = style.split(PBG_TOKEN).join('none');
+        } else if (bgSlot) {
           const pick = nextPhoto();
           if (pick) {
             setAttr(attrs, PRESENT_AFTER_ATTRS.pbg, String(pick.id));
@@ -627,6 +752,26 @@ export async function buildAfterHtml(
             slots.logo++;
           } else {
             // [DECISION backend 12-03] ロゴの画像が無ければロゴの枠は隠す（header に灰色の箱を出さない）
+            setAttr(attrs, 'hidden', null);
+            addStyle('display:none');
+            slots.hidden++;
+          }
+        } else if (angles && (NON_PHOTO_SLOT.has((attrs.find((a) => a.name === 'data-slot')?.value ?? '').trim().toLowerCase())
+          // 2026-12-16: 会社の写真では写せない場所・物（国のカードなど）の写真の枠。今の写真は入れず、あとで人なしのイメージ写真（artFill）
+          || ((attrs.find((a) => a.name === 'data-slot')?.value ?? '').trim().toLowerCase() === 'photo' && (attrs.find((a) => a.name === 'data-site')?.value ?? '').trim().toLowerCase() === 'no'))) {
+          // 方式B: 挿絵・国旗・地図・背景の枠には写真を入れない（あとで図形・生成画像を入れる枠。今は落ち着いた色の面）
+          setAttr(attrs, PRESENT_AFTER_ATTRS.pimg, '');
+          addStyle(NEUTRAL_IMG_STYLE);
+          slots.placeholder++;
+        } else if (angles && FULL_BLEED_IMG(cls)) {
+          const pick = nextPhoto((i) => i.jpeg === true);
+          if (pick) {
+            setAttr(attrs, PRESENT_AFTER_ATTRS.pimg, String(pick.id));
+            addStyle('object-fit:cover');
+            slots.photo++;
+          } else {
+            // 空いた枠の印（data-pimg=""）を付けて隠す。写真の枠ならあとでイメージ写真が入ると見せる（artFill）
+            setAttr(attrs, PRESENT_AFTER_ATTRS.pimg, '');
             setAttr(attrs, 'hidden', null);
             addStyle('display:none');
             slots.hidden++;
@@ -679,6 +824,30 @@ export async function buildAfterHtml(
       packInfo = { key: d.stats.key, mascotSlots: d.stats.mascotSlots };
     }
 
+    // 3c. 方式B: 主ボタンの数を絞る（class を変えるので CSS の前）
+    if (angles) h = limitCtaButtons(h, angles.cta);
+    // 3d. 方式B のオープニング（body の直後に幕）
+    let openingCss = '';
+    if (angles?.opening) {
+      const b = /<body\b[^>]*>/i.exec(h);
+      if (b) {
+        const mascot = images.find((i) => usable.has(i.id) && i.mascot && i.role === 'illustration') ?? null;
+        h = h.slice(0, b.index + b[0].length) + openingMarkup(logo?.id ?? null, mascot?.id ?? null) + h.slice(b.index + b[0].length);
+        if (logo) slots.logo++;
+        openingCss = presentOpeningCss(angles.opening, configPrimary(config) ?? '#1f2937', { tone: logo?.tone, mascot: mascot !== null });
+      }
+    }
+    // 書体と見出しの行間（描画用の head にだけ入っていて、画面の afterHtml に届いていなかった。Tailwind の sm:text-4xl などが行間を上書きして見出しが重なる）
+    if (angles?.typeface) openingCss += geminiAngleCss(angles.typeface);
+    // 3e. 方式B の動く背景（最初の section の奥）
+    if (angles?.bgMotion && angles.bgMotion !== 'none') {
+      const primary = configPrimary(config);
+      const pal = paletteOf(config).filter((c) => !/^#f{3}(?:f{3})?$/i.test(c));
+      const bm = applyBgMotion(h, angles.bgMotion, primary ? [primary, ...pal.filter((c) => c !== primary.toLowerCase())] : pal);
+      h = bm.html;
+      openingCss += bm.css;
+    }
+
     // 4. 静的 CSS（候補数・出力の大きさ・締め切り）
     const classes = classTokens(h);
     if (classes === null) return done('too-many-classes');
@@ -695,7 +864,7 @@ export async function buildAfterHtml(
     const motion = pack
       ? [afterPackCss(afterPackKeyOf(pack), config)]
       : opts.motion && opts.motion !== 'none' ? [AFTER_MOTION_CSS[opts.motion]] : [];
-    const css = [AFTER_BASE_CSS, ...motion, afterCss(raced), ...styles.map((s) => afterCss(s))].join('\n');
+    const css = [AFTER_BASE_CSS, ...motion, afterCss(raced), ...styles.map((s) => afterCss(s)), ...(openingCss ? [openingCss] : [])].join('\n');
 
     // 5. CSP meta を head の最初の子に、その直後に <style>
     h = injectCspMeta(h, PRESENT_AFTER_CSP);

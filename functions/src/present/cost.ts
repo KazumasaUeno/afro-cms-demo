@@ -154,6 +154,23 @@ export function geminiWorstJpyPerCall(params: PresentCostParams): number {
   return geminiJpy({ input: GEMINI_MAX_INPUT_TOKENS, output: GEMINI_MAX_OUTPUT_TOKENS }, params);
 }
 
+/**
+ * OpenAI（gpt-6.3-astra。デザイン生成の別の出口・PRESENT_DESIGN_PROVIDER=openai）の単価と最悪値。
+ * [FACT 2026-12-16 developers.openai.com/api/docs/pricing] Standard・272K 以下: 入力 8.00 USD / 100 万トークン・出力 40.00 USD / 100 万トークン（出力は推論のトークンを含む）。
+ * 入出力の上限は Gemini と同じ（同じ指示文・同じ大きさの HTML）
+ */
+export const OPENAI_DESIGN_INPUT_USD_PER_MTOK = 8;
+export const OPENAI_DESIGN_OUTPUT_USD_PER_MTOK = 40;
+
+export function openaiDesignJpy(tokens: { input: number; output: number }, params: PresentCostParams): number {
+  if (!Number.isFinite(tokens.input) || !Number.isFinite(tokens.output) || tokens.input < 0 || tokens.output < 0) throw new Error('openaiDesignJpy: invalid tokens');
+  return Math.ceil(((tokens.input * OPENAI_DESIGN_INPUT_USD_PER_MTOK + tokens.output * OPENAI_DESIGN_OUTPUT_USD_PER_MTOK) / 1_000_000) * params.jpyPerUsd);
+}
+
+export function openaiDesignWorstJpyPerCall(params: PresentCostParams): number {
+  return openaiDesignJpy({ input: GEMINI_MAX_INPUT_TOKENS, output: GEMINI_MAX_OUTPUT_TOKENS }, params);
+}
+
 /** Stitch 1 回の呼び出しの予約額（円） */
 export function stitchWorstJpyPerCall(params: PresentCostParams): number {
   return Math.ceil(params.stitchJpyPerScreen);

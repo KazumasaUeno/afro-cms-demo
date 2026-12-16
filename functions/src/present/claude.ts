@@ -15,6 +15,10 @@ import {
   PRESENT_HERO_PATTERNS,
   PRESENT_QUESTIONS,
   PRESENT_TYPE_SCALES,
+  PRESENT_ANGLE_TYPEFACES,
+  PRESENT_OPENINGS,
+  PRESENT_BG_MOTIONS,
+  type PresentAngle,
   type PresentAnswers,
   type PresentArtVariant,
   type PresentBrief,
@@ -27,6 +31,7 @@ import type { ClaudeAdapter, ClaudeResult, PresentArtInput, PresentClientRequest
 import {
   ART_SYSTEM,
   BRIEF_SYSTEM,
+  BRIEF_SYSTEM_ANGLES,
   BRIEF_SYSTEM_NEW,
   PRESENT_NEW_SITE_MUST_KEEP_MAX,
   buildNewSiteBriefMessage,
@@ -59,6 +64,8 @@ export type PresentClaudeCall = 'brief' | 'check' | 'art';
  * （12-15 の記録）予約の最悪値の差は出力 +500 トークン × Sonnet $10/M × 160 円/$ ≒ +0.8 円（切り上げで 1 円）
  */
 export const PRESENT_BRIEF_MAX_TOKENS = 5_500;
+/** 方式B（angles）の brief の max_tokens（切り口 3 件 × ≒500 トークンの分を足す） */
+export const PRESENT_BRIEF_ANGLES_MAX_TOKENS = 7_500;
 
 /** [PENDING 評価] モデル・effort は既存の既定（Sonnet 5.5・effort low）。max_tokens は §5 の最悪値の前提 */
 export const PRESENT_CLAUDE_CONFIG = {
@@ -107,6 +114,33 @@ export const BRIEF_SCHEMA: Record<string, unknown> = obj({
   // 2026-12-15 BRF-001@1.3.0: 3 案それぞれ「なぜこのデザインにしたか」（件数・字数はルール層で切る）
   rationales: strArr,
 });
+/** 方式B: brief ＋ angles（3 案の訴求の切り口） */
+export const BRIEF_SCHEMA_ANGLES: Record<string, unknown> = {
+  ...(BRIEF_SCHEMA as Record<string, unknown>),
+  required: [...(BRIEF_SCHEMA.required as string[]), 'angles'],
+  properties: {
+    ...(BRIEF_SCHEMA.properties as Record<string, unknown>),
+    angles: {
+      type: 'array',
+      items: obj({
+        name: str,
+        heroSubject: str,
+        message: str,
+        sectionOrder: strArr,
+        firstView: str,
+        layout: str,
+        typeface: { type: 'string', enum: [...PRESENT_ANGLE_TYPEFACES] },
+        ground: str,
+        cta: str,
+        photos: { type: 'string', enum: ['many', 'some', 'few'] },
+        avoid: strArr,
+        opening: { type: 'string', enum: [...PRESENT_OPENINGS, 'none'] },
+        motif: str,
+        bgMotion: { type: 'string', enum: [...PRESENT_BG_MOTIONS] },
+      }),
+    },
+  },
+};
 export const CHECK_SCHEMA: Record<string, unknown> = obj({ reflects: { type: 'string', enum: ['ok', 'partial'] }, concerns: strArr, unknownFacts: strArr });
 /**
  * PRM-PRES-ART-001: 3 案ちょうど（件数・長さ・文字種・数字・役割の補正はルール層 validateArtDirection）。
@@ -148,6 +182,76 @@ export function cutAtSentence(s: string): string {
   if (s.length < PRESENT_RATIONALE_MAX_CHARS) return s;
   const end = s.lastIndexOf('。');
   return end > 0 ? s.slice(0, end + 1) : s;
+}
+
+/**
+ * 方式B の切り口の検査（3 件ちょうど・必須の文字が空でない・長さを切る）。崩れていれば null（brief ごと失敗にする＝切り口の無い B は作らない）。
+ * 3 案の書体が全部同じ・写真の量が全部同じなら、案2・案3 をコードでずらす（AI 任せにしない）
+ */
+export function validateAngles(raw: unknown): [PresentAngle, PresentAngle, PresentAngle] | null {
+  if (!Array.isArray(raw) || raw.length !== 3) return null;
+  const out: PresentAngle[] = [];
+  for (const v of raw) {
+    if (!isObj(v)) return null;
+    if (!oneOf(v.typeface, PRESENT_ANGLE_TYPEFACES) || !oneOf(v.photos, ['many', 'some', 'few'] as const)) return null;
+    if (!isStrArr(v.sectionOrder) || !isStrArr(v.avoid)) return null;
+    const t = (k: string, max: number) => (typeof v[k] === 'string' ? cleanText(v[k] as string, max) : '');
+    const a: PresentAngle = {
+      name: t('name', 24),
+      heroSubject: t('heroSubject', 48),
+      message: t('message', 28),
+      sectionOrder: cleanList(v.sectionOrder, 8, 28),
+      firstView: t('firstView', 200),
+      layout: t('layout', 160),
+      typeface: v.typeface,
+      ground: t('ground', 160),
+      cta: t('cta', 16),
+      photos: v.photos,
+      avoid: cleanList(v.avoid, 3, 80),
+      ...(oneOf(v.opening, PRESENT_OPENINGS) ? { opening: v.opening } : {}),
+      ...(t('motif', 80) ? { motif: t('motif', 80) } : {}),
+      ...(oneOf(v.bgMotion, PRESENT_BG_MOTIONS) ? { bgMotion: v.bgMotion } : {}),
+    };
+    if (!a.name || !a.heroSubject || !a.message || !a.firstView || !a.cta || a.sectionOrder.length < 3) return null;
+    out.push(a);
+  }
+  // オープニングは 3 案のうち 1 案だけ（AI が選んだ最初の 1 案。どれにも無ければ案1 に wipe）
+  const op = out.findIndex((a) => a.opening);
+  for (let i = 0; i < out.length; i++) if (i !== op) delete out[i].opening;
+  if (op < 0) out[0] = { ...out[0], opening: 'wipe' };
+  if (new Set(out.map((a) => a.typeface)).size === 1) out[2] = { ...out[2], typeface: out[2].typeface === 'serif' ? 'rounded' : 'serif' };
+  if (new Set(out.map((a) => a.photos)).size === 1) {
+    out[0] = { ...out[0], photos: 'some' };
+    out[1] = { ...out[1], photos: 'many' };
+    out[2] = { ...out[2], photos: 'few' };
+  }
+  return [out[0], out[1], out[2]];
+}
+
+/** 方式B の brief（今の検査を通したうえで angles を付ける。angles が崩れていれば失敗） */
+export function validateBriefAngles(raw: unknown, answers: PresentAnswers): PresentBrief | null {
+  if (!isObj(raw)) return null;
+  const { angles: rawAngles, ...rest } = raw;
+  const brief = validateBrief(rest, answers);
+  const angles = validateAngles(rawAngles);
+  return brief && angles ? { ...brief, angles: anglesForImagery(angles, brief.imagery) } : null;
+}
+
+/**
+ * 写真の量をお客様の「写真・イラスト」の答えに合わせる（AI は「3 案で同じにしない」を守って 1 案を few にしがち。実写中心なのに写真の枠が無い案ができた）。
+ * photo: few → some、many が無ければ写真の多い順に 1 案を many ／ minimal: many → some ／ illustration: そのまま
+ */
+export function anglesForImagery(angles: [PresentAngle, PresentAngle, PresentAngle], imagery: PresentBrief['imagery']): [PresentAngle, PresentAngle, PresentAngle] {
+  if (imagery === 'photo') {
+    const out = angles.map((a) => (a.photos === 'few' ? { ...a, photos: 'some' as const } : a)) as [PresentAngle, PresentAngle, PresentAngle];
+    if (!out.some((a) => a.photos === 'many')) {
+      const i = angles.findIndex((a) => a.photos === 'some');
+      out[i < 0 ? 0 : i] = { ...out[i < 0 ? 0 : i], photos: 'many' };
+    }
+    return out;
+  }
+  if (imagery === 'minimal') return angles.map((a) => (a.photos === 'many' ? { ...a, photos: 'some' as const } : a)) as [PresentAngle, PresentAngle, PresentAngle];
+  return angles;
 }
 
 export function validateBrief(raw: unknown, answers: PresentAnswers, kind: 'renewal' | 'new' = 'renewal'): PresentBrief | null {
@@ -407,14 +511,16 @@ export interface ClaudeAdapterDeps {
   logger?: AiLogger;
   /** テスト用（既定は PRESENT_CLAUDE_CONFIG.timeoutMs） */
   timeoutMs?: Partial<Record<PresentClaudeCall, number>>;
+  /** 3 案の分け方（flags.ts PRESENT_DESIGN_STRATEGY。既定 roles＝今の方式）。angles はリニューアルの brief だけ切り口を返させる */
+  strategy?: 'roles' | 'angles';
 }
 
 /** 送る要求（ツール・fallbacks を持たない。未知のモデルは throw＝設定の誤り＝送っていない） */
-export function buildPresentRequest(call: PresentClaudeCall, userMessage: string, schema: Record<string, unknown>, system: string = SYSTEMS[call]): Anthropic.MessageStreamParams {
+export function buildPresentRequest(call: PresentClaudeCall, userMessage: string, schema: Record<string, unknown>, system: string = SYSTEMS[call], maxTokens: number = PRESENT_CLAUDE_CONFIG.maxTokens[call]): Anthropic.MessageStreamParams {
   if (!PRICED_MODELS.includes(PRESENT_CLAUDE_CONFIG.model)) throw new Error('unknown model');
   return {
     model: PRESENT_CLAUDE_CONFIG.model,
-    max_tokens: PRESENT_CLAUDE_CONFIG.maxTokens[call],
+    max_tokens: maxTokens,
     system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
     messages: [{ role: 'user', content: userMessage }],
     thinking: { type: 'adaptive' },
@@ -425,11 +531,11 @@ export function buildPresentRequest(call: PresentClaudeCall, userMessage: string
 class TimeoutSignal extends Error {}
 
 /** 予約の最悪値（入力 = 上限文字 + system の最悪トークン。art の system は規則 ＋ 知識だが、知識は INPUT_CAP_CHARS.art に含める） */
-function worstCaseOf(call: PresentClaudeCall): { inputTokens: number; outputTokens: number; model: string } {
+function worstCaseOf(call: PresentClaudeCall, strategy: 'roles' | 'angles' = 'roles'): { inputTokens: number; outputTokens: number; model: string } {
   return {
     // 0.63.0: brief は新設の system も同じ予約で送る（大きい方。今の文の長さでは両方 2,000 で同じ）
-    inputTokens: INPUT_CAP_CHARS[call] + (call === 'brief' ? Math.max(systemTokensOf(BRIEF_SYSTEM), systemTokensOf(BRIEF_SYSTEM_NEW)) : systemTokensOf(SYSTEMS[call])),
-    outputTokens: PRESENT_CLAUDE_CONFIG.maxTokens[call],
+    inputTokens: INPUT_CAP_CHARS[call] + (call === 'brief' ? Math.max(systemTokensOf(BRIEF_SYSTEM), systemTokensOf(BRIEF_SYSTEM_NEW), strategy === 'angles' ? systemTokensOf(BRIEF_SYSTEM_ANGLES) : 0) : systemTokensOf(SYSTEMS[call])),
+    outputTokens: call === 'brief' && strategy === 'angles' ? PRESENT_BRIEF_ANGLES_MAX_TOKENS : PRESENT_CLAUDE_CONFIG.maxTokens[call],
     model: PRESENT_CLAUDE_CONFIG.model,
   };
 }
@@ -445,6 +551,7 @@ export function createClaudeAdapter(deps: ClaudeAdapterDeps): ClaudeAdapter {
     schema: Record<string, unknown>,
     validate: (raw: unknown) => T | null,
     system?: string,
+    maxTokens?: number,
   ): Promise<ClaudeResult<T>> {
     const started = now();
     const failed = (code: (typeof FAIL_CODE)[PresentClaudeCall] | 'ai-timeout', sent: boolean, httpStatus: number | null): ClaudeResult<T> => {
@@ -455,7 +562,7 @@ export function createClaudeAdapter(deps: ClaudeAdapterDeps): ClaudeAdapter {
     let params: Anthropic.MessageStreamParams;
     let c: PresentClaudeClient;
     try {
-      params = buildPresentRequest(call, userMessage, schema, system);
+      params = buildPresentRequest(call, userMessage, schema, system, maxTokens);
       c = getClient();
     } catch {
       return failed(FAIL_CODE[call], false, null);
@@ -507,6 +614,8 @@ export function createClaudeAdapter(deps: ClaudeAdapterDeps): ClaudeAdapter {
         return run('brief', msg, BRIEF_SCHEMA, (raw) => validateBrief(raw, answers, 'new'), BRIEF_SYSTEM_NEW);
       }
       const o = outline ? outlineForPrompt(outline).json : null;
+      if (deps.strategy === 'angles')
+        return run('brief', buildBriefMessage(o, answersForPrompt(answers).json, cj), BRIEF_SCHEMA_ANGLES, (raw) => validateBriefAngles(raw, answers), BRIEF_SYSTEM_ANGLES, PRESENT_BRIEF_ANGLES_MAX_TOKENS);
       return run('brief', buildBriefMessage(o, answersForPrompt(answers).json, cj), BRIEF_SCHEMA, (raw) => validateBrief(raw, answers));
     },
     check({ brief, visibleText, knownText }: { brief: PresentBrief; visibleText: string; knownText: string }) {
@@ -554,10 +663,10 @@ export function createClaudeAdapter(deps: ClaudeAdapterDeps): ClaudeAdapter {
       return { ...r, value: r.value.variants as PresentArtVariant[] };
     },
     artWorstCase() {
-      return worstCaseOf('art');
+      return worstCaseOf('art', deps.strategy);
     },
     worstCase(call) {
-      return worstCaseOf(call);
+      return worstCaseOf(call, deps.strategy);
     },
   };
 }

@@ -27,7 +27,8 @@ import {
   BEFORE_IMAGE_LIMITS, LOGO_RE, beforeImageCandidates, cleanCss, cssImportUrls, inlineBeforeImages, sanitizeBeforeHtml, styleImportUrls, stylesheetHrefs,
   type BeforeImageCandidate,
 } from './sanitize';
-import { annotateBeforeImages } from './imageInventory';
+import { BADGE_RE, MASCOT_RE, annotateBeforeImages, isFlatGraphic, logoTone } from './imageInventory';
+import { beforeImageSrcs } from './imageReview';
 import { shrinkImage } from './shrink';
 import { looksLikeSvg, rasterizeSvg } from './svg';
 import { extractSiteStyleWithStatus } from './siteStyle';
@@ -48,7 +49,8 @@ type UrlCode = Extract<SiteSnapshotResult, { ok: false }>['code'];
 const MIN_REMAINING_MS = 300;
 /** CSS 1 本・画像 1 枚の締め切りの上限（残り時間が短ければそちら） */
 export const CSS_PER_FILE_MS = 5_000;
-export const IMAGE_PER_FILE_MS = 5_000;
+/** 2026-12-16: 5 秒 → 12 秒（画像の配信が遅いサイトで、スライダーの写真 600〜900KB が 1 枚 5.7〜7 秒かかり全部落ちていた。aigran-recruit.net） */
+export const IMAGE_PER_FILE_MS = 12_000;
 /** CSS の取得は、全体の締め切りのこの時間前までに終える（画像の時間を残す） */
 export const IMAGE_RESERVE_MS = 3_000;
 /** 画像を同時に取る数（1 枚最大 fetchMaxBytes を持つので、受け取ったままのバイトを同時に 6 × 5 MB までに抑える。優先の順に取る） */
@@ -291,13 +293,23 @@ export async function snapshotSite(rawUrl: string, deps: SiteSnapshotDeps, opts:
   while (kept > 0 && bareBytes + inline.slice(0, kept).reduce((n, [, d]) => n + d.length, 0) > PRESENT_SIZE_LIMITS.beforeTotalBytes) kept--;
   // 0.58.0: 各 <img src="data:image/…"> に data-pid を付けてから大きさを確かめる（付けた分も上限に数える）。ロゴの手がかりは取り込む前の URL
   const logoHints = new Set(inline.filter(([u]) => LOGO_RE.test(u)).map(([, d]) => d));
-  const build = (n: number) => annotateBeforeImages(inlineBeforeImages(safe, new Map(inline.slice(0, n))), logoHints);
+  const badgeHints = new Set(inline.filter(([u]) => BADGE_RE.test(u.split('?')[0])).map(([, d]) => d));
+  // 画面のキャプチャ・図（色の少ない不透明な画像）も写真として使わない（中身を見ずに大きい順に入れると背景にチャット画面が入るため）
+  for (const [, d] of inline) if (!badgeHints.has(d) && (await isFlatGraphic(d))) badgeHints.add(d);
+  const mascotHints = new Set(inline.filter(([u]) => MASCOT_RE.test((u.split('?')[0].split('/').pop() ?? ''))).map(([, d]) => d));
+  const build = (n: number) => annotateBeforeImages(inlineBeforeImages(safe, new Map(inline.slice(0, n))), logoHints, badgeHints, mascotHints);
   let withImages = build(kept);
   while (kept > 0 && !fits(withImages.html)) {
     kept--;
     withImages = build(kept);
   }
   const beforeHtml = fits(withImages.html) ? withImages.html : null;
+  // ロゴの明るさ（オープニングの幕の色）
+  if (beforeHtml) {
+    const logoImg = withImages.images.find((i) => i.role === 'logo');
+    const src = logoImg ? beforeImageSrcs(beforeHtml).get(logoImg.id) : undefined;
+    if (logoImg && src) logoImg.tone = await logoTone(src);
+  }
   const receivedImageBytes = [...gotImages.values()].reduce((n, g) => n + g.received, 0);
   return {
     ok: true,

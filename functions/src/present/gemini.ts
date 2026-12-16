@@ -14,7 +14,11 @@ import { PRESENT_SIZE_LIMITS, sniffImageMime, type PresentImageMime } from '../a
 import { classTokens, compileTailwindCss, parseTailwindConfig, type CompileCss } from './afterHtml';
 import { GEMINI_MAX_INPUT_TOKENS, GEMINI_MAX_OUTPUT_TOKENS, geminiJpy, geminiWorstJpyPerCall, type PresentCostParams } from './cost';
 import type { ReserveResult, StitchGenerator, StitchInput, StitchResult, StitchScreen } from './ports';
-import { buildStitchPrompt } from './prompts';
+import { buildStitchPrompt, hasPresentAngles } from './prompts';
+import type { PresentAngleTypeface } from '../ai/shared/presentContract';
+import { geminiAngleCss } from './angleCss';
+
+export { geminiAngleCss };
 import { RenderError, RENDER_MAX_HEIGHT_PX, type PresentRenderer } from './render';
 import { readCapped, stitchDeviceType, STITCH_HTML_DOWNLOAD_MAX_BYTES, STITCH_RESIZE_MIN_REMAINING_MS } from './stitch';
 import { sanitizeStitchHtml, visibleTextOf } from './stitchHtml';
@@ -37,6 +41,12 @@ const INSTRUCTION =
   '背景として写真を敷く場所は、style属性のbackground-image:url(https://placehold.co/幅x高さ)で表してください。この画像は後で実際の写真に差し替えられます（色面やグラデーションだけで済ませず、写真の枠を1ページに複数入れてください）。' +
   'ロゴ・アイコン・装飾はインラインSVGやCSSで作り、<img>は写真の場所だけに使ってください。' +
   '日本語の書体はGoogle FontsのNoto Sans JP（または Noto Serif JP）を<link>で読み込んでください。他の外部リソースは使わないでください。説明文やコードフェンスは出さず、HTMLだけを返してください。\n\n';
+
+/** 方式B の指示（書体は Noto Sans JP / Noto Serif JP / Zen Maru Gothic の 3 つから。ほかは INSTRUCTION と同じ） */
+const INSTRUCTION_ANGLES = INSTRUCTION.replace(
+  '日本語の書体はGoogle FontsのNoto Sans JP（または Noto Serif JP）を<link>で読み込んでください。',
+  '日本語の書体は依頼の Typeface の行に従い、Google FontsのNoto Sans JP・Noto Serif JP・Zen Maru Gothicから選んで<link>で読み込み、tailwind.configのfontFamilyに登録してbodyと見出しに付けてください。',
+);
 
 /** 指示文（INSTRUCTION）の版。0.68.3: 1.1.0（写真の枠を <img src=placehold.co> で出させる）。戻し方: 0.68.2 の文（外部画像を禁止）= デプロイを 5173bdf へ */
 export const GEMINI_INSTRUCTION_VERSION = '1.1.0';
@@ -62,9 +72,13 @@ export function inlineSlotImagesForRender(html: string): string {
 export const GEMINI_FONT_LINK = '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700;900&display=swap">';
 export const GEMINI_FONT_CSS = 'html,body{font-family:"Noto Sans JP","Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic","Meiryo",sans-serif}';
 
+/** 方式B の描画用: 3 書体を読み込み、案の書体を html,body の既定にし、日本語の改行を文節で（Chromium の word-break:auto-phrase・text-wrap） */
+export const GEMINI_FONT_LINK_ANGLES = '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700;900&family=Noto+Serif+JP:wght@500;700&family=Zen+Maru+Gothic:wght@500;700&display=swap">';
 /** 安全化済みの HTML の <head> へ、フォントの <link> とコンパイル済み CSS を入れる（</head> の直前。無ければ <head> の直後・DOCTYPE の後。DOCTYPE の前には置かない＝quirks mode にしない） */
-export function injectRenderHead(html: string, css: string): string {
-  const inject = GEMINI_FONT_LINK + `<style>${css.replace(/<\/style/gi, '<\\/style')}\n${GEMINI_FONT_CSS}</style>`;
+export function injectRenderHead(html: string, css: string, angle?: PresentAngleTypeface): string {
+  const inject = angle
+    ? GEMINI_FONT_LINK_ANGLES + `<style>${css.replace(/<\/style/gi, '<\\/style')}\n${geminiAngleCss(angle)}</style>`
+    : GEMINI_FONT_LINK + `<style>${css.replace(/<\/style/gi, '<\\/style')}\n${GEMINI_FONT_CSS}</style>`;
   const close = /<\/head\s*>/i.exec(html);
   if (close) return html.slice(0, close.index) + inject + html.slice(close.index);
   const open = /<head(?:\s[^>]*)?>/i.exec(html);
@@ -76,9 +90,51 @@ export function injectRenderHead(html: string, css: string): string {
 
 type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body: string; redirect: 'manual'; signal: AbortSignal }) => Promise<Response>;
 
+/**
+ * 呼び出す AI の違い（URL・鍵の付け方・要求・応答の読み方・単価）。それ以外（指示文・安全化・描画・縮小）は共通。
+ * 既定は Gemini。OpenAI（gpt-6.3-astra）は openai.ts の openaiDesignApi
+ */
+export interface DesignApi {
+  provider: string;
+  url: string;
+  headers(apiKey: string): Record<string, string>;
+  body(prompt: string): string;
+  /** 応答の JSON → 本文・正常終了か・終わり方（ログ用の短い英大文字）・トークン数 */
+  parse(j: unknown): { text: string; ok: boolean; finish: string; tokens: { input: number; output: number } };
+  jpy(tokens: { input: number; output: number }, params: PresentCostParams): number;
+  worstJpy(params: PresentCostParams): number;
+  requestTimeoutMs: number;
+  budgetMs: number;
+}
+
+const num0 = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);
+const finishCode = (v: unknown) => (typeof v === 'string' && /^[A-Za-z_]{1,40}$/.test(v) ? v.toUpperCase() : 'NONE');
+
+export const geminiDesignApi: DesignApi = {
+  provider: 'gemini',
+  url: GEMINI_URL,
+  headers: (apiKey) => ({ 'content-type': 'application/json', 'x-goog-api-key': apiKey }),
+  body: (prompt) => JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { maxOutputTokens: GEMINI_MAX_OUTPUT_TOKENS } }),
+  parse(raw) {
+    const j = raw as { candidates?: { finishReason?: unknown; content?: { parts?: { text?: unknown; thought?: unknown }[] } }[]; usageMetadata?: { promptTokenCount?: unknown; candidatesTokenCount?: unknown; thoughtsTokenCount?: unknown } } | null;
+    const cand = j?.candidates?.[0];
+    const text = (cand?.content?.parts ?? []).filter((p) => !p.thought && typeof p.text === 'string').map((p) => p.text as string).join('');
+    return {
+      text, ok: cand?.finishReason === 'STOP', finish: finishCode(cand?.finishReason),
+      tokens: { input: num0(j?.usageMetadata?.promptTokenCount), output: num0(j?.usageMetadata?.candidatesTokenCount) + num0(j?.usageMetadata?.thoughtsTokenCount) },
+    };
+  },
+  jpy: geminiJpy,
+  worstJpy: geminiWorstJpyPerCall,
+  requestTimeoutMs: GEMINI_REQUEST_TIMEOUT_MS,
+  budgetMs: GEMINI_BUDGET_MS,
+};
+
 export interface GeminiGeneratorDeps {
-  /** Secret GEMINI_API_KEY の値。ログ・文書・他のホストへ出さない */
+  /** 鍵（GEMINI_API_KEY か OPENAI_API_KEY）。ログ・文書・他のホストへ出さない */
   apiKey: string;
+  /** 呼び出す AI（既定 Gemini） */
+  api?: DesignApi;
   costParams: PresentCostParams;
   renderer: PresentRenderer;
   fetchImpl?: FetchLike;
@@ -116,8 +172,9 @@ export function extractHtml(text: string): string | null {
 export function createGeminiGenerator(deps: GeminiGeneratorDeps): StitchGenerator {
   const fetchImpl: FetchLike = deps.fetchImpl ?? ((url, init) => fetch(url, init));
   const now = deps.now ?? Date.now;
-  const budgetMs = deps.budgetMs ?? GEMINI_BUDGET_MS;
-  const reqMs = deps.requestTimeoutMs ?? GEMINI_REQUEST_TIMEOUT_MS;
+  const api = deps.api ?? geminiDesignApi;
+  const budgetMs = deps.budgetMs ?? api.budgetMs;
+  const reqMs = deps.requestTimeoutMs ?? api.requestTimeoutMs;
 
   async function generate(input: StitchInput, hooks: { reserveUnit: (call: number) => Promise<ReserveResult> }): Promise<StitchResult> {
     const started = now();
@@ -128,7 +185,8 @@ export function createGeminiGenerator(deps: GeminiGeneratorDeps): StitchGenerato
     let tokens: { input: number; output: number } | null = null;
 
     try {
-      const prompt = INSTRUCTION + buildStitchPrompt(input);
+      const angle = !input.newSite && hasPresentAngles(input.brief) ? input.brief.angles[input.index]?.typeface : undefined;
+      const prompt = (angle ? INSTRUCTION_ANGLES : INSTRUCTION) + buildStitchPrompt(input);
       // 最悪値の前提（geminiWorstJpyPerCall）を守る: 入力が上限を超える指示文は呼ばない（1 トークン/字の保守的な見積り）
       if (prompt.length > GEMINI_MAX_INPUT_TOKENS) throw new GeminiStop('stitch-failed', null, 'prompt-oversize');
       const device = input.deviceType ?? stitchDeviceType(input.brief.device);
@@ -147,10 +205,10 @@ export function createGeminiGenerator(deps: GeminiGeneratorDeps): StitchGenerato
       if (ms <= 0) throw new GeminiStop('ai-timeout', null, 'budget');
       let res: Response;
       try {
-        res = await fetchImpl(GEMINI_URL, {
+        res = await fetchImpl(api.url, {
           method: 'POST',
-          headers: { 'content-type': 'application/json', 'x-goog-api-key': deps.apiKey },
-          body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { maxOutputTokens: GEMINI_MAX_OUTPUT_TOKENS } }),
+          headers: api.headers(deps.apiKey),
+          body: api.body(prompt),
           redirect: 'manual',
           signal: AbortSignal.timeout(ms),
         });
@@ -171,17 +229,16 @@ export function createGeminiGenerator(deps: GeminiGeneratorDeps): StitchGenerato
         throw new GeminiStop(n === 'TimeoutError' || n === 'AbortError' ? 'ai-timeout' : 'stitch-failed', res.status, 'read');
       }
       if (!body) throw new GeminiStop('stitch-failed', res.status, 'response-oversize');
-      let j: { candidates?: { finishReason?: unknown; content?: { parts?: { text?: unknown; thought?: unknown }[] } }[]; usageMetadata?: { promptTokenCount?: unknown; candidatesTokenCount?: unknown; thoughtsTokenCount?: unknown } };
+      let j: unknown;
       try {
         j = JSON.parse(new TextDecoder().decode(body));
       } catch {
         throw new GeminiStop('stitch-failed', res.status, 'response-parse');
       }
-      const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);
-      tokens = { input: num(j?.usageMetadata?.promptTokenCount), output: num(j?.usageMetadata?.candidatesTokenCount) + num(j?.usageMetadata?.thoughtsTokenCount) };
-      const cand = j?.candidates?.[0];
-      if (cand?.finishReason !== 'STOP') throw new GeminiStop('stitch-failed', null, `finish-${typeof cand?.finishReason === 'string' && /^[A-Z_]{1,40}$/.test(cand.finishReason) ? cand.finishReason : 'none'}`);
-      const text = (cand.content?.parts ?? []).filter((p) => !p.thought && typeof p.text === 'string').map((p) => p.text as string).join('');
+      const parsed = api.parse(j);
+      tokens = parsed.tokens;
+      if (!parsed.ok) throw new GeminiStop('stitch-failed', null, `finish-${parsed.finish === 'NONE' ? 'none' : parsed.finish}`);
+      const text = parsed.text;
       const rawHtml = extractHtml(text);
       if (!rawHtml) throw new GeminiStop('stitch-failed', null, 'no-html');
       if (Buffer.byteLength(rawHtml, 'utf8') > STITCH_HTML_DOWNLOAD_MAX_BYTES) throw new GeminiStop('stitch-failed', null, 'html-oversize');
@@ -208,7 +265,7 @@ export function createGeminiGenerator(deps: GeminiGeneratorDeps): StitchGenerato
         throw new GeminiStop('stitch-failed', null, 'tailwind-compile');
       }
       // 描画用には script を全部外す（sanitizeStitchHtml が戻す Tailwind CDN の script も。JS 無効でも読み込み要求を出さない）
-      const renderHtml = injectRenderHead(inlineSlotImagesForRender(html.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '')), css);
+      const renderHtml = injectRenderHead(inlineSlotImagesForRender(html.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '')), css, angle);
       let shot: { mime: PresentImageMime; bytes: Uint8Array };
       try {
         const out = await deps.renderer.render(renderHtml, {
@@ -234,27 +291,27 @@ export function createGeminiGenerator(deps: GeminiGeneratorDeps): StitchGenerato
         shot = { mime: rr.mime, bytes: rr.bytes };
       }
       if (shot.bytes.length > PRESENT_SIZE_LIMITS.imageBytes) {
-        deps.logger?.warn('present stitch screenshot rejected', { provider: 'gemini', step: 'screenshot-oversize', bytes: shot.bytes.length, limit: PRESENT_SIZE_LIMITS.imageBytes });
+        deps.logger?.warn('present stitch screenshot rejected', { provider: api.provider, step: 'screenshot-oversize', bytes: shot.bytes.length, limit: PRESENT_SIZE_LIMITS.imageBytes });
         throw new GeminiStop('stitch-failed', null, 'screenshot-oversize');
       }
 
       const screen: StitchScreen = { html, screenshot: shot, visibleText: visibleTextOf(html), tailwindConfig };
       const durationMs = now() - started;
       deps.logger?.info('present stitch ok', {
-        provider: 'gemini', promptVersion: GEMINI_INSTRUCTION_VERSION, index: input.index, units, durationMs, htmlBytes: html.length, screenshot: shot.mime,
-        promptTokens: tokens.input, outputTokens: tokens.output, estimatedJpy: geminiJpy(tokens, deps.costParams),
+        provider: api.provider, promptVersion: GEMINI_INSTRUCTION_VERSION, index: input.index, units, durationMs, htmlBytes: html.length, screenshot: shot.mime,
+        promptTokens: tokens.input, outputTokens: tokens.output, estimatedJpy: api.jpy(tokens, deps.costParams),
       });
       return { ok: true, screen, units, durationMs };
     } catch (e) {
       const s = e instanceof GeminiStop ? e : new GeminiStop('stitch-failed', null, 'unexpected');
       const durationMs = now() - started;
       deps.logger?.warn('present stitch failed', {
-        provider: 'gemini', index: input.index, code: s.code, step: s.step, httpStatus: s.httpStatus, units, sent, durationMs,
+        provider: api.provider, index: input.index, code: s.code, step: s.step, httpStatus: s.httpStatus, units, sent, durationMs,
         ...(tokens ? { promptTokens: tokens.input, outputTokens: tokens.output } : {}),
       });
       return { ok: false, code: s.code, sent, httpStatus: s.httpStatus, units, durationMs };
     }
   }
 
-  return { generate, worstJpyPerCall: () => geminiWorstJpyPerCall(deps.costParams) };
+  return { generate, worstJpyPerCall: () => api.worstJpy(deps.costParams) };
 }

@@ -4,6 +4,7 @@
  * テストから捕捉できるよう注入にする。既定は firebase-functions の logger
  */
 import { logger } from 'firebase-functions';
+import { jaLogLine, useJaLog } from './logJa';
 
 export interface AiLogger {
   info(msg: string, fields: Record<string, unknown>): void;
@@ -11,10 +12,12 @@ export interface AiLogger {
   error(msg: string, fields: Record<string, unknown>): void;
 }
 
+/** ローカル（エミュレータ）では日本語の 1 行、本番は JSON（logJa.ts） */
+const JA = useJaLog();
 export const functionsLogger: AiLogger = {
-  info: (m, f) => logger.info(m, f),
-  warn: (m, f) => logger.warn(m, f),
-  error: (m, f) => logger.error(m, f),
+  info: (m, f) => (JA ? console.log(jaLogLine('info', m, f)) : logger.info(m, f)),
+  warn: (m, f) => (JA ? console.warn(jaLogLine('warn', m, f)) : logger.warn(m, f)),
+  error: (m, f) => (JA ? console.error(jaLogLine('error', m, f)) : logger.error(m, f)),
 };
 
 /** 例外から種別だけを取る（message は使わない） */
