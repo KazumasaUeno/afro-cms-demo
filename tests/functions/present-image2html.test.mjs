@@ -11,7 +11,7 @@ const libDir = process.env.PRESENT_TEST_LIB_DIR ? resolve(process.env.PRESENT_TE
 const { createImage2HtmlGenerator, cropBox, nearestAspect, IMAGE2HTML_RENDER_FREEZE, IMAGE2HTML_MAX_CROPS } = req(join(libDir, 'present/image2html.js'));
 const { buildImage2HtmlImagePrompt } = req(join(libDir, 'present/image2htmlPrompts.js'));
 const { parsePresentDesignProvider, presentWorkerSecretNames } = req(join(libDir, 'present/flags.js'));
-const { geminiImageJpy, geminiJpy, geminiImageWorstJpyPerCall, image2htmlWorstJpyPerCall, image2htmlWorstJpyPerVariant, geminiFlashImageWorstJpyPerCall, geminiFlashImageJpy, geminiWorstJpyPerCall } = req(join(libDir, 'present/cost.js'));
+const { geminiImageJpy, geminiJpy, geminiImageWorstJpyPerCall, image2htmlWorstJpyPerCall, geminiFlashImageWorstJpyPerCall, geminiFlashImageJpy, geminiWorstJpyPerCall } = req(join(libDir, 'present/cost.js'));
 const { buildAfterHtml } = req(join(libDir, 'present/afterHtml.js'));
 const { sanitizeStitchHtml } = req(join(libDir, 'present/stitchHtml.js'));
 
@@ -47,7 +47,7 @@ function harness(o = {}) {
   const logs = [];
   const rec = (l) => (m, f) => logs.push({ l, m, f });
   const cropCalls = [];
-  const gen = createImage2HtmlGenerator({ apiKey: KEY, costParams: PARAMS, fetchImpl, renderer, logger: { info: rec('info'), warn: rec('warn'), error: rec('error') }, crop: async (src, box, opt) => { cropCalls.push({ src, box, opt }); return new Uint8Array(o.cropBytes ?? 800); }, compileCss: async () => '.a{color:red}', htmlBudgetBytes: o.htmlBudgetBytes, promptMaxChars: o.promptMaxChars });
+  const gen = createImage2HtmlGenerator({ apiKey: KEY, costParams: PARAMS, fetchImpl, renderer, logger: { info: rec('info'), warn: rec('warn'), error: rec('error') }, crop: async (src, box, opt) => { cropCalls.push({ src, box, opt }); return new Uint8Array(o.cropBytes ?? 800); }, compileCss: async () => '.a{color:red}', htmlBudgetBytes: o.htmlBudgetBytes, promptMaxChars: o.promptMaxChars, budgetMs: o.budgetMs });
   return { gen, events, rendered, logs, reserveUnit, cropCalls };
 }
 
@@ -248,7 +248,6 @@ test('flags / cost: provider parse, Gemini secret bound for image2html, worst co
   const flashWorst = Math.ceil(((2000 * 0.5 + 2520 * 60) / 1e6) * 160);
   assert.equal(geminiFlashImageWorstJpyPerCall(PARAMS), flashWorst);
   for (const n of [2, 3, 4, 5, 6, 7]) assert.equal(image2htmlWorstJpyPerCall(n, PARAMS), flashWorst, `call ${n}`);
-  assert.equal(image2htmlWorstJpyPerVariant(PARAMS), geminiImageWorstJpyPerCall(PARAMS) + geminiWorstJpyPerCall(PARAMS) + 6 * flashWorst);
   assert.ok(cropBox('0,0,500,500', 100, 200) && cropBox('500,0,100,10', 100, 200) === null && cropBox('x', 1, 1) === null);
   assert.ok(buildImage2HtmlImagePrompt({ ...INPUT, client: null, photoImages: [] }).includes('自由記述・写真の指定なし'));
 });
@@ -324,7 +323,8 @@ test('0.70.0 サイトの画像: 画像 AI・HTML AI の両方へ添付（お客
   assert.equal(r.status, 'ok');
   assert.ok(r.html.includes('data-pimg="3"') && r.html.includes('data-pimg="5"') && r.html.includes('data-pimg="9001"'));
   const bad = await buildAfterHtml('<html><body><img data-i2h-photo="s77"><img data-i2h-photo="s9001"></body></html>', null, imgs, { compileCss: async () => '', allowI2h: true });
-  assert.ok(!bad.html.includes('data-pimg="77"') && !bad.html.includes('data-pimg="9001"') || bad.html.match(/data-pimg="9001"/g).length <= 1, 's77 は目録に無い・s9001 は s では指せない');
+  assert.ok(!bad.html.includes('data-pimg="77"'), 's77 は目録に無い＝その ID の枠にならない');
+  assert.equal((bad.html.match(/data-pimg="9001"/g) ?? []).length, 1, 's9001 は s では指せない＝ 9001 は通常の割り当て（次の写真）で 1 回だけ');
   // 新設は Before が無いのでサイトの画像は添付しない（念のため）
   const h2 = harness();
   await h2.gen.generate({ ...INPUT, newSite: { siteType: 'corporate' }, siteImages: [SITE(3)] }, { reserveUnit: h2.reserveUnit });
@@ -414,4 +414,47 @@ test('0.70.0 リッチの動き: Ken Burns・view() の入場・marquee・hover 
   assert.equal(r.status, 'ok');
   for (const k of ['@keyframes kb', 'scale(1.15)', '@keyframes mq', 'translateX(-50%)', 'infinite', 'animation-timeline:view()', 'animation-range', ':hover', 'translateY(-8px)']) assert.ok(r.html.includes(k), k);
   assert.ok(/prefers-reduced-motion: reduce[^}]*\{[\s\S]*animation[\s\S]*none/.test(r.html), 'reduced-motion が animation を止める');
+});
+
+test('0.70.0 afterHtml: header のロゴを s{ID} で指したら header のロゴの枠は済み（ロゴは 1 つだけ・次の header の img はロゴにならない）', async () => {
+  const imgs = [{ id: 3, role: 'logo', w: 400, h: 120, bytes: 5000 }, { id: 4, role: 'logo', w: 200, h: 60, bytes: 5000 }, { id: 5, role: 'photo', w: 800, h: 600, bytes: 5000 }];
+  const html = '<!DOCTYPE html><html><body><header><nav><img data-i2h-photo="s3" alt="サイト"><img src="https://x.example/i.png" alt="アイコン"></nav></header><main><img src="https://x.example/p.png" alt="p"></main></body></html>';
+  const r = await buildAfterHtml(html, null, imgs, { compileCss: async () => '', allowI2h: true });
+  assert.equal(r.status, 'ok');
+  assert.equal((r.html.match(/data-pimg="3"/g) ?? []).length, 1, 'ロゴ（ID 3）は 1 回だけ');
+  assert.equal(r.slots.logo, 1);
+  assert.ok(!r.html.includes('data-pimg="4"'));
+});
+
+test('0.70.0 作り直し: 時間が足りない（残りが予約の余白以下）なら予約も送信もしない・案は成功', async () => {
+  const h = harness({ budgetMs: 62_000 });
+  const out = await h.gen.generate(INPUT, { reserveUnit: h.reserveUnit });
+  assert.equal(out.ok, true);
+  assert.equal(h.events.filter((e) => e.ev === 'reserve' && e.n >= 2).length, 0);
+  assert.equal(h.events.filter((e) => e.ev === 'fetch' && e.url.includes('flash-image')).length, 0);
+  assert.equal(out.units, 2);
+  assert.equal(h.logs.find((l) => l.m === 'present stitch ok').f.regenTried, 0);
+});
+
+test('0.70.0 作り直し: 予約は 1 件ずつ順に（送信より先に全部）・deleting / not-found は案を止めてそのコードで返す', async () => {
+  const h = harness();
+  const out = await h.gen.generate(INPUT, { reserveUnit: async (n) => { h.events.push({ ev: 'reserve', n }); return n === 3 ? { ok: false, code: 'deleting' } : { ok: true, reused: false }; } });
+  assert.equal(out.ok, false);
+  assert.equal(out.code, 'deleting');
+  assert.equal(out.sent, true);
+  // 予約済みの r2 は送る（予約して送らずに終えない）。r3 は拒否＝送らない
+  assert.equal(h.events.filter((e) => e.ev === 'fetch' && e.url.includes('flash-image')).length, 1);
+  const seq = h.events.map((e) => (e.ev === 'reserve' ? `r${e.n}` : e.url.includes('flash-image') ? 'regen' : 'x'));
+  assert.ok(seq.indexOf('r2') < seq.indexOf('regen') && seq.indexOf('r3') < seq.indexOf('regen'), '送信の前に予約が終わる');
+  // 通常の拒否（cap-month）は切り出しのまま成功
+  const h2 = harness();
+  const ok = await h2.gen.generate(INPUT, { reserveUnit: async (n) => (n >= 3 ? { ok: false, code: 'cap-month' } : { ok: true, reused: false }) });
+  assert.equal(ok.ok, true);
+});
+
+test('0.70.0 afterHtml: 動きを減らす設定は ::before / ::after の animation・transition も止める', async () => {
+  const r = await buildAfterHtml(sanitizeStitchHtml('<html><head><style>@keyframes g{from{opacity:.2}to{opacity:1}}.d::before{content:"";display:block;width:10px;height:10px;animation:g 2s infinite}</style></head><body><div class="d">x</div></body></html>', { keepPhotoMark: true }), null, [], { compileCss: async () => '', allowI2h: true });
+  assert.equal(r.status, 'ok');
+  assert.ok(r.html.includes('::before') && r.html.includes('@keyframes g'));
+  assert.ok(r.html.includes('prefers-reduced-motion: reduce){*,*::before,*::after{animation:none!important;transition:none!important}}'));
 });

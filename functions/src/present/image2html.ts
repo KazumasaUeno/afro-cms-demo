@@ -21,7 +21,7 @@ import {
 } from './cost';
 import { GEMINI_HOST, extractHtml, injectRenderHead, inlineSlotImagesForRender } from './gemini';
 import type { ReserveResult, StitchGenerator, StitchInput, StitchResult, StitchScreen } from './ports';
-import { attachedImageCount, buildImage2HtmlHtmlPrompt, buildImage2HtmlImagePrompt, IMAGE2HTML_PROMPT_VERSION, IMAGE2HTML_REGEN_PROMPT, IMAGE2HTML_THINKING_LEVELS } from './image2htmlPrompts';
+import { attachedImageCount, attachedPhotosOf, attachedSiteImagesOf, buildImage2HtmlHtmlPrompt, buildImage2HtmlImagePrompt, IMAGE2HTML_PROMPT_VERSION, IMAGE2HTML_REGEN_PROMPT, IMAGE2HTML_THINKING_LEVELS } from './image2htmlPrompts';
 import { RenderError, RENDER_MAX_HEIGHT_PX, type PresentRenderer } from './render';
 import { readCapped, stitchDeviceType, STITCH_HTML_DOWNLOAD_MAX_BYTES, STITCH_RESIZE_MIN_REMAINING_MS } from './stitch';
 import { sanitizeStitchHtml, visibleTextOf } from './stitchHtml';
@@ -145,11 +145,12 @@ export function createImage2HtmlGenerator(deps: Image2HtmlDeps): StitchGenerator
     let units = 0;
     let sent = false;
     let jpy = 0;
-    const photos = input.photoImages ?? [];
-    const siteImages = input.newSite ? [] : (input.siteImages ?? []).slice(0, 7);
+    // 添付・指示文・入力トークンの見積りは同じ一覧（image2htmlPrompts の photosOf / siteImagesOf）を使う
+    const photos = attachedPhotosOf(input);
+    const siteImages = attachedSiteImagesOf(input);
 
-    /** 予約 → 1 回だけ送る（再試行なし）。応答の JSON を返す */
-    async function call(n: number, model: string, body: object, step: string, timeoutCapMs?: number): Promise<{ j: GJson; tokens: { input: number; output: number } }> {
+    /** 外部呼び出しの直前の予約（予算が尽きていれば予約もしない）。ok でなければ Stop */
+    async function reserve(n: number, step: string): Promise<void> {
       // 予算が尽きているなら予約もしない（予約して送らずに終えない）
       if (remaining() <= 0) throw new Stop('ai-timeout', null, `${step}-budget`);
       let r: ReserveResult;
@@ -161,6 +162,10 @@ export function createImage2HtmlGenerator(deps: Image2HtmlDeps): StitchGenerator
       if (!r.ok) throw new Stop(r.code, null, `${step}-reserve`);
       units++;
       sent = true;
+    }
+
+    /** 予約済みの 1 回を送る（再試行なし）。応答の JSON を返す */
+    async function send(model: string, body: object, step: string, timeoutCapMs?: number): Promise<{ j: GJson; tokens: { input: number; output: number } }> {
       const ms = Math.min(remaining(), timeoutCapMs ?? deps.requestTimeoutMs ?? IMAGE2HTML_REQUEST_TIMEOUT_MS);
       if (ms <= 0) throw new Stop('ai-timeout', null, `${step}-budget`);
       let res: Response;
@@ -207,6 +212,12 @@ export function createImage2HtmlGenerator(deps: Image2HtmlDeps): StitchGenerator
       const fin = j?.candidates?.[0]?.finishReason;
       if (fin !== 'STOP') throw new Stop('stitch-failed', null, `${step}-finish-${typeof fin === 'string' && /^[A-Z_]{1,40}$/.test(fin) ? fin : 'none'}`);
       return { j, tokens };
+    }
+
+    /** 予約 → 1 回だけ送る */
+    async function call(n: number, model: string, body: object, step: string, timeoutCapMs?: number) {
+      await reserve(n, step);
+      return send(model, body, step, timeoutCapMs);
     }
 
     try {
@@ -263,18 +274,32 @@ export function createImage2HtmlGenerator(deps: Image2HtmlDeps): StitchGenerator
         .slice(0, IMAGE2HTML_REGEN_MAX);
       if (regenTargets.length && remaining() > IMAGE2HTML_REGEN_RESERVE_MS + 5_000) {
         regenTried = regenTargets.length;
-        await Promise.all(regenTargets.map(async ({ t, box }, idx) => {
+        // 予約は 1 件ずつ順に（ledger の競合と「予約したのに送らない」を避ける）→ 送信は並行。deleting / not-found は案ごと止める
+        const ready: { t: string; box: (typeof regenTargets)[number]['box']; idx: number; ref: Uint8Array }[] = [];
+        let fatal: Stop | null = null;
+        for (const [idx, { t, box }] of regenTargets.entries()) {
           try {
             const ref = await crop(design, box, REGEN_REFERENCE);
-            const cap = Math.min(IMAGE2HTML_REGEN_TIMEOUT_MS, remaining() - IMAGE2HTML_REGEN_RESERVE_MS);
             // 予約の前に時間を見る（予約して送らずに終えない）
-            if (cap < 5_000) throw new Stop('ai-timeout', null, `regen-${idx}-budget`);
-            // 予約は外部呼び出しごと（2 + 並び順）。予約できない・予算切れ・失敗は切り出しのまま（案は失敗にしない）
-            const r = await call(2 + idx, IMAGE2HTML_REGEN_MODEL, {
+            if (Math.min(IMAGE2HTML_REGEN_TIMEOUT_MS, remaining() - IMAGE2HTML_REGEN_RESERVE_MS) < 5_000) throw new Stop('ai-timeout', null, `regen-${idx}-budget`);
+            await reserve(2 + idx, `regen-${idx}`);
+            ready.push({ t, box, idx, ref });
+          } catch (e) {
+            deps.logger?.warn('present image2html regen skipped', { provider: 'image2html', index: input.index, step: `regen-${idx}`, code: e instanceof Stop ? e.code : 'unexpected', stepCode: e instanceof Stop ? e.step : '' });
+            if (e instanceof Stop && (e.code === 'deleting' || e.code === 'not-found')) {
+              fatal = e;
+              break;
+            }
+          }
+        }
+        await Promise.all(ready.map(async ({ t, box, idx, ref }) => {
+          try {
+            const cap = Math.min(IMAGE2HTML_REGEN_TIMEOUT_MS, remaining() - IMAGE2HTML_REGEN_RESERVE_MS);
+            const r = await send(IMAGE2HTML_REGEN_MODEL, {
               contents: [{ role: 'user', parts: [{ text: IMAGE2HTML_REGEN_PROMPT }, { inlineData: { mimeType: 'image/webp', data: b64(ref) } }] }],
               // いちばん大きい写真（先頭）だけ 2K、ほかは 1K
               generationConfig: { responseModalities: ['TEXT', 'IMAGE'], imageConfig: { aspectRatio: nearestAspect(box.width, box.height), imageSize: idx === 0 ? '2K' : '1K' } },
-            }, `regen-${idx}`, cap);
+            }, `regen-${idx}`, Math.max(1_000, cap));
             const part = (r.j.candidates?.[0]?.content?.parts ?? []).find((p) => typeof p.inlineData?.data === 'string' && p.inlineData.data.length > 0);
             const out = part ? new Uint8Array(Buffer.from(part.inlineData?.data as string, 'base64')) : null;
             const rd = out ? dims(out) : null;
@@ -285,6 +310,7 @@ export function createImage2HtmlGenerator(deps: Image2HtmlDeps): StitchGenerator
             deps.logger?.warn('present image2html regen skipped', { provider: 'image2html', index: input.index, step: `regen-${idx}`, code: e instanceof Stop ? e.code : 'unexpected', stepCode: e instanceof Stop ? e.step : '' });
           }
         }));
+        if (fatal) throw fatal;
       }
       const level = async (lv: number): Promise<Map<string, Uint8Array | null>> => {
         const out = new Map<string, Uint8Array | null>();

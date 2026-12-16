@@ -47,16 +47,16 @@ function deviceText(input: StitchInput): { mobile: boolean; text: string } {
 }
 
 /** お客様の写真の目録（画像のある写真だけ） */
-function photosOf(input: StitchInput): PresentPhotoImage[] {
+export function attachedPhotosOf(input: StitchInput): PresentPhotoImage[] {
   return (input.photoImages ?? []).slice(0, PRESENT_FREE_DESIGN_LIMITS.photosMax);
 }
 /** 今のサイトの画像（リニューアルだけ。無ければ空） */
-function siteImagesOf(input: StitchInput): PresentSiteImage[] {
+export function attachedSiteImagesOf(input: StitchInput): PresentSiteImage[] {
   return input.newSite ? [] : (input.siteImages ?? []).slice(0, 7);
 }
 
 /** 添付画像の枚数（お客様の写真 + 今のサイトの画像。デザイン画像は含めない）。image2html.ts が入力トークンの上限の見積りに使う */
-export const attachedImageCount = (input: StitchInput): number => photosOf(input).length + siteImagesOf(input).length;
+export const attachedImageCount = (input: StitchInput): number => attachedPhotosOf(input).length + attachedSiteImagesOf(input).length;
 
 /** 動画・音声の操作ボタンなど、サイトの文章に混ざる操作ラベル（デザインに「再生」ボタンを作らせない） */
 const MEDIA_LABELS = '再生|停止|一時停止|ミュート解除|ミュート|消音|全画面表示|全画面|字幕|音量';
@@ -77,7 +77,7 @@ export function cleanSiteText(text: string): string {
 /** お客様の要望の節（一番上）。自由記述と写真の使い方は JSON のデータ */
 export function clientRequestBlock(input: StitchInput): string {
   const free = cleanText(typeof input.client?.freeDesign === 'string' ? input.client.freeDesign.normalize('NFKC') : '', PRESENT_FREE_DESIGN_LIMITS.textMax);
-  const photos = photosOf(input).map((p) => ({ slot: p.slot, kind: p.kind, usage: line(p.usage, PRESENT_FREE_DESIGN_LIMITS.usageMax) }));
+  const photos = attachedPhotosOf(input).map((p) => ({ slot: p.slot, kind: p.kind, usage: line(p.usage, PRESENT_FREE_DESIGN_LIMITS.usageMax) }));
   const lines = ['# いちばん大事: お客様の要望（必ず反映する）'];
   lines.push(free || photos.length ? `<client_request>${dataJson({ ...(free ? { freeDesign: free } : {}), ...(photos.length ? { photos } : {}) })}</client_request>` : '（自由記述・写真の指定なし）');
   if (photos.length) lines.push('', '添付した「お客様の写真」は、お客様から預かった写真・ロゴです。上の photos の slot 番号の写真で、すべてデザインに使います（ロゴはヘッダーなどに）。');
@@ -115,8 +115,8 @@ const FACT_RULE = '上の情報に無い事実（住所・電話番号・メー�
 
 /** 添付の説明（画像の順: お客様の写真 → 今のサイトの画像）。offset = 添付の前にある画像の枚数（HTML 化はデザイン画像の 1 枚） */
 function attachmentLines(input: StitchInput, offset: number, mode: 'image' | 'html'): string[] {
-  const photos = photosOf(input);
-  const site = siteImagesOf(input);
+  const photos = attachedPhotosOf(input);
+  const site = attachedSiteImagesOf(input);
   const out: string[] = [];
   photos.forEach((p, n) => {
     const nth = `添付の${offset + n + 1}枚目`;

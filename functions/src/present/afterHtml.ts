@@ -624,7 +624,7 @@ export async function buildAfterHtml(
         // ② HTML を書く AI の data-i2h-photo="slot"（お客様の写真）は、その slot の画像（ID 9000+slot）の枠にする。目録に無い slot は普通の枠（次の写真）へ
         const phA = opts.allowI2h ? attrs.find((a) => a.name === PRESENT_I2H_ATTRS.photo) : undefined;
         attrs = dropAttr(attrs, PRESENT_I2H_ATTRS.photo);
-        // 0.70.0: "s12" = 今のサイトの画像（Before の ID 12。お客様の写真の ID 9000+ とは重ならない）。画像 AI・HTML AI に添付した分だけが対象（目録にあり使える画像）
+        // 0.70.0: "s12" = 今のサイトの画像（Before の ID 12。お客様の写真の ID 9000+ とは重ならない）。対象は同じ run の目録にある使える Before の画像（id < 100）。添付した分に限る確認はここではしない（モデルが他の ID を書いても、同じ run の画像なので害はない）
         const siteM = phA ? /^s([0-9]{1,2})$/.exec(phA.value ?? '') : null;
         const own = phA && /^[0-9]$/.test(phA.value ?? '')
           ? images.find((i) => i.id === presentPhotoId(Number(phA.value)) && usable.has(i.id))
@@ -639,8 +639,11 @@ export async function buildAfterHtml(
           const fit = own.role === 'logo' ? 'contain' : 'cover';
           if (own.role === 'logo') setAttr(attrs, 'style', `${st?.value ? `${st.value};` : ''}object-fit:contain`);
           else setAttr(attrs, 'style', `${st?.value ? `${st.value};` : ''}object-fit:${fit}`);
-          if (own.role === 'logo') slots.logo++;
-          else slots.photo++;
+          if (own.role === 'logo') {
+            slots.logo++;
+            // header の中のロゴを AI が明示したら、header のロゴの枠は済み（2 枚目のロゴを足さない・後ろの header の img をロゴ扱いしない）
+            if (inHeader(offset)) logoDone = true;
+          } else slots.photo++;
           return rebuildTag(name, attrs, selfClose);
         }
         const alt = attrs.find((a) => a.name === 'alt')?.value ?? attrs.find((a) => a.name === 'data-alt')?.value ?? '';
@@ -735,7 +738,7 @@ export async function buildAfterHtml(
       ? [afterPackCss(afterPackKeyOf(pack), config)]
       : opts.motion && opts.motion !== 'none' ? [AFTER_MOTION_CSS[opts.motion]] : [];
     // 0.69.0: image2html（allowI2h）は AI の動きの CSS を使うので、動きを減らす設定の人には止める（最後に置く）
-    const reduced = opts.allowI2h ? ['@media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}'] : [];
+    const reduced = opts.allowI2h ? ['@media (prefers-reduced-motion: reduce){*,*::before,*::after{animation:none!important;transition:none!important}}'] : [];
     const css = [AFTER_BASE_CSS, ...motion, afterCss(raced), ...styles.map((s) => afterCss(s)), ...reduced].join('\n');
 
     // 5. CSP meta を head の最初の子に、その直後に <style>

@@ -680,7 +680,8 @@ export function sniffImageMime(b: Uint8Array): PresentImageMime | null {
 // ---------------------------------------------------------------------------
 // After に今のサイトの画像を使う（0.58.0。docs/design/PLAN_0.58.0_AFTER_SITE_IMAGES.md）
 // サーバー（functions）が役割の判定と枠への割り当てを行い、画面は ID を Before の data URL に置き換えるだけ。
-// 画像そのものは外部 AI へ送らない（Stitch へは presentImageSummary の件数だけ）
+// 画像そのものは外部 AI へ送らない（Stitch へは presentImageSummary の件数だけ）。
+// 0.70.0 注記: 例外は PRESENT_DESIGN_PROVIDER=image2html のみ。お客様の写真（setPresentPhoto）と今のサイトのロゴ・主な写真（最大 7 枚）を Gemini へ送る（法務 AI-SCOPE: present-image2html）
 // ---------------------------------------------------------------------------
 
 export const PRESENT_IMAGE_ROLES = ['logo', 'photo', 'illustration', 'skip'] as const;

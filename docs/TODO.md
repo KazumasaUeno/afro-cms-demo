@@ -23,6 +23,7 @@
 - [ ] **今のサイトの画像の権利・利用許諾**（Gemini へ送る・提案に使う）: 法務確認（LEGAL REVIEW REQUIRED）
 - [ ] サイトの画像の取り出しは案ごと（Before HTML を 3 案×最大 16 塊読む）。run 単位で 1 回にまとめる（読み取り回数だけの効果）
 - [ ] サイト文章の操作ラベル除去は固定の語のリスト。取りこぼしは実データで見て足す
+- [ ] 写真のヒアリング文言（freeDesignModel.ts photosHint「デザインAIへ画像を送り…」）は本番の provider=image2html 前提。gemini / stitch へ戻すなら文言も provider に合わせて戻す（画像は送られなくなる）
 - [ ] 実サイト（リッチ案）でのスマホ案（device: mobile）の見え方は未検証
 
 ## 0.69.0（image2html）の残り

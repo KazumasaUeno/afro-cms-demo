@@ -209,11 +209,6 @@ export function image2htmlWorstJpyPerCall(call: number, params: PresentCostParam
   return call === 1 ? geminiWorstJpyPerCall(params) : geminiFlashImageWorstJpyPerCall(params);
 }
 
-/** 1 案（画像 1 + HTML 1 + 作り直し 最大 6）の最悪額（円） */
-export function image2htmlWorstJpyPerVariant(params: PresentCostParams): number {
-  return image2htmlWorstJpyPerCall(0, params) + image2htmlWorstJpyPerCall(1, params) + IMAGE2HTML_REGEN_MAX * geminiFlashImageWorstJpyPerCall(params);
-}
-
 /** Stitch 1 回の呼び出しの予約額（円） */
 export function stitchWorstJpyPerCall(params: PresentCostParams): number {
   return Math.ceil(params.stitchJpyPerScreen);
