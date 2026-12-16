@@ -59,7 +59,8 @@ test('④ 左の枠: 「AI デザイナー」の吹き出しに選んでいる�
   const b0 = whyBlock(h0);
   assert.ok(b0, '吹き出しがある');
   assert.match(b0, /AI デザイナー/);
-  assert.match(b0, /<svg[^>]*aria-hidden/, 'インライン SVG の顔（外部画像なし）');
+  // user 12-17: mock layout — 顔の絵（SVG）と吹き出しは廃止。外部画像なしは同じ
+  assert.doesNotMatch(b0, /<svg/);
   assert.doesNotMatch(b0, /<img/);
   assert.match(b0, new RegExp(`案1：${RATIONALE_TITLE}`));
   assert.ok(b0.includes(WHYS[0]));

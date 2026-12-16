@@ -1,9 +1,10 @@
 import { Box } from '@mui/material';
-import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useId, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { tokens } from '@/theme/tokens';
 import { AFTER_TEXT } from '../afterImages';
 import { LiveFrame } from '../LiveFrame';
 import { avatarFrameKey } from '../presentLiveModel';
+import { M } from './mockTheme';
 import { clampSplit, splitFromPointer } from './showcaseModel';
 
 const c = tokens.color;
@@ -17,7 +18,8 @@ const c = tokens.color;
 export function CompareSlider({ beforeHtml, afterHtml, agentId, height, afterTitle }: {
   beforeHtml: string; afterHtml: string; agentId?: string | null; height: number | string | Record<string, number | string>; afterTitle: string;
 }) {
-  const [split, setSplit] = useState(50);
+  const [split, setSplit] = useState(40);
+  const rangeId = useId();
   const box = useRef<HTMLDivElement | null>(null);
   const dragging = useRef(false);
   const move = (e: ReactPointerEvent) => {
@@ -37,8 +39,6 @@ export function CompareSlider({ beforeHtml, afterHtml, agentId, height, afterTit
         <Box sx={{ position: 'absolute', inset: 0, clipPath: `inset(0 ${100 - split}% 0 0)` }}>
           <LiveFrame html={beforeHtml} title="現在のページ（スライダー）" />
         </Box>
-        <Box component="span" aria-hidden sx={{ position: 'absolute', top: 10, left: 10, px: 1, py: 0.25, borderRadius: 1, bgcolor: 'rgba(0,0,0,.6)', color: '#fff', fontSize: 12, fontWeight: 700, pointerEvents: 'none' }}>Before</Box>
-        <Box component="span" aria-hidden sx={{ position: 'absolute', top: 10, right: 10, px: 1, py: 0.25, borderRadius: 1, bgcolor: c.primary, color: c.onPrimary, fontSize: 12, fontWeight: 700, pointerEvents: 'none' }}>After</Box>
         <Box
           aria-hidden
           onPointerDown={(e) => { dragging.current = true; e.currentTarget.setPointerCapture(e.pointerId); move(e); }}
@@ -47,16 +47,20 @@ export function CompareSlider({ beforeHtml, afterHtml, agentId, height, afterTit
           onPointerCancel={() => { dragging.current = false; }}
           sx={{ position: 'absolute', top: 0, bottom: 0, left: `${split}%`, width: 44, ml: '-22px', cursor: 'ew-resize', touchAction: 'none', display: 'grid', placeItems: 'center' }}
         >
-          <Box sx={{ position: 'absolute', top: 0, bottom: 0, left: '50%', width: 3, ml: '-1.5px', bgcolor: c.primary, boxShadow: '0 0 0 1px #fff' }} />
-          <Box sx={{ position: 'relative', width: 36, height: 36, borderRadius: '50%', bgcolor: c.primary, color: c.onPrimary, display: 'grid', placeItems: 'center', fontSize: 14, fontWeight: 700, boxShadow: tokens.shadow.md }}>{'◀▶'}</Box>
+          <Box sx={{ position: 'absolute', top: 0, bottom: 0, left: '50%', width: 3, ml: '-1.5px', bgcolor: '#fff', boxShadow: '0 0 5px #555' }} />
+          <Box sx={{ position: 'relative', borderRadius: '50%', bgcolor: '#fff', color: M.accent, px: 1.5, py: 1, fontSize: 14, fontWeight: 700, lineHeight: 1, boxShadow: '0 2px 8px #5558' }}>↔</Box>
         </Box>
       </Box>
-      <Box
-        component="input" type="range" min={0} max={100} step={1} value={split}
-        aria-label="Before と After の境目（0〜100）" aria-valuetext={`Before ${split}%`}
-        onChange={(e: React.ChangeEvent<HTMLInputElement>) => setSplit(clampSplit(e.target.value))}
-        sx={{ display: 'block', width: '100%', mt: 1, accentColor: 'var(--md-primary)', minHeight: 32 }}
-      />
+      <Box aria-hidden sx={{ display: 'flex', justifyContent: 'space-between', mt: 1, fontSize: 12, color: M.muted }}><span>BEFORE</span><span>AFTER</span></Box>
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, mt: 1 }}>
+        <Box component="label" htmlFor={rangeId} sx={{ fontSize: 14, whiteSpace: 'nowrap' }}>比較位置</Box>
+        <Box
+          component="input" id={rangeId} type="range" min={0} max={100} step={1} value={split}
+          aria-label="Before と After の境目（0〜100）" aria-valuetext={`Before ${split}%`}
+          onChange={(e: React.ChangeEvent<HTMLInputElement>) => setSplit(clampSplit(e.target.value))}
+          sx={{ flex: 1, accentColor: M.accent, minHeight: 32 }}
+        />
+      </Box>
     </Box>
   );
 }

@@ -81,7 +81,7 @@ export function showPointsOf(spots: readonly Hotspot[], fallback: readonly { lab
   return fallback.map((p, i) => ({ n: i + 1, title: p.label, reason: p.text, marked: false }));
 }
 
-const HS_COLOR = '#6750A4';
+const HS_COLOR = '#8065B6';
 
 /**
  * After の中の番号の style（<style> 1 つ・512B 以内）。全部に破線の枠、選んだ番号は実線 4px。
@@ -93,7 +93,7 @@ export function hotspotStyle(selected: number | null): string {
     ? `[data-hs="${selected}"]{outline:4px solid ${HS_COLOR}!important;outline-offset:-4px}`
     : '';
   return `<style>[data-hs]{outline:2px dashed ${HS_COLOR}!important;outline-offset:-2px}${sel}`
-    + `[data-hs].relative::after{content:attr(data-hs);position:absolute;top:8px;left:8px;width:28px;height:28px;border-radius:50%;background:${HS_COLOR};color:#fff;font:700 14px/28px sans-serif;text-align:center;z-index:9}</style>`;
+    + `[data-hs].relative::after{content:attr(data-hs);position:absolute;top:8px;left:8px;width:32px;height:32px;box-sizing:border-box;border:2px solid #fff;border-radius:50%;background:${HS_COLOR};color:#fff;font:700 14px/28px sans-serif;text-align:center;box-shadow:0 2px 8px #0006;z-index:9}</style>`;
 }
 
 /** After の HTML（afterSrcDoc の結果）へ style を足す（</body> の前。無ければ末尾）。ホットスポットが無い・足すと上限を超えるなら元のまま */

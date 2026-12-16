@@ -52,7 +52,7 @@ test('hotspotStyle: 512B 以内・選択は実線 4px・番号の丸は [data-hs
   assert.ok(fixed.length <= 512 && sel.length <= 512, `${fixed.length}/${sel.length}`);
   assert.match(fixed, /^<style>/);
   assert.match(fixed, /\[data-hs\]\{outline:2px dashed/);
-  assert.doesNotMatch(fixed, /solid/);
+  assert.doesNotMatch(fixed, /outline:4px solid/);
   assert.match(sel, /\[data-hs="3"\]\{outline:4px solid/);
   assert.match(sel, /\[data-hs\]\.relative::after\{content:attr\(data-hs\)/);
   assert.doesNotMatch(fixed + sel, /<script|position:relative/);
@@ -150,11 +150,11 @@ test('画面: 比較ツールバー・カード・コメント常時・改善ポ
   const run = { targetHost: 'ex.example', outline: { title: 'T', headings: [], nav: [], body: '' }, brief: { directions: ['a', 'b', 'c'], rationales: ['理由A', '理由B', '理由C'] } };
   const html = renderToStaticMarkup(createElement(BeforeAfterStep, { run, beforeHtml: null, shots: { 0: 'blob:x' }, onChoose: () => undefined, onSlides: () => undefined, variants: [V(0), V(1), V(2)], chosen: 0, ready: [0, 1, 2] }));
   assert.match(html, /data-testid="ba-toolbar"/);
-  assert.match(html, />左右</);
+  assert.match(html, />左右比較</);
   assert.match(html, />スライダー</);
-  assert.match(html, />新デザインのみ</);
+  assert.match(html, />新デザイン</);
   assert.match(html, /PLAN 01/);
-  assert.match(html, /<img[^>]*src="blob:x"/, 'サムネイル');
+  assert.match(html, /MINIMAL — 視認性・導線重視/, '2026-12-17 モックの文字だけのプラン選択（サムネイルなし）');
   assert.match(html, /data-testid="ba-why"/, 'コメントは常時');
   assert.match(html, /理由A/);
   assert.doesNotMatch(html, /ba-left-tabs/);

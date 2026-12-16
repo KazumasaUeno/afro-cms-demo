@@ -1,5 +1,5 @@
 import { Box, Button, ButtonBase, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, InputAdornment, Popover, Stack, TextField, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
-import { ArrowLeft, ArrowRight, Check, ClipboardList, Download, ExternalLink, FilePlus2, Globe, Maximize2, Monitor, Play, RefreshCw, Smartphone, Sparkles, Trash2, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, ClipboardList, Download, ExternalLink, FilePlus2, Globe, Monitor, RefreshCw, Smartphone, Sparkles, Trash2, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { StatusPill, Surface } from '@/components/ui';
 import { ChipSelect } from '@/features/requirements/AnswerInput';
@@ -20,6 +20,7 @@ import { FullView } from './FullView';
 import { LiveFrame } from './LiveFrame';
 import { CompareSlider } from './showcase/CompareSlider';
 import { PresentTheater } from './showcase/PresentTheater';
+import { M, focusSx, segSx } from './showcase/mockTheme';
 import { buildScenes, hotspotsOf, injectHotspotStyle, showPointsOf, type ShowPoint } from './showcase/showcaseModel';
 import { useShotAvatarHtml } from './shotAvatarDoc';
 import type { PresentRunView } from './presentPort';
@@ -607,7 +608,7 @@ function DeviceToggle({ value, onChange, mobileState }: { value: AfterDevice; on
     <ToggleButtonGroup
       size="small" exclusive value={value} aria-label="After の表示（PC／スマホ）"
       onChange={(_, d: AfterDevice | null) => { if (d) onChange(d); }}
-      sx={{ '& .MuiToggleButton-root': { minHeight: 36, px: 1.25, gap: 0.5, fontWeight: 600, textTransform: 'none' } }}
+      sx={segSx}
     >
       <ToggleButton value="desktop" aria-label="PC の表示"><Monitor size={14} aria-hidden />{AFTER_DEVICE_LABEL.desktop}</ToggleButton>
       <ToggleButton value="mobile" aria-label={`スマホの表示${mobileState === 'pending' ? '（作成中）' : mobileState === 'failed' ? '（失敗）' : ''}`}>
@@ -661,43 +662,30 @@ export function CheckView({ v }: { v: PresentVariantDoc }) {
 const VARIANT_ORDER: readonly PresentVariantIndex[] = [0, 1, 2];
 
 /**
- * 案1/案2/案3 のカード（0.60.0 C1。UI r1 M4。0.71.0: サムネイル・PLAN 番号・役割名つきのカードに）: 順と位置は固定。
- * 押せない案も「案2 作成中」「案2 失敗」の文字で出す（地に対して 3:1 以上の色）。選んでいる案に aria-pressed="true"。
- * サムネイルは PC の screenshot（shots）。無ければ枠と案の名前。ボタンの中は span だけ（div を入れない）
+ * 案1/案2/案3 の選択（0.60.0 C1。UI r1 M4。0.71.0 / 2026-12-17: モックと同じ文字だけの 3 列）: 順と位置は固定。
+ * 「PLAN 01 / MINIMAL — 視認性・導線重視」。選んだ案は accent で塗る。押せない案も「案2 作成中」「案2 失敗」を data-label と文字で出す。aria-pressed
  */
-function VariantButtons({ summary, chosen, onChoose, shots }: { summary: Pick<VariantSummary, 'ready' | 'failed'>; chosen: PresentVariantIndex | null; onChoose: (i: PresentVariantIndex) => void; shots?: Partial<Record<PresentVariantIndex, string | null>> }) {
+const VARIANT_PLAN_TEXT = ['MINIMAL — 視認性・導線重視', 'CREATIVE — ブランド・訴求力重視', 'RICH — 演出・体験重視'] as const;
+function VariantButtons({ summary, chosen, onChoose }: { summary: Pick<VariantSummary, 'ready' | 'failed'>; chosen: PresentVariantIndex | null; onChoose: (i: PresentVariantIndex) => void }) {
   return (
-    <Box role="group" aria-label="比べる案" sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: { xs: 1, md: 1.5 }, maxWidth: 760 }}>
+    <Box role="group" aria-label="比べる案" sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: { xs: '5px', sm: '12px' }, my: 2 }}>
       {VARIANT_ORDER.map((i) => {
         const state = variantButtonState(i, summary);
         const ok = state === 'ready';
         const on = ok && chosen === i;
-        const thumb = shots?.[i] ?? null;
-        const label = variantButtonLabel(i, state);
         return (
           <ButtonBase
-            key={i} aria-pressed={on} disabled={!ok} onClick={() => ok && onChoose(i)} data-label={label}
+            key={i} aria-pressed={on} disabled={!ok} onClick={() => ok && onChoose(i)} data-label={variantButtonLabel(i, state)}
             sx={{
-              display: 'flex', flexDirection: 'column', alignItems: 'stretch', textAlign: 'left', gap: 0.75, p: 1, minHeight: 44, borderRadius: '16px', fontSize: 14, fontWeight: 600,
-              border: `1px solid ${on ? c.primary : c.border}`,
-              bgcolor: on ? c.primarySoft : ok ? c.surface : c.bgSubtle,
-              color: on ? c.primary : state === 'failed' ? c.dangerInk : ok ? c.inkSoft : c.muted,
-              boxShadow: on ? `0 0 0 3px ${c.primarySoft}` : 'none',
-              transition: `all .16s ${tokens.motion.easeCss}`,
-              '&:hover': ok ? { borderColor: on ? c.primary : c.borderStrong } : undefined,
+              display: 'block', textAlign: 'left', p: { xs: 1, sm: '15px' }, minHeight: 44, borderRadius: '8px', font: 'inherit', fontSize: { xs: 12, sm: 15 },
+              border: `1px solid ${on ? M.accent : M.btnBorder}`, bgcolor: on ? M.accent : M.panel,
+              color: on ? '#fff' : state === 'failed' ? c.dangerInk : ok ? M.ink : c.muted, opacity: ok ? 1 : 0.85,
             }}
           >
-            <Box component="span" sx={{ display: 'grid', placeItems: 'center', width: '100%', aspectRatio: '16 / 10', borderRadius: '10px', overflow: 'hidden', bgcolor: c.bgSubtle, border: `1px solid ${c.border}`, fontSize: 12, color: c.muted }}>
-              {thumb
-                ? <Box component="img" src={thumb} alt="" sx={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'top', display: 'block' }} />
-                : <Box component="span" sx={{ px: 0.5, textAlign: 'center' }}>{state === 'pending' ? <CircularProgress size={14} color="inherit" aria-hidden /> : `案${i + 1}`}</Box>}
+            <Box component="span" sx={{ display: 'block', fontSize: 12, fontWeight: 700, letterSpacing: '0.08em', color: 'inherit' }}>
+              PLAN 0{i + 1}{state === 'pending' && <CircularProgress size={11} color="inherit" aria-hidden sx={{ ml: 0.75 }} />}{state !== 'ready' && ` ${state === 'failed' ? '失敗' : '作成中'}`}
             </Box>
-            <Box component="span" sx={{ display: 'flex', alignItems: 'center', gap: 0.75, px: 0.5, flexWrap: 'wrap' }}>
-              {on && <Check size={14} strokeWidth={3} aria-hidden />}
-              <Box component="span" sx={{ fontSize: 11, letterSpacing: '0.08em', color: 'inherit', opacity: 0.8 }}>PLAN 0{i + 1}</Box>
-              <Box component="span">{VARIANT_MOOD_LABEL[i]}</Box>
-            </Box>
-            <Box component="span" sx={{ px: 0.5, pb: 0.25, fontSize: 13 }}>{label}</Box>
+            <Box component="span" sx={{ display: 'block', overflowWrap: 'anywhere' }}>{VARIANT_PLAN_TEXT[i]}</Box>
           </ButtonBase>
         );
       })}
@@ -786,7 +774,7 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [avatarOpen, setAvatarOpen] = useState(false);
   // 0.71.0: 比較の表示・選んでいる改善ポイントの番号・プレゼンモード
-  const [mode, setMode] = useState<CompareMode>('side');
+  const [mode, setMode] = useState<CompareMode | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
   const [theater, setTheater] = useState(false);
   // 描画時に再検査した紐づけ（V-04）。見えている 1 枠にだけ渡す（P-8: 全画面・プレゼンを開いている間はそちら、閉じていればインライン）
@@ -852,7 +840,7 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
   const beforeTitle = isNew ? `参考サイト（${runLabel(run)}）` : `Before：現在のページ${run.targetHost ? `（${run.targetHost}）` : ''}`;
   // スライダー（R7）: PC・リニューアル・Before が LiveFrame の HTML・After が view.html のときだけ
   const canSlider = !isNew && !isMobile && !!beforeHtml && !!view;
-  const effMode: CompareMode = mode === 'slider' && !canSlider ? 'side' : mode;
+  const effMode: CompareMode = mode === 'slider' && !canSlider ? 'side' : mode ?? (canSlider ? 'slider' : 'side');
   const afterTitle = chosen === null ? 'After' : `案${chosen + 1}`;
   // プレゼンのシーン（データが無いシーンは飛ばす）
   const afterHtmlPlain = (isMobile ? mViewPlain : viewPlain)?.html ?? null;
@@ -862,92 +850,118 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
     [beforeHtml, run.outline, isNew, afterHtmlPlain, afterShotNow, why?.text, showPoints],
   );
   const fullBtn = (label: string, onClick: () => void, disabled = false) => (
-    <Button size="small" variant="outlined" startIcon={<Maximize2 size={14} />} onClick={onClick} disabled={disabled} aria-label={label}>全画面</Button>
+    <Button size="small" variant="outlined" onClick={onClick} disabled={disabled} sx={{ color: M.ink, borderColor: M.btnBorder, px: 1.75, py: 1, minHeight: 36 }} aria-label={label}>全画面</Button>
   );
   const pending = !!v && (v.status === 'queued' || v.status === 'generating');
-  const afterPanel = (
-    <Box sx={{ p: 2.5, borderRadius: 4, bgcolor: '#fff', border: `1px solid ${c.primary}` }}>
+  const pane = (kids: ReactNode) => <Box sx={{ minWidth: 0 }}>{kids}</Box>;
+  const afterPanel = pane(
+    <>
       <Box sx={{ flexShrink: 0 }}><StatusPill tone="primary">After：{chosen === null ? '案' : `案${chosen + 1}`}{isMobile ? '（スマホ）' : ''}</StatusPill></Box>
-      <Box sx={{ mt: 2, height: h, borderRadius: 3, overflow: 'hidden', border: `1px solid ${c.border}` }}>
+      <Box sx={{ mt: 1.5, height: h, borderRadius: 2, overflow: 'hidden', bgcolor: '#fff' }}>
         {isMobile
           ? <MobileAfter m={m} shot={mShot} title={afterTitle} view={mView} agentId={typeof full === 'number' ? null : avatarId} canRetry={canRetry} onRetry={retryMobile} />
           : <AfterDesign v={v} shot={shot} title={afterTitle} view={view} device={after.device} agentId={typeof full === 'number' ? null : avatarId} />}
       </Box>
-    </Box>
+    </>,
   );
-  const beforePanel = (
-    <Box sx={{ p: 2.5, borderRadius: 4, bgcolor: c.bgSubtle, border: `1px solid ${c.border}` }}>
+  const beforePanel = pane(
+    <>
       <Stack direction="row" justifyContent="space-between" alignItems="center">
         <StatusPill tone="neutral">{isNew ? '参考サイト' : 'Before：現在のページ'}</StatusPill>
         {!(isNew && why) && fullBtn(isNew ? '参考サイトを全画面で見る' : '今のページを全画面で見る', () => setFull('before'))}
       </Stack>
       {pageUrl && !isNew && (
-        <Stack direction="row" alignItems="center" sx={{ mt: 1.5, flexWrap: 'wrap', gap: 1 }}>
+        <Stack direction="row" alignItems="center" sx={{ mt: 1, flexWrap: 'wrap', gap: 1 }}>
           <OpenPageButton url={pageUrl} />
         </Stack>
       )}
-      <Box sx={{ mt: 2 }}>{isNew ? <NewSiteSummary run={run} height={h} /> : <BeforeView run={run} beforeHtml={beforeHtml} height={h} />}</Box>
-    </Box>
+      <Box sx={{ mt: 1.5 }}>{isNew ? <NewSiteSummary run={run} height={h} /> : <BeforeView run={run} beforeHtml={beforeHtml} height={h} />}</Box>
+    </>,
   );
+  const label12 = { fontSize: 12, letterSpacing: '0.08em', color: M.accent, fontWeight: 700, display: 'block' } as const;
   return (
-    <SlideFrame
-      eyebrow="④ デザインのご提案" title={isNew ? '参考サイトと、新しいデザインを並べて' : '今のページと、新しいデザインを並べて'}
-      // 2026-12-08 ユーザー決定: 選んでいる案の説明は見出しのすぐ下に大きめで全文（案1/2/3 で切り替わる。After の枠の中には出さない）
-      lead={direction ? <Box component="span" data-testid="ba-direction" sx={{ display: 'block', color: c.ink, fontSize: { xs: 17, md: 21 }, fontWeight: 500, lineHeight: 1.6, overflowWrap: 'anywhere' }}>{direction}</Box> : undefined}
-    >
-      <Box sx={{ mb: 2 }}>
-        <VariantButtons summary={{ ready, failed: summary.failed }} chosen={chosen} onChoose={onChoose} shots={shots} />
-        {pdf?.error && <Box sx={{ mt: 1.5 }}><ErrorBanner code="pdf-failed" message={pdf.errorMessage}><Button variant="contained" onClick={pdf.onPdf} disabled={pdf.busy}>もう一度</Button></ErrorBanner></Box>}
+    <Box sx={{ bgcolor: M.bg, mx: { xs: -2, md: -3 }, my: -1, py: { xs: 0, md: 2 }, ...focusSx }}>
+      <Box
+        sx={{
+          maxWidth: 1280, mx: 'auto', bgcolor: M.panel, color: M.ink, p: { xs: '15px', sm: '28px 36px' }, borderRadius: { md: '12px' },
+          '& .MuiButton-root': { fontFamily: 'inherit', borderRadius: '8px', textTransform: 'none' },
+        }}
+      >
+        <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ gap: 1.5, flexWrap: 'wrap', borderBottom: `1px solid ${M.line}`, pb: 2 }}>
+          <Box>
+            <Typography component="strong" sx={{ fontSize: 23, fontWeight: 700 }}>Afro <Box component="em" sx={{ color: M.accent, fontStyle: 'normal' }}>Ai</Box>-CMS</Typography>
+            <Typography component="small" sx={label12}>DESIGN STUDIO</Typography>
+          </Box>
+          <Button
+            variant="contained" onClick={() => setTheater(true)} disabled={chosen === null || scenes.length === 0} aria-label="プレゼンモードで見る"
+            sx={{ bgcolor: M.accent, color: '#fff', px: 1.75, py: 1, '&:hover': { bgcolor: M.accent, filter: 'brightness(0.95)' } }}
+          >▶ プレゼンモード</Button>
+        </Stack>
+        <Box sx={{ mt: 2 }}>
+          <Typography component="small" sx={label12}>04 / DESIGN PROPOSAL</Typography>
+          <Typography component="h2" sx={{ fontSize: 'clamp(22px, 3vw, 36px)', lineHeight: 1.35, fontWeight: 700, my: 1 }}>{isNew ? '参考サイトと、新しいデザインを並べて' : '今のページと、新しいデザインを並べて'}</Typography>
+          <Typography sx={{ m: 0, color: M.ink }}>{isNew ? '新設のご提案' : `${run.targetHost ?? 'ご提案サイト'} — リニューアルのご提案`}</Typography>
+        </Box>
+        <VariantButtons summary={{ ready, failed: summary.failed }} chosen={chosen} onChoose={onChoose} />
+        {pdf?.error && <Box sx={{ mb: 1.5 }}><ErrorBanner code="pdf-failed" message={pdf.errorMessage}><Button variant="contained" onClick={pdf.onPdf} disabled={pdf.busy}>もう一度</Button></ErrorBanner></Box>}
         {onRetryVariants && <VariantRetryRow variants={variants} summary={summary} canRetry={canRetry} onRetryVariants={onRetryVariants} />}
         <Typography variant="caption" sx={{ display: 'block', mt: 1, color: c.muted }}>{LIVE_TEXT.remakeNote}</Typography>
-      </Box>
-      {/* AI デザイナーのコメント（0.71.0: 枠の外で常時表示。rationales がある run だけ。作成中の案は「作成中」） */}
-      {chosen !== null && why && (pending
-        ? <Typography role="status" data-testid="ba-why-pending" variant="body2" sx={{ mb: 2, color: c.muted }}>案{chosen + 1}のコメントは作成中です</Typography>
-        : <Box sx={{ mb: 2.5, p: 2, borderRadius: 4, bgcolor: c.bgSubtle, border: `1px solid ${c.border}` }}><DesignerNote key={chosen} index={chosen} text={why.text} /></Box>)}
-      <Stack direction="row" alignItems="center" data-testid="ba-toolbar" sx={{ mb: 2, flexWrap: 'wrap', gap: 1 }}>
-        <ToggleButtonGroup
-          size="small" exclusive value={effMode} aria-label="比較の表示"
-          onChange={(_, next: CompareMode | null) => { if (next) setMode(next); }}
-          sx={{ '& .MuiToggleButton-root': { minHeight: 36, px: 1.25, fontWeight: 600, textTransform: 'none' } }}
-        >
-          <ToggleButton value="side" aria-label="左右に並べる">左右</ToggleButton>
-          <ToggleButton value="slider" disabled={!canSlider} aria-label={canSlider ? 'スライダーで比べる' : 'スライダー（PC のリニューアルだけ）'}>スライダー</ToggleButton>
-          <ToggleButton value="after" aria-label="新デザインだけ見る">新デザインのみ</ToggleButton>
-        </ToggleButtonGroup>
-        {deviceToggle}
-        {avatar && <Button size="small" variant="outlined" onClick={() => setAvatarOpen(true)} aria-label="AI アバターの設定">AI アバター{avatarId ? '（設定済み）' : ''}</Button>}
-        {!isMobile && v && summary.ready.includes(v.index) && <CheckMemo key={v.index} v={v} />}
-        {fullBtn('新しいデザインを全画面で見る', () => setFull(chosen), chosen === null || (isMobile ? !mobileShowable : !showable(chosen)))}
-        <Button size="small" variant="contained" startIcon={<Play size={14} />} onClick={() => setTheater(true)} disabled={chosen === null || scenes.length === 0} aria-label="プレゼンモードで見る">プレゼン</Button>
-        <Box sx={{ flex: 1 }} />
-        {pdf && (
-          <Button
-            variant="outlined" startIcon={pdf.busy ? <CircularProgress size={16} color="inherit" /> : <Download size={18} />}
-            onClick={pdf.onPdf} disabled={pdf.busy || ready.length === 0} sx={{ minHeight: 44 }}
-          >PDFをダウンロード</Button>
+        {/* AI デザイナーのコメント（2026-12-17 モック: direction が見出し・rationale が本文。direction は全 run で出す＝12-08 の「説明は 1 回だけ」は見出しの位置が変わっただけ） */}
+        {chosen !== null && (direction || why) && (
+          <Box sx={{ bgcolor: M.soft, border: `1px solid ${M.softBorder}`, borderRadius: '12px', p: '18px', my: 2 }}>
+            <Typography component="small" sx={label12}>✦ AI DESIGNER'S COMMENT</Typography>
+            {direction && <Typography component="h2" data-testid="ba-direction" sx={{ fontSize: 20, fontWeight: 700, m: 0, mt: 0.75, lineHeight: 1.5, overflowWrap: 'anywhere' }}>{direction}</Typography>}
+            {why && (pending
+              ? <Typography role="status" data-testid="ba-why-pending" variant="body2" sx={{ mt: 1, color: M.muted }}>案{chosen + 1}のコメントは作成中です</Typography>
+              : <DesignerNote key={chosen} index={chosen} text={why.text} />)}
+          </Box>
         )}
-      </Stack>
-      {/* 比較ステージ（プレゼンを開いている間は空にして、見えている枠を 1 つにする＝P-8） */}
-      {theater ? <Box sx={{ height: h }} /> : effMode === 'slider' && canSlider && beforeHtml && view ? (
-        <Box sx={{ p: 2.5, borderRadius: 4, bgcolor: '#fff', border: `1px solid ${c.primary}` }}>
-          <Stack direction="row" spacing={1} alignItems="center"><StatusPill tone="neutral">Before</StatusPill><StatusPill tone="primary">After：{afterTitle}</StatusPill></Stack>
-          <Box sx={{ mt: 2 }}><CompareSlider beforeHtml={beforeHtml} afterHtml={view.html} agentId={avatarId} height={h} afterTitle={afterTitle} /></Box>
+        <Stack direction="row" alignItems="center" justifyContent="space-between" data-testid="ba-toolbar" sx={{ my: 1.5, flexWrap: 'wrap', gap: 1 }}>
+          <ToggleButtonGroup
+            size="small" exclusive value={effMode} aria-label="比較の表示"
+            onChange={(_, next: CompareMode | null) => { if (next) setMode(next); }}
+            sx={segSx}
+          >
+            <ToggleButton value="side" aria-label="左右に並べる">左右比較</ToggleButton>
+            <ToggleButton value="slider" disabled={!canSlider} aria-label={canSlider ? 'スライダーで比べる' : 'スライダー（PC のリニューアルだけ）'}>スライダー</ToggleButton>
+            <ToggleButton value="after" aria-label="新デザインだけ見る">新デザイン</ToggleButton>
+          </ToggleButtonGroup>
+          <Stack direction="row" alignItems="center" sx={{ gap: 1, flexWrap: 'wrap' }}>
+            {deviceToggle}
+            {fullBtn('新しいデザインを全画面で見る', () => setFull(chosen), chosen === null || (isMobile ? !mobileShowable : !showable(chosen)))}
+          </Stack>
+        </Stack>
+        {/* 比較ステージ（プレゼンを開いている間は空にして、見えている枠を 1 つにする＝P-8） */}
+        <Box sx={{ bgcolor: M.stage, borderRadius: '12px', p: '12px' }}>
+          {theater ? <Box sx={{ height: h }} /> : effMode === 'slider' && canSlider && beforeHtml && view ? (
+            <CompareSlider beforeHtml={beforeHtml} afterHtml={view.html} agentId={avatarId} height={h} afterTitle={afterTitle} />
+          ) : effMode === 'after' ? afterPanel : (
+            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '2fr 3fr' }, gap: 2 }}>
+              {beforePanel}
+              {afterPanel}
+            </Box>
+          )}
         </Box>
-      ) : effMode === 'after' ? afterPanel : (
-        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '2fr 3fr' }, gap: 2.5 }}>
-          {beforePanel}
-          {afterPanel}
-        </Box>
-      )}
-      {showPoints.length > 0 && <ImprovementList kind={isNew ? 'new' : 'renewal'} points={showPoints} selected={selected} onSelect={(n) => setSelected((cur) => (cur === n ? null : n))} />}
-      <Stack direction={{ xs: 'column-reverse', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }} sx={{ mt: 2.5 }}>
-        {pdf && (pdf.done
-          ? <Button color="error" startIcon={<Trash2 size={18} />} onClick={() => setConfirmOpen(true)} disabled={!pdf.canCall || pdf.busy}>提案データを削除して終了</Button>
-          : <Button color="error" onClick={() => setConfirmOpen(true)} disabled={!pdf.canCall || pdf.busy}>保存せず削除</Button>)}
-        <Box sx={{ flex: 1 }} />
-        <Button variant="contained" size="large" startIcon={<ArrowLeft size={18} />} onClick={onSlides} disabled={pdf?.busy} sx={{ minHeight: 48 }}>スライドに戻る</Button>
-      </Stack>
+        {showPoints.length > 0 && <ImprovementList kind={isNew ? 'new' : 'renewal'} points={showPoints} selected={selected} onSelect={(n) => setSelected((cur) => (cur === n ? null : n))} />}
+        <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mt: 2.5, pt: 2, borderTop: `1px solid ${M.line}`, gap: 1.5, flexWrap: 'wrap' }}>
+          <Stack direction="row" alignItems="center" sx={{ gap: 1, flexWrap: 'wrap' }}>
+            {!isMobile && v && summary.ready.includes(v.index) && <CheckMemo key={v.index} v={v} />}
+            {pdf && (pdf.done
+              ? <Button color="error" startIcon={<Trash2 size={18} />} onClick={() => setConfirmOpen(true)} disabled={!pdf.canCall || pdf.busy}>提案データを削除して終了</Button>
+              : <Button color="error" onClick={() => setConfirmOpen(true)} disabled={!pdf.canCall || pdf.busy}>保存せず削除</Button>)}
+          </Stack>
+          <Stack direction="row" alignItems="center" sx={{ gap: 1, flexWrap: 'wrap' }}>
+            {pdf && (
+              <Button
+                variant="outlined" startIcon={pdf.busy ? <CircularProgress size={16} color="inherit" /> : <Download size={18} />}
+                onClick={pdf.onPdf} disabled={pdf.busy || ready.length === 0} sx={{ minHeight: 40, color: M.ink, borderColor: M.btnBorder }}
+              >PDFをダウンロード</Button>
+            )}
+            {avatar && <Button size="small" variant="outlined" onClick={() => setAvatarOpen(true)} aria-label="AI アバターの設定" sx={{ color: M.ink, borderColor: M.btnBorder, minHeight: 40 }}>AI アバター{avatarId ? '（設定済み）' : ''}</Button>}
+          </Stack>
+          <Button variant="contained" startIcon={<ArrowLeft size={18} />} onClick={onSlides} disabled={pdf?.busy} sx={{ minHeight: 40, bgcolor: M.accent, color: '#fff', '&:hover': { bgcolor: M.accent, filter: 'brightness(0.95)' } }}>スライドに戻る</Button>
+        </Stack>
+      </Box>
       {avatar && <AvatarDialog open={avatarOpen} current={avatarId} canCall={avatar.canCall} onClose={() => setAvatarOpen(false)} onSave={avatar.onSave} />}
       {pdf && <DeleteDialog open={confirmOpen} pdfDone={pdfDone} busy={pdf.busy} onClose={() => setConfirmOpen(false)} onDelete={() => { setConfirmOpen(false); pdf.onDelete(); }} />}
       <FullView open={full === 'before' || (typeof full === 'number' && (isMobile || showable(full)))} title={full === 'before' ? beforeTitle : `After：案${(typeof full === 'number' ? full : 0) + 1}${isMobile ? '（スマホ）' : ''}${typeof full === 'number' && directions[full] ? `：${directions[full]}` : ''}`}
@@ -965,89 +979,51 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
         beforeNode={isNew ? <NewSiteSummary run={run} height="100%" /> : <BeforeView run={run} beforeHtml={beforeHtml} height="100%" />}
         afterHtml={afterHtmlPlain} afterShot={afterShotNow} canSlider={canSlider} device={device} agentId={avatarId} title={afterTitle}
       />
-    </SlideFrame>
-  );
-}
-
-/** 「AI デザイナー」の顔（外部画像・依存なしのインライン SVG。ベレー帽と丸い顔。色はトークン） */
-function DesignerAvatar() {
-  return (
-    <Box component="svg" viewBox="0 0 56 56" aria-hidden sx={{ width: 56, height: 56, flexShrink: 0, display: 'block' }}>
-      <circle cx="28" cy="28" r="28" fill={c.primarySoft} />
-      <circle cx="28" cy="31" r="14" fill={DESIGNER_SKIN} />
-      <path d="M13 24c1-8 8-13 16-13 7 0 13 4 14 10-6-2-12-1-17 1-5 2-9 3-13 2z" fill={c.primary} />
-      <circle cx="40" cy="14" r="2.5" fill={c.primary} />
-      <circle cx="23" cy="31" r="1.8" fill={c.ink} />
-      <circle cx="33" cy="31" r="1.8" fill={c.ink} />
-      <path d="M23.5 36.5c2.6 2.4 6.4 2.4 9 0" stroke={c.ink} strokeWidth="1.6" strokeLinecap="round" fill="none" />
-      <path d="M17 50c2-5 6-7 11-7s9 2 11 7" fill={c.primary} />
     </Box>
   );
 }
 
-/** AI デザイナーの絵の肌の色（tokens に肌色が無い。この絵だけで使う固定の色） */
-const DESIGNER_SKIN = '#FBE3D1';
-
 /**
- * ④ の左の枠: 「AI デザイナー」が選んでいる案を「なぜこのデザインにしたか」を吹き出しで話す（2026-12-15 打合せ: お客様が案を決める決め手）。
- * 文は brief.rationales[index]（AI を呼ばない。rationales の無い前の run は吹き出しを出さない＝上の説明と重ねない）。案1/2/3 で切り替わる（key で読み上げ直す）
+ * ④ のコメント: 選んでいる案の「なぜこのデザインにしたか」（2026-12-15 打合せ: お客様が案を決める決め手）。文は brief.rationales[index]（AI を呼ばない）。
+ * 2026-12-17: モックの見た目に合わせ、顔の絵と吹き出しはやめて本文だけ（見出しの direction は呼び出し側）。案1/2/3 で切り替わる（key で読み上げ直す）
  */
 function DesignerNote({ index, text }: { index: PresentVariantIndex; text: string }) {
   return (
-    <Stack direction="row" spacing={1.5} alignItems="flex-start" data-testid="ba-why" sx={{ mt: 2 }}>
-      <Stack alignItems="center" spacing={0.5} sx={{ flexShrink: 0, width: 64 }}>
-        <DesignerAvatar />
-        <Typography sx={{ fontSize: 11, fontWeight: 700, color: c.muted, whiteSpace: 'nowrap' }}>AI デザイナー</Typography>
-      </Stack>
-      <Box
-        role="note" aria-live="polite" aria-label={`案${index + 1}：${RATIONALE_TITLE}`}
-        sx={{
-          position: 'relative', flex: 1, minWidth: 0, p: 1.75, borderRadius: 3, bgcolor: '#fff', border: `1px solid ${c.border}`,
-          // 吹き出しのしっぽ（顔の側）
-          '&::before': { content: '""', position: 'absolute', left: -7, top: 20, width: 12, height: 12, bgcolor: '#fff', borderLeft: `1px solid ${c.border}`, borderBottom: `1px solid ${c.border}`, transform: 'rotate(45deg)' },
-        }}
-      >
-        <Typography sx={{ fontSize: 12, fontWeight: 700, color: c.primary, letterSpacing: '0.04em' }}>案{index + 1}：{RATIONALE_TITLE}</Typography>
-        <Typography sx={{ mt: 0.5, fontSize: { xs: 14, md: 15 }, lineHeight: 1.7, color: c.ink, overflowWrap: 'anywhere' }}>{text}</Typography>
-      </Box>
-    </Stack>
+    <Typography
+      component="p" data-testid="ba-why" role="note" aria-live="polite" aria-label={`AI デザイナー 案${index + 1}：${RATIONALE_TITLE}`}
+      sx={{ m: 0, mt: 1, fontSize: 15, lineHeight: 1.7, color: M.ink, overflowWrap: 'anywhere' }}
+    >{text}</Typography>
   );
 }
 
 /**
- * 選んでいる案の改善ポイント（番号つき）。0.71.0: After の data-hs 由来（marked）は押すと選択して After の中の同じ番号を強調（aria-pressed）。
- * data-hs の無い案（前の run・gemini/stitch）は improvementPoints を番号つきで出すだけ（After 上の番号なし・押せない）。値は React のテキストで出す
+ * 選んでいる案の改善ポイント（番号つき。2026-12-17 モックの「AI DESIGNER / 改善ポイント」）: チップ「1. タイトル」（選んだものは accent で塗る）と、選んだ番号の見出し・理由。
+ * data-hs 由来（marked）は選ぶと After の中の同じ番号も強調。data-hs の無い案は improvementPoints を番号つきで出す（After 上の番号なし）。値は React のテキスト
  */
 function ImprovementList({ kind, points, selected, onSelect }: { kind: 'renewal' | 'new'; points: ShowPoint[]; selected?: number | null; onSelect?: (n: number) => void }) {
+  const cur = points.find((p) => p.n === selected) ?? points[0];
   return (
-    <Box data-testid="ba-points" sx={{ mt: 3, mb: 1, maxWidth: 760 }}>
-      <Typography component="h3" sx={{ fontSize: 13, fontWeight: 700, color: c.primary, letterSpacing: '0.04em' }}>{improvementTitle(kind)}</Typography>
-      <Box component="ol" sx={{ m: 0, mt: 1, p: 0, listStyle: 'none', display: 'grid', gap: 0.75, color: c.ink, fontSize: { xs: 14, md: 15 }, lineHeight: 1.6 }}>
+    <Box data-testid="ba-points" sx={{ mt: 2, p: '18px', borderRadius: '12px', bgcolor: M.soft, border: `1px solid ${M.softBorder}` }}>
+      <Typography component="h3" sx={{ fontSize: 12, fontWeight: 700, color: M.accent, letterSpacing: '0.08em' }}>AI DESIGNER / {improvementTitle(kind)}</Typography>
+      <Box component="ol" sx={{ m: 0, mt: 1, p: 0, listStyle: 'none', display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
         {points.map((p) => {
-          const on = p.marked && selected === p.n;
-          const body = (
-            <>
-              <Box component="span" aria-hidden sx={{ flexShrink: 0, width: 28, height: 28, borderRadius: '50%', display: 'grid', placeItems: 'center', fontSize: 13, fontWeight: 700, bgcolor: on ? c.primary : c.primarySoft, color: on ? c.onPrimary : c.primary }}>{p.n}</Box>
-              <Box component="span" sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-                <Box component="span" sx={{ fontWeight: 700 }}>{p.title}</Box>
-                {p.reason && <Box component="span">：{p.reason}</Box>}
-              </Box>
-            </>
-          );
+          const on = cur?.n === p.n;
           return (
             <Box component="li" key={p.n} sx={{ m: 0 }}>
-              {p.marked && onSelect ? (
-                <ButtonBase
-                  aria-pressed={on} aria-label={`改善ポイント ${p.n}：${p.title}`} onClick={() => onSelect(p.n)}
-                  sx={{ display: 'flex', alignItems: 'flex-start', gap: 1.25, width: '100%', textAlign: 'left', p: 1, minHeight: 44, borderRadius: '12px', border: `1px solid ${on ? c.primary : c.border}`, bgcolor: on ? c.primarySoft : c.surface, font: 'inherit', color: 'inherit' }}
-                >{body}</ButtonBase>
-              ) : (
-                <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1.25, p: 1 }}>{body}</Box>
-              )}
+              <ButtonBase
+                aria-pressed={on} onClick={() => onSelect?.(p.n)}
+                sx={{ px: '14px', py: 1, minHeight: 36, borderRadius: '8px', font: 'inherit', fontSize: 14, border: `1px solid ${on ? M.accent : M.btnBorder}`, bgcolor: on ? M.accent : M.panel, color: on ? '#fff' : M.ink }}
+              >{p.n}. {p.title}</ButtonBase>
             </Box>
           );
         })}
       </Box>
+      {cur && (
+        <Box aria-live="polite">
+          <Typography component="h2" sx={{ fontSize: 20, fontWeight: 700, mt: 1, mb: 0, lineHeight: 1.5, overflowWrap: 'anywhere' }}>{cur.n}. {cur.title}</Typography>
+          {cur.reason && <Typography sx={{ m: 0, mt: 1, fontSize: 15, lineHeight: 1.7, overflowWrap: 'anywhere' }}>{cur.reason}</Typography>}
+        </Box>
+      )}
     </Box>
   );
 }

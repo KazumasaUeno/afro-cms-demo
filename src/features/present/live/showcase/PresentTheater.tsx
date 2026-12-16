@@ -1,16 +1,15 @@
 import { Box, Button, Dialog, IconButton, Stack, Tooltip, Typography, useMediaQuery } from '@mui/material';
 import { keyframes } from '@emotion/react';
-import { ChevronLeft, ChevronRight, Pause, Play, X } from 'lucide-react';
+import { Pause, Play, X } from 'lucide-react';
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { palette, tokens } from '@/theme/tokens';
+import { tokens } from '@/theme/tokens';
 import { AFTER_MOBILE_WIDTH, AFTER_TEXT } from '../afterImages';
 import { LiveFrame } from '../LiveFrame';
 import { avatarFrameKey } from '../presentLiveModel';
 import { CompareSlider } from './CompareSlider';
+import { M, focusSx } from './mockTheme';
 import { autoSeconds, injectHotspotStyle, type Scene, type ShowPoint } from './showcaseModel';
 
-const d = palette.dark;
-const c = tokens.color;
 const fadeIn = keyframes`from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}`;
 
 /** シアターに渡す材料（通常画面の BeforeAfterStep が組み立てる。表示は React のテキストと iframe だけ） */
@@ -107,11 +106,11 @@ export function PresentTheater(p: TheaterProps) {
       ? <Box sx={{ height: '100%', overflowY: 'auto', bgcolor: '#fff' }}><Box component="img" src={p.afterShot} alt={p.title} sx={{ width: '100%', display: 'block' }} /></Box>
       : null;
   };
-  const beforeFrame: ReactNode = p.beforeHtml ? <LiveFrame html={p.beforeHtml} title="現在のページ" /> : <Box sx={{ height: '100%', overflowY: 'auto', bgcolor: c.bgSubtle, color: c.ink }}>{p.beforeNode}</Box>;
+  const beforeFrame: ReactNode = p.beforeHtml ? <LiveFrame html={p.beforeHtml} title="現在のページ" /> : <Box sx={{ height: '100%', overflowY: 'auto', bgcolor: '#fff', color: '#192538' }}>{p.beforeNode}</Box>;
 
   const renderStage = (): ReactNode => {
     if (!scene) return null;
-    const frame = (n: ReactNode) => <Box sx={{ height: '100%', borderRadius: 3, overflow: 'hidden', border: `1px solid ${d.outlineVariant}`, bgcolor: '#fff' }}>{n}</Box>;
+    const frame = (n: ReactNode) => <Box sx={{ height: '100%', borderRadius: 3, overflow: 'hidden', bgcolor: '#fff' }}>{n}</Box>;
     switch (scene.kind) {
       case 'before': return frame(beforeFrame);
       case 'after':
@@ -128,8 +127,8 @@ export function PresentTheater(p: TheaterProps) {
       case 'concept':
         return (
           <Stack justifyContent="center" sx={{ height: '100%', maxWidth: 880, mx: 'auto' }}>
-            <Typography sx={{ color: d.primary, fontWeight: 700, letterSpacing: '0.12em', fontSize: 13 }}>CONCEPT</Typography>
-            <Typography sx={{ mt: 1.5, color: d.onSurface, fontSize: { xs: 22, md: 36 }, fontWeight: 600, lineHeight: 1.6, overflowWrap: 'anywhere' }}>{scene.caption}</Typography>
+            <Typography sx={{ color: M.theaterLabel, fontWeight: 700, letterSpacing: '0.12em', fontSize: 13 }}>CONCEPT</Typography>
+            <Typography sx={{ mt: 1.5, color: '#fff', fontSize: { xs: 22, md: 36 }, fontWeight: 600, lineHeight: 1.6, overflowWrap: 'anywhere' }}>{scene.caption}</Typography>
           </Stack>
         );
       case 'summary':
@@ -138,10 +137,10 @@ export function PresentTheater(p: TheaterProps) {
             <Box component="ol" sx={{ m: 0, p: 0, listStyle: 'none', display: 'grid', gap: 1.5 }}>
               {p.points.map((x) => (
                 <Stack component="li" key={x.n} direction="row" spacing={1.5} alignItems="flex-start">
-                  <Box component="span" aria-hidden sx={{ flexShrink: 0, width: 32, height: 32, borderRadius: '50%', bgcolor: d.primary, color: d.onPrimary, display: 'grid', placeItems: 'center', fontWeight: 700 }}>{x.n}</Box>
+                  <Box component="span" aria-hidden sx={{ flexShrink: 0, width: 32, height: 32, borderRadius: '50%', bgcolor: M.accent, color: '#fff', display: 'grid', placeItems: 'center', fontWeight: 700 }}>{x.n}</Box>
                   <Box sx={{ minWidth: 0 }}>
-                    <Typography sx={{ color: d.onSurface, fontWeight: 700, fontSize: { xs: 16, md: 20 }, overflowWrap: 'anywhere' }}>{x.title}</Typography>
-                    {x.reason && <Typography sx={{ color: d.onSurfaceVariant, fontSize: { xs: 14, md: 16 }, lineHeight: 1.6, overflowWrap: 'anywhere' }}>{x.reason}</Typography>}
+                    <Typography sx={{ color: '#fff', fontWeight: 700, fontSize: { xs: 16, md: 20 }, overflowWrap: 'anywhere' }}>{x.title}</Typography>
+                    {x.reason && <Typography sx={{ color: M.theaterLabel, fontSize: { xs: 14, md: 16 }, lineHeight: 1.6, overflowWrap: 'anywhere' }}>{x.reason}</Typography>}
                   </Box>
                 </Stack>
               ))}
@@ -153,39 +152,65 @@ export function PresentTheater(p: TheaterProps) {
   };
 
   if (!scene) return null;
-  const iconBtn = { color: d.onSurface, '&:hover': { bgcolor: 'rgba(255,255,255,.1)' } } as const;
+  const curPoint = scene.kind === 'point' ? p.points.find((x) => x.n === scene.n) : undefined;
+  const btn = { color: '#fff', borderColor: M.theaterBorder, borderRadius: '8px', textTransform: 'none', px: 1.75, py: 1, minHeight: 40, fontFamily: 'inherit', '&.Mui-disabled': { color: M.theaterLabel, opacity: 0.5 } } as const;
+  const box = { bgcolor: M.theaterPanel, border: `1px solid ${M.theaterBorder}`, borderRadius: '12px', p: '18px' } as const;
+  const label = { fontSize: 12, letterSpacing: '0.08em', color: M.theaterLabel, fontWeight: 700, display: 'block' } as const;
   return (
     <Dialog
       open={open} onClose={onClose} fullScreen aria-labelledby="theater-title" onKeyDown={onKey}
-      PaperProps={{ sx: { bgcolor: d.surfaceContainerLowest, color: d.onSurface, backgroundImage: 'none' } }}
+      PaperProps={{ sx: { bgcolor: M.theater, color: '#fff', backgroundImage: 'none', ...focusSx } }}
     >
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ px: { xs: 1.5, md: 3 }, minHeight: 56, flexShrink: 0 }}>
+      <Stack direction="row" alignItems="center" spacing={1} sx={{ px: { xs: 1.5, md: 4 }, minHeight: 56, flexShrink: 0 }}>
         <Typography id="theater-title" sx={{ flex: 1, minWidth: 0, fontWeight: 700, fontSize: { xs: 14, md: 16 }, overflowWrap: 'anywhere' }}>
-          {p.title}<Box component="span" sx={{ color: d.onSurfaceVariant, fontWeight: 500 }}>　{scene.title}</Box>
+          {p.title}<Box component="span" sx={{ color: M.theaterLabel, fontWeight: 500 }}>　{scene.title}</Box>
         </Typography>
-        <Typography aria-hidden sx={{ color: d.onSurfaceVariant, fontSize: 13 }}>{i + 1} / {scenes.length}</Typography>
-        <Tooltip title="閉じる（Esc）"><IconButton onClick={onClose} aria-label="プレゼンを閉じる" autoFocus sx={iconBtn}><X size={20} /></IconButton></Tooltip>
+        <Tooltip title="閉じる（Esc）"><IconButton onClick={onClose} aria-label="プレゼンを閉じる" autoFocus sx={{ color: '#fff' }}><X size={20} /></IconButton></Tooltip>
       </Stack>
-      <Box
-        key={scene.id}
-        sx={{ flex: 1, minHeight: 0, px: { xs: 1.5, md: 3 }, pb: 1.5, animation: reduced ? 'none' : `${fadeIn} .35s ${tokens.motion.easeCss}` }}
-      >
-        {renderStage()}
+      <Box sx={{ flex: 1, minHeight: 0, overflowY: 'auto', px: { xs: 1.5, md: 4 }, pb: 2, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+        <Box sx={box}>
+          <Typography component="small" sx={label}>✦ AI DESIGNER'S COMMENT</Typography>
+          <Typography component="h2" sx={{ fontSize: 20, fontWeight: 700, m: 0, mt: 0.75 }}>{scene.title}</Typography>
+          <Typography role="status" aria-live="polite" data-testid="theater-caption" sx={{ mt: 1, fontSize: { xs: 15, md: 17 }, lineHeight: 1.7, overflowWrap: 'anywhere' }}>{scene.caption}</Typography>
+        </Box>
+        <Box
+          key={scene.id}
+          sx={{ flex: '1 0 320px', minHeight: 320, bgcolor: M.theaterStage, borderRadius: '12px', p: '12px', animation: reduced ? 'none' : `${fadeIn} .35s ${tokens.motion.easeCss}` }}
+        >
+          {renderStage()}
+        </Box>
+        {p.points.length > 0 && (
+          <Box sx={box}>
+            <Typography component="small" sx={label}>AI DESIGNER / 改善ポイント</Typography>
+            <Box component="ol" sx={{ m: 0, mt: 1, p: 0, listStyle: 'none', display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+              {p.points.map((x) => {
+                const idx = scenes.findIndex((sc) => sc.kind === 'point' && sc.n === x.n);
+                const on = curPoint?.n === x.n;
+                return (
+                  <Box component="li" key={x.n} sx={{ m: 0 }}>
+                    <Button aria-pressed={on} onClick={() => idx >= 0 && go(idx)} variant="outlined" sx={{ ...btn, minHeight: 36, bgcolor: on ? M.accent : 'transparent', borderColor: on ? M.accent : M.theaterBorder, '&:hover': { bgcolor: on ? M.accent : 'rgba(255,255,255,.08)', borderColor: M.theaterLabel } }}>{x.n}. {x.title}</Button>
+                  </Box>
+                );
+              })}
+            </Box>
+            {curPoint && (
+              <>
+                <Typography component="h2" sx={{ fontSize: 20, fontWeight: 700, m: 0, mt: 1 }}>{curPoint.n}. {curPoint.title}</Typography>
+                {curPoint.reason && <Typography sx={{ mt: 1, lineHeight: 1.7, overflowWrap: 'anywhere' }}>{curPoint.reason}</Typography>}
+              </>
+            )}
+          </Box>
+        )}
+        <Stack direction="row" alignItems="center" justifyContent="center" sx={{ ...box, p: 2, gap: 1, flexWrap: 'wrap', flexShrink: 0 }}>
+          <Button variant="outlined" onClick={() => go(i - 1)} disabled={i <= 0} aria-label="前の場面" sx={btn}>← 前へ</Button>
+          <Button
+            variant="outlined" onClick={() => { if (auto) setAuto(false); else if (i < last) setAuto(true); }} disabled={!auto && i >= last}
+            startIcon={auto ? <Pause size={16} /> : <Play size={16} />} aria-pressed={auto} sx={btn}
+          >{auto ? '停止' : '自動進行'}</Button>
+          <Button variant="outlined" onClick={() => go(i + 1)} disabled={i >= last} aria-label="次の場面" sx={btn}>次へ →</Button>
+          <Typography aria-hidden sx={{ color: M.theaterLabel, fontSize: 14, ml: 1 }}>{i + 1} / {scenes.length}</Typography>
+        </Stack>
       </Box>
-      <Box sx={{ px: { xs: 2, md: 6 }, py: 1.5, textAlign: 'center', flexShrink: 0 }}>
-        <Typography role="status" aria-live="polite" data-testid="theater-caption" sx={{ color: d.onSurface, fontSize: { xs: 15, md: 22 }, lineHeight: 1.6, maxWidth: 960, mx: 'auto', overflowWrap: 'anywhere' }}>
-          {scene.caption}
-        </Typography>
-      </Box>
-      <Stack direction="row" justifyContent="center" alignItems="center" spacing={1} sx={{ pb: 2, flexShrink: 0 }}>
-        <Tooltip title="前へ（←）"><span><IconButton onClick={() => go(i - 1)} disabled={i <= 0} aria-label="前の場面" sx={iconBtn}><ChevronLeft size={22} /></IconButton></span></Tooltip>
-        <Button
-          onClick={() => { if (auto) setAuto(false); else if (i < last) setAuto(true); }} disabled={!auto && i >= last}
-          startIcon={auto ? <Pause size={16} /> : <Play size={16} />} aria-pressed={auto}
-          sx={{ color: d.onSurface, borderColor: d.outline, minHeight: 40 }} variant="outlined"
-        >{auto ? '停止' : '自動送り'}</Button>
-        <Tooltip title="次へ（→）"><span><IconButton onClick={() => go(i + 1)} disabled={i >= last} aria-label="次の場面" sx={iconBtn}><ChevronRight size={22} /></IconButton></span></Tooltip>
-      </Stack>
     </Dialog>
   );
 }
