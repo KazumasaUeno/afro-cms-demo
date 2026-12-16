@@ -196,7 +196,7 @@ test('本番の functions/.env.afro-cms-4a6ff は PRESENT_AI_MODE=on（2026-12-0
   // 実際の法務の記録には「AI-SCOPE: present-gemini」がまだ無い（ユーザーの承認後に書く。それまで本番へ gemini は出ない＝意図どおり）ので、記録は一時ファイルで代える
   const dir = mkdtempSync(join(tmpdir(), 'afro-present-legal-'));
   const legalFile = join(dir, 'legal.md');
-  writeFileSync(legalFile, LEGAL_GEM);
+  writeFileSync(legalFile, LEGAL_GEM + 'AI-SCOPE: present-image2html\n'); // 0.69.0〜 本番は provider=image2html（2 行とも要る）
   try { assert.equal(checkPresentGuard('afro-cms-4a6ff', { exec: f.exec, legalFile }), 'on'); } finally { rmSync(dir, { recursive: true, force: true }); }
   assert.deepEqual(f.calls.filter((a) => a[0] === 'secrets').map((a) => a[3]), ['STITCH_API_KEY', 'GEMINI_API_KEY']);
   assert.equal(f.calls.length, 3);
