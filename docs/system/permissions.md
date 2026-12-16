@@ -139,7 +139,7 @@ superseded_by: null
 
 | パス | 読む | 書く | 根拠 |
 |---|---|---|---|
-| `cms-uploads/{pid}/{uid}/{uploadId}` | 全員不可 | 案件を読める人が**自分の uid のパスへ新規作成だけ**（5MB 以下・jpeg/png/webp）。上書き・削除は不可 | [FACT:code storage.rules:19] [FACT:code storage.rules:22] [FACT:code storage.rules:25] [FACT:code storage.rules:26] |
+| `cms-uploads/{pid}/{uid}/{uploadId}` | 全員不可 | 案件を読める人が**自分の uid のパスへ新規作成だけ**（20MB 以下・jpeg/png/webp）。上書き・削除は不可 | [FACT:code storage.rules:19] [FACT:code storage.rules:22] [FACT:code storage.rules:26] [FACT:code storage.rules:26] |
 | `cms/{pid}/assets/…` | admin・担当・お客様本人 | S | [FACT:code storage.rules:30] [FACT:code storage.rules:31] |
 | `cms-dryrun/{pid}/…`・`cms/{pid}/layout/…` | admin・担当 | S | [FACT:code storage.rules:35] [FACT:code storage.rules:39] |
 | それ以外 | 不可 | 不可 | [FACT:code storage.rules:43] |
