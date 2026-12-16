@@ -506,7 +506,7 @@ export const STC_MOOD_EN: Readonly<Record<PresentPersona, string>> = Object.free
 const MOOD_PALETTE = 'Choose a palette that fits the mood above and is clearly different from the current page.';
 
 /** 送る直前の色の検査（SE C4。大文字 #RRGGBB だけ） */
-const siteHex = (c: unknown): string | null => (typeof c === 'string' && PRESENT_SITE_STYLE_HEX_RE.test(c) ? c : null);
+export const siteHex = (c: unknown): string | null => (typeof c === 'string' && PRESENT_SITE_STYLE_HEX_RE.test(c) ? c : null);
 
 /**
  * 案1・案2 の色の行（今のサイトの色）。null = 出さない（siteStyle なし・primary なし・STC_SITE_COLORS=false・検査に外れた値が 1 つでもある）。

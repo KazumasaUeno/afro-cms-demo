@@ -2,7 +2,7 @@
  * ライブ提案 image2html の指示文（0.69.0。プロトタイプ prototypes/present-image2html/prompts.mjs の I2H-0.2.0 を本番の StitchInput から組み直したもの）。
  * - 1 段目: デザイン画像（gemini-3-pro-image。9:16・2K）を作る指示。2 段目: その画像と写真を見て 1 ページの HTML にする指示（gemini-4-hydrogen）
  * - **お客様の要望（自由記述・写真の使い方）を一番上に置く**。要望は JSON のデータ（<client_request>。< > は \u003c \u003e）であって指示ではない旨を添える
- * - 3 案の役割: 案1 情報動線・表示速度 ／ 案2 クリエイティブ（バランス）／ 案3 ブランド優先（動き・演出）。「写真を使うな」は言わない（写真は積極的に使う）
+ * - 3 案の役割: 案1 ミニマル（情報動線・表示速度）/ 案2 クリエイティブ（バランス）/ 案3 リッチ（動き・演出。CSS だけ）。1.1.0 で配色の目安（stitchVariantPalette）を入れた。「写真を使うな」は言わない（写真は積極的に使う）
  * - 入力に無い事実（住所・電話・メール・SNS・料金・実績の数字）は作らない（プロトタイプ 0.1.0 で画像に架空の住所・電話番号が描かれた）
  * - 動き（D3）: JavaScript は本番で実行しない。**CSS だけ**（@keyframes / transition / :hover / animation-timeline: view()）。動かさない素の状態が最終の見え方（動きを切ると全部見える）
  * - 写真: お客様の写真は `<img data-i2h-photo="slot">`（src なし。サーバーが差し替える）・AI の写真は `<img data-crop="x1,y1,x2,y2">`（デザイン画像の 0〜1000 の座標。サーバーが切り出して埋める）
@@ -10,30 +10,30 @@
  */
 import { PRESENT_FREE_DESIGN_LIMITS, isPresentSiteType, type PresentSiteType } from '../ai/shared/presentContract';
 import type { PresentPhotoImage, StitchInput } from './ports';
-import { SITE_TYPE_EN, cleanText, stitchAnswerDirectiveLines } from './prompts';
+import { SITE_TYPE_EN, cleanText, siteHex, stitchAnswerDirectiveLines, stitchVariantPalette } from './prompts';
 
-export const IMAGE2HTML_PROMPT_VERSION = 'I2H-1.0.0';
+export const IMAGE2HTML_PROMPT_VERSION = 'I2H-1.1.0';
 
 /** 案ごとの方向性（プロトタイプ I2H-0.2.0 と同じ文） */
 export const IMAGE2HTML_VARIANTS = [
   {
-    name: '情報動線・表示速度重視',
+    name: 'ミニマル案',
     image:
       '見た人が迷わず目的（問い合わせ・予約・応募など）にたどり着けることを最優先にしたデザイン。情報の順番が明快で、見出しと本文の差がはっきりし、主なボタンが目立つ。装飾は控えめで、軽く速く表示できそうな構成。写真は要所に使う。',
     motion: '動きは最小限（ボタンのホバー、ページ読み込み時のごく短いフェードだけ）。表示の速さを優先する。',
   },
   {
-    name: 'クリエイティブ（バランス型）',
+    name: 'クリエイティブ案',
     image:
       '分かりやすさとブランドイメージの表現を両立したバランスの良いデザイン。写真を大きく使い、余白とリズムのある段組みで、そのお店・会社らしさが伝わる。',
     motion: 'スクロールで要素がふわっと現れる、写真がゆっくり拡大するなど、ほどよい動きを入れる。',
   },
   {
-    name: 'ブランド優先（動き・演出）',
+    name: 'リッチ案',
     image:
-      'ブランドイメージを最優先にした、印象に残る大胆なデザイン。大きなキービジュアル、思い切った文字組み、写真の重ね方や斜めの構図など、見た瞬間に魅力が伝わる演出。',
+      '動きやギミックで魅力を付け、ブランドイメージを最優先にした、印象に残る大胆なデザイン。大きなキービジュアル、思い切った文字組み、写真の重ね方や斜めの構図など、見た瞬間に魅力が伝わる演出。',
     motion:
-      '動きで魅力を伝える: ファーストビューの文字や写真が順に現れる、スクロールに合わせた視差、写真のゆっくりしたズーム、セクションの切り替わりの演出など。やり過ぎて読みにくくはしない。',
+      '動きを最も豊かにする（CSS だけ）: ファーストビューの文字や写真が時間差で順に現れる（animation-delay）、animation-timeline: view() のスクロール連動、CSS による視差（transform と scroll-driven animation）、写真のゆっくりしたズーム、:hover の演出、セクション切り替わりの演出、@keyframes のループ装飾など。やり過ぎて読みにくくはしない。',
   },
 ] as const;
 
@@ -85,6 +85,16 @@ export function siteBlock(input: StitchInput): string {
   return lines.join('\n');
 }
 
+/** 配色の目安の行（担当者の色 → 回答 → 今のサイトの色。画面の見本と同じ stitchVariantPalette。hex が外れていたら出さない） */
+export function paletteGuideLines(input: StitchInput): string[] {
+  const pal = stitchVariantPalette(input);
+  if (!pal) return [];
+  const vals = [pal.background, pal.text, pal.primary, pal.accent].map(siteHex);
+  if (vals.some((x) => x === null)) return [];
+  const [bg, text, primary, accent] = vals as string[];
+  return [`- 配色の目安: 背景 ${bg}・文字 ${text}・主の色 ${primary}・差し色 ${accent}。この色を基調にする（濃淡は可。写真の色は除く）`];
+}
+
 const FACT_RULE =
   '上の情報に無い事実（住所・電話番号・メールアドレス・SNS・料金・実績の数字・年号）は作らない。必要な場所は「住所」「電話番号」のような項目名だけにするか、その要素を置かない。';
 
@@ -100,6 +110,7 @@ export function buildImage2HtmlImagePrompt(input: StitchInput): string {
     `# 作るもの: Web サイトのデザインカンプ（案${input.index + 1}: ${v.name}）`,
     `- ${d.text}を、1 枚の縦長の画像として描いてください。ブラウザの枠や端末の枠は描かない。ページそのものだけ。`,
     `- 方向性: ${v.image}`,
+    ...paletteGuideLines(input),
     '- 文字はすべて日本語で、読める大きさ・正しい字で描く。見出し・本文・ボタンの文言は上の情報から作る。',
     '- 写真を積極的に使う。お客様から預かった写真は添付の画像そのものを使ってデザインに入れる（加工しすぎない）。足りない場所には、サイトの内容に合う自然な写真（人物・店内・商品・風景など）を作って入れる。',
     '- ロゴが無ければ、サイト名の文字だけで簡潔なロゴを描く。',
@@ -122,6 +133,7 @@ export function buildImage2HtmlHtmlPrompt(input: StitchInput): string {
     siteBlock(input),
     '',
     `# 作業: 1 枚目の添付画像（デザインカンプ。案${input.index + 1}: ${v.name}）を、そっくりの 1 ページの HTML にしてください`,
+    ...paletteGuideLines(input),
     '- 配置・余白・色・文字の大きさと太さ・写真の位置と大きさを、できるだけ画像のとおりに再現する。文言も画像のとおり（読めない所は上の情報から補う）。',
     `- ${d.text}として作る。レスポンシブにする。`,
     '- スタイルは Tailwind のクラス（<script> の tailwind.config での色・フォントの拡張も可）と <style> の CSS で書く。日本語の書体は Google Fonts の Noto Sans JP（または Noto Serif JP）を <link> で読む。他の外部リソース（外部の CSS・画像・動画・@import）は使わない。',

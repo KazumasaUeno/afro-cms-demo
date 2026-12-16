@@ -915,13 +915,13 @@ export function designPreviewOf(
   const siteWord = kind === 'new' ? '参考サイトの色' : '今のサイトの色';
   // d2 が keep のとき AI の色は使われない（claude.ts: brandColor は colorPolicy が change のときだけ AI の色）
   if (d2?.choices[0] === 'keep') {
-    return { set, note: set ? `主の色が指定なしのため、${siteWord}を元にします` : '色の指定が無いため、3案は「明るく軽い／深く力強い／やわらかい」の雰囲気で分けます' };
+    return { set, note: set ? `主の色が指定なしのため、${siteWord}を元にします` : '色の指定が無いため、3案は「ミニマル／クリエイティブ／リッチ」の作りで分けます（配色はサイトの内容から決めます）' };
   }
   return {
     set,
     note: set
       ? `${DESIGN_PREVIEW_AI_NOTE}（AI が選ばないときは、${siteWord}を元にしたこの見本の配色）`
-      : `${DESIGN_PREVIEW_AI_NOTE}（AI が選ばないときは、3案を雰囲気で分けます）`,
+      : `${DESIGN_PREVIEW_AI_NOTE}（AI が選ばないときは、3案を「ミニマル／クリエイティブ／リッチ」の作りで分けます）`,
   };
 }
 

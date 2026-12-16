@@ -236,3 +236,24 @@ test('flags / cost: provider parse, Gemini secret bound for image2html, worst co
   assert.ok(cropBox('0,0,500,500', 100, 200) && cropBox('500,0,100,10', 100, 200) === null && cropBox('x', 1, 1) === null);
   assert.ok(buildImage2HtmlImagePrompt({ ...INPUT, client: null, photoImages: [] }).includes('自由記述・写真の指定なし'));
 });
+
+test('I2H-1.1.0: 案の名前はミニマル/クリエイティブ/リッチ・配色の目安（担当者の色の案ごとの見本）が画像・HTML 両方の指示文に入る', () => {
+  const { buildImage2HtmlHtmlPrompt, IMAGE2HTML_VARIANTS, IMAGE2HTML_PROMPT_VERSION } = req(join(libDir, 'present/image2htmlPrompts.js'));
+  const { stitchVariantPalette } = req(join(libDir, 'present/prompts.js'));
+  assert.equal(IMAGE2HTML_PROMPT_VERSION, 'I2H-1.1.0');
+  assert.deepEqual(IMAGE2HTML_VARIANTS.map((v) => v.name), ['ミニマル案', 'クリエイティブ案', 'リッチ案']);
+  const seen = new Set();
+  for (const index of [0, 1, 2]) {
+    const input = { ...INPUT, index, design: { primaryColor: '#4FB3E8', styleNote: null } };
+    const pal = stitchVariantPalette(input);
+    assert.ok(pal, '見本が出る');
+    for (const text of [buildImage2HtmlImagePrompt(input), buildImage2HtmlHtmlPrompt(input)]) {
+      assert.ok(text.includes('配色の目安'));
+      for (const hex of [pal.background, pal.text, pal.primary, pal.accent]) assert.ok(text.includes(hex), `${index}: ${hex}`);
+      assert.ok(text.includes(IMAGE2HTML_VARIANTS[index].name));
+    }
+    seen.add(pal.background);
+  }
+  assert.ok(seen.size > 1, '案ごとに違う配色');
+  assert.ok(!buildImage2HtmlImagePrompt(INPUT).includes('配色の目安') || stitchVariantPalette(INPUT), '色が決まらないときは嘘の hex を出さない');
+});
