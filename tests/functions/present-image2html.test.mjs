@@ -256,7 +256,7 @@ const SITE = (id, role = 'photo') => ({ id, role, w: 800, h: 600, mime: 'image/w
 
 test('I2H-2.0.0: 要望が一番上・3 案の役割・1 行の回答（「（明るく）」なし）・配色の目安なし・暗い方向なし', () => {
   const { buildImage2HtmlHtmlPrompt, IMAGE2HTML_VARIANTS, IMAGE2HTML_PROMPT_VERSION } = req(join(libDir, 'present/image2htmlPrompts.js'));
-  assert.equal(IMAGE2HTML_PROMPT_VERSION, 'I2H-2.0.0');
+  assert.equal(IMAGE2HTML_PROMPT_VERSION, 'I2H-2.1.0');
   assert.deepEqual(IMAGE2HTML_VARIANTS.map((v) => v.name), ['ミニマル案', 'クリエイティブ案', 'リッチ案']);
   for (const index of [0, 1, 2]) {
     const input = { ...INPUT, index, design: { primaryColor: '#4FB3E8', styleNote: null }, outlineText: '焼きたて\n再生\n停止\nミュート\n本日のパン' };
@@ -294,6 +294,49 @@ test('I2H-2.0.0: サイトの文章の操作ラベル除去（行まるごと・
   const { cleanSiteText } = req(join(libDir, 'present/image2htmlPrompts.js'));
   assert.equal(cleanSiteText('採用情報\n再生\n一時停止\nミュート解除\n全画面表示\nPlay\n再生 停止 医療の再生を支える'), '採用情報\n医療の再生を支える');
   assert.equal(cleanSiteText('動画 再生 | ミュート ・ 全画面'), '動画 |  ・'.replace(/\s{2,}/g, ' '));
+});
+
+test('I2H-2.1.0: 事実の行（要素ごと置かない・空欄を描かない）・新設は今のサイトの行なし・作風を揃える・押せる CSS スライド', () => {
+  const { buildImage2HtmlHtmlPrompt } = req(join(libDir, 'present/image2htmlPrompts.js'));
+  const FACT = '入力に無い項目はその要素ごと置かない。「[URL]」「[会社名]」「〇〇」のような空欄・仮の文字';
+  const NEW_PHOTO = '- お客様のロゴは作り直さずそのままヘッダーに置き、お客様の写真は必ず使う。足りない所は新しい写真を描く。';
+  const RENEWAL_PHOTO = '- お客様のロゴ・写真は必ず使う。今のサイトのロゴはそのまま（作り直さず）ヘッダーに置く。';
+  const renewal = { ...INPUT, siteImages: [SITE(3, 'logo'), SITE(5)] };
+  const fresh = { ...INPUT, newSite: { siteType: 'store' } };
+  const freshNoPhoto = { ...fresh, client: null, photoImages: [] };
+  const renewalSiteOnly = { ...renewal, client: null, photoImages: [] };
+  for (const index of [0, 1, 2]) {
+    for (const input of [renewal, fresh, freshNoPhoto, renewalSiteOnly]) {
+      const img = buildImage2HtmlImagePrompt({ ...input, index });
+      const html = buildImage2HtmlHtmlPrompt({ ...input, index });
+      // a) 事実の行は新しい文（旧「項目名だけにする」は出ない）。HTML は「画像に描かれていても書かない。」を続ける
+      for (const t of [img, html]) assert.ok(t.includes(FACT) && t.includes('URL・料金・実績の数字・年号・会社名') && !t.includes('項目名だけ'), 'fact rule');
+      assert.ok(html.includes('（動画の再生枠など）も描かない・書かない。画像に描かれていても書かない。'));
+      // d) スライド（HTML だけ・全案）。「動きは CSS だけで書く」の行より前
+      assert.ok(html.includes('自動で切り替わるスライド') && html.includes('<input type="radio" name="kv" id="kv-1" class="sr-only">') && html.includes('<label for="kv-n">') && html.includes(':checked') && html.includes('prefers-reduced-motion: reduce では止めて 1 枚目だけ'));
+      assert.ok(html.indexOf('自動で切り替わるスライド') < html.indexOf('- 動きは CSS だけで書く'));
+      assert.ok(!img.includes('自動で切り替わるスライド'), 'image prompt has no slide line');
+      // c) 作風の行は事実の行の直後（画像だけ）
+      const lines = img.split('\n');
+      const fi = lines.findIndex((l) => l.includes(FACT));
+      assert.ok(lines[fi + 1].includes('作風（実写・CG・イラストのどれか）と色調'), 'tone after fact');
+      assert.ok(!html.includes('作風（実写・CG'));
+    }
+  }
+  // b) 新設: 今のサイトの文は出ない・NEW_PHOTO_LINE。添付なしは写真を積極的に使う行のまま
+  const fi = buildImage2HtmlImagePrompt(fresh);
+  assert.ok(fi.includes(NEW_PHOTO) && !fi.includes('今のサイト'), 'new site: no current-site line');
+  assert.ok(fi.includes('添付のお客様の写真の作風'));
+  const fn = buildImage2HtmlImagePrompt(freshNoPhoto);
+  assert.ok(!fn.includes(NEW_PHOTO) && !fn.includes('今のサイト') && fn.includes('写真を積極的に使う') && fn.includes('- 写真・図版の作風（実写・CG・イラストのどれか）と色調を 1 ページの中で揃える。'));
+  // リニューアル: 写真の行は I2H-2.0.0 のまま。作風の参照はお客様の写真・今のサイトの写真
+  const ri = buildImage2HtmlImagePrompt(renewal);
+  assert.ok(ri.includes(RENEWAL_PHOTO) && ri.includes('全部を今のサイトの画像で埋めようとせず') && !ri.includes(NEW_PHOTO));
+  assert.ok(ri.includes('添付のお客様の写真・今のサイトの写真の作風'));
+  assert.ok(buildImage2HtmlImagePrompt(renewalSiteOnly).includes('添付の今のサイトの写真の作風') && !buildImage2HtmlImagePrompt(renewalSiteOnly).includes('お客様の写真の作風'));
+  // リニューアル・添付なし（Before の画像が取れなかった）
+  const rn = buildImage2HtmlImagePrompt({ ...INPUT, client: null, photoImages: [] });
+  assert.ok(rn.includes('写真を積極的に使う') && rn.includes('と色調を 1 ページの中で揃える。'));
 });
 
 const SITE_HTML = '<!DOCTYPE html><html><body><img data-i2h-photo="s3" alt="ロゴ"><img data-i2h-photo="s5" alt="園庭"><img data-i2h-photo="1" alt="お客様"></body></html>';

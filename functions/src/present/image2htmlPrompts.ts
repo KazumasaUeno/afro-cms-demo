@@ -1,5 +1,5 @@
 /**
- * ライブ提案 image2html の指示文（I2H-2.0.0。0.70.0。プロトタイプ prototypes/present-image2html/prompts.mjs の I2H-0.3.0 を本番の StitchInput から組み直したもの）。
+ * ライブ提案 image2html の指示文（I2H-2.1.0。0.71.0。I2H-2.0.0 は 0.70.0。プロトタイプ prototypes/present-image2html/prompts.mjs の I2H-0.3.0 を本番の StitchInput から組み直したもの）。
  * - 2026-12-16 ユーザー指摘: 要件をほぼ全部外す。残すのは お客様の要望（一番上）／サイトの文章／3 案の役割／写真を使う／事実を作らない。暗い配色の方向・配色の目安・brief 由来の規則の列は入れない
  *   （画面の色の見本は残るが、image2html は案ごとの配色を強制しない。選んだメインの色は「回答の 1 行」にだけ入る。他の出口 gemini / stitch は prompts.ts のまま）
  * - 1 段目: デザイン画像（gemini-3-pro-image。9:16・2K）を作る指示。2 段目: その画像と写真を見て 1 ページの HTML にする指示（gemini-4-hydrogen）
@@ -7,14 +7,19 @@
  * - 3 案の役割: 案1 ミニマル（表示速度・情報導線）/ 案2 クリエイティブ（ブランドも表現しつつ見やすいバランス）/ 案3 リッチ（動き・ギミック優先。**CSS だけ**。JavaScript は本番で実行しない）
  * - 添付: お客様の写真（`<img data-i2h-photo="slot">`）・今のサイトのロゴ／主な写真（リニューアルだけ。`<img data-i2h-photo="s{Before の ID}">`。afterHtml が data-pimg に直す＝画像は HTML に埋め込まない）。
  *   足りない AI の写真は `<img data-crop="x1,y1,x2,y2">`（デザイン画像の 0〜1000 の座標。サーバーが切り出し、gemini-3.1-flash-image で文字なしに作り直して埋める）
- * - 入力に無い事実（住所・電話・メール・SNS・料金・実績の数字）は作らない
+ * - 入力に無い事実（住所・電話・メール・SNS・URL・料金・実績の数字・年号・会社名）は作らない。空欄・仮の文字（「[URL]」「〇〇」）も書かない（I2H-2.1.0）
+ * - I2H-2.1.0（2026-12-17。プロトタイプ prompts-prod.mjs の C・E をユーザー承認のうえ移植）:
+ *   ① FACT_RULE を「項目名だけ置く」→「要素ごと置かない・空欄を描かない」に（旧文で「[住所]」「[URL]」「[会社名]」が出た）
+ *   ② 新設サイトで「今のサイトのロゴ・写真」の行が出ていた不具合を直す（新設は NEW_PHOTO_LINE）
+ *   ③ 写真・図版の作風（実写・CG・イラスト）と色調を揃える行（TONE）を追加
+ *   ④ ファーストビューのスライドを CSS だけで自動切替＋radio/label/:checked で押せる矢印・ドット（SLIDE_LINE。JavaScript なし）
  * 評価結果: プロトタイプ n=1（実サイト Aigran）のみ。本番の実データでは未評価 [n=0]。戻し方: PRESENT_DESIGN_PROVIDER=gemini（または stitch）
  */
 import { PRESENT_FREE_DESIGN_LIMITS, isPresentSiteType, type PresentSiteType } from '../ai/shared/presentContract';
 import type { PresentPhotoImage, PresentSiteImage, StitchInput } from './ports';
 import { SITE_TYPE_EN, cleanText } from './prompts';
 
-export const IMAGE2HTML_PROMPT_VERSION = 'I2H-2.0.0';
+export const IMAGE2HTML_PROMPT_VERSION = 'I2H-2.1.0';
 
 /** 案ごとの役割（プロトタイプ I2H-0.3.0 と同じ文） */
 export const IMAGE2HTML_VARIANTS = [
@@ -111,7 +116,25 @@ export function siteBlock(input: StitchInput): string {
   return lines.join('\n');
 }
 
-const FACT_RULE = '上の情報に無い事実（住所・電話番号・メールアドレス・SNS・料金・実績の数字・年号）は作らない。必要な場所は「住所」「電話番号」のような項目名だけにするか、その要素を置かない。';
+/** 入力に無い事実を作らない（I2H-2.1.0。旧文「項目名だけにする」は「[住所]」「[URL]」のような仮の文字を生んだ） */
+const FACT_RULE = '上の情報に無い事実（住所・電話番号・メールアドレス・SNS・URL・料金・実績の数字・年号・会社名）は作らない。入力に無い項目はその要素ごと置かない。「[URL]」「[会社名]」「〇〇」のような空欄・仮の文字・後で入れる前提の枠（動画の再生枠など）も描かない・書かない。';
+
+/** 新設サイトの写真の行（今のサイトは無い） */
+const NEW_PHOTO_LINE = '- お客様のロゴは作り直さずそのままヘッダーに置き、お客様の写真は必ず使う。足りない所は新しい写真を描く。';
+/** リニューアルの写真の行（I2H-2.0.0 と同じ文） */
+const RENEWAL_PHOTO_LINE = '- お客様のロゴ・写真は必ず使う。今のサイトのロゴはそのまま（作り直さず）ヘッダーに置く。今のサイトの写真は、被写体と縦横比が場所に合う所だけに加工しすぎず使う。合う写真が無い所・足りない所は、全部を今のサイトの画像で埋めようとせず、新しい自然な実写風の写真（人物・店内・商品・風景など）を描く。';
+
+/** 写真・図版の作風を揃える行。参照するのは添付の写真（お客様の写真／今のサイトの写真）。添付が無ければ 1 ページの中で揃えるだけ */
+function toneLine(input: StitchInput): string {
+  const ref = [attachedPhotosOf(input).length > 0 && 'お客様の写真', attachedSiteImagesOf(input).length > 0 && '今のサイトの写真'].filter(Boolean).join('・');
+  return ref
+    ? `- 新しく描く写真・イラスト・図版は、添付の${ref}の作風（実写・CG・イラストのどれか）と色調に揃える。1 ページの中で作風を混ぜない（実写の中にイラストの飾りを足すなどしない）。`
+    : '- 写真・図版の作風（実写・CG・イラストのどれか）と色調を 1 ページの中で揃える。';
+}
+
+/** ファーストビューのスライドを CSS だけで動かし、矢印・ドットを押せるようにする（JavaScript なし。radio + label + :checked） */
+const SLIDE_LINE = '- カンプの一番上（ファーストビュー）が複数の写真のスライド（矢印・ドット・横に並んだ写真のパネル）なら、JavaScript を使わず CSS の @keyframes だけで**自動で切り替わるスライド**にする: 写真を同じ位置に重ね、opacity か transform で 4〜6 秒ごとに 1 枚ずつ順に表示し、無限に繰り返す（animation-delay で時間差）。ドットも同じ周期で今の 1 枚に合わせて色が変わる。切り替えの間はゆっくり（0.8〜1.2 秒）。見出し・ボタンは写真の上で動かさない。prefers-reduced-motion: reduce では止めて 1 枚目だけを見せる。' +
+  ' 左右の矢印とドットは**押すと切り替わる**ようにする（JavaScript なし）: スライドの前に <input type="radio" name="kv" id="kv-1" class="sr-only"> を枚数分置き、矢印とドットは <label for="kv-n"> にして、:checked と兄弟セレクタ（~）の CSS で選んだ 1 枚を表示する。どれかを選んだら自動の切り替えを止める（animation: none）。各スライドの左右の矢印は、その前後の 1 枚の label にする（最後の次は 1 枚目へ戻る）。矢印・ドットは押せる大きさ（44px 以上）で cursor: pointer。';
 
 /** 添付の説明（画像の順: お客様の写真 → 今のサイトの画像）。offset = 添付の前にある画像の枚数（HTML 化はデザイン画像の 1 枚） */
 function attachmentLines(input: StitchInput, offset: number, mode: 'image' | 'html'): string[] {
@@ -147,9 +170,10 @@ export function buildImage2HtmlImagePrompt(input: StitchInput): string {
     `- ${d.text}を、1 枚の縦長の画像として描いてください。ブラウザの枠や端末の枠は描かない。ページそのものだけ。`,
     `- この案の役割: ${v.image}`,
     '- 文字はすべて日本語で、読める大きさ・正しい字で描く。',
-    ...(att.length ? ['- 添付の画像:', ...att.map((l) => `  ${l}`), '- お客様のロゴ・写真は必ず使う。今のサイトのロゴはそのまま（作り直さず）ヘッダーに置く。今のサイトの写真は、被写体と縦横比が場所に合う所だけに加工しすぎず使う。合う写真が無い所・足りない所は、全部を今のサイトの画像で埋めようとせず、新しい自然な実写風の写真（人物・店内・商品・風景など）を描く。'] : ['- 写真を積極的に使う。サイトの内容に合う自然な実写風の写真（人物・店内・商品・風景など）を作って入れる。']),
+    ...(att.length ? ['- 添付の画像:', ...att.map((l) => `  ${l}`), input.newSite ? NEW_PHOTO_LINE : RENEWAL_PHOTO_LINE] : ['- 写真を積極的に使う。サイトの内容に合う自然な実写風の写真（人物・店内・商品・風景など）を作って入れる。']),
     '- 実在の他社のロゴ・商標・有名人は描かない。',
     `- ${FACT_RULE}`,
+    toneLine(input),
   ].join('\n');
 }
 
@@ -170,6 +194,7 @@ export function buildImage2HtmlHtmlPrompt(input: StitchInput): string {
     '- スタイルは Tailwind のクラス（<script> の tailwind.config での色・フォントの拡張も可）と <style> の CSS で書く。日本語の書体は Google Fonts の Noto Sans JP（または Noto Serif JP）を <link> で読む。他の外部リソース（外部の CSS・画像・動画・@import）は使わない。',
     `- この案の役割: ${v.image}`,
     `- 動き: ${v.motion}`,
+    SLIDE_LINE,
     '- 動きは CSS だけで書く（@keyframes ／ transition ／ :hover ／ animation-timeline: view()）。JavaScript（<script>・on〜 属性）は書かない（実行されない）。',
     '- 動かさない素のスタイルを最終の見え方にする（opacity:0 などで隠した状態を素のスタイルに書かない。@keyframes の from だけに書き、animation-fill-mode は both）。prefers-reduced-motion: reduce では animation と transition を none にする。',
     '',
