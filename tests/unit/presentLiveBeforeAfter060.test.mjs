@@ -26,7 +26,8 @@ async function renderBA(props) {
 const variantButtons = (html) => {
   const g = /<div[^>]*role="group"[^>]*aria-label="比べる案"[^>]*>([\s\S]*?)<\/div>/.exec(html);
   assert.ok(g, '案ボタンの group');
-  return [...g[1].matchAll(/<button([^>]*)>([\s\S]*?)<\/button>/g)].map((m) => ({ attrs: m[1], text: m[2].replace(/<style[^>]*>[\s\S]*?<\/style>/g, '').replace(/<[^>]+>/g, '') }));
+  // 0.71.0: カードは PLAN 番号・役割名・サムネイルも持つので、案のラベル（「案2 作成中」など）は data-label から読む。カードの順・状態・aria-pressed を確かめる意図は同じ
+  return [...g[1].matchAll(/<button([^>]*)>([\s\S]*?)<\/button>/g)].map((m) => ({ attrs: m[1], text: /data-label="([^"]*)"/.exec(m[1])?.[1] ?? '' }));
 };
 
 test('T-C-1: LIVE_STEPS に designs が無い・ready は beforeAfter・run の前進も beforeAfter', () => {

@@ -1,12 +1,12 @@
-import { Box, Button, ButtonBase, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, InputAdornment, Popover, Stack, Tab, Tabs, TextField, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
-import { ArrowLeft, ArrowRight, Check, ClipboardList, Download, ExternalLink, FilePlus2, Globe, Maximize2, Monitor, RefreshCw, Smartphone, Sparkles, Trash2, X } from 'lucide-react';
+import { Box, Button, ButtonBase, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, InputAdornment, Popover, Stack, TextField, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
+import { ArrowLeft, ArrowRight, Check, ClipboardList, Download, ExternalLink, FilePlus2, Globe, Maximize2, Monitor, Play, RefreshCw, Smartphone, Sparkles, Trash2, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { StatusPill, Surface } from '@/components/ui';
 import { ChipSelect } from '@/features/requirements/AnswerInput';
 import { tokens } from '@/theme/tokens';
 import {
   PRESENT_D2_NO_STYLE_NOTE, PRESENT_NEW_SITE_INFO_NOTICE, PRESENT_NEW_SITE_LIMITS, PRESENT_SITE_TYPES, PRESENT_SITE_TYPE_LABELS, PRESENT_TEXT_LIMITS,
-  PRESENT_DESIGN_LIMITS, isPresentStartStepError, presentErrorMessage, presentRunKind, validatePresentDesign,
+  PRESENT_AFTER_LIMITS, PRESENT_DESIGN_LIMITS, isPresentStartStepError, presentErrorMessage, presentRunKind, validatePresentDesign,
   type PresentAnswers, type PresentErrorCode, type PresentMobileDoc, type PresentQuestion, type PresentVariantDoc, type PresentVariantIndex,
 } from '@/shared/ai/presentContract';
 import { PRESENT_PRIMARY_SWATCHES } from '@/shared/ai/presentPalette';
@@ -18,6 +18,9 @@ import { FreeDesignPanel, type FreeDesignState } from './FreeDesignPanel';
 import { afterPhotosOf } from './freeDesignModel';
 import { FullView } from './FullView';
 import { LiveFrame } from './LiveFrame';
+import { CompareSlider } from './showcase/CompareSlider';
+import { PresentTheater } from './showcase/PresentTheater';
+import { buildScenes, hotspotsOf, injectHotspotStyle, showPointsOf, type ShowPoint } from './showcase/showcaseModel';
 import { useShotAvatarHtml } from './shotAvatarDoc';
 import type { PresentRunView } from './presentPort';
 import {
@@ -658,21 +661,24 @@ export function CheckView({ v }: { v: PresentVariantDoc }) {
 const VARIANT_ORDER: readonly PresentVariantIndex[] = [0, 1, 2];
 
 /**
- * 案1/案2/案3 のボタン（0.60.0 C1。UI r1 M4）: 順と位置は固定。押せない案も「案2 作成中」「案2 失敗」の文字で出す（地に対して 3:1 以上の色）。
- * 選んでいる案に aria-pressed="true"
+ * 案1/案2/案3 のカード（0.60.0 C1。UI r1 M4。0.71.0: サムネイル・PLAN 番号・役割名つきのカードに）: 順と位置は固定。
+ * 押せない案も「案2 作成中」「案2 失敗」の文字で出す（地に対して 3:1 以上の色）。選んでいる案に aria-pressed="true"。
+ * サムネイルは PC の screenshot（shots）。無ければ枠と案の名前。ボタンの中は span だけ（div を入れない）
  */
-function VariantButtons({ summary, chosen, onChoose }: { summary: Pick<VariantSummary, 'ready' | 'failed'>; chosen: PresentVariantIndex | null; onChoose: (i: PresentVariantIndex) => void }) {
+function VariantButtons({ summary, chosen, onChoose, shots }: { summary: Pick<VariantSummary, 'ready' | 'failed'>; chosen: PresentVariantIndex | null; onChoose: (i: PresentVariantIndex) => void; shots?: Partial<Record<PresentVariantIndex, string | null>> }) {
   return (
-    <Box role="group" aria-label="比べる案" sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+    <Box role="group" aria-label="比べる案" sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: { xs: 1, md: 1.5 }, maxWidth: 760 }}>
       {VARIANT_ORDER.map((i) => {
         const state = variantButtonState(i, summary);
         const ok = state === 'ready';
         const on = ok && chosen === i;
+        const thumb = shots?.[i] ?? null;
+        const label = variantButtonLabel(i, state);
         return (
           <ButtonBase
-            key={i} aria-pressed={on} disabled={!ok} onClick={() => ok && onChoose(i)}
+            key={i} aria-pressed={on} disabled={!ok} onClick={() => ok && onChoose(i)} data-label={label}
             sx={{
-              gap: 0.75, px: 1.75, minHeight: 44, minWidth: 88, borderRadius: '12px', fontSize: 14, fontWeight: 600,
+              display: 'flex', flexDirection: 'column', alignItems: 'stretch', textAlign: 'left', gap: 0.75, p: 1, minHeight: 44, borderRadius: '16px', fontSize: 14, fontWeight: 600,
               border: `1px solid ${on ? c.primary : c.border}`,
               bgcolor: on ? c.primarySoft : ok ? c.surface : c.bgSubtle,
               color: on ? c.primary : state === 'failed' ? c.dangerInk : ok ? c.inkSoft : c.muted,
@@ -681,9 +687,17 @@ function VariantButtons({ summary, chosen, onChoose }: { summary: Pick<VariantSu
               '&:hover': ok ? { borderColor: on ? c.primary : c.borderStrong } : undefined,
             }}
           >
-            {state === 'pending' && <CircularProgress size={12} color="inherit" aria-hidden />}
-            {on && <Check size={14} strokeWidth={3} aria-hidden />}
-            {variantButtonLabel(i, state)}
+            <Box component="span" sx={{ display: 'grid', placeItems: 'center', width: '100%', aspectRatio: '16 / 10', borderRadius: '10px', overflow: 'hidden', bgcolor: c.bgSubtle, border: `1px solid ${c.border}`, fontSize: 12, color: c.muted }}>
+              {thumb
+                ? <Box component="img" src={thumb} alt="" sx={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'top', display: 'block' }} />
+                : <Box component="span" sx={{ px: 0.5, textAlign: 'center' }}>{state === 'pending' ? <CircularProgress size={14} color="inherit" aria-hidden /> : `案${i + 1}`}</Box>}
+            </Box>
+            <Box component="span" sx={{ display: 'flex', alignItems: 'center', gap: 0.75, px: 0.5, flexWrap: 'wrap' }}>
+              {on && <Check size={14} strokeWidth={3} aria-hidden />}
+              <Box component="span" sx={{ fontSize: 11, letterSpacing: '0.08em', color: 'inherit', opacity: 0.8 }}>PLAN 0{i + 1}</Box>
+              <Box component="span">{VARIANT_MOOD_LABEL[i]}</Box>
+            </Box>
+            <Box component="span" sx={{ px: 0.5, pb: 0.25, fontSize: 13 }}>{label}</Box>
           </ButtonBase>
         );
       })}
@@ -744,8 +758,12 @@ export interface BeforeAfterAvatarProps {
   onSave: (publicId: string | null) => Promise<void>;
 }
 
-/* ④ ビフォーアフター（AC5。デモの BeforeAfter の見た目）。0.60.0 C1: 3 案の一覧の段の代わりに、ここで案1/2/3 を選ぶ。
-   2026-12-08: 「PDFをダウンロード」はこの段に置き、「次へ」はおわりにへ（PDF の段はなくした）。2026-12-10: 「次へ」をやめ、主ボタンは「スライドに戻る」（おわりには削除の後だけ） */
+/** 比較ステージの表示（0.71.0）: 左右（既定）／スライダー（PC・リニューアルだけ）／新デザインのみ */
+type CompareMode = 'side' | 'slider' | 'after';
+
+/* ④ デザインのご提案（AC5。デモの BeforeAfter の見た目）。0.60.0 C1: 3 案の一覧の段の代わりに、ここで案1/2/3 を選ぶ。
+   2026-12-08: 「PDFをダウンロード」はこの段に置き、「次へ」はおわりにへ（PDF の段はなくした）。2026-12-10: 「次へ」をやめ、主ボタンは「スライドに戻る」（おわりには削除の後だけ）。
+   0.71.0 showcase: 3 案のカード → AI デザイナーのコメント（常時）→ 比較ツールバー → 比較ステージ → 改善ポイント（ホットスポット）。部品は ./showcase/ */
 export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, chosen, ready, onChoose, onSlides, canRetry = false, onRetryVariants, pdf, avatar, mobiles, mobileShots }: {
   run: PresentRunView; beforeHtml: string | null; variants: PresentVariantDoc[]; shots: Partial<Record<PresentVariantIndex, string | null>>;
   /** 0.66.0: スマホ案と画像（brief.device が both のときだけ。無ければ PC だけ＝今までどおり） */
@@ -767,9 +785,11 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
   const v = variants.find((x) => x.index === chosen);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [avatarOpen, setAvatarOpen] = useState(false);
-  // 2026-12-15: リニューアルの左の枠は「コメント／ビフォー」のタブ（既定はビフォー）。新設はコメントだけ
-  const [leftTab, setLeftTab] = useState<'before' | 'comment'>('before');
-  // 描画時に再検査した紐づけ（V-04）。見えている 1 枠にだけ渡す（P-8: 全画面を開いている間は全画面、閉じていればインライン）
+  // 0.71.0: 比較の表示・選んでいる改善ポイントの番号・プレゼンモード
+  const [mode, setMode] = useState<CompareMode>('side');
+  const [selected, setSelected] = useState<number | null>(null);
+  const [theater, setTheater] = useState(false);
+  // 描画時に再検査した紐づけ（V-04）。見えている 1 枠にだけ渡す（P-8: 全画面・プレゼンを開いている間はそちら、閉じていればインライン）
   const avatarId = avatarIdOf(run);
   // PDF ができたら削除の確認を開く（AC7。0.68.0: 既定は「残しておく」。削除は押したときだけ）
   const pdfDone = pdf?.done ?? false;
@@ -788,8 +808,8 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
   const isMobile = device === 'mobile';
   const m = mobileAt(mobiles, chosen);
   const mShot = chosen === null ? null : mobileShots?.[chosen] ?? null;
-  const mView = useAfterView(isMobile ? m : undefined, after);
-  const view = useAfterView(isMobile ? undefined : v, after);
+  const mViewPlain = useAfterView(isMobile ? m : undefined, after);
+  const viewPlain = useAfterView(isMobile ? undefined : v, after);
   const afterViewable = useAfterViewable(variants, after);
   const showable = (i: PresentVariantIndex) => canShowAfter(i, shots[i], afterViewable);
   // 全画面の前後は案ボタンと同じ順（案1→2→3。UI r1 M4）
@@ -797,13 +817,11 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
   const fullShot = typeof full === 'number' ? shots[full] ?? null : null;
   const fullV = typeof full === 'number' ? variants.find((x) => x.index === full) : undefined;
   const fullOwn = useAfterView(full === chosen || isMobile ? undefined : fullV, after);
-  const fullView = full === chosen ? view : fullOwn;
   const fullM = typeof full === 'number' ? mobileAt(mobiles, full) : undefined;
   const fullMOwn = useAfterView(full === chosen || !isMobile ? undefined : fullM, after);
-  const fullMView = full === chosen ? mView : fullMOwn;
   const fullMShot = typeof full === 'number' ? mobileShots?.[full] ?? null : null;
   // スマホ版の全画面は、できていて出せるもの（HTML か画像）があるときだけ
-  const mobileShowable = mobileViewState(m) === 'ready' && (!!mView || !!mShot);
+  const mobileShowable = mobileViewState(m) === 'ready' && (!!mViewPlain || !!mShot);
   const deviceToggle = toggleShown ? <DeviceToggle value={device} onChange={setDeviceSel} mobileState={mobileViewState(m)} /> : null;
   const retryMobile = onRetryVariants;
   const step = typeof full === 'number' && viewable.length > 1 ? (dir: 1 | -1) => setFull((cur) => (typeof cur === 'number' ? cycleIndex(viewable, cur, dir) : cur)) : null;
@@ -811,90 +829,118 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
   const direction = chosen === null ? '' : directions[chosen] ?? '';
   // 0.63.0 新設: Before の枠は参考サイトの一覧（After は Before の画像が無いのでスクリーンショット表示＝afterSrcDoc が null）
   const isNew = presentRunKind(run) === 'new';
-  // 2026-12-10: 選んでいる案の「改善ポイント」（AI を呼ばない。run の保存済みの値だけで組む）
+  // 2026-12-10: 選んでいる案の「改善ポイント」（AI を呼ばない。run の保存済みの値だけで組む）。0.71.0: afterHtml に data-hs があればそれを番号つきで（無ければこれを番号つきで）
   const points = useMemo(() => (chosen === null ? [] : improvementPoints(run, chosen)), [run, chosen]);
+  const spots = hotspotsOf((isMobile ? m : v)?.afterHtml);
+  const showPoints = useMemo(() => showPointsOf(spots, points), [spots, points]);
+  const hasMarks = spots.length > 0;
+  // 案・端末が変わったら選択を戻す
+  useEffect(() => { setSelected(null); }, [chosen, isMobile]);
+  // After の中の番号（afterSrcDoc の後に style を足す）。アバターの枠は選択なしの固定版（選択で枠を作り直さない＝R1）
+  const styled = (vw: AfterView | null, sel: number | null): AfterView | null => (vw && hasMarks ? { ...vw, html: injectHotspotStyle(vw.html, sel, true, PRESENT_AFTER_LIMITS.srcdocBytes) } : vw);
+  const inlineSel = avatarId ? null : selected;
+  const view = useMemo(() => styled(viewPlain, inlineSel), [viewPlain, inlineSel, hasMarks]); // eslint-disable-line react-hooks/exhaustive-deps
+  const mView = useMemo(() => styled(mViewPlain, inlineSel), [mViewPlain, inlineSel, hasMarks]); // eslint-disable-line react-hooks/exhaustive-deps
+  const viewFixed = useMemo(() => styled(viewPlain, null), [viewPlain, hasMarks]); // eslint-disable-line react-hooks/exhaustive-deps
+  const mViewFixed = useMemo(() => styled(mViewPlain, null), [mViewPlain, hasMarks]); // eslint-disable-line react-hooks/exhaustive-deps
+  const fullView = full === chosen ? viewFixed : fullOwn;
+  const fullMView = full === chosen ? mViewFixed : fullMOwn;
   // 2026-12-15: 選んでいる案の「なぜこのデザインにしたか」（brief.rationales）。rationales の無い前の run は directions の文になるが、
-  // それは見出しの下（lead）に既に出ているので吹き出しは出さない（12-08 決定「説明は 1 回だけ」）
+  // それは見出しの下（lead）に既に出ているのでコメント欄は出さない（12-08 決定「説明は 1 回だけ」）。0.71.0: コメント欄は枠の外で常時表示
   const whyOf = rationaleOf(run.brief, chosen);
   const why = whyOf && !whyOf.fromDirection ? whyOf : null;
-  const tabbed = !isNew && !!why && chosen !== null;
   const beforeTitle = isNew ? `参考サイト（${runLabel(run)}）` : `Before：現在のページ${run.targetHost ? `（${run.targetHost}）` : ''}`;
+  // スライダー（R7）: PC・リニューアル・Before が LiveFrame の HTML・After が view.html のときだけ
+  const canSlider = !isNew && !isMobile && !!beforeHtml && !!view;
+  const effMode: CompareMode = mode === 'slider' && !canSlider ? 'side' : mode;
+  const afterTitle = chosen === null ? 'After' : `案${chosen + 1}`;
+  // プレゼンのシーン（データが無いシーンは飛ばす）
+  const afterHtmlPlain = (isMobile ? mViewPlain : viewPlain)?.html ?? null;
+  const afterShotNow = isMobile ? mShot : shot;
+  const scenes = useMemo(
+    () => buildScenes({ hasBefore: !!beforeHtml || !!run.outline || isNew, hasAfter: !!afterHtmlPlain || !!afterShotNow, concept: why?.text ?? null, points: showPoints }),
+    [beforeHtml, run.outline, isNew, afterHtmlPlain, afterShotNow, why?.text, showPoints],
+  );
   const fullBtn = (label: string, onClick: () => void, disabled = false) => (
     <Button size="small" variant="outlined" startIcon={<Maximize2 size={14} />} onClick={onClick} disabled={disabled} aria-label={label}>全画面</Button>
   );
+  const pending = !!v && (v.status === 'queued' || v.status === 'generating');
+  const afterPanel = (
+    <Box sx={{ p: 2.5, borderRadius: 4, bgcolor: '#fff', border: `1px solid ${c.primary}` }}>
+      <Box sx={{ flexShrink: 0 }}><StatusPill tone="primary">After：{chosen === null ? '案' : `案${chosen + 1}`}{isMobile ? '（スマホ）' : ''}</StatusPill></Box>
+      <Box sx={{ mt: 2, height: h, borderRadius: 3, overflow: 'hidden', border: `1px solid ${c.border}` }}>
+        {isMobile
+          ? <MobileAfter m={m} shot={mShot} title={afterTitle} view={mView} agentId={typeof full === 'number' ? null : avatarId} canRetry={canRetry} onRetry={retryMobile} />
+          : <AfterDesign v={v} shot={shot} title={afterTitle} view={view} device={after.device} agentId={typeof full === 'number' ? null : avatarId} />}
+      </Box>
+    </Box>
+  );
+  const beforePanel = (
+    <Box sx={{ p: 2.5, borderRadius: 4, bgcolor: c.bgSubtle, border: `1px solid ${c.border}` }}>
+      <Stack direction="row" justifyContent="space-between" alignItems="center">
+        <StatusPill tone="neutral">{isNew ? '参考サイト' : 'Before：現在のページ'}</StatusPill>
+        {!(isNew && why) && fullBtn(isNew ? '参考サイトを全画面で見る' : '今のページを全画面で見る', () => setFull('before'))}
+      </Stack>
+      {pageUrl && !isNew && (
+        <Stack direction="row" alignItems="center" sx={{ mt: 1.5, flexWrap: 'wrap', gap: 1 }}>
+          <OpenPageButton url={pageUrl} />
+        </Stack>
+      )}
+      <Box sx={{ mt: 2 }}>{isNew ? <NewSiteSummary run={run} height={h} /> : <BeforeView run={run} beforeHtml={beforeHtml} height={h} />}</Box>
+    </Box>
+  );
   return (
     <SlideFrame
-      eyebrow="④ ビフォーアフター" title={isNew ? '参考サイトと、新しいデザインを並べて' : '今のページと、新しいデザインを並べて'}
+      eyebrow="④ デザインのご提案" title={isNew ? '参考サイトと、新しいデザインを並べて' : '今のページと、新しいデザインを並べて'}
       // 2026-12-08 ユーザー決定: 選んでいる案の説明は見出しのすぐ下に大きめで全文（案1/2/3 で切り替わる。After の枠の中には出さない）
       lead={direction ? <Box component="span" data-testid="ba-direction" sx={{ display: 'block', color: c.ink, fontSize: { xs: 17, md: 21 }, fontWeight: 500, lineHeight: 1.6, overflowWrap: 'anywhere' }}>{direction}</Box> : undefined}
     >
-      {points.length > 0 && <ImprovementList kind={isNew ? 'new' : 'renewal'} points={points} />}
       <Box sx={{ mb: 2 }}>
-        <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ flexWrap: 'wrap', gap: 1.5 }}>
-          <VariantButtons summary={{ ready, failed: summary.failed }} chosen={chosen} onChoose={onChoose} />
-          {pdf && (
-            <Button
-              variant="outlined" startIcon={pdf.busy ? <CircularProgress size={16} color="inherit" /> : <Download size={18} />}
-              onClick={pdf.onPdf} disabled={pdf.busy || ready.length === 0} sx={{ minHeight: 44 }}
-            >PDFをダウンロード</Button>
-          )}
-        </Stack>
+        <VariantButtons summary={{ ready, failed: summary.failed }} chosen={chosen} onChoose={onChoose} shots={shots} />
         {pdf?.error && <Box sx={{ mt: 1.5 }}><ErrorBanner code="pdf-failed" message={pdf.errorMessage}><Button variant="contained" onClick={pdf.onPdf} disabled={pdf.busy}>もう一度</Button></ErrorBanner></Box>}
         {onRetryVariants && <VariantRetryRow variants={variants} summary={summary} canRetry={canRetry} onRetryVariants={onRetryVariants} />}
         <Typography variant="caption" sx={{ display: 'block', mt: 1, color: c.muted }}>{LIVE_TEXT.remakeNote}</Typography>
       </Box>
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2.5 }}>
-        <Box sx={{ p: 2.5, borderRadius: 4, bgcolor: c.bgSubtle, border: `1px solid ${c.border}` }}>
-          {/* 新設: コメントだけ（参考サイトの一覧・全画面は出さない。コメントの無い前の run だけ今までの参考サイト一覧）。
-              リニューアル: コメントがあれば「コメント／ビフォー」のタブ（既定はビフォー） */}
-          {isNew && why && chosen !== null ? (
-            <DesignerNote key={chosen} index={chosen} text={why.text} />
-          ) : (
-            <>
-              <Stack direction="row" justifyContent="space-between" alignItems="center">
-                <StatusPill tone="neutral">{isNew ? '参考サイト' : 'Before：現在のページ'}</StatusPill>
-                {(!tabbed || leftTab === 'before') && fullBtn(isNew ? '参考サイトを全画面で見る' : '今のページを全画面で見る', () => setFull('before'))}
-              </Stack>
-              {tabbed && (
-                <Tabs value={leftTab} onChange={(_, v: 'before' | 'comment') => setLeftTab(v)} aria-label="左の枠の表示" data-testid="ba-left-tabs" sx={{ mt: 1, minHeight: 44 }}>
-                  <Tab value="comment" label="コメント" id="ba-tab-comment" aria-controls="ba-panel-left" data-testid="ba-tab-comment" sx={{ minHeight: 44 }} />
-                  <Tab value="before" label="ビフォー" id="ba-tab-before" aria-controls="ba-panel-left" data-testid="ba-tab-before" sx={{ minHeight: 44 }} />
-                </Tabs>
-              )}
-              <Box role={tabbed ? 'tabpanel' : undefined} id={tabbed ? 'ba-panel-left' : undefined} aria-labelledby={tabbed ? `ba-tab-${leftTab}` : undefined}>
-                {tabbed && leftTab === 'comment' && chosen !== null && why
-                  ? <DesignerNote key={chosen} index={chosen} text={why.text} />
-                  : (
-                    <>
-                      {pageUrl && !isNew && (
-                        <Stack direction="row" alignItems="center" sx={{ mt: 1.5, flexWrap: 'wrap', gap: 1 }}>
-                          <OpenPageButton url={pageUrl} />
-                        </Stack>
-                      )}
-                      <Box sx={{ mt: 2 }}>{isNew ? <NewSiteSummary run={run} height={h} /> : <BeforeView run={run} beforeHtml={beforeHtml} height={h} />}</Box>
-                    </>
-                  )}
-              </Box>
-            </>
-          )}
-        </Box>
+      {/* AI デザイナーのコメント（0.71.0: 枠の外で常時表示。rationales がある run だけ。作成中の案は「作成中」） */}
+      {chosen !== null && why && (pending
+        ? <Typography role="status" data-testid="ba-why-pending" variant="body2" sx={{ mb: 2, color: c.muted }}>案{chosen + 1}のコメントは作成中です</Typography>
+        : <Box sx={{ mb: 2.5, p: 2, borderRadius: 4, bgcolor: c.bgSubtle, border: `1px solid ${c.border}` }}><DesignerNote key={chosen} index={chosen} text={why.text} /></Box>)}
+      <Stack direction="row" alignItems="center" data-testid="ba-toolbar" sx={{ mb: 2, flexWrap: 'wrap', gap: 1 }}>
+        <ToggleButtonGroup
+          size="small" exclusive value={effMode} aria-label="比較の表示"
+          onChange={(_, next: CompareMode | null) => { if (next) setMode(next); }}
+          sx={{ '& .MuiToggleButton-root': { minHeight: 36, px: 1.25, fontWeight: 600, textTransform: 'none' } }}
+        >
+          <ToggleButton value="side" aria-label="左右に並べる">左右</ToggleButton>
+          <ToggleButton value="slider" disabled={!canSlider} aria-label={canSlider ? 'スライダーで比べる' : 'スライダー（PC のリニューアルだけ）'}>スライダー</ToggleButton>
+          <ToggleButton value="after" aria-label="新デザインだけ見る">新デザインのみ</ToggleButton>
+        </ToggleButtonGroup>
+        {deviceToggle}
+        {avatar && <Button size="small" variant="outlined" onClick={() => setAvatarOpen(true)} aria-label="AI アバターの設定">AI アバター{avatarId ? '（設定済み）' : ''}</Button>}
+        {!isMobile && v && summary.ready.includes(v.index) && <CheckMemo key={v.index} v={v} />}
+        {fullBtn('新しいデザインを全画面で見る', () => setFull(chosen), chosen === null || (isMobile ? !mobileShowable : !showable(chosen)))}
+        <Button size="small" variant="contained" startIcon={<Play size={14} />} onClick={() => setTheater(true)} disabled={chosen === null || scenes.length === 0} aria-label="プレゼンモードで見る">プレゼン</Button>
+        <Box sx={{ flex: 1 }} />
+        {pdf && (
+          <Button
+            variant="outlined" startIcon={pdf.busy ? <CircularProgress size={16} color="inherit" /> : <Download size={18} />}
+            onClick={pdf.onPdf} disabled={pdf.busy || ready.length === 0} sx={{ minHeight: 44 }}
+          >PDFをダウンロード</Button>
+        )}
+      </Stack>
+      {/* 比較ステージ（プレゼンを開いている間は空にして、見えている枠を 1 つにする＝P-8） */}
+      {theater ? <Box sx={{ height: h }} /> : effMode === 'slider' && canSlider && beforeHtml && view ? (
         <Box sx={{ p: 2.5, borderRadius: 4, bgcolor: '#fff', border: `1px solid ${c.primary}` }}>
-          <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ flexWrap: 'wrap', gap: 1 }}>
-            <Box sx={{ flexShrink: 0 }}><StatusPill tone="primary">After：{chosen === null ? '案' : `案${chosen + 1}`}{isMobile ? '（スマホ）' : ''}</StatusPill></Box>
-            <Stack direction="row" spacing={1} sx={{ flexShrink: 0, flexWrap: 'wrap', rowGap: 1 }}>
-              {deviceToggle}
-              {avatar && <Button size="small" variant="outlined" onClick={() => setAvatarOpen(true)} aria-label="AI アバターの設定">AI アバター{avatarId ? '（設定済み）' : ''}</Button>}
-              {!isMobile && v && summary.ready.includes(v.index) && <CheckMemo key={v.index} v={v} />}
-              {fullBtn('新しいデザインを全画面で見る', () => setFull(chosen), chosen === null || (isMobile ? !mobileShowable : !showable(chosen)))}
-            </Stack>
-          </Stack>
-          <Box sx={{ mt: 2, height: h, borderRadius: 3, overflow: 'hidden', border: `1px solid ${c.border}` }}>
-            {isMobile
-              ? <MobileAfter m={m} shot={mShot} title={chosen === null ? 'After' : `案${chosen + 1}`} view={mView} agentId={typeof full === 'number' ? null : avatarId} canRetry={canRetry} onRetry={retryMobile} />
-              : <AfterDesign v={v} shot={shot} title={chosen === null ? 'After' : `案${chosen + 1}`} view={view} device={after.device} agentId={typeof full === 'number' ? null : avatarId} />}
-          </Box>
+          <Stack direction="row" spacing={1} alignItems="center"><StatusPill tone="neutral">Before</StatusPill><StatusPill tone="primary">After：{afterTitle}</StatusPill></Stack>
+          <Box sx={{ mt: 2 }}><CompareSlider beforeHtml={beforeHtml} afterHtml={view.html} agentId={avatarId} height={h} afterTitle={afterTitle} /></Box>
         </Box>
-      </Box>
+      ) : effMode === 'after' ? afterPanel : (
+        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '2fr 3fr' }, gap: 2.5 }}>
+          {beforePanel}
+          {afterPanel}
+        </Box>
+      )}
+      {showPoints.length > 0 && <ImprovementList kind={isNew ? 'new' : 'renewal'} points={showPoints} selected={selected} onSelect={(n) => setSelected((cur) => (cur === n ? null : n))} />}
       <Stack direction={{ xs: 'column-reverse', sm: 'row' }} spacing={1.5} alignItems={{ sm: 'center' }} sx={{ mt: 2.5 }}>
         {pdf && (pdf.done
           ? <Button color="error" startIcon={<Trash2 size={18} />} onClick={() => setConfirmOpen(true)} disabled={!pdf.canCall || pdf.busy}>提案データを削除して終了</Button>
@@ -912,6 +958,13 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
           ? <MobileAfter key={`m${full}`} m={fullM} shot={fullMShot} title={`案${full + 1}`} view={fullMView} agentId={avatarId} canRetry={canRetry} onRetry={retryMobile} />
           : <AfterDesign key={full} v={fullV} shot={fullShot} title={`案${full + 1}`} view={fullView} device={after.device} agentId={avatarId} />)}
       </FullView>
+      {/* プレゼンモード（0.71.0）。開いている間、通常画面の枠は空（アバターは見えている 1 枠だけ＝P-8） */}
+      <PresentTheater
+        open={theater} onClose={() => setTheater(false)} scenes={scenes} points={showPoints}
+        beforeHtml={beforeHtml && !isNew ? beforeHtml : null}
+        beforeNode={isNew ? <NewSiteSummary run={run} height="100%" /> : <BeforeView run={run} beforeHtml={beforeHtml} height="100%" />}
+        afterHtml={afterHtmlPlain} afterShot={afterShotNow} canSlider={canSlider} device={device} agentId={avatarId} title={afterTitle}
+      />
     </SlideFrame>
   );
 }
@@ -961,17 +1014,39 @@ function DesignerNote({ index, text }: { index: PresentVariantIndex; text: strin
   );
 }
 
-/** 選んでいる案の改善ポイント（見出しの下の説明の続き。案1/2/3 で切り替わる。スマホでは折り返す） */
-function ImprovementList({ kind, points }: { kind: 'renewal' | 'new'; points: { label: string; text: string }[] }) {
+/**
+ * 選んでいる案の改善ポイント（番号つき）。0.71.0: After の data-hs 由来（marked）は押すと選択して After の中の同じ番号を強調（aria-pressed）。
+ * data-hs の無い案（前の run・gemini/stitch）は improvementPoints を番号つきで出すだけ（After 上の番号なし・押せない）。値は React のテキストで出す
+ */
+function ImprovementList({ kind, points, selected, onSelect }: { kind: 'renewal' | 'new'; points: ShowPoint[]; selected?: number | null; onSelect?: (n: number) => void }) {
   return (
-    <Box data-testid="ba-points" sx={{ mb: 2.5, maxWidth: 760 }}>
+    <Box data-testid="ba-points" sx={{ mt: 3, mb: 1, maxWidth: 760 }}>
       <Typography component="h3" sx={{ fontSize: 13, fontWeight: 700, color: c.primary, letterSpacing: '0.04em' }}>{improvementTitle(kind)}</Typography>
-      <Box component="ul" sx={{ m: 0, mt: 0.75, pl: 2.5, display: 'grid', gap: 0.5, color: c.ink, fontSize: { xs: 14, md: 15 }, lineHeight: 1.6 }}>
-        {points.map((p) => (
-          <Box component="li" key={p.label} sx={{ overflowWrap: 'anywhere', '&::marker': { color: c.primary } }}>
-            <Box component="span" sx={{ fontWeight: 700 }}>{p.label}：</Box>{p.text}
-          </Box>
-        ))}
+      <Box component="ol" sx={{ m: 0, mt: 1, p: 0, listStyle: 'none', display: 'grid', gap: 0.75, color: c.ink, fontSize: { xs: 14, md: 15 }, lineHeight: 1.6 }}>
+        {points.map((p) => {
+          const on = p.marked && selected === p.n;
+          const body = (
+            <>
+              <Box component="span" aria-hidden sx={{ flexShrink: 0, width: 28, height: 28, borderRadius: '50%', display: 'grid', placeItems: 'center', fontSize: 13, fontWeight: 700, bgcolor: on ? c.primary : c.primarySoft, color: on ? c.onPrimary : c.primary }}>{p.n}</Box>
+              <Box component="span" sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                <Box component="span" sx={{ fontWeight: 700 }}>{p.title}</Box>
+                {p.reason && <Box component="span">：{p.reason}</Box>}
+              </Box>
+            </>
+          );
+          return (
+            <Box component="li" key={p.n} sx={{ m: 0 }}>
+              {p.marked && onSelect ? (
+                <ButtonBase
+                  aria-pressed={on} aria-label={`改善ポイント ${p.n}：${p.title}`} onClick={() => onSelect(p.n)}
+                  sx={{ display: 'flex', alignItems: 'flex-start', gap: 1.25, width: '100%', textAlign: 'left', p: 1, minHeight: 44, borderRadius: '12px', border: `1px solid ${on ? c.primary : c.border}`, bgcolor: on ? c.primarySoft : c.surface, font: 'inherit', color: 'inherit' }}
+                >{body}</ButtonBase>
+              ) : (
+                <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1.25, p: 1 }}>{body}</Box>
+              )}
+            </Box>
+          );
+        })}
       </Box>
     </Box>
   );

@@ -11,6 +11,7 @@
 import { PRESENT_SITE_TYPE_LABELS, PRESENT_SIZE_LIMITS, isPresentSiteType, sniffImageMime, type PresentPhotoKind, type PresentRunKind, type PresentSiteType, type PresentVariantIndex } from '@/shared/ai/presentContract';
 import { AFTER_MOBILE_WIDTH, afterSrcDoc, shownAfterView, type AfterPhotos } from '../afterImages';
 import { frameSrcDoc } from '../presentLiveModel';
+import { hotspotsOf } from '../showcase/showcaseModel';
 
 /** パソコン向けの After を描く幅（LiveFrame.tsx の BEFORE_DESKTOP_WIDTH と同じ。LiveFrame は React を読むのでここでは値を持つ。テストで一致を確かめる） */
 export const PDF_DESKTOP_WIDTH = 1280;
@@ -64,6 +65,16 @@ export type PresentPdfSource = (
   device?: 'mobile';
 };
 
+/**
+ * 0.71.0: 改善ポイント（afterHtml の data-hs。番号・見出し・理由）を、その案の説明の下に文字で足す（位置の画像は入れない）。
+ * 説明は canvas の fillText で描く（HTML に埋め込まない）ので、値は HTML として解釈されない。無ければ空
+ */
+export function presentPdfHotspotText(afterHtml: string | null | undefined): string {
+  const spots = hotspotsOf(afterHtml);
+  if (spots.length === 0) return '';
+  return ['改善ポイント', ...spots.map((s) => `${s.n}. ${s.title}${s.reason ? `：${s.reason}` : ''}`)].join('\n');
+}
+
 /** PDF が作れなかったときの文言（AC18。画面は「もう一度」と並べる） */
 export const PRESENT_PDF_ERROR_MESSAGE = 'PDFを作成できませんでした。もう一度お試しください。';
 
@@ -94,8 +105,10 @@ export function presentPdfSources(input: PresentPdfInput): PresentPdfSource[] {
   for (const i of [0, 1, 2] as const) {
     const v = input.variants.find((x) => x.index === i);
     if (!v) continue;
-    const description = typeof v.description === 'string' ? v.description.trim() : '';
+    const baseDescription = typeof v.description === 'string' ? v.description.trim() : '';
     const push = (afterHtml: string | null, shot: Uint8Array | null, extra: Pick<PresentPdfSource, 'device'>) => {
+      const hs = presentPdfHotspotText(afterHtml);
+      const description = hs ? (baseDescription ? `${baseDescription}\n${hs}` : hs) : baseDescription;
       const view = shownAfterView(afterSrcDoc(afterHtml, input.beforeHtml, input.beforeImages, input.photos));
       const dataUrl = imageDataUrl(shot);
       if (view) out.push({ index: i, kind: 'html', srcdoc: frameSrcDoc(view.html, 'after'), fallbackDataUrl: dataUrl, description, ...extra });

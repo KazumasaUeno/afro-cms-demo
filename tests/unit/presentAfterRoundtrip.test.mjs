@@ -93,5 +93,7 @@ test('0.60.0 往復: storybook のパック付き After → afterSrcDoc でマ�
   const after = iframes.find((f) => /pw-p-v3-storybook/.test(f));
   assert.ok(after, 'After の iframe に pw-* のクラスが残る');
   assert.match(after, /sandbox=""/);
-  assert.doesNotMatch(html, /<img[^>]*src="blob:http:\/\/localhost\/s2"/, 'スクリーンショットに戻らない');
+  // 0.71.0: カード（role=group「比べる案」）のサムネイルは screenshot。After の枠が戻らないことは、カードを除いて確かめる
+  const withoutCards = html.replace(/<div[^>]*aria-label="比べる案"[\s\S]*?<\/div>/, '');
+  assert.doesNotMatch(withoutCards, /<img[^>]*src="blob:http:\/\/localhost\/s2"/, 'スクリーンショットに戻らない');
 });
