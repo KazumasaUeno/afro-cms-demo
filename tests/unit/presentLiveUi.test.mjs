@@ -102,7 +102,7 @@ test('mode-off fallback（AC19）: feature-disabled は文言を出し、/presen
   assert.match(app, /path: 'present', element: <RoleRoute roles=\{admin\}><PresentPage \/><\/RoleRoute>/);
   assert.match(app, /path: 'present\/live', element: <RoleRoute roles=\{admin\}><LivePresentPage \/><\/RoleRoute>/, 'ライブ提案は管理者だけ（AC16）');
   const page = read('src/features/present/PresentPage.tsx');
-  assert.match(page, /\{live && <Button[^]*?navigate\('\/present\/live'\)/, '入口は live のときだけ');
+  assert.match(page, /\{live && <Button[^]*?onClick=\{openLivePresent\}/, '入口は live のときだけ');
   assert.match(page, /export function SlideFrame\(/);
   assert.match(page, /\nfunction DesignSlide\(/, 'DesignSlide は触らない（designDemoSame のハッシュ）');
 });

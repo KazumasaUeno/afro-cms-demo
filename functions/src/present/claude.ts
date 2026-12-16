@@ -55,9 +55,10 @@ export type PresentClaudeCall = 'brief' | 'check' | 'art';
 
 /**
  * brief の max_tokens。2026-12-15 BRF-001@1.3.0: rationales（3 件 × ≤160 字 ≒ 最悪 500 トークン）の分だけ 4,000 → 4,500。
- * 予約の最悪値の差は出力 +500 トークン × Sonnet $10/M × 160 円/$ ≒ +0.8 円（切り上げで 1 円）
+ * 2026-12-16 BRF-001@1.4.0: rationales が 3 件 × ≤320 字（日本語 1〜1.5 トークン/字 ≒ 最悪 1,400）になるので 4,500 → 5,500（directions 等の他の出力の余裕は 12-15 と同じ）。差は出力 +1,000 トークン × $10/M × 160 円 ≒ +1.6 円。
+ * （12-15 の記録）予約の最悪値の差は出力 +500 トークン × Sonnet $10/M × 160 円/$ ≒ +0.8 円（切り上げで 1 円）
  */
-export const PRESENT_BRIEF_MAX_TOKENS = 4_500;
+export const PRESENT_BRIEF_MAX_TOKENS = 5_500;
 
 /** [PENDING 評価] モデル・effort は既存の既定（Sonnet 5.5・effort low）。max_tokens は §5 の最悪値の前提 */
 export const PRESENT_CLAUDE_CONFIG = {
@@ -193,7 +194,8 @@ export function validateBrief(raw: unknown, answers: PresentAnswers, kind: 'rene
 }
 
 /** 1 案の「なぜこのデザインにしたか」の字数の上限（BRF の指示は 140 字以内。切るのは 160 字） */
-export const PRESENT_RATIONALE_MAX_CHARS = 160;
+/** 2026-12-16: 160 → 320（BRF-001@1.4.0。プロンプトは 200〜280 字・3〜5 文） */
+export const PRESENT_RATIONALE_MAX_CHARS = 320;
 
 const CONTACT_MARKS: Array<[string, string]> = [
   ['[電話]', '電話番号'],

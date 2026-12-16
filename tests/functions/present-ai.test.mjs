@@ -281,7 +281,7 @@ test('0.57.1 stitch: 画像の復号後の上限は 32 MiB・取得の上限は�
 
 test('claude: worstCase matches plan caps', () => {
   const a = createClaudeAdapter({ client: { create: async () => message({}) } });
-  assert.equal(a.worstCase('brief').outputTokens, 4500); // 2026-12-15 BRF-001@1.3.0: rationales の分 +500
+  assert.equal(a.worstCase('brief').outputTokens, 5500); // 2026-12-16 BRF-001@1.4.0: rationales 3×≤320 字の分（12-15 は 4500）
   assert.ok(a.worstCase('brief').inputTokens >= 17_000);
   assert.equal(a.worstCase('check').model, 'claude-sonnet-5-5');
 });
@@ -974,7 +974,7 @@ test('動きの行: 3 案とも CSS だけ・<style> に @keyframes（tailwind.c
 const { BRIEF_SYSTEM } = req(join(libDir, 'present/prompts.js'));
 
 test('AC-12 (C4): BRF-001 は 1.1.0・directions は 3 案の役割の中のニュアンス（件数・字数は同じ）', () => {
-  assert.equal(PRESENT_PROMPT_VERSIONS.brief, 'PRM-PRES-BRF-001@1.3.0');
+  assert.equal(PRESENT_PROMPT_VERSIONS.brief, 'PRM-PRES-BRF-001@1.4.0');
   assert.equal(PRESENT_PROMPT_VERSIONS.stitch, 'PRM-PRES-STC-001@1.8.0'); // 1208: 1.7.0（STC_ANSWER_DIRECTIVES=true・回答の指示の節）。U4 の 1.6.0 は回答なしの文・false の文は 1.5.0（下の sha256 のテストは false で回す）
   const d = BRIEF_SYSTEM.split('\n').find((l) => l.startsWith('- directions:'));
   assert.ok(d.includes('ちょうど 3 件・各 100 字以内'));

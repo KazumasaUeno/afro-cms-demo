@@ -23,9 +23,9 @@ const GOOD = {
 const WHY = ['藍色と生成りを基調にした配色で、老舗の信頼感を伝えます', '写真を大きく使い、店の雰囲気を伝える構成です', '明るい色と大きな見出しで親しみを大胆に'];
 const ANSWERS = {};
 
-test('版: BRF-001@1.3.0・BRF-NEW-001@1.2.0。STC・ART・CHK は変えない', () => {
-  assert.equal(PRESENT_PROMPT_VERSIONS.brief, 'PRM-PRES-BRF-001@1.3.0');
-  assert.equal(PRESENT_PROMPT_VERSIONS.briefNew, 'PRM-PRES-BRF-NEW-001@1.2.0');
+test('版: BRF-001@1.4.0・BRF-NEW-001@1.3.0。STC・ART・CHK は変えない', () => {
+  assert.equal(PRESENT_PROMPT_VERSIONS.brief, 'PRM-PRES-BRF-001@1.4.0');
+  assert.equal(PRESENT_PROMPT_VERSIONS.briefNew, 'PRM-PRES-BRF-NEW-001@1.3.0');
   assert.equal(PRESENT_PROMPT_VERSIONS.stitch, 'PRM-PRES-STC-001@1.8.0');
   assert.equal(PRESENT_PROMPT_VERSIONS.art, 'PRM-PRES-ART-001@1.3.0');
   assert.equal(PRESENT_PROMPT_VERSIONS.check, 'PRM-PRES-CHK-001@1.0.0');
@@ -37,18 +37,18 @@ test('Schema と system: rationales は必須の文字列の配列。system（�
   for (const sys of [BRIEF_SYSTEM, BRIEF_SYSTEM_NEW]) {
     const l = sys.split('\n').find((x) => x.startsWith('- rationales:'));
     assert.ok(l, 'rationales の行');
-    assert.ok(l.includes('なぜこのデザインにしたか') && l.includes('ちょうど 3 件') && l.includes('140 字以内'));
+    assert.ok(l.includes('なぜこのデザインにしたか') && l.includes('ちょうど 3 件') && l.includes('200〜280 字'));
     assert.ok(l.includes('<client_request>'), '自由設計を理由に結び付ける');
     assert.ok(l.includes('入力に無い事実'), '捏造しない');
   }
 });
 
-test('ルール層: 3 件そろえば付ける（≤160 字に切る）。無い・件数違い・形違いは brief を落とさず付けない', () => {
+test('ルール層: 3 件そろえば付ける（≤320 字に切る）。無い・件数違い・形違いは brief を落とさず付けない', () => {
   const b = validateBrief({ ...GOOD, rationales: WHY }, ANSWERS);
   assert.deepEqual(b.rationales, WHY);
-  assert.equal(PRESENT_RATIONALE_MAX_CHARS, 160);
+  assert.equal(PRESENT_RATIONALE_MAX_CHARS, 320);
   const long = validateBrief({ ...GOOD, rationales: ['あ'.repeat(300), 'b', 'c'] }, ANSWERS);
-  assert.ok(long.rationales[0].length <= 160);
+  assert.ok(long.rationales[0].length <= 320);
   const without = validateBrief(GOOD, ANSWERS);
   assert.ok(without, 'rationales の無い出力も受け付ける');
   assert.equal('rationales' in without, false, 'キーを付けない（Firestore に undefined を書かない）');
@@ -77,11 +77,11 @@ test('check・art・Stitch へは rationales を送らない（文は rationales
   }
 });
 
-test('max_tokens 4,000 → 4,500・system +200 トークン。予約の最悪値の差は +1 円（Sonnet・160 円/$）', () => {
-  assert.equal(PRESENT_BRIEF_MAX_TOKENS, 4_500);
-  assert.equal(PRESENT_CLAUDE_CONFIG.maxTokens.brief, 4_500);
+test('max_tokens 4,000 → 5,500（12-16: 4,500 → 5,500）・system +200 トークン。予約の最悪値の差は +2〜3 円（Sonnet・160 円/$）', () => {
+  assert.equal(PRESENT_BRIEF_MAX_TOKENS, 5_500);
+  assert.equal(PRESENT_CLAUDE_CONFIG.maxTokens.brief, 5_500);
   const w = createClaudeAdapter({ client: { create() { throw new Error('no'); } } }).worstCase('brief');
-  assert.equal(w.outputTokens, 4_500);
+  assert.equal(w.outputTokens, 5_500);
   // system が rationales の行の分だけ長くなり、systemTokensOf の下限 2,000 を超える（リニューアル・新設の大きい方）
   const sys = Math.max(prompts.systemTokensOf(BRIEF_SYSTEM), prompts.systemTokensOf(BRIEF_SYSTEM_NEW));
   assert.equal(sys, BRIEF_SYSTEM_NEW.length + 500);
@@ -89,7 +89,7 @@ test('max_tokens 4,000 → 4,500・system +200 トークン。予約の最悪値
   const P = { jpyPerUsd: 160, stitchJpyPerScreen: 50 };
   const now = claudeWorstJpy(w, P);
   const before = claudeWorstJpy({ ...w, inputTokens: 15_000 + 2_000 + prompts.CLIENT_REQUEST_PROMPT_CHARS, outputTokens: 4_000 }, P);
-  assert.equal(now - before, 1, `最悪値 ${before} → ${now} 円`);
+  assert.equal(now - before, 2, `最悪値 ${before} → ${now} 円`);
 });
 
 test('adapter: Schema の rationales を受け取り、brief に入れて返す', async () => {
@@ -98,11 +98,11 @@ test('adapter: Schema の rationales を受け取り、brief に入れて返す'
   const r = await createClaudeAdapter({ client }).brief({ outline: null, answers: ANSWERS });
   assert.equal(r.ok, true);
   assert.deepEqual(r.value.rationales, WHY);
-  assert.equal(calls[0].max_tokens, 4_500);
+  assert.equal(calls[0].max_tokens, 5_500);
 });
 
-test('mock: 見本の brief に 3 案の理由（各 ≤160 字）', async () => {
+test('mock: 見本の brief に 3 案の理由（各 ≤320 字）', async () => {
   const b = mock.mockBrief({});
   assert.equal(b.rationales.length, 3);
-  for (const t of b.rationales) assert.ok(t.length > 0 && t.length <= 160, t);
+  for (const t of b.rationales) assert.ok(t.length > 0 && t.length <= 320, t);
 });

@@ -572,6 +572,13 @@ export default function PresentPage() {
   // プレゼンモードはライト固定（プロジェクター・顧客に見せる画面。白いカードを前提にした配色のため）
   useForceLightMode();
   const navigate = useNavigate();
+  // 2026-12-16: ライブ提案は新しいタブで開く（ユーザー指摘）。Auth は sessionStorage 保存（live/firebase.ts）なので、noopener を付けると新しいタブは未ログインになる。
+  // 同じ origin への window.open は sessionStorage が引き継がれる（作成時に複製）ので、noopener は付けず、開いた直後に opener を切る。ポップアップが止められたら今のタブで開く
+  const openLivePresent = useCallback(() => {
+    const url = `${import.meta.env.BASE_URL.replace(/\/$/, '')}/present/live`;
+    const w = window.open(url, '_blank');
+    if (w) { try { w.opener = null; } catch { /* 無視 */ } } else navigate('/present/live');
+  }, [navigate]);
   const reduced = useReducedMotion();
   // ?slide=<キー> で開くスライドを指せる（ライブ提案から戻るとき。slideLink.ts）
   const { search } = useLocation();
@@ -643,7 +650,7 @@ export default function PresentPage() {
           <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>プチ要件定義</Box>
         </Button>}
         {/* live: その場で URL → ヒアリング → 3 案（PRESENT_LIVE_PLAN U6。/present/live。管理者だけ） */}
-        {live && <Button variant="contained" size="small" startIcon={<Sparkles size={16} />} onClick={() => navigate('/present/live')} aria-label="ライブ提案を始める" sx={{ flexShrink: 0, minWidth: { xs: 44, sm: 64 }, px: { xs: 1.25, sm: 2 }, '& .MuiButton-startIcon': { mr: { xs: 0, sm: 1 }, ml: { xs: 0, sm: -0.5 } } }}>
+        {live && <Button variant="contained" size="small" startIcon={<Sparkles size={16} />} onClick={openLivePresent} aria-label="ライブ提案を始める（新しいタブで開く）" sx={{ flexShrink: 0, minWidth: { xs: 44, sm: 64 }, px: { xs: 1.25, sm: 2 }, '& .MuiButton-startIcon': { mr: { xs: 0, sm: 1 }, ml: { xs: 0, sm: -0.5 } } }}>
           <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>ライブ提案</Box>
         </Button>}
         <Tooltip title={full ? '全画面を終了' : '全画面表示'}>

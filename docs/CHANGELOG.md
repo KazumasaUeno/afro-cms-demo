@@ -1528,3 +1528,13 @@
 - 記録: 法務の記録 §1 に保存期間（期限なし・ユーザー判断）を追記。Stitch・Gemini 側の保持は当社では制御できない。privacy-review・database・RUNBOOK ほか 48 時間と書いた事実を直した
 - テスト: tests/unit/presentKeepRuns.test.mjs（8 件）、tests/functions/present-keep-runs.test.mjs（4 件・エミュレータ）、present-guard（none の 2 件を追加）、presentLiveUi（一覧は件数で切らない）
 - 戻し方: `PRESENT_RUN_TTL_HOURS=48` に戻して functions を再 deploy（新しい run から 48 時間。すでに期限なしにした run は残る）
+
+## 0.68.1 — 2026-12-16（ライブ提案: コメントを長く・「ライブ提案」ボタンは新しいタブで開く。feat/present-longer-comment）
+
+- ユーザー指摘 2026-12-16「コメントが短い」: 3 案それぞれの「なぜこのデザインにしたか」（AI デザイナーの吹き出し・PDF）を **3〜5 文・200〜280 字**にした（構成・配色・文字・写真・導線のうち 3 つ以上を、回答の印象・goal・audience に結び付ける）
+  - プロンプト: BRF-001@1.3.0 → **1.4.0**、BRF-NEW-001@1.2.0 → **1.3.0**（各 140 字以内 → 200〜280 字・3〜5 文）。ルール層の上限 `PRESENT_RATIONALE_MAX_CHARS` 160 → **320**。契約の型（presentContract.ts）は文字数の制約なし（コメントのみ更新・`gen-ai-shared` で functions へ反映済み）
+  - brief の `max_tokens` 4,500 → **5,500**（3 件 × ≤320 字 ≒ 最悪 1,400 トークンの分）。予約の最悪値は 1 回 +約 1.6 円（Sonnet・160 円/$。12-15 の +1 円から合計 +2〜3 円。月の上限は撤廃済み）。実際の費用は出力の長さ次第で、最悪値より小さい
+  - 画面: 吹き出しは折り返す設計のまま（`overflowWrap: anywhere`・高さ固定なし）で長い文が入る。PDF は 160 字（説明）+ 320 字（理由）でも全文が入ることをテストで確認。**これまでの run（1〜2 文）はそのまま表示**（データ変更なし・再生成もしない）
+- 「ライブ提案」ボタン（プレゼン画面の上のバー・PresentPage.tsx）は**新しいタブ**で開く。Auth は sessionStorage 保存（live/firebase.ts）のため `noopener` は付けず（付けると新しいタブは未ログイン）、同じ origin の `window.open` で開いた直後に `opener` を切る。ポップアップが止められたら今のタブで開く。一覧の「開く」は変えない
+- テスト: 版・上限・max_tokens・最悪値（+2 円）・system の sha256（systems・brief だけ。check・Stitch・ART は不変）を更新
+- 戻し方: functions と hosting:app を 93461bc から deploy し直す（コメントは 1.3.0 の短い文に戻る。保存済みの長い文は表示のみで影響なし）

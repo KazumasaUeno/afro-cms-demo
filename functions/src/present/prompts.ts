@@ -3,7 +3,7 @@
  *
  * | ID | 版 | 用途 | 入力 | 出力 | モデル・パラメータ |
  * |---|---|---|---|---|---|
- * | PRM-PRES-BRF-001 | 1.3.0 | ヒアリング回答 + outline → 要件整理（brief） | outline（≤12,000）+ 回答（≤3,000・redact 済み） | claude.ts BRIEF_SCHEMA | 同（max_tokens 4,500） |
+ * | PRM-PRES-BRF-001 | 1.4.0 | ヒアリング回答 + outline → 要件整理（brief） | outline（≤12,000）+ 回答（≤3,000・redact 済み） | claude.ts BRIEF_SCHEMA | 同（max_tokens 5,500） |
  * | PRM-PRES-CHK-001 | 1.0.0 | 1 案の見える文字を brief と照らす | brief（≤4,000）+ 見える文字（≤4,000） | claude.ts CHECK_SCHEMA | 同（max_tokens 1,500） |
  * | PRM-PRES-STC-001 | 1.7.0 | Stitch 生成の指示文（ヒアリングのチップ → 指示の節（Client hearing directives）・検査済み brief の項目・役割の固定文・作らない一覧と置き場所の規則・案ごとの配色（Palette）と Mood 行・書体の種類・今の見出しの順・案1 のスタイルの補足（<style_note>）・その案の Art direction 節で組む） | brief + outline の一部（≤6,000）+ siteStyle + designPick（色・補足 ≤80）+ 見出し（≤10×24）+ art（≤1,200） | Stitch の画面 | Stitch 既定（modelId・deviceType は送らない。SPIKE K-7） |
  * | PRM-PRES-ART-001 | 1.0.0 | brief の後に 3 案分のアートディレクション（英語） | brief（≤4,000・brandColor は null）+ 今のサイトの要約（≤1,500）+ 性格 + 知識パック（≤12,000。system の末尾） | claude.ts ART_SCHEMA → validateArtDirection | 同（max_tokens 2,500・timeout 60 s） |
@@ -60,6 +60,8 @@
  *   画面（④ の「AI デザイナー」の吹き出し）と PDF だけで使い、Stitch・check・art へは送らない（briefForPrompt で外す。STC・CHK・ART の文は 1 バイトも変えない）。
  *   ルール層は rationales が崩れていても brief を失敗にしない（付けないだけ。画面は directions で代用）。評価結果: 未実施 [n=0]（mock のみ）。
  *   戻し方: BRIEF_SCHEMA から rationales を外し、system の rationales の行を消して版を 1.2.0・1.1.0 へ（画面は directions に戻る）
+ * - 2026-12-16「コメントが短い」（ユーザー指摘）: BRF-001@1.4.0・BRF-NEW-001@1.3.0。rationales を各 ≤140 字 → 各 200〜280 字・3〜5 文（構成・配色・文字・写真・導線）に、ルール層の上限 160 → 320 字、max_tokens 4,500 → 5,500。
+ *   戻し方: 該当の行と PRESENT_RATIONALE_MAX_CHARS・PRESENT_BRIEF_MAX_TOKENS を戻し、版を 1.3.0・1.2.0 へ。評価結果: 未実施 [n=0]
  * - 0.66.0 PC＋スマホ（PLAN_0.66.0_PRESENT_BOTH_DEVICES）: STC-001@1.8.0 のまま（同じ未公開の 0.66.0）。スマホ案（StitchInput.deviceType 'MOBILE'）だけ
  *   段組みの行（DEVICE_EN・d5 の回答の行）を mobile-first に固定する。PC 案の文は 1 バイトも変えない（既存の sha256 のテストで縛る）。評価結果: 未実施 [n=0]
  * - 評価結果: **未実施**（[n=0]）。評価セット・合否基準は prototype-engineer へ渡す評価設計で決める。版を上げたら同じセットを回し直す
@@ -124,13 +126,13 @@ export const STC_ANSWER_DIRECTIVES: boolean = STC_ANSWER_DIRECTIVES_DEFAULT;
 
 export const PRESENT_PROMPT_VERSIONS = {
   /** 2026-12-15: 1.3.0（出力に rationales＝3 案の「なぜこのデザインか」）。0.66.0: 1.2.0（<client_request>。自由設計が無い run の文は 1.1.0 と同じ） */
-  brief: 'PRM-PRES-BRF-001@1.3.0',
+  brief: 'PRM-PRES-BRF-001@1.4.0',
   check: 'PRM-PRES-CHK-001@1.0.0',
   /** 0.66.0: 1.8.0（<client_request>・<client_images>。自由設計が無い run の文は 1.7.0 と同じ）。1208: STC_ANSWER_DIRECTIVES が true なら 1.7.0（回答の指示の節）。false なら U4 の 1.6.0（3 案の配色と Mood の行）。それも false なら 1.5.0 の文に戻る */
   stitch: STC_ANSWER_DIRECTIVES_DEFAULT ? 'PRM-PRES-STC-001@1.8.0' : STC_VARIANT_PALETTES_DEFAULT ? 'PRM-PRES-STC-001@1.6.0' : 'PRM-PRES-STC-001@1.5.0',
   art: 'PRM-PRES-ART-001@1.3.0',
   /** 0.63.0 新設の brief（リニューアルは brief の版のまま） */
-  briefNew: 'PRM-PRES-BRF-NEW-001@1.2.0',
+  briefNew: 'PRM-PRES-BRF-NEW-001@1.3.0',
 } as const;
 
 /** 入力の文字の上限（§5 の最悪値の計算と同じ数。ここを超える入力は送らない） */
@@ -281,7 +283,7 @@ export const BRIEF_SYSTEM = [
   '- imagery: photo / illustration / minimal ／ density: rich / glance ／ device: mobile / pc / both',
   '- sections: 作り直すページのセクション構成（上から順に 3〜10 件・各 20 字以内）',
   '- directions: 3 案それぞれのニュアンス（ちょうど 3 件・各 100 字以内）。3 案の役割は決まっています: 案1 = 今の見た目を残して整える／案2 = 色と雰囲気を残して構成を変える／案3 = 色も構成も大胆に変える。各案はその役割の中で、goal と impressions に合わせた一言にする（役割と矛盾することを書かない）',
-  '- rationales: 3 案それぞれ「なぜこのデザインにしたか」（ちょうど 3 件・順に案1・案2・案3・各 140 字以内・です/ます調）。お客様に AI デザイナーとして説明する一言です。色・書体・配置（余白や写真の置き方）の意図を、回答の印象・goal・audience と <client_request>（あれば）に結び付けて書く（例: 「藍色と生成りを基調にした落ち着いた配色で、老舗らしい信頼感を伝えます」）。directions と同じ役割の中で書き、回答と入力に無い事実（実績・数字・受賞）は書かない',
+  '- rationales: 3 案それぞれ「なぜこのデザインにしたか」（ちょうど 3 件・順に案1・案2・案3・各 200〜280 字・3〜5 文・です/ます調）。お客様に AI デザイナーとして説明する文です。構成（見せる順番）・配色・文字（書体と大きさ）・写真の使い方・予約や問い合わせへの導線のうち 3 つ以上について、なぜそうしたかの意図を、回答の印象・goal・audience と <client_request>（あれば）に結び付けて書く（例: 「藍色と生成りを基調にした落ち着いた配色で、老舗らしい信頼感を伝えます。」のような文を重ねる）。directions と同じ役割の中で書き、回答と入力に無い事実（実績・数字・受賞）は書かない',
 ].join('\n');
 
 // ---- 0.63.0 新設の brief（PRM-PRES-BRF-NEW-001。<new_site> と <answers> から。参考サイトの文字は入らない） ----
@@ -313,7 +315,7 @@ export const BRIEF_SYSTEM_NEW = [
   '- imagery: photo / illustration / minimal ／ density: rich / glance ／ device: mobile / pc / both',
   '- sections: 新しいページのセクション構成（サイトの種類の定番。上から順に 3〜10 件・各 20 字以内）',
   '- directions: 3 案のニュアンス（ちょうど 3 件・各 100 字以内）。役割は決まっています: 案1 = 参考サイトの雰囲気に寄せる（複製にしない）／案2 = サイトの種類の王道の構成／案3 = 与えたい印象を大胆に。役割と矛盾することを書かない',
-  '- rationales: 3 案それぞれ「なぜこのデザインにしたか」（ちょうど 3 件・順に案1・案2・案3・各 140 字以内・です/ます調）。お客様に AI デザイナーとして説明する一言です。色・書体・配置（余白や写真の置き方）の意図を、回答の印象・goal・audience と <client_request>（あれば）に結び付けて書く（例: 「藍色と生成りを基調にした落ち着いた配色で、老舗らしい信頼感を伝えます」）。directions と同じ役割の中で書き、回答と入力に無い事実（実績・数字・受賞）は書かない',
+  '- rationales: 3 案それぞれ「なぜこのデザインにしたか」（ちょうど 3 件・順に案1・案2・案3・各 200〜280 字・3〜5 文・です/ます調）。お客様に AI デザイナーとして説明する文です。構成（見せる順番）・配色・文字（書体と大きさ）・写真の使い方・予約や問い合わせへの導線のうち 3 つ以上について、なぜそうしたかの意図を、回答の印象・goal・audience と <client_request>（あれば）に結び付けて書く（例: 「藍色と生成りを基調にした落ち着いた配色で、老舗らしい信頼感を伝えます。」のような文を重ねる）。directions と同じ役割の中で書き、回答と入力に無い事実（実績・数字・受賞）は書かない',
 ].join('\n');
 
 /** 新設の <new_site> の JSON（種類の文言と追加情報。info は保存時に redact 済み・ここでも cleanText を通す。outlineJsonChars 以下） */

@@ -91,8 +91,8 @@ test('PDF: rationales があれば各案の説明の 2 段目に「なぜこの�
   ]);
   const old = buildPdfInput(runOf({ directions: DIRS }), [V(0)], {}, after);
   assert.equal(old.variants[0].description, DIRS[0], '前の run は directions だけ（今までと同じ）');
-  // 割り付け: 最大の長さ（説明 160 字 + 理由 160 字）でも After の最低の高さを残して全文が入る（両方の向き）
-  const long = `${'あ'.repeat(160)}\n${RATIONALE_TITLE}：${'い'.repeat(160)}`;
+  // 割り付け: 最大の長さ（説明 160 字 + 理由 320 字）でも After の最低の高さを残して全文が入る（両方の向き）
+  const long = `${'あ'.repeat(160)}\n${RATIONALE_TITLE}：${'い'.repeat(320)}`;
   for (const device of ['mobile', 'desktop']) {
     const b = presentPdfDescBlock(long, presentPdfLayout(device), (s, fontMm) => [...s].length * fontMm);
     assert.ok(b, device);

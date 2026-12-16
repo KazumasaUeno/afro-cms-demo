@@ -57,7 +57,7 @@ const TABLES = (kind, index = 1) => ({
 test('1208: フラグは既定 true・版は 1.7.0・BRF/ART/CHK は変えない', () => {
   assert.equal(STC_ANSWER_DIRECTIVES, true);
   assert.equal(PRESENT_PROMPT_VERSIONS.stitch, 'PRM-PRES-STC-001@1.8.0');
-  assert.equal(PRESENT_PROMPT_VERSIONS.brief, 'PRM-PRES-BRF-001@1.3.0');
+  assert.equal(PRESENT_PROMPT_VERSIONS.brief, 'PRM-PRES-BRF-001@1.4.0');
   assert.equal(PRESENT_PROMPT_VERSIONS.art, 'PRM-PRES-ART-001@1.3.0');
   assert.equal(PRESENT_PROMPT_VERSIONS.check, 'PRM-PRES-CHK-001@1.0.0');
 });
