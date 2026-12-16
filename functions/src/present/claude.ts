@@ -143,6 +143,13 @@ const choiceOf = (answers: PresentAnswers, qid: string): string | undefined => a
  * brief の検査 + ルール層。回答で決まるもの（色の方針・画像・文字量・画面・印象）は回答で上書きする（LLM に決めさせない。ai-engineer §1）。
  * 色は回答の自由記述の #RRGGBB を優先。Claude の値は形が正しく方針が change のときだけ使う
  */
+/** 0.68.1 レビュー Minor1: 上限で切れた理由文は最後の「。」まで戻す（文の途中で終わらせない。「。」が無ければそのまま） */
+export function cutAtSentence(s: string): string {
+  if (s.length < PRESENT_RATIONALE_MAX_CHARS) return s;
+  const end = s.lastIndexOf('。');
+  return end > 0 ? s.slice(0, end + 1) : s;
+}
+
 export function validateBrief(raw: unknown, answers: PresentAnswers, kind: 'renewal' | 'new' = 'renewal'): PresentBrief | null {
   const keys = ['summary', 'goal', 'audience', 'mustKeep', 'impressions', 'colorPolicy', 'brandColor', 'imagery', 'density', 'device', 'sections', 'directions'];
   // 2026-12-15: rationales は BRF-001@1.3.0 から（Schema では必須。無い出力も受け付け、そのときは brief に付けない＝画面は directions で代用）
@@ -161,7 +168,7 @@ export function validateBrief(raw: unknown, answers: PresentAnswers, kind: 'rene
   if (!summary || !goal || sections.length < 3 || directions.length !== 3) return null;
   // 理由は「無くても案は作れる」補足なので、形や件数が崩れていたら brief を失敗にせず付けないだけ（run を落とさない。画面は吹き出しを出さない）
   // 生の件数が 3 のときだけ使う（4 件以上で空が混じると案と理由がずれるため。CR m3）
-  const rationales = isStrArr(r.rationales) && r.rationales.length === 3 ? cleanList(r.rationales, 3, PRESENT_RATIONALE_MAX_CHARS) : [];
+  const rationales = isStrArr(r.rationales) && r.rationales.length === 3 ? cleanList(r.rationales, 3, PRESENT_RATIONALE_MAX_CHARS).map(cutAtSentence) : [];
 
   const colorAns = choiceOf(answers, 'd2-color');
   const colorPolicy = colorAns === 'keep' || colorAns === 'change' ? colorAns : r.colorPolicy;

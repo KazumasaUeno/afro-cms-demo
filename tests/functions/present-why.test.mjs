@@ -106,3 +106,14 @@ test('mock: 見本の brief に 3 案の理由（各 ≤320 字）', async () =>
   assert.equal(b.rationales.length, 3);
   for (const t of b.rationales) assert.ok(t.length > 0 && t.length <= 320, t);
 });
+
+test('0.68.1: over-long rationale is cut back to the last 。 (never mid-sentence); short or no-。 text unchanged', () => {
+  const { cutAtSentence } = req(join(libDir, 'present/claude.js'));
+  const max = 320;
+  const long = ('配色は落ち着いた青です。'.repeat(40)).slice(0, max);
+  const cut = cutAtSentence(long);
+  assert.ok(cut.endsWith('。') && cut.length <= max && cut.length > max - 15);
+  assert.equal(cutAtSentence('短い文です。途中'), '短い文です。途中');
+  const noStop = 'あ'.repeat(max);
+  assert.equal(cutAtSentence(noStop), noStop);
+});

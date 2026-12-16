@@ -23,3 +23,4 @@
 - 実ブラウザ（Safari 含む）での写真の縮小・PDF の向き混在、本物の Stitch のスマホ版の出来は未確認
 
 - [ ] ライブ提案 0.68.0 レビュー残り（12-15）: 削除中の行の「開く」を止める（LiveSteps.tsx:81）・「もっと見る」の失敗表示（LivePresentPage.tsx:261）・startAfter を (createdAt, id) に
+- [ ] ライブ提案 0.68.1 レビュー残り（12-16）: ポップアップが止められて今のタブで開くときに toast で知らせる（PortalApprovalsPage.tsx:48 に合わせる）
