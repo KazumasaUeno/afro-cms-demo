@@ -2,7 +2,7 @@
 // 試作: お客様の入力 → (1) Gemini 画像モデルでデザインカンプ → (2) Gemini Hydrogen で HTML 化 → 写真の切り出し → 比較ページ。
 // 使い方は README.md。本番の functions / DB / 設定には触れない。
 import { readFile, writeFile, mkdir, copyFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,10 +20,16 @@ const NO_FACT = args['no-fact'] === 'true';
 const FIX = args.fix === 'true';
 const SLIDE = args.slide === 'true';
 const DESIGN_FROM = args['design-from']; // 例: prodrun-C → out/prodrun-C-{n}/design-{n}.jpg を使い、画像の段を省く
+// --prompt-file-dir: 本番のビルダーで書いた指示文（prod-prompts.mjs の出力: prompt-image-{n}.txt・prompt-html-{n}.txt・slots.json・version.txt）をそのまま使う（2026-12-17 I2H-2.1.0 回帰）
+const PROMPT_DIR = args['prompt-file-dir'] ? path.resolve(args['prompt-file-dir']) : null;
 const { REGEN_PROMPT } = P0;
-const VARIANTS = PROD ? PP.VARIANTS : P0.VARIANTS;
-const PROMPT_VERSION = PROD ? `${PP.PROMPT_VERSION}${NO_FACT ? ' no-fact' : ''}${FIX ? ' fix' : ''}${SLIDE ? ' slide' : ''}` : P0.PROMPT_VERSION;
-const { buildImagePrompt, buildHtmlPrompt } = PROD ? PP.makeBuilders({ noFact: NO_FACT, fix: FIX, slide: SLIDE }) : P0;
+const VARIANTS = PROD || PROMPT_DIR ? PP.VARIANTS : P0.VARIANTS;
+const PROMPT_VERSION = PROMPT_DIR
+  ? `${readFileSync(path.join(PROMPT_DIR, 'version.txt'), 'utf8').trim()} (prod builder)`
+  : PROD ? `${PP.PROMPT_VERSION}${NO_FACT ? ' no-fact' : ''}${FIX ? ' fix' : ''}${SLIDE ? ' slide' : ''}` : P0.PROMPT_VERSION;
+const fromDir = (kind) => (_input, v) => readFileSync(path.join(PROMPT_DIR, `prompt-${kind}-${v.no}.txt`), 'utf8');
+const { buildImagePrompt, buildHtmlPrompt } = PROMPT_DIR ? { buildImagePrompt: fromDir('image'), buildHtmlPrompt: fromDir('html') } : PROD ? PP.makeBuilders({ noFact: NO_FACT, fix: FIX, slide: SLIDE }) : P0;
+const SLOTS = PROMPT_DIR ? JSON.parse(readFileSync(path.join(PROMPT_DIR, 'slots.json'), 'utf8')) : null; // 試作の photos の順 → data-i2h-photo の slot（s1〜）
 const INPUT = path.resolve(args.input ?? path.join(HERE, 'sample', 'input.json'));
 const IMAGE_MODEL = args['image-model'] ?? 'gemini-3-pro-image';
 const HTML_MODEL = args['html-model'] ?? 'gemini-4-hydrogen';
@@ -53,7 +59,7 @@ function loadSharp() {
 async function main() {
   const input = JSON.parse(await readFile(INPUT, 'utf8'));
   const inputDir = path.dirname(INPUT);
-  const photos = (input.photos ?? []).map((p) => ({ ...p, abs: path.resolve(inputDir, p.file) }));
+  const photos = (input.photos ?? []).map((p, i) => ({ ...p, ...(SLOTS ? { slot: SLOTS[i] } : {}), abs: path.resolve(inputDir, p.file) }));
   for (const p of photos) if (!existsSync(p.abs)) throw new Error(`写真が見つかりません: ${p.file}`);
   await mkdir(OUT, { recursive: true });
   const photoFiles = [];
@@ -131,7 +137,7 @@ async function runVariant(v, { input, photos, photoFiles, photoInline, book, sha
     if (!page) throw new Error(`HTML が取れなかった（finish=${r.finish}）`);
 
     // ---- 3. 写真: お客様の写真の数・AI の写真の切り出し ----
-    if (PROD) page = page.replace(/<img\b([^>]*?)\bdata-i2h-photo\s*=\s*["']([^"']+)["']([^>]*)>/gi, (m, pre, slot, post) => { const i = photos.findIndex((p) => String(p.slot) === slot); return i < 0 ? m : `<img${pre.replace(/\ssrc\s*=\s*(?:"[^"]*"|'[^']*')/gi, '')}src="${photoFiles[i]}" data-i2h-photo="${slot}"${post.replace(/\ssrc\s*=\s*(?:"[^"]*"|'[^']*')/gi, '')}>`; });
+    if (PROD || PROMPT_DIR) page = page.replace(/<img\b([^>]*?)\bdata-i2h-photo\s*=\s*["']([^"']+)["']([^>]*)>/gi, (m, pre, slot, post) => { const i = photos.findIndex((p) => String(p.slot) === slot); return i < 0 ? m : `<img${pre.replace(/\ssrc\s*=\s*(?:"[^"]*"|'[^']*')/gi, '')}src="${photoFiles[i]}" data-i2h-photo="${slot}"${post.replace(/\ssrc\s*=\s*(?:"[^"]*"|'[^']*')/gi, '')}>`; });
     r.clientPhotosUsed = photoFiles.filter((f) => page.includes(f)).length;
     const tR = Date.now();
     page = await applyCrops(page, v, r, designBuf, sharp, book);

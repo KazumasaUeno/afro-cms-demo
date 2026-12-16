@@ -5,7 +5,7 @@ import path from 'node:path';
 
 export const GEMINI_HOST = 'https://generativelanguage.googleapis.com/v1beta/models/';
 export const JPY_PER_USD = 160;
-export const CAP_JPY = 1800; // ユーザー承認 2026-12-16 ¥1,000 → 12-17 ¥1,200（新設 B2・B3）→ ¥1,400（本番 run 再現）→ ¥1,800（直した指示文 C）: 試作中の API 費用の上限
+export const CAP_JPY = 2000; // ユーザー承認 2026-12-16 ¥1,000 → 12-17 ¥1,200（新設 B2・B3）→ ¥1,400（本番 run 再現）→ ¥1,800（直した指示文 C）→ 12-17 ¥2,000（I2H-2.1.0 回帰 アイグラン）: 試作中の API 費用の上限
 
 // 単価（USD / 100 万トークン）。画像モデルは保守的（高め）に置く。[UNKNOWN] 公式表の値の食い違いあり → 実費は Google Cloud の請求で確認
 export const RATES = {
