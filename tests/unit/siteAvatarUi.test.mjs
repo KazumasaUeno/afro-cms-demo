@@ -238,6 +238,6 @@ test('CR M-1: 枠の key はアバター（A→B）・HTML の中身で変わる
   assert.notEqual(a, avatarFrameKey('AAAAAAAAAA', '案1', 'pc', '<p>y</p>'));
   assert.notEqual(a, avatarFrameKey('AAAAAAAAAA', '案1', 'mobile', html));
   const src = read('src/features/present/live/LiveSteps.tsx');
-  assert.match(src, /const frameKey = useMemo\(\(\) => \(view \? avatarFrameKey\(agentId, title, device, view\.html\) : undefined\), \[agentId, title, device, view\?\.html\]\);/);
+  assert.match(src, /const frameKey = useMemo\(\(\) => \(html \? avatarFrameKey\(agentId, title, device, html\) : undefined\), \[agentId, title, device, html\]\);/);
   assert.match(src, /key=\{frameKey\}/);
 });

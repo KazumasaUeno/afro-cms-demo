@@ -18,6 +18,7 @@ import { FreeDesignPanel, type FreeDesignState } from './FreeDesignPanel';
 import { afterPhotosOf } from './freeDesignModel';
 import { FullView } from './FullView';
 import { LiveFrame } from './LiveFrame';
+import { useShotAvatarHtml } from './shotAvatarDoc';
 import type { PresentRunView } from './presentPort';
 import {
   LIVE_TEXT, NEW_SITE_ERROR_TEXT, avatarFrameKey, cleanDirections, improvementPoints, improvementTitle, RUN_STATE_LABEL, START_KIND_TEXT, checkMemoOf, checkNewSiteForm, customHexOf, cycleIndex, designPreviewOf, emptyNewSiteForm, infoExcerpt, liveErrorMessage, choiceLabels,
@@ -582,10 +583,13 @@ function AfterDesign({ v, shot, title, view, device, agentId }: {
   agentId?: string | null;
 }) {
   // 描画のたびに数 MB の html を走査しない（CR r2 Minor）。hooks は条件分岐より前
-  const frameKey = useMemo(() => (view ? avatarFrameKey(agentId, title, device, view.html) : undefined), [agentId, title, device, view?.html]);
-  if (view) {
+  // 0.68.2: HTML の After が無く（Gemini 案など）スクリーンショット表示のときも、アバターがあれば画像を包んだ HTML を枠へ渡す
+  const shotHtml = useShotAvatarHtml(shot, !!agentId && !view, title);
+  const html = view?.html ?? shotHtml;
+  const frameKey = useMemo(() => (html ? avatarFrameKey(agentId, title, device, html) : undefined), [agentId, title, device, html]);
+  if (html) {
     return (
-      <LiveFrame kind="after" html={view.html} title={`${title}（${AFTER_TEXT.site}）`} fixedWidth={device === 'mobile' ? AFTER_MOBILE_WIDTH : undefined} agentId={agentId} key={frameKey} />
+      <LiveFrame kind="after" html={html} title={`${title}（${AFTER_TEXT.site}）`} fixedWidth={device === 'mobile' ? AFTER_MOBILE_WIDTH : undefined} agentId={agentId} key={frameKey} />
     );
   }
   return <ShotView v={v} shot={shot} title={title} maxWidth={device === 'mobile' ? AFTER_MOBILE_WIDTH : undefined} />;
