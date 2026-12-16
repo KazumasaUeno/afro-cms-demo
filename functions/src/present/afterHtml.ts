@@ -16,6 +16,8 @@ import {
   PRESENT_AFTER_CSP,
   PRESENT_AFTER_LIMITS,
   PRESENT_AFTER_PLACEHOLDER_SRC,
+  PRESENT_I2H_ATTRS,
+  presentPhotoId,
   PRESENT_SIZE_LIMITS,
   isPresentAfterDataUrl,
   type PresentMotionLevel,
@@ -431,6 +433,8 @@ const isBgStyle = (s: string) => /url\(/i.test(s) && /background/i.test(s);
 
 export interface AfterSlots {
   logo: number;
+  /** 0.69.0 image2html: サーバーが切り出して埋めた AI の写真（data-i2h-crop）の数。使ったときだけ入る */
+  crop?: number;
   photo: number;
   illustration: number;
   placeholder: number;
@@ -456,7 +460,7 @@ function photoPicker(images: readonly PresentBeforeImage[], mascotPlaced = false
     : images.find((i) => usable.has(i.id) && i.role === 'illustration');
   const uses = new Map<number, number>();
   let illusDone = false;
-  return (): { id: number; fit: 'cover' | 'contain'; kind: 'photo' | 'illustration' } | null => {
+  const next = (): { id: number; fit: 'cover' | 'contain'; kind: 'photo' | 'illustration' } | null => {
     const fresh = photos.find((p) => !uses.has(p.id));
     if (fresh) {
       uses.set(fresh.id, 1);
@@ -471,6 +475,8 @@ function photoPicker(images: readonly PresentBeforeImage[], mascotPlaced = false
     uses.set(again.id, (uses.get(again.id) ?? 0) + 1);
     return { id: again.id, fit: 'cover', kind: 'photo' };
   };
+  // 0.69.0: data-i2h-photo で明示された写真（お客様の写真）を使った印（まだ 1 回も使っていなければ「新しい 1 枚」を消費しない）
+  return Object.assign(next, { claim: (id: number) => uses.set(id, (uses.get(id) ?? 0) + 1) });
 }
 
 const setAttr = (attrs: Attr[], name: string, value: string | null) => {
@@ -604,6 +610,33 @@ export async function buildAfterHtml(
         styleAttr.value = style;
       }
       if (name === 'img') {
+        // 0.69.0 image2html: ① サーバーが埋めた AI の写真（印 data-i2h-crop ＋ 有効な data:image）は src をそのまま残す（枠にしない・alt も残す）。印だけ・無効な src は印を消して枠へ
+        const cropAttr = attrs.find((a) => a.name === PRESENT_I2H_ATTRS.crop);
+        const srcA = attrs.find((a) => a.name === 'src');
+        attrs = dropAttr(attrs, PRESENT_I2H_ATTRS.crop);
+        if (cropAttr && srcA && isPresentAfterDataUrl(srcA.value)) {
+          setAttr(attrs, PRESENT_I2H_ATTRS.crop, '1');
+          slots.crop = (slots.crop ?? 0) + 1;
+          return rebuildTag(name, attrs, selfClose);
+        }
+        // ② HTML を書く AI の data-i2h-photo="slot"（お客様の写真）は、その slot の画像（ID 9000+slot）の枠にする。目録に無い slot は普通の枠（次の写真）へ
+        const phA = attrs.find((a) => a.name === PRESENT_I2H_ATTRS.photo);
+        attrs = dropAttr(attrs, PRESENT_I2H_ATTRS.photo);
+        const own = phA && /^[0-9]$/.test(phA.value ?? '') ? images.find((i) => i.id === presentPhotoId(Number(phA.value)) && usable.has(i.id)) : undefined;
+        if (own) {
+          attrs = dropAttr(attrs, 'src');
+          attrs.push({ name: 'src', value: PRESENT_AFTER_PLACEHOLDER_SRC });
+          setAttr(attrs, 'alt', '');
+          setAttr(attrs, PRESENT_AFTER_ATTRS.pimg, String(own.id));
+          nextPhoto.claim(own.id);
+          const st = attrs.find((a) => a.name === 'style');
+          const fit = own.role === 'logo' ? 'contain' : 'cover';
+          if (own.role === 'logo') setAttr(attrs, 'style', `${st?.value ? `${st.value};` : ''}object-fit:contain`);
+          else setAttr(attrs, 'style', `${st?.value ? `${st.value};` : ''}object-fit:${fit}`);
+          if (own.role === 'logo') slots.logo++;
+          else slots.photo++;
+          return rebuildTag(name, attrs, selfClose);
+        }
         const alt = attrs.find((a) => a.name === 'alt')?.value ?? attrs.find((a) => a.name === 'data-alt')?.value ?? '';
         const here = inHeader(offset);
         const logoAlt = LOGO_RE.test(alt);

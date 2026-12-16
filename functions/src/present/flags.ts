@@ -34,15 +34,16 @@ export function parsePresentMode(raw: unknown): PresentMode {
 }
 
 /**
- * デザイン生成の出口（0.67.0）。stitch（既定）| gemini。未設定・空・知らない値は stitch（fail-safe: 今までと同じ出口）。
+ * デザイン生成の出口（0.67.0）。stitch（既定）| gemini | image2html（0.69.0: 画像 AI でデザイン画像 → Hydrogen で HTML）。未設定・空・知らない値は stitch（fail-safe: 今までと同じ出口）。
  * 戻すとき: functions/.env.<projectId> を PRESENT_DESIGN_PROVIDER=stitch にして functions を再 deploy
  */
-export type PresentDesignProvider = 'stitch' | 'gemini';
+export type PresentDesignProvider = 'stitch' | 'gemini' | 'image2html';
 export const PRESENT_DESIGN_PROVIDER_PARAM = 'PRESENT_DESIGN_PROVIDER';
 const providerParam = defineString(PRESENT_DESIGN_PROVIDER_PARAM, { default: 'stitch' });
 
 export function parsePresentDesignProvider(raw: unknown): PresentDesignProvider {
-  return typeof raw === 'string' && raw.trim().toLowerCase() === 'gemini' ? 'gemini' : 'stitch';
+  const v = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  return v === 'gemini' || v === 'image2html' ? v : 'stitch';
 }
 
 /** 実行時の出口（関数の中でだけ呼ぶ） */
@@ -88,12 +89,12 @@ export function readPresentConfig(): PresentConfig {
 }
 
 /**
- * worker に結ぶ Secret の名前（読み込み時の env から。on だけ ANTHROPIC・STITCH。GEMINI_API_KEY は PRESENT_DESIGN_PROVIDER=gemini のときだけ足す
+ * worker に結ぶ Secret の名前（読み込み時の env から。on だけ ANTHROPIC・STITCH。GEMINI_API_KEY は PRESENT_DESIGN_PROVIDER=gemini | image2html のときだけ足す
  * ＝stitch へ戻したとき Gemini の鍵は要らない・関門（deploy-firebase.mjs）も同じ条件で版を確かめる。mock / off / 未設定は結ばない）
  */
 export function presentWorkerSecretNames(env: NodeJS.ProcessEnv): string[] {
   if (parsePresentMode(env[PRESENT_MODE_PARAM]) !== 'on') return [];
   const names = ['ANTHROPIC_API_KEY', 'STITCH_API_KEY'];
-  if (parsePresentDesignProvider(env[PRESENT_DESIGN_PROVIDER_PARAM]) === 'gemini') names.push('GEMINI_API_KEY');
+  if (parsePresentDesignProvider(env[PRESENT_DESIGN_PROVIDER_PARAM]) !== 'stitch') names.push('GEMINI_API_KEY');
   return names;
 }

@@ -167,6 +167,20 @@ export interface StitchInput {
   deviceType?: 'MOBILE' | 'DESKTOP';
   /** 0.66.0: 自由設計（自由記述は <client_request>・写真は種類と使い方だけ <client_images>）。無い・null＝STC-001@1.7.0 と同じ文 */
   client?: PresentClientRequest | null;
+  /**
+   * 0.69.0: お客様の写真の画像そのもの（setPresentPhoto で presentParts/photo-{slot} に保存したもの。slot 順・最大 5 枚）。
+   * 外部へ送るのは出口が image2html のときだけ（task.ts が StitchGenerator.sendsPhotoImages を見て読む。法務 AI-SCOPE: present-image2html）。Before の画像は含めない
+   */
+  photoImages?: PresentPhotoImage[];
+}
+
+/** お客様の写真 1 枚（画像は検査済みの WebP。slot は presentPhotoImages / data-pimg の 9000+slot と同じ番号） */
+export interface PresentPhotoImage {
+  slot: number;
+  kind: 'photo' | 'logo';
+  usage: string;
+  mime: 'image/webp';
+  bytes: Uint8Array;
 }
 
 export interface StitchScreen {
@@ -192,6 +206,8 @@ export interface StitchGenerator {
   generate(input: StitchInput, hooks: { reserveUnit: (call: number) => Promise<ReserveResult> }): Promise<StitchResult>;
   /** 1 回の Stitch 呼び出しの最悪値（円。params PRESENT_STITCH_JPY_PER_SCREEN から） */
   worstJpyPerCall(): number;
+  /** 0.69.0: true の出口だけ、task.ts がお客様の写真の画像（photoImages）を読んで渡す（image2html）。無い・false の出口には画像を渡さない */
+  readonly sendsPhotoImages?: boolean;
 }
 
 // ---------------------------------------------------------------------------

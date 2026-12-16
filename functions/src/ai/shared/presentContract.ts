@@ -699,6 +699,13 @@ export interface PresentBeforeImage {
 /** After の HTML に使う属性名（完全一致でだけ扱う。サーバーは付ける前に、元からある同名の属性を全部消す） */
 export const PRESENT_AFTER_ATTRS = { pid: 'data-pid', pimg: 'data-pimg', pbg: 'data-pbg' } as const;
 
+/**
+ * 0.69.0 image2html（デザイン画像 → HTML）の印。
+ * - crop: サーバーがデザイン画像から切り出した AI の写真を `<img data-i2h-crop src="data:image/webp;…">` で埋め込む印（afterHtml.ts はこの印と有効な data:image の src があるときだけ src を残す＝枠にしない）
+ * - photo: HTML を書く AI が「お客様の写真 N（N = slot）」を指す印 `<img data-i2h-photo="N">`（afterHtml.ts が data-pimg（= 9000 + N）に直す。画像そのものは画面が差し替える）
+ */
+export const PRESENT_I2H_ATTRS = { crop: 'data-i2h-crop', photo: 'data-i2h-photo' } as const;
+
 /** 画像の枠の仮の src（画面が Before の data URL に置き換える。置き換えられない枠はこのまま＝何も出ない） */
 export const PRESENT_AFTER_PLACEHOLDER_SRC = 'data:,';
 

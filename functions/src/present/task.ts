@@ -12,6 +12,8 @@ import type { DocumentReference, Firestore, Timestamp, Transaction } from 'fireb
 import { errorCodeOf, type AiLogger } from '../ai/log';
 import {
   PRESENT_ART_LIMITS,
+  PRESENT_COLLECTIONS,
+  PRESENT_FREE_DESIGN_LIMITS,
   PRESENT_LEASE_MS,
   PRESENT_SIZE_LIMITS,
   PRESENT_TEXT_LIMITS,
@@ -22,6 +24,7 @@ import {
   isPresentErrorCode,
   isPresentPhotoMetas,
   presentDesignImages,
+  presentPhotoPartId,
   presentFreeDesignOf,
   isPresentSiteStyle,
   isPresentSiteType,
@@ -64,7 +67,7 @@ import {
 } from '../ai/shared/presentContract';
 import { claudeWorstJpy, closeClaudeReservation, microUsdToJpy, stitchWorstJpyPerCall, type PresentCostParams, type PresentLedger } from './cost';
 import { buildAfterHtml, type AfterBuildOptions, type CompileCss, type TailwindConfigData } from './afterHtml';
-import type { AiUsage, ClaudeAdapter, ClaudeResult, PresentArtSite, PresentClientRequest, PresentTaskQueue, StitchGenerator, StitchResult } from './ports';
+import type { AiUsage, ClaudeAdapter, ClaudeResult, PresentArtSite, PresentClientRequest, PresentPhotoImage, PresentTaskQueue, StitchGenerator, StitchResult } from './ports';
 import { selectDesignKnowledge, type KnowledgeBriefInput, type KnowledgeSelection } from './designKnowledge';
 import { PRESENT_PROMPT_VERSIONS, STC_ANSWER_DIRECTIVES } from './prompts';
 
@@ -78,7 +81,7 @@ export interface PresentPricing {
   /** Claude の実費（マイクロドル → 円） */
   claudeActualJpy(costMicroUsd: number): number;
   /** Stitch 1 回の呼び出しの予約額（円。実費が分からないので精算も同じ額） */
-  stitchJpyPerCall(): number;
+  stitchJpyPerCall(call?: number): number;
   /** Stitch 1 回の呼び出しの単位（月の Stitch 上限に数える数。本物 1・mock 0） */
   stitchUnitsPerCall(): number;
 }
@@ -114,6 +117,8 @@ export interface PresentRuntime {
   pricing: PresentPricing;
   /** 0.58.0: After の静的 CSS（既定は afterHtml.ts の compileTailwindCss。テストで投げる・遅い実装に差し替える） */
   compileAfterCss?: CompileCss;
+  /** 0.69.0: 出口（image2html）が動き・飾りまで作る＝After に演出パック・動きの層を足さない */
+  ownDesign?: boolean;
 }
 
 export interface PresentTaskDeps {
@@ -697,6 +702,24 @@ export function answersForDesign(run: RunData, flag: boolean = STC_ANSWER_DIRECT
   return answersForDesignResult(run, flag).answers;
 }
 
+/** 0.69.0: お客様の写真の画像（presentParts/photo-{slot}）を読む。目録（run.photos）と形が合うものだけ・WebP だけ。読めない写真は黙って落とさず warn */
+async function loadPhotoImages(deps: PresentTaskDeps, runId: string, run: RunData): Promise<PresentPhotoImage[]> {
+  const metas = isPresentPhotoMetas(run.photos) ? [...run.photos].sort((a, b) => a.slot - b.slot) : [];
+  const out: PresentPhotoImage[] = [];
+  for (const m of metas) {
+    try {
+      const snap = await runRef(deps.db, runId).collection(PRESENT_COLLECTIONS.parts).doc(presentPhotoPartId(m.slot)).get();
+      const d = snap.data() as { data?: unknown } | undefined;
+      const bytes = d?.data instanceof Uint8Array ? new Uint8Array(d.data) : null;
+      if (bytes && bytes.length > 0 && bytes.length <= PRESENT_FREE_DESIGN_LIMITS.photoBytes && sniffImageMime(bytes) === 'image/webp') out.push({ slot: m.slot, kind: m.kind, usage: m.usage, mime: 'image/webp', bytes });
+      else deps.log.warn('present.photo.skip', { event: 'present.photo', runId, slot: m.slot, reason: 'unreadable' });
+    } catch {
+      deps.log.warn('present.photo.skip', { event: 'present.photo', runId, slot: m.slot, reason: 'read-failed' });
+    }
+  }
+  return out;
+}
+
 async function afterHtmlFor(
   deps: PresentTaskDeps, rt: PresentRuntime, runId: string, index: PresentVariantIndex, html: string | null,
   config: TailwindConfigData | null, beforeImages: PresentBeforeImage[] | null, brief: PresentBrief | null, answers: PresentAnswers | null = null, mobile: boolean = false,
@@ -705,7 +728,7 @@ async function afterHtmlFor(
   // 0.66.0: スマホ案のログには mobile: true（PC 案のログの形は変えない）
   const dev = mobile ? { mobile: true } : {};
   try {
-    const r = await buildAfterHtml(html, config, beforeImages, presentAfterBuildOptions(index, brief, AFTER_WOW_PACKS, rt.compileAfterCss, answers));
+    const r = await buildAfterHtml(html, config, beforeImages, rt.ownDesign ? { ...(rt.compileAfterCss ? { compileCss: rt.compileAfterCss } : {}) } : presentAfterBuildOptions(index, brief, AFTER_WOW_PACKS, rt.compileAfterCss, answers));
     // 中身（HTML・alt・URL・語）は出さない。件数・バイト・ms・status・パックの鍵（列挙）・マスコットの枠の数だけ
     const pack = { ...(r.pack ? { pack: r.pack.key, mascotSlots: r.pack.mascotSlots } : {}), ...dev };
     if (r.html === null) deps.log.warn('present.after', { event: 'present.after', status: r.status, runId, index, bytes: r.bytes, ms: r.ms, ...pack });
@@ -792,7 +815,7 @@ async function runVariant(p: DesignPayload, taskKey: string, rt: PresentRuntime 
   }
 
   // Stitch（呼ぶたびに先に 1 単位を予約。上限なら呼ばない）
-  const reserved: string[] = [];
+  const reserved: { callKey: string; call: number }[] = [];
   let dropped = false;
   let st: StitchResult;
   try {
@@ -814,11 +837,13 @@ async function runVariant(p: DesignPayload, taskKey: string, rt: PresentRuntime 
       ...(mobile ? { deviceType: 'MOBILE' as const } : {}),
       // 0.66.0: 自由設計（自由記述・写真の種類と使い方）があるときだけ
       ...(client ? { client } : {}),
+      // 0.69.0: お客様の写真の画像そのもの（image2html だけ。setPresentPhoto で保存した分のみ・Before の画像は含めない）
+      ...(rt.stitch.sendsPhotoImages ? { photoImages: await loadPhotoImages(deps, p.runId, claimed) } : {}),
     }, {
       reserveUnit: async (call) => {
         const r = await reserveFor(deps, p.runId, taskKey, `stitch-${call}`, rt.pricing.stitchJpyPerCall(), rt.pricing.stitchUnitsPerCall());
         if (r.ok) {
-          reserved.push(r.callKey);
+          reserved.push({ callKey: r.callKey, call });
           return { ok: true, reused: false };
         }
         if (r.drop) dropped = true;
@@ -830,9 +855,9 @@ async function runVariant(p: DesignPayload, taskKey: string, rt: PresentRuntime 
   }
   // 予約できた単位の直後には必ず tools/call が出る（stitch.ts tool()）。出口が sent を少なく報告しても、予約した単位は戻さない（過小に数えない。SEC-LOW3）
   const wentOut = st.ok || st.sent || reserved.length > 0;
-  for (const callKey of reserved) {
+  for (const { callKey, call } of reserved) {
     const key = { runId: p.runId, callKey };
-    if (st.ok) await deps.ledger.settle({ ...key, actualJpy: rt.pricing.stitchJpyPerCall() });
+    if (st.ok) await deps.ledger.settle({ ...key, actualJpy: rt.pricing.stitchJpyPerCall(call) });
     else if (wentOut) await deps.ledger.chargeWorst(key);
     else await deps.ledger.release(key);
   }

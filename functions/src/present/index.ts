@@ -19,12 +19,13 @@ import { functionsLogger, type AiLogger } from '../ai/log';
 import { sha256Hex } from '../ai/shared/answersHash';
 import { presentTaskKey, type PresentTaskPayload } from '../ai/shared/presentContract';
 import { createClaudeAdapter, type ClaudeAdapterDeps } from './claude';
-import { createFirestoreLedger, geminiWorstJpyPerCall, type PresentCostParams } from './cost';
+import { createFirestoreLedger, geminiWorstJpyPerCall, image2htmlWorstJpyPerCall, type PresentCostParams } from './cost';
 import { handleSetPresentAvatar } from './avatar';
 import { handleDeletePresentRun } from './delete';
 import { handleSetPresentPhoto } from './photo';
 import { presentWorkerSecretNames, readPresentConfig, readPresentDesignProvider, type PresentDesignProvider } from './flags';
 import { createGeminiGenerator, type GeminiGeneratorDeps } from './gemini';
+import { createImage2HtmlGenerator } from './image2html';
 import { createChromiumRenderer, type PresentRenderer } from './render';
 import { createMockClaude, createMockSiteFetcher, createMockStitch } from './mock';
 import type { ClaudeAdapter, PresentTaskQueue, StitchGenerator } from './ports';
@@ -60,10 +61,13 @@ export function resolveLiveAdapters(
 ): { claude: ClaudeAdapter; stitch: StitchGenerator; provider: PresentDesignProvider } | null {
   const provider = opts.provider ?? 'stitch';
   // 選んだ出口の鍵だけを要る（選ばなかった方の鍵が空でも動く）。どちらも空なら null → worker は段を unavailable で失敗にする（fail-closed）
-  if (!keys.anthropic || !(provider === 'gemini' ? keys.gemini : keys.stitch)) return null;
+  if (!keys.anthropic || !(provider === 'stitch' ? keys.stitch : keys.gemini)) return null;
   const claudeDeps: ClaudeAdapterDeps = { apiKey: keys.anthropic, logger: log };
   // F5: 復号後 4 MiB を超えるスクリーンショット（DESKTOP 2560px 幅）は sharp で幅 1280 の JPEG へ縮小（resize.ts）。mock は画像が小さいので使わない
   const resizeImage = createImageResizer({ logger: log });
+  if (provider === 'image2html') {
+    return { claude: createClaudeAdapter(claudeDeps), stitch: createImage2HtmlGenerator({ apiKey: keys.gemini as string, costParams, logger: log, resizeImage, renderer: opts.renderer ?? createChromiumRenderer({ logger: log }) }), provider };
+  }
   if (provider === 'gemini') {
     const geminiDeps: GeminiGeneratorDeps = { apiKey: keys.gemini as string, costParams, logger: log, resizeImage, renderer: opts.renderer ?? createChromiumRenderer({ logger: log }) };
     return { claude: createClaudeAdapter(claudeDeps), stitch: createGeminiGenerator(geminiDeps), provider };
@@ -136,6 +140,10 @@ export function makePresentFunctions(opts: { region: string; enforceAppCheck: bo
         functionsLogger.info('present.provider', { event: 'present.provider', provider: live.provider });
         const pricing = livePricing(live.claude, cfg.cost);
         // Gemini の予約額は Gemini の最悪値（円）。台帳の「Stitch 単位」は 1 のまま（上限は無制限 PRESENT_CAPS）
+        if (live.provider === 'image2html') {
+          // 0.69.0: 外部呼び出しごとに予約額が違う（0 = 画像モデル・1 = HTML 化）。動き・飾りは AI のデザインに任せる（ownDesign）
+          return { mode: 'on', claude: live.claude, stitch: live.stitch, ownDesign: true, pricing: { ...pricing, stitchJpyPerCall: (call?: number) => image2htmlWorstJpyPerCall(call ?? 0, cfg.cost) } };
+        }
         return { mode: 'on', claude: live.claude, stitch: live.stitch, pricing: live.provider === 'gemini' ? { ...pricing, stitchJpyPerCall: () => geminiWorstJpyPerCall(cfg.cost) } : pricing };
       },
     });
