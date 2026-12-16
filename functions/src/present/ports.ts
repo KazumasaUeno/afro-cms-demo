@@ -172,6 +172,21 @@ export interface StitchInput {
    * 外部へ送るのは出口が image2html のときだけ（task.ts が StitchGenerator.sendsPhotoImages を見て読む。法務 AI-SCOPE: present-image2html）。Before の画像は含めない
    */
   photoImages?: PresentPhotoImage[];
+  /**
+   * 0.70.0: 今のサイトのロゴ・主な写真の画像そのもの（リニューアルだけ。run の Before HTML の data:image から取り出した最大 7 枚）。
+   * image2html だけが読み、画像 AI・HTML AI の両方へ添付する（法務 AI-SCOPE: present-image2html。ユーザー決定 2026-12-16）。新設・他の出口には渡さない
+   */
+  siteImages?: PresentSiteImage[];
+}
+
+/** 今のサイトの画像 1 枚（id は Before の data-pid。HTML では data-i2h-photo="s{id}"） */
+export interface PresentSiteImage {
+  id: number;
+  role: 'logo' | 'photo';
+  w: number;
+  h: number;
+  mime: PresentImageMime;
+  bytes: Uint8Array;
 }
 
 /** お客様の写真 1 枚（画像は検査済みの WebP。slot は presentPhotoImages / data-pimg の 9000+slot と同じ番号） */

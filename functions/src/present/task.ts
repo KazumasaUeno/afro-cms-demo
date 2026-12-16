@@ -12,6 +12,7 @@ import type { DocumentReference, Firestore, Timestamp, Transaction } from 'fireb
 import { errorCodeOf, type AiLogger } from '../ai/log';
 import {
   PRESENT_ART_LIMITS,
+  PRESENT_BEFORE_PART_ID,
   PRESENT_COLLECTIONS,
   PRESENT_FREE_DESIGN_LIMITS,
   PRESENT_LEASE_MS,
@@ -66,8 +67,9 @@ import {
   type PresentVariantStatus,
 } from '../ai/shared/presentContract';
 import { claudeWorstJpy, closeClaudeReservation, microUsdToJpy, stitchWorstJpyPerCall, type PresentCostParams, type PresentLedger } from './cost';
+import { extractSiteImages, pickSiteImageIds } from './siteImages';
 import { buildAfterHtml, type AfterBuildOptions, type CompileCss, type TailwindConfigData } from './afterHtml';
-import type { AiUsage, ClaudeAdapter, ClaudeResult, PresentArtSite, PresentClientRequest, PresentPhotoImage, PresentTaskQueue, StitchGenerator, StitchResult } from './ports';
+import type { AiUsage, ClaudeAdapter, ClaudeResult, PresentArtSite, PresentClientRequest, PresentPhotoImage, PresentSiteImage, PresentTaskQueue, StitchGenerator, StitchResult } from './ports';
 import { selectDesignKnowledge, type KnowledgeBriefInput, type KnowledgeSelection } from './designKnowledge';
 import { PRESENT_PROMPT_VERSIONS, STC_ANSWER_DIRECTIVES } from './prompts';
 
@@ -720,6 +722,27 @@ async function loadPhotoImages(deps: PresentTaskDeps, runId: string, run: RunDat
   return out;
 }
 
+/**
+ * 0.70.0: 今のサイトのロゴ・主な写真（リニューアルだけ。presentParts の Before HTML の data:image から。siteImages.ts）。
+ * 読めない・無い・Before が無い（新設）なら空。画像の中身・URL はログに出さない（件数だけ）
+ */
+async function loadSiteImages(deps: PresentTaskDeps, runId: string, beforeImages: PresentBeforeImage[] | null): Promise<PresentSiteImage[]> {
+  if (!beforeImages || pickSiteImageIds(beforeImages).length === 0) return [];
+  try {
+    let html = '';
+    for (let n = 0; n < 16; n++) {
+      const snap = await runRef(deps.db, runId).collection(PRESENT_COLLECTIONS.parts).doc(n === 0 ? PRESENT_BEFORE_PART_ID : `${PRESENT_BEFORE_PART_ID}-${n}`).get();
+      const part = (snap.data() as { html?: unknown } | undefined)?.html;
+      if (typeof part !== 'string') break;
+      html += part;
+    }
+    return extractSiteImages(html, beforeImages);
+  } catch {
+    deps.log.warn('present.siteImages.skip', { event: 'present.siteImages', runId, reason: 'read-failed' });
+    return [];
+  }
+}
+
 async function afterHtmlFor(
   deps: PresentTaskDeps, rt: PresentRuntime, runId: string, index: PresentVariantIndex, html: string | null,
   config: TailwindConfigData | null, beforeImages: PresentBeforeImage[] | null, brief: PresentBrief | null, answers: PresentAnswers | null = null, mobile: boolean = false,
@@ -839,6 +862,8 @@ async function runVariant(p: DesignPayload, taskKey: string, rt: PresentRuntime 
       ...(client ? { client } : {}),
       // 0.69.0: お客様の写真の画像そのもの（image2html だけ。setPresentPhoto で保存した分のみ・Before の画像は含めない）
       ...(rt.stitch.sendsPhotoImages ? { photoImages: await loadPhotoImages(deps, p.runId, claimed) } : {}),
+      // 0.70.0: 今のサイトのロゴ・主な写真の画像（リニューアルだけ・image2html だけ。新設は Before が無いので空）
+      ...(rt.stitch.sendsPhotoImages && !newSite ? await loadSiteImages(deps, p.runId, beforeImages).then((siteImages) => (siteImages.length ? { siteImages } : {})) : {}),
     }, {
       reserveUnit: async (call) => {
         const r = await reserveFor(deps, p.runId, taskKey, `stitch-${call}`, rt.pricing.stitchJpyPerCall(call), rt.pricing.stitchUnitsPerCall());

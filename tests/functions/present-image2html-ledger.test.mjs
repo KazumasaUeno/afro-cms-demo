@@ -30,7 +30,7 @@ const answersFor = (device) => ({
 });
 let monthSeq = 0;
 
-async function world({ failIdx = [], device = 'pc' } = {}) {
+async function world({ failIdx = [], device = 'pc', regen = 0 } = {}) {
   const i = monthSeq++;
   // 他のテストファイルの月（2050 年〜）と重ならない年
   let clock = Date.UTC(2070 + Math.floor(i / 12), i % 12, 10, 3);
@@ -55,16 +55,16 @@ async function world({ failIdx = [], device = 'pc' } = {}) {
     generate: async (input, hooks) => {
       inputs.push(input);
       const t = Date.now();
-      for (const n of [0, 1]) {
+      for (const n of [0, 1, ...Array.from({ length: regen }, (_, k) => 2 + k)]) {
         const r = await hooks.reserveUnit(n);
-        if (!r.ok) return { ok: false, code: r.code, sent: n === 1, httpStatus: null, units: n, durationMs: Date.now() - t };
+        if (!r.ok) return { ok: false, code: r.code, sent: n >= 1, httpStatus: null, units: n, durationMs: Date.now() - t };
       }
       if (failIdx.includes(input.index)) return { ok: false, code: 'stitch-failed', sent: true, httpStatus: 500, units: 2, durationMs: 1 };
       const ok = await base.generate(input, free);
-      return ok.ok ? { ...ok, units: 2 } : ok;
+      return ok.ok ? { ...ok, units: 2 + regen } : ok;
     },
   };
-  const pricing = { ...mockPricing({ stitchUnits: 1 }), stitchJpyPerCall: (call) => (call === 1 ? 30 : 70) };
+  const pricing = { ...mockPricing({ stitchUnits: 1 }), stitchJpyPerCall: (call) => (call === 1 ? 30 : call >= 2 ? 20 : 70) };
   let seq = 0;
   const tdeps = { db, now: () => clock, newToken: () => `tok${++seq}`, ledger, tasks, log,
     runtime: async () => ({ mode: 'mock', claude: createMockClaude(o), stitch, pricing }) };
@@ -105,4 +105,20 @@ test('0.69.0 image2html の台帳: 予約は呼び出しごとの最悪額（画
   const r = await run(s.runId);
   assert.equal(r.reservedJpy, 0);
   assert.equal(r.spentJpy, 3 * 100, '3 案 × (70 + 30)');
+});
+
+test('0.70.0 image2html の台帳: 写真の作り直しは呼び出しごとに予約（番号 2〜。額は作り直しの最悪額）・成功は同額で精算・合計に入る', async () => {
+  const w = await world({ regen: 2 });
+  const s = await w.start();
+  await w.submit(s.runId);
+  await w.drain();
+  const rs = await resvOf(s.runId);
+  for (const n of [2, 3]) {
+    const c = rs.filter((r) => new RegExp(`stitch-${n}$`).test(r.id));
+    assert.equal(c.length, 3, `call ${n} は 3 案ぶん: ${rs.map((r) => r.id).join(',')}`);
+    assert.ok(c.every((r) => r.worstJpy === 20 && r.state === 'settled' && r.actualJpy === 20), `call ${n} は 20 で予約・同額で精算`);
+  }
+  const r = await run(s.runId);
+  assert.equal(r.reservedJpy, 0);
+  assert.equal(r.spentJpy, 3 * (70 + 30 + 20 + 20), '3 案 × (画像 70 + HTML 30 + 作り直し 20 × 2)');
 });

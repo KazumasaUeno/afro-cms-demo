@@ -162,7 +162,9 @@ export function geminiWorstJpyPerCall(params: PresentCostParams): number {
  */
 export const GEMINI_IMAGE_INPUT_USD_PER_MTOK = 2;
 export const GEMINI_IMAGE_OUTPUT_USD_PER_MTOK = 120;
-export const GEMINI_IMAGE_MAX_INPUT_TOKENS = 20_000;
+export const GEMINI_IMAGE_MAX_INPUT_TOKENS = 30_000;
+/** 添付画像 1 枚の入力トークン（最悪値。Gemini は 1 枚 最大 1,120）。指示文の字数に足して入力の上限と比べる（0.70.0: サイトの画像も添付するため 20,000 → 30,000） */
+export const GEMINI_IMAGE_TOKENS_EACH = 1_120;
 /** 画像（2K ≈ 1,120）＋文字・思考の余裕。呼び出しに maxOutputTokens は付けない（画像モデルが受け付けるか未確認のため。超過は実行時に警告ログ） */
 export const GEMINI_IMAGE_MAX_OUTPUT_TOKENS = 4_000;
 
@@ -177,9 +179,39 @@ export function geminiImageWorstJpyPerCall(params: PresentCostParams): number {
   return geminiImageJpy({ input: GEMINI_IMAGE_MAX_INPUT_TOKENS, output: GEMINI_IMAGE_MAX_OUTPUT_TOKENS }, params);
 }
 
-/** image2html の外部呼び出し番号（reserveUnit の引数。0 = 画像、1 = HTML 化）ごとの予約額 */
+/**
+ * 0.70.0 image2html: 写真の作り直し（gemini-3.1-flash-image。切り出した写真を参照に「文字なしの同じ写真」へ）の単価と最悪値（ユーザー指定 2026-12-16）。
+ * 最悪の前提 = 入力 2,000 トークン × 0.5 USD / 100 万 ＋ 出力 2,520 トークン（4K 相当まで見る保守値。実際の 2K は約 1,680）× 60 USD / 100 万。
+ * [UNKNOWN] 公式の単価表は資料間で食い違う → 実費は Google Cloud の請求で確認（プロトタイプ 12-16 実測は 1 枚 約 ¥8）
+ */
+export const GEMINI_FLASH_IMAGE_INPUT_USD_PER_MTOK = 0.5;
+export const GEMINI_FLASH_IMAGE_OUTPUT_USD_PER_MTOK = 60;
+export const GEMINI_FLASH_IMAGE_MAX_INPUT_TOKENS = 2_000;
+export const GEMINI_FLASH_IMAGE_MAX_OUTPUT_TOKENS = 2_520;
+
+/** 写真の作り直し 1 回の円（切り上げ） */
+export function geminiFlashImageJpy(tokens: { input: number; output: number }, params: PresentCostParams): number {
+  if (!Number.isFinite(tokens.input) || !Number.isFinite(tokens.output) || tokens.input < 0 || tokens.output < 0) throw new Error('geminiFlashImageJpy: invalid tokens');
+  return Math.ceil(((tokens.input * GEMINI_FLASH_IMAGE_INPUT_USD_PER_MTOK + tokens.output * GEMINI_FLASH_IMAGE_OUTPUT_USD_PER_MTOK) / 1_000_000) * params.jpyPerUsd);
+}
+
+/** 写真の作り直し 1 回の予約額（円） */
+export function geminiFlashImageWorstJpyPerCall(params: PresentCostParams): number {
+  return geminiFlashImageJpy({ input: GEMINI_FLASH_IMAGE_MAX_INPUT_TOKENS, output: GEMINI_FLASH_IMAGE_MAX_OUTPUT_TOKENS }, params);
+}
+
+/** 1 案あたりの写真の作り直しの上限（reserveUnit の call 番号は 2 〜 1 + この数） */
+export const IMAGE2HTML_REGEN_MAX = 6;
+
+/** image2html の外部呼び出し番号（reserveUnit の引数。0 = 画像、1 = HTML 化、2 以降 = 写真の作り直し）ごとの予約額 */
 export function image2htmlWorstJpyPerCall(call: number, params: PresentCostParams): number {
-  return call === 0 ? geminiImageWorstJpyPerCall(params) : geminiWorstJpyPerCall(params);
+  if (call === 0) return geminiImageWorstJpyPerCall(params);
+  return call === 1 ? geminiWorstJpyPerCall(params) : geminiFlashImageWorstJpyPerCall(params);
+}
+
+/** 1 案（画像 1 + HTML 1 + 作り直し 最大 6）の最悪額（円） */
+export function image2htmlWorstJpyPerVariant(params: PresentCostParams): number {
+  return image2htmlWorstJpyPerCall(0, params) + image2htmlWorstJpyPerCall(1, params) + IMAGE2HTML_REGEN_MAX * geminiFlashImageWorstJpyPerCall(params);
 }
 
 /** Stitch 1 回の呼び出しの予約額（円） */

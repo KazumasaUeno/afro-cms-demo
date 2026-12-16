@@ -15,6 +15,16 @@
 - [ ] **法務の記録に行「AI-SCOPE: present-gemini」が無い**: ユーザーの承認後に docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md へ書く。それまで provider=gemini のデプロイは関門が止める
 - [ ] Cloud Functions 第 2 世代（Linux）での Chromium の起動・日本語フォント（Noto Sans JP の Google Fonts 読み込み）・コールドスタートの実機確認
 
+## 0.70.0（image2html v0.3 の取り込み）の残り
+
+- [ ] **作り直した写真・切り出し写真の保存先**: 今は HTML（≤300 KB。CSS の余白を引いた約 220 KB）に data URL で埋め込むため、AI の写真が多いと画質の段が下がる（1280px q78 → 360px q40）。presentParts に画像として保存し ID で参照する（afterHtml の印・画面 afterSrcDoc・PDF・スタジオの読み方が変わる。frontend-engineer と一緒に）
+- [ ] **案3（リッチ）の忠実度**: thinkingLevel を medium にして画像との近さが上がるか実データで計測（IMAGE2HTML_THINKING_LEVELS）。時間（1 案 ≤150 秒の目標）も同時に見る
+- [ ] **実費の確認**: 作り直し（gemini-3.1-flash-image）の単価と 2K の出力トークン数（予約は 2,520 トークンで保守的）。台帳は予約額で精算するので実費より多く出る（3 案で最大 約 ¥940）
+- [ ] **今のサイトの画像の権利・利用許諾**（Gemini へ送る・提案に使う）: 法務確認（LEGAL REVIEW REQUIRED）
+- [ ] サイトの画像の取り出しは案ごと（Before HTML を 3 案×最大 16 塊読む）。run 単位で 1 回にまとめる（読み取り回数だけの効果）
+- [ ] サイト文章の操作ラベル除去は固定の語のリスト。取りこぼしは実データで見て足す
+- [ ] 実サイト（リッチ案）でのスマホ案（device: mobile）の見え方は未検証
+
 ## 0.69.0（image2html）の残り
 
 - [ ] **実費の確認**: 1 案の実費（画像モデル＋HTML 化）を Google Cloud の請求で確認する。プロトタイプの実測は約 ¥35/案だが公式の単価表は資料間で食い違う [UNKNOWN]（cost.ts の最悪値との差）。担当: platform-engineer

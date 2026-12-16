@@ -624,7 +624,11 @@ export async function buildAfterHtml(
         // ② HTML を書く AI の data-i2h-photo="slot"（お客様の写真）は、その slot の画像（ID 9000+slot）の枠にする。目録に無い slot は普通の枠（次の写真）へ
         const phA = opts.allowI2h ? attrs.find((a) => a.name === PRESENT_I2H_ATTRS.photo) : undefined;
         attrs = dropAttr(attrs, PRESENT_I2H_ATTRS.photo);
-        const own = phA && /^[0-9]$/.test(phA.value ?? '') ? images.find((i) => i.id === presentPhotoId(Number(phA.value)) && usable.has(i.id)) : undefined;
+        // 0.70.0: "s12" = 今のサイトの画像（Before の ID 12。お客様の写真の ID 9000+ とは重ならない）。画像 AI・HTML AI に添付した分だけが対象（目録にあり使える画像）
+        const siteM = phA ? /^s([0-9]{1,2})$/.exec(phA.value ?? '') : null;
+        const own = phA && /^[0-9]$/.test(phA.value ?? '')
+          ? images.find((i) => i.id === presentPhotoId(Number(phA.value)) && usable.has(i.id))
+          : siteM ? images.find((i) => i.id === Number(siteM[1]) && !isPresentPhotoImageId(i.id) && usable.has(i.id)) : undefined;
         if (own) {
           attrs = dropAttr(attrs, 'src');
           attrs.push({ name: 'src', value: PRESENT_AFTER_PLACEHOLDER_SRC });
