@@ -11,9 +11,12 @@
  * - JS は実行しない（動きは CSS だけ。afterHtml / render とも script を消す）。描画では animation・transition を止める（途中の透明を撮らない）
  * - 写真: お客様の写真 `<img data-i2h-photo="slot">`（afterHtml が data-pimg に直す）・AI の写真は data-i2h-crop 付きの data:image（afterHtml が src を残す）。
  *   html が htmlBudgetBytes（300 KB から afterHtml の CSS 等の余白を引いた値）に入るまで、切り出しの幅・品質を段階的に下げ、それでも入らない分は placehold.co の枠（gemini.ts と同じ）へ戻す
+ * - 0.71.0 (I2H-2.1.0・PLAN R6): 改善ポイントの印（data-hs-title / data-hs-reason）は属性なので visibleTextOf では読まれない。画面に出る文なので
+ *   image2htmlVisibleText が本文の後ろに足して Claude の事実チェックへ通す（チェックの指示文は変えない）
  */
 import type { AiLogger } from '../ai/log';
-import { PRESENT_I2H_ATTRS, PRESENT_SIZE_LIMITS, sniffImageMime, type PresentImageMime } from '../ai/shared/presentContract';
+import { decodeEntities } from '../ai/site/extract';
+import { PRESENT_I2H_ATTRS, PRESENT_SIZE_LIMITS, PRESENT_TEXT_LIMITS, sniffImageMime, type PresentImageMime } from '../ai/shared/presentContract';
 import { classTokens, compileTailwindCss, parseTailwindConfig, type CompileCss } from './afterHtml';
 import {
   GEMINI_FLASH_IMAGE_MAX_INPUT_TOKENS, GEMINI_FLASH_IMAGE_MAX_OUTPUT_TOKENS, GEMINI_IMAGE_MAX_INPUT_TOKENS, GEMINI_IMAGE_MAX_OUTPUT_TOKENS, GEMINI_IMAGE_TOKENS_EACH, GEMINI_MAX_INPUT_TOKENS,
@@ -22,6 +25,7 @@ import {
 import { GEMINI_HOST, extractHtml, injectRenderHead, inlineSlotImagesForRender } from './gemini';
 import type { ReserveResult, StitchGenerator, StitchInput, StitchResult, StitchScreen } from './ports';
 import { attachedImageCount, attachedPhotosOf, attachedSiteImagesOf, buildImage2HtmlHtmlPrompt, buildImage2HtmlImagePrompt, IMAGE2HTML_PROMPT_VERSION, IMAGE2HTML_REGEN_PROMPT, IMAGE2HTML_THINKING_LEVELS } from './image2htmlPrompts';
+import { cleanText } from './prompts';
 import { RenderError, RENDER_MAX_HEIGHT_PX, type PresentRenderer } from './render';
 import { readCapped, stitchDeviceType, STITCH_HTML_DOWNLOAD_MAX_BYTES, STITCH_RESIZE_MIN_REMAINING_MS } from './stitch';
 import { sanitizeStitchHtml, visibleTextOf } from './stitchHtml';
@@ -95,6 +99,30 @@ const attrOf = (tag: string, name: string): string | null => {
   return m ? (m[1] ?? m[2] ?? m[3] ?? '') : null;
 };
 const dropAttrs = (tag: string, ...names: string[]) => names.reduce((t, n) => t.replace(new RegExp(`\\s${n}\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s"'>]+)`, 'gi'), ''), tag);
+
+/** 改善ポイントの印の文を拾う上限（画面は 1〜4 だけ出す。モデルが多く付けても、画面に出うる文より多めに確認する） */
+const HOTSPOT_TEXT_MAX_TAGS = 8;
+const HOTSPOT_TEXT_MAX_CHARS = 1_000;
+const HS_TAG_RE = /<[a-z][a-z0-9-]*[^>]*\sdata-hs-(?:title|reason)\s*=[^>]*>/gi;
+
+/**
+ * 0.71.0（PLAN R6）: Claude の事実チェックへ渡す見える文。本文（visibleTextOf）＋ 改善ポイントの見出し・理由（data-hs-title / data-hs-reason）。
+ * 印の文は必ず入るよう、本文を先に詰めて checkVisibleChars に収める（印の文は最大 HOTSPOT_TEXT_MAX_CHARS）
+ */
+export function image2htmlVisibleText(html: string): string {
+  const parts: string[] = [];
+  for (const m of [...html.matchAll(HS_TAG_RE)].slice(0, HOTSPOT_TEXT_MAX_TAGS)) {
+    for (const name of ['data-hs-title', 'data-hs-reason']) {
+      const v = attrOf(m[0], name);
+      if (v) parts.push(decodeEntities(v));
+    }
+  }
+  const body = visibleTextOf(html);
+  const hs = cleanText(parts.join(' ').replace(/\s+/g, ' '), HOTSPOT_TEXT_MAX_CHARS);
+  if (!hs) return body;
+  const room = Math.max(0, PRESENT_TEXT_LIMITS.checkVisibleChars - hs.length - 1);
+  return cleanText(`${body.slice(0, room)} ${hs}`, PRESENT_TEXT_LIMITS.checkVisibleChars);
+}
 
 /** `data-crop="x1,y1,x2,y2"`（0〜1000）→ 画素の枠。不正なら null */
 export function cropBox(value: string, w: number, h: number): { left: number; top: number; width: number; height: number } | null {
@@ -422,7 +450,7 @@ export function createImage2HtmlGenerator(deps: Image2HtmlDeps): StitchGenerator
       }
       if (shot.bytes.length > PRESENT_SIZE_LIMITS.imageBytes) throw new Stop('stitch-failed', null, 'screenshot-oversize');
 
-      const screen: StitchScreen = { html, screenshot: shot, visibleText: visibleTextOf(html), tailwindConfig };
+      const screen: StitchScreen = { html, screenshot: shot, visibleText: image2htmlVisibleText(html), tailwindConfig };
       const durationMs = now() - started;
       deps.logger?.info('present stitch ok', {
         provider: 'image2html', promptVersion: IMAGE2HTML_PROMPT_VERSION, index: input.index, units, durationMs, htmlBytes: Buffer.byteLength(html, 'utf8'), screenshot: shot.mime,
