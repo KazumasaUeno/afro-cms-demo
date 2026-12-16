@@ -12,7 +12,7 @@
 import type { AiLogger } from '../ai/log';
 import { PRESENT_I2H_ATTRS, PRESENT_SIZE_LIMITS, sniffImageMime, type PresentImageMime } from '../ai/shared/presentContract';
 import { classTokens, compileTailwindCss, parseTailwindConfig, type CompileCss } from './afterHtml';
-import { GEMINI_IMAGE_MAX_INPUT_TOKENS, GEMINI_MAX_INPUT_TOKENS, GEMINI_MAX_OUTPUT_TOKENS, geminiImageJpy, geminiJpy, image2htmlWorstJpyPerCall, type PresentCostParams } from './cost';
+import { GEMINI_IMAGE_MAX_INPUT_TOKENS, GEMINI_IMAGE_MAX_OUTPUT_TOKENS, GEMINI_MAX_INPUT_TOKENS, GEMINI_MAX_OUTPUT_TOKENS, geminiImageJpy, geminiJpy, image2htmlWorstJpyPerCall, type PresentCostParams } from './cost';
 import { GEMINI_HOST, extractHtml, injectRenderHead, inlineSlotImagesForRender } from './gemini';
 import type { ReserveResult, StitchGenerator, StitchInput, StitchResult, StitchScreen } from './ports';
 import { buildImage2HtmlHtmlPrompt, buildImage2HtmlImagePrompt, IMAGE2HTML_PROMPT_VERSION } from './image2htmlPrompts';
@@ -28,6 +28,8 @@ export const IMAGE2HTML_REQUEST_TIMEOUT_MS = 240_000;
 export const IMAGE2HTML_BUDGET_MS = 600_000;
 export const IMAGE2HTML_RESPONSE_MAX_BYTES = 16 * 1024 * 1024;
 /** 切り出し後・afterHtml の前の html の上限（300 KB − afterHtml の Tailwind CSS・基礎 CSS の余白 80 KB） */
+/** 1 ページで切り出す写真の上限（超えた分は placehold.co の枠） */
+export const IMAGE2HTML_MAX_CROPS = 24;
 export const IMAGE2HTML_HTML_BUDGET_BYTES = PRESENT_SIZE_LIMITS.variantHtmlBytes - 80 * 1024;
 export const IMAGE2HTML_CROP_LEVELS: readonly { width: number; quality: number }[] = [{ width: 800, quality: 70 }, { width: 640, quality: 60 }, { width: 480, quality: 50 }, { width: 360, quality: 40 }];
 /** 描画（スクリーンショット）だけ動きを止める。保存する html には入れない */
@@ -66,7 +68,7 @@ class Stop {
   constructor(readonly code: FailCode, readonly httpStatus: number | null = null, readonly step = '') {}
 }
 type Part = { text?: string; thought?: boolean; inlineData?: { mimeType?: string; data?: string } };
-type GJson = { candidates?: { finishReason?: unknown; content?: { parts?: Part[] } }[]; usageMetadata?: { promptTokenCount?: unknown; candidatesTokenCount?: unknown; thoughtsTokenCount?: unknown } };
+type GJson = { candidates?: { finishReason?: unknown; content?: { parts?: Part[] } }[]; usageMetadata?: { promptTokenCount?: unknown; candidatesTokenCount?: unknown; thoughtsTokenCount?: unknown; candidatesTokensDetails?: { modality?: unknown; tokenCount?: unknown }[] } };
 
 const b64 = (b: Uint8Array) => Buffer.from(b).toString('base64');
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);
@@ -100,6 +102,16 @@ function dims(b: Uint8Array): { w: number; h: number } | null {
       i += 2 + buf.readUInt16BE(i + 2);
     }
   }
+  // WebP（RIFF....WEBP + VP8 / VP8L / VP8X）
+  if (buf.length >= 30 && buf.toString('latin1', 0, 4) === 'RIFF' && buf.toString('latin1', 8, 12) === 'WEBP') {
+    const kind = buf.toString('latin1', 12, 16);
+    if (kind === 'VP8X') return { w: 1 + buf.readUIntLE(24, 3), h: 1 + buf.readUIntLE(27, 3) };
+    if (kind === 'VP8L' && buf[20] === 0x2f) {
+      const v = buf.readUInt32LE(21);
+      return { w: (v & 0x3fff) + 1, h: ((v >>> 14) & 0x3fff) + 1 };
+    }
+    if (kind === 'VP8 ') return { w: buf.readUInt16LE(26) & 0x3fff, h: buf.readUInt16LE(28) & 0x3fff };
+  }
   return null;
 }
 
@@ -120,6 +132,8 @@ export function createImage2HtmlGenerator(deps: Image2HtmlDeps): StitchGenerator
 
     /** 予約 → 1 回だけ送る（再試行なし）。応答の JSON を返す */
     async function call(n: number, model: string, body: object, step: string): Promise<{ j: GJson; tokens: { input: number; output: number } }> {
+      // 予算が尽きているなら予約もしない（予約して送らずに終えない）
+      if (remaining() <= 0) throw new Stop('ai-timeout', null, `${step}-budget`);
       let r: ReserveResult;
       try {
         r = await hooks.reserveUnit(n);
@@ -156,8 +170,19 @@ export function createImage2HtmlGenerator(deps: Image2HtmlDeps): StitchGenerator
       } catch {
         throw new Stop('stitch-failed', res.status, `${step}-parse`);
       }
-      const tokens = { input: num(j?.usageMetadata?.promptTokenCount), output: num(j?.usageMetadata?.candidatesTokenCount) + num(j?.usageMetadata?.thoughtsTokenCount) };
-      jpy += model === IMAGE2HTML_IMAGE_MODEL ? geminiImageJpy(tokens, deps.costParams) : geminiJpy(tokens, deps.costParams);
+      const um = j?.usageMetadata;
+      const tokens = { input: num(um?.promptTokenCount), output: num(um?.candidatesTokenCount) + num(um?.thoughtsTokenCount) };
+      if (model === IMAGE2HTML_IMAGE_MODEL) {
+        // 画像の出力トークンだけ画像の単価。思考・文字は文字の単価（内訳が無ければ全部を画像の単価＝多めに見積もる）
+        const detail = Array.isArray(um?.candidatesTokensDetails) ? um.candidatesTokensDetails : [];
+        const imageOut = detail.length ? detail.filter((d) => String(d?.modality).toUpperCase() === 'IMAGE').reduce((s, d) => s + num(d?.tokenCount), 0) : tokens.output;
+        const textOut = Math.max(0, tokens.output - imageOut);
+        jpy += geminiImageJpy({ input: tokens.input, output: imageOut }, deps.costParams) + (textOut > 0 ? geminiJpy({ input: 0, output: textOut }, deps.costParams) : 0);
+        // 最悪値（cost.ts）の前提を超えたら気づけるように（コードと数だけ）
+        if (tokens.output > GEMINI_IMAGE_MAX_OUTPUT_TOKENS || tokens.input > GEMINI_IMAGE_MAX_INPUT_TOKENS) deps.logger?.warn('present image2html tokens over assumption', { provider: 'image2html', step, inputTokens: tokens.input, outputTokens: tokens.output });
+      } else {
+        jpy += geminiJpy(tokens, deps.costParams);
+      }
       const fin = j?.candidates?.[0]?.finishReason;
       if (fin !== 'STOP') throw new Stop('stitch-failed', null, `${step}-finish-${typeof fin === 'string' && /^[A-Z_]{1,40}$/.test(fin) ? fin : 'none'}`);
       return { j, tokens };
@@ -187,24 +212,26 @@ export function createImage2HtmlGenerator(deps: Image2HtmlDeps): StitchGenerator
       let rawHtml = extractHtml(text);
       if (!rawHtml) throw new Stop('stitch-failed', null, 'no-html');
       if (Buffer.byteLength(rawHtml, 'utf8') > STITCH_HTML_DOWNLOAD_MAX_BYTES) throw new Stop('stitch-failed', null, 'html-oversize');
-      // モデルが書いた印（data-i2h-crop・src）は信用しない: サーバーが付けた印だけを afterHtml が使う
-      rawHtml = rawHtml.replace(IMG_TAG_RE, (t) => dropAttrs(t, PRESENT_I2H_ATTRS.crop));
+      // モデルが書いた印 data-i2h-crop は sanitizeStitchHtml が属性の解析で消す（サーバーが付けた印だけを afterHtml が使う）
       let tailwindConfig = null;
       try {
         tailwindConfig = parseTailwindConfig(rawHtml);
       } catch {
         tailwindConfig = null;
       }
-      const safe = sanitizeStitchHtml(rawHtml);
+      const safe = sanitizeStitchHtml(rawHtml, { keepPhotoMark: true });
       if (!safe) throw new Stop('stitch-failed', null, 'sanitize');
 
       // ③ 切り出し（段階的に縮めて予算に入れる。入らない分は placehold.co の枠）
-      const tags = [...safe.matchAll(IMG_TAG_RE)].map((m) => m[0]).filter((t) => attrOf(t, 'data-crop') !== null);
-      const crops = new Map<string, Uint8Array[]>(); // タグ → 段階ごとの画像
+      const allTags = [...safe.matchAll(IMG_TAG_RE)].map((m) => m[0]).filter((t) => attrOf(t, 'data-crop') !== null);
+      // 切り出す数の上限（超えた分は枠へ。時間と HTML の大きさを守る）
+      const tags = allTags.slice(0, IMAGE2HTML_MAX_CROPS);
+      const cropSet = new Set(tags);
       let cropFailed = 0;
       const level = async (lv: number): Promise<Map<string, Uint8Array | null>> => {
         const out = new Map<string, Uint8Array | null>();
         for (const t of tags) {
+          if (remaining() <= 1_000) throw new Stop('ai-timeout', null, 'crop-budget');
           const box = cropBox(attrOf(t, 'data-crop') ?? '', size.w, size.h);
           try {
             out.set(t, box ? await crop(design, box, IMAGE2HTML_CROP_LEVELS[lv]) : null);
@@ -218,7 +245,7 @@ export function createImage2HtmlGenerator(deps: Image2HtmlDeps): StitchGenerator
         let used = 0;
         return safe.replace(IMG_TAG_RE, (t) => {
           if (attrOf(t, 'data-crop') === null) return t;
-          const bytes = m.get(t) ?? null;
+          const bytes = cropSet.has(t) ? (m.get(t) ?? null) : null;
           const base = dropAttrs(t, 'data-crop', 'src', 'srcset', 'sizes');
           if (bytes && used < allowed) {
             used++;
@@ -230,7 +257,6 @@ export function createImage2HtmlGenerator(deps: Image2HtmlDeps): StitchGenerator
           return base.replace(/^<img\b/i, `<img src="https://placehold.co/${/^\d{1,4}$/.test(w ?? '') ? w : 1200}x${/^\d{1,4}$/.test(h ?? '') ? h : 800}"`);
         });
       };
-      void crops;
       let html = safe;
       if (tags.length) {
         let lastMap: Map<string, Uint8Array | null> = new Map();
@@ -302,8 +328,8 @@ export function createImage2HtmlGenerator(deps: Image2HtmlDeps): StitchGenerator
       const screen: StitchScreen = { html, screenshot: shot, visibleText: visibleTextOf(html), tailwindConfig };
       const durationMs = now() - started;
       deps.logger?.info('present stitch ok', {
-        provider: 'image2html', promptVersion: IMAGE2HTML_PROMPT_VERSION, index: input.index, units, durationMs, htmlBytes: html.length, screenshot: shot.mime,
-        crops: tags.length - cropFailed, cropsFallback: cropFailed, clientPhotos: photos.length, estimatedJpy: jpy,
+        provider: 'image2html', promptVersion: IMAGE2HTML_PROMPT_VERSION, index: input.index, units, durationMs, htmlBytes: Buffer.byteLength(html, 'utf8'), screenshot: shot.mime,
+        crops: allTags.length - cropFailed, cropsFallback: cropFailed, clientPhotos: photos.length, estimatedJpy: jpy,
       });
       return { ok: true, screen, units, durationMs };
     } catch (e) {

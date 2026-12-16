@@ -1570,6 +1570,7 @@
   - 画面: AI の写真だけのページ（Before・お客様の写真なし）もスクリーンショットに戻さず HTML で表示（afterImages.ts。stitch / gemini は変わらない）
   - デプロイ関門: image2html は法務の行「AI-SCOPE: present-gemini」と「AI-SCOPE: present-image2html」、GEMINI_API_KEY の有効な版を要求
   - 法務の記録 1.3（ユーザー判断 2026-12-16。法的結論ではない）
+  - レビュー修正: 予約額は呼び出しごと（画像・HTML 化。task.ts）／画像モデルの最悪値は出力 4,000 トークン（実費の内訳は画像と文字・思考で単価を分け、想定超えは警告）／印 data-i2h-crop は全出口の HTML から属性の解析と名前の置換で消し、サーバーが付けた印だけを image2html（allowI2h）の After が使う／切り出しは 24 枚まで／予算切れは予約前に止める／動きを減らす設定では止める（prefers-reduced-motion）／WebP のデザイン画像の寸法を読む
 - 費用の上限（月・案件）は設けない（ユーザー決定）
 - 未検証: 実費・Linux での描画・エミュレータ試験（docs/TODO.md 0.69.0）。設計メモ: docs/design/PLAN_0.69.0_IMAGE2HTML.md
 - 戻し方: functions/.env の PRESENT_DESIGN_PROVIDER を stitch / gemini に戻して functions を deploy し直す（コードは残してよい）

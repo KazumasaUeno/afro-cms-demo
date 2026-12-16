@@ -513,6 +513,8 @@ export interface AfterBuildOptions {
    * 無いときは 0.59.0 と同じ出力。ここでは AFTER_WOW_PACKS を見ない（task.ts だけが決める。lead F2）
    */
   pack?: AfterPackOption;
+  /** 0.69.0: data-i2h-crop・data-i2h-photo の印を使う（task.ts が ownDesign = image2html のときだけ true。他の出口では印を消すだけ） */
+  allowI2h?: boolean;
 }
 
 const TIMEOUT = Symbol('timeout');
@@ -611,7 +613,7 @@ export async function buildAfterHtml(
       }
       if (name === 'img') {
         // 0.69.0 image2html: ① サーバーが埋めた AI の写真（印 data-i2h-crop ＋ 有効な data:image）は src をそのまま残す（枠にしない・alt も残す）。印だけ・無効な src は印を消して枠へ
-        const cropAttr = attrs.find((a) => a.name === PRESENT_I2H_ATTRS.crop);
+        const cropAttr = opts.allowI2h ? attrs.find((a) => a.name === PRESENT_I2H_ATTRS.crop) : undefined;
         const srcA = attrs.find((a) => a.name === 'src');
         attrs = dropAttr(attrs, PRESENT_I2H_ATTRS.crop);
         if (cropAttr && srcA && isPresentAfterDataUrl(srcA.value)) {
@@ -620,7 +622,7 @@ export async function buildAfterHtml(
           return rebuildTag(name, attrs, selfClose);
         }
         // ② HTML を書く AI の data-i2h-photo="slot"（お客様の写真）は、その slot の画像（ID 9000+slot）の枠にする。目録に無い slot は普通の枠（次の写真）へ
-        const phA = attrs.find((a) => a.name === PRESENT_I2H_ATTRS.photo);
+        const phA = opts.allowI2h ? attrs.find((a) => a.name === PRESENT_I2H_ATTRS.photo) : undefined;
         attrs = dropAttr(attrs, PRESENT_I2H_ATTRS.photo);
         const own = phA && /^[0-9]$/.test(phA.value ?? '') ? images.find((i) => i.id === presentPhotoId(Number(phA.value)) && usable.has(i.id)) : undefined;
         if (own) {
@@ -728,7 +730,9 @@ export async function buildAfterHtml(
     const motion = pack
       ? [afterPackCss(afterPackKeyOf(pack), config)]
       : opts.motion && opts.motion !== 'none' ? [AFTER_MOTION_CSS[opts.motion]] : [];
-    const css = [AFTER_BASE_CSS, ...motion, afterCss(raced), ...styles.map((s) => afterCss(s))].join('\n');
+    // 0.69.0: image2html（allowI2h）は AI の動きの CSS を使うので、動きを減らす設定の人には止める（最後に置く）
+    const reduced = opts.allowI2h ? ['@media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}'] : [];
+    const css = [AFTER_BASE_CSS, ...motion, afterCss(raced), ...styles.map((s) => afterCss(s)), ...reduced].join('\n');
 
     // 5. CSP meta を head の最初の子に、その直後に <style>
     h = injectCspMeta(h, PRESENT_AFTER_CSP);

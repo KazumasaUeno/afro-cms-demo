@@ -728,7 +728,7 @@ async function afterHtmlFor(
   // 0.66.0: スマホ案のログには mobile: true（PC 案のログの形は変えない）
   const dev = mobile ? { mobile: true } : {};
   try {
-    const r = await buildAfterHtml(html, config, beforeImages, rt.ownDesign ? { ...(rt.compileAfterCss ? { compileCss: rt.compileAfterCss } : {}) } : presentAfterBuildOptions(index, brief, AFTER_WOW_PACKS, rt.compileAfterCss, answers));
+    const r = await buildAfterHtml(html, config, beforeImages, rt.ownDesign ? { allowI2h: true, ...(rt.compileAfterCss ? { compileCss: rt.compileAfterCss } : {}) } : presentAfterBuildOptions(index, brief, AFTER_WOW_PACKS, rt.compileAfterCss, answers));
     // 中身（HTML・alt・URL・語）は出さない。件数・バイト・ms・status・パックの鍵（列挙）・マスコットの枠の数だけ
     const pack = { ...(r.pack ? { pack: r.pack.key, mascotSlots: r.pack.mascotSlots } : {}), ...dev };
     if (r.html === null) deps.log.warn('present.after', { event: 'present.after', status: r.status, runId, index, bytes: r.bytes, ms: r.ms, ...pack });
@@ -841,7 +841,7 @@ async function runVariant(p: DesignPayload, taskKey: string, rt: PresentRuntime 
       ...(rt.stitch.sendsPhotoImages ? { photoImages: await loadPhotoImages(deps, p.runId, claimed) } : {}),
     }, {
       reserveUnit: async (call) => {
-        const r = await reserveFor(deps, p.runId, taskKey, `stitch-${call}`, rt.pricing.stitchJpyPerCall(), rt.pricing.stitchUnitsPerCall());
+        const r = await reserveFor(deps, p.runId, taskKey, `stitch-${call}`, rt.pricing.stitchJpyPerCall(call), rt.pricing.stitchUnitsPerCall());
         if (r.ok) {
           reserved.push({ callKey: r.callKey, call });
           return { ok: true, reused: false };

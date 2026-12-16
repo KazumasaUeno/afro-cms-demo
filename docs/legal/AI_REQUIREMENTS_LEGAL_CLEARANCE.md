@@ -43,7 +43,7 @@ AI-SCOPE: present-image2html
 - 判断の内容: PRESENT_DESIGN_PROVIDER=image2html のとき、**その run でお客様がアップロードした写真の画像**（setPresentPhoto で上げたもの）を、**Google Gemini API（有料鍵。画像モデル gemini-3-pro-image・HTML 化 gemini-4-hydrogen）** へ送ることを受け入れる。1.2（present-gemini）の送信（ブリーフ・ヒアリングの回答）に加えて送る
 - **Before（今のサイト）の画像は送らない**（コードで固定。tests/functions/present-image2html.test.mjs）
 - 動きは AI が書いた CSS だけ（JS は実行しない）
-- 前提・未確認: Gemini API 有料枠の規約上の学習利用・保持の扱いは検証していない [UNKNOWN]。**LEGAL REVIEW REQUIRED（present-gemini と同じく法務の最終判断は未了）**
+- 前提・未確認: Gemini API 有料枠の規約上の学習利用・保持の扱いは検証していない（verifiedAt=未確認 [UNKNOWN]。お客様の写真画像が対象。docs/TODO.md 0.69.0）。**LEGAL REVIEW REQUIRED（present-gemini と同じく法務の最終判断は未了）**
 - 1.1 の未判断事項はこの判断に含まれない
 
 ## 2. この記録が対象にしないもの

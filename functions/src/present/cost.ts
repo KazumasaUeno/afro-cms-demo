@@ -156,14 +156,15 @@ export function geminiWorstJpyPerCall(params: PresentCostParams): number {
 
 /**
  * 0.69.0 image2html: デザイン画像を作る gemini-3-pro-image の単価と最悪値（ユーザー決定 2026-12-16 D4）。
- * 最悪の前提 = 出力の画像トークン 2,000 × 120 USD / 100 万 ＋ 入力 20,000 トークン × 2 USD / 100 万（写真 5 枚を添付しても 2K 以内に収まる想定）。
+ * 最悪の前提 = 出力トークン 4,000（画像 2K ≈ 1,120 ＋ 文字・思考。全部を画像の単価で見る）× 120 USD / 100 万 ＋ 入力 20,000 トークン × 2 USD / 100 万（写真 5 枚を添付しても 2K 以内に収まる想定）。
  * [UNKNOWN] 公式の単価表は資料間で食い違う（プロトタイプ README）→ 実費は Google Cloud の請求で確認。実測（プロトタイプ 12-16）は 1 案 約 ¥35（画像＋HTML）。
  * 2 回目の HTML 化は gemini-4-hydrogen（geminiWorstJpyPerCall と同じ最悪値）。予約は **外部呼び出しごと**（task.ts が call 番号で額を変える）
  */
 export const GEMINI_IMAGE_INPUT_USD_PER_MTOK = 2;
 export const GEMINI_IMAGE_OUTPUT_USD_PER_MTOK = 120;
 export const GEMINI_IMAGE_MAX_INPUT_TOKENS = 20_000;
-export const GEMINI_IMAGE_MAX_OUTPUT_TOKENS = 2_000;
+/** 画像（2K ≈ 1,120）＋文字・思考の余裕。呼び出しに maxOutputTokens は付けない（画像モデルが受け付けるか未確認のため。超過は実行時に警告ログ） */
+export const GEMINI_IMAGE_MAX_OUTPUT_TOKENS = 4_000;
 
 /** 画像モデル 1 回の円（切り上げ）。output = 画像の出力トークン（文字の出力・思考は最悪値に含めない前提。実費はログに残す） */
 export function geminiImageJpy(tokens: { input: number; output: number }, params: PresentCostParams): number {

@@ -20,6 +20,10 @@
 - [ ] **実費の確認**: 1 案の実費（画像モデル＋HTML 化）を Google Cloud の請求で確認する。プロトタイプの実測は約 ¥35/案だが公式の単価表は資料間で食い違う [UNKNOWN]（cost.ts の最悪値との差）。担当: platform-engineer
 - [ ] **Cloud Functions 第 2 世代（Linux）での描画確認**: CSS アニメーション（animation-timeline: view() 等）を止めて描いたスクリーンショットが崩れないこと・日本語フォント。実機で 1 回通す（backend-engineer / qa-engineer）
 - [ ] **エミュレータ試験**: loadPhotoImages（お客様の写真の読み出し）と、呼び出しごとの予約（reserveUnit 0/1 の settle）を Firestore エミュレータで通す。今は Stub のみ（backend-engineer）
+- [ ] **Gemini 有料枠の保持・学習利用の規約（お客様の写真画像を送る）**: verifiedAt=未確認 [UNKNOWN]。公式の規約を確認して法務の記録 §1.3 に反映する（法務確認・ユーザー）
+- [ ] 画像モデルの出力上限（maxOutputTokens）が画像モデルで使えるか未確認のため付けていない。最悪値は 4,000 トークンで予約（cost.ts）。実測後に見直す（backend-engineer）
+- [ ] お客様の写真の読み出し（loadPhotoImages）は 1 案ごと（PC 3＋スマホ 3 で最大 6 回）。run 単位で 1 回にまとめる（backend-engineer。効果は読み取り回数だけ）
+- [ ] sanitize.ts の TAG_RE は `<img/attr>`・引用符の直後の `/` 区切りを解析しない（素通り。CSP と unsafeAfterHtml で防御）。印だけは名前の置換で止めた。全体の解析の見直しは別単位（security-engineer）
 - [ ] 画面（実ブラウザ）で img[data-i2h-crop] だけのページが iframe 表示になり CSS アニメーションが動くことの確認（frontend-engineer / qa-engineer）
 
 ## 0.66.0 の残り（2026-12-15 コードレビュー Minor）

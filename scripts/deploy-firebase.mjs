@@ -711,16 +711,17 @@ export function checkPresentGuard(project, { functionsDir = join(root, 'function
   if (mode === 'mock') return mode;
   const badCost = ['PRESENT_JPY_PER_USD', 'PRESENT_STITCH_JPY_PER_SCREEN'].filter((k) => parsePresentPositive(env(k)) === null);
   if (badCost.length) throw new Error(`PRESENT_AI_MODE=on ですが費用の params（${badCost.join(', ')}）が正の数ではありません（functions/.env.${project}。値の変更はユーザー確認）`);
-  if (!existsSync(legalFile) || !hasAiScopeLine(readFileSync(legalFile, 'utf8'), 'present')) {
+  const legalText = existsSync(legalFile) ? readFileSync(legalFile, 'utf8') : '';
+  if (!hasAiScopeLine(legalText, 'present')) {
     throw new Error('PRESENT_AI_MODE=on ですが docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md に行「AI-SCOPE: present」（ライブ営業プレゼンの法務の結論。NC-3）がありません。mock までにするか、ユーザーの判断の記録後に出す');
   }
   const provider = parsePresentProviderStrict(env('PRESENT_DESIGN_PROVIDER'));
   // 0.67.0 sec M3: Gemini（Google への実データの送信・Chromium でのサーバ描画）は別の法務の結論が要る。Stitch 用の「present」の行では通さない
   const usesGemini = provider === 'gemini' || provider === 'image2html';
-  if (usesGemini && !hasAiScopeLine(readFileSync(legalFile, 'utf8'), PRESENT_GEMINI_SCOPE)) {
+  if (usesGemini && !hasAiScopeLine(legalText, PRESENT_GEMINI_SCOPE)) {
     throw new Error(`PRESENT_DESIGN_PROVIDER=${provider} ですが docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md に行「AI-SCOPE: ${PRESENT_GEMINI_SCOPE}」（Gemini へのデータ送信の法務の結論）がありません。stitch のままにするか、ユーザーの判断の記録後に出す`);
   }
-  if (provider === 'image2html' && !hasAiScopeLine(readFileSync(legalFile, 'utf8'), PRESENT_IMAGE2HTML_SCOPE)) {
+  if (provider === 'image2html' && !hasAiScopeLine(legalText, PRESENT_IMAGE2HTML_SCOPE)) {
     throw new Error(`PRESENT_DESIGN_PROVIDER=image2html ですが docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md に行「AI-SCOPE: ${PRESENT_IMAGE2HTML_SCOPE}」（お客様の写真を Gemini へ送ることの記録）がありません。ユーザーの判断の記録後に出す`);
   }
   const flagsSrc = join(functionsDir, 'src', 'present', 'flags.ts');

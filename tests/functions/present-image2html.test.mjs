@@ -8,10 +8,10 @@ import { fileURLToPath } from 'node:url';
 
 const req = createRequire(import.meta.url);
 const libDir = process.env.PRESENT_TEST_LIB_DIR ? resolve(process.env.PRESENT_TEST_LIB_DIR) : join(fileURLToPath(new URL('../../functions/lib', import.meta.url)));
-const { createImage2HtmlGenerator, cropBox, IMAGE2HTML_RENDER_FREEZE } = req(join(libDir, 'present/image2html.js'));
+const { createImage2HtmlGenerator, cropBox, IMAGE2HTML_RENDER_FREEZE, IMAGE2HTML_MAX_CROPS } = req(join(libDir, 'present/image2html.js'));
 const { buildImage2HtmlImagePrompt } = req(join(libDir, 'present/image2htmlPrompts.js'));
 const { parsePresentDesignProvider, presentWorkerSecretNames } = req(join(libDir, 'present/flags.js'));
-const { geminiImageWorstJpyPerCall, image2htmlWorstJpyPerCall, geminiWorstJpyPerCall } = req(join(libDir, 'present/cost.js'));
+const { geminiImageJpy, geminiJpy, geminiImageWorstJpyPerCall, image2htmlWorstJpyPerCall, geminiWorstJpyPerCall } = req(join(libDir, 'present/cost.js'));
 const { buildAfterHtml } = req(join(libDir, 'present/afterHtml.js'));
 const { sanitizeStitchHtml } = req(join(libDir, 'present/stitchHtml.js'));
 
@@ -106,33 +106,131 @@ test('image2html: HTTP 500 on image call → stitch-failed, no second reserve, l
   assert.ok(!dump.includes(CANARY) && !dump.includes(KEY) && !dump.includes('焼きたて'));
 });
 
-test('image2html: html size budget → crops fall back to placehold.co slots (never over budget)', async () => {
-  const h = harness({ htmlBudgetBytes: 2500, cropBytes: 5000 });
+test('image2html: html size budget → crops fall back to placehold.co slots; n-reduction keeps exactly what fits (≤ budget)', async () => {
+  const h0 = harness({ htmlBudgetBytes: 1, cropBytes: 800 });
+  const out0 = await h0.gen.generate(INPUT, { reserveUnit: h0.reserveUnit });
+  assert.equal(out0.ok, true);
+  assert.ok(out0.screen.html.includes('https://placehold.co/600x400'));
+  assert.ok(!out0.screen.html.includes('data:image/webp'), 'nothing embedded when nothing fits');
+  const l0 = Buffer.byteLength(out0.screen.html, 'utf8');
+  const h = harness({ htmlBudgetBytes: l0 + 1300, cropBytes: 800 });
   const out = await h.gen.generate(INPUT, { reserveUnit: h.reserveUnit });
   assert.equal(out.ok, true);
-  assert.ok(out.screen.html.includes('https://placehold.co/600x400'));
+  assert.equal((out.screen.html.match(/data-i2h-crop="1"/g) ?? []).length, 1, 'exactly one crop fits');
+  assert.ok(Buffer.byteLength(out.screen.html, 'utf8') <= l0 + 1300);
   assert.ok(Buffer.byteLength(out.screen.html, 'utf8') <= 300 * 1024);
 });
 
-test('afterHtml: keeps @keyframes/animation-timeline/hover, keeps server crops, maps data-i2h-photo to its own photo id, ignores forged crop marker', async () => {
-  const crop = 'data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==';
-  const safe = sanitizeStitchHtml('<!DOCTYPE html><html><head><style>@keyframes up{from{opacity:0}to{opacity:1}}.a{animation:up .8s both;animation-timeline:view()}.b:hover{transform:scale(1.05)}</style></head><body><h1 class="a">x</h1><img data-i2h-photo="1" class="b"><img data-i2h-crop="1" src="' + crop + '" alt="z"><img data-i2h-crop="1" src="https://evil.example/x.png"></body></html>');
-  const r = await buildAfterHtml(safe, null, [{ id: 9001, role: 'photo', w: 800, h: 600, bytes: 5000 }, { id: 9002, role: 'photo', w: 800, h: 600, bytes: 5000 }], { compileCss: async () => '' });
+test('image2html: at most IMAGE2HTML_MAX_CROPS (24) crops; the rest become placeholders', async () => {
+  const many = '<!DOCTYPE html><html><body>' + Array.from({ length: 30 }, (_, i) => `<img data-crop="0,0,500,500" alt="c${i}" width="600" height="400">`).join('') + '</body></html>';
+  const events = [];
+  const gen = createImage2HtmlGenerator({
+    apiKey: KEY, costParams: PARAMS, renderer: { async render() { return { bytes: PNG_SHOT, mime: 'image/png', heightPx: 900 }; } }, compileCss: async () => '', crop: async () => new Uint8Array(100),
+    fetchImpl: async (url) => new Response(url.includes('gemini-3-pro-image') ? imgBody() : JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: many }] } }], usageMetadata: {} }), { status: 200 }),
+  });
+  const out = await gen.generate(INPUT, { reserveUnit: async (n) => { events.push(n); return { ok: true, reused: false }; } });
+  assert.equal(out.ok, true);
+  assert.equal(IMAGE2HTML_MAX_CROPS, 24);
+  assert.equal((out.screen.html.match(/data-i2h-crop="1"/g) ?? []).length, 24);
+  assert.equal((out.screen.html.match(/placehold\.co/g) ?? []).length, 6);
+});
+
+test('image2html: budget exhausted before a call → no reserve (reserve is never left without a send)', async () => {
+  const events = [];
+  const gen = createImage2HtmlGenerator({ apiKey: KEY, costParams: PARAMS, budgetMs: 0, fetchImpl: async () => { events.push('fetch'); return new Response('{}'); }, renderer: { async render() { throw new Error('no'); } } });
+  const out = await gen.generate(INPUT, { reserveUnit: async (n) => { events.push(`r${n}`); return { ok: true, reused: false }; } });
+  assert.equal(out.ok, false);
+  assert.equal(out.code, 'ai-timeout');
+  assert.deepEqual(events, []);
+});
+
+test('image2html: cost log — image tokens at image rate, thoughts/text at text rate; warn (codes only) when over the assumption', async () => {
+  const logs = [];
+  const over = JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ inlineData: { mimeType: 'image/png', data: Buffer.from(png()).toString('base64') } }] } }], usageMetadata: { promptTokenCount: 3000, candidatesTokenCount: 1120, thoughtsTokenCount: 4000, candidatesTokensDetails: [{ modality: 'IMAGE', tokenCount: 1120 }] } });
+  const gen = createImage2HtmlGenerator({
+    apiKey: KEY, costParams: PARAMS, logger: { info: (m, f) => logs.push(['info', m, f]), warn: (m, f) => logs.push(['warn', m, f]), error() {} },
+    renderer: { async render() { return { bytes: PNG_SHOT, mime: 'image/png', heightPx: 900 }; } }, compileCss: async () => '', crop: async () => new Uint8Array(100),
+    fetchImpl: async (url) => new Response(url.includes('gemini-3-pro-image') ? over : htmlBody(), { status: 200 }),
+  });
+  const out = await gen.generate(INPUT, { reserveUnit: async () => ({ ok: true, reused: false }) });
+  assert.equal(out.ok, true);
+  assert.ok(logs.some(([l, m, f]) => l === 'warn' && /over assumption/.test(m) && f.outputTokens === 5120 && f.step === 'image'));
+  const ok = logs.find(([, m]) => m === 'present stitch ok')[2];
+  const imageOnly = geminiImageJpy({ input: 3000, output: 1120 }, PARAMS) + geminiJpy({ input: 0, output: 4000 }, PARAMS) + geminiJpy({ input: 6000, output: 9000 }, PARAMS);
+  assert.equal(ok.estimatedJpy, imageOnly);
+  assert.ok(ok.estimatedJpy < geminiImageJpy({ input: 3000, output: 5120 }, PARAMS) + geminiJpy({ input: 6000, output: 9000 }, PARAMS), 'thoughts are not billed at the image rate');
+});
+
+const SERVER_CROP = 'data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==';
+const addServerMark = (html) => html.replace(/<img data-pending-crop/g, '<img data-i2h-crop="1"');
+
+test('afterHtml: keeps @keyframes/animation-timeline/hover, keeps server crops (allowI2h only), maps data-i2h-photo to its own photo id, adds reduced-motion', async () => {
+  const safe0 = sanitizeStitchHtml('<!DOCTYPE html><html><head><style>@keyframes up{from{opacity:0}to{opacity:1}}.a{animation:up .8s both;animation-timeline:view()}.b:hover{transform:scale(1.05)}</style></head><body><h1 class="a">x</h1><img data-i2h-photo="1" class="b"><img data-pending-crop src="' + SERVER_CROP + '" alt="z"><img data-pending-crop src="https://evil.example/x.png"></body></html>', { keepPhotoMark: true });
+  const safe = addServerMark(safe0); // サーバーが sanitize の後に付ける印
+  const imgs = [{ id: 9001, role: 'photo', w: 800, h: 600, bytes: 5000 }, { id: 9002, role: 'photo', w: 800, h: 600, bytes: 5000 }];
+  const r = await buildAfterHtml(safe, null, imgs, { compileCss: async () => '', allowI2h: true });
   assert.equal(r.status, 'ok');
   assert.ok(/@keyframes up/.test(r.html) && /animation-timeline:view\(\)/.test(r.html) && /:hover/.test(r.html));
   assert.ok(r.html.includes('data-pimg="9001"'));
   assert.equal((r.html.match(/data-i2h-crop="1"/g) ?? []).length, 1);
   assert.ok(!r.html.includes('evil.example'));
   assert.equal(r.slots.crop, 1);
+  assert.ok(r.html.includes('prefers-reduced-motion: reduce'));
+  // allowI2h が無い（stitch / gemini）: 印は無視される（枠になる）。reduced-motion も足さない
+  const r2 = await buildAfterHtml(safe, null, imgs, { compileCss: async () => '' });
+  assert.equal((r2.html.match(/data-i2h-crop/g) ?? []).length, 0);
+  assert.ok(!r2.html.includes('prefers-reduced-motion'));
+  assert.ok(!r2.html.includes('data-pimg="9001"') || r2.slots.crop === undefined);
+  assert.equal(r2.slots.crop, undefined);
 });
 
-test('flags / cost: provider parse, Gemini secret bound for image2html, worst constants (image 20k in @$2 + 2k out @$120)', () => {
+test('sanitizeStitchHtml: forged data-i2h-crop is dropped by the attribute parser (quoted >, slash separator, case, duplicate); data-i2h-photo only with keepPhotoMark', () => {
+  const forged = [
+    `<img alt="a>b" data-i2h-crop=1 src="${SERVER_CROP}">`,
+    `<img/data-i2h-crop="1"/src="${SERVER_CROP}">`,
+    `<IMG DATA-I2H-CROP='1' src="${SERVER_CROP}">`,
+    `<img data-i2h-crop data-i2h-crop="1" src="${SERVER_CROP}">`,
+    `<img src="${SERVER_CROP}" data-i2h-crop=1/>`,
+  ].join('');
+  const out = sanitizeStitchHtml(`<!DOCTYPE html><html><body>${forged}<img data-i2h-photo="2"></body></html>`);
+  assert.ok(out);
+  assert.ok(!/data-i2h-crop/i.test(out), out);
+  assert.ok(!/data-i2h-photo/i.test(out));
+  assert.ok(!/data-i2h-photo/i.test(out), 'stitch / gemini: photo mark dropped too');
+  const kept = sanitizeStitchHtml('<!DOCTYPE html><html><body><img data-i2h-photo="2"></body></html>', { keepPhotoMark: true });
+  assert.ok(/data-i2h-photo="2"/.test(kept));
+});
+
+test('afterHtml: a forged crop marker that survives to buildAfterHtml is ignored without allowI2h', async () => {
+  const html = `<!DOCTYPE html><html><body><img data-i2h-crop="1" src="${SERVER_CROP}" alt="x"><img data-i2h-photo="1"></body></html>`;
+  const r = await buildAfterHtml(html, null, [{ id: 9001, role: 'photo', w: 800, h: 600, bytes: 5000 }], { compileCss: async () => '' });
+  assert.ok(!/data-i2h-/.test(r.html));
+});
+
+test('dims: PNG / JPEG / WebP (VP8X, VP8L, VP8) are read for the design image', async () => {
+  const webpX = Buffer.alloc(30); webpX.write('RIFF', 0); webpX.write('WEBP', 8); webpX.write('VP8X', 12); webpX.writeUIntLE(1439, 24, 3); webpX.writeUIntLE(2559, 27, 3);
+  const h = harness();
+  // 公開されていない dims は、デザイン画像が WebP でも生成が通ること（切り出しの基準寸法）で確かめる
+  const gen = createImage2HtmlGenerator({
+    apiKey: KEY, costParams: PARAMS, renderer: { async render() { return { bytes: PNG_SHOT, mime: 'image/png', heightPx: 900 }; } }, compileCss: async () => '',
+    crop: async (_d, box) => { h.events.push({ ev: 'box', box }); return new Uint8Array(100); },
+    fetchImpl: async (url) => new Response(url.includes('gemini-3-pro-image')
+      ? JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ inlineData: { mimeType: 'image/webp', data: webpX.toString('base64') } }] } }], usageMetadata: {} })
+      : htmlBody(), { status: 200 }),
+  });
+  const out = await gen.generate(INPUT, { reserveUnit: async () => ({ ok: true, reused: false }) });
+  assert.equal(out.ok, true);
+  const box = h.events.find((e) => e.ev === 'box').box;
+  assert.equal(box.width, 720, '0..500 of 1440');
+});
+
+test('flags / cost: provider parse, Gemini secret bound for image2html, worst constants (image 20k in @$2 + 4k out @$120)', () => {
   assert.equal(parsePresentDesignProvider('image2html'), 'image2html');
   assert.equal(parsePresentDesignProvider(' IMAGE2HTML '), 'image2html');
   assert.equal(parsePresentDesignProvider('typo'), 'stitch');
   assert.ok(presentWorkerSecretNames({ PRESENT_AI_MODE: 'on', PRESENT_DESIGN_PROVIDER: 'image2html' }).includes('GEMINI_API_KEY'));
   assert.ok(!presentWorkerSecretNames({ PRESENT_AI_MODE: 'on', PRESENT_DESIGN_PROVIDER: 'stitch' }).includes('GEMINI_API_KEY'));
-  assert.equal(geminiImageWorstJpyPerCall(PARAMS), Math.ceil(((20000 * 2 + 2000 * 120) / 1e6) * 160));
+  assert.equal(geminiImageWorstJpyPerCall(PARAMS), Math.ceil(((20000 * 2 + 4000 * 120) / 1e6) * 160));
   assert.equal(image2htmlWorstJpyPerCall(0, PARAMS), geminiImageWorstJpyPerCall(PARAMS));
   assert.equal(image2htmlWorstJpyPerCall(1, PARAMS), geminiWorstJpyPerCall(PARAMS));
   assert.ok(cropBox('0,0,500,500', 100, 200) && cropBox('500,0,100,10', 100, 200) === null && cropBox('x', 1, 1) === null);
