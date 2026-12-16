@@ -42,6 +42,7 @@ function toDataUrl(src: string): Promise<string | null> {
         ctx.fillRect(0, 0, size.w, size.h);
         ctx.drawImage(img, 0, 0, size.w, size.h);
         const out = cv.toDataURL('image/jpeg', 0.85);
+        cv.width = 0; cv.height = 0; // レビュー Minor: canvas のメモリを早めに返す（iOS）
         resolve(out.startsWith('data:image/jpeg') ? out : null);
       } catch { resolve(null); }
     };

@@ -53,7 +53,7 @@ export function inlineSlotImagesForRender(html: string): string {
     let t = tag.replace(/\s(?:srcset|sizes|src)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+)/gi, '');
     t = t.replace(/^<img\b/i, `<img src="${GEMINI_RENDER_GRAY_SRC}"`);
     return t;
-  });
+  }).replace(/<source\b[^>]*>/gi, (tag) => tag.replace(/\s(?:srcset|src)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+)/gi, '')); // レビュー Minor: <picture><source> の外部画像も描画用だけ外す
   return imgs.replace(/(\sstyle\s*=\s*)("[^"]*"|'[^']*')/gi, (_m, pre: string, val: string) =>
     pre + val.replace(/url\(\s*(?:&quot;|&#39;|["'])?\s*(?:https?:)?\/\/[^)]*\)/gi, `url(${GEMINI_RENDER_GRAY_SRC})`));
 }

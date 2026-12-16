@@ -24,3 +24,4 @@
 
 - [ ] ライブ提案 0.68.0 レビュー残り（12-15）: 削除中の行の「開く」を止める（LiveSteps.tsx:81）・「もっと見る」の失敗表示（LivePresentPage.tsx:261）・startAfter を (createdAt, id) に
 - [ ] ライブ提案 0.68.1 レビュー残り（12-16）: ポップアップが止められて今のタブで開くときに toast で知らせる（PortalApprovalsPage.tsx:48 に合わせる）
+- [ ] ライブ提案 0.68.2 レビュー残り（12-16）: shotAvatarDoc の HTML 連結を useMemo に・全画面と通常で同じ shot を2回変換しない。Gemini 描画用の置換は <style> 内 url() 未対応

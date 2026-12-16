@@ -350,3 +350,8 @@ test('gemini: screenshot HTML has no external img; stored html keeps the slot sr
   assert.ok(!/url\(https?:/i.test(shot));
   assert.ok(/<img\b[^>]*\ssrc="https:\/\/placehold\.co\/1200x600"/i.test(out.screen.html));
 });
+
+test('render-only: <picture><source srcset> external images are stripped too (review minor)', () => {
+  const out = inlineSlotImagesForRender('<picture><source srcset="https://placehold.co/800x600 1x" type="image/webp"><img src="https://placehold.co/800x600" alt="x"></picture>');
+  assert.ok(!/placehold\.co/.test(out), out);
+});

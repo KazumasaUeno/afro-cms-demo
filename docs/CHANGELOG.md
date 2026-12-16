@@ -1529,15 +1529,6 @@
 - テスト: tests/unit/presentKeepRuns.test.mjs（8 件）、tests/functions/present-keep-runs.test.mjs（4 件・エミュレータ）、present-guard（none の 2 件を追加）、presentLiveUi（一覧は件数で切らない）
 - 戻し方: `PRESENT_RUN_TTL_HOURS=48` に戻して functions を再 deploy（新しい run から 48 時間。すでに期限なしにした run は残る）
 
-## 0.68.2 — 2026-12-16（ライブ提案: スクリーンショット表示の After にも AI アバターを出す。fix/present-avatar-on-shot）
-
-- ユーザー指摘 2026-12-16「AI アバターを入れたが表示されなかった」（publicId dx2znXewsj は有効・公開）。原因: アバターは After が HTML（LiveFrame kind="after" ＋ agentId → 枠サイトの after.html）のときだけ出る。Gemini 案は画像の枠（<img>）が無く shownAfterView が null → 常にスクリーンショット表示（ShotView）になり、アバターが出なかった
-- 修正: agentId があり After がスクリーンショット表示になるとき、スクリーンショット（画面が持つ blob: URL）を canvas で data: URL（JPEG 0.85・面積 1,600 万 px 以内に縮小）にし、画像 1 枚だけの HTML に包んで LiveFrame kind="after" ＋ agentId で枠へ渡す。変換に失敗したら今までの ShotView のまま。アバターなしは変更なし
-  - 変更: `src/features/present/live/shotAvatarDoc.ts`（新規）・`LiveSteps.tsx`（AfterDesign。スマホ・全画面も同じ部品を通る。P-8 は不変＝agentId は見えている 1 枠だけ）
-  - 枠サイト（frame-site/shell.js・firebase.json の hosting:frame）は**変更なし**（<img> と data:image は shell.js が残し、CSP img-src は data: を許可済み）。deploy は hosting:app のみ
-- テスト: tests/unit/shotAvatarDoc.test.mjs
-- 戻し方: hosting:app を 5173bdf から deploy し直す
-
 ## 0.68.1 — 2026-12-16（ライブ提案: コメントを長く・「ライブ提案」ボタンは新しいタブで開く。feat/present-longer-comment）
 
 - ユーザー指摘 2026-12-16「コメントが短い」: 3 案それぞれの「なぜこのデザインにしたか」（AI デザイナーの吹き出し・PDF）を **3〜5 文・200〜280 字**にした（構成・配色・文字・写真・導線のうち 3 つ以上を、回答の印象・goal・audience に結び付ける）
@@ -1547,6 +1538,15 @@
 - 「ライブ提案」ボタン（プレゼン画面の上のバー・PresentPage.tsx）は**新しいタブ**で開く。Auth は sessionStorage 保存（live/firebase.ts）のため `noopener` は付けず（付けると新しいタブは未ログイン）、同じ origin の `window.open` で開いた直後に `opener` を切る。ポップアップが止められたら今のタブで開く。一覧の「開く」は変えない
 - テスト: 版・上限・max_tokens・最悪値（+2 円）・system の sha256（systems・brief だけ。check・Stitch・ART は不変）を更新
 - 戻し方: functions と hosting:app を 93461bc から deploy し直す（コメントは 1.3.0 の短い文に戻る。保存済みの長い文は表示のみで影響なし）
+
+## 0.68.2 — 2026-12-16（ライブ提案: スクリーンショット表示の After にも AI アバターを出す。fix/present-avatar-on-shot）
+
+- ユーザー指摘 2026-12-16「AI アバターを入れたが表示されなかった」（publicId dx2znXewsj は有効・公開）。原因: アバターは After が HTML（LiveFrame kind="after" ＋ agentId → 枠サイトの after.html）のときだけ出る。Gemini 案は画像の枠（<img>）が無く shownAfterView が null → 常にスクリーンショット表示（ShotView）になり、アバターが出なかった
+- 修正: agentId があり After がスクリーンショット表示になるとき、スクリーンショット（画面が持つ blob: URL）を canvas で data: URL（JPEG 0.85・面積 1,600 万 px 以内に縮小）にし、画像 1 枚だけの HTML に包んで LiveFrame kind="after" ＋ agentId で枠へ渡す。変換に失敗したら今までの ShotView のまま。アバターなしは変更なし
+  - 変更: `src/features/present/live/shotAvatarDoc.ts`（新規）・`LiveSteps.tsx`（AfterDesign。スマホ・全画面も同じ部品を通る。P-8 は不変＝agentId は見えている 1 枠だけ）
+  - 枠サイト（frame-site/shell.js・firebase.json の hosting:frame）は**変更なし**（<img> と data:image は shell.js が残し、CSP img-src は data: を許可済み）。deploy は hosting:app のみ
+- テスト: tests/unit/shotAvatarDoc.test.mjs
+- 戻し方: hosting:app を 5173bdf から deploy し直す
 
 ## 0.68.3 — 2026-12-16（ライブ提案 Gemini: 写真の枠を出させ、今のサイトの写真と AI アバターを復活。feat/present-gemini-img-slots）
 
