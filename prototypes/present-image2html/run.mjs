@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gemini, partsOf, finishOf, costJpy, ledger, fileToInline, extractHtml, imageSize, esc } from './lib.mjs';
-import { VARIANTS, PROMPT_VERSION, buildImagePrompt, buildHtmlPrompt } from './prompts.mjs';
+import { VARIANTS, PROMPT_VERSION, buildImagePrompt, buildHtmlPrompt, REGEN_PROMPT } from './prompts.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const args = Object.fromEntries(
@@ -20,9 +20,12 @@ const ASPECT = args.aspect ?? '9:16';
 const IMAGE_SIZE = args['image-size'] ?? '2K';
 const THINK = args.think; // 例: low（Hydrogen の thinkingLevel。省略時はモデル既定）
 const ONLY = args.variants ? args.variants.split(',').map(Number) : [1, 2, 3];
+const REGEN = args.regen !== 'off'; // 写真の作り直し（文字なし）
+const REGEN_MAX = Number(args['regen-max'] ?? 6);
+const REGEN_MODEL = 'gemini-3.1-flash-image';
 const OUT_ROOT = path.join(HERE, 'out');
 const OUT = path.join(OUT_ROOT, args.label ?? new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19));
-const WORST = { image: 45, html: 60 }; // 1 回の最悪の円（送る前の上限確認に使う）
+const WORST = { image: 45, html: 60, regen: 20 }; // 1 回の最悪の円（送る前の上限確認に使う）
 
 // sharp は本番の functions/node_modules にあれば借りる（試作に依存を足さない）。無ければブラウザの object-view-box で切り出す
 function loadSharp() {
@@ -53,7 +56,7 @@ async function main() {
   const sharp = loadSharp();
   console.log(`出力: ${OUT}\n画像: ${IMAGE_MODEL} ${ASPECT} ${IMAGE_SIZE} ／ HTML: ${HTML_MODEL}${THINK ? ` think=${THINK}` : ''} ／ 切り出し: ${sharp ? 'sharp' : 'object-view-box（Chrome/Edge のみ）'} ／ 累計 ¥${book.data.totalJpy}`);
   // 3 案分の最悪値を先に確認（途中で上限に当たって半端に終わらないように）
-  book.assertRoom(ONLY.length * (WORST.image + WORST.html));
+  book.assertRoom(ONLY.length * (WORST.image + WORST.html + (REGEN ? REGEN_MAX * WORST.regen : 0)));
 
   const started = Date.now();
   const results = await Promise.all(VARIANTS.filter((v) => ONLY.includes(v.no)).map((v) => runVariant(v, { input, photos, photoFiles, photoInline, book, sharp })));
@@ -111,12 +114,14 @@ async function runVariant(v, { input, photos, photoFiles, photoInline, book, sha
 
     // ---- 3. 写真: お客様の写真の数・AI の写真の切り出し ----
     r.clientPhotosUsed = photoFiles.filter((f) => page.includes(f)).length;
-    page = await applyCrops(page, v, r, designBuf, sharp);
+    const tR = Date.now();
+    page = await applyCrops(page, v, r, designBuf, sharp, book);
+    r.regenMs = Date.now() - tR;
     r.html = `variant-${v.no}.html`;
     r.htmlBytes = Buffer.byteLength(page);
     await writeFile(path.join(OUT, r.html), page);
     r.ok = true;
-    console.log(`  案${v.no} HTML ${(html.ms / 1000).toFixed(0)} 秒 ${(r.htmlBytes / 1024).toFixed(0)}KB finish=${r.finish} 切り出し ${r.crops}（失敗 ${r.cropsFailed}）お客様写真 ${r.clientPhotosUsed}/${photoFiles.length} ¥${jHtml}`);
+    console.log(`  案${v.no} HTML ${(html.ms / 1000).toFixed(0)} 秒 ${(r.htmlBytes / 1024).toFixed(0)}KB finish=${r.finish} 切り出し ${r.crops}（失敗 ${r.cropsFailed}）作り直し ${r.regenOk ?? 0}/${r.regenTried ?? 0}（${((r.regenMs ?? 0) / 1000).toFixed(0)} 秒）お客様写真 ${r.clientPhotosUsed}/${photoFiles.length} ¥${jHtml}`);
   } catch (e) {
     r.error = String(e.message ?? e).slice(0, 300);
     console.log(`  案${v.no} 失敗: ${r.error}`);
@@ -126,10 +131,11 @@ async function runVariant(v, { input, photos, photoFiles, photoInline, book, sha
 }
 
 /** <img data-crop="x1,y1,x2,y2"> をデザインカンプからの切り出しに置き換える（座標は 0〜1000） */
-async function applyCrops(page, v, r, designBuf, sharp) {
+async function applyCrops(page, v, r, designBuf, sharp, book) {
   const size = imageSize(designBuf);
   const tags = [...page.matchAll(/<img\b[^>]*\bdata-crop\s*=\s*["']([^"']+)["'][^>]*>/gi)];
   let out = page;
+  const jobs = [];
   for (const [i, m] of tags.entries()) {
     const nums = m[1].split(/[,\s]+/).map(Number);
     const ok = nums.length === 4 && nums.every((n) => Number.isFinite(n) && n >= 0 && n <= 1000) && nums[2] > nums[0] && nums[3] > nums[1];
@@ -146,7 +152,9 @@ async function applyCrops(page, v, r, designBuf, sharp) {
       const height = Math.max(1, Math.min(size.h - top, Math.round(((y2 - y1) / 1000) * size.h)));
       const name = `crop-${v.no}-${i + 1}.jpg`;
       try {
-        await sharp(designBuf).extract({ left, top, width, height }).jpeg({ quality: 88 }).toFile(path.join(OUT, name));
+        const cropBuf = await sharp(designBuf).extract({ left, top, width, height }).jpeg({ quality: 92 }).toBuffer();
+        await writeFile(path.join(OUT, name), cropBuf);
+        jobs.push({ name, cropBuf, width, height });
         replacement = clean.replace(/^<img\b/i, `<img src="${name}"`);
         r.crops++;
       } catch {
@@ -160,14 +168,51 @@ async function applyCrops(page, v, r, designBuf, sharp) {
     }
     out = out.replace(m[0], replacement);
   }
+  if (REGEN && jobs.length) await regenPhotos(jobs, v, r, book);
   return out;
+}
+
+const ASPECTS = [['1:1', 1], ['2:3', 2 / 3], ['3:2', 3 / 2], ['3:4', 3 / 4], ['4:3', 4 / 3], ['4:5', 4 / 5], ['5:4', 5 / 4], ['9:16', 9 / 16], ['16:9', 16 / 9], ['21:9', 21 / 9]];
+const nearestAspect = (w, h) => ASPECTS.reduce((b, a) => (Math.abs(Math.log(a[1] / (w / h))) < Math.abs(Math.log(b[1] / (w / h))) ? a : b))[0];
+
+/** 切り出した写真を、文字なしの写真として作り直す（大きい順に REGEN_MAX 枚・並行。失敗は切り出しのまま） */
+async function regenPhotos(jobs, v, r, book) {
+  const todo = [...jobs].sort((a, b) => b.width * b.height - a.width * a.height).slice(0, REGEN_MAX);
+  r.regenTried = todo.length;
+  r.regenOk = 0;
+  await Promise.all(todo.map(async (j, idx) => {
+    try {
+      book.assertRoom(WORST.regen);
+      const sizeKey = idx === 0 ? '2K' : '1K'; // いちばん大きい写真（ヒーロー）だけ 2K
+      const res = await gemini(REGEN_MODEL, {
+        contents: [{ role: 'user', parts: [{ text: REGEN_PROMPT }, { inlineData: { mimeType: 'image/jpeg', data: j.cropBuf.toString('base64') } }] }],
+        generationConfig: { responseModalities: ['TEXT', 'IMAGE'], imageConfig: { aspectRatio: nearestAspect(j.width, j.height), imageSize: sizeKey } },
+      }, { timeoutMs: 180_000 });
+      const jy = costJpy(REGEN_MODEL, res.usage);
+      r.jpy += jy;
+      await book.add({ step: `regen-${j.name}`, model: REGEN_MODEL, ms: res.ms, jpy: jy, usage: res.usage });
+      const part = partsOf(res.json).find((p) => p.inlineData?.data);
+      if (!part) throw new Error(`no image finish=${finishOf(res.json)}`);
+      await writeFile(path.join(OUT, j.name.replace('.jpg', '-orig.jpg')), j.cropBuf);
+      await sharp_write(part.inlineData.data, path.join(OUT, j.name));
+      r.regenOk++;
+    } catch (e) {
+      console.log(`    案${v.no} 作り直し失敗 ${j.name}: ${String(e.message ?? e).slice(0, 120)}`);
+    }
+  }));
+}
+async function sharp_write(b64, file) {
+  const sharp = loadSharp();
+  const buf = Buffer.from(b64, 'base64');
+  if (sharp) await sharp(buf).jpeg({ quality: 92 }).toFile(file);
+  else await writeFile(file, buf);
 }
 
 function viewer(s, input) {
   const cards = s.results
     .map((r) => `<section><h2>案${r.no}: ${esc(r.name)}</h2>
 <p class="meta">${r.ok ? '' : `<b class="ng">失敗: ${esc(r.error)}</b><br>`}画像 ${r.imageMs ? (r.imageMs / 1000).toFixed(0) : '-'} 秒 ／ HTML ${r.htmlMs ? (r.htmlMs / 1000).toFixed(0) : '-'} 秒 ／ 計 ${(r.totalMs / 1000).toFixed(0)} 秒 ／ ¥${r.jpy.toFixed(1)}<br>
-写真の切り出し ${r.crops}（失敗 ${r.cropsFailed}）／ お客様写真 ${r.clientPhotosUsed}/${(input.photos ?? []).length} ／ finish=${esc(r.finish ?? '-')}</p>
+写真の切り出し ${r.crops}（失敗 ${r.cropsFailed}）／ 作り直し ${r.regenOk ?? 0}/${r.regenTried ?? 0}（${((r.regenMs ?? 0) / 1000).toFixed(0)} 秒）／ お客様写真 ${r.clientPhotosUsed}/${(input.photos ?? []).length} ／ finish=${esc(r.finish ?? '-')}</p>
 <div class="pair"><figure><figcaption>① デザイン画像</figcaption>${r.design ? `<a href="${r.design}" target="_blank"><img src="${r.design}"></a>` : '<div class="none">なし</div>'}</figure>
 <figure><figcaption>② HTML（動きあり） ${r.html ? `<a href="${r.html}" target="_blank">別タブで開く</a>` : ''}</figcaption>${r.html ? `<iframe src="${r.html}" loading="lazy"></iframe>` : '<div class="none">なし</div>'}</figure></div></section>`)
     .join('\n');
