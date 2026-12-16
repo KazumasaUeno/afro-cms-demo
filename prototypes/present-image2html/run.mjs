@@ -7,12 +7,23 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gemini, partsOf, finishOf, costJpy, ledger, fileToInline, extractHtml, imageSize, esc } from './lib.mjs';
-import { VARIANTS, PROMPT_VERSION, buildImagePrompt, buildHtmlPrompt, REGEN_PROMPT } from './prompts.mjs';
+import * as P0 from './prompts.mjs';
+import * as PP from './prompts-prod.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const args = Object.fromEntries(
   process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith('--') ? [...acc, [a.slice(2), all[i + 1] && !all[i + 1].startsWith('--') ? all[i + 1] : 'true']] : acc), []),
 );
+// --prompt prod: 本番 I2H-2.0.0 の新設の枝の写し（prompts-prod.mjs）。--no-fact で FACT_RULE を外す（2026-12-17 検証）
+const PROD = args.prompt === 'prod';
+const NO_FACT = args['no-fact'] === 'true';
+const FIX = args.fix === 'true';
+const SLIDE = args.slide === 'true';
+const DESIGN_FROM = args['design-from']; // 例: prodrun-C → out/prodrun-C-{n}/design-{n}.jpg を使い、画像の段を省く
+const { REGEN_PROMPT } = P0;
+const VARIANTS = PROD ? PP.VARIANTS : P0.VARIANTS;
+const PROMPT_VERSION = PROD ? `${PP.PROMPT_VERSION}${NO_FACT ? ' no-fact' : ''}${FIX ? ' fix' : ''}${SLIDE ? ' slide' : ''}` : P0.PROMPT_VERSION;
+const { buildImagePrompt, buildHtmlPrompt } = PROD ? PP.makeBuilders({ noFact: NO_FACT, fix: FIX, slide: SLIDE }) : P0;
 const INPUT = path.resolve(args.input ?? path.join(HERE, 'sample', 'input.json'));
 const IMAGE_MODEL = args['image-model'] ?? 'gemini-3-pro-image';
 const HTML_MODEL = args['html-model'] ?? 'gemini-4-hydrogen';
@@ -56,7 +67,7 @@ async function main() {
   const sharp = loadSharp();
   console.log(`出力: ${OUT}\n画像: ${IMAGE_MODEL} ${ASPECT} ${IMAGE_SIZE} ／ HTML: ${HTML_MODEL}${THINK ? ` think=${THINK}` : ''} ／ 切り出し: ${sharp ? 'sharp' : 'object-view-box（Chrome/Edge のみ）'} ／ 累計 ¥${book.data.totalJpy}`);
   // 3 案分の最悪値を先に確認（途中で上限に当たって半端に終わらないように）
-  book.assertRoom(ONLY.length * (WORST.image + WORST.html + (REGEN ? REGEN_MAX * WORST.regen : 0)));
+  book.assertRoom(ONLY.length * ((DESIGN_FROM ? 0 : WORST.image) + WORST.html + (REGEN ? REGEN_MAX * WORST.regen : 0)));
 
   const started = Date.now();
   const results = await Promise.all(VARIANTS.filter((v) => ONLY.includes(v.no)).map((v) => runVariant(v, { input, photos, photoFiles, photoInline, book, sharp })));
@@ -75,15 +86,22 @@ async function runVariant(v, { input, photos, photoFiles, photoInline, book, sha
     // ---- 1. デザインカンプ ----
     const imagePrompt = buildImagePrompt(input, v);
     await writeFile(path.join(OUT, `prompt-image-${v.no}.txt`), imagePrompt);
-    book.assertRoom(WORST.image);
-    const img = await gemini(IMAGE_MODEL, {
-      contents: [{ role: 'user', parts: [{ text: imagePrompt }, ...photoInline] }],
-      generationConfig: { responseModalities: ['TEXT', 'IMAGE'], imageConfig: { aspectRatio: ASPECT, imageSize: IMAGE_SIZE } },
-    }, { timeoutMs: 240_000 });
+    let img;
+    if (DESIGN_FROM) {
+      // 既存のデザイン画像を使い、画像の段を省く（HTML の段だけ比べる）
+      const buf = await readFile(path.join(OUT_ROOT, `${DESIGN_FROM}-${v.no}`, `design-${v.no}.jpg`));
+      img = { ms: 0, usage: {}, json: { candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/jpeg', data: buf.toString('base64') } }] } }] } };
+    } else {
+      book.assertRoom(WORST.image);
+      img = await gemini(IMAGE_MODEL, {
+        contents: [{ role: 'user', parts: [{ text: imagePrompt }, ...photoInline] }],
+        generationConfig: { responseModalities: ['TEXT', 'IMAGE'], imageConfig: { aspectRatio: ASPECT, imageSize: IMAGE_SIZE } },
+      }, { timeoutMs: 240_000 });
+    }
     r.imageMs = img.ms;
-    const jImg = costJpy(IMAGE_MODEL, img.usage);
+    const jImg = DESIGN_FROM ? 0 : costJpy(IMAGE_MODEL, img.usage);
     r.jpy += jImg;
-    await book.add({ step: `image-${v.no}`, model: IMAGE_MODEL, ms: img.ms, jpy: jImg, usage: img.usage });
+    if (!DESIGN_FROM) await book.add({ step: `image-${v.no}`, model: IMAGE_MODEL, ms: img.ms, jpy: jImg, usage: img.usage });
     const imgPart = partsOf(img.json).find((p) => p.inlineData?.data);
     if (!imgPart) throw new Error(`画像が返らなかった（finish=${finishOf(img.json)}）`);
     const designBuf = Buffer.from(imgPart.inlineData.data, 'base64');
@@ -113,6 +131,7 @@ async function runVariant(v, { input, photos, photoFiles, photoInline, book, sha
     if (!page) throw new Error(`HTML が取れなかった（finish=${r.finish}）`);
 
     // ---- 3. 写真: お客様の写真の数・AI の写真の切り出し ----
+    if (PROD) page = page.replace(/<img\b([^>]*?)\bdata-i2h-photo\s*=\s*["']([^"']+)["']([^>]*)>/gi, (m, pre, slot, post) => { const i = photos.findIndex((p) => String(p.slot) === slot); return i < 0 ? m : `<img${pre.replace(/\ssrc\s*=\s*(?:"[^"]*"|'[^']*')/gi, '')}src="${photoFiles[i]}" data-i2h-photo="${slot}"${post.replace(/\ssrc\s*=\s*(?:"[^"]*"|'[^']*')/gi, '')}>`; });
     r.clientPhotosUsed = photoFiles.filter((f) => page.includes(f)).length;
     const tR = Date.now();
     page = await applyCrops(page, v, r, designBuf, sharp, book);
