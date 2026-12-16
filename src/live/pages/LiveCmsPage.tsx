@@ -31,7 +31,7 @@ import { portalCopyOf } from '@/features/cms/kindCopy';
 
 /** ほかの人（別のタブ・端末）が先に更新したとき。上書きせず、開き直して確かめてもらう（AC-O12） */
 const CONFLICT_TEXT = '他の端末（別のタブ）でこのページが更新されました。内容が変わりました。ページを開き直して最新の内容を確かめてから、もう一度操作してください（この操作では上書きしていません）';
-const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 const SITE_PATHS: string[] = [];
 const NO_ASSETS: never[] = [];
 
@@ -244,11 +244,11 @@ function LiveCms({ doc, kind, stage }: { doc: ProjectDoc; kind: PageType; stage:
     } catch (e) { toast(e instanceof Error ? e.message : '理由を確かめてください', 'info'); }
   };
 
-  // 画像: 5MB 以下の jpeg/png/webp を cms-uploads へ置き、callable（finalizeCmsAsset）が検査・変換して確定する。表示の URL は ダウンロード URL（トークン付き） を使わない
+  // 画像: 20MB 以下の jpeg/png/webp を cms-uploads へ置き、callable（finalizeCmsAsset）が検査・変換して確定する。表示の URL は ダウンロード URL（トークン付き） を使わない
   const [uploading, setUploading] = useState(false);
   const upload = async (file: File): Promise<{ src: string; label: string } | undefined> => {
     if (!/^image\/(jpeg|png|webp)$/.test(file.type)) { toast('JPEG・PNG・WebP の画像を選んでください', 'info'); return undefined; }
-    if (file.size > MAX_UPLOAD_BYTES) { toast('画像は 5MB 以下にしてください', 'info'); return undefined; }
+    if (file.size > MAX_UPLOAD_BYTES) { toast('画像は 20MB 以下にしてください', 'info'); return undefined; }
     setUploading(true);
     try {
       const uploadId = newRequestId();

@@ -182,13 +182,13 @@ describe('ST-07・R-5・G-3: storage.rules', () => {
     walk('src');
     assert.deepEqual(hits, [], `getDownloadURL の使用: ${hits}`);
   });
-  test('アップロードの条件: cms-uploads/{pid}/{uid}/{uploadId} は本人・5MB 以下・image/(jpeg|png|webp)・作成のみ（上書き・削除不可）', () => {
+  test('アップロードの条件: cms-uploads/{pid}/{uid}/{uploadId} は本人・20MB 以下・image/(jpeg|png|webp)・作成のみ（上書き・削除不可）', () => {
     assert.ok(has_, 'storage.rules が無い');
     const m = /match\s+\/cms-uploads\/\{pid\}\/\{uid\}\/\{uploadId\}\s*\{/.exec(SRC);
     assert.ok(m, 'cms-uploads/{pid}/{uid}/{uploadId} の match が無い');
     const body = block(SRC, '/cms-uploads/{pid}/{uid}/{uploadId}');
     assert.match(body, /request\.auth\.uid\s*==\s*uid/);
-    assert.match(body, /request\.resource\.size\s*<=\s*5\s*\*\s*1024\s*\*\s*1024/);
+    assert.match(body, /request\.resource\.size\s*<=\s*20\s*\*\s*1024\s*\*\s*1024/);
     assert.match(body, /image\/\(jpeg\|png\|webp\)/);
     assert.ok(/allow\s+create\s*:/.test(body), 'create の allow が無い');
     assert.ok(!/allow\s+(?:[a-z,\s]*\b)?(?:write|update|delete)\b[^:]*:\s*if\s+(?!false\b)/.test(body), '上書き・削除が許されている');

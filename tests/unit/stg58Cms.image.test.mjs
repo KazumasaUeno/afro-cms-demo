@@ -12,8 +12,8 @@ const sharp = require('sharp');
 const mk = (fmt, o = {}) => sharp({ create: { width: o.w ?? 40, height: o.h ?? 30, channels: 3, background: '#ff0000' } })[fmt]().withMetadata({ exif: { IFD0: { Copyright: 'SECRET-EXIF-MARK' } } }).toBuffer();
 const ok = { projectId: 'p1', uploadId: 'u_1', callerUid: 'u1', pathUid: 'u1' };
 
-test('ST-08: 5MB 超は拒否（resource-exhausted/invalid-argument）。上限は 5MB', async () => {
-  assert.equal(I.MAX_STAGING_BYTES, 5 * 1024 * 1024);
+test('ST-08: 20MB 超は拒否（resource-exhausted/invalid-argument）。上限は 20MB', async () => {
+  assert.equal(I.MAX_STAGING_BYTES, 20 * 1024 * 1024);
   const e = await I.processImage({ ...ok, bytes: Buffer.alloc(I.MAX_STAGING_BYTES + 1) }).then(() => null, (x) => x.code);
   assert.ok(['resource-exhausted', 'invalid-argument'].includes(e), String(e));
 });
@@ -55,4 +55,18 @@ test('ST-08: パスの uid は呼び出し元。入力の uid・不正な upload
     assert.ok(codeOf(() => I.stagingPath({ projectId: 'p1', uploadId: bad, callerUid: 'u1' })), `uploadId ${bad}`);
     assert.ok(codeOf(() => I.stagingPath({ projectId: bad, uploadId: 'u1', callerUid: 'u1' })), `projectId ${bad}`);
   }
+});
+
+test('ST-08: 20MB 近い・約 4,000 万画素の JPEG を処理でき、長辺 2,560px に縮む（finalizeCmsAsset 1GiB の目安確認）', async () => {
+  // 7000x5700 = 39.9M 画素。ノイズで圧縮しにくい画像にして、元バイト数を 20MB 近くまで増やす
+  const w = 7000, h = 5700;
+  const raw = Buffer.alloc(w * h * 3);
+  let s = 12345;
+  for (let i = 0; i < raw.length; i++) { s = (s * 1103515245 + 12345) & 0x7fffffff; raw[i] = s >>> 16; }
+  const bytes = await sharp(raw, { raw: { width: w, height: h, channels: 3 } }).jpeg({ quality: 60 }).toBuffer();
+  console.log(`large jpeg bytes=${bytes.length} rss_before=${Math.round(process.memoryUsage().rss / 1048576)}MB`);
+  assert.ok(bytes.length <= I.MAX_STAGING_BYTES, `fixture ${bytes.length} must be <= limit`);
+  const r = await I.processImage({ ...ok, bytes });
+  console.log(`rss_after=${Math.round(process.memoryUsage().rss / 1048576)}MB`);
+  assert.equal(r.format, 'webp'); assert.equal(Math.max(r.width, r.height), 2560);
 });

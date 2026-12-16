@@ -234,7 +234,7 @@ ST-16〜ST-25 は本書の範囲外の条件（R-1・U-AI・platform の証跡 C
 | page? | 素材ドライブの分類（サイトマップの path） |
 | createdAt / createdBy | サーバー |
 
-- **アップロード**: クライアント → Storage `cms-uploads/{pid}/{uid}/{uploadId}`（storage.rules: 本人・≦ 5MB・`image/(jpeg|png|webp)`・案件に読み書きできる役割）→ callable `finalizeCmsAsset {projectId, uploadId, page?, alt?}` が sharp で ① `rotate()`（向きを反映）② 長辺 2,560px までに縮小 ③ **メタデータを付けずに再エンコード（Exif・GPS・ICC を落とす。`resize.ts:6` と同じ）** ④ `cms/{pid}/assets/…` へ保存 ⑤ アップロード原本を削除 ⑥ `cmsAssets` を作成。画像として読めない・ピクセル数 > 40M [TARGET] → `invalid-argument`
+- **アップロード**: クライアント → Storage `cms-uploads/{pid}/{uid}/{uploadId}`（storage.rules: 本人・≦ 20MB・`image/(jpeg|png|webp)`・案件に読み書きできる役割）→ callable `finalizeCmsAsset {projectId, uploadId, page?, alt?}` が sharp で ① `rotate()`（向きを反映）② 長辺 2,560px までに縮小 ③ **メタデータを付けずに再エンコード（Exif・GPS・ICC を落とす。`resize.ts:6` と同じ）** ④ `cms/{pid}/assets/…` へ保存 ⑤ アップロード原本を削除 ⑥ `cmsAssets` を作成。画像として読めない・ピクセル数 > 40M [TARGET] → `invalid-argument`
 - **資源上限と入力の扱い**（[DECISION] ST-08）: `sharp(input, { limitInputPixels: 40_000_000, failOn: 'error', pages: 1, animated: false })`・関数のメモリと timeout を明示・**形式は宣言 mime ではなく `metadata().format` で判定**（jpeg/png/webp 以外は拒否。SVG・GIF・HEIC を受けない）・出力は常に JPEG/WebP・`withMetadata` を呼ばない。`uploadId`・`projectId` は `^[A-Za-z0-9_-]{1,64}$` を検査してからパスを組み立て、パスの uid は**入力でなく呼び出し元の uid**
 - HEIC は v1 で受け付けない（`image/heic` を Rules で拒否し画面で案内。sharp の同梱ビルドは HEIC を読めない [INFERENCE]）。iPhone の Safari は `accept="image/*"` で JPEG に変換して渡すことが多い [INFERENCE: 実機で確認＝qa]。REQ OQ-07
 - **finalize されなかった原本**: バケットのライフサイクル規則 `matchesPrefix: cms-uploads/`・1 日で削除（platform-engineer。費用 0）

@@ -42,7 +42,7 @@ superseded_by: null
 | 認証 | Firebase Authentication（メール＋パスワード。セッションはタブ単位の sessionStorage） | [FACT:code src/live/firebase.ts:32] |
 | AI | Anthropic Claude（下書き・営業プレゼンは `claude-sonnet-5-5`、サイト診断だけ `claude-haiku-5-5`）／ Google Stitch（営業プレゼンの画面案だけ） | [FACT:code functions/src/ai/generateDraft.ts:30] [FACT:code functions/src/ai/generateDiagnosis.ts:24] [FACT:code functions/src/present/stitch.ts:25] |
 
-- **Cloud Storage は 2026-12-09 から使っている**（段階 5〜8 の CMS）。`firebase.json` に storage 節があり [FACT:code firebase.json:6]、デプロイ対象にも `storage` がある [FACT:code scripts/firebase-projects.mjs:11]。クライアントが書けるのは `cms-uploads/` への新規作成（本人・5MB 以下・jpeg/png/webp）だけで、ほかは Admin SDK が書く [FACT:code storage.rules:22] [FACT:code storage.rules:44]。`src/services/storage.ts` は demo の localStorage（名前が紛らわしいが Storage ではない）[FACT:code src/services/storage.ts:8]
+- **Cloud Storage は 2026-12-09 から使っている**（段階 5〜8 の CMS）。`firebase.json` に storage 節があり [FACT:code firebase.json:6]、デプロイ対象にも `storage` がある [FACT:code scripts/firebase-projects.mjs:11]。クライアントが書けるのは `cms-uploads/` への新規作成（本人・20MB 以下・jpeg/png/webp）だけで、ほかは Admin SDK が書く [FACT:code storage.rules:22] [FACT:code storage.rules:44]。`src/services/storage.ts` は demo の localStorage（名前が紛らわしいが Storage ではない）[FACT:code src/services/storage.ts:8]
   - 初版の Q-100（Storage を使わない方針）は実装で解消済み。`scripts/firebase-projects.mjs:10` のコメント「Storage などは使わない」は古い [INFERENCE]
 
 ## 2. ディレクトリ構成（主要部分のみ）
