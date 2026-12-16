@@ -134,7 +134,8 @@ function toneLine(input: StitchInput): string {
 
 /** ファーストビューのスライドを CSS だけで動かし、矢印・ドットを押せるようにする（JavaScript なし。radio + label + :checked） */
 const SLIDE_LINE = '- カンプの一番上（ファーストビュー）が複数の写真のスライド（矢印・ドット・横に並んだ写真のパネル）なら、JavaScript を使わず CSS の @keyframes だけで**自動で切り替わるスライド**にする: 写真を同じ位置に重ね、opacity か transform で 4〜6 秒ごとに 1 枚ずつ順に表示し、無限に繰り返す（animation-delay で時間差）。ドットも同じ周期で今の 1 枚に合わせて色が変わる。切り替えの間はゆっくり（0.8〜1.2 秒）。見出し・ボタンは写真の上で動かさない。prefers-reduced-motion: reduce では止めて 1 枚目だけを見せる。' +
-  ' 左右の矢印とドットは**押すと切り替わる**ようにする（JavaScript なし）: スライドの前に <input type="radio" name="kv" id="kv-1" class="sr-only"> を枚数分置き、矢印とドットは <label for="kv-n"> にして、:checked と兄弟セレクタ（~）の CSS で選んだ 1 枚を表示する。どれかを選んだら自動の切り替えを止める（animation: none）。各スライドの左右の矢印は、その前後の 1 枚の label にする（最後の次は 1 枚目へ戻る）。矢印・ドットは押せる大きさ（44px 以上）で cursor: pointer。';
+  ' 左右の矢印とドットは**押すと切り替わる**ようにする（JavaScript なし）: スライドの前に <input type="radio" name="kv" id="kv-1" class="sr-only"> を枚数分置き、矢印とドットは <label for="kv-n"> にして、:checked と兄弟セレクタ（~）の CSS で選んだ 1 枚を表示する。どれかを選んだら自動の切り替えを止める（animation: none）。各スライドの左右の矢印は、その前後の 1 枚の label にする（最後の次は 1 枚目へ戻る）。矢印・ドットは押せる大きさ（44px 以上）で cursor: pointer。' +
+  ' 例外: スライドは素のスタイルで 1 枚目を表示（opacity:1）、2 枚目以降を opacity:0 にする（動きが止まっても 1 枚目が見える）。radio は最初どれも checked にしない。選んだら全スライドの animation を none にし、選んだ 1 枚だけ opacity:1。';
 
 /** 添付の説明（画像の順: お客様の写真 → 今のサイトの画像）。offset = 添付の前にある画像の枚数（HTML 化はデザイン画像の 1 枚） */
 function attachmentLines(input: StitchInput, offset: number, mode: 'image' | 'html'): string[] {
@@ -196,11 +197,11 @@ export function buildImage2HtmlHtmlPrompt(input: StitchInput): string {
     `- 動き: ${v.motion}`,
     SLIDE_LINE,
     '- 動きは CSS だけで書く（@keyframes ／ transition ／ :hover ／ animation-timeline: view()）。JavaScript（<script>・on〜 属性）は書かない（実行されない）。',
-    '- 動かさない素のスタイルを最終の見え方にする（opacity:0 などで隠した状態を素のスタイルに書かない。@keyframes の from だけに書き、animation-fill-mode は both）。prefers-reduced-motion: reduce では animation と transition を none にする。',
+    '- （スライドを除き）動かさない素のスタイルを最終の見え方にする（opacity:0 などで隠した状態を素のスタイルに書かない。@keyframes の from だけに書き、animation-fill-mode は both）。prefers-reduced-motion: reduce では animation と transition を none にする。',
     '',
     '## 画像の使い方',
     ...(att.length ? ['- 添付の画像は、カンプでその画像が使われている場所だけに、次の印で <img> を作る（ロゴはヘッダーなどにそのまま）。カンプに描かれていない場所へ置いたり、無理に全部を使ったりしない（お客様の写真・ロゴはカンプにあれば必ず使う）:', ...att] : ['- （添付の写真なし）']),
-    '- カンプにある写真のうち添付の画像でないもの（新しく描かれた写真。今のサイトの写真が合わなかった場所を含む）は <img data-crop="x1,y1,x2,y2" alt="内容"> と書く。座標はカンプ全体を幅 1000・高さ 1000 とみなした左上と右下。写真の部分だけを囲み、見出し・ボタンなどの文字や図形を含めない。src は書かない（後でこちらが入れる）。背景写真も同様に <img data-crop="..." class="absolute inset-0 w-full h-full object-cover"> で作る（CSS の background-image に写真を書かない）。',
+    `- カンプにある写真のうち添付の画像でないもの（新しく描かれた写真${input.newSite ? '' : '。今のサイトの写真が合わなかった場所を含む'}）は <img data-crop="x1,y1,x2,y2" alt="内容"> と書く。座標はカンプ全体を幅 1000・高さ 1000 とみなした左上と右下。写真の部分だけを囲み、見出し・ボタンなどの文字や図形を含めない。src は書かない（後でこちらが入れる）。背景写真も同様に <img data-crop="..." class="absolute inset-0 w-full h-full object-cover"> で作る（CSS の background-image に写真を書かない）。`,
     '- 文字は必ず HTML の文字で書く（画像に文字を含めない）。ロゴ・アイコン・図形はインライン SVG か CSS。ダミー画像・外部の画像 URL は使わない。',
     `- ${FACT_RULE}画像に描かれていても書かない。`,
     '',

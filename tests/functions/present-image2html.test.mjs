@@ -254,7 +254,7 @@ test('flags / cost: provider parse, Gemini secret bound for image2html, worst co
 
 const SITE = (id, role = 'photo') => ({ id, role, w: 800, h: 600, mime: 'image/webp', bytes: new Uint8Array([0x52, 0x49, 0x46, 0x46, 4, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, id, 2, 3, 4]) });
 
-test('I2H-2.0.0: 要望が一番上・3 案の役割・1 行の回答（「（明るく）」なし）・配色の目安なし・暗い方向なし', () => {
+test('I2H-2.1.0: 要望が一番上・3 案の役割・1 行の回答（「（明るく）」なし）・配色の目安なし・暗い方向なし', () => {
   const { buildImage2HtmlHtmlPrompt, IMAGE2HTML_VARIANTS, IMAGE2HTML_PROMPT_VERSION } = req(join(libDir, 'present/image2htmlPrompts.js'));
   assert.equal(IMAGE2HTML_PROMPT_VERSION, 'I2H-2.1.0');
   assert.deepEqual(IMAGE2HTML_VARIANTS.map((v) => v.name), ['ミニマル案', 'クリエイティブ案', 'リッチ案']);
@@ -325,6 +325,11 @@ test('I2H-2.1.0: 事実の行（要素ごと置かない・空欄を描かない
   }
   // b) 新設: 今のサイトの文は出ない・NEW_PHOTO_LINE。添付なしは写真を積極的に使う行のまま
   const fi = buildImage2HtmlImagePrompt(fresh);
+  for (const input of [fresh, freshNoPhoto]) for (const index of [0, 1, 2]) assert.ok(!buildImage2HtmlHtmlPrompt({ ...input, index }).includes('今のサイト'), 'new site html: no current-site wording');
+  const rh = buildImage2HtmlHtmlPrompt(renewal);
+  assert.ok(rh.includes('（新しく描かれた写真。今のサイトの写真が合わなかった場所を含む）'), 'renewal crop line unchanged');
+  // スライドの例外（素のスタイルで 1 枚目を表示・radio は最初 checked なし）と、素のスタイルの規則の範囲
+  assert.ok(rh.includes('例外: スライドは素のスタイルで 1 枚目を表示（opacity:1）、2 枚目以降を opacity:0') && rh.includes('radio は最初どれも checked にしない') && rh.includes('- （スライドを除き）動かさない素のスタイルを最終の見え方にする'));
   assert.ok(fi.includes(NEW_PHOTO) && !fi.includes('今のサイト'), 'new site: no current-site line');
   assert.ok(fi.includes('添付のお客様の写真の作風'));
   const fn = buildImage2HtmlImagePrompt(freshNoPhoto);
@@ -457,6 +462,25 @@ test('0.70.0 リッチの動き: Ken Burns・view() の入場・marquee・hover 
   assert.equal(r.status, 'ok');
   for (const k of ['@keyframes kb', 'scale(1.15)', '@keyframes mq', 'translateX(-50%)', 'infinite', 'animation-timeline:view()', 'animation-range', ':hover', 'translateY(-8px)']) assert.ok(r.html.includes(k), k);
   assert.ok(/prefers-reduced-motion: reduce[^}]*\{[\s\S]*animation[\s\S]*none/.test(r.html), 'reduced-motion が animation を止める');
+});
+
+test('I2H-2.1.0 押せる CSS スライド: radio（checked なし）・label for・:checked ~ の CSS は sanitize と afterHtml を通り、reduced-motion の animation:none が最後に付く', async () => {
+  const css = '@keyframes kv{0%,30%{opacity:1}36%,100%{opacity:0}}.slide{position:absolute;inset:0;opacity:0;animation:kv 15s infinite both}.slide.s1{opacity:1}.s2{animation-delay:5s}.s3{animation-delay:10s}' +
+    '#kv-1:checked~.slides .slide,#kv-2:checked~.slides .slide,#kv-3:checked~.slides .slide{animation:none;opacity:0}#kv-1:checked~.slides .s1,#kv-2:checked~.slides .s2,#kv-3:checked~.slides .s3{opacity:1}' +
+    '@media (prefers-reduced-motion: reduce){.slide{animation:none}}';
+  const radios = [1, 2, 3].map((n) => `<input type="radio" name="kv" id="kv-${n}" class="sr-only">`).join('');
+  const slides = [1, 2, 3].map((n) => `<div class="slide s${n}"><label for="kv-${n === 1 ? 3 : n - 1}" class="prev">‹</label><label for="kv-${n === 3 ? 1 : n + 1}" class="next">›</label></div>`).join('');
+  const dots = [1, 2, 3].map((n) => `<label for="kv-${n}" class="dot"></label>`).join('');
+  const safe = sanitizeStitchHtml(`<!DOCTYPE html><html><head><style>${css}</style></head><body><section class="kv">${radios}<div class="slides">${slides}</div><nav>${dots}</nav></section></body></html>`, { keepPhotoMark: true });
+  let classes = null;
+  const r = await buildAfterHtml(safe, null, [], { compileCss: async (c) => { classes = c; return '.sr-only{position:absolute;width:1px;height:1px}'; }, allowI2h: true });
+  assert.equal(r.status, 'ok');
+  assert.equal((r.html.match(/<input type="radio" name="kv" id="kv-[123]" class="sr-only"/g) ?? []).length, 3, 'radio 3 つ（属性そのまま）');
+  assert.ok(!/checked(?!~|:)/.test(r.html.replace(/:checked/g, '')), 'checked 属性は付かない');
+  assert.equal((r.html.match(/<label for="kv-[123]"/g) ?? []).length, 9, 'label for 9 つ');
+  for (const k of ['#kv-1:checked~.slides .slide', '#kv-2:checked~.slides .s2', '@keyframes kv', '.slide.s1{opacity:1}']) assert.ok(r.html.includes(k), k);
+  assert.ok(classes.includes('sr-only'), 'sr-only は Tailwind へ渡る');
+  assert.ok(r.html.lastIndexOf('@media (prefers-reduced-motion: reduce){*,*::before,*::after{animation:none!important') > r.html.indexOf('#kv-1:checked'), 'reduce の animation:none が最後');
 });
 
 test('0.70.0 afterHtml: header のロゴを s{ID} で指したら header のロゴの枠は済み（ロゴは 1 つだけ・次の header の img はロゴにならない）', async () => {

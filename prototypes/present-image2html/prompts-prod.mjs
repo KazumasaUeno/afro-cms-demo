@@ -81,7 +81,8 @@ const TONE_LINE = (hasPhotos) => hasPhotos
 
 // --slide（2026-12-17 ユーザー「一番上のスライドが動けばでかい」）: ファーストビューのスライドを CSS だけで自動で切り替える
 const SLIDE_LINE = '- カンプの一番上（ファーストビュー）が複数の写真のスライド（矢印・ドット・横に並んだ写真のパネル）なら、JavaScript を使わず CSS の @keyframes だけで**自動で切り替わるスライド**にする: 写真を同じ位置に重ね、opacity か transform で 4〜6 秒ごとに 1 枚ずつ順に表示し、無限に繰り返す（animation-delay で時間差）。ドットも同じ周期で今の 1 枚に合わせて色が変わる。切り替えの間はゆっくり（0.8〜1.2 秒）。見出し・ボタンは写真の上で動かさない。prefers-reduced-motion: reduce では止めて 1 枚目だけを見せる。' +
-  ' 左右の矢印とドットは**押すと切り替わる**ようにする（JavaScript なし）: スライドの前に <input type="radio" name="kv" id="kv-1" class="sr-only"> を枚数分置き、矢印とドットは <label for="kv-n"> にして、:checked と兄弟セレクタ（~）の CSS で選んだ 1 枚を表示する。どれかを選んだら自動の切り替えを止める（animation: none）。各スライドの左右の矢印は、その前後の 1 枚の label にする（最後の次は 1 枚目へ戻る）。矢印・ドットは押せる大きさ（44px 以上）で cursor: pointer。';
+  ' 左右の矢印とドットは**押すと切り替わる**ようにする（JavaScript なし）: スライドの前に <input type="radio" name="kv" id="kv-1" class="sr-only"> を枚数分置き、矢印とドットは <label for="kv-n"> にして、:checked と兄弟セレクタ（~）の CSS で選んだ 1 枚を表示する。どれかを選んだら自動の切り替えを止める（animation: none）。各スライドの左右の矢印は、その前後の 1 枚の label にする（最後の次は 1 枚目へ戻る）。矢印・ドットは押せる大きさ（44px 以上）で cursor: pointer。' +
+  ' 例外: スライドは素のスタイルで 1 枚目を表示（opacity:1）、2 枚目以降を opacity:0 にする（動きが止まっても 1 枚目が見える）。radio は最初どれも checked にしない。選んだら全スライドの animation を none にし、選んだ 1 枚だけ opacity:1。';
 
 export function makeBuilders({ noFact = false, fix = false, slide = false } = {}) {
   const fact = fix ? FACT_RULE_FIX : FACT_RULE;
