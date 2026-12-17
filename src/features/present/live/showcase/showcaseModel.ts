@@ -105,7 +105,7 @@ export function hotspotStyle(selected: number | null): string {
  */
 export function hotspotScrollStyle(selected: number | null): string {
   if (selected === null || !Number.isInteger(selected) || selected < 1 || selected > HOTSPOT_MAX) return '';
-  return `<style>html{scroll-snap-type:y mandatory;animation:hs-go 1s forwards}@keyframes hs-go{to{scroll-snap-type:none}}[data-hs="${selected}"]{scroll-snap-align:start;scroll-margin-top:24px}</style>`;
+  return `<style>:root{scroll-snap-type:y mandatory;animation:hs-go 1s forwards}@keyframes hs-go{to{scroll-snap-type:none}}[data-hs="${selected}"]{scroll-snap-align:start;scroll-margin-top:24px}</style>`;
 }
 
 /** After の HTML（afterSrcDoc の結果）へ style を足す（</body> の前。無ければ末尾）。ホットスポットが無い・足すと上限を超えるなら元のまま */
