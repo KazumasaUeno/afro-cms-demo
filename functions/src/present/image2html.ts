@@ -80,7 +80,15 @@ const area = (x: { box: { width: number; height: number } }) => x.box.width * x.
  * - イラストは IMAGE2HTML_REGEN_ILLUST_MAX まで（大きい順）。残りは写真 → 模様（大きい順）
  * - 2K（hi）は選んだ中で面積がいちばん大きい 1 つだけ。返す順は illust → photo → pattern、同じ種類は大きい順
  */
-export function pickRegenTargets<T extends { kind: Image2HtmlCropKind; box: { width: number; height: number } }>(xs: readonly T[], max: number, minSide = IMAGE2HTML_REGEN_MIN_SIDE_PX): (T & { hi: boolean })[] {
+export function pickRegenTargets<T extends { kind: Image2HtmlCropKind; box: { width: number; height: number }; bg?: boolean }>(xs: readonly T[], max: number, minSide = IMAGE2HTML_REGEN_MIN_SIDE_PX): (T & { hi: boolean })[] {
+  // I2H-2.3.0: 背景（bg）の切り出しは文字が焼き込まれたまま使うと HTML の文字と二重になるので、大きさに関わらず最優先で作り直す（上限の中で大きい順）
+  const bgs = xs.filter((x) => x.bg === true).sort((a, b) => area(b) - area(a)).slice(0, Math.max(0, max));
+  if (bgs.length) {
+    const others = pickRegenTargets(xs.filter((x) => x.bg !== true), max - bgs.length, minSide).map(({ hi: _hi, ...x }) => x as unknown as T);
+    const all = [...bgs, ...others];
+    const top = [...all].sort((a, b) => area(b) - area(a))[0];
+    return all.sort((a, b) => KIND_PRIORITY[a.kind] - KIND_PRIORITY[b.kind] || area(b) - area(a)).map((x) => ({ ...x, hi: x === top }));
+  }
   const ok = xs.filter((x) => x.box.width >= minSide || x.box.height >= minSide);
   const illust = ok.filter((x) => x.kind === 'illust').sort((a, b) => area(b) - area(a));
   const rest = ok.filter((x) => x.kind !== 'illust').sort((a, b) => KIND_PRIORITY[a.kind] - KIND_PRIORITY[b.kind] || area(b) - area(a));
@@ -93,6 +101,16 @@ export function pickRegenTargets<T extends { kind: Image2HtmlCropKind; box: { wi
   return picked
     .sort((a, b) => KIND_PRIORITY[a.kind] - KIND_PRIORITY[b.kind] || area(b) - area(a))
     .map((x) => ({ ...x, hi: x === top }));
+}
+
+/**
+ * 背景として敷く切り出しか（I2H-2.3.0）: class に inset-0 / -z-（後ろへ敷く）を持つ、または data-crop-kind="pattern"。
+ * 背景はカンプ上で文字が重なっているので、作り直し（文字消し）に失敗した・対象から漏れたときに切り出しのまま使うと、
+ * 画像の中の文字と HTML の文字が二重になる → 切り出しのままは使わず枠にする
+ */
+export function isBackgroundImg(tag: string): boolean {
+  const cls = ' ' + (attrOf(tag, 'class') ?? '').toLowerCase().replace(/\s+/g, ' ') + ' ';
+  return /\s(?:[\w:-]+:)?(?:inset-0|-z-\d+|-z-\[-?\d+\])\s/.test(cls) || parseCropKind(attrOf(tag, 'data-crop-kind')) === 'pattern';
 }
 
 export type ChromaKeyFn = (bytes: Uint8Array) => Promise<Uint8Array>;
@@ -390,8 +408,8 @@ export function createImage2HtmlGenerator(deps: Image2HtmlDeps): StitchGenerator
       const boxOf = (t: string) => cropBox(attrOf(t, 'data-crop') ?? '', size.w, size.h);
       // I2H-2.1.0: data-crop-kind（illust / pattern。無い・知らない値は photo）で順と指示文を変える
       const regenTargets = pickRegenTargets([...new Set(tags)]
-        .map((t) => ({ t, box: boxOf(t), kind: parseCropKind(attrOf(t, 'data-crop-kind')) }))
-        .filter((x): x is { t: string; box: NonNullable<ReturnType<typeof boxOf>>; kind: Image2HtmlCropKind } => x.box !== null), IMAGE2HTML_REGEN_MAX, deps.regenMinSidePx);
+        .map((t) => ({ t, box: boxOf(t), kind: parseCropKind(attrOf(t, 'data-crop-kind')), bg: isBackgroundImg(t) }))
+        .filter((x): x is { t: string; box: NonNullable<ReturnType<typeof boxOf>>; kind: Image2HtmlCropKind; bg: boolean } => x.box !== null), IMAGE2HTML_REGEN_MAX, deps.regenMinSidePx);
       if (regenTargets.length && remaining() > IMAGE2HTML_REGEN_RESERVE_MS + 5_000) {
         regenTried = regenTargets.length;
         // 予約は 1 件ずつ順に（ledger の競合と「予約したのに送らない」を避ける）→ 送信は並行。deleting / not-found は案ごと止める
@@ -455,7 +473,8 @@ export function createImage2HtmlGenerator(deps: Image2HtmlDeps): StitchGenerator
               bytes = null;
             }
           }
-          if (!bytes) {
+          // 背景の切り出しは作り直し（文字消し）に成功したものだけ使う。失敗・対象外は枠へ（文字の二重を避ける。I2H-2.3.0）
+          if (!bytes && !isBackgroundImg(t)) {
             try {
               bytes = box ? await crop(design, box, IMAGE2HTML_CROP_LEVELS[lv]) : null;
             } catch {

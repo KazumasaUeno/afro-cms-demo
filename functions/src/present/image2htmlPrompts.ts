@@ -16,6 +16,7 @@
  * 評価結果: プロトタイプ n=1（実サイト Aigran）のみ。本番の実データでは未評価 [n=0]。戻し方: PRESENT_DESIGN_PROVIDER=gemini（または stitch）
  * - I2H-2.1.0（0.71.0 PLAN §1.3・R5）: 2 段目（HTML 化）だけに「改善ポイントの印」を 1 節足す。要点 3〜4 か所の箱に data-hs="1"〜"4"・data-hs-title（20 字以内）・
  *   data-hs-reason（80 字以内・です/ます・入力に無い事実を書かない）を付け、position 未指定の箱には class に relative を足させる（画面の番号の丸は [data-hs].relative だけ）。
+ * - I2H-2.3.0（2026-12-17 ユーザー指摘「背景に同じ文字が入って見にくい」）: 背景の画像は文字を消した画像に差し替わる・見える文字は HTML で書く、の 1 文を足し、作り直しの指示文に「文字を 1 文字も残さない」を足した。サーバー側: 背景（inset-0 / -z- / pattern）は作り直しを最優先・失敗時は切り出しのままでなく枠。戻し方: 版を I2H-2.2.0 に戻す
  * - I2H-2.2.0（2026-12-17 ユーザー指示「改善ポイントの文章を長く」）: data-hs-reason を 80 字以内 → 120〜160 字・2〜3 文（何を変えたか＋誰にどう効くか）。画面・PDF の切り詰めは 80 → 180 字。戻し方: この行の前の文に戻し版を 2.1.0 へ
  *   1 段目（画像）は変えない。見出し・理由の文は image2html.ts が visibleText に足して事実チェックへ通す（R6）。スタジオ AI はこの指示文を使わない（R8: studioAi/index.ts は出口 stitch 固定）。
  *   評価: 本物の AI では未評価 [n=0]（印が付く率・位置の妥当さは未計測）。戻し方: hotspotLines の節を外し、版を I2H-2.0.0 に戻す（印が無い After は画面が improvementPoints の一覧に落ちる）
@@ -24,7 +25,7 @@ import { PRESENT_FREE_DESIGN_LIMITS, isPresentSiteType, type PresentSiteType } f
 import type { PresentPhotoImage, PresentSiteImage, StitchInput } from './ports';
 import { SITE_TYPE_EN, cleanText } from './prompts';
 
-export const IMAGE2HTML_PROMPT_VERSION = 'I2H-2.2.0';
+export const IMAGE2HTML_PROMPT_VERSION = 'I2H-2.3.0';
 
 /** 案ごとの役割（プロトタイプ I2H-0.3.0 と同じ文） */
 export const IMAGE2HTML_VARIANTS = [
@@ -225,7 +226,7 @@ export function buildImage2HtmlHtmlPrompt(input: StitchInput): string {
     '',
     '## 画像の使い方',
     ...(att.length ? ['- 添付の画像は、カンプでその画像が使われている場所だけに、次の印で <img> を作る（ロゴはヘッダーなどにそのまま）。カンプに描かれていない場所へ置いたり、無理に全部を使ったりしない（お客様の写真・ロゴはカンプにあれば必ず使う）:', ...att] : ['- （添付の写真なし）']),
-    `- カンプにある写真のうち添付の画像でないもの（新しく描かれた写真${input.newSite ? '' : '。今のサイトの写真が合わなかった場所を含む'}）は <img data-crop="x1,y1,x2,y2" alt="内容"> と書く。座標はカンプ全体を幅 1000・高さ 1000 とみなした左上と右下。写真の部分だけを囲み、見出し・ボタンなどの文字や図形を含めない。src は書かない（後でこちらが入れる）。背景写真も同様に <img data-crop="..." class="absolute inset-0 w-full h-full object-cover"> で作る（CSS の background-image に写真を書かない）。`,
+    `- カンプにある写真のうち添付の画像でないもの（新しく描かれた写真${input.newSite ? '' : '。今のサイトの写真が合わなかった場所を含む'}）は <img data-crop="x1,y1,x2,y2" alt="内容"> と書く。座標はカンプ全体を幅 1000・高さ 1000 とみなした左上と右下。写真の部分だけを囲み、見出し・ボタンなどの文字や図形を含めない。src は書かない（後でこちらが入れる）。背景写真も同様に <img data-crop="..." class="absolute inset-0 w-full h-full object-cover"> で作る（CSS の background-image に写真を書かない）。背景の画像の中に文字は残らない（こちらが文字を消した画像に差し替える）ので、カンプの背景に見えている文字は、画像に頼らず必ず HTML の文字で上に書く（背景と同じ文字を二重に出さない）。`,
     ILLUST_LINE,
     `- ${FACT_RULE}画像に描かれていても書かない。`,
     '',
@@ -243,7 +244,7 @@ export function buildImage2HtmlHtmlPrompt(input: StitchInput): string {
 export const IMAGE2HTML_THINKING_LEVELS: readonly ('low' | 'medium')[] = ['low', 'low', 'low'];
 
 export const IMAGE2HTML_REGEN_PROMPT =
-  '添付は、Web デザインから切り出した写真です。同じ写真（同じ被写体・構図・色・明るさ）のまま、文字・ボタン・ロゴ・図形・半透明の重なりなど写真以外のものをすべて消し、写真だけにしてください。文字が重なっていた部分は自然に補完する。自然で高画質な実写に仕上げ、新しい文字や記号は一切入れない。';
+  '添付は、Web デザインから切り出した写真です。同じ写真（同じ被写体・構図・色・明るさ）のまま、文字・ボタン・ロゴ・図形・半透明の重なりなど写真以外のものをすべて消し、写真だけにしてください。文字が重なっていた部分は自然に補完する。自然で高画質な実写に仕上げ、新しい文字や記号は一切入れない。大きな見出し・薄い文字・看板風の文字・透かしも含め、文字は 1 文字も残さない（この写真は背景として使い、文字は別に HTML で重ねる）。';
 
 /** イラスト（data-crop-kind="illust"）の作り直し: 絵だけ残し背景を純緑 #00FF00 に（image2html.ts が透明にする）。試作 run.mjs の REGEN_CUTOUT_PROMPT と同じ文 */
 export const IMAGE2HTML_REGEN_CUTOUT_PROMPT =
@@ -251,7 +252,7 @@ export const IMAGE2HTML_REGEN_CUTOUT_PROMPT =
 
 /** 模様（data-crop-kind="pattern"）の作り直し: 作風はそのまま、重なった文字・ボタン・ロゴだけ消す。試作 run.mjs の REGEN_ILLUST_PROMPT と同じ文 */
 export const IMAGE2HTML_REGEN_PATTERN_PROMPT =
-  '添付は、Web デザインから切り出したイラスト・模様・図版です。同じ絵柄・作風（線・色・塗り・質感）・構図のまま、重なっている文字・ボタン・ロゴだけを消してください。消した部分は周りの模様・絵柄で自然に補完する。実写にしない。新しい文字や記号は一切入れない。';
+  '添付は、Web デザインから切り出したイラスト・模様・図版です。同じ絵柄・作風（線・色・塗り・質感）・構図のまま、重なっている文字・ボタン・ロゴだけを消してください。大きな見出し・薄い文字・透かしも含め、文字は 1 文字も残さない。消した部分は周りの模様・絵柄で自然に補完する。実写にしない。新しい文字や記号は一切入れない。';
 
 /** 切り出しの種類（data-crop-kind）。無い・知らない値は photo */
 export type Image2HtmlCropKind = 'photo' | 'illust' | 'pattern';
