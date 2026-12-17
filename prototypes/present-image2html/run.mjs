@@ -2,17 +2,37 @@
 // 試作: お客様の入力 → (1) Gemini 画像モデルでデザインカンプ → (2) Gemini Hydrogen で HTML 化 → 写真の切り出し → 比較ページ。
 // 使い方は README.md。本番の functions / DB / 設定には触れない。
 import { readFile, writeFile, mkdir, copyFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gemini, partsOf, finishOf, costJpy, ledger, fileToInline, extractHtml, imageSize, esc } from './lib.mjs';
-import { VARIANTS, PROMPT_VERSION, buildImagePrompt, buildHtmlPrompt, REGEN_PROMPT } from './prompts.mjs';
+import * as P0 from './prompts.mjs';
+import * as PP from './prompts-prod.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const args = Object.fromEntries(
   process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith('--') ? [...acc, [a.slice(2), all[i + 1] && !all[i + 1].startsWith('--') ? all[i + 1] : 'true']] : acc), []),
 );
+// --prompt prod: 本番 I2H-2.0.0 の新設の枝の写し（prompts-prod.mjs）。--no-fact で FACT_RULE を外す（2026-12-17 検証）
+const PROD = args.prompt === 'prod';
+const NO_FACT = args['no-fact'] === 'true';
+const FIX = args.fix === 'true';
+const SLIDE = args.slide === 'true';
+const ILLUST = args.illust === 'true';
+const REGEN_CUTOUT_PROMPT = '添付は、Web デザインから切り出したイラスト（1 つの絵・図版）です。同じ絵柄・作風（線・色・塗り）・形のまま、イラスト本体だけを残し、**背景をすべて完全に均一な純緑（#00FF00）に置き換えてください**（模様・紙の質感・影・地面・重なった文字やボタンもすべて消して純緑にする）。イラストの中に純緑は使わない。実写にしない。新しい文字や記号は入れない。';
+const REGEN_ILLUST_PROMPT = '添付は、Web デザインから切り出したイラスト・模様・図版です。同じ絵柄・作風（線・色・塗り・質感）・構図のまま、重なっている文字・ボタン・ロゴだけを消してください。消した部分は周りの模様・絵柄で自然に補完する。実写にしない。新しい文字や記号は一切入れない。';
+const DESIGN_FROM = args['design-from']; // 例: prodrun-C → out/prodrun-C-{n}/design-{n}.jpg を使い、画像の段を省く
+// --prompt-file-dir: 本番のビルダーで書いた指示文（prod-prompts.mjs の出力: prompt-image-{n}.txt・prompt-html-{n}.txt・slots.json・version.txt）をそのまま使う（2026-12-17 I2H-2.1.0 回帰）
+const PROMPT_DIR = args['prompt-file-dir'] ? path.resolve(args['prompt-file-dir']) : null;
+const { REGEN_PROMPT } = P0;
+const VARIANTS = PROD || PROMPT_DIR ? PP.VARIANTS : P0.VARIANTS;
+const PROMPT_VERSION = PROMPT_DIR
+  ? `${readFileSync(path.join(PROMPT_DIR, 'version.txt'), 'utf8').trim()} (prod builder)`
+  : PROD ? `${PP.PROMPT_VERSION}${NO_FACT ? ' no-fact' : ''}${FIX ? ' fix' : ''}${SLIDE ? ' slide' : ''}${ILLUST ? ' illust' : ''}` : P0.PROMPT_VERSION;
+const fromDir = (kind) => (_input, v) => readFileSync(path.join(PROMPT_DIR, `prompt-${kind}-${v.no}.txt`), 'utf8');
+const { buildImagePrompt, buildHtmlPrompt } = PROMPT_DIR ? { buildImagePrompt: fromDir('image'), buildHtmlPrompt: fromDir('html') } : PROD ? PP.makeBuilders({ noFact: NO_FACT, fix: FIX, slide: SLIDE, illust: ILLUST }) : P0;
+const SLOTS = PROMPT_DIR ? JSON.parse(readFileSync(path.join(PROMPT_DIR, 'slots.json'), 'utf8')) : null; // 試作の photos の順 → data-i2h-photo の slot（s1〜）
 const INPUT = path.resolve(args.input ?? path.join(HERE, 'sample', 'input.json'));
 const IMAGE_MODEL = args['image-model'] ?? 'gemini-3-pro-image';
 const HTML_MODEL = args['html-model'] ?? 'gemini-4-hydrogen';
@@ -42,7 +62,7 @@ function loadSharp() {
 async function main() {
   const input = JSON.parse(await readFile(INPUT, 'utf8'));
   const inputDir = path.dirname(INPUT);
-  const photos = (input.photos ?? []).map((p) => ({ ...p, abs: path.resolve(inputDir, p.file) }));
+  const photos = (input.photos ?? []).map((p, i) => ({ ...p, ...(SLOTS ? { slot: SLOTS[i] } : {}), abs: path.resolve(inputDir, p.file) }));
   for (const p of photos) if (!existsSync(p.abs)) throw new Error(`写真が見つかりません: ${p.file}`);
   await mkdir(OUT, { recursive: true });
   const photoFiles = [];
@@ -56,7 +76,7 @@ async function main() {
   const sharp = loadSharp();
   console.log(`出力: ${OUT}\n画像: ${IMAGE_MODEL} ${ASPECT} ${IMAGE_SIZE} ／ HTML: ${HTML_MODEL}${THINK ? ` think=${THINK}` : ''} ／ 切り出し: ${sharp ? 'sharp' : 'object-view-box（Chrome/Edge のみ）'} ／ 累計 ¥${book.data.totalJpy}`);
   // 3 案分の最悪値を先に確認（途中で上限に当たって半端に終わらないように）
-  book.assertRoom(ONLY.length * (WORST.image + WORST.html + (REGEN ? REGEN_MAX * WORST.regen : 0)));
+  book.assertRoom(ONLY.length * ((DESIGN_FROM ? 0 : WORST.image) + WORST.html + (REGEN ? REGEN_MAX * WORST.regen : 0)));
 
   const started = Date.now();
   const results = await Promise.all(VARIANTS.filter((v) => ONLY.includes(v.no)).map((v) => runVariant(v, { input, photos, photoFiles, photoInline, book, sharp })));
@@ -75,15 +95,22 @@ async function runVariant(v, { input, photos, photoFiles, photoInline, book, sha
     // ---- 1. デザインカンプ ----
     const imagePrompt = buildImagePrompt(input, v);
     await writeFile(path.join(OUT, `prompt-image-${v.no}.txt`), imagePrompt);
-    book.assertRoom(WORST.image);
-    const img = await gemini(IMAGE_MODEL, {
-      contents: [{ role: 'user', parts: [{ text: imagePrompt }, ...photoInline] }],
-      generationConfig: { responseModalities: ['TEXT', 'IMAGE'], imageConfig: { aspectRatio: ASPECT, imageSize: IMAGE_SIZE } },
-    }, { timeoutMs: 240_000 });
+    let img;
+    if (DESIGN_FROM) {
+      // 既存のデザイン画像を使い、画像の段を省く（HTML の段だけ比べる）
+      const buf = await readFile(path.join(OUT_ROOT, `${DESIGN_FROM}-${v.no}`, `design-${v.no}.jpg`));
+      img = { ms: 0, usage: {}, json: { candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/jpeg', data: buf.toString('base64') } }] } }] } };
+    } else {
+      book.assertRoom(WORST.image);
+      img = await gemini(IMAGE_MODEL, {
+        contents: [{ role: 'user', parts: [{ text: imagePrompt }, ...photoInline] }],
+        generationConfig: { responseModalities: ['TEXT', 'IMAGE'], imageConfig: { aspectRatio: ASPECT, imageSize: IMAGE_SIZE } },
+      }, { timeoutMs: 240_000 });
+    }
     r.imageMs = img.ms;
-    const jImg = costJpy(IMAGE_MODEL, img.usage);
+    const jImg = DESIGN_FROM ? 0 : costJpy(IMAGE_MODEL, img.usage);
     r.jpy += jImg;
-    await book.add({ step: `image-${v.no}`, model: IMAGE_MODEL, ms: img.ms, jpy: jImg, usage: img.usage });
+    if (!DESIGN_FROM) await book.add({ step: `image-${v.no}`, model: IMAGE_MODEL, ms: img.ms, jpy: jImg, usage: img.usage });
     const imgPart = partsOf(img.json).find((p) => p.inlineData?.data);
     if (!imgPart) throw new Error(`画像が返らなかった（finish=${finishOf(img.json)}）`);
     const designBuf = Buffer.from(imgPart.inlineData.data, 'base64');
@@ -113,6 +140,7 @@ async function runVariant(v, { input, photos, photoFiles, photoInline, book, sha
     if (!page) throw new Error(`HTML が取れなかった（finish=${r.finish}）`);
 
     // ---- 3. 写真: お客様の写真の数・AI の写真の切り出し ----
+    if (PROD || PROMPT_DIR) page = page.replace(/<img\b([^>]*?)\bdata-i2h-photo\s*=\s*["']([^"']+)["']([^>]*)>/gi, (m, pre, slot, post) => { const i = photos.findIndex((p) => String(p.slot) === slot); return i < 0 ? m : `<img${pre.replace(/\ssrc\s*=\s*(?:"[^"]*"|'[^']*')/gi, '')}src="${photoFiles[i]}" data-i2h-photo="${slot}"${post.replace(/\ssrc\s*=\s*(?:"[^"]*"|'[^']*')/gi, '')}>`; });
     r.clientPhotosUsed = photoFiles.filter((f) => page.includes(f)).length;
     const tR = Date.now();
     page = await applyCrops(page, v, r, designBuf, sharp, book);
@@ -150,11 +178,12 @@ async function applyCrops(page, v, r, designBuf, sharp, book) {
       const top = Math.round((y1 / 1000) * size.h);
       const width = Math.max(1, Math.min(size.w - left, Math.round(((x2 - x1) / 1000) * size.w)));
       const height = Math.max(1, Math.min(size.h - top, Math.round(((y2 - y1) / 1000) * size.h)));
-      const name = `crop-${v.no}-${i + 1}.jpg`;
+      const kind = (m[0].match(/data-crop-kind\s*=\s*["'](\w+)/i) || [])[1] || 'photo';
+      const name = `crop-${v.no}-${i + 1}.${kind === 'illust' ? 'png' : 'jpg'}`;
       try {
         const cropBuf = await sharp(designBuf).extract({ left, top, width, height }).jpeg({ quality: 92 }).toBuffer();
-        await writeFile(path.join(OUT, name), cropBuf);
-        jobs.push({ name, cropBuf, width, height });
+        await writeFile(path.join(OUT, name), kind === 'illust' ? await sharp(cropBuf).png().toBuffer() : cropBuf);
+        jobs.push({ name, cropBuf, width, height, kind, illust: kind !== 'photo' });
         replacement = clean.replace(/^<img\b/i, `<img src="${name}"`);
         r.crops++;
       } catch {
@@ -177,15 +206,28 @@ const nearestAspect = (w, h) => ASPECTS.reduce((b, a) => (Math.abs(Math.log(a[1]
 
 /** 切り出した写真を、文字なしの写真として作り直す（大きい順に REGEN_MAX 枚・並行。失敗は切り出しのまま） */
 async function regenPhotos(jobs, v, r, book) {
-  const todo = [...jobs].sort((a, b) => b.width * b.height - a.width * a.height).slice(0, REGEN_MAX);
+  // 優先: 単体のイラスト（透明背景にする）→ 写真 → 模様。同じ種類の中は面積の大きい順
+  // 12-17 レビュー反映（本番 image2html.ts pickRegenTargets と同じ）: 小さい切り出し（幅・高さとも 96px 未満）は作り直さない・写真/模様の最大 1 つは必ず・イラストは 3 まで・2K は面積最大の 1 つ
+  const pri = (j) => (j.kind === 'illust' ? 0 : j.kind === 'photo' ? 1 : 2);
+  const ar = (j) => j.width * j.height;
+  const ok = jobs.filter((j) => j.width >= 96 || j.height >= 96);
+  const ill = ok.filter((j) => j.kind === 'illust').sort((a, b) => ar(b) - ar(a));
+  const rest = ok.filter((j) => j.kind !== 'illust').sort((a, b) => pri(a) - pri(b) || ar(b) - ar(a));
+  const picked = [];
+  const big = [...rest].sort((a, b) => ar(b) - ar(a))[0];
+  if (big) picked.push(big);
+  for (const j of ill.slice(0, 3)) if (picked.length < REGEN_MAX) picked.push(j);
+  for (const j of rest) if (picked.length < REGEN_MAX && !picked.includes(j)) picked.push(j);
+  const top = [...picked].sort((a, b) => ar(b) - ar(a))[0];
+  const todo = picked.sort((a, b) => pri(a) - pri(b) || ar(b) - ar(a));
   r.regenTried = todo.length;
   r.regenOk = 0;
   await Promise.all(todo.map(async (j, idx) => {
     try {
       book.assertRoom(WORST.regen);
-      const sizeKey = idx === 0 ? '2K' : '1K'; // いちばん大きい写真（ヒーロー）だけ 2K
+      const sizeKey = j === top ? '2K' : '1K'; // 面積最大の 1 枚だけ 2K
       const res = await gemini(REGEN_MODEL, {
-        contents: [{ role: 'user', parts: [{ text: REGEN_PROMPT }, { inlineData: { mimeType: 'image/jpeg', data: j.cropBuf.toString('base64') } }] }],
+        contents: [{ role: 'user', parts: [{ text: j.kind === 'illust' ? REGEN_CUTOUT_PROMPT : j.illust ? REGEN_ILLUST_PROMPT : REGEN_PROMPT }, { inlineData: { mimeType: 'image/jpeg', data: j.cropBuf.toString('base64') } }] }],
         generationConfig: { responseModalities: ['TEXT', 'IMAGE'], imageConfig: { aspectRatio: nearestAspect(j.width, j.height), imageSize: sizeKey } },
       }, { timeoutMs: 180_000 });
       const jy = costJpy(REGEN_MODEL, res.usage);
@@ -193,13 +235,34 @@ async function regenPhotos(jobs, v, r, book) {
       await book.add({ step: `regen-${j.name}`, model: REGEN_MODEL, ms: res.ms, jpy: jy, usage: res.usage });
       const part = partsOf(res.json).find((p) => p.inlineData?.data);
       if (!part) throw new Error(`no image finish=${finishOf(res.json)}`);
-      await writeFile(path.join(OUT, j.name.replace('.jpg', '-orig.jpg')), j.cropBuf);
-      await sharp_write(part.inlineData.data, path.join(OUT, j.name));
+      await writeFile(path.join(OUT, j.name.replace(/\.(jpg|png)$/, '-orig.jpg')), j.cropBuf); // 切り出しは常に JPEG（.png 名の illust も -orig.jpg に。12-17 修正: 以前は .png 名で上書きしていた）
+      if (j.kind === 'illust') await chromaKey(part.inlineData.data, path.join(OUT, j.name));
+      else await sharp_write(part.inlineData.data, path.join(OUT, j.name));
       r.regenOk++;
     } catch (e) {
       console.log(`    案${v.no} 作り直し失敗 ${j.name}: ${String(e.message ?? e).slice(0, 120)}`);
     }
   }));
+}
+/** 純緑 #00FF00 の背景を透明にする（緑からの距離で段階的に透明度を付け、縁の緑かぶりを抑える） */
+async function chromaKey(b64, file) {
+  const sharp = loadSharp();
+  const { data, info } = await sharp(Buffer.from(b64, 'base64')).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  // 12-17 レビュー反映（本番 image2html.ts chromaKeyRaw と同じ）: 縁につながった緑（d < 170）だけを 4 近傍でたどって透明にする。絵の中の緑は残す
+  const { width: w, height: h } = info; const n = w * h;
+  const dist = (p) => Math.sqrt(data[p * 4] ** 2 + (255 - data[p * 4 + 1]) ** 2 + data[p * 4 + 2] ** 2);
+  const seen = new Uint8Array(n); const q = new Int32Array(n); let qh = 0, qt = 0;
+  const push = (p) => { if (!seen[p] && dist(p) < 170) { seen[p] = 1; q[qt++] = p; } };
+  for (let x = 0; x < w; x++) { push(x); push((h - 1) * w + x); }
+  for (let y = 0; y < h; y++) { push(y * w); push(y * w + w - 1); }
+  while (qh < qt) { const p = q[qh++]; const x = p % w; if (x > 0) push(p - 1); if (x < w - 1) push(p + 1); if (p >= w) push(p - w); if (p < n - w) push(p + w); }
+  for (let p = 0; p < n; p++) {
+    if (!seen[p]) continue;
+    const d = dist(p); const a = d < 90 ? 0 : d > 170 ? 255 : Math.round(((d - 90) / 80) * 255); const i = p * 4;
+    data[i + 3] = Math.min(data[i + 3], a);
+    if (a < 255) { const mx = Math.max(data[i], data[i + 2]); if (data[i + 1] > mx) data[i + 1] = mx + Math.round((data[i + 1] - mx) * (a / 255) * 0.3); }
+  }
+  await sharp(data, { raw: info }).png().toFile(file);
 }
 async function sharp_write(b64, file) {
   const sharp = loadSharp();

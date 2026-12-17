@@ -47,7 +47,7 @@ function harness(o = {}) {
   const logs = [];
   const rec = (l) => (m, f) => logs.push({ l, m, f });
   const cropCalls = [];
-  const gen = createImage2HtmlGenerator({ apiKey: KEY, costParams: PARAMS, fetchImpl, renderer, logger: { info: rec('info'), warn: rec('warn'), error: rec('error') }, crop: async (src, box, opt) => { cropCalls.push({ src, box, opt }); return new Uint8Array(o.cropBytes ?? 800); }, compileCss: async () => '.a{color:red}', htmlBudgetBytes: o.htmlBudgetBytes, promptMaxChars: o.promptMaxChars, budgetMs: o.budgetMs });
+  const gen = createImage2HtmlGenerator({ apiKey: KEY, costParams: PARAMS, fetchImpl, renderer, logger: { info: rec('info'), warn: rec('warn'), error: rec('error') }, crop: async (src, box, opt) => { cropCalls.push({ src, box, opt }); return new Uint8Array(o.cropBytes ?? 800); }, chromaKey: o.chromaKey, regenMinSidePx: o.regenMinSidePx ?? 0, compileCss: async () => '.a{color:red}', htmlBudgetBytes: o.htmlBudgetBytes, promptMaxChars: o.promptMaxChars, budgetMs: o.budgetMs });
   return { gen, events, rendered, logs, reserveUnit, cropCalls };
 }
 
@@ -254,9 +254,9 @@ test('flags / cost: provider parse, Gemini secret bound for image2html, worst co
 
 const SITE = (id, role = 'photo') => ({ id, role, w: 800, h: 600, mime: 'image/webp', bytes: new Uint8Array([0x52, 0x49, 0x46, 0x46, 4, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, id, 2, 3, 4]) });
 
-test('I2H-2.0.0: 要望が一番上・3 案の役割・1 行の回答（「（明るく）」なし）・配色の目安なし・暗い方向なし', () => {
+test('I2H-2.1.0: 要望が一番上・3 案の役割・1 行の回答（「（明るく）」なし）・配色の目安なし・暗い方向なし', () => {
   const { buildImage2HtmlHtmlPrompt, IMAGE2HTML_VARIANTS, IMAGE2HTML_PROMPT_VERSION } = req(join(libDir, 'present/image2htmlPrompts.js'));
-  assert.equal(IMAGE2HTML_PROMPT_VERSION, 'I2H-2.0.0');
+  assert.equal(IMAGE2HTML_PROMPT_VERSION, 'I2H-2.1.0');
   assert.deepEqual(IMAGE2HTML_VARIANTS.map((v) => v.name), ['ミニマル案', 'クリエイティブ案', 'リッチ案']);
   for (const index of [0, 1, 2]) {
     const input = { ...INPUT, index, design: { primaryColor: '#4FB3E8', styleNote: null }, outlineText: '焼きたて\n再生\n停止\nミュート\n本日のパン' };
@@ -294,6 +294,54 @@ test('I2H-2.0.0: サイトの文章の操作ラベル除去（行まるごと・
   const { cleanSiteText } = req(join(libDir, 'present/image2htmlPrompts.js'));
   assert.equal(cleanSiteText('採用情報\n再生\n一時停止\nミュート解除\n全画面表示\nPlay\n再生 停止 医療の再生を支える'), '採用情報\n医療の再生を支える');
   assert.equal(cleanSiteText('動画 再生 | ミュート ・ 全画面'), '動画 |  ・'.replace(/\s{2,}/g, ' '));
+});
+
+test('I2H-2.1.0: 事実の行（要素ごと置かない・空欄を描かない）・新設は今のサイトの行なし・作風を揃える・押せる CSS スライド', () => {
+  const { buildImage2HtmlHtmlPrompt } = req(join(libDir, 'present/image2htmlPrompts.js'));
+  const FACT = '入力に無い項目はその要素ごと置かない。「[URL]」「[会社名]」「〇〇」のような空欄・仮の文字';
+  const NEW_PHOTO = '- お客様のロゴは作り直さずそのままヘッダーに置き、お客様の写真は必ず使う。足りない所は新しい写真を描く。';
+  const RENEWAL_PHOTO = '- お客様のロゴ・写真は必ず使う。今のサイトのロゴはそのまま（作り直さず）ヘッダーに置く。';
+  const renewal = { ...INPUT, siteImages: [SITE(3, 'logo'), SITE(5)] };
+  const fresh = { ...INPUT, newSite: { siteType: 'store' } };
+  const freshNoPhoto = { ...fresh, client: null, photoImages: [] };
+  const renewalSiteOnly = { ...renewal, client: null, photoImages: [] };
+  for (const index of [0, 1, 2]) {
+    for (const input of [renewal, fresh, freshNoPhoto, renewalSiteOnly]) {
+      const img = buildImage2HtmlImagePrompt({ ...input, index });
+      const html = buildImage2HtmlHtmlPrompt({ ...input, index });
+      // a) 事実の行は新しい文（旧「項目名だけにする」は出ない）。HTML は「画像に描かれていても書かない。」を続ける
+      for (const t of [img, html]) assert.ok(t.includes(FACT) && t.includes('URL・料金・実績の数字・年号・会社名') && !t.includes('項目名だけ'), 'fact rule');
+      assert.ok(html.includes('（動画の再生枠など）も描かない・書かない。画像に描かれていても書かない。'));
+      // d) スライド（HTML だけ・全案）。「動きは CSS だけで書く」の行より前
+      assert.ok(html.includes('自動で切り替わるスライド') && html.includes('<input type="radio" name="kv" id="kv-1" class="sr-only">') && html.includes('<label for="kv-n">') && html.includes(':checked') && html.includes('prefers-reduced-motion: reduce では止めて 1 枚目だけ'));
+      assert.ok(html.indexOf('自動で切り替わるスライド') < html.indexOf('- 動きは CSS だけで書く'));
+      assert.ok(!img.includes('自動で切り替わるスライド'), 'image prompt has no slide line');
+      // c) 作風の行は事実の行の直後（画像だけ）
+      const lines = img.split('\n');
+      const fi = lines.findIndex((l) => l.includes(FACT));
+      assert.ok(lines[fi + 1].includes('作風（実写・CG・イラストのどれか）と色調'), 'tone after fact');
+      assert.ok(!html.includes('作風（実写・CG'));
+    }
+  }
+  // b) 新設: 今のサイトの文は出ない・NEW_PHOTO_LINE。添付なしは写真を積極的に使う行のまま
+  const fi = buildImage2HtmlImagePrompt(fresh);
+  for (const input of [fresh, freshNoPhoto]) for (const index of [0, 1, 2]) assert.ok(!buildImage2HtmlHtmlPrompt({ ...input, index }).includes('今のサイト'), 'new site html: no current-site wording');
+  const rh = buildImage2HtmlHtmlPrompt(renewal);
+  assert.ok(rh.includes('（新しく描かれた写真。今のサイトの写真が合わなかった場所を含む）'), 'renewal crop line unchanged');
+  // スライドの例外（素のスタイルで 1 枚目を表示・radio は最初 checked なし）と、素のスタイルの規則の範囲
+  assert.ok(rh.includes('例外: スライドは素のスタイルで 1 枚目を表示（opacity:1）、2 枚目以降を opacity:0') && rh.includes('radio は最初どれも checked にしない') && rh.includes('- （スライドを除き）動かさない素のスタイルを最終の見え方にする'));
+  assert.ok(fi.includes(NEW_PHOTO) && !fi.includes('今のサイト'), 'new site: no current-site line');
+  assert.ok(fi.includes('添付のお客様の写真の作風'));
+  const fn = buildImage2HtmlImagePrompt(freshNoPhoto);
+  assert.ok(!fn.includes(NEW_PHOTO) && !fn.includes('今のサイト') && fn.includes('写真を積極的に使う') && fn.includes('- 写真・図版の作風（実写・CG・イラストのどれか）と色調を 1 ページの中で揃える。'));
+  // リニューアル: 写真の行は I2H-2.0.0 のまま。作風の参照はお客様の写真・今のサイトの写真
+  const ri = buildImage2HtmlImagePrompt(renewal);
+  assert.ok(ri.includes(RENEWAL_PHOTO) && ri.includes('全部を今のサイトの画像で埋めようとせず') && !ri.includes(NEW_PHOTO));
+  assert.ok(ri.includes('添付のお客様の写真・今のサイトの写真の作風'));
+  assert.ok(buildImage2HtmlImagePrompt(renewalSiteOnly).includes('添付の今のサイトの写真の作風') && !buildImage2HtmlImagePrompt(renewalSiteOnly).includes('お客様の写真の作風'));
+  // リニューアル・添付なし（Before の画像が取れなかった）
+  const rn = buildImage2HtmlImagePrompt({ ...INPUT, client: null, photoImages: [] });
+  assert.ok(rn.includes('写真を積極的に使う') && rn.includes('と色調を 1 ページの中で揃える。'));
 });
 
 const SITE_HTML = '<!DOCTYPE html><html><body><img data-i2h-photo="s3" alt="ロゴ"><img data-i2h-photo="s5" alt="園庭"><img data-i2h-photo="1" alt="お客様"></body></html>';
@@ -416,6 +464,25 @@ test('0.70.0 リッチの動き: Ken Burns・view() の入場・marquee・hover 
   assert.ok(/prefers-reduced-motion: reduce[^}]*\{[\s\S]*animation[\s\S]*none/.test(r.html), 'reduced-motion が animation を止める');
 });
 
+test('I2H-2.1.0 押せる CSS スライド: radio（checked なし）・label for・:checked ~ の CSS は sanitize と afterHtml を通り、reduced-motion の animation:none が最後に付く', async () => {
+  const css = '@keyframes kv{0%,30%{opacity:1}36%,100%{opacity:0}}.slide{position:absolute;inset:0;opacity:0;animation:kv 15s infinite both}.slide.s1{opacity:1}.s2{animation-delay:5s}.s3{animation-delay:10s}' +
+    '#kv-1:checked~.slides .slide,#kv-2:checked~.slides .slide,#kv-3:checked~.slides .slide{animation:none;opacity:0}#kv-1:checked~.slides .s1,#kv-2:checked~.slides .s2,#kv-3:checked~.slides .s3{opacity:1}' +
+    '@media (prefers-reduced-motion: reduce){.slide{animation:none}}';
+  const radios = [1, 2, 3].map((n) => `<input type="radio" name="kv" id="kv-${n}" class="sr-only">`).join('');
+  const slides = [1, 2, 3].map((n) => `<div class="slide s${n}"><label for="kv-${n === 1 ? 3 : n - 1}" class="prev">‹</label><label for="kv-${n === 3 ? 1 : n + 1}" class="next">›</label></div>`).join('');
+  const dots = [1, 2, 3].map((n) => `<label for="kv-${n}" class="dot"></label>`).join('');
+  const safe = sanitizeStitchHtml(`<!DOCTYPE html><html><head><style>${css}</style></head><body><section class="kv">${radios}<div class="slides">${slides}</div><nav>${dots}</nav></section></body></html>`, { keepPhotoMark: true });
+  let classes = null;
+  const r = await buildAfterHtml(safe, null, [], { compileCss: async (c) => { classes = c; return '.sr-only{position:absolute;width:1px;height:1px}'; }, allowI2h: true });
+  assert.equal(r.status, 'ok');
+  assert.equal((r.html.match(/<input type="radio" name="kv" id="kv-[123]" class="sr-only"/g) ?? []).length, 3, 'radio 3 つ（属性そのまま）');
+  assert.ok(!/checked(?!~|:)/.test(r.html.replace(/:checked/g, '')), 'checked 属性は付かない');
+  assert.equal((r.html.match(/<label for="kv-[123]"/g) ?? []).length, 9, 'label for 9 つ');
+  for (const k of ['#kv-1:checked~.slides .slide', '#kv-2:checked~.slides .s2', '@keyframes kv', '.slide.s1{opacity:1}']) assert.ok(r.html.includes(k), k);
+  assert.ok(classes.includes('sr-only'), 'sr-only は Tailwind へ渡る');
+  assert.ok(r.html.lastIndexOf('@media (prefers-reduced-motion: reduce){*,*::before,*::after{animation:none!important') > r.html.indexOf('#kv-1:checked'), 'reduce の animation:none が最後');
+});
+
 test('0.70.0 afterHtml: header のロゴを s{ID} で指したら header のロゴの枠は済み（ロゴは 1 つだけ・次の header の img はロゴにならない）', async () => {
   const imgs = [{ id: 3, role: 'logo', w: 400, h: 120, bytes: 5000 }, { id: 4, role: 'logo', w: 200, h: 60, bytes: 5000 }, { id: 5, role: 'photo', w: 800, h: 600, bytes: 5000 }];
   const html = '<!DOCTYPE html><html><body><header><nav><img data-i2h-photo="s3" alt="サイト"><img src="https://x.example/i.png" alt="アイコン"></nav></header><main><img src="https://x.example/p.png" alt="p"></main></body></html>';
@@ -458,3 +525,88 @@ test('0.70.0 afterHtml: 動きを減らす設定は ::before / ::after の anima
   assert.ok(r.html.includes('::before') && r.html.includes('@keyframes g'));
   assert.ok(r.html.includes('prefers-reduced-motion: reduce){*,*::before,*::after{animation:none!important;transition:none!important}}'));
 });
+
+test('I2H-2.1.0 イラストの切り出し: 指示文の行・種類の解析・作り直しの選び方と指示文・背景の透明化は illust だけ・data-crop-kind は残さない', async () => {
+  const P = req(join(libDir, 'present/image2htmlPrompts.js'));
+  const { pickRegenTargets } = req(join(libDir, 'present/image2html.js'));
+  const html = P.buildImage2HtmlHtmlPrompt(INPUT);
+  assert.ok(html.includes('data-crop-kind="illust"') && html.includes('data-crop-kind="pattern"') && html.includes('**コードで描き直さず**') && html.includes('ダミー画像・外部の画像 URL は使わない'));
+  assert.ok(!html.includes('ロゴ・アイコン・図形はインライン SVG か CSS'), '旧行は消えた');
+  assert.deepEqual(['illust', 'pattern', 'ILLUST', ' pattern ', 'photo', 'x', '', null, undefined].map(P.parseCropKind), ['illust', 'pattern', 'illust', 'pattern', 'photo', 'photo', 'photo', 'photo', 'photo']);
+  assert.equal(P.regenPromptOf('photo'), P.IMAGE2HTML_REGEN_PROMPT);
+  assert.ok(P.regenPromptOf('illust').includes('#00FF00') && P.regenPromptOf('pattern').includes('重なっている文字・ボタン・ロゴだけを消して'));
+  const box = (w, h) => ({ width: w, height: h });
+  assert.ok(html.includes('地図・文字入りの図・ロゴは切り出さない') && html.includes('ロゴの画像を作らない') && !html.includes('アイコンや地図'));
+  // 選び方: 小さい（両辺 96 未満）は除く・写真/模様の最大は必ず・illust は 3 まで・2K は面積最大
+  const pick = (xs) => pickRegenTargets(xs, 6).map((x) => `${x.n}${x.hi ? '*' : ''}`);
+  assert.deepEqual(pick([{ n: 'pt', kind: 'pattern', box: box(900, 900) }, { n: 'ph-s', kind: 'photo', box: box(50, 50) }, { n: 'il', kind: 'illust', box: box(100, 100) }, { n: 'ph-l', kind: 'photo', box: box(500, 500) }]), ['il', 'ph-l', 'pt*'], '小さい写真は除く・2K は模様（最大）');
+  const many = [...[1, 2, 3, 4, 5].map((i) => ({ n: `il${i}`, kind: 'illust', box: box(100 * i, 100 * i) })), { n: 'ph1', kind: 'photo', box: box(300, 300) }, { n: 'ph2', kind: 'photo', box: box(200, 200) }, { n: 'pt1', kind: 'pattern', box: box(400, 400) }, { n: 'tiny', kind: 'illust', box: box(95, 95) }];
+  assert.deepEqual(pick(many), ['il5*', 'il4', 'il3', 'ph1', 'ph2', 'pt1'], '9 件 → 6 件: illust 3（大きい順）・写真/模様の最大（pt1）は必ず・残りは写真から・2K は il5（面積最大）');
+  assert.deepEqual(pick([...[1, 2, 3, 4, 5, 6, 7].map((i) => ({ n: `il${i}`, kind: 'illust', box: box(100 * i, 100 * i) })), { n: 'pt', kind: 'pattern', box: box(120, 120) }]), ['il7*', 'il6', 'il5', 'pt'], 'イラストだけ多くても 3 まで・模様 1 は必ず');
+  // 生成: illust（小）・photo（中）・pattern（大）
+  const H = '<!DOCTYPE html><html><body><img data-crop="0,0,1000,1000" data-crop-kind="pattern" alt="和柄"><img data-crop="0,0,500,500" alt="庭"><img data-crop="0,0,100,100" data-crop-kind="illust" alt="鳥"><img data-crop="0,0,200,200" data-crop-kind="bogus" alt="x"></body></html>';
+  let keyed = 0;
+  const h = harness({ htmlBody: () => JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: H }] } }], usageMetadata: { promptTokenCount: 6000, candidatesTokenCount: 900 } }), chromaKey: async (b) => { keyed++; return b; } });
+  const out = await h.gen.generate({ ...INPUT, client: null, photoImages: [] }, { reserveUnit: h.reserveUnit });
+  assert.equal(out.ok, true);
+  const regenReqs = h.events.filter((e) => e.ev === 'fetch' && e.url.includes('gemini-3.1-flash-image')).map((e) => e.body);
+  assert.equal(regenReqs.length, 4, '4 枚（上限 6 以下）');
+  const twoK = regenReqs.find((b) => b.generationConfig.imageConfig.imageSize === '2K');
+  assert.equal(twoK.contents[0].parts[0].text, P.IMAGE2HTML_REGEN_PATTERN_PROMPT, '2K は面積最大（模様 1000×1000）');
+  assert.equal(regenReqs.filter((b) => b.generationConfig.imageConfig.imageSize === '2K').length, 1);
+  const texts = regenReqs.map((b) => b.contents[0].parts[0].text);
+  assert.equal(texts.filter((t) => t === P.IMAGE2HTML_REGEN_PROMPT).length, 2, 'photo と不明な種類（photo 扱い）');
+  assert.equal(texts.filter((t) => t === P.IMAGE2HTML_REGEN_PATTERN_PROMPT).length, 1);
+  assert.equal(keyed, 1, '透明化は illust だけ');
+  assert.ok(!out.screen.html.includes('data-crop-kind'), '印は残さない');
+});
+
+test('I2H-2.1.0 透明化: 純緑 → 透明・赤は不透明。切り出し（WebP）でも透明が残る', async () => {
+  const { sharpChromaKey, sharpCrop } = req(join(libDir, 'present/image2html.js'));
+  const sharp = createRequire(join(libDir, '..', 'package.json'))('sharp');
+  const raw = Buffer.alloc(4 * 4 * 3);
+  for (let i = 0; i < 16; i++) { const red = i % 4 >= 2; raw[i * 3] = red ? 255 : 0; raw[i * 3 + 1] = red ? 0 : 255; raw[i * 3 + 2] = 0; }
+  const png = await sharp(raw, { raw: { width: 4, height: 4, channels: 3 } }).png().toBuffer();
+  const keyed = await sharpChromaKey(new Uint8Array(png));
+  const px = await sharp(Buffer.from(keyed)).raw().toBuffer({ resolveWithObject: true });
+  assert.equal(px.info.channels, 4);
+  assert.equal(px.data[3], 0, '緑 → alpha 0');
+  assert.equal(px.data[2 * 4 + 3], 255, '赤 → alpha 255');
+  assert.equal(px.data[2 * 4], 255, '赤はそのまま');
+  const webp = await sharpCrop(keyed, { left: 0, top: 0, width: 4, height: 4 }, { width: 1280, quality: 78 });
+  const meta = await sharp(Buffer.from(webp)).metadata();
+  assert.equal(meta.format, 'webp');
+  assert.equal(meta.hasAlpha, true, 'WebP でも透明を保つ');
+  const w = await sharp(Buffer.from(webp)).ensureAlpha().raw().toBuffer();
+  assert.ok(w[3] < 16 && w[2 * 4 + 3] > 240, 'WebP の画素でも緑は透明・赤は不透明');
+});
+
+test('I2H-2.1.0 透明化（レビュー反映）: 縁につながった緑だけ透明・絵の中の緑は残す・縁は段階的', () => {
+  const { chromaKeyRaw } = req(join(libDir, 'present/image2html.js'));
+  // 7×7: 外周 2 列は純緑、その内側 1 列は赤、真ん中 1 画素は (0,100,0)。(0,1) は縁のぼかし (60,200,60)
+  const W = 7, Hh = 7, d = new Uint8Array(W * Hh * 4);
+  const set = (x, y, r, g, b) => { const i = (y * W + x) * 4; d[i] = r; d[i + 1] = g; d[i + 2] = b; d[i + 3] = 255; };
+  for (let y = 0; y < Hh; y++) for (let x = 0; x < W; x++) set(x, y, 0, 255, 0);
+  for (let y = 2; y <= 4; y++) for (let x = 2; x <= 4; x++) set(x, y, 255, 0, 0);
+  set(3, 3, 0, 100, 0);
+  set(0, 1, 60, 200, 60);
+  chromaKeyRaw(d, W, Hh);
+  const px = (x, y) => [...d.slice((y * W + x) * 4, (y * W + x) * 4 + 4)];
+  assert.equal(px(0, 0)[3], 0, '縁の緑 → 透明');
+  assert.deepEqual(px(3, 3), [0, 100, 0, 255], '赤に囲まれた中の緑は不透明・色もそのまま');
+  assert.deepEqual(px(2, 2), [255, 0, 0, 255], '赤はそのまま');
+  const edge = px(0, 1);
+  assert.ok(edge[3] > 0 && edge[3] < 255, `縁のぼかしは段階的 (${edge[3]})`);
+  assert.ok(edge[1] < 200, '縁は緑かぶりを抑える');
+});
+
+test('I2H-2.1.0 透明化に失敗したイラストは切り出しのまま（案は成功）', async () => {
+  const H = '<!DOCTYPE html><html><body><img data-crop="0,0,600,600" data-crop-kind="illust" alt="鳥"></body></html>';
+  const h = harness({ htmlBody: () => JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: H }] } }], usageMetadata: { promptTokenCount: 6000, candidatesTokenCount: 900 } }), chromaKey: async () => { throw new Error('boom'); } });
+  const out = await h.gen.generate({ ...INPUT, client: null, photoImages: [] }, { reserveUnit: h.reserveUnit });
+  assert.equal(out.ok, true);
+  assert.ok(out.screen.html.includes('data-i2h-crop="1"'), '切り出しは埋め込まれる');
+  assert.ok(h.cropCalls.length > 0 && h.cropCalls.every((c) => Buffer.from(c.src).readUInt32BE(16) !== 1024), '作り直しの画像（幅 1024）からは縮めない＝デザインから切り出す');
+  assert.ok(h.logs.some((l) => l.l === 'warn' && l.f?.stepCode === 'regen-0-cutout'), 'cutout の失敗を警告');
+});
+

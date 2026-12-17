@@ -1,0 +1,14 @@
+{
+  "_note": "架空の新設サイト（これから開業するパン屋）。本番の StitchInput の形（newSite・brief・client）。実在のお客様のデータは入れない。brief は本番の Claude 要件整理（BRF-NEW）が作りそうな値を手で書いたもの",
+  "kind": "new",
+  "device": "desktop",
+  "newSite": { "siteType": "store" },
+  "brief": {
+    "goal": "開店を知ってもらい、オープン後の来店につなげる",
+    "audience": "近所に住む家族連れや、朝食用のパンを探す通勤途中の人",
+    "impressions": ["あたたかい", "手づくり", "親しみやすい"],
+    "brandColor": "#C8873A",
+    "mustKeep": ["店名「こむぎ日和」", "国産小麦と天然酵母のパン", "毎朝焼きたての食パンとクロワッサン", "イートインスペースあり", "営業時間 7:00〜18:00（火曜定休）", "オープン記念の試食会"]
+  },
+  "client": null
+}
