@@ -132,6 +132,12 @@ function toneLine(input: StitchInput): string {
     : '- 写真・図版の作風（実写・CG・イラストのどれか）と色調を 1 ページの中で揃える。';
 }
 
+/**
+ * イラスト・模様は画像として切り出す（I2H-2.1.0。試作 H 2026-12-17 ユーザー承認「これを本番にいれて」）。
+ * illust = 1 つの絵（ぴったり囲む。サーバーが背景を透明にする）／ pattern = セクション全体に敷く模様（文字は HTML で上に）。単色の背景は CSS
+ */
+const ILLUST_LINE = '- 文字は必ず HTML の文字で書く。カンプのイラスト・背景の模様（和柄・雲・波など）・飾りの図版・絵として描かれたアイコンや地図は、**コードで描き直さず**、写真と同じく画像として切り出す: 1 つの絵として置かれたイラスト・図版・絵のアイコンは <img data-crop="x1,y1,x2,y2" data-crop-kind="illust" alt="内容">（絵の部分だけをぴったり囲む。こちらで背景を透明にするので、ページの背景色・模様の上にそのまま置く）。背景全体に敷く模様・質感は <img data-crop="..." data-crop-kind="pattern" class="absolute inset-0 w-full h-full object-cover"> で後ろに敷き、文字は HTML で上に重ねる。セクションの単色の背景色は CSS で塗る（画像にしない）。インライン SVG / CSS で描くのは、単純な線・単色の簡単なアイコン・矢印・ドットだけ。ダミー画像・外部の画像 URL は使わない。';
+
 /** ファーストビューのスライドを CSS だけで動かし、矢印・ドットを押せるようにする（JavaScript なし。radio + label + :checked） */
 const SLIDE_LINE = '- カンプの一番上（ファーストビュー）が複数の写真のスライド（矢印・ドット・横に並んだ写真のパネル）なら、JavaScript を使わず CSS の @keyframes だけで**自動で切り替わるスライド**にする: 写真を同じ位置に重ね、opacity か transform で 4〜6 秒ごとに 1 枚ずつ順に表示し、無限に繰り返す（animation-delay で時間差）。ドットも同じ周期で今の 1 枚に合わせて色が変わる。切り替えの間はゆっくり（0.8〜1.2 秒）。見出し・ボタンは写真の上で動かさない。prefers-reduced-motion: reduce では止めて 1 枚目だけを見せる。' +
   ' 左右の矢印とドットは**押すと切り替わる**ようにする（JavaScript なし）: スライドの前に <input type="radio" name="kv" id="kv-1" class="sr-only"> を枚数分置き、矢印とドットは <label for="kv-n"> にして、:checked と兄弟セレクタ（~）の CSS で選んだ 1 枚を表示する。どれかを選んだら自動の切り替えを止める（animation: none）。各スライドの左右の矢印は、その前後の 1 枚の label にする（最後の次は 1 枚目へ戻る）。矢印・ドットは押せる大きさ（44px 以上）で cursor: pointer。' +
@@ -202,7 +208,7 @@ export function buildImage2HtmlHtmlPrompt(input: StitchInput): string {
     '## 画像の使い方',
     ...(att.length ? ['- 添付の画像は、カンプでその画像が使われている場所だけに、次の印で <img> を作る（ロゴはヘッダーなどにそのまま）。カンプに描かれていない場所へ置いたり、無理に全部を使ったりしない（お客様の写真・ロゴはカンプにあれば必ず使う）:', ...att] : ['- （添付の写真なし）']),
     `- カンプにある写真のうち添付の画像でないもの（新しく描かれた写真${input.newSite ? '' : '。今のサイトの写真が合わなかった場所を含む'}）は <img data-crop="x1,y1,x2,y2" alt="内容"> と書く。座標はカンプ全体を幅 1000・高さ 1000 とみなした左上と右下。写真の部分だけを囲み、見出し・ボタンなどの文字や図形を含めない。src は書かない（後でこちらが入れる）。背景写真も同様に <img data-crop="..." class="absolute inset-0 w-full h-full object-cover"> で作る（CSS の background-image に写真を書かない）。`,
-    '- 文字は必ず HTML の文字で書く（画像に文字を含めない）。ロゴ・アイコン・図形はインライン SVG か CSS。ダミー画像・外部の画像 URL は使わない。',
+    ILLUST_LINE,
     `- ${FACT_RULE}画像に描かれていても書かない。`,
     '',
     '説明文やコードフェンスは出さず、<!DOCTYPE html> から </html> までの HTML だけを返してください。',
@@ -218,3 +224,21 @@ export const IMAGE2HTML_THINKING_LEVELS: readonly ('low' | 'medium')[] = ['low',
 
 export const IMAGE2HTML_REGEN_PROMPT =
   '添付は、Web デザインから切り出した写真です。同じ写真（同じ被写体・構図・色・明るさ）のまま、文字・ボタン・ロゴ・図形・半透明の重なりなど写真以外のものをすべて消し、写真だけにしてください。文字が重なっていた部分は自然に補完する。自然で高画質な実写に仕上げ、新しい文字や記号は一切入れない。';
+
+/** イラスト（data-crop-kind="illust"）の作り直し: 絵だけ残し背景を純緑 #00FF00 に（image2html.ts が透明にする）。試作 run.mjs の REGEN_CUTOUT_PROMPT と同じ文 */
+export const IMAGE2HTML_REGEN_CUTOUT_PROMPT =
+  '添付は、Web デザインから切り出したイラスト（1 つの絵・図版）です。同じ絵柄・作風（線・色・塗り）・形のまま、イラスト本体だけを残し、**背景をすべて完全に均一な純緑（#00FF00）に置き換えてください**（模様・紙の質感・影・地面・重なった文字やボタンもすべて消して純緑にする）。イラストの中に純緑は使わない。実写にしない。新しい文字や記号は入れない。';
+
+/** 模様（data-crop-kind="pattern"）の作り直し: 作風はそのまま、重なった文字・ボタン・ロゴだけ消す。試作 run.mjs の REGEN_ILLUST_PROMPT と同じ文 */
+export const IMAGE2HTML_REGEN_PATTERN_PROMPT =
+  '添付は、Web デザインから切り出したイラスト・模様・図版です。同じ絵柄・作風（線・色・塗り・質感）・構図のまま、重なっている文字・ボタン・ロゴだけを消してください。消した部分は周りの模様・絵柄で自然に補完する。実写にしない。新しい文字や記号は一切入れない。';
+
+/** 切り出しの種類（data-crop-kind）。無い・知らない値は photo */
+export type Image2HtmlCropKind = 'photo' | 'illust' | 'pattern';
+export const parseCropKind = (v: string | null | undefined): Image2HtmlCropKind => {
+  const k = (v ?? '').trim().toLowerCase();
+  return k === 'illust' || k === 'pattern' ? k : 'photo';
+};
+/** 種類ごとの作り直しの指示文 */
+export const regenPromptOf = (kind: Image2HtmlCropKind): string =>
+  kind === 'illust' ? IMAGE2HTML_REGEN_CUTOUT_PROMPT : kind === 'pattern' ? IMAGE2HTML_REGEN_PATTERN_PROMPT : IMAGE2HTML_REGEN_PROMPT;

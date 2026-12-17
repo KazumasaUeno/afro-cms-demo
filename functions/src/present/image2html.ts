@@ -21,7 +21,7 @@ import {
 } from './cost';
 import { GEMINI_HOST, extractHtml, injectRenderHead, inlineSlotImagesForRender } from './gemini';
 import type { ReserveResult, StitchGenerator, StitchInput, StitchResult, StitchScreen } from './ports';
-import { attachedImageCount, attachedPhotosOf, attachedSiteImagesOf, buildImage2HtmlHtmlPrompt, buildImage2HtmlImagePrompt, IMAGE2HTML_PROMPT_VERSION, IMAGE2HTML_REGEN_PROMPT, IMAGE2HTML_THINKING_LEVELS } from './image2htmlPrompts';
+import { attachedImageCount, attachedPhotosOf, attachedSiteImagesOf, buildImage2HtmlHtmlPrompt, buildImage2HtmlImagePrompt, IMAGE2HTML_PROMPT_VERSION, IMAGE2HTML_THINKING_LEVELS, parseCropKind, regenPromptOf, type Image2HtmlCropKind } from './image2htmlPrompts';
 import { RenderError, RENDER_MAX_HEIGHT_PX, type PresentRenderer } from './render';
 import { readCapped, stitchDeviceType, STITCH_HTML_DOWNLOAD_MAX_BYTES, STITCH_RESIZE_MIN_REMAINING_MS } from './stitch';
 import { sanitizeStitchHtml, visibleTextOf } from './stitchHtml';
@@ -63,6 +63,34 @@ export const sharpCrop: CropFn = async (design, box, opt) => {
   return new Uint8Array(out);
 };
 
+/** 作り直しの順（I2H-2.1.0）: illust > photo > pattern、同じ種類は面積の大きい順。先頭から IMAGE2HTML_REGEN_MAX 件 */
+const KIND_PRIORITY: Record<Image2HtmlCropKind, number> = { illust: 0, photo: 1, pattern: 2 };
+export function orderRegenTargets<T extends { kind: Image2HtmlCropKind; box: { width: number; height: number } }>(xs: readonly T[]): T[] {
+  return [...xs].sort((a, b) => KIND_PRIORITY[a.kind] - KIND_PRIORITY[b.kind] || b.box.width * b.box.height - a.box.width * a.box.height);
+}
+
+export type ChromaKeyFn = (bytes: Uint8Array) => Promise<Uint8Array>;
+/**
+ * 純緑 #00FF00 の背景を透明にした PNG（I2H-2.1.0。試作 run.mjs の chromaKey と同じ計算）:
+ * 緑からの距離 d < 90 → 透明、d > 170 → 不透明、その間は直線。縁の緑かぶりを抑える（g を max(r,b) へ寄せる）。
+ * 出力は PNG（透明を保つ）。この後 sharpCrop が WebP にする（WebP も透明を保つ）
+ */
+export const sharpChromaKey: ChromaKeyFn = async (bytes) => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  type SharpChain = { ensureAlpha(): SharpChain; raw(): SharpChain; png(): SharpChain; toBuffer(): Promise<Buffer>; toBuffer(o: { resolveWithObject: true }): Promise<{ data: Buffer; info: { width: number; height: number } }> };
+  const sharp = require('sharp') as (b: Uint8Array | Buffer, o: object) => SharpChain;
+  const { data, info } = await sharp(bytes, { limitInputPixels: 64_000_000, failOn: 'error' }).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  for (let i = 0; i < data.length; i += 4) {
+    const r0 = data[i], g0 = data[i + 1], b0 = data[i + 2];
+    const d = Math.sqrt(r0 * r0 + (255 - g0) ** 2 + b0 * b0);
+    const a = d < 90 ? 0 : d > 170 ? 255 : Math.round(((d - 90) / 80) * 255);
+    data[i + 3] = a;
+    const mx = Math.max(r0, b0);
+    if (g0 > mx) data[i + 1] = mx + Math.round((g0 - mx) * (a / 255) * 0.3);
+  }
+  return new Uint8Array(await sharp(data, { raw: { width: info.width, height: info.height, channels: 4 } }).png().toBuffer());
+};
+
 export interface Image2HtmlDeps {
   apiKey: string;
   costParams: PresentCostParams;
@@ -75,6 +103,8 @@ export interface Image2HtmlDeps {
   compileCss?: CompileCss;
   resizeImage?: (bytes: Uint8Array, mime: PresentImageMime, opts?: { timeoutMs?: number }) => Promise<{ bytes: Uint8Array; mime: PresentImageMime }>;
   crop?: CropFn;
+  /** テスト用: イラストの背景を透明にする処理（既定 sharpChromaKey） */
+  chromaKey?: ChromaKeyFn;
   htmlBudgetBytes?: number;
   /** テスト用: 指示文の上限（字）を絞る。省略時は cost.ts の GEMINI_IMAGE_MAX_INPUT_TOKENS / GEMINI_MAX_INPUT_TOKENS */
   promptMaxChars?: number;
@@ -267,23 +297,23 @@ export function createImage2HtmlGenerator(deps: Image2HtmlDeps): StitchGenerator
       const regen = new Map<string, { bytes: Uint8Array; box: { left: number; top: number; width: number; height: number } }>();
       let regenTried = 0;
       const boxOf = (t: string) => cropBox(attrOf(t, 'data-crop') ?? '', size.w, size.h);
-      const regenTargets = [...new Set(tags)]
-        .map((t) => ({ t, box: boxOf(t) }))
-        .filter((x): x is { t: string; box: NonNullable<ReturnType<typeof boxOf>> } => x.box !== null)
-        .sort((a2, b2) => b2.box.width * b2.box.height - a2.box.width * a2.box.height)
+      // I2H-2.1.0: data-crop-kind（illust / pattern。無い・知らない値は photo）で順と指示文を変える
+      const regenTargets = orderRegenTargets([...new Set(tags)]
+        .map((t) => ({ t, box: boxOf(t), kind: parseCropKind(attrOf(t, 'data-crop-kind')) }))
+        .filter((x): x is { t: string; box: NonNullable<ReturnType<typeof boxOf>>; kind: Image2HtmlCropKind } => x.box !== null))
         .slice(0, IMAGE2HTML_REGEN_MAX);
       if (regenTargets.length && remaining() > IMAGE2HTML_REGEN_RESERVE_MS + 5_000) {
         regenTried = regenTargets.length;
         // 予約は 1 件ずつ順に（ledger の競合と「予約したのに送らない」を避ける）→ 送信は並行。deleting / not-found は案ごと止める
-        const ready: { t: string; box: (typeof regenTargets)[number]['box']; idx: number; ref: Uint8Array }[] = [];
+        const ready: { t: string; box: (typeof regenTargets)[number]['box']; kind: Image2HtmlCropKind; idx: number; ref: Uint8Array }[] = [];
         let fatal: Stop | null = null;
-        for (const [idx, { t, box }] of regenTargets.entries()) {
+        for (const [idx, { t, box, kind }] of regenTargets.entries()) {
           try {
             const ref = await crop(design, box, REGEN_REFERENCE);
             // 予約の前に時間を見る（予約して送らずに終えない）
             if (Math.min(IMAGE2HTML_REGEN_TIMEOUT_MS, remaining() - IMAGE2HTML_REGEN_RESERVE_MS) < 5_000) throw new Stop('ai-timeout', null, `regen-${idx}-budget`);
             await reserve(2 + idx, `regen-${idx}`);
-            ready.push({ t, box, idx, ref });
+            ready.push({ t, box, kind, idx, ref });
           } catch (e) {
             deps.logger?.warn('present image2html regen skipped', { provider: 'image2html', index: input.index, step: `regen-${idx}`, code: e instanceof Stop ? e.code : 'unexpected', stepCode: e instanceof Stop ? e.step : '' });
             if (e instanceof Stop && (e.code === 'deleting' || e.code === 'not-found')) {
@@ -292,16 +322,25 @@ export function createImage2HtmlGenerator(deps: Image2HtmlDeps): StitchGenerator
             }
           }
         }
-        await Promise.all(ready.map(async ({ t, box, idx, ref }) => {
+        await Promise.all(ready.map(async ({ t, box, kind, idx, ref }) => {
           try {
             const cap = Math.min(IMAGE2HTML_REGEN_TIMEOUT_MS, remaining() - IMAGE2HTML_REGEN_RESERVE_MS);
             const r = await send(IMAGE2HTML_REGEN_MODEL, {
-              contents: [{ role: 'user', parts: [{ text: IMAGE2HTML_REGEN_PROMPT }, { inlineData: { mimeType: 'image/webp', data: b64(ref) } }] }],
+              contents: [{ role: 'user', parts: [{ text: regenPromptOf(kind) }, { inlineData: { mimeType: 'image/webp', data: b64(ref) } }] }],
               // いちばん大きい写真（先頭）だけ 2K、ほかは 1K
               generationConfig: { responseModalities: ['TEXT', 'IMAGE'], imageConfig: { aspectRatio: nearestAspect(box.width, box.height), imageSize: idx === 0 ? '2K' : '1K' } },
             }, `regen-${idx}`, Math.max(1_000, cap));
             const part = (r.j.candidates?.[0]?.content?.parts ?? []).find((p) => typeof p.inlineData?.data === 'string' && p.inlineData.data.length > 0);
-            const out = part ? new Uint8Array(Buffer.from(part.inlineData?.data as string, 'base64')) : null;
+            const raw = part ? new Uint8Array(Buffer.from(part.inlineData?.data as string, 'base64')) : null;
+            // イラストは純緑の背景を透明に（失敗したら作り直しは使わず、切り出しのまま＝不透明）
+            let out: Uint8Array | null = raw;
+            if (raw && kind === 'illust' && sniffImageMime(raw)) {
+              try {
+                out = await (deps.chromaKey ?? sharpChromaKey)(raw);
+              } catch {
+                throw new Stop('stitch-failed', null, `regen-${idx}-cutout`);
+              }
+            }
             const rd = out ? dims(out) : null;
             if (!out || !sniffImageMime(out) || !rd || rd.w <= 0 || rd.h <= 0) throw new Stop('stitch-failed', null, `regen-${idx}-no-image`);
             regen.set(t, { bytes: out, box: { left: 0, top: 0, width: rd.w, height: rd.h } });
@@ -342,7 +381,7 @@ export function createImage2HtmlGenerator(deps: Image2HtmlDeps): StitchGenerator
         return safe.replace(IMG_TAG_RE, (t) => {
           if (attrOf(t, 'data-crop') === null) return t;
           const bytes = cropSet.has(t) ? (m.get(t) ?? null) : null;
-          const base = dropAttrs(t, 'data-crop', 'src', 'srcset', 'sizes');
+          const base = dropAttrs(t, 'data-crop', 'data-crop-kind', 'src', 'srcset', 'sizes');
           if (bytes && used < allowed) {
             used++;
             return base.replace(/^<img\b/i, `<img ${PRESENT_I2H_ATTRS.crop}="1" src="data:image/webp;base64,${b64(bytes)}"`);

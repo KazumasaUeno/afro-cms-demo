@@ -47,7 +47,7 @@ function harness(o = {}) {
   const logs = [];
   const rec = (l) => (m, f) => logs.push({ l, m, f });
   const cropCalls = [];
-  const gen = createImage2HtmlGenerator({ apiKey: KEY, costParams: PARAMS, fetchImpl, renderer, logger: { info: rec('info'), warn: rec('warn'), error: rec('error') }, crop: async (src, box, opt) => { cropCalls.push({ src, box, opt }); return new Uint8Array(o.cropBytes ?? 800); }, compileCss: async () => '.a{color:red}', htmlBudgetBytes: o.htmlBudgetBytes, promptMaxChars: o.promptMaxChars, budgetMs: o.budgetMs });
+  const gen = createImage2HtmlGenerator({ apiKey: KEY, costParams: PARAMS, fetchImpl, renderer, logger: { info: rec('info'), warn: rec('warn'), error: rec('error') }, crop: async (src, box, opt) => { cropCalls.push({ src, box, opt }); return new Uint8Array(o.cropBytes ?? 800); }, chromaKey: o.chromaKey, compileCss: async () => '.a{color:red}', htmlBudgetBytes: o.htmlBudgetBytes, promptMaxChars: o.promptMaxChars, budgetMs: o.budgetMs });
   return { gen, events, rendered, logs, reserveUnit, cropCalls };
 }
 
@@ -525,3 +525,52 @@ test('0.70.0 afterHtml: 動きを減らす設定は ::before / ::after の anima
   assert.ok(r.html.includes('::before') && r.html.includes('@keyframes g'));
   assert.ok(r.html.includes('prefers-reduced-motion: reduce){*,*::before,*::after{animation:none!important;transition:none!important}}'));
 });
+
+test('I2H-2.1.0 イラストの切り出し: 指示文の行・種類の解析・作り直しの順（illust > photo > pattern）と指示文・背景の透明化は illust だけ・data-crop-kind は残さない', async () => {
+  const P = req(join(libDir, 'present/image2htmlPrompts.js'));
+  const { orderRegenTargets } = req(join(libDir, 'present/image2html.js'));
+  const html = P.buildImage2HtmlHtmlPrompt(INPUT);
+  assert.ok(html.includes('data-crop-kind="illust"') && html.includes('data-crop-kind="pattern"') && html.includes('**コードで描き直さず**') && html.includes('ダミー画像・外部の画像 URL は使わない'));
+  assert.ok(!html.includes('ロゴ・アイコン・図形はインライン SVG か CSS'), '旧行は消えた');
+  assert.deepEqual(['illust', 'pattern', 'ILLUST', ' pattern ', 'photo', 'x', '', null, undefined].map(P.parseCropKind), ['illust', 'pattern', 'illust', 'pattern', 'photo', 'photo', 'photo', 'photo', 'photo']);
+  assert.equal(P.regenPromptOf('photo'), P.IMAGE2HTML_REGEN_PROMPT);
+  assert.ok(P.regenPromptOf('illust').includes('#00FF00') && P.regenPromptOf('pattern').includes('重なっている文字・ボタン・ロゴだけを消して'));
+  const box = (w, h) => ({ width: w, height: h });
+  assert.deepEqual(orderRegenTargets([{ n: 'pt', kind: 'pattern', box: box(900, 900) }, { n: 'ph-s', kind: 'photo', box: box(10, 10) }, { n: 'il', kind: 'illust', box: box(5, 5) }, { n: 'ph-l', kind: 'photo', box: box(500, 500) }]).map((x) => x.n), ['il', 'ph-l', 'ph-s', 'pt']);
+  // 生成: illust（小）・photo（中）・pattern（大）
+  const H = '<!DOCTYPE html><html><body><img data-crop="0,0,1000,1000" data-crop-kind="pattern" alt="和柄"><img data-crop="0,0,500,500" alt="庭"><img data-crop="0,0,100,100" data-crop-kind="illust" alt="鳥"><img data-crop="0,0,200,200" data-crop-kind="bogus" alt="x"></body></html>';
+  let keyed = 0;
+  const h = harness({ htmlBody: () => JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: H }] } }], usageMetadata: { promptTokenCount: 6000, candidatesTokenCount: 900 } }), chromaKey: async (b) => { keyed++; return b; } });
+  const out = await h.gen.generate({ ...INPUT, client: null, photoImages: [] }, { reserveUnit: h.reserveUnit });
+  assert.equal(out.ok, true);
+  const regenReqs = h.events.filter((e) => e.ev === 'fetch' && e.url.includes('gemini-3.1-flash-image')).map((e) => e.body);
+  assert.equal(regenReqs.length, 4, '4 枚（上限 6 以下）');
+  const twoK = regenReqs.find((b) => b.generationConfig.imageConfig.imageSize === '2K');
+  assert.equal(twoK.contents[0].parts[0].text, P.IMAGE2HTML_REGEN_CUTOUT_PROMPT, '先頭（2K）は illust');
+  const texts = regenReqs.map((b) => b.contents[0].parts[0].text);
+  assert.equal(texts.filter((t) => t === P.IMAGE2HTML_REGEN_PROMPT).length, 2, 'photo と不明な種類（photo 扱い）');
+  assert.equal(texts.filter((t) => t === P.IMAGE2HTML_REGEN_PATTERN_PROMPT).length, 1);
+  assert.equal(keyed, 1, '透明化は illust だけ');
+  assert.ok(!out.screen.html.includes('data-crop-kind'), '印は残さない');
+});
+
+test('I2H-2.1.0 透明化: 純緑 → 透明・赤は不透明。切り出し（WebP）でも透明が残る', async () => {
+  const { sharpChromaKey, sharpCrop } = req(join(libDir, 'present/image2html.js'));
+  const sharp = createRequire(join(libDir, '..', 'package.json'))('sharp');
+  const raw = Buffer.alloc(4 * 4 * 3);
+  for (let i = 0; i < 16; i++) { const red = i % 4 >= 2; raw[i * 3] = red ? 255 : 0; raw[i * 3 + 1] = red ? 0 : 255; raw[i * 3 + 2] = 0; }
+  const png = await sharp(raw, { raw: { width: 4, height: 4, channels: 3 } }).png().toBuffer();
+  const keyed = await sharpChromaKey(new Uint8Array(png));
+  const px = await sharp(Buffer.from(keyed)).raw().toBuffer({ resolveWithObject: true });
+  assert.equal(px.info.channels, 4);
+  assert.equal(px.data[3], 0, '緑 → alpha 0');
+  assert.equal(px.data[2 * 4 + 3], 255, '赤 → alpha 255');
+  assert.equal(px.data[2 * 4], 255, '赤はそのまま');
+  const webp = await sharpCrop(keyed, { left: 0, top: 0, width: 4, height: 4 }, { width: 1280, quality: 78 });
+  const meta = await sharp(Buffer.from(webp)).metadata();
+  assert.equal(meta.format, 'webp');
+  assert.equal(meta.hasAlpha, true, 'WebP でも透明を保つ');
+  const w = await sharp(Buffer.from(webp)).ensureAlpha().raw().toBuffer();
+  assert.ok(w[3] < 16 && w[2 * 4 + 3] > 240, 'WebP の画素でも緑は透明・赤は不透明');
+});
+
