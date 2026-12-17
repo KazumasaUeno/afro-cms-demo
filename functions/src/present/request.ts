@@ -18,6 +18,7 @@ import {
 } from '../ai/shared/presentContract';
 import { redactText } from '../ai/shared/redact';
 import type { PresentLedger } from './cost';
+import { effectivePresentDesignStrategy, readPresentDesignProvider, readPresentDesignStrategy } from './flags';
 import type { PresentConfig } from './flags';
 import type { PresentTaskQueue, SiteFetcher } from './ports';
 import { enqueuePresentTask, enqueueVariant, expireStale, mobileRef, num, ownerFields, runAlive, runRef, variantRef, type RunData, type VariantData } from './task';
@@ -169,7 +170,7 @@ export function handleStartPresentRun(req: { auth?: AuthLike | null; data: unkno
     // 0.63.0 新設: 参考の取得も開始 1 回（回数制限は上で数えた。AI 費用なし）
     const fresh = newSiteInput ? await fetchReferences(deps, cfg.mode, runId, newSiteInput) : null;
     if (input.url !== null) {
-      const r = await deps.site(cfg.mode).snapshot(input.url);
+      const r = await deps.site(cfg.mode).snapshot(input.url, { strictImages: effectivePresentDesignStrategy(readPresentDesignProvider(), readPresentDesignStrategy()) === 'angles' });
       // 0.59.0: siteStyle は状態だけを出す（色の値は出さない）。siteStyle = 型ガードの結果（ok / no-primary / none）、
       // siteStyleStatus = 抽出の状態（ok / partial / empty / error。snapshot が持たない・取得失敗は none）
       const siteStyle = !r.ok ? null : isPresentSiteStyle(r.snapshot.siteStyle) ? (r.snapshot.siteStyle.primary ? 'ok' : 'no-primary') : 'none';

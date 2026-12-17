@@ -214,9 +214,10 @@ export interface AnnotateResult {
 
 /**
  * Before の HTML の <img src="data:image/(png|jpeg|webp)"> に data-pid を付ける（同じ src は同じ ID・最大 PRESENT_AFTER_LIMITS.maxImages 種類）。
+ * strict: 方式C だけ true（バッジ・図版を skip にする。false = main と同じ）
  * logoHints: 取り込む前の URL がロゴらしかった data URL（site.ts が渡す。data URL 自体の文字列はロゴの判定に使わない）
  */
-export function annotateBeforeImages(html: string, logoHints: ReadonlySet<string> = new Set(), badgeHints: ReadonlySet<string> = new Set(), mascotHints: ReadonlySet<string> = new Set()): AnnotateResult {
+export function annotateBeforeImages(html: string, logoHints: ReadonlySet<string> = new Set(), badgeHints: ReadonlySet<string> = new Set(), mascotHints: ReadonlySet<string> = new Set(), strict = false): AnnotateResult {
   const styles: string[] = [];
   let h = html.replace(STYLE_BLOCK_RE, (m) => {
     styles.push(m);
@@ -251,7 +252,7 @@ export function annotateBeforeImages(html: string, logoHints: ReadonlySet<string
         const ctxLogo = attrs.some((a) => (a.name === 'alt' || a.name === 'class' || a.name === 'id') && a.value !== null && LOGO_RE.test(a.value)) || (here && open.some((e) => e.logo));
         const sw = attrPx(attrs.find((a) => a.name === 'width')?.value);
         const sh = attrPx(attrs.find((a) => a.name === 'height')?.value);
-        const badge = badgeHints.has(src) || attrs.some((a) => (a.name === 'alt' || a.name === 'class' || a.name === 'id') && a.value !== null && BADGE_RE.test(a.value));
+        const badge = strict && (badgeHints.has(src) || attrs.some((a) => (a.name === 'alt' || a.name === 'class' || a.name === 'id') && a.value !== null && BADGE_RE.test(a.value)));
         const mascot = mascotHints.has(src) || attrs.some((a) => (a.name === 'alt' || a.name === 'class' || a.name === 'id') && a.value !== null && MASCOT_RE.test(a.value));
         f = { id: bySrc.size, src, dims, logoCtx: ctxLogo || logoHints.has(src), badge, mascot, inHeader: here, shown: sw !== null && sh !== null ? { w: sw, h: sh } : null };
         bySrc.set(src, f);

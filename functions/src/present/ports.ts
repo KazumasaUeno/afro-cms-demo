@@ -61,6 +61,8 @@ export type SiteSnapshotResult = { ok: true; snapshot: SiteSnapshot } | { ok: fa
 /** 0.63.0: snapshot の任意の指定（images: false = 画像を取らない。既定 true） */
 export interface SiteSnapshotOptions {
   images?: boolean;
+  /** 方式C（angles）だけ true: バッジ・図版は写真にしない・ロゴの明るさを測る。既定 false = main と同じ画像の役割 */
+  strictImages?: boolean;
 }
 
 export interface SiteFetcher {

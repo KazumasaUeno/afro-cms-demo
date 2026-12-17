@@ -1,7 +1,7 @@
 # Local only: start the Firebase emulators with real AI generation for the live proposal.
 # Run in a PowerShell tab where `bwenv -Names ANTHROPIC_API_KEY,GEMINI_API_KEY` (plus OPENAI_API_KEY for OpenAI) has already loaded the keys.
 # Keys stay in this tab's environment only (never written to a file).
-#   powershell -ExecutionPolicy Bypass -File .\start-live-local.ps1 -Strategy angles   # method B
+#   powershell -ExecutionPolicy Bypass -File .\start-live-local.ps1 -Strategy angles   # 方式C
 #   powershell -ExecutionPolicy Bypass -File .\start-live-local.ps1 -Strategy roles    # current method
 #   powershell -ExecutionPolicy Bypass -File .\start-live-local.ps1 -Design openai -Image openai   # design gpt-6.3-astra, images gpt-image-2.6
 param(
@@ -43,7 +43,7 @@ Get-CimInstance Win32_Process -Filter "Name='java.exe'" | Where-Object { $_.Comm
 
 # The emulator gives params from functions\.env.local priority over this tab's env, so write the switch there (no secrets in that file).
 $envLocal = Join-Path $PSScriptRoot 'functions\.env.local'
-# Image generation (method B, stage 2: illustrations and background textures). -NoImages turns it off.
+# Image generation (方式C, stage 2: illustrations and background textures). -NoImages turns it off.
 $art = if ($NoImages -or $Strategy -ne 'angles') { 'off' } else { 'on' }
 $set = [ordered]@{
     PRESENT_DESIGN_STRATEGY     = $Strategy

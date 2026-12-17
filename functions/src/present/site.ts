@@ -293,11 +293,13 @@ export async function snapshotSite(rawUrl: string, deps: SiteSnapshotDeps, opts:
   while (kept > 0 && bareBytes + inline.slice(0, kept).reduce((n, [, d]) => n + d.length, 0) > PRESENT_SIZE_LIMITS.beforeTotalBytes) kept--;
   // 0.58.0: 各 <img src="data:image/…"> に data-pid を付けてから大きさを確かめる（付けた分も上限に数える）。ロゴの手がかりは取り込む前の URL
   const logoHints = new Set(inline.filter(([u]) => LOGO_RE.test(u)).map(([, d]) => d));
-  const badgeHints = new Set(inline.filter(([u]) => BADGE_RE.test(u.split('?')[0])).map(([, d]) => d));
+  // 方式C（strictImages）だけ: 認証マーク・バナー・図版を写真にしない。それ以外は main と同じ（badgeHints は空）
+  const strict = opts.strictImages === true;
+  const badgeHints = new Set(strict ? inline.filter(([u]) => BADGE_RE.test(u.split('?')[0])).map(([, d]) => d) : []);
   // 画面のキャプチャ・図（色の少ない不透明な画像）も写真として使わない（中身を見ずに大きい順に入れると背景にチャット画面が入るため）
-  for (const [, d] of inline) if (!badgeHints.has(d) && (await isFlatGraphic(d))) badgeHints.add(d);
+  if (strict) for (const [, d] of inline) if (!badgeHints.has(d) && (await isFlatGraphic(d))) badgeHints.add(d);
   const mascotHints = new Set(inline.filter(([u]) => MASCOT_RE.test((u.split('?')[0].split('/').pop() ?? ''))).map(([, d]) => d));
-  const build = (n: number) => annotateBeforeImages(inlineBeforeImages(safe, new Map(inline.slice(0, n))), logoHints, badgeHints, mascotHints);
+  const build = (n: number) => annotateBeforeImages(inlineBeforeImages(safe, new Map(inline.slice(0, n))), logoHints, badgeHints, mascotHints, strict);
   let withImages = build(kept);
   while (kept > 0 && !fits(withImages.html)) {
     kept--;
@@ -305,7 +307,7 @@ export async function snapshotSite(rawUrl: string, deps: SiteSnapshotDeps, opts:
   }
   const beforeHtml = fits(withImages.html) ? withImages.html : null;
   // ロゴの明るさ（オープニングの幕の色）
-  if (beforeHtml) {
+  if (beforeHtml && strict) {
     const logoImg = withImages.images.find((i) => i.role === 'logo');
     const src = logoImg ? beforeImageSrcs(beforeHtml).get(logoImg.id) : undefined;
     if (logoImg && src) logoImg.tone = await logoTone(src);
