@@ -207,14 +207,25 @@ const nearestAspect = (w, h) => ASPECTS.reduce((b, a) => (Math.abs(Math.log(a[1]
 /** 切り出した写真を、文字なしの写真として作り直す（大きい順に REGEN_MAX 枚・並行。失敗は切り出しのまま） */
 async function regenPhotos(jobs, v, r, book) {
   // 優先: 単体のイラスト（透明背景にする）→ 写真 → 模様。同じ種類の中は面積の大きい順
+  // 12-17 レビュー反映（本番 image2html.ts pickRegenTargets と同じ）: 小さい切り出し（幅・高さとも 96px 未満）は作り直さない・写真/模様の最大 1 つは必ず・イラストは 3 まで・2K は面積最大の 1 つ
   const pri = (j) => (j.kind === 'illust' ? 0 : j.kind === 'photo' ? 1 : 2);
-  const todo = [...jobs].sort((a, b) => pri(a) - pri(b) || b.width * b.height - a.width * a.height).slice(0, REGEN_MAX);
+  const ar = (j) => j.width * j.height;
+  const ok = jobs.filter((j) => j.width >= 96 || j.height >= 96);
+  const ill = ok.filter((j) => j.kind === 'illust').sort((a, b) => ar(b) - ar(a));
+  const rest = ok.filter((j) => j.kind !== 'illust').sort((a, b) => pri(a) - pri(b) || ar(b) - ar(a));
+  const picked = [];
+  const big = [...rest].sort((a, b) => ar(b) - ar(a))[0];
+  if (big) picked.push(big);
+  for (const j of ill.slice(0, 3)) if (picked.length < REGEN_MAX) picked.push(j);
+  for (const j of rest) if (picked.length < REGEN_MAX && !picked.includes(j)) picked.push(j);
+  const top = [...picked].sort((a, b) => ar(b) - ar(a))[0];
+  const todo = picked.sort((a, b) => pri(a) - pri(b) || ar(b) - ar(a));
   r.regenTried = todo.length;
   r.regenOk = 0;
   await Promise.all(todo.map(async (j, idx) => {
     try {
       book.assertRoom(WORST.regen);
-      const sizeKey = idx === 0 ? '2K' : '1K'; // いちばん大きい写真（ヒーロー）だけ 2K
+      const sizeKey = j === top ? '2K' : '1K'; // 面積最大の 1 枚だけ 2K
       const res = await gemini(REGEN_MODEL, {
         contents: [{ role: 'user', parts: [{ text: j.kind === 'illust' ? REGEN_CUTOUT_PROMPT : j.illust ? REGEN_ILLUST_PROMPT : REGEN_PROMPT }, { inlineData: { mimeType: 'image/jpeg', data: j.cropBuf.toString('base64') } }] }],
         generationConfig: { responseModalities: ['TEXT', 'IMAGE'], imageConfig: { aspectRatio: nearestAspect(j.width, j.height), imageSize: sizeKey } },
@@ -237,13 +248,19 @@ async function regenPhotos(jobs, v, r, book) {
 async function chromaKey(b64, file) {
   const sharp = loadSharp();
   const { data, info } = await sharp(Buffer.from(b64, 'base64')).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-  for (let i = 0; i < data.length; i += 4) {
-    const r0 = data[i], g0 = data[i + 1], b0 = data[i + 2];
-    const d = Math.sqrt(r0 * r0 + (255 - g0) ** 2 + b0 * b0);
-    const a = d < 90 ? 0 : d > 170 ? 255 : Math.round(((d - 90) / 80) * 255);
-    data[i + 3] = a;
-    const mx = Math.max(r0, b0);
-    if (g0 > mx) data[i + 1] = mx + Math.round((g0 - mx) * (a / 255) * 0.3);
+  // 12-17 レビュー反映（本番 image2html.ts chromaKeyRaw と同じ）: 縁につながった緑（d < 170）だけを 4 近傍でたどって透明にする。絵の中の緑は残す
+  const { width: w, height: h } = info; const n = w * h;
+  const dist = (p) => Math.sqrt(data[p * 4] ** 2 + (255 - data[p * 4 + 1]) ** 2 + data[p * 4 + 2] ** 2);
+  const seen = new Uint8Array(n); const q = new Int32Array(n); let qh = 0, qt = 0;
+  const push = (p) => { if (!seen[p] && dist(p) < 170) { seen[p] = 1; q[qt++] = p; } };
+  for (let x = 0; x < w; x++) { push(x); push((h - 1) * w + x); }
+  for (let y = 0; y < h; y++) { push(y * w); push(y * w + w - 1); }
+  while (qh < qt) { const p = q[qh++]; const x = p % w; if (x > 0) push(p - 1); if (x < w - 1) push(p + 1); if (p >= w) push(p - w); if (p < n - w) push(p + w); }
+  for (let p = 0; p < n; p++) {
+    if (!seen[p]) continue;
+    const d = dist(p); const a = d < 90 ? 0 : d > 170 ? 255 : Math.round(((d - 90) / 80) * 255); const i = p * 4;
+    data[i + 3] = Math.min(data[i + 3], a);
+    if (a < 255) { const mx = Math.max(data[i], data[i + 2]); if (data[i + 1] > mx) data[i + 1] = mx + Math.round((data[i + 1] - mx) * (a / 255) * 0.3); }
   }
   await sharp(data, { raw: info }).png().toFile(file);
 }

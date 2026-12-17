@@ -85,7 +85,7 @@ const SLIDE_LINE = '- カンプの一番上（ファーストビュー）が複�
   ' 例外: スライドは素のスタイルで 1 枚目を表示（opacity:1）、2 枚目以降を opacity:0 にする（動きが止まっても 1 枚目が見える）。radio は最初どれも checked にしない。選んだら全スライドの animation を none にし、選んだ 1 枚だけ opacity:1。';
 
 // --illust（2026-12-17 ユーザー「イラスト・背景をコードで無理やり作らず画像で」）
-const ILLUST_LINE = '- 文字は必ず HTML の文字で書く。カンプのイラスト・背景の模様（和柄・雲・波など）・飾りの図版・絵として描かれたアイコンや地図は、**コードで描き直さず**、写真と同じく画像として切り出す: 1 つの絵として置かれたイラスト・図版・絵のアイコンは <img data-crop="x1,y1,x2,y2" data-crop-kind="illust" alt="内容">（絵の部分だけをぴったり囲む。こちらで背景を透明にするので、ページの背景色・模様の上にそのまま置く）。背景全体に敷く模様・質感は <img data-crop="..." data-crop-kind="pattern" class="absolute inset-0 w-full h-full object-cover"> で後ろに敷き、文字は HTML で上に重ねる。セクションの単色の背景色は CSS で塗る（画像にしない）。インライン SVG / CSS で描くのは、単純な線・単色の簡単なアイコン・矢印・ドットだけ。ダミー画像・外部の画像 URL は使わない。';
+const ILLUST_LINE = '- 文字は必ず HTML の文字で書く。カンプのイラスト・背景の模様（和柄・雲・波など）・飾りの図版・絵として描かれたアイコンは、**コードで描き直さず**、写真と同じく画像として切り出す（切り出すのは文字の入っていない絵だけ。地図・文字入りの図・ロゴは切り出さない。ロゴは添付にあれば data-i2h-photo の印で使い、添付に無いロゴは HTML の文字か簡単な SVG で書く。ロゴの画像を作らない）: 1 つの絵として置かれたイラスト・図版・絵のアイコンは <img data-crop="x1,y1,x2,y2" data-crop-kind="illust" alt="内容">（絵の部分だけをぴったり囲む。こちらで背景を透明にするので、ページの背景色・模様の上にそのまま置く）。背景全体に敷く模様・質感は <img data-crop="..." data-crop-kind="pattern" class="absolute inset-0 w-full h-full object-cover"> で後ろに敷き、文字は HTML で上に重ねる。セクションの単色の背景色は CSS で塗る（画像にしない）。インライン SVG / CSS で描くのは、単純な線・単色の簡単なアイコン・矢印・ドットだけ。ダミー画像・外部の画像 URL は使わない。';
 
 export function makeBuilders({ noFact = false, fix = false, slide = false, illust = false } = {}) {
   const fact = fix ? FACT_RULE_FIX : FACT_RULE;
