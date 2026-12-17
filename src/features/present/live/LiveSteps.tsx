@@ -1,5 +1,5 @@
 import { Box, Button, ButtonBase, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, InputAdornment, Popover, Stack, Tab, Tabs, TextField, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
-import { ArrowLeft, ArrowRight, Check, ClipboardList, Download, ExternalLink, FilePlus2, Globe, Maximize2, Monitor, RefreshCw, Smartphone, Sparkles, Trash2, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, ClipboardList, Code2, Download, ExternalLink, FilePlus2, Globe, Maximize2, Monitor, RefreshCw, Smartphone, Sparkles, Trash2, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { StatusPill, Surface } from '@/components/ui';
 import { ChipSelect } from '@/features/requirements/AnswerInput';
@@ -12,7 +12,7 @@ import {
 import { PRESENT_PRIMARY_SWATCHES } from '@/shared/ai/presentPalette';
 import { avatarIdOf } from '@/shared/ai/siteAvatar';
 import { SlideFrame } from '../PresentPage';
-import { AFTER_MOBILE_WIDTH, AFTER_TEXT, afterPhotosKey, afterSrcDoc, hasAfterParts, shownAfterView, type AfterPhotos, type AfterView } from './afterImages';
+import { AFTER_MOBILE_WIDTH, AFTER_TEXT, afterDownloadName, afterPhotosKey, afterSrcDoc, hasAfterParts, shownAfterView, type AfterPhotos, type AfterView } from './afterImages';
 import { AvatarDialog } from './AvatarDialog';
 import { FreeDesignPanel, type FreeDesignState } from './FreeDesignPanel';
 import { afterPhotosOf } from './freeDesignModel';
@@ -832,12 +832,20 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
       <Box sx={{ mb: 2 }}>
         <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ flexWrap: 'wrap', gap: 1.5 }}>
           <VariantButtons summary={{ ready, failed: summary.failed }} chosen={chosen} onChoose={onChoose} />
-          {pdf && (
+          <Stack direction="row" sx={{ gap: 1, flexWrap: 'wrap' }}>
+            {/* 2026-12-16: 見えている案を HTML 1 ファイルで渡す（写真は埋め込み済み。作れない案＝スクリーンショット表示のときは押せない） */}
             <Button
-              variant="outlined" startIcon={pdf.busy ? <CircularProgress size={16} color="inherit" /> : <Download size={18} />}
-              onClick={pdf.onPdf} disabled={pdf.busy || ready.length === 0} sx={{ minHeight: 44 }}
-            >PDFをダウンロード</Button>
-          )}
+              variant="outlined" startIcon={<Code2 size={18} />} data-testid="ba-html"
+              onClick={() => { const shown = isMobile ? mView : view; if (shown && chosen !== null) downloadHtml(afterDownloadName(run.targetHost, chosen, isMobile), shown.html); }}
+              disabled={chosen === null || !(isMobile ? mView : view) || pdf?.busy} sx={{ minHeight: 44 }}
+            >HTMLをダウンロード</Button>
+            {pdf && (
+              <Button
+                variant="outlined" startIcon={pdf.busy ? <CircularProgress size={16} color="inherit" /> : <Download size={18} />}
+                onClick={pdf.onPdf} disabled={pdf.busy || ready.length === 0} sx={{ minHeight: 44 }}
+              >PDFをダウンロード</Button>
+            )}
+          </Stack>
         </Stack>
         {pdf?.error && <Box sx={{ mt: 1.5 }}><ErrorBanner code="pdf-failed" message={pdf.errorMessage}><Button variant="contained" onClick={pdf.onPdf} disabled={pdf.busy}>もう一度</Button></ErrorBanner></Box>}
         {onRetryVariants && <VariantRetryRow variants={variants} summary={summary} canRetry={canRetry} onRetryVariants={onRetryVariants} />}
@@ -975,6 +983,18 @@ function ImprovementList({ kind, points }: { kind: 'renewal' | 'new'; points: { 
       </Box>
     </Box>
   );
+}
+
+/** HTML を 1 ファイルとして保存させる（Blob の URL はすぐ解放する） */
+function downloadHtml(name: string, html: string) {
+  const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /** 0.68.0: PDF の後は「残しておく」が既定（主ボタン・初期フォーカス）。削除は押したときだけ。PDF 前の削除はこれまでどおり（やめる＝何も起きない） */

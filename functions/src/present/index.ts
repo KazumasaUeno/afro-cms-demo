@@ -19,12 +19,15 @@ import { functionsLogger, type AiLogger } from '../ai/log';
 import { sha256Hex } from '../ai/shared/answersHash';
 import { presentTaskKey, type PresentTaskPayload } from '../ai/shared/presentContract';
 import { createClaudeAdapter, type ClaudeAdapterDeps } from './claude';
-import { createFirestoreLedger, geminiWorstJpyPerCall, image2htmlWorstJpyPerCall, type PresentCostParams } from './cost';
+import { createFirestoreLedger, geminiJpy, geminiWorstJpyPerCall, image2htmlWorstJpyPerCall, openaiDesignWorstJpyPerCall, type PresentCostParams } from './cost';
 import { handleSetPresentAvatar } from './avatar';
 import { handleDeletePresentRun } from './delete';
 import { handleSetPresentPhoto } from './photo';
-import { presentWorkerSecretNames, readPresentConfig, readPresentDesignProvider, type PresentDesignProvider } from './flags';
-import { createGeminiGenerator, type GeminiGeneratorDeps } from './gemini';
+import { isOpenAiImageModel, readPresentOpenAi, presentWorkerSecretNames, readPresentArtImages, readPresentConfig, effectivePresentDesignStrategy, readPresentDesignProvider, readPresentDesignStrategy, type PresentDesignProvider, type PresentDesignStrategy } from './flags';
+import { createGeminiImageGenerator } from './artFill';
+import { createOpenAiImageGenerator, openaiDesignApi, type OpenAiDesignEffort } from './openai';
+import { createGeminiImageReviewer, PRESENT_REVIEW_LIMITS } from './imageReview';
+import { GEMINI_MODEL, createGeminiGenerator, type GeminiGeneratorDeps } from './gemini';
 import { createImage2HtmlGenerator } from './image2html';
 import { createChromiumRenderer, type PresentRenderer } from './render';
 import { createMockClaude, createMockSiteFetcher, createMockStitch } from './mock';
@@ -53,23 +56,37 @@ const secretValue = (name: string): string => SECRETS.find((s) => s.name === nam
  * U3 の本物の出口（createClaudeAdapter・createStitchGenerator）を作る。鍵のどちらかが空なら null → worker は段を unavailable で失敗にする（fail-closed）。
  * 鍵が空になるのは PRESENT_AI_MODE=on でない読み込み（Secret を結んでいない）か、Secret の値が空のとき。費用の params は readPresentConfig が検査した値
  */
+/**
+ * ローカル確認（エミュレータ）だけ: PRESENT_LOCAL_CHROME_PATH があれば、@sparticuz/chromium（Linux 専用）の代わりにその Chrome で描画する。
+ * 本番（FUNCTIONS_EMULATOR が無い）では読まない
+ */
+function localChromePath(): { executablePath?: string } {
+  const p = process.env.FUNCTIONS_EMULATOR === 'true' ? process.env.PRESENT_LOCAL_CHROME_PATH : undefined;
+  return p ? { executablePath: p } : {};
+}
+
 export function resolveLiveAdapters(
-  keys: { anthropic: string; stitch: string; gemini?: string },
+  keys: { anthropic: string; stitch: string; gemini?: string; openai?: string },
   costParams: PresentCostParams,
   log: AiLogger,
-  opts: { provider?: PresentDesignProvider; renderer?: PresentRenderer } = {},
+  opts: { provider?: PresentDesignProvider; renderer?: PresentRenderer; strategy?: PresentDesignStrategy; openai?: { model: string; effort: OpenAiDesignEffort } } = {},
 ): { claude: ClaudeAdapter; stitch: StitchGenerator; provider: PresentDesignProvider } | null {
   const provider = opts.provider ?? 'stitch';
   // 選んだ出口の鍵だけを要る（選ばなかった方の鍵が空でも動く）。どちらも空なら null → worker は段を unavailable で失敗にする（fail-closed）
-  if (!keys.anthropic || !(provider === 'stitch' ? keys.stitch : keys.gemini)) return null;
-  const claudeDeps: ClaudeAdapterDeps = { apiKey: keys.anthropic, logger: log };
+  if (!keys.anthropic || !(provider === 'stitch' ? keys.stitch : provider === 'openai' ? keys.openai : keys.gemini)) return null;
+  const claudeDeps: ClaudeAdapterDeps = { apiKey: keys.anthropic, logger: log, strategy: opts.strategy ?? 'roles' };
   // F5: 復号後 4 MiB を超えるスクリーンショット（DESKTOP 2560px 幅）は sharp で幅 1280 の JPEG へ縮小（resize.ts）。mock は画像が小さいので使わない
   const resizeImage = createImageResizer({ logger: log });
+  if (provider === 'openai') {
+    const o = opts.openai ?? { model: 'gpt-6.3-astra', effort: 'medium' as const };
+    const openaiDeps: GeminiGeneratorDeps = { apiKey: keys.openai as string, api: openaiDesignApi(o.model, o.effort), costParams, logger: log, resizeImage, renderer: opts.renderer ?? createChromiumRenderer({ logger: log, ...localChromePath() }) };
+    return { claude: createClaudeAdapter(claudeDeps), stitch: createGeminiGenerator(openaiDeps), provider };
+  }
   if (provider === 'image2html') {
     return { claude: createClaudeAdapter(claudeDeps), stitch: createImage2HtmlGenerator({ apiKey: keys.gemini as string, costParams, logger: log, resizeImage, renderer: opts.renderer ?? createChromiumRenderer({ logger: log }) }), provider };
   }
   if (provider === 'gemini') {
-    const geminiDeps: GeminiGeneratorDeps = { apiKey: keys.gemini as string, costParams, logger: log, resizeImage, renderer: opts.renderer ?? createChromiumRenderer({ logger: log }) };
+    const geminiDeps: GeminiGeneratorDeps = { apiKey: keys.gemini as string, costParams, logger: log, resizeImage, renderer: opts.renderer ?? createChromiumRenderer({ logger: log, ...localChromePath() }) };
     return { claude: createClaudeAdapter(claudeDeps), stitch: createGeminiGenerator(geminiDeps), provider };
   }
   const stitchDeps: StitchGeneratorDeps = { apiKey: keys.stitch, costParams, logger: log, resizeImage };
@@ -135,16 +152,29 @@ export function makePresentFunctions(opts: { region: string; enforceAppCheck: bo
         }
         if (cfg.mode === 'mock') return { mode: 'mock', claude: createMockClaude(), stitch: createMockStitch(), pricing: mockPricing() };
         const provider = readPresentDesignProvider();
-        const live = resolveLiveAdapters({ anthropic: secretValue('ANTHROPIC_API_KEY'), stitch: secretValue('STITCH_API_KEY'), gemini: secretValue('GEMINI_API_KEY') }, cfg.cost, functionsLogger, { provider });
+        // 方式C（angles）は image2html（方式B）と組み合わせない
+        const strategy = effectivePresentDesignStrategy(provider, readPresentDesignStrategy());
+        const live = resolveLiveAdapters({ anthropic: secretValue('ANTHROPIC_API_KEY'), stitch: secretValue('STITCH_API_KEY'), gemini: secretValue('GEMINI_API_KEY'), openai: secretValue('OPENAI_API_KEY') }, cfg.cost, functionsLogger, { provider, strategy, openai: readPresentOpenAi() });
         if (!live) return null;
         functionsLogger.info('present.provider', { event: 'present.provider', provider: live.provider });
         const pricing = livePricing(live.claude, cfg.cost);
+        // 方式C の 2 段目（挿絵・背景の画像生成）: angles・PRESENT_ART_IMAGES=on・Gemini の鍵があるときだけ
+        const ai = readPresentArtImages();
+        const geminiKey = secretValue('GEMINI_API_KEY');
+        // 違和感チェックも同じ条件（判断用の Gemini はデザインと同じモデル。予約額は最悪の入出力）
+        const review = { reviewer: createGeminiImageReviewer({ apiKey: geminiKey, model: GEMINI_MODEL }), worstJpy: geminiJpy({ input: PRESENT_REVIEW_LIMITS.maxInputTokens, output: PRESENT_REVIEW_LIMITS.maxOutputTokens }, cfg.cost), actualJpy: (t: { input: number; output: number }) => geminiJpy(t, cfg.cost) };
+        // 画像のモデルが gpt-image… なら OpenAI、それ以外は Gemini。違和感チェックは Gemini の鍵があるときだけ
+        const openaiKey = secretValue('OPENAI_API_KEY');
+        const gen = isOpenAiImageModel(ai.model)
+          ? (openaiKey ? createOpenAiImageGenerator({ apiKey: openaiKey, model: ai.model, quality: 'medium' }) : null)
+          : (geminiKey ? createGeminiImageGenerator({ apiKey: geminiKey, model: ai.model }) : null);
+        const art = strategy === 'angles' && ai.on && gen ? { gen, jpyPerImage: ai.jpyPerImage, ...(geminiKey ? { review } : {}) } : undefined;
         // Gemini の予約額は Gemini の最悪値（円）。台帳の「Stitch 単位」は 1 のまま（上限は無制限 PRESENT_CAPS）
         if (live.provider === 'image2html') {
           // 0.69.0: 外部呼び出しごとに予約額が違う（0 = 画像モデル・1 = HTML 化）。動き・飾りは AI のデザインに任せる（ownDesign）
           return { mode: 'on', claude: live.claude, stitch: live.stitch, ownDesign: true, pricing: { ...pricing, stitchJpyPerCall: (call?: number) => image2htmlWorstJpyPerCall(call ?? 0, cfg.cost) } };
         }
-        return { mode: 'on', claude: live.claude, stitch: live.stitch, pricing: live.provider === 'gemini' ? { ...pricing, stitchJpyPerCall: () => geminiWorstJpyPerCall(cfg.cost) } : pricing };
+        return { mode: 'on', claude: live.claude, stitch: live.stitch, ...(art ? { art } : {}), pricing: live.provider === 'gemini' ? { ...pricing, stitchJpyPerCall: () => geminiWorstJpyPerCall(cfg.cost) } : live.provider === 'openai' ? { ...pricing, stitchJpyPerCall: () => openaiDesignWorstJpyPerCall(cfg.cost) } : pricing };
       },
     });
   });

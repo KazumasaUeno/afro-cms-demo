@@ -67,11 +67,13 @@ import {
   type PresentVariantStatus,
 } from '../ai/shared/presentContract';
 import { claudeWorstJpy, closeClaudeReservation, microUsdToJpy, stitchWorstJpyPerCall, type PresentCostParams, type PresentLedger } from './cost';
+import { applyArt, artPrompt, aspectOf, detailKey, brandDenyWords, cleanSubject, ensureBgSlot, fillsFromHtml, fitArtFills, hideEmptyPhotos, paletteOf, planArt, toWebpDataUrl, type ArtImageGenerator, type ArtImageRequest, type ArtKind } from './artFill';
+import { applyDecisions, beforeImageSrcs, buildReviewParts, collectReviewSlots, refillFromSite, reviewCandidates, validateDecisions, type ImageReviewer } from './imageReview';
 import { extractSiteImages, pickSiteImageIds } from './siteImages';
 import { buildAfterHtml, type AfterBuildOptions, type CompileCss, type TailwindConfigData } from './afterHtml';
 import type { AiUsage, ClaudeAdapter, ClaudeResult, PresentArtSite, PresentClientRequest, PresentPhotoImage, PresentSiteImage, PresentTaskQueue, StitchGenerator, StitchResult } from './ports';
 import { selectDesignKnowledge, type KnowledgeBriefInput, type KnowledgeSelection } from './designKnowledge';
-import { PRESENT_PROMPT_VERSIONS, STC_ANSWER_DIRECTIVES } from './prompts';
+import { PRESENT_PROMPT_VERSIONS, STC_ANSWER_DIRECTIVES, hasPresentAngles } from './prompts';
 
 // ---------------------------------------------------------------------------
 // 費用の単価（本物 = params + pricing.json、mock = 0。テストは円を注入する）
@@ -119,6 +121,8 @@ export interface PresentRuntime {
   pricing: PresentPricing;
   /** 0.58.0: After の静的 CSS（既定は afterHtml.ts の compileTailwindCss。テストで投げる・遅い実装に差し替える） */
   compileAfterCss?: CompileCss;
+  /** 方式C の 2 段目（挿絵・背景の画像生成）。無ければ生成しない（国旗だけ入れる） */
+  art?: { gen: ArtImageGenerator; jpyPerImage: number; review?: { reviewer: ImageReviewer; worstJpy: number; actualJpy: (t: { input: number; output: number }) => number } };
   /** 0.69.0: 出口（image2html）が動き・飾りまで作る＝After に演出パック・動きの層を足さない */
   ownDesign?: boolean;
 }
@@ -673,6 +677,16 @@ export const AFTER_WOW_PACKS = true;
 export function presentAfterBuildOptions(
   index: PresentVariantIndex, brief: PresentBrief | null, wow: boolean = AFTER_WOW_PACKS, compileCss?: CompileCss, answers: PresentAnswers | null = null,
 ): AfterBuildOptions {
+  // 方式C（brief.angles）: 飾り・マスコットを置かない。動きの層＋主ボタンの数の上限・写真の枠の規則（afterHtml の angles）
+  if (hasPresentAngles(brief)) {
+    const cta = brief.angles[index]?.cta ?? brief.angles[0].cta;
+    // オープニングは brief で 1 案だけに付く（無い案は付けない）
+    const opening = brief.angles[index]?.opening;
+    const bgMotion = brief.angles[index]?.bgMotion;
+    const typeface = brief.angles[index]?.typeface;
+    const b: AfterBuildOptions = { motion: presentMotionLevel(index), angles: { cta, ...(opening ? { opening } : {}), ...(bgMotion ? { bgMotion } : {}), ...(typeface ? { typeface } : {}) } };
+    return compileCss ? { ...b, compileCss } : b;
+  }
   const persona = resolvePresentPersona(brief, answers);
   // 1209 U7: 案1・案2 の飾りも d1 のチップから（回答が無い・d1 が読めない → key を付けない＝従来と同じ opts）
   const keys = wow && index !== 2 ? presentAnswerAfterPackKeys(answers) : null;
@@ -702,6 +716,137 @@ export function answersForDesignResult(run: RunData, flag: boolean = STC_ANSWER_
 
 export function answersForDesign(run: RunData, flag: boolean = STC_ANSWER_DIRECTIVES): PresentAnswers | null {
   return answersForDesignResult(run, flag).answers;
+}
+
+/** 方式C の画像の枠を埋める（例外を投げない。失敗は元の HTML のまま）。ログは件数・ms・コードだけ（題材の語は出さない） */
+async function artFor(
+  deps: PresentTaskDeps, rt: PresentRuntime, runId: string, taskKey: string, index: PresentVariantIndex, html: string,
+  brief: PresentBrief & { angles: NonNullable<PresentBrief['angles']> }, config: TailwindConfigData | null, mobile: boolean, host: string | null,
+): Promise<string> {
+  const t0 = deps.now();
+  try {
+    const deny = brandDenyWords(html, host);
+    if (mobile) {
+      const pc = await deps.db.doc(presentVariantPath(runId, index)).get();
+      const r = fitArtFills(html, fillsFromHtml(pc.exists ? pc.get('afterHtml') : null, deny), deny);
+      const h = hideEmptyPhotos(r.html);
+      deps.log.info('present.art', { event: 'present.art', runId, index, mobile: true, ...r.stats, hiddenEmpty: h.hidden, ms: deps.now() - t0 });
+      return h.html;
+    }
+    // 業種・切り口の題材（brief の motif）があれば背景はそれ。印の無いページは最初の section に背景の印を足す
+    const motif = cleanSubject(brief.angles[index]?.motif, deny);
+    if (motif) html = ensureBgSlot(html);
+    const plan0 = planArt(html, deny);
+    const plan = motif ? { ...plan0, bg: motif } : plan0;
+    const art = new Map<string, string>();
+    const photo = new Map<string, string>();
+    let bg: string | null = null;
+    let failed = 0;
+    let customCount = 0;
+    if (rt.art && (plan.art.length || plan.bg || plan.photo.length)) {
+      const typeface = brief.angles[index]?.typeface ?? 'gothic';
+      const colors = paletteOf(config);
+      // 今のページの写真が入らなかった写真の枠は「イメージ写真」（人は写さない。section に「※写真はイメージです」）
+      // 2026-12-16: 枠ごとの指示文（data-prompt）と大きさがあればそれで作る（無ければ今の型・決まった比率）
+      const d = (kind: ArtKind, subject: string) => plan.detail?.get(kind === 'bg' ? 'bg' : detailKey(kind, subject)) ?? { prompt: null, size: null };
+      const jobs: { kind: ArtKind; subject: string; aspect: ArtImageRequest['aspect'] }[] = [
+        ...plan.photo.map((p) => ({ kind: 'photo' as const, subject: p.subject, aspect: p.aspect })),
+        ...plan.art.map((subject) => ({ kind: 'art' as const, subject, aspect: '4:3' as const })),
+        ...(plan.bg ? [{ kind: 'bg' as const, subject: plan.bg, aspect: '16:9' as const }] : []),
+      ].map((j) => { const s = d(j.kind, j.subject).size; return s ? { ...j, aspect: aspectOf(String(s.w), String(s.h)) } : j; });
+      let custom = 0;
+      await Promise.all(jobs.map(async (j, k) => {
+        const dj = d(j.kind, j.subject);
+        if (dj.prompt) custom++;
+        const url = await generateArtImage(deps, rt.art!, runId, taskKey, k, j.kind, artPrompt(j.kind, j.subject, typeface, colors, dj.prompt), j.aspect, dj.size ?? undefined);
+        if (!url) failed++;
+        else if (j.kind === 'bg') bg = url;
+        else if (j.kind === 'photo') photo.set(j.subject, url);
+        else art.set(j.subject, url);
+      }));
+      customCount = custom;
+    }
+    const r = fitArtFills(html, { art, bg, photo }, deny);
+    // それでも空いた写真の枠は隠す（灰色の箱を出さない）
+    const h = hideEmptyPhotos(r.html);
+    deps.log.info('present.art', { event: 'present.art', runId, index, planned: plan.art.length + plan.photo.length + (plan.bg ? 1 : 0), failed, custom: customCount, ...r.stats, hiddenEmpty: h.hidden, ms: deps.now() - t0 });
+    return h.html;
+  } catch (e) {
+    deps.log.warn('present.art', { event: 'present.art', runId, index, status: 'error', errorCode: errorCodeOf(e) });
+    try {
+      return applyArt(html, { art: new Map(), bg: null }).html;
+    } catch {
+      return html;
+    }
+  }
+}
+
+/** Before の HTML（presentParts の before・before-n をつなぐ） */
+async function loadBeforeHtml(deps: PresentTaskDeps, runId: string): Promise<string | null> {
+  const snap = await deps.db.collection(`${presentRunPath(runId)}/${PRESENT_COLLECTIONS.parts}`).get();
+  const order = (id: string) => (id === 'before' ? 0 : Number(/^before-(\d+)$/.exec(id)?.[1] ?? NaN));
+  const parts = snap.docs.filter((d) => Number.isFinite(order(d.id))).sort((a, b) => order(a.id) - order(b.id)).map((d) => d.get('html'));
+  return parts.length && parts.every((x) => typeof x === 'string') ? parts.join('') : null;
+}
+
+/** 違和感チェック（例外を投げない。失敗はチェック前の HTML）。ログは枠の数・動作の数・ms・コードだけ（理由の文・画像は出さない） */
+async function reviewFor(
+  deps: PresentTaskDeps, review: NonNullable<NonNullable<PresentRuntime['art']>['review']>, runId: string, taskKey: string, index: PresentVariantIndex,
+  html: string, beforeImages: PresentBeforeImage[] | null, mobile: boolean,
+): Promise<string> {
+  const t0 = deps.now();
+  const base = { event: 'present.review', runId, index, ...(mobile ? { mobile: true } : {}) };
+  try {
+    // ロゴは見せない（外されるとヘッダーが灰色の四角になる）
+    const skip = new Set((beforeImages ?? []).filter((i) => i.role === 'logo').map((i) => i.id));
+    const slots = collectReviewSlots(html, skip);
+    if (slots.length === 0) return html;
+    const srcs = beforeImageSrcs(await loadBeforeHtml(deps, runId));
+    const built = await buildReviewParts(slots, reviewCandidates(slots, beforeImages ?? [], srcs), srcs);
+    if (built.slots.length === 0) return html;
+    const res = await reserveFor(deps, runId, taskKey, 'gemini-review', review.worstJpy, 0);
+    if (!res.ok) {
+      deps.log.warn('present.review', { ...base, status: 'not-reserved', code: res.code });
+      return html;
+    }
+    const key = { runId, callKey: res.callKey };
+    const r = await review.reviewer.review(built.parts);
+    if (r.ok) await deps.ledger.settle({ ...key, actualJpy: review.actualJpy(r.tokens) });
+    else if (r.sent) await deps.ledger.chargeWorst(key);
+    else await deps.ledger.release(key);
+    if (!r.ok) {
+      deps.log.warn('present.review', { ...base, status: 'failed', code: r.code, httpStatus: r.httpStatus, ...(r.finish ? { finish: r.finish } : {}), ms: deps.now() - t0 });
+      return html;
+    }
+    const decisions = validateDecisions(r.raw, built.slots, built.candidates);
+    const applied0 = applyDecisions(html, decisions, skip);
+    // 外した写真の枠には、チェックを通った今のページの写真を入れ直す（入らない枠だけ、このあとイメージ写真になる）
+    const banned = new Set(decisions.filter((d) => d.action === 'remove').flatMap((d) => { const c = built.slots.find((s) => s.n === d.slot)?.current; return c && 'site' in c ? [c.site] : []; }));
+    const refill = refillFromSite(applied0.html, beforeImages ?? [], banned, skip);
+    const applied = { ...applied0, html: refill.html };
+    const kinds = decisions.filter((d) => d.action !== 'keep').map((d) => `${built.slots.find((s) => s.n === d.slot)?.kind ?? '?'}:${d.action}`);
+    deps.log.info('present.review', { ...base, status: 'ok', slots: built.slots.length, candidates: built.candidates.length, swapped: applied.swapped, removed: applied.removed, refilled: refill.refilled, changes: kinds, ms: deps.now() - t0 });
+    return applied.html;
+  } catch (e) {
+    deps.log.warn('present.review', { ...base, status: 'error', errorCode: errorCodeOf(e) });
+    return html;
+  }
+}
+
+/** 画像 1 枚（先に予約。上限なら呼ばない。成功＝1 枚の額・送信後の失敗＝最悪値・送信前＝戻す） */
+async function generateArtImage(
+  deps: PresentTaskDeps, art: NonNullable<PresentRuntime['art']>, runId: string, taskKey: string, k: number, kind: ArtKind, prompt: string,
+  aspect: ArtImageRequest['aspect'] = kind === 'bg' ? '16:9' : '4:3', size?: { w: number; h: number },
+): Promise<string | null> {
+  const res = await reserveFor(deps, runId, taskKey, `image-${k}`, art.jpyPerImage, 0);
+  if (!res.ok) return null;
+  const key = { runId, callKey: res.callKey };
+  const r = await art.gen.generate({ kind, prompt, aspect, ...(size ? { size } : {}) });
+  if (r.ok) await deps.ledger.settle({ ...key, actualJpy: art.jpyPerImage });
+  else if (r.sent) await deps.ledger.chargeWorst(key);
+  else await deps.ledger.release(key);
+  deps.log.info('present.ai.image', { event: 'present.ai', call: 'image', runId, taskKey, kind, ok: r.ok, code: r.ok ? null : r.code, httpStatus: r.ok ? null : r.httpStatus, durationMs: r.durationMs });
+  return r.ok ? toWebpDataUrl(r.bytes, kind) : null;
 }
 
 /** 0.69.0: お客様の写真の画像（presentParts/photo-{slot}）を読む。目録（run.photos）と形が合うものだけ・WebP だけ。読めない写真は黙って落とさず warn */
@@ -904,7 +1049,14 @@ async function runVariant(p: DesignPayload, taskKey: string, rt: PresentRuntime 
   }
   // 0.58.0 After 用の HTML（失敗は null + warn。案は失敗にしない）
   // 0.66.0: 写真があれば After の枠は写真を先に（presentDesignImagesOf。無ければ今まで通り Before だけ）
-  const afterHtml = await afterHtmlFor(deps, rt, p.runId, p.index, html, screen.tailwindConfig ?? null, presentDesignImagesOf(claimed, beforeImages), brief, designAnswers, mobile);
+  let afterHtml = await afterHtmlFor(deps, rt, p.runId, p.index, html, screen.tailwindConfig ?? null, presentDesignImagesOf(claimed, beforeImages), brief, designAnswers, mobile);
+  // 方式C の 2 段目: 国旗（費用なし）・挿絵と背景（画像生成。スマホ案は PC 案の画像を使い回す）
+  if (afterHtml !== null && hasPresentAngles(brief)) {
+    // 違和感チェックを先に（今のページの写真が枠に合うか）。外した写真の枠は、このあとの画像生成でイメージ写真が入る
+    // （2026-12-16: 生成のあとにチェックしていたため、外した枠が灰色のまま残った。JVREX 案2 で 6 枠）
+    if (rt.art?.review) afterHtml = await reviewFor(deps, rt.art.review, p.runId, taskKey, p.index, afterHtml, beforeImages, mobile);
+    afterHtml = await artFor(deps, rt, p.runId, taskKey, p.index, afterHtml, brief, screen.tailwindConfig ?? null, mobile, typeof claimed.targetHost === 'string' ? claimed.targetHost : null);
+  }
   const writeBlobs = (tx: Transaction, run: RunData) => {
     if (!imgOk) return;
     for (let n = 0; n < chunks; n++) {

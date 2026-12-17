@@ -177,7 +177,10 @@ test('CSS: text/css 以外・私設へのリダイレクトは捨てる（ペー
 });
 
 // ---------- 締め切り ----------
-test('締め切り: 既定は 15 秒（PRESENT_TIMEOUTS.siteFetchMs）', () => assert.equal(PRESENT_TIMEOUTS.siteFetchMs, 15_000));
+test('締め切り: 既定は 18 秒（PRESENT_TIMEOUTS.siteFetchMs。画像の配信が遅いサイトの写真を落とさない・displayMs 20 秒の内側）', () => {
+  assert.equal(PRESENT_TIMEOUTS.siteFetchMs, 18_000);
+  assert.ok(PRESENT_TIMEOUTS.siteFetchMs < PRESENT_TIMEOUTS.displayMs);
+});
 test('締め切り: ページが応答しなければ url-timeout（締め切りで返る）', async () => {
   routes.set('slow.example/', hang());
   const t0 = Date.now();

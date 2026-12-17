@@ -155,6 +155,23 @@ export function geminiWorstJpyPerCall(params: PresentCostParams): number {
 }
 
 /**
+ * OpenAI（gpt-6.3-astra。デザイン生成の別の出口・PRESENT_DESIGN_PROVIDER=openai）の単価と最悪値。
+ * [FACT 2026-12-16 developers.openai.com/api/docs/pricing] Standard・272K 以下: 入力 8.00 USD / 100 万トークン・出力 40.00 USD / 100 万トークン（出力は推論のトークンを含む）。
+ * 入出力の上限は Gemini と同じ（同じ指示文・同じ大きさの HTML）
+ */
+export const OPENAI_DESIGN_INPUT_USD_PER_MTOK = 8;
+export const OPENAI_DESIGN_OUTPUT_USD_PER_MTOK = 40;
+
+export function openaiDesignJpy(tokens: { input: number; output: number }, params: PresentCostParams): number {
+  if (!Number.isFinite(tokens.input) || !Number.isFinite(tokens.output) || tokens.input < 0 || tokens.output < 0) throw new Error('openaiDesignJpy: invalid tokens');
+  return Math.ceil(((tokens.input * OPENAI_DESIGN_INPUT_USD_PER_MTOK + tokens.output * OPENAI_DESIGN_OUTPUT_USD_PER_MTOK) / 1_000_000) * params.jpyPerUsd);
+}
+
+export function openaiDesignWorstJpyPerCall(params: PresentCostParams): number {
+  return openaiDesignJpy({ input: GEMINI_MAX_INPUT_TOKENS, output: GEMINI_MAX_OUTPUT_TOKENS }, params);
+}
+
+/**
  * 0.69.0 image2html: デザイン画像を作る gemini-3-pro-image の単価と最悪値（ユーザー決定 2026-12-16 D4）。
  * 最悪の前提 = 出力トークン 4,000（画像 2K ≈ 1,120 ＋ 文字・思考。全部を画像の単価で見る）× 120 USD / 100 万 ＋ 入力 20,000 トークン × 2 USD / 100 万（写真 5 枚を添付しても 2K 以内に収まる想定）。
  * [UNKNOWN] 公式の単価表は資料間で食い違う（プロトタイプ README）→ 実費は Google Cloud の請求で確認。実測（プロトタイプ 12-16）は 1 案 約 ¥35（画像＋HTML）。

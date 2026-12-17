@@ -112,6 +112,9 @@ interface Found {
   dims: ImageDims | null;
   /** alt・class・id・元の URL（hint）にロゴらしさ */
   logoCtx: boolean;
+  /** alt・class・id・元の URL に認証マーク・バッジ・バナーらしさ（写真にも飾りにも使わない） */
+  badge?: boolean;
+  mascot?: boolean;
   inHeader: boolean;
   /** 表示の寸法（<img> の width・height 属性。両方が正の数のときだけ。無ければ null＝画像の寸法で見る） */
   shown?: { w: number; h: number } | null;
@@ -130,6 +133,11 @@ const attrPx = (v: string | null | undefined): number | null => {
   return n > 0 ? n : null;
 };
 
+/** 認証マーク・バッジ・バナー（alt・class・id・元の URL）。写真として使うと「ロゴのように」見えるので使わない */
+/** マスコット・キャラクターの手がかり（alt・class・id・ファイル名） */
+export const MASCOT_RE = /mascot|character|chara(?:[-_]|$)|マスコット|キャラクター|キャラ(?:[^a-z]|$)|ゆるキャラ/i;
+export const BADGE_RE = /emblem|badge|security[-_ ]?action|privacy|p-?mark|iso[-_ ]?\d{4,5}|certif|award|banner|bnr|認証|認定|受賞|エンブレム|バナー|マーク/i;
+
 /**
  * 役割（スパイクの規則）。ロゴは 1 枚だけ: ロゴの文脈かつ header → ロゴの文脈 → header の中で文書の順に最初の横長（表示の横縦比 1.5 以上）。
  * header の外の横長はロゴにしない（12-03 レビュー F1c: キービジュアルの横長の文字画像をロゴと取り違えた。間違ったロゴより、ロゴ無しのほうがよい）
@@ -147,6 +155,7 @@ export function classifyImages(found: readonly Found[]): Map<number, PresentImag
     const ar = d.w / d.h;
     const short = Math.min(d.w, d.h);
     if (f === logo) roles.set(f.id, 'logo');
+    else if (f.badge) roles.set(f.id, 'skip');
     else if (d.alpha && short >= 200 && ar > 0.5 && ar < 2) roles.set(f.id, 'illustration');
     else if (short >= 300 && ar >= 1 / 3 && ar <= 3) roles.set(f.id, 'photo');
     else roles.set(f.id, 'skip');
@@ -207,7 +216,7 @@ export interface AnnotateResult {
  * Before の HTML の <img src="data:image/(png|jpeg|webp)"> に data-pid を付ける（同じ src は同じ ID・最大 PRESENT_AFTER_LIMITS.maxImages 種類）。
  * logoHints: 取り込む前の URL がロゴらしかった data URL（site.ts が渡す。data URL 自体の文字列はロゴの判定に使わない）
  */
-export function annotateBeforeImages(html: string, logoHints: ReadonlySet<string> = new Set()): AnnotateResult {
+export function annotateBeforeImages(html: string, logoHints: ReadonlySet<string> = new Set(), badgeHints: ReadonlySet<string> = new Set(), mascotHints: ReadonlySet<string> = new Set()): AnnotateResult {
   const styles: string[] = [];
   let h = html.replace(STYLE_BLOCK_RE, (m) => {
     styles.push(m);
@@ -242,7 +251,9 @@ export function annotateBeforeImages(html: string, logoHints: ReadonlySet<string
         const ctxLogo = attrs.some((a) => (a.name === 'alt' || a.name === 'class' || a.name === 'id') && a.value !== null && LOGO_RE.test(a.value)) || (here && open.some((e) => e.logo));
         const sw = attrPx(attrs.find((a) => a.name === 'width')?.value);
         const sh = attrPx(attrs.find((a) => a.name === 'height')?.value);
-        f = { id: bySrc.size, src, dims, logoCtx: ctxLogo || logoHints.has(src), inHeader: here, shown: sw !== null && sh !== null ? { w: sw, h: sh } : null };
+        const badge = badgeHints.has(src) || attrs.some((a) => (a.name === 'alt' || a.name === 'class' || a.name === 'id') && a.value !== null && BADGE_RE.test(a.value));
+        const mascot = mascotHints.has(src) || attrs.some((a) => (a.name === 'alt' || a.name === 'class' || a.name === 'id') && a.value !== null && MASCOT_RE.test(a.value));
+        f = { id: bySrc.size, src, dims, logoCtx: ctxLogo || logoHints.has(src), badge, mascot, inHeader: here, shown: sw !== null && sh !== null ? { w: sw, h: sh } : null };
         bySrc.set(src, f);
       }
     } else if (f && !f.logoCtx) {
@@ -258,6 +269,85 @@ export function annotateBeforeImages(html: string, logoHints: ReadonlySet<string
   h = h.replace(/\u0000S(\d+)\u0000/g, (_m, i: string) => styles[Number(i)]);
   const found = [...bySrc.values()];
   const roles = classifyImages(found);
-  const images = found.map<PresentBeforeImage>((f) => ({ id: f.id, role: roles.get(f.id) ?? 'skip', w: f.dims?.w ?? 0, h: f.dims?.h ?? 0, bytes: f.src.length }));
+  const images = found.map<PresentBeforeImage>((f) => ({
+    id: f.id, role: roles.get(f.id) ?? 'skip', w: f.dims?.w ?? 0, h: f.dims?.h ?? 0, bytes: f.src.length,
+    ...(/^data:image\/jpeg[;,]/i.test(f.src) ? { jpeg: true as const } : {}),
+    ...(f.mascot && roles.get(f.id) === 'illustration' ? { mascot: true as const } : {}),
+  }));
   return { html: h, images };
+}
+
+/** 使う範囲だけの sharp の型（resize.ts と同じ理由で require。初回に読む） */
+interface SharpFlat {
+  stats(): Promise<{ isOpaque: boolean }>;
+  resize(w: number, h: number, o: { fit: 'fill' }): SharpFlat;
+  removeAlpha(): SharpFlat;
+  raw(): SharpFlat;
+  toBuffer(o: { resolveWithObject: true }): Promise<{ data: Buffer; info: { channels: number } }>;
+}
+type SharpFlatModule = (input: Buffer, opts: { limitInputPixels: number }) => SharpFlat;
+
+/**
+ * 画面のキャプチャ・図・文字の画像らしい（色が少なく、少数の色が大きな面を占める）。透過のある画像（イラスト・マスコット）は対象外。
+ * 64×64 に縮め、各色 4 bit に丸めた色の数が 64 以下、または上位 3 色が 6 割以上なら true（実測: チャット画面 49 色・73%／写真・CG 200 色以上・40% 以下）
+ */
+export async function isFlatGraphic(dataUrl: string): Promise<boolean> {
+  try {
+    const comma = dataUrl.indexOf(',');
+    if (comma < 0) return false;
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const sharp = require('sharp') as SharpFlatModule;
+    const buf = Buffer.from(dataUrl.slice(comma + 1), 'base64');
+    if (!(await sharp(buf, { limitInputPixels: 40_000_000 }).stats()).isOpaque) return false;
+    const { data, info } = await sharp(buf, { limitInputPixels: 40_000_000 }).resize(64, 64, { fit: 'fill' }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    const counts = new Map<number, number>();
+    for (let k = 0; k + 2 < data.length; k += info.channels) {
+      const key = ((data[k] >> 4) << 8) | ((data[k + 1] >> 4) << 4) | (data[k + 2] >> 4);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    const top = [...counts.values()].sort((a, b) => b - a);
+    const n = 64 * 64;
+    return counts.size <= 64 || (top[0] + (top[1] ?? 0) + (top[2] ?? 0)) / n >= 0.6;
+  } catch {
+    return false;
+  }
+}
+
+/** 使う範囲だけの sharp の型（ロゴの明るさ） */
+interface SharpTone {
+  resize(w: number, h: number, o: { fit: 'inside' }): SharpTone;
+  ensureAlpha(): SharpTone;
+  raw(): SharpTone;
+  toBuffer(o: { resolveWithObject: true }): Promise<{ data: Buffer; info: { channels: number } }>;
+}
+type SharpToneModule = (input: Buffer, opts: { limitInputPixels: number }) => SharpTone;
+
+/**
+ * ロゴの線の明るさ。透過の上の不透明な画素のうち白に近い（明るさ 0.85 超）ものが 3 割以上なら light（白抜きの文字を含むロゴ。白い幕だと消える。
+ * 実測: 白い社名＋青いマーク 39%／青い社名 0%）。
+ * 透過の無いロゴ・読めない画像は dark（白い幕の上でそのまま見える）
+ */
+export async function logoTone(dataUrl: string): Promise<'light' | 'dark'> {
+  try {
+    const comma = dataUrl.indexOf(',');
+    if (comma < 0) return 'dark';
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const sharp = require('sharp') as SharpToneModule;
+    const { data, info } = await sharp(Buffer.from(dataUrl.slice(comma + 1), 'base64'), { limitInputPixels: 40_000_000 }).resize(96, 96, { fit: 'inside' }).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    let n = 0;
+    let white = 0;
+    let clear = 0;
+    for (let k = 0; k + 3 < data.length; k += info.channels) {
+      if (data[k + 3] < 128) {
+        clear++;
+        continue;
+      }
+      n++;
+      if ((0.2126 * data[k] + 0.7152 * data[k + 1] + 0.0722 * data[k + 2]) / 255 > 0.85) white++;
+    }
+    if (n === 0 || clear < (n + clear) * 0.1) return 'dark';
+    return white / n >= 0.3 ? 'light' : 'dark';
+  } catch {
+    return 'dark';
+  }
 }

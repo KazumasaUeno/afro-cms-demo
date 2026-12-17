@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  afterSrcDoc, shownAfterView, beforeImageTable, AFTER_PLACEHOLDER_IMG_SRC, AFTER_PLACEHOLDER_BG, placeholderStyleAttr, hasAfterParts, sniffDataUrl, beforeImagesOf, afterHtmlOf, AFTER_MOBILE_WIDTH, AFTER_TEXT,
+  afterSrcDoc, shownAfterView, beforeImageTable, AFTER_PLACEHOLDER_IMG_SRC, AFTER_PLACEHOLDER_BG, placeholderStyleAttr, hasAfterParts, sniffDataUrl, beforeImagesOf, afterHtmlOf, AFTER_MOBILE_WIDTH, AFTER_TEXT, afterDownloadName,
 } from '../../src/features/present/live/afterImages.ts';
 import { frameAttrs } from '../../src/features/present/live/presentLiveModel.ts';
 import { createMockPresentPort } from '../../src/features/present/live/mockPresentPort.ts';
@@ -312,6 +312,13 @@ test('見本の通信口: run に beforeImages、案1・案2 に afterHtml（案
   assert.ok(v.html.includes(AFTER_PLACEHOLDER_IMG_SRC), 'skip と割り当てなしの枠はプレースホルダー');
   assert.doesNotMatch(v.html, /src="data:,"/, '壊れた画像のアイコンになる印 data:, は srcdoc に残さない（受入 C1）');
   assert.doesNotMatch(vars[0].afterHtml, /<script|https?:\/\//);
+});
+
+test('afterDownloadName: ホスト-案N(-スマホ).html（www を外す・ファイル名に使えない字を消す・無ければ proposal）', () => {
+  assert.equal(afterDownloadName('www.Bordertech.co.jp', 0, false), 'bordertech.co.jp-案1.html');
+  assert.equal(afterDownloadName('aigran-recruit.net', 2, true), 'aigran-recruit.net-案3-スマホ.html');
+  assert.equal(afterDownloadName('a/b\\c:d', 1, false), 'abcd-案2.html');
+  assert.equal(afterDownloadName(null, 0, false), 'proposal-案1.html');
 });
 
 test('0.69.0 image2html: AI の写真（img[data-i2h-crop]＋検査に通る data:image）だけのページは Before・お客様の写真が無くても出す（アニメーションを残す）', () => {
