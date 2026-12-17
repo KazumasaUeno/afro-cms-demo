@@ -55,6 +55,7 @@ test('hotspotStyle: 512B 以内・選択は実線 4px・番号の丸は [data-hs
   assert.doesNotMatch(fixed, /outline:4px solid/);
   assert.match(sel, /\[data-hs="3"\]\{outline:4px solid/);
   assert.match(sel, /\[data-hs\]\.relative::after\{content:attr\(data-hs\)/);
+  assert.match(fixed, /z-index:2147483647;pointer-events:none\}/, '2026-12-17 ユーザー: 番号の丸が画像に隠れない（一番手前）');
   assert.doesNotMatch(fixed + sel, /<script|position:relative/);
   assert.doesNotMatch(hotspotStyle(9), /4px solid/, '範囲外の番号は選択にしない');
   assert.doesNotMatch(hotspotStyle(NaN), /4px solid/);

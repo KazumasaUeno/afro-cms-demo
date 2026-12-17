@@ -94,7 +94,7 @@ export function hotspotStyle(selected: number | null): string {
     ? `[data-hs="${selected}"]{outline:4px solid ${HS_COLOR}!important;outline-offset:-4px}`
     : '';
   return `<style>[data-hs]{outline:2px dashed ${HS_COLOR}!important;outline-offset:-2px}${sel}`
-    + `[data-hs].relative::after{content:attr(data-hs);position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:32px;height:32px;box-sizing:border-box;border:2px solid #fff;border-radius:50%;background:${HS_COLOR};color:#fff;font:700 14px/28px sans-serif;text-align:center;box-shadow:0 2px 8px #0006;z-index:9}</style>`;
+    + `[data-hs].relative::after{content:attr(data-hs);position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:32px;height:32px;box-sizing:border-box;border:2px solid #fff;border-radius:50%;background:${HS_COLOR};color:#fff;font:700 14px/28px sans-serif;text-align:center;box-shadow:0 2px 8px #0006;z-index:2147483647;pointer-events:none}</style>`;
 }
 
 /** After の HTML（afterSrcDoc の結果）へ style を足す（</body> の前。無ければ末尾）。ホットスポットが無い・足すと上限を超えるなら元のまま */
