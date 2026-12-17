@@ -66,7 +66,8 @@ export function readPresentDesignProvider(): PresentDesignProvider {
 }
 
 /**
- * 3 案の分け方（方式B の試験）。roles（既定・今の方式: 今に似せる／構成を変える／大胆）| angles（方式B: 訴求の切り口で分ける）。
+ * 3 案の分け方（方式C の試験）。roles（既定・方式A: 今に似せる／構成を変える／大胆）| angles（方式C: 訴求の切り口＝何を一番に伝えるかで分ける）。
+ * 方式B（ミニマル／クリエイティブ／リッチ）は出口 image2html が持つ分け方で、この設定では選ばない（effectivePresentDesignStrategy）。
  * 未設定・空・知らない値は roles（今までと 1 バイトも同じ指示文）。戻すとき: PRESENT_DESIGN_STRATEGY を消すか roles にする
  */
 export type PresentDesignStrategy = 'roles' | 'angles';
@@ -82,8 +83,13 @@ export function readPresentDesignStrategy(): PresentDesignStrategy {
   return parsePresentDesignStrategy(strategyParam.value());
 }
 
+/** 出口ごとに実際に使う分け方。image2html（方式B）は方式C と組み合わせない＝roles に戻す（ユーザー決定 2026-12-17） */
+export function effectivePresentDesignStrategy(provider: PresentDesignProvider, strategy: PresentDesignStrategy): PresentDesignStrategy {
+  return provider === 'image2html' ? 'roles' : strategy;
+}
+
 /**
- * 方式B の 2 段目（挿絵・背景の画像生成）。on のときだけ（既定 off）。国旗は費用が無いので方式B なら常に入れる。
+ * 方式C の 2 段目（挿絵・背景の画像生成）。on のときだけ（既定 off）。国旗は費用が無いので方式C なら常に入れる。
  * モデル名と 1 枚の予約額（円）も設定（コードに書かない）
  */
 export const PRESENT_ART_IMAGES_PARAM = 'PRESENT_ART_IMAGES';

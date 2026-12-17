@@ -1,4 +1,4 @@
-// 方式B の違和感チェック（imageReview）: 枠を集める・候補・答えの検査・当てる・Gemini への要求。外部通信なし
+// 方式C の違和感チェック（imageReview）: 枠を集める・候補・答えの検査・当てる・Gemini への要求。外部通信なし
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';

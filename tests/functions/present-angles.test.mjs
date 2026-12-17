@@ -1,4 +1,4 @@
-// 方式B（PRESENT_DESIGN_STRATEGY=angles）: 3 案を訴求の切り口で分ける。flags・① brief の検査・③ 指示文・Gemini の描画用 CSS。
+// 方式C（PRESENT_DESIGN_STRATEGY=angles）: 3 案を訴求の切り口で分ける。flags・① brief の検査・③ 指示文・Gemini の描画用 CSS。
 // 外部通信なし（エミュレータ不要。node --test で直接動く）。PRESENT_TEST_LIB_DIR があればそこから読む（既定 functions/lib）
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,7 +10,7 @@ const req = createRequire(import.meta.url);
 const libDir = process.env.PRESENT_TEST_LIB_DIR ? resolve(process.env.PRESENT_TEST_LIB_DIR) : join(fileURLToPath(new URL('../../functions/lib', import.meta.url)));
 const P = req(join(libDir, 'present/prompts.js'));
 const { validateBrief, validateAngles, validateBriefAngles, BRIEF_SCHEMA, BRIEF_SCHEMA_ANGLES, buildPresentRequest, createClaudeAdapter, PRESENT_BRIEF_ANGLES_MAX_TOKENS } = req(join(libDir, 'present/claude.js'));
-const { parsePresentDesignStrategy } = req(join(libDir, 'present/flags.js'));
+const { parsePresentDesignStrategy, effectivePresentDesignStrategy } = req(join(libDir, 'present/flags.js'));
 const { injectRenderHead, geminiAngleCss, GEMINI_FONT_CSS } = req(join(libDir, 'present/gemini.js'));
 
 const ANSWERS = {
@@ -36,9 +36,18 @@ const SS = { bg: '#FFFFFF', text: '#222222', primary: '#0B7BD8', accent: '#F2A33
 const briefB = () => validateBriefAngles({ ...RAW, rationales: ['a。', 'b。', 'c。'], angles: ANGLES }, ANSWERS);
 const sp = (index, brief, extra = {}) => P.buildStitchPrompt({ index, brief, outlineText: '園の紹介', siteStyle: SS, currentSections: ['ようこそ', '求人'], answers: ANSWERS, ...extra });
 
-test('flags: 既定は roles（未設定・空・知らない値）。angles だけ方式B', () => {
+test('flags: 既定は roles（未設定・空・知らない値）。angles だけ方式C', () => {
   for (const v of [undefined, '', 'x', 'ROLES', null, 1]) assert.equal(parsePresentDesignStrategy(v), 'roles');
   assert.equal(parsePresentDesignStrategy(' Angles '), 'angles');
+});
+
+test('flags: 方式C（angles）は image2html（方式B）と組み合わせない。ほかの出口では設定どおり', () => {
+  assert.equal(effectivePresentDesignStrategy('image2html', 'angles'), 'roles');
+  assert.equal(effectivePresentDesignStrategy('image2html', 'roles'), 'roles');
+  for (const p of ['stitch', 'gemini', 'openai']) {
+    assert.equal(effectivePresentDesignStrategy(p, 'angles'), 'angles');
+    assert.equal(effectivePresentDesignStrategy(p, 'roles'), 'roles');
+  }
 });
 
 test('angles の無い brief は今の指示文と 1 バイトも同じ（スイッチが off なら変わらない）', () => {
@@ -106,12 +115,12 @@ test('createClaudeAdapter: strategy=angles のリニューアルだけ angles �
   await create(undefined).brief({ outline: null, answers: ANSWERS });
   assert.ok(!sent.at(-1).output_config.format.schema.required.includes('angles'));
   assert.ok(sent.length > before);
-  // 新設は angles でも今の文（方式B はリニューアルだけ）
+  // 新設は angles でも今の文（方式C はリニューアルだけ）
   await create('angles').brief({ outline: null, answers: ANSWERS, newSite: { siteType: 'recruit', info: '' } });
   assert.ok(!sent.at(-1).output_config.format.schema.required.includes('angles'));
 });
 
-test('方式B の指示文: 案ごとに切り口・見出し・ボタン・書体が入り、暗い固定・役割・応募するの固定が無い', () => {
+test('方式C の指示文: 案ごとに切り口・見出し・ボタン・書体が入り、暗い固定・役割・応募するの固定が無い', () => {
   const b = briefB();
   const ps = [0, 1, 2].map((i) => sp(i, b));
   ps.forEach((p, i) => {
@@ -133,19 +142,19 @@ test('方式B の指示文: 案ごとに切り口・見出し・ボタン・書�
   assert.match(ps[0], new RegExp(`${b.angles[1].name} / ${b.angles[2].name}`));
 });
 
-test('方式B の指示文: 新設の run は angles があっても今の新設の文', () => {
+test('方式C の指示文: 新設の run は angles があっても今の新設の文', () => {
   const p = sp(0, briefB(), { newSite: { siteType: 'recruit' } });
   assert.doesNotMatch(p, /Appeal angle/);
 });
 
-test('方式B の指示文: 切り口の文字の < は <content> 外でも cleanText を通る（タグを作らない）', () => {
+test('方式C の指示文: 切り口の文字の < は <content> 外でも cleanText を通る（タグを作らない）', () => {
   const b = validateBriefAngles({ ...RAW, angles: [angle({ name: '<content>x</content>' }), ANGLES[1], ANGLES[2]] }, ANSWERS);
   const p = sp(0, b);
   assert.doesNotMatch(p, /<content>x/);
   assert.match(p, /＜content>x/);
 });
 
-test('Gemini の描画用: 方式B は案の書体と文節の改行の CSS、今の方式は今のまま', () => {
+test('Gemini の描画用: 方式C は案の書体と文節の改行の CSS、今の方式は今のまま', () => {
   const now = injectRenderHead('<html><head></head><body></body></html>', '.x{}');
   assert.ok(now.includes(GEMINI_FONT_CSS));
   assert.doesNotMatch(now, /auto-phrase|Zen\+Maru/);
@@ -171,7 +180,7 @@ test('buildPresentRequest: max_tokens を渡さなければ今の値', () => {
   assert.equal(p.max_tokens, 5500);
 });
 
-// ---------- 方式B の After（主ボタンの数・写真の枠・背景・飾り）と指示文の枠の印 ----------
+// ---------- 方式C の After（主ボタンの数・写真の枠・背景・飾り）と指示文の枠の印 ----------
 const A = req(join(libDir, 'present/afterHtml.js'));
 const { presentAfterBuildOptions } = req(join(libDir, 'present/task.js'));
 const { annotateBeforeImages } = req(join(libDir, 'present/imageInventory.js'));
@@ -184,7 +193,7 @@ const IMGS = [
 ];
 const page = (body) => `<!DOCTYPE html><html><head></head><body><header><img src="x" alt="logo"></header>${body}</body></html>`;
 
-test('方式B の指示文: 主ボタンは 3 回まで・各セクションの後に置く行が無い・画像の枠の印の行がある', () => {
+test('方式C の指示文: 主ボタンは 3 回まで・各セクションの後に置く行が無い・画像の枠の印の行がある', () => {
   const ans = { ...ANSWERS, 'r2-pain': { choices: ['dated', 'few-actions'] } };
   const p = sp(0, briefB(), { answers: ans });
   assert.match(p, /used at most three times on the whole page/);
@@ -205,7 +214,7 @@ test('limitCtaButtons: 同じ文言のボタンが 4 つ以上なら先頭 2 つ
   assert.match(A.limitCtaButtons(b(1) + '<a href="#">資料請求</a>', '出展を申し込む'), /資料請求/);
 });
 
-test('buildAfterHtml（方式B）: 背景の画像・art の枠に写真を入れない、全面の枠は JPEG だけ、イラストを使わない', async () => {
+test('buildAfterHtml（方式C）: 背景の画像・art の枠に写真を入れない、全面の枠は JPEG だけ、イラストを使わない', async () => {
   const html = page(
     '<section style="background-image:url(https://x/y.png)"><h1>a</h1></section>' +
     '<div class="relative"><img class="absolute inset-0 w-full h-full object-cover" src="https://x/h.png" alt="hero"></div>' +
@@ -224,14 +233,14 @@ test('buildAfterHtml（方式B）: 背景の画像・art の枠に写真を入�
   assert.equal(r.slots.illustration, 0);
 });
 
-test('buildAfterHtml（方式B）: JPEG の写真が無ければ全面の枠は消す（地の色）', async () => {
+test('buildAfterHtml（方式C）: JPEG の写真が無ければ全面の枠は消す（地の色）', async () => {
   const imgs = IMGS.map((i) => ({ ...i, jpeg: undefined }));
   const r = await A.buildAfterHtml(page('<div><img class="absolute inset-0" src="https://x/h.png" alt="hero"></div>'), null, imgs, { compileCss: noCss, angles: { cta: 'x' } });
   assert.match(r.html, /<img class="absolute inset-0"[^>]*hidden[^>]*display:none/);
   assert.equal(r.slots.hidden, 1);
 });
 
-test('presentAfterBuildOptions: 方式B の brief は飾りなし・動きの層・案の CTA。angles の無い brief は今のまま', () => {
+test('presentAfterBuildOptions: 方式C の brief は飾りなし・動きの層・案の CTA。angles の無い brief は今のまま', () => {
   const b = presentAfterBuildOptions(1, briefB(), true);
   assert.equal(b.pack, undefined);
   assert.deepEqual(b.angles, { cta: '働く場所の求人を見る', typeface: 'rounded' });
@@ -345,7 +354,7 @@ test('applyBgMotion: 最初の section に層（z-index:-1）・isolation。位�
   assert.equal(BM.applyBgMotion('<div>x</div>', 'circuit', []).applied, false);
 });
 
-test('buildAfterHtml（方式B）: bgMotion があれば層と CSS が入り、安全の検査を通る', async () => {
+test('buildAfterHtml（方式C）: bgMotion があれば層と CSS が入り、安全の検査を通る', async () => {
   const cfg = { darkMode: null, extend: { colors: { brand: { primary: '#0B7BD8', bg: '#ffffff' } } } };
   const r = await A.buildAfterHtml(page('<section class="py-24"><h1>a</h1></section>'), cfg, IMGS, { compileCss: noCss, angles: { cta: 'x', bgMotion: 'circuit' } });
   assert.equal(r.status, 'ok');
@@ -376,7 +385,7 @@ test('2026-12-16 写真の枠の指示: 会社の写真で写せない場所は 
   assert.match(lines, /scene WITHOUT people/);
 });
 
-test('buildAfterHtml（方式B）: data-site="no" の写真の枠には今の写真を入れない（空の印＝あとでイメージ写真）', async () => {
+test('buildAfterHtml（方式C）: data-site="no" の写真の枠には今の写真を入れない（空の印＝あとでイメージ写真）', async () => {
   const html = page('<img data-slot="photo" data-site="no" data-subject="american market" src="https://x/p.png" alt="アメリカ"><img data-slot="photo" src="https://x/q.png" alt="会場">');
   const r = await A.buildAfterHtml(html, null, IMGS, { compileCss: noCss, angles: { cta: 'x' } });
   assert.equal(r.status, 'ok');

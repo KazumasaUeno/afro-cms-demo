@@ -30,7 +30,7 @@ function minimal() {
 
 test('caps / timeouts / ttl = plan §5・AC1・AC8・AC12・AC14', () => {
   assert.deepEqual({ ...PRESENT_CAPS }, { runJpy: Infinity, monthJpy: Infinity, stitchMonthUnits: Infinity, startsPerHour: 20 });
-  assert.equal(PRESENT_TIMEOUTS.siteFetchMs, 15000);
+  assert.equal(PRESENT_TIMEOUTS.siteFetchMs, 18000);
   assert.equal(PRESENT_TIMEOUTS.displayMs, 20000);
   assert.equal(PRESENT_TIMEOUTS.stitchPerVariantMs, 1560000);
   // 0.63.1: 案の lease は Stitch 予算 + チェック・書き込み 120 s。worker の timeout（functions/src/present/index.ts PRESENT_WORKER 1740 s。0.66.3）の内側

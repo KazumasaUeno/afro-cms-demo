@@ -530,13 +530,13 @@ export interface PresentBrief {
    */
   rationales?: [string, string, string];
   /**
-   * 方式B（PRESENT_DESIGN_STRATEGY=angles）: 3 案を「訴求の切り口」で分ける。案ごとの主役・言葉・構成・書体・地の色・ボタンの文言。
+   * 方式C（PRESENT_DESIGN_STRATEGY=angles）: 3 案を「訴求の切り口」で分ける。案ごとの主役・言葉・構成・書体・地の色・ボタンの文言。
    * あるときは prompts.ts が役割（resemble/middle/bold）と明るさの固定の代わりにこれで指示文を組む。無い run は今までどおり
    */
   angles?: [PresentAngle, PresentAngle, PresentAngle];
 }
 
-/** 方式B の 1 案の切り口（brief の angles。文字はルール層で長さを切る） */
+/** 方式C の 1 案の切り口（brief の angles。文字はルール層で長さを切る） */
 export interface PresentAngle {
   /** 切り口の名前（例: 職種と働き方からすぐ探す） */
   name: string;
@@ -566,11 +566,11 @@ export interface PresentAngle {
   bgMotion?: PresentBgMotion;
 }
 
-/** 方式B の動く背景（SVG・CSS だけ。費用なし）: circuit＝線の上を点が走る（未来的・技術）／geometric＝幾何学の線がゆっくり動く（知的・建築・デザイン）／glow＝やわらかい光がゆっくり漂う（やさしさ・美容・暮らし）／none */
+/** 方式C の動く背景（SVG・CSS だけ。費用なし）: circuit＝線の上を点が走る（未来的・技術）／geometric＝幾何学の線がゆっくり動く（知的・建築・デザイン）／glow＝やわらかい光がゆっくり漂う（やさしさ・美容・暮らし）／none */
 export const PRESENT_BG_MOTIONS = ['none', 'circuit', 'geometric', 'glow'] as const;
 export type PresentBgMotion = (typeof PRESENT_BG_MOTIONS)[number];
 
-/** 方式B のオープニング（CSS だけ）: wipe＝色の幕が上へ（きびきび・実用）／iris＝中心から円で開く（親しみ・楽しさ）／fade＝ロゴと線のあとゆっくり消える（上品・信頼） */
+/** 方式C のオープニング（CSS だけ）: wipe＝色の幕が上へ（きびきび・実用）／iris＝中心から円で開く（親しみ・楽しさ）／fade＝ロゴと線のあとゆっくり消える（上品・信頼） */
 export const PRESENT_OPENINGS = ['wipe', 'iris', 'fade'] as const;
 export type PresentOpening = (typeof PRESENT_OPENINGS)[number];
 
@@ -741,11 +741,11 @@ export interface PresentBeforeImage {
   w: number;
   h: number;
   bytes: number;
-  /** 方式B: JPEG の画像（写真らしい。全面の背景の枠には JPEG だけを入れる＝画面のキャプチャ・図を背景にしない）。無い＝不明 */
+  /** 方式C: JPEG の画像（写真らしい。全面の背景の枠には JPEG だけを入れる＝画面のキャプチャ・図を背景にしない）。無い＝不明 */
   jpeg?: true;
-  /** 方式B: マスコット・キャラクターらしい（alt・class・id・ファイル名の手がかり。オープニングに出す）。無い＝不明 */
+  /** 方式C: マスコット・キャラクターらしい（alt・class・id・ファイル名の手がかり。オープニングに出す）。無い＝不明 */
   mascot?: true;
-  /** 方式B: ロゴの色の明るさ（透過の上の線が白っぽい＝light。オープニングの幕の色を決める）。無い＝不明（dark 扱い） */
+  /** 方式C: ロゴの色の明るさ（透過の上の線が白っぽい＝light。オープニングの幕の色を決める）。無い＝不明（dark 扱い） */
   tone?: 'light' | 'dark';
 }
 

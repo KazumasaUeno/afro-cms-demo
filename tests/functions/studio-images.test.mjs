@@ -37,6 +37,8 @@ const bin = (buf, type) => (_q, s) => { s.writeHead(200, { 'Content-Type': type 
 
 const png = (w, h, bg = { r: 200, g: 30, b: 30, alpha: 1 }) => sharp({ create: { width: w, height: h, channels: 4, background: bg } }).png().toBuffer();
 const jpg = (w, h) => sharp({ create: { width: w, height: h, channels: 3, background: { r: 10, g: 120, b: 200 } } }).jpeg().toBuffer();
+/** 写真らしい JPEG（色の多いグラデーション）。単色の画像は「画面キャプチャ・図」（isFlatGraphic）として写真から外れるため、写真の役の素材はこれを使う */
+const photoJpg = (w, h) => { const raw = Buffer.alloc(w * h * 3); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const k = (y * w + x) * 3; raw[k] = (x * 255 / w) | 0; raw[k + 1] = (y * 255 / h) | 0; raw[k + 2] = ((x + y) * 3) & 255; } return sharp(raw, { raw: { width: w, height: h, channels: 3 } }).jpeg().toBuffer(); };
 const noisePng = async (w, h) => { const raw = Buffer.alloc(w * h * 3); for (let i = 0; i < raw.length; i += 1) raw[i] = (i * 2654435761 + (i >> 3)) & 255; for (let i = 0; i < raw.length; i += 4096) raw.writeUInt32LE(Math.random() * 4294967295 >>> 0, Math.min(i, raw.length - 4)); return sharp(raw, { raw: { width: w, height: h, channels: 3 } }).png({ compressionLevel: 0 }).toBuffer(); };
 const sha = (b) => freq('node:crypto').createHash('sha256').update(b).digest('hex');
 const meta = (b) => sharp(b).metadata();
@@ -98,7 +100,7 @@ const logs = () => makeLog();
 
 test('AC-I-02・SO2-TEST-07: site の SVG ロゴは使わない（rasterizeSvg は常に拒否）。写真は再エンコードされ role を持つ', async () => {
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="30"><rect width="80" height="30" fill="#06c"/></svg>';
-  const photo = await sharp(await jpg(900, 600)).withExif({ IFD0: { Copyright: 'SITE-EXIF' } }).jpeg().toBuffer();
+  const photo = await sharp(await photoJpg(900, 600)).withExif({ IFD0: { Copyright: 'SITE-EXIF' } }).jpeg().toBuffer();
   routes.set('site1.example/', html('<html><body><header><a href="/"><img class="logo" src="/logo.svg" alt="ロゴ" width="80" height="30"></a></header><img src="/p1.jpg" alt="a" width="900" height="600"></body></html>'));
   routes.set('site1.example/logo.svg', bin(svg, 'image/svg+xml'));
   routes.set('site1.example/p1.jpg', bin(photo, 'image/jpeg'));
@@ -126,7 +128,7 @@ test('rasterizeSvg は snapshotSite へ常に拒否する関数として渡る�
 test('AC-I-02: ロゴが無いページ（path≠/）はトップを 1 回取ってロゴだけ使う（siteLogo=top）', async () => {
   const logoPng = await png(240, 70, { r: 0, g: 80, b: 160, alpha: 1 });
   routes.set('site2.example/shop', html('<html><body><img src="/p.jpg" alt="p" width="900" height="600"></body></html>'));
-  routes.set('site2.example/p.jpg', bin(await jpg(900, 600), 'image/jpeg'));
+  routes.set('site2.example/p.jpg', bin(await photoJpg(900, 600), 'image/jpeg'));
   routes.set('site2.example/', html('<html><body><header><a href="/"><img class="logo" src="/logo.png" alt="ロゴ" width="240" height="70"></a></header><img src="/other.jpg" alt="o" width="900" height="600"></body></html>'));
   routes.set('site2.example/logo.png', bin(logoPng, 'image/png'));
   routes.set('site2.example/other.jpg', bin(await jpg(800, 800), 'image/jpeg'));

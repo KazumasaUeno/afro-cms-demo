@@ -42,7 +42,7 @@ const INSTRUCTION =
   'ロゴ・アイコン・装飾はインラインSVGやCSSで作り、<img>は写真の場所だけに使ってください。' +
   '日本語の書体はGoogle FontsのNoto Sans JP（または Noto Serif JP）を<link>で読み込んでください。他の外部リソースは使わないでください。説明文やコードフェンスは出さず、HTMLだけを返してください。\n\n';
 
-/** 方式B の指示（書体は Noto Sans JP / Noto Serif JP / Zen Maru Gothic の 3 つから。ほかは INSTRUCTION と同じ） */
+/** 方式C の指示（書体は Noto Sans JP / Noto Serif JP / Zen Maru Gothic の 3 つから。ほかは INSTRUCTION と同じ） */
 const INSTRUCTION_ANGLES = INSTRUCTION.replace(
   '日本語の書体はGoogle FontsのNoto Sans JP（または Noto Serif JP）を<link>で読み込んでください。',
   '日本語の書体は依頼の Typeface の行に従い、Google FontsのNoto Sans JP・Noto Serif JP・Zen Maru Gothicから選んで<link>で読み込み、tailwind.configのfontFamilyに登録してbodyと見出しに付けてください。',
@@ -72,7 +72,7 @@ export function inlineSlotImagesForRender(html: string): string {
 export const GEMINI_FONT_LINK = '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700;900&display=swap">';
 export const GEMINI_FONT_CSS = 'html,body{font-family:"Noto Sans JP","Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic","Meiryo",sans-serif}';
 
-/** 方式B の描画用: 3 書体を読み込み、案の書体を html,body の既定にし、日本語の改行を文節で（Chromium の word-break:auto-phrase・text-wrap） */
+/** 方式C の描画用: 3 書体を読み込み、案の書体を html,body の既定にし、日本語の改行を文節で（Chromium の word-break:auto-phrase・text-wrap） */
 export const GEMINI_FONT_LINK_ANGLES = '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700;900&family=Noto+Serif+JP:wght@500;700&family=Zen+Maru+Gothic:wght@500;700&display=swap">';
 /** 安全化済みの HTML の <head> へ、フォントの <link> とコンパイル済み CSS を入れる（</head> の直前。無ければ <head> の直後・DOCTYPE の後。DOCTYPE の前には置かない＝quirks mode にしない） */
 export function injectRenderHead(html: string, css: string, angle?: PresentAngleTypeface): string {

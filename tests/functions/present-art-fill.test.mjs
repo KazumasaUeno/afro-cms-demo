@@ -1,4 +1,4 @@
-// 方式B の 2 段目（artFill）: 国旗・挿絵・背景の枠を埋める。外部通信なし（画像生成は fetch を差し替える）
+// 方式C の 2 段目（artFill）: 国旗・挿絵・背景の枠を埋める。外部通信なし（画像生成は fetch を差し替える）
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';

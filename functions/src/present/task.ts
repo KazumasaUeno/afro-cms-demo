@@ -121,7 +121,7 @@ export interface PresentRuntime {
   pricing: PresentPricing;
   /** 0.58.0: After の静的 CSS（既定は afterHtml.ts の compileTailwindCss。テストで投げる・遅い実装に差し替える） */
   compileAfterCss?: CompileCss;
-  /** 方式B の 2 段目（挿絵・背景の画像生成）。無ければ生成しない（国旗だけ入れる） */
+  /** 方式C の 2 段目（挿絵・背景の画像生成）。無ければ生成しない（国旗だけ入れる） */
   art?: { gen: ArtImageGenerator; jpyPerImage: number; review?: { reviewer: ImageReviewer; worstJpy: number; actualJpy: (t: { input: number; output: number }) => number } };
   /** 0.69.0: 出口（image2html）が動き・飾りまで作る＝After に演出パック・動きの層を足さない */
   ownDesign?: boolean;
@@ -677,7 +677,7 @@ export const AFTER_WOW_PACKS = true;
 export function presentAfterBuildOptions(
   index: PresentVariantIndex, brief: PresentBrief | null, wow: boolean = AFTER_WOW_PACKS, compileCss?: CompileCss, answers: PresentAnswers | null = null,
 ): AfterBuildOptions {
-  // 方式B（brief.angles）: 飾り・マスコットを置かない。動きの層＋主ボタンの数の上限・写真の枠の規則（afterHtml の angles）
+  // 方式C（brief.angles）: 飾り・マスコットを置かない。動きの層＋主ボタンの数の上限・写真の枠の規則（afterHtml の angles）
   if (hasPresentAngles(brief)) {
     const cta = brief.angles[index]?.cta ?? brief.angles[0].cta;
     // オープニングは brief で 1 案だけに付く（無い案は付けない）
@@ -718,7 +718,7 @@ export function answersForDesign(run: RunData, flag: boolean = STC_ANSWER_DIRECT
   return answersForDesignResult(run, flag).answers;
 }
 
-/** 方式B の画像の枠を埋める（例外を投げない。失敗は元の HTML のまま）。ログは件数・ms・コードだけ（題材の語は出さない） */
+/** 方式C の画像の枠を埋める（例外を投げない。失敗は元の HTML のまま）。ログは件数・ms・コードだけ（題材の語は出さない） */
 async function artFor(
   deps: PresentTaskDeps, rt: PresentRuntime, runId: string, taskKey: string, index: PresentVariantIndex, html: string,
   brief: PresentBrief & { angles: NonNullable<PresentBrief['angles']> }, config: TailwindConfigData | null, mobile: boolean, host: string | null,
@@ -1050,7 +1050,7 @@ async function runVariant(p: DesignPayload, taskKey: string, rt: PresentRuntime 
   // 0.58.0 After 用の HTML（失敗は null + warn。案は失敗にしない）
   // 0.66.0: 写真があれば After の枠は写真を先に（presentDesignImagesOf。無ければ今まで通り Before だけ）
   let afterHtml = await afterHtmlFor(deps, rt, p.runId, p.index, html, screen.tailwindConfig ?? null, presentDesignImagesOf(claimed, beforeImages), brief, designAnswers, mobile);
-  // 方式B の 2 段目: 国旗（費用なし）・挿絵と背景（画像生成。スマホ案は PC 案の画像を使い回す）
+  // 方式C の 2 段目: 国旗（費用なし）・挿絵と背景（画像生成。スマホ案は PC 案の画像を使い回す）
   if (afterHtml !== null && hasPresentAngles(brief)) {
     // 違和感チェックを先に（今のページの写真が枠に合うか）。外した写真の枠は、このあとの画像生成でイメージ写真が入る
     // （2026-12-16: 生成のあとにチェックしていたため、外した枠が灰色のまま残った。JVREX 案2 で 6 枠）

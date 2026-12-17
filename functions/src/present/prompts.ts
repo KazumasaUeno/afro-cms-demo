@@ -897,7 +897,7 @@ export function buildStitchPrompt(input: StitchInput, opts: StitchPromptOptions 
   const vp = opts.variantPalettes ?? STC_VARIANT_PALETTES;
   const ans = answersOf(input, opts);
   // 0.63.0: 新設の run だけ別の文（newSite が無い＝リニューアルは下の文）
-  // 方式B: ① が切り口を返した run だけ（リニューアル）。無ければ下の今の文と 1 バイトも同じ
+  // 方式C: ① が切り口を返した run だけ（リニューアル）。無ければ下の今の文と 1 バイトも同じ
   if (!input.newSite && hasPresentAngles(input.brief)) return buildAnglesStitchPrompt(input, opts);
   if (input.newSite) return buildNewSiteStitchPrompt(input, isPresentSiteType(input.newSite.siteType) ? input.newSite.siteType : 'other', vp, ans);
   const b = input.brief;
@@ -1353,7 +1353,7 @@ export function stitchArtLines(art: PresentArtVariant | null | undefined): strin
 }
 
 // ---------------------------------------------------------------------------
-// 方式B（PRESENT_DESIGN_STRATEGY=angles）: 3 案を「訴求の切り口」で分ける。
+// 方式C（PRESENT_DESIGN_STRATEGY=angles）: 3 案を「訴求の切り口」で分ける。
 // - ① brief が angles（案ごとの主役・見出し・構成・書体・地の色・ボタン）を返したときだけ使う（無ければ今の文）
 // - 優先順位: 事実 ＞ お客様の要望 ＞ 切り口 ＞ ヒアリング ＞ もとの色
 // - 案ごとの明るさの固定（案2 = 暗い）と、役割（似せる／構成／大胆）は使わない。色は 3 案とも同じ土台（P の案1 の配色）
@@ -1401,7 +1401,7 @@ const ANGLE_PHOTOS_EN: Readonly<Record<PresentAngle['photos'], string>> = Object
   few: 'Photos: few and small (for example round-cropped); carry the design with typography, color panels and shapes.',
 });
 
-/** 方式B の品質の規則（固定の英文。日本語の改行・ボタン・読みやすさ・コントラスト・余白・ありがちな見た目） */
+/** 方式C の品質の規則（固定の英文。日本語の改行・ボタン・読みやすさ・コントラスト・余白・ありがちな見た目） */
 export const STC_QUALITY_LINES_EN: readonly string[] = Object.freeze([
   'Quality rules:',
   '- Japanese line breaks: never split a Japanese word or phrase across lines. In headlines, break lines only at natural phrase boundaries (after 、 or between phrases) using <br> or by wrapping each phrase in <span class="inline-block">. Keep each headline line to about 14 full-width characters on desktop and 10 on mobile, and never leave one or two characters alone on the last line.',
@@ -1413,7 +1413,7 @@ export const STC_QUALITY_LINES_EN: readonly string[] = Object.freeze([
   '- No filler: no lorem ipsum, no "テキストが入ります", no dummy cards. If there is not enough content for a section, make it smaller or leave it out.',
 ]);
 
-/** 方式B の画像の枠の印（afterHtml が data-slot で写真を入れるか決める。art・flag・map は後で図形・生成画像を入れる） */
+/** 方式C の画像の枠の印（afterHtml が data-slot で写真を入れるか決める。art・flag・map は後で図形・生成画像を入れる） */
 export const STC_SLOT_LINES_EN: readonly string[] = Object.freeze([
   'Image slots: mark every <img> with data-slot, except the site logo: the logo <img> (header and footer) has alt="logo" and no data-slot.',
   '- data-slot="photo" with data-subject="<short English description of the scene, generic nouns only, no names>": a real photo of this business (its people, place, products or service in use). Only these receive the current site\'s photos; if the site has too few photos, a photo-like image of the subject (without people) is used instead, so always give data-subject (for example data-subject="bright nursery playroom with wooden toys").',
@@ -1432,7 +1432,7 @@ export const STC_SLOT_LINES_EN: readonly string[] = Object.freeze([
 export const STC_ANGLE_PRIORITY =
   'When lines conflict, follow this priority: (1) the facts in <content> and the no-invent rules above, (2) the client\'s own wishes in <client_request>, (3) the appeal angle of this variant, (4) the client hearing directives, (5) the base palette.';
 
-/** 方式B のヒアリングの行（r1 の行動ボタンは切り口の cta が決める・書体は切り口が決める。印象は特徴と角だけ） */
+/** 方式C のヒアリングの行（r1 の行動ボタンは切り口の cta が決める・書体は切り口が決める。印象は特徴と角だけ） */
 function angleAnswerLines(answers: PresentAnswers | null, brief: PresentBrief, device: PresentBrief['device'] | undefined): string[] {
   if (!answers) return [];
   const pick = (qid: string, table: Readonly<Record<string, string>>, max: number) => chipsOf(answers, qid, table).slice(0, max).map((id) => `- ${table[id]}`);
@@ -1452,7 +1452,7 @@ function angleAnswerLines(answers: PresentAnswers | null, brief: PresentBrief, d
   ];
 }
 
-/** 方式B の色の行（3 案とも同じ土台＝P の案1 の配色。無ければ語だけ） */
+/** 方式C の色の行（3 案とも同じ土台＝P の案1 の配色。無ければ語だけ） */
 function angleBaseColorLine(input: StitchInput): string {
   const pal = stitchVariantPalette({ ...input, index: 0 });
   const vals = pal ? [pal.background, pal.text, pal.primary, pal.onPrimary, pal.accent].map(siteHex) : [];
@@ -1466,7 +1466,7 @@ const BG_MOTION_EN: Record<string, string> = {
   geometric: 'thin geometric lines and shapes slowly drifting',
   glow: 'soft blurred light slowly floating',
 };
-/** 方式B の背景の行（業種の題材の質感・動く背景はサーバーが後で入れる。デザイン AI には場所を空けてもらう） */
+/** 方式C の背景の行（業種の題材の質感・動く背景はサーバーが後で入れる。デザイン AI には場所を空けてもらう） */
 export function angleBackgroundLines(a: PresentAngle): string[] {
   const out: string[] = [];
   const motif = (a.motif ?? '').replace(/[^A-Za-z ,'-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
@@ -1477,7 +1477,7 @@ export function angleBackgroundLines(a: PresentAngle): string[] {
   return out;
 }
 
-/** 方式B の指示文（リニューアル。brief.angles があるときだけ buildStitchPrompt から呼ぶ） */
+/** 方式C の指示文（リニューアル。brief.angles があるときだけ buildStitchPrompt から呼ぶ） */
 export function buildAnglesStitchPrompt(input: StitchInput, opts: StitchPromptOptions = {}): string {
   const b = input.brief;
   if (!hasPresentAngles(b)) throw new Error('no angles');

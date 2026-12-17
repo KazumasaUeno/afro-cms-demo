@@ -64,7 +64,7 @@ export type PresentClaudeCall = 'brief' | 'check' | 'art';
  * （12-15 の記録）予約の最悪値の差は出力 +500 トークン × Sonnet $10/M × 160 円/$ ≒ +0.8 円（切り上げで 1 円）
  */
 export const PRESENT_BRIEF_MAX_TOKENS = 5_500;
-/** 方式B（angles）の brief の max_tokens（切り口 3 件 × ≒500 トークンの分を足す） */
+/** 方式C（angles）の brief の max_tokens（切り口 3 件 × ≒500 トークンの分を足す） */
 export const PRESENT_BRIEF_ANGLES_MAX_TOKENS = 7_500;
 
 /** [PENDING 評価] モデル・effort は既存の既定（Sonnet 5.5・effort low）。max_tokens は §5 の最悪値の前提 */
@@ -114,7 +114,7 @@ export const BRIEF_SCHEMA: Record<string, unknown> = obj({
   // 2026-12-15 BRF-001@1.3.0: 3 案それぞれ「なぜこのデザインにしたか」（件数・字数はルール層で切る）
   rationales: strArr,
 });
-/** 方式B: brief ＋ angles（3 案の訴求の切り口） */
+/** 方式C: brief ＋ angles（3 案の訴求の切り口） */
 export const BRIEF_SCHEMA_ANGLES: Record<string, unknown> = {
   ...(BRIEF_SCHEMA as Record<string, unknown>),
   required: [...(BRIEF_SCHEMA.required as string[]), 'angles'],
@@ -185,7 +185,7 @@ export function cutAtSentence(s: string): string {
 }
 
 /**
- * 方式B の切り口の検査（3 件ちょうど・必須の文字が空でない・長さを切る）。崩れていれば null（brief ごと失敗にする＝切り口の無い B は作らない）。
+ * 方式C の切り口の検査（3 件ちょうど・必須の文字が空でない・長さを切る）。崩れていれば null（brief ごと失敗にする＝切り口の無い B は作らない）。
  * 3 案の書体が全部同じ・写真の量が全部同じなら、案2・案3 をコードでずらす（AI 任せにしない）
  */
 export function validateAngles(raw: unknown): [PresentAngle, PresentAngle, PresentAngle] | null {
@@ -228,7 +228,7 @@ export function validateAngles(raw: unknown): [PresentAngle, PresentAngle, Prese
   return [out[0], out[1], out[2]];
 }
 
-/** 方式B の brief（今の検査を通したうえで angles を付ける。angles が崩れていれば失敗） */
+/** 方式C の brief（今の検査を通したうえで angles を付ける。angles が崩れていれば失敗） */
 export function validateBriefAngles(raw: unknown, answers: PresentAnswers): PresentBrief | null {
   if (!isObj(raw)) return null;
   const { angles: rawAngles, ...rest } = raw;

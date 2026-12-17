@@ -1,4 +1,4 @@
-/** 方式B の案の書体・見出しの行間を効かせる CSS（描画用の head と保存する afterHtml の両方で使う。gemini.ts ↔ afterHtml.ts の循環を避けるため別ファイル） */
+/** 方式C の案の書体・見出しの行間を効かせる CSS（描画用の head と保存する afterHtml の両方で使う。gemini.ts ↔ afterHtml.ts の循環を避けるため別ファイル） */
 import type { PresentAngleTypeface } from '../ai/shared/presentContract';
 
 export const JP_FALLBACK = '"Hiragino Sans","Yu Gothic","Meiryo",sans-serif';

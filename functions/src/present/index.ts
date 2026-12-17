@@ -23,7 +23,7 @@ import { createFirestoreLedger, geminiJpy, geminiWorstJpyPerCall, image2htmlWors
 import { handleSetPresentAvatar } from './avatar';
 import { handleDeletePresentRun } from './delete';
 import { handleSetPresentPhoto } from './photo';
-import { isOpenAiImageModel, readPresentOpenAi, presentWorkerSecretNames, readPresentArtImages, readPresentConfig, readPresentDesignProvider, readPresentDesignStrategy, type PresentDesignProvider, type PresentDesignStrategy } from './flags';
+import { isOpenAiImageModel, readPresentOpenAi, presentWorkerSecretNames, readPresentArtImages, readPresentConfig, effectivePresentDesignStrategy, readPresentDesignProvider, readPresentDesignStrategy, type PresentDesignProvider, type PresentDesignStrategy } from './flags';
 import { createGeminiImageGenerator } from './artFill';
 import { createOpenAiImageGenerator, openaiDesignApi, type OpenAiDesignEffort } from './openai';
 import { createGeminiImageReviewer, PRESENT_REVIEW_LIMITS } from './imageReview';
@@ -152,11 +152,13 @@ export function makePresentFunctions(opts: { region: string; enforceAppCheck: bo
         }
         if (cfg.mode === 'mock') return { mode: 'mock', claude: createMockClaude(), stitch: createMockStitch(), pricing: mockPricing() };
         const provider = readPresentDesignProvider();
-        const live = resolveLiveAdapters({ anthropic: secretValue('ANTHROPIC_API_KEY'), stitch: secretValue('STITCH_API_KEY'), gemini: secretValue('GEMINI_API_KEY'), openai: secretValue('OPENAI_API_KEY') }, cfg.cost, functionsLogger, { provider, strategy: readPresentDesignStrategy(), openai: readPresentOpenAi() });
+        // 方式C（angles）は image2html（方式B）と組み合わせない
+        const strategy = effectivePresentDesignStrategy(provider, readPresentDesignStrategy());
+        const live = resolveLiveAdapters({ anthropic: secretValue('ANTHROPIC_API_KEY'), stitch: secretValue('STITCH_API_KEY'), gemini: secretValue('GEMINI_API_KEY'), openai: secretValue('OPENAI_API_KEY') }, cfg.cost, functionsLogger, { provider, strategy, openai: readPresentOpenAi() });
         if (!live) return null;
         functionsLogger.info('present.provider', { event: 'present.provider', provider: live.provider });
         const pricing = livePricing(live.claude, cfg.cost);
-        // 方式B の 2 段目（挿絵・背景の画像生成）: angles・PRESENT_ART_IMAGES=on・Gemini の鍵があるときだけ
+        // 方式C の 2 段目（挿絵・背景の画像生成）: angles・PRESENT_ART_IMAGES=on・Gemini の鍵があるときだけ
         const ai = readPresentArtImages();
         const geminiKey = secretValue('GEMINI_API_KEY');
         // 違和感チェックも同じ条件（判断用の Gemini はデザインと同じモデル。予約額は最悪の入出力）
@@ -166,7 +168,7 @@ export function makePresentFunctions(opts: { region: string; enforceAppCheck: bo
         const gen = isOpenAiImageModel(ai.model)
           ? (openaiKey ? createOpenAiImageGenerator({ apiKey: openaiKey, model: ai.model, quality: 'medium' }) : null)
           : (geminiKey ? createGeminiImageGenerator({ apiKey: geminiKey, model: ai.model }) : null);
-        const art = readPresentDesignStrategy() === 'angles' && ai.on && gen ? { gen, jpyPerImage: ai.jpyPerImage, ...(geminiKey ? { review } : {}) } : undefined;
+        const art = strategy === 'angles' && ai.on && gen ? { gen, jpyPerImage: ai.jpyPerImage, ...(geminiKey ? { review } : {}) } : undefined;
         // Gemini の予約額は Gemini の最悪値（円）。台帳の「Stitch 単位」は 1 のまま（上限は無制限 PRESENT_CAPS）
         if (live.provider === 'image2html') {
           // 0.69.0: 外部呼び出しごとに予約額が違う（0 = 画像モデル・1 = HTML 化）。動き・飾りは AI のデザインに任せる（ownDesign）
