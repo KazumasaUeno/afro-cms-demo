@@ -485,8 +485,14 @@ export function createImage2HtmlGenerator(deps: Image2HtmlDeps): StitchGenerator
         }
         return out;
       };
+      // 作り直せなかった背景の代わりに敷く「元の画像」の印（I2H-2.3.0）。今のサイトの写真（横長・面積の大きい順）→ お客様の写真。無ければ空＝灰色の枠
+      const bgFallbackMarks: string[] = [
+        ...[...siteImages].filter((p) => p.role === 'photo').sort((a, b) => Number(b.w >= b.h) - Number(a.w >= a.h) || b.w * b.h - a.w * a.h || a.id - b.id).map((p) => `s${p.id}`),
+        ...photos.filter((p) => p.kind === 'photo').map((p) => String(p.slot)),
+      ];
       const apply = (m: Map<string, Uint8Array | null>, allowed: number): string => {
         let used = 0;
+        let bgUsed = 0;
         return safe.replace(IMG_TAG_RE, (t) => {
           if (attrOf(t, 'data-crop') === null) return t;
           const bytes = cropSet.has(t) ? (m.get(t) ?? null) : null;
@@ -496,6 +502,8 @@ export function createImage2HtmlGenerator(deps: Image2HtmlDeps): StitchGenerator
             return base.replace(/^<img\b/i, `<img ${PRESENT_I2H_ATTRS.crop}="1" src="data:image/webp;base64,${b64(bytes)}"`);
           }
           cropFailed++;
+          // 背景は文字入りの切り出しを使わず、元の画像（印 data-i2h-photo。お客様の写真・今のサイトの画像と同じ経路で afterHtml が検査する）を敷く。重なる背景は順に別の画像
+          if (isBackgroundImg(t) && bgFallbackMarks.length) return base.replace(/^<img\b/i, `<img ${PRESENT_I2H_ATTRS.photo}="${bgFallbackMarks[bgUsed++ % bgFallbackMarks.length]}"`);
           const w = attrOf(t, 'width');
           const h = attrOf(t, 'height');
           return base.replace(/^<img\b/i, `<img src="https://placehold.co/${/^\d{1,4}$/.test(w ?? '') ? w : 1200}x${/^\d{1,4}$/.test(h ?? '') ? h : 800}"`);

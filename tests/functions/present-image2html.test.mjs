@@ -684,12 +684,27 @@ test('I2H-2.3.0 背景の判定と作り直しの優先: inset-0 / -z- / pattern
   assert.equal(pickRegenTargets(many, 6).filter((x) => x.hi).length, 1);
 });
 
-test('I2H-2.3.0 背景の作り直しに失敗したら切り出し（文字入り）のまま使わず枠へ。背景でない写真は従来どおり切り出しのまま', async () => {
+test('I2H-2.3.0 背景の作り直しに失敗: 元の画像（今のサイトの写真・横長の大きい順）を印で敷く。無ければ枠。背景でない写真は切り出しのまま', async () => {
   const H = '<!DOCTYPE html><html><body><img data-crop="0,0,1000,500" class="absolute inset-0 w-full h-full object-cover" alt="背景" width="800" height="400"><img data-crop="0,500,500,900" alt="庭" width="400" height="300"></body></html>';
-  const h = harness({ failRegen: true, htmlBody: () => JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: H }] } }], usageMetadata: { promptTokenCount: 6000, candidatesTokenCount: 900 } }) });
-  const out = await h.gen.generate({ ...INPUT, client: null, photoImages: [] }, { reserveUnit: h.reserveUnit });
-  assert.equal(out.ok, true);
-  assert.equal((out.screen.html.match(/data-i2h-crop="1"/g) ?? []).length, 1, '写真だけ切り出しで残り、背景は枠');
+  const run = async (extra) => {
+    const h = harness({ failRegen: true, htmlBody: () => JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: H }] } }], usageMetadata: { promptTokenCount: 6000, candidatesTokenCount: 900 } }) });
+    const out = await h.gen.generate({ ...INPUT, client: null, photoImages: [], ...extra }, { reserveUnit: h.reserveUnit });
+    assert.equal(out.ok, true);
+    return { out, h };
+  };
+  // サイトの画像あり: 縦長の大きい写真(7)・横長(5)・ロゴ(3) → 横長の 5 を選ぶ（SITE は 800×600）
+  const tall = { ...SITE(7), w: 600, h: 900 };
+  const { out, h } = await run({ siteImages: [SITE(3, 'logo'), tall, SITE(5)] });
+  const html = out.screen.html;
+  assert.equal((html.match(/data-i2h-crop="1"/g) ?? []).length, 1, '写真だけ切り出しで残る');
+  assert.ok(!html.includes('placehold.co/800x400'), '背景は枠にならない');
+  assert.ok(/<img data-i2h-photo="s5" class="absolute inset-0 /.test(html) && !html.includes('data-i2h-photo="s7"'), '背景は元の画像（横長の 5）の印。afterHtml が検査する既存の印の経路');
+  assert.ok(h.rendered.some((r) => r.includes('data-i2h-photo="s5"') && r.includes('data:image/webp;base64,') ), '描画では実画像に差し替わる');
+  assert.ok(!h.rendered.some((r) => r.includes('data-i2h-photo="s7"')), '横長を優先');
+  // 元の画像なし（新設など）: 灰色の枠
+  const none = await run({});
+  assert.ok(none.out.screen.html.includes('placehold.co/800x400') && !none.out.screen.html.includes('data-i2h-photo'), '元の画像が無ければ枠');
+  assert.equal((none.out.screen.html.match(/data-i2h-crop="1"/g) ?? []).length, 1);
 });
 
 test('I2H-2.3.0 指示文: 背景の文字は HTML で書く・作り直しは文字を 1 文字も残さない', () => {
