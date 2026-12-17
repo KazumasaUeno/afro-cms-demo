@@ -353,15 +353,6 @@ export function shownAfterView(view: AfterView | null): AfterView | null {
   return view && (view.swapped > 0 || view.crops > 0) ? view : null;
 }
 
-/**
- * 2026-12-16 ユーザー依頼: 画面で見えている案（写真を埋め込んだ After）を、そのまま 1 ファイルの HTML で渡す。
- * 中身は afterSrcDoc の結果そのもの（script なし・外部の参照なし・先頭の CSP meta もそのまま）。ファイル名は「ホスト-案N(-スマホ).html」
- */
-export function afterDownloadName(host: string | null | undefined, index: number, mobile: boolean): string {
-  const h = (host ?? '').toLowerCase().replace(/^www\./, '').replace(/[^a-z0-9.-]/g, '').slice(0, 60) || 'proposal';
-  return `${h}-案${index + 1}${mobile ? '-スマホ' : ''}.html`;
-}
-
 /** After の描画幅（U-3: brief.device が mobile なら Stitch は MOBILE で作る。stitch.ts stitchDeviceType） */
 export const AFTER_MOBILE_WIDTH = 390;
 

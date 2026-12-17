@@ -151,3 +151,12 @@ test('配線（ソース）: スライダーは showcase/ にあり（プレゼ�
   for (const f of ['CompareSlider.tsx', 'showcaseModel.ts']) assert.doesNotMatch(read(`src/features/present/live/showcase/${f}`), /dangerouslySetInnerHTML|\.innerHTML|allow-scripts/);
   assert.match(read('src/features/present/live/showcase/CompareSlider.tsx'), /clipPath: `inset\(0 \$\{100 - split\}% 0 0\)`/);
 });
+
+test('2026-12-17 ユーザー: 吹き出しの女性は提供画像（背景透過 webp・小さい）を飾りとして出す', async () => {
+  const { readFileSync, statSync } = await import('node:fs');
+  const src = readFileSync(new URL('../../src/features/present/live/showcase/DesignerSpeaker.tsx', import.meta.url), 'utf8');
+  assert.match(src, /DESIGNER_PRESENTER_FILE = 'media\/designer-presenter\.webp'/);
+  assert.match(src, /component="img"[^>]*alt=""[^>]*aria-hidden/);
+  const size = statSync(new URL('../../public/media/designer-presenter.webp', import.meta.url)).size;
+  assert.ok(size > 1000 && size < 100 * 1024, String(size));
+});

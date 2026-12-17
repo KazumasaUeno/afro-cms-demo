@@ -1,5 +1,5 @@
 import { Box, Button, ButtonBase, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, InputAdornment, Popover, Stack, TextField, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material';
-import { ArrowLeft, ArrowRight, Check, ClipboardList, Code2, Download, ExternalLink, FilePlus2, Globe, Monitor, RefreshCw, Smartphone, Sparkles, Trash2, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, ClipboardList, Download, ExternalLink, FilePlus2, Globe, Monitor, RefreshCw, Smartphone, Sparkles, Trash2, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { StatusPill, Surface } from '@/components/ui';
 import { ChipSelect } from '@/features/requirements/AnswerInput';
@@ -12,7 +12,7 @@ import {
 import { PRESENT_PRIMARY_SWATCHES } from '@/shared/ai/presentPalette';
 import { avatarIdOf } from '@/shared/ai/siteAvatar';
 import { SlideFrame } from '../PresentPage';
-import { AFTER_MOBILE_WIDTH, AFTER_TEXT, afterDownloadName, afterPhotosKey, afterSrcDoc, hasAfterParts, shownAfterView, type AfterPhotos, type AfterView } from './afterImages';
+import { AFTER_MOBILE_WIDTH, AFTER_TEXT, afterPhotosKey, afterSrcDoc, hasAfterParts, shownAfterView, type AfterPhotos, type AfterView } from './afterImages';
 import { AvatarDialog } from './AvatarDialog';
 import { FreeDesignPanel, type FreeDesignState } from './FreeDesignPanel';
 import { afterPhotosOf } from './freeDesignModel';
@@ -940,12 +940,7 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
               : <Button color="error" onClick={() => setConfirmOpen(true)} disabled={!pdf.canCall || pdf.busy}>保存せず削除</Button>)}
           </Stack>
           <Stack direction="row" alignItems="center" sx={{ gap: 1, flexWrap: 'wrap' }}>
-            {/* 2026-12-16: 見えている案を HTML 1 ファイルで渡す（写真は埋め込み済み。作れない案＝スクリーンショット表示のときは押せない） */}
-            <Button
-              variant="outlined" startIcon={<Code2 size={18} />} data-testid="ba-html"
-              onClick={() => { const shown = isMobile ? mView : view; if (shown && chosen !== null) downloadHtml(afterDownloadName(run.targetHost, chosen, isMobile), shown.html); }}
-              disabled={chosen === null || !(isMobile ? mView : view) || pdf?.busy} sx={{ minHeight: 40, color: M.ink, borderColor: M.btnBorder }}
-            >HTMLをダウンロード</Button>
+            {/* 2026-12-17 会議・ユーザー: HTML のダウンロードは出さない（営業段階で流用されるため）。渡すのは PDF だけ */}
             {pdf && (
               <Button
                 variant="outlined" startIcon={pdf.busy ? <CircularProgress size={16} color="inherit" /> : <Download size={18} />}
@@ -1016,18 +1011,6 @@ function ImprovementList({ kind, points, selected, onSelect }: { kind: 'renewal'
     </Box>
     </DesignerSpeaker>
   );
-}
-
-/** HTML を 1 ファイルとして保存させる（Blob の URL はすぐ解放する） */
-function downloadHtml(name: string, html: string) {
-  const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /** 0.68.0: PDF の後は「残しておく」が既定（主ボタン・初期フォーカス）。削除は押したときだけ。PDF 前の削除はこれまでどおり（やめる＝何も起きない） */
