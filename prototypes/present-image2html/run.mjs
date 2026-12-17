@@ -19,6 +19,9 @@ const PROD = args.prompt === 'prod';
 const NO_FACT = args['no-fact'] === 'true';
 const FIX = args.fix === 'true';
 const SLIDE = args.slide === 'true';
+const ILLUST = args.illust === 'true';
+const REGEN_CUTOUT_PROMPT = '添付は、Web デザインから切り出したイラスト（1 つの絵・図版）です。同じ絵柄・作風（線・色・塗り）・形のまま、イラスト本体だけを残し、**背景をすべて完全に均一な純緑（#00FF00）に置き換えてください**（模様・紙の質感・影・地面・重なった文字やボタンもすべて消して純緑にする）。イラストの中に純緑は使わない。実写にしない。新しい文字や記号は入れない。';
+const REGEN_ILLUST_PROMPT = '添付は、Web デザインから切り出したイラスト・模様・図版です。同じ絵柄・作風（線・色・塗り・質感）・構図のまま、重なっている文字・ボタン・ロゴだけを消してください。消した部分は周りの模様・絵柄で自然に補完する。実写にしない。新しい文字や記号は一切入れない。';
 const DESIGN_FROM = args['design-from']; // 例: prodrun-C → out/prodrun-C-{n}/design-{n}.jpg を使い、画像の段を省く
 // --prompt-file-dir: 本番のビルダーで書いた指示文（prod-prompts.mjs の出力: prompt-image-{n}.txt・prompt-html-{n}.txt・slots.json・version.txt）をそのまま使う（2026-12-17 I2H-2.1.0 回帰）
 const PROMPT_DIR = args['prompt-file-dir'] ? path.resolve(args['prompt-file-dir']) : null;
@@ -26,9 +29,9 @@ const { REGEN_PROMPT } = P0;
 const VARIANTS = PROD || PROMPT_DIR ? PP.VARIANTS : P0.VARIANTS;
 const PROMPT_VERSION = PROMPT_DIR
   ? `${readFileSync(path.join(PROMPT_DIR, 'version.txt'), 'utf8').trim()} (prod builder)`
-  : PROD ? `${PP.PROMPT_VERSION}${NO_FACT ? ' no-fact' : ''}${FIX ? ' fix' : ''}${SLIDE ? ' slide' : ''}` : P0.PROMPT_VERSION;
+  : PROD ? `${PP.PROMPT_VERSION}${NO_FACT ? ' no-fact' : ''}${FIX ? ' fix' : ''}${SLIDE ? ' slide' : ''}${ILLUST ? ' illust' : ''}` : P0.PROMPT_VERSION;
 const fromDir = (kind) => (_input, v) => readFileSync(path.join(PROMPT_DIR, `prompt-${kind}-${v.no}.txt`), 'utf8');
-const { buildImagePrompt, buildHtmlPrompt } = PROMPT_DIR ? { buildImagePrompt: fromDir('image'), buildHtmlPrompt: fromDir('html') } : PROD ? PP.makeBuilders({ noFact: NO_FACT, fix: FIX, slide: SLIDE }) : P0;
+const { buildImagePrompt, buildHtmlPrompt } = PROMPT_DIR ? { buildImagePrompt: fromDir('image'), buildHtmlPrompt: fromDir('html') } : PROD ? PP.makeBuilders({ noFact: NO_FACT, fix: FIX, slide: SLIDE, illust: ILLUST }) : P0;
 const SLOTS = PROMPT_DIR ? JSON.parse(readFileSync(path.join(PROMPT_DIR, 'slots.json'), 'utf8')) : null; // 試作の photos の順 → data-i2h-photo の slot（s1〜）
 const INPUT = path.resolve(args.input ?? path.join(HERE, 'sample', 'input.json'));
 const IMAGE_MODEL = args['image-model'] ?? 'gemini-3-pro-image';
@@ -175,11 +178,12 @@ async function applyCrops(page, v, r, designBuf, sharp, book) {
       const top = Math.round((y1 / 1000) * size.h);
       const width = Math.max(1, Math.min(size.w - left, Math.round(((x2 - x1) / 1000) * size.w)));
       const height = Math.max(1, Math.min(size.h - top, Math.round(((y2 - y1) / 1000) * size.h)));
-      const name = `crop-${v.no}-${i + 1}.jpg`;
+      const kind = (m[0].match(/data-crop-kind\s*=\s*["'](\w+)/i) || [])[1] || 'photo';
+      const name = `crop-${v.no}-${i + 1}.${kind === 'illust' ? 'png' : 'jpg'}`;
       try {
         const cropBuf = await sharp(designBuf).extract({ left, top, width, height }).jpeg({ quality: 92 }).toBuffer();
-        await writeFile(path.join(OUT, name), cropBuf);
-        jobs.push({ name, cropBuf, width, height });
+        await writeFile(path.join(OUT, name), kind === 'illust' ? await sharp(cropBuf).png().toBuffer() : cropBuf);
+        jobs.push({ name, cropBuf, width, height, kind, illust: kind !== 'photo' });
         replacement = clean.replace(/^<img\b/i, `<img src="${name}"`);
         r.crops++;
       } catch {
@@ -202,7 +206,9 @@ const nearestAspect = (w, h) => ASPECTS.reduce((b, a) => (Math.abs(Math.log(a[1]
 
 /** 切り出した写真を、文字なしの写真として作り直す（大きい順に REGEN_MAX 枚・並行。失敗は切り出しのまま） */
 async function regenPhotos(jobs, v, r, book) {
-  const todo = [...jobs].sort((a, b) => b.width * b.height - a.width * a.height).slice(0, REGEN_MAX);
+  // 優先: 単体のイラスト（透明背景にする）→ 写真 → 模様。同じ種類の中は面積の大きい順
+  const pri = (j) => (j.kind === 'illust' ? 0 : j.kind === 'photo' ? 1 : 2);
+  const todo = [...jobs].sort((a, b) => pri(a) - pri(b) || b.width * b.height - a.width * a.height).slice(0, REGEN_MAX);
   r.regenTried = todo.length;
   r.regenOk = 0;
   await Promise.all(todo.map(async (j, idx) => {
@@ -210,7 +216,7 @@ async function regenPhotos(jobs, v, r, book) {
       book.assertRoom(WORST.regen);
       const sizeKey = idx === 0 ? '2K' : '1K'; // いちばん大きい写真（ヒーロー）だけ 2K
       const res = await gemini(REGEN_MODEL, {
-        contents: [{ role: 'user', parts: [{ text: REGEN_PROMPT }, { inlineData: { mimeType: 'image/jpeg', data: j.cropBuf.toString('base64') } }] }],
+        contents: [{ role: 'user', parts: [{ text: j.kind === 'illust' ? REGEN_CUTOUT_PROMPT : j.illust ? REGEN_ILLUST_PROMPT : REGEN_PROMPT }, { inlineData: { mimeType: 'image/jpeg', data: j.cropBuf.toString('base64') } }] }],
         generationConfig: { responseModalities: ['TEXT', 'IMAGE'], imageConfig: { aspectRatio: nearestAspect(j.width, j.height), imageSize: sizeKey } },
       }, { timeoutMs: 180_000 });
       const jy = costJpy(REGEN_MODEL, res.usage);
@@ -218,13 +224,28 @@ async function regenPhotos(jobs, v, r, book) {
       await book.add({ step: `regen-${j.name}`, model: REGEN_MODEL, ms: res.ms, jpy: jy, usage: res.usage });
       const part = partsOf(res.json).find((p) => p.inlineData?.data);
       if (!part) throw new Error(`no image finish=${finishOf(res.json)}`);
-      await writeFile(path.join(OUT, j.name.replace('.jpg', '-orig.jpg')), j.cropBuf);
-      await sharp_write(part.inlineData.data, path.join(OUT, j.name));
+      await writeFile(path.join(OUT, j.name.replace(/\.(jpg|png)$/, '-orig.jpg')), j.cropBuf); // 切り出しは常に JPEG（.png 名の illust も -orig.jpg に。12-17 修正: 以前は .png 名で上書きしていた）
+      if (j.kind === 'illust') await chromaKey(part.inlineData.data, path.join(OUT, j.name));
+      else await sharp_write(part.inlineData.data, path.join(OUT, j.name));
       r.regenOk++;
     } catch (e) {
       console.log(`    案${v.no} 作り直し失敗 ${j.name}: ${String(e.message ?? e).slice(0, 120)}`);
     }
   }));
+}
+/** 純緑 #00FF00 の背景を透明にする（緑からの距離で段階的に透明度を付け、縁の緑かぶりを抑える） */
+async function chromaKey(b64, file) {
+  const sharp = loadSharp();
+  const { data, info } = await sharp(Buffer.from(b64, 'base64')).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  for (let i = 0; i < data.length; i += 4) {
+    const r0 = data[i], g0 = data[i + 1], b0 = data[i + 2];
+    const d = Math.sqrt(r0 * r0 + (255 - g0) ** 2 + b0 * b0);
+    const a = d < 90 ? 0 : d > 170 ? 255 : Math.round(((d - 90) / 80) * 255);
+    data[i + 3] = a;
+    const mx = Math.max(r0, b0);
+    if (g0 > mx) data[i + 1] = mx + Math.round((g0 - mx) * (a / 255) * 0.3);
+  }
+  await sharp(data, { raw: info }).png().toFile(file);
 }
 async function sharp_write(b64, file) {
   const sharp = loadSharp();

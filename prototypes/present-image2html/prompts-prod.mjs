@@ -84,7 +84,10 @@ const SLIDE_LINE = '- カンプの一番上（ファーストビュー）が複�
   ' 左右の矢印とドットは**押すと切り替わる**ようにする（JavaScript なし）: スライドの前に <input type="radio" name="kv" id="kv-1" class="sr-only"> を枚数分置き、矢印とドットは <label for="kv-n"> にして、:checked と兄弟セレクタ（~）の CSS で選んだ 1 枚を表示する。どれかを選んだら自動の切り替えを止める（animation: none）。各スライドの左右の矢印は、その前後の 1 枚の label にする（最後の次は 1 枚目へ戻る）。矢印・ドットは押せる大きさ（44px 以上）で cursor: pointer。' +
   ' 例外: スライドは素のスタイルで 1 枚目を表示（opacity:1）、2 枚目以降を opacity:0 にする（動きが止まっても 1 枚目が見える）。radio は最初どれも checked にしない。選んだら全スライドの animation を none にし、選んだ 1 枚だけ opacity:1。';
 
-export function makeBuilders({ noFact = false, fix = false, slide = false } = {}) {
+// --illust（2026-12-17 ユーザー「イラスト・背景をコードで無理やり作らず画像で」）
+const ILLUST_LINE = '- 文字は必ず HTML の文字で書く。カンプのイラスト・背景の模様（和柄・雲・波など）・飾りの図版・絵として描かれたアイコンや地図は、**コードで描き直さず**、写真と同じく画像として切り出す: 1 つの絵として置かれたイラスト・図版・絵のアイコンは <img data-crop="x1,y1,x2,y2" data-crop-kind="illust" alt="内容">（絵の部分だけをぴったり囲む。こちらで背景を透明にするので、ページの背景色・模様の上にそのまま置く）。背景全体に敷く模様・質感は <img data-crop="..." data-crop-kind="pattern" class="absolute inset-0 w-full h-full object-cover"> で後ろに敷き、文字は HTML で上に重ねる。セクションの単色の背景色は CSS で塗る（画像にしない）。インライン SVG / CSS で描くのは、単純な線・単色の簡単なアイコン・矢印・ドットだけ。ダミー画像・外部の画像 URL は使わない。';
+
+export function makeBuilders({ noFact = false, fix = false, slide = false, illust = false } = {}) {
   const fact = fix ? FACT_RULE_FIX : FACT_RULE;
   const buildImagePrompt = (input, v) => [
     clientRequestBlock(input),
@@ -120,7 +123,7 @@ export function makeBuilders({ noFact = false, fix = false, slide = false } = {}
     '## 画像の使い方',
     ...(() => { const att = attachmentLines(input, 1, 'html'); return att.length ? ['- 添付の画像は、カンプでその画像が使われている場所だけに、次の印で <img> を作る（ロゴはヘッダーなどにそのまま）。カンプに描かれていない場所へ置いたり、無理に全部を使ったりしない（お客様の写真・ロゴはカンプにあれば必ず使う）:', ...att] : ['- （添付の写真なし）']; })(),
     '- カンプにある写真のうち添付の画像でないもの（新しく描かれた写真。今のサイトの写真が合わなかった場所を含む）は <img data-crop="x1,y1,x2,y2" alt="内容"> と書く。座標はカンプ全体を幅 1000・高さ 1000 とみなした左上と右下。写真の部分だけを囲み、見出し・ボタンなどの文字や図形を含めない。src は書かない（後でこちらが入れる）。背景写真も同様に <img data-crop="..." class="absolute inset-0 w-full h-full object-cover"> で作る（CSS の background-image に写真を書かない）。',
-    '- 文字は必ず HTML の文字で書く（画像に文字を含めない）。ロゴ・アイコン・図形はインライン SVG か CSS。ダミー画像・外部の画像 URL は使わない。',
+    ...(illust ? [ILLUST_LINE] : ["- 文字は必ず HTML の文字で書く（画像に文字を含めない）。ロゴ・アイコン・図形はインライン SVG か CSS。ダミー画像・外部の画像 URL は使わない。"]),
     ...(noFact ? [] : [`- ${fact}画像に描かれていても書かない。`]),
     '',
     '説明文やコードフェンスは出さず、<!DOCTYPE html> から </html> までの HTML だけを返してください。',
