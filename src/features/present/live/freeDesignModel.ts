@@ -23,7 +23,7 @@ export const FREE_DESIGN_TEXT = {
   /** 自由記述の注意（SEC MEDIUM-2。自由記述は伏せ字のうえで外部 AI へ送る。入力欄のすぐ上に出す） */
   textNotice: '個人名・連絡先・社外秘は書かないでください（外部AIへ送信されます）',
   photosTitle: '写真・ロゴ（任意）',
-  photosHint: `${PRESENT_FREE_DESIGN_LIMITS.photosMax}枚まで。デザイン案の画像の枠にそのまま入れます（AIへ画像は送りません）`,
+  photosHint: `${PRESENT_FREE_DESIGN_LIMITS.photosMax}枚まで。デザインAIへ画像を送り、デザイン案に使います`,
   /** 注意書き（PRESENT_NEW_SITE_INFO_NOTICE と同じ趣旨。人が写る写真は本人の了承があるものだけ） */
   photosNotice: '人が写っている写真は、ご本人の了承があるものだけを選んでください',
   add: '写真を追加',

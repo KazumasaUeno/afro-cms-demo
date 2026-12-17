@@ -17,6 +17,8 @@ import {
   PRESENT_AFTER_CSP,
   PRESENT_AFTER_LIMITS,
   PRESENT_AFTER_PLACEHOLDER_SRC,
+  PRESENT_I2H_ATTRS,
+  presentPhotoId,
   PRESENT_SIZE_LIMITS,
   isPresentAfterDataUrl,
   type PresentMotionLevel,
@@ -437,6 +439,8 @@ const isBgStyle = (s: string) => /url\(/i.test(s) && /background/i.test(s);
 
 export interface AfterSlots {
   logo: number;
+  /** 0.69.0 image2html: サーバーが切り出して埋めた AI の写真（data-i2h-crop）の数。使ったときだけ入る */
+  crop?: number;
   photo: number;
   illustration: number;
   placeholder: number;
@@ -462,7 +466,7 @@ function photoPicker(images: readonly PresentBeforeImage[], mascotPlaced = false
     : images.find((i) => usable.has(i.id) && i.role === 'illustration');
   const uses = new Map<number, number>();
   let illusDone = false;
-  return (only?: (img: PresentBeforeImage) => boolean): { id: number; fit: 'cover' | 'contain'; kind: 'photo' | 'illustration' } | null => {
+  const next = (only?: (img: PresentBeforeImage) => boolean): { id: number; fit: 'cover' | 'contain'; kind: 'photo' | 'illustration' } | null => {
     if (only) {
       // 方式B の全面の枠: 条件に合う写真だけ（使っていないもの→上限まで）。イラストは入れない
       const ok = photos.filter(only);
@@ -485,6 +489,8 @@ function photoPicker(images: readonly PresentBeforeImage[], mascotPlaced = false
     uses.set(again.id, (uses.get(again.id) ?? 0) + 1);
     return { id: again.id, fit: 'cover', kind: 'photo' };
   };
+  // 0.69.0: data-i2h-photo で明示された写真（お客様の写真）を使った印（まだ 1 回も使っていなければ「新しい 1 枚」を消費しない）
+  return Object.assign(next, { claim: (id: number) => uses.set(id, (uses.get(id) ?? 0) + 1) });
 }
 
 const setAttr = (attrs: Attr[], name: string, value: string | null) => {
@@ -521,6 +527,8 @@ export interface AfterBuildOptions {
    * 無いときは 0.59.0 と同じ出力。ここでは AFTER_WOW_PACKS を見ない（task.ts だけが決める。lead F2）
    */
   pack?: AfterPackOption;
+  /** 0.69.0: data-i2h-crop・data-i2h-photo の印を使う（task.ts が ownDesign = image2html のときだけ true。他の出口では印を消すだけ） */
+  allowI2h?: boolean;
   /**
    * 方式B（brief.angles がある案）。pack と一緒には使わない（飾り・マスコットを置かない）。
    * 全面の背景の枠には JPEG の写真だけ（無ければ枠を消して地の色）／data-slot="art|flag|map" の枠に写真を入れない／
@@ -729,6 +737,40 @@ export async function buildAfterHtml(
         styleAttr.value = style;
       }
       if (name === 'img') {
+        // 0.69.0 image2html: ① サーバーが埋めた AI の写真（印 data-i2h-crop ＋ 有効な data:image）は src をそのまま残す（枠にしない・alt も残す）。印だけ・無効な src は印を消して枠へ
+        const cropAttr = opts.allowI2h ? attrs.find((a) => a.name === PRESENT_I2H_ATTRS.crop) : undefined;
+        const srcA = attrs.find((a) => a.name === 'src');
+        attrs = dropAttr(attrs, PRESENT_I2H_ATTRS.crop);
+        if (cropAttr && srcA && isPresentAfterDataUrl(srcA.value)) {
+          setAttr(attrs, PRESENT_I2H_ATTRS.crop, '1');
+          slots.crop = (slots.crop ?? 0) + 1;
+          return rebuildTag(name, attrs, selfClose);
+        }
+        // ② HTML を書く AI の data-i2h-photo="slot"（お客様の写真）は、その slot の画像（ID 9000+slot）の枠にする。目録に無い slot は普通の枠（次の写真）へ
+        const phA = opts.allowI2h ? attrs.find((a) => a.name === PRESENT_I2H_ATTRS.photo) : undefined;
+        attrs = dropAttr(attrs, PRESENT_I2H_ATTRS.photo);
+        // 0.70.0: "s12" = 今のサイトの画像（Before の ID 12。お客様の写真の ID 9000+ とは重ならない）。対象は同じ run の目録にある使える Before の画像（id < 100）。添付した分に限る確認はここではしない（モデルが他の ID を書いても、同じ run の画像なので害はない）
+        const siteM = phA ? /^s([0-9]{1,2})$/.exec(phA.value ?? '') : null;
+        const own = phA && /^[0-9]$/.test(phA.value ?? '')
+          ? images.find((i) => i.id === presentPhotoId(Number(phA.value)) && usable.has(i.id))
+          : siteM ? images.find((i) => i.id === Number(siteM[1]) && !isPresentPhotoImageId(i.id) && usable.has(i.id)) : undefined;
+        if (own) {
+          attrs = dropAttr(attrs, 'src');
+          attrs.push({ name: 'src', value: PRESENT_AFTER_PLACEHOLDER_SRC });
+          setAttr(attrs, 'alt', '');
+          setAttr(attrs, PRESENT_AFTER_ATTRS.pimg, String(own.id));
+          nextPhoto.claim(own.id);
+          const st = attrs.find((a) => a.name === 'style');
+          const fit = own.role === 'logo' ? 'contain' : 'cover';
+          if (own.role === 'logo') setAttr(attrs, 'style', `${st?.value ? `${st.value};` : ''}object-fit:contain`);
+          else setAttr(attrs, 'style', `${st?.value ? `${st.value};` : ''}object-fit:${fit}`);
+          if (own.role === 'logo') {
+            slots.logo++;
+            // header の中のロゴを AI が明示したら、header のロゴの枠は済み（2 枚目のロゴを足さない・後ろの header の img をロゴ扱いしない）
+            if (inHeader(offset)) logoDone = true;
+          } else slots.photo++;
+          return rebuildTag(name, attrs, selfClose);
+        }
         const alt = attrs.find((a) => a.name === 'alt')?.value ?? attrs.find((a) => a.name === 'data-alt')?.value ?? '';
         const here = inHeader(offset);
         const logoAlt = LOGO_RE.test(alt);
@@ -864,7 +906,9 @@ export async function buildAfterHtml(
     const motion = pack
       ? [afterPackCss(afterPackKeyOf(pack), config)]
       : opts.motion && opts.motion !== 'none' ? [AFTER_MOTION_CSS[opts.motion]] : [];
-    const css = [AFTER_BASE_CSS, ...motion, afterCss(raced), ...styles.map((s) => afterCss(s)), ...(openingCss ? [openingCss] : [])].join('\n');
+    // 0.69.0: image2html（allowI2h）は AI の動きの CSS を使うので、動きを減らす設定の人には止める（最後に置く）
+    const reduced = opts.allowI2h ? ['@media (prefers-reduced-motion: reduce){*,*::before,*::after{animation:none!important;transition:none!important}}'] : [];
+    const css = [AFTER_BASE_CSS, ...motion, afterCss(raced), ...styles.map((s) => afterCss(s)), ...(openingCss ? [openingCss] : []), ...reduced].join('\n');
 
     // 5. CSP meta を head の最初の子に、その直後に <style>
     h = injectCspMeta(h, PRESENT_AFTER_CSP);

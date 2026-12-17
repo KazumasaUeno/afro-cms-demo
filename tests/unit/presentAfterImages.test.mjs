@@ -236,8 +236,8 @@ test('AC4 画面: afterHtml が無い案・古い run（beforeImages なし）�
 
 test('0.59.0 shownAfterView: 組み立てられて 1 枚以上入れたときだけ HTML（0 枚・null はスクリーンショット）', () => {
   assert.equal(shownAfterView(null), null);
-  assert.equal(shownAfterView({ html: '<p>a</p>', swapped: 0, slots: 2 }), null);
-  const v = { html: '<p>a</p>', swapped: 1, slots: 2 };
+  assert.equal(shownAfterView({ html: '<p>a</p>', swapped: 0, slots: 2, crops: 0 }), null);
+  const v = { html: '<p>a</p>', swapped: 1, slots: 2, crops: 0 };
   assert.equal(shownAfterView(v), v);
 });
 
@@ -319,4 +319,25 @@ test('afterDownloadName: ホスト-案N(-スマホ).html（www を外す・フ�
   assert.equal(afterDownloadName('aigran-recruit.net', 2, true), 'aigran-recruit.net-案3-スマホ.html');
   assert.equal(afterDownloadName('a/b\\c:d', 1, false), 'abcd-案2.html');
   assert.equal(afterDownloadName(null, 0, false), 'proposal-案1.html');
+});
+
+test('0.69.0 image2html: AI の写真（img[data-i2h-crop]＋検査に通る data:image）だけのページは Before・お客様の写真が無くても出す（アニメーションを残す）', () => {
+  const body = `<style>@keyframes up{from{opacity:0}to{opacity:1}}</style><img data-i2h-crop="1" src="${WEBP}"><img data-i2h-crop="1" src="${PNG('K')}">`;
+  const v = afterSrcDoc(AFTER(body), null, null, null);
+  assert.ok(v);
+  assert.equal(v.crops, 2);
+  assert.equal(v.swapped, 0);
+  assert.ok(v.html.includes('@keyframes up'));
+  assert.equal(shownAfterView(v), v);
+  assert.equal(hasAfterParts(AFTER(body), null, null, null), true);
+});
+
+test('0.69.0 image2html: 偽の印（src が data:image でない・先頭のバイトが違う）・印なしは数えない。stitch/gemini（印なし）は今までどおり null / 非表示', () => {
+  assert.equal(afterSrcDoc(AFTER('<img data-i2h-crop="1" src="https://example.com/a.png">'), null, null, null), null);
+  assert.equal(afterSrcDoc(AFTER(`<img data-i2h-crop="1" src="data:image/png;base64,${'A'.repeat(40)}">`), null, null, null), null);
+  assert.equal(afterSrcDoc(AFTER(`<img src="${WEBP}">`), null, null, null), null);
+  assert.equal(hasAfterParts(AFTER('<p>x</p>'), null, null, null), false);
+  const v = afterSrcDoc(AFTER(`<img data-pimg="3" src="data:,">`), BEFORE, IMAGES, null);
+  assert.equal(v.crops, 0);
+  assert.equal(shownAfterView(v), null);
 });

@@ -10,6 +10,7 @@
 import {
   PRESENT_AFTER_ATTRS,
   PRESENT_AFTER_LIMITS,
+  PRESENT_I2H_ATTRS,
   isPresentAfterDataUrl,
   isPresentBeforeImages,
   isPresentPhotoImageId,
@@ -180,6 +181,18 @@ export interface AfterView {
   swapped: number;
   /** 画像の枠（data-pimg / data-pbg）の数 */
   slots: number;
+  /** 0.69.0 image2html: サーバーが埋めた AI の写真（img[data-i2h-crop] ＋ 検査に通る data:image）の数。swapped には含めない */
+  crops: number;
+}
+
+/** 0.69.0: 埋め込み済みの AI の写真（data-i2h-crop ＋ 先頭のバイトが宣言どおりの data:image）の数。コメント・style/script の中は scanTags が飛ばす */
+export function countEmbeddedCrops(afterHtml: string): number {
+  if (!afterHtml.includes(PRESENT_I2H_ATTRS.crop)) return 0;
+  let n = 0;
+  for (const t of scanTags(afterHtml)) {
+    if (t.name === 'img' && attrOf(t, PRESENT_I2H_ATTRS.crop) && sniffDataUrl(attrOf(t, 'src')?.value ?? '')) n++;
+  }
+  return n;
 }
 
 /** サーバーが背景の画像の位置に置く印（functions/src/present/afterHtml.ts の PBG_TOKEN。グラデーション等の他の層はそのまま） */
@@ -267,7 +280,8 @@ export function afterSrcDoc(afterHtml: unknown, beforeHtml: unknown, beforeImage
   // 0.66.0: Before（HTML と目録）が無い（新設）・壊れていても、お客様の写真が 1 枚でもあれば組み立てる
   const before = typeof beforeHtml === 'string' && beforeHtml.length > 0 && isPresentBeforeImages(beforeImages);
   const own = photoImageTable(photos);
-  if (!before && own.size === 0) return null;
+  const crops = countEmbeddedCrops(afterHtml);
+  if (!before && own.size === 0 && crops === 0) return null;
   const table = before ? beforeImageTable(beforeHtml, presentUsableImageIds(beforeImages)) : new Map<number, string>();
   for (const [id, src] of own) table.set(id, src);
   const uses = new Map<number, number>();
@@ -310,7 +324,7 @@ export function afterSrcDoc(afterHtml: unknown, beforeHtml: unknown, beforeImage
       else edits.push({ start: t.insertAt, end: t.insertAt, text: ` ${pbgStyleAttr(undefined, '', src)}` });
     }
   }
-  if (slots === 0) return { html: afterHtml, swapped: 0, slots: 0 };
+  if (slots === 0) return { html: afterHtml, swapped: 0, slots: 0, crops };
   edits.sort((a, b) => a.start - b.start || a.end - b.end);
   let html = '';
   let at = 0;
@@ -320,14 +334,14 @@ export function afterSrcDoc(afterHtml: unknown, beforeHtml: unknown, beforeImage
   }
   html += afterHtml.slice(at);
   if (html.length > PRESENT_AFTER_LIMITS.srcdocBytes) return null;
-  return { html, swapped, slots };
+  return { html, swapped, slots, crops };
 }
 
 /**
  * 差し替えの材料がそろっていそうか（全画面の前後・ボタンの可否に使う軽い判定。組み立ては表示する案だけ）
  */
 export function hasAfterParts(afterHtml: unknown, beforeHtml: unknown, beforeImages: unknown, photos?: AfterPhotos | null): boolean {
-  return typeof afterHtml === 'string' && afterHtml.length > 0 && (hasBeforeParts(beforeHtml, beforeImages) || (photos?.srcs.size ?? 0) > 0);
+  return typeof afterHtml === 'string' && afterHtml.length > 0 && (hasBeforeParts(beforeHtml, beforeImages) || (photos?.srcs.size ?? 0) > 0 || afterHtml.includes(PRESENT_I2H_ATTRS.crop));
 }
 
 /**
@@ -335,7 +349,8 @@ export function hasAfterParts(afterHtml: unknown, beforeHtml: unknown, beforeIma
  * 1 枚も入らない（swapped=0）案は灰色の枠だらけになるので出さず、Stitch のスクリーンショットにする
  */
 export function shownAfterView(view: AfterView | null): AfterView | null {
-  return view && view.swapped > 0 ? view : null;
+  // 0.69.0: image2html の AI の写真（埋め込み済み）だけのページも出す（スクリーンショットに戻すと CSS のアニメーションが失われる）
+  return view && (view.swapped > 0 || view.crops > 0) ? view : null;
 }
 
 /**

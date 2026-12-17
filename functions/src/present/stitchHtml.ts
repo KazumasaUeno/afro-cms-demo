@@ -8,7 +8,7 @@
  * - [OPEN live run L-5] Stitch が inline の `tailwind.config` script を出す場合、ここでは消える（計画どおり）。色の再現が崩れるなら lead-architect へ
  */
 import { decodeEntities } from '../ai/site/extract';
-import { PRESENT_SIZE_LIMITS, PRESENT_TEXT_LIMITS } from '../ai/shared/presentContract';
+import { PRESENT_I2H_ATTRS, PRESENT_SIZE_LIMITS, PRESENT_TEXT_LIMITS } from '../ai/shared/presentContract';
 import { cleanText } from './prompts';
 import { PRESENT_BEFORE_CSP, sanitizeBeforeHtml } from './sanitize';
 
@@ -38,7 +38,11 @@ export function tailwindSrcOf(tag: string, inner: string): string | null {
 const SCRIPT_RE = /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi;
 
 /** Stitch の HTML を安全化して CSP meta を入れる。300 KB を超えたら null（Before と同じく outline カード側で扱う） */
-export function sanitizeStitchHtml(html: string): string | null {
+/**
+ * 0.69.0: サーバーだけが付ける印。どの出口の HTML からも最初に（属性の解析で）消す。
+ * data-i2h-photo は image2html の AI が書く印なので、keepPhotoMark（image2html だけ）のときは残す
+ */
+export function sanitizeStitchHtml(html: string, opts: { keepPhotoMark?: boolean } = {}): string | null {
   if (typeof html !== 'string' || html.length === 0) return null;
   let tailwind: string | null = null;
   // 最初に見つかった正しい Tailwind の script の src だけを覚える（タグそのものは sanitizeBeforeHtml が消す）
@@ -49,7 +53,11 @@ export function sanitizeStitchHtml(html: string): string | null {
       break;
     }
   }
-  const safe = sanitizeBeforeHtml(html, { baseUrl: STITCH_BASE });
+  const dropAttrs = new Set<string>([PRESENT_I2H_ATTRS.crop, ...(opts.keepPhotoMark ? [] : [PRESENT_I2H_ATTRS.photo])]);
+  // 属性の解析で消す（引用符の中の > ・大文字・重複）。解析できない形（<img/data-i2h-crop=…>・引用符の直後の / 区切り）で素通りしても、
+  // 印の名前そのものを無効な名前に置き換えて、印として読まれないようにする（ブラウザの属性名は大小文字を区別しない）
+  const neutral = (s: string) => s.replace(/data-i2h-crop/gi, 'data-i2h-x-crop').replace(opts.keepPhotoMark ? /(?!)/g : /data-i2h-photo/gi, 'data-i2h-x-photo');
+  const safe = neutral(sanitizeBeforeHtml(html, { baseUrl: STITCH_BASE, dropAttrs }));
   const beforeMeta = `<meta http-equiv="Content-Security-Policy" content="${escAttr(PRESENT_BEFORE_CSP)}">`;
   const at = safe.indexOf(beforeMeta);
   if (at < 0) return null; // 想定外の形（安全側: 出さない）

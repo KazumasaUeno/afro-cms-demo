@@ -196,7 +196,7 @@ test('本番の functions/.env.afro-cms-4a6ff は PRESENT_AI_MODE=on（2026-12-0
   // 実際の法務の記録には「AI-SCOPE: present-gemini」がまだ無い（ユーザーの承認後に書く。それまで本番へ gemini は出ない＝意図どおり）ので、記録は一時ファイルで代える
   const dir = mkdtempSync(join(tmpdir(), 'afro-present-legal-'));
   const legalFile = join(dir, 'legal.md');
-  writeFileSync(legalFile, LEGAL_GEM);
+  writeFileSync(legalFile, LEGAL_GEM + 'AI-SCOPE: present-image2html\n'); // 0.69.0〜 本番は provider=image2html（2 行とも要る）
   try { assert.equal(checkPresentGuard('afro-cms-4a6ff', { exec: f.exec, legalFile }), 'on'); } finally { rmSync(dir, { recursive: true, force: true }); }
   assert.deepEqual(f.calls.filter((a) => a[0] === 'secrets').map((a) => a[3]), ['STITCH_API_KEY', 'GEMINI_API_KEY']);
   assert.equal(f.calls.length, 3);
@@ -262,6 +262,28 @@ test('gemini: 法務の記録に行「AI-SCOPE: present-gemini」が無ければ
   });
   withDir({ env, legal: LEGAL_GEM }, (o) => assert.equal(checkPresentGuard(P, { ...o, exec: fakeExec().exec }), 'on'));
   withDir({ env: ON_ENV + 'PRESENT_DESIGN_PROVIDER=stitch\n', legal: LEGAL_OK }, (o) => assert.equal(checkPresentGuard(P, { ...o, exec: fakeExec().exec }), 'on'));
+});
+
+test('image2html: 法務の 2 行（present-gemini と present-image2html）と GEMINI Secret を要求する', () => {
+  const env = ON_ENV + 'PRESENT_DESIGN_PROVIDER=image2html\n';
+  assert.equal(parsePresentProviderStrict('IMAGE2HTML'), 'image2html');
+  const LEGAL_I2H = '# 法務\nAI-SCOPE: requirements, present, present-gemini\nAI-SCOPE: present-image2html\n';
+  withDir({ env, legal: LEGAL_OK }, (o) => assert.throws(() => checkPresentGuard(P, { ...o, exec: fakeExec().exec }), /AI-SCOPE: present-gemini/));
+  withDir({ env, legal: LEGAL_GEM }, (o) => {
+    const f = fakeExec();
+    assert.throws(() => checkPresentGuard(P, { ...o, exec: f.exec }), /AI-SCOPE: present-image2html/);
+    assert.equal(f.calls.length, 0);
+  });
+  withDir({ env, legal: LEGAL_I2H }, (o) => {
+    const f = fakeExec();
+    assert.equal(checkPresentGuard(P, { ...o, exec: f.exec }), 'on');
+    assert.deepEqual(f.calls.filter((a) => a[0] === 'secrets').map((a) => a[3]), ['STITCH_API_KEY', 'GEMINI_API_KEY']);
+  });
+  withDir({ env, legal: LEGAL_I2H, flags: "export function presentWorkerSecretNames(env) { return ['ANTHROPIC_API_KEY', 'STITCH_API_KEY']; }\n" }, (o) => assert.throws(() => checkPresentGuard(P, { ...o, exec: fakeExec().exec }), /GEMINI_API_KEY を結んでいません/));
+  withDir({ env, legal: LEGAL_I2H }, (o) => {
+    const f = fakeExec({ secrets: (a) => ({ status: 0, stdout: a[3] === 'GEMINI_API_KEY' ? '[]' : JSON.stringify([{ state: 'ENABLED' }]) }) });
+    assert.throws(() => checkPresentGuard(P, { ...o, exec: f.exec }), /GEMINI_API_KEY に有効な版がありません/);
+  });
 });
 
 test('期限なし（PRESENT_RUN_TTL_HOURS=none。0.68.0）: mock・on とも通す。on は TTL policy 5 件の確認を残す（既存の run のため）。綴り違いは拒否', () => {

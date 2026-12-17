@@ -331,7 +331,7 @@ function NewSiteSummary({ run, height }: { run: PresentRunView; height?: number 
   );
 }
 
-const VARIANT_MOOD_LABEL = ['明るく軽い', '深く力強い', 'やわらかい'] as const;
+const VARIANT_MOOD_LABEL = ['ミニマル', 'クリエイティブ', 'リッチ'] as const;
 
 /**
  * 1208 U4: d2 の下の「主の色」と「スタイルの補足」（2026-12-08 ユーザー決定）。
@@ -420,8 +420,8 @@ export function HearingStep({ run, beforeHtml, pageUrl, answers, onChange, desig
   );
   return (
     <SlideFrame eyebrow="② ヒアリング" title="10の質問で、要件とデザインの方向を決めます">
-      {/* 0.66.0: lg 以上は 要件｜デザイン｜自由設計 の 3 列。md は 2 列で自由設計は下に全幅。xs は縦積み */}
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr', ...(free ? { lg: '1fr 1fr 1fr' } : {}) }, gap: 2.5 }}>
+      {/* 0.69.1: md 以上は 要件｜デザイン の 2 列・自由設計は下に全幅。xs は縦積み（要件→デザイン→自由設計） */}
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2.5 }}>
         <Surface padding={{ xs: 2, md: 2.5 }} sx={{ gridColumn: { md: '1 / -1' } }}>
           {kind === 'new' ? (
             <>
@@ -448,7 +448,7 @@ export function HearingStep({ run, beforeHtml, pageUrl, answers, onChange, desig
           <Stack spacing={2.5}>{questionsOf('design', kind).map(renderQ)}</Stack>
         </Surface>
         {free && (
-          <Surface padding={{ xs: 2, md: 2.5 }} sx={{ gridColumn: { md: '1 / -1', lg: 'auto' } }}>
+          <Surface padding={{ xs: 2, md: 2.5 }} sx={{ gridColumn: { md: '1 / -1' } }}>
             <Typography variant="overline" sx={{ display: 'block', mb: 1 }}>自由設計</Typography>
             <FreeDesignPanel free={free} disabled={busy} />
           </Surface>

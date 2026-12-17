@@ -15,6 +15,28 @@
 - [ ] **法務の記録に行「AI-SCOPE: present-gemini」が無い**: ユーザーの承認後に docs/legal/AI_REQUIREMENTS_LEGAL_CLEARANCE.md へ書く。それまで provider=gemini のデプロイは関門が止める
 - [ ] Cloud Functions 第 2 世代（Linux）での Chromium の起動・日本語フォント（Noto Sans JP の Google Fonts 読み込み）・コールドスタートの実機確認
 
+## 0.70.0（image2html v0.3 の取り込み）の残り
+
+- [ ] **作り直した写真・切り出し写真の保存先**: 今は HTML（≤300 KB。CSS の余白を引いた約 220 KB）に data URL で埋め込むため、AI の写真が多いと画質の段が下がる（1280px q78 → 360px q40）。presentParts に画像として保存し ID で参照する（afterHtml の印・画面 afterSrcDoc・PDF・スタジオの読み方が変わる。frontend-engineer と一緒に）
+- [ ] **案3（リッチ）の忠実度**: thinkingLevel を medium にして画像との近さが上がるか実データで計測（IMAGE2HTML_THINKING_LEVELS）。時間（1 案 ≤150 秒の目標）も同時に見る
+- [ ] **実費の確認**: 作り直し（gemini-3.1-flash-image）の単価と 2K の出力トークン数（予約は 2,520 トークンで保守的）。台帳は予約額で精算するので実費より多く出る（3 案で最大 約 ¥940）
+- [ ] **今のサイトの画像の権利・利用許諾**（Gemini へ送る・提案に使う）: 法務確認（LEGAL REVIEW REQUIRED）
+- [ ] サイトの画像の取り出しは案ごと（Before HTML を 3 案×最大 16 塊読む）。run 単位で 1 回にまとめる（読み取り回数だけの効果）
+- [ ] サイト文章の操作ラベル除去は固定の語のリスト。取りこぼしは実データで見て足す
+- [ ] 写真のヒアリング文言（freeDesignModel.ts photosHint「デザインAIへ画像を送り…」）は本番の provider=image2html 前提。gemini / stitch へ戻すなら文言も provider に合わせて戻す（画像は送られなくなる）
+- [ ] 実サイト（リッチ案）でのスマホ案（device: mobile）の見え方は未検証
+
+## 0.69.0（image2html）の残り
+
+- [ ] **実費の確認**: 1 案の実費（画像モデル＋HTML 化）を Google Cloud の請求で確認する。プロトタイプの実測は約 ¥35/案だが公式の単価表は資料間で食い違う [UNKNOWN]（cost.ts の最悪値との差）。担当: platform-engineer
+- [ ] **Cloud Functions 第 2 世代（Linux）での描画確認**: CSS アニメーション（animation-timeline: view() 等）を止めて描いたスクリーンショットが崩れないこと・日本語フォント。実機で 1 回通す（backend-engineer / qa-engineer）
+- [ ] **エミュレータ試験**: loadPhotoImages（お客様の写真の読み出し）と、呼び出しごとの予約（reserveUnit 0/1 の settle）を Firestore エミュレータで通す。今は Stub のみ（backend-engineer）
+- [ ] **Gemini 有料枠の保持・学習利用の規約（お客様の写真画像を送る）**: verifiedAt=未確認 [UNKNOWN]。公式の規約を確認して法務の記録 §1.3 に反映する（法務確認・ユーザー）
+- [ ] 画像モデルの出力上限（maxOutputTokens）が画像モデルで使えるか未確認のため付けていない。最悪値は 4,000 トークンで予約（cost.ts）。実測後に見直す（backend-engineer）
+- [ ] お客様の写真の読み出し（loadPhotoImages）は 1 案ごと（PC 3＋スマホ 3 で最大 6 回）。run 単位で 1 回にまとめる（backend-engineer。効果は読み取り回数だけ）
+- [ ] sanitize.ts の TAG_RE は `<img/attr>`・引用符の直後の `/` 区切りを解析しない（素通り。CSP と unsafeAfterHtml で防御）。印だけは名前の置換で止めた。全体の解析の見直しは別単位（security-engineer）
+- [ ] 画面（実ブラウザ）で img[data-i2h-crop] だけのページが iframe 表示になり CSS アニメーションが動くことの確認（frontend-engineer / qa-engineer）
+
 ## 0.66.0 の残り（2026-12-15 コードレビュー Minor）
 
 - task.ts:466-469: brief が both 以外のとき m{i} を消すため、次の both で attempt 0 が再利用される（今は到達しない）。消さずに failed の墓標にする

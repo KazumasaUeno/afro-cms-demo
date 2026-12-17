@@ -134,9 +134,9 @@ test('fix#1 designPreviewOf: 見本はサーバと同じ色・AI が選ぶかも
   // 指定なし・回答の色なし・change → AI が選ぶかもしれない
   const d = designPreviewOf({ primaryColor: null }, { 'd2-color': { choices: ['change'] } }, run);
   assert.equal(d.set.base, '#2A7F62'); assert.ok(d.note.startsWith(DESIGN_PREVIEW_AI_NOTE));
-  // 色が 1 つも無い（keep）→ 雰囲気で分ける／（未回答）→ AI の一言
+  // 色が 1 つも無い（keep）→ 作り（ミニマル等）で分ける／（未回答）→ AI の一言
   assert.equal(designPreviewOf({ primaryColor: null }, { 'd2-color': { choices: ['keep'] } }, {}).set, null);
-  assert.match(designPreviewOf({ primaryColor: null }, { 'd2-color': { choices: ['keep'] } }, {}).note, /雰囲気/);
+  assert.match(designPreviewOf({ primaryColor: null }, { 'd2-color': { choices: ['keep'] } }, {}).note, /ミニマル／クリエイティブ／リッチ/);
   assert.ok(designPreviewOf({ primaryColor: null }, {}, {}).note.startsWith(DESIGN_PREVIEW_AI_NOTE));
   // 新設は「参考サイトの色」
   assert.match(designPreviewOf({ primaryColor: null }, { 'd2-color': { choices: ['keep'] } }, { kind: 'new', siteStyle: SS2 }).note, /参考サイト/);

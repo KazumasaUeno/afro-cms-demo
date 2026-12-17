@@ -196,6 +196,8 @@ export interface SanitizeBeforeOptions {
   imports?: ReadonlyMap<string, string>;
   /** Before（site.ts）: 取り込めなかった stylesheet の link を消し、BEFORE_UNHIDE_CSS を最後に足す。Stitch の HTML では使わない */
   selfContained?: boolean;
+  /** 0.69.0: 消す属性名（小文字）。サーバーだけが付ける印（data-i2h-crop 等）をモデル・外部の HTML から入れさせない */
+  dropAttrs?: ReadonlySet<string>;
 }
 
 /**
@@ -294,7 +296,7 @@ function rewriteTag(close: string, rawName: string, attrStr: string, selfClose: 
   for (const a of attrs) {
     if (seen.has(a.name)) continue;
     seen.add(a.name);
-    if (a.name.startsWith('on') || DROP_ATTRS.has(a.name) || !/^[a-z_:][a-z0-9_:.-]*$/.test(a.name)) continue;
+    if (a.name.startsWith('on') || DROP_ATTRS.has(a.name) || opts.dropAttrs?.has(a.name) || !/^[a-z_:][a-z0-9_:.-]*$/.test(a.name)) continue;
     if (a.value === null) {
       kept.push(a.name);
       continue;
