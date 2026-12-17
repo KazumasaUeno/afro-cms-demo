@@ -256,7 +256,7 @@ const SITE = (id, role = 'photo') => ({ id, role, w: 800, h: 600, mime: 'image/w
 
 test('I2H-2.1.0: 要望が一番上・3 案の役割・1 行の回答（「（明るく）」なし）・配色の目安なし・暗い方向なし', () => {
   const { buildImage2HtmlHtmlPrompt, IMAGE2HTML_VARIANTS, IMAGE2HTML_PROMPT_VERSION } = req(join(libDir, 'present/image2htmlPrompts.js'));
-  assert.equal(IMAGE2HTML_PROMPT_VERSION, 'I2H-2.1.0');
+  assert.equal(IMAGE2HTML_PROMPT_VERSION, 'I2H-2.2.0', '0.71.0: 2 段目に改善ポイントの印の節を足した（下の I2H-2.1.0 のテスト）。2.0.0 の他の文は変えていない');
   assert.deepEqual(IMAGE2HTML_VARIANTS.map((v) => v.name), ['ミニマル案', 'クリエイティブ案', 'リッチ案']);
   for (const index of [0, 1, 2]) {
     const input = { ...INPUT, index, design: { primaryColor: '#4FB3E8', styleNote: null }, outlineText: '焼きたて\n再生\n停止\nミュート\n本日のパン' };
@@ -610,3 +610,57 @@ test('I2H-2.1.0 透明化に失敗したイラストは切り出しのまま（�
   assert.ok(h.logs.some((l) => l.l === 'warn' && l.f?.stepCode === 'regen-0-cutout'), 'cutout の失敗を警告');
 });
 
+// ---- 0.71.0（PLAN_0.71.0_PRESENT_SHOWCASE §1.3・R5・R6・R8）: 改善ポイントの印 data-hs* ----
+test('I2H-2.1.0: 2 段目だけに data-hs の節（番号 1〜4・見出し 20 字・理由 80 字・です/ます・事実を作らない・relative）。1 段目には無い', () => {
+  const { buildImage2HtmlHtmlPrompt } = req(join(libDir, 'present/image2htmlPrompts.js'));
+  for (const index of [0, 1, 2]) {
+    const html = buildImage2HtmlHtmlPrompt({ ...INPUT, index });
+    const img = buildImage2HtmlImagePrompt({ ...INPUT, index });
+    assert.ok(html.includes('## 改善ポイントの印'));
+    for (const k of ['data-hs="1"〜"4"', 'data-hs-title（見出し。20 字以内）', 'data-hs-reason', '120〜160 字・2〜3 文・です/ます調', '無い事実', 'class に relative を足す', 'absolute・fixed・sticky・relative の要素には足さない', '今のサイトから良くした要点']) assert.ok(html.includes(k), k);
+    assert.ok(!img.includes('data-hs') && !img.includes('改善ポイント'), '画像の指示文は変えない');
+    // 節は最後の出力指示の直前（出力の形の指示を最後に保つ）
+    assert.ok(html.indexOf('## 改善ポイントの印') < html.indexOf('説明文やコードフェンスは出さず'));
+  }
+  const fresh = buildImage2HtmlHtmlPrompt({ ...INPUT, newSite: { siteType: 'corporate' } });
+  assert.ok(fresh.includes('このデザインの見どころ') && !fresh.includes('今のサイトから良くした要点'), '新設は「今のサイト」を言わない');
+});
+
+const HS_HTML = '<!DOCTYPE html><html><head></head><body><section class="p-4" data-hs="1" data-hs-title="予約を上に" data-hs-reason="予約ボタンを最初の画面に置き、迷わず進めるようにしました。"><h1>焼きたて</h1></section>'
+  + '<a href="#" class="absolute top-0" data-hs="2" data-hs-title="電話 &amp; 地図" data-hs-reason="創業 120 年の実績を伝えます。"><span>x</span></a><div data-hs-title="先頭" data-hs="3">y</div></body></html>';
+
+test('data-hs* survives sanitizeStitchHtml (sanitize.ts) and buildAfterHtml (afterHtml.ts) for image2html and other providers', async () => {
+  for (const keepPhotoMark of [true, false]) {
+    const safe = sanitizeStitchHtml(HS_HTML, { keepPhotoMark });
+    assert.ok(safe, 'sanitized');
+    for (const a of ['data-hs="1"', 'data-hs-title="予約を上に"', 'data-hs-reason="予約ボタンを最初の画面に置き、迷わず進めるようにしました。"', 'data-hs="2"', 'data-hs-title="電話 &amp; 地図"', 'data-hs="3"']) assert.ok(safe.includes(a), `sanitize keeps ${a}`);
+    assert.ok(/<section class="p-4"/.test(safe) && safe.includes('class="absolute top-0"'));
+    for (const allowI2h of [true, false]) {
+      const r = await buildAfterHtml(safe, null, [], { compileCss: async () => '', allowI2h });
+      assert.equal(r.status, 'ok');
+      for (const a of ['data-hs="1"', 'data-hs-title="予約を上に"', 'data-hs-reason="予約ボタンを最初の画面に置き、迷わず進めるようにしました。"', 'data-hs="2"', 'data-hs-title="電話 &amp; 地図"', 'data-hs="3"']) assert.ok(r.html.includes(a), `afterHtml keeps ${a} (allowI2h=${allowI2h})`);
+    }
+  }
+});
+
+test('R6: image2html visibleText = body text + data-hs-title/reason (decoded); hotspot text kept even when body fills the check limit', async () => {
+  const { image2htmlVisibleText } = req(join(libDir, 'present/image2html.js'));
+  const { PRESENT_TEXT_LIMITS } = req(join(libDir, 'ai/shared/presentContract.js'));
+  const v = image2htmlVisibleText(HS_HTML);
+  assert.ok(v.startsWith('焼きたて'), 'body first');
+  for (const k of ['予約を上に', '予約ボタンを最初の画面に置き、迷わず進めるようにしました。', '電話 & 地図', '創業 120 年の実績を伝えます。', '先頭']) assert.ok(v.includes(k), k);
+  // 印が無ければ従来の visibleTextOf と同じ
+  const plain = '<!DOCTYPE html><html><body><h1>焼きたて</h1><p>本日のパン</p></body></html>';
+  assert.equal(image2htmlVisibleText(plain), req(join(libDir, 'present/stitchHtml.js')).visibleTextOf(plain));
+  // 本文が上限いっぱいでも印の文は落ちない・全体は上限以内
+  const long = HS_HTML.replace('<h1>焼きたて</h1>', `<p>${'あ'.repeat(PRESENT_TEXT_LIMITS.checkVisibleChars + 500)}</p>`);
+  const lv = image2htmlVisibleText(long);
+  assert.ok(lv.length <= PRESENT_TEXT_LIMITS.checkVisibleChars);
+  assert.ok(lv.includes('創業 120 年の実績を伝えます。') && lv.includes('予約を上に'));
+  // 生成の出口（screen.visibleText）でも使われる
+  const h = harness({ htmlBody: () => JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: HS_HTML }] } }], usageMetadata: { promptTokenCount: 6000, candidatesTokenCount: 9000 } }) });
+  const out = await h.gen.generate(INPUT, { reserveUnit: h.reserveUnit });
+  assert.equal(out.ok, true);
+  assert.ok(out.screen.visibleText.includes('創業 120 年の実績を伝えます。') && out.screen.visibleText.includes('予約を上に'));
+  assert.ok(out.screen.html.includes('data-hs="1"'), 'stored html keeps the marks');
+});

@@ -218,7 +218,9 @@ test('AC1 画面: After 欄は今のサイトの画像を入れた iframe（sand
   assert.doesNotMatch(after, /\ssrc="/);
   assert.match(after, new RegExp(AFTER_TEXT.site));
   assert.doesNotMatch(html, /元のデザイン|value="site"|value="original"/, '切り替えはない');
-  assert.doesNotMatch(html, /<img[^>]*src="blob:http:\/\/localhost\/s0"/, 'スクリーンショットを出さない');
+  // 0.71.0: 案のカード（role=group「比べる案」）のサムネイルは screenshot を使う。After の枠にスクリーンショットを出さない、は枠の側で確かめる（カードを除く）
+  const withoutCards = html.replace(/<div[^>]*aria-label="比べる案"[\s\S]*?<\/div>/, '');
+  assert.doesNotMatch(withoutCards, /<img[^>]*src="blob:http:\/\/localhost\/s0"/, 'スクリーンショットを出さない');
 });
 
 test('AC4 画面: afterHtml が無い案・古い run（beforeImages なし）・Before HTML なしは、今のスクリーンショット表示（切り替えも出さない）', async () => {

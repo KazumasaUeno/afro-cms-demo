@@ -41,17 +41,16 @@ test('④ 左の枠（新設）: コメントだけ。タブ・全画面・参�
   assert.doesNotMatch(h, /参考サイトを全画面で見る/);
 });
 
-test('④ 左の枠（リニューアル）: コメント／ビフォーのタブ。既定はビフォー（コメントは隠れる）。コメントの無い run はタブ無し', async () => {
+test('④ コメント（リニューアル）: 0.71.0 タブをやめ、コメントは枠の外で常時見える。左の枠は Before だけ。コメントの無い run は出さない', async () => {
   const run = runOf({ directions: DIRS, rationales: WHYS });
   const h = await renderBA(run, 0);
-  assert.match(h, /role="tablist"/);
-  assert.match(h, /コメント/);
-  assert.match(h, /ビフォー/);
-  assert.match(h, /aria-selected="true"[^>]*id="ba-tab-before"|id="ba-tab-before"[^>]*aria-selected="true"/);
-  assert.doesNotMatch(h, /data-testid="ba-why"/, '既定のビフォーではコメントを出さない');
-  assert.match(h, /今のページを全画面で見る/);
+  assert.doesNotMatch(h, /role="tablist"|ba-left-tabs/, 'タブは廃止');
+  assert.match(h, /data-testid="ba-why"/, 'コメントは常時');
+  assert.ok(h.includes(WHYS[0]));
+  assert.match(h, /今のページを全画面で見る/, '左の枠は Before（全画面ボタンも残る）');
+  assert.ok(h.indexOf('data-testid="ba-why"') < h.indexOf('今のページを全画面で見る'), 'コメントは左の枠より上（枠の外）');
   const old = await renderBA(runOf({ directions: DIRS }), 0);
-  assert.doesNotMatch(old, /ba-left-tabs/);
+  assert.doesNotMatch(old, /ba-left-tabs|data-testid="ba-why"/);
 });
 
 test('④ 左の枠: 「AI デザイナー」の吹き出しに選んでいる案の理由（案で切り替わる）。改善ポイントは残る', async () => {
@@ -60,7 +59,8 @@ test('④ 左の枠: 「AI デザイナー」の吹き出しに選んでいる�
   const b0 = whyBlock(h0);
   assert.ok(b0, '吹き出しがある');
   assert.match(b0, /AI デザイナー/);
-  assert.match(b0, /<svg[^>]*aria-hidden/, 'インライン SVG の顔（外部画像なし）');
+  // user 12-17: mock layout — 顔の絵（SVG）と吹き出しは廃止。外部画像なしは同じ
+  assert.doesNotMatch(b0, /<svg/);
   assert.doesNotMatch(b0, /<img/);
   assert.match(b0, new RegExp(`案1：${RATIONALE_TITLE}`));
   assert.ok(b0.includes(WHYS[0]));

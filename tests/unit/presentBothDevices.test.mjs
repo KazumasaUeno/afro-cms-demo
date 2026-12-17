@@ -121,7 +121,8 @@ test('見本の通信口: both はスマホ案も作る（run の ready は待�
   port.watchVariants(a.runId, (v, m) => { vars = v; mobs = m; });
   while (q.length) step();
   let all = {};
-  for (const qq of PRESENT_QUESTIONS) if (qq.required) all = setChoices(all, qq, [qq.options[0].label]);
+  // 12-17: 見本の brief も重視する画面の回答どおり（以前は both 固定）→ このテストは「両方」を選ぶ
+  for (const qq of PRESENT_QUESTIONS) if (qq.required) all = setChoices(all, qq, [qq.id === 'd5-device' ? '両方' : qq.options[0].label]);
   await port.submitHearing({ runId: a.runId, answers: hearingReady(all) });
   while (q.length && run.state !== 'ready') step();
   assert.equal(run.state, 'ready');

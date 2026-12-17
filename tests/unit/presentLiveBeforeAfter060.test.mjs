@@ -26,7 +26,8 @@ async function renderBA(props) {
 const variantButtons = (html) => {
   const g = /<div[^>]*role="group"[^>]*aria-label="比べる案"[^>]*>([\s\S]*?)<\/div>/.exec(html);
   assert.ok(g, '案ボタンの group');
-  return [...g[1].matchAll(/<button([^>]*)>([\s\S]*?)<\/button>/g)].map((m) => ({ attrs: m[1], text: m[2].replace(/<style[^>]*>[\s\S]*?<\/style>/g, '').replace(/<[^>]+>/g, '') }));
+  // 0.71.0: カードは PLAN 番号・役割名・サムネイルも持つので、案のラベル（「案2 作成中」など）は data-label から読む。カードの順・状態・aria-pressed を確かめる意図は同じ
+  return [...g[1].matchAll(/<button([^>]*)>([\s\S]*?)<\/button>/g)].map((m) => ({ attrs: m[1], text: /data-label="([^"]*)"/.exec(m[1])?.[1] ?? '' }));
 };
 
 test('T-C-1: LIVE_STEPS に designs が無い・ready は beforeAfter・run の前進も beforeAfter', () => {
@@ -82,7 +83,8 @@ test('T-C-2（2026-12-08 改2）: directions は見出しのすぐ下に大き�
   const h2 = html.indexOf('今のページと、新しいデザインを並べて</h2>');
   const desc = html.indexOf('data-testid="ba-direction"');
   const pill = html.indexOf('After：案2');
-  assert.ok(h2 > 0 && desc > h2 && desc < html.indexOf('比べる案'), '説明は見出しの下・案ボタンより上');
+  // user 12-17: mock layout — direction はコメント枠の見出し（案ボタンの下）へ移した。見出し(h2)より下・After の枠より上は同じ
+  assert.ok(h2 > 0 && desc > h2 && desc > html.indexOf('比べる案'), '説明は見出しの下・案ボタンの下のコメント枠');
   assert.ok(desc < pill, 'After の枠より上');
   assert.equal(html.split('色を残して構成を変える').length - 1, 1, '説明は 1 回だけ（After の枠に重複しない）');
   assert.match(html, /data-testid="ba-direction"[^>]*>色を残して構成を変える</);
@@ -95,7 +97,7 @@ test('T-C-2（2026-12-08 改2）: directions は見出しのすぐ下に大き�
   assert.doesNotMatch(await renderBA({ variants: [V(0)], chosen: 0, ready: [0], run: { ...run, brief: { directions: ['', '', ''] } } }), /ba-direction/);
   const steps = read('src/features/present/live/LiveSteps.tsx');
   assert.match(steps, /const h = \{ xs: 360, md: 520 \};/);
-  assert.match(steps, /overflowWrap: 'anywhere' \}\}>\{direction\}<\/Box>/, '長い説明は折り返す');
+  assert.match(steps, /overflowWrap: 'anywhere' \}\}>\{direction\}<\/Typography>/, '長い説明は折り返す（user 12-17: コメント枠の h2）');
   assert.doesNotMatch(steps, /title=\{direction\}|\{direction\}[^\n]*noWrap|noWrap[^\n]*\{direction\}/, '省略表示に戻さない');
   // 全画面の見出しも省略しない
   assert.doesNotMatch(read('src/features/present/live/FullView.tsx'), /noWrap/);
@@ -118,7 +120,8 @@ test('2026-12-08: PDF の段は無い。④ に「PDFをダウンロード」（
   const P = (o = {}) => ({ busy: false, done: false, error: false, errorMessage: 'PDF失敗の文言', canCall: true, onPdf: () => { pdfCalls++; }, onDelete: noop, ...o });
   const html = await renderBA({ variants: [V(0), V(1)], chosen: 0, ready: [0, 1], pdf: P(), onSlides: noop });
   assert.match(html, />PDFをダウンロード<\/button>/);
-  assert.ok(html.indexOf('PDFをダウンロード') < html.indexOf('Before：現在のページ'), 'PDF は案ボタンの段（Before/After の枠より上）');
+  // user 12-17: mock layout — PDF ボタンはフッター（Before/After の枠より下・「スライドに戻る」より左）
+  assert.ok(html.indexOf('PDFをダウンロード') > html.indexOf('Before：現在のページ') && html.indexOf('PDFをダウンロード') < html.lastIndexOf('スライドに戻る'), 'PDF はフッター');
   assert.doesNotMatch(html, />次へ/);
   assert.match(html, /MuiButton-contained[^>]*>(?:(?!<\/button>)[\s\S])*スライドに戻る<\/button>/, '主ボタン（contained）');
   assert.equal((html.match(/スライドに戻る/g) ?? []).length, 1, '重複なし');
