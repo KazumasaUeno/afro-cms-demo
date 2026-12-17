@@ -814,7 +814,8 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
   const step = typeof full === 'number' && viewable.length > 1 ? (dir: 1 | -1) => setFull((cur) => (typeof cur === 'number' ? cycleIndex(viewable, cur, dir) : cur)) : null;
   const directions = cleanDirections(run.brief?.directions);
   const direction = chosen === null ? '' : directions[chosen] ?? '';
-  // 0.63.0 新設: Before の枠は参考サイトの一覧（After は Before の画像が無いのでスクリーンショット表示＝afterSrcDoc が null）
+  // 0.63.0 新設: Before の枠は参考サイトの一覧（After は Before の画像が無いのでスクリーンショット表示＝afterSrcDoc が null）。
+  // 0.73.1: 新設は新デザインだけ（effMode='after'）なので、下の isNew 向けの Before 枠・全画面の参考サイトは今は出ない（戻すときのために残す）
   const isNew = presentRunKind(run) === 'new';
   // 2026-12-10: 選んでいる案の「改善ポイント」（AI を呼ばない。run の保存済みの値だけで組む）。0.71.0: afterHtml に data-hs があればそれを番号つきで（無ければこれを番号つきで）
   const points = useMemo(() => (chosen === null ? [] : improvementPoints(run, chosen)), [run, chosen]);
@@ -904,8 +905,8 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
               : <DesignerNote key={chosen} index={chosen} text={why.text} />)}
           </DesignerSpeaker>
         )}
-        <Stack direction="row" alignItems="center" justifyContent="space-between" data-testid="ba-toolbar" sx={{ my: 1.5, flexWrap: 'wrap', gap: 1 }}>
-          {isNew ? <Box /> : <ToggleButtonGroup
+        <Stack direction="row" alignItems="center" justifyContent={isNew ? 'flex-end' : 'space-between'} data-testid="ba-toolbar" sx={{ my: 1.5, flexWrap: 'wrap', gap: 1 }}>
+          {!isNew && <ToggleButtonGroup
             size="small" exclusive value={effMode} aria-label="比較の表示"
             onChange={(_, next: CompareMode | null) => { if (next) setMode(next); }}
             sx={segSx}
