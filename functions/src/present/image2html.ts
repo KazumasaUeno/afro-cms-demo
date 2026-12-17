@@ -81,10 +81,10 @@ const area = (x: { box: { width: number; height: number } }) => x.box.width * x.
  * - 2K（hi）は選んだ中で面積がいちばん大きい 1 つだけ。返す順は illust → photo → pattern、同じ種類は大きい順
  */
 export function pickRegenTargets<T extends { kind: Image2HtmlCropKind; box: { width: number; height: number }; bg?: boolean }>(xs: readonly T[], max: number, minSide = IMAGE2HTML_REGEN_MIN_SIDE_PX): (T & { hi: boolean })[] {
-  // I2H-2.3.0: 背景（bg）の切り出しは文字が焼き込まれたまま使うと HTML の文字と二重になるので、大きさに関わらず最優先で作り直す（上限の中で大きい順）
-  const bgs = xs.filter((x) => x.bg === true).sort((a, b) => area(b) - area(a)).slice(0, Math.max(0, max));
+  // I2H-2.3.0: 背景（bg）の切り出しは文字が焼き込まれたまま使うと HTML の文字と二重になるので、最優先で作り直す（最小サイズの制限は他と同じ）（上限の中で大きい順）
+  const bgs = xs.filter((x) => x.bg === true && (x.box.width >= minSide || x.box.height >= minSide)).sort((a, b) => area(b) - area(a)).slice(0, Math.max(0, max));
   if (bgs.length) {
-    const others = pickRegenTargets(xs.filter((x) => x.bg !== true), max - bgs.length, minSide).map(({ hi: _hi, ...x }) => x as unknown as T);
+    const others = pickRegenTargets(xs.filter((x) => !bgs.includes(x)), max - bgs.length, minSide).map(({ hi: _hi, ...x }) => x as unknown as T);
     const all = [...bgs, ...others];
     const top = [...all].sort((a, b) => area(b) - area(a))[0];
     return all.sort((a, b) => KIND_PRIORITY[a.kind] - KIND_PRIORITY[b.kind] || area(b) - area(a)).map((x) => ({ ...x, hi: x === top }));
@@ -103,14 +103,21 @@ export function pickRegenTargets<T extends { kind: Image2HtmlCropKind; box: { wi
     .map((x) => ({ ...x, hi: x === top }));
 }
 
+/** 背景とみなす切り出しの最小の幅（カンプの幅に対する割合）。カードの中の画像（relative aspect-* > img.absolute.inset-0）を背景と誤認しない */
+export const IMAGE2HTML_BG_MIN_WIDTH_RATIO = 0.6;
 /**
- * 背景として敷く切り出しか（I2H-2.3.0）: class に inset-0 / -z-（後ろへ敷く）を持つ、または data-crop-kind="pattern"。
- * 背景はカンプ上で文字が重なっているので、作り直し（文字消し）に失敗した・対象から漏れたときに切り出しのまま使うと、
- * 画像の中の文字と HTML の文字が二重になる → 切り出しのままは使わず枠にする
+ * 背景として敷く切り出しか（I2H-2.3.0）: 切り出しの幅がカンプの幅の 60% 以上 かつ class が「後ろ・全面に敷く」形
+ * （-z-N / z-[-N]、または absolute と inset-0 / inset-[0] / top-0 left-0 w-full h-full）。
+ * 背景はカンプ上で文字が重なっているので、作り直し（文字消し）に失敗・対象外のとき切り出しのまま使うと
+ * 画像の中の文字と HTML の文字が二重になる → 切り出しのままは使わない。背景と判定しないものは従来どおり切り出しのまま
  */
-export function isBackgroundImg(tag: string): boolean {
-  const cls = ' ' + (attrOf(tag, 'class') ?? '').toLowerCase().replace(/\s+/g, ' ') + ' ';
-  return /\s(?:[\w:-]+:)?(?:inset-0|-z-\d+|-z-\[-?\d+\])\s/.test(cls) || parseCropKind(attrOf(tag, 'data-crop-kind')) === 'pattern';
+export function isBackgroundImg(tag: string, box: { width: number } | null, compWidth: number): boolean {
+  if (!box || !(compWidth > 0) || box.width < compWidth * IMAGE2HTML_BG_MIN_WIDTH_RATIO) return false;
+  const toks = (attrOf(tag, 'class') ?? '').toLowerCase().split(/\s+/).filter(Boolean).map((t) => t.replace(/^(?:[\w-]+:)+/, ''));
+  const has = (x: string) => toks.includes(x);
+  if (toks.some((t) => /^-z-\d+$/.test(t) || /^z-\[-\d+\]$/.test(t))) return true;
+  const fill = has('inset-0') || has('inset-[0]') || has('inset-[0px]') || (has('top-0') && has('left-0') && has('w-full') && has('h-full'));
+  return has('absolute') && fill;
 }
 
 export type ChromaKeyFn = (bytes: Uint8Array) => Promise<Uint8Array>;
@@ -408,7 +415,7 @@ export function createImage2HtmlGenerator(deps: Image2HtmlDeps): StitchGenerator
       const boxOf = (t: string) => cropBox(attrOf(t, 'data-crop') ?? '', size.w, size.h);
       // I2H-2.1.0: data-crop-kind（illust / pattern。無い・知らない値は photo）で順と指示文を変える
       const regenTargets = pickRegenTargets([...new Set(tags)]
-        .map((t) => ({ t, box: boxOf(t), kind: parseCropKind(attrOf(t, 'data-crop-kind')), bg: isBackgroundImg(t) }))
+        .map((t) => ({ t, box: boxOf(t), kind: parseCropKind(attrOf(t, 'data-crop-kind')), bg: isBackgroundImg(t, boxOf(t), size.w) }))
         .filter((x): x is { t: string; box: NonNullable<ReturnType<typeof boxOf>>; kind: Image2HtmlCropKind; bg: boolean } => x.box !== null), IMAGE2HTML_REGEN_MAX, deps.regenMinSidePx);
       if (regenTargets.length && remaining() > IMAGE2HTML_REGEN_RESERVE_MS + 5_000) {
         regenTried = regenTargets.length;
@@ -474,7 +481,7 @@ export function createImage2HtmlGenerator(deps: Image2HtmlDeps): StitchGenerator
             }
           }
           // 背景の切り出しは作り直し（文字消し）に成功したものだけ使う。失敗・対象外は枠へ（文字の二重を避ける。I2H-2.3.0）
-          if (!bytes && !isBackgroundImg(t)) {
+          if (!bytes && !isBackgroundImg(t, box, size.w)) {
             try {
               bytes = box ? await crop(design, box, IMAGE2HTML_CROP_LEVELS[lv]) : null;
             } catch {
@@ -492,7 +499,8 @@ export function createImage2HtmlGenerator(deps: Image2HtmlDeps): StitchGenerator
       ];
       const apply = (m: Map<string, Uint8Array | null>, allowed: number): string => {
         let used = 0;
-        let bgUsed = 0;
+        let bgReuse = 0;
+        const taken = new Set<string>([...safe.matchAll(IMG_TAG_RE)].map((m) => attrOf(m[0], PRESENT_I2H_ATTRS.photo)).filter((v): v is string => v !== null));
         return safe.replace(IMG_TAG_RE, (t) => {
           if (attrOf(t, 'data-crop') === null) return t;
           const bytes = cropSet.has(t) ? (m.get(t) ?? null) : null;
@@ -503,7 +511,12 @@ export function createImage2HtmlGenerator(deps: Image2HtmlDeps): StitchGenerator
           }
           cropFailed++;
           // 背景は文字入りの切り出しを使わず、元の画像（印 data-i2h-photo。お客様の写真・今のサイトの画像と同じ経路で afterHtml が検査する）を敷く。重なる背景は順に別の画像
-          if (isBackgroundImg(t) && bgFallbackMarks.length) return base.replace(/^<img\b/i, `<img ${PRESENT_I2H_ATTRS.photo}="${bgFallbackMarks[bgUsed++ % bgFallbackMarks.length]}"`);
+          if (bgFallbackMarks.length && isBackgroundImg(t, boxOf(t), size.w)) {
+            // 使われていない画像を先に（モデルが書いた印・先の背景で使った画像は後回し）。全部使われていれば使い回す
+            const mark = bgFallbackMarks.find((k) => !taken.has(k)) ?? bgFallbackMarks[bgReuse++ % bgFallbackMarks.length];
+            taken.add(mark);
+            return base.replace(/^<img\b/i, `<img ${PRESENT_I2H_ATTRS.photo}="${mark}"`);
+          }
           const w = attrOf(t, 'width');
           const h = attrOf(t, 'height');
           return base.replace(/^<img\b/i, `<img src="https://placehold.co/${/^\d{1,4}$/.test(w ?? '') ? w : 1200}x${/^\d{1,4}$/.test(h ?? '') ? h : 800}"`);
