@@ -255,12 +255,18 @@ test('annotateBeforeImages: 認証マーク・バナー（alt・URL）は skip�
   const png = 'data:image/png;base64,' + Buffer.from(pngHeader(600, 600)).toString('base64');
   const jpg = 'data:image/jpeg;base64,' + Buffer.from(jpegHeader(900, 600)).toString('base64');
   const html = `<html><body><img src="${png}" alt="SECURITY ACTION 自己宣言"><img src="${jpg}" alt="社員"></body></html>`;
-  const r = annotateBeforeImages(html);
+  const r = annotateBeforeImages(html, new Set(), new Set(), new Set(), true);
   assert.equal(r.images[0].role, 'skip');
   assert.equal(r.images[1].jpeg, true);
   assert.equal(r.images[0].jpeg, undefined);
-  const viaUrl = annotateBeforeImages(`<html><body><img src="${png}" alt=""></body></html>`, new Set(), new Set([png]));
+  const viaUrl = annotateBeforeImages(`<html><body><img src="${png}" alt=""></body></html>`, new Set(), new Set([png]), new Set(), true);
   assert.equal(viaUrl.images[0].role, 'skip');
+});
+
+test('annotateBeforeImages: strict でなければバッジらしい alt・URL でも写真のまま（main と同じ）', () => {
+  const png = 'data:image/png;base64,' + Buffer.from(pngHeader(600, 600)).toString('base64');
+  const r = annotateBeforeImages(`<html><body><img src="${png}" alt="認定こども園"></body></html>`, new Set(), new Set([png]));
+  assert.equal(r.images[0].role, 'photo');
 });
 
 function pngHeader(w, h) {
