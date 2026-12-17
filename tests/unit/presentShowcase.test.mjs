@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  hotspotsOf, hotspotStyle, injectHotspotStyle, showPointsOf, clampSplit, splitFromPointer, autoSeconds, buildScenes, cutText,
+  hotspotsOf, hotspotStyle, injectHotspotStyle, showPointsOf, clampSplit, splitFromPointer, cutText,
 } from '../../src/features/present/live/showcase/showcaseModel.ts';
 import { presentPdfSources, presentPdfHotspotText } from '../../src/features/present/live/pdf/presentPdfDoc.ts';
 import { importTsxSource } from './tsxBundle.mjs';
@@ -24,12 +24,12 @@ test('hotspotsOf: 数字以外・0・5 以上・2 桁・重複・見出し空は
   assert.deepEqual(hotspotsOf(html), [{ n: 1, title: 'first', reason: '' }, { n: 4, title: 'four', reason: '' }]);
 });
 
-test('hotspotsOf: 長すぎる見出し(20)・理由(80)は切る。改行・タブは空白 1 つ。実体参照は戻す（表示は React のテキスト）', () => {
+test('hotspotsOf: 長すぎる見出し(20)・理由(180。12-17 I2H-2.2.0)は切る。改行・タブは空白 1 つ。実体参照は戻す（表示は React のテキスト）', () => {
   const t = 'あ'.repeat(30);
-  const r = 'い'.repeat(120);
+  const r = 'い'.repeat(250);
   const [h] = hotspotsOf(doc(`<p data-hs="1" data-hs-title="${t}" data-hs-reason="${r}"></p>`));
   assert.equal(Array.from(h.title).length, 20);
-  assert.equal(Array.from(h.reason).length, 80);
+  assert.equal(Array.from(h.reason).length, 180);
   const [e] = hotspotsOf(doc('<p data-hs="2" data-hs-title="a&amp;b &lt;i&gt;\n\tx" data-hs-reason="&#12354;&#x3044;"></p>'));
   assert.equal(e.title, 'a&b <i> x');
   assert.equal(e.reason, 'あい');
@@ -98,28 +98,6 @@ test('clampSplit / splitFromPointer: 0〜100 の整数（NaN は 50）', () => {
   assert.equal(splitFromPointer(150, 100, 0), 50);
 });
 
-test('autoSeconds: 最短 6 秒・字数に応じて伸びる・最長 40 秒', () => {
-  assert.equal(autoSeconds(''), 6);
-  assert.equal(autoSeconds('短い'), 6);
-  assert.ok(autoSeconds('あ'.repeat(60)) > 6);
-  assert.ok(autoSeconds('あ'.repeat(120)) > autoSeconds('あ'.repeat(60)));
-  assert.equal(autoSeconds('あ'.repeat(10000)), 40);
-});
-
-test('buildScenes: 現状 → コンセプト → 新デザイン → 比較 → 改善点 → まとめ。データが無いシーンは飛ばす', () => {
-  const pts = [{ n: 1, title: 'a', reason: 'ra', marked: true }, { n: 3, title: 'c', reason: '', marked: true }];
-  const all = buildScenes({ hasBefore: true, hasAfter: true, concept: '理由の文', points: pts });
-  assert.deepEqual(all.map((s) => s.id), ['before', 'concept', 'after', 'compare', 'point-1', 'point-3', 'summary']);
-  assert.equal(all[1].caption, '理由の文');
-  assert.equal(all[4].caption, 'a：ra');
-  assert.equal(all[5].caption, 'c', '理由が無ければ見出しだけ');
-  assert.ok(all.every((s) => s.caption.length > 0), '字幕は常にある');
-  assert.deepEqual(buildScenes({ hasBefore: false, hasAfter: true, concept: null, points: [] }).map((s) => s.id), ['after']);
-  assert.deepEqual(buildScenes({ hasBefore: true, hasAfter: false, concept: ' ', points: [] }).map((s) => s.id), ['before']);
-  assert.deepEqual(buildScenes({ hasBefore: true, hasAfter: true, concept: null, points: [] }).map((s) => s.id), ['before', 'after', 'compare']);
-  assert.deepEqual(buildScenes({ hasBefore: false, hasAfter: false, concept: null, points: [] }), []);
-});
-
 test('PDF: 各案の説明の下に改善ポイント（番号・見出し・理由）を文字で足す。無い案は説明のまま・HTML には入れない', () => {
   const html = doc('<p data-hs="1" data-hs-title="見出し&lt;b&gt;" data-hs-reason="理由"></p><img data-pimg="0" src="data:,">');
   assert.equal(presentPdfHotspotText(html), '改善ポイント\n1. 見出し<b>：理由');
@@ -163,17 +141,12 @@ test('画面: 比較ツールバー・カード・コメント常時・改善ポ
   assert.match(html, /disabled=""[^>]*value="slider"|value="slider"[^>]*disabled=""/, 'Before の HTML が無いのでスライダーは押せない');
 });
 
-test('配線（ソース）: スライダー・シアターは showcase/ にあり、AfterDesign は LiveSteps の 3 か所のまま・sandbox は変えない', () => {
+test('配線（ソース）: スライダーは showcase/ にあり（プレゼンモードは 12-17 廃止）、AfterDesign は LiveSteps の 3 か所のまま・sandbox は変えない', () => {
   const steps = read('src/features/present/live/LiveSteps.tsx');
   assert.equal((steps.match(/<AfterDesign\b/g) ?? []).length, 3);
-  assert.match(steps, /<PresentTheater/);
+  assert.doesNotMatch(steps, /PresentTheater|プレゼンモードで見る/, '12-17 ユーザー判断でプレゼンモードは出さない');
   assert.match(steps, /<CompareSlider/);
-  assert.match(steps, /theater \? <Box sx=\{\{ height: h \}\} \/>/, 'プレゼンを開いている間は通常画面の枠を出さない（P-8）');
   assert.match(steps, /const canSlider = !isNew && !isMobile && !!beforeHtml && !!view;/, 'R7');
-  const th = read('src/features/present/live/showcase/PresentTheater.tsx');
-  assert.match(th, /requestFullscreen/);
-  assert.match(th, /prefers-reduced-motion/);
-  assert.doesNotMatch(th, /<audio|<video|speechSynthesis/, 'D2: 音声・動画なし');
-  for (const f of ['CompareSlider.tsx', 'PresentTheater.tsx', 'showcaseModel.ts']) assert.doesNotMatch(read(`src/features/present/live/showcase/${f}`), /dangerouslySetInnerHTML|\.innerHTML|allow-scripts/);
+  for (const f of ['CompareSlider.tsx', 'showcaseModel.ts']) assert.doesNotMatch(read(`src/features/present/live/showcase/${f}`), /dangerouslySetInnerHTML|\.innerHTML|allow-scripts/);
   assert.match(read('src/features/present/live/showcase/CompareSlider.tsx'), /clipPath: `inset\(0 \$\{100 - split\}% 0 0\)`/);
 });

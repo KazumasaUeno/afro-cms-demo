@@ -256,7 +256,7 @@ const SITE = (id, role = 'photo') => ({ id, role, w: 800, h: 600, mime: 'image/w
 
 test('I2H-2.0.0: 要望が一番上・3 案の役割・1 行の回答（「（明るく）」なし）・配色の目安なし・暗い方向なし', () => {
   const { buildImage2HtmlHtmlPrompt, IMAGE2HTML_VARIANTS, IMAGE2HTML_PROMPT_VERSION } = req(join(libDir, 'present/image2htmlPrompts.js'));
-  assert.equal(IMAGE2HTML_PROMPT_VERSION, 'I2H-2.1.0', '0.71.0: 2 段目に改善ポイントの印の節を足した（下の I2H-2.1.0 のテスト）。2.0.0 の他の文は変えていない');
+  assert.equal(IMAGE2HTML_PROMPT_VERSION, 'I2H-2.2.0', '0.71.0: 2 段目に改善ポイントの印の節を足した（下の I2H-2.1.0 のテスト）。2.0.0 の他の文は変えていない');
   assert.deepEqual(IMAGE2HTML_VARIANTS.map((v) => v.name), ['ミニマル案', 'クリエイティブ案', 'リッチ案']);
   for (const index of [0, 1, 2]) {
     const input = { ...INPUT, index, design: { primaryColor: '#4FB3E8', styleNote: null }, outlineText: '焼きたて\n再生\n停止\nミュート\n本日のパン' };
@@ -466,7 +466,7 @@ test('I2H-2.1.0: 2 段目だけに data-hs の節（番号 1〜4・見出し 20 
     const html = buildImage2HtmlHtmlPrompt({ ...INPUT, index });
     const img = buildImage2HtmlImagePrompt({ ...INPUT, index });
     assert.ok(html.includes('## 改善ポイントの印'));
-    for (const k of ['data-hs="1"〜"4"', 'data-hs-title（見出し。20 字以内）', 'data-hs-reason', '80 字以内・です/ます調', '無い事実', 'class に relative を足す', 'absolute・fixed・sticky・relative の要素には足さない', '今のサイトから良くした要点']) assert.ok(html.includes(k), k);
+    for (const k of ['data-hs="1"〜"4"', 'data-hs-title（見出し。20 字以内）', 'data-hs-reason', '120〜160 字・2〜3 文・です/ます調', '無い事実', 'class に relative を足す', 'absolute・fixed・sticky・relative の要素には足さない', '今のサイトから良くした要点']) assert.ok(html.includes(k), k);
     assert.ok(!img.includes('data-hs') && !img.includes('改善ポイント'), '画像の指示文は変えない');
     // 節は最後の出力指示の直前（出力の形の指示を最後に保つ）
     assert.ok(html.indexOf('## 改善ポイントの印') < html.indexOf('説明文やコードフェンスは出さず'));

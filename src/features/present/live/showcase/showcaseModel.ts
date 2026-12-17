@@ -10,7 +10,8 @@ import { attrOf, scanTags } from '../afterImages';
 /** ホットスポットの番号（1〜4 だけ有効） */
 export const HOTSPOT_MAX = 4;
 export const HOTSPOT_TITLE_MAX = 20;
-export const HOTSPOT_REASON_MAX = 80;
+/** 12-17: 80 → 180（I2H-2.2.0 の指示は 120〜160 字。少し超えても文の途中で切らない余裕） */
+export const HOTSPOT_REASON_MAX = 180;
 
 export interface Hotspot {
   /** 1〜4 */
@@ -93,7 +94,7 @@ export function hotspotStyle(selected: number | null): string {
     ? `[data-hs="${selected}"]{outline:4px solid ${HS_COLOR}!important;outline-offset:-4px}`
     : '';
   return `<style>[data-hs]{outline:2px dashed ${HS_COLOR}!important;outline-offset:-2px}${sel}`
-    + `[data-hs].relative::after{content:attr(data-hs);position:absolute;top:8px;left:8px;width:32px;height:32px;box-sizing:border-box;border:2px solid #fff;border-radius:50%;background:${HS_COLOR};color:#fff;font:700 14px/28px sans-serif;text-align:center;box-shadow:0 2px 8px #0006;z-index:9}</style>`;
+    + `[data-hs].relative::after{content:attr(data-hs);position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:32px;height:32px;box-sizing:border-box;border:2px solid #fff;border-radius:50%;background:${HS_COLOR};color:#fff;font:700 14px/28px sans-serif;text-align:center;box-shadow:0 2px 8px #0006;z-index:9}</style>`;
 }
 
 /** After の HTML（afterSrcDoc の結果）へ style を足す（</body> の前。無ければ末尾）。ホットスポットが無い・足すと上限を超えるなら元のまま */
@@ -116,42 +117,4 @@ export function clampSplit(v: unknown): number {
 export function splitFromPointer(clientX: number, left: number, width: number): number {
   if (!(width > 0)) return 50;
   return clampSplit(((clientX - left) / width) * 100);
-}
-
-/** 自動送りの秒数: 字幕の字数に応じて（最短 6 秒・最長 40 秒） */
-export function autoSeconds(caption: string): number {
-  const len = Array.from(caption ?? '').length;
-  return Math.min(40, Math.max(6, Math.ceil(len / 6) + 2));
-}
-
-export type SceneKind = 'before' | 'concept' | 'after' | 'compare' | 'point' | 'summary';
-export interface Scene {
-  id: string;
-  kind: SceneKind;
-  /** 場面の見出し */
-  title: string;
-  /** 字幕（常時表示） */
-  caption: string;
-  /** kind === 'point' のときの改善ポイントの番号 */
-  n?: number;
-  /** point の番号が After の中に出ているか */
-  marked?: boolean;
-}
-
-/**
- * プレゼンのシーン: 現状 → コンセプト → 新デザイン → 比較 → 改善点 1..N → まとめ。データが無いシーンは飛ばす。
- * compare は Before と After の両方があるとき（スライダーを出せるかは画面側が決め、出せなければ左右）
- */
-export function buildScenes(input: { hasBefore: boolean; hasAfter: boolean; concept: string | null; points: readonly ShowPoint[] }): Scene[] {
-  const out: Scene[] = [];
-  if (input.hasBefore) out.push({ id: 'before', kind: 'before', title: '現状', caption: '今のページです。ここから見直していきます。' });
-  const concept = (input.concept ?? '').trim();
-  if (concept) out.push({ id: 'concept', kind: 'concept', title: 'コンセプト', caption: concept });
-  if (input.hasAfter) out.push({ id: 'after', kind: 'after', title: '新デザイン', caption: 'こちらが新しいデザインのご提案です。' });
-  if (input.hasBefore && input.hasAfter) out.push({ id: 'compare', kind: 'compare', title: '比較', caption: '今のページと新しいデザインを見比べます。' });
-  for (const p of input.points) {
-    out.push({ id: `point-${p.n}`, kind: 'point', title: `改善点 ${p.n}：${p.title}`, caption: p.reason ? `${p.title}：${p.reason}` : p.title, n: p.n, marked: p.marked });
-  }
-  if (input.points.length > 0) out.push({ id: 'summary', kind: 'summary', title: 'まとめ', caption: `改善点は ${input.points.length} つです。` });
-  return out;
 }

@@ -11,6 +11,7 @@
  * 評価結果: プロトタイプ n=1（実サイト Aigran）のみ。本番の実データでは未評価 [n=0]。戻し方: PRESENT_DESIGN_PROVIDER=gemini（または stitch）
  * - I2H-2.1.0（0.71.0 PLAN §1.3・R5）: 2 段目（HTML 化）だけに「改善ポイントの印」を 1 節足す。要点 3〜4 か所の箱に data-hs="1"〜"4"・data-hs-title（20 字以内）・
  *   data-hs-reason（80 字以内・です/ます・入力に無い事実を書かない）を付け、position 未指定の箱には class に relative を足させる（画面の番号の丸は [data-hs].relative だけ）。
+ * - I2H-2.2.0（2026-12-17 ユーザー指示「改善ポイントの文章を長く」）: data-hs-reason を 80 字以内 → 120〜160 字・2〜3 文（何を変えたか＋誰にどう効くか）。画面・PDF の切り詰めは 80 → 180 字。戻し方: この行の前の文に戻し版を 2.1.0 へ
  *   1 段目（画像）は変えない。見出し・理由の文は image2html.ts が visibleText に足して事実チェックへ通す（R6）。スタジオ AI はこの指示文を使わない（R8: studioAi/index.ts は出口 stitch 固定）。
  *   評価: 本物の AI では未評価 [n=0]（印が付く率・位置の妥当さは未計測）。戻し方: hotspotLines の節を外し、版を I2H-2.0.0 に戻す（印が無い After は画面が improvementPoints の一覧に落ちる）
  */
@@ -18,7 +19,7 @@ import { PRESENT_FREE_DESIGN_LIMITS, isPresentSiteType, type PresentSiteType } f
 import type { PresentPhotoImage, PresentSiteImage, StitchInput } from './ports';
 import { SITE_TYPE_EN, cleanText } from './prompts';
 
-export const IMAGE2HTML_PROMPT_VERSION = 'I2H-2.1.0';
+export const IMAGE2HTML_PROMPT_VERSION = 'I2H-2.2.0';
 
 /** 案ごとの役割（プロトタイプ I2H-0.3.0 と同じ文） */
 export const IMAGE2HTML_VARIANTS = [
@@ -165,7 +166,7 @@ function hotspotLines(input: StitchInput): string[] {
   const what = input.newSite ? 'このデザインの見どころ' : '今のサイトから良くした要点';
   return [
     '## 改善ポイントの印',
-    `- ${what}を 3〜4 か所選び、その場所を囲む箱の要素（section・div・a・button など。img・span には付けない）に data-hs="1"〜"4"（番号は重複させない）・data-hs-title（見出し。20 字以内）・data-hs-reason（何をなぜ良くしたか。80 字以内・です/ます調）を付ける。見出しと理由には、上のお客様の要望・サイトの文章に無い事実（数字・実績・料金・受賞・連絡先など）を書かない。`,
+    `- ${what}を 3〜4 か所選び、その場所を囲む箱の要素（section・div・a・button など。img・span には付けない）に data-hs="1"〜"4"（番号は重複させない）・data-hs-title（見出し。20 字以内）・data-hs-reason（何を変えたかと、それが見る人の誰にどう効くか。120〜160 字・2〜3 文・です/ます調）を付ける。見出しと理由には、上のお客様の要望・サイトの文章に無い事実（数字・実績・料金・受賞・連絡先など）を書かない。`,
     '- data-hs を付けた要素の class に relative を足す（すでに absolute・fixed・sticky・relative の要素には足さない）。この印のために見た目・配置・文言は変えない。',
   ];
 }

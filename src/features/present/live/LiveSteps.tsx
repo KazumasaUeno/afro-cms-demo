@@ -19,9 +19,9 @@ import { afterPhotosOf } from './freeDesignModel';
 import { FullView } from './FullView';
 import { LiveFrame } from './LiveFrame';
 import { CompareSlider } from './showcase/CompareSlider';
-import { PresentTheater } from './showcase/PresentTheater';
+import { DesignerSpeaker } from './showcase/DesignerSpeaker';
 import { M, focusSx, segSx } from './showcase/mockTheme';
-import { buildScenes, hotspotsOf, injectHotspotStyle, showPointsOf, type ShowPoint } from './showcase/showcaseModel';
+import { hotspotsOf, injectHotspotStyle, showPointsOf, type ShowPoint } from './showcase/showcaseModel';
 import { useShotAvatarHtml } from './shotAvatarDoc';
 import type { PresentRunView } from './presentPort';
 import {
@@ -773,10 +773,9 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
   const v = variants.find((x) => x.index === chosen);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [avatarOpen, setAvatarOpen] = useState(false);
-  // 0.71.0: 比較の表示・選んでいる改善ポイントの番号・プレゼンモード
+  // 0.71.0: 比較の表示・選んでいる改善ポイントの番号（12-17 プレゼンモードはユーザー判断で廃止）
   const [mode, setMode] = useState<CompareMode | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
-  const [theater, setTheater] = useState(false);
   // 描画時に再検査した紐づけ（V-04）。見えている 1 枠にだけ渡す（P-8: 全画面・プレゼンを開いている間はそちら、閉じていればインライン）
   const avatarId = avatarIdOf(run);
   // PDF ができたら削除の確認を開く（AC7。0.68.0: 既定は「残しておく」。削除は押したときだけ）
@@ -842,13 +841,6 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
   const canSlider = !isNew && !isMobile && !!beforeHtml && !!view;
   const effMode: CompareMode = mode === 'slider' && !canSlider ? 'side' : mode ?? (canSlider ? 'slider' : 'side');
   const afterTitle = chosen === null ? 'After' : `案${chosen + 1}`;
-  // プレゼンのシーン（データが無いシーンは飛ばす）
-  const afterHtmlPlain = (isMobile ? mViewPlain : viewPlain)?.html ?? null;
-  const afterShotNow = isMobile ? mShot : shot;
-  const scenes = useMemo(
-    () => buildScenes({ hasBefore: !!beforeHtml || !!run.outline || isNew, hasAfter: !!afterHtmlPlain || !!afterShotNow, concept: why?.text ?? null, points: showPoints }),
-    [beforeHtml, run.outline, isNew, afterHtmlPlain, afterShotNow, why?.text, showPoints],
-  );
   const fullBtn = (label: string, onClick: () => void, disabled = false) => (
     <Button size="small" variant="outlined" onClick={onClick} disabled={disabled} sx={{ color: M.ink, borderColor: M.btnBorder, px: 1.75, py: 1, minHeight: 36 }} aria-label={label}>全画面</Button>
   );
@@ -892,10 +884,6 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
             <Typography component="strong" sx={{ fontSize: 23, fontWeight: 700 }}>Afro <Box component="em" sx={{ color: M.accent, fontStyle: 'normal' }}>Ai</Box>-CMS</Typography>
             <Typography component="small" sx={label12}>DESIGN STUDIO</Typography>
           </Box>
-          <Button
-            variant="contained" onClick={() => setTheater(true)} disabled={chosen === null || scenes.length === 0} aria-label="プレゼンモードで見る"
-            sx={{ bgcolor: M.accent, color: '#fff', px: 1.75, py: 1, '&:hover': { bgcolor: M.accent, filter: 'brightness(0.95)' } }}
-          >▶ プレゼンモード</Button>
         </Stack>
         <Box sx={{ mt: 2 }}>
           <Typography component="small" sx={label12}>04 / DESIGN PROPOSAL</Typography>
@@ -908,13 +896,13 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
         <Typography variant="caption" sx={{ display: 'block', mt: 1, color: c.muted }}>{LIVE_TEXT.remakeNote}</Typography>
         {/* AI デザイナーのコメント（2026-12-17 モック: direction が見出し・rationale が本文。direction は全 run で出す＝12-08 の「説明は 1 回だけ」は見出しの位置が変わっただけ） */}
         {chosen !== null && (direction || why) && (
-          <Box sx={{ bgcolor: M.soft, border: `1px solid ${M.softBorder}`, borderRadius: '12px', p: '18px', my: 2 }}>
+          <DesignerSpeaker testId="ba-comment">
             <Typography component="small" sx={label12}>✦ AI DESIGNER'S COMMENT</Typography>
             {direction && <Typography component="h2" data-testid="ba-direction" sx={{ fontSize: 20, fontWeight: 700, m: 0, mt: 0.75, lineHeight: 1.5, overflowWrap: 'anywhere' }}>{direction}</Typography>}
             {why && (pending
               ? <Typography role="status" data-testid="ba-why-pending" variant="body2" sx={{ mt: 1, color: M.muted }}>案{chosen + 1}のコメントは作成中です</Typography>
               : <DesignerNote key={chosen} index={chosen} text={why.text} />)}
-          </Box>
+          </DesignerSpeaker>
         )}
         <Stack direction="row" alignItems="center" justifyContent="space-between" data-testid="ba-toolbar" sx={{ my: 1.5, flexWrap: 'wrap', gap: 1 }}>
           <ToggleButtonGroup
@@ -931,9 +919,9 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
             {fullBtn('新しいデザインを全画面で見る', () => setFull(chosen), chosen === null || (isMobile ? !mobileShowable : !showable(chosen)))}
           </Stack>
         </Stack>
-        {/* 比較ステージ（プレゼンを開いている間は空にして、見えている枠を 1 つにする＝P-8） */}
+        {/* 比較ステージ */}
         <Box sx={{ bgcolor: M.stage, borderRadius: '12px', p: '12px' }}>
-          {theater ? <Box sx={{ height: h }} /> : effMode === 'slider' && canSlider && beforeHtml && view ? (
+          {effMode === 'slider' && canSlider && beforeHtml && view ? (
             <CompareSlider beforeHtml={beforeHtml} afterHtml={view.html} agentId={avatarId} height={h} afterTitle={afterTitle} />
           ) : effMode === 'after' ? afterPanel : (
             <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '2fr 3fr' }, gap: 2 }}>
@@ -972,13 +960,6 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
           ? <MobileAfter key={`m${full}`} m={fullM} shot={fullMShot} title={`案${full + 1}`} view={fullMView} agentId={avatarId} canRetry={canRetry} onRetry={retryMobile} />
           : <AfterDesign key={full} v={fullV} shot={fullShot} title={`案${full + 1}`} view={fullView} device={after.device} agentId={avatarId} />)}
       </FullView>
-      {/* プレゼンモード（0.71.0）。開いている間、通常画面の枠は空（アバターは見えている 1 枠だけ＝P-8） */}
-      <PresentTheater
-        open={theater} onClose={() => setTheater(false)} scenes={scenes} points={showPoints}
-        beforeHtml={beforeHtml && !isNew ? beforeHtml : null}
-        beforeNode={isNew ? <NewSiteSummary run={run} height="100%" /> : <BeforeView run={run} beforeHtml={beforeHtml} height="100%" />}
-        afterHtml={afterHtmlPlain} afterShot={afterShotNow} canSlider={canSlider} device={device} agentId={avatarId} title={afterTitle}
-      />
     </Box>
   );
 }
@@ -1003,7 +984,8 @@ function DesignerNote({ index, text }: { index: PresentVariantIndex; text: strin
 function ImprovementList({ kind, points, selected, onSelect }: { kind: 'renewal' | 'new'; points: ShowPoint[]; selected?: number | null; onSelect?: (n: number) => void }) {
   const cur = points.find((p) => p.n === selected) ?? points[0];
   return (
-    <Box data-testid="ba-points" sx={{ mt: 2, p: '18px', borderRadius: '12px', bgcolor: M.soft, border: `1px solid ${M.softBorder}` }}>
+    <DesignerSpeaker>
+    <Box data-testid="ba-points">
       <Typography component="h3" sx={{ fontSize: 12, fontWeight: 700, color: M.accent, letterSpacing: '0.08em' }}>AI DESIGNER / {improvementTitle(kind)}</Typography>
       <Box component="ol" sx={{ m: 0, mt: 1, p: 0, listStyle: 'none', display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
         {points.map((p) => {
@@ -1025,6 +1007,7 @@ function ImprovementList({ kind, points, selected, onSelect }: { kind: 'renewal'
         </Box>
       )}
     </Box>
+    </DesignerSpeaker>
   );
 }
 

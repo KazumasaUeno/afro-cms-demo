@@ -14,11 +14,6 @@ export const M = {
   btnBorder: '#D9DCE3',
   muted: '#64748B',
   focus: '#B49BEA',
-  theater: '#10141E',
-  theaterPanel: '#202735',
-  theaterStage: '#252C39',
-  theaterBorder: '#454058',
-  theaterLabel: '#C5B5EB',
 } as const;
 
 /** ボタン・入力の共通（フォントは継承・角丸 8・focus-visible は 3px の輪郭） */

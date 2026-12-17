@@ -52,8 +52,9 @@ export function CompareSlider({ beforeHtml, afterHtml, agentId, height, afterTit
         </Box>
       </Box>
       <Box aria-hidden sx={{ display: 'flex', justifyContent: 'space-between', mt: 1, fontSize: 12, color: M.muted }}><span>BEFORE</span><span>AFTER</span></Box>
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, mt: 1 }}>
-        <Box component="label" htmlFor={rangeId} sx={{ fontSize: 14, whiteSpace: 'nowrap' }}>比較位置</Box>
+      {/* 12-17 ユーザー指示「比較位置は非表示」: 見た目からは消し、キーボード・読み上げ用に残す（境目はドラッグで動かす） */}
+      <Box sx={{ position: 'absolute', width: '1px', height: '1px', p: 0, m: '-1px', overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', border: 0 }}>
+        <Box component="label" htmlFor={rangeId}>比較位置</Box>
         <Box
           component="input" id={rangeId} type="range" min={0} max={100} step={1} value={split}
           aria-label="Before と After の境目（0〜100）" aria-valuetext={`Before ${split}%`}
