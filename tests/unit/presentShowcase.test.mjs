@@ -160,3 +160,17 @@ test('2026-12-17 ユーザー: 吹き出しの女性は提供画像（背景透�
   const size = statSync(new URL('../../public/media/designer-presenter.webp', import.meta.url)).size;
   assert.ok(size > 1000 && size < 100 * 1024, String(size));
 });
+
+test('2026-12-17 ユーザー: 番号を押すと案の画面もその箇所へ（CSS の scroll-snap を 1 秒だけ。選択なしは何も足さない）', async () => {
+  const m = await import('../../src/features/present/live/showcase/showcaseModel.ts');
+  assert.equal(m.hotspotScrollStyle(null), '');
+  assert.equal(m.hotspotScrollStyle(9), '');
+  const s = m.hotspotScrollStyle(2);
+  assert.match(s, /scroll-snap-type:y mandatory;animation:hs-go 1s forwards/);
+  assert.match(s, /@keyframes hs-go\{to\{scroll-snap-type:none\}\}/);
+  assert.match(s, /\[data-hs="2"\]\{scroll-snap-align:start/);
+  assert.doesNotMatch(s, /<script/);
+  const html = '<html><body><div data-hs="2" class="relative">x</div></body></html>';
+  assert.ok(m.injectHotspotStyle(html, 2, true).includes(s));
+  assert.ok(!m.injectHotspotStyle(html, null, true).includes('scroll-snap'));
+});

@@ -97,10 +97,21 @@ export function hotspotStyle(selected: number | null): string {
     + `[data-hs].relative::after{content:attr(data-hs);position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:32px;height:32px;box-sizing:border-box;border:2px solid #fff;border-radius:50%;background:${HS_COLOR};color:#fff;font:700 14px/28px sans-serif;text-align:center;box-shadow:0 2px 8px #0006;z-index:2147483647;pointer-events:none}</style>`;
 }
 
+/**
+ * 2026-12-17 ユーザー: 改善ポイントの番号を押したら、案の画面もその箇所までスクロールする。
+ * After の枠は sandbox=""（スクリプトなし・別オリジン扱い）で外から scrollTo できないので、CSS だけで行う:
+ * 読み込み直後は scroll-snap（mandatory）で選んだ箱に合わせ、1 秒のアニメーションで snap を外す（その後は自由にスクロールできる）。
+ * 選択で srcdoc が変わり枠が読み直されるので、押すたびに効く。選択なしは空
+ */
+export function hotspotScrollStyle(selected: number | null): string {
+  if (selected === null || !Number.isInteger(selected) || selected < 1 || selected > HOTSPOT_MAX) return '';
+  return `<style>html{scroll-snap-type:y mandatory;animation:hs-go 1s forwards}@keyframes hs-go{to{scroll-snap-type:none}}[data-hs="${selected}"]{scroll-snap-align:start;scroll-margin-top:24px}</style>`;
+}
+
 /** After の HTML（afterSrcDoc の結果）へ style を足す（</body> の前。無ければ末尾）。ホットスポットが無い・足すと上限を超えるなら元のまま */
 export function injectHotspotStyle(html: string, selected: number | null, hasHotspots: boolean, limit = Infinity): string {
   if (!hasHotspots) return html;
-  const style = hotspotStyle(selected);
+  const style = hotspotStyle(selected) + hotspotScrollStyle(selected);
   if (html.length + style.length > limit) return html;
   const at = html.toLowerCase().lastIndexOf('</body>');
   return at < 0 ? html + style : html.slice(0, at) + style + html.slice(at);
