@@ -828,10 +828,9 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
   const inlineSel = avatarId ? null : selected;
   const view = useMemo(() => styled(viewPlain, inlineSel), [viewPlain, inlineSel, hasMarks]); // eslint-disable-line react-hooks/exhaustive-deps
   const mView = useMemo(() => styled(mViewPlain, inlineSel), [mViewPlain, inlineSel, hasMarks]); // eslint-disable-line react-hooks/exhaustive-deps
-  const viewFixed = useMemo(() => styled(viewPlain, null), [viewPlain, hasMarks]); // eslint-disable-line react-hooks/exhaustive-deps
-  const mViewFixed = useMemo(() => styled(mViewPlain, null), [mViewPlain, hasMarks]); // eslint-disable-line react-hooks/exhaustive-deps
-  const fullView = full === chosen ? viewFixed : fullOwn;
-  const fullMView = full === chosen ? mViewFixed : fullMOwn;
+  // 2026-12-17 ユーザー: 全画面では ①〜④ の番号を出さない（番号の style を足していない素の HTML）
+  const fullView = full === chosen ? viewPlain : fullOwn;
+  const fullMView = full === chosen ? mViewPlain : fullMOwn;
   // 2026-12-15: 選んでいる案の「なぜこのデザインにしたか」（brief.rationales）。rationales の無い前の run は directions の文になるが、
   // それは見出しの下（lead）に既に出ているのでコメント欄は出さない（12-08 決定「説明は 1 回だけ」）。0.71.0: コメント欄は枠の外で常時表示
   const whyOf = rationaleOf(run.brief, chosen);
@@ -839,7 +838,8 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
   const beforeTitle = isNew ? `参考サイト（${runLabel(run)}）` : `Before：現在のページ${run.targetHost ? `（${run.targetHost}）` : ''}`;
   // スライダー（R7）: PC・リニューアル・Before が LiveFrame の HTML・After が view.html のときだけ
   const canSlider = !isNew && !isMobile && !!beforeHtml && !!view;
-  const effMode: CompareMode = mode === 'slider' && !canSlider ? 'side' : mode ?? (canSlider ? 'slider' : 'side');
+  // 2026-12-17 ユーザー: 新設は比べる元（今のページ）が無いので、切り替え（左右比較／スライダー／新デザイン）を出さず新デザインだけ
+  const effMode: CompareMode = isNew ? 'after' : mode === 'slider' && !canSlider ? 'side' : mode ?? (canSlider ? 'slider' : 'side');
   const afterTitle = chosen === null ? 'After' : `案${chosen + 1}`;
   const fullBtn = (label: string, onClick: () => void, disabled = false) => (
     <Button size="small" variant="outlined" onClick={onClick} disabled={disabled} sx={{ color: M.ink, borderColor: M.btnBorder, px: 1.75, py: 1, minHeight: 36 }} aria-label={label}>全画面</Button>
@@ -887,7 +887,7 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
         </Stack>
         <Box sx={{ mt: 2 }}>
           <Typography component="small" sx={label12}>04 / DESIGN PROPOSAL</Typography>
-          <Typography component="h2" sx={{ fontSize: 'clamp(22px, 3vw, 36px)', lineHeight: 1.35, fontWeight: 700, my: 1 }}>{isNew ? '参考サイトと、新しいデザインを並べて' : '今のページと、新しいデザインを並べて'}</Typography>
+          <Typography component="h2" sx={{ fontSize: 'clamp(22px, 3vw, 36px)', lineHeight: 1.35, fontWeight: 700, my: 1 }}>{isNew ? '新しいデザインのご提案' : '今のページと、新しいデザインを並べて'}</Typography>
           <Typography sx={{ m: 0, color: M.ink }}>{isNew ? '新設のご提案' : `${run.targetHost ?? 'ご提案サイト'} — リニューアルのご提案`}</Typography>
         </Box>
         <VariantButtons summary={{ ready, failed: summary.failed }} chosen={chosen} onChoose={onChoose} />
@@ -905,7 +905,7 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
           </DesignerSpeaker>
         )}
         <Stack direction="row" alignItems="center" justifyContent="space-between" data-testid="ba-toolbar" sx={{ my: 1.5, flexWrap: 'wrap', gap: 1 }}>
-          <ToggleButtonGroup
+          {isNew ? <Box /> : <ToggleButtonGroup
             size="small" exclusive value={effMode} aria-label="比較の表示"
             onChange={(_, next: CompareMode | null) => { if (next) setMode(next); }}
             sx={segSx}
@@ -913,7 +913,7 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
             <ToggleButton value="side" aria-label="左右に並べる">左右比較</ToggleButton>
             <ToggleButton value="slider" disabled={!canSlider} aria-label={canSlider ? 'スライダーで比べる' : 'スライダー（PC のリニューアルだけ）'}>スライダー</ToggleButton>
             <ToggleButton value="after" aria-label="新デザインだけ見る">新デザイン</ToggleButton>
-          </ToggleButtonGroup>
+          </ToggleButtonGroup>}
           <Stack direction="row" alignItems="center" sx={{ gap: 1, flexWrap: 'wrap' }}>
             {deviceToggle}
             {fullBtn('新しいデザインを全画面で見る', () => setFull(chosen), chosen === null || (isMobile ? !mobileShowable : !showable(chosen)))}

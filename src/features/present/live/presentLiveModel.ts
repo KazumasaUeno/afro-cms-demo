@@ -1003,7 +1003,7 @@ export type IntroVideoPhase = 'closed' | 'playing' | 'ready';
  * モーダルの状態。open は「ヒアリングの送信（＝作成を始める押下）」で true になり、閉じる・やり直し・run の切り替えで false。
  * - 閉じている → closed
  * - エラー（画面のエラー・run が failed / deleting）→ closed（エラーの表示を隠さない。AC13〜）
- * - run が ready（案ができた）→ ready（「できました」の操作を出す。動画は止める）
+ * - run が ready（案ができた）→ ready（「できました」の操作を出す。動画はその回の最後まで流す＝止めない。12-17 ユーザー）
  * - それ以外（run 未取得を含む）→ playing
  */
 export function introVideoPhase(i: { open: boolean; runState: PresentRunState | null | undefined; error: boolean }): IntroVideoPhase {

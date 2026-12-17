@@ -3,6 +3,7 @@
 // 実行: npm run test:unit
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   NEW_SITE_ERROR_TEXT, START_KIND_TEXT, LIVE_STEP_LABEL, buildPdfInput, checkNewSiteForm, emptyNewSiteForm, hearingReady, infoExcerpt, missingRequired, newSiteInfoLength, composeNewSiteInfo, newSiteInfoPartsLength, NEW_SITE_INFO_FIELDS,
   newSiteOf, newSiteTitle, presentErrorFrom, questionsOf, referenceLink, referencesLoadedText, runLabel, setChoices, showNoStyleNote,
@@ -218,12 +219,19 @@ test('0.63.0 描画: ①の選択・新設の入力（注意書き・文字数�
   assert.match(h, /あと 9 問/);
 
   const ba = renderToStaticMarkup(createElement(BeforeAfterStep, { run, beforeHtml: null, variants: [], shots: {}, chosen: null, ready: [], onChoose: noop }));
-  assert.match(ba, /参考サイトと、新しいデザインを並べて/);
-  assert.match(ba, /aria-label="参考サイトを全画面で見る"/);
-  assert.match(ba, /参考サイト 1\/2 件を読み込みました/);
+  // 2026-12-17 ユーザー: 新設は切り替え（左右比較／スライダー／新デザイン）を出さず、新デザインだけ
+  assert.match(ba, /新しいデザインのご提案/);
+  assert.doesNotMatch(ba, /比較の表示|左右比較|スライダー|参考サイトを全画面で見る/);
   assert.doesNotMatch(ba, /現在のページ|<iframe/);
 
   const intro = renderToStaticMarkup(createElement(IntroStep, { recent: [{ ...run, state: 'ready', createdAt: Date.UTC(2026, 11, 8) }], disabled: false, onStart: noop, onOpen: noop }));
   assert.match(intro, /新設・採用・/);
   assert.doesNotMatch(intro, /URLなし/);
+});
+
+test('2026-12-17 ユーザー: 全画面では ①〜④ の番号を出さない（素の HTML を渡す）', () => {
+  const steps = readFileSync(new URL('../../src/features/present/live/LiveSteps.tsx', import.meta.url), 'utf8');
+  assert.match(steps, /const fullView = full === chosen \? viewPlain : fullOwn;/);
+  assert.match(steps, /const fullMView = full === chosen \? mViewPlain : fullMOwn;/);
+  assert.doesNotMatch(steps, /viewFixed/);
 });

@@ -12,7 +12,7 @@ const POSTER = `${import.meta.env.BASE_URL}${INTRO_VIDEO_POSTER}`;
 /**
  * 3 案の作成待ちに流す紹介動画（2026-12-09 U8。YouTube は使わず、同じオリジンの mp4 を流す）。
  * ヒアリングの送信（押した操作）で開くので、音ありで始めてよい。いつでも閉じられる。
- * 案ができたら「◯案ができました」を出し、押すと閉じて結果（ビフォーアフター）が見える。エラーのときは親が閉じる（introVideoPhase）
+ * 案ができたら「◯案ができました」を出し、押すと閉じて結果（ビフォーアフター）が見える。2026-12-17 ユーザー: 案ができても動画は止めない（止まるのは最後まで流れたか手で止めたとき）。エラーのときは親が閉じる（introVideoPhase）
  */
 export function IntroVideoModal({ phase, readyCount, reducedMotion, onClose }: { phase: IntroVideoPhase; readyCount: number; reducedMotion: boolean; onClose: () => void }) {
   const fullScreen = useFullScreenDialog();
@@ -21,8 +21,6 @@ export function IntroVideoModal({ phase, readyCount, reducedMotion, onClose }: {
   const [muted, setMuted] = useState(false);
   const open = phase !== 'closed';
 
-  // 案ができたら動画は止める（結果の操作に集中させる）
-  useEffect(() => { if (phase === 'ready') ref.current?.pause(); }, [phase]);
   useEffect(() => { if (!open) plays.current = 0; }, [open]);
 
   const onEnded = () => {
@@ -42,7 +40,7 @@ export function IntroVideoModal({ phase, readyCount, reducedMotion, onClose }: {
   return (
     <Dialog open={open} onClose={onClose} fullScreen={fullScreen} maxWidth="md" fullWidth aria-labelledby="intro-video-title" PaperProps={{ sx: { bgcolor: c.ink, color: '#fff', backgroundImage: 'none' } }}>
       <Stack direction="row" alignItems="center" spacing={1} sx={{ px: 2, py: 1, minHeight: 56 }}>
-        <Typography id="intro-video-title" sx={{ fontWeight: 700, fontSize: 15, flex: 1 }} noWrap>アフロCMS サービス紹介</Typography>
+        <Typography id="intro-video-title" sx={{ fontWeight: 700, fontSize: 15, flex: 1 }} noWrap>アフロAiCMSサービス紹介</Typography>
         <Tooltip title={muted ? '音を出す' : '音を消す'}>
           <IconButton onClick={toggleMute} aria-label={muted ? '音を出す' : '音を消す'} sx={{ color: '#fff', width: 44, height: 44 }}>{muted ? <VolumeX size={20} /> : <Volume2 size={20} />}</IconButton>
         </Tooltip>
@@ -53,7 +51,7 @@ export function IntroVideoModal({ phase, readyCount, reducedMotion, onClose }: {
       <Box sx={{ flex: fullScreen ? 1 : undefined, display: 'flex', alignItems: 'center', bgcolor: '#000', minHeight: 0 }}>
         <Box
           component="video" ref={ref} src={SRC} poster={POSTER} controls playsInline preload="auto" onLoadedData={startPlay} onVolumeChange={syncMuted} onEnded={onEnded}
-          aria-label="アフロCMSのサービス紹介動画" sx={{ width: '100%', maxHeight: fullScreen ? '100%' : '70vh', display: 'block', bgcolor: '#000' }}
+          aria-label="アフロAiCMSのサービス紹介動画" sx={{ width: '100%', maxHeight: fullScreen ? '100%' : '70vh', display: 'block', bgcolor: '#000' }}
         />
       </Box>
       <Stack spacing={1.5} alignItems="center" aria-live="polite" sx={{ px: 2, py: 2, textAlign: 'center' }}>
