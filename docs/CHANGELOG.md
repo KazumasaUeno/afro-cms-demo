@@ -1627,3 +1627,5 @@
 - 写真から外す判定（バッジ・図版）は方式C だけ（strictImages）
 - 依存追加 flag-icons 7.8.0（方式C の国旗だけ・lazy require。lead-architect 承認 2026-12-17）
 - 戻し方: 該当設定を消す／未設定のまま
+
+- 本番反映（2026-12-17 15時台）: 0.71.0・0.72.0・0.73.0 をまとめて functions（52 関数）→ hosting:app（枝 rel/present-1217 f4ce43b）。テスト functions 1436/1436・unit 1588/1588。本番の設定は provider=image2html・PRESENT_DESIGN_STRATEGY=roles・PRESENT_ART_IMAGES=off（方式C・OpenAI は動かない）。戻し方: 前の版の枝から functions → hosting を出し直す
