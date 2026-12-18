@@ -11,7 +11,7 @@
 
 ## 0.73.3（ログインしたままにする）の残り
 
-- [ ] 本体（hosting:app）の CSP に script-src を入れる。0.73.3 で refresh token が localStorage に残りうるようになり、XSS の影響期間が長くなった（security-engineer 2026-12-18。BACKEND_FIREBASE §28.8 の受け入れたリスク (2)）
+- [x] 本体（hosting:app）の CSP に script-src を入れる → 2026-12-18 確認: すでに入っていた（index.html の CSP meta。vite.config.ts が build 時にインラインのハッシュつきで生成）。本番の HTML の script-src とインラインのハッシュが一致することを確認。ヘッダー（firebase.json）へ移すのは、ハッシュを build と二重管理になるため行わない
 
 ## 0.67.0（Gemini 出口）の残り
 
