@@ -1,4 +1,4 @@
-import { Alert, Box, Button, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, Checkbox, FormControlLabel, Stack, TextField, Typography } from '@mui/material';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { Navigate, useSearchParams } from 'react-router-dom';
 import { Surface } from '@/components/ui';
@@ -54,6 +54,8 @@ export default function LiveLoginPage() {
   const [resetSent, setResetSent] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  /** 2026-12-18 ユーザー: ログインしたままにする（既定は外す＝共用のパソコンに残さない。BACKEND_FIREBASE §28.8） */
+  const [remember, setRemember] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -155,7 +157,7 @@ export default function LiveLoginPage() {
       setError('パスワードを入力してください');
       return;
     }
-    void run(() => auth.signIn(email, password));
+    void run(() => auth.signIn(email, password, remember));
   };
 
   return (
@@ -169,12 +171,21 @@ export default function LiveLoginPage() {
         <Stack spacing={2}>
           <TextField
             label="メールアドレス" type="email" value={email} onChange={(e) => setEmail(e.target.value)} fullWidth required
-            inputProps={{ inputMode: 'email', autoComplete: 'email', autoCapitalize: 'none', spellCheck: false }}
+            inputProps={{ inputMode: 'email', autoComplete: 'username', autoCapitalize: 'none', spellCheck: false }}
           />
           <TextField
             label="パスワード" type="password" value={password} onChange={(e) => setPassword(e.target.value)} fullWidth required
             inputProps={{ autoComplete: 'current-password' }}
           />
+          <Box>
+            <FormControlLabel
+              control={<Checkbox checked={remember} onChange={(e) => setRemember(e.target.checked)} disabled={busy} />}
+              label="ログインしたままにする"
+            />
+            <Typography variant="caption" component="p" sx={{ color: 'text.secondary', mt: -0.5 }}>
+              次回から入力なしで開けます。共用のパソコンではチェックしないでください（ログアウトで解除されます）
+            </Typography>
+          </Box>
           {error && <Alert severity="error" role="alert">{error}</Alert>}
           <Button type="submit" variant="contained" size="large" disabled={busy}>
             {busy ? '処理しています…' : 'ログイン'}

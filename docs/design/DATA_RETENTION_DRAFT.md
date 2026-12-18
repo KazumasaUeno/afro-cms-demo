@@ -39,7 +39,7 @@
 | D6 | **ヒアリング回答**（自由記述あり。事業の情報、場合によっては個人の名前などが入りうる）・回答した側と日時・要件定義書（提案） | Firestore `projects/{pid}/requirements/current`（`BACKEND_FIREBASE.md:242-252`） | **入りうる**（自由記述のため） | 要件定義 | 管理者／担当の開発者／その案件のお客様（`firestore.rules:312`） |
 | D7 | **承認の記録**（何を・いつ・誰が：承認者の uid・**氏名・メール**、そのときの回答と要件定義書の写し、差し戻し理由） | Firestore `projects/{pid}/approvals/{aid}`（`BACKEND_FIREBASE.md:260-276`） | **はい** | 合意の証拠 | 管理者／担当の開発者／その案件のお客様（`firestore.rules:323`）。**誰も変更・削除できない**（`firestore.rules:325`） |
 | D8 | 月 1 回の JSON バックアップ（D2〜D7 のすべて） | 管理者の PC（未実装） | **はい** | 消えたときの復旧 | 書き出した管理者。保存先の決まりは未決（`BACKEND_FIREBASE.md:894` M-12） |
-| D9 | ブラウザに残るもの（ログイン状態・選んだ案件） | お客様・社員のブラウザの sessionStorage（タブを閉じると消える）（`src/live/firebase.ts:7`、`src/live/repositories.tsx:86,94`） | ログイン状態は本人に紐づく | ログインの維持 | その端末の利用者 |
+| D9 | ブラウザに残るもの（ログイン状態・選んだ案件） | お客様・社員のブラウザの sessionStorage（タブを閉じると消える）。ログイン画面で「ログインしたままにする」を選んだときだけ、ログイン状態は localStorage（ログアウトまで残る。2026-12-18〜）（`src/live/firebase.ts:7`、`src/live/repositories.tsx:86,94`） | ログイン状態は本人に紐づく | ログインの維持 | その端末の利用者 |
 
 補足:
 - [INFERENCE] Google 側にも、アクセスの記録などが Google の仕組みとして残る可能性がある（Firebase Hosting・Auth の運用ログ）。内容と期間は Google の規約による。[UNKNOWN] 詳細は未調査

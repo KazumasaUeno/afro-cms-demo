@@ -1231,6 +1231,10 @@ function validProposal(p) {
 - [DECISION 案] database-engineer（security-engineer のレビュー対象）。理由: §13.4 の「端末に個人情報・回答を残さない」と、再読み込みに耐える最低限の UX の両立。`initializeAuth(app, { persistence: browserSessionPersistence })` で初期化し、**`getAuth()` を先に呼ばない**（既定の IndexedDB で初期化されるため）。Firestore は `initializeFirestore` の既定（メモリキャッシュ）のままで、`persistentLocalCache` を使わない
 - 代償: 新しいタブ・ウィンドウでは再ログインが要る（要件定義書 HTML は download 保存なので影響しない。M-11）。ブラウザの「前回のタブを復元」で sessionStorage が戻る場合がある [INFERENCE] → 画面の「ログアウト」は `signOut()` で必ず消す
 - 確認方法（B2）: ログイン → タブを閉じて開き直す → 未ログイン、DevTools の IndexedDB `firebaseLocalStorageDb` に認証情報が無いこと
+- **[DECISION] 2026-12-18 ユーザー（プロダクトオーナー）: 「ログインしたままにする」をオプトインで追加（0.73.3）。** ログイン画面のチェック（既定 OFF）を選んだときだけ `setPersistence(browserLocalPersistence)`（localStorage。ブラウザを閉じてもログアウトまで残る）。選ばなければ従来どおり sessionStorage。初期化は `[browserSessionPersistence, browserLocalPersistence]`（session → local の順に探す。Session は移行対象外なので、チェックしていない人が localStorage に書かれることはない＝security-engineer が SDK 1.13.9 のソースで確認）。メール欄は `autocomplete=username`（ブラウザのパスワード保存）
+  - 受け入れたリスク: (1) 共用 PC でチェックすると、ログアウトするまで次の人が入れる（画面に注意書き）。(2) 本体の CSP に script-src が無く（`firebase.json`）、XSS で refresh token を盗まれた場合に有効な期間が長くなる（入口は sessionStorage と同じ）→ `docs/TODO.md`。(3) チェックする前から開いていた sessionStorage のタブでログアウトしても、localStorage のログインは残る（まれ）
+  - 無効化・役割の変更は、復元したログインでも毎回サーバーの accounts で判定する（`src/live/auth.tsx` の status/email 不一致で signOut）
+  - 確認: チェックなしでタブを閉じる → 未ログイン／チェックありで新しいタブ → ログイン済み／ログアウトで localStorage の `firebase:authUser` が消える
 
 ### 28.9 Security Review（security-engineer, 2026-11-10）
 

@@ -9,6 +9,10 @@
 - [ ] 手直し（HTML IO）E2E の軽微 3 点（12-15 QA）: 代理承認後も履歴に「承認のまま（第 0 版）」等が残る（系列を新しい承認版へ寄せる表示）／承認の履歴で手直しの依頼が「トップデザインの承認を依頼」と出る／デモの文言「お客様のポータルに…出ています」（デモは保存しない）
 - [ ] live リリース画面（0.65.1）を demo の ReleasePage と揃える: ReleaseLiveView は複製（共通部品に寄せる）・納品予定日の行と SitePreviewButton・段階前の説明文が demo と違う／release.ts の siteLaunchedAt・releaseDate は判定に未使用（12-15 CR Minor）
 
+## 0.73.3（ログインしたままにする）の残り
+
+- [ ] 本体（hosting:app）の CSP に script-src を入れる。0.73.3 で refresh token が localStorage に残りうるようになり、XSS の影響期間が長くなった（security-engineer 2026-12-18。BACKEND_FIREBASE §28.8 の受け入れたリスク (2)）
+
 ## 0.67.0（Gemini 出口）の残り
 
 - [ ] **Gemini の精算を実費にする**（今は予約額＝最悪値 ¥29/案で精算。実費は約 ¥10〜15）。台帳（presentReservations）に精算の口を足して、ログの usageMetadata の見積りで戻す。担当: backend-engineer ＋ data-backend-architect（台帳の変更）

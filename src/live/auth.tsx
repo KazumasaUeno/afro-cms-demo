@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
-  onAuthStateChanged, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signOut as fbSignOut, type User,
+  browserLocalPersistence, browserSessionPersistence, onAuthStateChanged, sendEmailVerification, setPersistence, sendPasswordResetEmail, signInWithEmailAndPassword, signOut as fbSignOut, type User,
 } from 'firebase/auth';
 import { doc, getDoc, onSnapshot, serverTimestamp, writeBatch, type DocumentData } from 'firebase/firestore';
 import { normalizeEmail } from '@/data/users';
@@ -25,7 +25,8 @@ export type AuthState =
 
 interface AuthValue {
   state: AuthState;
-  signIn: (email: string, password: string) => Promise<void>;
+  /** remember = 「ログインしたままにする」（true: ブラウザを閉じても残る localStorage／false: タブを閉じると消える sessionStorage。既定 false） */
+  signIn: (email: string, password: string, remember?: boolean) => Promise<void>;
   resendVerification: () => Promise<void>;
   /** パスワードの再設定メール。登録の無いメールでも成功として返す（どのメールが登録済みかを推測させない。security M1） */
   resetPassword: (email: string) => Promise<void>;
@@ -144,8 +145,9 @@ export function LiveAuthProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<AuthValue>(() => ({
     state,
-    signIn: async (email, password) => {
+    signIn: async (email, password, remember = false) => {
       setReason(undefined);
+      await setPersistence(auth, remember ? browserLocalPersistence : browserSessionPersistence);
       await signInWithEmailAndPassword(auth, normalizeEmail(email), password);
     },
     resendVerification: async () => {
