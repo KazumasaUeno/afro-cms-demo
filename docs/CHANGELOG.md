@@ -1657,3 +1657,4 @@
 - ログイン画面に「ログインしたままにする」（既定 OFF。ユーザー指示）。選んだときだけログイン状態を localStorage に置き、ブラウザを閉じても次回から入力なしで開ける（ログアウトで解除）。選ばなければ従来どおりタブを閉じると消える。メール欄を autocomplete=username に（ブラウザのパスワード保存）。security-engineer: APPROVED WITH CONDITIONS（資料の更新＝BACKEND_FIREBASE §28.8・DATA_RETENTION_DRAFT D9・TODO の CSP）。戻し方: firebase.ts の persistence を browserSessionPersistence だけに戻し、チェックを外す
 - 変えないもの: サーバー・指示文・PDF・保存データ・Security Rules
 - 検証: 型チェック 0 件・関連 unit 92/92・unit 全体 1495 中 30 失敗（変更前と同じ 30 件。今回で増えた失敗 0）。ローカル（見本データ）で 4 点を画面確認
+- 本番反映（2026-12-18 午前）: hosting（サイト afro-cms-4a6ff）だけ。functions・Rules は変更なし。枝 fix/present-drop-variant-label 962701a。ビルドの .env.live.local は 0.73.2 と同じ（VITE_FEATURE_ 3 つあり）。外形: トップ 200・本番の JS に「ログインしたままにする」・自由設計のテンプレート・hs-in あり。ローカルで「ログインしたままにする」→新しいタブでログイン済みをユーザーが確認。戻し方: 8ea5447 から build:live → hosting を出し直す
