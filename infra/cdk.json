@@ -1,0 +1,8 @@
+{
+  "app": "node --experimental-strip-types --no-warnings bin/app.ts",
+  "output": "cdk.out",
+  "context": {
+    "@aws-cdk/core:bootstrapQualifier": "afrocms",
+    "@aws-cdk/core:newStyleStackSynthesis": true
+  }
+}

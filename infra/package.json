@@ -1,0 +1,22 @@
+{
+  "name": "afro-cms-infra",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "afro-cms AWS 基盤 (CDK)。U1。独立 package（ルートの workspaces ではない）",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --experimental-strip-types --no-warnings --test \"test/*.test.ts\"",
+    "synth:all": "node --experimental-strip-types --no-warnings scripts/synth-all.mjs",
+    "cdk": "cdk"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "2.279.0",
+    "constructs": "10.8.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "aws-cdk": "2.1151.0",
+    "typescript": "7.1.2"
+  }
+}

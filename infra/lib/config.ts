@@ -1,0 +1,61 @@
+// 命名・タグ・アカウント・リージョンの唯一の定義場所。
+// メールアドレスは含めない（環境変数 AFROCMS_ALERT_EMAIL で渡す。コミットしない）。
+
+export type EnvName = 'mgmt' | 'stg' | 'prod';
+
+export const ACCOUNTS: Record<EnvName, string> = {
+  mgmt: '431983837826',
+  stg: '226609361066',
+  prod: '966038456814',
+};
+
+export const PROFILES: Record<EnvName, string> = {
+  mgmt: 'afro-cms',
+  stg: 'afro-cms-stg',
+  prod: 'afro-cms-prod',
+};
+
+export const ORG_ID = 'o-9sgug66hyy';
+export const QUALIFIER = 'afrocms';
+export const TOKYO = 'ap-northeast-1';
+export const VIRGINIA = 'us-east-1';
+export const ALLOWED_REGIONS = [TOKYO, VIRGINIA];
+
+export const STG_BOUNDARY_NAME = 'afrocms-stg-boundary';
+export const SCP_NAME = 'afrocms-scp-baseline';
+export const TRAIL_NAME = 'afrocms-org-trail';
+export const TRAIL_BUCKET = `afrocms-mgmt-cloudtrail-${ACCOUNTS.mgmt}-apne1`;
+export const TRAIL_RETENTION_DAYS = 365; // 仮（OQ-14 未決）
+
+// 1 USD = 160 円（設計の費用資料と同じ）。$63 ≒ 10,080 円 / $125 = 20,000 円
+export const BUDGET_NOTICE_USD = 63;
+export const BUDGET_ALARM_USD = 125;
+
+export function stackName(env: EnvName, purpose: string): string {
+  return `afrocms-${env}-${purpose}`;
+}
+
+export function cfnExecRoleName(env: EnvName, region: string = TOKYO): string {
+  return `cdk-${QUALIFIER}-cfn-exec-role-${ACCOUNTS[env]}-${region}`;
+}
+
+export const ALERT_EMAIL_ENV = 'AFROCMS_ALERT_EMAIL';
+
+/** synth テスト・ローカル synth 用の宛先（実在しないドメイン）。実デプロイでは環境変数が必須。 */
+export function alertEmail(allowPlaceholder: boolean): string {
+  const v = process.env[ALERT_EMAIL_ENV];
+  if (v && v.includes('@')) return v;
+  if (allowPlaceholder) return 'alerts@example.invalid';
+  throw new Error(`${ALERT_EMAIL_ENV} が未設定です（コミットせず環境変数で渡す）`);
+}
+
+export function baseTags(env: EnvName, disposable: boolean, expireAfter?: string): Record<string, string> {
+  const t: Record<string, string> = {
+    Project: 'afro-cms',
+    Env: env,
+    Unit: 'U1',
+    Disposable: disposable ? 'true' : 'false',
+  };
+  if (disposable && expireAfter) t.ExpireAfter = expireAfter;
+  return t;
+}
