@@ -1663,4 +1663,4 @@
 
 - ④ デザインのご提案の下にあった「確認メモ N件」ボタン（AIチェックの popover）を画面に出さないようにした（`SHOW_CHECK_MEMO = false`）。部品 `CheckMemo`・`CheckView`・`checkMemoOf` と PDF の AIチェックのページは残す。戻すときは true にする
 - 検証: 型チェック 0 件。present 系 unit は 1 ファイルずつで presentLiveUi 33/33・presentNewSiteUi 11/11・presentShowcase 13/13・presentLiveBeforeAfter060 14/14。presentGeminiSlots の読み込み失敗と F7 往復など 3 件は変更前から同じ失敗
-- 本番反映: 未
+- 本番反映（2026-12-18 13:30 ごろ）: hosting（サイト afro-cms-4a6ff）だけ。枝 fix/present-drop-variant-label 6c32b26。.env.live.local は 0.73.3 と同じ（VITE_FEATURE_ 3 つあり）。外形: トップ 200・本番の LivePresentPage チャンクがビルドと一致・「確認メモ」の文字なし・「ログインしたままにする」あり。戻し方: f164eae から build:live → hosting を出し直す
