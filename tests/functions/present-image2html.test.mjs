@@ -256,7 +256,7 @@ const SITE = (id, role = 'photo') => ({ id, role, w: 800, h: 600, mime: 'image/w
 
 test('I2H-2.1.0: 要望が一番上・3 案の役割・1 行の回答（「（明るく）」なし）・配色の目安なし・暗い方向なし', () => {
   const { buildImage2HtmlHtmlPrompt, IMAGE2HTML_VARIANTS, IMAGE2HTML_PROMPT_VERSION } = req(join(libDir, 'present/image2htmlPrompts.js'));
-  assert.equal(IMAGE2HTML_PROMPT_VERSION, 'I2H-2.2.0', '0.71.0: 2 段目に改善ポイントの印の節を足した（下の I2H-2.1.0 のテスト）。2.0.0 の他の文は変えていない');
+  assert.equal(IMAGE2HTML_PROMPT_VERSION, 'I2H-2.3.0', '12-17 背景の文字の二重を消す。0.71.0: 2 段目に改善ポイントの印の節を足した（下の I2H-2.1.0 のテスト）。2.0.0 の他の文は変えていない');
   assert.deepEqual(IMAGE2HTML_VARIANTS.map((v) => v.name), ['ミニマル案', 'クリエイティブ案', 'リッチ案']);
   for (const index of [0, 1, 2]) {
     const input = { ...INPUT, index, design: { primaryColor: '#4FB3E8', styleNote: null }, outlineText: '焼きたて\n再生\n停止\nミュート\n本日のパン' };
@@ -663,4 +663,78 @@ test('R6: image2html visibleText = body text + data-hs-title/reason (decoded); h
   assert.equal(out.ok, true);
   assert.ok(out.screen.visibleText.includes('創業 120 年の実績を伝えます。') && out.screen.visibleText.includes('予約を上に'));
   assert.ok(out.screen.html.includes('data-hs="1"'), 'stored html keeps the marks');
+});
+
+// ---- 12-17 I2H-2.3.0: 背景の画像に文字が焼き込まれて HTML の文字と二重になる ----
+test('I2H-2.3.0 背景の判定: 幅 60% 以上 かつ 後ろ/全面に敷く class。カード内の画像・小さい模様は背景ではない', () => {
+  const { pickRegenTargets, isBackgroundImg } = req(join(libDir, 'present/image2html.js'));
+  const W = 1000;
+  const wide = { width: 900 };
+  const card = { width: 300 };
+  const t = (cls, kind) => `<img data-crop="0,0,1000,300" class="${cls}"${kind ? ` data-crop-kind="${kind}"` : ''}>`;
+  for (const cls of ['absolute inset-0 w-full h-full', 'md:absolute md:inset-0', 'absolute inset-[0]', 'absolute top-0 left-0 w-full h-full', 'md:-z-10 relative', 'z-[-1] absolute']) assert.equal(isBackgroundImg(t(cls), wide, W), true, cls);
+  assert.equal(isBackgroundImg(t('absolute inset-0 w-full h-full'), card, W), false, 'カード内の画像（幅が小さい）');
+  assert.equal(isBackgroundImg(t('rounded-lg w-full'), wide, W), false);
+  assert.equal(isBackgroundImg(t('inset-0'), wide, W), false, 'absolute が無い');
+  assert.equal(isBackgroundImg(t('w-full', 'pattern'), wide, W), false, 'pattern だけでは背景にしない');
+  assert.equal(isBackgroundImg(t('absolute inset-0'), null, W), false);
+  const box = (w, h) => ({ width: w, height: h });
+  const il = [1, 2, 3, 4].map((i) => ({ n: `il${i}`, kind: 'illust', box: box(100 * i, 100 * i) }));
+  const got = pickRegenTargets([...il, { n: 'bg1', kind: 'photo', bg: true, box: box(1000, 400) }, { n: 'bg2', kind: 'photo', bg: true, box: box(900, 300) }, { n: 'ph', kind: 'photo', box: box(500, 500) }], 6).map((x) => x.n);
+  assert.ok(got.includes('bg1') && got.includes('bg2'));
+  assert.equal(got.length, 6);
+  assert.deepEqual(pickRegenTargets([{ n: 'small', kind: 'photo', bg: true, box: box(50, 50) }], 6), [], '背景でも小さすぎる切り出しは対象外（最小サイズは他と同じ）');
+  const many = Array.from({ length: 9 }, (_, i) => ({ n: `b${i}`, kind: 'photo', bg: true, box: box(500 + i, 500) }));
+  assert.equal(pickRegenTargets(many, 6).length, 6, '背景だけ多くても上限 6');
+  assert.equal(pickRegenTargets(many, 6).filter((x) => x.hi).length, 1);
+});
+
+const BGH = '<!DOCTYPE html><html><body><img data-crop="0,0,1000,500" class="absolute inset-0 w-full h-full object-cover" alt="背景" width="800" height="400"><img data-crop="0,500,500,900" alt="庭" width="400" height="300"></body></html>';
+const bgRun = async (html, o, extra) => {
+  const h = harness({ ...o, htmlBody: () => JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: html }] } }], usageMetadata: { promptTokenCount: 6000, candidatesTokenCount: 900 } }) });
+  const out = await h.gen.generate({ ...INPUT, client: null, photoImages: [], ...extra }, { reserveUnit: h.reserveUnit });
+  assert.equal(out.ok, true);
+  return { out, h, html: out.screen.html };
+};
+const crops = (html) => (html.match(/data-i2h-crop="1"/g) ?? []).length;
+
+test('I2H-2.3.0 背景の作り直しに失敗: 元の画像（今のサイトの写真・横長の大きい順）を印で敷く。無ければ枠。背景でない写真は切り出しのまま', async () => {
+  const tall = { ...SITE(7), w: 600, h: 900 };
+  const { html, h } = await bgRun(BGH, { failRegen: true }, { siteImages: [SITE(3, 'logo'), tall, SITE(5)] });
+  assert.equal(crops(html), 1, '写真だけ切り出しで残る');
+  assert.ok(/<img data-i2h-photo="s5" class="absolute inset-0 /.test(html) && !html.includes('data-i2h-photo="s7"'), '背景は横長の 5 の印');
+  assert.ok(h.rendered.some((r) => r.includes('data-i2h-photo="s5"') && r.includes('data:image/webp;base64,')), '描画では実画像に差し替わる');
+  const none = await bgRun(BGH, { failRegen: true }, {});
+  assert.ok(none.html.includes('placehold.co/800x400') && !none.html.includes('data-i2h-photo'), '元の画像が無ければ枠');
+  assert.equal(crops(none.html), 1);
+});
+
+test('I2H-2.3.0 背景の作り直しに失敗: 今のサイトの画像が無ければお客様の写真（slot）。ロゴは使わない', async () => {
+  const { html } = await bgRun(BGH, { failRegen: true }, { photoImages: [{ slot: 1, kind: 'logo', usage: 'ロゴ', mime: 'image/webp', bytes: new Uint8Array([1]) }, { slot: 2, kind: 'photo', usage: '外観', mime: 'image/webp', bytes: new Uint8Array([1]) }] });
+  assert.ok(/<img data-i2h-photo="2" class="absolute inset-0 /.test(html), html.slice(0, 300));
+});
+
+test('I2H-2.3.0 背景のフォールバックは使われていない画像を先に（モデルが書いた印・先の背景）。全部使われていれば使い回す', async () => {
+  const H2 = '<!DOCTYPE html><html><body><img data-i2h-photo="s5" alt="a"><img data-crop="0,0,1000,500" class="absolute inset-0 w-full h-full" alt="b1" width="800" height="400"><img data-crop="0,500,1000,900" class="absolute inset-0 w-full h-full" alt="b2" width="800" height="400"></body></html>';
+  const a = await bgRun(H2, { failRegen: true }, { siteImages: [SITE(5), { ...SITE(6), w: 700, h: 500 }, { ...SITE(8), w: 650, h: 450 }] });
+  const marks = [...a.html.matchAll(/data-i2h-photo="(s\d+)"/g)].map((m) => m[1]);
+  assert.deepEqual(marks, ['s5', 's6', 's8'], '5 はモデルが使用済み → 6, 8 を順に');
+  const b = await bgRun(H2, { failRegen: true }, { siteImages: [SITE(5)] });
+  assert.equal([...b.html.matchAll(/data-i2h-photo="s5"/g)].length, 3, '1 枚しか無ければ使い回す');
+});
+
+test('I2H-2.3.0 カードの中の画像・小さい画像は背景ではない: 作り直しに失敗しても従来どおり切り出しのまま。作り直しに成功した背景は作り直しの画像', async () => {
+  const CARD = '<!DOCTYPE html><html><body><div class="relative aspect-video"><img data-crop="0,0,300,200" class="absolute inset-0 w-full h-full object-cover" alt="カード"></div><img data-crop="0,500,200,600" class="w-full" alt="模様" data-crop-kind="pattern"></body></html>';
+  const c = await bgRun(CARD, { failRegen: true }, { siteImages: [SITE(5)] });
+  assert.equal(crops(c.html), 2, '2 枚とも切り出しのまま');
+  assert.ok(!c.html.includes('data-i2h-photo') && !c.html.includes('placehold.co'));
+  const ok = await bgRun(BGH, {}, { siteImages: [SITE(5)] });
+  assert.equal(crops(ok.html), 2, '背景も写真も画像が入る');
+  assert.ok(!ok.html.includes('data-i2h-photo="s5"') && !ok.html.includes('placehold.co'), '作り直しに成功した背景は元の画像に差し替えない');
+});
+
+test('I2H-2.3.0 指示文: 背景の文字は HTML で書く・作り直しは文字を 1 文字も残さない', () => {
+  const P = req(join(libDir, 'present/image2htmlPrompts.js'));
+  assert.ok(P.buildImage2HtmlHtmlPrompt(INPUT).includes('背景と同じ文字を二重に出さない'));
+  assert.ok(P.IMAGE2HTML_REGEN_PROMPT.includes('文字は 1 文字も残さない') && P.IMAGE2HTML_REGEN_PATTERN_PROMPT.includes('文字は 1 文字も残さない'));
 });
