@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  FREE_DESIGN_TEXT, PHOTO_QUALITY_STEPS, afterPhotosOf, encodeWithinLimit, freeDesignCounter, freeDesignError, freeDesignForSubmit, nextPhotoSlot,
+  FREE_DESIGN_TEMPLATE, FREE_DESIGN_TEXT, PHOTO_QUALITY_STEPS, afterPhotosOf, encodeWithinLimit, freeDesignCounter, freeDesignError, freeDesignForSubmit, nextPhotoSlot,
   photoBase64Of, photoErrorMessage, photoFormsOf, photoNeedsResend, photoUsageError, scaledSize,
 } from '../../src/features/present/live/freeDesignModel.ts';
 import { afterSrcDoc, hasAfterParts, photoImageTable, afterPhotosKey, AFTER_PLACEHOLDER_IMG_SRC } from '../../src/features/present/live/afterImages.ts';
@@ -193,4 +193,14 @@ test('PDF: 自由設計のページ（文字だけ。無い run は足さない�
   assert.equal(src.length, 1);
   assert.equal(src[0].kind, 'html');
   assert.ok(src[0].srcdoc.includes(WEBP));
+});
+
+test('12-18 岸本さん: 自由設計のテンプレート（4 つの見出し＋「・」）。手を入れずに送ったら自由記述なし・書き足したら全文を送る', () => {
+  assert.match(FREE_DESIGN_TEMPLATE, /^サイトの目的についての補足：\n・\n・\nターゲットについての補足：/);
+  assert.match(FREE_DESIGN_TEMPLATE, /サイトの演出・ギミックについての補足：\n・\n・$/);
+  assert.equal(freeDesignForSubmit(FREE_DESIGN_TEMPLATE), undefined);
+  assert.equal(freeDesignForSubmit(FREE_DESIGN_TEMPLATE.replace(/\n/g, '\r\n') + '\n\n'), undefined, '改行の違い・末尾の空行も未入力');
+  const filled = FREE_DESIGN_TEMPLATE.replace('ターゲットについての補足：\n・', 'ターゲットについての補足：\n・30代の保護者');
+  assert.equal(freeDesignForSubmit(filled), filled.normalize('NFKC'), '書き足した全文（サーバーと同じ NFKC）');
+  assert.equal(freeDesignError(FREE_DESIGN_TEMPLATE), null);
 });

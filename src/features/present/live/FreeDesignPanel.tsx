@@ -14,7 +14,7 @@ import { ChipSelect } from '@/features/requirements/AnswerInput';
 import { tokens } from '@/theme/tokens';
 import { PRESENT_FREE_DESIGN_LIMITS, PRESENT_PHOTO_KINDS, presentFreeDesignOf, type PresentPhotoKind, type PresentPhotoMeta } from '@/shared/ai/presentContract';
 import {
-  FREE_DESIGN_TEXT, freeDesignCounter, freeDesignError, nextPhotoSlot, photoBase64Of, photoErrorMessage, photoNeedsResend, photoUsageError, type PhotoForm,
+  FREE_DESIGN_TEMPLATE, FREE_DESIGN_TEXT, freeDesignCounter, freeDesignError, nextPhotoSlot, photoBase64Of, photoErrorMessage, photoNeedsResend, photoUsageError, type PhotoForm,
 } from './freeDesignModel';
 import { compressPhoto } from './photoCompress';
 import { presentErrorFrom } from './presentLiveModel';
@@ -75,7 +75,7 @@ export function useFreeDesign(port: PresentLivePort | null, run: PresentRunView 
   useEffect(() => {
     if (!run || initFor.current === run.id) return;
     initFor.current = run.id;
-    setText(presentFreeDesignOf(run.freeDesign) ?? '');
+    setText(presentFreeDesignOf(run.freeDesign) || FREE_DESIGN_TEMPLATE);
     setLoaded({ runId: run.id, map: new Map() });
     setDrafts({});
     setAddError(null);

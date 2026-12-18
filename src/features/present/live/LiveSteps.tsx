@@ -290,8 +290,9 @@ export function OpenPageButton({ url, ariaLabel }: { url: string | null | undefi
 }
 
 /** 今のページ（Before）。HTML（画像はサーバーが data: に埋め込み済み）→ outline のカードの順（0.59.0: 担当者のスクリーンショットは Before に出さない） */
-function BeforeView({ run, beforeHtml, height }: { run: PresentRunView; beforeHtml: string | null; height: number | string | Record<string, number> }) {
-  if (beforeHtml) return <Box sx={{ height, borderRadius: 3, overflow: 'hidden', border: `1px solid ${c.border}` }}><LiveFrame html={beforeHtml} title="現在のページ" /></Box>;
+/** 2026-12-18 岸本さん: スマホで比べるときは今のページもスマホの幅（After と同じ 390px）で描く＝サイトのスマホ用レイアウトになる */
+function BeforeView({ run, beforeHtml, height, mobile = false }: { run: PresentRunView; beforeHtml: string | null; height: number | string | Record<string, number>; mobile?: boolean }) {
+  if (beforeHtml) return <Box sx={{ height, borderRadius: 3, overflow: 'hidden', border: `1px solid ${c.border}` }}><LiveFrame key={mobile ? 'm' : 'pc'} html={beforeHtml} title={mobile ? '現在のページ（スマホ）' : '現在のページ'} fixedWidth={mobile ? AFTER_MOBILE_WIDTH : undefined} /></Box>;
   const o = run.outline;
   return (
     <Box sx={{ height, overflowY: 'auto', p: 2, borderRadius: 3, bgcolor: c.bgSubtle, border: `1px solid ${c.border}` }}>
@@ -335,8 +336,6 @@ function NewSiteSummary({ run, height }: { run: PresentRunView; height?: number 
   );
 }
 
-const VARIANT_MOOD_LABEL = ['ミニマル', 'クリエイティブ', 'リッチ'] as const;
-
 /**
  * 1208 U4: d2 の下の「主の色」と「スタイルの補足」（2026-12-08 ユーザー決定）。
  * 色は 8 色の見本・その他（#RRGGBB）・指定なし。3 案の配色の見本はサーバと同じ resolvePresentVariantPalettes（presentLiveModel designPreviewOf。
@@ -378,9 +377,8 @@ function DesignPicker({ run, answers, value, onChange }: { run: PresentRunView; 
       <Box aria-label="3案の配色の見本" sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
         {set
           && set.palettes.map((p, i) => (
-            <Box key={i} title={`案${i + 1}：背景 ${p.background}・文字 ${p.text}・主 ${p.primary}・差し色 ${p.accent}`}
+            <Box key={i} role="img" aria-label={`案${i + 1}の配色`} title={`案${i + 1}：背景 ${p.background}・文字 ${p.text}・主 ${p.primary}・差し色 ${p.accent}`}
               sx={{ display: 'flex', alignItems: 'center', gap: 0.75, px: 1, py: 0.5, borderRadius: 2, bgcolor: p.background, color: p.text, border: `1px solid ${c.border}`, fontSize: 12, fontWeight: 700 }}>
-              案{i + 1} {VARIANT_MOOD_LABEL[i]}
               <Box component="span" aria-hidden sx={{ width: 12, height: 12, borderRadius: '50%', bgcolor: p.primary }} />
               <Box component="span" aria-hidden sx={{ width: 12, height: 12, borderRadius: '50%', bgcolor: p.accent }} />
             </Box>
@@ -860,7 +858,7 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
   const beforePanel = pane(
     <>
       <Stack direction="row" justifyContent="space-between" alignItems="center">
-        <StatusPill tone="neutral">{isNew ? '参考サイト' : 'Before：現在のページ'}</StatusPill>
+        <StatusPill tone="neutral">{isNew ? '参考サイト' : `Before：現在のページ${isMobile ? '（スマホ）' : ''}`}</StatusPill>
         {!(isNew && why) && fullBtn(isNew ? '参考サイトを全画面で見る' : '今のページを全画面で見る', () => setFull('before'))}
       </Stack>
       {pageUrl && !isNew && (
@@ -868,7 +866,7 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
           <OpenPageButton url={pageUrl} />
         </Stack>
       )}
-      <Box sx={{ mt: 1.5 }}>{isNew ? <NewSiteSummary run={run} height={h} /> : <BeforeView run={run} beforeHtml={beforeHtml} height={h} />}</Box>
+      <Box sx={{ mt: 1.5 }}>{isNew ? <NewSiteSummary run={run} height={h} /> : <BeforeView run={run} beforeHtml={beforeHtml} height={h} mobile={isMobile} />}</Box>
     </>,
   );
   const label12 = { fontSize: 12, letterSpacing: '0.08em', color: M.accent, fontWeight: 700, display: 'block' } as const;
@@ -957,7 +955,7 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
       <FullView open={full === 'before' || (typeof full === 'number' && (isMobile || showable(full)))} title={full === 'before' ? beforeTitle : `After：案${(typeof full === 'number' ? full : 0) + 1}${isMobile ? '（スマホ）' : ''}${typeof full === 'number' && directions[full] ? `：${directions[full]}` : ''}`}
         onClose={() => setFull(null)} onPrev={step && (() => step(-1))} onNext={step && (() => step(1))}
         actions={full === 'before' ? (!isNew ? <OpenPageButton url={pageUrl} /> : null) : deviceToggle}>
-        {full === 'before' && (isNew ? <NewSiteSummary run={run} height="100%" /> : <BeforeView run={run} beforeHtml={beforeHtml} height="100%" />)}
+        {full === 'before' && (isNew ? <NewSiteSummary run={run} height="100%" /> : <BeforeView run={run} beforeHtml={beforeHtml} height="100%" mobile={isMobile} />)}
         {typeof full === 'number' && (isMobile
           ? <MobileAfter key={`m${full}`} m={fullM} shot={fullMShot} title={`案${full + 1}`} view={fullMView} agentId={avatarId} canRetry={canRetry} onRetry={retryMobile} />
           : <AfterDesign key={full} v={fullV} shot={fullShot} title={`案${full + 1}`} view={fullView} device={after.device} agentId={avatarId} />)}

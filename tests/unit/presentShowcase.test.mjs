@@ -46,28 +46,29 @@ test('hotspotsOf: style・script・コメントの中の data-hs は読まない
   assert.equal(hotspotsOf(html), hotspotsOf(html), 'afterHtml ごとに memo');
 });
 
-test('hotspotStyle: 512B 以内・選択は実線 4px・番号の丸は [data-hs].relative::after だけ・スクリプトなし', () => {
-  const fixed = hotspotStyle(null);
+test('hotspotStyle: 選択なしは空（常時の破線の枠を出さない・12-18 岸本さん）・選択は実線 4px＋番号の丸だけ・512B 以内・スクリプトなし', () => {
   const sel = hotspotStyle(3);
-  assert.ok(fixed.length <= 512 && sel.length <= 512, `${fixed.length}/${sel.length}`);
-  assert.match(fixed, /^<style>/);
-  assert.match(fixed, /\[data-hs\]\{outline:2px dashed/);
-  assert.doesNotMatch(fixed, /outline:4px solid/);
-  assert.match(sel, /\[data-hs="3"\]\{outline:4px solid/);
-  assert.match(sel, /\[data-hs\]\.relative::after\{content:attr\(data-hs\)/);
-  assert.match(fixed, /z-index:2147483647;pointer-events:none\}/, '2026-12-17 ユーザー: 番号の丸が画像に隠れない（一番手前）');
-  assert.doesNotMatch(fixed + sel, /<script|position:relative/);
-  assert.doesNotMatch(hotspotStyle(9), /4px solid/, '範囲外の番号は選択にしない');
-  assert.doesNotMatch(hotspotStyle(NaN), /4px solid/);
+  assert.equal(hotspotStyle(null), '', '選択なしは枠も番号も出さない');
+  assert.ok(sel.length <= 512, `${sel.length}`);
+  assert.match(sel, /^<style>\[data-hs="3"\]\{outline:4px solid/);
+  assert.doesNotMatch(sel, /dashed/, '破線の枠は出さない');
+  assert.doesNotMatch(sel, /\[data-hs\]\{/, '選んでいない箱には何も付けない');
+  assert.match(sel, /\[data-hs="3"\]\.relative::after\{content:attr\(data-hs\)/);
+  assert.match(sel, /z-index:2147483647;pointer-events:none;/, '2026-12-17 ユーザー: 番号の丸が画像に隠れない（一番手前）');
+  assert.match(sel, /@keyframes hs-in/, 'ふわっと出す');
+  assert.doesNotMatch(sel, /<script|position:relative/);
+  assert.equal(hotspotStyle(9), '', '範囲外の番号は選択にしない');
+  assert.equal(hotspotStyle(NaN), '');
 });
 
 test('injectHotspotStyle: </body> の前に 1 つ・無ければ末尾・ホットスポットが無い／上限超なら元のまま', () => {
   const html = doc('<p data-hs="1" data-hs-title="a"></p>');
   const out = injectHotspotStyle(html, 1, true);
-  assert.equal((out.match(/<style>\[data-hs\]/g) ?? []).length, 1);
-  assert.ok(out.indexOf('<style>[data-hs]') < out.indexOf('</body>'));
+  assert.equal((out.match(/<style>\[data-hs="1"\]/g) ?? []).length, 1);
+  assert.ok(out.indexOf('<style>[data-hs="1"]') < out.indexOf('</body>'));
   assert.ok(out.endsWith('</body></html>'));
-  assert.equal(injectHotspotStyle('<p>x</p>', null, true).endsWith('</style>'), true);
+  assert.equal(injectHotspotStyle('<p>x</p>', 1, true).endsWith('</style>'), true);
+  assert.equal(injectHotspotStyle(html, null, true), html, '選択なしは何も足さない（12-18）');
   assert.equal(injectHotspotStyle(html, 1, false), html);
   assert.equal(injectHotspotStyle(html, 1, true, html.length + 10), html);
   // アバターの枠の固定版は選択で変わらない（R1）

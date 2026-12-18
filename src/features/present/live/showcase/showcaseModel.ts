@@ -85,16 +85,18 @@ export function showPointsOf(spots: readonly Hotspot[], fallback: readonly { lab
 const HS_COLOR = '#8065B6';
 
 /**
- * After の中の番号の style（<style> 1 つ・512B 以内）。全部に破線の枠、選んだ番号は実線 4px。
+ * After の中の番号の style（<style> 1 つ・512B 以内）。
+ * 2026-12-18 岸本さん: 常に出していた破線の枠はデザインの一部と見間違えるので出さない。
+ * 下の改善ポイントで番号を選んだときだけ、その箱に実線 4px の枠と番号の丸をふわっと出す（スクロールは hotspotScrollStyle）。
  * 番号の丸は class="relative" の要素だけ（[data-hs].relative::after。position:relative を勝手に足さない＝レイアウトを変えない）。
- * selected が null のときは選択なしの固定版（アバターの枠はこれ。選択で作り直さない＝R1）
+ * selected が null・範囲外なら空（アバターの枠は選択で作り直さない＝R1 なので、番号は出ない）
  */
 export function hotspotStyle(selected: number | null): string {
-  const sel = selected !== null && Number.isInteger(selected) && selected >= 1 && selected <= HOTSPOT_MAX
-    ? `[data-hs="${selected}"]{outline:4px solid ${HS_COLOR}!important;outline-offset:-4px}`
-    : '';
-  return `<style>[data-hs]{outline:2px dashed ${HS_COLOR}!important;outline-offset:-2px}${sel}`
-    + `[data-hs].relative::after{content:attr(data-hs);position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);width:32px;height:32px;box-sizing:border-box;border:2px solid #fff;border-radius:50%;background:${HS_COLOR};color:#fff;font:700 14px/28px sans-serif;text-align:center;box-shadow:0 2px 8px #0006;z-index:2147483647;pointer-events:none}</style>`;
+  if (selected === null || !Number.isInteger(selected) || selected < 1 || selected > HOTSPOT_MAX) return '';
+  const t = `[data-hs="${selected}"]`;
+  return `<style>${t}{outline:4px solid ${HS_COLOR}!important;outline-offset:-4px;animation:hs-in .6s}`
+    + `${t}.relative::after{content:attr(data-hs);position:absolute;inset:0;margin:auto;width:28px;height:28px;border:2px solid #fff;border-radius:50%;background:${HS_COLOR};color:#fff;font:700 14px/28px sans-serif;text-align:center;box-shadow:0 2px 8px #0006;z-index:2147483647;pointer-events:none;animation:hs-o .6s}`
+    + '@keyframes hs-in{from{outline-color:#0000}}@keyframes hs-o{from{opacity:0}}</style>';
 }
 
 /**
@@ -112,7 +114,7 @@ export function hotspotScrollStyle(selected: number | null): string {
 export function injectHotspotStyle(html: string, selected: number | null, hasHotspots: boolean, limit = Infinity): string {
   if (!hasHotspots) return html;
   const style = hotspotStyle(selected) + hotspotScrollStyle(selected);
-  if (html.length + style.length > limit) return html;
+  if (style === '' || html.length + style.length > limit) return html;
   const at = html.toLowerCase().lastIndexOf('</body>');
   return at < 0 ? html + style : html.slice(0, at) + style + html.slice(at);
 }

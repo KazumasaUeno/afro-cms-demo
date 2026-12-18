@@ -33,6 +33,23 @@ export const FREE_DESIGN_TEXT = {
   kindLabels: { photo: '写真', logo: 'ロゴ' } as Record<PresentPhotoKind, string>,
 } as const;
 
+/**
+ * 2026-12-18 岸本さん: 自由設計の入力欄に最初から入れておく見出し（例文ではなくテンプレート。黒文字・消さなくてよい）。
+ * 新しい run と、保存済みの自由記述が無い run の初期値。手を入れずに送ったら「自由記述なし」と同じに扱う（freeDesignForSubmit）
+ */
+export const FREE_DESIGN_TEMPLATE = [
+  'サイトの目的についての補足：', '・', '・',
+  'ターゲットについての補足：', '・', '・',
+  'デザインやブランドコンセプトについての補足：', '・', '・',
+  'サイトの演出・ギミックについての補足：', '・', '・',
+].join('\n');
+
+/** テンプレートの見出しと空の「・」だけ（＝何も書いていない）か */
+export function isFreeDesignUntouched(text: string): boolean {
+  const heads = new Set(FREE_DESIGN_TEMPLATE.split('\n').filter((l) => l !== '・'));
+  return text.split(/\r?\n/).every((l) => { const t = l.trim(); return t === '' || t === '・' || heads.has(t); });
+}
+
 /** 自由記述の残り字数の表示と、送れない理由（null = 送れる） */
 export function freeDesignError(text: string): string | null {
   if (text.trim() === '') return null;
@@ -44,6 +61,7 @@ export function freeDesignError(text: string): string | null {
 
 /** submit の freeDesign（空・空白だけ＝省く。検査に通らなければ undefined＝送信を止めるのは freeDesignError の側） */
 export function freeDesignForSubmit(text: string): string | undefined {
+  if (isFreeDesignUntouched(text)) return undefined;
   const v = validatePresentFreeDesign(text);
   return v.ok && v.value !== '' ? v.value : undefined;
 }
