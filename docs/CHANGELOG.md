@@ -1674,3 +1674,4 @@
 - 背景は作り直し（文字消し）を最優先（上限 6 枚は変えない・費用は最悪値のまま）・作り直せなかった背景は切り出し（文字入り）を使わず、元の画像（今のサイトの横長の大きい写真 → お客様の写真。使っていない画像を先に。既存の data-i2h-photo の印で afterHtml が検査）を敷く。元の画像が無いとき（新設など）だけ灰色の枠写真・イラストは従来どおり
 - 指示文 I2H-2.3.0: 背景の文字は HTML で書く・作り直しは文字を 1 文字も残さない。戻し方: 版を I2H-2.2.0 に戻し、この修正の関数 isBackgroundImg の分岐を外す
 - 検証: 本物の生成は未実施（モックのテストのみ）
+- 本番反映（2026-12-18 午後）: functions（52 関数）だけ。npm run deploy:firebase -- --project afro-cms-4a6ff --only functions（関門・test:functions 1442/1442・失敗 0）。枝 fix/present-drop-variant-label f2f48f3（main に fix/present-bg-text-dup 5e3a4f7 を取り込み）。hosting・Rules は変更なし。本物の生成での確認は未。戻し方: 0ad7eea〜8e481a0 の functions（I2H-2.2.0）を同じ手順で出し直す
