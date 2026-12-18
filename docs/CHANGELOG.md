@@ -1658,3 +1658,9 @@
 - 変えないもの: サーバー・指示文・PDF・保存データ・Security Rules
 - 検証: 型チェック 0 件・関連 unit 92/92・unit 全体 1495 中 30 失敗（変更前と同じ 30 件。今回で増えた失敗 0）。ローカル（見本データ）で 4 点を画面確認
 - 本番反映（2026-12-18 午前）: hosting（サイト afro-cms-4a6ff）だけ。functions・Rules は変更なし。枝 fix/present-drop-variant-label 962701a。ビルドの .env.live.local は 0.73.2 と同じ（VITE_FEATURE_ 3 つあり）。外形: トップ 200・本番の JS に「ログインしたままにする」・自由設計のテンプレート・hs-in あり。ローカルで「ログインしたままにする」→新しいタブでログイン済みをユーザーが確認。戻し方: 8ea5447 から build:live → hosting を出し直す
+
+## 0.73.4 — 2026-12-18（ライブ提案: 確認メモを非表示。ユーザー指示）
+
+- ④ デザインのご提案の下にあった「確認メモ N件」ボタン（AIチェックの popover）を画面に出さないようにした（`SHOW_CHECK_MEMO = false`）。部品 `CheckMemo`・`CheckView`・`checkMemoOf` と PDF の AIチェックのページは残す。戻すときは true にする
+- 検証: 型チェック 0 件。present 系 unit は 1 ファイルずつで presentLiveUi 33/33・presentNewSiteUi 11/11・presentShowcase 13/13・presentLiveBeforeAfter060 14/14。presentGeminiSlots の読み込み失敗と F7 往復など 3 件は変更前から同じ失敗
+- 本番反映: 未

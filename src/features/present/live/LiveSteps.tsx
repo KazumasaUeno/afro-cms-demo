@@ -705,6 +705,9 @@ function VariantRetryRow({ variants, summary, canRetry, onRetryVariants }: { var
   );
 }
 
+/** 2026-12-18 ユーザー指示「確認メモを非表示に」: 画面では出さない（部品と PDF の AIチェックのページは残す。戻すときは true に） */
+const SHOW_CHECK_MEMO = false;
+
 /** After のヘッダーの「確認メモ N件」→ popover で AIチェック（UI r1 M2・M3。既定は閉じる。入力に無い数字・連絡先があれば warning の色） */
 function CheckMemo({ v }: { v: PresentVariantDoc }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
@@ -932,7 +935,7 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
         {showPoints.length > 0 && <ImprovementList kind={isNew ? 'new' : 'renewal'} points={showPoints} selected={selected} onSelect={(n) => setSelected((cur) => (cur === n ? null : n))} />}
         <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mt: 2.5, pt: 2, borderTop: `1px solid ${M.line}`, gap: 1.5, flexWrap: 'wrap' }}>
           <Stack direction="row" alignItems="center" sx={{ gap: 1, flexWrap: 'wrap' }}>
-            {!isMobile && v && summary.ready.includes(v.index) && <CheckMemo key={v.index} v={v} />}
+            {SHOW_CHECK_MEMO && !isMobile && v && summary.ready.includes(v.index) && <CheckMemo key={v.index} v={v} />}
             {pdf && (pdf.done
               ? <Button color="error" startIcon={<Trash2 size={18} />} onClick={() => setConfirmOpen(true)} disabled={!pdf.canCall || pdf.busy}>提案データを削除して終了</Button>
               : <Button color="error" onClick={() => setConfirmOpen(true)} disabled={!pdf.canCall || pdf.busy}>保存せず削除</Button>)}

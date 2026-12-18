@@ -177,15 +177,11 @@ test('CR Minor（2026-12-08 改）: 「PDFをダウンロード」はできた�
   assert.match(btn(await renderBA({ variants: [V(0)], chosen: 0, ready: [0], pdf: { ...P, busy: true }, onSlides: noop }), 'スライドに戻る'), /disabled/);
 });
 
-test('T-C-4: AIチェックは本文に出さず「確認メモ N件」のトグル（unknownFacts > 0 で warning）→ popover で ○/△・気になる点', async () => {
+test('T-C-4（2026-12-18 改）: 確認メモは画面に出さない（AIチェックの文も本文に並べない）。部品 CheckMemo・CheckView と checkMemoOf は残す', async () => {
   const check = { reflects: 'partial', concerns: ['見出しが長い'], unknownFacts: ['電話 03-0000'] };
   const html = await renderBA({ variants: [V(0, { check })], chosen: 0, ready: [0] });
-  assert.match(html, /確認メモ 2件(?:<style[^>]*>[^<]*<\/style>)?<span[^>]*>要確認<\/span>/, 'warning は色だけでなく文字でも（CR Minor）');
-  assert.match(html, /<button[^>]*aria-haspopup="dialog"[^>]*aria-expanded="false"[^>]*data-warn="true"/);
-  assert.doesNotMatch(html, /要件の反映|気になる点：|入力に無い数字・連絡先：/, '本文に並べない（既定は閉じる）');
-  const calm = await renderBA({ variants: [V(0, { check: { reflects: 'ok', concerns: ['x'], unknownFacts: [] } })], chosen: 0, ready: [0] });
-  assert.match(calm, /確認メモ 1件/);
-  assert.doesNotMatch(calm, /data-warn|要確認/);
+  assert.doesNotMatch(html, /確認メモ|aria-haspopup="dialog"|要確認/, '確認メモのボタンは出さない');
+  assert.doesNotMatch(html, /要件の反映|気になる点：|入力に無い数字・連絡先：/, '本文にも並べない');
   assert.deepEqual(checkMemoOf(V(0, { check })), { label: '確認メモ 2件', count: 2, warn: true });
   assert.equal(checkMemoOf(V(0, { checkStatus: 'pending', check: null })).count, null);
   assert.equal(checkMemoOf(V(0, { checkStatus: 'failed', check: null })).label, '確認メモ（未確認）');
