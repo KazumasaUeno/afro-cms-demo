@@ -9,7 +9,7 @@ const P = 'afro-cms-4a6ff';
 
 test('--freeze: firestore:rules と storage だけ通す。functions・hosting・indexes は拒否。--freeze 無しの通常デプロイは今まで通り', () => {
   assert.equal(parseDeployArgs(['--project', P, '--only', 'storage', '--freeze']).freeze, true);
-  assert.equal(parseDeployArgs(['--project', P, '--only', 'storage']).freeze, false);
+  assert.equal(parseDeployArgs(['--project', P, '--only', 'storage']).freeze, undefined);
   assert.deepEqual(checkDeploy({ project: P, only: 'firestore:rules,storage', freeze: true }).targets, ['firestore:rules', 'storage']);
   for (const only of ['functions', 'hosting', 'firestore:indexes', 'firestore:rules,functions']) {
     assert.throws(() => checkDeploy({ project: P, only, freeze: true }), /--freeze/);

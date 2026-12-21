@@ -272,6 +272,6 @@ test('html-io: checkAiLegalClearance から呼ばれる（関門の配線）。�
   const src = readFileSync(new URL('../../functions/src/index.ts', import.meta.url), 'utf8');
   for (const name of HIO_NAMES) assert.match(src, new RegExp(`\\b${name}\\b`), name);
   const design = readFileSync(new URL('../../functions/src/design/index.ts', import.meta.url), 'utf8');
-  for (const name of HIO_NAMES) assert.match(design, new RegExp(`const ${name} = onCall\\(`), `${name} は onCall（enforceAppCheck は callableOpts）`);
+  for (const name of HIO_NAMES) assert.match(design, new RegExp(`const ${name} = guardedOnCall\\('${name}',`), `${name} は guardedOnCall（enforceAppCheck は callableOpts）`);
   assert.match(design, /const callableOpts = \{ enforceAppCheck: opts\.enforceAppCheck/);
 });

@@ -29,7 +29,7 @@ import { PRODUCTION_PROJECT_IDS, DEPLOY_TARGETS, HOSTING_SITE_FRAME, hostingSite
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 export function parseDeployArgs(argv) {
-  const out = { project: null, only: null, dryRun: false, freeze: false };
+  const out = { project: null, only: null, dryRun: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--project') out.project = argv[++i] ?? '';
