@@ -1687,6 +1687,21 @@
 - 同日（ユーザー「その 3 点も直して」）: 基本チェックだけの診断（basicOnly）では、ダイアログ右上の AI の印を出さない・「全8カテゴリー60問」を「トップページの基本チェック」に・中身の無い「改善提案」の見出しを出さない（ダウンロードの HTML も同じ）。demo と AI ありの診断は従来どおり。test:unit 1588/1595（失敗 7 件は main と同じ既存の失敗）
 - 本番反映（2026-12-21 14:12 JST。ユーザー「その 3 点も直して本番に出して」）: hosting:app だけ（main 7b20d82）。Hosting 版 `f3f7c9e8949d662a`（前 `0278f1a06e92ce47`）。build-meta は internal/off/off で前と同じ。functions は出していない（ルール項目の名前・分野は値が同じで、functions の出力は変わらない＝レビュー確認）。本番のアイグラン第0回のレポートで新しい表示を確認。戻し: `npx firebase hosting:clone afro-cms-4a6ff@0278f1a06e92ce47 afro-cms-4a6ff:live --project afro-cms-4a6ff`
 
+## インサイトのアクセス・問い合わせを、未接続の間はデモ表示 — 2026-12-21
+
+- ユーザー「アクセス・問い合わせの指標は未接続です → 一旦デモを表示」: live のインサイトで未接続の案内の代わりに、デモの見本（MINAMO COFFEE の数値。metricsOf('p1')）で KPI 3 つ・推移・流入経路を出す。上に「デモ表示です（計測はまだ接続していません。実際の計測値ではありません）」の帯。ページ別パフォーマンスは見本のページ名が別業種なので live では出さない（レビュー指摘）。管理者・開発者のインサイトのみ（お客様ポータルには無い）。11-20 の「根拠の無い数値を見せない」はユーザーの今回の指示で上書き（テスト stg58UiInsights を合わせて変更）
+- 実装: InsightsView から MetricsSection を切り出し（demo の表示は同じ）・sampleMetrics と hidePages を追加。test:unit 1587/1595（失敗 8 件は main と同じ）・tsc 0・build:live ok・ローカルで表示確認
+- 本番反映（2026-12-21 15:10 JST。ユーザー OK）: hosting:app だけ（main 052f5dd）。Hosting 版 `ab4e9865f3e7094d`（前 `f3f7c9e8949d662a`）。build-meta は internal/off/off で前と同じ。本番のアイグランのインサイトでデモ表示の帯と見本の数値を確認。戻し: `npx firebase hosting:clone afro-cms-4a6ff@f3f7c9e8949d662a afro-cms-4a6ff:live --project afro-cms-4a6ff`
+- 同日（ユーザー「デモがある間は、デモのオン、オフで切替できたらいい」）: インサイトの見出しの右に「デモ表示」のスイッチ（未接続の間だけ）。オフで「未接続です」の案内に戻る。このブラウザの localStorage（afrocms.insights.sampleMetrics）に覚える・既定はオン・DB には書かない。test:unit 1587/1595（失敗 8 件は main と同じ）・tsc 0・ローカルで切替を確認
+- 本番反映（2026-12-21 15:28 JST。ユーザー OK・レビュー Blocker/Major なし）: hosting:app だけ（main 9698205）。Hosting 版 `e4fd5290ff5ba1e4`（前 `ab4e9865f3e7094d`）。build-meta internal/off/off。本番でスイッチ（オン）を確認（強制再読み込みの後。ユーザーのブラウザの設定を書かないよう本番では切り替えていない）。戻し: `npx firebase hosting:clone afro-cms-4a6ff@ab4e9865f3e7094d afro-cms-4a6ff:live --project afro-cms-4a6ff`
+
+## プライバシーポリシーのページとサイドバーのボタン — 2026-12-21
+
+- ユーザー指示: サイドバーのアイコン（プレゼンの下）に「プライバシーポリシー」。CMS 内のページ・ログインした人だけ（/privacy・/dev/privacy・/portal/privacy。いずれも認証の内側）。文面はユーザー提供の Word「プライバシーポリシー_初版」をそのまま（src/live/privacyPolicy.ts。第1〜19条＋附則。附則の日付は空欄のまま）。スマホはメニュー（ドロワー）に同じ項目
+- 文面と実装の差（ユーザーへ報告済み）: 第12・15条の AWS/KMS は移行前、第6条の自動マスキングは全経路で未確認
+- test:unit 1591/1599（失敗 8 件は main と同じ）・tsc 0・build:live ok・確認用ページで表示を確認
+- 本番反映（2026-12-21 16:13 JST。ユーザー OK・レビュー Major 1 件＝改行コード CRLF 化を LF に戻して解消）: hosting:app だけ（main af6c7b6）。Hosting 版 `9ce9a7b450124fa8`（前 `e4fd5290ff5ba1e4`）。build-meta internal/off/off。本番の管理者で /privacy とサイドバーのボタンを確認（サイドバーの文字は「プライバシーポリ」で切れる）。戻し: `npx firebase hosting:clone afro-cms-4a6ff@e4fd5290ff5ba1e4 afro-cms-4a6ff:live --project afro-cms-4a6ff`
+
 
 ## 0.74.0 — 2026-12-21（AWS 移行の準備: Firebase 側。本番未反映。枝 feat/firebase-migration-prep）
 

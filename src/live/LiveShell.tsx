@@ -13,7 +13,7 @@ import { useToast } from '@/hooks/useToast';
 import { useRepositories } from '@/repositories';
 import { tokens } from '@/theme/tokens';
 import { useLiveAuth } from './auth';
-import { LIVE_BOTTOM_LABEL, LIVE_BOTTOM_MAX, LIVE_NAV, ROLE_AREA, liveNavMarks } from './liveNav';
+import { LIVE_BOTTOM_LABEL, LIVE_BOTTOM_MAX, LIVE_NAV, ROLE_AREA, liveNavMarks, privacyNavItem } from './liveNav';
 import { flushBeforeSignOut, type FlushResult } from './pendingWrites';
 import { flushDesignSaves, flushSitemapSaves, LiveDataProvider, useLiveProjects } from './repositories';
 import { MigrationBanner } from './MigrationBanner';
@@ -228,6 +228,7 @@ function LiveFrame({ session, pathname, open, setOpen, signOut }: {
   const { account, uid } = session;
   const area: AreaDef = AREAS[ROLE_AREA[account.role]];
   const items = LIVE_NAV[account.role];
+  const privacy = privacyNavItem(account.role);
   const close = () => setOpen(false);
   const { data: docs } = useLiveProjects();
   const marks = useMemo(() => liveNavMarks(account.role, docs, uid), [account.role, docs, uid]);
@@ -243,6 +244,7 @@ function LiveFrame({ session, pathname, open, setOpen, signOut }: {
             footer={<>
               {/* 営業プレゼンモード（2026-12-01 ユーザー指示「管理者画面にプレゼンボタンを追加」「プレゼンは下に」）。メニューの並びではなくレールの下、アカウントの上 */}
               {account.role === 'admin' && <RailItem to="/present" label="プレゼン" icon={Presentation} hint="顧客に見せる全画面のプレゼン表示" active={false} />}
+              <RailItem to={privacy.to} label={privacy.label} icon={privacy.icon} hint={privacy.hint} active={isActive(privacy, pathname)} />
               <AccountButtonView area={area}><AccountCard account={account} /></AccountButtonView>
             </>}
           >
@@ -260,6 +262,7 @@ function LiveFrame({ session, pathname, open, setOpen, signOut }: {
                 {items.map((item) => <NavRow key={item.to} item={item} color={area.color} onNavigate={close} count={count(item.to)} mark={mark(item.to)} />)}
               </DrawerNav>
               <Box sx={{ flex: 1 }} />
+              <NavRow item={privacy} color={area.color} onNavigate={close} />
               {account.role === 'admin' && <AdminFooter onNavigate={close} />}
               <AccountCard account={account} />
             </DrawerColumn>

@@ -68,10 +68,17 @@ test('ST-17: AI の出力は文字としてだけ描く（HTML として差し�
   }
 });
 
-test('未接続の指標は「未接続」と出し、見本の数値で埋めない', () => {
+test('未接続の指標は「未接続」と出し、見本の数値は「デモ表示」と明示した sampleMetrics だけで出す（2026-12-21 ユーザー「一旦デモを表示」）', () => {
   const c = code(INS);
   assert.match(c, /未接続/);
-  assert.doesNotMatch(c, /from\s*['"]@\/data\/projectContent['"]/, 'demo sample metrics must not feed live');
+  // 見本の数値は metricsOf だけを取り込み、sampleMetrics として渡す（他の projectContent の値は live に入れない）
+  assert.match(c, /import\s*\{\s*metricsOf\s*\}\s*from\s*['"]@\/data\/projectContent['"]/);
+  // デモ表示のオン・オフ（2026-12-21）: オンのときだけ見本を渡す。既定はオン（'off' と保存したときだけオフ）。切替は画面のスイッチ
+  assert.match(c, /sampleMetrics=\{sampleOn \? metricsOf\('p1'\) : undefined\}/);
+  assert.match(c, /sampleToggle=\{\{ on: sampleOn, onChange: changeSample \}\}/);
+  assert.match(c, /getItem\(SAMPLE_KEY\) !== 'off'/);
+  assert.match(fs.readFileSync(path.join(root, 'src/features/insights/InsightsView.tsx'), 'utf8'), /label="デモ表示"/);
+  assert.match(fs.readFileSync(path.join(root, 'src/features/insights/InsightsView.tsx'), 'utf8'), /デモ表示です（計測はまだ接続していません/);
   const r = code(REP);
   assert.doesNotMatch(r, /from\s*['"]@\/data\/projectContent['"]/);
 });

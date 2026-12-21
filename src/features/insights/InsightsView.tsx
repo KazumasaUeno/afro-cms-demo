@@ -1,4 +1,4 @@
-import { Box, Button, ButtonBase, Stack, Typography } from '@mui/material';
+import { Box, Button, ButtonBase, FormControlLabel, Stack, Switch, Typography } from '@mui/material';
 import { BarChart3, GitBranchPlus, Info, ScanSearch, TrendingDown, TrendingUp, ArrowUpRight, ArrowLeft } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Area, AreaChart, CartesianGrid, Cell, Pie, PieChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
@@ -99,6 +99,10 @@ interface InsightsViewProps {
   extra?: ReactNode;
   /** live: アクセス・問い合わせの指標が未接続のとき、案内の文（見本の数値で埋めない。W2-I） */
   notConnected?: string;
+  /** live: 未接続の間だけ出すデモの数値（見本。画面に「デモ表示」と明示する。2026-12-21） */
+  sampleMetrics?: ProjectMetrics;
+  /** live: デモ表示のオン・オフ（未接続の間だけ。2026-12-21 ユーザー「デモのオン、オフで切替」）。オフのときは sampleMetrics を渡さない */
+  sampleToggle?: { on: boolean; onChange: (on: boolean) => void };
 }
 
 /**
@@ -125,7 +129,16 @@ export function InsightsView(p: InsightsViewProps) {
       {/* 見本の数値が無い案件（新しく作った案件など）も、改善の段階の前と同じ案内にする（0.30.0） */}
       {!p.improvement || !metrics ? (
         <Box>
-          <PageHeader eyebrow="⑧ 改善" icon={<BarChart3 size={15} />} title="インサイト" description={p.notConnected ? 'アクセスと問い合わせの推移を見ながら、4か月ごとの診断で次の改善を決めます。' : 'アクセスと問い合わせの推移を見ながら、4か月ごとのAI診断で次の改善を決めます。'} />
+          <PageHeader eyebrow="⑧ 改善" icon={<BarChart3 size={15} />} title="インサイト" description={p.notConnected ? 'アクセスと問い合わせの推移を見ながら、4か月ごとの診断で次の改善を決めます。' : 'アクセスと問い合わせの推移を見ながら、4か月ごとのAI診断で次の改善を決めます。'}
+            actions={p.notConnected && p.sampleToggle ? (
+              <FormControlLabel
+                control={<Switch checked={p.sampleToggle.on} onChange={(e) => p.sampleToggle?.onChange(e.target.checked)} />}
+                label="デモ表示"
+              />
+            ) : undefined} />
+          {p.notConnected && p.sampleMetrics ? (
+            <MetricsSection metrics={p.sampleMetrics} hidePages notice="アクセス・問い合わせの数値はデモ表示です（計測はまだ接続していません。実際の計測値ではありません）。" />
+          ) : (
           <NotYetPanel
             icon={<BarChart3 size={26} />}
             title={p.notConnected ? `${p.siteName} のアクセス・問い合わせの指標は未接続です` : `${p.siteName} のインサイトはまだありません`}
@@ -138,6 +151,7 @@ export function InsightsView(p: InsightsViewProps) {
             actionLabel="プロジェクト詳細を開く"
             onAction={p.onOpenDetail}
           />
+          )}
           {canRunFirst && (
             <Stack alignItems="center" sx={{ mt: 2 }}>
               <Button variant="contained" startIcon={<ScanSearch size={16} />} onClick={() => setFirstDiagnosis(true)}>第1回 AIサイト診断を実行</Button>
@@ -157,40 +171,21 @@ export function InsightsView(p: InsightsViewProps) {
   );
 }
 
-function InsightsBody({ metrics, followUpButton, diagnoses, nextAtText, reportSend, renderDiagnosisDialog }: {
-  metrics: ProjectMetrics; followUpButton: ReactNode; diagnoses: DiagnosisReport[]; nextAtText: string; reportSend: ReactNode; renderDiagnosisDialog: RenderDiagnosisDialog;
-}) {
+/**
+ * アクセス・問い合わせの指標の部分（注記・KPI・推移・流入経路・ページ別）。デモのインサイトと live の見本表示で共有する。
+ * aside: ページ別パフォーマンスの隣に置くもの（デモは AI改善提案）。無ければ ページ別だけを 1 列で出す。
+ */
+export function MetricsSection({ metrics, notice, aside, hidePages }: { metrics: ProjectMetrics; notice: string; aside?: ReactNode; hidePages?: boolean }) {
   const { last, before } = pointsOf(metrics);
   const TRAFFIC_SOURCES = metrics.traffic;
   const PAGE_PERFORMANCE = metrics.pagePerformance;
   const reduced = useReducedMotion();
-  const [dialog, setDialog] = useState<{ open: boolean; report: DiagnosisReport | null }>({ open: false, report: null });
-  const latest = diagnoses[0];
   const anim = !reduced;
-
-  // 4か月単位の診断サイクル（リニューアルの月を起点。案件ごと）
-  const cycles = [
-    { label: 'リニューアル', sub: metrics.renewalMonth },
-    { label: '4か月後', sub: '第1回 診断' },
-    { label: '8か月後', sub: '第2回 診断' },
-    { label: '12か月後', sub: '第3回 診断' },
-  ];
-  const doneCycles = Math.min(diagnoses.length, 3);
-  const nextAt = nextAtText;
-
   return (
     <>
-      <PageHeader
-        eyebrow="⑧ 改善"
-        icon={<BarChart3 size={15} />}
-        title="インサイト"
-        description="アクセスと問い合わせの推移を見ながら、4か月ごとのAI診断で次の改善を決めます。"
-        actions={<Button variant="contained" startIcon={<ScanSearch size={16} />} onClick={() => setDialog({ open: true, report: null })}>AIサイト診断を実行</Button>}
-      />
-
       <Stack direction="row" spacing={1.25} alignItems="center" role="note" sx={{ mb: 3, px: 2, py: 1.25, borderRadius: '14px', bgcolor: tokens.color.warningSoft, color: tokens.color.warningInk }}>
         <Info size={17} style={{ flexShrink: 0 }} />
-        <Typography variant="body2" sx={{ fontWeight: 600 }}>この画面の数値・グラフ・診断結果はすべてデモデータです（実際の計測値ではありません）。</Typography>
+        <Typography variant="body2" sx={{ fontWeight: 600 }}>{notice}</Typography>
       </Stack>
 
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, 1fr)' }, gap: 2, mb: 3 }}>
@@ -241,7 +236,8 @@ function InsightsBody({ metrics, followUpButton, diagnoses, nextAtText, reportSe
         </Surface>
       </Box>
 
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1fr 1fr' }, gap: 3, mb: 3 }}>
+      {/* hidePages: live の見本表示では出さない（見本のページ名は別業種のもので、案件の画面に合わない。2026-12-21 レビュー） */}
+      {hidePages ? null : <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: aside ? '1fr 1fr' : '1fr' }, gap: 3, mb: 3 }}>
         <Surface>
           <SectionTitle title="ページ別パフォーマンス" />
           <Stack spacing={1.75}>
@@ -268,7 +264,39 @@ function InsightsBody({ metrics, followUpButton, diagnoses, nextAtText, reportSe
             })}
           </Stack>
         </Surface>
+        {aside}
+      </Box>}
+    </>
+  );
+}
 
+function InsightsBody({ metrics, followUpButton, diagnoses, nextAtText, reportSend, renderDiagnosisDialog }: {
+  metrics: ProjectMetrics; followUpButton: ReactNode; diagnoses: DiagnosisReport[]; nextAtText: string; reportSend: ReactNode; renderDiagnosisDialog: RenderDiagnosisDialog;
+}) {
+  const [dialog, setDialog] = useState<{ open: boolean; report: DiagnosisReport | null }>({ open: false, report: null });
+  const latest = diagnoses[0];
+
+  // 4か月単位の診断サイクル（リニューアルの月を起点。案件ごと）
+  const cycles = [
+    { label: 'リニューアル', sub: metrics.renewalMonth },
+    { label: '4か月後', sub: '第1回 診断' },
+    { label: '8か月後', sub: '第2回 診断' },
+    { label: '12か月後', sub: '第3回 診断' },
+  ];
+  const doneCycles = Math.min(diagnoses.length, 3);
+  const nextAt = nextAtText;
+
+  return (
+    <>
+      <PageHeader
+        eyebrow="⑧ 改善"
+        icon={<BarChart3 size={15} />}
+        title="インサイト"
+        description="アクセスと問い合わせの推移を見ながら、4か月ごとのAI診断で次の改善を決めます。"
+        actions={<Button variant="contained" startIcon={<ScanSearch size={16} />} onClick={() => setDialog({ open: true, report: null })}>AIサイト診断を実行</Button>}
+      />
+
+      <MetricsSection metrics={metrics} notice="この画面の数値・グラフ・診断結果はすべてデモデータです（実際の計測値ではありません）。" aside={(
         <Surface>
           <SectionTitle title="AI改善提案" sub={<Box sx={{ ml: 1 }}><AiBadge /></Box>} />
           {latest ? (
@@ -289,7 +317,7 @@ function InsightsBody({ metrics, followUpButton, diagnoses, nextAtText, reportSe
             </Stack>
           ) : <Typography variant="body2" color="text.secondary">まだ診断がありません。</Typography>}
         </Surface>
-      </Box>
+      )} />
 
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1fr 1fr' }, gap: 3 }}>
         <Surface>
