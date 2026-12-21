@@ -32,7 +32,7 @@ test('生成の可否は admin だけ（on でも開発者・お客様は不可�
   for (const r of ['developer', 'client', 'none', 'partner']) assert.equal(studioAiGenerationAllowed(on, r, 'p9'), false, r);
 });
 test('Secret の結び付け: off・未設定・不明値は無し／internal・on は 2 本', () => {
-  const two = ['ANTHROPIC_API_KEY', 'STITCH_API_KEY'];
+  const two = ['ANTHROPIC_API_KEY', 'GEMINI_API_KEY'];
   for (const e of [{}, { STUDIO_AI_MODE: 'off' }, { STUDIO_AI_MODE: 'maybe' }, { STUDIO_AI_MODE: '' }]) assert.deepEqual(studioWorkerSecretNames(e), [], JSON.stringify(e));
   for (const m of ['internal', 'on']) assert.deepEqual(studioWorkerSecretNames({ STUDIO_AI_MODE: m }), two, m);
 });

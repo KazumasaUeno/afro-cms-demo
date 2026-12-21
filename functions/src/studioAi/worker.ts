@@ -23,8 +23,8 @@ import type { ClaudeAdapter, StitchGenerator } from '../present/ports';
 import { presentAfterBuildOptions, type PresentPricing } from '../present/task';
 import { LIVE, PURGE_LOCK_ID, closeRun as closeRunTx, extendLockInTx, isLive, metaRef, num, obj, pageRef, type Doc } from './common';
 import { studioAiEnabled, studioImagesEnabled, type StudioAiFlags, type StudioImagesMode } from './flags';
-import { STUDIO_IMAGE_LIMITS, STUDIO_IMAGE_ROLES, STUDIO_SITE_PHOTO_MIN, isStudioImageSha, type StudioImageRef } from '../ai/shared/studioAiImages';
-import { assignStudioImages, fetchStitchImages, fetchStudioSiteImages, gcStudioImages, saveStudioImages, stitchSlotUrls, studioImagePath, type SaveGuard, type SiteImageDeps, type SiteImageStatus, type StitchFetchDeps, type StudioImageBlob } from './images';
+import { STUDIO_IMAGE_LIMITS, STUDIO_IMAGE_ROLES, isStudioImageSha, type StudioImageRef } from '../ai/shared/studioAiImages';
+import { assignStudioImages, fetchStudioSiteImages, gcStudioImages, saveStudioImages, studioImagePath, type SaveGuard, type SiteImageDeps, type SiteImageStatus, type StudioImageBlob } from './images';
 import type { StudioTaskQueue } from './handlers';
 import { STUDIO_DAY_JPY_ALERT, studioBook, studioDayKey, studioRunPath, studioUsagePath } from './ledger';
 import { fetchStudioPageText, maskNamesOnly, neutralizeFormControls, neutralizeLinks, redactForAi, type StudioFetchOnce } from './page';
@@ -39,7 +39,7 @@ export interface StudioWorkerDeps {
   runtime: () => Promise<StudioRuntime | null>;
   fetchPage: StudioFetchOnce;
   /** 画像（F1。IMPL_PLAN_STUDIO_IMAGES_PINS U3）。無ければ画像は動かさない（今まで通り）。mode が off でも動かさない */
-  images?: { mode: () => StudioImagesMode; site: SiteImageDeps; stitch: StitchFetchDeps };
+  images?: { mode: () => StudioImagesMode; site: SiteImageDeps };
 }
 /** 画像の関門が開いているか（STUDIO_AI_IMAGES が on かつ スタジオ AI が有効）。off・不明・deps 無しは false＝取得・保存を一切しない（AC-I-20） */
 const imagesOn = (deps: StudioWorkerDeps): boolean => !!deps.images && studioImagesEnabled(deps.flags(), deps.images.mode());
@@ -306,7 +306,7 @@ interface ImageResult { refs: StudioImageRef[]; status: 'ok' | 'partial' | 'none
  * 1 案の HTML を作る。画像の関門が閉じていれば今まで通り（beforeImages=null・画像の項目なし＝同じ HTML）。
  * 開いていれば brief の目録を buildAfterHtml へ渡し、今のサイトの写真が <3 枚のときだけ Stitch の画像（許可リストの URL）で空き枠を埋める。画像の例外は画像なしの HTML に倒す（imageStatus=error）
  */
-async function buildVariantHtml(deps: StudioWorkerDeps, p: StudioAiTaskPayload, variant: StudioAiVariantId, rt: StudioRuntime, brief: unknown, sendBrief: PresentBrief, stitchHtml: string, cfg: Parameters<typeof buildAfterHtml>[1], pageKey: string): Promise<{ html: string | null; img: ImageResult | null }> {
+async function buildVariantHtml(deps: StudioWorkerDeps, p: StudioAiTaskPayload, variant: StudioAiVariantId, rt: StudioRuntime, brief: unknown, sendBrief: PresentBrief, stitchHtml: string, cfg: Parameters<typeof buildAfterHtml>[1], _pageKey: string): Promise<{ html: string | null; img: ImageResult | null }> {
   const { pid, runId } = p;
   const opts = () => presentAfterBuildOptions(STUDIO_STITCH_INDEX[variant], sendBrief, true, rt.compileAfterCss, null);
   if (!imagesOn(deps)) return { html: (await buildAfterHtml(stitchHtml, cfg, null, opts())).html, img: null };
@@ -314,23 +314,11 @@ async function buildVariantHtml(deps: StudioWorkerDeps, p: StudioAiTaskPayload, 
   try {
     const built = (await buildAfterHtml(stitchHtml, cfg, site.map(({ id, role, w, h, bytes }) => ({ id, role, w, h, bytes })), opts())).html;
     if (built === null) return { html: null, img: null };
-    const sd = deps.images!.stitch; const notes: string[] = [];
+    const notes: string[] = [];
     const st = obj(brief).siteImageStatus;
     if (st === 'partial') notes.push('site-partial'); else if (st === 'failed') notes.push('site-failed');
-    let blobs = new Map<string, StudioImageBlob>();
-    if (site.filter((s) => s.role === 'photo').length < STUDIO_SITE_PHOTO_MIN) {
-      const urls = [...new Set(stitchSlotUrls(built, stitchHtml, sd.allow).filter((u): u is string => u !== null))];
-      if (urls.length > 0) {
-        const siteBytes = site.reduce((n, s) => n + s.bytes, 0);
-        blobs = await fetchStitchImages(urls, sd, { maxCount: Math.max(0, STUDIO_IMAGE_LIMITS.perRun - new Set(site.map((s) => s.sha)).size), maxBytes: Math.max(0, Math.floor((STUDIO_IMAGE_LIMITS.totalBytes - siteBytes) / 3)) }, deps.log, { pid, runId, variant });
-        if (blobs.size > 0) {
-          const sv = await saveStudioImages(deps.db, pid, pageKey, [...blobs.values()], { now: deps.now, log: deps.log, guard: imageWriteGuard(deps, pid, runId, pageKey) }, { pid, runId, variant });
-          if (sv.failed > 0) { blobs = new Map(); notes.push('save-failed'); }
-        }
-        if (blobs.size < urls.length && !notes.includes('save-failed')) notes.push('stitch-partial');
-      }
-    }
-    const a = assignStudioImages({ built, raw: blobs.size > 0 ? stitchHtml : null, site, stitch: blobs, allow: sd.allow });
+    // F2: Stitch を使わないので、画像は今のサイトの写真（site）だけ。生成 HTML の画像スロットは外部 URL を取らない（stitch=空・raw=null）
+    const a = assignStudioImages({ built, raw: null, site, stitch: new Map<string, StudioImageBlob>(), allow: [] });
     return { html: a.html, img: { refs: a.refs, status: a.refs.length === 0 ? 'none' : notes.length > 0 ? 'partial' : 'ok', notes } };
   } catch (e) {
     deps.log.error('studio.images.variant-error', { event: 'studio.images', pid, runId, variant, errorCode: errorCodeOf(e) });

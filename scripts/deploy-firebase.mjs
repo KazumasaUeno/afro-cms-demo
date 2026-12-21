@@ -747,7 +747,8 @@ export function checkPresentGuard(project, { functionsDir = join(root, 'function
 // ---------------- デザインスタジオのページごと AI 3 案（STUDIO_AI_MODE。DATA_STUDIO_AI_DESIGN §12・THREAT T-13・T-14・IMPL_PLAN U5） ----------------
 // 値の解釈は functions/src/studioAi/flags.ts と同じ。既存の checkAiDesignLegalClearance（AI_DESIGN_MODE。文言の AI）は変えない
 export const STUDIO_AI_COLLECTIONS_EXPECTED = ['studioAi', 'studioAiTargetLog', 'studioAiPages', 'studioAiRuns'];
-export const STUDIO_SECRETS = ['STITCH_API_KEY', 'ANTHROPIC_API_KEY'];
+// F2: スタジオ worker は image2html（Claude + Gemini）。Stitch は要求しない（present の worker は引き続き STITCH_API_KEY を要る＝PRESENT_STITCH_SECRET）
+export const STUDIO_SECRETS = ['GEMINI_API_KEY', 'ANTHROPIC_API_KEY'];
 export const STUDIO_PURGE_FN = 'purgeStudioAiProject';
 export const STUDIO_SWEEP_FN = 'sweepStudioAiRuns';
 export const STUDIO_RETENTION_FILE = join(root, 'docs', 'design', 'DATA_RETENTION_DRAFT.md');
@@ -963,7 +964,7 @@ function runRulesTestsForGuard() {
 /**
  * スタジオ AI の関門。返り値は mode。off・未設定は何も見ない。綴り違いは throw。
  * internal（社内。全案件で生成・admin の依頼と代理承認だけ。お客様には見せない。SO-INT）: 法務の行「AI-SCOPE: design-studio」・費用 params・
- * Stitch と Anthropic の Secret の有効な版・削除の配線を全部要求する。保持日数は要求しない（ユーザー決定: 案件の削除まで保持。時間では消さない）
+ * Gemini と Anthropic の Secret の有効な版・削除の配線を全部要求する。保持日数は要求しない（ユーザー決定: 案件の削除まで保持。時間では消さない）
  * on（お客様の案件すべて。IMPL_PLAN_STUDIO_AI_ONLY U7）: 法務の行は「AI-SCOPE: design-studio-customer」（design-studio だけでは止める）。
  * 許可リストは要求しない・効かせない（あれば無視の警告ログ）。加えて ②既知名マスクの配線（ビルド済み lib の関数を実行して確認。lib を見る段だけ）・
  * ⑥ Rules テストの件数 1 以上・失敗 0（lib を見る段だけ）。費用 params・Secret・削除の配線は internal と同じ。

@@ -571,15 +571,15 @@ test('TEST-11 Secret は worker（studioAiTask）だけ: callable 6 本は Secre
   assert.ok(w1.taskQueueTrigger); assert.equal(w1.serviceAccountEmail, AI_WORKER_SERVICE_ACCOUNT); assert.equal(w1.taskQueueTrigger.retryConfig.maxAttempts, 1);
   assert.ok(w1.taskQueueTrigger.invoker === undefined || (Array.isArray(w1.taskQueueTrigger.invoker) && !w1.taskQueueTrigger.invoker.includes('public')));
   // 結び付けは STUDIO_AI_MODE が internal・on の読み込みのときだけ（SO-D0）（off では鍵が無くてもデプロイできる）
-  assert.deepEqual(studioWorkerSecretNames({}), []); assert.deepEqual(studioWorkerSecretNames({ STUDIO_AI_MODE: 'on' }), ['ANTHROPIC_API_KEY', 'STITCH_API_KEY']); assert.deepEqual(studioWorkerSecretNames({ STUDIO_AI_MODE: 'off' }), []);
-  assert.deepEqual(studioWorkerSecretNames({ STUDIO_AI_MODE: 'internal' }), ['ANTHROPIC_API_KEY', 'STITCH_API_KEY']);
+  assert.deepEqual(studioWorkerSecretNames({}), []); assert.deepEqual(studioWorkerSecretNames({ STUDIO_AI_MODE: 'on' }), ['ANTHROPIC_API_KEY', 'GEMINI_API_KEY']); assert.deepEqual(studioWorkerSecretNames({ STUDIO_AI_MODE: 'off' }), []);
+  assert.deepEqual(studioWorkerSecretNames({ STUDIO_AI_MODE: 'internal' }), ['ANTHROPIC_API_KEY', 'GEMINI_API_KEY']);
   const dir = fileURLToPath(new URL('../../functions/', import.meta.url));
   const code = "const {makeStudioAiFunctions}=require('./lib/studioAi/index.js');const f=makeStudioAiFunctions({region:'asia-northeast1',enforceAppCheck:false,cors:false});"
     + "console.log(JSON.stringify(Object.fromEntries(Object.entries(f).map(([k,v])=>[k,(v.__endpoint.secretEnvironmentVariables??[]).map(s=>s.key).sort()]))))";
   const r = spawnSync(process.execPath, ['-e', code], { cwd: dir, env: { ...process.env, STUDIO_AI_MODE: 'internal' }, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   const bound = JSON.parse(r.stdout.trim().split('\n').at(-1));
-  assert.deepEqual(bound.studioAiTask, ['ANTHROPIC_API_KEY', 'STITCH_API_KEY']);
+  assert.deepEqual(bound.studioAiTask, ['ANTHROPIC_API_KEY', 'GEMINI_API_KEY']);
   for (const [k, v] of Object.entries(bound)) if (k !== 'studioAiTask') assert.deepEqual(v, [], `${k} に Secret を結ばない`);
 });
 
@@ -851,7 +851,7 @@ async function imgDeps(o = {}) {
   const photos = Array.from({ length: o.photos ?? 3 }, (_, i) => ({ id: i, role: 'photo', w: 600 + i, h: 400, bytes: 10 }));
   const imgs = await Promise.all(photos.map(async (p, i) => `<img data-pid="${p.id}" src="${await dataPng(p.w, p.h, { r: 10 * i, g: 90, b: 160 })}" alt="">`));
   const snapshot = async () => { calls.snap += 1; if (o.onSnap) await o.onSnap(); if (o.fail) return { ok: false, code: 'url-unreachable', elapsedMs: 1 }; return { ok: true, snapshot: { finalHost: 'test.example', beforeHtml: `<body>${imgs.join('')}</body>`, beforeImages: photos } }; };
-  return { calls, build: () => ({ mode: () => o.mode ?? 'on', site: { resolve: async () => [{ address: '93.184.216.34', family: 4 }], snapshot }, stitch: { resolve: async () => { calls.resolve += 1; return [{ address: '93.184.216.34', family: 4 }]; } } }) };
+  return { calls, build: () => ({ mode: () => o.mode ?? 'on', site: { resolve: async () => [{ address: '93.184.216.34', family: 4 }], snapshot } }) };
 }
 const imgDocs = async () => (await db.collection(`${PAGE}/studioAiImages`).get()).docs;
 const variantDocs = async () => Object.fromEntries((await vdocs()).map((d) => [d.id, d.data()]));

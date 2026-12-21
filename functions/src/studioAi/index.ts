@@ -25,10 +25,13 @@ import {
   handleDeletePage, handleGetStatus, handlePurgeProject, handleResetStyle, handleSaveTargets, handleStartRun, type StudioDeps, type StudioTaskQueue,
 } from './handlers';
 
-/** Secret は worker だけ（M3・C-11a）。STUDIO_AI_MODE が internal・on の読み込みのときだけ結ぶ（off では STITCH_API_KEY が無くてもデプロイできる） */
-export const studioWorkerSecretNames = (env: NodeJS.ProcessEnv): string[] => (parseStudioMode(env.STUDIO_AI_MODE) !== 'off' ? ['ANTHROPIC_API_KEY', 'STITCH_API_KEY'] : []);
+/** Secret は worker だけ（M3・C-11a）。STUDIO_AI_MODE が internal・on の読み込みのときだけ結ぶ（off では GEMINI_API_KEY が無くてもデプロイできる） */
+export const studioWorkerSecretNames = (env: NodeJS.ProcessEnv): string[] => (parseStudioMode(env.STUDIO_AI_MODE) !== 'off' ? ['ANTHROPIC_API_KEY', 'GEMINI_API_KEY'] : []);
 const SECRETS = studioWorkerSecretNames(process.env).map((n) => defineSecret(n));
 const secretValue = (n: string): string => SECRETS.find((s) => s.name === n)?.value() ?? '';
+
+/** F2: スタジオの出口は image2html（Claude + Gemini）。present の既定（stitch）に依存しない。Stitch の鍵は渡さない */
+export const STUDIO_LIVE_OPTS = { provider: 'image2html' } as const;
 
 export const STUDIO_WORKER = { timeoutSeconds: 720, memory: '1GiB', maxInstances: 3, dispatchDeadlineSeconds: 780 } as const;
 
@@ -64,13 +67,13 @@ export function makeStudioAiFunctions(opts: { region: string; enforceAppCheck: b
   }, async (req) => {
     await handleStudioTask(req.data, {
       db: getFirestore(), now: Date.now, newToken: () => randomBytes(16).toString('base64url'), log: functionsLogger, flags: readStudioAiFlags, tasks, fetchPage: defaultStudioFetchOnce(),
-      // 画像（STUDIO_AI_IMAGES が on のときだけ動く。既定 off。許可リストはコードの定数＝空の間は Stitch の画像を取らない）
-      images: { mode: readStudioImagesMode, site: { resolve: systemResolver }, stitch: { resolve: systemResolver } },
+      // 画像（STUDIO_AI_IMAGES が on のときだけ動く。既定 off。F2: 今のサイトの写真だけ。Stitch は使わない）
+      images: { mode: readStudioImagesMode, site: { resolve: systemResolver } },
       runtime: async (): Promise<StudioRuntime | null> => {
         // 費用の params は present と共有（単価・不正なら呼ばない）。mock・off の present の mode には依存しない（Stitch・Anthropic の鍵が両方あるときだけ）
         const cost = readPresentCostParams();
         if (!cost.ok) { functionsLogger.error('studio.config.invalid', { event: 'studio.config', invalid: cost.invalid }); return null; }
-        const live = resolveLiveAdapters({ anthropic: secretValue('ANTHROPIC_API_KEY'), stitch: secretValue('STITCH_API_KEY') }, cost.params, functionsLogger);
+        const live = resolveLiveAdapters({ anthropic: secretValue('ANTHROPIC_API_KEY'), stitch: '', gemini: secretValue('GEMINI_API_KEY') }, cost.params, functionsLogger, STUDIO_LIVE_OPTS);
         return live ? { ...live, pricing: livePricing(live.claude, cost.params) } : null;
       },
     });

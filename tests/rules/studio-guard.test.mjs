@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DESIGN_PIN_COLLECTIONS_EXPECTED, STUDIO_AI_COLLECTIONS_EXPECTED, checkAiLegalClearance, checkDesignStudioGuard, checkStudioHtmlIoGuard, checkStudioImagesGuard, parseStudioHtmlIoStrict, parseStudioImagesStrict, sourceDesignPinCollections, parseStudioAllowlist, parseStudioModeStrict, sourceStudioCollections, studioRedactWiringOk } from '../../scripts/deploy-firebase.mjs';
+import { DESIGN_PIN_COLLECTIONS_EXPECTED, STUDIO_AI_COLLECTIONS_EXPECTED, checkAiLegalClearance, checkDesignStudioGuard, checkStudioHtmlIoGuard, checkStudioImagesGuard, STUDIO_SECRETS, parseStudioHtmlIoStrict, parseStudioImagesStrict, sourceDesignPinCollections, parseStudioAllowlist, parseStudioModeStrict, sourceStudioCollections, studioRedactWiringOk } from '../../scripts/deploy-firebase.mjs';
 
 const P = 'afro-test-proj';
 const ENV = 'STUDIO_AI_MODE=internal\nSTUDIO_AI_PROJECT_ALLOWLIST=p1\nPRESENT_JPY_PER_USD=160\nPRESENT_STITCH_JPY_PER_SCREEN=50\n';
@@ -56,12 +56,12 @@ test('internal: 費用 params が無い・不正 → 止まる', () => {
   for (const bad of ['PRESENT_JPY_PER_USD=', 'PRESENT_JPY_PER_USD=0', 'PRESENT_STITCH_JPY_PER_SCREEN=-1', 'PRESENT_STITCH_JPY_PER_SCREEN=1e3']) assert.throws(() => run({ env: ENV + bad + '\n' }), /費用の params/, bad);
   assert.throws(() => run({ env: ENV.replace('PRESENT_JPY_PER_USD=160\n', '') }), /PRESENT_JPY_PER_USD/);
 });
-test('internal: Stitch・Anthropic の Secret の有効な版が無い・gcloud 失敗 → 止まる（--project を明示）', () => {
+test('internal: Gemini・Anthropic の Secret の有効な版が無い・gcloud 失敗 → 止まる（--project を明示）', () => {
   const calls = [];
   const exec = (args) => { calls.push(args); return args[3] === 'ANTHROPIC_API_KEY' ? { status: 0, stdout: '[]' } : { status: 0, stdout: '[{}]' }; };
   assert.throws(() => run({}, { exec }), /ANTHROPIC_API_KEY に有効な版がありません/);
   assert.ok(calls.every((a) => a.includes('--project') && a.includes(P)));
-  assert.throws(() => run({}, { exec: (a) => (a[3] === 'STITCH_API_KEY' ? { status: 0, stdout: '[]' } : okExec()) }), /STITCH_API_KEY に有効な版がありません/);
+  assert.throws(() => run({}, { exec: (a) => (a[3] === 'GEMINI_API_KEY' ? { status: 0, stdout: '[]' } : okExec()) }), /GEMINI_API_KEY に有効な版がありません/);
   assert.throws(() => run({}, { exec: () => ({ status: 1, stdout: '', error: null }) }), /STUDIO_AI_MODE=internal ですが Secret/);
 });
 test('internal: 削除の配線の欠け（export・コレクション不一致・runbook の印・片付けの段・lib）→ それぞれ止まる', () => {
@@ -126,7 +126,7 @@ test('on: 費用 params が無い・不正 → 止まる', () => {
   assert.throws(() => runOn({ env: ENV_ON + 'PRESENT_STITCH_JPY_PER_SCREEN=0\n' }), /費用の params/);
 });
 test('on: Secret の有効な版が無い → 止まる', () => {
-  assert.throws(() => runOn({}, { exec: (a) => (a[3] === 'STITCH_API_KEY' ? { status: 0, stdout: '[]' } : okExec()) }), /STITCH_API_KEY に有効な版がありません/);
+  assert.throws(() => runOn({}, { exec: (a) => (a[3] === 'GEMINI_API_KEY' ? { status: 0, stdout: '[]' } : okExec()) }), /GEMINI_API_KEY に有効な版がありません/);
   assert.throws(() => runOn({}, { exec: (a) => (a[3] === 'ANTHROPIC_API_KEY' ? { status: 0, stdout: '[]' } : okExec()) }), /ANTHROPIC_API_KEY に有効な版がありません/);
 });
 test('on: 削除の配線の欠け・保持文書の印が無い → 止まる', () => {
@@ -274,4 +274,12 @@ test('html-io: checkAiLegalClearance から呼ばれる（関門の配線）。�
   const design = readFileSync(new URL('../../functions/src/design/index.ts', import.meta.url), 'utf8');
   for (const name of HIO_NAMES) assert.match(design, new RegExp(`const ${name} = onCall\\(`), `${name} は onCall（enforceAppCheck は callableOpts）`);
   assert.match(design, /const callableOpts = \{ enforceAppCheck: opts\.enforceAppCheck/);
+});
+
+test('F2: スタジオの Secret は GEMINI+ANTHROPIC・Stitch の Secret の版が無くてもスタジオの関門は通る', () => {
+  assert.deepEqual(STUDIO_SECRETS, ['GEMINI_API_KEY', 'ANTHROPIC_API_KEY']);
+  const asked = [];
+  const exec = (a) => { asked.push(a[3]); return a[3] === 'STITCH_API_KEY' ? { status: 0, stdout: '[]' } : okExec(); };
+  assert.equal(run({}, { exec }), 'internal');
+  assert.ok(!asked.includes('STITCH_API_KEY'), 'Stitch の Secret を問い合わせない');
 });
