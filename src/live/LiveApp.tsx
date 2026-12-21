@@ -37,6 +37,7 @@ const LiveAiSeoPage = lazy(() => import('./pages/LiveAiSeoPage'));
 const LiveReleasePage = lazy(() => import('./pages/LiveReleasePage'));
 const LivePortalReportsPage = lazy(() => import('./pages/LivePortalReportsPage'));
 // 営業プレゼンモード（2026-12-01 ユーザー指示「管理者画面にプレゼンボタンを追加して、内容も一旦一緒で」）。demo と同じ画面・同じ見本データ。全画面（LiveShell の枠を出さない）
+const LivePrivacyPage = lazy(() => import('./pages/LivePrivacyPage'));
 const PresentPage = lazy(() => import('@/features/present/PresentPage'));
 // ライブ提案（PRESENT_LIVE_PLAN U6。URL → ヒアリング → Stitch 3 案 → Before/After → PDF → 削除。admin だけ。callable 側も admin を検査する）
 const LivePresentPage = lazy(() => import('@/features/present/live/LivePresentPage'));
@@ -104,6 +105,10 @@ const router = createBrowserRouter([{
       // AI SEO（2026-12-11。見た目だけのモック。運用の段階のボタンから開く）
       { path: 'seo', element: <RoleRoute roles={admin}><HearingGate><LiveAiSeoPage /></HearingGate></RoleRoute> },
       { path: 'users', element: <RoleRoute roles={admin}><LiveUsersPage /></RoleRoute> },
+      // プライバシーポリシー（2026-12-21。ログインした人だけ＝LiveShell の認証の内側。役割ごとの URL は liveNav.ts PRIVACY_PATH）
+      { path: 'privacy', element: <RoleRoute roles={admin}><LivePrivacyPage /></RoleRoute> },
+      { path: 'dev/privacy', element: <RoleRoute roles={dev}><LivePrivacyPage /></RoleRoute> },
+      { path: 'portal/privacy', element: <RoleRoute roles={client}><LivePrivacyPage /></RoleRoute> },
       { path: 'present', element: <RoleRoute roles={admin}><PresentPage /></RoleRoute> },
       { path: 'present/live', element: <RoleRoute roles={admin}><LivePresentPage /></RoleRoute> },
       { path: 'dev', element: <RoleRoute roles={dev}><LiveDashboardPage /></RoleRoute> },

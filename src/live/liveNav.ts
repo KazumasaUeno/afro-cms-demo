@@ -1,4 +1,4 @@
-import { CalendarDays, ClipboardCheck, FolderKanban, LayoutDashboard, ListTodo, Megaphone, MessageSquare, PenLine, ScrollText } from 'lucide-react';
+import { CalendarDays, ClipboardCheck, FolderKanban, LayoutDashboard, ListTodo, Megaphone, MessageSquare, PenLine, ScrollText, ShieldCheck } from 'lucide-react';
 import { AREAS, type AreaId, type NavItem } from '@/components/layout/nav';
 import { hasReply, unansweredCount } from './consult';
 import type { ProjectDoc } from './model';
@@ -96,4 +96,13 @@ export function liveNavMarks(role: LiveRole, docs: readonly ProjectDoc[], uid: s
   if (role === 'client') return docs[0] && hasReply(docs[0]) ? { '/portal/chat': { count: 1, mark: '返信あり' } } : {};
   const count = unansweredCount(docs, role, uid);
   return count > 0 ? { [role === 'admin' ? '/chat' : '/dev/chat']: { count } } : {};
+}
+
+/**
+ * プライバシーポリシー（2026-12-21 ユーザー指示。サイドバーのアイコン欄・「プレゼン」の近く）。メニューの並び（LIVE_NAV）ではなくレールの下に出す。
+ * ログインしている全員（admin・開発者・お客様）が開ける。公開ページではない（LiveShell の認証の内側）
+ */
+export const PRIVACY_PATH: Record<LiveRole, string> = { admin: '/privacy', developer: '/dev/privacy', client: '/portal/privacy' };
+export function privacyNavItem(role: LiveRole): NavItem {
+  return { to: PRIVACY_PATH[role], label: 'プライバシーポリシー', icon: ShieldCheck, match: [PRIVACY_PATH[role]], hint: 'プライバシーポリシー（個人情報の取扱い）' };
 }

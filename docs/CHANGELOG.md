@@ -1694,3 +1694,9 @@
 - 本番反映（2026-12-21 15:10 JST。ユーザー OK）: hosting:app だけ（main 052f5dd）。Hosting 版 `ab4e9865f3e7094d`（前 `f3f7c9e8949d662a`）。build-meta は internal/off/off で前と同じ。本番のアイグランのインサイトでデモ表示の帯と見本の数値を確認。戻し: `npx firebase hosting:clone afro-cms-4a6ff@f3f7c9e8949d662a afro-cms-4a6ff:live --project afro-cms-4a6ff`
 - 同日（ユーザー「デモがある間は、デモのオン、オフで切替できたらいい」）: インサイトの見出しの右に「デモ表示」のスイッチ（未接続の間だけ）。オフで「未接続です」の案内に戻る。このブラウザの localStorage（afrocms.insights.sampleMetrics）に覚える・既定はオン・DB には書かない。test:unit 1587/1595（失敗 8 件は main と同じ）・tsc 0・ローカルで切替を確認
 - 本番反映（2026-12-21 15:28 JST。ユーザー OK・レビュー Blocker/Major なし）: hosting:app だけ（main 9698205）。Hosting 版 `e4fd5290ff5ba1e4`（前 `ab4e9865f3e7094d`）。build-meta internal/off/off。本番でスイッチ（オン）を確認（強制再読み込みの後。ユーザーのブラウザの設定を書かないよう本番では切り替えていない）。戻し: `npx firebase hosting:clone afro-cms-4a6ff@ab4e9865f3e7094d afro-cms-4a6ff:live --project afro-cms-4a6ff`
+
+## プライバシーポリシーのページとサイドバーのボタン — 2026-12-21
+
+- ユーザー指示: サイドバーのアイコン（プレゼンの下）に「プライバシーポリシー」。CMS 内のページ・ログインした人だけ（/privacy・/dev/privacy・/portal/privacy。いずれも認証の内側）。文面はユーザー提供の Word「プライバシーポリシー_初版」をそのまま（src/live/privacyPolicy.ts。第1〜19条＋附則。附則の日付は空欄のまま）。スマホはメニュー（ドロワー）に同じ項目
+- 文面と実装の差（ユーザーへ報告済み）: 第12・15条の AWS/KMS は移行前、第6条の自動マスキングは全経路で未確認
+- test:unit 1591/1599（失敗 8 件は main と同じ）・tsc 0・build:live ok・確認用ページで表示を確認

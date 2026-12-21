@@ -80,3 +80,16 @@ test('liveNavMarks: 相談の未対応（アーカイブ除く）・お客様の
   assert.deepEqual(liveNavMarks('client', [doc('a', { consult: c('client') })], 'c1'), {});
   assert.deepEqual(liveNavMarks('client', [], 'c1'), {});
 });
+
+test('プライバシーポリシー（2026-12-21）: 役割ごとの URL・メニュー項目（LIVE_NAV には入れない）・選択中', async () => {
+  const { PRIVACY_PATH, privacyNavItem } = await import('@/live/liveNav');
+  assert.deepEqual(PRIVACY_PATH, { admin: '/privacy', developer: '/dev/privacy', client: '/portal/privacy' });
+  for (const role of ['admin', 'developer', 'client']) {
+    const item = privacyNavItem(role);
+    assert.equal(item.label, 'プライバシーポリシー');
+    assert.equal(item.to, PRIVACY_PATH[role]);
+    assert.ok(isActive(item, PRIVACY_PATH[role]));
+    assert.ok(!LIVE_NAV[role].some((i) => i.to === item.to), 'メニューの並びには入れない');
+    assert.ok(!LIVE_NAV[role].some((i) => isActive(i, item.to)), '他の項目が選択中にならない');
+  }
+});
