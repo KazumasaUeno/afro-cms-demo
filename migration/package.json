@@ -4,8 +4,11 @@
   "version": "0.1.0",
   "type": "module",
   "description": "Firebase -> AWS migration tools (F1 inventory/export, F4 transform/load/reconcile). Read-only against Firebase. Not part of the app build.",
-  "engines": { "node": ">=22.6" },
+  "engines": {
+    "node": ">=22.6"
+  },
   "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "node --experimental-strip-types --no-warnings --test \"tests/*.test.ts\"",
     "test:emulator": "node scripts/test-emulator.mjs",
     "inventory": "node --experimental-strip-types --no-warnings src/cli/inventory.ts",
@@ -21,6 +24,8 @@
     "uuid": "^11.0.0"
   },
   "devDependencies": {
-    "aws-sdk-client-mock": "^4.1.0"
+    "@types/node": "^22.20.8",
+    "aws-sdk-client-mock": "^4.1.0",
+    "typescript": "^5.9.3"
   }
 }

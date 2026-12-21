@@ -19,7 +19,7 @@ export const FIRESTORE_TARGETS: readonly TargetRow[] = [
   R('projects/{pid}/schedule/{id}', 'migrate'),
   R('projects/{pid}/sitemap/{id}', 'migrate'),
   R('projects/{pid}/sitemapVersions/{id}', 'migrate'),
-  R('projects/{pid}/design/{id}', 'migrate', 'includes design/memo (code says "not migrated"; PLAN §9.5 maps design/{sid})'),
+  R('projects/{pid}/design/{id}', 'partial', 'design/{sid} migrates; design/memo is UNMAPPED (code says "not migrated"; data-backend-architect to decide)'),
   R('projects/{pid}/designVersions/{id}', 'migrate'),
   R('projects/{pid}/designVersions/{id}/aiHtml/{id}', 's3-only', 'S3 only (SP §2.8)'),
   R('projects/{pid}/designVersions/{id}/aiImg/{id}', 's3-only', 'S3 only (SP §2.8)'),

@@ -21,6 +21,6 @@ if (to.startsWith('dir:')) {
   const w = ctx.admin.initializeApp({ projectId: ctx.guard.projectId, storageBucket: bucket }, `export-sink-${Date.now()}`);
   sink = new GcsSink(w.storage().bucket(bucket) as any, prefix);
 }
-const m = await runExport({ projectId: ctx.guard.projectId, db: ctx.db, bucket: ctx.bucket, auth: flags.has('no-auth') ? undefined : ctx.auth, sink });
+const m = await runExport({ projectId: ctx.guard.projectId, db: ctx.db as never, bucket: ctx.bucket, auth: flags.has('no-auth') ? undefined : ctx.auth, sink });
 console.log(JSON.stringify({ sink: sink.describe().replace(/\/[^/]*$/, '/…'), ...exportSummary(m) }, null, 1));
 await ctx.app.delete();

@@ -9,7 +9,7 @@ import { scanAuth, scanFirestore, scanStorage } from '../scan.ts';
 const { flags, opts } = parseArgs(process.argv.slice(2));
 const ctx = await openReadOnlyFirebase({ projectId: opts.get('project'), confirmProd: flags.has('confirm-prod'), bucket: opts.get('bucket') });
 const inv = new Inventory();
-await scanFirestore(ctx.db, { onDoc: (d) => inv.addDoc(d.path, d.data), onPhantom: (p) => inv.addPhantom(p) });
+await scanFirestore(ctx.db as never, { onDoc: (d) => inv.addDoc(d.path, d.data), onPhantom: (p) => inv.addPhantom(p) });
 if (ctx.bucket) await scanStorage(ctx.bucket, (f) => inv.addFile(f.name, Number(f.metadata?.size ?? 0)));
 const authScanned = !flags.has('no-auth');
 if (authScanned) await scanAuth(ctx.auth, (u) => inv.addAuthUser(u));
