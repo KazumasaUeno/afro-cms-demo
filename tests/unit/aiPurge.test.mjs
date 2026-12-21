@@ -127,7 +127,7 @@ test('配線（src）: purge.ts の AI_DRAFT_PURGE_TARGETS に sitemap と desig
   assert.equal(guard.sourceExportsPurge(read('functions/src/index.ts')), true, 'src/index.ts が purgeAiDraftOutputs を export');
   const aiIndex = guard.stripJsComments(read('functions/src/ai/index.ts'));
   assert.match(aiIndex, /\bexport\s+function\s+makePurgeFunctions\b/);
-  assert.match(aiIndex, /import\s*\{[^}]*\bonSchedule\b[^}]*\}\s*from\s*['"]firebase-functions\/scheduler['"]/);
+  assert.match(aiIndex, /import\s*\{[^}]*\bguardedOnSchedule\b[^}]*\}\s*from\s*['"]\.\.\/common\/freeze['"]/);
   assert.match(aiIndex, /\bAI_PURGE\b/, 'スケジュール・上限は limits.ts の AI_PURGE から');
 });
 

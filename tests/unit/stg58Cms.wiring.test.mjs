@@ -16,7 +16,7 @@ test('U-B: barrel が 9 つの関数を export する（saveCmsPage・transition
 
 test('ST-05: publisher SA（serviceAccount）を持つのは deliverCmsPublishTask・cmsTick・runCmsTickNow の 3 本だけ。他は既定 SA', () => {
   const s = files().map((x) => x.s).join('\n');
-  const withSa = [...s.matchAll(/export\s+const\s+(\w+)\s*=\s*(onCall|onSchedule|onTaskDispatched)\(([\s\S]*?)\n\}\);?/g)].filter((m) => /serviceAccount\s*:/.test(m[3])).map((m) => m[1]).sort();
+  const withSa = [...s.matchAll(/export\s+const\s+(\w+)\s*=\s*guardedOn(?:Call|Schedule|Task)\('\w+',\s*([\s\S]*?)\n\}\);?/g)].filter((m) => /serviceAccount\s*:/.test(m[2])).map((m) => m[1]).sort();
   assert.deepEqual(withSa, ['cmsTick', 'deliverCmsPublishTask', 'runCmsTickNow']);
   assert.match(s, /serviceAccount\s*:\s*[A-Z_]*PUBLISHER[A-Z_]*|serviceAccount\s*:\s*'[^']*@[^']*\.iam\.gserviceaccount\.com'/, '完全形のメール（11-30 の 400 の再発防止）');
 });
@@ -32,8 +32,8 @@ test('ST-05: ユーザー向け callable（transition/save/setPublishTarget/retr
 
 test('F-6: deliverCmsPublishTask は onTaskDispatched（maxAttempts 1・maxConcurrent 5）。cmsTick は onSchedule 15 分・Asia/Tokyo・retryCount 0', () => {
   const s = files().map((x) => x.s).join('\n');
-  assert.match(s, /onTaskDispatched\(/); assert.match(s, /maxAttempts:\s*1/); assert.match(s, /maxConcurrentDispatches:\s*5|maxConcurrent:\s*5/);
-  assert.match(s, /onSchedule\(/); assert.match(s, /\*\/15 \* \* \* \*/); assert.match(s, /Asia\/Tokyo/);
+  assert.match(s, /guardedOnTask\(/); assert.match(s, /maxAttempts:\s*1/); assert.match(s, /maxConcurrentDispatches:\s*5|maxConcurrent:\s*5/);
+  assert.match(s, /guardedOnSchedule\(/); assert.match(s, /\*\/15 \* \* \* \*/); assert.match(s, /Asia\/Tokyo/);
 });
 
 test('F-6: callable は TX の中で publishJobs を積み、TX の後で enqueue。enqueue 失敗は WARN cms.enqueue.failed だけ（throw しない）', () => {

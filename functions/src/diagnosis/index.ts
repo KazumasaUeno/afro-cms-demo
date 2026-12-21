@@ -6,8 +6,7 @@
  */
 import { getFirestore } from 'firebase-admin/firestore';
 import { getFunctions } from 'firebase-admin/functions';
-import { onCall } from 'firebase-functions/https';
-import { onTaskDispatched } from 'firebase-functions/tasks';
+import { guardedOnCall, guardedOnTask } from '../common/freeze';
 import { callableCors } from '../cors';
 import { AI_WORKER_SERVICE_ACCOUNT, ANTHROPIC_API_KEY } from '../ai';
 import { readDiagnosisMode } from '../ai/flags';
@@ -27,7 +26,7 @@ export const DIAGNOSIS_TASK_FUNCTION = 'diagnoseSiteTask';
 
 export function makeDiagnosisFunctions() {
   const callableOpts = { region: REGION, enforceAppCheck: false, cors: callableCors(process.env), serviceAccount: CALLABLE_SA, memory: '256MiB', timeoutSeconds: 30, maxInstances: 2 } as const;
-  const requestDiagnosis = onCall(callableOpts, (req) =>
+  const requestDiagnosis = guardedOnCall('requestDiagnosis', callableOpts, (req) =>
     handleRequestDiagnosis(req, {
       db: getFirestore(),
       now: Date.now,
@@ -40,9 +39,9 @@ export function makeDiagnosisFunctions() {
         ),
       log: functionsLogger,
     }));
-  const shareDiagnosis = onCall(callableOpts, (req) => handleShareDiagnosis(req, { db: getFirestore(), now: Date.now, log: functionsLogger, mode: readDiagnosisMode }));
-  const createFollowUpProject = onCall(callableOpts, (req) => handleCreateFollowUp(req, { db: getFirestore(), now: Date.now, log: functionsLogger, mode: readDiagnosisMode }));
-  const diagnoseSiteTask = onTaskDispatched({
+  const shareDiagnosis = guardedOnCall('shareDiagnosis', callableOpts, (req) => handleShareDiagnosis(req, { db: getFirestore(), now: Date.now, log: functionsLogger, mode: readDiagnosisMode }));
+  const createFollowUpProject = guardedOnCall('createFollowUpProject', callableOpts, (req) => handleCreateFollowUp(req, { db: getFirestore(), now: Date.now, log: functionsLogger, mode: readDiagnosisMode }));
+  const diagnoseSiteTask = guardedOnTask('diagnoseSiteTask', {
     region: REGION,
     serviceAccount: AI_WORKER_SERVICE_ACCOUNT,
     secrets: [ANTHROPIC_API_KEY],

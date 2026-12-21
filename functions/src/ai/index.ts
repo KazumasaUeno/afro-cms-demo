@@ -5,10 +5,8 @@
  */
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import { getFunctions } from 'firebase-admin/functions';
-import { onCall } from 'firebase-functions/https';
+import { guardedOnCall, guardedOnSchedule, guardedOnTask } from '../common/freeze';
 import { defineSecret } from 'firebase-functions/params';
-import { onSchedule } from 'firebase-functions/scheduler';
-import { onTaskDispatched } from 'firebase-functions/tasks';
 import { handleSaveEdits } from './edits';
 import { readDesignFlags, readFlags, readProposalVersion, readSitemapFlags } from './flags';
 import { aiConfigFor } from './generateDraft';
@@ -59,7 +57,7 @@ export const ANTHROPIC_API_KEY = defineSecret('ANTHROPIC_API_KEY');
 
 export function makeAiFunctions(opts: { region: string; enforceAppCheck: boolean; cors: boolean | string[] }) {
   const callableOpts = { enforceAppCheck: opts.enforceAppCheck, cors: opts.cors };
-  const requestRequirementsDraft = onCall(callableOpts, (req) =>
+  const requestRequirementsDraft = guardedOnCall('requestRequirementsDraft', callableOpts, (req) =>
     handleRequestDraft(req, {
       db: getFirestore(),
       now: Date.now,
@@ -74,9 +72,9 @@ export function makeAiFunctions(opts: { region: string; enforceAppCheck: boolean
         ),
       log: functionsLogger,
     }));
-  const saveAiDraftEdits = onCall(callableOpts, (req) =>
+  const saveAiDraftEdits = guardedOnCall('saveAiDraftEdits', callableOpts, (req) =>
     handleSaveEdits(req, { db: getFirestore(), now: Date.now, flags: readFlags, log: functionsLogger }));
-  const generateRequirementsDraftTask = onTaskDispatched({
+  const generateRequirementsDraftTask = guardedOnTask('generateRequirementsDraftTask', {
     region: opts.region,
     serviceAccount: AI_WORKER_SERVICE_ACCOUNT,
     secrets: [ANTHROPIC_API_KEY],
@@ -113,7 +111,7 @@ export const SITEMAP_AI_TASK_FUNCTION = 'generateSitemapDraftTask';
 
 export function makeSitemapAiFunctions(opts: { region: string; enforceAppCheck: boolean; cors: boolean | string[] }) {
   const callableOpts = { enforceAppCheck: opts.enforceAppCheck, cors: opts.cors };
-  const requestSitemapDraft = onCall(callableOpts, (req) =>
+  const requestSitemapDraft = guardedOnCall('requestSitemapDraft', callableOpts, (req) =>
     handleRequestSitemap(req, {
       db: getFirestore(),
       now: Date.now,
@@ -126,7 +124,7 @@ export function makeSitemapAiFunctions(opts: { region: string; enforceAppCheck: 
         ),
       log: functionsLogger,
     }));
-  const generateSitemapDraftTask = onTaskDispatched({
+  const generateSitemapDraftTask = guardedOnTask('generateSitemapDraftTask', {
     region: opts.region,
     serviceAccount: AI_WORKER_SERVICE_ACCOUNT,
     secrets: [ANTHROPIC_API_KEY],
@@ -162,7 +160,7 @@ export const DESIGN_AI_TASK_FUNCTION = 'generateDesignCopyTask';
 
 export function makeDesignAiFunctions(opts: { region: string; enforceAppCheck: boolean; cors: boolean | string[] }) {
   const callableOpts = { enforceAppCheck: opts.enforceAppCheck, cors: opts.cors };
-  const requestDesignCopy = onCall(callableOpts, (req) =>
+  const requestDesignCopy = guardedOnCall('requestDesignCopy', callableOpts, (req) =>
     handleRequestDesignCopy(req, {
       db: getFirestore(),
       now: Date.now,
@@ -177,7 +175,7 @@ export function makeDesignAiFunctions(opts: { region: string; enforceAppCheck: b
         ),
       log: functionsLogger,
     }));
-  const generateDesignCopyTask = onTaskDispatched({
+  const generateDesignCopyTask = guardedOnTask('generateDesignCopyTask', {
     region: opts.region,
     serviceAccount: AI_WORKER_SERVICE_ACCOUNT,
     secrets: [ANTHROPIC_API_KEY],
@@ -212,7 +210,7 @@ export function makeDesignAiFunctions(opts: { region: string; enforceAppCheck: b
 export const PURGE_FUNCTION = 'purgeAiDraftOutputs';
 
 export function makePurgeFunctions(opts: { region: string }) {
-  const purgeAiDraftOutputs = onSchedule({
+  const purgeAiDraftOutputs = guardedOnSchedule('purgeAiDraftOutputs', {
     schedule: AI_PURGE.schedule,
     timeZone: AI_PURGE.timeZone,
     region: opts.region,

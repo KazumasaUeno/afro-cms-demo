@@ -6,9 +6,8 @@
 import { randomBytes } from 'node:crypto';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getFunctions } from 'firebase-admin/functions';
-import { onCall } from 'firebase-functions/https';
+import { guardedOnCall, guardedOnTask } from '../common/freeze';
 import { defineSecret } from 'firebase-functions/params';
-import { onTaskDispatched } from 'firebase-functions/tasks';
 import { AI_WORKER_SERVICE_ACCOUNT } from '../ai';
 import { functionsLogger } from '../ai/log';
 import { sha256Hex } from '../ai/shared/answersHash';
@@ -52,13 +51,13 @@ export function makeStudioAiFunctions(opts: { region: string; enforceAppCheck: b
   const callableOpts = { enforceAppCheck: opts.enforceAppCheck, cors: opts.cors };
   const tasks = createStudioTaskQueue(opts.region);
   const deps = (): StudioDeps => ({ db: getFirestore(), now: Date.now, log: functionsLogger, flags: readStudioAiFlags, cost: readPresentCostParams, tasks });
-  const getStudioAiStatus = onCall(callableOpts, (req) => handleGetStatus(req, deps()));
-  const saveStudioAiTargets = onCall(callableOpts, (req) => handleSaveTargets(req, deps()));
-  const startStudioAiRun = onCall({ ...callableOpts, timeoutSeconds: 60 }, (req) => handleStartRun(req, deps()));
-  const deleteStudioAiPage = onCall({ ...callableOpts, timeoutSeconds: DELETE_PAGE_TIMEOUT_SECONDS }, (req) => handleDeletePage(req, deps()));
-  const resetStudioAiStyle = onCall(callableOpts, (req) => handleResetStyle(req, deps()));
-  const purgeStudioAiProject = onCall({ ...callableOpts, timeoutSeconds: PURGE_TIMEOUT_SECONDS }, (req) => handlePurgeProject(req, deps()));
-  const studioAiTask = onTaskDispatched({
+  const getStudioAiStatus = guardedOnCall('getStudioAiStatus', callableOpts, (req) => handleGetStatus(req, deps()));
+  const saveStudioAiTargets = guardedOnCall('saveStudioAiTargets', callableOpts, (req) => handleSaveTargets(req, deps()));
+  const startStudioAiRun = guardedOnCall('startStudioAiRun', { ...callableOpts, timeoutSeconds: 60 }, (req) => handleStartRun(req, deps()));
+  const deleteStudioAiPage = guardedOnCall('deleteStudioAiPage', { ...callableOpts, timeoutSeconds: DELETE_PAGE_TIMEOUT_SECONDS }, (req) => handleDeletePage(req, deps()));
+  const resetStudioAiStyle = guardedOnCall('resetStudioAiStyle', callableOpts, (req) => handleResetStyle(req, deps()));
+  const purgeStudioAiProject = guardedOnCall('purgeStudioAiProject', { ...callableOpts, timeoutSeconds: PURGE_TIMEOUT_SECONDS }, (req) => handlePurgeProject(req, deps()));
+  const studioAiTask = guardedOnTask('studioAiTask', {
     region: opts.region, serviceAccount: AI_WORKER_SERVICE_ACCOUNT, secrets: SECRETS, timeoutSeconds: STUDIO_WORKER.timeoutSeconds, memory: STUDIO_WORKER.memory, cpu: 1,
     concurrency: 3, maxInstances: STUDIO_WORKER.maxInstances, retryConfig: { maxAttempts: 1 }, rateLimits: { maxConcurrentDispatches: STUDIO_WORKER.maxInstances },
   }, async (req) => {

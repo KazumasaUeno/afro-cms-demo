@@ -12,4 +12,6 @@ interface ImportMetaEnv {
   readonly VITE_FEATURE_AI_SITEMAP?: string;
   /** デザインの AI 文言の画面（off | internal | on。既定 off。表示だけ・サーバーの AI_DESIGN_MODE が正。docs/design/LIVE_DESIGN_AI.md §7） */
   readonly VITE_FEATURE_AI_DESIGN?: string;
+  /** 「移行作業中」の案内を常に出す（on のときだけ。既定は出さない。callable が移行中の応答を返したときは、このフラグに関係なく出る。src/live/migrationNotice.ts） */
+  readonly VITE_MIGRATION_NOTICE?: string;
 }

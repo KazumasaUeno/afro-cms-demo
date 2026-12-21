@@ -79,5 +79,5 @@ test('配線: functions/src/build/index.ts の barrel が transitionBuild を ex
   const { read } = await import('./stg58Shared/_h.mjs');
   const code = read('functions/src/build/index.ts');
   assert.match(code, /\btransitionBuild\b/, 'barrel に transitionBuild が無い');
-  assert.match(code, /onCall/, 'onCall で公開していない');
+  assert.match(code, /guardedOnCall/, 'guardedOnCall（移行停止の包み。common/freeze.ts）で公開していない');
 });

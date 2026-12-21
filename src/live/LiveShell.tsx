@@ -16,6 +16,7 @@ import { useLiveAuth } from './auth';
 import { LIVE_BOTTOM_LABEL, LIVE_BOTTOM_MAX, LIVE_NAV, ROLE_AREA, liveNavMarks } from './liveNav';
 import { flushBeforeSignOut, type FlushResult } from './pendingWrites';
 import { flushDesignSaves, flushSitemapSaves, LiveDataProvider, useLiveProjects } from './repositories';
+import { MigrationBanner } from './MigrationBanner';
 import { LiveSessionContext, ROLE_HOME, type LiveAccount, type LiveRole, type LiveSession } from './session';
 
 const ROLE_LABEL: Record<LiveRole, string> = { admin: '管理者', developer: '開発者', client: 'お客様' };
@@ -263,7 +264,7 @@ function LiveFrame({ session, pathname, open, setOpen, signOut }: {
               <AccountCard account={account} />
             </DrawerColumn>
           </ShellDrawer>
-          <ShellColumn top={<><LiveTopBar onMenu={() => setOpen(true)} account={account} signOut={signOut} /><OfflineNotice /></>}>
+          <ShellColumn top={<><LiveTopBar onMenu={() => setOpen(true)} account={account} signOut={signOut} /><OfflineNotice /><MigrationBanner /></>}>
             <Suspense fallback={<RouteLoader />}>
               <Outlet />
             </Suspense>

@@ -10,9 +10,8 @@ import { FieldValue, getFirestore, type Firestore, type Transaction } from 'fire
 import { getFunctions } from 'firebase-admin/functions';
 import { cmsBucket } from './bucket';
 import { logger } from 'firebase-functions';
-import { HttpsError, onCall, type CallableRequest } from 'firebase-functions/https';
-import { onSchedule } from 'firebase-functions/scheduler';
-import { onTaskDispatched } from 'firebase-functions/tasks';
+import { HttpsError, type CallableRequest } from 'firebase-functions/https';
+import { guardedOnCall, guardedOnSchedule, guardedOnTask } from '../common/freeze';
 import { callableCors } from '../cors';
 import { checkLayout, LAYOUT_MAX } from '../shared/cms/layout';
 import { validateCmsSlug } from '../shared/cms/slug';
@@ -160,7 +159,7 @@ export async function runSave(db: Firestore, auth: CallableRequest['auth'], d: R
   });
 }
 
-export const saveCmsPage = onCall(CMS_DEFAULT_OPTS, (req) => wrap(async () => {
+export const saveCmsPage = guardedOnCall('saveCmsPage', CMS_DEFAULT_OPTS, (req) => wrap(async () => {
   const r = await runSave(getFirestore(), req.auth, obj(req.data), new Date());
   logger.info('cms.save', { event: 'cms.save', projectId: obj(req.data).projectId, pageId: r.pageId, status: 'ok' });
   return r;
@@ -191,7 +190,7 @@ export async function runTransition(db: Firestore, auth: CallableRequest['auth']
   });
 }
 
-export const transitionCmsPage = onCall(CMS_DEFAULT_OPTS, (req) => wrap(async () => {
+export const transitionCmsPage = guardedOnCall('transitionCmsPage', CMS_DEFAULT_OPTS, (req) => wrap(async () => {
   const r = await runTransition(getFirestore(), req.auth, obj(req.data), new Date());
   if (r.job) await enqueueDelivery(r.pid, r.job);
   logger.info('cms.transition', { event: 'cms.transition', projectId: r.pid, pageId: r.result.pageId, action: obj(req.data).action, status: 'ok' });
@@ -199,7 +198,7 @@ export const transitionCmsPage = onCall(CMS_DEFAULT_OPTS, (req) => wrap(async ()
 }));
 
 // ───────── 画像 ─────────
-export const finalizeCmsAsset = onCall({ ...CMS_DEFAULT_OPTS, memory: '1GiB' as const, timeoutSeconds: 120 }, (req) => wrap(async () => {
+export const finalizeCmsAsset = guardedOnCall('finalizeCmsAsset', { ...CMS_DEFAULT_OPTS, memory: '1GiB' as const, timeoutSeconds: 120 }, (req) => wrap(async () => {
   const db = getFirestore();
   const d = obj(req.data);
   const pid = pidOf(d);
@@ -240,7 +239,7 @@ export const finalizeCmsAsset = onCall({ ...CMS_DEFAULT_OPTS, memory: '1GiB' as 
   }
 }));
 
-export const deleteCmsAsset = onCall(CMS_DEFAULT_OPTS, (req) => wrap(async () => {
+export const deleteCmsAsset = guardedOnCall('deleteCmsAsset', CMS_DEFAULT_OPTS, (req) => wrap(async () => {
   const db = getFirestore();
   const d = obj(req.data);
   const pid = pidOf(d);
@@ -258,7 +257,7 @@ export const deleteCmsAsset = onCall(CMS_DEFAULT_OPTS, (req) => wrap(async () =>
 }));
 
 // ───────── 公開先（admin だけ。UK-5・ST-12） ─────────
-export const setPublishTarget = onCall(CMS_DEFAULT_OPTS, (req) => wrap(async () => {
+export const setPublishTarget = guardedOnCall('setPublishTarget', CMS_DEFAULT_OPTS, (req) => wrap(async () => {
   const db = getFirestore();
   const d = obj(req.data);
   const pid = pidOf(d);
@@ -299,7 +298,7 @@ export const setPublishTarget = onCall(CMS_DEFAULT_OPTS, (req) => wrap(async () 
   return { ok: true, mode: d.mode === 'aws' ? 'verifying' : 'dryrun' };
 }));
 
-export const retryPublish = onCall(CMS_DEFAULT_OPTS, (req) => wrap(async () => {
+export const retryPublish = guardedOnCall('retryPublish', CMS_DEFAULT_OPTS, (req) => wrap(async () => {
   const db = getFirestore();
   const d = obj(req.data);
   const pid = pidOf(d);
@@ -427,7 +426,7 @@ export async function runDeliver(db: Firestore, pid: string, jobId: string, cloc
   return result;
 }
 
-export const deliverCmsPublishTask = onTaskDispatched({
+export const deliverCmsPublishTask = guardedOnTask('deliverCmsPublishTask', {
   region: REGION, serviceAccount: CMS_PUBLISHER_SERVICE_ACCOUNT, memory: '512MiB', timeoutSeconds: 540, maxInstances: 5,
   retryConfig: { maxAttempts: 1 }, rateLimits: { maxConcurrentDispatches: 5 },
 }, async (req) => {
@@ -487,13 +486,13 @@ export async function runTick(db: Firestore, now: Date, o: { projectId?: string;
   return summary;
 }
 
-export const cmsTick = onSchedule({
+export const cmsTick = guardedOnSchedule('cmsTick', {
   schedule: '*/15 * * * *', timeZone: 'Asia/Tokyo', region: REGION, retryCount: 0, memory: '512MiB', timeoutSeconds: 540, maxInstances: 1, serviceAccount: CMS_PUBLISHER_SERVICE_ACCOUNT,
 }, async () => {
   await runTick(getFirestore(), new Date());
 });
 
-export const runCmsTickNow = onCall({ ...CMS_DEFAULT_OPTS, memory: '512MiB' as const, timeoutSeconds: 540, serviceAccount: CMS_PUBLISHER_SERVICE_ACCOUNT }, (req) => wrap(async () => {
+export const runCmsTickNow = guardedOnCall('runCmsTickNow', { ...CMS_DEFAULT_OPTS, memory: '512MiB' as const, timeoutSeconds: 540, serviceAccount: CMS_PUBLISHER_SERVICE_ACCOUNT }, (req) => wrap(async () => {
   const db = getFirestore();
   const d = obj(req.data);
   const projectId = d.projectId === undefined ? undefined : pidOf(d);

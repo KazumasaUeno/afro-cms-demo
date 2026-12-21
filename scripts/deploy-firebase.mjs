@@ -29,7 +29,7 @@ import { PRODUCTION_PROJECT_IDS, DEPLOY_TARGETS, HOSTING_SITE_FRAME, hostingSite
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 export function parseDeployArgs(argv) {
-  const out = { project: null, only: null, dryRun: false };
+  const out = { project: null, only: null, dryRun: false, freeze: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--project') out.project = argv[++i] ?? '';
@@ -37,6 +37,7 @@ export function parseDeployArgs(argv) {
     else if (a === '--only') out.only = argv[++i] ?? '';
     else if (a.startsWith('--only=')) out.only = a.slice('--only='.length);
     else if (a === '--dry-run') out.dryRun = true;
+    else if (a === '--freeze') out.freeze = true;
     else throw new Error(`不明な引数: ${a}`);
   }
   return out;
@@ -59,7 +60,7 @@ export function cliOnlyArg(targets, project) {
 }
 
 /** 通してよいときは { project, targets } を返し、それ以外は理由つきで throw する */
-export function checkDeploy({ project, only }, allowlist = PRODUCTION_PROJECT_IDS) {
+export function checkDeploy({ project, only, freeze = false }, allowlist = PRODUCTION_PROJECT_IDS) {
   if (!project) throw new Error('--project <本番ID> が必要です（既定のプロジェクトは使いません）');
   if (project === 'TBD' || !allowlist.includes(project)) {
     throw new Error(`--project ${project} は許可リスト（scripts/firebase-projects.mjs）にありません`);
@@ -74,6 +75,11 @@ export function checkDeploy({ project, only }, allowlist = PRODUCTION_PROJECT_ID
   // 画面が関数より先に替わると招待が失敗するので、functions と hosting は別々に出す（functions が先。docs/TODO.md。code review 2026-11-20 Minor）
   if (targets.includes('functions') && targets.some(isHostingTarget)) {
     throw new Error('functions と hosting は 1 回で出せません（--only functions を先に出し、終わってから --only hosting）');
+  }
+  // 移行の書き込み停止版（F-3）: Rules だけ（firestore:rules・storage）。functions・hosting・indexes は出さない（解除は --freeze 無しの通常のデプロイ）
+  if (freeze) {
+    const extra = targets.filter((t) => t !== 'firestore:rules' && t !== 'storage');
+    if (extra.length) throw new Error(`--freeze は --only firestore:rules,storage だけ出せます（${extra.join(',')} は不可）`);
   }
   return { project, targets };
 }
@@ -1054,6 +1060,20 @@ function checkFunctionsBeforeDeploy() {
   if (t.status !== 0 || !c.tests || c.fail !== 0 || c.pass !== c.tests) throw new Error('test:functions が通りません（件数 0 件・失敗あり・終了コード 0 以外）');
 }
 
+/** MIGRATION_FREEZE は on / off だけ（未設定は off）。綴り違いは関数側で停止になるので、出す前に止める */
+export function checkMigrationFreezeValue(value) {
+  if (value === undefined || value === '' || value === 'on' || value === 'off') return value || 'off';
+  throw new Error(`MIGRATION_FREEZE=${value} は on / off 以外です（functions/.env.<project>）`);
+}
+
+export const FREEZE_CONFIG_FILE = 'firebase.freeze.json';
+
+/** 停止版 Rules が今の Rules から生成した結果と一致するか（rules:check の一部。fail-closed） */
+function checkFreezeRulesGenerated() {
+  const r = spawnSync(process.execPath, [join(root, 'scripts', 'gen-freeze-rules.mjs'), '--check'], { cwd: root, stdio: 'inherit' });
+  if (r.status !== 0) throw new Error('停止版 Rules が古い（npm run rules:gen）');
+}
+
 function main() {
   const args = parseDeployArgs(process.argv.slice(2));
   const { project, targets } = checkDeploy(args);
@@ -1080,7 +1100,9 @@ function main() {
   }
   if (targets.includes('firestore:rules')) checkRulesBeforeDeploy();
   if (targets.includes('storage')) checkStorageRulesBeforeDeploy();
+  if (args.freeze) { checkFreezeRulesGenerated(); console.log('[deploy] --freeze: 書き込み停止版の Rules を出します（解除は --freeze 無しの通常のデプロイ）'); }
   if (targets.includes('functions')) {
+    console.log(`[deploy] MIGRATION_FREEZE=${checkMigrationFreezeValue(readFunctionsEnvValue('MIGRATION_FREEZE', project))}`);
     // ビルド前は src だけで早く止め（lib はまだ古い）、ビルドとテストの後に lib まで確かめる（Q-10）
     checkAiLegalClearance(project, { purgeWiring: false });
     checkStudioImagesGuard(project, { purgeWiring: false, pinsWiring: true });
@@ -1098,7 +1120,7 @@ function main() {
   }
   const require = createRequire(import.meta.url);
   const cli = join(dirname(require.resolve('firebase-tools/package.json')), 'lib', 'bin', 'firebase.js');
-  const cmd = [cli, 'deploy', '--project', project, '--only', cliOnlyArg(targets, project), '--non-interactive'];
+  const cmd = [cli, 'deploy', '--project', project, '--only', cliOnlyArg(targets, project), '--non-interactive', ...(args.freeze ? ['--config', FREEZE_CONFIG_FILE] : [])];
   console.log(`firebase ${cmd.slice(1).join(' ')}`);
   if (args.dryRun) return;
   // functions の読み込み待ち（既定 10 秒）を延ばす（scripts/test-functions.mjs と同じ理由）

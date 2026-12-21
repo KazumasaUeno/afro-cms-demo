@@ -19,11 +19,11 @@ import { initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
-import { onDocumentUpdated } from 'firebase-functions/firestore';
-import { HttpsError, onCall, type CallableRequest } from 'firebase-functions/https';
+import { HttpsError, type CallableRequest } from 'firebase-functions/https';
 import { setGlobalOptions } from 'firebase-functions/options';
 import { makeAiFunctions, makeDesignAiFunctions, makePurgeFunctions, makeSitemapAiFunctions } from './ai';
 import { callableCors } from './cors';
+import { guardedOnCall, guardedOnDocumentUpdated } from './common/freeze';
 import { makeDesignFunctions } from './design';
 import { makeSitemapFunctions } from './sitemap';
 import { makePresentFunctions } from './present';
@@ -116,7 +116,7 @@ async function assertActiveAdmin(req: CallableRequest<unknown>): Promise<string>
   return auth.uid;
 }
 
-export const provisionInvitee = onCall({ enforceAppCheck: ENFORCE_APP_CHECK, cors: callableCors(process.env) }, async (req): Promise<ProvisionResult> => {
+export const provisionInvitee = guardedOnCall('provisionInvitee', { enforceAppCheck: ENFORCE_APP_CHECK, cors: callableCors(process.env) }, async (req): Promise<ProvisionResult> => {
   const started = Date.now();
   const callerUid = await assertActiveAdmin(req);
   const email = parseEmail(req.data);
@@ -219,7 +219,7 @@ export const provisionInvitee = onCall({ enforceAppCheck: ENFORCE_APP_CHECK, cor
  * - 一時的な失敗は throw して再試行させる（retry: true。上の「消さない／既に無い」は成功として終える）。再試行の期間を過ぎた失敗は
  *   ログ（status: error）に残る。取り残しの棚卸しは docs/TODO.md
  */
-export const onInviteRevoked = onDocumentUpdated({ document: 'invites/{email}', region: REGION, retry: true }, async (event) => {
+export const onInviteRevoked = guardedOnDocumentUpdated('onInviteRevoked', { document: 'invites/{email}', region: REGION, retry: true }, async (event) => {
   const before = event.data?.before.data();
   const after = event.data?.after.data();
   if (!before || !after || before.status !== 'invited' || after.status !== 'revoked') return;

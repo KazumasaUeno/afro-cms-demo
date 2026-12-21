@@ -11,9 +11,8 @@
 import { randomBytes } from 'node:crypto';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getFunctions } from 'firebase-admin/functions';
-import { onCall } from 'firebase-functions/https';
+import { guardedOnCall, guardedOnTask } from '../common/freeze';
 import { defineSecret } from 'firebase-functions/params';
-import { onTaskDispatched } from 'firebase-functions/tasks';
 import { AI_WORKER_SERVICE_ACCOUNT } from '../ai';
 import { functionsLogger, type AiLogger } from '../ai/log';
 import { sha256Hex } from '../ai/shared/answersHash';
@@ -121,14 +120,14 @@ export function makePresentFunctions(opts: { region: string; enforceAppCheck: bo
     };
   };
   // 0.57.3: Before の自己完結化（画像 5 MB × 並行 6・sharp の縮小・CSS ≤1.5 MB・4 MB の HTML の作り直し）で 256MiB の余裕が測れていないため 512MiB（code-review Major。呼ばれるのは管理者のライブ提案の開始だけ）
-  const startPresentRun = onCall({ ...callableOpts, timeoutSeconds: 60, memory: '512MiB' }, (req) => handleStartPresentRun(req, deps()));
-  const submitPresentHearing = onCall(callableOpts, (req) => handleSubmitPresentHearing(req, deps()));
-  const retryPresentStage = onCall(callableOpts, (req) => handleRetryPresentStage(req, deps()));
-  const deletePresentRun = onCall({ ...callableOpts, timeoutSeconds: 60 }, (req) => handleDeletePresentRun(req, deps()));
-  const setPresentAvatar = onCall(callableOpts, (req) => handleSetPresentAvatar(req, deps()));
+  const startPresentRun = guardedOnCall('startPresentRun', { ...callableOpts, timeoutSeconds: 60, memory: '512MiB' }, (req) => handleStartPresentRun(req, deps()));
+  const submitPresentHearing = guardedOnCall('submitPresentHearing', callableOpts, (req) => handleSubmitPresentHearing(req, deps()));
+  const retryPresentStage = guardedOnCall('retryPresentStage', callableOpts, (req) => handleRetryPresentStage(req, deps()));
+  const deletePresentRun = guardedOnCall('deletePresentRun', { ...callableOpts, timeoutSeconds: 60 }, (req) => handleDeletePresentRun(req, deps()));
+  const setPresentAvatar = guardedOnCall('setPresentAvatar', callableOpts, (req) => handleSetPresentAvatar(req, deps()));
   // 0.66.0 自由設計の写真（AI を呼ばない。画像 ≤900 KB の base64 を受ける。復号・検査・1 文書の書き込みだけなので既定のメモリ）
-  const setPresentPhoto = onCall(callableOpts, (req) => handleSetPresentPhoto(req, deps()));
-  const presentRunTask = onTaskDispatched({
+  const setPresentPhoto = guardedOnCall('setPresentPhoto', callableOpts, (req) => handleSetPresentPhoto(req, deps()));
+  const presentRunTask = guardedOnTask('presentRunTask', {
     region: opts.region,
     serviceAccount: AI_WORKER_SERVICE_ACCOUNT,
     secrets: SECRETS,
