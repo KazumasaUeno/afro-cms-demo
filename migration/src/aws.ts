@@ -70,7 +70,7 @@ export async function assertBeforeSwitch(s3: S3Client, migrationBucket: string):
 interface RunRecord { runId: string; manifestSha256: string; org?: string; asOf?: number | null; transformVersion?: string; keySetSha256?: string; startedAt: string; items: Array<{ table: string; PK: string; SK: string; a?: 'mig_src_sha256' | 'orig_sha256'; h?: string }>; s3Keys: string[] }
 const runKey = (runId: string) => `runs/${runId}/record.json`;
 async function readRun(s3: S3Client, bucket: string, runId: string): Promise<RunRecord | null> {
-  try { const r = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: runKey(runId) })); return JSON.parse(await r.Body!.transformToString()); }
+  try { const r = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: runKey(runId) })); const rec = JSON.parse(await r.Body!.transformToString()); if (r.ETag) Object.defineProperty(rec, 'etag', { value: r.ETag, enumerable: false }); return rec; }
   catch (e: any) { if (e?.name === 'NoSuchKey' || e?.$metadata?.httpStatusCode === 404) return null; throw e; }
 }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -158,11 +158,12 @@ export async function deleteRun(i: DeleteInput) {
   if (summary.skipped.items === 0 && summary.skipped.s3Objects === 0) {
     const deletedAt = new Date().toISOString();
     await retry(() => i.s3.send(new PutObjectCommand({ Bucket: i.allow.migrationBucket, Key: `runs/${i.runId}/deleted-${deletedAt.replace(/[:.]/g, '-')}.json`, Body: JSON.stringify({ ...rec, deletedAt, deleted: summary.deleted }), ContentType: 'application/json' })));
-    // Codex r3: generation check right before removal. A corrected load may have written a NEW record for the same RUN_ID meanwhile;
-    // only the record this delete read is removed. One operator runs one command at a time (README); this is not a lock.
-    const now = await readRun(i.s3, i.allow.migrationBucket, i.runId);
-    if (!now || now.startedAt !== rec.startedAt || now.keySetSha256 !== rec.keySetSha256) return { ...summary, recordRetired: false, recordChanged: true };
-    await retry(() => i.s3.send(new DeleteObjectCommand({ Bucket: i.allow.migrationBucket, Key: runKey(i.runId) })));
+    // Codex r3/r4: only the record this delete READ is removed, atomically: S3 conditional delete (If-Match = the ETag of that read).
+    // If a corrected load (or another delete) replaced or removed it meanwhile, S3 answers 412/409/404 and the record is kept. No ETag = do not remove.
+    const etag = (rec as RunRecord & { etag?: string }).etag;
+    if (!etag) return { ...summary, recordRetired: false, recordChanged: true };
+    try { await i.s3.send(new DeleteObjectCommand({ Bucket: i.allow.migrationBucket, Key: runKey(i.runId), IfMatch: etag })); }
+    catch (e: any) { const st = e?.$metadata?.httpStatusCode; if (st === 412 || st === 409 || st === 404 || e?.name === 'PreconditionFailed' || e?.name === 'NoSuchKey') return { ...summary, recordRetired: false, recordChanged: true }; throw e; }
     return { ...summary, recordRetired: true };
   }
   return summary;

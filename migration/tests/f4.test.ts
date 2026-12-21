@@ -582,7 +582,7 @@ test('r1-6: reconcileComposite applies the transform expiry rule (expired run Be
 test('r2-1: delete with nothing skipped archives then retires the run record, so a corrected load can start again; a skipped row keeps the record', async () => {
   const m = mocks(); const tr = run(); const sha = sha256Hex('m'); const runId = runIdOf(sha);
   const record = { runId, manifestSha256: sha, org: 'X', asOf: 1, transformVersion: 'old', keySetSha256: 'k', items: tr.out.slice(0, 2).map((o) => ({ table: o.table, PK: o.item.PK, SK: o.item.SK })), s3Keys: [] as string[] };
-  m.s3Mock.on(GetObjectCommand, { Key: `runs/${runId}/record.json` }).resolves({ Body: { transformToString: async () => JSON.stringify(record) } as any });
+  m.s3Mock.on(GetObjectCommand, { Key: `runs/${runId}/record.json` }).resolves({ ETag: '"e0"', Body: { transformToString: async () => JSON.stringify(record) } as any });
   const r = await deleteRun({ ddb: m.ddb, s3: m.s3, allow, identity: id, runId, apply: true });
   assert.equal(r.recordRetired, true);
   const puts = m.s3Mock.commandCalls(PutObjectCommand).map((c) => c.args[0].input);
@@ -595,7 +595,7 @@ test('r2-1: delete with nothing skipped archives then retires the run record, so
   m.ddbMock.restore(); m.s3Mock.restore();
   // a skipped row (mig_run mismatch) keeps the record
   const m2 = mocks();
-  m2.s3Mock.on(GetObjectCommand, { Key: `runs/${runId}/record.json` }).resolves({ Body: { transformToString: async () => JSON.stringify(record) } as any });
+  m2.s3Mock.on(GetObjectCommand, { Key: `runs/${runId}/record.json` }).resolves({ ETag: '"e0"', Body: { transformToString: async () => JSON.stringify(record) } as any });
   m2.ddbMock.on(DeleteCommand).rejects(Object.assign(new Error('cond'), { name: 'ConditionalCheckFailedException' }));
   const r2 = await deleteRun({ ddb: m2.ddb, s3: m2.s3, allow, identity: id, runId, apply: true });
   assert.equal(r2.recordRetired, false); assert.equal(r2.skipped.items, 2);
@@ -603,14 +603,29 @@ test('r2-1: delete with nothing skipped archives then retires the run record, so
   m2.ddbMock.restore(); m2.s3Mock.restore();
 });
 
-test('r3-1: a record replaced by a corrected load during the delete is NOT removed (generation check)', async () => {
+test('r3-1/r4: the record is removed only with If-Match = ETag of the read; a replaced record (412) is kept; no ETag = not removed', async () => {
   const m = mocks(); const tr = run(); const sha = sha256Hex('m'); const runId = runIdOf(sha);
-  const oldRec = { runId, manifestSha256: sha, startedAt: '2026-12-21T00:00:00.000Z', keySetSha256: 'old', items: tr.out.slice(0, 1).map((o) => ({ table: o.table, PK: o.item.PK, SK: o.item.SK })), s3Keys: [] as string[] };
-  const newRec = { ...oldRec, startedAt: '2026-12-21T01:00:00.000Z', keySetSha256: 'new' };
-  let reads = 0;
-  m.s3Mock.on(GetObjectCommand, { Key: `runs/${runId}/record.json` }).callsFake(async () => ({ Body: { transformToString: async () => JSON.stringify(reads++ === 0 ? oldRec : newRec) } }));
+  const rec = { runId, manifestSha256: sha, startedAt: '2026-12-21T00:00:00.000Z', keySetSha256: 'old', items: tr.out.slice(0, 1).map((o) => ({ table: o.table, PK: o.item.PK, SK: o.item.SK })), s3Keys: [] as string[] };
+  const key = `runs/${runId}/record.json`;
+  m.s3Mock.on(GetObjectCommand, { Key: key }).resolves({ ETag: '"e1"', Body: { transformToString: async () => JSON.stringify(rec) } as any });
+  // another delete + corrected load happened between our read and our delete: S3 rejects the conditional delete
+  m.s3Mock.on(DeleteObjectCommand, { Key: key }).rejects(Object.assign(new Error('pre'), { name: 'PreconditionFailed', $metadata: { httpStatusCode: 412 } }));
   const r = await deleteRun({ ddb: m.ddb, s3: m.s3, allow, identity: id, runId, apply: true });
   assert.equal(r.recordRetired, false); assert.equal(r.recordChanged, true);
-  assert.equal(m.s3Mock.commandCalls(DeleteObjectCommand).filter((c) => c.args[0].input.Key === `runs/${runId}/record.json`).length, 0);
+  const del = m.s3Mock.commandCalls(DeleteObjectCommand).map((c) => c.args[0].input).filter((d) => d.Key === key);
+  assert.equal(del.length, 1); assert.equal(del[0].IfMatch, '"e1"', 'the delete carries the ETag of the record it read');
   m.ddbMock.restore(); m.s3Mock.restore();
+  // matching ETag: removed
+  const m2 = mocks();
+  m2.s3Mock.on(GetObjectCommand, { Key: key }).resolves({ ETag: '"e1"', Body: { transformToString: async () => JSON.stringify(rec) } as any });
+  const r2 = await deleteRun({ ddb: m2.ddb, s3: m2.s3, allow, identity: id, runId, apply: true });
+  assert.equal(r2.recordRetired, true);
+  m2.ddbMock.restore(); m2.s3Mock.restore();
+  // no ETag: never removed unconditionally
+  const m3 = mocks();
+  m3.s3Mock.on(GetObjectCommand, { Key: key }).resolves({ Body: { transformToString: async () => JSON.stringify(rec) } as any });
+  const r3 = await deleteRun({ ddb: m3.ddb, s3: m3.s3, allow, identity: id, runId, apply: true });
+  assert.equal(r3.recordRetired, false);
+  assert.equal(m3.s3Mock.commandCalls(DeleteObjectCommand).filter((c) => c.args[0].input.Key === key).length, 0);
+  m3.ddbMock.restore(); m3.s3Mock.restore();
 });
