@@ -23,6 +23,7 @@ import { canRunDiagnosisAt, DIAGNOSIS_NOT_YET, hasAiAnalysis } from '../stageGat
 import { toProject } from '../model';
 
 const CYCLE_MONTHS = 4;
+const SAMPLE_KEY = 'afrocms.insights.sampleMetrics';
 const NOT_CONNECTED = 'アクセス・問い合わせの指標はまだ接続されていません（未接続）。数値は計測を接続してから表示します。診断の結果は下で確認できます。';
 
 /** 最新の診断から 4 か月後（次回の診断予定）。診断がまだ無ければ null */
@@ -51,6 +52,14 @@ export default function LiveInsightsPage() {
   const [records, setRecords] = useState<DiagnosisRecord[] | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  // デモ表示のオン・オフ（このブラウザに覚える。既定はオン。DB には書かない。2026-12-21 ユーザー「デモがある間は、デモのオン、オフで切替」）
+  const [sampleOn, setSampleOn] = useState<boolean>(() => {
+    try { return window.localStorage.getItem(SAMPLE_KEY) !== 'off'; } catch { return true; }
+  });
+  const changeSample = (on: boolean) => {
+    setSampleOn(on);
+    try { window.localStorage.setItem(SAMPLE_KEY, on ? 'on' : 'off'); } catch { /* 保存できない環境は今の画面だけ切り替える */ }
+  };
   const [viewing, setViewing] = useState<DiagnosisRecord | null>(null);
   const [followUpOf, setFollowUpOf] = useState<DiagnosisRecord | null>(null);
 
@@ -123,7 +132,8 @@ export default function LiveInsightsPage() {
       metrics={undefined}
       notConnected={NOT_CONNECTED}
       // 2026-12-21 ユーザー「一旦デモを表示」: 計測を接続するまで見本の数値を出す（画面に「デモ表示」と明記。実測値ではない）
-      sampleMetrics={metricsOf('p1')}
+      sampleMetrics={sampleOn ? metricsOf('p1') : undefined}
+      sampleToggle={{ on: sampleOn, onChange: changeSample }}
       canRunFirst={false}
       canFollowUp={false}
       onFollowUp={() => undefined}

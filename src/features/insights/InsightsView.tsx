@@ -1,4 +1,4 @@
-import { Box, Button, ButtonBase, Stack, Typography } from '@mui/material';
+import { Box, Button, ButtonBase, FormControlLabel, Stack, Switch, Typography } from '@mui/material';
 import { BarChart3, GitBranchPlus, Info, ScanSearch, TrendingDown, TrendingUp, ArrowUpRight, ArrowLeft } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Area, AreaChart, CartesianGrid, Cell, Pie, PieChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
@@ -101,6 +101,8 @@ interface InsightsViewProps {
   notConnected?: string;
   /** live: 未接続の間だけ出すデモの数値（見本。画面に「デモ表示」と明示する。2026-12-21） */
   sampleMetrics?: ProjectMetrics;
+  /** live: デモ表示のオン・オフ（未接続の間だけ。2026-12-21 ユーザー「デモのオン、オフで切替」）。オフのときは sampleMetrics を渡さない */
+  sampleToggle?: { on: boolean; onChange: (on: boolean) => void };
 }
 
 /**
@@ -127,7 +129,13 @@ export function InsightsView(p: InsightsViewProps) {
       {/* 見本の数値が無い案件（新しく作った案件など）も、改善の段階の前と同じ案内にする（0.30.0） */}
       {!p.improvement || !metrics ? (
         <Box>
-          <PageHeader eyebrow="⑧ 改善" icon={<BarChart3 size={15} />} title="インサイト" description={p.notConnected ? 'アクセスと問い合わせの推移を見ながら、4か月ごとの診断で次の改善を決めます。' : 'アクセスと問い合わせの推移を見ながら、4か月ごとのAI診断で次の改善を決めます。'} />
+          <PageHeader eyebrow="⑧ 改善" icon={<BarChart3 size={15} />} title="インサイト" description={p.notConnected ? 'アクセスと問い合わせの推移を見ながら、4か月ごとの診断で次の改善を決めます。' : 'アクセスと問い合わせの推移を見ながら、4か月ごとのAI診断で次の改善を決めます。'}
+            actions={p.notConnected && p.sampleToggle ? (
+              <FormControlLabel
+                control={<Switch checked={p.sampleToggle.on} onChange={(e) => p.sampleToggle?.onChange(e.target.checked)} />}
+                label="デモ表示"
+              />
+            ) : undefined} />
           {p.notConnected && p.sampleMetrics ? (
             <MetricsSection metrics={p.sampleMetrics} hidePages notice="アクセス・問い合わせの数値はデモ表示です（計測はまだ接続していません。実際の計測値ではありません）。" />
           ) : (
