@@ -866,7 +866,7 @@ test('SO2-TEST-16 画像 AC-I-01・05・11・16: 3 枚の site 写真 → 3 案�
   for (const d of Object.values(offDocs)) { assert.equal(d.images, undefined); assert.equal(d.imageStatus, undefined); }
   const on = await imgDeps({ mode: 'on' });
   await world({ html: HTML_IMG, images: on.build }); await w.start(); await w.drain();
-  assert.equal(on.calls.snap, 2, 'brief 段で ページ 1 回＋ロゴ無しなのでトップ 1 回'); assert.equal(on.calls.resolve, 0, 'Stitch の画像の取得 0 回（写真 3 枚）');
+  assert.equal(on.calls.snap, 2, 'brief 段で ページ 1 回＋ロゴ無しなのでトップ 1 回'); assert.equal(on.calls.resolve, 0, 'Stitch の画像の取得 0 回');
   assert.equal(JSON.stringify(w.stitch), offStitch, 'stitch.generate の入力は on/off で同じ'); assert.equal(JSON.stringify(w.claude), offClaude, 'claude の入力は同じ');
   assert.equal((await run()).spentJpy, offSpent, '台帳の額は同じ'); assert.equal((await run()).state, 'ready');
   const docs = await variantDocs(); const brief = await get(`${PAGE}/studioAiParts/brief`);
@@ -876,6 +876,12 @@ test('SO2-TEST-16 画像 AC-I-01・05・11・16: 3 枚の site 写真 → 3 案�
     for (const m of d.html.matchAll(/data-pimg="([^"]*)"/g)) assert.match(m[1], /^(?:[0-9a-f]{64})?$/);
     assert.deepEqual(checkStudioAiHtml(d.html), []); assert.ok(d.bytes <= 300 * 1024);
   }
+});
+test('F2 画像: site の写真が 1 枚だけでも Stitch の画像は取らない（取得 0 回・画像は source=site だけ・案は ready）', async () => {
+  const a = await imgDeps({ mode: 'on', photos: 1 });
+  await world({ html: HTML_IMG, images: a.build }); await w.start(); await w.drain();
+  assert.equal(a.calls.resolve, 0, 'Stitch の画像の取得 0 回'); assert.equal((await run()).state, 'ready');
+  for (const d of Object.values(await variantDocs())) assert.ok((d.images ?? []).every((x) => x.source === 'site'));
 });
 test('画像 AC-I-20: off と同じ HTML（画像の関門 off ・ deps 無し・不明な値）— 画像 off の案の HTML は画像項目を除いて同一', async () => {
   const a = await imgDeps({ mode: 'off' });

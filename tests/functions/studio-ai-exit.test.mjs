@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
 const freq = createRequire(new URL('../../functions/package.json', import.meta.url));
-const { STUDIO_LIVE_OPTS, studioWorkerSecretNames } = freq('./lib/studioAi/index.js');
+const { STUDIO_LIVE_OPTS, STUDIO_WORKER, studioWorkerSecretNames } = freq('./lib/studioAi/index.js');
 const { resolveLiveAdapters } = freq('./lib/present/index.js');
 const log = { info() {}, warn() {}, error() {} };
 const COST = { jpyPerUsd: 160, stitchJpyPerScreen: 50 };
@@ -31,4 +31,7 @@ test('F2: studioAi のソースに Stitch の鍵・生成部品・画像取得�
   assert.ok(!/secretValue\('STITCH_API_KEY'\)|'STITCH_API_KEY'\]/.test(idx), 'index.ts は STITCH_API_KEY を結ばない');
   assert.ok(!/createStitchGenerator/.test(idx + wk));
   assert.ok(!/fetchStitchImages|stitchSlotUrls|images!\.stitch/.test(wk), 'worker.ts は Stitch の画像を取らない');
+});
+test('F2: スタジオ worker は present の image2html と同じ 2GiB・timeout 720 のまま', () => {
+  assert.equal(STUDIO_WORKER.memory, '2GiB'); assert.equal(STUDIO_WORKER.timeoutSeconds, 720);
 });

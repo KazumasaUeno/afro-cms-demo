@@ -33,7 +33,7 @@ const secretValue = (n: string): string => SECRETS.find((s) => s.name === n)?.va
 /** F2: スタジオの出口は image2html（Claude + Gemini）。present の既定（stitch）に依存しない。Stitch の鍵は渡さない */
 export const STUDIO_LIVE_OPTS = { provider: 'image2html' } as const;
 
-export const STUDIO_WORKER = { timeoutSeconds: 720, memory: '1GiB', maxInstances: 3, dispatchDeadlineSeconds: 780 } as const;
+export const STUDIO_WORKER = { timeoutSeconds: 720, memory: '2GiB', maxInstances: 3, dispatchDeadlineSeconds: 780 } as const;
 
 export function createStudioTaskQueue(region: string): StudioTaskQueue {
   return {
