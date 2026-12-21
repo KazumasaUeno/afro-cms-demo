@@ -11,6 +11,7 @@ import { formatDate, formatDateTime } from '@/services/time';
 import { DiagnosisDialogView } from '@/features/insights/DiagnosisDialogView';
 import { DiagnosisReportView } from '@/features/insights/DiagnosisReportView';
 import { FollowUpDialogView } from '@/features/insights/FollowUpDialogView';
+import { metricsOf } from '@/data/projectContent';
 import { InsightsView } from '@/features/insights/InsightsView';
 import { createFollowUp, requestDiagnosis, shareDiagnosis, subscribeDiagnoses, type DiagnosisRecord } from '../diagnosis';
 import { useLiveCurrentProject, useLiveProjects } from '../repositories';
@@ -121,6 +122,8 @@ export default function LiveInsightsPage() {
       live={false}
       metrics={undefined}
       notConnected={NOT_CONNECTED}
+      // 2026-12-21 ユーザー「一旦デモを表示」: 計測を接続するまで見本の数値を出す（画面に「デモ表示」と明記。実測値ではない）
+      sampleMetrics={metricsOf('p1')}
       canRunFirst={false}
       canFollowUp={false}
       onFollowUp={() => undefined}
