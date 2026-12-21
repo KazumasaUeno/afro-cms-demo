@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { assertFirebaseTarget, assertSinkAllowed } from '../src/guard.ts';
-import { readOnly, ReadOnlyViolation, BLOCKED_METHODS } from '../src/readonly.ts';
+import { assertExportBucketAllowed, assertFirebaseTarget, assertSinkAllowed, parseExportConfig } from '../src/guard.ts';
+import { readOnly, ReadOnlyViolation, BLOCKED_METHODS, ALLOWED_READ_METHODS } from '../src/readonly.ts';
 import { Inventory, assertAggregateOnly } from '../src/inventory.ts';
 import { scanAuth, scanFirestore, scanStorage } from '../src/scan.ts';
 import { assertExportBucket, GcsSink, LocalDirSink, MemorySink, parseGsUrl, runExport, manifestHash } from '../src/export.ts';
@@ -18,12 +18,16 @@ test('guard: projectId is mandatory and allowlisted', () => {
 });
 test('guard: demo project without emulator host is rejected; prod id with emulator host is rejected', () => {
   assert.throws(() => assertFirebaseTarget({ projectId: 'demo-afro-cms', env: {} }), /demo project/);
-  assert.throws(() => assertFirebaseTarget({ projectId: 'afro-cms-4a6ff', env: { FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080' }, confirmProd: true }), /must be one of/);
-  assert.equal(assertFirebaseTarget({ projectId: 'demo-afro-cms', env: { FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080' } }).mode, 'emulator');
+  assert.throws(() => assertFirebaseTarget({ projectId: 'afro-cms-4a6ff', env: { FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080', FIREBASE_STORAGE_EMULATOR_HOST: '127.0.0.1:9199', FIREBASE_AUTH_EMULATOR_HOST: '127.0.0.1:9099' }, confirmProd: true }), /must be one of/);
+  assert.equal(assertFirebaseTarget({ projectId: 'demo-afro-cms', env: { FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080', FIREBASE_STORAGE_EMULATOR_HOST: '127.0.0.1:9199', FIREBASE_AUTH_EMULATOR_HOST: '127.0.0.1:9099' } }).mode, 'emulator');
 });
 test('guard: non-loopback emulator host and half-set emulator env are rejected', () => {
   assert.throws(() => assertFirebaseTarget({ projectId: 'demo-afro-cms', env: { FIRESTORE_EMULATOR_HOST: '10.0.0.5:8080' } }), /loopback/);
   assert.throws(() => assertFirebaseTarget({ projectId: 'demo-afro-cms', env: { FIREBASE_AUTH_EMULATOR_HOST: '127.0.0.1:9099' } }), /FIRESTORE_EMULATOR_HOST must be set/);
+  // Firestore only: Storage and Auth would reach the cloud -> refuse
+  assert.throws(() => assertFirebaseTarget({ projectId: 'demo-afro-cms', env: { FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080' } }), /FIREBASE_STORAGE_EMULATOR_HOST must be set/);
+  assert.throws(() => assertFirebaseTarget({ projectId: 'demo-afro-cms', env: { FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080', FIREBASE_STORAGE_EMULATOR_HOST: '127.0.0.1:9199' } }), /FIREBASE_AUTH_EMULATOR_HOST must be set/);
+  assert.throws(() => assertFirebaseTarget({ projectId: 'demo-afro-cms', env: { ...{ FIRESTORE_EMULATOR_HOST: '127.0.0.1:8080', FIREBASE_STORAGE_EMULATOR_HOST: '127.0.0.1:9199', FIREBASE_AUTH_EMULATOR_HOST: '127.0.0.1:9099' }, FIREBASE_STORAGE_EMULATOR_HOST: 'storage.googleapis.com:443' } }), /loopback/);
 });
 test('guard: local directory sink only for the emulator', () => {
   assert.throws(() => assertSinkAllowed('/tmp/x', 'production'), /gs:\/\//);
@@ -111,7 +115,7 @@ test('inventory: counts, templates, unmapped, no ids/emails in the output', asyn
   assert.equal(by('projects/{pid}/approvals/{id}').docs, 2);
   assert.equal(by('presentRuns/{id}/presentBlobs/{id}').docs, 2);
   assert.ok(by('accounts/{id}').fieldTypeCounts.timestamp >= 1);
-  assert.deepEqual(r.unmappedTemplates.sort(), ['projects/{pid}/designMemoEvents/{id}', 'strangeCollection/{id}', 'weird/...'].sort());
+  assert.deepEqual(r.unmappedTemplates.sort(), ['projects/{pid}/designMemoEvents/{id}', 'strangeCollection/{id}', 'other/...'].sort());
   assert.equal(r.users.accounts, 3);
   assert.equal(r.users.invites, 1);
   assert.equal(r.users.authUsers, 3);
@@ -184,4 +188,33 @@ test('export: sink path traversal, own-bucket and gs:// parsing', async () => {
   const sink = new GcsSink({ name: 'b', file: (n) => ({ save: async () => { saved.push(n); } }) }, 'pre/');
   await sink.put('x.jsonl', 'a');
   assert.deepEqual(saved, ['pre/x.jsonl']);
+});
+
+// ---- review round: allow-list wrapper, export bucket allowlist ----
+test('readonly: allow-list. request(), restore(), projectConfigManager().updateProjectConfig() and any unknown method throw; reads still work', async () => {
+  counters.writes = 0;
+  const bucket: any = readOnly(new FakeBucket([new FakeFile('cms/p1/assets/a/x.png', Buffer.from('abc'))]));
+  const [files] = await bucket.getFiles();
+  assert.throws(() => bucket.request({ method: 'DELETE' }), ReadOnlyViolation);
+  assert.throws(() => files[0].request({ method: 'DELETE' }), ReadOnlyViolation);
+  assert.throws(() => files[0].restore(), ReadOnlyViolation);
+  const auth: any = readOnly(new FakeAuth([{ uid: UID_A }]));
+  assert.throws(() => auth.projectConfigManager().updateProjectConfig({}), ReadOnlyViolation);
+  assert.throws(() => auth.someMethodAddedByANewSdkVersion(), /not a function/);
+  const db: any = readOnly(new FakeDb(sampleDocs()));
+  assert.throws(() => { db.futureWrite = () => {}; }, ReadOnlyViolation); // property set is blocked too
+  assert.equal(counters.writes, 0);
+  for (const m of ['getFiles', 'download', 'listUsers', 'getAll', 'listCollections', 'listDocuments', 'get', 'doc', 'collection']) assert.ok(ALLOWED_READ_METHODS.has(m), m);
+  for (const m of ['request', 'restore', 'projectConfigManager', 'save', 'delete', 'set']) assert.ok(!ALLOWED_READ_METHODS.has(m), m);
+});
+test('export bucket allowlist: empty config refuses every gs:// sink; exact names only', () => {
+  assert.throws(() => assertExportBucketAllowed('any-bucket', parseExportConfig(undefined).exportBuckets), /no export bucket is allowlisted/);
+  assert.throws(() => assertExportBucketAllowed('other', parseExportConfig('{"exportBuckets":["afro-export"]}').exportBuckets), /not in the allowlist/);
+  assertExportBucketAllowed('afro-export', parseExportConfig('{"exportBuckets":["afro-export"]}').exportBuckets);
+  assert.throws(() => parseExportConfig('{"exportBuckets":["afro-*"]}'), /exact bucket names/);
+  assert.throws(() => parseExportConfig('{}'), /exact bucket names/);
+});
+test('storageTemplateOf never echoes an unknown object name', () => {
+  assert.equal(storageTemplateOf('secret-customer-name/x.bin'), 'other/...');
+  assert.equal(storageTemplateOf('plain.txt'), 'other/...');
 });

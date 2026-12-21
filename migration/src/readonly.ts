@@ -20,6 +20,19 @@ export const BLOCKED_METHODS: ReadonlySet<string> = new Set([
   'createProviderConfig', 'updateProviderConfig', 'deleteProviderConfig', 'tenantManager',
 ]);
 
+/** ALLOW-LIST: the only functions reachable through the wrapper. Anything else (known write, unknown, or added by a later SDK version) throws.
+ *  BLOCKED_METHODS above is kept as documentation / for the explicit-name tests; it is not what protects us. */
+export const ALLOWED_READ_METHODS: ReadonlySet<string> = new Set([
+  // Firestore reads
+  'listCollections', 'listDocuments', 'getAll', 'collection', 'doc', 'get', 'data', 'where', 'orderBy', 'limit', 'offset', 'select', 'startAt', 'startAfter', 'endAt', 'endBefore', 'count', 'collectionGroup', 'isEqual',
+  // Storage reads
+  'getFiles', 'file', 'download', 'exists', 'getMetadata', 'createReadStream',
+  // Auth reads
+  'listUsers', 'getUser', 'getUserByEmail',
+  // value helpers (Timestamp, Date-likes)
+  'toMillis', 'toDate', 'toArray', 'toJSON', 'toString', 'valueOf',
+]);
+
 const isPlain = (v: object): boolean => {
   const p = Object.getPrototypeOf(v);
   return p === Object.prototype || p === null;
@@ -30,6 +43,11 @@ const isInert = (v: any): boolean =>
 export function readOnly<T>(target: T): T {
   return wrap(target) as T;
 }
+
+// proxy -> target, so a wrapped ref passed back into the SDK (getAll(ref)) is unwrapped: the SDK stores its arguments and
+// would otherwise call its own internals through our allow-list.
+const targets = new WeakMap<object, any>();
+const unwrapArg = (a: any): any => (a && (typeof a === 'object' || typeof a === 'function') && targets.has(a) ? targets.get(a) : Array.isArray(a) ? a.map(unwrapArg) : a);
 
 function wrap(v: any): any {
   if (v === null || (typeof v !== 'object' && typeof v !== 'function')) return v;
@@ -42,16 +60,16 @@ function wrap(v: any): any {
     return o;
   }
   if (typeof v === 'function') return v; // functions are handled at property access
-  return new Proxy(v, {
+  const proxy = new Proxy(v, {
     get(t, prop) {
-      if (typeof prop === 'string' && BLOCKED_METHODS.has(prop)) {
-        return () => { throw new ReadOnlyViolation(prop); };
-      }
       const val = Reflect.get(t, prop, t);
       if (prop === 'constructor') return val;
+      if (typeof val === 'function' && typeof prop === 'string' && (BLOCKED_METHODS.has(prop) || !ALLOWED_READ_METHODS.has(prop))) {
+        return () => { throw new ReadOnlyViolation(prop); };
+      }
       if (typeof val === 'function') {
         return (...args: unknown[]) => {
-          const r = val.apply(t, args);
+          const r = val.apply(t, args.map(unwrapArg));
           return wrap(r);
         };
       }
@@ -60,4 +78,6 @@ function wrap(v: any): any {
     set() { throw new ReadOnlyViolation('property-set'); },
     deleteProperty() { throw new ReadOnlyViolation('property-delete'); },
   });
+  targets.set(proxy, v);
+  return proxy;
 }

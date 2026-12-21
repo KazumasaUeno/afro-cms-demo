@@ -178,7 +178,7 @@ export function transform(docs: SrcDoc[], auth: AuthRec[], storage: StorageObj[]
   const put = (table: Out['table'], item: Item, src: string) => {
     assertKeyScope(item.PK, org);
     const id = `${table}|${item.PK}|${item.SK}`;
-    if (seen.has(id)) res.errors.push(`KEY_COLLISION:${table}:${src.replace(/[^/]*$/, '…')}->${item.PK.split('#')[0]}#/${item.SK.split('#')[0]}#`);
+    if (seen.has(id)) res.errors.push(`KEY_COLLISION:${table}:${src === 'synth' ? 'synth' : templateOf(src)}->${item.PK.split('#')[0]}#/${item.SK.split('#')[0]}#`);
     seen.add(id);
     for (const kk of Object.keys(item)) if (item[kk] === undefined) delete item[kk];
     res.out.push({ table, item });
@@ -203,7 +203,8 @@ export function transform(docs: SrcDoc[], auth: AuthRec[], storage: StorageObj[]
     for (const kk of Object.keys(attrs)) if (RESERVED.has(kk)) res.errors.push(`RESERVED_ATTR:${kk}@${templateOf(src)}`);
     return { ...attrs, entity: rule.entity, schema_version: SCHEMA_VERSION, mig_run: opts.runId, mig_src: src, mig_src_sha256: srcSha(src, full), ...(ts.length ? { mig_ts: ts } : {}) } as Item;
   };
-  const addS3 = (key: string, body: Buffer) => { if (res.s3.some((o) => o.key === key)) res.errors.push('S3_KEY_COLLISION'); res.s3.push({ key, body, sha256: sha256Hex(body), bytes: body.length }); };
+  const s3Keys = new Set<string>();
+  const addS3 = (key: string, body: Buffer) => { if (s3Keys.has(key)) res.errors.push('S3_KEY_COLLISION'); s3Keys.add(key); res.s3.push({ key, body, sha256: sha256Hex(body), bytes: body.length }); };
 
   // ---- expiry: expired present runs and their children are excluded (REQ-AWS-414) ----
   const expiredRuns = new Set(docs.filter((x) => x.path.split('/').length === 2 && x.path.startsWith('presentRuns/') && typeof x.d.expireAt === 'number' && (x.d.expireAt as number) <= opts.asOf).map((x) => x.path.split('/')[1]));
@@ -265,7 +266,7 @@ export function transform(docs: SrcDoc[], auth: AuthRec[], storage: StorageObj[]
   for (const o of storage) {
     const seg = o.name.split('/'); let rel = o.name;
     if (seg[0] === 'cms-uploads' && seg.length >= 4) { if (!res.uidMap.has(seg[2])) { res.errors.push('STORAGE_UID_UNMAPPED'); continue; } rel = [seg[0], seg[1], res.uidMap.get(seg[2])!, ...seg.slice(3)].join('/'); }
-    else if (!(seg[0] === 'cms' || seg[0] === 'cms-dryrun')) { note(res.unmapped, `${seg[0]}/...`, 'storage prefix not in target table'); continue; }
+    else if (!(seg[0] === 'cms' || seg[0] === 'cms-dryrun')) { note(res.unmapped, 'other/...', 'storage prefix not in target table'); continue; }
     addS3(s3.storage(org, rel), o.body);
   }
   // ---- synthesized rows (org, users, members) ----

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mockClient } from 'aws-sdk-client-mock';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { BatchWriteCommand, DeleteCommand, DynamoDBDocumentClient, ScanCommand } from '@aws-sdk/lib-dynamodb';
-import { DeleteObjectCommand, GetObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { GetCallerIdentityCommand, STSClient } from '@aws-sdk/client-sts';
 import { AFRO_ORG_ID, KEYS_STATUS, assertKeyScope, k, newUserId } from '../src/keys.ts';
 import { transform, type SrcDoc, type TransformResult } from '../src/transform.ts';
@@ -195,7 +195,7 @@ function mocks() {
   const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({ region: 'ap-northeast-1' })); const s3 = new S3Client({ region: 'ap-northeast-1' });
   const notFound = Object.assign(new Error('nf'), { name: 'NoSuchKey', $metadata: { httpStatusCode: 404 } });
   ddbMock.on(ScanCommand).resolves({ Items: [] }); ddbMock.on(BatchWriteCommand).resolves({ UnprocessedItems: {} }); ddbMock.on(DeleteCommand).resolves({});
-  s3Mock.on(GetObjectCommand).rejects(notFound); s3Mock.on(PutObjectCommand).resolves({}); s3Mock.on(DeleteObjectCommand).resolves({});
+  s3Mock.on(GetObjectCommand).rejects(notFound); s3Mock.on(HeadObjectCommand).resolves({ Metadata: { mig_run: 'unset' } }); s3Mock.on(PutObjectCommand).resolves({}); s3Mock.on(DeleteObjectCommand).resolves({});
   return { ddbMock, s3Mock, ddb, s3, notFound };
 }
 test('aws guard: account, region and exact names must match; wildcards rejected', () => {
@@ -238,6 +238,7 @@ test('delete: only recorded keys with mig_run condition; dry-run default; stops 
   const record = { runId, manifestSha256: sha, items: tr.out.slice(0, 3).map((o) => ({ table: o.table, PK: o.item.PK, SK: o.item.SK })), s3Keys: tr.s3.slice(0, 2).map((o) => o.key) };
   const body = { transformToString: async () => JSON.stringify(record) } as any;
   m.s3Mock.on(GetObjectCommand, { Key: `runs/${runId}/record.json` }).resolves({ Body: body });
+  m.s3Mock.on(HeadObjectCommand).resolves({ Metadata: { mig_run: runId } });
   const dry = await deleteRun({ ddb: m.ddb, s3: m.s3, allow, identity: id, runId, apply: false });
   assert.equal(dry.items, 3); assert.equal(m.ddbMock.commandCalls(DeleteCommand).length, 0);
   await deleteRun({ ddb: m.ddb, s3: m.s3, allow, identity: id, runId, apply: true });
@@ -331,6 +332,7 @@ async function world() {
   s3Mock.on(PutObjectCommand).callsFake((i) => { objs.set(`${i.Bucket}/${i.Key}`, { body: Buffer.from(i.Body as any), meta: i.Metadata }); return {}; });
   s3Mock.on(GetObjectCommand).callsFake((i) => { const o = objs.get(`${i.Bucket}/${i.Key}`); if (!o) throw notFound; return { Body: { transformToString: async () => o.body.toString('utf8'), transformToByteArray: async () => new Uint8Array(o.body) }, Metadata: o.meta }; });
   s3Mock.on(ListObjectsV2Command).callsFake((i) => { const keys = [...objs.keys()].filter((x) => x.startsWith(`${i.Bucket}/`)).map((x) => x.slice(i.Bucket!.length + 1)); const from = i.ContinuationToken ? Number(i.ContinuationToken) : 0; const to = from + 7; return { Contents: keys.slice(from, to).map((Key) => ({ Key })), IsTruncated: to < keys.length, NextContinuationToken: String(to) }; });
+  s3Mock.on(HeadObjectCommand).callsFake((i) => { const o = objs.get(`${i.Bucket}/${i.Key}`); if (!o) throw notFound; return { Metadata: o.meta }; });
   s3Mock.on(DeleteObjectCommand).callsFake((i) => { objs.delete(`${i.Bucket}/${i.Key}`); return {}; });
   const out: string[] = [];
   const deps: Deps = { out: (l) => out.push(l), openSource: async () => new MemorySource(sink), readConfig: async () => JSON.stringify(allow), aws: async () => ({ ddb: DynamoDBDocumentClient.from(new DynamoDBClient({ region: 'ap-northeast-1' })), s3: new S3Client({ region: 'ap-northeast-1' }), identity: id }) };
@@ -396,4 +398,39 @@ test('migrate CLI layer: a local export directory is refused for non-emulator da
   w.sink.files.set('manifest.json', Buffer.from(JSON.stringify(m)));
   await assert.rejects(w.sh('transform', ...SRC), /only accepted for emulator/);
   w.done();
+});
+test('delete: S3 object without this run\'s mig_run metadata is skipped and counted; conditional-check failures skip, the run continues, report at the end', async () => {
+  const m = mocks(); const tr = run(); const sha = sha256Hex('m'); const runId = runIdOf(sha);
+  const record = { runId, manifestSha256: sha, items: tr.out.slice(0, 4).map((o) => ({ table: o.table, PK: o.item.PK, SK: o.item.SK })), s3Keys: ['k/own', 'k/foreign', 'k/nometa', 'k/gone'] };
+  m.s3Mock.on(GetObjectCommand, { Key: `runs/${runId}/record.json` }).resolves({ Body: { transformToString: async () => JSON.stringify(record) } as any });
+  m.s3Mock.on(HeadObjectCommand, { Key: 'k/own' }).resolves({ Metadata: { mig_run: runId } });
+  m.s3Mock.on(HeadObjectCommand, { Key: 'k/foreign' }).resolves({ Metadata: { mig_run: 'run-other' } });
+  m.s3Mock.on(HeadObjectCommand, { Key: 'k/nometa' }).resolves({});
+  m.s3Mock.on(HeadObjectCommand, { Key: 'k/gone' }).rejects(Object.assign(new Error('nf'), { name: 'NotFound', $metadata: { httpStatusCode: 404 } }));
+  let n = 0;
+  m.ddbMock.on(DeleteCommand).callsFake(() => { if (++n === 2) throw Object.assign(new Error('cond'), { name: 'ConditionalCheckFailedException' }); return {}; });
+  const r = await deleteRun({ ddb: m.ddb, s3: m.s3, allow, identity: id, runId, apply: true });
+  assert.deepEqual(r.deleted, { items: 3, s3Objects: 1 }); assert.deepEqual(r.skipped, { items: 1, s3Objects: 2 });
+  assert.equal(m.ddbMock.commandCalls(DeleteCommand).length, 4); // not aborted mid-run, not retried
+  assert.deepEqual(m.s3Mock.commandCalls(DeleteObjectCommand).map((c) => c.args[0].input.Key), ['k/own']);
+  // any other error still aborts
+  m.ddbMock.on(DeleteCommand).rejects(Object.assign(new Error('boom'), { name: 'ValidationException' }));
+  await assert.rejects(deleteRun({ ddb: m.ddb, s3: m.s3, allow, identity: id, runId, apply: true }), /boom/);
+  m.ddbMock.restore(); m.s3Mock.restore();
+});
+test('load: the audit table must be empty too (I-3); load writes mig_run metadata on every S3 object', async () => {
+  const m = mocks(); const tr = run(); const sha = sha256Hex('m'); const runId = runIdOf(sha);
+  m.ddbMock.on(ScanCommand, { TableName: 'cms-audit-stg' }).resolves({ Items: [{ PK: 'x' }] });
+  await assert.rejects(load({ ddb: m.ddb, s3: m.s3, allow, identity: id, tr, manifestSha256: sha, runId, apply: true }), /not empty \(I-3\): audit/);
+  assert.equal(m.ddbMock.commandCalls(BatchWriteCommand).length + m.s3Mock.commandCalls(PutObjectCommand).length, 0);
+  m.ddbMock.restore(); m.s3Mock.restore();
+});
+test('error output carries templates only: KEY_COLLISION and unknown storage prefixes never echo ids, uids or object names', () => {
+  const dup = (path: string) => ({ path, d: toTyped({ role: 'client' }) as Record<string, Typed> });
+  const tr = run([...fullDocs(), dup('invites/Secret.Person@x.test'), dup('invites/secret.person@x.test')]);
+  const msg = tr.errors.filter((e) => e.startsWith('KEY_COLLISION')).join('|');
+  assert.ok(msg.length > 0 && !/secret|person|x\.test/i.test(msg), msg);
+  assert.equal(msg, 'KEY_COLLISION:cms-main:invites/{id}->INVITE#/META#');
+  const t2 = transform(fullDocs(), [{ uid: UID_A, email: 'admin@example.test' }], [{ name: 'customer-secret-dir/file-of-person.pdf', body: PNG }], { runId: 'run-x', asOf: ASOF });
+  assert.ok(!JSON.stringify(t2.unmapped).includes('customer-secret') && t2.unmapped.some((u) => u.template === 'other/...'));
 });

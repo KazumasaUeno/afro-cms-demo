@@ -27,8 +27,8 @@ export function assertFirebaseTarget(input: GuardInput): GuardResult {
   for (const h of hosts) if (!LOOPBACK.test(h)) throw new Error(`guard: emulator host must be loopback: ${h}`);
   if (emulator) {
     if (!EMULATOR_PROJECT_IDS.includes(projectId)) throw new Error(`guard: with an emulator host set, projectId must be one of ${EMULATOR_PROJECT_IDS.join(',')} (got ${projectId})`);
-    // a half-set emulator environment could send some calls to the cloud
-    if (!fsHost) throw new Error('guard: FIRESTORE_EMULATOR_HOST must be set when any emulator host is set');
+    // a half-set emulator environment could send some calls (Storage / Auth) to the cloud: all three are required
+    for (const [name, h] of [['FIRESTORE_EMULATOR_HOST', fsHost], ['FIREBASE_STORAGE_EMULATOR_HOST', stHost], ['FIREBASE_AUTH_EMULATOR_HOST', auHost]] as const) if (!h) throw new Error(`guard: ${name} must be set when any emulator host is set`);
     return { projectId, mode: 'emulator', quotaProject: projectId };
   }
   if (EMULATOR_PROJECT_IDS.includes(projectId) || projectId.startsWith('demo-')) throw new Error(`guard: demo project ${projectId} without an emulator host would reach the cloud`);
@@ -48,4 +48,17 @@ export function applyQuotaProject(r: GuardResult, env: Record<string, string | u
 export function assertSinkAllowed(sink: string, mode: GuardResult['mode']): void {
   if (sink.startsWith('gs://')) return;
   if (mode !== 'emulator') throw new Error('guard: export target for real data must be gs://bucket/prefix (local dir is emulator-only)');
+}
+
+/** Export bucket allowlist (A-2 bucket name) from a JSON config `{ "exportBuckets": ["name"] }`. Empty or missing = refuse every gs:// sink. Exact names only. */
+export function parseExportConfig(text: string | undefined): { exportBuckets: string[] } {
+  if (!text) return { exportBuckets: [] };
+  let o: any; try { o = JSON.parse(text); } catch { throw new Error('export config: not valid JSON'); }
+  const b = o?.exportBuckets;
+  if (!Array.isArray(b) || b.some((x) => typeof x !== 'string' || !/^[a-z0-9][a-z0-9._-]{1,220}$/.test(x))) throw new Error('export config: exportBuckets must be an array of exact bucket names (no wildcards)');
+  return { exportBuckets: b };
+}
+export function assertExportBucketAllowed(bucket: string, allowed: readonly string[]): void {
+  if (!allowed.length) throw new Error('guard: no export bucket is allowlisted (--config with exportBuckets is required; the A-2 bucket is not approved yet)');
+  if (!allowed.includes(bucket)) throw new Error('guard: the export bucket is not in the allowlist');
 }

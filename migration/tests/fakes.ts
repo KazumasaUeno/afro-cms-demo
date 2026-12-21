@@ -57,18 +57,18 @@ export class FakeDb {
 export class FakeFile {
    name: string; body: Buffer; metadata: any ; constructor(name: string, body: Buffer, metadata: any = {}) { this.name = name; this.body = body; this.metadata = metadata; this.metadata.size = String(body.length); }
   async download(): Promise<[Buffer]> { return [this.body]; }
-  save() { counters.writes++; } delete() { counters.writes++; } copy() { counters.writes++; } move() { counters.writes++; } setMetadata() { counters.writes++; } createWriteStream() { counters.writes++; } makePublic() { counters.writes++; }
+  request() { counters.writes++; } restore() { counters.writes++; } save() { counters.writes++; } delete() { counters.writes++; } copy() { counters.writes++; } move() { counters.writes++; } setMetadata() { counters.writes++; } createWriteStream() { counters.writes++; } makePublic() { counters.writes++; }
 }
 export class FakeBucket {
    files: FakeFile[]; constructor(files: FakeFile[]) { this.files = files;}
   async getFiles() { return [this.files] as [FakeFile[]]; }
   file(n: string) { return this.files.find((f) => f.name === n); }
-  upload() { counters.writes++; } deleteFiles() { counters.writes++; }
+  request() { counters.writes++; } upload() { counters.writes++; } deleteFiles() { counters.writes++; }
 }
 export class FakeAuth {
    users: any[]; constructor(users: any[]) { this.users = users;}
   async listUsers(_max?: number, token?: string) { return token ? { users: [] } : { users: this.users, pageToken: undefined }; }
-  createUser() { counters.writes++; } deleteUser() { counters.writes++; } updateUser() { counters.writes++; } setCustomUserClaims() { counters.writes++; }
+  projectConfigManager() { return { updateProjectConfig() { counters.writes++; } }; } createUser() { counters.writes++; } deleteUser() { counters.writes++; } updateUser() { counters.writes++; } setCustomUserClaims() { counters.writes++; }
 }
 
 /** A small, PII-looking but synthetic dataset covering most templates. */

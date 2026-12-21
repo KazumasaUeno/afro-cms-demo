@@ -2,7 +2,8 @@
 // emulator only: --to dir:<path>. Real data goes only to gs://. Prints counts + manifestSha256 only.
 import { parseArgs } from './args.ts';
 import { openReadOnlyFirebase } from './firebase.ts';
-import { assertSinkAllowed } from '../guard.ts';
+import { readFile } from 'node:fs/promises';
+import { assertExportBucketAllowed, assertSinkAllowed, parseExportConfig } from '../guard.ts';
 import { assertExportBucket, exportSummary, GcsSink, LocalDirSink, parseGsUrl, runExport } from '../export.ts';
 
 const { flags, opts } = parseArgs(process.argv.slice(2));
@@ -17,6 +18,8 @@ if (to.startsWith('dir:')) {
   assertSinkAllowed(to, ctx.guard.mode);
   const { bucket, prefix } = parseGsUrl(to);
   assertExportBucket(bucket, ctx.guard.projectId);
+  const cfg = parseExportConfig(opts.get('config') ? await readFile(opts.get('config')!, 'utf8') : undefined);
+  assertExportBucketAllowed(bucket, cfg.exportBuckets); // before any write handle exists
   // separate, unwrapped app: the only writer in the whole tool, bound to the export bucket
   const w = ctx.admin.initializeApp({ projectId: ctx.guard.projectId, storageBucket: bucket }, `export-sink-${Date.now()}`);
   sink = new GcsSink(w.storage().bucket(bucket) as any, prefix);

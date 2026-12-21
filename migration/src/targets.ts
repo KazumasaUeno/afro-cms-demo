@@ -102,7 +102,8 @@ export function storageTemplateOf(name: string): string {
   if (s[0] === 'cms' && s[2] === 'assets' && s.length >= 5) return 'cms/{pid}/assets/{id}/{file}';
   if (s[0] === 'cms' && s[2] === 'layout') return 'cms/{pid}/layout/...';
   if (s[0] === 'cms-dryrun') return 'cms-dryrun/{pid}/...';
-  return `${s[0] ?? ''}/...`;
+  if (s[0] === 'cms' || s[0] === 'cms-uploads') return `${s[0]}/...`;
+  return 'other/...'; // never echo an unknown object name
 }
 export function classifyStorage(template: string): TargetRow {
   return STORAGE_TARGETS.find((r) => r.template === template) ?? R(template, 'unmapped', 'not in the target table');

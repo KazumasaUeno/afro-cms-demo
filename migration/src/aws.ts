@@ -1,7 +1,7 @@
 // AWS side of F4: target allowlist (account + region + exact table/bucket names, NOT profile names), idempotent load, run-scoped delete.
 // Default is --dry-run (apply=false). Nothing here is exercised against real AWS in this repo: tests use aws-sdk-client-mock.
 import { BatchWriteCommand, DeleteCommand, ScanCommand, type DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
-import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, type S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, type S3Client } from '@aws-sdk/client-s3';
 import { GetCallerIdentityCommand, type STSClient } from '@aws-sdk/client-sts';
 import type { TransformResult } from './transform.ts';
 import { TABLES, k } from './keys.ts';
@@ -54,7 +54,7 @@ async function readRun(s3: S3Client, bucket: string, runId: string): Promise<Run
   catch (e: any) { if (e?.name === 'NoSuchKey' || e?.$metadata?.httpStatusCode === 404) return null; throw e; }
 }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-async function retry<T>(f: () => Promise<T>, n = 3): Promise<T> { for (let i = 0; ; i++) { try { return await f(); } catch (e) { if (i >= n) throw e; await sleep(20 * 2 ** i); } } }
+async function retry<T>(f: () => Promise<T>, n = 3): Promise<T> { for (let i = 0; ; i++) { try { return await f(); } catch (e) { if (i >= n || (e as any)?.name === 'ConditionalCheckFailedException') throw e; await sleep(20 * 2 ** i); } } }
 
 export interface LoadInput { ddb: DynamoDBDocumentClient; s3: S3Client; allow: AwsAllowlist; identity: AwsIdentity; tr: TransformResult; manifestSha256: string; runId: string; apply: boolean; requireEmpty?: boolean }
 
@@ -69,8 +69,10 @@ export async function load(i: LoadInput) {
   const summary = { runId: i.runId, items: i.tr.out.length, s3Objects: i.tr.s3.length, dryRun: !i.apply, mainItems: i.tr.out.filter((x) => x.table === TABLES.main).length, auditItems: i.tr.out.filter((x) => x.table === TABLES.audit).length };
   if (!i.apply) return summary;
   if (i.requireEmpty !== false && !prev) { // I-3: only start into an empty main table
-    const r = await i.ddb.send(new ScanCommand({ TableName: i.allow.mainTable, Limit: 1 }));
-    if ((r.Items?.length ?? 0) > 0) throw new Error('target main table is not empty (I-3)');
+    for (const table of [i.allow.mainTable, i.allow.auditTable]) {
+      const r = await i.ddb.send(new ScanCommand({ TableName: table, Limit: 1 }));
+      if ((r.Items?.length ?? 0) > 0) throw new Error(`target table is not empty (I-3): ${table === i.allow.mainTable ? 'main' : 'audit'}`);
+    }
   }
   const record: RunRecord = { runId: i.runId, manifestSha256: i.manifestSha256, startedAt: new Date().toISOString(), items: i.tr.out.map((x) => ({ table: x.table, PK: x.item.PK, SK: x.item.SK })), s3Keys: i.tr.s3.map((o) => o.key) };
   await i.s3.send(new PutObjectCommand({ Bucket: i.allow.migrationBucket, Key: runKey(i.runId), Body: JSON.stringify(record), ContentType: 'application/json' })); // record BEFORE loading
@@ -98,10 +100,23 @@ export async function deleteRun(i: DeleteInput) {
   await assertBeforeSwitch(i.s3, i.allow.migrationBucket);
   const rec = await readRun(i.s3, i.allow.migrationBucket, i.runId);
   if (!rec) throw new Error('no run record for this RUN_ID: nothing to delete');
-  const summary = { runId: i.runId, items: rec.items.length, s3Objects: rec.s3Keys.length, dryRun: !i.apply };
+  const summary = { runId: i.runId, items: rec.items.length, s3Objects: rec.s3Keys.length, dryRun: !i.apply, deleted: { items: 0, s3Objects: 0 }, skipped: { items: 0, s3Objects: 0 } };
   if (!i.apply) return summary;
-  for (const it of rec.items) await retry(() => i.ddb.send(new DeleteCommand({ TableName: it.table === TABLES.main ? i.allow.mainTable : i.allow.auditTable, Key: { PK: it.PK, SK: it.SK }, ConditionExpression: 'attribute_not_exists(PK) OR mig_run = :r', ExpressionAttributeValues: { ':r': i.runId } })));
-  for (const key of rec.s3Keys) await retry(() => i.s3.send(new DeleteObjectCommand({ Bucket: i.allow.dataBucket, Key: key })));
+  // A row or object that does not carry this run's mig_run is never deleted. It is skipped and counted (the run continues; the caller reports at the end).
+  for (const it of rec.items) {
+    try {
+      await retry(() => i.ddb.send(new DeleteCommand({ TableName: it.table === TABLES.main ? i.allow.mainTable : i.allow.auditTable, Key: { PK: it.PK, SK: it.SK }, ConditionExpression: 'attribute_not_exists(PK) OR mig_run = :r', ExpressionAttributeValues: { ':r': i.runId } })));
+      summary.deleted.items++;
+    } catch (e: any) { if (e?.name !== 'ConditionalCheckFailedException') throw e; summary.skipped.items++; }
+  }
+  for (const key of rec.s3Keys) {
+    let run: string | undefined;
+    try { run = (await retry(() => i.s3.send(new HeadObjectCommand({ Bucket: i.allow.dataBucket, Key: key })))).Metadata?.mig_run; }
+    catch (e: any) { if (e?.name === 'NotFound' || e?.name === 'NoSuchKey' || e?.$metadata?.httpStatusCode === 404) continue; throw e; } // already gone
+    if (run !== i.runId) { summary.skipped.s3Objects++; continue; }
+    await retry(() => i.s3.send(new DeleteObjectCommand({ Bucket: i.allow.dataBucket, Key: key })));
+    summary.deleted.s3Objects++;
+  }
   return summary;
 }
 void k;

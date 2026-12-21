@@ -75,7 +75,8 @@ export async function runCommand(cmd: string, a: Args, deps: Deps): Promise<numb
   }
   if (cmd === 'delete') { // fail closed: needs an explicit run id + allowlist; --apply is required for any effect
     const runId = need(a, 'run-id'); const { allow, h } = await awsOf(a, deps);
-    print(await deleteRun({ ddb: h.ddb, s3: h.s3, allow, identity: h.identity, runId, apply: a.flags.has('apply') })); return 0;
+    const r = await deleteRun({ ddb: h.ddb, s3: h.s3, allow, identity: h.identity, runId, apply: a.flags.has('apply') });
+    print(r); return r.skipped.items + r.skipped.s3Objects > 0 ? 2 : 0; // 2 = some rows/objects were not this run's and were left alone
   }
   throw new Error(`unknown command "${cmd}" (one of ${COMMANDS.join(' | ')})`);
 }
