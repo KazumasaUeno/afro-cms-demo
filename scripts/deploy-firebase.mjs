@@ -76,8 +76,10 @@ export function checkDeploy({ project, only, freeze = false }, allowlist = PRODU
   if (targets.includes('functions') && targets.some(isHostingTarget)) {
     throw new Error('functions と hosting は 1 回で出せません（--only functions を先に出し、終わってから --only hosting）');
   }
-  // 移行の書き込み停止版（F-3）: Rules だけ（firestore:rules・storage）。functions・hosting・indexes は出さない（解除は --freeze 無しの通常のデプロイ）
+  // 移行の書き込み停止版（F-3）: Rules だけ（firestore:rules・storage の**両方**）。functions・hosting・indexes は出さない（解除は --freeze 無しの通常のデプロイ）
   if (freeze) {
+    const missing = ['firestore:rules', 'storage'].filter((t) => !targets.includes(t));
+    if (missing.length) throw new Error(`--freeze は --only firestore:rules,storage の両方が必要です（足りない: ${missing.join(',')}。片方だけだと Firestore と Storage の停止状態が食い違います）`);
     const extra = targets.filter((t) => t !== 'firestore:rules' && t !== 'storage');
     if (extra.length) throw new Error(`--freeze は --only firestore:rules,storage だけ出せます（${extra.join(',')} は不可）`);
   }
@@ -1060,10 +1062,10 @@ function checkFunctionsBeforeDeploy() {
   if (t.status !== 0 || !c.tests || c.fail !== 0 || c.pass !== c.tests) throw new Error('test:functions が通りません（件数 0 件・失敗あり・終了コード 0 以外）');
 }
 
-/** MIGRATION_FREEZE は on / off だけ（未設定は off）。綴り違いは関数側で停止になるので、出す前に止める */
+/** MIGRATION_FREEZE は off / drain / on だけ（未設定は off）。綴り違いは関数側で停止（on）になるので、出す前に止める */
 export function checkMigrationFreezeValue(value) {
-  if (value === undefined || value === '' || value === 'on' || value === 'off') return value || 'off';
-  throw new Error(`MIGRATION_FREEZE=${value} は on / off 以外です（functions/.env.<project>）`);
+  if (value === undefined || value === '' || value === 'on' || value === 'off' || value === 'drain') return value || 'off';
+  throw new Error(`MIGRATION_FREEZE=${value} は off / drain / on 以外です（functions/.env.<project>）`);
 }
 
 export const FREEZE_CONFIG_FILE = 'firebase.freeze.json';

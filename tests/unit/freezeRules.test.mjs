@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { buildAll, concreteMatchPaths, freezeRules, parseAllows, FREEZE_TARGETS } from '../../scripts/gen-freeze-rules.mjs';
+import { assertFreezeOutput, buildAll, concreteMatchPaths, freezeRules, parseAllows, FREEZE_TARGETS } from '../../scripts/gen-freeze-rules.mjs';
 
 const read = (rel) => readFileSync(new URL(`../../${rel}`, import.meta.url), 'utf8');
 const READ = new Set(['get', 'list', 'read']);
@@ -79,4 +79,23 @@ test('変換: CRLF の入力は CRLF で返す。読めない allow・閉じな�
 
 test('変換: 同じ入力から同じ出力（冪等・生成日時などを入れない）', () => {
   assert.equal(freezeRules(SAMPLE, 's'), freezeRules(SAMPLE, 's'));
+});
+
+test('コメントを挟んだ allow（allow/*x*/write・allow//c 改行）も検出して外す。残さない', () => {
+  const src = 'service x { match /a/{id} { allow/*x*/write: if true;\n allow /*y*/ get, /*z*/ update: if f();\n allow// c\n delete: if true; } }';
+  const stmts = parseAllows(src);
+  assert.deepEqual(stmts.map((s) => s.methods), [['write'], ['get', 'update'], ['delete']]);
+  const out = freezeRules(src, 's');
+  assert.deepEqual(parseAllows(out).map((s) => s.methods), [['get']]);
+});
+
+test('自己検査: 書き込みの allow が残った出力・読み飛ばした allow がある出力は throw', () => {
+  assert.doesNotThrow(() => assertFreezeOutput('match /a { allow read: if true; /* allow write: if true; */ }'));
+  assert.throws(() => assertFreezeOutput('match /a { allow get, create: if true; }'), /書き込み/);
+  assert.throws(() => assertFreezeOutput('match /a { allow/*x*/write: if true; }'), /書き込み/);
+});
+
+test('allow read; のような未対応の形は形を名指しして throw', () => {
+  assert.throws(() => parseAllows('match /a { allow read; }'), /未対応の allow の形.*allow read;/);
+  assert.throws(() => freezeRules('match /a { allow write; allow read: if true; }', 's'), /未対応の allow の形/);
 });

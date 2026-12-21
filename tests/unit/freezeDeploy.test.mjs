@@ -7,6 +7,11 @@ import { installMigrationWatch, isMigrationBody, isMigrationError, migrationNoti
 
 const P = 'afro-cms-4a6ff';
 
+test('--freeze: 片方だけ（firestore:rules 単独・storage 単独）は拒否。両方が要る', () => {
+  for (const only of ['firestore:rules', 'storage']) assert.throws(() => checkDeploy({ project: P, only, freeze: true }), /両方/);
+  assert.deepEqual(checkDeploy({ project: P, only: 'storage,firestore:rules', freeze: true }).targets.sort(), ['firestore:rules', 'storage']);
+});
+
 test('--freeze: firestore:rules と storage だけ通す。functions・hosting・indexes は拒否。--freeze 無しの通常デプロイは今まで通り', () => {
   assert.equal(parseDeployArgs(['--project', P, '--only', 'storage', '--freeze']).freeze, true);
   assert.equal(parseDeployArgs(['--project', P, '--only', 'storage']).freeze, undefined);
@@ -17,12 +22,14 @@ test('--freeze: firestore:rules と storage だけ通す。functions・hosting�
   assert.deepEqual(checkDeploy({ project: P, only: 'functions' }).targets, ['functions']); // 解除・通常は制限なし
 });
 
-test('MIGRATION_FREEZE の値: 未設定・空・off・on だけ通す', () => {
+test('MIGRATION_FREEZE の値: 未設定・空・off・drain・on だけ通す', () => {
+  assert.equal(checkMigrationFreezeValue('drain'), 'drain');
+  assert.throws(() => checkMigrationFreezeValue('draining'), /off \/ drain \/ on 以外/);
   assert.equal(checkMigrationFreezeValue(undefined), 'off');
   assert.equal(checkMigrationFreezeValue(''), 'off');
   assert.equal(checkMigrationFreezeValue('on'), 'on');
-  assert.throws(() => checkMigrationFreezeValue('onn'), /on \/ off 以外/);
-  assert.throws(() => checkMigrationFreezeValue('true'), /on \/ off 以外/);
+  assert.throws(() => checkMigrationFreezeValue('onn'), /off \/ drain \/ on 以外/);
+  assert.throws(() => checkMigrationFreezeValue('true'), /off \/ drain \/ on 以外/);
 });
 
 test('firebase.freeze.json は Rules の停止版 2 つだけを指す（functions・hosting・indexes を含まない）', () => {

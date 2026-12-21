@@ -5,7 +5,7 @@
  * submitStudioDesign は on のときだけ、旧 submitDesign は on のとき legacy-flow で止まる（IMPL_PLAN_STUDIO_AI_ONLY P-3・U4・U5）
  */
 import { getFirestore } from 'firebase-admin/firestore';
-import { guardedOnCall } from '../common/freeze';
+import { guardedOnCall, isStatusOp } from '../common/freeze';
 import { functionsLogger } from '../ai/log';
 import { readStudioAiFlags, readStudioHtmlIoMode } from '../studioAi/flags';
 import { handleSaveDesignAnswers } from './save';
@@ -31,7 +31,7 @@ export function makeDesignFunctions(opts: { enforceAppCheck: boolean; cors: bool
   const designPin = guardedOnCall('designPin', callableOpts, (req) => handleDesignPin(req, deps()));
   // 手直し（STUDIO_HTML_IO。IMPL_PLAN_STUDIO_HTML_IO U7）。htmlIo は呼び出しごとに読む（off・不明は off＝fail-closed。withdraw だけは off でも通る＝P-21）
   const refineDeps = () => ({ ...deps(), htmlIo: readStudioHtmlIoMode() });
-  const designRefine = guardedOnCall('designRefine', callableOpts, (req) => handleDesignRefine(req, refineDeps()));
+  const designRefine = guardedOnCall('designRefine', callableOpts, (req) => handleDesignRefine(req, refineDeps()), isStatusOp);
   // 再承認の依頼: 依頼 callable（submitStudioDesign）と同じ timeout 300 秒・512MiB
   const submitDesignRefine = guardedOnCall('submitDesignRefine', { ...callableOpts, timeoutSeconds: 300, memory: '512MiB' }, (req) => handleSubmitDesignRefine(req, refineDeps()));
   const transitionDesignRefine = guardedOnCall('transitionDesignRefine', callableOpts, (req) => handleTransitionDesignRefine(req, refineDeps()));

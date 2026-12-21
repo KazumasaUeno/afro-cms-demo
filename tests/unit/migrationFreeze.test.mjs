@@ -16,14 +16,21 @@ afterEach(() => {
 });
 const setFreeze = (v) => { if (v === undefined) delete process.env.MIGRATION_FREEZE; else process.env.MIGRATION_FREEZE = v; };
 
-test('parseFreeze: 未設定・空・off だけが停止しない。それ以外（on・true・綴り違い）は停止（fail-closed）', () => {
-  for (const v of [undefined, null, '', '  ', 'off', 'OFF', ' off ']) assert.equal(freeze.parseFreeze(v), false, String(v));
-  for (const v of ['on', 'ON', 'true', '1', 'of', 'onn', 'yes']) assert.equal(freeze.parseFreeze(v), true, v);
+test('parseFreezeState: 未設定・空・off は off、drain は drain、それ以外（on・true・綴り違い）は on（fail-closed）', () => {
+  for (const v of [undefined, null, '', '  ', 'off', 'OFF', ' off ']) assert.equal(freeze.parseFreezeState(v), 'off', String(v));
+  for (const v of ['drain', 'DRAIN', ' drain ']) assert.equal(freeze.parseFreezeState(v), 'drain', v);
+  for (const v of ['on', 'ON', 'true', '1', 'of', 'onn', 'yes', 'draining']) assert.equal(freeze.parseFreezeState(v), 'on', v);
 });
 
-test('isMigrationFrozen: 値の取得に失敗したら停止側に倒す', () => {
-  assert.equal(freeze.isMigrationFrozen(() => { throw new Error('x'); }), true);
-  assert.equal(freeze.isMigrationFrozen(() => 'off'), false);
+test('migrationFreezeState: 値の取得に失敗したら on に倒す', () => {
+  assert.equal(freeze.migrationFreezeState(() => { throw new Error('x'); }), 'on');
+  assert.equal(freeze.migrationFreezeState(() => 'off'), 'off');
+  assert.equal(freeze.migrationFreezeState(() => 'drain'), 'drain');
+});
+
+test('isStatusOp: data.op が文字列の "status" と厳密に等しいときだけ true', () => {
+  assert.equal(freeze.isStatusOp({ op: 'status', projectId: 'p' }), true);
+  for (const d of [null, undefined, 'status', 1, [], {}, { op: 'Status' }, { op: ' status' }, { op: ['status'] }, { op: { toString: () => 'status' } }, { op: 'import' }, { op: 'revert' }]) assert.equal(freeze.isStatusOp(d), false, JSON.stringify(d));
 });
 
 // ---- callable ----
@@ -46,6 +53,30 @@ test('callable:write は off（未設定）なら本体を呼ぶ・on なら una
   assert.equal(called, 2, '停止中は本体を呼ばない');
 });
 
+test('callable:write + readOnlyWhen（designRefine）: 停止中（on・drain）は status だけ通り、import・revert・その他は unavailable', async () => {
+  let called = 0;
+  const fn = freeze.guardedOnCall('designRefine', {}, async (r) => { called++; return r.data.op; }, freeze.isStatusOp);
+  for (const state of ['on', 'drain']) {
+    setFreeze(state);
+    const before = called;
+    assert.equal(await fn.run({ ...callReq, data: { op: 'status', projectId: 'p' } }), 'status', state);
+    for (const data of [{ op: 'import' }, { op: 'revert' }, { op: 'Status' }, { op: ['status'] }, {}, null]) {
+      await assert.rejects(async () => fn.run({ ...callReq, data }), (e) => e.code === 'unavailable' && e.details.reason === 'migration', `${state} ${JSON.stringify(data)}`);
+    }
+    assert.equal(called, before + 1, `${state}: status 以外は本体を呼ばない`);
+  }
+  setFreeze('off');
+  assert.equal(await fn.run({ ...callReq, data: { op: 'import' } }), 'import');
+});
+
+test('drain: 書き込み callable は止まる（新しい投入なし）', async () => {
+  let called = 0;
+  const fn = freeze.guardedOnCall('requestDiagnosis', {}, async () => { called++; });
+  setFreeze('drain');
+  await assert.rejects(async () => fn.run(callReq), (e) => e.code === 'unavailable' && e.details.reason === 'migration');
+  assert.equal(called, 0);
+});
+
 test('callable:read（getStudioAiStatus）は停止中も本体を呼ぶ', async () => {
   const fn = freeze.guardedOnCall('getStudioAiStatus', {}, async () => 'status');
   setFreeze('on');
@@ -65,9 +96,12 @@ test('task: 停止中は本体を呼ばず MigrationFreezeError を投げる（�
   setFreeze('off');
   await fn.run({ data: {} });
   assert.equal(called, 1);
+  setFreeze('drain');
+  await fn.run({ data: {} });
+  assert.equal(called, 2, 'drain: task は動く（排水）');
   setFreeze('on');
   await assert.rejects(async () => fn.run({ data: {} }), (e) => e instanceof freeze.MigrationFreezeError && e.fn === 'deliverCmsPublishTask');
-  assert.equal(called, 1);
+  assert.equal(called, 2);
 });
 
 test('schedule: 停止中は何もせず正常終了（再試行を鳴らさない）・off なら呼ぶ', async () => {
@@ -76,9 +110,12 @@ test('schedule: 停止中は何もせず正常終了（再試行を鳴らさな�
   setFreeze(undefined);
   await fn.run({});
   assert.equal(called, 1);
+  setFreeze('drain');
+  await fn.run({});
+  assert.equal(called, 2, 'drain: schedule は動く');
   setFreeze('on');
   assert.equal(await fn.run({}), undefined);
-  assert.equal(called, 1);
+  assert.equal(called, 2);
 });
 
 test('trigger（onDocumentUpdated）: 停止中は本体を呼ばず例外（retry: true の再試行に任せる）・off なら呼ぶ', async () => {
@@ -87,9 +124,12 @@ test('trigger（onDocumentUpdated）: 停止中は本体を呼ばず例外（ret
   setFreeze('off');
   await fn.run({ data: undefined });
   assert.equal(called, 1);
+  setFreeze('drain');
+  await fn.run({ data: undefined });
+  assert.equal(called, 2, 'drain: trigger は動く');
   setFreeze('on');
   await assert.rejects(async () => fn.run({ data: undefined }), (e) => e instanceof freeze.MigrationFreezeError);
-  assert.equal(called, 1);
+  assert.equal(called, 2);
 });
 
 // ---- 分類表・登録 ----
