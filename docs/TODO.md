@@ -56,4 +56,4 @@
 - [ ] 診断の基本チェック: 合格の目安（title の字数・本文 800 字・ナビ 75%・外部ファイル 20 個・応答時間・1MB）を画面に出す。数値は functions の limits.ts／diagnosisCatalog.ts が正なので、保存時に写すか共有へ移すかを決めてから（2026-12-21 レビュー m2）
 - [ ] 診断の worker `diagnosesitetask` の invoker を、functions を出し直しても外れないか確認する（2026-12-21 に手で付与。RUNBOOK の他の worker と同じ手順に載せる）
 
-- [ ] テスト tests/functions/present-site-style.test.mjs「色の種類は 5000 まで」が重いときだけ落ちる（2026-12-21 に単独 2 回で 35/35・34/35）。原因: extractSiteStyleWithStatus は実時間の締め切り（PRESENT_SITE_STYLE_LIMITS.deadlineMs）で打ち切り、このテストは時計（now）を差し替えていない。恒久対応: テストで now を固定の時計に差し替える（コードは変えない）
+- [x] テスト tests/functions/present-site-style.test.mjs「色の種類は 5000 まで」が重いときだけ落ちる（2026-12-21 に単独 2 回で 35/35・34/35）。原因: extractSiteStyleWithStatus は実時間の締め切り（PRESENT_SITE_STYLE_LIMITS.deadlineMs）で打ち切り、このテストは時計（now）を差し替えていない。恒久対応: テストで now を固定の時計に差し替える（コードは変えない）→ 2026-12-21 対応済み（now: () => 0。単独 3 回 35/35）
