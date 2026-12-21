@@ -105,7 +105,8 @@ export function DiagnosisDialogView({ open, onClose, report, shown, siteName, on
           <Typography variant="caption" noWrap sx={{ display: 'block' }}>{siteName}</Typography>
         </Box>
         {/* スマホは見出しの幅を優先する（本文側にも AI シミュレーションの印がある） */}
-        <Box sx={{ display: { xs: 'none', sm: 'block' } }}><AiBadge /></Box>
+        {/* AI を使っていない基本チェックだけの診断には AI の印を出さない（2026-12-21 ユーザー指摘。demo・AI ありは従来どおり） */}
+        {shown?.basicOnly ? null : <Box sx={{ display: { xs: 'none', sm: 'block' } }}><AiBadge /></Box>}
         <IconButton onClick={onClose} aria-label="閉じる"><X size={20} /></IconButton>
       </Stack>
       <DialogContent sx={{ pt: 3 }}>
