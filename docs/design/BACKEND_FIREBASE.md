@@ -1303,3 +1303,18 @@ allow get: if (authed() && request.auth.uid == uid)
 - q-competitor は文字列 1〜200 文字のみで形式を見ない（§28.7 の差）。表示でリンクにするのは `validateUrl` を通った http(s) だけ（M-11。B の確認項目）
 - `validReq` の任意 `mode=='afro'` と siteKeys create の `!exists && getAfter` は安全側の追加で問題なし（既存案件を指す鍵の先取りは拒否テストあり）
 - R-1（SEC-8 2 件）・R-2（重複水増し 2 件）・R-3・Low-1 (b)（SEC-9）・M-8（approve で token.email 変更）・M-11（SEC-7 の型・件数・長さ）はテストあり。R-4 は表示側（B）の確認項目のまま
+
+## 29. 移行時の書き込み停止（AWS 移行の準備。2026-12-21・本番未反映）
+
+AWS への移行で最後のデータを書き出す間、Firebase 側の書き込みを止める仕組み。4 層で止める（UI のお知らせ・callable・Rules・非同期処理）。
+
+| 層 | 仕組み | 正本 |
+|---|---|---|
+| F-1 お知らせ | `VITE_MIGRATION_NOTICE` を入れてビルドすると、ライブ画面の上部に帯（`MigrationBanner`）を出す | `src/live/migrationNotice.ts` |
+| F-2 callable | param `MIGRATION_FREEZE`（`off` / `drain` / `on`）。`drain` は書き込み系 callable だけ止める（タスク・スケジュール・トリガーは動かして溜まった分を流す）。`on` はすべて止める。読めない値・読み取り失敗は `on` 扱い | `functions/src/common/freeze.ts`・分類表 `freezeTable.ts`（callable 42・task 7・schedule 2・trigger 1） |
+| F-3 Rules | 今の Rules から書き込みの allow を外した `firestore.freeze.rules`・`storage.freeze.rules` を `node scripts/gen-freeze-rules.mjs` で生成（`rules:check` で一致を検査）。出すときは `deploy-firebase --freeze`（firestore:rules と storage の両方が必須） | `scripts/gen-freeze-rules.mjs`・`firebase.freeze.json` |
+| F-4 非同期 | 登録はすべて `guardedOn*` 経由。`on` で task・schedule・trigger も何もせず終える | 同上 |
+
+- 読み取り専用で止めないもの: `getStudioAiStatus`、`designRefine` の `op:'status'`
+- 止める順（お知らせ → drain → キューが空か確認 → on → Rules の停止版）と、停止中に通常の Rules を出さないこと・Auth は止まらないことは、体制側の移行手順書（aws-migration/migration-runbook.md §9）が正
+- 既定は `off`（`functions/.env.afro-cms-4a6ff`）。この節の仕組みは本番へまだ出していない

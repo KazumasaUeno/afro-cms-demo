@@ -5,6 +5,7 @@
 - 規模: XL（お客様の承認・外部 AI の生成物をお客様に出す・全案件・後工程の関門）
 - ラベル: [FACT]（file:line）/ [INFERENCE] / [UNKNOWN] / [DECISION ユーザー] / [DECISION 提案 DBA]（lead-architect の承認待ち）/ [TARGET]
 - コードは書かない。実装・Rules・関門の実体は database-engineer / backend-engineer
+- **2026-12-21 追記（AWS 移行の準備 F2・本番未反映）**: スタジオの生成の出口を Stitch から image2html（Claude＋Gemini。ライブ提案と同じ部品）へ切り替えた。Stitch の鍵はスタジオへ渡さない（Secret は ANTHROPIC_API_KEY・GEMINI_API_KEY）。画像はサイトの写真だけを使い、費用は呼び出しごとの最悪値（`image2htmlWorstJpyPerCall`）で予約する。本文中の「Stitch」はこの切り替え前の記述（正は `functions/src/studioAi/index.ts`・`worker.ts`）
 
 ## 0. 結論
 

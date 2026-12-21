@@ -1675,3 +1675,14 @@
 - 指示文 I2H-2.3.0: 背景の文字は HTML で書く・作り直しは文字を 1 文字も残さない。戻し方: 版を I2H-2.2.0 に戻し、この修正の関数 isBackgroundImg の分岐を外す
 - 検証: 本物の生成は未実施（モックのテストのみ）
 - 本番反映（2026-12-18 午後）: functions（52 関数）だけ。npm run deploy:firebase -- --project afro-cms-4a6ff --only functions（関門・test:functions 1442/1442・失敗 0）。枝 fix/present-drop-variant-label f2f48f3（main に fix/present-bg-text-dup 5e3a4f7 を取り込み）。hosting・Rules は変更なし。本物の生成での確認は未。戻し方: 0ad7eea〜8e481a0 の functions（I2H-2.2.0）を同じ手順で出し直す
+
+## 0.74.0 — 2026-12-21（AWS 移行の準備: Firebase 側。本番未反映。枝 feat/firebase-migration-prep）
+
+- ユーザー依頼「先に、Firebase から移行できる準備だけ」（12-21・4 件すべて）。計画は体制側 aws-migration/PLAN_FIREBASE_PREP.md r2 §9
+- **スタジオの出口を Stitch から image2html（Claude＋Gemini）へ**（F2。枝 feat/studio-no-stitch）: スタジオに Stitch の鍵を渡さない（Secret は ANTHROPIC_API_KEY・GEMINI_API_KEY）。画像はサイトの写真だけ。費用は呼び出しごとの最悪値で予約。AI のデザインの印を残す（ownDesign）。worker のメモリ 2GiB。ライブ提案（present）の Stitch は変えない。送信先に Gemini が加わる件はユーザー了承（12-21、ライブ提案の image2html と同じ扱い）
+- **書き込み停止の仕組み**（F3。枝 feat/write-freeze）: param `MIGRATION_FREEZE`（off / drain / on。既定 off）・全登録を guardedOn* 経由に・停止版 Rules の生成（`scripts/gen-freeze-rules.mjs`・`rules:check` で検査）・`deploy-firebase --freeze`（firestore:rules と storage の両方必須）・ライブ画面のお知らせ帯（`VITE_MIGRATION_NOTICE`）。詳細は BACKEND_FIREBASE §29
+- **移行ツール**（F1・F4。`migration/`。枝 feat/migration-tools）: 棚卸し（件数・大きさの集計だけを出す）・書き出し・変換・投入・突合。既定は dry-run、読み取りは許可リスト方式、本番は `--confirm-prod`、実データの投入はクラウド上でだけ。AWS 側の表の鍵（keys.ts）と環境値（AWS_ENVS）は U1 のレビューまで仮
+- 変えないもの: 本番のデータ・設定・Rules（何も出していない）・ライブ提案の Stitch・画面（お知らせ帯は環境変数を入れたときだけ）
+- 検証（統合した枝で JDK 21。2026-12-21）: 型チェック（画面・functions・migration）0 件・build 成功・rules:check OK・test:unit 1627 中 1625 通過（失敗 2: ④ presentWhyComment は main でも落ちる・HIO-TEST-07 は時間の判定で単独 19/19）・test:rules 1606/1606・storage 9/9・test:functions 1454/1454・migration 56 中 54 通過 2 skip（エミュレータ用）・migration エミュレータ 2/2
+- 未実施: 本番・AWS での実行（棚卸し・書き出し・投入はすべて承認待ち A-1〜A-5）・本物の生成でのスタジオ確認
+- 戻し方: 本番へ出していないので不要。出したあとは d625657 の functions・Rules を出し直す（MIGRATION_FREEZE=off なら挙動は今と同じ）
