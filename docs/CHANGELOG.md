@@ -1691,3 +1691,4 @@
 
 - ユーザー「アクセス・問い合わせの指標は未接続です → 一旦デモを表示」: live のインサイトで未接続の案内の代わりに、デモの見本（MINAMO COFFEE の数値。metricsOf('p1')）で KPI 3 つ・推移・流入経路を出す。上に「デモ表示です（計測はまだ接続していません。実際の計測値ではありません）」の帯。ページ別パフォーマンスは見本のページ名が別業種なので live では出さない（レビュー指摘）。管理者・開発者のインサイトのみ（お客様ポータルには無い）。11-20 の「根拠の無い数値を見せない」はユーザーの今回の指示で上書き（テスト stg58UiInsights を合わせて変更）
 - 実装: InsightsView から MetricsSection を切り出し（demo の表示は同じ）・sampleMetrics と hidePages を追加。test:unit 1587/1595（失敗 8 件は main と同じ）・tsc 0・build:live ok・ローカルで表示確認
+- 本番反映（2026-12-21 15:10 JST。ユーザー OK）: hosting:app だけ（main 052f5dd）。Hosting 版 `ab4e9865f3e7094d`（前 `f3f7c9e8949d662a`）。build-meta は internal/off/off で前と同じ。本番のアイグランのインサイトでデモ表示の帯と見本の数値を確認。戻し: `npx firebase hosting:clone afro-cms-4a6ff@f3f7c9e8949d662a afro-cms-4a6ff:live --project afro-cms-4a6ff`
