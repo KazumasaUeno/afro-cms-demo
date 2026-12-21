@@ -33,6 +33,13 @@ export const ALLOWED_READ_METHODS: ReadonlySet<string> = new Set([
   'toMillis', 'toDate', 'toArray', 'toJSON', 'toString', 'valueOf',
 ]);
 
+/** reads that become writes through an option: file.download({destination}) writes a local file, bucket.get({autoCreate:true}) creates the bucket */
+const GUARDED_ARGS: Record<string, (o: any) => string | undefined> = {
+  download: (o) => (o && typeof o === 'object' && o.destination !== undefined ? 'destination' : undefined),
+  get: (o) => (o && typeof o === 'object' && o.autoCreate ? 'autoCreate' : undefined),
+  getFiles: (o) => (o && typeof o === 'object' && o.autoCreate ? 'autoCreate' : undefined),
+  exists: (o) => (o && typeof o === 'object' && o.autoCreate ? 'autoCreate' : undefined),
+};
 const isPlain = (v: object): boolean => {
   const p = Object.getPrototypeOf(v);
   return p === Object.prototype || p === null;
@@ -63,12 +70,14 @@ function wrap(v: any): any {
   const proxy = new Proxy(v, {
     get(t, prop) {
       const val = Reflect.get(t, prop, t);
-      if (prop === 'constructor') return val;
+      if (prop === 'constructor') return Object.freeze({ name: (val as { name?: string } | undefined)?.name ?? '' }); // the real class is never exposed (only its name, for typed.ts)
       if (typeof val === 'function' && typeof prop === 'string' && (BLOCKED_METHODS.has(prop) || !ALLOWED_READ_METHODS.has(prop))) {
         return () => { throw new ReadOnlyViolation(prop); };
       }
       if (typeof val === 'function') {
         return (...args: unknown[]) => {
+          const bad = typeof prop === 'string' ? GUARDED_ARGS[prop]?.(args[0]) : undefined;
+          if (bad) throw new ReadOnlyViolation(`${String(prop)}(${bad})`);
           const r = val.apply(t, args.map(unwrapArg));
           return wrap(r);
         };

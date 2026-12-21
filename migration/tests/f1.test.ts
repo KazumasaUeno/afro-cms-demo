@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { assertExportBucketAllowed, assertFirebaseTarget, assertSinkAllowed, parseExportConfig } from '../src/guard.ts';
+import { assertPrincipal, assertSourceBucket, assertExportBucketAllowed, assertFirebaseTarget, assertSinkAllowed, parseExportConfig } from '../src/guard.ts';
 import { readOnly, ReadOnlyViolation, BLOCKED_METHODS, ALLOWED_READ_METHODS } from '../src/readonly.ts';
 import { Inventory, assertAggregateOnly } from '../src/inventory.ts';
 import { scanAuth, scanFirestore, scanStorage } from '../src/scan.ts';
@@ -217,4 +217,29 @@ test('export bucket allowlist: empty config refuses every gs:// sink; exact name
 test('storageTemplateOf never echoes an unknown object name', () => {
   assert.equal(storageTemplateOf('secret-customer-name/x.bin'), 'other/...');
   assert.equal(storageTemplateOf('plain.txt'), 'other/...');
+});
+test('M4: the Firebase source bucket is only the project own default bucket', () => {
+  assertSourceBucket('afro-cms-4a6ff.firebasestorage.app', 'afro-cms-4a6ff'); assertSourceBucket('afro-cms-4a6ff.appspot.com', 'afro-cms-4a6ff');
+  for (const b of ['other-project.appspot.com', 'afro-cms-4a6ff', 'afro-cms-4a6ff.appspot.com.evil', 'castfile-prod.firebasestorage.app']) assert.throws(() => assertSourceBucket(b, 'afro-cms-4a6ff'), /source bucket must be/, b);
+});
+test('principal: production needs the configured read-only SA; a user ADC only for the inventory with --allow-user-adc; export never', () => {
+  const sa = 'ro@afro-cms-4a6ff.iam.gserviceaccount.com';
+  assertPrincipal({ mode: 'production', principal: sa, expected: sa, command: 'export' });
+  assert.throws(() => assertPrincipal({ mode: 'production', principal: undefined, expected: sa, command: 'export', allowUserAdc: true }), /read-only service account/);
+  assert.throws(() => assertPrincipal({ mode: 'production', principal: 'other@x.iam.gserviceaccount.com', expected: sa, command: 'read' }), /read-only service account/);
+  assert.throws(() => assertPrincipal({ mode: 'production', principal: undefined, expected: undefined, command: 'inventory' }), /allow-user-adc/);
+  assertPrincipal({ mode: 'production', principal: undefined, expected: sa, command: 'inventory', allowUserAdc: true });
+  assertPrincipal({ mode: 'emulator', principal: undefined, expected: undefined, command: 'export' });
+  assert.equal(parseExportConfig(JSON.stringify({ exportBuckets: ['b-1'], readOnlySaEmail: sa })).readOnlySaEmail, sa);
+  assert.throws(() => parseExportConfig(JSON.stringify({ exportBuckets: ['b-1'], readOnlySaEmail: '*@x' })), /exact email/);
+});
+test('readonly: constructor is never exposed, download({destination}) and bucket.get({autoCreate}) are blocked', async () => {
+  const bucket: any = readOnly(new FakeBucket([new FakeFile('cms/p1/assets/a/x.png', Buffer.from('abc'))]));
+  assert.equal(typeof bucket.constructor, 'object'); assert.equal(bucket.constructor.name, 'FakeBucket');
+  assert.throws(() => new bucket.constructor(), TypeError);
+  const [files] = await bucket.getFiles();
+  assert.throws(() => files[0].download({ destination: 'C:/x' }), ReadOnlyViolation);
+  assert.throws(() => bucket.get({ autoCreate: true }), ReadOnlyViolation);
+  assert.equal((await files[0].download())[0].length, 3);
+  const ts: any = readOnly({ t: Timestamp.fromMillis(5) }).t; assert.equal(ts.constructor.name, 'Timestamp'); assert.equal(ts.toMillis(), 5);
 });

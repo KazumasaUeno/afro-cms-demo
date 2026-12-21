@@ -13,6 +13,7 @@ import { assertAwsTarget, assertAllowlistShape, deleteRun, getIdentity, load, pa
 import { sha256Hex, stableOfTyped, toTyped, type Typed } from '../src/typed.ts';
 import { FIRESTORE_TARGETS } from '../src/targets.ts';
 import { MemorySink, runExport } from '../src/export.ts';
+import { AWS_ENVS, RECHECK_EVERY, envTarget } from '../src/aws.ts';
 import { MemorySource, loadExport } from '../src/source.ts';
 import { runCommand, type Deps } from '../src/commands.ts';
 import { parseArgs } from '../src/cli/args.ts';
@@ -335,11 +336,11 @@ async function world() {
   s3Mock.on(HeadObjectCommand).callsFake((i) => { const o = objs.get(`${i.Bucket}/${i.Key}`); if (!o) throw notFound; return { Metadata: o.meta }; });
   s3Mock.on(DeleteObjectCommand).callsFake((i) => { objs.delete(`${i.Bucket}/${i.Key}`); return {}; });
   const out: string[] = [];
-  const deps: Deps = { out: (l) => out.push(l), openSource: async () => new MemorySource(sink), readConfig: async () => JSON.stringify(allow), aws: async () => ({ ddb: DynamoDBDocumentClient.from(new DynamoDBClient({ region: 'ap-northeast-1' })), s3: new S3Client({ region: 'ap-northeast-1' }), identity: id }) };
+  const deps: Deps = { envs: { stg: allow }, env: {}, out: (l) => out.push(l), openSource: async () => new MemorySource(sink), readConfig: async () => JSON.stringify(allow), aws: async () => ({ ddb: DynamoDBDocumentClient.from(new DynamoDBClient({ region: 'ap-northeast-1' })), s3: new S3Client({ region: 'ap-northeast-1' }), identity: id }) };
   const sh = (cmd: string, ...argv: string[]) => { out.length = 0; return runCommand(cmd, parseArgs(argv), deps).then((code) => ({ code, out: out.join('\n') })); };
   return { sink, tables, objs, sh, done: () => { ddbMock.restore(); s3Mock.restore(); }, ddbMock, s3Mock, deps };
 }
-const SRC = ['--from', 'dir:mem', '--config', 'allow.json'];
+const SRC = ['--from', 'dir:mem', '--config', 'allow.json', '--env', 'stg'];
 test('export reader verifies the manifest: a changed file is refused', async () => {
   const w = await world();
   const ex = await loadExport(new MemorySource(w.sink));
@@ -359,7 +360,7 @@ test('migrate CLI layer: transform; load is dry-run unless --apply; reconcile + 
   const rc = await w.sh('reconcile', ...SRC); assert.equal(rc.code, 0, rc.out); assert.match(rc.out, /"ok": true/);
   assert.ok(!rc.out.includes('admin@example.test') && !rc.out.includes(UID_A));
   assert.equal((await w.sh('chain-check', ...SRC)).code, 0);
-  assert.equal((await w.sh('chain-check', '--from', 'dir:mem')).code, 0); // source only
+  assert.equal((await w.sh('chain-check', '--from', 'dir:mem')).code, 0); // source only (no AWS)
   // tamper in the target: the reader sees it
   w.tables.get('cms-main-stg')!.find((r) => r.SK === 'TASK#t1').title = 'changed';
   const bad = await w.sh('reconcile', ...SRC); assert.equal(bad.code, 2); assert.match(bad.out, /INVERSE_SHA/);
@@ -373,7 +374,8 @@ test('migrate CLI layer: delete is dry-run without --apply, needs --run-id and a
   const before = [...w.tables.values()].flat().length; const objsBefore = w.objs.size;
   const runId = runIdOf((await loadExport(new MemorySource(w.sink))).manifest.manifestSha256);
   await assert.rejects(w.sh('delete', ...SRC), /--run-id is required/);
-  await assert.rejects(w.sh('delete', '--run-id', runId), /--config is required/);
+  await assert.rejects(w.sh('delete', '--run-id', runId, '--env', 'stg'), /--config is required/);
+  await assert.rejects(w.sh('delete', '--run-id', runId, '--config', 'allow.json'), /--env stg\|prod is required/);
   const dry = await w.sh('delete', ...SRC, '--run-id', runId); assert.match(dry.out, /"dryRun": true/);
   assert.equal(w.ddbMock.commandCalls(DeleteCommand).length + w.s3Mock.commandCalls(DeleteObjectCommand).length, 0);
   await assert.rejects(w.sh('delete', ...SRC, '--run-id', 'run-unknown', '--apply'), /no run record/);
@@ -433,4 +435,80 @@ test('error output carries templates only: KEY_COLLISION and unknown storage pre
   assert.equal(msg, 'KEY_COLLISION:cms-main:invites/{id}->INVITE#/META#');
   const t2 = transform(fullDocs(), [{ uid: UID_A, email: 'admin@example.test' }], [{ name: 'customer-secret-dir/file-of-person.pdf', body: PNG }], { runId: 'run-x', asOf: ASOF });
   assert.ok(!JSON.stringify(t2.unmapped).includes('customer-secret') && t2.unmapped.some((u) => u.template === 'other/...'));
+});
+
+// ---- security batch: M3 env map, M5 delete hardening, M6 real data runtime ----
+test('M3: code-level env map: --env required, TODO placeholders keep prod/stg closed, config must equal the map, identity is checked against the map', async () => {
+  assert.throws(() => envTarget(AWS_ENVS, 'prod'), /not filled/);
+  assert.throws(() => envTarget(AWS_ENVS, 'stg'), /not filled/);
+  assert.throws(() => envTarget({ stg: allow }, undefined), /--env/);
+  assert.throws(() => envTarget({ stg: allow }, 'dev'), /--env/);
+  assert.deepEqual(envTarget({ stg: allow }, 'stg'), allow);
+  const w = await world();
+  await w.sh('load', ...SRC, '--apply');
+  // default (placeholder) map: everything refuses before any AWS call
+  const closed = { ...w.deps, envs: undefined };
+  w.ddbMock.resetHistory(); w.s3Mock.resetHistory();
+  await assert.rejects(runCommand('load', parseArgs([...SRC, '--apply']), closed), /not filled/);
+  await assert.rejects(runCommand('reconcile', parseArgs(SRC), { ...closed }), /not filled/);
+  // config differs from the map (a self-consistent but different config no longer passes)
+  const other = { ...w.deps, readConfig: async () => JSON.stringify({ ...allow, mainTable: 'cms-main-prod' }) };
+  await assert.rejects(runCommand('reconcile', parseArgs(SRC), other), /mainTable differs from the code-level/);
+  // identity (STS) of another account vs the map
+  const wrong = { ...w.deps, aws: async () => ({ ...(await w.deps.aws(allow)), identity: { ...id, account: '999999999999' } }) };
+  await assert.rejects(runCommand('reconcile', parseArgs(SRC), wrong), /account/);
+  assert.equal(w.ddbMock.commandCalls(ScanCommand).length + w.ddbMock.commandCalls(BatchWriteCommand).length, 0);
+  w.done();
+});
+test('M5: prod delete needs --pre-switch-confirm; T_switch is re-checked every N items; sha is part of the condition', async () => {
+  const m = mocks(); const tr = run(); const sha = sha256Hex('m'); const runId = runIdOf(sha);
+  const items = Array.from({ length: RECHECK_EVERY * 2 + 50 }, (_, n) => ({ table: 'cms-main', PK: `T#AFRO#P#p${n}`, SK: 'META', ...(n % 2 ? { a: 'mig_src_sha256', h: `h${n}` } : {}) }));
+  m.s3Mock.on(GetObjectCommand, { Key: `runs/${runId}/record.json` }).resolves({ Body: { transformToString: async () => JSON.stringify({ runId, manifestSha256: sha, items, s3Keys: [] }) } as any });
+  await assert.rejects(deleteRun({ ddb: m.ddb, s3: m.s3, allow, identity: id, runId, apply: true, env: 'prod' }), /--pre-switch-confirm/);
+  assert.equal(m.ddbMock.commandCalls(DeleteCommand).length, 0);
+  const dry = await deleteRun({ ddb: m.ddb, s3: m.s3, allow, identity: id, runId, apply: false, env: 'prod' }); assert.equal(dry.dryRun, true);
+  // re-check count: initial check + one per RECHECK_EVERY items
+  m.s3Mock.resetHistory();
+  const ok = await deleteRun({ ddb: m.ddb, s3: m.s3, allow, identity: id, runId, apply: true, env: 'prod', preSwitchConfirm: true });
+  assert.equal(ok.deleted.items, items.length);
+  const sw = m.s3Mock.commandCalls(GetObjectCommand).filter((c) => c.args[0].input.Key === 'runs/T_switch.json').length;
+  assert.equal(sw, 1 + Math.floor((items.length - 1) / RECHECK_EVERY));
+  const dels = m.ddbMock.commandCalls(DeleteCommand).map((c) => c.args[0].input);
+  assert.ok(dels[1].ConditionExpression!.includes('mig_src_sha256 = :h') && dels[1].ExpressionAttributeValues![':h'] === 'h1');
+  assert.ok(!dels[0].ConditionExpression!.includes(':h'));
+  // cutover appears mid-run: the loop stops
+  m.ddbMock.resetHistory(); let gets = 0;
+  m.s3Mock.on(GetObjectCommand, { Key: 'runs/T_switch.json' }).callsFake(() => { if (++gets > 1) return { Body: { transformToString: async () => '{}' } }; throw Object.assign(new Error('nf'), { name: 'NoSuchKey', $metadata: { httpStatusCode: 404 } }); });
+  await assert.rejects(deleteRun({ ddb: m.ddb, s3: m.s3, allow, identity: id, runId, apply: true, env: 'stg' }), /T_switch record exists/);
+  assert.equal(m.ddbMock.commandCalls(DeleteCommand).length, RECHECK_EVERY); // stopped at the first re-check
+  m.ddbMock.restore(); m.s3Mock.restore();
+});
+test('M5: load records the sha attribute per item so delete can match it', async () => {
+  const m = mocks(); const tr = run(); const sha = sha256Hex('m'); const runId = runIdOf(sha);
+  await load({ ddb: m.ddb, s3: m.s3, allow, identity: id, tr, manifestSha256: sha, runId, apply: true });
+  const rec = JSON.parse(String(m.s3Mock.commandCalls(PutObjectCommand)[0].args[0].input.Body));
+  assert.ok(rec.items.some((x: any) => x.a === 'mig_src_sha256' && x.h) && rec.items.some((x: any) => x.a === 'orig_sha256'));
+  m.ddbMock.restore(); m.s3Mock.restore();
+});
+test('M6: real data (gs:// source or non-demo manifest) needs MIGRATION_RUNTIME=cloud and --real-data; nothing is read otherwise', async () => {
+  const w = await world(); let opened = 0;
+  const base = { ...w.deps, openSource: async (f: string) => { opened++; return w.deps.openSource(f); } };
+  for (const cmd of ['transform', 'load', 'reconcile', 'chain-check']) {
+    await assert.rejects(runCommand(cmd, parseArgs(['--from', 'gs://exp/p/', ...SRC.slice(2)]), base), /PLAN_FIREBASE_PREP\.md section 9\.5/, cmd);
+    await assert.rejects(runCommand(cmd, parseArgs(['--from', 'gs://exp/p/', '--real-data', ...SRC.slice(2)]), base), /MIGRATION_RUNTIME=cloud/, cmd); // flag alone is not enough
+    await assert.rejects(runCommand(cmd, parseArgs(['--from', 'gs://exp/p/', ...SRC.slice(2)]), { ...base, env: { MIGRATION_RUNTIME: 'cloud' } }), /--real-data/, cmd); // env alone is not enough
+  }
+  assert.equal(opened, 0);
+  // non-demo manifest through a gs:// source (served from memory here) is accepted only with both
+  const m = JSON.parse(w.sink.files.get('manifest.json')!.toString('utf8')); m.projectId = 'afro-cms-4a6ff';
+  const { manifestHash } = await import('../src/export.ts'); m.manifestSha256 = manifestHash(m.projectId, m.files);
+  w.sink.files.set('manifest.json', Buffer.from(JSON.stringify(m)));
+  await assert.rejects(runCommand('transform', parseArgs(['--from', 'gs://exp/p/']), { ...base, env: { MIGRATION_RUNTIME: 'cloud' } }), /--real-data/);
+  assert.equal(await runCommand('transform', parseArgs(['--from', 'gs://exp/p/', '--real-data']), { ...base, env: { MIGRATION_RUNTIME: 'cloud' }, out: () => {} }), 0);
+  w.done();
+});
+test('migrate: allowlisted export buckets for a gs:// source and the pinned emulator CLI', async () => {
+  const { readFile } = await import('node:fs/promises');
+  assert.match(await readFile(new URL('../scripts/test-emulator.mjs', import.meta.url), 'utf8'), /FIREBASE_TOOLS_PINNED = 'firebase-tools@14\.\d+\.\d+'/);
+  assert.ok(!/process\.env\.FIREBASE_TOOLS/.test(await readFile(new URL('../scripts/test-emulator.mjs', import.meta.url), 'utf8')));
 });

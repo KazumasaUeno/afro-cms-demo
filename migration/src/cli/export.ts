@@ -9,7 +9,8 @@ import { assertExportBucket, exportSummary, GcsSink, LocalDirSink, parseGsUrl, r
 const { flags, opts } = parseArgs(process.argv.slice(2));
 const to = opts.get('to');
 if (!to) throw new Error('--to is required');
-const ctx = await openReadOnlyFirebase({ projectId: opts.get('project'), confirmProd: flags.has('confirm-prod'), bucket: opts.get('source-bucket') });
+const cfg = parseExportConfig(opts.get('config') ? await readFile(opts.get('config')!, 'utf8') : undefined);
+const ctx = await openReadOnlyFirebase({ projectId: opts.get('project'), confirmProd: flags.has('confirm-prod'), bucket: opts.get('source-bucket'), command: 'export', readOnlySaEmail: cfg.readOnlySaEmail }); // no --allow-user-adc for export
 let sink;
 if (to.startsWith('dir:')) {
   assertSinkAllowed(to.slice(4), ctx.guard.mode);
@@ -18,7 +19,6 @@ if (to.startsWith('dir:')) {
   assertSinkAllowed(to, ctx.guard.mode);
   const { bucket, prefix } = parseGsUrl(to);
   assertExportBucket(bucket, ctx.guard.projectId);
-  const cfg = parseExportConfig(opts.get('config') ? await readFile(opts.get('config')!, 'utf8') : undefined);
   assertExportBucketAllowed(bucket, cfg.exportBuckets); // before any write handle exists
   // separate, unwrapped app: the only writer in the whole tool, bound to the export bucket
   const w = ctx.admin.initializeApp({ projectId: ctx.guard.projectId, storageBucket: bucket }, `export-sink-${Date.now()}`);

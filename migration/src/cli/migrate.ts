@@ -7,6 +7,7 @@ import { runCommand, type Deps } from '../commands.ts';
 import { getIdentity } from '../aws.ts';
 import { parseGsUrl } from '../export.ts';
 import { openReadOnlyFirebase } from './firebase.ts';
+import { assertExportBucketAllowed, parseExportConfig } from '../guard.ts';
 
 const argv = process.argv.slice(2);
 const cmd = argv[0] ?? '';
@@ -17,7 +18,9 @@ const deps: Deps = {
   async openSource(from) {
     if (from.startsWith('dir:')) return new DirSource(from.slice(4));
     const { bucket, prefix } = parseGsUrl(from);
-    const ctx = await openReadOnlyFirebase({ projectId: args.opts.get('project'), confirmProd: args.flags.has('confirm-prod'), bucket });
+    const cfg = parseExportConfig(args.opts.get('export-config') ? await readFile(args.opts.get('export-config')!, 'utf8') : undefined);
+    assertExportBucketAllowed(bucket, cfg.exportBuckets); // M4: only the allowlisted export bucket(s) can be read as a source
+    const ctx = await openReadOnlyFirebase({ projectId: args.opts.get('project'), confirmProd: args.flags.has('confirm-prod'), bucket, command: 'read', readOnlySaEmail: cfg.readOnlySaEmail, bucketCheck: () => {} });
     return new GcsSource(ctx.bucket as never, prefix);
   },
   async aws(allow) {

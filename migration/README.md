@@ -12,6 +12,8 @@ See PLAN_FIREBASE_PREP.md (AIDevelopmentTeam repo, docs/apps/afro-cms/aws-migrat
 Input is an F1 export (manifest + typed JSONL + storage + auth). Every file is checked against the manifest sha256 before use. `RUN_ID` = `run-` + first 16 hex of the manifest sha256 (a different export cannot reuse a run).
 
 ```
+# every AWS command also needs --env stg|prod (code-level map in src/aws.ts; TODO placeholders = closed until filled and reviewed)
+# gs:// sources (real data) also need MIGRATION_RUNTIME=cloud and --real-data; a gs:// source needs --export-config with exportBuckets
 npm run migrate -- transform   --from dir:<export dir> | gs://<bucket>/<prefix> [--as-of <ISO>] [--org AFRO]
 npm run migrate -- load        --from ... --config allowlist.json [--apply]      # dry-run unless --apply
 npm run migrate -- reconcile   --from ... --config allowlist.json                # items, inverse sha256, S3, old uid 0, expiry, approval chain, studioUsage sums
@@ -28,6 +30,12 @@ Exit code 0 = ok, 2 = blocked/mismatch (UNMAPPED, transform errors, reconcile fa
 - `dir:` exports are accepted only for emulator/synthetic data (manifest project `demo-*`). **Real-data F4 must run in the cloud, not on this PC** (PLAN 9.5: no personal data on the PC; execution place decided after U1, NEED CONFIRMATION).
 - Keys are `src/keys.ts` = `PROVISIONAL` until the U1 table review.
 - Nothing here has been run against real AWS or real Firebase data. Tests use fakes, `aws-sdk-client-mock` and the emulator only.
+
+### Security conditions (audit aff750c)
+- `--env` selects a code-level target map; the `--config` file must equal it exactly and STS identity is checked against the map. Prod/stg are closed (TODO values) until filled and reviewed.
+- Firebase source bucket: only `<projectId>.firebasestorage.app` / `.appspot.com`; a migrate `gs://` source only an allowlisted export bucket. Production credential must be the configured read-only SA (`readOnlySaEmail`); `--allow-user-adc` is for the inventory only.
+- delete: prod needs `--pre-switch-confirm`; T_switch is re-checked every 100 items; the sha attribute is part of the delete condition.
+- Emulator tests use `firebase-tools@14.27.0` (exact pin).
 
 ### Open decisions (these stay UNMAPPED and block `load`; data-backend-architect to decide)
 1. `projects/{pid}/designMemoEvents/{id}` -- code says "not migrated".

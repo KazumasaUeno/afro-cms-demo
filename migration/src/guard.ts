@@ -50,15 +50,28 @@ export function assertSinkAllowed(sink: string, mode: GuardResult['mode']): void
   if (mode !== 'emulator') throw new Error('guard: export target for real data must be gs://bucket/prefix (local dir is emulator-only)');
 }
 
-/** Export bucket allowlist (A-2 bucket name) from a JSON config `{ "exportBuckets": ["name"] }`. Empty or missing = refuse every gs:// sink. Exact names only. */
-export function parseExportConfig(text: string | undefined): { exportBuckets: string[] } {
+export interface ExportConfig { exportBuckets: string[]; readOnlySaEmail?: string }
+/** Config JSON `{ "exportBuckets": ["name"], "readOnlySaEmail": "sa@project.iam.gserviceaccount.com" }`. Empty or missing exportBuckets = refuse every gs:// sink/source. Exact names only. */
+export function parseExportConfig(text: string | undefined): ExportConfig {
   if (!text) return { exportBuckets: [] };
   let o: any; try { o = JSON.parse(text); } catch { throw new Error('export config: not valid JSON'); }
   const b = o?.exportBuckets;
   if (!Array.isArray(b) || b.some((x) => typeof x !== 'string' || !/^[a-z0-9][a-z0-9._-]{1,220}$/.test(x))) throw new Error('export config: exportBuckets must be an array of exact bucket names (no wildcards)');
-  return { exportBuckets: b };
+  if (o.readOnlySaEmail !== undefined && (typeof o.readOnlySaEmail !== 'string' || !/^[^@\s*]+@[^@\s*]+$/.test(o.readOnlySaEmail))) throw new Error('export config: readOnlySaEmail must be one exact email');
+  return { exportBuckets: b, readOnlySaEmail: o.readOnlySaEmail };
 }
 export function assertExportBucketAllowed(bucket: string, allowed: readonly string[]): void {
   if (!allowed.length) throw new Error('guard: no export bucket is allowlisted (--config with exportBuckets is required; the A-2 bucket is not approved yet)');
   if (!allowed.includes(bucket)) throw new Error('guard: the export bucket is not in the allowlist');
+}
+/** M4: the Firebase SOURCE bucket may only be the project's own default bucket. */
+export function assertSourceBucket(bucket: string, projectId: string): void {
+  if (bucket !== `${projectId}.firebasestorage.app` && bucket !== `${projectId}.appspot.com`) throw new Error('guard: source bucket must be <projectId>.firebasestorage.app or <projectId>.appspot.com');
+}
+/** Production credentials: the ADC principal must be the configured read-only service account. A user ADC is accepted only for the inventory (aggregates) with --allow-user-adc. */
+export function assertPrincipal(i: { mode: GuardResult['mode']; principal: string | undefined; expected: string | undefined; command: 'inventory' | 'export' | 'read'; allowUserAdc?: boolean }): void {
+  if (i.mode === 'emulator') return;
+  if (i.expected && i.principal === i.expected) return;
+  if (i.command === 'inventory' && i.allowUserAdc) return;
+  throw new Error(`guard: the credential principal is not the configured read-only service account${i.command === 'inventory' ? ' (inventory only: --allow-user-adc)' : ''}`);
 }

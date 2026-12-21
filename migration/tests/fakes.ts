@@ -63,7 +63,7 @@ export class FakeBucket {
    files: FakeFile[]; constructor(files: FakeFile[]) { this.files = files;}
   async getFiles() { return [this.files] as [FakeFile[]]; }
   file(n: string) { return this.files.find((f) => f.name === n); }
-  request() { counters.writes++; } upload() { counters.writes++; } deleteFiles() { counters.writes++; }
+  get() { counters.writes++; } request() { counters.writes++; } upload() { counters.writes++; } deleteFiles() { counters.writes++; }
 }
 export class FakeAuth {
    users: any[]; constructor(users: any[]) { this.users = users;}
