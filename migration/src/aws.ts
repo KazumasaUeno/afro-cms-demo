@@ -130,7 +130,7 @@ export async function deleteRun(i: DeleteInput) {
   if (i.env === 'prod' && !i.preSwitchConfirm && i.apply) throw new Error('prod delete: T_switch is absent; this is only safe BEFORE cutover. Re-run with --pre-switch-confirm if that is true');
   const rec = await readRun(i.s3, i.allow.migrationBucket, i.runId);
   if (!rec) throw new Error('no run record for this RUN_ID: nothing to delete');
-  const summary = { runId: i.runId, items: rec.items.length, s3Objects: rec.s3Keys.length, dryRun: !i.apply, deleted: { items: 0, s3Objects: 0 }, skipped: { items: 0, s3Objects: 0 } };
+  const summary = { runId: i.runId, items: rec.items.length, s3Objects: rec.s3Keys.length, dryRun: !i.apply, deleted: { items: 0, s3Objects: 0 }, skipped: { items: 0, s3Objects: 0 }, recordRetired: false };
   if (!i.apply) return summary;
   // A row or object that does not carry this run's mig_run is never deleted. It is skipped and counted (the run continues; the caller reports at the end).
   let n = 0;
@@ -152,6 +152,14 @@ export async function deleteRun(i: DeleteInput) {
     if (run !== i.runId) { summary.skipped.s3Objects++; continue; }
     await retry(() => i.s3.send(new DeleteObjectCommand({ Bucket: i.allow.dataBucket, Key: key })));
     summary.deleted.s3Objects++;
+  }
+  // Codex r2: retire the run record only when nothing was skipped, so a corrected load (other org / as-of / transform version) can start again
+  // through the empty-table check. The record is archived first (history is kept); a skipped row or object keeps the record (and the refusal) in place.
+  if (summary.skipped.items === 0 && summary.skipped.s3Objects === 0) {
+    const deletedAt = new Date().toISOString();
+    await retry(() => i.s3.send(new PutObjectCommand({ Bucket: i.allow.migrationBucket, Key: `runs/${i.runId}/deleted-${deletedAt.replace(/[:.]/g, '-')}.json`, Body: JSON.stringify({ ...rec, deletedAt, deleted: summary.deleted }), ContentType: 'application/json' })));
+    await retry(() => i.s3.send(new DeleteObjectCommand({ Bucket: i.allow.migrationBucket, Key: runKey(i.runId) })));
+    return { ...summary, recordRetired: true };
   }
   return summary;
 }

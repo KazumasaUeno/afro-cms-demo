@@ -245,7 +245,7 @@ test('delete: only recorded keys with mig_run condition; dry-run default; stops 
   await deleteRun({ ddb: m.ddb, s3: m.s3, allow, identity: id, runId, apply: true });
   const dels = m.ddbMock.commandCalls(DeleteCommand).map((c) => c.args[0].input);
   assert.equal(dels.length, 3); assert.ok(dels.every((d) => d.ConditionExpression!.includes('mig_run = :r') && d.ExpressionAttributeValues![':r'] === runId));
-  assert.deepEqual(m.s3Mock.commandCalls(DeleteObjectCommand).map((c) => c.args[0].input.Key), record.s3Keys);
+  assert.deepEqual(m.s3Mock.commandCalls(DeleteObjectCommand).filter((c) => c.args[0].input.Bucket === allow.dataBucket).map((c) => c.args[0].input.Key), record.s3Keys);
   // T_switch present
   m.ddbMock.resetHistory();
   m.s3Mock.on(GetObjectCommand, { Key: 'runs/T_switch.json' }).resolves({ Body: body });
@@ -577,4 +577,28 @@ test('r1-6: reconcileComposite applies the transform expiry rule (expired run Be
   const tr = run(docs); const s3 = targetOf(tr).s3;
   assert.deepEqual(reconcileComposite(docs, s3, 'AFRO', ASOF), []);
   assert.ok(reconcileComposite(docs, s3, 'AFRO', 0).includes('COMPOSITE_BEFORE')); // not yet expired at asOf=0: expected but absent
+});
+
+test('r2-1: delete with nothing skipped archives then retires the run record, so a corrected load can start again; a skipped row keeps the record', async () => {
+  const m = mocks(); const tr = run(); const sha = sha256Hex('m'); const runId = runIdOf(sha);
+  const record = { runId, manifestSha256: sha, org: 'X', asOf: 1, transformVersion: 'old', keySetSha256: 'k', items: tr.out.slice(0, 2).map((o) => ({ table: o.table, PK: o.item.PK, SK: o.item.SK })), s3Keys: [] as string[] };
+  m.s3Mock.on(GetObjectCommand, { Key: `runs/${runId}/record.json` }).resolves({ Body: { transformToString: async () => JSON.stringify(record) } as any });
+  const r = await deleteRun({ ddb: m.ddb, s3: m.s3, allow, identity: id, runId, apply: true });
+  assert.equal(r.recordRetired, true);
+  const puts = m.s3Mock.commandCalls(PutObjectCommand).map((c) => c.args[0].input);
+  assert.ok(puts.some((p) => p.Bucket === allow.migrationBucket && /^runs\/.+\/deleted-.+\.json$/.test(String(p.Key)) && JSON.parse(String(p.Body)).deletedAt));
+  const dels = m.s3Mock.commandCalls(DeleteObjectCommand).map((c) => c.args[0].input);
+  assert.ok(dels.some((d) => d.Bucket === allow.migrationBucket && d.Key === `runs/${runId}/record.json`));
+  // archive is written before the record is removed
+  const order = m.s3Mock.calls().map((c) => c.args[0].constructor.name);
+  assert.ok(order.lastIndexOf('PutObjectCommand') < order.lastIndexOf('DeleteObjectCommand'));
+  m.ddbMock.restore(); m.s3Mock.restore();
+  // a skipped row (mig_run mismatch) keeps the record
+  const m2 = mocks();
+  m2.s3Mock.on(GetObjectCommand, { Key: `runs/${runId}/record.json` }).resolves({ Body: { transformToString: async () => JSON.stringify(record) } as any });
+  m2.ddbMock.on(DeleteCommand).rejects(Object.assign(new Error('cond'), { name: 'ConditionalCheckFailedException' }));
+  const r2 = await deleteRun({ ddb: m2.ddb, s3: m2.s3, allow, identity: id, runId, apply: true });
+  assert.equal(r2.recordRetired, false); assert.equal(r2.skipped.items, 2);
+  assert.equal(m2.s3Mock.commandCalls(DeleteObjectCommand).filter((c) => c.args[0].input.Bucket === allow.migrationBucket).length, 0);
+  m2.ddbMock.restore(); m2.s3Mock.restore();
 });
