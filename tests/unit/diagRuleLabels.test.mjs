@@ -15,11 +15,20 @@ test('LBL-1: 項目表のルール 21 項目すべてに名前と説明があり
 });
 
 test('LBL-2: 項目表のルール項目の label は共有の名前と同じ（二重に持たない）', () => {
-  for (const i of C.DIAG_ITEMS.filter((x) => x.kind === 'rule')) assert.equal(i.label, DIAG_RULE_LABELS[i.id].label, i.id);
+  for (const i of C.DIAG_ITEMS.filter((x) => x.kind === 'rule')) { assert.equal(i.label, DIAG_RULE_LABELS[i.id].label, i.id); assert.equal(i.categoryId, DIAG_RULE_LABELS[i.id].categoryId, i.id); }
 });
 
 test('LBL-3: 知らない id・prototype の名前は null', () => {
   assert.equal(diagRuleLabelOf('R-X9'), null);
   assert.equal(diagRuleLabelOf('toString'), null);
   assert.equal(diagRuleLabelOf('__proto__'), null);
+});
+
+test('LBL-4: 要確認の説明（issue・why・fix）と優先度がそろい、分野名は項目表と同じ', () => {
+  for (const [id, l] of Object.entries(DIAG_RULE_LABELS)) {
+    assert.ok(l.issue && l.why && l.fix, id);
+    assert.ok(['high', 'medium', 'low'].includes(l.priority), id);
+  }
+  assert.equal(C.DIAG_CATEGORY_LABELS.seo, '集客・SEO');
+  assert.deepEqual([...C.DIAG_CATEGORIES], ['seo', 'firstView', 'conversion', 'content', 'design', 'mobile', 'speed', 'trust']);
 });

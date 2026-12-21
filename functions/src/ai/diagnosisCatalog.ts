@@ -6,25 +6,14 @@
  * - このファイルは site/extract.ts・site/checks.ts を実行時に import しない（型だけ）。単体テストの strip-only で読み込めるようにするため
  */
 import { SITE_CHECK_THRESHOLDS } from './limits';
-import { DIAG_RULE_LABELS } from '../shared/diagnosis/ruleLabels';
+import { DIAG_CATEGORIES, DIAG_CATEGORY_LABELS, DIAG_RULE_LABELS, type DiagCategoryId } from '../shared/diagnosis/ruleLabels';
+
+// 分野と表示名の正は共有の ruleLabels.ts（画面と同じ。2026-12-21）。既存の import 先を変えないためここから出し直す
+export { DIAG_CATEGORIES, DIAG_CATEGORY_LABELS };
+export type { DiagCategoryId };
 import type { Extracted } from './site/extract';
 
 export const DIAG_CATALOG_VERSION = 'diag-catalog@1';
-
-export const DIAG_CATEGORIES = ['seo', 'firstView', 'conversion', 'content', 'design', 'mobile', 'speed', 'trust'] as const;
-export type DiagCategoryId = (typeof DIAG_CATEGORIES)[number];
-
-/** カテゴリの表示名（demo の 8 カテゴリと同じ並び） */
-export const DIAG_CATEGORY_LABELS: Record<DiagCategoryId, string> = {
-  seo: '集客・SEO',
-  firstView: 'ファーストビュー',
-  conversion: '導線・CV',
-  content: 'コンテンツ',
-  design: 'デザイン',
-  mobile: 'スマホ対応',
-  speed: '表示速度',
-  trust: '信頼性・安全',
-};
 
 export type DiagItemKind = 'rule' | 'ai';
 
@@ -39,13 +28,13 @@ export interface DiagItem {
   question: string;
 }
 
-/** ルール項目の表示名は src/shared/diagnosis/ruleLabels.ts が正（画面と同じ名前。2026-12-21）。無い id は起動時に気づけるよう例外 */
-const ruleLabel = (id: string): string => {
+/** ルール項目の表示名と分野は src/shared/diagnosis/ruleLabels.ts が正（画面と同じ。2026-12-21）。無い id は起動時に気づけるよう例外 */
+const ruleText = (id: string) => {
   const l = DIAG_RULE_LABELS[id];
-  if (!l) throw new Error(`ruleLabels.ts に ${id} の名前が無い`);
-  return l.label;
+  if (!l) throw new Error(`ruleLabels.ts に ${id} が無い`);
+  return l;
 };
-const rule = (id: string, categoryId: DiagCategoryId, question: string): DiagItem => ({ id, categoryId, kind: 'rule', weight: 1, label: ruleLabel(id), question });
+const rule = (id: string, question: string): DiagItem => ({ id, categoryId: ruleText(id).categoryId, kind: 'rule', weight: 1, label: ruleText(id).label, question });
 const ai = (id: string, categoryId: DiagCategoryId, label: string, question: string): DiagItem => ({ id, categoryId, kind: 'ai', weight: 1, label, question });
 
 /** 合否の目安（[TARGET] 根拠なし。既存の基本チェックと同じ値は SITE_CHECK_THRESHOLDS を使う＝二重に持たない） */
@@ -74,27 +63,27 @@ export const DIAG_GUIDANCE_NUMBERS: readonly string[] = [
 
 /** 項目表 v1（点数に入る 32 項目） */
 export const DIAG_ITEMS: readonly DiagItem[] = [
-  rule('R-S1', 'seo', `title が ${DIAG_RULE_THRESHOLDS.titleMin}〜${DIAG_RULE_THRESHOLDS.titleMax} 字`),
-  rule('R-S2', 'seo', 'meta description がある'),
-  rule('R-S3', 'seo', 'h1 が 1 つ'),
-  rule('R-S4', 'seo', 'canonical がある'),
-  rule('R-S5', 'seo', 'sitemap.xml がある'),
-  rule('R-S6', 'seo', '構造化データがある'),
-  rule('R-S7', 'seo', 'トップに noindex が無い'),
-  rule('R-S8', 'seo', '<html lang> がある'),
-  rule('R-C1', 'conversion', 'トップに問い合わせ・応募等への入口（フォームかリンク）がある'),
-  rule('R-N1', 'content', `トップ本文が ${DIAG_RULE_THRESHOLDS.topTextMinChars} 字以上`),
-  rule('R-N2', 'content', `ナビのページが ${DIAG_RULE_THRESHOLDS.navFetchedMinPercent}% 以上取得できた`),
-  rule('R-D1', 'design', `alt の無い画像が ${DIAG_RULE_THRESHOLDS.altMissingMaxPercent}% 以下`),
-  rule('R-D2', 'design', '見出しの階層が飛ばない'),
-  rule('R-M1', 'mobile', 'viewport が width=device-width'),
-  rule('R-M2', 'mobile', 'トップの HTML が 1MB 以下'),
-  rule('R-P1', 'speed', `応答時間が ${DIAG_RULE_THRESHOLDS.responseMaxMs}ms 以下（1 回の計測）`),
-  rule('R-P2', 'speed', `script・stylesheet のファイルが ${DIAG_RULE_THRESHOLDS.externalAssetMax} 以下`),
-  rule('R-T1', 'trust', 'https で配信している'),
-  rule('R-T2', 'trust', 'http から https へ転送される'),
-  rule('R-T3', 'trust', 'https のページに http:// の画像・script が無い'),
-  rule('R-T4', 'trust', 'プライバシーポリシーと会社概要（運営者情報）へのリンクがある'),
+  rule('R-S1', `title が ${DIAG_RULE_THRESHOLDS.titleMin}〜${DIAG_RULE_THRESHOLDS.titleMax} 字`),
+  rule('R-S2', 'meta description がある'),
+  rule('R-S3', 'h1 が 1 つ'),
+  rule('R-S4', 'canonical がある'),
+  rule('R-S5', 'sitemap.xml がある'),
+  rule('R-S6', '構造化データがある'),
+  rule('R-S7', 'トップに noindex が無い'),
+  rule('R-S8', '<html lang> がある'),
+  rule('R-C1', 'トップに問い合わせ・応募等への入口（フォームかリンク）がある'),
+  rule('R-N1', `トップ本文が ${DIAG_RULE_THRESHOLDS.topTextMinChars} 字以上`),
+  rule('R-N2', `ナビのページが ${DIAG_RULE_THRESHOLDS.navFetchedMinPercent}% 以上取得できた`),
+  rule('R-D1', `alt の無い画像が ${DIAG_RULE_THRESHOLDS.altMissingMaxPercent}% 以下`),
+  rule('R-D2', '見出しの階層が飛ばない'),
+  rule('R-M1', 'viewport が width=device-width'),
+  rule('R-M2', 'トップの HTML が 1MB 以下'),
+  rule('R-P1', `応答時間が ${DIAG_RULE_THRESHOLDS.responseMaxMs}ms 以下（1 回の計測）`),
+  rule('R-P2', `script・stylesheet のファイルが ${DIAG_RULE_THRESHOLDS.externalAssetMax} 以下`),
+  rule('R-T1', 'https で配信している'),
+  rule('R-T2', 'http から https へ転送される'),
+  rule('R-T3', 'https のページに http:// の画像・script が無い'),
+  rule('R-T4', 'プライバシーポリシーと会社概要（運営者情報）へのリンクがある'),
   ai('A-S1', 'seo', 'title と本文の一致', 'title と description が、本文の主題（何の・誰向けのサイトか）と一致しているか'),
   ai('A-S2', 'seo', '見出しの具体性', 'h2・h3 の見出しが、各節の内容を具体的に表しているか（「サービス」だけ等の抽象語でないか）'),
   ai('A-F1', 'firstView', '冒頭で分かるか', 'トップの冒頭（最初の 300 字）で「誰に・何を提供するか」が分かるか'),

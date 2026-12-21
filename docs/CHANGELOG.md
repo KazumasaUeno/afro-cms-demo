@@ -1683,4 +1683,4 @@
 - functions の項目表（diagnosisCatalog.ts）のルール項目の label は共有ファイルから読む（名前を二重に持たない）。ルール項目の label は AI への指示文・保存データに使っていないため、functions の出力は変わらない＝Hosting だけの反映で整合する。設計 R-2 への追記は docs/design/LIVE_DIAGNOSIS_AI.md の R-2a
 - テスト: tests/unit/diagRuleLabels.test.mjs（3 件）。test:unit 1586/1594（失敗 8 件は変更前の main と同じ）・typecheck（web・functions）0・gen-ai-shared --check ok・vite build --mode live ok
 - 同日の本番作業（記録）: 診断の worker `diagnosesitetask` に `roles/run.invoker`（`afro-cms-functions@`）が無く、診断が 403 で必ず失敗していた（12-09 の段階 5〜8 の反映で付け忘れ。他の worker は付いている）。ユーザーの OK で付与（2026-12-21 13:18 JST）→ 再実行で保存まで確認。戻し: `gcloud run services remove-iam-policy-binding diagnosesitetask --region asia-northeast1 --project afro-cms-4a6ff --member serviceAccount:afro-cms-functions@afro-cms-4a6ff.iam.gserviceaccount.com --role roles/run.invoker`
-
+- 同日の作り直し（ユーザー「意味が分からず、しょぼい」）: 基本診断を「まとめ（伸びしろの分野と件数）→ 分野ごとの結果（7 枚）→ 直すとよいこと（優先度・今の状態・なぜ大事か・どう直すか）→ 問題なし（折りたたみ）」に。文は AI ではなく ruleLabels.ts の決まった文（AI 診断が off でも同じ）。分野と分野名も ruleLabels.ts を正にし、項目表は再 export。ローカル確認は preview/diag.html（コミットしない）で実物の部品を表示（ライト・ダークとも崩れなし）。test:unit 1587/1595（失敗 8 件は main と同じ）
