@@ -60,7 +60,7 @@ async function world(o = {}) {
     generate: async (input, hooks) => {
       w.stitch.push(input);
       let units = 0;
-      for (let i = 1; i <= (o.stitchCalls ?? 1); i += 1) {
+      for (let i = o.callStart ?? 1; i < (o.callStart ?? 1) + (o.stitchCalls ?? 1); i += 1) {
         const r = await hooks.reserveUnit(i);
         if (!r.ok) return { ok: false, code: r.code, sent: units > 0, httpStatus: null, units, durationMs: 1 };
         units += 1; w.network += 1;
@@ -72,10 +72,10 @@ async function world(o = {}) {
       return { ok: true, units, durationMs: 1, screen: { html, screenshot: null, visibleText: '見える文字', tailwindConfig: null } };
     },
   };
-  const pricing = mockPricing({ claudeJpy: o.claudeJpy ?? 10, stitchJpy: o.stitchJpy ?? 50, stitchUnits: 1 });
+  const pricing = { ...mockPricing({ claudeJpy: o.claudeJpy ?? 10, stitchJpy: o.stitchJpy ?? 50, stitchUnits: 1 }), ...(o.stitchJpyPerCall ? { stitchJpyPerCall: o.stitchJpyPerCall } : {}) };
   w.deps = {
     db, now: () => w.clock, newToken: () => `tok-${(w.tok += 1)}`, log: log.logger, flags: () => w.flags, tasks,
-    runtime: async () => (o.runtimeNull ? null : { claude, stitch, pricing, compileAfterCss: async () => '' }),
+    runtime: async () => (o.runtimeNull ? null : { claude, stitch: o.sendsPhotos ? { ...stitch, sendsPhotoImages: true } : stitch, pricing, compileAfterCss: async () => '', ...(o.ownDesign ? { ownDesign: true } : {}) }),
     fetchPage: async (url) => { w.fetchUrls.push(url.href); return o.fetch ? o.fetch(url, w.fetchUrls.length) : okHtmlRes(); },
     ...(o.images ? { images: o.images(w) } : {}),
   };
@@ -571,15 +571,15 @@ test('TEST-11 Secret は worker（studioAiTask）だけ: callable 6 本は Secre
   assert.ok(w1.taskQueueTrigger); assert.equal(w1.serviceAccountEmail, AI_WORKER_SERVICE_ACCOUNT); assert.equal(w1.taskQueueTrigger.retryConfig.maxAttempts, 1);
   assert.ok(w1.taskQueueTrigger.invoker === undefined || (Array.isArray(w1.taskQueueTrigger.invoker) && !w1.taskQueueTrigger.invoker.includes('public')));
   // 結び付けは STUDIO_AI_MODE が internal・on の読み込みのときだけ（SO-D0）（off では鍵が無くてもデプロイできる）
-  assert.deepEqual(studioWorkerSecretNames({}), []); assert.deepEqual(studioWorkerSecretNames({ STUDIO_AI_MODE: 'on' }), ['ANTHROPIC_API_KEY', 'STITCH_API_KEY']); assert.deepEqual(studioWorkerSecretNames({ STUDIO_AI_MODE: 'off' }), []);
-  assert.deepEqual(studioWorkerSecretNames({ STUDIO_AI_MODE: 'internal' }), ['ANTHROPIC_API_KEY', 'STITCH_API_KEY']);
+  assert.deepEqual(studioWorkerSecretNames({}), []); assert.deepEqual(studioWorkerSecretNames({ STUDIO_AI_MODE: 'on' }), ['ANTHROPIC_API_KEY', 'GEMINI_API_KEY']); assert.deepEqual(studioWorkerSecretNames({ STUDIO_AI_MODE: 'off' }), []);
+  assert.deepEqual(studioWorkerSecretNames({ STUDIO_AI_MODE: 'internal' }), ['ANTHROPIC_API_KEY', 'GEMINI_API_KEY']);
   const dir = fileURLToPath(new URL('../../functions/', import.meta.url));
   const code = "const {makeStudioAiFunctions}=require('./lib/studioAi/index.js');const f=makeStudioAiFunctions({region:'asia-northeast1',enforceAppCheck:false,cors:false});"
     + "console.log(JSON.stringify(Object.fromEntries(Object.entries(f).map(([k,v])=>[k,(v.__endpoint.secretEnvironmentVariables??[]).map(s=>s.key).sort()]))))";
   const r = spawnSync(process.execPath, ['-e', code], { cwd: dir, env: { ...process.env, STUDIO_AI_MODE: 'internal' }, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   const bound = JSON.parse(r.stdout.trim().split('\n').at(-1));
-  assert.deepEqual(bound.studioAiTask, ['ANTHROPIC_API_KEY', 'STITCH_API_KEY']);
+  assert.deepEqual(bound.studioAiTask, ['ANTHROPIC_API_KEY', 'GEMINI_API_KEY']);
   for (const [k, v] of Object.entries(bound)) if (k !== 'studioAiTask') assert.deepEqual(v, [], `${k} に Secret を結ばない`);
 });
 
@@ -851,7 +851,7 @@ async function imgDeps(o = {}) {
   const photos = Array.from({ length: o.photos ?? 3 }, (_, i) => ({ id: i, role: 'photo', w: 600 + i, h: 400, bytes: 10 }));
   const imgs = await Promise.all(photos.map(async (p, i) => `<img data-pid="${p.id}" src="${await dataPng(p.w, p.h, { r: 10 * i, g: 90, b: 160 })}" alt="">`));
   const snapshot = async () => { calls.snap += 1; if (o.onSnap) await o.onSnap(); if (o.fail) return { ok: false, code: 'url-unreachable', elapsedMs: 1 }; return { ok: true, snapshot: { finalHost: 'test.example', beforeHtml: `<body>${imgs.join('')}</body>`, beforeImages: photos } }; };
-  return { calls, build: () => ({ mode: () => o.mode ?? 'on', site: { resolve: async () => [{ address: '93.184.216.34', family: 4 }], snapshot }, stitch: { resolve: async () => { calls.resolve += 1; return [{ address: '93.184.216.34', family: 4 }]; } } }) };
+  return { calls, build: () => ({ mode: () => o.mode ?? 'on', site: { resolve: async () => [{ address: '93.184.216.34', family: 4 }], snapshot } }) };
 }
 const imgDocs = async () => (await db.collection(`${PAGE}/studioAiImages`).get()).docs;
 const variantDocs = async () => Object.fromEntries((await vdocs()).map((d) => [d.id, d.data()]));
@@ -866,7 +866,7 @@ test('SO2-TEST-16 画像 AC-I-01・05・11・16: 3 枚の site 写真 → 3 案�
   for (const d of Object.values(offDocs)) { assert.equal(d.images, undefined); assert.equal(d.imageStatus, undefined); }
   const on = await imgDeps({ mode: 'on' });
   await world({ html: HTML_IMG, images: on.build }); await w.start(); await w.drain();
-  assert.equal(on.calls.snap, 2, 'brief 段で ページ 1 回＋ロゴ無しなのでトップ 1 回'); assert.equal(on.calls.resolve, 0, 'Stitch の画像の取得 0 回（写真 3 枚）');
+  assert.equal(on.calls.snap, 2, 'brief 段で ページ 1 回＋ロゴ無しなのでトップ 1 回'); assert.equal(on.calls.resolve, 0, 'Stitch の画像の取得 0 回');
   assert.equal(JSON.stringify(w.stitch), offStitch, 'stitch.generate の入力は on/off で同じ'); assert.equal(JSON.stringify(w.claude), offClaude, 'claude の入力は同じ');
   assert.equal((await run()).spentJpy, offSpent, '台帳の額は同じ'); assert.equal((await run()).state, 'ready');
   const docs = await variantDocs(); const brief = await get(`${PAGE}/studioAiParts/brief`);
@@ -876,6 +876,41 @@ test('SO2-TEST-16 画像 AC-I-01・05・11・16: 3 枚の site 写真 → 3 案�
     for (const m of d.html.matchAll(/data-pimg="([^"]*)"/g)) assert.match(m[1], /^(?:[0-9a-f]{64})?$/);
     assert.deepEqual(checkStudioAiHtml(d.html), []); assert.ok(d.bytes <= 300 * 1024);
   }
+});
+test('F2 画像: site の写真が 1 枚だけでも Stitch の画像は取らない（取得 0 回・画像は source=site だけ・案は ready）', async () => {
+  const a = await imgDeps({ mode: 'on', photos: 1 });
+  await world({ html: HTML_IMG, images: a.build }); await w.start(); await w.drain();
+  assert.equal(a.calls.resolve, 0, 'Stitch の画像の取得 0 回'); assert.equal((await run()).state, 'ready');
+  for (const d of Object.values(await variantDocs())) assert.ok((d.images ?? []).every((x) => x.source === 'site'));
+});
+// ---------- F2: image2html の出口（ネットワークなしの偽の出口） ----------
+const PNG1 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+const HTML_I2H = `<!DOCTYPE html><html><head><title>t</title></head><body><header><nav>メニュー</nav></header><main><h1>CANARYHTML</h1><img data-i2h-crop="1" alt="a" src="${PNG1}"><img data-i2h-photo="s1" alt="b" src="x"></main></body></html>`;
+test('F2 出口: 呼び出し番号ごとの予約額（0=画像・1=HTML 化・2=作り直し）で予約・精算する（平らな額と差が出る）', async () => {
+  const amounts = [10, 20, 30];
+  await world({ ownDesign: true, callStart: 0, stitchCalls: 3, stitchJpyPerCall: (c) => amounts[c ?? 0] ?? 30 }); await w.start(); await w.drain();
+  const perCall = (await run()).spentJpy; assert.equal((await run()).state, 'ready');
+  await world({ ownDesign: true, callStart: 0, stitchCalls: 3, stitchJpyPerCall: () => 30 }); await w.start(); await w.drain();
+  const flat = (await run()).spentJpy;
+  assert.equal(flat - perCall, 3 * (3 * 30 - (10 + 20 + 30)), '3 案 × (平ら 90 − 呼び出しごと 60)');
+});
+test('F2 出口: ownDesign（image2html）は data-i2h-crop の印を残し、そうでない出口は印を消す', async () => {
+  await world({ ownDesign: true, html: HTML_I2H }); await w.start(); await w.drain();
+  for (const d of Object.values(await Object.fromEntries((await vdocs()).map((x) => [x.id, x.data()])))) assert.match(d.html, /data-i2h-crop="1"/);
+  await world({ html: HTML_I2H }); await w.start(); await w.drain();
+  for (const x of await vdocs()) assert.ok(!/data-i2h-crop/.test(x.data().html), '従来の出口では印は残さない');
+});
+test('F2 出口: sendsPhotoImages の出口へ今のサイトの写真（実体）を渡す。出口が要らないなら渡さない・画像 off でも渡さない', async () => {
+  const on = await imgDeps({ mode: 'on' });
+  await world({ html: HTML_IMG, images: on.build, sendsPhotos: true, ownDesign: true }); await w.start(); await w.drain();
+  assert.equal(w.stitch.length, 3);
+  for (const i of w.stitch) { assert.deepEqual(i.siteImages.map((x) => x.id).sort(), [0, 1, 2]); assert.ok(i.siteImages.every((x) => x.bytes instanceof Uint8Array && x.bytes.length > 0 && /^image\//.test(x.mime))); }
+  const on2 = await imgDeps({ mode: 'on' });
+  await world({ html: HTML_IMG, images: on2.build }); await w.start(); await w.drain();
+  for (const i of w.stitch) assert.equal(i.siteImages, undefined);
+  const off = await imgDeps({ mode: 'off' });
+  await world({ html: HTML_IMG, images: off.build, sendsPhotos: true }); await w.start(); await w.drain();
+  for (const i of w.stitch) assert.equal(i.siteImages, undefined);
 });
 test('画像 AC-I-20: off と同じ HTML（画像の関門 off ・ deps 無し・不明な値）— 画像 off の案の HTML は画像項目を除いて同一', async () => {
   const a = await imgDeps({ mode: 'off' });

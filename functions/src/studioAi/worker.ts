@@ -21,10 +21,11 @@ import { buildAfterHtml, unsafeAfterHtml, type CompileCss } from '../present/aft
 import { chargeOpenInTx, closeClaudeReservation, createFirestoreLedger } from '../present/cost';
 import type { ClaudeAdapter, StitchGenerator } from '../present/ports';
 import { presentAfterBuildOptions, type PresentPricing } from '../present/task';
+import type { PresentSiteImage } from '../present/ports';
 import { LIVE, PURGE_LOCK_ID, closeRun as closeRunTx, extendLockInTx, isLive, metaRef, num, obj, pageRef, type Doc } from './common';
 import { studioAiEnabled, studioImagesEnabled, type StudioAiFlags, type StudioImagesMode } from './flags';
-import { STUDIO_IMAGE_LIMITS, STUDIO_IMAGE_ROLES, STUDIO_SITE_PHOTO_MIN, isStudioImageSha, type StudioImageRef } from '../ai/shared/studioAiImages';
-import { assignStudioImages, fetchStitchImages, fetchStudioSiteImages, gcStudioImages, saveStudioImages, stitchSlotUrls, studioImagePath, type SaveGuard, type SiteImageDeps, type SiteImageStatus, type StitchFetchDeps, type StudioImageBlob } from './images';
+import { STUDIO_IMAGE_LIMITS, STUDIO_IMAGE_ROLES, isStudioImageSha, type StudioImageRef } from '../ai/shared/studioAiImages';
+import { assignStudioImages, fetchStudioSiteImages, gcStudioImages, saveStudioImages, studioImagePath, type SaveGuard, type SiteImageDeps, type SiteImageStatus, type StudioImageBlob } from './images';
 import type { StudioTaskQueue } from './handlers';
 import { STUDIO_DAY_JPY_ALERT, studioBook, studioDayKey, studioRunPath, studioUsagePath } from './ledger';
 import { fetchStudioPageText, maskNamesOnly, neutralizeFormControls, neutralizeLinks, redactForAi, type StudioFetchOnce } from './page';
@@ -32,14 +33,14 @@ import { fetchStudioPageText, maskNamesOnly, neutralizeFormControls, neutralizeL
 /** present の Stitch の案 index への対応（minimal=明るい地・premium=暗い地・creative=ポップ。present の役割の配色と方向を合わせる） */
 export const STUDIO_STITCH_INDEX: Record<StudioAiVariantId, 0 | 1 | 2> = { minimal: 0, premium: 1, creative: 2 };
 
-export interface StudioRuntime { claude: ClaudeAdapter; stitch: StitchGenerator; pricing: PresentPricing; compileAfterCss?: CompileCss }
+export interface StudioRuntime { claude: ClaudeAdapter; stitch: StitchGenerator; pricing: PresentPricing; compileAfterCss?: CompileCss; /** image2html の出口: AI のデザインの data-i2h 印を残す（present の ownDesign と同じ） */ ownDesign?: boolean }
 export interface StudioWorkerDeps {
   db: Firestore; now: () => number; newToken: () => string; log: AiLogger; flags: () => StudioAiFlags; tasks: StudioTaskQueue;
   /** null = 設定の誤り・出口なし（段を unavailable で失敗にする） */
   runtime: () => Promise<StudioRuntime | null>;
   fetchPage: StudioFetchOnce;
   /** 画像（F1。IMPL_PLAN_STUDIO_IMAGES_PINS U3）。無ければ画像は動かさない（今まで通り）。mode が off でも動かさない */
-  images?: { mode: () => StudioImagesMode; site: SiteImageDeps; stitch: StitchFetchDeps };
+  images?: { mode: () => StudioImagesMode; site: SiteImageDeps };
 }
 /** 画像の関門が開いているか（STUDIO_AI_IMAGES が on かつ スタジオ AI が有効）。off・不明・deps 無しは false＝取得・保存を一切しない（AC-I-20） */
 const imagesOn = (deps: StudioWorkerDeps): boolean => !!deps.images && studioImagesEnabled(deps.flags(), deps.images.mode());
@@ -304,37 +305,45 @@ interface ImageResult { refs: StudioImageRef[]; status: 'ok' | 'partial' | 'none
 
 /**
  * 1 案の HTML を作る。画像の関門が閉じていれば今まで通り（beforeImages=null・画像の項目なし＝同じ HTML）。
- * 開いていれば brief の目録を buildAfterHtml へ渡し、今のサイトの写真が <3 枚のときだけ Stitch の画像（許可リストの URL）で空き枠を埋める。画像の例外は画像なしの HTML に倒す（imageStatus=error）
+ * 開いていれば brief の目録を buildAfterHtml へ渡し、画像は今のサイトの写真（site）だけを入れる（F2: Stitch の画像は使わない）。画像の例外は画像なしの HTML に倒す（imageStatus=error）
  */
-async function buildVariantHtml(deps: StudioWorkerDeps, p: StudioAiTaskPayload, variant: StudioAiVariantId, rt: StudioRuntime, brief: unknown, sendBrief: PresentBrief, stitchHtml: string, cfg: Parameters<typeof buildAfterHtml>[1], pageKey: string): Promise<{ html: string | null; img: ImageResult | null }> {
+async function buildVariantHtml(deps: StudioWorkerDeps, p: StudioAiTaskPayload, variant: StudioAiVariantId, rt: StudioRuntime, brief: unknown, sendBrief: PresentBrief, stitchHtml: string, cfg: Parameters<typeof buildAfterHtml>[1], _pageKey: string): Promise<{ html: string | null; img: ImageResult | null }> {
   const { pid, runId } = p;
-  const opts = () => presentAfterBuildOptions(STUDIO_STITCH_INDEX[variant], sendBrief, true, rt.compileAfterCss, null);
+  // F2: image2html の出口（ownDesign）は present と同じ options（allowI2h で data-i2h-crop / photo の印を残す）。他の出口は従来どおり
+  const opts = () => (rt.ownDesign ? { allowI2h: true, ...(rt.compileAfterCss ? { compileCss: rt.compileAfterCss } : {}) } : presentAfterBuildOptions(STUDIO_STITCH_INDEX[variant], sendBrief, true, rt.compileAfterCss, null));
   if (!imagesOn(deps)) return { html: (await buildAfterHtml(stitchHtml, cfg, null, opts())).html, img: null };
   const site = siteImagesOf(brief);
   try {
     const built = (await buildAfterHtml(stitchHtml, cfg, site.map(({ id, role, w, h, bytes }) => ({ id, role, w, h, bytes })), opts())).html;
     if (built === null) return { html: null, img: null };
-    const sd = deps.images!.stitch; const notes: string[] = [];
+    const notes: string[] = [];
     const st = obj(brief).siteImageStatus;
     if (st === 'partial') notes.push('site-partial'); else if (st === 'failed') notes.push('site-failed');
-    let blobs = new Map<string, StudioImageBlob>();
-    if (site.filter((s) => s.role === 'photo').length < STUDIO_SITE_PHOTO_MIN) {
-      const urls = [...new Set(stitchSlotUrls(built, stitchHtml, sd.allow).filter((u): u is string => u !== null))];
-      if (urls.length > 0) {
-        const siteBytes = site.reduce((n, s) => n + s.bytes, 0);
-        blobs = await fetchStitchImages(urls, sd, { maxCount: Math.max(0, STUDIO_IMAGE_LIMITS.perRun - new Set(site.map((s) => s.sha)).size), maxBytes: Math.max(0, Math.floor((STUDIO_IMAGE_LIMITS.totalBytes - siteBytes) / 3)) }, deps.log, { pid, runId, variant });
-        if (blobs.size > 0) {
-          const sv = await saveStudioImages(deps.db, pid, pageKey, [...blobs.values()], { now: deps.now, log: deps.log, guard: imageWriteGuard(deps, pid, runId, pageKey) }, { pid, runId, variant });
-          if (sv.failed > 0) { blobs = new Map(); notes.push('save-failed'); }
-        }
-        if (blobs.size < urls.length && !notes.includes('save-failed')) notes.push('stitch-partial');
-      }
-    }
-    const a = assignStudioImages({ built, raw: blobs.size > 0 ? stitchHtml : null, site, stitch: blobs, allow: sd.allow });
+    // F2: Stitch を使わないので、画像は今のサイトの写真（site）だけ。生成 HTML の画像スロットは外部 URL を取らない（stitch=空・raw=null）
+    const a = assignStudioImages({ built, raw: null, site, stitch: new Map<string, StudioImageBlob>(), allow: [] });
     return { html: a.html, img: { refs: a.refs, status: a.refs.length === 0 ? 'none' : notes.length > 0 ? 'partial' : 'ok', notes } };
   } catch (e) {
     deps.log.error('studio.images.variant-error', { event: 'studio.images', pid, runId, variant, errorCode: errorCodeOf(e) });
     return { html: (await buildAfterHtml(stitchHtml, cfg, null, opts())).html, img: { refs: [], status: 'error', notes: [] } };
+  }
+}
+
+/** F2: brief の目録（site の写真）の実体を保存先から読んで、image2html が添付できる形にする。読めない・無いものは飛ばす（画像なしに倒す）。イラストは送らない */
+async function loadStudioSiteImages(deps: StudioWorkerDeps, pid: string, pageKey: string, brief: unknown): Promise<PresentSiteImage[]> {
+  const list = siteImagesOf(brief).filter((x) => x.role === 'logo' || x.role === 'photo').slice(0, 7);
+  if (list.length === 0) return [];
+  try {
+    const snaps = await deps.db.getAll(...list.map((x) => deps.db.doc(studioImagePath(pid, pageKey, x.sha))));
+    const out: PresentSiteImage[] = [];
+    snaps.forEach((sn, i) => {
+      const x = list[i]; const d = sn.data();
+      if (!d || !x || !d.data || (d.mime !== 'image/png' && d.mime !== 'image/jpeg' && d.mime !== 'image/webp')) return;
+      out.push({ id: x.id, role: x.role as 'logo' | 'photo', w: x.w, h: x.h, mime: d.mime, bytes: new Uint8Array(d.data as Uint8Array) });
+    });
+    return out;
+  } catch (e) {
+    deps.log.warn('studio.images.attach-failed', { event: 'studio.images', pid, errorCode: errorCodeOf(e) });
+    return [];
   }
 }
 
@@ -403,11 +412,13 @@ async function generateVariant(p: StudioAiTaskPayload, deps: StudioWorkerDeps, r
   if (!names) { await commit(deps, p, token, { ok: false, code: NAMES_UNAVAILABLE }); return; }
   const sendBrief = maskBrief(brief, names);
   const taskKey = studioTaskKey(p); const ledger = ledgerOf(deps, pid);
-  const reserved: string[] = []; let dropped = false;
+  const reserved: { callKey: string; call: number }[] = []; let dropped = false;
   const dir = STUDIO_AI_DIRECTIONS[variant];
   // 型の主の色: seed（型を作るときに必ず固定）。無い古い型は保存した配色の主の色。ページの brief の brandColor より優先する（AC-35。stitchVariantPalette の pick が先）
   const hexOf = (v: unknown) => (typeof v === 'string' && /^#[0-9A-Fa-f]{6}$/.test(v) ? v : null);
   const seed = hexOf(sSnap.data()?.seed) ?? (Array.isArray(sv.palette) ? hexOf(sv.palette[2]) : null);
+  // F2: image2html は今のサイトのロゴ・写真（最大 7 枚）を添付する（present と同じ。法務 AI-SCOPE: present-image2html を 12-21 ユーザー決定でスタジオにも適用）。画像の関門が開いているときだけ
+  const siteImgs = rt.stitch.sendsPhotoImages && imagesOn(deps) ? await loadStudioSiteImages(deps, pid, pageKey, bSnap.data()) : [];
   let st;
   try {
     st = await rt.stitch.generate({
@@ -416,10 +427,11 @@ async function generateVariant(p: StudioAiTaskPayload, deps: StudioWorkerDeps, r
       ...(seed ? { design: { primaryColor: seed, styleNote: null } } : {}),
       // 案3 の Mood の行は型に固定した性格で決める（AC-35。ページの brief の語で変えない）。無い古い型だけ brief から
       ...(isPresentPersona(sSnap.data()?.persona) ? { persona: sSnap.data()?.persona } : {}),
+      ...(siteImgs.length > 0 ? { siteImages: siteImgs } : {}),
     }, {
       reserveUnit: async (call) => {
-        const r = await reserve(deps, pid, runId, taskKey, `stitch-${call}`, rt.pricing.stitchJpyPerCall(), rt.pricing.stitchUnitsPerCall());
-        if (r.ok) { reserved.push(r.callKey); return { ok: true, reused: false }; }
+        const r = await reserve(deps, pid, runId, taskKey, `stitch-${call}`, rt.pricing.stitchJpyPerCall(call), rt.pricing.stitchUnitsPerCall());
+        if (r.ok) { reserved.push({ callKey: r.callKey, call }); return { ok: true, reused: false }; }
         if (isDrop(r.code)) dropped = true;
         return { ok: false, code: r.code };
       },
@@ -428,8 +440,8 @@ async function generateVariant(p: StudioAiTaskPayload, deps: StudioWorkerDeps, r
   // 外へ出たか: 成功か、送信後の失敗（sent）。reserved.length > 0 は予約した＝このループに入った時点で常に真なので使わない（旧: release が到達不能だった）。
   // 予約したが送る前に失敗した（sent=false）ときは release（予約と Stitch 単位を戻す）。例外で st を作る経路は sent=予約あり（送ったかもしれない＝最悪値）
   const wentOut = st.ok || st.sent;
-  for (const callKey of reserved) {
-    if (st.ok) await ledger.settle({ runId, callKey, actualJpy: rt.pricing.stitchJpyPerCall() });
+  for (const { callKey, call } of reserved) {
+    if (st.ok) await ledger.settle({ runId, callKey, actualJpy: rt.pricing.stitchJpyPerCall(call) });
     else if (wentOut) await ledger.chargeWorst({ runId, callKey });
     else await ledger.release({ runId, callKey });
   }
