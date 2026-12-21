@@ -1701,9 +1701,12 @@
 - 文面と実装の差（ユーザーへ報告済み）: 第12・15条の AWS/KMS は移行前、第6条の自動マスキングは全経路で未確認
 - test:unit 1591/1599（失敗 8 件は main と同じ）・tsc 0・build:live ok・確認用ページで表示を確認
 - 本番反映（2026-12-21 16:13 JST。ユーザー OK・レビュー Major 1 件＝改行コード CRLF 化を LF に戻して解消）: hosting:app だけ（main af6c7b6）。Hosting 版 `9ce9a7b450124fa8`（前 `e4fd5290ff5ba1e4`）。build-meta internal/off/off。本番の管理者で /privacy とサイドバーのボタンを確認（サイドバーの文字は「プライバシーポリ」で切れる）。戻し: `npx firebase hosting:clone afro-cms-4a6ff@e4fd5290ff5ba1e4 afro-cms-4a6ff:live --project afro-cms-4a6ff`
+- 同日（ユーザー「プライバシーポリシーの下の会社ボタンの中にプライバシーポリシーボタンを追加」）: レール下の単独ボタンをやめ、会社ボタン（ログイン中の情報の Popover）の中、ログイン中のカードの下へ移す。スマホのドロワーもカードの下へ。押すと Popover／ドロワーは閉じる（AccountButtonView の children に close を渡せるようにした。従来の使い方はそのまま）。test:unit 1591/1599（失敗 8 件は main と同じ）・tsc 0
+- 本番反映（2026-12-21 17:03 JST。ユーザー OK・レビュー Approve）: hosting:app だけ（main 30bb35b。AccountCard を src/live/AccountCard.tsx へ分離＝firebase を読まずに確認用ページで描ける）。Hosting 版 `b22f3e566dbd41fb`（前 `9ce9a7b450124fa8`）。build-meta internal/off/off。本番の管理者で会社ボタンの中のリンクを確認。戻し: `npx firebase hosting:clone afro-cms-4a6ff@9ce9a7b450124fa8 afro-cms-4a6ff:live --project afro-cms-4a6ff`
 
 
-## 0.74.0 — 2026-12-21（AWS 移行の準備: Firebase 側。本番未反映。枝 feat/firebase-migration-prep）
+
+## 0.74.0 — 2026-12-21（AWS 移行の準備: Firebase 側。functions は本番反映済み。枝 feat/firebase-migration-prep）
 
 - ユーザー依頼「先に、Firebase から移行できる準備だけ」（12-21・4 件すべて）。計画は体制側 aws-migration/PLAN_FIREBASE_PREP.md r2 §9
 - **スタジオの出口を Stitch から image2html（Claude＋Gemini）へ**（F2。枝 feat/studio-no-stitch）: スタジオに Stitch の鍵を渡さない（Secret は ANTHROPIC_API_KEY・GEMINI_API_KEY）。画像はサイトの写真だけ。費用は呼び出しごとの最悪値で予約。AI のデザインの印を残す（ownDesign）。worker のメモリ 2GiB。ライブ提案（present）の Stitch は変えない。送信先に Gemini が加わる件はユーザー了承（12-21、ライブ提案の image2html と同じ扱い）
@@ -1713,3 +1716,6 @@
 - 検証（統合した枝で JDK 21。2026-12-21）: 型チェック（画面・functions・migration）0 件・build 成功・rules:check OK・test:unit 1627 中 1625 通過（失敗 2: ④ presentWhyComment は main でも落ちる・HIO-TEST-07 は時間の判定で単独 19/19）・test:rules 1606/1606・storage 9/9・test:functions 1454/1454・migration 56 中 54 通過 2 skip（エミュレータ用）・migration エミュレータ 2/2
 - 未実施: 本番・AWS での実行（棚卸し・書き出し・投入はすべて承認待ち A-1〜A-5）・本物の生成でのスタジオ確認
 - 戻し方: 本番へ出していないので不要。出したあとは d625657 の functions・Rules を出し直す（MIGRATION_FREEZE=off なら挙動は今と同じ）
+
+- 本番反映（2026-12-21 17:20 ごろ。ユーザー「一気に進めて」＝A-3・A-4）: functions（52 関数）だけ。npm run deploy:firebase -- --project afro-cms-4a6ff --only functions（関門・test:functions 1454/1454）。枝 feat/firebase-migration-prep 4c0b575（main d7e055c まで取り込み済み）。1 回目は関門で present-site-style の揺れ（実時間の締め切り）1 件により送る前に停止 → テストの時計を固定して直した。確認: 関数 52（前後で同名）・診断 worker の invoker（afro-cms-functions）残存・studioAiTask の Secret は ANTHROPIC・GEMINI（Stitch なし）・2Gi・MIGRATION_FREEZE=off・反映後の ERROR ログ 0。main の functions の未反映分（diagnosisCatalog のラベル）も同時に反映。hosting・Rules は変更なし。戻し方: main d7e055c の functions を同じ手順で出し直す
+- A-1・A-2（同日）: 読み取り専用 SA afro-cms-migration-reader と書き出し先バケット afro-cms-4a6ff-migration-export（東京・均一アクセス・公開防止・読めるのは SA と Owner だけ）を作成。棚卸しは集計のみ（体制側 PLAN_FIREBASE_PREP §9.8）
