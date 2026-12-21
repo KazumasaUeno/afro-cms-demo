@@ -13,12 +13,12 @@ import { useToast } from '@/hooks/useToast';
 import { useRepositories } from '@/repositories';
 import { tokens } from '@/theme/tokens';
 import { useLiveAuth } from './auth';
-import { LIVE_BOTTOM_LABEL, LIVE_BOTTOM_MAX, LIVE_NAV, ROLE_AREA, liveNavMarks, privacyNavItem } from './liveNav';
+import { AccountCard, ROLE_LABEL } from './AccountCard';
+import { LIVE_BOTTOM_LABEL, LIVE_BOTTOM_MAX, LIVE_NAV, ROLE_AREA, liveNavMarks } from './liveNav';
 import { flushBeforeSignOut, type FlushResult } from './pendingWrites';
 import { flushDesignSaves, flushSitemapSaves, LiveDataProvider, useLiveProjects } from './repositories';
-import { LiveSessionContext, ROLE_HOME, type LiveAccount, type LiveRole, type LiveSession } from './session';
+import { LiveSessionContext, ROLE_HOME, type LiveAccount, type LiveSession } from './session';
 
-const ROLE_LABEL: Record<LiveRole, string> = { admin: '管理者', developer: '開発者', client: 'お客様' };
 
 function useOnline(): boolean {
   const [online, setOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine));
@@ -100,26 +100,6 @@ function LiveLogoutButton({ signOut }: { signOut: () => Promise<void> }) {
           <Button variant="contained" onClick={() => setBlocked(null)}>ログアウトしない</Button>
         </DialogActions>
       </Dialog>
-    </>
-  );
-}
-
-/** ログイン中の人（ドロワーの下・レールの Popover）。下にプライバシーポリシーへのリンク（2026-12-21 ユーザー「会社ボタンの中に」） */
-function AccountCard({ account, onNavigate }: { account: LiveAccount; onNavigate?: () => void }) {
-  const privacy = privacyNavItem(account.role);
-  const PrivacyIcon = privacy.icon;
-  return (
-    <>
-    <Box sx={{ p: 1.5, borderRadius: 3, border: `1px solid ${tokens.color.border}`, bgcolor: tokens.color.surface }}>
-      <Typography variant="overline" sx={{ display: 'block', lineHeight: 1.4 }}>ログイン中</Typography>
-      <Typography variant="body2" sx={{ fontWeight: 650, mt: 0.5, overflowWrap: 'anywhere' }}>{account.name}</Typography>
-      <Typography variant="caption" sx={{ display: 'block', overflowWrap: 'anywhere' }}>
-        {ROLE_LABEL[account.role]}{account.company ? `・${account.company}` : ''}
-      </Typography>
-    </Box>
-    <Button component={RouterLink} to={privacy.to} onClick={onNavigate} startIcon={<PrivacyIcon size={18} />} sx={{ justifyContent: 'flex-start', minHeight: 44 }}>
-      {privacy.label}
-    </Button>
     </>
   );
 }
