@@ -1,0 +1,31 @@
+{
+  "name": "afro-cms-migration-tools",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Firebase -> AWS migration tools (F1 inventory/export, F4 transform/load/reconcile). Read-only against Firebase. Not part of the app build.",
+  "engines": {
+    "node": ">=22.6"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node --experimental-strip-types --no-warnings --test \"tests/*.test.ts\"",
+    "test:emulator": "node scripts/test-emulator.mjs",
+    "inventory": "node --experimental-strip-types --no-warnings src/cli/inventory.ts",
+    "export": "node --experimental-strip-types --no-warnings src/cli/export.ts",
+    "migrate": "node --experimental-strip-types --no-warnings src/cli/migrate.ts"
+  },
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.700.0",
+    "@aws-sdk/client-s3": "^3.700.0",
+    "@aws-sdk/client-sts": "^3.700.0",
+    "@aws-sdk/lib-dynamodb": "^3.700.0",
+    "firebase-admin": "^13.0.0",
+    "uuid": "^11.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "aws-sdk-client-mock": "^4.1.0",
+    "typescript": "^5.9.3"
+  }
+}
