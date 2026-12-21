@@ -129,7 +129,7 @@ test('inventory: counts, templates, unmapped, no ids/emails in the output', asyn
 });
 test('inventory: duplicates (approvals kind/rev/action, messages seq, emails) counted per project, phantom parents counted', async () => {
   const docs = sampleDocs();
-  docs['projects/p1/approvals/dup'] = { kind: 'requirements', rev: 1, action: 'approve', at: Timestamp.fromMillis(1) };
+  docs['projects/p1/approvals/dup'] = { kind: 'requirements', revision: 1, action: 'approve', at: Timestamp.fromMillis(1) };
   docs['projects/p1/messages/000003'] = { seq: 2, authorUid: UID_A };
   docs[`accounts/${UID_GHOST}`] = { role: 'client', email: 'client@example.test' }; // same email, different case
   docs['projects/ghost/tasks/t9'] = { title: 'orphan' };                            // projects/ghost has no document
@@ -139,6 +139,11 @@ test('inventory: duplicates (approvals kind/rev/action, messages seq, emails) co
   assert.deepEqual(r.users.accountsDuplicateEmail, { groups: 1, extraDocs: 1 });
   assert.equal(r.collections.find((c) => c.template === 'projects/{pid}')!.phantomParents, 1);
   assert.equal(r.users.authUsers, null);
+});
+test('inventory: approval duplicate key uses the stored field `revision` (firestore.rules approveOk): other revision = no dup, same = dup', async () => {
+  const mk = async (extra: Record<string, any>) => (await inventoryOf({ 'projects/p1/approvals/a': { kind: 'requirements', revision: 1, action: 'approve' }, ...extra })).report({ projectId: 'p', mode: 'emulator', at: 'T', authScanned: false, storageScanned: false }).duplicates.approvalsKindRevAction;
+  assert.equal((await mk({ 'projects/p1/approvals/b': { kind: 'requirements', revision: 2, action: 'approve' } })).extraDocs, 0);
+  assert.equal((await mk({ 'projects/p1/approvals/b': { kind: 'requirements', revision: 1, action: 'approve' } })).extraDocs, 1);
 });
 test('inventory: unsupported types and >400KB documents are reported', async () => {
   const big = 'x'.repeat(401 * 1024);

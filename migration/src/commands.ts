@@ -43,13 +43,16 @@ async function prepare(a: Args, deps: Deps) {
   const asOf = a.opts.get('as-of') ? Date.parse(a.opts.get('as-of')!) : Date.parse(ex.manifest.exportedAt);
   if (!Number.isFinite(asOf)) throw new Error('--as-of / exportedAt is not a date');
   const runId = runIdOf(ex.manifest.manifestSha256);
-  const tr = transform(ex.docs, ex.auth, ex.storage, { runId, asOf, org: a.opts.get('org') ?? AFRO_ORG_ID });
-  return { ex, tr, runId, asOf, sha: ex.manifest.manifestSha256 };
+  const org = a.opts.get('org') ?? AFRO_ORG_ID;
+  const tr = transform(ex.docs, ex.auth, ex.storage, { runId, asOf, org });
+  return { ex, tr, runId, asOf, org, sha: ex.manifest.manifestSha256 };
 }
 const transformSummary = (tr: TransformResult) => ({ items: tr.out.length, s3Objects: tr.s3.length, unmapped: tr.unmapped, excluded: tr.excluded, errors: [...new Set(tr.errors)].sort(), counts: tr.counts });
 async function allowOf(a: Args, deps: Deps): Promise<AwsAllowlist> { return parseAllowlist(await deps.readConfig(need(a, 'config'))); }
 async function awsOf(a: Args, deps: Deps) {
   const env = a.opts.get('env');
+  // common AWS guard (every AWS command, whatever the source): prod needs an explicit --confirm-prod, checked before any AWS handle exists
+  if (env === 'prod' && !a.flags.has('confirm-prod') && !a.opts.has('confirm-prod')) throw new Error('prod AWS access needs --confirm-prod (refusing before any AWS call)');
   const target = envTarget(deps.envs ?? AWS_ENVS, env); // code-level map; TODO values keep it closed
   const allow = await allowOf(a, deps);
   assertConfigMatchesEnv(allow, target);
@@ -69,7 +72,7 @@ export async function runCommand(cmd: string, a: Args, deps: Deps): Promise<numb
   if (cmd === 'load') {
     const apply = a.flags.has('apply'); // default is --dry-run
     const p = await prepare(a, deps); const { allow, h } = await awsOf(a, deps);
-    const r = await load({ ddb: h.ddb, s3: h.s3, allow, identity: h.identity, tr: p.tr, manifestSha256: p.sha, runId: p.runId, apply });
+    const r = await load({ ddb: h.ddb, s3: h.s3, allow, identity: h.identity, tr: p.tr, manifestSha256: p.sha, runId: p.runId, apply, org: p.org, asOf: p.asOf });
     print(r); return 0;
   }
   if (cmd === 'reconcile' || cmd === 'chain-check') {
@@ -84,7 +87,7 @@ export async function runCommand(cmd: string, a: Args, deps: Deps): Promise<numb
     }
     const rev = new Map([...p.tr.uidMap].map(([o, n]) => [n, o]));
     const r = reconcile(p.ex.docs, target, { runId: p.runId, asOf: p.asOf, oldUids: new Set(p.tr.uidMap.keys()), reverseUid: rev, storageBodies: p.ex.storage.map((s) => s.body) });
-    const comp = reconcileComposite(p.ex.docs, target.s3, a.opts.get('org') ?? AFRO_ORG_ID);
+    const comp = reconcileComposite(p.ex.docs, target.s3, p.org, p.asOf);
     const failures = [...new Set([...r.failures, ...comp])].sort();
     print({ ok: failures.length === 0, failures, perTemplate: r.perTemplate, checked: r.checked }); return failures.length ? 2 : 0;
   }

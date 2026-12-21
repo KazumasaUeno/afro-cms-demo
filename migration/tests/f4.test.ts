@@ -37,13 +37,13 @@ function fullRaw(): Record<string, any> {
   let prev: { id: string; d: any } | null = null;
   for (let n = 1; n <= 3; n++) {
     const id = `build-${n}`;
-    const d: any = { kind: 'build', rev: n, action: 'approve', actorUid: UID_A, at: T(1700000010000 + n), chainSeq: n, prevHash: prev ? sha256Hex(stableOfTyped(toTyped({ id: prev.id, ...prev.d }))) : null, prevId: prev ? prev.id : null };
+    const d: any = { kind: 'build', revision: n, action: 'approve', actorUid: UID_A, at: T(1700000010000 + n), chainSeq: n, prevHash: prev ? sha256Hex(stableOfTyped(toTyped({ id: prev.id, ...prev.d }))) : null, prevId: prev ? prev.id : null };
     chain[`projects/p1/approvals/${id}`] = d; prev = { id, d };
   }
   const shot = Buffer.concat([PNG, PNG]);
   return rawOf({
     ...chain,
-    'projects/p1/approvals/requirements-r1-approve': { kind: 'requirements', rev: 1, action: 'approve', actorUid: UID_B, at: T(1700000002000) }, 'projects/p1/approvals/build-x': { kind: 'build', rev: 1, action: 'approve', at: T(1700000003000) },
+    'projects/p1/approvals/requirements-r1-approve': { kind: 'requirements', revision: 1, action: 'approve', actorUid: UID_B, at: T(1700000002000) }, 'projects/p1/approvals/build-x': { kind: 'build', revision: 1, action: 'approve', at: T(1700000003000) },
     'projects/p1/schedule/current': { revision: 1 }, 'projects/p1/sitemap/internal': { editSeq: 1 }, 'projects/p1/sitemapVersions/r1': { contentHash: 'h' },
     'projects/p1/design/main': { text: 'm' }, 'projects/p1/designVersions/r1/aiImg/h1': { mime: 'image/png', data: PNG },
     'projects/p1/designVersions/r1/revs/x1': { n: 1 }, 'projects/p1/designPins/pin1': { by: UID_B, x: 1 }, 'projects/p1/designVersions/r1/designPins/pin2': { x: 2 },
@@ -157,7 +157,7 @@ test('reconcile: passes on a faithful transform (counts, inverse sha256, S3, old
   const r = reconcile(docs, targetOf(tr), recOpts(tr));
   assert.deepEqual(r.failures, []);
   assert.ok(r.checked.inverse > 40);
-  assert.deepEqual(reconcileComposite(docs, targetOf(tr).s3, 'AFRO'), []);
+  assert.deepEqual(reconcileComposite(docs, targetOf(tr).s3, 'AFRO', ASOF), []);
 });
 test('reconcile finds a missing item, a changed value, a leaked old uid, a changed S3 body, a wrong run id', () => {
   const docs = fullDocs(); const tr = run(docs);
@@ -511,4 +511,70 @@ test('migrate: allowlisted export buckets for a gs:// source and the pinned emul
   const { readFile } = await import('node:fs/promises');
   assert.match(await readFile(new URL('../scripts/test-emulator.mjs', import.meta.url), 'utf8'), /FIREBASE_TOOLS_PINNED = 'firebase-tools@14\.\d+\.\d+'/);
   assert.ok(!/process\.env\.FIREBASE_TOOLS/.test(await readFile(new URL('../scripts/test-emulator.mjs', import.meta.url), 'utf8')));
+});
+
+// ---- cross-model review r1 ----
+test('r1-1: env prod needs --confirm-prod for every AWS command, before any AWS handle is made (dir: synthetic source too)', async () => {
+  const w = await world();
+  let awsCalls = 0;
+  const deps: Deps = { ...w.deps, envs: { stg: allow, prod: allow }, aws: async (a) => { awsCalls++; return w.deps.aws(a); } };
+  const PROD = ['--from', 'dir:mem', '--config', 'allow.json', '--env', 'prod'];
+  for (const cmd of ['load', 'reconcile', 'chain-check']) await assert.rejects(runCommand(cmd, parseArgs([...PROD, '--apply']), deps), /--confirm-prod/);
+  await assert.rejects(runCommand('delete', parseArgs([...PROD, '--run-id', 'run-x', '--apply']), deps), /--confirm-prod/);
+  assert.equal(awsCalls, 0);
+  assert.equal(w.ddbMock.commandCalls(BatchWriteCommand).length + w.s3Mock.commandCalls(PutObjectCommand).length, 0);
+  const ok = await runCommand('load', parseArgs([...PROD, '--confirm-prod']), deps); assert.equal(ok, 0); assert.equal(awsCalls, 1);
+  w.done();
+});
+test('r1-2: run record pins org, as-of, transform version and the key set; resume with different options is refused before any write; identical resume keeps the record', async () => {
+  const w = await world();
+  await w.sh('load', ...SRC, '--apply');
+  const recKey = [...w.objs.keys()].find((x) => x.endsWith('/record.json'))!;
+  const rec0 = JSON.parse(w.objs.get(recKey)!.body.toString('utf8'));
+  assert.ok(rec0.org && rec0.asOf && rec0.transformVersion && /^[0-9a-f]{64}$/.test(rec0.keySetSha256));
+  w.ddbMock.resetHistory(); w.s3Mock.resetHistory();
+  await assert.rejects(w.sh('load', ...SRC, '--apply', '--org', 'OTHERORG'), /different org/);
+  await assert.rejects(w.sh('load', ...SRC, '--apply', '--as-of', '2001-01-01T00:00:00Z'), /different asOf/);
+  assert.equal(w.ddbMock.commandCalls(BatchWriteCommand).length + w.s3Mock.commandCalls(PutObjectCommand).length, 0);
+  assert.deepEqual(JSON.parse(w.objs.get(recKey)!.body.toString('utf8')), rec0);
+  const again = await w.sh('load', ...SRC, '--apply'); assert.equal(again.code, 0);
+  assert.deepEqual(JSON.parse(w.objs.get(recKey)!.body.toString('utf8')), rec0); // untouched (same startedAt)
+  assert.ok(!w.s3Mock.commandCalls(PutObjectCommand).some((c) => c.args[0].input.Key === `runs/${rec0.runId}/record.json`));
+  w.done();
+});
+test('r1-3: reconcile counts main and audit rows independently (a present audit row never masks a missing main row)', () => {
+  const docs = fullDocs(); const tr = run(docs); const SRCP = 'projects/p1/approvals/build-2';
+  for (const evt of [SRCP, 'projects/p1/cmsEvents/pg1-v1-save']) {
+    let t = targetOf(tr); t.items = t.items.filter((x) => !(x.table === 'cms-main' && x.item.mig_src === evt));
+    let f = reconcile(docs, t, recOpts(tr)).failures; assert.ok(f.some((x) => x.startsWith('COUNT:') && !x.includes('[audit]') && x.includes('missing=1')), `main ${evt}: ${f.join()}`);
+    t = targetOf(tr); t.items = t.items.filter((x) => !(x.table === 'cms-audit' && x.item.mig_src === evt));
+    f = reconcile(docs, t, recOpts(tr)).failures; assert.ok(f.some((x) => x.startsWith('COUNT:') && x.includes('[audit]') && x.includes('missing=1')), `audit ${evt}: ${f.join()}`);
+  }
+});
+test('r1-4: audit orig must equal the serialised SOURCE doc; content+hash changed together fails; missing source fails', () => {
+  const docs = fullDocs(); const tr = run(docs);
+  for (const evt of ['projects/p1/cmsEvents/pg1-v1-save', 'projects/p1/designRefine/r1/audit/a1']) {
+    const t = targetOf(tr); const row = t.items.find((x) => x.table === 'cms-audit' && x.item.mig_src === evt)!.item;
+    row.orig = row.orig.replace('"by"', '"BY"') + ' '; row.orig_sha256 = sha256Hex(row.orig);
+    assert.ok(reconcile(docs, t, recOpts(tr)).failures.includes('AUDIT_ORIG_SHA'), evt);
+  }
+  const t2 = targetOf(tr); const gone = docs.filter((d) => d.path !== 'projects/p1/cmsEvents/pg1-v1-save');
+  assert.ok(reconcile(gone, t2, recOpts(tr)).failures.includes('AUDIT_SRC_MISSING'));
+});
+test('r1-5: DynamoDB item size counts UTF-8 bytes (Japanese text over 400KB is refused by transform and flagged by reconcile)', async () => {
+  const { dynamoItemSize } = await import('../src/itemsize.ts');
+  assert.ok(dynamoItemSize({ a: 'あ' }) >= 1 + 3);
+  const big = 'あ'.repeat(140_000); // 140k chars (JSON length < 400k) = 420k bytes
+  assert.ok(JSON.stringify({ t: big }).length < 400 * 1024 && dynamoItemSize({ t: big }) > 400 * 1024);
+  const docs = [...fullDocs(), { path: 'projects/p1/tasks/big', d: toTyped({ title: big }) as Record<string, Typed> }];
+  const tr = run(docs); assert.ok(tr.errors.some((e) => e.startsWith('ITEM_OVER_400KB')));
+  const m = mocks(); await assert.rejects(load({ ddb: m.ddb, s3: m.s3, allow, identity: id, tr, manifestSha256: sha256Hex('m'), runId: runIdOf(sha256Hex('m')), apply: true }), /ITEM_OVER_400KB/); m.ddbMock.restore(); m.s3Mock.restore();
+  const ok = fullDocs(); const tOk = run(ok); const t = targetOf(tOk); t.items.find((x) => x.item.SK === 'TASK#t1')!.item.title = big;
+  assert.ok(reconcile(ok, t, recOpts(tOk)).failures.includes('ITEM_OVER_400KB'));
+});
+test('r1-6: reconcileComposite applies the transform expiry rule (expired run Before is not expected)', () => {
+  const docs = [...fullDocs(), { path: 'presentRuns/old/presentParts/before', d: toTyped({ by: UID_A, html: '<old>' }) as Record<string, Typed> }];
+  const tr = run(docs); const s3 = targetOf(tr).s3;
+  assert.deepEqual(reconcileComposite(docs, s3, 'AFRO', ASOF), []);
+  assert.ok(reconcileComposite(docs, s3, 'AFRO', 0).includes('COMPOSITE_BEFORE')); // not yet expired at asOf=0: expected but absent
 });

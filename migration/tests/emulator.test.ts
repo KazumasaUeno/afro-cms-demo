@@ -26,7 +26,7 @@ test('emulator: seed with an unwrapped app, read everything through the read-onl
   const T = admin.firestore.Timestamp;
   await raw.doc(`accounts/${UID}`).set({ role: 'admin', email: 'admin@example.test', createdAt: T.fromMillis(1700000000123) });
   await raw.doc('projects/p1').set({ name: 'P', memberUids: [UID] });
-  await raw.doc('projects/p1/approvals/requirements-r1-approve').set({ kind: 'requirements', rev: 1, action: 'approve', actorUid: UID, at: T.fromMillis(1700000002000), bytes: Buffer.from([1, 2, 3]), ref: raw.doc('projects/p1'), geo: new admin.firestore.GeoPoint(1, 2) });
+  await raw.doc('projects/p1/approvals/requirements-r1-approve').set({ kind: 'requirements', revision: 1, action: 'approve', actorUid: UID, at: T.fromMillis(1700000002000), bytes: Buffer.from([1, 2, 3]), ref: raw.doc('projects/p1'), geo: new admin.firestore.GeoPoint(1, 2) });
   await raw.doc('projects/ghost/tasks/t1').set({ title: 'x' }); // phantom parent projects/ghost
   await raw.doc('weird/w1').set({ n: 1 });
   await app.storage().bucket().file('cms/p1/assets/a/x.png').save(Buffer.from('png'), { contentType: 'image/png' });

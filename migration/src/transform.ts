@@ -1,6 +1,7 @@
 // F4 transform: export (typed JSONL docs) -> DynamoDB items (cms-main / cms-audit) + S3 objects. Pure and deterministic (RH-03).
 // Keys come ONLY from keys.ts (PROVISIONAL). Types not in targets.ts are UNMAPPED and block loading.
 import { AFRO_ORG_ID, PERMISSION_FLAGS, SCHEMA_VERSION, TABLES, assertKeyScope, auditKey, extForMime, k, newUserId, s3, sniffMime, type Key } from './keys.ts';
+import { overItemLimit } from './itemsize.ts';
 import { classifyFirestore, templateOf } from './targets.ts';
 import { normalizedSha256, sha256Hex, stringifyTyped, tsMillis, typedTag, type Typed } from './typed.ts';
 
@@ -17,6 +18,8 @@ export interface TransformResult {
   errors: string[];
   counts: Record<string, { source: number; migrated: number; skipped: number; excluded: number }>;
 }
+/** bump when the mapping/key/serialisation rules change: a run record pins it (resume with a different version is refused) */
+export const TRANSFORM_VERSION = 'f4-r1';
 export interface TransformOpts { runId: string; asOf: number; org?: string }
 
 const isoOf = (t: Typed) => new Date(tsMillis(t)).toISOString();
@@ -181,6 +184,7 @@ export function transform(docs: SrcDoc[], auth: AuthRec[], storage: StorageObj[]
     if (seen.has(id)) res.errors.push(`KEY_COLLISION:${table}:${src === 'synth' ? 'synth' : templateOf(src)}->${item.PK.split('#')[0]}#/${item.SK.split('#')[0]}#`);
     seen.add(id);
     for (const kk of Object.keys(item)) if (item[kk] === undefined) delete item[kk];
+    if (overItemLimit(item)) res.errors.push(`ITEM_OVER_400KB:${table}:${src === 'synth' ? 'synth' : templateOf(src)}`);
     res.out.push({ table, item });
   };
   // ---- users / emails (P-03/P-04): stop on duplicate or empty ----

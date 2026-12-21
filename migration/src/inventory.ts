@@ -58,7 +58,7 @@ export class Inventory {
     }
     if (tpl === 'projects/{pid}/approvals/{id}') {
       this.approvalProjects.add(seg[1]);
-      const key = `${seg[1]}|${String(d.kind)}|${String(d.rev)}|${String(d.action)}`;
+      const key = `${seg[1]}|${String(d.kind)}|${String(d.revision)}|${String(d.action)}`;
       this.approvalKeys.set(key, (this.approvalKeys.get(key) ?? 0) + 1);
     }
     if (tpl === 'projects/{pid}/messages/{id}') {
