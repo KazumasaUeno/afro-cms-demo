@@ -602,3 +602,15 @@ test('r2-1: delete with nothing skipped archives then retires the run record, so
   assert.equal(m2.s3Mock.commandCalls(DeleteObjectCommand).filter((c) => c.args[0].input.Bucket === allow.migrationBucket).length, 0);
   m2.ddbMock.restore(); m2.s3Mock.restore();
 });
+
+test('r3-1: a record replaced by a corrected load during the delete is NOT removed (generation check)', async () => {
+  const m = mocks(); const tr = run(); const sha = sha256Hex('m'); const runId = runIdOf(sha);
+  const oldRec = { runId, manifestSha256: sha, startedAt: '2026-12-21T00:00:00.000Z', keySetSha256: 'old', items: tr.out.slice(0, 1).map((o) => ({ table: o.table, PK: o.item.PK, SK: o.item.SK })), s3Keys: [] as string[] };
+  const newRec = { ...oldRec, startedAt: '2026-12-21T01:00:00.000Z', keySetSha256: 'new' };
+  let reads = 0;
+  m.s3Mock.on(GetObjectCommand, { Key: `runs/${runId}/record.json` }).callsFake(async () => ({ Body: { transformToString: async () => JSON.stringify(reads++ === 0 ? oldRec : newRec) } }));
+  const r = await deleteRun({ ddb: m.ddb, s3: m.s3, allow, identity: id, runId, apply: true });
+  assert.equal(r.recordRetired, false); assert.equal(r.recordChanged, true);
+  assert.equal(m.s3Mock.commandCalls(DeleteObjectCommand).filter((c) => c.args[0].input.Key === `runs/${runId}/record.json`).length, 0);
+  m.ddbMock.restore(); m.s3Mock.restore();
+});

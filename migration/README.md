@@ -34,6 +34,7 @@ Exit code 0 = ok, 2 = blocked/mismatch (UNMAPPED, transform errors, reconcile fa
 ### Security conditions (audit aff750c)
 - `--env` selects a code-level target map; the `--config` file must equal it exactly and STS identity is checked against the map. Prod/stg are closed (TODO values) until filled and reviewed.
 - Run record pins org, asOf, TRANSFORM_VERSION (src/transform.ts; bump by hand when transform rules change) and the sha256 of the output key set. A resume with any difference is refused before writing.
+- One operator runs one command at a time for a RUN_ID (runbook). `delete` retires the run record only when nothing was skipped and the record is still the one it read (generation check, not a lock); the record is archived as runs/<RUN_ID>/deleted-<time>.json first.
 - Firebase source bucket: only `<projectId>.firebasestorage.app` / `.appspot.com`; a migrate `gs://` source only an allowlisted export bucket. Production credential must be the configured read-only SA (`readOnlySaEmail`); `--allow-user-adc` is for the inventory only.
 - delete: prod needs `--pre-switch-confirm`; T_switch is re-checked every 100 items; the sha attribute is part of the delete condition.
 - Emulator tests use `firebase-tools@14.27.0` (exact pin).
