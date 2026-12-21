@@ -1701,3 +1701,4 @@
 - 文面と実装の差（ユーザーへ報告済み）: 第12・15条の AWS/KMS は移行前、第6条の自動マスキングは全経路で未確認
 - test:unit 1591/1599（失敗 8 件は main と同じ）・tsc 0・build:live ok・確認用ページで表示を確認
 - 本番反映（2026-12-21 16:13 JST。ユーザー OK・レビュー Major 1 件＝改行コード CRLF 化を LF に戻して解消）: hosting:app だけ（main af6c7b6）。Hosting 版 `9ce9a7b450124fa8`（前 `e4fd5290ff5ba1e4`）。build-meta internal/off/off。本番の管理者で /privacy とサイドバーのボタンを確認（サイドバーの文字は「プライバシーポリ」で切れる）。戻し: `npx firebase hosting:clone afro-cms-4a6ff@e4fd5290ff5ba1e4 afro-cms-4a6ff:live --project afro-cms-4a6ff`
+- 同日（ユーザー「プライバシーポリシーの下の会社ボタンの中にプライバシーポリシーボタンを追加」）: レール下の単独ボタンをやめ、会社ボタン（ログイン中の情報の Popover）の中、ログイン中のカードの下へ移す。スマホのドロワーもカードの下へ。押すと Popover／ドロワーは閉じる（AccountButtonView の children に close を渡せるようにした。従来の使い方はそのまま）。test:unit 1591/1599（失敗 8 件は main と同じ）・tsc 0

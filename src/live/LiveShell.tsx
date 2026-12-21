@@ -104,9 +104,12 @@ function LiveLogoutButton({ signOut }: { signOut: () => Promise<void> }) {
   );
 }
 
-/** ログイン中の人（ドロワーの下・レールの Popover） */
-function AccountCard({ account }: { account: LiveAccount }) {
+/** ログイン中の人（ドロワーの下・レールの Popover）。下にプライバシーポリシーへのリンク（2026-12-21 ユーザー「会社ボタンの中に」） */
+function AccountCard({ account, onNavigate }: { account: LiveAccount; onNavigate?: () => void }) {
+  const privacy = privacyNavItem(account.role);
+  const PrivacyIcon = privacy.icon;
   return (
+    <>
     <Box sx={{ p: 1.5, borderRadius: 3, border: `1px solid ${tokens.color.border}`, bgcolor: tokens.color.surface }}>
       <Typography variant="overline" sx={{ display: 'block', lineHeight: 1.4 }}>ログイン中</Typography>
       <Typography variant="body2" sx={{ fontWeight: 650, mt: 0.5, overflowWrap: 'anywhere' }}>{account.name}</Typography>
@@ -114,6 +117,10 @@ function AccountCard({ account }: { account: LiveAccount }) {
         {ROLE_LABEL[account.role]}{account.company ? `・${account.company}` : ''}
       </Typography>
     </Box>
+    <Button component={RouterLink} to={privacy.to} onClick={onNavigate} startIcon={<PrivacyIcon size={18} />} sx={{ justifyContent: 'flex-start', minHeight: 44 }}>
+      {privacy.label}
+    </Button>
+    </>
   );
 }
 
@@ -227,7 +234,6 @@ function LiveFrame({ session, pathname, open, setOpen, signOut }: {
   const { account, uid } = session;
   const area: AreaDef = AREAS[ROLE_AREA[account.role]];
   const items = LIVE_NAV[account.role];
-  const privacy = privacyNavItem(account.role);
   const close = () => setOpen(false);
   const { data: docs } = useLiveProjects();
   const marks = useMemo(() => liveNavMarks(account.role, docs, uid), [account.role, docs, uid]);
@@ -243,8 +249,7 @@ function LiveFrame({ session, pathname, open, setOpen, signOut }: {
             footer={<>
               {/* 営業プレゼンモード（2026-12-01 ユーザー指示「管理者画面にプレゼンボタンを追加」「プレゼンは下に」）。メニューの並びではなくレールの下、アカウントの上 */}
               {account.role === 'admin' && <RailItem to="/present" label="プレゼン" icon={Presentation} hint="顧客に見せる全画面のプレゼン表示" active={false} />}
-              <RailItem to={privacy.to} label={privacy.label} icon={privacy.icon} hint={privacy.hint} active={isActive(privacy, pathname)} />
-              <AccountButtonView area={area}><AccountCard account={account} /></AccountButtonView>
+              <AccountButtonView area={area}>{(closeCard) => <AccountCard account={account} onNavigate={closeCard} />}</AccountButtonView>
             </>}
           >
             {items.map((item) => (
@@ -261,9 +266,8 @@ function LiveFrame({ session, pathname, open, setOpen, signOut }: {
                 {items.map((item) => <NavRow key={item.to} item={item} color={area.color} onNavigate={close} count={count(item.to)} mark={mark(item.to)} />)}
               </DrawerNav>
               <Box sx={{ flex: 1 }} />
-              <NavRow item={privacy} color={area.color} onNavigate={close} />
               {account.role === 'admin' && <AdminFooter onNavigate={close} />}
-              <AccountCard account={account} />
+              <AccountCard account={account} onNavigate={close} />
             </DrawerColumn>
           </ShellDrawer>
           <ShellColumn top={<><LiveTopBar onMenu={() => setOpen(true)} account={account} signOut={signOut} /><OfflineNotice /></>}>

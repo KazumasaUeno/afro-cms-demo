@@ -131,7 +131,8 @@ export function AreaBadge({ area }: { area: Pick<AreaDef, 'icon' | 'label' | 'au
 type AreaLook = Pick<AreaDef, 'icon' | 'label' | 'audience' | 'soft' | 'color'>;
 
 /** レールの下: ログイン中の情報を Popover で出すボタン（中身は children。立場の印 AreaBadge の下に出す） */
-export function AccountButtonView({ area, children }: { area: AreaLook; children: ReactNode }) {
+/** children は関数でもよい（中のリンクで移動したときに閉じるため。close を受け取る。2026-12-21） */
+export function AccountButtonView({ area, children }: { area: AreaLook; children: ReactNode | ((close: () => void) => ReactNode) }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const Icon = area.icon;
   const label = `${area.label}（${area.audience}）の情報`;
@@ -162,7 +163,7 @@ export function AccountButtonView({ area, children }: { area: AreaLook; children
         slotProps={{ paper: { role: 'dialog', 'aria-label': 'ログイン中の情報', sx: { ml: 1.5, width: 300, p: 2, bgcolor: tokens.color.surfaceContainer, display: 'flex', flexDirection: 'column', gap: 1.5 } } }}
       >
         <AreaBadge area={area} />
-        {children}
+        {typeof children === 'function' ? children(() => setAnchor(null)) : children}
       </Popover>
     </>
   );
