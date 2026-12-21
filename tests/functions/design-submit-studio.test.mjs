@@ -286,7 +286,7 @@ test('入力: 未知キー・欠け・型・hash の形は invalid-argument（�
 
 test('配線: callable の定義に enforceAppCheck・timeout 300 秒・512MiB。export は functions/src/index.ts', () => {
   const src = readFileSync(new URL('../../functions/src/design/index.ts', import.meta.url), 'utf8');
-  assert.match(src, /submitStudioDesign = onCall\(\{ \.\.\.callableOpts, timeoutSeconds: 300, memory: '512MiB' \}/);
+  assert.match(src, /submitStudioDesign = guardedOnCall\('submitStudioDesign', \{ \.\.\.callableOpts, timeoutSeconds: 300, memory: '512MiB' \}/);
   assert.match(src, /const callableOpts = \{ enforceAppCheck: opts\.enforceAppCheck/);
   assert.match(src, /flags: readStudioAiFlags\(\)/);
   assert.match(readFileSync(new URL('../../functions/src/index.ts', import.meta.url), 'utf8'), /export const \{[^}]*submitStudioDesign[^}]*\} = design;/);

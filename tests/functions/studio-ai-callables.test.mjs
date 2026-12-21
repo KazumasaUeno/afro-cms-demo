@@ -221,7 +221,7 @@ test('投入の失敗 → run failed(unavailable)・lock 解放・ページを�
   await start('adm', { requestId: rid(77) });
   const src = readFileSync(new URL('../../functions/src/studioAi/index.ts', import.meta.url), 'utf8');
   assert.match(src, /callableOpts = \{ enforceAppCheck: opts\.enforceAppCheck/);
-  const callables = src.split('\n').filter((l) => /= onCall\(/.test(l)); assert.equal(callables.length, 6);
+  const callables = src.split('\n').filter((l) => /= guardedOnCall\(/.test(l)); assert.equal(callables.length, 6);
   assert.equal(callables.some((l) => /secrets/.test(l)), false);
   // U4 以降: Secret は worker（studioAiTask）だけ。callable を定義する部分（makeStudioAiFunctions の先頭から studioAiTask の直前まで）には出ない
   const callablePart = src.slice(src.indexOf('export function makeStudioAiFunctions'), src.indexOf('const studioAiTask'));
