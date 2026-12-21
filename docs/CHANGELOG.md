@@ -1675,3 +1675,12 @@
 - 指示文 I2H-2.3.0: 背景の文字は HTML で書く・作り直しは文字を 1 文字も残さない。戻し方: 版を I2H-2.2.0 に戻し、この修正の関数 isBackgroundImg の分岐を外す
 - 検証: 本物の生成は未実施（モックのテストのみ）
 - 本番反映（2026-12-18 午後）: functions（52 関数）だけ。npm run deploy:firebase -- --project afro-cms-4a6ff --only functions（関門・test:functions 1442/1442・失敗 0）。枝 fix/present-drop-variant-label f2f48f3（main に fix/present-bg-text-dup 5e3a4f7 を取り込み）。hosting・Rules は変更なし。本物の生成での確認は未。戻し方: 0ad7eea〜8e481a0 の functions（I2H-2.2.0）を同じ手順で出し直す
+
+## 診断の改善レポートに項目名と説明を出す — 2026-12-21（fix/diagnosis-check-labels）
+
+- ユーザー指摘「診断の結果を見たけどよくわからない」: 改善レポートの基本診断が「2個」「無し」など値だけで、何の項目か分からなかった（保存される checks は id・ok・display だけ）
+- 21 項目の表示名と平易な説明を `src/shared/diagnosis/ruleLabels.ts` に置き、画面（管理者のインサイト・お客様ポータルの診断レポート）は「名前：値」と説明を出す。要確認 → 未確認 → 良好 の順に並べる。保存済みの診断（アイグランの第0回を含む）にもそのまま効く
+- functions の項目表（diagnosisCatalog.ts）のルール項目の label は共有ファイルから読む（名前を二重に持たない）。ルール項目の label は AI への指示文・保存データに使っていないため、functions の出力は変わらない＝Hosting だけの反映で整合する。設計 R-2 への追記は docs/design/LIVE_DIAGNOSIS_AI.md の R-2a
+- テスト: tests/unit/diagRuleLabels.test.mjs（3 件）。test:unit 1586/1594（失敗 8 件は変更前の main と同じ）・typecheck（web・functions）0・gen-ai-shared --check ok・vite build --mode live ok
+- 同日の本番作業（記録）: 診断の worker `diagnosesitetask` に `roles/run.invoker`（`afro-cms-functions@`）が無く、診断が 403 で必ず失敗していた（12-09 の段階 5〜8 の反映で付け忘れ。他の worker は付いている）。ユーザーの OK で付与（2026-12-21 13:18 JST）→ 再実行で保存まで確認。戻し: `gcloud run services remove-iam-policy-binding diagnosesitetask --region asia-northeast1 --project afro-cms-4a6ff --member serviceAccount:afro-cms-functions@afro-cms-4a6ff.iam.gserviceaccount.com --role roles/run.invoker`
+
