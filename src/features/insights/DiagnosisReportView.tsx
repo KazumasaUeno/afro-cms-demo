@@ -15,6 +15,8 @@ export const DISCLAIMER = [
 
 /** AI の分析が無い診断（live の基本チェックだけ）は「AI」と表示しない。demo・AI ありは従来どおり */
 export const reportKindLabel = (r: { basicOnly?: boolean }): string => (r.basicOnly ? '基本チェック' : 'AIサイト診断');
+/** 診断の範囲の表示。基本チェックだけ（live・AI なし）は「全8カテゴリー60問」と出さない（実際はトップページの決まった項目。2026-12-21 ユーザー指摘） */
+export const scopeLabel = (r: { basicOnly?: boolean }): string => (r.basicOnly ? 'トップページの基本チェック' : `全8カテゴリー${TOTAL_DIAGNOSIS_QUESTIONS}問`);
 export const disclaimerFor = (basicOnly: boolean): string[] => (basicOnly ? DISCLAIMER.slice(1) : DISCLAIMER);
 
 const PRIORITY = { high: { label: '優先度 高', tone: 'danger' }, medium: { label: '優先度 中', tone: 'warning' }, low: { label: '優先度 低', tone: 'neutral' } } as const;
@@ -26,10 +28,10 @@ function download(report: DiagnosisReport, siteName: string, demo: boolean) {
 <body style="font-family:sans-serif;max-width:760px;margin:40px auto;color:#0f172a;line-height:1.7">
 ${demo ? '<p style="background:#FEF5E3;padding:8px 12px;border-radius:8px"><b>デモデータ</b>：本ファイルはアフロCMSデモが生成したサンプルであり、実際の診断結果ではありません。</p>' : ''}
 <h1>${report.basicOnly ? '基本チェックのレポート' : 'AIサイト診断レポート'} 第${esc(String(report.cycle))}回</h1>
-<p>${esc(siteName)} ／ ${esc(formatDateTime(report.at))} ／ 全8カテゴリー${TOTAL_DIAGNOSIS_QUESTIONS}問</p>
+<p>${esc(siteName)} ／ ${esc(formatDateTime(report.at))} ／ ${esc(scopeLabel(report))}</p>
 <h2>総合スコア：${esc(String(report.score))}</h2>
 <ul>${report.categories.map((c) => `<li>${esc(String(c.name))}：${esc(String(c.score))}</li>`).join('')}</ul>
-<h2>改善提案</h2>
+${report.findings.length > 0 ? '<h2>改善提案</h2>' : ''}
 <ol>${report.findings.map((f) => `<li><b>[${PRIORITY[f.priority].label}] ${esc(f.title)}</b><br>${esc(f.detail)}</li>`).join('')}</ol>
 <hr><h3>より詳しい改善分析をご希望の場合</h3><p>${disclaimerFor(!!report.basicOnly).map(esc).join('<br>')}</p>
 </body></html>`;
@@ -74,7 +76,7 @@ export function DiagnosisReportView({ report, siteName, dev, auto, portal, onTog
             {!report.basicOnly && <AiBadge />}
           </Stack>
           <Typography variant="h3">第{report.cycle}回 {reportKindLabel(report)}</Typography>
-          <Typography variant="caption">{formatDateTime(report.at)} ・ 全8カテゴリー{TOTAL_DIAGNOSIS_QUESTIONS}問</Typography>
+          <Typography variant="caption">{formatDateTime(report.at)} ・ {scopeLabel(report)}</Typography>
         </Box>
       </Stack>
 
@@ -92,7 +94,7 @@ export function DiagnosisReportView({ report, siteName, dev, auto, portal, onTog
       </Box>
 
       <Stack spacing={1.25}>
-        <Typography variant="h5">改善提案</Typography>
+        {sorted.length > 0 ? <Typography variant="h5">改善提案</Typography> : null}
         {sorted.map((f) => (
           <Box key={f.title} sx={{ p: 2, borderRadius: '14px', border: `1px solid ${tokens.color.border}`, bgcolor: tokens.color.surface }}>
             <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 0.5 }}>

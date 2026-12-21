@@ -24,6 +24,7 @@
 |---|---|---|
 | R-1 | DIAG と DATA が食い違えば **DATA を正**。`diagnoses`＝社内、`reports`＝allowlist の写し。callable/worker は `functions/src/diagnosis/`（U-C）、AI の純粋部は `functions/src/ai/diagnosis*.ts` | §1 の callable / worker 名・§9・§12 の置き場所の記述は**参考**（正は DATA）。§13 の新規ファイルを下の実装に置き換えた |
 | R-2 | 項目表は **functions 側だけ**（`functions/src/ai/diagnosisCatalog.ts`）。`shared/diagCatalog.ts` は作らない・`gen-ai-shared` の対象を増やさない。画面は保存された結果（版・ラベルの写し）から描く | §3・§13 |
+| R-2a | **2026-12-21 追記（lead-architect。ユーザー「診断の結果がよくわからない」）**: 保存された `checks` は id・ok・display だけで名前が無く、画面に値しか出なかった。**ルール 21 項目の表示名と平易な説明だけ**を `src/shared/diagnosis/ruleLabels.ts` に置き（gen-ai-shared で functions へ写す）、画面は id で引く。項目表の本体（重み・合否の目安・AI への問い）は R-2 のとおり functions だけ。functions の項目表のルール項目の label はこの共有ファイルから読む（二重に持たない）。合格の目安の数値は画面に出していない（TODO） | `BasicChecks.tsx`・`diagnosisCatalog.ts`・`tests/unit/diagRuleLabels.test.mjs` |
 | F-7 | 「Scheduler は一覧を作るだけ」（U-D2 の実装方法）は**廃止**。期限一覧は要約から計算し、Scheduler は `cmsTick` 1 本だけ | §9.3。U-D2（自動実行しない・人が押す）は変わらない |
 
 **実装（U-AI。純粋関数・ネットワークなし・単体テスト `tests/unit/stg58Aidiag*.test.mjs`）**
