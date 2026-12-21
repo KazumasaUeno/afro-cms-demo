@@ -60,7 +60,7 @@ async function world(o = {}) {
     generate: async (input, hooks) => {
       w.stitch.push(input);
       let units = 0;
-      for (let i = 1; i <= (o.stitchCalls ?? 1); i += 1) {
+      for (let i = o.callStart ?? 1; i < (o.callStart ?? 1) + (o.stitchCalls ?? 1); i += 1) {
         const r = await hooks.reserveUnit(i);
         if (!r.ok) return { ok: false, code: r.code, sent: units > 0, httpStatus: null, units, durationMs: 1 };
         units += 1; w.network += 1;
@@ -72,10 +72,10 @@ async function world(o = {}) {
       return { ok: true, units, durationMs: 1, screen: { html, screenshot: null, visibleText: '見える文字', tailwindConfig: null } };
     },
   };
-  const pricing = mockPricing({ claudeJpy: o.claudeJpy ?? 10, stitchJpy: o.stitchJpy ?? 50, stitchUnits: 1 });
+  const pricing = { ...mockPricing({ claudeJpy: o.claudeJpy ?? 10, stitchJpy: o.stitchJpy ?? 50, stitchUnits: 1 }), ...(o.stitchJpyPerCall ? { stitchJpyPerCall: o.stitchJpyPerCall } : {}) };
   w.deps = {
     db, now: () => w.clock, newToken: () => `tok-${(w.tok += 1)}`, log: log.logger, flags: () => w.flags, tasks,
-    runtime: async () => (o.runtimeNull ? null : { claude, stitch, pricing, compileAfterCss: async () => '' }),
+    runtime: async () => (o.runtimeNull ? null : { claude, stitch: o.sendsPhotos ? { ...stitch, sendsPhotoImages: true } : stitch, pricing, compileAfterCss: async () => '', ...(o.ownDesign ? { ownDesign: true } : {}) }),
     fetchPage: async (url) => { w.fetchUrls.push(url.href); return o.fetch ? o.fetch(url, w.fetchUrls.length) : okHtmlRes(); },
     ...(o.images ? { images: o.images(w) } : {}),
   };
@@ -882,6 +882,35 @@ test('F2 画像: site の写真が 1 枚だけでも Stitch の画像は取ら�
   await world({ html: HTML_IMG, images: a.build }); await w.start(); await w.drain();
   assert.equal(a.calls.resolve, 0, 'Stitch の画像の取得 0 回'); assert.equal((await run()).state, 'ready');
   for (const d of Object.values(await variantDocs())) assert.ok((d.images ?? []).every((x) => x.source === 'site'));
+});
+// ---------- F2: image2html の出口（ネットワークなしの偽の出口） ----------
+const PNG1 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+const HTML_I2H = `<!DOCTYPE html><html><head><title>t</title></head><body><header><nav>メニュー</nav></header><main><h1>CANARYHTML</h1><img data-i2h-crop="1" alt="a" src="${PNG1}"><img data-i2h-photo="s1" alt="b" src="x"></main></body></html>`;
+test('F2 出口: 呼び出し番号ごとの予約額（0=画像・1=HTML 化・2=作り直し）で予約・精算する（平らな額と差が出る）', async () => {
+  const amounts = [10, 20, 30];
+  await world({ ownDesign: true, callStart: 0, stitchCalls: 3, stitchJpyPerCall: (c) => amounts[c ?? 0] ?? 30 }); await w.start(); await w.drain();
+  const perCall = (await run()).spentJpy; assert.equal((await run()).state, 'ready');
+  await world({ ownDesign: true, callStart: 0, stitchCalls: 3, stitchJpyPerCall: () => 30 }); await w.start(); await w.drain();
+  const flat = (await run()).spentJpy;
+  assert.equal(flat - perCall, 3 * (3 * 30 - (10 + 20 + 30)), '3 案 × (平ら 90 − 呼び出しごと 60)');
+});
+test('F2 出口: ownDesign（image2html）は data-i2h-crop の印を残し、そうでない出口は印を消す', async () => {
+  await world({ ownDesign: true, html: HTML_I2H }); await w.start(); await w.drain();
+  for (const d of Object.values(await Object.fromEntries((await vdocs()).map((x) => [x.id, x.data()])))) assert.match(d.html, /data-i2h-crop="1"/);
+  await world({ html: HTML_I2H }); await w.start(); await w.drain();
+  for (const x of await vdocs()) assert.ok(!/data-i2h-crop/.test(x.data().html), '従来の出口では印は残さない');
+});
+test('F2 出口: sendsPhotoImages の出口へ今のサイトの写真（実体）を渡す。出口が要らないなら渡さない・画像 off でも渡さない', async () => {
+  const on = await imgDeps({ mode: 'on' });
+  await world({ html: HTML_IMG, images: on.build, sendsPhotos: true, ownDesign: true }); await w.start(); await w.drain();
+  assert.equal(w.stitch.length, 3);
+  for (const i of w.stitch) { assert.deepEqual(i.siteImages.map((x) => x.id).sort(), [0, 1, 2]); assert.ok(i.siteImages.every((x) => x.bytes instanceof Uint8Array && x.bytes.length > 0 && /^image\//.test(x.mime))); }
+  const on2 = await imgDeps({ mode: 'on' });
+  await world({ html: HTML_IMG, images: on2.build }); await w.start(); await w.drain();
+  for (const i of w.stitch) assert.equal(i.siteImages, undefined);
+  const off = await imgDeps({ mode: 'off' });
+  await world({ html: HTML_IMG, images: off.build, sendsPhotos: true }); await w.start(); await w.drain();
+  for (const i of w.stitch) assert.equal(i.siteImages, undefined);
 });
 test('画像 AC-I-20: off と同じ HTML（画像の関門 off ・ deps 無し・不明な値）— 画像 off の案の HTML は画像項目を除いて同一', async () => {
   const a = await imgDeps({ mode: 'off' });

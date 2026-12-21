@@ -16,6 +16,7 @@ import { STUDIO_AI_TASK_FUNCTION, studioTaskKey, type StudioAiTaskPayload } from
 import { readPresentCostParams } from '../present/cost';
 import { resolveLiveAdapters } from '../present';
 import { livePricing } from '../present/task';
+import { image2htmlWorstJpyPerCall } from '../present/cost';
 import { defaultStudioFetchOnce } from './page';
 import { DELETE_PAGE_TIMEOUT_SECONDS, PURGE_TIMEOUT_SECONDS } from './common';
 import { handleStudioTask, type StudioRuntime } from './worker';
@@ -74,7 +75,9 @@ export function makeStudioAiFunctions(opts: { region: string; enforceAppCheck: b
         const cost = readPresentCostParams();
         if (!cost.ok) { functionsLogger.error('studio.config.invalid', { event: 'studio.config', invalid: cost.invalid }); return null; }
         const live = resolveLiveAdapters({ anthropic: secretValue('ANTHROPIC_API_KEY'), stitch: '', gemini: secretValue('GEMINI_API_KEY') }, cost.params, functionsLogger, STUDIO_LIVE_OPTS);
-        return live ? { ...live, pricing: livePricing(live.claude, cost.params) } : null;
+        if (!live) return null;
+        // F2: present の image2html と同じ（present/index.ts:173-175）。外部呼び出しごとに予約額が違う（0=画像モデル・1=HTML 化・2〜=作り直し）。ownDesign で AI のデザインの印を残す
+        return { ...live, ownDesign: true, pricing: { ...livePricing(live.claude, cost.params), stitchJpyPerCall: (call?: number) => image2htmlWorstJpyPerCall(call ?? 0, cost.params) } };
       },
     });
   });
