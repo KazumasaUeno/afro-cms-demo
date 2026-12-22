@@ -15,11 +15,13 @@ import * as sns from 'aws-cdk-lib/aws-sns';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 import { appFn } from '../constructs/fn.ts';
-import { BACKUP_RETAIN_DAYS, assetsBucketName, pfx, tableName } from '../names.ts';
+import { cfnExecRoleName } from '../config.ts';
+import { appendOnlyResourcePolicy } from '../policies/data-access.ts';
+import { BACKUP_RETAIN_DAYS, assetsBucketName, formsBucketName, pfx, tableName } from '../names.ts';
 import type { AppEnv } from '../names.ts';
 
 /** 鍵を使えるロール（名前の末尾）。変更は security-engineer の確認事項。 */
-export const KEY_USERS = ['tenant-data', 'global-data', 'migration-writer', 'fn-audit-detector', 'backup'];
+export const KEY_USERS = ['tenant-data', 'global-data', 'migration-writer', 'break-glass', 'fn-audit-detector', 'backup'];
 
 export interface DataStackProps extends StackProps {
   env: StackProps['env'] & object;
@@ -103,8 +105,13 @@ export class DataStack extends Stack {
     // 索引は 2 本（GSI1・GSI2。設計書 #keys）。キーの値はサーバー（U2 の保存の部品）だけが決める（REQ-AWS-305-b）
     const gsi = (name: string) => ({ indexName: name, partitionKey: S(`${name}PK`), sortKey: S(`${name}SK`) });
     const main = new dynamodb.TableV2(this, 'Main', { ...common, tableName: tableName(env, 'main'), globalSecondaryIndexes: [gsi('GSI1'), gsi('GSI2')], timeToLiveAttribute: 'ttl' });
-    const audit = new dynamodb.TableV2(this, 'Audit', { ...common, tableName: tableName(env, 'audit'), globalSecondaryIndexes: [gsi('GSI1'), gsi('GSI2')], dynamoStream: dynamodb.StreamViewType.NEW_AND_OLD_IMAGES });
-    const formAccess = new dynamodb.TableV2(this, 'FormAccess', { ...common, tableName: tableName(env, 'formAccess'), globalSecondaryIndexes: [gsi('GSI1')], dynamoStream: dynamodb.StreamViewType.NEW_AND_OLD_IMAGES });
+    // 追記専用の表の資源ポリシー（ID ベースの Deny を管理者が外しても効く。REQ-AWS-803）。資源は名前から組み立てる（自分の ARN の参照で循環しない）
+    const appendOnlyPolicy = (n: string) => iam.PolicyDocument.fromJson({
+      Version: '2012-10-17',
+      Statement: appendOnlyResourcePolicy(env, n, `arn:aws:iam::${this.account}:role/${cfnExecRoleName(env)}`),
+    });
+    const audit = new dynamodb.TableV2(this, 'Audit', { ...common, resourcePolicy: appendOnlyPolicy(tableName(env, 'audit')), tableName: tableName(env, 'audit'), globalSecondaryIndexes: [gsi('GSI1'), gsi('GSI2')], dynamoStream: dynamodb.StreamViewType.NEW_AND_OLD_IMAGES });
+    const formAccess = new dynamodb.TableV2(this, 'FormAccess', { ...common, resourcePolicy: appendOnlyPolicy(tableName(env, 'formAccess')), tableName: tableName(env, 'formAccess'), globalSecondaryIndexes: [gsi('GSI1')], dynamoStream: dynamodb.StreamViewType.NEW_AND_OLD_IMAGES });
     this.tables = { main, audit, formAccess };
     for (const t of [main, audit, formAccess]) Tags.of(t).add('Backup', 'daily');
 
@@ -121,6 +128,19 @@ export class DataStack extends Stack {
       lifecycleRules: [{ noncurrentVersionExpiration: Duration.days(1), noncurrentVersionsToRetain: BACKUP_RETAIN_DAYS, abortIncompleteMultipartUploadAfter: Duration.days(7) }],
       removalPolicy: removal,
       autoDeleteObjects: !prodLike,
+    });
+
+    // ---- フォームの受付ファイルのバケット（U3f が使う枠。個人情報が入りうる: BPA・SSL・CMK・版管理。S3 データイベントは組織の証跡で記録＝mgmt-trail-stack）
+    new s3.Bucket(this, 'Forms', {
+      bucketName: formsBucketName(env),
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      enforceSSL: true,
+      encryption: s3.BucketEncryption.KMS,
+      encryptionKey: this.key,
+      bucketKeyEnabled: true,
+      versioned: true,
+      objectOwnership: s3.ObjectOwnership.BUCKET_OWNER_ENFORCED,
+      removalPolicy: removal, // stg: 空なら破棄できる（autoDelete のカスタムリソースは使わない）
     });
 
     // ---- 追記専用の検知（REQ-AWS-803）: Streams → 検知 Lambda → 1 件ごとに SNS。失敗は DLQ（警報）

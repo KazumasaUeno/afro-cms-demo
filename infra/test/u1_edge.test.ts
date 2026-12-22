@@ -1,0 +1,309 @@
+// U1 の残り（配信・HTTP API・WAF・監査・資源ポリシー・移行ロール・仲介 Lambda）の合成テスト。0 件ヒットは失敗（偽の緑を防ぐ）。stg と prod の両方。
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { App } from 'aws-cdk-lib';
+import { Template } from 'aws-cdk-lib/assertions';
+import { build } from '../lib/build.ts';
+import { ACCOUNTS, VIRGINIA, TOKYO } from '../lib/config.ts';
+import {
+  FN, FORM_INTAKE_RATE_LIMIT_PER_5MIN, GLOBAL_ASSUMERS, MIGRATION_CUTOFF, STS_BROKER, breakGlassRoleName, formsBucketName, fnRoleArn, fnRoleName,
+  globalRoleName, migrationRoleName, pfx, roleArn, tableName, tenantRoleName, webBucketName,
+} from '../lib/names.ts';
+import type { AppEnv } from '../lib/names.ts';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Json = any;
+const ENVS: AppEnv[] = ['stg', 'prod'];
+const app = new App();
+const built = build(app, { envs: ['mgmt', 'stg', 'prod'], allowPlaceholderEmail: true, includeProdApp: true });
+const T: Record<string, Json> = Object.fromEntries(built.map((s) => [s.stackName, Template.fromStack(s).toJSON()]));
+const REGION: Record<string, string | undefined> = Object.fromEntries(built.map((s) => [s.stackName, s.region]));
+const S = (env: AppEnv, part: string): Json => {
+  assert.ok(T[`${pfx(env)}-${part}`], `${env}-${part}`);
+  return T[`${pfx(env)}-${part}`];
+};
+const res = (t: Json, type: string): [string, Json][] => Object.entries<Json>(t.Resources).filter(([, r]) => r.Type === type);
+const arr = (x: unknown): unknown[] => (x === undefined ? [] : Array.isArray(x) ? x : [x]);
+const flat = (x: unknown): string => JSON.stringify(x);
+const acts = (st: Json): string[] => arr(st.Action).map(String);
+const inline = (r: Json): Json[] => arr(r.Properties.Policies).flatMap((p) => arr((p as Json).PolicyDocument.Statement)) as Json[];
+function role(env: AppEnv, name: string): Json {
+  for (const part of ['data', 'access', 'auth', 'platform', 'api']) for (const [, r] of res(S(env, part), 'AWS::IAM::Role')) if (r.Properties.RoleName === name) return r;
+  throw new Error(`ロールが無い: ${name}`);
+}
+
+test('配信（D-32・D-34）: edge は us-east-1・CloudFront 2 本（cms・frame）・初期ドメイン（別名・証明書の指定なし）・RETAIN・終了保護・OAC・HTTPS のみ', () => {
+  for (const env of ENVS) {
+    const edge = S(env, 'edge');
+    assert.equal(REGION[`${pfx(env)}-edge`], VIRGINIA);
+    const dists = res(edge, 'AWS::CloudFront::Distribution');
+    assert.equal(dists.length, 2, `${env}: 配信は 2 本（CMS 画面とアバター枠）`);
+    for (const [id, d] of dists) {
+      const cfg = d.Properties.DistributionConfig;
+      assert.equal(d.DeletionPolicy, 'Retain', `${id}`);
+      assert.equal(d.UpdateReplacePolicy, 'Retain', `${id}`);
+      assert.equal(cfg.Aliases, undefined, `${id}: 独自ドメインなし`);
+      assert.equal(cfg.ViewerCertificate, undefined, `${id}: 既定の証明書（独自の証明書の指定なし）`);
+      assert.equal(cfg.DefaultCacheBehavior.ViewerProtocolPolicy, 'redirect-to-https');
+      assert.deepEqual(cfg.DefaultCacheBehavior.AllowedMethods, ['GET', 'HEAD']);
+      assert.ok(cfg.WebACLId, `${id}: WebACL つき`);
+      assert.ok(cfg.Origins.every((o: Json) => o.OriginAccessControlId && o.S3OriginConfig?.OriginAccessIdentity === ''), `${id}: OAC（旧 OAI でない）`);
+    }
+    assert.equal(res(edge, 'AWS::CloudFront::OriginAccessControl').length, 2);
+    assert.equal(flat(edge).includes('"CustomOriginConfig"'), false, '公開のオリジンなし');
+    const stackJson = built.find((s) => s.stackName === `${pfx(env)}-edge`)!;
+    assert.equal(stackJson.terminationProtection, true, `${env}: 終了保護`);
+  }
+});
+
+test('配信の元バケット: 名前固定・BPA 全部・SSL 強制・RETAIN・バケットポリシーは OAC（cloudfront サービス＋配信の ARN）だけ', () => {
+  for (const env of ENVS) {
+    const edge = S(env, 'edge');
+    const buckets = res(edge, 'AWS::S3::Bucket');
+    assert.deepEqual(buckets.map(([, b]) => b.Properties.BucketName).sort(), [webBucketName(env, 'cms'), webBucketName(env, 'frame')].sort());
+    for (const [id, b] of buckets) {
+      assert.deepEqual(b.Properties.PublicAccessBlockConfiguration, { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }, id);
+      assert.equal(b.DeletionPolicy, 'Retain', id);
+    }
+    const pols = res(edge, 'AWS::S3::BucketPolicy');
+    assert.equal(pols.length, 2);
+    for (const [, p] of pols) {
+      for (const st of arr(p.Properties.PolicyDocument.Statement) as Json[]) {
+        if (st.Effect === 'Allow') {
+          assert.deepEqual(st.Principal, { Service: 'cloudfront.amazonaws.com' });
+          assert.ok(flat(st.Condition).includes('AWS:SourceArn'));
+          assert.deepEqual(acts(st), ['s3:GetObject']);
+        }
+      }
+    }
+  }
+});
+
+test('CloudFront の WAF（REQ-AWS-801）: CLOUDFRONT スコープ・全ルールが COUNT（BLOCK 無し）・IP 回数制限あり・両配信に同じ ACL・フォーム受付口用の枠は回数制限だけで COUNT', () => {
+  for (const env of ENVS) {
+    const edge = S(env, 'edge');
+    const acls = res(edge, 'AWS::WAFv2::WebACL');
+    assert.equal(acls.length, 2);
+    for (const [id, a] of acls) {
+      assert.equal(a.Properties.Scope, 'CLOUDFRONT', id);
+      assert.equal(a.Properties.DefaultAction.Allow !== undefined, true);
+      for (const r of a.Properties.Rules) {
+        assert.ok(!flat(r).includes('"Block"'), `${id}/${r.Name}: BLOCK は実測の後`);
+        assert.ok(r.Action?.Count !== undefined || r.OverrideAction?.Count !== undefined, `${id}/${r.Name}: COUNT`);
+        assert.equal(r.VisibilityConfig.CloudWatchMetricsEnabled, true);
+      }
+    }
+    const web = acls.find(([, a]) => String(a.Properties.Name).endsWith('-web-acl'))![1];
+    const form = acls.find(([, a]) => String(a.Properties.Name).endsWith('-form-intake-acl'))![1];
+    assert.ok(web.Properties.Rules.some((r: Json) => r.Statement.RateBasedStatement?.AggregateKeyType === 'IP'));
+    assert.ok(web.Properties.Rules.some((r: Json) => r.Statement.ManagedRuleGroupStatement?.Name === 'AWSManagedRulesCommonRuleSet'));
+    assert.equal(form.Properties.Rules.length, 1);
+    assert.equal(form.Properties.Rules[0].Statement.RateBasedStatement.Limit, FORM_INTAKE_RATE_LIMIT_PER_5MIN);
+    // 両配信に付くのは web ACL だけ（フォームの枠は何にも付けない＝U3f が付ける）
+    const webRef = flat(web) && acls.find(([, a]) => a === web)![0];
+    for (const [, d] of res(edge, 'AWS::CloudFront::Distribution')) assert.ok(flat(d.Properties.DistributionConfig.WebACLId).includes(webRef));
+    assert.equal(res(edge, 'AWS::WAFv2::WebACLAssociation').length, 0);
+  }
+});
+
+test('HTTP API の骨組み: 経路は GET /v1/health の 1 本だけ・全経路が Cognito の JWT 認可（アプリのクライアントの audience・プールの issuer）・NONE の経路なし・スロットル・アクセスログ', () => {
+  for (const env of ENVS) {
+    const api = S(env, 'api');
+    assert.equal(REGION[`${pfx(env)}-api`], TOKYO);
+    const routes = res(api, 'AWS::ApiGatewayV2::Route');
+    assert.equal(routes.length, 1, `${env}: 経路 ${routes.length} 本`);
+    const [, r] = routes[0];
+    assert.equal(r.Properties.RouteKey, 'GET /v1/health');
+    assert.equal(r.Properties.AuthorizationType, 'JWT');
+    assert.ok(r.Properties.AuthorizerId);
+    const auth = res(api, 'AWS::ApiGatewayV2::Authorizer');
+    assert.equal(auth.length, 1);
+    const a = auth[0][1].Properties;
+    assert.equal(a.AuthorizerType, 'JWT');
+    assert.ok(flat(a.JwtConfiguration.Issuer).includes('cognito-idp'));
+    assert.equal(a.JwtConfiguration.Audience.length, 1);
+    assert.ok(flat(a.JwtConfiguration.Audience).includes('AppClientId') || flat(a.JwtConfiguration.Audience).includes('Fn::ImportValue'), '画面のクライアントの ID');
+    const stages = res(api, 'AWS::ApiGatewayV2::Stage');
+    assert.equal(stages.length, 1);
+    const sp = stages[0][1].Properties;
+    assert.ok(sp.DefaultRouteSettings.ThrottlingRateLimit > 0 && sp.DefaultRouteSettings.ThrottlingBurstLimit > 0);
+    assert.ok(sp.AccessLogSettings?.DestinationArn);
+    assert.ok(!flat(sp.AccessLogSettings.Format).includes('Authorization'));
+    assert.equal(res(api, 'AWS::ApiGatewayV2::Api').length, 1);
+    assert.equal(res(api, 'AWS::Lambda::Url').length, 0);
+  }
+});
+
+test('Lambda ごとのロール（計画 §10）: api-health は専用ロール・boundary・ログ以外の権限なし・全 IAM 文に * の操作/資源なし（api スタック）', () => {
+  for (const env of ENVS) {
+    const api = S(env, 'api');
+    const roles = res(api, 'AWS::IAM::Role');
+    assert.ok(roles.length >= 1);
+    const hr = role(env, fnRoleName(env, 'apiHealth'));
+    assert.ok(hr.Properties.PermissionsBoundary);
+    const st = res(api, 'AWS::IAM::Policy').flatMap(([, p]) => arr(p.Properties.PolicyDocument.Statement) as Json[]); // api スタックのロールは health だけ
+    assert.equal(roles.length, 1);
+    assert.ok(st.length >= 1);
+    for (const s of st) assert.ok(acts(s).every((x) => ['logs:CreateLogStream', 'logs:PutLogEvents'].includes(x)), `api-health: ${acts(s)}`);
+    for (const [, p] of res(api, 'AWS::IAM::Policy')) for (const s of arr(p.Properties.PolicyDocument.Statement) as Json[]) {
+      for (const x of acts(s)) assert.ok(x !== '*' && !x.endsWith(':*'), x);
+      for (const x of arr(s.Resource)) assert.notEqual(x, '*');
+    }
+    const fns = res(api, 'AWS::Lambda::Function');
+    assert.equal(fns.length, 1);
+    assert.deepEqual(fns[0][1].Properties.Role['Fn::GetAtt'].length, 2);
+  }
+});
+
+test('STS の仲介 Lambda と全社共通の権限を引き受けられる Lambda（計画 §10）: 名前を固定（変更はこのテストの変更＝security の確認）。会社用ロールを引き受けるのは仲介だけ・全社共通は一覧だけ', () => {
+  assert.equal(STS_BROKER, 'stsBroker');
+  assert.equal(FN.stsBroker, 'sts-broker');
+  assert.deepEqual(GLOBAL_ASSUMERS, ['apiIdentity', 'apiAdmin']);
+  assert.deepEqual(GLOBAL_ASSUMERS.map((k) => FN[k]), ['api-identity', 'api-admin']);
+  for (const env of ENVS) {
+    assert.equal(fnRoleName(env, STS_BROKER), `afrocms-${env}-fn-sts-broker`);
+    const tArn = roleArn(env, tenantRoleName(env));
+    const gArn = roleArn(env, globalRoleName(env));
+    const holders: Record<string, Set<string>> = { tenant: new Set(), global: new Set() };
+    for (const part of ['data', 'access', 'auth', 'platform', 'api']) {
+      const t = S(env, part);
+      const owners: [string, Json][] = [
+        ...res(t, 'AWS::IAM::Role').flatMap(([id, r]) => inline(r).map((s) => [id, s] as [string, Json])),
+        ...res(t, 'AWS::IAM::Policy').flatMap(([id, p]) => (arr(p.Properties.PolicyDocument.Statement) as Json[]).map((s) => [`${id}->${flat(p.Properties.Roles)}`, s] as [string, Json])),
+      ];
+      for (const [owner, s] of owners) {
+        if (s.Effect !== 'Allow' || !acts(s).some((a) => a === 'sts:AssumeRole' || a === 'sts:TagSession')) continue;
+        if (flat(s.Resource).includes(tArn)) holders.tenant.add(owner);
+        if (flat(s.Resource).includes(gArn)) holders.global.add(owner);
+      }
+    }
+    assert.equal(holders.tenant.size, 1, `${env}: 会社用ロールを引き受けられる文は仲介 1 つだけ`);
+    assert.ok([...holders.tenant][0].includes('Broker'));
+    assert.equal(holders.global.size, GLOBAL_ASSUMERS.length);
+    // 新しい関数（api-health 等）は一覧に無い＝全社共通を引き受けられない
+    assert.ok(![...holders.global].some((h) => h.includes('Health') || h.includes('Broker')));
+    // ロール名の実体
+    assert.ok(fnRoleArn(env, STS_BROKER).endsWith(`:role/afrocms-${env}-fn-sts-broker`));
+  }
+});
+
+test('追記専用の表の資源ポリシー（REQ-AWS-803）: cms-audit・cms-form-access は全員（管理者含む）の Update/Delete/BatchWrite/PartiQL 書き込みを拒否・資源ポリシーの変更は IaC の実行ロールだけ・cms-main には付けない', () => {
+  for (const env of ENVS) {
+    const data = S(env, 'data');
+    const tables = res(data, 'AWS::DynamoDB::GlobalTable');
+    assert.equal(tables.length, 3);
+    let withPolicy = 0;
+    for (const [, tb] of tables) {
+      const name: string = tb.Properties.TableName;
+      const rp = tb.Properties.Replicas[0].ResourcePolicy;
+      if (name === tableName(env, 'main')) { assert.equal(rp, undefined, 'cms-main に資源ポリシーなし'); continue; }
+      assert.ok([tableName(env, 'audit'), tableName(env, 'formAccess')].includes(name), name);
+      withPolicy++;
+      const st = rp.PolicyDocument.Statement as Json[];
+      const deny = st.find((s) => s.Sid === 'DenyMutateEveryone')!;
+      assert.equal(deny.Effect, 'Deny');
+      assert.ok(deny.Principal === '*' || flat(deny.Principal) === flat({ AWS: '*' }));
+      for (const a of ['dynamodb:UpdateItem', 'dynamodb:DeleteItem', 'dynamodb:BatchWriteItem', 'dynamodb:PartiQLUpdate', 'dynamodb:PartiQLDelete']) assert.ok(acts(deny).includes(a), a);
+      assert.ok(!flat(deny).includes('Condition'), '例外なし（管理者・移行・検知を含め全員）');
+      assert.ok(flat(deny.Resource).includes(`table/${name}`) && flat(deny.Resource).includes(`table/${name}/index/*`));
+      const tamper = st.find((s) => s.Sid === 'DenyPolicyTamperExceptIac')!;
+      assert.deepEqual(acts(tamper).sort(), ['dynamodb:DeleteResourcePolicy', 'dynamodb:PutResourcePolicy']);
+      assert.ok(flat(tamper.Condition).includes(`cdk-afrocms-cfn-exec-role-${ACCOUNTS[env]}-${TOKYO}`));
+      assert.ok(!flat(st).includes('"dynamodb:*"'));
+    }
+    assert.equal(withPolicy, 2);
+  }
+});
+
+test('移行専用の書き込みロール（U6・REQ-AWS-803 との両立）: 引き受けは Identity Center のロールだけ・T_switch まで・1 時間・追記専用表は PutItem だけ（BatchWriteItem は拒否）・一括投入は cms-main だけ', () => {
+  for (const env of ENVS) {
+    const r = role(env, migrationRoleName(env));
+    const trust = r.Properties.AssumeRolePolicyDocument.Statement;
+    assert.equal(trust.length, 1);
+    assert.match(flat(trust[0].Condition.ArnLike['aws:PrincipalArn']), /aws-reserved\/sso\.amazonaws\.com\/.*AWSReservedSSO_/);
+    assert.deepEqual(trust[0].Condition.DateLessThan, { 'aws:CurrentTime': MIGRATION_CUTOFF });
+    assert.equal(r.Properties.MaxSessionDuration, 3600);
+    assert.ok(r.Properties.PermissionsBoundary);
+    const st = inline(r);
+    const audit = tableName(env, 'audit');
+    const fa = tableName(env, 'formAccess');
+    const main = tableName(env, 'main');
+    const touches = (s: Json, n: string) => flat(s.Resource).includes(`table/${n}"`) || flat(s.Resource).includes(`table/${n}/`);
+    // 追記専用表: Allow に BatchWriteItem/Update/Delete なし・PutItem あり
+    for (const n of [audit, fa]) {
+      const allows = st.filter((s) => s.Effect === 'Allow' && touches(s, n));
+      assert.ok(allows.length >= 1);
+      for (const s of allows) for (const a of acts(s)) assert.ok(!['dynamodb:BatchWriteItem', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem'].includes(a), `${n}: ${a}`);
+      assert.ok(allows.some((s) => acts(s).includes('dynamodb:PutItem')));
+    }
+    const deny = st.find((s) => s.Sid === 'MigrationDenyUpdateDelete')!;
+    for (const a of ['dynamodb:UpdateItem', 'dynamodb:DeleteItem', 'dynamodb:BatchWriteItem']) assert.ok(acts(deny).includes(a), a);
+    assert.ok(touches(deny, audit) && touches(deny, fa));
+    // 一括投入は cms-main だけ
+    const batch = st.filter((s) => s.Effect === 'Allow' && acts(s).includes('dynamodb:BatchWriteItem'));
+    assert.equal(batch.length, 1);
+    assert.ok(touches(batch[0], main) && !touches(batch[0], audit) && !touches(batch[0], fa));
+    // Scan は出来ない・T_switch 後は全拒否
+    assert.ok(st.some((s) => s.Effect === 'Deny' && acts(s).includes('dynamodb:Scan')));
+    const cut = st.find((s) => s.Sid === 'DenyAfterSwitch')!;
+    assert.equal(cut.Effect, 'Deny');
+    assert.ok(flat(cut.Condition).includes(MIGRATION_CUTOFF));
+  }
+});
+
+test('非常用（break-glass）ロール: 引き受けは Identity Center のロールだけ・1 時間・追記専用表は読み取りだけ（書き込みは Deny）・引き受けと使用の両方で警報（SNS）', () => {
+  for (const env of ENVS) {
+    const r = role(env, breakGlassRoleName(env));
+    const trust = r.Properties.AssumeRolePolicyDocument.Statement;
+    assert.equal(trust.length, 1);
+    assert.match(flat(trust[0].Condition.ArnLike['aws:PrincipalArn']), /aws-reserved\/sso\.amazonaws\.com\/.*AWSReservedSSO_/);
+    assert.equal(r.Properties.MaxSessionDuration, 3600);
+    assert.ok(r.Properties.PermissionsBoundary);
+    const st = inline(r);
+    for (const s of st.filter((x) => x.Effect === 'Allow')) {
+      for (const a of acts(s)) assert.ok(a !== '*' && !a.endsWith(':*'), a);
+      for (const x of arr(s.Resource)) assert.notEqual(x, '*');
+    }
+    for (const n of [tableName(env, 'audit'), tableName(env, 'formAccess')]) {
+      for (const s of st.filter((x) => x.Effect === 'Allow' && flat(x.Resource).includes(`table/${n}`))) {
+        for (const a of acts(s)) assert.ok(!/Put|Update|Delete|BatchWrite/.test(a), `${n}: ${a}`);
+      }
+    }
+    const deny = st.find((s) => s.Effect === 'Deny' && acts(s).includes('dynamodb:PutItem'))!;
+    assert.ok(deny && acts(deny).includes('dynamodb:BatchWriteItem'));
+    // 警報: 2 本の EventBridge ルール（どちらも通知先 SNS つき・ロールの ARN に絞る）
+    const rules = res(S(env, 'access'), 'AWS::Events::Rule').filter(([, x]) => String(x.Properties.Name).includes('break-glass'));
+    assert.equal(rules.length, 2);
+    const arn = roleArn(env, breakGlassRoleName(env));
+    for (const [id, x] of rules) {
+      assert.ok(flat(x.Properties.EventPattern).includes(arn), `${id}: ロール ARN`);
+      assert.ok(arr(x.Properties.Targets).length === 1 && flat(x.Properties.Targets).includes('arn:aws:sns') || flat(x.Properties.Targets).includes('Alerts') || flat(x.Properties.Targets).includes('Ref'), `${id}: 通知先`);
+      assert.equal(x.Properties.State, 'ENABLED');
+    }
+    assert.ok(rules.some(([, x]) => flat(x.Properties.EventPattern).includes('AssumeRole')));
+    assert.ok(rules.some(([, x]) => flat(x.Properties.EventPattern).includes('sessionIssuer')));
+  }
+});
+
+test('フォームのバケットの監査（計画 §10）: バケットは BPA・CMK・版管理・名前固定。S3 データイベントは組織の証跡（mgmt）の高度なセレクタで stg/prod 両方のバケットを記録・管理イベントは残す・メンバーの SCP は PutEventSelectors を拒否している前提', () => {
+  for (const env of ENVS) {
+    const b = res(S(env, 'data'), 'AWS::S3::Bucket').find(([, x]) => x.Properties.BucketName === formsBucketName(env));
+    assert.ok(b, `${env}: フォームのバケット`);
+    assert.equal(b[1].Properties.PublicAccessBlockConfiguration.BlockPublicAcls, true);
+    assert.equal(b[1].Properties.BucketEncryption.ServerSideEncryptionConfiguration[0].ServerSideEncryptionByDefault.SSEAlgorithm, 'aws:kms');
+    assert.equal(b[1].Properties.VersioningConfiguration.Status, 'Enabled');
+  }
+  const [[, trail]] = res(T['afrocms-mgmt-trail'], 'AWS::CloudTrail::Trail');
+  assert.equal(trail.Properties.EventSelectors, undefined, '旧形式と併用しない');
+  const sel = trail.Properties.AdvancedEventSelectors as Json[];
+  assert.equal(sel.length, 2);
+  assert.ok(sel[0].FieldSelectors.some((f: Json) => f.Field === 'eventCategory' && f.Equals?.[0] === 'Management'), '管理イベントは残す');
+  const forms = sel[1].FieldSelectors;
+  assert.ok(forms.some((f: Json) => f.Field === 'eventCategory' && f.Equals[0] === 'Data'));
+  assert.ok(forms.some((f: Json) => f.Field === 'resources.type' && f.Equals[0] === 'AWS::S3::Object'));
+  const prefixes = forms.find((f: Json) => f.Field === 'resources.ARN').StartsWith as string[];
+  for (const env of ENVS) assert.ok(prefixes.includes(`arn:aws:s3:::${formsBucketName(env)}/`));
+  assert.equal(prefixes.length, 2, '全バケットではなくフォームだけ（費用）');
+  assert.equal(trail.Properties.IsOrganizationTrail, true);
+  assert.equal(trail.Properties.EnableLogFileValidation, true);
+});

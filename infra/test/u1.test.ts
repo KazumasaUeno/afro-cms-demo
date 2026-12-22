@@ -12,12 +12,13 @@ import {
   FN, GLOBAL_ASSUMERS, GLOBAL_KEY_PATTERNS, MIGRATION_CUTOFF, assetsBucketName, fnRoleArn, fnRoleName, globalRoleName, migrationRoleName, pfx, roleArn, tableName, tenantRoleName,
 } from '../lib/names.ts';
 import type { AppEnv, FnKey } from '../lib/names.ts';
+import { KEY_USERS } from '../lib/stacks/data-stack.ts';
 import { boundaryArn, prodBoundaryDocument, stgBoundaryDocument } from '../lib/policies/stg-boundary.ts';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
 const ENVS: AppEnv[] = ['stg', 'prod'];
-const PARTS = ['data', 'access', 'auth', 'platform'] as const;
+const PARTS = ['data', 'access', 'auth', 'platform', 'api'] as const;
 /** U1a でデプロイ済みの stg boundary 文書の SHA-256（変えると stg の全ロールの上限が変わる＝意図しない変更の検出）。 */
 const STG_BOUNDARY_SHA256 = '515538d9c3162147cf2f8b591788719d088427e433ead689ae166d4fde47d86d';
 
@@ -107,7 +108,7 @@ test('全部入りのロール 0 本: Allow に * の操作・サービス:* ・
   }
 });
 
-test('1 関数＝1 ロール: Lambda 関数のロールは重複せず、実行ロールは名前つき（FN の全 9 本が 1 件ずつ）', () => {
+test('1 関数＝1 ロール: Lambda 関数のロールは重複せず、実行ロールは名前つき（FN の全本が 1 件ずつ）', () => {
   for (const env of ENVS) {
     const seen = new Set<string>();
     let fns = 0;
@@ -227,7 +228,7 @@ test('全社共通ロール: 全社共通のキーだけ（T# は条件にも無
   }
 });
 
-test('追記専用（REQ-AWS-803）: cms-audit / cms-form-access に触れる全ロールが UpdateItem・DeleteItem・BatchWriteItem の Deny を持つ（移行ロールは BatchWriteItem のみ許可＝U6）', () => {
+test('追記専用（REQ-AWS-803）: cms-audit / cms-form-access に触れる全ロールが UpdateItem・DeleteItem・BatchWriteItem の Deny を持つ（移行ロールの BatchWriteItem は cms-main だけ許可＝U6）', () => {
   for (const env of ENVS) {
     const appendOnly = [tableName(env, 'audit'), tableName(env, 'formAccess')];
     for (const name of [tenantRoleName(env), globalRoleName(env), migrationRoleName(env)]) {
@@ -235,10 +236,11 @@ test('追記専用（REQ-AWS-803）: cms-audit / cms-form-access に触れる全
       const st = inline(roleDoc(env, name));
       const deny = st.filter((s) => s.Effect === 'Deny' && actionsOf(s).includes('dynamodb:UpdateItem'));
       assert.ok(deny.length >= 1, name);
-      const need = isMig ? ['dynamodb:UpdateItem', 'dynamodb:DeleteItem'] : ['dynamodb:UpdateItem', 'dynamodb:DeleteItem', 'dynamodb:BatchWriteItem'];
+      const need = ['dynamodb:UpdateItem', 'dynamodb:DeleteItem', 'dynamodb:BatchWriteItem']; // 移行ロールも（BatchWrite の削除は IAM で縛れない＝S5 F-5.1。レビュー後の整理）
       assert.ok(need.every((a) => actionsOf(deny[0]).includes(a)), `${name}: ${actionsOf(deny[0])}`);
       for (const t of appendOnly) assert.ok(flat(deny[0].Resource).includes(t), `${name} の Deny が ${t} に無い`);
       const allowBatch = st.filter((s) => s.Effect === 'Allow' && actionsOf(s).includes('dynamodb:BatchWriteItem'));
+      for (const a of allowBatch) for (const t of appendOnly) assert.ok(!flat(a.Resource).includes(`table/${t}"`) && !flat(a.Resource).includes(`table/${t}/`), `${name}: ${t} の BatchWriteItem を許可`);
       if (!isMig) assert.equal(allowBatch.length, 0, name);
     }
     // 追記専用表の更新・削除を Allow する文はどこにも無い
@@ -474,7 +476,7 @@ test('KMS: ローテーション有効・鍵ポリシーは「管理（使用な
     const admin = ks.find((x) => x.Sid === 'AdminWithoutUse')!;
     assert.ok(!actionsOf(admin).some((a) => /Decrypt|Encrypt|GenerateDataKey|ReEncrypt/.test(a)), '管理側に使用の権限なし');
     const use = ks.find((x) => x.Sid === 'UseByListedRolesViaServices')!;
-    assert.ok(use.Condition.StringEquals['kms:ViaService'] && use.Condition.ArnLike['aws:PrincipalArn'].length === 5);
+    assert.ok(use.Condition.StringEquals['kms:ViaService'] && use.Condition.ArnLike['aws:PrincipalArn'].length === KEY_USERS.length && KEY_USERS.includes('break-glass'));
     assert.ok(use.Condition.ArnLike['aws:PrincipalArn'].every((a: string) => a.includes(':role/' + pfx(env) + '-')));
     let n = 0;
     for (const part of PARTS) {

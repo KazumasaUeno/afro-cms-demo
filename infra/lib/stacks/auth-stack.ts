@@ -30,6 +30,7 @@ const WRITABLE = new cognito.ClientAttributes().withStandardAttributes({ fullnam
  */
 export class AuthStack extends Stack {
   readonly pool: cognito.UserPool;
+  readonly appClient: cognito.UserPoolClient;
 
   constructor(scope: Construct, id: string, props: AuthStackProps) {
     super(scope, id, props);
@@ -101,6 +102,7 @@ export class AuthStack extends Stack {
       writeAttributes: WRITABLE, // 明示の最小リスト（空だと全属性が書ける。レビュー #1）
       ...tokens,
     });
+    this.appClient = client;
     // 内部クライアント: 確かめの Lambda が AdminInitiateAuth で使う（IAM の署名が要る。画面は使わない）
     const adminClient = this.pool.addClient('InternalClient', {
       userPoolClientName: `${p}-internal`,

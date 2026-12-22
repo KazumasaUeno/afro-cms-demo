@@ -30,6 +30,7 @@ export const FN = {
   authPretoken: 'auth-pretoken',
   auditDetector: 'audit-detector',
   eventsAuthorizer: 'events-authorizer',
+  apiHealth: 'api-health',
 } as const;
 export type FnKey = keyof typeof FN;
 export const fnName = (env: AppEnv, k: FnKey): string => `${pfx(env)}-fn-${FN[k]}`;
@@ -43,9 +44,19 @@ export const fnRoleArn = (env: AppEnv, k: FnKey): string => `arn:aws:iam::${ACCO
  * 変更は IAM の変更＝security-engineer の確認事項（テストが一覧を固定している）。
  */
 export const GLOBAL_ASSUMERS: FnKey[] = ['apiIdentity', 'apiAdmin'];
+/** STS の仲介 Lambda（会社用の一時権限を渡す唯一の関数）。名前は FN.stsBroker。テストが固定する。 */
+export const STS_BROKER: FnKey = 'stsBroker';
 
 export const tenantRoleName = (env: AppEnv): string => `${pfx(env)}-tenant-data`;
 export const globalRoleName = (env: AppEnv): string => `${pfx(env)}-global-data`;
+/** 非常用（break-glass）ロール。Identity Center の人だけ・1 時間・使用で警報（計画 §10 監査）。 */
+export const breakGlassRoleName = (env: AppEnv): string => `${pfx(env)}-break-glass`;
+/** CMS 画面・アバター枠の配信元バケット（us-east-1。CloudFront の OAC だけが読む。D-32・D-34）。 */
+export type WebKind = 'cms' | 'frame';
+export const webBucketName = (env: AppEnv, k: WebKind): string => `${pfx(env)}-web-${k}-${ACCOUNTS[env]}-use1`;
+/** フォームの受付ファイルのバケット（U3f が使う。S3 データイベントを記録する対象。計画 §10）。 */
+export const formsBucketName = (env: AppEnv): string => `${pfx(env)}-forms-${ACCOUNTS[env]}-apne1`;
+export const FORMS_BUCKET_PREFIX = 'afrocms-';
 export const migrationRoleName = (env: AppEnv): string => `${pfx(env)}-migration-writer`;
 export const roleArn = (env: AppEnv, name: string): string => `arn:aws:iam::${ACCOUNTS[env]}:role/${name}`;
 
@@ -64,3 +75,9 @@ export const AUTH_RATE_LIMIT_PER_5MIN = 300;
 export const ACCESS_TOKEN_MINUTES = 15;
 export const REFRESH_TOKEN_DAYS = 30; // [ASSUMPTION]
 export const BACKUP_RETAIN_DAYS = 3; // REQ-AWS-807: 毎日・3 世代
+
+/** [TARGET] フォーム受付口の WAF: 同一 IP から 5 分間 100 回（認証なしの公開口。COUNT で始め U3f の stg で確かめて BLOCK へ）。 */
+export const FORM_INTAKE_RATE_LIMIT_PER_5MIN = 100;
+/** [TARGET] CMS 画面・枠の WAF: 同一 IP から 5 分間 2000 回（COUNT。静的配信なので緩く）。 */
+export const WEB_RATE_LIMIT_PER_5MIN = 2000;
+export const API_THROTTLE = { rate: 50, burst: 100 };

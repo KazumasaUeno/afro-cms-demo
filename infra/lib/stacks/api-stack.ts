@@ -1,0 +1,71 @@
+import { CfnOutput, Duration, RemovalPolicy, Stack } from 'aws-cdk-lib';
+import type { StackProps } from 'aws-cdk-lib';
+import * as apigwv2 from 'aws-cdk-lib/aws-apigatewayv2';
+import { HttpJwtAuthorizer } from 'aws-cdk-lib/aws-apigatewayv2-authorizers';
+import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
+import { AccessLogFormat } from 'aws-cdk-lib/aws-apigateway';
+import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
+import * as cwActions from 'aws-cdk-lib/aws-cloudwatch-actions';
+import * as logs from 'aws-cdk-lib/aws-logs';
+import * as sns from 'aws-cdk-lib/aws-sns';
+import type { Construct } from 'constructs';
+import { appFn } from '../constructs/fn.ts';
+import { API_THROTTLE, pfx } from '../names.ts';
+import type { AppEnv } from '../names.ts';
+
+export interface ApiStackProps extends StackProps {
+  appEnv: AppEnv;
+  userPoolId: string;
+  appClientId: string;
+  alertTopic: sns.ITopic;
+}
+
+/**
+ * U1 HTTP API の骨組み: Cognito の JWT 認可（アプリのクライアントのアクセストークン）・health の 1 本だけ。
+ * 業務の経路は U2 以降。1 関数＝1 ロール（api-health はログ以外の権限なし）。HTTP API には WAF を付けられない（REQ-AWS-205 の決定）ので、
+ * 守りは JWT 認可＋ステージのスロットル。CORS は画面の URL（CloudFront の初期ドメイン）が確定してから U2 で足す。
+ */
+export class ApiStack extends Stack {
+  constructor(scope: Construct, id: string, props: ApiStackProps) {
+    super(scope, id, props);
+    const env = props.appEnv;
+    const prodLike = env === 'prod';
+    const p = pfx(env);
+
+    const health = appFn(this, 'Health', { env, key: 'apiHealth', src: 'api-health', alarmTopic: props.alertTopic });
+
+    const api = new apigwv2.HttpApi(this, 'Api', { apiName: `${p}-http`, createDefaultStage: false, description: `afro-cms ${env} HTTP API (U1 skeleton)` });
+    const accessLogs = new logs.LogGroup(this, 'AccessLogs', {
+      logGroupName: `/aws/apigw/${p}-http`,
+      retention: logs.RetentionDays.ONE_MONTH,
+      removalPolicy: prodLike ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY,
+    });
+    const stage = new apigwv2.HttpStage(this, 'Stage', {
+      httpApi: api,
+      stageName: '$default',
+      autoDeploy: true,
+      throttle: { rateLimit: API_THROTTLE.rate, burstLimit: API_THROTTLE.burst },
+      // 項目は絞る（Authorization ヘッダ・本文・クエリの値は出さない）
+      accessLogSettings: {
+        destination: new apigwv2.LogGroupLogDestination(accessLogs),
+        format: AccessLogFormat.custom('{"t":"$context.requestTime","rid":"$context.requestId","m":"$context.httpMethod","route":"$context.routeKey","s":$context.status,"lat":$context.responseLatency,"ip":"$context.identity.sourceIp"}'),
+      },
+    });
+    const jwt = new HttpJwtAuthorizer('Jwt', `https://cognito-idp.${this.region}.amazonaws.com/${props.userPoolId}`, {
+      jwtAudience: [props.appClientId],
+      identitySource: ['$request.header.Authorization'],
+      authorizerName: `${p}-cognito-jwt`,
+    });
+    api.addRoutes({ path: '/v1/health', methods: [apigwv2.HttpMethod.GET], integration: new HttpLambdaIntegration('HealthIntegration', health.fn), authorizer: jwt });
+
+    new cloudwatch.Alarm(this, 'Api5xx', {
+      alarmName: `${p}-http-5xx`,
+      metric: new cloudwatch.Metric({ namespace: 'AWS/ApiGateway', metricName: '5xx', statistic: 'Sum', period: Duration.minutes(5), dimensionsMap: { ApiId: api.apiId } }),
+      threshold: 1, evaluationPeriods: 1, treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+    }).addAlarmAction(new cwActions.SnsAction(props.alertTopic));
+    void stage;
+    new CfnOutput(this, 'ApiUrl', { value: api.apiEndpoint });
+    new CfnOutput(this, 'ApiId', { value: api.apiId });
+  }
+}
