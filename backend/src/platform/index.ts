@@ -10,3 +10,4 @@ export * from './permgen.ts';
 export * from './audit.ts';
 export * from './redact.ts';
 export * from './requestid.ts';
+export * from './projection.ts';

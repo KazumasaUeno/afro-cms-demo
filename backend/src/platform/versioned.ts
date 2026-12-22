@@ -1,9 +1,9 @@
 // Versioned (optimistic lock) save. Builds TxOps; callers run them via runTx (possibly together with approvals/idempotency ops).
 // - ver starts at 1, +1 per save. Update condition: ver == expected. Miss => 409 VERSION_CONFLICT (label 'version:*').
 // - Server-owned attributes (keys, index keys, stamps) are never taken from input. GSI keys are derived (REQ-AWS-305-b).
-import { SCHEMA_VERSION, SERVER_OWNED_ATTRIBUTES } from '../../contracts/index.ts';
+import { SCHEMA_VERSION } from '../../contracts/index.ts';
 import { ApiError } from './errors.ts';
-import { assertTenantPk, deriveIndexKeys, assertIndexKeysTenantOnly, KeyError } from './keys.ts';
+import { assertNoServerOwned, assertTenantPk, isTenantPk, deriveIndexKeys, assertIndexKeysTenantOnly, KeyError } from './keys.ts';
 import type { CredentialKind, IndexEntity } from './keys.ts';
 import type { AttrValue, Item, Key, TableKey, TxOp } from './ports.ts';
 
@@ -15,15 +15,14 @@ export interface WriteCtx {
 }
 export interface IndexSpec { entity: IndexEntity; ctx: { orgId?: string; projectId?: string; uid?: string; email?: string; at?: string; domain?: string; expiresAt?: string; id?: string } }
 
-const OWNED = new Set<string>(SERVER_OWNED_ATTRIBUTES);
-export function assertNoServerOwned(input: Record<string, unknown>): void {
-  for (const k of Object.keys(input)) if (OWNED.has(k) || /^GSI\d/i.test(k)) throw new ApiError('VALIDATION_FAILED');
-}
+export { assertNoServerOwned };
 
 function checkKey(ctx: WriteCtx, key: Key): void {
   if (ctx.credential === 'tenant') {
     if (!ctx.orgId) throw new KeyError('tenant write without orgId');
     assertTenantPk(key.PK, ctx.orgId);
+  } else if (isTenantPk(key.PK)) {
+    throw new KeyError('global credential must not write T# keys (IAM denies; fail early)');
   }
 }
 function indexFor(ctx: WriteCtx, spec?: IndexSpec): Record<string, string> {
@@ -48,7 +47,7 @@ export function versionedCreate(ctx: WriteCtx, a: { table: TableKey; key: Key; a
 export function versionedUpdate(ctx: WriteCtx, a: { table: TableKey; key: Key; expectedVersion: number; set?: Record<string, AttrValue>; remove?: string[]; index?: IndexSpec; what: string }): TxOp {
   if (!Number.isInteger(a.expectedVersion) || a.expectedVersion < 1) throw new ApiError('VALIDATION_FAILED');
   assertNoServerOwned(a.set ?? {});
-  for (const r of a.remove ?? []) if (OWNED.has(r) || /^GSI\d/i.test(r)) throw new ApiError('VALIDATION_FAILED');
+  for (const r of a.remove ?? []) assertNoServerOwned({ [r]: 1 });
   checkKey(ctx, a.key);
   const set: Record<string, AttrValue> = {
     ...(a.set ?? {}), ...indexFor(ctx, a.index),

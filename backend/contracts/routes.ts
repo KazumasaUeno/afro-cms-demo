@@ -17,7 +17,7 @@ const P = (any: Clause[], write: boolean, o: Opts = {}): Rule => ({ any, tenant:
 // org-scoped
 const O = (any: Clause[], write: boolean, o: Opts = {}): Rule => ({ any, tenant: 'org', write, credential: 'tenant', ...o });
 // global (no tenant; shared items USER#/INVITE#/...; global credential, only GLOBAL_ASSUMERS Lambdas)
-const G = (any: Clause[], write: boolean, o: Opts = {}): Rule => ({ any, tenant: 'none', write, credential: 'global', opt: false, ...o });
+const G = (any: Clause[], write: boolean, o: Opts = {}): Rule => ({ any, tenant: 'none', write, credential: 'global', ...o });
 
 const r = (id: string, method: RouteSpec['method'], path: string, rule: Rule): RouteSpec => ({ id, method, path, rule });
 const READ = [...S, C('can_view')];
@@ -37,7 +37,7 @@ export const ROUTES: readonly RouteSpec[] = [
   r('invites.create', 'POST', '/invites', G([ADM, OWNER], true, { handlerChecks: 'ADM: client|developer. OWNER: org_id==own, role client, org_role member, own projects, flags within 5. admin/developer never via API' })),
   r('invites.revoke', 'POST', '/invites/{id}:revoke', G([ADM, OWNER], true, { handlerChecks: 'OWNER: invite belongs to own org' })),
   // ---- 1.2 projects / requirements / approvals
-  r('projects.list', 'GET', '/projects', { any: [ADM, DEV, C('can_view')], tenant: 'org', write: false, credential: 'global', handlerChecks: 'ADM: GSI2 all orgs; DEV: USER#/MEMBER#P#; client: activeOrg + can_view only (credential switches to tenant for client)' }),
+  r('projects.list', 'GET', '/projects', { any: [ADM, DEV, { t: 'ORGMEMBER' }], tenant: 'org', write: false, credential: 'global', handlerChecks: 'ADM: GSI2 all orgs; DEV: USER#/MEMBER#P#; client: activeOrg + can_view only (credential switches to tenant for client)' }),
   r('projects.create', 'POST', '/orgs/{o}/projects', O([ADM, DEV], true, { credential: 'global', openDecision: 'G-12 (can DEV choose org?)', handlerChecks: 'writes SITEKEY#/PROJ# (global) in same Tx; server sets initial requirements={draft,0}' })),
   r('projects.get', 'GET', PP, P(READ, false)),
   r('projects.update', 'PATCH', PP, P(S, true, { handlerChecks: 'allow-list of fields; siteUrl/siteUrlKey immutable (G-6)' })),
@@ -152,7 +152,12 @@ export function matchRoute(method: string, path: string): RouteMatch | undefined
     if (!m) continue;
     const names = [...spec.path.matchAll(/\{([a-zA-Z]+)\}/g)].map((x) => x[1] as string);
     const params: Record<string, string> = {};
-    names.forEach((n, i) => (params[n] = decodeURIComponent(m[i + 1] as string)));
+    for (let i = 0; i < names.length; i++) {
+      let v: string;
+      try { v = decodeURIComponent(m[i + 1] as string); } catch { return undefined; } // malformed %: no route (404), never a 500
+      if (v === '.' || v === '..' || v.includes('/') || v.includes('\\')) return undefined;
+      params[names[i] as string] = v;
+    }
     return { spec, params };
   }
   return undefined;

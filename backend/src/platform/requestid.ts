@@ -14,3 +14,10 @@ export function sqsRequestIdAttribute(requestId: string): Record<string, { DataT
 export function requestIdFromSqs(attrs: Record<string, { stringValue?: string }> | undefined): string {
   return resolveRequestId(attrs?.[REQUEST_ID_QUEUE_ATTRIBUTE]?.stringValue);
 }
+
+/** Server mints the request id (used for logs and STS session names). A client-supplied X-Request-Id is kept only as a separate field. */
+export function newRequestContext(clientHeader: string | undefined | null): { requestId: string; clientRequestId?: string } {
+  const ctx: { requestId: string; clientRequestId?: string } = { requestId: randomUUID() };
+  if (clientHeader && SAFE.test(clientHeader)) ctx.clientRequestId = clientHeader;
+  return ctx;
+}

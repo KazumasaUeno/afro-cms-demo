@@ -4,6 +4,7 @@
 //    matched by neither the IAM LeadingKeys prefix `T#${org}#*` nor the sanctioned shape -> forbidden. Members/settings/usage included.
 //  * GSI key attributes are NEVER taken from a request. They are derived here from the table key + trusted context.
 //  * Tenant-credential writes may only carry tenant-shaped GSI keys of the SAME org. Global-shaped index keys need a global credential.
+import { SERVER_OWNED_ATTRIBUTES } from '../../contracts/index.ts';
 import { ApiError } from './errors.ts';
 
 /** Matches IAM tag condition `org-?*` and is safe inside keys (no '#', no wildcard chars). */
@@ -88,12 +89,9 @@ const need = (v: string | undefined, w: string): string => { if (!v) throw new K
 
 export const INDEX_DEFS = {
   // project list per org (design doc used GSI1 `ORG#{org}` = global-shaped => poisonable by any tenant credential; now tenant-shaped)
-  PROJECT: {
-    shape: { GSI1: 'tenant', GSI2: 'global' },
-    derive: (c) => ({
-      GSI1PK: tenantPk(need(c.orgId, 'orgId'), 'PROJECTS'), GSI1SK: sk(need(c.at, 'at'), need(c.projectId, 'projectId')),
-      GSI2PK: 'PROJECTS', GSI2SK: sk(need(c.at, 'at'), need(c.orgId, 'orgId'), need(c.projectId, 'projectId')),
-    }),
+  PROJECT: { // tenant-shaped GSI1 only. The global feed (GSI2 PROJECTS) is a Streams projection (projection.ts), never written by tenant/global creds on T# items.
+    shape: { GSI1: 'tenant' },
+    derive: (c) => ({ GSI1PK: tenantPk(need(c.orgId, 'orgId'), 'PROJECTS'), GSI1SK: sk(need(c.at, 'at'), need(c.projectId, 'projectId')) }),
   },
   NEWS_PAGE: {
     shape: { GSI1: 'tenant' },
@@ -107,13 +105,7 @@ export const INDEX_DEFS = {
       GSI2PK: 'EXPIRY', GSI2SK: sk(need(c.expiresAt, 'expiresAt'), need(c.domain, 'domain')),
     }),
   },
-  APPROVAL: { // cms-audit; recent-activity feed for admin home
-    shape: { GSI2: 'global' },
-    derive: (c) => ({ GSI2PK: 'APPROVALS', GSI2SK: sk(need(c.at, 'at'), need(c.orgId, 'orgId'), need(c.projectId, 'projectId')) }),
-  },
   USER: { shape: { GSI1: 'global' }, derive: (c) => ({ GSI1PK: `EMAIL#${seg(need(c.email, 'email').toLowerCase(), 'email')}`, GSI1SK: 'USER' }) },
-  // reverse lookup "orgs this person belongs to": item must be written by a global credential (otherwise any org can inject USER#{victim}).
-  ORG_MEMBER: { shape: { GSI1: 'global' }, derive: (c) => ({ GSI1PK: globalPk('USER', need(c.uid, 'uid')), GSI1SK: sk('ORG', assertOrgId(need(c.orgId, 'orgId'))) }) },
 } as const satisfies Record<string, IndexDef>;
 export type IndexEntity = keyof typeof INDEX_DEFS;
 
@@ -135,8 +127,47 @@ export function assertIndexKeysTenantOnly(attrs: Record<string, unknown>, orgId:
   }
 }
 
-/** Request bodies must never carry key/index attributes. Throws a client-visible 400 (not INTERNAL: this is client input). */
-const FORBIDDEN_INPUT_ATTR = /^(PK|SK|GSI\d(PK|SK)|ttl|ver|schema_version)$/i;
-export function rejectKeyAttributes(input: Record<string, unknown>): void {
-  for (const k of Object.keys(input)) if (FORBIDDEN_INPUT_ATTR.test(k)) throw new ApiError('VALIDATION_FAILED');
+/** Server-owned attributes (keys, index keys, stamps, entity/orgId/gen/requestHash/proxyNote...). ONE list: contracts SERVER_OWNED_ATTRIBUTES + any GSI*. Last-resort net: handlers should accept only an allow-list (pickAllowed). */
+const OWNED = new Set<string>(SERVER_OWNED_ATTRIBUTES);
+export function assertNoServerOwned(input: Record<string, unknown>): void {
+  for (const k of Object.keys(input)) if (OWNED.has(k) || /^GSI\d/i.test(k)) throw new ApiError('VALIDATION_FAILED');
 }
+export const rejectKeyAttributes = assertNoServerOwned;
+/** Accept ONLY listed fields from a request body; anything else => 400. */
+export function pickAllowed<T extends string>(input: Record<string, unknown>, allowed: readonly T[]): Partial<Record<T, unknown>> {
+  const ok = new Set<string>(allowed);
+  for (const k of Object.keys(input)) if (!ok.has(k)) throw new ApiError('VALIDATION_FAILED');
+  assertNoServerOwned(input);
+  return input as Partial<Record<T, unknown>>;
+}
+
+// ---- entity -> PK shape -> credential matrix (security U2 #4/#17): combinations IAM cannot satisfy are bugs ----
+export interface EntityRow { entity: string; pk: 'tenant' | 'global'; indexes: ('tenant' | 'global')[]; writer: 'tenant' | 'global' | 'projection' }
+/** tenant creds: only T#{org}# PKs. global creds: only global PKs (T#* is explicitly denied). projection: Streams Lambda, global PKs only. */
+export const ENTITY_MATRIX: readonly EntityRow[] = [
+  { entity: 'PROJECT', pk: 'tenant', indexes: ['tenant'], writer: 'tenant' },
+  { entity: 'NEWS_PAGE', pk: 'tenant', indexes: ['tenant'], writer: 'tenant' },
+  { entity: 'ORG_MEMBER', pk: 'tenant', indexes: [], writer: 'tenant' },
+  { entity: 'APPROVAL', pk: 'tenant', indexes: [], writer: 'tenant' },
+  { entity: 'IDEM_TENANT', pk: 'tenant', indexes: [], writer: 'tenant' },
+  { entity: 'USER', pk: 'global', indexes: ['global'], writer: 'global' },
+  { entity: 'INVITE', pk: 'global', indexes: [], writer: 'global' },
+  { entity: 'SITEKEY', pk: 'global', indexes: [], writer: 'global' },
+  { entity: 'PROJ_MAP', pk: 'global', indexes: [], writer: 'global' },
+  { entity: 'DOMAIN', pk: 'global', indexes: ['tenant', 'global'], writer: 'global' },
+  { entity: 'IDEM_GLOBAL', pk: 'global', indexes: [], writer: 'global' },
+  { entity: 'FEED_PROJECT', pk: 'global', indexes: ['global'], writer: 'projection' },
+  { entity: 'FEED_APPROVAL', pk: 'global', indexes: ['global'], writer: 'projection' },
+  { entity: 'FEED_ORG_MEMBER', pk: 'global', indexes: [], writer: 'projection' },
+];
+/** Returns why IAM cannot satisfy this row, or null. */
+export function unrealizable(r: EntityRow): string | null {
+  if (r.pk === 'tenant' && r.writer !== 'tenant') return 'T# items are writable only with a tenant credential';
+  if (r.pk === 'global' && r.writer === 'tenant') return 'global-PK items cannot be written with a tenant credential';
+  if (r.pk === 'tenant' && r.indexes.includes('global')) return 'global-shaped index on a T# item: no credential can write it (and tenant creds could poison it)';
+  return null;
+}
+
+/** Global PK patterns (must equal infra/lib/names.ts GLOBAL_KEY_PATTERNS; pinned by a test). */
+export const GLOBAL_GSI_PARTITIONS = ['PROJECTS', 'APPROVALS', 'EXPIRY'] as const;
+export const GLOBAL_KEY_PATTERNS: readonly string[] = [...GLOBAL_KINDS.map((k) => `${k}#*`), ...GLOBAL_GSI_PARTITIONS];

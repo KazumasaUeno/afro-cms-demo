@@ -2,7 +2,7 @@
 // and tx.assertAppendOnly rejects any non-Put on 'audit'/'formAccess'. Actor/side/time are server-stamped, never from input.
 import { SCHEMA_VERSION } from '../../contracts/index.ts';
 import { assertNoServerOwned } from './versioned.ts';
-import { deriveIndexKeys, sk, tenantPk } from './keys.ts';
+import { sk, tenantPk } from './keys.ts';
 import type { AttrValue, Item, TxOp } from './ports.ts';
 import { redact } from './redact.ts';
 
@@ -21,8 +21,8 @@ export interface AuditAppend {
   proxy?: { note: string };
 }
 
-/** Credential note: APPROVAL entries carry a global index (GSI2 APPROVALS) => call with a global credential and `withGlobalIndex`. */
-export function auditAppendOp(a: AuditAppend, opts: { withGlobalIndex?: boolean } = {}): TxOp {
+/** Tenant credential only. The admin-home feed (APPROVALS) is a Streams projection of this item (projection.ts). */
+export function auditAppendOp(a: AuditAppend): TxOp {
   assertNoServerOwned(a.payload);
   const at = new Date(a.now).toISOString();
   const item: Item = {
@@ -31,7 +31,6 @@ export function auditAppendOp(a: AuditAppend, opts: { withGlobalIndex?: boolean 
     entity: a.kind, actorUid: a.actorSub, side: a.side, at, schema_version: SCHEMA_VERSION,
     ...(a.proxy ? { approvedVia: 'proxy', proxyNote: a.proxy.note } : {}),
   };
-  if (opts.withGlobalIndex && a.kind === 'APPROVAL') Object.assign(item, deriveIndexKeys('APPROVAL', { orgId: a.orgId, projectId: a.projectId, at }, 'global'));
   return { op: 'Put', table: 'audit', item, cond: { kind: 'notExists' }, label: `create:audit-${a.kind}` };
 }
 

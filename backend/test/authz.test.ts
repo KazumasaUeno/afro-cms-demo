@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { judge, judgeRoute, effectiveFlags, p0, isAdminLockRequired, ipAllowed } from '../src/platform/authz.ts';
-import type { Facts } from '../src/platform/authz.ts';
+import { judge, judgeRoute, effectiveFlags, p0, isAdminLockRequired, ipAllowed, recordLock, adminUnlock, validateIpAllowlist, sourceIpOf, STAFF_EXEMPT_FROM_ORG_OPT } from '../src/platform/authz.ts';
+import type { Facts, LockState } from '../src/platform/authz.ts';
 import { ROUTES, ruleFor } from '../contracts/index.ts';
 import type { Rule } from '../contracts/index.ts';
 
@@ -36,26 +36,82 @@ test('P0: email_verified, status, email match, MFA for staff', () => {
   // MFA enrollment endpoint is reachable while not enrolled
   assert.ok(allowed(judge(rule('mfa.status'), facts({ role: 'admin', claims: { sub: 'u1', email: 'u1@x.com', emailVerified: true, mfaEnrolled: false } }))));
 });
-test('P0: 3rd lock within 24h => ACCOUNT_LOCKED_ADMIN until admin unlock', () => {
+test('P0: 3rd lock in 24h sets adminLockAt; it does NOT expire; only admin unlock clears it (D-36)', () => {
   const h = 3600_000;
-  assert.equal(isAdminLockRequired({ lockedAt: [NOW - 2 * h, NOW - h] }, NOW), false);
-  assert.equal(isAdminLockRequired({ lockedAt: [NOW - 23 * h, NOW - 2 * h, NOW - h] }, NOW), true);
-  assert.equal(isAdminLockRequired({ lockedAt: [NOW - 25 * h, NOW - 2 * h, NOW - h] }, NOW), false); // oldest is outside the window
-  assert.equal(isAdminLockRequired({ lockedAt: [NOW - 3 * h, NOW - 2 * h, NOW - h], adminUnlockedAt: NOW - 30 * 60_000 }, NOW), false);
-  const f = facts({ role: 'admin', lock: { lockedAt: [NOW - 3 * h, NOW - 2 * h, NOW - h] } });
-  assert.equal(reason(judge(rule('projects.get'), f)), 'FORBIDDEN/ACCOUNT_LOCKED_ADMIN');
-  assert.equal(p0({ public: true }, f), null);
+  let l: LockState = { failCount: 0, lockEvents: [], ver: 0 };
+  l = recordLock(l, NOW - 23 * h); assert.equal(l.adminLockAt, undefined);
+  l = recordLock(l, NOW - 2 * h); assert.equal(l.adminLockAt, undefined);
+  l = recordLock(l, NOW - h); assert.equal(l.adminLockAt, NOW - h); assert.equal(l.lockEvents.length, 3);
+  const f = (now: number) => ({ ...facts({ role: 'admin', lock: l }), request: { sourceIp: '203.0.113.5', now } });
+  assert.equal(reason(judge(rule('projects.get'), f(NOW))), 'FORBIDDEN/ACCOUNT_LOCKED_ADMIN');
+  assert.equal(reason(judge(rule('projects.get'), f(NOW + 25 * h))), 'FORBIDDEN/ACCOUNT_LOCKED_ADMIN'); // 25h later: still locked
+  assert.equal(reason(judge(rule('projects.get'), f(NOW + 30 * 24 * h))), 'FORBIDDEN/ACCOUNT_LOCKED_ADMIN');
+  assert.equal(p0({ public: true }, f(NOW)), null);
+  const cleared = adminUnlock(l);
+  assert.equal(cleared.adminLockAt, undefined); assert.equal(isAdminLockRequired(cleared), false); assert.ok(cleared.ver > l.ver);
+  // only 2 locks in 24h (third is old) => no admin lock
+  let m: LockState = { failCount: 0, lockEvents: [], ver: 0 };
+  m = recordLock(recordLock(recordLock(m, NOW - 40 * h), NOW - 2 * h), NOW - h);
+  assert.equal(m.adminLockAt, undefined);
 });
-test('unknown route is denied', () => {
-  assert.equal(reason(judgeRoute(ruleFor('GET', '/unknown'), facts({ role: 'admin' }))), 'FORBIDDEN/UNKNOWN_ROUTE');
+test('P0: MFA is mandatory for AFRO staff (admin and developer), clients are governed by org OPT', () => {
+  const noMfa = { sub: 'u1', email: 'u1@x.com', emailVerified: true, mfaEnrolled: false };
+  for (const role of ['admin', 'developer'] as const) assert.equal(reason(judge(rule('tasks.list'), facts({ role, claims: noMfa, orgSettings: null }))), 'FORBIDDEN/MFA_REQUIRED');
+  assert.ok(allowed(judge(rule('projects.get'), facts({ claims: noMfa, orgSettings: null }))));
+  assert.equal(STAFF_EXEMPT_FROM_ORG_OPT, true);
+});
+test('unknown route => 404 without a reason, logged as unknown_route', () => {
+  const logs: string[] = [];
+  const d = judgeRoute(ruleFor('GET', '/unknown'), facts({ role: 'admin' }), { warn: (m) => logs.push(m) });
+  assert.equal(reason(d), 'NOT_FOUND/');
+  assert.deepEqual(logs, ['unknown_route']);
+});
+test('#1 path org: other org {o} + own activeOrg => 404; staff use the path org; decision.orgId is the only org to use', () => {
+  const owner = { orgMember: { orgId: 'org-a', status: 'active' as const, orgRole: 'owner' as const }, project: null };
+  assert.equal(reason(judge(rule('org.members.disable'), facts({ ...owner, pathOrg: 'org-b' }))), 'NOT_FOUND/');
+  const ok = judge(rule('org.members.disable'), facts({ ...owner, pathOrg: 'org-a' }));
+  assert.ok(ok.allow && ok.orgId === 'org-a');
+  const adm = judge(rule('org.members.disable'), facts({ role: 'admin', pathOrg: 'org-b', project: null, activeOrg: 'org-a' }));
+  assert.ok(adm.allow && adm.orgId === 'org-b');
+  assert.equal(reason(judge(rule('projects.get'), facts({ role: 'admin', pathOrg: 'org-b' }))), 'NOT_FOUND/');
+});
+test('#7 owner on global routes acts in the verified activeOrg and OPT applies', () => {
+  const owner = { orgMember: { orgId: 'org-a', status: 'active' as const, orgRole: 'owner' as const }, project: null, orgSettings: { mfaRequired: false, ipAllowlist: ['198.51.100.0/24'], idleMinutes: null } };
+  assert.equal(reason(judge(rule('invites.create'), facts(owner))), 'FORBIDDEN/IP_NOT_ALLOWED');
+  const d = judge(rule('invites.create'), { ...facts(owner), request: { sourceIp: '198.51.100.9', now: NOW } });
+  assert.ok(d.allow && d.orgId === 'org-a');
+  assert.equal(reason(judge(rule('invites.create'), facts({ project: null }))), 'FORBIDDEN/NOT_PERMITTED'); // plain member
+});
+test('#8 projects.list: any active org member passes (no per-project flag), disabled member does not', () => {
+  assert.ok(allowed(judge(rule('projects.list'), facts({ project: null }))));
+  assert.equal(reason(judge(rule('projects.list'), facts({ project: null, orgMember: { orgId: 'org-a', status: 'disabled', orgRole: 'member' } }))), 'FORBIDDEN/NOT_PERMITTED');
+});
+test('#6 OPT fails closed: settings not loaded => INTERNAL; idle rule without server activity time => INTERNAL', () => {
+  assert.equal(reason(judge(rule('projects.get'), facts({ orgSettings: undefined }))), 'INTERNAL/');
+  const s = { mfaRequired: false, ipAllowlist: [], idleMinutes: 30 };
+  assert.equal(reason(judge(rule('projects.get'), facts({ orgSettings: s }))), 'INTERNAL/');
+});
+test('#13 unassigned developer => 404 (not 403); archived check comes after permission', () => {
+  assert.equal(reason(judge(rule('tasks.list'), facts({ role: 'developer', projectMember: null }))), 'NOT_FOUND/');
+  assert.equal(reason(judge(rule('refine.export'), facts({ role: 'developer', affiliation: 'partner', projectMember: null }))), 'NOT_FOUND/');
+  assert.equal(reason(judge(rule('tasks.create'), { ...facts(), project: { id: 'p1', orgId: 'org-a', archived: true } })), 'FORBIDDEN/NOT_PERMITTED'); // client cannot learn "archived"
+});
+test('IPv6/CIDR: fail closed; validator rejects IPv6 CIDR and non-canonical forms; sourceIp only from requestContext.http', () => {
+  assert.equal(ipAllowed('2001:db8::1', ['2001:db8::/32']), false);
+  assert.equal(ipAllowed('2001:db8::1', ['2001:db8::1']), true);
+  assert.deepEqual(validateIpAllowlist(['10.0.0.1', '10.0.0.0/8', '2001:db8::1']), []);
+  assert.deepEqual(validateIpAllowlist(['2001:db8::/32', '2001:DB8::1', '010.0.0.1', '10.0.0.0/33', '1.2.3']).length, 5);
+  assert.equal(ipAllowed('10.0.0.1', ['010.0.0.1']), false);
+  assert.equal(sourceIpOf({ requestContext: { http: { sourceIp: '1.2.3.4' } } }), '1.2.3.4');
+  assert.equal(sourceIpOf({}), '');
 });
 test('ADM / DEV / DEVi', () => {
   assert.ok(allowed(judge(rule('refine.export'), facts({ role: 'admin', projectMember: null }))));
   assert.ok(allowed(judge(rule('refine.export'), facts({ role: 'developer', affiliation: 'internal' }))));
-  assert.equal(reason(judge(rule('refine.export'), facts({ role: 'developer', affiliation: 'partner' }))), 'FORBIDDEN/NOT_PERMITTED');
+  assert.equal(reason(judge(rule('refine.export'), facts({ role: 'developer', affiliation: 'partner' }))), 'FORBIDDEN/NOT_PERMITTED'); // assigned partner dev: 403
   assert.equal(reason(judge(rule('refine.export'), facts({ role: 'developer', affiliation: null }))), 'FORBIDDEN/NOT_PERMITTED');
   assert.ok(allowed(judge(rule('tasks.list'), facts({ role: 'developer' }))));
-  assert.equal(reason(judge(rule('tasks.list'), facts({ role: 'developer', projectMember: null }))), 'FORBIDDEN/NOT_PERMITTED'); // not assigned to p
+  assert.equal(reason(judge(rule('tasks.list'), facts({ role: 'developer', projectMember: null }))), 'NOT_FOUND/'); // not assigned to p
   assert.equal(reason(judge(rule('tasks.list'), facts())), 'FORBIDDEN/NOT_PERMITTED'); // clients never see internal
   assert.equal(reason(judge(rule('req.proxyApprove'), facts({ role: 'developer' }))), 'FORBIDDEN/NOT_PERMITTED');
 });
@@ -100,8 +156,8 @@ test('OPT: MFA / IP / idle apply to clients only', () => {
   const settings = { mfaRequired: true, ipAllowlist: ['198.51.100.0/24'], idleMinutes: 30 };
   const base = { orgSettings: settings };
   assert.equal(reason(judge(rule('projects.get'), facts({ ...base, claims: { sub: 'u1', email: 'u1@x.com', emailVerified: true, mfaEnrolled: false } }))), 'FORBIDDEN/MFA_REQUIRED');
-  assert.equal(reason(judge(rule('projects.get'), facts({ ...base }))), 'FORBIDDEN/IP_NOT_ALLOWED');
-  const ipOk = { sourceIp: '198.51.100.7', now: NOW };
+  assert.equal(reason(judge(rule('projects.get'), facts({ ...base, request: { sourceIp: '203.0.113.5', now: NOW, lastActivityAt: NOW } }))), 'FORBIDDEN/IP_NOT_ALLOWED');
+  const ipOk = { sourceIp: '198.51.100.7', now: NOW, lastActivityAt: NOW - 60_000 };
   assert.ok(allowed(judge(rule('projects.get'), facts({ ...base, request: ipOk }))));
   assert.equal(reason(judge(rule('projects.get'), facts({ ...base, request: { ...ipOk, lastActivityAt: NOW - 31 * 60_000 } }))), 'FORBIDDEN/IDLE_TIMEOUT');
   assert.ok(allowed(judge(rule('projects.get'), facts({ ...base, request: { ...ipOk, lastActivityAt: NOW - 29 * 60_000 } }))));

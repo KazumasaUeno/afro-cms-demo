@@ -28,4 +28,5 @@ export const SERVER_OWNED_ATTRIBUTES = [
   'PK', 'SK', 'GSI1PK', 'GSI1SK', 'GSI2PK', 'GSI2SK',
   'ver', 'schema_version', 'ttl',
   'updatedAt', 'updatedBy', 'createdAt', 'createdBy', 'actorUid', 'actorName', 'side', 'at', 'approvedVia',
+  'entity', 'orgId', 'gen', 'requestHash', 'proxyNote', 'response', 'adminLockAt', 'lockedUntil',
 ] as const;

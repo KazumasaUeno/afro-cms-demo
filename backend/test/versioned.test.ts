@@ -48,7 +48,7 @@ test('tenant credential cannot write another org or a global key', () => {
 test('index keys are derived server-side and tenant-only under a tenant credential', () => {
   const op = versionedCreate(ctx, { table: 'main', key: TenantKeys.projectItem('org-a', 'p1', 'PAGE#n1'), attrs: { t: 1 }, index: { entity: 'NEWS_PAGE', ctx: { projectId: 'p1', at: '2026-01-01', id: 'n1' } }, what: 'news' });
   assert.equal(op.op === 'Put' && op.item.GSI1PK, 'T#org-a#P#p1#NEWS');
-  assert.throws(() => versionedCreate(ctx, { table: 'main', key, attrs: {}, index: { entity: 'PROJECT', ctx: { projectId: 'p1', at: 'x' } }, what: 'p' }));
+  assert.throws(() => versionedCreate(ctx, { table: 'main', key, attrs: {}, index: { entity: 'DOMAIN', ctx: { projectId: 'p1', domain: 'd.com', expiresAt: 'x' } }, what: 'p' }));
 });
 test('schema_version: unknown newer version is rejected on read', () => {
   assert.doesNotThrow(() => assertSchemaVersion({ schema_version: 1 }));

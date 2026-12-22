@@ -22,7 +22,9 @@ export function canonicalJson(v: unknown): string {
   const o = v as Record<string, unknown>;
   return `{${Object.keys(o).filter((k) => o[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${canonicalJson(o[k])}`).join(',')}}`;
 }
-export const requestHash = (routeId: string, input: unknown): string => createHash('sha256').update(`${routeId}\n${canonicalJson(input)}`).digest('hex');
+/** What the hash covers. Path params and If-Match-Version are mandatory so the same reqId cannot return project A's response for project B. */
+export interface IdemInput { method: string; params: Record<string, string>; body: unknown; ifMatch?: number }
+export const requestHash = (routeId: string, input: IdemInput): string => createHash('sha256').update(`${routeId}\n${canonicalJson(input)}`).digest('hex');
 
 export function validateReqId(reqId: unknown): string {
   if (typeof reqId !== 'string' || !REQ_ID_PATTERN.test(reqId)) throw new ApiError('VALIDATION_FAILED');
@@ -38,6 +40,7 @@ export function idemKey(scope: IdemScope, reqId: string): Key {
 
 export function idemPutOp(scope: IdemScope, reqId: string, hash: string, response: StoredResponse, now: number): TxOp {
   const body = JSON.stringify(response);
+  if (/X-Amz-(Signature|Credential)|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\./i.test(body)) throw new KeyError('idempotent response must not contain signed URLs or tokens');
   if (Buffer.byteLength(body) > 300_000) throw new KeyError('idempotent response too large to store'); // 400KB item limit; large results must be job refs
   const item: Item = {
     ...idemKey(scope, reqId), entity: 'IDEM', requestHash: hash, response: response as unknown as AttrValue,
@@ -61,10 +64,11 @@ function decide(existing: Item, hash: string, log: Logger | undefined, why: stri
 /**
  * Run `work` at most once per (scope, reqId). `work` must be side-effect free until its returned ops are committed (it only builds ops).
  * The IDEM put is op[0] of the same TransactWriteItems as the business ops.
+ * CONTRACT: judge() runs on EVERY request before this (a revoked user never gets a stored response replayed).
  */
 export async function runIdempotent(
   port: TxPort,
-  a: { scope: IdemScope; reqId: string; input: unknown; now: number; log?: Logger },
+  a: { scope: IdemScope; reqId: string; input: IdemInput; now: number; log?: Logger },
   work: () => Promise<IdemWork>,
 ): Promise<IdemResult> {
   const key = idemKey(a.scope, a.reqId);

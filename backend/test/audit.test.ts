@@ -37,9 +37,7 @@ test('runTx refuses an Update on the audit table (guard is on the only execution
 test('module exposes no update/delete builder', () => {
   assert.deepEqual(Object.keys(auditModule).filter((k) => /update|delete|remove|overwrite/i.test(k)), []);
 });
-test('APPROVAL global index requires explicit opt-in (global credential path)', () => {
-  const plain = auditAppendOp(base);
-  assert.ok(plain.op === 'Put' && plain.item.GSI2PK === undefined);
-  const withIdx = auditAppendOp(base, { withGlobalIndex: true });
-  assert.ok(withIdx.op === 'Put' && withIdx.item.GSI2PK === 'APPROVALS');
+test('no global-shaped index attributes on the tenant audit item (feed is a projection)', () => {
+  const op = auditAppendOp(base);
+  assert.ok(op.op === 'Put' && op.item.GSI2PK === undefined && op.item.GSI1PK === undefined);
 });

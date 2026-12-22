@@ -1,11 +1,15 @@
 // Log redaction + structured logger. REQ-AWS-805 / REQ-AWS-205(e): never log challengeAnswer, whole event, session, TOTP, passwords,
 // tokens, signed URLs, prompts. Allow-list thinking: callers pass small field bags; anything matching below is replaced.
-const SENSITIVE_KEY = /^(challengeanswer|answer|password|newpassword|oldpassword|totp|otp|mfacode|event|session|authorization|cookie|set-cookie|token|accesstoken|refreshtoken|idtoken|secret|secretaccesskey|sessiontoken|apikey|api_key|key|signedurl|url|prompt|systemprompt|body|payload|privatekey)$/i;
+// Substring match on the KEY NAME (fail-closed), with a small allow-list of known-safe field names.
+const SENSITIVE_KEY = /token|secret|password|passwd|session|answer|otp|totp|code|key|cookie|auth|challenge|signature|credential|email|phone|prompt|body|payload|event|url/i;
+const SAFE_KEYS = new Set(['requestid', 'clientrequestid', 'errorcode', 'statuscode', 'orgid', 'projectid', 'routeid', 'skTail'.toLowerCase(), 'count', 'fn', 'kind', 'why', 'level', 'msg', 'durationms']);
+const isSensitiveKey = (k: string): boolean => !SAFE_KEYS.has(k.toLowerCase()) && SENSITIVE_KEY.test(k);
 const SENSITIVE_VALUE: RegExp[] = [
   /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/g, // JWT
   /X-Amz-(Signature|Credential|Security-Token)=[^&\s"']+/gi, // presigned URL parts
   /([?&](?:key|token|sig|signature|apikey|api_key)=)[^&\s"']+/gi, // ?key= style secrets
   /AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}/g, // access key ids
+  /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g, // email addresses (REQ: log emails only as hashes)
 ];
 export const REDACTED = '[REDACTED]';
 const MAX_DEPTH = 6;
@@ -23,7 +27,7 @@ export function redact(value: unknown, depth = 0): unknown {
   if (value instanceof Error) return { name: value.name, message: redact(value.message, depth + 1) }; // no stack, no cause
   if (typeof value === 'object') {
     const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) out[k] = SENSITIVE_KEY.test(k) ? REDACTED : redact(v, depth + 1);
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) out[k] = isSensitiveKey(k) ? REDACTED : redact(v, depth + 1);
     return out;
   }
   return String(typeof value);

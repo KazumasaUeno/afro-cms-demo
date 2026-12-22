@@ -10,6 +10,7 @@ export type Clause =
   | { t: 'DEVi' } // DEV(p) AND affiliation == internal
   | { t: 'C'; flag: Flag } // client, active org member, project in activeOrg, effective flag (owner = all true)
   | { t: 'OWNER' } // client who is org owner of the target org (T)
+  | { t: 'ORGMEMBER' } // client, active member of the target org (list level; per-project can_view narrowed by handler)
   | { t: 'SELF' }; // the caller's own record
 
 /** Where the tenant (T) comes from. Never from the request body. */

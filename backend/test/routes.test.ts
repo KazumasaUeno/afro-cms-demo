@@ -43,3 +43,11 @@ test('only post-cutover routes are public-facing new features', () => {
   const pc = ROUTES.filter((r) => r.rule.rollout === 'post-cutover').map((r) => r.id);
   assert.ok(pc.includes('forms.intake') && pc.includes('domains.create'));
 });
+test('#14 malformed %, "." / ".." ids and encoded slashes do not match (404, never a 500)', () => {
+  for (const p of ['/projects/%E0%A4%A/tasks', '/projects/../tasks', '/projects/./tasks', '/projects/a%2Fb/tasks']) assert.equal(matchRoute('GET', p), undefined, p);
+  assert.equal(matchRoute('GET', '/projects/p%201/tasks')?.params.p, 'p 1');
+});
+test('projects.list uses ORGMEMBER and global routes no longer opt out of OPT', () => {
+  assert.ok(ROUTES.find((r) => r.id === 'projects.list')!.rule.any.some((c) => c.t === 'ORGMEMBER'));
+  assert.equal(ROUTES.find((r) => r.id === 'invites.create')!.rule.opt, undefined);
+});

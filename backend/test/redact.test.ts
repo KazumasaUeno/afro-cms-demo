@@ -47,3 +47,9 @@ test('request id: safe incoming accepted, hostile replaced, carried through SQS'
   const attr = sqsRequestIdAttribute('abc-12345678');
   assert.equal(requestIdFromSqs({ requestId: { stringValue: attr.requestId!.StringValue } }), 'abc-12345678');
 });
+import { newRequestContext } from '../src/platform/requestid.ts';
+test('#15 server mints the request id; client X-Request-Id is a separate field', () => {
+  const c = newRequestContext('client-abc-12345');
+  assert.notEqual(c.requestId, 'client-abc-12345'); assert.equal(c.clientRequestId, 'client-abc-12345');
+  assert.equal(newRequestContext('bad\nid').clientRequestId, undefined);
+});
