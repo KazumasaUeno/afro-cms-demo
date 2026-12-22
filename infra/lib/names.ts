@@ -76,8 +76,6 @@ export const ACCESS_TOKEN_MINUTES = 15;
 export const REFRESH_TOKEN_DAYS = 30; // [ASSUMPTION]
 export const BACKUP_RETAIN_DAYS = 3; // REQ-AWS-807: 毎日・3 世代
 
-/** [TARGET] フォーム受付口の WAF: 同一 IP から 5 分間 100 回（認証なしの公開口。COUNT で始め U3f の stg で確かめて BLOCK へ）。 */
-export const FORM_INTAKE_RATE_LIMIT_PER_5MIN = 100;
 /** [TARGET] CMS 画面・枠の WAF: 同一 IP から 5 分間 2000 回（COUNT。静的配信なので緩く）。 */
 export const WEB_RATE_LIMIT_PER_5MIN = 2000;
 export const API_THROTTLE = { rate: 50, burst: 100 };

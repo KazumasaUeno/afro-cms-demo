@@ -5,7 +5,7 @@ import * as origins from 'aws-cdk-lib/aws-cloudfront-origins';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as wafv2 from 'aws-cdk-lib/aws-wafv2';
 import type { Construct } from 'constructs';
-import { FORM_INTAKE_RATE_LIMIT_PER_5MIN, WEB_RATE_LIMIT_PER_5MIN, pfx, webBucketName } from '../names.ts';
+import { WEB_RATE_LIMIT_PER_5MIN, pfx, webBucketName } from '../names.ts';
 import type { AppEnv, WebKind } from '../names.ts';
 
 export interface EdgeStackProps extends StackProps {
@@ -24,7 +24,7 @@ const rateRule = (name: string, priority: number, limit: number, metric: string)
 /**
  * U1 配信（us-east-1。CloudFront の WAF はここにしか置けない）:
  *  - CMS 画面（D-32）とアバター枠（D-34）の CloudFront。RETAIN（作り直さない＝初期アドレスを固定）・初期ドメインのまま・OAC で非公開バケットを読む
- *  - CloudFront 用 WebACL（COUNT）。フォーム受付口用の WebACL の枠（回数制限だけ・COUNT。何にも付けない＝U3f が付ける）
+ *  - CloudFront 用 WebACL（COUNT）。フォーム受付口用の WebACL は U3f が作る（ユーザー決定 12-22: 未接続の枠は置かない）
  * 配信元バケットは CloudFront の OAC と同じスタックに置く（別リージョンのスタックとの循環・クロスリージョン参照を避ける）。中身は静的ファイルのみ（個人情報なし）。
  */
 export class EdgeStack extends Stack {
@@ -50,13 +50,6 @@ export class EdgeStack extends Stack {
           visibilityConfig: vis(`${p}-web-common`),
         },
       ],
-    });
-    const formAcl = new wafv2.CfnWebACL(this, 'FormIntakeAcl', {
-      name: `${p}-form-intake-acl`,
-      scope: 'CLOUDFRONT',
-      defaultAction: { allow: {} },
-      visibilityConfig: vis(`${p}-form-intake-acl`),
-      rules: [rateRule('FormIpRateLimit', 0, FORM_INTAKE_RATE_LIMIT_PER_5MIN, `${p}-form-ip-rate`)],
     });
 
     // ---- 配信（kind ごとに 1 組）
@@ -105,6 +98,5 @@ export class EdgeStack extends Stack {
       return dist;
     };
     this.distributions = { cms: mk('cms'), frame: mk('frame') };
-    new CfnOutput(this, 'FormIntakeAclArn', { value: formAcl.attrArn });
   }
 }

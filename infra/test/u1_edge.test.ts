@@ -6,7 +6,7 @@ import { Template } from 'aws-cdk-lib/assertions';
 import { build } from '../lib/build.ts';
 import { ACCOUNTS, VIRGINIA, TOKYO } from '../lib/config.ts';
 import {
-  FN, FORM_INTAKE_RATE_LIMIT_PER_5MIN, GLOBAL_ASSUMERS, MIGRATION_CUTOFF, STS_BROKER, breakGlassRoleName, formsBucketName, fnRoleArn, fnRoleName,
+  FN, GLOBAL_ASSUMERS, MIGRATION_CUTOFF, STS_BROKER, breakGlassRoleName, formsBucketName, fnRoleArn, fnRoleName,
   globalRoleName, migrationRoleName, pfx, roleArn, tableName, tenantRoleName, webBucketName,
 } from '../lib/names.ts';
 import type { AppEnv } from '../lib/names.ts';
@@ -79,11 +79,11 @@ test('配信の元バケット: 名前固定・BPA 全部・SSL 強制・RETAIN�
   }
 });
 
-test('CloudFront の WAF（REQ-AWS-801）: CLOUDFRONT スコープ・全ルールが COUNT（BLOCK 無し）・IP 回数制限あり・両配信に同じ ACL・フォーム受付口用の枠は回数制限だけで COUNT', () => {
+test('CloudFront の WAF（REQ-AWS-801）: CLOUDFRONT スコープ・全ルールが COUNT（BLOCK 無し）・IP 回数制限あり・両配信に同じ ACL・フォーム受付口用の ACL は置かない（U3f が作る）', () => {
   for (const env of ENVS) {
     const edge = S(env, 'edge');
     const acls = res(edge, 'AWS::WAFv2::WebACL');
-    assert.equal(acls.length, 2);
+    assert.equal(acls.length, 1, 'ACL は web の 1 本だけ（未接続の枠なし）');
     for (const [id, a] of acls) {
       assert.equal(a.Properties.Scope, 'CLOUDFRONT', id);
       assert.equal(a.Properties.DefaultAction.Allow !== undefined, true);
@@ -94,11 +94,9 @@ test('CloudFront の WAF（REQ-AWS-801）: CLOUDFRONT スコープ・全ルー�
       }
     }
     const web = acls.find(([, a]) => String(a.Properties.Name).endsWith('-web-acl'))![1];
-    const form = acls.find(([, a]) => String(a.Properties.Name).endsWith('-form-intake-acl'))![1];
+    assert.ok(!acls.some(([, a]) => String(a.Properties.Name).includes('form-intake')));
     assert.ok(web.Properties.Rules.some((r: Json) => r.Statement.RateBasedStatement?.AggregateKeyType === 'IP'));
     assert.ok(web.Properties.Rules.some((r: Json) => r.Statement.ManagedRuleGroupStatement?.Name === 'AWSManagedRulesCommonRuleSet'));
-    assert.equal(form.Properties.Rules.length, 1);
-    assert.equal(form.Properties.Rules[0].Statement.RateBasedStatement.Limit, FORM_INTAKE_RATE_LIMIT_PER_5MIN);
     // 両配信に付くのは web ACL だけ（フォームの枠は何にも付けない＝U3f が付ける）
     const webRef = flat(web) && acls.find(([, a]) => a === web)![0];
     for (const [, d] of res(edge, 'AWS::CloudFront::Distribution')) assert.ok(flat(d.Properties.DistributionConfig.WebACLId).includes(webRef));

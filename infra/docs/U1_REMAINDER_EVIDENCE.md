@@ -59,3 +59,8 @@ WAF: 2 ACLs x $5 + 3 rules x $1 = $13 (+$0.60/M requests, ~0). CloudFront: ~$0 a
 ## Residue / notes
 - index.html placeholder objects in both stg web buckets. CloudFront + web buckets are RETAIN (stack deletion leaves them; term. protection on edge both envs).
 - Deploys need AFROCMS_ALERT_EMAIL set each time (else subscription removed); used the existing subscription endpoint read via CLI in-process, not stored.
+
+## Addendum (USER decisions 12-22, relayed by lead)
+1. [DECISION USER] afrocms-mgmt-trail deploy approved. cdk diff: only `AWS::CloudTrail::Trail` in-place change (EventSelectors -> AdvancedEventSelectors: Management + S3 data on the two forms buckets); no replacement/deletion. (First diff with the stg e-mail showed an SNS subscription replacement; discarded - deployed with the existing mgmt endpoint so the subscription is unchanged.) Deployed UPDATE_COMPLETE; `IsLogging=true`, selectors `management`, `forms-s3-data` present.
+2. [DECISION USER] Cognito stays username-only, no required email attribute (immutable rows above are accepted as-is).
+3. [DECISION USER] Unattached form-intake WAF ACL removed from code (U3f recreates). stg-edge redeployed; CLOUDFRONT ACLs in stg now = `afrocms-stg-web-acl` only. Cost -$6/mo. Tests 52/52, tsc clean (form-intake test asserts absence).
