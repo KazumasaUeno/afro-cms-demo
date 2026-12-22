@@ -32,7 +32,7 @@ export const BUDGET_NOTICE_USD = 63;
 export const BUDGET_ALARM_USD = 125;
 
 // アカウント別予算（案 A・計画 PLAN_U1 §予算: 暫定 $32 ≒ 5,000 円。ASSUMPTION＝初期値）
-export const BUDGET_MEMBER_USD: Record<'stg' | 'prod', number> = { stg: 32, prod: 32 };
+export const BUDGET_MEMBER_USD: Record<'prod', number> = { prod: 32 }; // stg はユーザー決定で予算なし（2026-12-22）
 
 export function stackName(env: EnvName, purpose: string): string {
   return `afrocms-${env}-${purpose}`;

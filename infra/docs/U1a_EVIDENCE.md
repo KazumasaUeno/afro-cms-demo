@@ -25,3 +25,5 @@ C1/C2: implemented in boundary (synth-tested); live tests NOT run (S9 not done).
 - prod: afrocms-prod-baseline deployed, budget present (1, USD 32).
 - stg: BLOCKED. cfn-exec-role is bounded by afrocms-stg-boundary which denies budgets:Modify*/Delete* (DenyOrgAndIdentity) -> CREATE_FAILED, rolled back (stack UPDATE_ROLLBACK_COMPLETE, unchanged). Fix needs a boundary exception for the exec role only (ArnNotLike aws:PrincipalArn); not applied (loosens a guardrail; needs user/security approval). stg budget count = 0.
 - Tests: 12/12 pass, typecheck clean.
+
+- 2026-12-22 ユーザー決定: stg には個別の予算を作らない（stg の境界 afrocms-stg-boundary が budgets:Modify*/Delete* を禁じるため。例外は空けない）。IaC から stg の予算を外した。`cdk diff afrocms-stg-baseline -c env=stg` は差分 0（デプロイ済みの stg と一致）。infra テスト 12/12。予算は mgmt 2（$63/$125）・prod 1（$32）・stg 0

@@ -144,9 +144,9 @@ test('リポジトリのコードにメールアドレスの実値が無い', ()
   }
 });
 
-test('アカウント別予算（stg/prod 各 1 本）とメール購読の版', () => {
+test('アカウント別予算（prod 1 本・stg はユーザー決定で 0 本）とメール購読の版', () => {
   const a = all();
-  a['afrocms-stg-baseline'].resourceCountIs('AWS::Budgets::Budget', 1);
+  a['afrocms-stg-baseline'].resourceCountIs('AWS::Budgets::Budget', 0); // 2026-12-22 ユーザー決定: stg は予算なし（境界が予算の変更を禁じる）
   a['afrocms-prod-baseline'].resourceCountIs('AWS::Budgets::Budget', 1);
   a['afrocms-mgmt-governance'].resourceCountIs('AWS::SNS::Subscription', 1);
   assert.ok(Object.keys(a['afrocms-mgmt-governance'].findResources('AWS::SNS::Subscription'))[0].includes('EmailSubR2'));
