@@ -1728,3 +1728,4 @@
 - 変えないもの: Before・アバターなしの枠（sandbox は空のまま）・functions の挙動・枠サイト（frame-site）・Rules
 - 確認: 本物の枠とウィジェットを使い、送信の通信を手前で止めて比較。Chromium 0→1 件・Firefox 0→1 件・WebKit 1→1 件
 - 戻し方: この変更を戻して hosting:app を出し直す
+- 本番反映（2026-12-22。ユーザー GO）: hosting:app だけ（afro-cms-4a6ff）。戻し方の版: 68b3523
