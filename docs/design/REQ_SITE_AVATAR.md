@@ -124,6 +124,7 @@
 - 社内スタッフ・お客様が枠内でした会話は **abs の会話履歴・学習・分析に入る**（[INFERENCE] 通常のウィジェット経路と同じ API を使うため）。abs 側で区別はされない
 - 会話の利用経路は abs 上で「widget」チャネル扱い（[FACT] Origin が null のとき allowedOrigins 未設定なら `Allow-Origin: *` で許可: `src/server/security/origin.ts:16`、`src/server/public/service.ts:62-71`）
 - 枠内で入力された内容（個人情報になりうる）が abs（外部 AI を使う）へ送られる → 法務確認の起票候補（§8）
+- 仮予約フォームも同じ submit の仕組みなので、つないだアバターで予約を使っていれば枠内から送れる（2026-12-22〜）。**氏名・電話番号が abs へ送られる**。デモでは架空の値を使う。実在のお客様の情報を扱う前に法務確認（LEGAL REVIEW REQUIRED）
 
 ## 7. 非機能要件
 
