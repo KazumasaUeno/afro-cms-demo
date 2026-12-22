@@ -31,8 +31,8 @@ test('描画時の再検査: 壊れた値・型違いはタグを作らない（
   assert.equal(isAvatarId('Ab3dEf7hIj"'), false);
 });
 
-test('枠の sandbox に same-origin / top-navigation / forms / modals が無い（AC-AV-09）', () => {
-  for (const bad of ['allow-same-origin', 'allow-top-navigation', 'allow-forms', 'allow-modals']) assert.ok(!AVATAR_FRAME_SANDBOX.includes(bad), bad);
+test('枠の sandbox に same-origin / top-navigation / modals が無い（AC-AV-09）', () => {
+  for (const bad of ['allow-same-origin', 'allow-top-navigation', 'allow-modals']) assert.ok(!AVATAR_FRAME_SANDBOX.includes(bad), bad);
   assert.ok(AVATAR_FRAME_SANDBOX.split(' ').includes('allow-scripts'));
 });
 

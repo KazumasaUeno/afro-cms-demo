@@ -19,8 +19,12 @@ export const FRAME_PATH = '/after.html';
 /** 枠の shell が受け付ける CMS（親）のオリジン（本番）。エミュレータ用は serve-frame.mjs が差し替えた shell にだけ入れる（P-2） */
 export const CMS_ORIGINS_PROD = Object.freeze(['https://afro-cms-4a6ff.web.app', 'https://afro-cms-4a6ff.firebaseapp.com']);
 
-/** 紐づけありの枠の sandbox（§5.1。allow-same-origin / allow-top-navigation* / allow-forms / allow-modals は付けない） */
-export const AVATAR_FRAME_SANDBOX = 'allow-scripts allow-popups allow-popups-to-escape-sandbox';
+/**
+ * 紐づけありの枠の sandbox（§5.1。allow-same-origin / allow-top-navigation* / allow-modals は付けない）。
+ * allow-forms はチャットの送信に要る（2026-12-22）: widget は form の submit イベントで送る。無いとブラウザがイベントごと止める。
+ * フォームの外部送信は枠の CSP form-action 'none' と shell.js の form 除去で止める（この 2 つを外さない）
+ */
+export const AVATAR_FRAME_SANDBOX = 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox';
 
 /** ready を待つ時間（LA-3。iframe の load から数える。P-9） */
 export const AVATAR_READY_TIMEOUT_MS = 5_000;

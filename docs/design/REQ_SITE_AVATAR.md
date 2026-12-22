@@ -88,7 +88,7 @@
 |---|---|
 | Before | `""`（変更なし） |
 | After・紐づけなし | `""`（変更なし） |
-| After・紐づけあり | `allow-scripts` ＋ `allow-popups allow-popups-to-escape-sandbox`（A-06）。**`allow-same-origin` / `allow-top-navigation*` / `allow-forms` / `allow-modals` は付けない** |
+| After・紐づけあり | `allow-scripts` ＋ `allow-popups allow-popups-to-escape-sandbox`（A-06）＋ `allow-forms`（2026-12-22 変更: チャットの送信に要る。widget は form の submit イベントで送り、無いとブラウザが止める）。フォームの外部送信は CSP `form-action 'none'`（§5.2）と shell.js の form 除去で止める。**`allow-same-origin` / `allow-top-navigation*` / `allow-modals` は付けない** |
 
 - `allow="microphone"` 等の Permissions Policy を**付けない**（音声入力を CMS 側でも封じる。§5.4）
 - `referrerpolicy="no-referrer"` を維持（CMS の URL・run ID を abs へ渡さない）
@@ -186,7 +186,7 @@ A-03 変更は次の描画から / A-04 タグ全体を貼られても自動抽�
 | AC-AV-06 | Firestore に不正な値が入っていても、描画時にタグが作られない（単体テスト） |
 | AC-AV-07 | 解除すると After は `sandbox=""` の srcdoc 表示に戻る（属性の単体テスト） |
 | AC-AV-08 | Before の枠の sandbox は紐づけの有無にかかわらず `""`（単体テスト） |
-| AC-AV-09 | 紐づけありの枠の sandbox に `allow-same-origin` / `allow-top-navigation` / `allow-forms` / `allow-modals` が含まれない（単体テスト） |
+| AC-AV-09 | 紐づけありの枠の sandbox に `allow-same-origin` / `allow-top-navigation` / `allow-modals` が含まれない。`allow-forms` を付ける条件として CSP `form-action 'none'` と form 除去がある（2026-12-22 変更。単体テスト） |
 | AC-AV-10 | **AI の HTML に `<img src=x onerror="...">`・`<svg onload>`・`<script>`・`<a href="javascript:">`・`<iframe>`・`<meta http-equiv="refresh">` を入れても、紐づけありの枠で実行・遷移が起きない**（E2E: 実行されたら印を立てるペイロードで、印が立たないことを確認。Chromium・WebKit） |
 | AC-AV-11 | 枠の CSP の script-src が abs オリジンのみで、`unsafe-inline` を含まない（単体テスト＋E2E で違反レポート確認） |
 | AC-AV-12 | タグが `afterHtml`・Firestore・PDF の srcdoc に含まれない（単体テスト。PDF は `widget.js`・`data-agent-id`・abs オリジンの文字列の不在を検査） |

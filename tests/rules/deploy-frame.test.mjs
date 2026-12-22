@@ -123,6 +123,9 @@ test('checkFrameSite: CSP の違反（worker-src 欠落・frame-ancestors の過
   const bad = (fn, re) => withFixture((o) => assert.throws(() => checkFrameSite(o), re), { mutate: withCsp(fn) });
   bad((v) => v.replace(" worker-src 'none';", ''), /worker-src がありません/);
   bad((v) => v.replace("worker-src 'none'", "worker-src 'self'"), /worker-src が 'none'/);
+  // 枠の sandbox に allow-forms を付けているので（2026-12-22）、form-action 'none' がフォームの外部送信を止める要
+  bad((v) => v.replace(" form-action 'none';", ''), /form-action がありません/);
+  bad((v) => v.replace("form-action 'none'", "form-action 'self'"), /form-action が 'none'/);
   bad((v) => v.replace(/ https:\/\/afro-cms-4a6ff\.firebaseapp\.com/, ''), /frame-ancestors/);
   bad((v) => `${v} https://evil.example`, /frame-ancestors/);
   bad((v) => v.replace('frame-ancestors', "frame-ancestors 'self'"), /frame-ancestors/);

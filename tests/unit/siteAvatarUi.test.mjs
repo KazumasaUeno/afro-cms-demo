@@ -70,18 +70,27 @@ test('U3: after.html は shell.js を読む script だけ（インラインの s
 // U5: 属性（AC-AV-07・08・09）
 // ---------------------------------------------------------------------------
 
-test('AC-AV-09: 紐づけありの枠の sandbox に allow-same-origin / allow-top-navigation* / allow-forms / allow-modals が無い。allow 属性・srcdoc も無い', () => {
+test('AC-AV-09: 紐づけありの枠の sandbox に allow-same-origin / allow-top-navigation* / allow-modals が無い。allow 属性・srcdoc も無い', () => {
   const a = avatarFrameAttrs(false, '案1');
   const tokens = a.sandbox.split(/\s+/);
-  assert.deepEqual(tokens, ['allow-scripts', 'allow-popups', 'allow-popups-to-escape-sandbox']);
+  assert.deepEqual(tokens, ['allow-scripts', 'allow-forms', 'allow-popups', 'allow-popups-to-escape-sandbox']);
   assert.equal(a.sandbox, AVATAR_FRAME_SANDBOX);
-  for (const bad of ['allow-same-origin', 'allow-top-navigation', 'allow-top-navigation-by-user-activation', 'allow-forms', 'allow-modals']) assert.ok(!tokens.includes(bad), bad);
+  for (const bad of ['allow-same-origin', 'allow-top-navigation', 'allow-top-navigation-by-user-activation', 'allow-modals']) assert.ok(!tokens.includes(bad), bad);
   assert.equal(a.referrerPolicy, 'no-referrer');
   assert.equal(a.loading, 'eager');
   assert.ok(!('allow' in a) && !('srcDoc' in a));
   assert.equal(a.src, `${FRAME_ORIGIN_PROD}${FRAME_PATH}`);
   assert.equal(avatarFrameAttrs(true, 't').src, `${FRAME_ORIGIN_EMULATOR}${FRAME_PATH}`);
   assert.equal(avatarFrameOrigin(false), FRAME_ORIGIN_PROD);
+});
+
+test('チャットの送信（2026-12-22）: allow-forms があり、フォームの外部送信は枠の CSP form-action と shell.js の form 除去で止める', () => {
+  assert.ok(avatarFrameAttrs(false, 't').sandbox.split(/\s+/).includes('allow-forms'));
+  const frame = JSON.parse(read('firebase.json')).hosting.find((h) => h.site === 'afro-cms-4a6ff-frame');
+  const csp = frame.headers.flatMap((h) => h.headers).find((h) => h.key === 'Content-Security-Policy').value;
+  assert.match(csp, /(^|;)\s*form-action 'none'\s*(;|$)/);
+  const shell = read('frame-site/shell.js');
+  assert.match(shell, /DROP_TAGS = \[[^\]]*'form'/);
 });
 
 test('AC-AV-08: Before の枠の sandbox は紐づけの有無にかかわらず ""。FRAME_SANDBOX のキーは変えない', () => {
@@ -102,7 +111,7 @@ test('AC-AV-07: 紐づけなし（解除後）の After は sandbox="" の srcdo
   assert.doesNotMatch(off[0], /\ssrc=/);
   const on = iframes(renderToStaticMarkup(createElement(LiveFrame, { html: '<p>x</p>', title: 'T', kind: 'after', agentId: ID })));
   assert.equal(on.length, 1);
-  assert.match(on[0], /sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"/);
+  assert.match(on[0], /sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"/);
   assert.match(on[0], new RegExp(`src="${FRAME_ORIGIN_PROD.replace(/\./g, '\\.')}/after\\.html"`));
   assert.match(on[0], /referrerPolicy="no-referrer"/);
   assert.match(on[0], /loading="eager"/);

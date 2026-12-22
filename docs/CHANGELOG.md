@@ -1719,3 +1719,12 @@
 
 - 本番反映（2026-12-21 17:20 ごろ。ユーザー「一気に進めて」＝A-3・A-4）: functions（52 関数）だけ。npm run deploy:firebase -- --project afro-cms-4a6ff --only functions（関門・test:functions 1454/1454）。枝 feat/firebase-migration-prep 4c0b575（main d7e055c まで取り込み済み）。1 回目は関門で present-site-style の揺れ（実時間の締め切り）1 件により送る前に停止 → テストの時計を固定して直した。確認: 関数 52（前後で同名）・診断 worker の invoker（afro-cms-functions）残存・studioAiTask の Secret は ANTHROPIC・GEMINI（Stitch なし）・2Gi・MIGRATION_FREEZE=off・反映後の ERROR ログ 0。main の functions の未反映分（diagnosisCatalog のラベル）も同時に反映。hosting・Rules は変更なし。戻し方: main d7e055c の functions を同じ手順で出し直す
 - A-1・A-2（同日）: 読み取り専用 SA afro-cms-migration-reader と書き出し先バケット afro-cms-4a6ff-migration-export（東京・均一アクセス・公開防止・読めるのは SA と Owner だけ）を作成。棚卸しは集計のみ（体制側 PLAN_FIREBASE_PREP §9.8）
+
+## AI アバターのチャットを送信できるようにする — 2026-12-22（fix/avatar-chat-send）
+
+- ライブ提案のデザイン案に付けた AI アバターで、入力した文を送信できなかった（Chrome・Firefox。Safari 系は送れていた）。ウィジェットは form の submit イベントで送るが、枠の sandbox に `allow-forms` が無く、ブラウザがイベントごと止めていた → `AVATAR_FRAME_SANDBOX` に `allow-forms` を足した
+- フォームの外部送信は今までどおり止まる（枠の CSP `form-action 'none'`・shell.js の form 除去）。`allow-same-origin`・`allow-top-navigation*`・`allow-modals` は付けない
+- あわせて変わること: 同じ仕組みの仮予約フォームも送れるようになる（つないだアバターで予約を使っているとき）
+- 変えないもの: Before・アバターなしの枠（sandbox は空のまま）・functions の挙動・枠サイト（frame-site）・Rules
+- 確認: 本物の枠とウィジェットを使い、送信の通信を手前で止めて比較。Chromium 0→1 件・Firefox 0→1 件・WebKit 1→1 件
+- 戻し方: この変更を戻して hosting:app を出し直す
