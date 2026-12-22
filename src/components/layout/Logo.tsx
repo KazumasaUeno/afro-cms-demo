@@ -20,7 +20,7 @@ export function Logo({ collapsed }: { collapsed?: boolean }) {
       {!collapsed && (
         <Box sx={{ minWidth: 0 }}>
           <Typography sx={{ fontWeight: 750, fontSize: 15, letterSpacing: '-0.02em', lineHeight: 1.1 }}>
-            アフロ<Box component="span" sx={{ color: tokens.color.primary }}>CMS</Box>
+            アフロ <Box component="span" sx={{ color: tokens.color.primary }}>AI CMS</Box>
           </Typography>
           <Typography sx={{ fontSize: 12, color: tokens.color.muted, letterSpacing: '0.04em', lineHeight: 1.3 }}>AI Web Production</Typography>
         </Box>
