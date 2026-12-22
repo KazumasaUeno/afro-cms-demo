@@ -157,11 +157,11 @@ import { buildSpike, SPIKES } from '../lib/spikes.ts';
 import type { SpikeKey } from '../lib/spikes.ts';
 import { classify } from '../spikes-src/s5/detect.mjs';
 
-test('試作 5 本: 名前は afrocms-stg-*・全ロールに上限・使い捨てタグ・stg 以外は拒否', () => {
+test('試作 6 本: 名前は afrocms-stg-*・全ロールに上限・使い捨てタグ・stg 以外は拒否', () => {
   for (const key of Object.keys(SPIKES) as SpikeKey[]) {
     const app = new App();
     const st = buildSpike(app, key);
-    assert.match(st.stackName, /^afrocms-stg-spk[1-5]-/);
+    assert.match(st.stackName, /^afrocms-stg-spk[1-6]-/);
     const t = Template.fromStack(st);
     const roles = Object.values(t.findResources('AWS::IAM::Role'));
     assert.ok(roles.length > 0, `${key}: ロール 0 件`);
@@ -197,4 +197,20 @@ test('S5: 検知の分類（TTL の REMOVE は除外・MODIFY/ユーザーの RE
   assert.equal(classify({ eventName: 'REMOVE' }).violation, true);
   assert.equal(classify({ eventName: 'REMOVE', userIdentity: { type: 'Service', principalId: 'other.amazonaws.com' } }).violation, true);
   assert.equal(classify({ eventName: 'INSERT' }).violation, false);
+});
+
+test('S6: CUSTOM_AUTH のみ・SRP/パスワード直送なし・MFA OPTIONAL(TOTP)・3 トリガー・存在秘匿', () => {
+  const t = Template.fromStack(buildSpike(new App(), 'spk6'));
+  const clients = Object.values(t.findResources('AWS::Cognito::UserPoolClient'));
+  assert.equal(clients.length, 2);
+  const client = clients.find((c) => c.Properties.ClientName === 'afrocms-stg-spk6-client')!;
+  const admin = clients.find((c) => c.Properties.ClientName === 'afrocms-stg-spk6-adminclient')!;
+  assert.deepEqual([...admin.Properties.ExplicitAuthFlows].sort(), ['ALLOW_ADMIN_USER_PASSWORD_AUTH', 'ALLOW_REFRESH_TOKEN_AUTH']);
+  assert.deepEqual([...client.Properties.ExplicitAuthFlows].sort(), ['ALLOW_CUSTOM_AUTH', 'ALLOW_REFRESH_TOKEN_AUTH']);
+  assert.equal(client.Properties.PreventUserExistenceErrors, 'ENABLED');
+  const [pool] = Object.values(t.findResources('AWS::Cognito::UserPool'));
+  assert.equal(pool.Properties.MfaConfiguration, 'OPTIONAL');
+  assert.deepEqual(Object.keys(pool.Properties.LambdaConfig).sort(), ['CreateAuthChallenge', 'DefineAuthChallenge', 'VerifyAuthChallengeResponse']);
+  assert.equal(pool.Properties.UsernameConfiguration.CaseSensitive, false);
+  t.hasResourceProperties('AWS::DynamoDB::Table', { TimeToLiveSpecification: { AttributeName: 'ttl', Enabled: true } });
 });

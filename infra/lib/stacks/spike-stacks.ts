@@ -263,3 +263,60 @@ export class Spike5AppendOnly extends Stack {
     new CfnOutput(this, 'SinkUrl', { value: q.queueUrl });
   }
 }
+
+/** S6（U1c）: Cognito CUSTOM_AUTH（SRP_A 起点）＋自前の連続失敗カウンタ（REQ-AWS-205, D-35/D-36）。SMS・Plus は使わない。 */
+export class Spike6CustomAuth extends Stack {
+  constructor(scope: Construct, id: string, props: StackProps) {
+    super(scope, id, props);
+    const table = new dynamodb.Table(this, 'Counter', {
+      tableName: 'afrocms-stg-spk6-counter',
+      partitionKey: S('PK'),
+      ...tableDefaults,
+      timeToLiveAttribute: 'ttl',
+    });
+    const fn = new lambda.Function(this, 'AuthFn', {
+      runtime: lambda.Runtime.NODEJS_22_X,
+      handler: 'index.handler',
+      code: lambda.Code.fromAsset(srcDir('s6')),
+      environment: { TABLE: table.tableName, LOCK_SECONDS: '60' },
+      timeout: Duration.seconds(10),
+      logGroup: lg(this, 'AuthLg'),
+    });
+    table.grantReadWriteData(fn);
+    // プール ARN を直接参照すると トリガー登録と循環するため userpool/* （同アカウント・同リージョン）
+    fn.addToRolePolicy(new iam.PolicyStatement({ actions: ['cognito-idp:AdminUserGlobalSignOut', 'cognito-idp:AdminInitiateAuth', 'cognito-idp:AdminRespondToAuthChallenge'], resources: [`arn:aws:cognito-idp:${this.region}:${this.account}:userpool/*`] }));
+    const pool = new cognito.UserPool(this, 'Pool', {
+      userPoolName: 'afrocms-stg-spk6-pool',
+      featurePlan: cognito.FeaturePlan.ESSENTIALS,
+      selfSignUpEnabled: false,
+      signInAliases: { username: true },
+      signInCaseSensitive: false,
+      mfa: cognito.Mfa.OPTIONAL,
+      mfaSecondFactor: { otp: true, sms: false },
+      accountRecovery: cognito.AccountRecovery.NONE,
+      removalPolicy: RemovalPolicy.DESTROY,
+      deletionProtection: false,
+    });
+    pool.addTrigger(cognito.UserPoolOperation.DEFINE_AUTH_CHALLENGE, fn);
+    pool.addTrigger(cognito.UserPoolOperation.CREATE_AUTH_CHALLENGE, fn);
+    pool.addTrigger(cognito.UserPoolOperation.VERIFY_AUTH_CHALLENGE_RESPONSE, fn);
+    const client = pool.addClient('Client', {
+      userPoolClientName: 'afrocms-stg-spk6-client',
+      generateSecret: false,
+      preventUserExistenceErrors: true,
+      authFlows: { custom: true }, // CDK は ALLOW_REFRESH_TOKEN_AUTH を常に付ける。SRP/パスワード直送は許可しない
+    });
+    // 設計 B 用: サーバー（トリガー Lambda）だけが AdminInitiateAuth で使う内部クライアント。利用者の画面は使わない（IAM 署名が要る）
+    const adminClient = pool.addClient('AdminClient', {
+      userPoolClientName: 'afrocms-stg-spk6-adminclient',
+      generateSecret: false,
+      preventUserExistenceErrors: true,
+      authFlows: { adminUserPassword: true },
+    });
+    new CfnOutput(this, 'PoolId', { value: pool.userPoolId });
+    new CfnOutput(this, 'ClientId', { value: client.userPoolClientId });
+    new CfnOutput(this, 'AdminClientId', { value: adminClient.userPoolClientId });
+    new CfnOutput(this, 'TableName', { value: table.tableName });
+    new CfnOutput(this, 'FnName', { value: fn.functionName });
+  }
+}

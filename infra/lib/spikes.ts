@@ -2,7 +2,7 @@ import type { App, Stack } from 'aws-cdk-lib';
 import { ACCOUNTS, TOKYO, baseTags } from './config.ts';
 import { applyBoundary, applyTags } from './aspects.ts';
 import { stgBoundaryArn } from './policies/stg-boundary.ts';
-import { Spike1Txn, Spike2LeadingKeys, Spike3Events, Spike4Cognito, Spike5AppendOnly } from './stacks/spike-stacks.ts';
+import { Spike1Txn, Spike2LeadingKeys, Spike3Events, Spike4Cognito, Spike5AppendOnly, Spike6CustomAuth } from './stacks/spike-stacks.ts';
 
 export const SPIKES = {
   spk1: { name: 'afrocms-stg-spk1-txn', ctor: Spike1Txn },
@@ -10,6 +10,7 @@ export const SPIKES = {
   spk3: { name: 'afrocms-stg-spk3-events', ctor: Spike3Events },
   spk4: { name: 'afrocms-stg-spk4-cognito', ctor: Spike4Cognito },
   spk5: { name: 'afrocms-stg-spk5-appendonly', ctor: Spike5AppendOnly },
+  spk6: { name: 'afrocms-stg-spk6-customauth', ctor: Spike6CustomAuth },
 } as const;
 export type SpikeKey = keyof typeof SPIKES;
 
