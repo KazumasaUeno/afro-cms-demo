@@ -8,6 +8,7 @@ import * as s3 from 'aws-cdk-lib/aws-s3';
 import type { Construct } from 'constructs';
 import { ACCOUNTS, ORG_ID, TOKYO, TRAIL_BUCKET, TRAIL_NAME, TRAIL_RETENTION_DAYS, QUALIFIER } from '../config.ts';
 import { alertTopic } from './alert-topic.ts';
+import { formsBucketName } from '../names.ts';
 
 interface Props extends StackProps {
   alertEmail: string;
@@ -77,7 +78,18 @@ export class MgmtTrailStack extends Stack {
       isOrganizationTrail: true,
       includeGlobalServiceEvents: true,
       enableLogFileValidation: true,
-      eventSelectors: [{ readWriteType: 'All', includeManagementEvents: true }],
+      // 管理イベント全部＋フォームのバケットの S3 データイベント（計画 §10 監査。メンバーアカウントの SCP は PutEventSelectors を拒否するため、記録は組織の証跡＝管理アカウントで行う）
+      advancedEventSelectors: [
+        { name: 'management', fieldSelectors: [{ field: 'eventCategory', equalTo: ['Management'] }] },
+        {
+          name: 'forms-s3-data',
+          fieldSelectors: [
+            { field: 'eventCategory', equalTo: ['Data'] },
+            { field: 'resources.type', equalTo: ['AWS::S3::Object'] },
+            { field: 'resources.ARN', startsWith: (['stg', 'prod'] as const).map((e) => `arn:aws:s3:::${formsBucketName(e)}/`) },
+          ],
+        },
+      ],
     });
     trail.node.addDependency(bucket.policy!);
 

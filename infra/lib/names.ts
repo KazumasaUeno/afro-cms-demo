@@ -30,6 +30,8 @@ export const FN = {
   authPretoken: 'auth-pretoken',
   auditDetector: 'audit-detector',
   eventsAuthorizer: 'events-authorizer',
+  apiHealth: 'api-health',
+  projection: 'projection',
 } as const;
 export type FnKey = keyof typeof FN;
 export const fnName = (env: AppEnv, k: FnKey): string => `${pfx(env)}-fn-${FN[k]}`;
@@ -42,15 +44,28 @@ export const fnRoleArn = (env: AppEnv, k: FnKey): string => `arn:aws:iam::${ACCO
  * USER#・INVITE#・SITEKEY#・ORG#・DOMAIN# と全社横断の索引を扱う API だけ。会社用の API・認証トリガー・仲介 Lambda は含めない。
  * 変更は IAM の変更＝security-engineer の確認事項（テストが一覧を固定している）。
  */
+/** 射影 Lambda が書ける全社共通の接頭辞（cms-main の Streams → PROJ#・USER#。T# は書けない）。 */
+export const PROJECTION_WRITE_PATTERNS = ['PROJ#*', 'USER#*'];
 export const GLOBAL_ASSUMERS: FnKey[] = ['apiIdentity', 'apiAdmin'];
+/** STS の仲介 Lambda（会社用の一時権限を渡す唯一の関数）。名前は FN.stsBroker。テストが固定する。 */
+export const STS_BROKER: FnKey = 'stsBroker';
 
 export const tenantRoleName = (env: AppEnv): string => `${pfx(env)}-tenant-data`;
 export const globalRoleName = (env: AppEnv): string => `${pfx(env)}-global-data`;
+/** 非常用（break-glass）ロール。Identity Center の人だけ・1 時間・使用で警報（計画 §10 監査）。 */
+export const breakGlassRoleName = (env: AppEnv): string => `${pfx(env)}-break-glass`;
+/** CMS 画面・アバター枠の配信元バケット（us-east-1。CloudFront の OAC だけが読む。D-32・D-34）。 */
+export type WebKind = 'cms' | 'frame';
+export const webBucketName = (env: AppEnv, k: WebKind): string => `${pfx(env)}-web-${k}-${ACCOUNTS[env]}-use1`;
+/** フォームの受付ファイルのバケット（U3f が使う。S3 データイベントを記録する対象。計画 §10）。 */
+export const formsBucketName = (env: AppEnv): string => `${pfx(env)}-forms-${ACCOUNTS[env]}-apne1`;
+export const FORMS_BUCKET_PREFIX = 'afrocms-';
 export const migrationRoleName = (env: AppEnv): string => `${pfx(env)}-migration-writer`;
 export const roleArn = (env: AppEnv, name: string): string => `arn:aws:iam::${ACCOUNTS[env]}:role/${name}`;
 
 /** 全社共通の項目のキー（会社の接頭辞 T# が付かないもの。authz-mapping G-2）。GSI のパーティションキーの値を含む。 */
-export const GLOBAL_KEY_PATTERNS = ['USER#*', 'INVITE#*', 'SITEKEY#*', 'ORG#*', 'DOMAIN#*', 'EMAIL#*', 'PROJECTS', 'APPROVALS', 'EXPIRY'];
+/** backend/src/platform/keys.ts（feat/aws-backend-u2 bdf1950）の GLOBAL_KEY_PATTERNS と同じ並び・同じ値（PROJ#・IDEM# を追加。ORG# は会社情報・フォーム閲覧記録で使うので残す）。 */
+export const GLOBAL_KEY_PATTERNS = ['USER#*', 'INVITE#*', 'SITEKEY#*', 'ORG#*', 'DOMAIN#*', 'EMAIL#*', 'PROJ#*', 'IDEM#*', 'PROJECTS', 'APPROVALS', 'EXPIRY'];
 
 /** 移行専用ロール（U6）の有効期限 T_switch。[ASSUMPTION] 仮の日付。切り替えの日程が決まったら変える（過ぎると全操作が拒否される）。 */
 export const MIGRATION_CUTOFF_IS_PLACEHOLDER = true; // runbook で日時を確定したら false にする（prod の合成以外が通るようになる）
@@ -64,3 +79,7 @@ export const AUTH_RATE_LIMIT_PER_5MIN = 300;
 export const ACCESS_TOKEN_MINUTES = 15;
 export const REFRESH_TOKEN_DAYS = 30; // [ASSUMPTION]
 export const BACKUP_RETAIN_DAYS = 3; // REQ-AWS-807: 毎日・3 世代
+
+/** [TARGET] CMS 画面・枠の WAF: 同一 IP から 5 分間 2000 回（COUNT。静的配信なので緩く）。 */
+export const WEB_RATE_LIMIT_PER_5MIN = 2000;
+export const API_THROTTLE = { rate: 50, burst: 100 };

@@ -12,6 +12,8 @@ import { DataStack } from './stacks/data-stack.ts';
 import { AccessStack } from './stacks/access-stack.ts';
 import { AuthStack } from './stacks/auth-stack.ts';
 import { PlatformStack } from './stacks/platform-stack.ts';
+import { EdgeStack } from './stacks/edge-stack.ts';
+import { ApiStack } from './stacks/api-stack.ts';
 import { boundaryArn } from './policies/stg-boundary.ts';
 import { applyBoundary } from './aspects.ts';
 import type { AppEnv } from './names.ts';
@@ -76,5 +78,10 @@ function appStacks(app: App, env: AppEnv, tokyo: { account: string; region: stri
   const access = mk(new AccessStack(app, stackName(env, 'access'), { env: tokyo, appEnv: env, terminationProtection: prodLike, keyArn: data.key.keyArn, alertTopic: data.alertTopic }));
   const auth = mk(new AuthStack(app, stackName(env, 'auth'), { env: tokyo, appEnv: env, terminationProtection: prodLike, alertTopic: data.alertTopic }));
   const platform = mk(new PlatformStack(app, stackName(env, 'platform'), { env: tokyo, appEnv: env, terminationProtection: prodLike, alertTopic: data.alertTopic }));
-  return [data, access, auth, platform];
+  // 配信（us-east-1。CloudFront の WAF はここにしか置けない）と HTTP API（認証のプールに依存）。edge は固定アドレスなので終了保護を両環境で付ける（D-32・D-34）
+  const edge = mk(new EdgeStack(app, stackName(env, 'edge'), { env: { account: tokyo.account, region: VIRGINIA }, appEnv: env, terminationProtection: true }));
+  const api = mk(new ApiStack(app, stackName(env, 'api'), {
+    env: tokyo, appEnv: env, terminationProtection: prodLike, userPoolId: auth.pool.userPoolId, appClientId: auth.appClient.userPoolClientId, alertTopic: data.alertTopic,
+  }));
+  return [data, access, auth, platform, edge, api];
 }

@@ -3,7 +3,7 @@
 // 規則: Allow に Scan/PartiQL/Streams を入れない・LeadingKeys は Null 必須つきで書く・Deny の資源も ARN で列挙する（'*' を使わない）。
 import { ACCOUNTS, TOKYO } from '../config.ts';
 import {
-  GLOBAL_KEY_PATTERNS, MIGRATION_CUTOFF, MIGRATION_SSO_PERMISSION_SET_PATTERN, TABLE_KEYS, assetsBucketName, authCounterTableName, tableArn, tableName,
+  GLOBAL_KEY_PATTERNS, PROJECTION_WRITE_PATTERNS, MIGRATION_CUTOFF, MIGRATION_SSO_PERMISSION_SET_PATTERN, TABLE_KEYS, assetsBucketName, authCounterTableName, tableArn, tableName,
 } from '../names.ts';
 import type { AppEnv } from '../names.ts';
 
@@ -92,19 +92,81 @@ export function migrationStatements(env: AppEnv, keyArn: unknown): Stmt[] {
       Resource: withIdx(env, t.main),
     },
     {
-      // 追記専用表は Put 系のみ。BatchWriteItem は PutRequest だけを使う運用（Delete を含む要求は移行ツール側で作らない。IAM では要求の中身の種類を縛れない）
+      // 追記専用表は PutItem（1 件ずつ・attribute_not_exists 付き）だけ。BatchWriteItem は Allow しない:
+      // IAM は要求の中身（PutRequest か DeleteRequest か）を縛れず、BatchWriteItem は削除が通る（S5 F-5.1）。
+      // 一括投入が使えるのは cms-main だけ（MigrationWriteMain）。表の資源ポリシーも全員の BatchWriteItem を拒否する。
       Sid: 'MigrationAppendAudit',
       Effect: 'Allow',
-      Action: ['dynamodb:PutItem', 'dynamodb:BatchWriteItem', 'dynamodb:GetItem', 'dynamodb:Query', 'dynamodb:DescribeTable'],
+      Action: ['dynamodb:PutItem', 'dynamodb:GetItem', 'dynamodb:Query', 'dynamodb:DescribeTable'],
       Resource: [t.audit, t.formAccess].flatMap((n) => withIdx(env, n)),
     },
-    { Sid: 'MigrationDenyUpdateDelete', Effect: 'Deny', Action: ['dynamodb:UpdateItem', 'dynamodb:DeleteItem'], Resource: [tableArn(env, t.audit), tableArn(env, t.formAccess)] },
+    { Sid: 'MigrationDenyUpdateDelete', Effect: 'Deny', Action: ['dynamodb:UpdateItem', 'dynamodb:DeleteItem', 'dynamodb:BatchWriteItem'], Resource: [tableArn(env, t.audit), tableArn(env, t.formAccess)] },
     ...denyScanStreams(env).slice(0, 2),
     { Sid: 'MigrationFiles', Effect: 'Allow', Action: ['s3:PutObject', 's3:GetObject'], Resource: `${bucketArn}/*` },
     { Sid: 'MigrationFilesList', Effect: 'Allow', Action: 's3:ListBucket', Resource: bucketArn },
     kmsStatement(env, keyArn),
     // T_switch（切り替えの時刻）を過ぎたら、このロールのすべての操作を拒否する（新しい引き受けも信頼側で拒否）
     { Sid: 'DenyAfterSwitch', Effect: 'Deny', Action: '*', Resource: '*', Condition: { DateGreaterThan: { 'aws:CurrentTime': MIGRATION_CUTOFF } } },
+  ];
+}
+
+/** 射影 Lambda（cms-main の Streams → PROJ#・USER# の写し）。会社の接頭辞 T# は書けない（許可の条件＋明示 Deny）。仲介役を通さない自前のロール。 */
+export function projectionStatements(env: AppEnv, keyArn: unknown): Stmt[] {
+  const t = tabs(env);
+  return [
+    { Sid: 'ProjectionWrite', Effect: 'Allow', Action: ['dynamodb:PutItem', 'dynamodb:DeleteItem'], Resource: withIdx(env, t.main), Condition: hardLeading(PROJECTION_WRITE_PATTERNS) },
+    { Sid: 'DenyProjectionTenantKeys', Effect: 'Deny', Action: 'dynamodb:*', Resource: withIdx(env, t.main), Condition: { 'ForAnyValue:StringLike': { 'dynamodb:LeadingKeys': ['T#*'] } } },
+    kmsStatement(env, keyArn),
+  ];
+}
+
+/** 非常用ロール（break-glass）。cms-main は条件なしで読み書き（会社をまたいで調べて直す）・追記専用表は読むだけ・ストリーム/PartiQL 書き込みなし。 */
+export function breakGlassStatements(env: AppEnv, keyArn: unknown): Stmt[] {
+  const t = tabs(env);
+  const bucketArn = `arn:aws:s3:::${assetsBucketName(env)}`;
+  return [
+    { Sid: 'BreakGlassMain', Effect: 'Allow', Action: [...DATA_RW, 'dynamodb:Scan', 'dynamodb:DescribeTable'], Resource: withIdx(env, t.main) },
+    { Sid: 'BreakGlassReadAppendOnly', Effect: 'Allow', Action: ['dynamodb:GetItem', 'dynamodb:Query', 'dynamodb:BatchGetItem', 'dynamodb:Scan', 'dynamodb:DescribeTable'], Resource: [t.audit, t.formAccess].flatMap((n) => withIdx(env, n)) },
+    { Sid: 'DenyMutateAppendOnly', Effect: 'Deny', Action: [...MUTATE, 'dynamodb:PutItem'], Resource: [tableArn(env, t.audit), tableArn(env, t.formAccess)] },
+    { Sid: 'BreakGlassFiles', Effect: 'Allow', Action: ['s3:GetObject', 's3:PutObject'], Resource: `${bucketArn}/*` },
+    { Sid: 'BreakGlassFilesList', Effect: 'Allow', Action: 's3:ListBucket', Resource: bucketArn },
+    kmsStatement(env, keyArn),
+  ];
+}
+
+/** 非常用ロールの信頼: Identity Center の許可セットのロールだけ（移行ロールと同じ形。期限はなし＝使用のたびに警報）。 */
+export function breakGlassTrust(env: AppEnv): Record<string, unknown> {
+  return {
+    Version: '2012-10-17',
+    Statement: [{
+      Effect: 'Allow',
+      Principal: { AWS: `arn:aws:iam::${ACCOUNTS[env]}:root` },
+      Action: 'sts:AssumeRole',
+      Condition: { ArnLike: { 'aws:PrincipalArn': `arn:aws:iam::${ACCOUNTS[env]}:role/aws-reserved/sso.amazonaws.com/*/${MIGRATION_SSO_PERMISSION_SET_PATTERN}` } },
+    }],
+  };
+}
+
+/** 追記専用の表（cms-audit・cms-form-access）の資源ポリシー。ID ベースの Deny を迂回する管理者も含め全員の更新・削除・一括書き込みを拒否する（REQ-AWS-803）。 */
+export function appendOnlyResourcePolicy(env: AppEnv, tableNameStr: string, cfnExecRoleArn: string): Stmt[] {
+  const res = withIdx(env, tableNameStr);
+  return [
+    {
+      Sid: 'DenyMutateEveryone',
+      Effect: 'Deny',
+      Principal: '*',
+      Action: ['dynamodb:UpdateItem', 'dynamodb:DeleteItem', 'dynamodb:BatchWriteItem', 'dynamodb:PartiQLUpdate', 'dynamodb:PartiQLDelete'],
+      Resource: res,
+    },
+    {
+      // 資源ポリシーを変えられるのは IaC の実行ロールだけ（管理者が外して迂回できない）。ロックアウト時は CFN 経由で直す
+      Sid: 'DenyPolicyTamperExceptIac',
+      Effect: 'Deny',
+      Principal: '*',
+      Action: ['dynamodb:PutResourcePolicy', 'dynamodb:DeleteResourcePolicy'],
+      Resource: res.slice(0, 1),
+      Condition: { ArnNotLike: { 'aws:PrincipalArn': cfnExecRoleArn } },
+    },
   ];
 }
 

@@ -1,14 +1,16 @@
 import { Duration, Stack } from 'aws-cdk-lib';
 import type { StackProps } from 'aws-cdk-lib';
+import * as events from 'aws-cdk-lib/aws-events';
+import * as targets from 'aws-cdk-lib/aws-events-targets';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import type { Construct } from 'constructs';
 import { appFn } from '../constructs/fn.ts';
 import {
-  GLOBAL_ASSUMERS, fnRoleArn, globalRoleName, migrationRoleName, roleArn, tenantRoleName,
+  GLOBAL_ASSUMERS, breakGlassRoleName, fnRoleArn, globalRoleName, migrationRoleName, pfx, roleArn, tableName, tenantRoleName,
 } from '../names.ts';
 import type { AppEnv } from '../names.ts';
-import { TENANT_TRUST_CONDITIONS, globalStatements, migrationStatements, migrationTrust, tenantStatements } from '../policies/data-access.ts';
+import { TENANT_TRUST_CONDITIONS, breakGlassStatements, breakGlassTrust, globalStatements, projectionStatements, migrationStatements, migrationTrust, tenantStatements } from '../policies/data-access.ts';
 
 export interface AccessStackProps extends StackProps {
   appEnv: AppEnv;
@@ -65,6 +67,40 @@ export class AccessStack extends Stack {
       maxSessionDuration: 3600,
       assumeRolePolicyDocument: migrationTrust(env),
       policies: [{ policyName: 'migration', policyDocument: { Version: '2012-10-17', Statement: migrationStatements(env, props.keyArn) } }],
+    });
+
+    // ---- 射影 Lambda（cms-main の Streams → PROJ#・USER# の写し）。自前のロール（仲介役を通さない）。コードは後（backend projection.ts）・Streams の結びは未作成
+    const proj = appFn(this, 'Projection', { env, key: 'projection', src: 'placeholder', alarmTopic: props.alertTopic });
+    proj.role.addToPolicy(new iam.PolicyStatement({
+      actions: ['dynamodb:PutItem', 'dynamodb:DeleteItem'],
+      resources: [`arn:aws:dynamodb:${this.region}:${this.account}:table/${tableName(env, 'main')}`, `arn:aws:dynamodb:${this.region}:${this.account}:table/${tableName(env, 'main')}/index/*`],
+      conditions: projectionStatements(env, props.keyArn)[0].Condition as Record<string, unknown>,
+    }));
+    proj.role.addToPolicy(iam.PolicyStatement.fromJson(projectionStatements(env, props.keyArn)[1]));
+    proj.role.addToPolicy(iam.PolicyStatement.fromJson(projectionStatements(env, props.keyArn)[2]));
+
+    // ---- 非常用（break-glass）ロール: Identity Center の人だけ・1 時間。使うと警報（引き受け＋そのロールでの全操作。計画 §10 監査）
+    const bgName = breakGlassRoleName(env);
+    new iam.CfnRole(this, 'BreakGlassRole', {
+      roleName: bgName,
+      description: 'afro-cms emergency (break-glass) role. Assumable by Identity Center role only, 1h. Any use alerts. Append-only tables read-only.',
+      maxSessionDuration: 3600,
+      assumeRolePolicyDocument: breakGlassTrust(env),
+      policies: [{ policyName: 'break-glass', policyDocument: { Version: '2012-10-17', Statement: breakGlassStatements(env, props.keyArn) } }],
+    });
+    const bgArn = roleArn(env, bgName);
+    const p = pfx(env);
+    new events.Rule(this, 'BreakGlassAssumed', {
+      ruleName: `${p}-break-glass-assumed`,
+      description: 'break-glass role AssumeRole (management event, this region)',
+      eventPattern: { source: ['aws.sts'], detailType: ['AWS API Call via CloudTrail'], detail: { eventSource: ['sts.amazonaws.com'], eventName: ['AssumeRole'], requestParameters: { roleArn: [bgArn] } } },
+      targets: [new targets.SnsTopic(props.alertTopic)],
+    });
+    new events.Rule(this, 'BreakGlassUsed', {
+      ruleName: `${p}-break-glass-used`,
+      description: 'any API call made with the break-glass role session (management events, this region)',
+      eventPattern: { detailType: ['AWS API Call via CloudTrail'], detail: { userIdentity: { sessionContext: { sessionIssuer: { arn: [bgArn] } } } } },
+      targets: [new targets.SnsTopic(props.alertTopic)],
     });
   }
 }
