@@ -1736,3 +1736,9 @@
 - 変えないもの: 紹介動画の中の文字・コードのコメント・functions
 - 戻し方: この変更を戻して hosting:app を出し直す（戻し先 011179d）
 - 本番反映（2026-12-22。ユーザー GO）: hosting:app だけ（afro-cms-4a6ff）
+
+## 紹介ページ（LP）を公開デモに追加 — 2026-12-22（feat/landing-page）
+
+- `lp/`（静的 HTML・CSS・JS）。GitHub Pages の `/lp/` だけで公開し、本番（hosting:app）には入れない（workflow で `dist/lp` へ写す）。動画・写真・ロゴは `public/` の既存のものを参照する
+- 検索には載せない（noindex）。問い合わせ先は `lp/js/main.js` の `CONTACT_URL`（未定の間は「準備中」）
+- 戻し方: `lp/` と workflow の 1 行を消して push する

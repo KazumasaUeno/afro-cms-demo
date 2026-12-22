@@ -30,6 +30,8 @@ jobs:
           VITE_BASE: /${{ github.event.repository.name }}/
       # SPA のため、/site などへ直接アクセス・再読み込みしても index.html を返す
       - run: cp dist/index.html dist/404.html
+      # 紹介ページ（/lp/）。public/ に置くと本番（dist-live）にも入るので、Pages のときだけ足す
+      - run: cp -r lp dist/lp
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
