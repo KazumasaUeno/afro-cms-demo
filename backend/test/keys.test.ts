@@ -69,7 +69,7 @@ test('server-owned attribute list is ONE list (entity/orgId/gen/requestHash/prox
   assert.throws(() => pickAllowed({ title: 'a', extra: 1 }, ['title']), ApiError);
   assert.deepEqual(pickAllowed({ title: 'a' }, ['title']), { title: 'a' });
 });
-test('EXPECTED-FAIL until infra/lib/names.ts GLOBAL_KEY_PATTERNS adds PROJ#* and IDEM#* (U2 security #3)', () => {
+test('backend GLOBAL_KEY_PATTERNS equals infra/lib/names.ts (U2 security #3)', () => {
   const src = readFileSync(new URL('../../infra/lib/names.ts', import.meta.url), 'utf8');
   const m = /GLOBAL_KEY_PATTERNS\s*=\s*\[([^\]]*)\]/.exec(src);
   assert.ok(m, 'GLOBAL_KEY_PATTERNS not found in infra names.ts');
