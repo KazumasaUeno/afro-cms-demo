@@ -151,3 +151,50 @@ test('アカウント別予算（prod 1 本・stg はユーザー決定で 0 本
   a['afrocms-mgmt-governance'].resourceCountIs('AWS::SNS::Subscription', 1);
   assert.ok(Object.keys(a['afrocms-mgmt-governance'].findResources('AWS::SNS::Subscription'))[0].includes('EmailSubR2'));
 });
+
+// ---- U1b 試作（S11〜S15）
+import { buildSpike, SPIKES } from '../lib/spikes.ts';
+import type { SpikeKey } from '../lib/spikes.ts';
+import { classify } from '../spikes-src/s5/detect.mjs';
+
+test('試作 5 本: 名前は afrocms-stg-*・全ロールに上限・使い捨てタグ・stg 以外は拒否', () => {
+  for (const key of Object.keys(SPIKES) as SpikeKey[]) {
+    const app = new App();
+    const st = buildSpike(app, key);
+    assert.match(st.stackName, /^afrocms-stg-spk[1-5]-/);
+    const t = Template.fromStack(st);
+    const roles = Object.values(t.findResources('AWS::IAM::Role'));
+    assert.ok(roles.length > 0, `${key}: ロール 0 件`);
+    for (const r of roles) assert.equal(r.Properties.PermissionsBoundary, stgBoundaryArn(), key);
+    const tags = app.synth().getStackByName(st.stackName).tags;
+    assert.equal(tags.Disposable, 'true');
+    assert.ok(tags.ExpireAfter);
+    assert.throws(() => buildSpike(new App(), key, { callerAccount: ACCOUNTS.prod }), /アカウント不一致/);
+  }
+});
+
+test('試作: Lambda 関数 URL なし・メール購読なし・SMS なし・DeletionPolicy は削除可', () => {
+  for (const key of Object.keys(SPIKES) as SpikeKey[]) {
+    const t = Template.fromStack(buildSpike(new App(), key));
+    t.resourceCountIs('AWS::Lambda::Url', 0);
+    t.resourceCountIs('AWS::SNS::Subscription', key === 'spk5' ? 1 : 0);
+    const j = JSON.stringify(t.toJSON());
+    assert.ok(!j.includes('"Protocol":"email"'), key);
+    assert.ok(!j.includes('SmsConfiguration'), key);
+    for (const r of Object.values(t.toJSON().Resources as Record<string, { DeletionPolicy?: string }>)) assert.notEqual(r.DeletionPolicy, 'Retain', key);
+  }
+});
+
+test('S2: テナントのロールの信頼にタグ形式条件・LeadingKeys に PrincipalTag', () => {
+  const t = Template.fromStack(buildSpike(new App(), 'spk2'));
+  const j = JSON.stringify(t.toJSON());
+  for (const k of ['aws:RequestTag/org', 'org-?*', 'aws:TagKeys', 'dynamodb:LeadingKeys', 'aws:PrincipalTag/org', 'sts:TagSession']) assert.ok(j.includes(k), k);
+});
+
+test('S5: 検知の分類（TTL の REMOVE は除外・MODIFY/ユーザーの REMOVE は違反）', () => {
+  assert.equal(classify({ eventName: 'MODIFY' }).violation, true);
+  assert.equal(classify({ eventName: 'REMOVE', userIdentity: { type: 'Service', principalId: 'dynamodb.amazonaws.com' } }).violation, false);
+  assert.equal(classify({ eventName: 'REMOVE' }).violation, true);
+  assert.equal(classify({ eventName: 'REMOVE', userIdentity: { type: 'Service', principalId: 'other.amazonaws.com' } }).violation, true);
+  assert.equal(classify({ eventName: 'INSERT' }).violation, false);
+});
