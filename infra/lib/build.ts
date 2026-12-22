@@ -37,11 +37,11 @@ export function build(app: App, opts: BuildOptions): Stack[] {
       applyTags(g, baseTags('mgmt', false));
       stacks.push(t, g);
     } else if (env === 'stg') {
-      const s = new StgBaselineStack(app, stackName('stg', 'baseline'), { env: tokyo, terminationProtection: true });
+      const s = new StgBaselineStack(app, stackName('stg', 'baseline'), { env: tokyo, terminationProtection: true, alertEmail: alertEmail(opts.allowPlaceholderEmail) });
       applyTags(s, baseTags('stg', false));
       stacks.push(s);
     } else {
-      const p = new ProdBaselineStack(app, stackName('prod', 'baseline'), { env: tokyo, terminationProtection: true });
+      const p = new ProdBaselineStack(app, stackName('prod', 'baseline'), { env: tokyo, terminationProtection: true, alertEmail: alertEmail(opts.allowPlaceholderEmail) });
       applyTags(p, baseTags('prod', false));
       const c = new ProdProbeStack(app, stackName('prod', 'probe'), { env: tokyo });
       applyTags(c, baseTags('prod', true, expire));

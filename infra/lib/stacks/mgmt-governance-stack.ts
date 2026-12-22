@@ -1,6 +1,5 @@
 import { Stack } from 'aws-cdk-lib';
 import type { StackProps } from 'aws-cdk-lib';
-import * as budgets from 'aws-cdk-lib/aws-budgets';
 import * as events from 'aws-cdk-lib/aws-events';
 import * as targets from 'aws-cdk-lib/aws-events-targets';
 import * as organizations from 'aws-cdk-lib/aws-organizations';
@@ -8,31 +7,10 @@ import type { Construct } from 'constructs';
 import { BUDGET_ALARM_USD, BUDGET_NOTICE_USD, SCP_NAME } from '../config.ts';
 import { scpBaselineDocument } from '../policies/scp-baseline.ts';
 import { alertTopic } from './alert-topic.ts';
+import { budget } from './budget.ts';
 
 interface Props extends StackProps {
   alertEmail: string;
-}
-
-type Thr = { type: 'ACTUAL' | 'FORECASTED'; pct: number };
-
-function budget(self: Construct, id: string, name: string, usd: number, thresholds: Thr[], email: string) {
-  return new budgets.CfnBudget(self, id, {
-    budget: {
-      budgetName: name,
-      budgetType: 'COST',
-      timeUnit: 'MONTHLY',
-      budgetLimit: { amount: usd, unit: 'USD' },
-    },
-    notificationsWithSubscribers: thresholds.map((t) => ({
-      notification: {
-        notificationType: t.type,
-        comparisonOperator: 'GREATER_THAN',
-        threshold: t.pct,
-        thresholdType: 'PERCENTAGE',
-      },
-      subscribers: [{ subscriptionType: 'EMAIL', address: email }],
-    })),
-  });
 }
 
 /** M2: SCP（作成のみ・アタッチは別操作）＋ 予算（組織全体 2 本）＋ ルートログイン検知。us-east-1。 */

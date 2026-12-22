@@ -18,3 +18,10 @@ C1/C2: implemented in boundary (synth-tested); live tests NOT run (S9 not done).
 ## Deviations
 - Per-account budgets (stg/prod) not created (U-2). Options: user enables member-account budget access in Billing, or LinkedAccount budgets in mgmt (~$0.6/mo each beyond the 2 free).
 - Budgets use USD (CFN). Costs: no cost data yet (<24h).
+
+## Follow-up 2026-12-22 (user-approved)
+- SNS: both mgmt email subs (rootlogin us-east-1, tamper ap-northeast-1) had expired (unconfirmed >3 days; list = empty). Re-created via IaC: alert-topic.ts subscription id now `EmailSub${EMAIL_SUB_REV}` (R2; bump to resend). cdk deploy mgmt-trail + mgmt-governance OK (old sub destroyed, new created). Verified: each topic 1 email sub, PendingConfirmation (USER must click). No other SNS email subscription exists in U1a code/evidence.
+- Per-account budgets (method A): official docs (Cost Management user guide, "Managing your costs with AWS Budgets") say member-account owners can create their own budgets by default; no mgmt-side toggle documented. The S2 AccessDenied ("payer must enable budgets first") no longer occurs: after mgmt created its budgets, describe-budgets in stg/prod succeeds (empty). [INFERENCE: mgmt first-use enabled it]. Budget `afrocms-<env>-budget` monthly COST USD 32 (plan PLAN_U1 §budget: ASSUMPTION, 1-line change in config.ts BUDGET_MEMBER_USD), ACTUAL100 + FORECAST100, email = same as mgmt budgets (taken from env var, not committed).
+- prod: afrocms-prod-baseline deployed, budget present (1, USD 32).
+- stg: BLOCKED. cfn-exec-role is bounded by afrocms-stg-boundary which denies budgets:Modify*/Delete* (DenyOrgAndIdentity) -> CREATE_FAILED, rolled back (stack UPDATE_ROLLBACK_COMPLETE, unchanged). Fix needs a boundary exception for the exec role only (ArnNotLike aws:PrincipalArn); not applied (loosens a guardrail; needs user/security approval). stg budget count = 0.
+- Tests: 12/12 pass, typecheck clean.

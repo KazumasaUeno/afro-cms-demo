@@ -31,6 +31,9 @@ export const TRAIL_RETENTION_DAYS = 365; // 仮（OQ-14 未決）
 export const BUDGET_NOTICE_USD = 63;
 export const BUDGET_ALARM_USD = 125;
 
+// アカウント別予算（案 A・計画 PLAN_U1 §予算: 暫定 $32 ≒ 5,000 円。ASSUMPTION＝初期値）
+export const BUDGET_MEMBER_USD: Record<'stg' | 'prod', number> = { stg: 32, prod: 32 };
+
 export function stackName(env: EnvName, purpose: string): string {
   return `afrocms-${env}-${purpose}`;
 }

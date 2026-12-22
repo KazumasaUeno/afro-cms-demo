@@ -143,3 +143,11 @@ test('リポジトリのコードにメールアドレスの実値が無い', ()
     assert.deepEqual(hits, [], f);
   }
 });
+
+test('アカウント別予算（stg/prod 各 1 本）とメール購読の版', () => {
+  const a = all();
+  a['afrocms-stg-baseline'].resourceCountIs('AWS::Budgets::Budget', 1);
+  a['afrocms-prod-baseline'].resourceCountIs('AWS::Budgets::Budget', 1);
+  a['afrocms-mgmt-governance'].resourceCountIs('AWS::SNS::Subscription', 1);
+  assert.ok(Object.keys(a['afrocms-mgmt-governance'].findResources('AWS::SNS::Subscription'))[0].includes('EmailSubR2'));
+});
