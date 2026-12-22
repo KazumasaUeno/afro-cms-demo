@@ -92,3 +92,50 @@ test('#8 unknown route => 404 NOT_FOUND with no reason (never 403 UNKNOWN_ROUTE)
   assert.ok(!d.allow && d.error.code === 'NOT_FOUND' && d.error.reason === undefined);
   assert.equal(toHttpError((d as { error: ApiError }).error, 'r').statusCode, 404);
 });
+
+// ---- final batch (R1-R5) ---------------------------------------------------------
+import { PROJECT_ID_LENGTH, deriveProjectId, reservationDecision } from '../src/platform/projectId.ts';
+const rule = (id: string) => ROUTES.find((r) => r.id === id)!.rule;
+const staffFacts = (affiliation: 'internal' | 'partner') => base({
+  user: { sub: 'u1', email: 'u1@x.com', role: 'developer', status: 'active', affiliation },
+  project: { id: 'p1', orgId: 'org-a', archived: false }, projectMember: { memberRole: 'developer', flags: {} }, orgSettings: null,
+});
+test('R1/R4 in-house-only routes: internal DEV allowed, partner DEV denied; memo adds can_view', () => {
+  for (const id of ['projects.design.submit', 'projects.design.submitStudio', 'projects.studioAi.targets.put', 'projects.design.memo.put']) {
+    assert.deepEqual(rule(id).any.filter((c) => c.t !== 'C').map((c) => c.t), ['ADM', 'DEVi'], id);
+    assert.ok(judge(rule(id), staffFacts('internal')).allow, `${id} internal`);
+    assert.ok(!judge(rule(id), staffFacts('partner')).allow, `${id} partner denied`);
+  }
+  assert.ok(rule('projects.design.memo.put').any.some((c) => c.t === 'C' && c.flag === 'can_view'));
+  assert.ok(rule('projects.design.memo.put').handlerChecks?.includes('FEATURE_OFF'));
+});
+test('R3 studioAi.targets.put is versioned', () => {
+  const r = ROUTES.find((x) => x.id === 'projects.studioAi.targets.put')!;
+  assert.equal(r.ifMatch, 'required'); assert.ok(r.returnsVersion);
+});
+test('R2 multi-step routes: exactly one step commits the IDEM record and it is the LAST step', () => {
+  let multi = 0;
+  for (const r of ROUTES) {
+    const steps = r.rule.credentials;
+    if (steps.length < 2 || steps.some((s) => s.forRole)) { assert.ok(steps.every((s) => !s.idemCommit), `${r.id}: single-step/alternative routes do not flag idemCommit`); continue; }
+    multi++;
+    const idx = steps.map((s, i) => (s.idemCommit ? i : -1)).filter((i) => i >= 0);
+    assert.deepEqual(idx, [steps.length - 1], r.id);
+  }
+  assert.equal(multi, 3); // users.update, orgs.projects.create, projects.diagnoses.createFollowUp
+});
+test('R5 deterministic project id: stable, org+req scoped, long enough, valid key segment', () => {
+  const a = deriveProjectId('org-a', 'req-0123456789abcdef');
+  assert.equal(a, deriveProjectId('org-a', 'req-0123456789abcdef'));
+  assert.notEqual(a, deriveProjectId('org-b', 'req-0123456789abcdef'));
+  assert.notEqual(a, deriveProjectId('org-a', 'req-0123456789abcdeg'));
+  assert.equal(a.length, PROJECT_ID_LENGTH + 1); assert.ok(PROJECT_ID_LENGTH >= 20);
+  assert.match(a, /^p[a-z2-7]{26}$/);
+  assert.throws(() => deriveProjectId('org-a', 'short'), (e: unknown) => e instanceof ApiError && e.code === 'VALIDATION_FAILED');
+});
+test('R5 retry path: own reservation continues; anyone else\'s map => 409; none => create', () => {
+  assert.equal(reservationDecision(undefined, 'org-a', 'r1'), 'create');
+  assert.equal(reservationDecision({ orgId: 'org-a', reqId: 'r1', state: 'reserved' }, 'org-a', 'r1'), 'continue');
+  assert.equal(reservationDecision({ orgId: 'org-a', reqId: 'r1', state: 'active' }, 'org-a', 'r1'), 'continue');
+  for (const m of [{ orgId: 'org-b', reqId: 'r1' }, { orgId: 'org-a', reqId: 'r2' }]) assert.throws(() => reservationDecision({ ...m, state: 'reserved' }, 'org-a', 'r1'), (e: unknown) => e instanceof ApiError && e.code === 'ALREADY_EXISTS');
+});

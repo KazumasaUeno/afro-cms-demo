@@ -82,7 +82,7 @@ test('#6 credentials are ordered steps: projects.create = global reserve -> tena
   const pc = get('orgs.projects.create').rule.credentials;
   assert.deepEqual(pc.map((c) => c.use), ['global', 'tenant', 'global']);
   assert.equal(pc, PROJECT_CREATE_STEPS);
-  assert.ok(pc[0]!.does.includes('attribute_not_exists') && pc[0]!.does.includes('reserved') && pc[0]!.does.includes('SERVER-generated'));
+  assert.ok(pc[0]!.does.includes('attribute_not_exists') && pc[0]!.does.includes('reserved') && pc[0]!.does.includes('deriveProjectId'));
   assert.ok(pc[1]!.onFailure?.includes('projectReservationSweep') && pc[1]!.onFailure.includes('1 h'));
   assert.deepEqual(get('projects.diagnoses.createFollowUp').rule.credentials, PROJECT_CREATE_STEPS);
   const uu = get('users.update').rule.credentials;

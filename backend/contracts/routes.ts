@@ -48,9 +48,9 @@ const SID_RESERVED = { sid: ['answers', 'versions', 'refine'] } as const;
 
 /** The two-credential project creation (review #6, LEAD DECISION). Used by orgs.projects.create and diagnoses.createFollowUp. */
 export const PROJECT_CREATE_STEPS: CredentialStep[] = [
-  { use: 'global', does: 'step 1: conditional Put PROJ#{p} map {orgId, state:reserved} (attribute_not_exists; p is SERVER-generated, unique across all orgs)', onFailure: 'nothing written; safe to retry with the same Idempotency-Key' },
-  { use: 'tenant', does: 'step 2: ONE Tx writes T#{org}#P#{p} (project META with requirements={draft,0}, project members, IDEM item)', onFailure: 'map stays reserved; orphan reservations older than 1 h are removed by the scheduled job projectReservationSweep (coverage.ts). A retry with the same key finds no IDEM item and reuses the SAME reserved p (map orgId must match)' },
-  { use: 'global', does: 'step 3: conditional update PROJ#{p} map state reserved -> active (orgId must match)', onFailure: 'project exists, map still reserved: retry replays IDEM (step 2 skipped) and re-runs step 3; the sweep never deletes a map whose T# project META exists' },
+  { use: 'global', does: 'step 1: conditional Put PROJ#{p} map {orgId, reqId, state:reserved} (attribute_not_exists). p = deriveProjectId(orgId, reqId) (deterministic: src/platform/projectId.ts). If the map already exists with the SAME orgId+reqId => continue with it; any other map => 409 ALREADY_EXISTS', onFailure: 'nothing else written; safe to retry with the same Idempotency-Key' },
+  { use: 'tenant', does: 'step 2: ONE Tx writes T#{org}#P#{p} (project META with requirements={draft,0}, project members). Conditional (attribute_not_exists META) so a re-run is a no-op', onFailure: 'map stays reserved; a retry derives the SAME p and re-runs (idempotent). Orphan reservations older than 1 h are removed by the scheduled job projectReservationSweep (coverage.ts)' },
+  { use: 'global', does: 'step 3: conditional update PROJ#{p} map state reserved -> active (orgId must match; already active = ok) AND the IDEM record (global-scope key, same Tx)', idemCommit: true, onFailure: 'project exists, map still reserved, no IDEM: a retry re-runs steps 1-3 (all idempotent); the sweep never deletes a map whose T# project META exists' },
 ];
 
 export const ROUTES: readonly RouteSpec[] = [
@@ -64,8 +64,8 @@ export const ROUTES: readonly RouteSpec[] = [
   r('users.list', 'GET', '/users', G([ADM], false)),
   r('users.update', 'PATCH', '/users/{uid}', G([ADM], true, {
     credentials: [
-      { use: 'global', does: 'step 1: USER# update (status/role-allowed fields)', onFailure: 'nothing else written; safe to retry' },
-      { use: 'tenant', does: 'step 2: per affected org, bump the permission generation (permgen.ts) when a developer is stopped/reassigned', perOrg: true, onFailure: 'user already updated; a retry with the same key re-runs the missing permgen steps (bump is idempotent per generation)' },
+      { use: 'global', does: 'step 1: USER# update (status/role-allowed fields), conditional on the expected ver; re-run with the same target values is a no-op', onFailure: 'nothing else written; safe to retry' },
+      { use: 'tenant', does: 'step 2: per affected org, bump the permission generation (permgen.ts) when a developer is stopped/reassigned', perOrg: true, idemCommit: true, onFailure: 'user already updated; a retry re-runs step 1 (no-op) and the permgen steps; the IDEM record is written in the LAST permgen Tx so a replay only happens after every org was bumped' },
     ],
     handlerChecks: 'not self, not another admin (M-5); devRole only for developer',
   }), V),
@@ -125,12 +125,12 @@ export const ROUTES: readonly RouteSpec[] = [
   r('projects.sitemap.approve', 'POST', `${PP}/sitemap:approve`, P([C('can_approve')], true)),
   r('projects.sitemap.proxyApprove', 'POST', `${PP}/sitemap:proxyApprove`, P([ADM], true)),
   r('projects.design.get', 'GET', `${PP}/design/{sid}`, P(READ, false, { handlerChecks: 'client: memo only while design.status in requested|approved' }), { reserved: SID_RESERVED }),
-  r('projects.design.memo.put', 'PUT', `${PP}/design/{sid}/memo`, P([...S, C('can_view')], true, { handlerChecks: 'client: design.status requested|approved only' }), { ...V, reserved: SID_RESERVED }),
+  r('projects.design.memo.put', 'PUT', `${PP}/design/{sid}/memo`, P([ADM, DEVi, C('can_view')], true, { handlerChecks: 'FEATURE_OFF (503) until the memo feature is enabled (Firebase saveDesignMemo rejects all input today: memo-readonly); client: design.status requested|approved only; partner DEV denied' }), { ...V, reserved: SID_RESERVED }),
   r('projects.design.answers.put', 'PUT', `${PP}/design/answers`, P(S, true, { handlerChecks: 'saveDesignAnswers: hearing answers (answerMeta server-derived); only while design is editable' }), V),
   r('projects.design.versions.get', 'GET', `${PP}/design/versions/{v}`, P(READ, false, { handlerChecks: 'client: dsgnVerVisible/customerVisible/hash-list parity, fail-closed. HTML/images via short-lived signed URL' })),
   r('projects.design.versions.revs.list', 'GET', `${PP}/design/versions/{v}/revs`, P([ADM, DEVi], false)),
-  r('projects.design.submit', 'POST', `${PP}/design:submit`, P(S, true, { handlerChecks: 'submitDesign: request customer review of the current version' })),
-  r('projects.design.submitStudio', 'POST', `${PP}/design:submitStudio`, P(S, true, { handlerChecks: 'submitStudioDesign: studio AI design -> review request; 300 s today => 202 JobRef' }), ASYNC),
+  r('projects.design.submit', 'POST', `${PP}/design:submit`, P([ADM, DEVi], true, { handlerChecks: 'submitDesign: assertInHouseDesignEditor (admin + assigned INTERNAL developer; partner DEV denied); request customer review of the current version' })),
+  r('projects.design.submitStudio', 'POST', `${PP}/design:submitStudio`, P([ADM, DEVi], true, { handlerChecks: 'submitStudioDesign: assertInHouseDesignEditor (partner DEV denied); studio AI design -> review request; 300 s today => 202 JobRef' }), ASYNC),
   r('projects.design.withdraw', 'POST', `${PP}/design:withdraw`, P([ADM, DEVi], true, { handlerChecks: 'assertInHouseDesignEditor: admin + assigned INTERNAL developer (partner developers excluded)' })),
   r('projects.design.reopen', 'POST', `${PP}/design:reopen`, P([ADM, DEVi], true, { handlerChecks: 'assertInHouseDesignEditor (same as withdraw)' })),
   r('projects.design.approve', 'POST', `${PP}/design:approve`, P([C('can_approve')], true, { handlerChecks: 'SO-INT: an internal-only (customerVisible!=true) version is never approvable by the customer' })),
@@ -148,7 +148,7 @@ export const ROUTES: readonly RouteSpec[] = [
   r('projects.design.refine.result.get', 'GET', `${PP}/design/refine/result`, P(READ, false, { handlerChecks: 'imported result visible to customer (D-39); HTML export itself is not' })),
   r('projects.studioAi.get', 'GET', `${PP}/studio-ai`, P(S, false)),
   r('projects.studioAi.parts.list', 'GET', `${PP}/studio-ai/parts`, P([ADM], false)),
-  r('projects.studioAi.targets.put', 'PUT', `${PP}/studio-ai/targets`, P(S, true, { handlerChecks: 'saveStudioAiTargets: assertFlag (feature switch, fail-closed => 503 FEATURE_OFF) after the permission check' })),
+  r('projects.studioAi.targets.put', 'PUT', `${PP}/studio-ai/targets`, P([ADM, DEVi], true, { handlerChecks: 'saveStudioAiTargets: admin + INTERNAL developer (studioAi/handlers.ts:125-130; partner DEV denied); assertFlag (feature switch, fail-closed => 503 FEATURE_OFF) after the permission check' }), V),
   r('projects.studioAi.runs.create', 'POST', `${PP}/studio-ai/runs`, P([ADM], true, { handlerChecks: 'startStudioAiRun: admin only; assertDesignUnlocked; one active run (lease); AI quota 429 QUOTA_EXCEEDED' }), ASYNC),
   r('projects.studioAi.pages.delete', 'DELETE', `${PP}/studio-ai/pages/{id}`, P([ADM], true, { handlerChecks: 'deleteStudioAiPage (120 s today): admin only; assertDesignUnlocked' }), ASYNC),
   r('projects.studioAi.style.reset', 'POST', `${PP}/studio-ai/style:reset`, P([ADM], true, { handlerChecks: 'resetStudioAiStyle: admin only; assertDesignUnlocked' })),

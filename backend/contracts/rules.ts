@@ -34,6 +34,8 @@ export interface CredentialStep {
   /** One Tx per affected org, each with that org's tenant credential (permission-generation bumps). */
   perOrg?: boolean;
   onFailure?: string;
+  /** Multi-step routes: the idempotency (IDEM) record is written in THIS step, which must be the LAST step (and the only one flagged). Earlier steps must be individually idempotent (conditional writes / safe re-run); a replay happens only after all steps completed. */
+  idemCommit?: true;
 }
 
 export interface Rule {
