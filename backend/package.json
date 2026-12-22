@@ -1,0 +1,16 @@
+{
+  "name": "afro-cms-backend",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "afro-cms AWS backend (U2: common foundation). Independent package (not a root workspace). No runtime dependencies yet: AWS SDK is NOT approved (plan 6.1) - DynamoDB/STS sit behind ports.",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --experimental-strip-types --no-warnings --test \"test/*.test.ts\"",
+    "lint": "node --experimental-strip-types --no-warnings src/platform/lint/run.ts"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "typescript": "7.1.2"
+  }
+}
