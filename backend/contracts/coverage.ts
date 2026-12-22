@@ -1,0 +1,88 @@
+// Coverage map: every one of the 52 Firebase functions (freezeInventory.ts) -> where it lives on AWS (review #1; plan section 8).
+// Machine-readable (U8: "every freezeTable key is mapped" + "route targets exist and have the right write flag" are tests).
+import { FREEZE_FUNCTIONS } from './freezeInventory.ts';
+export { FREEZE_FUNCTIONS, FREEZE_SOURCE } from './freezeInventory.ts';
+export type { FreezeClass } from './freezeInventory.ts';
+
+export type Target =
+  | { kind: 'route'; ids: readonly string[] } // HTTP API route(s) in routes.ts
+  | { kind: 'trigger'; name: string; note: string } // event trigger (Cognito / DynamoDB Streams): NOT an API path
+  | { kind: 'schedule'; name: string } // EventBridge Scheduler
+  | { kind: 'job'; name: string; via: 'sqs' | 'stepFunctions' }; // worker for a 202 job (message = MessageEnvelope)
+
+const route = (...ids: string[]): Target => ({ kind: 'route', ids });
+const job = (name: string, via: 'sqs' | 'stepFunctions' = 'sqs'): Target => ({ kind: 'job', name, via });
+
+export const COVERAGE: Readonly<Record<keyof typeof FREEZE_FUNCTIONS, Target>> = {
+  // --- invites
+  provisionInvitee: { kind: 'trigger', name: 'cognito.claimInvite', note: 'authz-mapping: Cognito trigger (claimInvite); no API path' },
+  onInviteRevoked: { kind: 'trigger', name: 'streams.inviteRevoked', note: 'DynamoDB Streams on INVITE# status change -> remove the Cognito user' },
+  // --- ai drafts (the three request* callables are one route, body.kind)
+  requestRequirementsDraft: route('projects.aiDrafts.generate'),
+  saveAiDraftEdits: route('projects.aiDrafts.put'),
+  generateRequirementsDraftTask: job('aiDraft.requirements'),
+  requestSitemapDraft: route('projects.aiDrafts.generate'),
+  generateSitemapDraftTask: job('aiDraft.sitemap'),
+  requestDesignCopy: route('projects.aiDrafts.generate'),
+  generateDesignCopyTask: job('aiDraft.designCopy'),
+  purgeAiDraftOutputs: { kind: 'schedule', name: 'purgeAiDraftOutputs' },
+  // --- build / quality
+  transitionBuild: route('projects.build.declare', 'projects.build.updateUrl', 'projects.build.submit', 'projects.build.withdraw', 'projects.build.reopen', 'projects.build.approve', 'projects.build.proxyApprove'),
+  checkQuality: route('projects.quality.checks.create'),
+  setQualityNa: route('projects.quality.na.put'),
+  transitionQuality: route('projects.quality.submit', 'projects.quality.withdraw', 'projects.quality.complete', 'projects.quality.proxyComplete'),
+  // --- cms
+  saveCmsPage: route('projects.cms.pages.put'),
+  transitionCmsPage: route('projects.cms.pages.transition'),
+  finalizeCmsAsset: route('projects.cms.assets.finalize'),
+  deleteCmsAsset: route('projects.cms.assets.delete'),
+  setPublishTarget: route('projects.publishTarget.put'),
+  retryPublish: route('projects.publishJobs.retry'),
+  runCmsTickNow: route('admin.cms.tick.run'),
+  deliverCmsPublishTask: job('cms.publishDelivery'),
+  cmsTick: { kind: 'schedule', name: 'cmsTick' },
+  // --- design
+  saveDesignAnswers: route('projects.design.answers.put'),
+  saveDesignMemo: route('projects.design.memo.put'),
+  designPin: route('projects.pins.create'),
+  submitDesign: route('projects.design.submit'),
+  submitStudioDesign: route('projects.design.submitStudio'),
+  transitionDesign: route('projects.design.withdraw', 'projects.design.reopen', 'projects.design.approve', 'projects.design.proxyApprove'),
+  designRefine: route('projects.design.refine.export', 'projects.design.refine.import'),
+  submitDesignRefine: route('projects.design.refine.submit'),
+  transitionDesignRefine: route('projects.design.refine.withdraw', 'projects.design.refine.approve', 'projects.design.refine.proxyApprove'),
+  // --- sitemap
+  saveSitemapEdits: route('projects.sitemap.put'),
+  submitSitemap: route('projects.sitemap.submit'),
+  // --- diagnosis
+  requestDiagnosis: route('projects.diagnoses.create'),
+  shareDiagnosis: route('projects.diagnoses.share'),
+  createFollowUpProject: route('projects.diagnoses.createFollowUp'),
+  diagnoseSiteTask: job('diagnosis.site'),
+  // --- present
+  startPresentRun: route('present.runs.create'),
+  submitPresentHearing: route('present.runs.submitHearing'),
+  retryPresentStage: route('present.runs.retryStage'),
+  deletePresentRun: route('present.runs.delete'),
+  setPresentAvatar: route('present.runs.avatar.put'),
+  setPresentPhoto: route('present.runs.photo.put'),
+  presentRunTask: job('present.run', 'stepFunctions'),
+  // --- studioAi
+  getStudioAiStatus: route('projects.studioAi.get'),
+  saveStudioAiTargets: route('projects.studioAi.targets.put'),
+  startStudioAiRun: route('projects.studioAi.runs.create'),
+  deleteStudioAiPage: route('projects.studioAi.pages.delete'),
+  resetStudioAiStyle: route('projects.studioAi.style.reset'),
+  purgeStudioAiProject: route('projects.studioAi.purge'),
+  studioAiTask: job('studioAi.run'),
+};
+
+/**
+ * Work that exists only on AWS (no Firebase function). Declared here so U8 can check it has an owner.
+ * projectReservationSweep: deletes PROJ#{p} maps in state 'reserved' older than 1 h whose T#{org}#P#{p} project META does not exist
+ * (orphans of a failed orgs.projects.create step 2; routes.ts PROJECT_CREATE_STEPS). Global credential; logs every deletion (warn).
+ */
+export const EXTRA_COVERAGE: readonly { name: string; kind: 'schedule'; note: string }[] = [
+  { name: 'projectReservationSweep', kind: 'schedule', note: 'orphan PROJ# reservations older than 1 h (PROJECT_CREATE_STEPS)' },
+];
+export const RESERVATION_MAX_AGE_SECONDS = 60 * 60;

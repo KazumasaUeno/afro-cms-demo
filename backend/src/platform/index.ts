@@ -11,3 +11,4 @@ export * from './audit.ts';
 export * from './redact.ts';
 export * from './requestid.ts';
 export * from './projection.ts';
+export * from './pagination.ts';

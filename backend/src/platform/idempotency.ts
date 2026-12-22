@@ -2,7 +2,7 @@
 // Same reqId + same content => stored response replayed. Same reqId + different content => 422. Not dependent on ClientRequestToken (10 min).
 // Key = f(scope, generation, reqId) ONLY: deterministic (no timestamps/randomness), so re-queuing/retrying never changes the key.
 import { createHash } from 'node:crypto';
-import { IDEMPOTENCY_TTL_SECONDS, REQ_ID_PATTERN, SCHEMA_VERSION } from '../../contracts/index.ts';
+import { IDEMPOTENCY_TTL_SECONDS, IDEMPOTENT_REPLAYED_HEADER, IDEMPOTENT_REPLAYED_VALUE, REQ_ID_PATTERN, SCHEMA_VERSION } from '../../contracts/index.ts';
 import { ApiError } from './errors.ts';
 import { globalPk, tenantPk, KeyError } from './keys.ts';
 import type { Logger } from './redact.ts';
@@ -51,6 +51,8 @@ export function idemPutOp(scope: IdemScope, reqId: string, hash: string, respons
 
 export interface IdemWork { ops: TxOp[]; response: StoredResponse }
 export interface IdemResult { replayed: boolean; response: StoredResponse }
+/** Response headers marking a stored-response replay (`Idempotent-Replayed: true`); empty for a first execution. */
+export const replayHeaders = (r: Pick<IdemResult, 'replayed'>): Record<string, string> => (r.replayed ? { [IDEMPOTENT_REPLAYED_HEADER]: IDEMPOTENT_REPLAYED_VALUE } : {});
 
 function decide(existing: Item, hash: string, log: Logger | undefined, why: string): IdemResult {
   if (existing.requestHash !== hash) {

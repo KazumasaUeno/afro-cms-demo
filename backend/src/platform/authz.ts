@@ -1,7 +1,7 @@
 // Common authorization judge (ADM / DEV / DEVi / C(p,flag) / T / OPT) + P0 preprocessing. Pure: facts are loaded by the caller.
 // Parity source: authz-mapping.md section 0; functions/src/ai/authz.ts; firestore.rules roleOf/canRead.
 import type { Clause, Flag, Rule } from '../../contracts/index.ts';
-import { FLAGS } from '../../contracts/index.ts';
+import { ACTIVE_ORG_HEADER, UNKNOWN_ROUTE_LOG_EVENT, FLAGS, ruleNeedsActiveOrg } from '../../contracts/index.ts';
 import { ApiError, forbidden } from './errors.ts';
 
 export type UserRole = 'admin' | 'developer' | 'client';
@@ -165,6 +165,9 @@ export function judge(rule: Rule, f: Facts): Decision {
   const user = f.user as UserRecord;
   const isClient = user.role === 'client';
 
+  // Clients name the org they act in via ACTIVE_ORG_HEADER. Absent => 400 (a malformed/foreign value is 404 below / in the loader). Staff never send it.
+  if (isClient && f.activeOrg === undefined && ruleNeedsActiveOrg(rule)) return deny(new ApiError('VALIDATION_FAILED', { details: { header: ACTIVE_ORG_HEADER } }));
+
   let orgId: string | undefined;
   if (rule.tenant === 'project') {
     if (!f.project) return deny(new ApiError('NOT_FOUND'));
@@ -226,8 +229,8 @@ function clauseMatches(c: Clause, user: UserRecord, f: Facts, orgId: string | un
   }
 }
 
-/** Entry point used by routing code. Unknown route => 404 with no reason (logged internally as unknown_route; handler must not run). */
+/** Entry point used by routing code. Unknown route => 404 NOT_FOUND with no reason (logged internally as UNKNOWN_ROUTE_LOG_EVENT; handler must not run). */
 export function judgeRoute(rule: Rule | undefined, f: Facts, log?: { warn(m: string, f?: Record<string, unknown>): void }): Decision {
-  if (!rule) { log?.warn('unknown_route'); return deny(new ApiError('NOT_FOUND')); }
+  if (!rule) { log?.warn(UNKNOWN_ROUTE_LOG_EVENT); return deny(new ApiError('NOT_FOUND')); }
   return judge(rule, f);
 }

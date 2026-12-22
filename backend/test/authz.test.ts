@@ -34,7 +34,7 @@ test('P0: email_verified, status, email match, MFA for staff', () => {
   assert.equal(reason(judge(r, facts({ role: 'admin', claims: { sub: 'u1', email: 'u1@x.com', emailVerified: true, mfaEnrolled: false } }))), 'FORBIDDEN/MFA_REQUIRED');
   assert.equal(reason(judge(r, facts({ role: 'developer', claims: { sub: 'u1', email: 'u1@x.com', emailVerified: true, mfaEnrolled: false } }))), 'FORBIDDEN/MFA_REQUIRED');
   // MFA enrollment endpoint is reachable while not enrolled
-  assert.ok(allowed(judge(rule('mfa.status'), facts({ role: 'admin', claims: { sub: 'u1', email: 'u1@x.com', emailVerified: true, mfaEnrolled: false } }))));
+  assert.ok(allowed(judge(rule('me.mfa.get'), facts({ role: 'admin', claims: { sub: 'u1', email: 'u1@x.com', emailVerified: true, mfaEnrolled: false } }))));
 });
 test('P0: 3rd lock in 24h sets adminLockAt; it does NOT expire; only admin unlock clears it (D-36)', () => {
   const h = 3600_000;
@@ -56,7 +56,7 @@ test('P0: 3rd lock in 24h sets adminLockAt; it does NOT expire; only admin unloc
 });
 test('P0: MFA is mandatory for AFRO staff (admin and developer), clients are governed by org OPT', () => {
   const noMfa = { sub: 'u1', email: 'u1@x.com', emailVerified: true, mfaEnrolled: false };
-  for (const role of ['admin', 'developer'] as const) assert.equal(reason(judge(rule('tasks.list'), facts({ role, claims: noMfa, orgSettings: null }))), 'FORBIDDEN/MFA_REQUIRED');
+  for (const role of ['admin', 'developer'] as const) assert.equal(reason(judge(rule('projects.tasks.list'), facts({ role, claims: noMfa, orgSettings: null }))), 'FORBIDDEN/MFA_REQUIRED');
   assert.ok(allowed(judge(rule('projects.get'), facts({ claims: noMfa, orgSettings: null }))));
   assert.equal(STAFF_EXEMPT_FROM_ORG_OPT, true);
 });
@@ -68,10 +68,10 @@ test('unknown route => 404 without a reason, logged as unknown_route', () => {
 });
 test('#1 path org: other org {o} + own activeOrg => 404; staff use the path org; decision.orgId is the only org to use', () => {
   const owner = { orgMember: { orgId: 'org-a', status: 'active' as const, orgRole: 'owner' as const }, project: null };
-  assert.equal(reason(judge(rule('org.members.disable'), facts({ ...owner, pathOrg: 'org-b' }))), 'NOT_FOUND/');
-  const ok = judge(rule('org.members.disable'), facts({ ...owner, pathOrg: 'org-a' }));
+  assert.equal(reason(judge(rule('orgs.members.disable'), facts({ ...owner, pathOrg: 'org-b' }))), 'NOT_FOUND/');
+  const ok = judge(rule('orgs.members.disable'), facts({ ...owner, pathOrg: 'org-a' }));
   assert.ok(ok.allow && ok.orgId === 'org-a');
-  const adm = judge(rule('org.members.disable'), facts({ role: 'admin', pathOrg: 'org-b', project: null, activeOrg: 'org-a' }));
+  const adm = judge(rule('orgs.members.disable'), facts({ role: 'admin', pathOrg: 'org-b', project: null, activeOrg: 'org-a' }));
   assert.ok(adm.allow && adm.orgId === 'org-b');
   assert.equal(reason(judge(rule('projects.get'), facts({ role: 'admin', pathOrg: 'org-b' }))), 'NOT_FOUND/');
 });
@@ -92,9 +92,9 @@ test('#6 OPT fails closed: settings not loaded => INTERNAL; idle rule without se
   assert.equal(reason(judge(rule('projects.get'), facts({ orgSettings: s }))), 'INTERNAL/');
 });
 test('#13 unassigned developer => 404 (not 403); archived check comes after permission', () => {
-  assert.equal(reason(judge(rule('tasks.list'), facts({ role: 'developer', projectMember: null }))), 'NOT_FOUND/');
-  assert.equal(reason(judge(rule('refine.export'), facts({ role: 'developer', affiliation: 'partner', projectMember: null }))), 'NOT_FOUND/');
-  assert.equal(reason(judge(rule('tasks.create'), { ...facts(), project: { id: 'p1', orgId: 'org-a', archived: true } })), 'FORBIDDEN/NOT_PERMITTED'); // client cannot learn "archived"
+  assert.equal(reason(judge(rule('projects.tasks.list'), facts({ role: 'developer', projectMember: null }))), 'NOT_FOUND/');
+  assert.equal(reason(judge(rule('projects.design.refine.export'), facts({ role: 'developer', affiliation: 'partner', projectMember: null }))), 'NOT_FOUND/');
+  assert.equal(reason(judge(rule('projects.tasks.create'), { ...facts(), project: { id: 'p1', orgId: 'org-a', archived: true } })), 'FORBIDDEN/NOT_PERMITTED'); // client cannot learn "archived"
 });
 test('IPv6/CIDR: fail closed; validator rejects IPv6 CIDR and non-canonical forms; sourceIp only from requestContext.http', () => {
   assert.equal(ipAllowed('2001:db8::1', ['2001:db8::/32']), false);
@@ -106,35 +106,35 @@ test('IPv6/CIDR: fail closed; validator rejects IPv6 CIDR and non-canonical form
   assert.equal(sourceIpOf({}), '');
 });
 test('ADM / DEV / DEVi', () => {
-  assert.ok(allowed(judge(rule('refine.export'), facts({ role: 'admin', projectMember: null }))));
-  assert.ok(allowed(judge(rule('refine.export'), facts({ role: 'developer', affiliation: 'internal' }))));
-  assert.equal(reason(judge(rule('refine.export'), facts({ role: 'developer', affiliation: 'partner' }))), 'FORBIDDEN/NOT_PERMITTED'); // assigned partner dev: 403
-  assert.equal(reason(judge(rule('refine.export'), facts({ role: 'developer', affiliation: null }))), 'FORBIDDEN/NOT_PERMITTED');
-  assert.ok(allowed(judge(rule('tasks.list'), facts({ role: 'developer' }))));
-  assert.equal(reason(judge(rule('tasks.list'), facts({ role: 'developer', projectMember: null }))), 'NOT_FOUND/'); // not assigned to p
-  assert.equal(reason(judge(rule('tasks.list'), facts())), 'FORBIDDEN/NOT_PERMITTED'); // clients never see internal
-  assert.equal(reason(judge(rule('req.proxyApprove'), facts({ role: 'developer' }))), 'FORBIDDEN/NOT_PERMITTED');
+  assert.ok(allowed(judge(rule('projects.design.refine.export'), facts({ role: 'admin', projectMember: null }))));
+  assert.ok(allowed(judge(rule('projects.design.refine.export'), facts({ role: 'developer', affiliation: 'internal' }))));
+  assert.equal(reason(judge(rule('projects.design.refine.export'), facts({ role: 'developer', affiliation: 'partner' }))), 'FORBIDDEN/NOT_PERMITTED'); // assigned partner dev: 403
+  assert.equal(reason(judge(rule('projects.design.refine.export'), facts({ role: 'developer', affiliation: null }))), 'FORBIDDEN/NOT_PERMITTED');
+  assert.ok(allowed(judge(rule('projects.tasks.list'), facts({ role: 'developer' }))));
+  assert.equal(reason(judge(rule('projects.tasks.list'), facts({ role: 'developer', projectMember: null }))), 'NOT_FOUND/'); // not assigned to p
+  assert.equal(reason(judge(rule('projects.tasks.list'), facts())), 'FORBIDDEN/NOT_PERMITTED'); // clients never see internal
+  assert.equal(reason(judge(rule('projects.requirements.proxyApprove'), facts({ role: 'developer' }))), 'FORBIDDEN/NOT_PERMITTED');
 });
 test('C(p, flag): each flag individually; can_view=false disables the other 4', () => {
   const withFlags = (flags: Record<string, boolean>) => facts({ projectMember: { memberRole: 'client', flags } });
   assert.ok(allowed(judge(rule('projects.get'), withFlags({ can_view: true }))));
-  assert.equal(reason(judge(rule('req.approve'), withFlags({ can_view: true }))), 'FORBIDDEN/NOT_PERMITTED');
-  assert.ok(allowed(judge(rule('req.approve'), withFlags({ can_view: true, can_approve: true }))));
-  assert.ok(allowed(judge(rule('messages.post'), withFlags({ can_view: true, can_chat: true }))));
-  assert.ok(allowed(judge(rule('cms.pages.save'), withFlags({ can_view: true, can_edit_cms: true }))));
-  assert.ok(allowed(judge(rule('forms.submissions.list'), withFlags({ can_view: true, can_view_forms: true }))));
+  assert.equal(reason(judge(rule('projects.requirements.approve'), withFlags({ can_view: true }))), 'FORBIDDEN/NOT_PERMITTED');
+  assert.ok(allowed(judge(rule('projects.requirements.approve'), withFlags({ can_view: true, can_approve: true }))));
+  assert.ok(allowed(judge(rule('projects.messages.create'), withFlags({ can_view: true, can_chat: true }))));
+  assert.ok(allowed(judge(rule('projects.cms.pages.put'), withFlags({ can_view: true, can_edit_cms: true }))));
+  assert.ok(allowed(judge(rule('projects.forms.submissions.list'), withFlags({ can_view: true, can_view_forms: true }))));
   // can_view false => all four others disabled even if true
   const off = withFlags({ can_view: false, can_approve: true, can_chat: true, can_edit_cms: true, can_view_forms: true });
-  for (const id of ['projects.get', 'req.approve', 'messages.post', 'cms.pages.save', 'forms.submissions.list']) assert.equal(reason(judge(rule(id), off)), 'FORBIDDEN/NOT_PERMITTED', id);
+  for (const id of ['projects.get', 'projects.requirements.approve', 'projects.messages.create', 'projects.cms.pages.put', 'projects.forms.submissions.list']) assert.equal(reason(judge(rule(id), off)), 'FORBIDDEN/NOT_PERMITTED', id);
   assert.deepEqual(Object.values(effectiveFlags({ memberRole: 'client', flags: { can_approve: true } }, 'member')), [false, false, false, false, false]);
   // all false => project not visible (no flags)
   assert.equal(reason(judge(rule('projects.get'), withFlags({}))), 'FORBIDDEN/NOT_PERMITTED');
 });
 test('owner = all 5 flags on own-org projects without a project_members row', () => {
   const f = facts({ projectMember: null, orgMember: { orgId: 'org-a', status: 'active', orgRole: 'owner' } });
-  for (const id of ['projects.get', 'req.approve', 'messages.post', 'cms.pages.save', 'forms.submissions.list']) assert.ok(allowed(judge(rule(id), f)), id);
-  assert.ok(allowed(judge(rule('org.members.disable'), f)));
-  assert.equal(reason(judge(rule('req.proxyApprove'), f)), 'FORBIDDEN/NOT_PERMITTED');
+  for (const id of ['projects.get', 'projects.requirements.approve', 'projects.messages.create', 'projects.cms.pages.put', 'projects.forms.submissions.list']) assert.ok(allowed(judge(rule(id), f)), id);
+  assert.ok(allowed(judge(rule('orgs.members.disable'), f)));
+  assert.equal(reason(judge(rule('projects.requirements.proxyApprove'), f)), 'FORBIDDEN/NOT_PERMITTED');
 });
 test('T: cross-tenant project => 404 (not 403); activeOrg not a membership => 403', () => {
   const foreign = facts({ project: { id: 'p9', orgId: 'org-b', archived: false } });
@@ -168,13 +168,13 @@ test('OPT: MFA / IP / idle apply to clients only', () => {
 });
 test('archived: writes denied, reads and archive route allowed', () => {
   const arch = { project: { id: 'p1', orgId: 'org-a', archived: true } };
-  assert.equal(reason(judge(rule('tasks.create'), facts({ role: 'admin', ...arch }))), 'FORBIDDEN/ARCHIVED');
-  assert.ok(allowed(judge(rule('tasks.list'), facts({ role: 'admin', ...arch }))));
+  assert.equal(reason(judge(rule('projects.tasks.create'), facts({ role: 'admin', ...arch }))), 'FORBIDDEN/ARCHIVED');
+  assert.ok(allowed(judge(rule('projects.tasks.list'), facts({ role: 'admin', ...arch }))));
   assert.ok(allowed(judge(rule('projects.archive'), facts({ role: 'admin', ...arch }))));
 });
 test('SELF clause', () => {
   assert.ok(allowed(judge(rule('me.get'), facts())));
 });
 test('public route skips auth', () => {
-  assert.ok(allowed(judge(rule('healthz'), { ...facts(), user: null, claims: { sub: '', email: '', emailVerified: false, mfaEnrolled: false } })));
+  assert.ok(allowed(judge(rule('healthz.get'), { ...facts(), user: null, claims: { sub: '', email: '', emailVerified: false, mfaEnrolled: false } })));
 });

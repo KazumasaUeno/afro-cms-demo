@@ -16,7 +16,13 @@ function copy(src: Item, allow: readonly string[]): Item {
   return out;
 }
 
-export function project(rec: StreamRecord): FeedWrite | null {
+/**
+ * The PROJ#{p} map item (SK MAP) as read by the projection Lambda (GetItem on its own role). N1: a project/approval feed item is written/deleted
+ * ONLY if the map names the SAME org as the source record's PK, so a tenant cannot overwrite or delete another org's feed with a forged T#evil#P#{p}.
+ * Missing map / other org => no feed write (fail closed). `reserved` is accepted (the T# item exists, step 3 of project creation may lag).
+ */
+export interface ProjMap { orgId: string; state: 'reserved' | 'active' }
+export function project(rec: StreamRecord, map?: ProjMap | null): FeedWrite | null {
   const img = rec.eventName === 'REMOVE' ? rec.oldImage : rec.newImage;
   if (!img) return null;
   const pk = img.PK, skv = img.SK;
@@ -29,6 +35,7 @@ export function project(rec: StreamRecord): FeedWrite | null {
   if (rec.table === 'main' && skv === 'META' && rest.startsWith('P#') && !rest.slice(2).includes('#')) {
     const p = rest.slice(2);
     if (!ID.test(p)) return null;
+    if (map?.orgId !== org) return null; // N1
     const key = { PK: globalPk('PROJ', p), SK: 'FEED' };
     if (rec.eventName === 'REMOVE') return { op: 'delete', key };
     const at = scalar(img.updatedAt);
@@ -41,6 +48,7 @@ export function project(rec: StreamRecord): FeedWrite | null {
     const p = rest.slice(2);
     const at = scalar(img.at);
     if (!ID.test(p) || typeof at !== 'string') return null;
+    if (map?.orgId !== org) return null; // N1
     return { op: 'put', item: { ...copy(img, ['kind', 'side', 'at']), PK: globalPk('PROJ', p), SK: skv, entity: 'FEED_APPROVAL', orgId: org, projectId: p, GSI2PK: 'APPROVALS', GSI2SK: sk(at, org, p), schema_version: SCHEMA_VERSION } };
   }
   // ORG_MEMBER: PK T#o#MEMBERS, SK MEMBER#{uid} -> USER#{uid} / ORG#{org}   (reverse lookup "my orgs")
