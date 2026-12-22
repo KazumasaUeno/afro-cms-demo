@@ -66,9 +66,9 @@ test('紹介動画: ファイルがあり 50MB 未満・配線（ヒアリング
   assert.ok(live.includes('<IntroVideoModal'));
   assert.ok(live.includes('onSlides={back}') && live.includes('liveReturnPath(s.step)'));
   assert.ok(read('src/features/present/live/LiveSteps.tsx').includes('onClick={onSlides}'));
-  // 2026-12-17 ユーザー: 題名は「アフロAiCMSサービス紹介」・案ができても動画は止めない（最後まで流れるか手で止めるまで）
+  // 2026-12-17 ユーザー: 題名（表記は 2026-12-22 に「アフロ AI CMS」へ統一）・案ができても動画は止めない（最後まで流れるか手で止めるまで）
   const modal = read('src/features/present/live/IntroVideoModal.tsx');
-  assert.ok(modal.includes('>アフロAiCMSサービス紹介<') && !modal.includes('アフロCMS'));
+  assert.ok(modal.includes('>アフロ AI CMSサービス紹介<') && !modal.includes('アフロCMS') && !modal.includes('アフロAiCMS'));
   assert.ok(!modal.includes('.pause()'), 'ready で pause しない');
   assert.ok(modal.includes("introVideoReplay(plays.current) && phase === 'playing'"), 'ready 後は最後まで流して繰り返さない');
 });

@@ -14,7 +14,7 @@ import { esc, proposalV1Html, proposalV2Html } from './aiDraft/proposalV2Format'
  * 画面と同じく回答から毎回作る（別に保存しない）。保存は PDF のダウンロード（downloadRequirementsDoc → requirementsPdf.ts）。
  */
 
-const DEMO_NOTE = '<p class="note"><b>デモデータ</b>：アフロCMSデモが作成したサンプルです。印刷（PDF 保存）するとこの注記は出ません。</p>\n';
+const DEMO_NOTE = '<p class="note"><b>デモデータ</b>：アフロ AI CMSデモが作成したサンプルです。印刷（PDF 保存）するとこの注記は出ません。</p>\n';
 
 /** 要件定義書に入れる state（schedule はその案件の日程。live・日程の無い案件は無い） */
 export type RequirementsDocState = Pick<DemoState, 'requirements' | 'projects'> & { schedule?: ProjectSchedule };

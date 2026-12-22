@@ -89,7 +89,7 @@ export function Sidebar() {
   return (
     <ShellRail
       home={area.home}
-      homeLabel={`アフロCMS ${area.label}のホーム`}
+      homeLabel={`アフロ AI CMS ${area.label}のホーム`}
       navLabel={`${area.label}のメニュー`}
       footer={(
         <>

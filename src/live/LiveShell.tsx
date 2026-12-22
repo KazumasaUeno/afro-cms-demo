@@ -225,7 +225,7 @@ function LiveFrame({ session, pathname, open, setOpen, signOut }: {
         <ShellRoot>
           <ShellRail
             home={ROLE_HOME[account.role]}
-            homeLabel={`アフロCMS ${area.label}のホーム`}
+            homeLabel={`アフロ AI CMS ${area.label}のホーム`}
             navLabel={`${area.label}のメニュー`}
             footer={<>
               {/* 営業プレゼンモード（2026-12-01 ユーザー指示「管理者画面にプレゼンボタンを追加」「プレゼンは下に」）。メニューの並びではなくレールの下、アカウントの上 */}

@@ -78,7 +78,7 @@ export default function LoginPage({ area: areaId }: { area: AreaId }) {
 
   useEffect(() => {
     const prev = document.title;
-    document.title = `${area.label}にログイン — アフロCMS`;
+    document.title = `${area.label}にログイン — アフロ AI CMS`;
     return () => { document.title = prev; };
   }, [area.label]);
 

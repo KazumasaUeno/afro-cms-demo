@@ -281,7 +281,7 @@ function routeLabel(pathname: string): string {
   if (/^\/dev\/projects\/[^/]+/.test(pathname)) return '開発者画面・プロジェクト詳細';
   const area = AREAS[areaOf(pathname)];
   const item = [...area.items, SETTINGS_ITEM].find((i) => isActive(i, pathname));
-  if (!item) return 'アフロCMS';
+  if (!item) return 'アフロ AI CMS';
   return area.id === 'admin' ? item.label : `${area.label}・${item.label}`;
 }
 

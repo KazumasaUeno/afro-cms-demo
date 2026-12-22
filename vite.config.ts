@@ -29,7 +29,7 @@ function liveHtml(emulator: boolean, build: boolean, projectId: string): Plugin 
       handler(html) {
         let out = html
           .replace('src="/src/main.tsx"', 'src="/src/live/main.tsx"')
-          .replace(/<title>[^<]*<\/title>/, `<title>アフロCMS${emulator ? '（エミュレータ）' : ''}</title>`);
+          .replace(/<title>[^<]*<\/title>/, `<title>アフロ AI CMS${emulator ? '（エミュレータ）' : ''}</title>`);
         if (!out.includes('/src/live/main.tsx')) throw new Error('index.html の入口（/src/main.tsx）が見つかりません');
         if (!build) return out;
         const scripts = [...out.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => `'sha256-${createHash('sha256').update(m[1]).digest('base64')}'`);

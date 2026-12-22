@@ -26,7 +26,7 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 function download(report: DiagnosisReport, siteName: string, demo: boolean) {
   const html = `<!doctype html><html lang="ja"><meta charset="utf-8"><title>${report.basicOnly ? '基本チェックのレポート' : 'AIサイト診断レポート'}${demo ? '（デモデータ）' : ''}</title>
 <body style="font-family:sans-serif;max-width:760px;margin:40px auto;color:#0f172a;line-height:1.7">
-${demo ? '<p style="background:#FEF5E3;padding:8px 12px;border-radius:8px"><b>デモデータ</b>：本ファイルはアフロCMSデモが生成したサンプルであり、実際の診断結果ではありません。</p>' : ''}
+${demo ? '<p style="background:#FEF5E3;padding:8px 12px;border-radius:8px"><b>デモデータ</b>：本ファイルはアフロ AI CMSデモが生成したサンプルであり、実際の診断結果ではありません。</p>' : ''}
 <h1>${report.basicOnly ? '基本チェックのレポート' : 'AIサイト診断レポート'} 第${esc(String(report.cycle))}回</h1>
 <p>${esc(siteName)} ／ ${esc(formatDateTime(report.at))} ／ ${esc(scopeLabel(report))}</p>
 <h2>総合スコア：${esc(String(report.score))}</h2>

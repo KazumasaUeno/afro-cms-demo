@@ -32,7 +32,7 @@ export function RouteLoader({ label, reduced }: { label?: string; reduced?: bool
       </Box>
       <Box>
         <Typography variant="overline" sx={{ display: 'block', color: tokens.color.primary }}>Loading</Typography>
-        <Typography variant="h4" component="p">{label ?? 'アフロCMS'}</Typography>
+        <Typography variant="h4" component="p">{label ?? 'アフロ AI CMS'}</Typography>
       </Box>
       <Box sx={{ width: 180, height: 4, borderRadius: 99, bgcolor: tokens.color.bgSubtle, overflow: 'hidden', position: 'relative' }} aria-hidden>
         <Box

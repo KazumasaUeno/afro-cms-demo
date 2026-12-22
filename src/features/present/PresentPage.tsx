@@ -54,7 +54,7 @@ function TitleSlide() {
   return (
     <Box sx={{ maxWidth: 1000, mx: 'auto', textAlign: 'center' }}>
       <Box sx={{ display: 'inline-flex', mb: 3 }}><LogoMark size={64} /></Box>
-      <Typography variant="overline" sx={{ display: 'block', color: c.primary, fontSize: 13 }}>アフロCMS — AI Web Production Platform</Typography>
+      <Typography variant="overline" sx={{ display: 'block', color: c.primary, fontSize: 13 }}>アフロ AI CMS — AI Web Production Platform</Typography>
       <Typography component="h1" sx={{ fontSize: { xs: 30, md: 56 }, fontWeight: 750, letterSpacing: '-0.04em', lineHeight: 1.15, mt: 2 }}>
         <Box component="span" sx={gradText}>AI×プロ品質。</Box><br />WEBサイト制作から運用まで<br />ワンストップ対応の<br />新次元CMS。
       </Typography>
@@ -70,7 +70,7 @@ function SpeedSlide() {
   return (
     <Box sx={{ maxWidth: 1000, mx: 'auto', textAlign: 'center' }}>
       <Box sx={{ display: 'inline-flex', mb: 3 }}><LogoMark size={64} /></Box>
-      <Typography variant="overline" sx={{ display: 'block', color: c.primary, fontSize: 13 }}>アフロCMS — AI Web Production Platform</Typography>
+      <Typography variant="overline" sx={{ display: 'block', color: c.primary, fontSize: 13 }}>アフロ AI CMS — AI Web Production Platform</Typography>
       <Typography component="h2" sx={{ fontSize: { xs: 30, md: 56 }, fontWeight: 750, letterSpacing: '-0.04em', lineHeight: 1.2, mt: 2 }}>
         圧倒的<Box component="span" sx={gradText}>スピードとコスト</Box>の秘密を<br />ご体験ください
       </Typography>
@@ -642,7 +642,7 @@ export default function PresentPage() {
     <Box sx={{ position: 'fixed', inset: 0, display: 'flex', flexDirection: 'column', bgcolor: c.bg, backgroundImage: `radial-gradient(60% 50% at 100% 0%, ${c.accentSoft} 0%, transparent 70%), radial-gradient(50% 50% at 0% 100%, ${c.primarySoft} 0%, transparent 70%)` }}>
       <Stack component="header" direction="row" alignItems="center" spacing={1.5} sx={{ px: { xs: 2, md: 4 }, height: 64, flexShrink: 0, [LANDSCAPE_PHONE]: { height: 52 } }}>
         <BrandLogoPlate />
-        <Typography sx={{ fontWeight: 700, fontSize: 14 }} noWrap>アフロCMS</Typography>
+        <Typography sx={{ fontWeight: 700, fontSize: 14 }} noWrap>アフロ AI CMS</Typography>
         <Typography variant="caption" sx={{ display: { xs: 'none', sm: 'block' } }} noWrap>{index + 1} / {total}・{TITLES[index]}</Typography>
         <Box sx={{ flex: 1 }} />
         {/* その場で要件定義とデザインまで見せる（0.32.0。スライドとは別の画面）。live には /present/petit が無いので出さない */}

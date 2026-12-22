@@ -40,7 +40,7 @@ export function IntroVideoModal({ phase, readyCount, reducedMotion, onClose }: {
   return (
     <Dialog open={open} onClose={onClose} fullScreen={fullScreen} maxWidth="md" fullWidth aria-labelledby="intro-video-title" PaperProps={{ sx: { bgcolor: c.ink, color: '#fff', backgroundImage: 'none' } }}>
       <Stack direction="row" alignItems="center" spacing={1} sx={{ px: 2, py: 1, minHeight: 56 }}>
-        <Typography id="intro-video-title" sx={{ fontWeight: 700, fontSize: 15, flex: 1 }} noWrap>アフロAiCMSサービス紹介</Typography>
+        <Typography id="intro-video-title" sx={{ fontWeight: 700, fontSize: 15, flex: 1 }} noWrap>アフロ AI CMSサービス紹介</Typography>
         <Tooltip title={muted ? '音を出す' : '音を消す'}>
           <IconButton onClick={toggleMute} aria-label={muted ? '音を出す' : '音を消す'} sx={{ color: '#fff', width: 44, height: 44 }}>{muted ? <VolumeX size={20} /> : <Volume2 size={20} />}</IconButton>
         </Tooltip>
@@ -51,7 +51,7 @@ export function IntroVideoModal({ phase, readyCount, reducedMotion, onClose }: {
       <Box sx={{ flex: fullScreen ? 1 : undefined, display: 'flex', alignItems: 'center', bgcolor: '#000', minHeight: 0 }}>
         <Box
           component="video" ref={ref} src={SRC} poster={POSTER} controls playsInline preload="auto" onLoadedData={startPlay} onVolumeChange={syncMuted} onEnded={onEnded}
-          aria-label="アフロAiCMSのサービス紹介動画" sx={{ width: '100%', maxHeight: fullScreen ? '100%' : '70vh', display: 'block', bgcolor: '#000' }}
+          aria-label="アフロ AI CMSのサービス紹介動画" sx={{ width: '100%', maxHeight: fullScreen ? '100%' : '70vh', display: 'block', bgcolor: '#000' }}
         />
       </Box>
       <Stack spacing={1.5} alignItems="center" aria-live="polite" sx={{ px: 2, py: 2, textAlign: 'center' }}>

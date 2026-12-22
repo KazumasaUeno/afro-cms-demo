@@ -161,7 +161,7 @@ export default function LiveLoginPage() {
   };
 
   return (
-    <Frame title="アフロCMS">
+    <Frame title="アフロ AI CMS">
       {state.reason && <Alert severity="warning" sx={{ mb: 2 }}>{state.reason}</Alert>}
       <Typography variant="caption" component="p" sx={{ mb: 2 }}>
         初めての方は、招待のメール（パスワードの設定）のリンクからパスワードを決めてから、ログインしてください。
