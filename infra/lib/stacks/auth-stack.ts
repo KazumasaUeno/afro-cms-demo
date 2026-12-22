@@ -1,0 +1,142 @@
+import { CfnOutput, Duration, RemovalPolicy, Stack } from 'aws-cdk-lib';
+import type { StackProps } from 'aws-cdk-lib';
+import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
+import * as cwActions from 'aws-cdk-lib/aws-cloudwatch-actions';
+import * as cognito from 'aws-cdk-lib/aws-cognito';
+import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
+import * as iam from 'aws-cdk-lib/aws-iam';
+import * as sns from 'aws-cdk-lib/aws-sns';
+import * as wafv2 from 'aws-cdk-lib/aws-wafv2';
+import type { Construct } from 'constructs';
+import { appFn } from '../constructs/fn.ts';
+import { ACCESS_TOKEN_MINUTES, AUTH_RATE_LIMIT_PER_5MIN, REFRESH_TOKEN_DAYS, authCounterTableName, pfx } from '../names.ts';
+import type { AppEnv } from '../names.ts';
+
+export interface AuthStackProps extends StackProps {
+  appEnv: AppEnv;
+  alertTopic: sns.ITopic;
+}
+
+export const WAF_RATE_RULE = 'AuthIpRateLimit';
+
+/**
+ * U1 認証: Cognito（案 B の CUSTOM_AUTH）・トリガーの結び（スタブ。ロジックは U3a）・ユーザープールに付ける地域の WAF（COUNT で始める）。
+ * REQ-AWS-205 (a)〜(f)。トリガーの Cognito 権限は別の IAM Policy に分けて循環を避ける。
+ */
+export class AuthStack extends Stack {
+  readonly pool: cognito.UserPool;
+
+  constructor(scope: Construct, id: string, props: AuthStackProps) {
+    super(scope, id, props);
+    const env = props.appEnv;
+    const prodLike = env === 'prod';
+    const p = pfx(env);
+    const removal = prodLike ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY;
+
+    // ---- ログインの回数の表（案 B。キー = 名前のハッシュ。TTL で期限削除）。中身の設計は U3a。AWS 所有の鍵で暗号化（ハッシュのみ保存）
+    const counter = new dynamodb.TableV2(this, 'Counter', {
+      tableName: authCounterTableName(env),
+      partitionKey: { name: 'PK', type: dynamodb.AttributeType.STRING },
+      billing: dynamodb.Billing.onDemand(),
+      timeToLiveAttribute: 'ttl',
+      removalPolicy: removal,
+      deletionProtection: prodLike,
+    });
+
+    // ---- トリガー Lambda 4 本（1 関数＝1 ロール）。スタブは失敗側に倒す
+    const t = { alarmTopic: props.alertTopic, timeout: Duration.seconds(10) };
+    const define = appFn(this, 'Define', { env, key: 'authDefine', src: 'auth-define', ...t });
+    const create = appFn(this, 'Create', { env, key: 'authCreate', src: 'auth-create', ...t });
+    const verify = appFn(this, 'Verify', { env, key: 'authVerify', src: 'auth-verify', environment: { COUNTER_TABLE: counter.tableName }, ...t });
+    const pretoken = appFn(this, 'PreToken', { env, key: 'authPretoken', src: 'auth-pretoken', ...t });
+    verify.role.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem'], resources: [counter.tableArn] }));
+
+    this.pool = new cognito.UserPool(this, 'Pool', {
+      userPoolName: `${p}-pool`,
+      featurePlan: cognito.FeaturePlan.ESSENTIALS, // Plus・SMS は使わない
+      selfSignUpEnabled: false,
+      signInAliases: { username: true },
+      signInCaseSensitive: false,
+      mfa: cognito.Mfa.OPTIONAL, // 必須判定は API の前処理（mfa_enrolled。REQ-AWS-205 ①）
+      mfaSecondFactor: { otp: true, sms: false },
+      accountRecovery: cognito.AccountRecovery.NONE,
+      passwordPolicy: { minLength: 12, requireLowercase: true, requireUppercase: true, requireDigits: true, requireSymbols: true, tempPasswordValidity: Duration.days(7) }, // [ASSUMPTION] 値は U3a で確定
+      removalPolicy: removal,
+      deletionProtection: prodLike,
+    });
+    this.pool.addTrigger(cognito.UserPoolOperation.DEFINE_AUTH_CHALLENGE, define.fn);
+    this.pool.addTrigger(cognito.UserPoolOperation.CREATE_AUTH_CHALLENGE, create.fn);
+    this.pool.addTrigger(cognito.UserPoolOperation.VERIFY_AUTH_CHALLENGE_RESPONSE, verify.fn);
+    this.pool.addTrigger(cognito.UserPoolOperation.PRE_TOKEN_GENERATION_CONFIG, pretoken.fn, cognito.LambdaVersion.V2_0);
+
+    // 権限は別の IAM Policy（プール ARN に絞る。トリガー登録との循環を避ける。REQ-AWS-205 (f)）
+    new iam.Policy(this, 'VerifyPoolAccess', {
+      policyName: `${p}-fn-auth-verify-pool`,
+      roles: [verify.role],
+      statements: [new iam.PolicyStatement({
+        actions: ['cognito-idp:AdminInitiateAuth', 'cognito-idp:AdminRespondToAuthChallenge', 'cognito-idp:AdminUserGlobalSignOut'],
+        resources: [this.pool.userPoolArn],
+      })],
+    });
+    new iam.Policy(this, 'PreTokenPoolAccess', {
+      policyName: `${p}-fn-auth-pretoken-pool`,
+      roles: [pretoken.role],
+      statements: [new iam.PolicyStatement({ actions: ['cognito-idp:AdminGetUser'], resources: [this.pool.userPoolArn] })],
+    });
+
+    const tokens = { accessTokenValidity: Duration.minutes(ACCESS_TOKEN_MINUTES), idTokenValidity: Duration.minutes(ACCESS_TOKEN_MINUTES), refreshTokenValidity: Duration.days(REFRESH_TOKEN_DAYS) };
+    // 画面のクライアント: CUSTOM_AUTH と更新トークンだけ（SRP・パスワード直送を許すと回数管理を飛ばせる。AC-AWS-205）
+    const client = this.pool.addClient('AppClient', {
+      userPoolClientName: `${p}-app`,
+      generateSecret: false,
+      authFlows: { custom: true }, // CDK が ALLOW_REFRESH_TOKEN_AUTH を常に足す
+      preventUserExistenceErrors: true,
+      enableTokenRevocation: true,
+      disableOAuth: true,
+      writeAttributes: new cognito.ClientAttributes(), // 本人が書ける属性なし（プロフィール等は API 経由）
+      ...tokens,
+    });
+    // 内部クライアント: 確かめの Lambda が AdminInitiateAuth で使う（IAM の署名が要る。画面は使わない）
+    const adminClient = this.pool.addClient('InternalClient', {
+      userPoolClientName: `${p}-internal`,
+      generateSecret: false,
+      authFlows: { adminUserPassword: true },
+      preventUserExistenceErrors: true,
+      enableTokenRevocation: true,
+      disableOAuth: true,
+      writeAttributes: new cognito.ClientAttributes(),
+      ...tokens,
+    });
+
+    // ---- 地域の WAF（ユーザープールに付ける）。IP ごとの回数制限を COUNT で始める（REQ-AWS-205 ③。止めるのは U3a の stg で確かめた後）
+    const acl = new wafv2.CfnWebACL(this, 'PoolAcl', {
+      name: `${p}-cognito-acl`,
+      scope: 'REGIONAL',
+      defaultAction: { allow: {} },
+      visibilityConfig: { cloudWatchMetricsEnabled: true, metricName: `${p}-cognito-acl`, sampledRequestsEnabled: true },
+      rules: [{
+        name: WAF_RATE_RULE,
+        priority: 0,
+        statement: { rateBasedStatement: { limit: AUTH_RATE_LIMIT_PER_5MIN, aggregateKeyType: 'IP', evaluationWindowSec: 300 } },
+        action: { count: {} }, // COUNT → 検証後に block へ
+        visibilityConfig: { cloudWatchMetricsEnabled: true, metricName: `${p}-${WAF_RATE_RULE}`, sampledRequestsEnabled: true },
+      }],
+    });
+    new wafv2.CfnWebACLAssociation(this, 'PoolAclAssoc', { resourceArn: this.pool.userPoolArn, webAclArn: acl.attrArn });
+    const wafAlarm = new cloudwatch.Alarm(this, 'RateLimitCounted', {
+      alarmName: `${p}-cognito-ip-rate-counted`,
+      metric: new cloudwatch.Metric({
+        namespace: 'AWS/WAFV2', metricName: 'CountedRequests', statistic: 'Sum', period: Duration.minutes(5),
+        dimensionsMap: { WebACL: `${p}-cognito-acl`, Rule: WAF_RATE_RULE, Region: this.region },
+      }),
+      threshold: 1, evaluationPeriods: 1, treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+    });
+    wafAlarm.addAlarmAction(new cwActions.SnsAction(props.alertTopic));
+
+    // 公開値のみ（ID。秘密ではない）
+    new CfnOutput(this, 'PoolId', { value: this.pool.userPoolId });
+    new CfnOutput(this, 'AppClientId', { value: client.userPoolClientId });
+    new CfnOutput(this, 'InternalClientId', { value: adminClient.userPoolClientId });
+  }
+}

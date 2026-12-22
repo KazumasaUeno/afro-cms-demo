@@ -36,7 +36,7 @@ test('カスタムリソースの自動生成ロール（autoDeleteObjects）に
 test('全スタックのタグ（Project/Env/Unit/Disposable）', () => {
   const app = new App();
   const stacks = build(app, { envs: ['mgmt', 'stg', 'prod'], allowPlaceholderEmail: true });
-  assert.equal(stacks.length, 5);
+  assert.equal(stacks.length, 9); // mgmt 2 + stg 1+4 + prod 2（prod の U1 本体は includeProdApp のときだけ）
   const asm = app.synth();
   for (const s of stacks) {
     const tags = asm.getStackByName(s.stackName).tags;

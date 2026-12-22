@@ -8,6 +8,13 @@ import { MgmtGovernanceStack } from './stacks/mgmt-governance-stack.ts';
 import { StgBaselineStack } from './stacks/stg-baseline-stack.ts';
 import { ProdBaselineStack } from './stacks/prod-baseline-stack.ts';
 import { ProdProbeStack } from './stacks/prod-probe-stack.ts';
+import { DataStack } from './stacks/data-stack.ts';
+import { AccessStack } from './stacks/access-stack.ts';
+import { AuthStack } from './stacks/auth-stack.ts';
+import { PlatformStack } from './stacks/platform-stack.ts';
+import { boundaryArn } from './policies/stg-boundary.ts';
+import { applyBoundary } from './aspects.ts';
+import type { AppEnv } from './names.ts';
 
 export interface BuildOptions {
   envs: EnvName[];
@@ -15,6 +22,8 @@ export interface BuildOptions {
   callerAccount?: string;
   allowPlaceholderEmail: boolean;
   expireAfter?: string;
+  /** prod の U1 本体（data/access/auth/platform）を作るか。既定 false＝prod へは基準線だけ（このランでは prod をデプロイしない）。合成テストと synth-all だけが true にする。 */
+  includeProdApp?: boolean;
 }
 
 /** 環境ごとに、呼び出し元のアカウントが期待値と一致することを検証してからスタックを作る（R-8 の取り違え防止）。 */
@@ -39,14 +48,31 @@ export function build(app: App, opts: BuildOptions): Stack[] {
     } else if (env === 'stg') {
       const s = new StgBaselineStack(app, stackName('stg', 'baseline'), { env: tokyo, terminationProtection: true, alertEmail: alertEmail(opts.allowPlaceholderEmail) });
       applyTags(s, baseTags('stg', false));
-      stacks.push(s);
+      stacks.push(s, ...appStacks(app, 'stg', tokyo));
     } else {
       const p = new ProdBaselineStack(app, stackName('prod', 'baseline'), { env: tokyo, terminationProtection: true, alertEmail: alertEmail(opts.allowPlaceholderEmail) });
       applyTags(p, baseTags('prod', false));
       const c = new ProdProbeStack(app, stackName('prod', 'probe'), { env: tokyo });
       applyTags(c, baseTags('prod', true, expire));
       stacks.push(p, c);
+      if (opts.includeProdApp) stacks.push(...appStacks(app, 'prod', tokyo));
     }
   }
   return stacks;
+}
+
+/** U1 本体の 4 スタック。全 IAM ロールに上限（環境ごとの boundary）・タグ。データ→権限/認証/基盤の順（別スタックは名前で参照し、鍵と通知先だけ直接参照）。 */
+function appStacks(app: App, env: AppEnv, tokyo: { account: string; region: string }): Stack[] {
+  const prodLike = env === 'prod';
+  const mk = <T extends Stack>(s: T): T => {
+    applyBoundary(s, boundaryArn(env));
+    applyTags(s, baseTags(env, false));
+    return s;
+  };
+  const email = process.env.AFROCMS_ALERT_EMAIL;
+  const data = mk(new DataStack(app, stackName(env, 'data'), { env: tokyo, appEnv: env, terminationProtection: prodLike, alertEmail: email && email.includes('@') ? email : undefined }));
+  const access = mk(new AccessStack(app, stackName(env, 'access'), { env: tokyo, appEnv: env, terminationProtection: prodLike, keyArn: data.key.keyArn, alertTopic: data.alertTopic }));
+  const auth = mk(new AuthStack(app, stackName(env, 'auth'), { env: tokyo, appEnv: env, terminationProtection: prodLike, alertTopic: data.alertTopic }));
+  const platform = mk(new PlatformStack(app, stackName(env, 'platform'), { env: tokyo, appEnv: env, terminationProtection: prodLike, alertTopic: data.alertTopic }));
+  return [data, access, auth, platform];
 }

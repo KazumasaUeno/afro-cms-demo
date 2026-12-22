@@ -2,6 +2,6 @@
 import { App } from 'aws-cdk-lib';
 import { build } from '../lib/build.ts';
 const app = new App({ outdir: 'cdk.out-all' });
-const stacks = build(app, { envs: ['mgmt', 'stg', 'prod'], allowPlaceholderEmail: true });
+const stacks = build(app, { envs: ['mgmt', 'stg', 'prod'], allowPlaceholderEmail: true, includeProdApp: true });
 app.synth();
 console.log(`synth OK: ${stacks.length} stacks: ${stacks.map((s) => s.stackName).join(', ')}`);

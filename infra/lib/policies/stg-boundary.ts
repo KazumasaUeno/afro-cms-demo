@@ -1,17 +1,23 @@
-// stg の permissions boundary（計画 §5.3 + 条件 C1・C2）。
-import { ACCOUNTS, ALLOWED_REGIONS, STG_BOUNDARY_NAME, QUALIFIER, cfnExecRoleName } from '../config.ts';
+// stg / prod の permissions boundary（計画 §5.3 + 条件 C1・C2。prod は計画 §13 #16＝U1 の完了条件）。
+// stg の文書は U1a でデプロイ済みなので、生成結果が変わらないこと（テストで固定）。
+import { ACCOUNTS, ALLOWED_REGIONS, QUALIFIER, boundaryName, cfnExecRoleName } from '../config.ts';
 import { GLOBAL_SERVICE_NOT_ACTIONS } from './scp-baseline.ts';
 
 type Statement = Record<string, unknown>;
 
-export function stgBoundaryArn(): string {
-  return `arn:aws:iam::${ACCOUNTS.stg}:policy/${STG_BOUNDARY_NAME}`;
-}
+export type { AppEnv } from '../names.ts';
+import type { AppEnv } from '../names.ts';
 
-export function stgBoundaryDocument(): { Version: string; Statement: Statement[] } {
-  const acct = ACCOUNTS.stg;
-  const boundary = stgBoundaryArn();
-  const ownRoles = `arn:aws:iam::${acct}:role/afrocms-stg-*`;
+export function boundaryArn(env: AppEnv): string {
+  return `arn:aws:iam::${ACCOUNTS[env]}:policy/${boundaryName(env)}`;
+}
+export const stgBoundaryArn = (): string => boundaryArn('stg');
+export const prodBoundaryArn = (): string => boundaryArn('prod');
+
+export function boundaryDocument(env: AppEnv): { Version: string; Statement: Statement[] } {
+  const acct = ACCOUNTS[env];
+  const boundary = boundaryArn(env);
+  const ownRoles = `arn:aws:iam::${acct}:role/afrocms-${env}-*`;
   return {
     Version: '2012-10-17',
     Statement: [
@@ -84,7 +90,7 @@ export function stgBoundaryDocument(): { Version: string; Statement: Statement[]
         Sid: 'DenyPassRoleOutsideAllowList',
         Effect: 'Deny',
         Action: 'iam:PassRole',
-        NotResource: [ownRoles, `arn:aws:iam::${acct}:role/${cfnExecRoleName('stg')}`],
+        NotResource: [ownRoles, `arn:aws:iam::${acct}:role/${cfnExecRoleName(env)}`],
       },
       {
         Sid: 'DenyOrgAndIdentity',
@@ -133,3 +139,6 @@ export function stgBoundaryDocument(): { Version: string; Statement: Statement[]
     ],
   };
 }
+
+export const stgBoundaryDocument = () => boundaryDocument('stg');
+export const prodBoundaryDocument = () => boundaryDocument('prod');

@@ -22,6 +22,8 @@ export const VIRGINIA = 'us-east-1';
 export const ALLOWED_REGIONS = [TOKYO, VIRGINIA];
 
 export const STG_BOUNDARY_NAME = 'afrocms-stg-boundary';
+export const PROD_BOUNDARY_NAME = 'afrocms-prod-boundary';
+export const boundaryName = (env: 'stg' | 'prod'): string => (env === 'stg' ? STG_BOUNDARY_NAME : PROD_BOUNDARY_NAME);
 export const SCP_NAME = 'afrocms-scp-baseline';
 export const TRAIL_NAME = 'afrocms-org-trail';
 export const TRAIL_BUCKET = `afrocms-mgmt-cloudtrail-${ACCOUNTS.mgmt}-apne1`;

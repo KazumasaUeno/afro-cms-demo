@@ -1,0 +1,184 @@
+import { Duration, RemovalPolicy, Stack, Tags } from 'aws-cdk-lib';
+import type { StackProps } from 'aws-cdk-lib';
+import * as backup from 'aws-cdk-lib/aws-backup';
+import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
+import * as cwActions from 'aws-cdk-lib/aws-cloudwatch-actions';
+import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
+import * as events from 'aws-cdk-lib/aws-events';
+import * as targets from 'aws-cdk-lib/aws-events-targets';
+import * as iam from 'aws-cdk-lib/aws-iam';
+import * as kms from 'aws-cdk-lib/aws-kms';
+import * as lambda from 'aws-cdk-lib/aws-lambda';
+import * as sources from 'aws-cdk-lib/aws-lambda-event-sources';
+import * as s3 from 'aws-cdk-lib/aws-s3';
+import * as sns from 'aws-cdk-lib/aws-sns';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
+import type { Construct } from 'constructs';
+import { appFn } from '../constructs/fn.ts';
+import { BACKUP_RETAIN_DAYS, assetsBucketName, pfx, tableName } from '../names.ts';
+import type { AppEnv } from '../names.ts';
+
+export interface DataStackProps extends StackProps {
+  env: StackProps['env'] & object;
+  appEnv: AppEnv;
+  /** 空なら通知先メールの購読は作らない（確認メールを勝手に送らない）。 */
+  alertEmail?: string;
+}
+
+const S = (n: string) => ({ name: n, type: dynamodb.AttributeType.STRING });
+
+/**
+ * U1 データ層: KMS・DynamoDB 3 表（cms-main / cms-audit / cms-form-access）・S3・AWS Backup（毎日・3 世代）・追記専用の検知・警報。
+ * 会社ごとのフォーム表 cms-forms-{会社} と会社ごとの KMS は U3f（会社の登録時にアプリが作る）。ここには作らない。
+ */
+export class DataStack extends Stack {
+  readonly key: kms.Key;
+  readonly alertTopic: sns.Topic;
+  readonly tables: Record<'main' | 'audit' | 'formAccess', dynamodb.TableV2>;
+  readonly assets: s3.Bucket;
+
+  constructor(scope: Construct, id: string, props: DataStackProps) {
+    super(scope, id, props);
+    const env = props.appEnv;
+    const prodLike = env === 'prod';
+    const removal = prodLike ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY;
+    const p = pfx(env);
+
+    // ---- 通知先（SNS）。メールはあれば購読（確認メールが 1 通届く）
+    this.alertTopic = new sns.Topic(this, 'Alerts', { topicName: `${p}-alerts`, enforceSSL: true });
+    for (const svc of ['events.amazonaws.com', 'cloudwatch.amazonaws.com']) {
+      this.alertTopic.addToResourcePolicy(new iam.PolicyStatement({
+        sid: `Allow${svc.split('.')[0]}Publish`,
+        principals: [new iam.ServicePrincipal(svc)],
+        actions: ['sns:Publish'],
+        resources: [this.alertTopic.topicArn],
+        conditions: { StringEquals: { 'aws:SourceAccount': this.account } },
+      }));
+    }
+    if (props.alertEmail) new sns.Subscription(this, 'AlertsEmail', { topic: this.alertTopic, protocol: sns.SubscriptionProtocol.EMAIL, endpoint: props.alertEmail });
+
+    // ---- KMS（顧客管理鍵 1 本・自動ローテーション）。鍵の管理者（IaC）と使用者（会社用/全社共通ロール）を分ける: 鍵ポリシーは既定のまま
+    //      アカウント委任＋IAM ポリシーでの許可。使用者は ViaService 条件つき（data-access.ts）
+    this.key = new kms.Key(this, 'DataKey', {
+      alias: `alias/${p}-data`,
+      description: `afro-cms ${env} data key (DynamoDB / S3)`,
+      enableKeyRotation: true,
+      pendingWindow: Duration.days(prodLike ? 30 : 7),
+      removalPolicy: removal,
+    });
+
+    // ---- DynamoDB
+    const common = {
+      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      encryption: dynamodb.TableEncryptionV2.customerManagedKey(this.key),
+      removalPolicy: removal,
+      deletionProtection: prodLike,
+      partitionKey: S('PK'),
+      sortKey: S('SK'),
+    };
+    // 索引は 2 本（GSI1・GSI2。設計書 #keys）。キーの値はサーバー（U2 の保存の部品）だけが決める（REQ-AWS-305-b）
+    const gsi = (name: string) => ({ indexName: name, partitionKey: S(`${name}PK`), sortKey: S(`${name}SK`) });
+    const main = new dynamodb.TableV2(this, 'Main', { ...common, tableName: tableName(env, 'main'), globalSecondaryIndexes: [gsi('GSI1'), gsi('GSI2')], timeToLiveAttribute: 'ttl' });
+    const audit = new dynamodb.TableV2(this, 'Audit', { ...common, tableName: tableName(env, 'audit'), globalSecondaryIndexes: [gsi('GSI1'), gsi('GSI2')], dynamoStream: dynamodb.StreamViewType.NEW_AND_OLD_IMAGES });
+    const formAccess = new dynamodb.TableV2(this, 'FormAccess', { ...common, tableName: tableName(env, 'formAccess'), globalSecondaryIndexes: [gsi('GSI1')], dynamoStream: dynamodb.StreamViewType.NEW_AND_OLD_IMAGES });
+    this.tables = { main, audit, formAccess };
+    for (const t of [main, audit, formAccess]) Tags.of(t).add('Backup', 'daily');
+
+    // ---- S3（ファイル。キーは t/{会社}/...）
+    this.assets = new s3.Bucket(this, 'Assets', {
+      bucketName: assetsBucketName(env),
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      enforceSSL: true,
+      encryption: s3.BucketEncryption.KMS,
+      encryptionKey: this.key,
+      bucketKeyEnabled: true,
+      versioned: true,
+      objectOwnership: s3.ObjectOwnership.BUCKET_OWNER_ENFORCED,
+      lifecycleRules: [{ noncurrentVersionExpiration: Duration.days(1), noncurrentVersionsToRetain: BACKUP_RETAIN_DAYS, abortIncompleteMultipartUploadAfter: Duration.days(7) }],
+      removalPolicy: removal,
+      autoDeleteObjects: !prodLike,
+    });
+
+    // ---- 追記専用の検知（REQ-AWS-803）: Streams → 検知 Lambda → 1 件ごとに SNS。失敗は DLQ（警報）
+    const detectorDlq = new sqs.Queue(this, 'DetectorDlq', { queueName: `${p}-detector-dlq`, enforceSSL: true, retentionPeriod: Duration.days(14), removalPolicy: removal });
+    const det = appFn(this, 'Detector', {
+      env, key: 'auditDetector', src: 'audit-detector', environment: { ALERT_TOPIC_ARN: this.alertTopic.topicArn }, alarmTopic: this.alertTopic,
+    });
+    det.role.addToPolicy(new iam.PolicyStatement({ actions: ['sns:Publish'], resources: [this.alertTopic.topicArn] }));
+    for (const [cid, t] of [['Audit', audit], ['FormAccess', formAccess]] as const) {
+      det.role.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:DescribeStream', 'dynamodb:GetRecords', 'dynamodb:GetShardIterator'], resources: [t.tableStreamArn!] }));
+      new lambda.EventSourceMapping(this, `Detect${cid}`, {
+        target: det.fn,
+        eventSourceArn: t.tableStreamArn!,
+        startingPosition: lambda.StartingPosition.LATEST,
+        batchSize: 10,
+        maxBatchingWindow: Duration.seconds(0),
+        retryAttempts: 2,
+        onFailure: new sources.SqsDlq(detectorDlq),
+        filters: [lambda.FilterCriteria.filter({ eventName: lambda.FilterRule.or('MODIFY', 'REMOVE') })],
+      });
+    }
+    det.role.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:ListStreams'], resources: [`arn:aws:dynamodb:${this.region}:${this.account}:table/${p}-cms-*/stream/*`] }));
+    det.role.addToPolicy(new iam.PolicyStatement({ actions: ['kms:Decrypt'], resources: [this.key.keyArn], conditions: { StringEquals: { 'kms:ViaService': `dynamodb.${this.region}.amazonaws.com` } } }));
+
+    // ---- AWS Backup（REQ-AWS-807: 毎日・3 世代・PITR なし）。タグ Backup=daily の表が自動で対象
+    const vault = new backup.BackupVault(this, 'Vault', { backupVaultName: `${p}-vault`, removalPolicy: removal });
+    const plan = new backup.BackupPlan(this, 'Plan', {
+      backupPlanName: `${p}-daily-3gen`,
+      backupVault: vault,
+      backupPlanRules: [new backup.BackupPlanRule({
+        ruleName: 'daily',
+        scheduleExpression: events.Schedule.cron({ minute: '0', hour: '18' }), // 03:00 JST
+        startWindow: Duration.hours(1),
+        completionWindow: Duration.hours(3),
+        deleteAfter: Duration.days(BACKUP_RETAIN_DAYS),
+        enableContinuousBackup: false,
+      })],
+    });
+    const backupRole = new iam.Role(this, 'BackupRole', {
+      roleName: `${p}-backup`,
+      assumedBy: new iam.ServicePrincipal('backup.amazonaws.com'),
+      managedPolicies: [iam.ManagedPolicy.fromAwsManagedPolicyName('service-role/AWSBackupServiceRolePolicyForBackup')],
+    });
+    plan.addSelection('ByTag', { backupSelectionName: `${p}-by-tag`, role: backupRole, resources: [backup.BackupResource.fromTag('Backup', 'daily')] });
+    new events.Rule(this, 'BackupFailed', {
+      ruleName: `${p}-backup-failed`,
+      eventPattern: { source: ['aws.backup'], detailType: ['Backup Job State Change'], detail: { state: ['FAILED', 'EXPIRED', 'ABORTED'] } },
+      targets: [new targets.SnsTopic(this.alertTopic)],
+    });
+
+    // ---- 警報（REQ-AWS-809）
+    const act = new cwActions.SnsAction(this.alertTopic);
+    const dlqAlarm = new cloudwatch.Alarm(this, 'DetectorDlqAlarm', {
+      alarmName: `${p}-detector-dlq-not-empty`,
+      metric: detectorDlq.metricApproximateNumberOfMessagesVisible({ period: Duration.minutes(5) }),
+      threshold: 1, evaluationPeriods: 1, treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+    });
+    dlqAlarm.addAlarmAction(act);
+    const violation = new cloudwatch.Alarm(this, 'AppendOnlyViolationAlarm', {
+      alarmName: `${p}-append-only-violation`,
+      metric: new cloudwatch.Metric({ namespace: 'AfroCms/AppendOnly', metricName: 'Violation', statistic: 'Sum', period: Duration.minutes(1) }),
+      threshold: 1, evaluationPeriods: 1, treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+    });
+    violation.addAlarmAction(act); // 1 件ごとの通知は検知 Lambda の SNS。これは「発生した」状態の記録用
+    const ops = [dynamodb.Operation.GET_ITEM, dynamodb.Operation.PUT_ITEM, dynamodb.Operation.QUERY, dynamodb.Operation.UPDATE_ITEM, dynamodb.Operation.DELETE_ITEM, dynamodb.Operation.TRANSACT_WRITE_ITEMS];
+    for (const [cid, t] of [['Main', main], ['Audit', audit], ['FormAccess', formAccess]] as const) {
+      const th = new cloudwatch.Alarm(this, `${cid}ThrottleAlarm`, {
+        alarmName: `${tableName(env, cid === 'Main' ? 'main' : cid === 'Audit' ? 'audit' : 'formAccess')}-throttled`,
+        metric: t.metricThrottledRequestsForOperations({ operations: ops, period: Duration.minutes(5) }),
+        threshold: 1, evaluationPeriods: 1, treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+        comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+      });
+      th.addAlarmAction(act);
+      const se = new cloudwatch.Alarm(this, `${cid}SystemErrorAlarm`, {
+        alarmName: `${tableName(env, cid === 'Main' ? 'main' : cid === 'Audit' ? 'audit' : 'formAccess')}-system-errors`,
+        metric: t.metricSystemErrorsForOperations({ operations: ops, period: Duration.minutes(5) }),
+        threshold: 1, evaluationPeriods: 1, treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+        comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+      });
+      se.addAlarmAction(act);
+    }
+  }
+}
