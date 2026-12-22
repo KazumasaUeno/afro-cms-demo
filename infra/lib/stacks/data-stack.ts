@@ -21,7 +21,7 @@ import { BACKUP_RETAIN_DAYS, assetsBucketName, formsBucketName, pfx, tableName }
 import type { AppEnv } from '../names.ts';
 
 /** 鍵を使えるロール（名前の末尾）。変更は security-engineer の確認事項。 */
-export const KEY_USERS = ['tenant-data', 'global-data', 'migration-writer', 'break-glass', 'fn-audit-detector', 'backup'];
+export const KEY_USERS = ['tenant-data', 'global-data', 'migration-writer', 'break-glass', 'fn-projection', 'fn-audit-detector', 'backup'];
 
 export interface DataStackProps extends StackProps {
   env: StackProps['env'] & object;

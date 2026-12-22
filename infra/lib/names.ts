@@ -31,6 +31,7 @@ export const FN = {
   auditDetector: 'audit-detector',
   eventsAuthorizer: 'events-authorizer',
   apiHealth: 'api-health',
+  projection: 'projection',
 } as const;
 export type FnKey = keyof typeof FN;
 export const fnName = (env: AppEnv, k: FnKey): string => `${pfx(env)}-fn-${FN[k]}`;
@@ -43,6 +44,8 @@ export const fnRoleArn = (env: AppEnv, k: FnKey): string => `arn:aws:iam::${ACCO
  * USER#・INVITE#・SITEKEY#・ORG#・DOMAIN# と全社横断の索引を扱う API だけ。会社用の API・認証トリガー・仲介 Lambda は含めない。
  * 変更は IAM の変更＝security-engineer の確認事項（テストが一覧を固定している）。
  */
+/** 射影 Lambda が書ける全社共通の接頭辞（cms-main の Streams → PROJ#・USER#。T# は書けない）。 */
+export const PROJECTION_WRITE_PATTERNS = ['PROJ#*', 'USER#*'];
 export const GLOBAL_ASSUMERS: FnKey[] = ['apiIdentity', 'apiAdmin'];
 /** STS の仲介 Lambda（会社用の一時権限を渡す唯一の関数）。名前は FN.stsBroker。テストが固定する。 */
 export const STS_BROKER: FnKey = 'stsBroker';
@@ -61,7 +64,8 @@ export const migrationRoleName = (env: AppEnv): string => `${pfx(env)}-migration
 export const roleArn = (env: AppEnv, name: string): string => `arn:aws:iam::${ACCOUNTS[env]}:role/${name}`;
 
 /** 全社共通の項目のキー（会社の接頭辞 T# が付かないもの。authz-mapping G-2）。GSI のパーティションキーの値を含む。 */
-export const GLOBAL_KEY_PATTERNS = ['USER#*', 'INVITE#*', 'SITEKEY#*', 'ORG#*', 'DOMAIN#*', 'EMAIL#*', 'PROJECTS', 'APPROVALS', 'EXPIRY'];
+/** backend/src/platform/keys.ts（feat/aws-backend-u2 bdf1950）の GLOBAL_KEY_PATTERNS と同じ並び・同じ値（PROJ#・IDEM# を追加。ORG# は会社情報・フォーム閲覧記録で使うので残す）。 */
+export const GLOBAL_KEY_PATTERNS = ['USER#*', 'INVITE#*', 'SITEKEY#*', 'ORG#*', 'DOMAIN#*', 'EMAIL#*', 'PROJ#*', 'IDEM#*', 'PROJECTS', 'APPROVALS', 'EXPIRY'];
 
 /** 移行専用ロール（U6）の有効期限 T_switch。[ASSUMPTION] 仮の日付。切り替えの日程が決まったら変える（過ぎると全操作が拒否される）。 */
 export const MIGRATION_CUTOFF_IS_PLACEHOLDER = true; // runbook で日時を確定したら false にする（prod の合成以外が通るようになる）

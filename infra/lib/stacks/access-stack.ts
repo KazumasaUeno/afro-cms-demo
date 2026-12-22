@@ -7,10 +7,10 @@ import * as sns from 'aws-cdk-lib/aws-sns';
 import type { Construct } from 'constructs';
 import { appFn } from '../constructs/fn.ts';
 import {
-  GLOBAL_ASSUMERS, breakGlassRoleName, fnRoleArn, globalRoleName, migrationRoleName, pfx, roleArn, tenantRoleName,
+  GLOBAL_ASSUMERS, breakGlassRoleName, fnRoleArn, globalRoleName, migrationRoleName, pfx, roleArn, tableName, tenantRoleName,
 } from '../names.ts';
 import type { AppEnv } from '../names.ts';
-import { TENANT_TRUST_CONDITIONS, breakGlassStatements, breakGlassTrust, globalStatements, migrationStatements, migrationTrust, tenantStatements } from '../policies/data-access.ts';
+import { TENANT_TRUST_CONDITIONS, breakGlassStatements, breakGlassTrust, globalStatements, projectionStatements, migrationStatements, migrationTrust, tenantStatements } from '../policies/data-access.ts';
 
 export interface AccessStackProps extends StackProps {
   appEnv: AppEnv;
@@ -68,6 +68,16 @@ export class AccessStack extends Stack {
       assumeRolePolicyDocument: migrationTrust(env),
       policies: [{ policyName: 'migration', policyDocument: { Version: '2012-10-17', Statement: migrationStatements(env, props.keyArn) } }],
     });
+
+    // ---- 射影 Lambda（cms-main の Streams → PROJ#・USER# の写し）。自前のロール（仲介役を通さない）。コードは後（backend projection.ts）・Streams の結びは未作成
+    const proj = appFn(this, 'Projection', { env, key: 'projection', src: 'placeholder', alarmTopic: props.alertTopic });
+    proj.role.addToPolicy(new iam.PolicyStatement({
+      actions: ['dynamodb:PutItem', 'dynamodb:DeleteItem'],
+      resources: [`arn:aws:dynamodb:${this.region}:${this.account}:table/${tableName(env, 'main')}`, `arn:aws:dynamodb:${this.region}:${this.account}:table/${tableName(env, 'main')}/index/*`],
+      conditions: projectionStatements(env, props.keyArn)[0].Condition as Record<string, unknown>,
+    }));
+    proj.role.addToPolicy(iam.PolicyStatement.fromJson(projectionStatements(env, props.keyArn)[1]));
+    proj.role.addToPolicy(iam.PolicyStatement.fromJson(projectionStatements(env, props.keyArn)[2]));
 
     // ---- 非常用（break-glass）ロール: Identity Center の人だけ・1 時間。使うと警報（引き受け＋そのロールでの全操作。計画 §10 監査）
     const bgName = breakGlassRoleName(env);

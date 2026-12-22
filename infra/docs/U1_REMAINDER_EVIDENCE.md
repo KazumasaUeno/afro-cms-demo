@@ -64,3 +64,9 @@ WAF: 2 ACLs x $5 + 3 rules x $1 = $13 (+$0.60/M requests, ~0). CloudFront: ~$0 a
 1. [DECISION USER] afrocms-mgmt-trail deploy approved. cdk diff: only `AWS::CloudTrail::Trail` in-place change (EventSelectors -> AdvancedEventSelectors: Management + S3 data on the two forms buckets); no replacement/deletion. (First diff with the stg e-mail showed an SNS subscription replacement; discarded - deployed with the existing mgmt endpoint so the subscription is unchanged.) Deployed UPDATE_COMPLETE; `IsLogging=true`, selectors `management`, `forms-s3-data` present.
 2. [DECISION USER] Cognito stays username-only, no required email attribute (immutable rows above are accepted as-is).
 3. [DECISION USER] Unattached form-intake WAF ACL removed from code (U3f recreates). stg-edge redeployed; CLOUDFRONT ACLs in stg now = `afrocms-stg-web-acl` only. Cost -$6/mo. Tests 52/52, tsc clean (form-intake test asserts absence).
+5. [FACT] Org trail data events: PutObject on afrocms-stg-forms (one denied by KMS, one successful) both appear in the mgmt trail bucket (stg account CloudTrail logs, ~5 min delay). Test object `u1check/f.txt` left in stg forms bucket (versioned).
+
+## Batch: U2 security review (lead ruling 1: global feeds via Streams projection Lambda)
+- GLOBAL_KEY_PATTERNS now = backend keys.ts (bdf1950) order/values: USER INVITE SITEKEY ORG DOMAIN EMAIL PROJ IDEM `#*` + PROJECTS APPROVALS EXPIRY (ORG#* kept: org info + form-access use it). Pinned by test. access-patterns: company project list GSI1 = `T#{org}#PROJECTS`, scope tenant.
+- Role `afrocms-{env}-fn-projection` (own role, boundary, NOT via STS broker, not in GLOBAL_ASSUMERS): Allow Put/Delete on cms-main (+index) only with LeadingKeys hard form [PROJ#*, USER#*]; explicit Deny dynamodb:* on T#*; KMS ViaService; logs. No Streams read, no event source mapping yet (added with the code). In KMS use list. stg deployed (data, access UPDATE_COMPLETE); boundary attached (live).
+- Tests 54/54, tsc clean.

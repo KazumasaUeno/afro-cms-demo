@@ -138,6 +138,7 @@ test('関数のロールは cms-main と S3 バケットへのデータ操作を
         n++;
         const res = flat(st.Resource);
         const acts = actionsOf(st);
+        if (owner.includes('Projection')) continue; // 射影 Lambda は PROJ#/USER# だけの専用ロール（u1_edge.test.ts が固定）
         assert.ok(!res.includes(tableName(env, 'main')), `${owner} が cms-main に権限`);
         assert.ok(!res.includes(assetsBucketName(env)), `${owner} が assets バケットに権限`);
         if (res.includes(tableName(env, 'audit')) || res.includes(tableName(env, 'formAccess'))) {

@@ -3,10 +3,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { App } from 'aws-cdk-lib';
 import { Template } from 'aws-cdk-lib/assertions';
+import { ACCESS_PATTERNS } from '../lib/access-patterns.ts';
 import { build } from '../lib/build.ts';
 import { ACCOUNTS, VIRGINIA, TOKYO } from '../lib/config.ts';
 import {
-  FN, GLOBAL_ASSUMERS, MIGRATION_CUTOFF, STS_BROKER, breakGlassRoleName, formsBucketName, fnRoleArn, fnRoleName,
+  FN, GLOBAL_ASSUMERS, GLOBAL_KEY_PATTERNS, PROJECTION_WRITE_PATTERNS, MIGRATION_CUTOFF, STS_BROKER, breakGlassRoleName, formsBucketName, fnRoleArn, fnRoleName,
   globalRoleName, migrationRoleName, pfx, roleArn, tableName, tenantRoleName, webBucketName,
 } from '../lib/names.ts';
 import type { AppEnv } from '../lib/names.ts';
@@ -304,4 +305,39 @@ test('フォームのバケットの監査（計画 §10）: バケットは BPA
   assert.equal(prefixes.length, 2, '全バケットではなくフォームだけ（費用）');
   assert.equal(trail.Properties.IsOrganizationTrail, true);
   assert.equal(trail.Properties.EnableLogFileValidation, true);
+});
+
+test('射影 Lambda（U2 レビュー）: 自前のロール・boundary・cms-main への Put/Delete は PROJ#*・USER# だけ（hard 形）・T# は明示 Deny・仲介役/全社共通を引き受けない・Streams の結びはまだ無い', () => {
+  assert.deepEqual(PROJECTION_WRITE_PATTERNS, ['PROJ#*', 'USER#*']);
+  assert.equal(FN.projection, 'projection');
+  assert.ok(!GLOBAL_ASSUMERS.includes('projection'));
+  for (const env of ENVS) {
+    const r = role(env, fnRoleName(env, 'projection'));
+    assert.ok(r.Properties.PermissionsBoundary);
+    const access = S(env, 'access');
+    const pol = res(access, 'AWS::IAM::Policy').filter(([, p]) => flat(p.Properties.Roles).includes('ProjectionRole'));
+    assert.equal(pol.length, 1);
+    const st = arr(pol[0][1].Properties.PolicyDocument.Statement) as Json[];
+    const allow = st.find((s) => s.Effect === 'Allow' && acts(s).includes('dynamodb:PutItem'))!;
+    assert.deepEqual(acts(allow).sort(), ['dynamodb:DeleteItem', 'dynamodb:PutItem']);
+    assert.ok(flat(allow.Resource).includes(`table/${tableName(env, 'main')}`) && !flat(allow.Resource).includes('cms-audit') && !flat(allow.Resource).includes('cms-form-access'));
+    assert.deepEqual(allow.Condition['ForAllValues:StringLike']['dynamodb:LeadingKeys'], PROJECTION_WRITE_PATTERNS);
+    assert.deepEqual(allow.Condition.Null, { 'dynamodb:LeadingKeys': 'false' });
+    const deny = st.find((s) => s.Effect === 'Deny')!;
+    assert.deepEqual(deny.Condition['ForAnyValue:StringLike']['dynamodb:LeadingKeys'], ['T#*']);
+    assert.ok(acts(deny).includes('dynamodb:*'));
+    // 他に dynamodb の Allow なし・sts:AssumeRole なし・Streams の読みはまだ付けない
+    for (const s of st.filter((x) => x.Effect === 'Allow')) for (const a of acts(s)) assert.ok(!a.startsWith('sts:') && !/DescribeStream|ListStreams|GetShardIterator|GetRecords|Scan/.test(a) && (a.startsWith('logs:') || a.startsWith('kms:') || a === 'dynamodb:PutItem' || a === 'dynamodb:DeleteItem'), a);
+    assert.equal(res(S(env, 'data'), 'AWS::Lambda::EventSourceMapping').filter(([, m]) => flat(m.Properties.EventSourceArn).includes('"Main"')).length, 0, 'cms-main の Streams の結びはコードが出来てから');
+    for (const w of PROJECTION_WRITE_PATTERNS) assert.ok(GLOBAL_KEY_PATTERNS.includes(w));
+    // 鍵の使用者リストに載っている（ViaService つき）
+    assert.ok(flat(res(S(env, 'data'), 'AWS::KMS::Key')[0][1].Properties.KeyPolicy).includes(`${pfx(env)}-fn-projection`));
+  }
+});
+
+test('全社共通のキー: backend の keys.ts（bdf1950）と同じ並び・PROJ#/IDEM# を含む。会社の案件一覧は T#{org}#PROJECTS（会社用）', () => {
+  assert.deepEqual(GLOBAL_KEY_PATTERNS, ['USER#*', 'INVITE#*', 'SITEKEY#*', 'ORG#*', 'DOMAIN#*', 'EMAIL#*', 'PROJ#*', 'IDEM#*', 'PROJECTS', 'APPROVALS', 'EXPIRY']);
+  const p = ACCESS_PATTERNS.find((x) => x.name === '会社の案件一覧')!;
+  assert.equal(p.pk, 'T#{org}#PROJECTS');
+  assert.equal(p.scope, 'tenant');
 });

@@ -3,7 +3,7 @@
 // 規則: Allow に Scan/PartiQL/Streams を入れない・LeadingKeys は Null 必須つきで書く・Deny の資源も ARN で列挙する（'*' を使わない）。
 import { ACCOUNTS, TOKYO } from '../config.ts';
 import {
-  GLOBAL_KEY_PATTERNS, MIGRATION_CUTOFF, MIGRATION_SSO_PERMISSION_SET_PATTERN, TABLE_KEYS, assetsBucketName, authCounterTableName, tableArn, tableName,
+  GLOBAL_KEY_PATTERNS, PROJECTION_WRITE_PATTERNS, MIGRATION_CUTOFF, MIGRATION_SSO_PERMISSION_SET_PATTERN, TABLE_KEYS, assetsBucketName, authCounterTableName, tableArn, tableName,
 } from '../names.ts';
 import type { AppEnv } from '../names.ts';
 
@@ -107,6 +107,16 @@ export function migrationStatements(env: AppEnv, keyArn: unknown): Stmt[] {
     kmsStatement(env, keyArn),
     // T_switch（切り替えの時刻）を過ぎたら、このロールのすべての操作を拒否する（新しい引き受けも信頼側で拒否）
     { Sid: 'DenyAfterSwitch', Effect: 'Deny', Action: '*', Resource: '*', Condition: { DateGreaterThan: { 'aws:CurrentTime': MIGRATION_CUTOFF } } },
+  ];
+}
+
+/** 射影 Lambda（cms-main の Streams → PROJ#・USER# の写し）。会社の接頭辞 T# は書けない（許可の条件＋明示 Deny）。仲介役を通さない自前のロール。 */
+export function projectionStatements(env: AppEnv, keyArn: unknown): Stmt[] {
+  const t = tabs(env);
+  return [
+    { Sid: 'ProjectionWrite', Effect: 'Allow', Action: ['dynamodb:PutItem', 'dynamodb:DeleteItem'], Resource: withIdx(env, t.main), Condition: hardLeading(PROJECTION_WRITE_PATTERNS) },
+    { Sid: 'DenyProjectionTenantKeys', Effect: 'Deny', Action: 'dynamodb:*', Resource: withIdx(env, t.main), Condition: { 'ForAnyValue:StringLike': { 'dynamodb:LeadingKeys': ['T#*'] } } },
+    kmsStatement(env, keyArn),
   ];
 }
 

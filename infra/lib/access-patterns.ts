@@ -16,7 +16,7 @@ export const ACCESS_PATTERNS: AccessPattern[] = [
   { name: '人の所属する会社の一覧', table: 'main', index: 'GSI1', pk: 'USER#u1', scope: 'global' },
   { name: '会社の所属者の一覧', table: 'main', index: null, pk: 'T#{org}#MEMBERS', scope: 'tenant' },
   { name: '会社の情報', table: 'main', index: null, pk: 'ORG#{org}', scope: 'global' },
-  { name: '会社の案件一覧', table: 'main', index: 'GSI1', pk: 'ORG#{org}', scope: 'global' },
+  { name: '会社の案件一覧', table: 'main', index: 'GSI1', pk: 'T#{org}#PROJECTS', scope: 'tenant' },
   { name: '管理者の全案件一覧（更新日時順）', table: 'main', index: 'GSI2', pk: 'PROJECTS', scope: 'global' },
   { name: '利用者の担当案件', table: 'main', index: null, pk: 'USER#u1', scope: 'global' },
   { name: '招待', table: 'main', index: null, pk: 'INVITE#a', scope: 'global' },
