@@ -92,7 +92,7 @@ export class PlatformStack extends Stack {
         defaultSubscribeAuthModes: [{ authType: 'AWS_LAMBDA' }],
       },
     });
-    new lambda.CfnPermission(this, 'AuthorizerInvoke', { action: 'lambda:InvokeFunction', functionName: authz.fn.functionName, principal: 'appsync.amazonaws.com', sourceAccount: this.account });
+    new lambda.CfnPermission(this, 'AuthorizerInvoke', { action: 'lambda:InvokeFunction', functionName: authz.fn.functionName, principal: 'appsync.amazonaws.com', sourceAccount: this.account, sourceArn: `arn:aws:appsync:${this.region}:${this.account}:apis/${api.attrApiId}` });
     for (const ns of ['internal', 'client']) {
       new appsync.CfnChannelNamespace(this, `Ns-${ns}`, {
         apiId: api.attrApiId, name: ns, publishAuthModes: [{ authType: 'AWS_IAM' }], subscribeAuthModes: [{ authType: 'AWS_LAMBDA' }],

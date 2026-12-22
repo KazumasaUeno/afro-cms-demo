@@ -18,6 +18,9 @@ import { appFn } from '../constructs/fn.ts';
 import { BACKUP_RETAIN_DAYS, assetsBucketName, pfx, tableName } from '../names.ts';
 import type { AppEnv } from '../names.ts';
 
+/** 鍵を使えるロール（名前の末尾）。変更は security-engineer の確認事項。 */
+export const KEY_USERS = ['tenant-data', 'global-data', 'migration-writer', 'fn-audit-detector', 'backup'];
+
 export interface DataStackProps extends StackProps {
   env: StackProps['env'] & object;
   appEnv: AppEnv;
@@ -63,6 +66,27 @@ export class DataStack extends Stack {
       alias: `alias/${p}-data`,
       description: `afro-cms ${env} data key (DynamoDB / S3)`,
       enableKeyRotation: true,
+      // レビュー #3: アカウント委任は管理操作のみ（Decrypt/Encrypt/GenerateDataKey なし）。使用は名前で列挙したロールだけ・ViaService 条件つき。
+      policy: new iam.PolicyDocument({
+        statements: [
+          new iam.PolicyStatement({
+            sid: 'AdminWithoutUse',
+            principals: [new iam.AccountRootPrincipal()],
+            actions: ['kms:Create*', 'kms:Describe*', 'kms:Enable*', 'kms:List*', 'kms:Put*', 'kms:Update*', 'kms:Revoke*', 'kms:Disable*', 'kms:Get*', 'kms:Delete*', 'kms:TagResource', 'kms:UntagResource', 'kms:ScheduleKeyDeletion', 'kms:CancelKeyDeletion'],
+            resources: ['*'],
+          }),
+          new iam.PolicyStatement({
+            sid: 'UseByListedRolesViaServices',
+            principals: [new iam.AccountRootPrincipal()],
+            actions: ['kms:Decrypt', 'kms:Encrypt', 'kms:GenerateDataKey*', 'kms:ReEncrypt*', 'kms:DescribeKey', 'kms:CreateGrant'],
+            resources: ['*'],
+            conditions: {
+              ArnLike: { 'aws:PrincipalArn': KEY_USERS.map((n) => `arn:aws:iam::${this.account}:role/${pfx(env)}-${n}`) },
+              StringEquals: { 'kms:ViaService': [`dynamodb.${this.region}.amazonaws.com`, `s3.${this.region}.amazonaws.com`] },
+            },
+          }),
+        ],
+      }),
       pendingWindow: Duration.days(prodLike ? 30 : 7),
       removalPolicy: removal,
     });

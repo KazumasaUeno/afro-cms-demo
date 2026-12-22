@@ -45,6 +45,12 @@ function iamStatements(t: Json): { owner: string; st: Stmt }[] {
   }
   return out;
 }
+/** Lambda 関数が実際に使うロールの論理 ID（Role プロパティの GetAtt から）。 */
+function fnRoleIds(t: Json): Set<string> {
+  const ids = new Set<string>();
+  for (const [, f] of resources(t, 'AWS::Lambda::Function')) ids.add(f.Properties.Role['Fn::GetAtt'][0]);
+  return ids;
+}
 function roleDoc(env: AppEnv, name: string): Json {
   for (const part of PARTS) for (const [, r] of resources(stackOf(env, part), 'AWS::IAM::Role')) if (r.Properties.RoleName === name) return r;
   throw new Error(`ロールが無い: ${name}`);
@@ -127,7 +133,7 @@ test('関数のロールは cms-main と S3 バケットへのデータ操作を
     for (const part of PARTS) {
       for (const { owner, st } of iamStatements(stackOf(env, part))) {
         if (st.Effect !== 'Allow') continue;
-        if (!/Fn|Broker|Detector|Define|Create|Verify|PreToken|Authorizer/.test(owner)) continue;
+        if (![...fnRoleIds(stackOf(env, part))].some((id) => owner === id || owner.includes(`"${id}"`))) continue; // 発見は Lambda の Role プロパティから（名前の正規表現に頼らない）
         n++;
         const res = flat(st.Resource);
         const acts = actionsOf(st);
@@ -332,7 +338,8 @@ test('Cognito（REQ-AWS-205）: 画面のクライアントは CUSTOM_AUTH と�
       assert.equal(c.GenerateSecret ?? false, false);
       assert.equal(c.TokenValidityUnits.AccessToken, 'minutes');
       assert.ok(c.AccessTokenValidity <= 15 && c.AccessTokenValidity > 0);
-      assert.deepEqual(c.WriteAttributes, []);
+      assert.ok(Array.isArray(c.WriteAttributes) && c.WriteAttributes.length > 0, '空だと全属性が書ける（レビュー #1）');
+      assert.deepEqual(c.WriteAttributes, ['name']);
       assert.equal(c.EnableTokenRevocation, true);
     }
     const [[, pool]] = resources(t, 'AWS::Cognito::UserPool');
@@ -373,8 +380,8 @@ test('WAF（REQ-AWS-205 ③・801）: Cognito のユーザープールに付く 
     const [[, acl]] = resources(t, 'AWS::WAFv2::WebACL');
     assert.equal(acl.Properties.Scope, 'REGIONAL');
     assert.deepEqual(acl.Properties.DefaultAction, { Allow: {} });
-    assert.equal(acl.Properties.Rules.length, 1);
-    const rule = acl.Properties.Rules[0];
+    assert.equal(acl.Properties.Rules.length, 2);
+    const rule = acl.Properties.Rules.find((r: Json) => r.Name === 'AuthIpRateLimit');
     assert.equal(rule.Statement.RateBasedStatement.AggregateKeyType, 'IP');
     assert.ok(rule.Statement.RateBasedStatement.Limit >= 100);
     assert.deepEqual(rule.Action, { Count: {} }, '最初は数えるだけ（止めるのは U3a の stg で確かめた後）');
@@ -436,7 +443,9 @@ test('警報（REQ-AWS-809）: 検知 DLQ・追記専用の違反・表のスロ
     assert.ok(names.length >= 18, `${names.length}`);
     const [[, topic]] = resources(stackOf(env, 'data'), 'AWS::SNS::Topic');
     assert.ok(topic.Properties.TopicName.endsWith('-alerts'));
-    assert.equal(resources(stackOf(env, 'data'), 'AWS::SNS::Subscription').length, 0, '通知先メールは実デプロイで環境変数から渡す（コードに置かない）');
+    const subs = resources(stackOf(env, 'data'), 'AWS::SNS::Subscription');
+    assert.equal(subs.length, 1);
+    assert.equal(subs[0][1].Properties.Endpoint, 'alerts@example.invalid'); // 実値は環境変数から（合成テストは予約ドメイン）
   }
 });
 
@@ -456,11 +465,17 @@ test('prod は削除保護・RETAIN・終了保護／stg は破棄できる（�
   for (const [, r] of resources(stackOf('stg', 'data'), 'AWS::DynamoDB::GlobalTable')) assert.equal(r.DeletionPolicy, 'Delete');
 });
 
-test('KMS: ローテーション有効・鍵ポリシーは既定のアカウント委任のみ・鍵を使う Allow は ViaService 条件つき', () => {
+test('KMS: ローテーション有効・鍵ポリシーは「管理（使用なし）」＋「列挙ロールの使用」の 2 文だけ・鍵を使う Allow は ViaService 条件つき', () => {
   for (const env of ENVS) {
     const [[, k]] = resources(stackOf(env, 'data'), 'AWS::KMS::Key');
     assert.equal(k.Properties.EnableKeyRotation, true);
-    assert.equal(k.Properties.KeyPolicy.Statement.length, 1);
+    const ks = k.Properties.KeyPolicy.Statement as Stmt[];
+    assert.equal(ks.length, 2);
+    const admin = ks.find((x) => x.Sid === 'AdminWithoutUse')!;
+    assert.ok(!actionsOf(admin).some((a) => /Decrypt|Encrypt|GenerateDataKey|ReEncrypt/.test(a)), '管理側に使用の権限なし');
+    const use = ks.find((x) => x.Sid === 'UseByListedRolesViaServices')!;
+    assert.ok(use.Condition.StringEquals['kms:ViaService'] && use.Condition.ArnLike['aws:PrincipalArn'].length === 5);
+    assert.ok(use.Condition.ArnLike['aws:PrincipalArn'].every((a: string) => a.includes(':role/' + pfx(env) + '-')));
     let n = 0;
     for (const part of PARTS) {
       for (const { owner, st } of iamStatements(stackOf(env, part))) {
@@ -486,4 +501,52 @@ test('boundary: stg の文書は U1a でデプロイ済みの内容から変わ�
   const [[, mp]] = resources(T['afrocms-prod-baseline'], 'AWS::IAM::ManagedPolicy');
   assert.equal(mp.Properties.ManagedPolicyName, 'afrocms-prod-boundary');
   assert.deepEqual(mp.Properties.PolicyDocument, prodBoundaryDocument());
+});
+
+test('WAF 許可リスト（レビュー #2）: X-Amz-Target が一覧の操作以外は BLOCK（DeleteUser 等は含まれない）・回数制限は COUNT のまま', () => {
+  for (const env of ENVS) {
+    const [[, acl]] = resources(stackOf(env, 'auth'), 'AWS::WAFv2::WebACL');
+    const rule = (acl.Properties.Rules as Json[]).find((r) => r.Name === 'AuthTargetAllowlist');
+    assert.ok(rule);
+    assert.deepEqual(rule.Action, { Block: {} });
+    const j = flat(rule.Statement);
+    assert.ok(j.includes('NotStatement') && j.includes('x-amz-target') && j.includes('EXACTLY'));
+    for (const t of ['InitiateAuth', 'RespondToAuthChallenge', 'RevokeToken', 'GetUser', 'AssociateSoftwareToken', 'VerifySoftwareToken', 'SetUserMFAPreference', 'GlobalSignOut']) assert.ok(j.includes('.' + t + '"'), t);
+    for (const t of ['DeleteUser', 'UpdateUserAttributes', 'ChangePassword', 'SetUserSettings', 'ForgotPassword', 'SignUp']) assert.ok(!j.includes('.' + t + '"'), t);
+    assert.deepEqual((acl.Properties.Rules as Json[]).find((r) => r.Name === 'AuthIpRateLimit').Action, { Count: {} });
+  }
+});
+
+test('prod の実デプロイは T_switch が仮の値の間は失敗する（レビュー #5）・メール未設定の実デプロイも失敗（#4）', () => {
+  const saved = process.env.AFROCMS_ALERT_EMAIL;
+  process.env.AFROCMS_ALERT_EMAIL = 'ops@example.invalid';
+  try {
+    assert.throws(() => build(new App(), { envs: ['prod'], allowPlaceholderEmail: false, includeProdApp: true }), /T_switch/);
+    delete process.env.AFROCMS_ALERT_EMAIL;
+    assert.throws(() => build(new App(), { envs: ['stg'], allowPlaceholderEmail: false }), /AFROCMS_ALERT_EMAIL/);
+  } finally {
+    if (saved !== undefined) process.env.AFROCMS_ALERT_EMAIL = saved;
+  }
+});
+
+test('AppSync の認可 Lambda への invoke 権限は SourceArn（API）つき（レビュー #7）・資源のワイルドカードは許可リストの形だけ（#8）', () => {
+  for (const env of ENVS) {
+    const [[, perm]] = resources(stackOf(env, 'platform'), 'AWS::Lambda::Permission').filter(([, r]) => r.Properties.Principal === 'appsync.amazonaws.com');
+    assert.ok(perm.Properties.SourceArn);
+    const allowed = [/\/index\/\*$/, /\/stream\/\*$/, /\/t\/\$\{aws:PrincipalTag\/org\}\/\*$/, /-assets-[^/]*\/\*$/];
+    let seen = 0;
+    for (const part of PARTS) {
+      for (const { owner, st } of iamStatements(stackOf(env, part))) {
+        if (st.Effect !== 'Allow') continue;
+        for (const r of arr(st.Resource)) {
+          const str = typeof r === 'string' ? r : flat(r);
+          const w = (typeof r === 'string' ? r : '').includes('*');
+          if (!w) continue;
+          seen++;
+          assert.ok(allowed.some((re) => re.test(str)) || /table\/afrocms-(stg|prod)-cms-\*\/stream\/\*$/.test(str) || /:userpool\/\*$/.test(str), `${owner}: 許可リスト外のワイルドカード ${str}`);
+        }
+      }
+    }
+    assert.ok(seen >= 5, `${seen}`);
+  }
 });

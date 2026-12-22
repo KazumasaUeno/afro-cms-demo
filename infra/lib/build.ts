@@ -15,6 +15,7 @@ import { PlatformStack } from './stacks/platform-stack.ts';
 import { boundaryArn } from './policies/stg-boundary.ts';
 import { applyBoundary } from './aspects.ts';
 import type { AppEnv } from './names.ts';
+import { MIGRATION_CUTOFF_IS_PLACEHOLDER } from './names.ts';
 
 export interface BuildOptions {
   envs: EnvName[];
@@ -48,29 +49,30 @@ export function build(app: App, opts: BuildOptions): Stack[] {
     } else if (env === 'stg') {
       const s = new StgBaselineStack(app, stackName('stg', 'baseline'), { env: tokyo, terminationProtection: true, alertEmail: alertEmail(opts.allowPlaceholderEmail) });
       applyTags(s, baseTags('stg', false));
-      stacks.push(s, ...appStacks(app, 'stg', tokyo));
+      stacks.push(s, ...appStacks(app, 'stg', tokyo, opts.allowPlaceholderEmail));
     } else {
       const p = new ProdBaselineStack(app, stackName('prod', 'baseline'), { env: tokyo, terminationProtection: true, alertEmail: alertEmail(opts.allowPlaceholderEmail) });
       applyTags(p, baseTags('prod', false));
       const c = new ProdProbeStack(app, stackName('prod', 'probe'), { env: tokyo });
       applyTags(c, baseTags('prod', true, expire));
       stacks.push(p, c);
-      if (opts.includeProdApp) stacks.push(...appStacks(app, 'prod', tokyo));
+      if (opts.includeProdApp) stacks.push(...appStacks(app, 'prod', tokyo, opts.allowPlaceholderEmail));
     }
   }
   return stacks;
 }
 
 /** U1 本体の 4 スタック。全 IAM ロールに上限（環境ごとの boundary）・タグ。データ→権限/認証/基盤の順（別スタックは名前で参照し、鍵と通知先だけ直接参照）。 */
-function appStacks(app: App, env: AppEnv, tokyo: { account: string; region: string }): Stack[] {
+function appStacks(app: App, env: AppEnv, tokyo: { account: string; region: string }, synthOnly: boolean): Stack[] {
+  if (env === 'prod' && MIGRATION_CUTOFF_IS_PLACEHOLDER && !synthOnly) throw new Error('prod: 移行ロールの T_switch が仮の値です（runbook で確定して names.ts を更新するまで prod は合成のみ）');
   const prodLike = env === 'prod';
   const mk = <T extends Stack>(s: T): T => {
     applyBoundary(s, boundaryArn(env));
     applyTags(s, baseTags(env, false));
     return s;
   };
-  const email = process.env.AFROCMS_ALERT_EMAIL;
-  const data = mk(new DataStack(app, stackName(env, 'data'), { env: tokyo, appEnv: env, terminationProtection: prodLike, alertEmail: email && email.includes('@') ? email : undefined }));
+  const email = alertEmail(synthOnly); // 実デプロイは環境変数が必須（無いと失敗。レビュー #4）
+  const data = mk(new DataStack(app, stackName(env, 'data'), { env: tokyo, appEnv: env, terminationProtection: prodLike, alertEmail: email }));
   const access = mk(new AccessStack(app, stackName(env, 'access'), { env: tokyo, appEnv: env, terminationProtection: prodLike, keyArn: data.key.keyArn, alertTopic: data.alertTopic }));
   const auth = mk(new AuthStack(app, stackName(env, 'auth'), { env: tokyo, appEnv: env, terminationProtection: prodLike, alertTopic: data.alertTopic }));
   const platform = mk(new PlatformStack(app, stackName(env, 'platform'), { env: tokyo, appEnv: env, terminationProtection: prodLike, alertTopic: data.alertTopic }));

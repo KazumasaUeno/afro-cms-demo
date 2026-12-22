@@ -18,6 +18,11 @@ export interface AuthStackProps extends StackProps {
 }
 
 export const WAF_RATE_RULE = 'AuthIpRateLimit';
+export const WAF_ALLOWLIST_RULE = 'AuthTargetAllowlist';
+/** 本人のトークンで許す Cognito の操作だけ（DeleteUser・UpdateUserAttributes・ChangePassword 等は WAF で拒否。レビュー #2）。 */
+export const ALLOWED_TARGETS = ['InitiateAuth', 'RespondToAuthChallenge', 'RevokeToken', 'GetUser', 'AssociateSoftwareToken', 'VerifySoftwareToken', 'SetUserMFAPreference', 'GlobalSignOut'];
+/** 利用者が自分で書ける属性（空リスト＝全属性になるため必ず明示）。名前だけ。権限は sub 基準（属性を認可に使わない）。 */
+const WRITABLE = new cognito.ClientAttributes().withStandardAttributes({ fullname: true });
 
 /**
  * U1 認証: Cognito（案 B の CUSTOM_AUTH）・トリガーの結び（スタブ。ロジックは U3a）・ユーザープールに付ける地域の WAF（COUNT で始める）。
@@ -93,7 +98,7 @@ export class AuthStack extends Stack {
       preventUserExistenceErrors: true,
       enableTokenRevocation: true,
       disableOAuth: true,
-      writeAttributes: new cognito.ClientAttributes(), // 本人が書ける属性なし（プロフィール等は API 経由）
+      writeAttributes: WRITABLE, // 明示の最小リスト（空だと全属性が書ける。レビュー #1）
       ...tokens,
     });
     // 内部クライアント: 確かめの Lambda が AdminInitiateAuth で使う（IAM の署名が要る。画面は使わない）
@@ -104,7 +109,7 @@ export class AuthStack extends Stack {
       preventUserExistenceErrors: true,
       enableTokenRevocation: true,
       disableOAuth: true,
-      writeAttributes: new cognito.ClientAttributes(),
+      writeAttributes: WRITABLE,
       ...tokens,
     });
 
@@ -120,6 +125,27 @@ export class AuthStack extends Stack {
         statement: { rateBasedStatement: { limit: AUTH_RATE_LIMIT_PER_5MIN, aggregateKeyType: 'IP', evaluationWindowSec: 300 } },
         action: { count: {} }, // COUNT → 検証後に block へ
         visibilityConfig: { cloudWatchMetricsEnabled: true, metricName: `${p}-${WAF_RATE_RULE}`, sampledRequestsEnabled: true },
+      }, {
+        name: WAF_ALLOWLIST_RULE,
+        priority: 1,
+        statement: {
+          notStatement: {
+            statement: {
+              orStatement: {
+                statements: ALLOWED_TARGETS.map((t) => ({
+                  byteMatchStatement: {
+                    searchString: `AWSCognitoIdentityProviderService.${t}`,
+                    fieldToMatch: { singleHeader: { Name: 'x-amz-target' } },
+                    positionalConstraint: 'EXACTLY',
+                    textTransformations: [{ priority: 0, type: 'NONE' }],
+                  },
+                })),
+              },
+            },
+          },
+        },
+        action: { block: {} },
+        visibilityConfig: { cloudWatchMetricsEnabled: true, metricName: `${p}-${WAF_ALLOWLIST_RULE}`, sampledRequestsEnabled: true },
       }],
     });
     new wafv2.CfnWebACLAssociation(this, 'PoolAclAssoc', { resourceArn: this.pool.userPoolArn, webAclArn: acl.attrArn });

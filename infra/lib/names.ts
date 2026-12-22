@@ -53,6 +53,7 @@ export const roleArn = (env: AppEnv, name: string): string => `arn:aws:iam::${AC
 export const GLOBAL_KEY_PATTERNS = ['USER#*', 'INVITE#*', 'SITEKEY#*', 'ORG#*', 'DOMAIN#*', 'EMAIL#*', 'PROJECTS', 'APPROVALS', 'EXPIRY'];
 
 /** 移行専用ロール（U6）の有効期限 T_switch。[ASSUMPTION] 仮の日付。切り替えの日程が決まったら変える（過ぎると全操作が拒否される）。 */
+export const MIGRATION_CUTOFF_IS_PLACEHOLDER = true; // runbook で日時を確定したら false にする（prod の合成以外が通るようになる）
 export const MIGRATION_CUTOFF = '2027-02-28T00:00:00Z';
 /** Identity Center の AdministratorAccess（stg）。移行ロールを引き受けられるのはこの許可セットの人だけ（prod は専用の許可セットを U6 で作る）。 */
 export const MIGRATION_SSO_PERMISSION_SET_PATTERN = 'AWSReservedSSO_AdministratorAccess_*';

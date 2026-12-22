@@ -42,3 +42,13 @@ WAF ACL ~$5 + 1 rule $1 + requests ~0; KMS key $1; Secrets 3 x $0.40; alarms ~20
 - WAF -> Block mode, rate value tuning, WAF logging (U3a/U10).
 - Backup restore drill (U10); Backup failure alarm is an EventBridge rule (tested by synth only).
 - AWS Backup DynamoDB advanced-feature opt-in (account setting) not changed.
+
+## Security review fix batch (2026-12-22, review: APPROVED WITH CHANGES) - applied, stg redeployed
+- CORRECTION to the section above: the earlier "no writable attrs" claim was FALSE (empty WriteAttributes = all attributes writable in Cognito; test was a false green). Now both clients have explicit `WriteAttributes=['name']`; test asserts non-empty and equal to ['name']. Authorization must use `sub` only, never attributes.
+- #2 WAF: added rule `AuthTargetAllowlist` (BLOCK unless X-Amz-Target is one of InitiateAuth, RespondToAuthChallenge, RevokeToken, GetUser, Associate/VerifySoftwareToken, SetUserMFAPreference, GlobalSignOut). Live: InitiateAuth (CUSTOM_AUTH) and IAM AdminInitiateAuth still reach Cognito (normal NotAuthorized for unknown user). **Live finding: DeleteUser and ChangePassword with a bogus token were NOT blocked by WAF (reached Cognito, "Invalid Access Token"; 0 sampled requests)** -> the WAF on a user pool does not appear to inspect token-authenticated operations, so #2 is NOT mitigated by WAF (unproven either way with a valid token). Needs decision (accept self-service DeleteUser/ChangePassword/UpdateUserAttributes via token, or other control). Rate rule remains COUNT.
+- #3 KMS key policy: root delegation limited to admin actions (no Decrypt/Encrypt/GenerateDataKey); use only by 5 named roles (tenant-data, global-data, migration-writer, fn-audit-detector, backup) with kms:ViaService (dynamodb/s3). Deployed OK; not re-verified: AWS Backup job success with this policy (first run 03:00 JST) and detector stream path after change.
+- #4 Deploy now throws if AFROCMS_ALERT_EMAIL unset (placeholder only when allowPlaceholderEmail = synth/test). Stg redeployed with the env var; SNS subscription is PendingConfirmation (user must click the confirmation mail). Address not committed.
+- #5 prod build throws while `MIGRATION_CUTOFF_IS_PLACEHOLDER=true` (names.ts) unless synth-only. Runbook step: set the real T_switch, flip the flag, use a dedicated prod permission set, Scan vs manifest in U6.
+- #7 AppSync authorizer Lambda permission now has SourceArn (API). #8 test discovers function roles from Lambda `Role` property; added allowlist test for wildcard resource ARNs.
+- #6 (global role Query APPROVALS is cross-org: only the admin API Lambda may use it - U2) and #9 (recovery NONE vs AC-205-b; settle pool schema before prod): noted only.
+- Tests after batch: npm test 42/42, typecheck clean.
