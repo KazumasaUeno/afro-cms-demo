@@ -1,4 +1,4 @@
-# U1a evidence (2026-12-18). Values/emails/creds redacted. S9 done 2026-12-22 (see below); S10 audit not done.
+# U1a evidence (2026-12-18). Values/emails/creds redacted. S9 done 2026-12-22 (see below); S10 audit done 2026-12-22 (see end).
 
 | Step | Result |
 |---|---|
@@ -53,3 +53,55 @@ Method: on the prod probe bucket, bucket policy Deny of s3:PutBucketPolicy when 
 - cdk deploy (CFN with cdk-afrocms-cfn-exec-role) updating the same policy (c3=2): **UPDATE_COMPLETE; new statement present**. [FACT] -> CalledVia=cloudformation IS set for requests made through CFN with the exec role.
 - CloudTrail 12-18: exec-role PutBucketPolicy had invokedBy=cloudformation.amazonaws.com (consistent).
 Findings: the added condition is technically workable (no lockout seen) but adds little: exec role trust is CloudFormation-only, and any human who can iam:PassRole + cloudformation:CreateStack in mgmt can change the bucket policy via CFN (CalledVia present) - so "humans cannot change it" is false either way. Effective control = EventBridge bucket-tamper rule + who holds PassRole/CFN in mgmt. Recommendation: do NOT add CalledVia to the real bucket; reword the code comment/docs (done in comment already: "effective control is EventBridge notification"); keep ArnNotLike exception. Decision for user/security-engineer.
+
+## S10 Security audit (security-engineer, 2026-12-22)
+
+**Verdict: APPROVED WITH CONDITIONS** - U1a baseline may proceed to U1b (stg-only prototypes). No CRITICAL. The HIGH items do not block U1b (stg only, no prod workload, no real data) but block the listed later gates. User decisions (no stg budget; C3 = no aws:CalledVia; C5/R-10 risk acceptance) are not re-opened; residual risk is noted where relevant.
+
+### Live spot-checks (read-only; SSO profiles afro-cms / afro-cms-stg / afro-cms-prod; nothing created/changed)
+| Claim | Command (summary) | Result |
+|---|---|---|
+| stg boundary = code | `iam get-policy` / `list-policy-versions` / `get-policy-version v1` vs `stgBoundaryDocument()` (canonical compare) | default v1, only v1; 13/13 statements identical [FACT] |
+| boundary attached | `iam get-role` probe, cfn-exec, deploy | probe + cfn-exec bounded; deploy role not (CDK design) [FACT] |
+| SCP = code, attached | `organizations describe-policy p-st6qyyxz` vs `scpBaselineDocument()`; `list-targets-for-policy`; `list-policies-for-target` | identical (1,626 chars); targets stg+prod only; each account = FullAWSAccess + baseline; SCP type ENABLED on root [FACT] |
+| region SCP live | `cloudformation list-stacks` eu-west-1 as stg/prod SSO admin | AccessDenied "explicit deny in a service control policy" [FACT] |
+| org trail | `describe-trails`, `get-trail-status`, `get-event-selectors` | org, multi-region, global events, validation ON, IsLogging, no delivery/digest error, mgmt events All; visible in stg+prod [FACT] |
+| log integrity | `cloudtrail validate-logs --account-id <each>` from 2026-12-21T22:00Z | mgmt 3/3 digests + 15/15 logs valid; stg 3/3, prod 3/3 digests valid [FACT] |
+| trail bucket | `get-bucket-policy/-public-access-block/-versioning/-encryption/-ownership-controls/-lifecycle`, object lock | policy = 4 stmts (TLS deny, ACL check, write w/ SourceArn, DenyTamperExceptCdkExecRole); BPA 4/4; Enabled; AES256; BucketOwnerEnforced; 365 d; no Object Lock [FACT] |
+| account BPA | `s3control get-public-access-block` x3 | 4/4 true in mgmt, stg, prod [FACT] |
+| SNS alerts | `sns list-subscriptions` mgmt apne1 + use1 | tamper 1 email, rootlogin 1 email, both Confirmed (not Pending); stg/prod 0 [FACT] |
+| EventBridge rules | `events list-rules` | trail-tamper, trail-bucket-tamper (apne1), root-login (use1) ENABLED [FACT] |
+| budgets | `budgets describe-budgets` x3 | mgmt 63 + 125 USD; prod 32 USD; stg none (as decided) [FACT] |
+| CDK bootstrap | `describe-stacks CDKToolkit` params; `get-role` trust + policies for 5 cdk roles x3 accounts | TrustedAccounts / ForLookup empty in all 3 (no cross-account deploy trust); deploy/publishing/lookup trust = own account only; cfn-exec trust = cloudformation only, AdministratorAccess in all 3; stg InputPermissionsBoundary = afrocms-stg-boundary [FACT] |
+| leftovers | `list-stacks` (non DELETE_COMPLETE) apne1/use1 x3 | no ROLLBACK_COMPLETE / probe stacks; stg-baseline UPDATE_ROLLBACK_COMPLETE (stable, = deployed template) [FACT] |
+| simulate gaps | `iam simulate-principal-policy` (see findings) | as reported below [FACT] |
+| IAM / root | `get-account-summary`, `list-users`, `list-mfa-devices`, `get-account-password-policy` | mgmt root MFA on, no root keys; 2 IAM users in Admins (AdministratorAccess), 1 without MFA, no access keys; no password policy in any account; stg/prod: 0 users, root MFA 0 [FACT] |
+| Identity Center | `sso-admin list-permission-sets / list-account-assignments`, `identitystore list-users` | 1 permission set AdministratorAccess (PT8H, no boundary); 1 user assigned to mgmt, stg AND prod [FACT]. MFA enforcement setting not readable by API [UNKNOWN] |
+| org features | `list-aws-service-access-for-organization`; `iam list-organizations-features` | cloudtrail + sso only; centralized root access NOT enabled (ServiceAccessNotEnabledException) [FACT] |
+| supply chain | `npm audit` (infra/) | 0 vulnerabilities; package-lock.json tracked [FACT] |
+
+### Findings
+**HIGH**
+- **H-1 prod CDK exec role = AdministratorAccess, no boundary** (known, plan §11). Evidence: prod `cdk-afrocms-cfn-exec-role-...` attached=[AdministratorAccess], CDKToolkit InputPermissionsBoundary empty; `prod-baseline-stack.ts:8`. Any prod deploy (incl. a mistaken one) can create unbounded roles / disable controls not covered by SCP. Fix: before the first prod workload deploy, re-bootstrap prod with a scoped `--cloudformation-execution-policies` + a prod boundary (same pattern as stg, incl. C1/C2 statements), and add tests. Gate: before any prod deploy beyond baseline.
+- **H-2 mgmt IAM user with AdministratorAccess and no MFA; no password policy** (R-10 / C5, user-accepted). Evidence: `list-mfa-devices` = 0 for 1 of 2 Admins users; `get-account-password-policy` NoSuchEntity. mgmt is outside SCP: this credential can detach SCPs, stop the trail (alert only), and assume OrganizationAccountAccessRole in prod. Residual risk stays HIGH. Fix (user action): MFA or delete; password policy; move to Identity Center. Re-confirm before prod real data.
+
+**MEDIUM**
+- **M-1 stg->prod data isolation is single-layer (resource policy absence).** Evidence: simulate probe role (bounded) `dynamodb:GetItem` prod table = allowed, `s3:GetObject` prod bucket = allowed (identity side); S9 R-group denies were all "no-resource-policy". The boundary only blocks `sts:AssumeRole`; the SSO admin is unbounded. A future prod resource policy using only `aws:PrincipalOrgID`, `Principal:*`, or a KMS key policy for the org opens prod to stg. Fix: Resource Control Policy (RCP) on prod denying supported services (S3, STS, SQS, KMS, Secrets Manager, ...) unless `aws:PrincipalAccount` = prod or AWS service; rule "never PrincipalOrgID-only in prod"; add a verify test. Gate: before prod holds real data.
+- **M-2 guardrail loosening is not alerted (detective gap).** Evidence: rules = trail-tamper, bucket-tamper, root-login only. Not alerted: `organizations:DetachPolicy/UpdatePolicy/DeletePolicy/DisablePolicyType` (a `cdk deploy afrocms-mgmt-governance` with a weaker SCP applies immediately and silently); stg boundary edits / `DeleteRolePermissionsBoundary` / CDKToolkit re-bootstrap without the boundary by the stg SSO admin (member events never reach the mgmt bus); `events:DisableRule/DeleteRule`, `sns:Unsubscribe/DeleteTopic` on the alert path itself (silence first, then tamper). Org trail still records all of it (after-the-fact only). Fix: add the org-policy events to the use1 rule; mgmt rules for its own EventBridge/SNS changes; member->mgmt event forwarding (or per-account rule) for IAM boundary / CDKToolkit changes; scheduled re-run of verify-scp + boundary/SCP doc compare. Gate: before U2 (prod workload).
+- **M-3 one human, AdministratorAccess on all 3 accounts.** Evidence: single permission set assigned to the same user for mgmt, stg, prod (PT8H). A compromised SSO session reaches prod and mgmt; S9 proves stg *principals* are isolated, not humans (plan §11). Identity Center MFA enforcement [UNKNOWN]. Fix: confirm MFA "every sign-in" in Identity Center console (user); stg-admin + prod read-only permission sets; prod/mgmt admin by request. Gate: before prod real data.
+- **M-4 member root accounts not centrally managed.** Evidence: stg/prod `AccountMFAEnabled=0`; centralized root access not enabled; SCP DenyMemberRoot untested (S6); root-login rule sees mgmt only. Mitigation today: SCP denies member root API actions; root password must be recovered by email. Fix: enable IAM centralized root access (no cost) and delete member root credentials; or test DenyMemberRoot. Gate: before prod real data.
+
+**LOW**
+- **L-1 boundary leaves trust widening open.** simulate: probe `iam:UpdateAssumeRolePolicy` on own `afrocms-stg-*` role = allowed (can trust any external account -> persistence/exfil from stg; synthetic data only); `sts:AssumeRoleWithWebIdentity` to prod = allowed at identity side (blocked in practice: no OIDC provider in prod, SCP DenyOidcSaml). Fix: deny `sts:AssumeRole*` (not only AssumeRole) outside account; RCP/condition requiring trust within org.
+- **L-2 trail bucket Deny/alert list incomplete.** Not denied: `s3:PutBucketPublicAccessBlock`, `PutBucketOwnershipControls`, `PutReplicationConfiguration`, `PutEncryptionConfiguration`, `PutBucketAcl`; bucket-tamper rule does not watch `PutBucketPublicAccessBlock/DeleteBucketPublicAccessBlock/PutBucketReplication/PutBucketEncryption`. No Object Lock / SSE-KMS (OQ-14 deferred). Integrity remains detectable (validation ON, verified). Fix: extend Deny + rule (mgmt-trail-stack.ts:222, :263).
+- **L-3 C3 residual (accepted).** mgmt cfn-exec role (AdministratorAccess, unbounded) is the bucket-policy exception; anyone with mgmt `iam:PassRole` + `cloudformation:*` (today: both Admins users and the SSO user) can change the bucket policy via CFN. Effective control = bucket-tamper alert (Confirmed). Keep holders of PassRole/CFN in mgmt to the minimum (ties to H-2).
+- **L-4 boundary cannot be updated by IaC.** simulate: stg cfn-exec `iam:CreatePolicyVersion` on afrocms-stg-boundary = explicitDeny. Safe direction, but a future boundary change via `cdk deploy` will fail and invites "remove the boundary from the exec role" as a fix. Fix: document the out-of-band procedure (human SSO creates version, then `cdk diff` = 0) in README.
+- **L-5 naming coupling.** Bounded deploys can only write roles named `afrocms-stg-*`; stacks in U1b must be named `afrocms-stg-*` (CFN-generated role names start with the stack name). Informational for U1b.
+
+### verify-isolation coverage gaps (not tested)
+SCP-only layer for bounded principals (boundary masks SCP); live cfn-exec session (simulate only); member root deny; human SSO separation (out of scope by design); stg->prod via resource policies when prod has policies (M-1); detection path (M-2). Scripts are manual: no scheduled re-run.
+
+### Conditions
+1. U1b: none blocking. Keep stack names `afrocms-stg-*` (L-5); do not change boundary/SCP in U1b without this audit's re-check.
+2. Before any prod deploy beyond baseline: H-1.
+3. Before prod real data (U2): M-1, M-3, M-4 fixed; H-2 re-decided by user; M-2 alerts in place.
