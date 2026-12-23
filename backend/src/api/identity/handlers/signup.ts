@@ -9,13 +9,13 @@ import type { AttrValue, Item, TxOp } from '../../../platform/ports.ts';
 import { runTx } from '../../../platform/tx.ts';
 import { versionedCreate } from '../../../platform/versioned.ts';
 import type { DataPorts } from '../../common/data.ts';
-import { G, T, emailHash, normalizeEmail } from '../../common/model.ts';
+import { G, T, emailHash, normalizeEmail, usernameOf } from '../../common/model.ts';
 import type { CognitoAdminPort } from '../adapters/cognitoAdmin.ts';
 import { iso } from '../util.ts';
 
 export interface SignupDeps { ports: DataPorts; now(): number; log: Logger; afroOrgId?: string }
 
-interface PreSignUpEvent { triggerSource?: string; request: { userAttributes: Record<string, string | undefined> }; response: { autoConfirmUser?: boolean; autoVerifyEmail?: boolean; autoVerifyPhone?: boolean } }
+interface PreSignUpEvent { triggerSource?: string; userName?: string; request: { userAttributes: Record<string, string | undefined> }; response: { autoConfirmUser?: boolean; autoVerifyEmail?: boolean; autoVerifyPhone?: boolean } }
 export class SignupRejected extends Error { constructor() { super('Sign-up is not available for this address.'); this.name = 'SignupRejected'; } } // one fixed text for every reason
 
 export async function preSignUp(d: SignupDeps, e: PreSignUpEvent): Promise<PreSignUpEvent> {
@@ -26,6 +26,7 @@ export async function preSignUp(d: SignupDeps, e: PreSignUpEvent): Promise<PreSi
   else {
     const inv = await d.ports.global().get('main', G.invite(emailHash(email))); // errors propagate: fail closed (sign-up fails)
     if (!inv || inv.status !== 'invited' || normalizeEmail(String(inv.email ?? '')) !== email) reason = 'no_active_invite';
+    else if (e.userName !== usernameOf(String(inv.email))) reason = 'username_mismatch'; // exact: the username IS the lowercase invite e-mail (also rejects mixed case, so the lock key is one value)
   }
   if (reason !== 'ok') { d.log.warn('signup rejected', { reason }); throw new SignupRejected(); }
   e.response.autoConfirmUser = false; e.response.autoVerifyEmail = false; e.response.autoVerifyPhone = false; // explicit: the e-mail code confirms
@@ -42,7 +43,7 @@ export async function claimInvite(d: SignupDeps, e: PostConfirmationEvent): Prom
   const a = e.request.userAttributes;
   const sub = a.sub ?? '';
   const email = normalizeEmail(a.email ?? '');
-  if (e.triggerSource !== 'PostConfirmation_ConfirmSignUp' || !sub || !email || a.email_verified !== 'true') { d.log.error('claim rejected: bad event'); throw new ApiError('FORBIDDEN', { reason: 'NOT_PERMITTED' }); }
+  if (e.triggerSource !== 'PostConfirmation_ConfirmSignUp' || !sub || !email || a.email_verified !== 'true' || e.userName !== usernameOf(email)) { d.log.error('claim rejected: bad event'); throw new ApiError('FORBIDDEN', { reason: 'NOT_PERMITTED' }); }
   const g = d.ports.global();
   const id = emailHash(email);
   const inv = await g.get('main', G.invite(id));
@@ -106,7 +107,7 @@ export async function inviteRevoked(d: RevokeDeps, ev: StreamEvent): Promise<{ d
     if (r.eventName !== 'MODIFY' || !String(n.PK ?? '').startsWith('INVITE#') || o.status !== 'invited' || n.status !== 'revoked' || typeof n.email !== 'string') { skipped++; continue; }
     const hit = await d.ports.global().query({ table: 'main', index: 'GSI1', pk: `EMAIL#${normalizeEmail(n.email)}`, limit: 1 });
     if (hit.items.length) { kept++; d.log.warn('invite revoked: account exists, Cognito user kept'); continue; }
-    const u = await d.cognito.findByEmail(n.email);
+    const u = await d.cognito.findByUsername(usernameOf(n.email));
     if (!u) { skipped++; d.log.info('invite revoked: no Cognito user'); continue; }
     await d.cognito.deleteUser(u.username);
     deleted++; d.log.info('invite revoked: Cognito user deleted');

@@ -12,11 +12,23 @@ export function assertAppendOnly(ops: readonly TxOp[]): void {
   }
 }
 
+/** DynamoDB rejects two operations on the same item in one TransactWriteItems: refuse it before the wire (and in every fake that goes through runTx). */
+export function assertDistinctKeys(ops: readonly TxOp[]): void {
+  const seen = new Set<string>();
+  for (const o of ops) {
+    const k = o.op === 'Put' ? { PK: String(o.item.PK), SK: String(o.item.SK) } : o.key;
+    const id = `${o.table}|${k.PK}|${k.SK}`;
+    if (seen.has(id)) throw new KeyError(`two operations on the same item in one Tx: ${o.label}`);
+    seen.add(id);
+  }
+}
+
 /** The one way to run a Tx: size limit + append-only guard + cancellation -> ApiError. */
 export async function runTx(port: TxPort, ops: TxOp[]): Promise<void> {
   if (ops.length === 0) return;
   if (ops.length > MAX_TX_OPS) throw new KeyError('transaction exceeds 100 operations');
   assertAppendOnly(ops);
+  assertDistinctKeys(ops);
   try {
     await port.transact(ops);
   } catch (e) {
@@ -76,5 +88,7 @@ function compileCond(c: Condition, nm: (a: string) => string, vl: (v: AttrValue)
     case 'notExists': return `attribute_not_exists(${nm('PK')})`;
     case 'exists': return `attribute_exists(${nm('PK')})`;
     case 'attrEquals': return `${nm(c.attr)} = ${vl(c.value)}`;
+    case 'attrEqualsOrAbsent': { const a = nm(c.attr); return `(attribute_not_exists(${a}) OR ${a} = ${vl(c.value)})`; }
+    case 'all': if (c.of.length === 0) throw new KeyError('empty all-condition'); return c.of.map((x) => `(${compileCond(x, nm, vl)})`).join(' AND ');
   }
 }

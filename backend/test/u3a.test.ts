@@ -6,9 +6,11 @@ import { handleHttp } from '../src/api/common/pipeline.ts';
 import type { AppDeps, Handler, HttpEvent } from '../src/api/common/pipeline.ts';
 import { HANDLERS } from '../src/api/handlers.ts';
 import { FakeDb } from './helpers/fakeDb.ts';
-import { G, T, emailHash } from '../src/api/common/model.ts';
+import { G, T, emailHash, usernameOf } from '../src/api/common/model.ts';
 import { nameHash } from '../src/api/identity/auth/lockStore.ts';
 import type { CounterItem, CounterStore } from '../src/api/identity/auth/lockStore.ts';
+import { cognitoAdminPort } from '../src/api/identity/adapters/cognitoAdmin.ts';
+import { lockMailer } from '../src/api/identity/auth/lockMail.ts';
 import { claimInvite, inviteRevoked, preSignUp, SignupRejected } from '../src/api/identity/handlers/signup.ts';
 import { projectReservationSweep } from '../src/api/identity/handlers/projects.ts';
 import { brokerHandle, bindCredentials, functionKeyFromContext } from '../src/api/broker/broker.ts';
@@ -39,12 +41,12 @@ function world(handlers: Readonly<Record<string, Handler>> = HANDLERS) {
   const deps: AppDeps = { now: () => NOW, log, ports: { tenant: () => db, global: () => db }, counter, handlers,
     services: { mailer: { sendInvite: async (m) => { sent.push(m.to); } }, signupUrl: 'https://app.test/signup', afroOrgId: B } };
   let n = 0;
-  const call = (sub: string, method: string, path: string, o: { body?: unknown; org?: string; ver?: number; key?: string | null } = {}) => {
+  const call = (sub: string, method: string, path: string, o: { body?: unknown; org?: string; ver?: number; key?: string | null; authTime?: number; iat?: number | string } = {}) => {
     const headers: Record<string, string> = {};
     if (o.org) headers['x-active-org'] = o.org;
     if (o.ver !== undefined) headers['if-match-version'] = String(o.ver);
     if (o.key !== null) headers['idempotency-key'] = o.key ?? `key-${String(++n).padStart(16, '0')}`;
-    const ev: HttpEvent = { requestContext: { http: { method, sourceIp: '1.2.3.4' }, authorizer: { jwt: { claims: { sub, email: `${sub}@x.com`, email_verified: 'true', mfa_enrolled: 'true' } } } }, rawPath: path, headers, ...(o.body !== undefined ? { body: JSON.stringify(o.body) } : {}) };
+    const ev: HttpEvent = { requestContext: { http: { method, sourceIp: '1.2.3.4' }, authorizer: { jwt: { claims: { sub, email: `${sub}@x.com`, email_verified: 'true', mfa_enrolled: 'true', ...(o.authTime !== undefined ? { auth_time: o.authTime } : {}), ...(o.iat !== undefined ? { iat: o.iat } : {}) } } } }, rawPath: path, headers, ...(o.body !== undefined ? { body: JSON.stringify(o.body) } : {}) };
     return handleHttp(deps, ev).then((r) => ({ ...r, json: r.body ? JSON.parse(r.body) as Record<string, any> : {} }));
   };
   return { db, counter, deps, call, sent };
@@ -113,7 +115,7 @@ test('invites: ADM/OWNER limits, mail, resend, revoke (invited only)', async () 
   assert.equal((await w.call('adm', 'POST', `/invites/${id}:resend`)).statusCode, 409);
 });
 const sd = (db: FakeDb) => ({ ports: { tenant: () => db, global: () => db }, now: () => NOW, log: log('t') });
-const preEv = (email: string, src = 'PreSignUp_SignUp') => ({ triggerSource: src, request: { userAttributes: { email } }, response: {} as Record<string, boolean | undefined> });
+const preEv = (email: string, src = 'PreSignUp_SignUp', userName: string | undefined = email.trim().toLowerCase()) => ({ triggerSource: src, userName, request: { userAttributes: { email } }, response: {} as Record<string, boolean | undefined> });
 const invItem = (extra: Record<string, unknown> = {}) => ({ ...G.invite(emailHash('c@x.com')), email: 'c@x.com', name: 'C', role: 'client', status: 'invited', orgId: A, orgRole: 'owner', flags: { can_view: true }, projectIds: ['p1', 'pX'], ver: 1, schema_version: 1, ...extra });
 test('D4 preSignUp: only with an active matching invite, never auto-confirms', async () => {
   const db = new FakeDb();
@@ -125,9 +127,54 @@ test('D4 preSignUp: only with an active matching invite, never auto-confirms', a
   const e = await preSignUp(sd(db), preEv('C@X.com')); assert.deepEqual([e.response.autoConfirmUser, e.response.autoVerifyEmail], [false, false]);
   assert.ok(!lines.some((l) => l.includes('c@x.com')));
 });
+test('preSignUp: username must equal lowercase(invite e-mail); mixed-case / other / missing username is rejected, lower-case username with mixed-case attribute is accepted', async () => {
+  const db = new FakeDb(); db.put('main', invItem());
+  for (const u of ['C@x.com', 'other@x.com', 'c@x.com ', null as unknown as string, '']) await assert.rejects(preSignUp(sd(db), preEv('c@x.com', 'PreSignUp_SignUp', u)), SignupRejected);
+  await assert.rejects(preSignUp(sd(db), preEv('C@X.com', 'PreSignUp_SignUp', 'C@X.com')), SignupRejected); // the sign-up flow must send the normalized username
+  const e = await preSignUp(sd(db), preEv('C@X.com')); assert.equal(e.userName, 'c@x.com');
+  assert.ok(lines.some((l) => l.includes('username_mismatch')));
+});
+test('lock key consistency: Verify trigger (userName) and API P0 (cognito:username / email claim) read ONE counter key; usernameOf is the lowercase e-mail', async () => {
+  assert.equal(usernameOf(' A@X.com '), 'a@x.com'); assert.equal(nameHash('A@X.com'), nameHash(usernameOf('a@x.com'))); assert.equal(nameHash('A@X.com'), emailHash('a@x.com'));
+  const w = world(); w.counter.m.set(nameHash('lockme@x.com'), { PK: nameHash('lockme@x.com'), failCount: 0, lockEvents: [1, 2, 3], adminLockAt: 5, lockLog: [], ver: 3 });
+  const ev = (claims: Record<string, string>): HttpEvent => ({ requestContext: { http: { method: 'GET', sourceIp: '1.2.3.4' }, authorizer: { jwt: { claims: { sub: 'lockme', email_verified: 'true', mfa_enrolled: 'true', ...claims } } } }, rawPath: '/users', headers: {} });
+  for (const c of [{ email: 'lockme@x.com' } as Record<string, string>, { 'cognito:username': 'lockme@x.com', email: 'lockme@x.com' }, { username: 'LockMe@X.com', email: 'lockme@x.com' }]) { const r = await handleHttp(w.deps, ev(c)); assert.equal(r.statusCode, 403); assert.equal(JSON.parse(r.body).error.reason, 'ACCOUNT_LOCKED_ADMIN'); }
+  const r2 = await handleHttp(w.deps, ev({ 'cognito:username': 'someone-else@x.com', email: 'lockme@x.com' })); assert.notEqual(JSON.parse(r2.body).error?.reason, 'ACCOUNT_LOCKED_ADMIN');
+});
+test('lock mail: destination comes from AdminGetUser by username; no user / no e-mail => skipped with a warn, never throws', async () => {
+  const sent: string[] = []; const asked: string[] = [];
+  const m = lockMailer({ userEmail: async (u) => { asked.push(u); return u === 'a@x.com' ? 'a@x.com' : null; } }, { sendLockNotice: async (to) => { sent.push(to); } }, log('lm'));
+  await m.lockNotice('a@x.com', 'locked'); await m.lockNotice('gone', 'hardLocked'); assert.deepEqual(sent, ['a@x.com']); assert.deepEqual(asked, ['a@x.com', 'gone']);
+});
+test('Cognito admin adapter: AdminGetUser by username (no e-mail filter); UserNotFound => null', async () => {
+  const seen: any[] = [];
+  const mk = (e: Error | null) => cognitoAdminPort({ send: async (c: any) => { seen.push(c); if (e) throw e; return { Username: 'a@x.com', UserStatus: 'UNCONFIRMED' }; } }, { userPoolId: 'p' });
+  assert.deepEqual(await mk(null).findByUsername('a@x.com'), { username: 'a@x.com', status: 'UNCONFIRMED' }); assert.equal(seen[0].constructor.name, 'AdminGetUserCommand'); assert.equal(seen[0].input.Username, 'a@x.com'); assert.equal(seen[0].input.Filter, undefined);
+  assert.equal(await mk(Object.assign(new Error('x'), { name: 'UserNotFoundException' })).findByUsername('z'), null);
+  await assert.rejects(mk(Object.assign(new Error('x'), { name: 'TooManyRequestsException' })).findByUsername('z'));
+});
+test('me.get / me.mfa.get / me.orgs.list: SELF only; orgs list is display-only and never grants an org', async () => {
+  const w = world();
+  const me = await w.call('cli', 'GET', '/me', { key: null }); assert.equal(me.statusCode, 200); assert.equal(me.json.sub, 'cli'); assert.equal(me.json.role, 'client'); assert.equal(me.json.adminLockAt, undefined);
+  assert.equal((await w.call('ghost', 'GET', '/me', { key: null })).statusCode, 403); // no USER# => P0
+  assert.deepEqual((await w.call('adm', 'GET', '/me/mfa', { key: null })).json, { enrolled: true, required: true });
+  assert.deepEqual((await w.call('cli', 'GET', '/me/mfa', { key: null })).json, { enrolled: true, required: false });
+  w.db.put('main', { PK: 'USER#cli', SK: 'ORG#org-a', orgRole: 'member', status: 'active' }); w.db.put('main', { PK: 'USER#cli', SK: 'ORG#org-b', orgRole: 'owner', status: 'disabled' }); // B: not active in the feed
+  w.db.put('main', { PK: 'USER#cli2', SK: 'ORG#org-b', orgRole: 'member', status: 'active' });
+  let l = await w.call('cli', 'GET', '/me/orgs', { key: null }); assert.equal(l.statusCode, 200); assert.deepEqual(l.json.items, [{ orgId: 'org-a', name: 'A', orgRole: 'member', active: false }]); // only mine, only active
+  l = await w.call('cli', 'GET', '/me/orgs', { key: null, org: A }); assert.equal(l.json.items[0].active, true);
+  assert.deepEqual((await w.call('adm', 'GET', '/me/orgs', { key: null })).json.items, []); // staff: no memberships
+  // negative (N2): a forged feed entry lists the org for display, but the header is verified against T#{org}#MEMBERS
+  w.db.put('main', { PK: 'USER#cli', SK: 'ORG#org-b', orgRole: 'owner', status: 'active' });
+  l = await w.call('cli', 'GET', '/me/orgs', { key: null }); assert.equal(l.json.items.length, 2);
+  assert.equal((await w.call('cli', 'GET', '/me/orgs', { key: null, org: B })).statusCode, 404); assert.equal((await w.call('cli', 'GET', '/orgs/org-b/members', { org: B })).statusCode, 404);
+  // a disabled user gets nothing; a locked user is stopped by P0
+  w.db.put('main', U('off', 'client', { status: 'disabled' })); assert.equal((await w.call('off', 'GET', '/me/orgs', { key: null })).statusCode, 403);
+});
 test('claimInvite copies from the invite (not the event), creates membership, is re-runnable, and fails closed without an invite', async () => {
   const db = new FakeDb(); db.put('main', invItem()); db.put('main', { ...G.projMap('p1'), orgId: A, state: 'active', schema_version: 1 }); db.put('main', { ...G.projMap('pX'), orgId: B, state: 'active' });
-  const ev = { triggerSource: 'PostConfirmation_ConfirmSignUp', request: { userAttributes: { sub: 'sub1', email: 'c@x.com', email_verified: 'true', 'custom:role': 'admin' } } };
+  const ev = { triggerSource: 'PostConfirmation_ConfirmSignUp', userName: 'c@x.com', request: { userAttributes: { sub: 'sub1', email: 'c@x.com', email_verified: 'true', 'custom:role': 'admin' } } };
+  await assert.rejects(claimInvite(sd(db), { ...ev, userName: 'C@x.com' })); await assert.rejects(claimInvite(sd(db), { ...ev, userName: 'other' })); assert.equal(await db.get('main', G.user('sub1')), null); // username must be the lowercase invite e-mail
   await claimInvite(sd(db), ev); await claimInvite(sd(db), ev);
   const u = await db.get('main', G.user('sub1')); assert.equal(u?.role, 'client'); assert.equal(u?.status, 'active');
   assert.equal((await db.get('main', G.invite(emailHash('c@x.com'))))?.status, 'claimed');
@@ -195,7 +242,7 @@ test('D1 projects.members.put: tenant authoritative then global copy; a retry af
 });
 test('inviteRevoked deletes the Cognito user unless an account exists', async () => {
   const del: string[] = []; const db = new FakeDb();
-  const cog = { findByEmail: async (e: string) => (e === 'a@x.com' ? { username: 'ua', status: 'UNCONFIRMED' } : null), deleteUser: async (u: string) => { del.push(u); } };
+  const cog = { findByUsername: async (e: string) => (e === 'a@x.com' ? { username: 'ua', status: 'UNCONFIRMED' } : null), deleteUser: async (u: string) => { del.push(u); } };
   const rec = (email: string, from = 'invited', to = 'revoked') => ({ eventName: 'MODIFY', dynamodb: { OldImage: { status: { S: from } }, NewImage: { PK: { S: 'INVITE#h' }, status: { S: to }, email: { S: email } } } });
   assert.deepEqual(await inviteRevoked({ ports: sd(db).ports, cognito: cog, log: log('s') }, { Records: [rec('a@x.com'), rec('a@x.com', 'invited', 'claimed'), rec('none@x.com')] }), { deleted: 1, kept: 0, skipped: 2 });
   db.put('main', { ...U('ua', 'client', { email: 'a@x.com' }), GSI1PK: 'EMAIL#a@x.com' });
@@ -210,4 +257,40 @@ test('DynamoDB adapter: expressions, cancellation reasons, query cursor', async 
   await assert.rejects(port.transact([{ op: 'Check', table: 'main', key: { PK: 'a', SK: 'b' }, cond: { kind: 'exists' }, label: 'x' }]), (e: any) => e.name === 'TxCanceledError' && e.reasons[0] === null && e.reasons[1] === 'ConditionalCheckFailed');
   const q = dynamoDataPort({ send: async (c: any) => ({ Items: [{ PK: 'z' }], LastEvaluatedKey: { PK: 'z', SK: 'y' }, in: c.input }) }, names);
   const r = await q.query({ table: 'main', pk: 'P', limit: 1 }); assert.ok(r.nextCursor); await assert.rejects(q.query({ table: 'main', pk: 'P', limit: 1, cursor: '!!' }));
+});
+test('M3: a token without any usable username claim fails closed (401), the handler never runs', async () => {
+  let ran = 0; const w = world({ 'users.list': async () => { ran++; return { statusCode: 200, body: {} }; } });
+  const ev: HttpEvent = { requestContext: { http: { method: 'GET', sourceIp: '1.2.3.4' }, authorizer: { jwt: { claims: { sub: 'adm', email_verified: 'true', mfa_enrolled: 'true' } } } }, rawPath: '/users', headers: {} };
+  const r = await handleHttp(w.deps, ev); assert.equal(r.statusCode, 401); assert.equal(ran, 0);
+});
+test('L4: org idleMinutes with no activity record yet: request is allowed (no 500), the record is written; stale record => IDLE_TIMEOUT', async () => {
+  const w = world(); w.db.put('main', { ...T.settings(A), mfaRequired: false, ipAllowlist: [], idleMinutes: 30, ver: 1, schema_version: 1 });
+  const first = await w.call('own', 'GET', `/orgs/${A}/members`, { org: A }); assert.equal(first.statusCode, 200);
+  assert.equal(w.db.tables.main.get(`${G.user('own').PK}||${G.user('own').SK}`)?.lastActivityAt, NOW);
+  w.db.put('main', { ...U('own', 'client'), lastActivityAt: NOW - 31 * 60_000 });
+  const idle = await w.call('own', 'GET', `/orgs/${A}/members`, { org: A }); assert.equal(idle.json.error?.reason, 'IDLE_TIMEOUT');
+});
+test('SEC-L4: after idle a NEW sign-in (auth_time) is allowed and refreshes the record; the OLD token stays denied; orgs without idleMinutes still refresh', async () => {
+  const w = world(); w.db.put('main', { ...T.settings(A), mfaRequired: false, ipAllowlist: [], idleMinutes: 30, ver: 1, schema_version: 1 });
+  const rec = () => w.db.tables.main.get(`${G.user('own').PK}||${G.user('own').SK}`)?.lastActivityAt;
+  w.db.put('main', { ...U('own', 'client'), lastActivityAt: NOW - 120 * 60_000 });
+  const old = await w.call('own', 'GET', `/orgs/${A}/members`, { org: A, authTime: Math.floor((NOW - 130 * 60_000) / 1000) }); assert.equal(old.json.error?.reason, 'IDLE_TIMEOUT');
+  assert.equal(rec(), NOW - 120 * 60_000); // denied: not touched
+  const fresh = await w.call('own', 'GET', `/orgs/${A}/members`, { org: A, authTime: Math.floor((NOW - 5 * 60_000) / 1000) }); assert.equal(fresh.statusCode, 200);
+  assert.equal(rec(), NOW);
+  const w2 = world(); w2.db.put('main', { ...U('own', 'client'), lastActivityAt: NOW - 120 * 60_000 });
+  assert.equal((await w2.call('own', 'GET', `/orgs/${A}/members`, { org: A })).statusCode, 200);
+  assert.equal(w2.db.tables.main.get(`${G.user('own').PK}||${G.user('own').SK}`)?.lastActivityAt, NOW);
+});
+test('SEC-L4 re-check: a fresh iat (refreshed token) without auth_time does NOT reset idle', async () => {
+  const w = world(); w.db.put('main', { ...T.settings(A), mfaRequired: false, ipAllowlist: [], idleMinutes: 30, ver: 1, schema_version: 1 });
+  w.db.put('main', { ...U('own', 'client'), lastActivityAt: NOW - 120 * 60_000 });
+  const r = await w.call('own', 'GET', `/orgs/${A}/members`, { org: A, iat: String(Math.floor(NOW / 1000)) });
+  assert.equal(r.json.error?.reason, 'IDLE_TIMEOUT');
+});
+test('Tx: two operations on the same item are refused (runTx and FakeDb), like DynamoDB', async () => {
+  const { runTx } = await import('../src/platform/tx.ts'); const db = new FakeDb();
+  const k = { PK: 'a', SK: 'b' };
+  await assert.rejects(runTx(db, [{ op: 'Put', table: 'main', item: { ...k }, label: 'x' }, { op: 'Check', table: 'main', key: k, cond: { kind: 'exists' }, label: 'y' }]), (e: Error) => e.name === 'KeyError');
+  await assert.rejects(db.transact([{ op: 'Put', table: 'main', item: { ...k }, label: 'x' }, { op: 'Delete', table: 'main', key: k, label: 'y' }]), (e: Error) => e.name === 'KeyError');
 });

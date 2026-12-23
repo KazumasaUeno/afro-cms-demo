@@ -2,6 +2,7 @@
 // and tx.assertAppendOnly rejects any non-Put on 'audit'/'formAccess'. Actor/side/time are server-stamped, never from input.
 import { SCHEMA_VERSION } from '../../contracts/index.ts';
 import { assertNoServerOwned } from './versioned.ts';
+import { msToIso } from './env.ts';
 import { sk, tenantPk } from './keys.ts';
 import type { AttrValue, Item, TxOp } from './ports.ts';
 import { redact } from './redact.ts';
@@ -24,7 +25,7 @@ export interface AuditAppend {
 /** Tenant credential only. The admin-home feed (APPROVALS) is a Streams projection of this item (projection.ts). */
 export function auditAppendOp(a: AuditAppend): TxOp {
   assertNoServerOwned(a.payload);
-  const at = new Date(a.now).toISOString();
+  const at = msToIso(a.now);
   const item: Item = {
     ...a.payload,
     PK: tenantPk(a.orgId, 'P', a.projectId), SK: sk(a.kind, a.skTail),

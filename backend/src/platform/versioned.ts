@@ -6,6 +6,7 @@ import { ApiError } from './errors.ts';
 import { assertNoServerOwned, assertTenantPk, isTenantPk, deriveIndexKeys, assertIndexKeysTenantOnly, KeyError } from './keys.ts';
 import type { CredentialKind, IndexEntity } from './keys.ts';
 import type { AttrValue, Item, Key, TableKey, TxOp } from './ports.ts';
+import { msToIso as iso } from './env.ts';
 
 export interface WriteCtx {
   orgId?: string; // required when credential === 'tenant'
@@ -32,7 +33,6 @@ function indexFor(ctx: WriteCtx, spec?: IndexSpec): Record<string, string> {
   if (ctx.credential === 'tenant' && ctx.orgId) assertIndexKeysTenantOnly(out, ctx.orgId);
   return out;
 }
-const iso = (ms: number): string => new Date(ms).toISOString();
 
 export function versionedCreate(ctx: WriteCtx, a: { table: TableKey; key: Key; attrs: Record<string, AttrValue>; index?: IndexSpec; what: string }): TxOp {
   assertNoServerOwned(a.attrs);

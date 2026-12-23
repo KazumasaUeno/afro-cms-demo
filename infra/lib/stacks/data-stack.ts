@@ -21,13 +21,15 @@ import { BACKUP_RETAIN_DAYS, assetsBucketName, formsBucketName, pfx, tableName }
 import type { AppEnv } from '../names.ts';
 
 /** 鍵を使えるロール（名前の末尾）。変更は security-engineer の確認事項。 */
-export const KEY_USERS = ['tenant-data', 'global-data', 'migration-writer', 'break-glass', 'fn-projection', 'fn-audit-detector', 'backup'];
+export const KEY_USERS = ['tenant-data', 'global-data', 'migration-writer', 'break-glass', 'fn-projection', 'fn-audit-detector', 'fn-api-identity', 'backup'];
 
 export interface DataStackProps extends StackProps {
   env: StackProps['env'] & object;
   appEnv: AppEnv;
   /** 空なら通知先メールの購読は作らない（確認メールを勝手に送らない）。 */
   alertEmail?: string;
+  /** U3c: CMS 画面の CloudFront の配信元（https://xxxx.cloudfront.net）。presigned PUT の CORS を許す唯一の相手。合成だけなら仮の値。 */
+  cmsOrigin: string;
 }
 
 const S = (n: string) => ({ name: n, type: dynamodb.AttributeType.STRING });
@@ -104,7 +106,7 @@ export class DataStack extends Stack {
     };
     // 索引は 2 本（GSI1・GSI2。設計書 #keys）。キーの値はサーバー（U2 の保存の部品）だけが決める（REQ-AWS-305-b）
     const gsi = (name: string) => ({ indexName: name, partitionKey: S(`${name}PK`), sortKey: S(`${name}SK`) });
-    const main = new dynamodb.TableV2(this, 'Main', { ...common, tableName: tableName(env, 'main'), globalSecondaryIndexes: [gsi('GSI1'), gsi('GSI2')], timeToLiveAttribute: 'ttl' });
+    const main = new dynamodb.TableV2(this, 'Main', { ...common, tableName: tableName(env, 'main'), globalSecondaryIndexes: [gsi('GSI1'), gsi('GSI2')], timeToLiveAttribute: 'ttl', dynamoStream: dynamodb.StreamViewType.NEW_AND_OLD_IMAGES });
     // 追記専用の表の資源ポリシー（ID ベースの Deny を管理者が外しても効く。REQ-AWS-803）。資源は名前から組み立てる（自分の ARN の参照で循環しない）
     const appendOnlyPolicy = (n: string) => iam.PolicyDocument.fromJson({
       Version: '2012-10-17',
@@ -126,6 +128,10 @@ export class DataStack extends Stack {
       versioned: true,
       objectOwnership: s3.ObjectOwnership.BUCKET_OWNER_ENFORCED,
       lifecycleRules: [{ noncurrentVersionExpiration: Duration.days(1), noncurrentVersionsToRetain: BACKUP_RETAIN_DAYS, abortIncompleteMultipartUploadAfter: Duration.days(7) }],
+      // U3c: presigned PUT（ブラウザ → S3）。CMS 画面の配信元だけ・PUT・署名に含む 2 ヘッダだけ。
+      // [注意] S3 の期限切れ規則は接頭辞の途中にワイルドカードを置けない（t/*/cms-uploads/ は書けない）。未確定の取り込み（cms-uploads）・dry-run（cms-dryrun）の期限切れは
+      // 規則では実現できない（backend の変更が必要＝タグ付け、または cms-tick での掃除）。lead へ報告済みの未解決事項。
+      cors: [{ allowedMethods: [s3.HttpMethods.PUT], allowedOrigins: [props.cmsOrigin], allowedHeaders: ['Content-Type', 'Content-Length'], exposedHeaders: ['ETag'], maxAge: 3000 }],
       removalPolicy: removal,
       autoDeleteObjects: !prodLike,
     });

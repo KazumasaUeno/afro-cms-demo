@@ -16,7 +16,7 @@ import type { AttrValue, Item } from '../../platform/ports.ts';
 import { nameHash } from '../identity/auth/lockStore.ts';
 import type { CounterStore } from '../identity/auth/lockStore.ts';
 import type { DataPort, DataPorts } from './data.ts';
-import { G, T } from './model.ts';
+import { G, T, usernameOf } from './model.ts';
 import { FLAG_LIST } from './model.ts';
 
 export interface HttpEvent {
@@ -38,6 +38,8 @@ export interface Ctx {
   body: Record<string, unknown>;
   requestId: string;
   actor: UserRecord & { name?: string };
+  /** mfa_enrolled claim of the token (Pre Token Generation V2). false on public routes. */
+  mfaEnrolled: boolean;
   /** decision.orgId: the only trusted org (C1). undefined on global routes. */
   orgId: string | undefined;
   /** Org a client acts in (verified active membership), undefined for staff. */
@@ -73,6 +75,8 @@ export interface Services {
   /** The in-house org the customers of REQ-AWS-317 sit in ("AFRO"). No owner is ever placed there; its member list is admin-only. */
   afroOrgId?: string;
   cognito?: import('../identity/adapters/cognitoAdmin.ts').CognitoAdminPort;
+  /** U3c (CMS): queue / object store / image processor ports. */
+  cms?: import('../cms/services.ts').CmsServices;
 }
 
 const json = (r: HandlerOut, requestId: string, extra: Record<string, string>): HttpResult => ({
@@ -96,7 +100,9 @@ function parseBody(ev: HttpEvent): Record<string, unknown> {
   return v as Record<string, unknown>;
 }
 
+const ACTIVITY_TOUCH_MS = 60_000;
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v.length > 0 ? v : undefined);
+const authTimeMs = (c: { authTime?: number }): number => (c.authTime ?? 0) * 1000;
 const NO_ITEM = (it: Item | null): Item | null => { if (it) assertSchemaVersion(it); return it; };
 
 export async function handleHttp(deps: AppDeps, ev: HttpEvent): Promise<HttpResult> {
@@ -123,11 +129,18 @@ export async function handleHttp(deps: AppDeps, ev: HttpEvent): Promise<HttpResu
     const sub = str(claims.sub);
     const email = str(claims.email);
     if (!sub) throw new ApiError('UNAUTHENTICATED');
-    const tokenClaims = { sub, email: email ?? '', emailVerified: claims.email_verified === true || claims.email_verified === 'true', mfaEnrolled: claims.mfa_enrolled === true || claims.mfa_enrolled === 'true' };
+    const authSec = typeof claims.auth_time === 'number' ? claims.auth_time : Number(str(claims.auth_time) ?? '0'); // seconds; NO iat fallback (iat changes on every refresh and would reset idle; security L4 re-check). Missing auth_time => 0 => only USER#.lastActivityAt counts
+    const tokenClaims = { authTime: Number.isFinite(authSec) && authSec > 0 ? authSec : undefined, sub, email: email ?? '', emailVerified: claims.email_verified === true || claims.email_verified === 'true', mfaEnrolled: claims.mfa_enrolled === true || claims.mfa_enrolled === 'true' };
     const now = deps.now();
-    const facts = await loadFacts(deps, spec, m.params, hdr, tokenClaims, sourceIpOf(ev), now);
+    const lockName = str(claims['cognito:username']) ?? str(claims.username) ?? (email ? usernameOf(email) : undefined); // the Cognito username (== lowercase e-mail by PreSignUp); same value the Verify trigger keys the counter by
+    if (!lockName) { log.warn('no_lock_name'); throw new ApiError('UNAUTHENTICATED'); } // M3: no name => the P0 lock check cannot run => fail closed
+    const facts = await loadFacts(deps, spec, m.params, hdr, tokenClaims, lockName, sourceIpOf(ev), now);
     const decision = judge(spec.rule, facts);
     if (!decision.allow) throw decision.error;
+    if (facts.touchActivity) { // best effort: a failed touch never blocks the request (the idle check itself already passed)
+      await deps.ports.global().transact([{ op: 'Update', table: 'main', key: G.user(sub), set: { lastActivityAt: now }, cond: { kind: 'exists' }, label: 'touch' }])
+        .catch((e: unknown) => log.warn('activity_touch_failed', { errorName: e instanceof Error ? e.name : 'unknown' }));
+    }
 
     // header protocol (after authz: a caller who may not use the route learns nothing about its header rules)
     let reqId: string | undefined;
@@ -143,7 +156,7 @@ export async function handleHttp(deps: AppDeps, ev: HttpEvent): Promise<HttpResu
     let replayed = false;
     let idemUsed = false;
     const ctx: Ctx = {
-      spec, params, query, body: spec.method === 'GET' ? {} : parseBody(ev), requestId, actor: user, orgId: decision.orgId,
+      spec, params, query, body: spec.method === 'GET' ? {} : parseBody(ev), requestId, actor: user, mfaEnrolled: tokenClaims.mfaEnrolled, orgId: decision.orgId,
       activeOrg: facts.activeOrg, project: facts.project ?? undefined, now, log, ports: deps.ports, deps, ifMatch, reqId, matched: decision.matched,
       async idem(port, orgId, work) {
         idemUsed = true;
@@ -170,17 +183,17 @@ export async function handleHttp(deps: AppDeps, ev: HttpEvent): Promise<HttpResu
 
 function publicCtx(deps: AppDeps, spec: RouteSpec, params: Record<string, string>, query: Record<string, string | undefined>, requestId: string, log: Logger, body: Record<string, unknown>): Ctx {
   const nope = (): never => { throw new ApiError('INTERNAL'); };
-  return { spec, params, query, body, requestId, actor: nope as never, orgId: undefined, activeOrg: undefined, project: undefined, now: deps.now(), log, ports: deps.ports, deps, ifMatch: undefined, reqId: undefined, matched: 'public', idem: nope };
+  return { spec, params, query, body, requestId, actor: nope as never, mfaEnrolled: false, orgId: undefined, activeOrg: undefined, project: undefined, now: deps.now(), log, ports: deps.ports, deps, ifMatch: undefined, reqId: undefined, matched: 'public', idem: nope };
 }
 
-async function loadFacts(deps: AppDeps, spec: RouteSpec, params: Record<string, string>, hdr: Record<string, string>, claims: Facts['claims'], sourceIp: string, now: number): Promise<Facts> {
+async function loadFacts(deps: AppDeps, spec: RouteSpec, params: Record<string, string>, hdr: Record<string, string>, claims: Facts['claims'] & { authTime?: number }, lockName: string, sourceIp: string, now: number): Promise<Facts & { touchActivity?: boolean }> {
   const g = deps.ports.global();
   const userItem = NO_ITEM(await g.get('main', G.user(claims.sub)));
   const user: UserRecord | null = userItem ? toUser(userItem) : null;
-  const facts: Facts = { claims, user, request: { sourceIp, now } };
+  const facts: Facts & { touchActivity?: boolean } = { claims, user, request: { sourceIp, now } };
 
-  // P0 lock check: GetItem on the counter table keyed sha256(lowercase email) (design B SoT). The USER# mirror is also honoured. Errors propagate (fail closed => 500).
-  const counter = claims.email ? await deps.counter.get(nameHash(claims.email)) : null;
+  // P0 lock check: GetItem on the counter table keyed sha256(lowercase username) (design B SoT). The USER# mirror is also honoured. Errors propagate (fail closed => 500).
+  const counter = await deps.counter.get(nameHash(lockName));
   const mirror = typeof userItem?.adminLockAt === 'number' ? userItem.adminLockAt : undefined;
   let lock: LockState | undefined = counter ? (counter as LockState) : undefined;
   if (mirror !== undefined && lock?.adminLockAt === undefined) lock = { ...(lock ?? { failCount: 0, lockEvents: [], ver: 0 }), adminLockAt: mirror };
@@ -188,6 +201,8 @@ async function loadFacts(deps: AppDeps, spec: RouteSpec, params: Record<string, 
 
   if (!user || user.status !== 'active') return facts; // judge/P0 answers; nothing tenant-side is read for unknown/disabled users
   const isClient = user.role === 'client';
+  const lastRecorded = typeof userItem?.lastActivityAt === 'number' ? userItem.lastActivityAt : undefined;
+  if (lastRecorded === undefined || now - lastRecorded > ACTIVITY_TOUCH_MS) facts.touchActivity = true; // any authenticated request that is then allowed refreshes the record (<=1/min); a denied request never does
 
   if (params.o !== undefined) { if (!ORG_ID_RE.test(params.o)) throw new ApiError('NOT_FOUND'); facts.pathOrg = params.o; }
   if (isClient) {
@@ -200,6 +215,9 @@ async function loadFacts(deps: AppDeps, spec: RouteSpec, params: Record<string, 
       facts.orgMember = { orgId: raw, status: 'active', orgRole: mem.orgRole === 'owner' ? 'owner' : 'member' };
       const st = NO_ITEM(await deps.ports.tenant(raw).get('main', T.settings(raw)));
       facts.orgSettings = st ? toSettings(st) : null;
+      if (facts.orgSettings?.idleMinutes) { // L4: effective last = max(server-side USER# record, this token's sign-in time). Unset record = fresh (first request after enabling).
+        facts.request.lastActivityAt = Math.max(lastRecorded ?? now, authTimeMs(claims));
+      }
     }
   }
   if (spec.rule.tenant === 'project' && params.p !== undefined) {

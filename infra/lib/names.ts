@@ -22,6 +22,10 @@ export const assetsBucketName = (env: AppEnv): string => `${pfx(env)}-assets-${A
 /** Lambda 関数名 = 実行ロール名の末尾。1 関数＝1 ロール（REQ-AWS-802）。 */
 export const FN = {
   stsBroker: 'sts-broker',
+  authPresignup: 'auth-presignup',
+  authPostconfirmation: 'auth-postconfirmation',
+  streamInvite: 'stream-invite',
+  sweep: 'sweep',
   apiIdentity: 'api-identity',
   apiAdmin: 'api-admin',
   authDefine: 'auth-define',
@@ -32,11 +36,16 @@ export const FN = {
   eventsAuthorizer: 'events-authorizer',
   apiHealth: 'api-health',
   projection: 'projection',
+  apiCms: 'api-cms',
+  cmsTick: 'cms-tick',
+  cmsWorker: 'cms-worker',
 } as const;
 export type FnKey = keyof typeof FN;
 export const fnName = (env: AppEnv, k: FnKey): string => `${pfx(env)}-fn-${FN[k]}`;
 /** 実行ロールの名前。boundary の PassRole 許可（afrocms-{env}-*）の中に収まる。 */
 export const fnRoleName = (env: AppEnv, k: FnKey): string => `${pfx(env)}-fn-${FN[k]}`;
+/** 関数の ARN（名前から組み立てる。別スタックの関数を循環なしに参照する。Cognito は存在しない関数名でも登録できる＝stg で確認済み）。 */
+export const fnArn = (env: AppEnv, k: FnKey): string => `arn:aws:lambda:${TOKYO}:${ACCOUNTS[env]}:function:${fnName(env, k)}`;
 export const fnRoleArn = (env: AppEnv, k: FnKey): string => `arn:aws:iam::${ACCOUNTS[env]}:role/${fnRoleName(env, k)}`;
 
 /**
@@ -46,9 +55,27 @@ export const fnRoleArn = (env: AppEnv, k: FnKey): string => `arn:aws:iam::${ACCO
  */
 /** 射影 Lambda が書ける全社共通の接頭辞（cms-main の Streams → PROJ#・USER#。T# は書けない）。 */
 export const PROJECTION_WRITE_PATTERNS = ['PROJ#*', 'USER#*'];
-export const GLOBAL_ASSUMERS: FnKey[] = ['apiIdentity', 'apiAdmin'];
-/** STS の仲介 Lambda（会社用の一時権限を渡す唯一の関数）。名前は FN.stsBroker。テストが固定する。 */
+/** U3c: cms-tick・cms-worker は ORG#LIST（全社共通）を読んで会社を巡回するため一覧に入れる（[SAFE ASSUMPTION] lead 判断・security の確認事項）。api-cms は api-admin と同じ形（global ＋ tenant）。 */
+export const GLOBAL_ASSUMERS: FnKey[] = ['apiIdentity', 'apiAdmin', 'authPresignup', 'authPostconfirmation', 'sweep', 'streamInvite', 'apiCms', 'cmsTick', 'cmsWorker'];
+/** STS の仲介 Lambda（会社用の一時権限だけ。#16）。全社共通は GLOBAL_ASSUMERS が自分のロールで直接引き受ける。 */
 export const STS_BROKER: FnKey = 'stsBroker';
+/** 会社用の仲介を呼べる関数（Lambda の資源ポリシーで固定。呼び出し元の素性は IAM が決める）。 */
+export const TENANT_BROKER_INVOKERS: FnKey[] = ['apiIdentity', 'apiAdmin', 'authPostconfirmation', 'sweep', 'apiCms', 'cmsTick', 'cmsWorker'];
+/** 定期ジョブ（EventBridge Scheduler）の実行先と名前。projectReservationSweep は毎時（backend contracts/coverage.ts）。 */
+export const SWEEP_SCHEDULE = { name: 'project-reservation-sweep', cron: 'cron(5 * * * ? *)', target: 'sweep' as FnKey, job: 'projectReservationSweep' } as const;
+/** U3c: CMS の定期処理（15 分ごと・cms-tick 宛）。 */
+export const CMS_TICK_SCHEDULE = { name: 'cms-tick', rate: 'rate(15 minutes)', target: 'cmsTick' as FnKey } as const;
+/** U3c: CMS バケット = 既存の assets バケット（t/{会社}/ 配下。会社用ロールの S3 権限と同じ範囲）。 */
+export const cmsBucketName = assetsBucketName;
+/** Cognito トリガーの Lambda に渡す定数。 */
+export const AUTH_FLOOR_MS = '800'; // 環境変数 FAILURE_FLOOR_MS
+/**
+ * HTTP API の CMS 経路（api-cms 宛。backend contracts/routes.ts の項目: projects.cms.* ・projects.uploads.create・projects.publishJobs.*・projects.publishTarget.*・admin.cms.tick.run・admin.publishTargets.list）。
+ * 汎用の proxy（api-admin / api-identity）より具体的な経路なので先に当たる。
+ */
+export const CMS_ROUTES = ['/v1/projects/{p}/cms/{proxy+}', '/v1/projects/{p}/uploads', '/v1/projects/{p}/publish-jobs', '/v1/projects/{p}/publish-jobs/{proxy+}', '/v1/projects/{p}/publish-target', '/v1/admin/cms/{proxy+}', '/v1/admin/publish-targets'] as const;
+/** HTTP API の経路: 管理者専用の接頭辞は api-admin、残りの /v1/* は api-identity（経路の許可表は Lambda 側が持ち、表に無い経路は 404）。 */
+export const ADMIN_ROUTE_PREFIX = '/v1/admin';
 
 export const tenantRoleName = (env: AppEnv): string => `${pfx(env)}-tenant-data`;
 export const globalRoleName = (env: AppEnv): string => `${pfx(env)}-global-data`;

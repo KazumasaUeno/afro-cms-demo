@@ -33,6 +33,13 @@ export function cognitoAuthPort(client: IdpClient, cfg: { userPoolId: string; in
     async adminUserGlobalSignOut(username) {
       try { await client.send(new AdminUserGlobalSignOutCommand({ UserPoolId: cfg.userPoolId, Username: username })); } catch (e) { if (name(e) !== 'UserNotFoundException') throw e; }
     },
+    async userEmail(username) {
+      try {
+        const r = (await client.send(new AdminGetUserCommand({ UserPoolId: cfg.userPoolId, Username: username }))) as { UserAttributes?: { Name?: string; Value?: string }[] };
+        const v = r.UserAttributes?.find((a) => a.Name === 'email')?.Value;
+        return v && v.length > 0 ? v : null;
+      } catch (e) { if (name(e) === 'UserNotFoundException') return null; throw e; }
+    },
     async mfaEnrolled(username) {
       const r = (await client.send(new AdminGetUserCommand({ UserPoolId: cfg.userPoolId, Username: username }))) as { UserMFASettingList?: string[] };
       return (r.UserMFASettingList ?? []).includes('SOFTWARE_TOKEN_MFA');

@@ -1,6 +1,6 @@
 import { App } from 'aws-cdk-lib';
 import type { Stack } from 'aws-cdk-lib';
-import { ACCOUNTS, TOKYO, VIRGINIA, alertEmail, baseTags, stackName } from './config.ts';
+import { ACCOUNTS, TOKYO, VIRGINIA, alertEmail, deployVar, baseTags, stackName } from './config.ts';
 import type { EnvName } from './config.ts';
 import { applyTags } from './aspects.ts';
 import { MgmtTrailStack } from './stacks/mgmt-trail-stack.ts';
@@ -14,6 +14,7 @@ import { AuthStack } from './stacks/auth-stack.ts';
 import { PlatformStack } from './stacks/platform-stack.ts';
 import { EdgeStack } from './stacks/edge-stack.ts';
 import { ApiStack } from './stacks/api-stack.ts';
+import { setAllowStubCode } from './constructs/fn.ts';
 import { boundaryArn } from './policies/stg-boundary.ts';
 import { applyBoundary } from './aspects.ts';
 import type { AppEnv } from './names.ts';
@@ -68,20 +69,30 @@ export function build(app: App, opts: BuildOptions): Stack[] {
 function appStacks(app: App, env: AppEnv, tokyo: { account: string; region: string }, synthOnly: boolean): Stack[] {
   if (env === 'prod' && MIGRATION_CUTOFF_IS_PLACEHOLDER && !synthOnly) throw new Error('prod: 移行ロールの T_switch が仮の値です（runbook で確定して names.ts を更新するまで prod は合成のみ）');
   const prodLike = env === 'prod';
+  setAllowStubCode(synthOnly); // 合成だけのときは backend の成果物が無くてもスタブで通す（実デプロイでは成果物が無ければ失敗）
   const mk = <T extends Stack>(s: T): T => {
     applyBoundary(s, boundaryArn(env));
     applyTags(s, baseTags(env, false));
     return s;
   };
   const email = alertEmail(synthOnly); // 実デプロイは環境変数が必須（無いと失敗。レビュー #4）
-  const data = mk(new DataStack(app, stackName(env, 'data'), { env: tokyo, appEnv: env, terminationProtection: prodLike, alertEmail: email }));
-  const access = mk(new AccessStack(app, stackName(env, 'access'), { env: tokyo, appEnv: env, terminationProtection: prodLike, keyArn: data.key.keyArn, alertTopic: data.alertTopic }));
-  const auth = mk(new AuthStack(app, stackName(env, 'auth'), { env: tokyo, appEnv: env, terminationProtection: prodLike, alertTopic: data.alertTopic }));
+  const mailFrom = deployVar('AFROCMS_MAIL_FROM', synthOnly);
+  const signupUrl = deployVar('AFROCMS_SIGNUP_URL', synthOnly);
+  const cmsOrigin = deployVar('AFROCMS_CMS_ORIGIN', synthOnly); // CMS 画面の CloudFront の配信元（edge の出力 Domain-cms から。末尾の / なし）
+  if (!/^https:\/\/[a-z0-9.-]+$/.test(cmsOrigin)) throw new Error('AFROCMS_CMS_ORIGIN は https://host の形（パス・末尾スラッシュなし）');
+  const data = mk(new DataStack(app, stackName(env, 'data'), { env: tokyo, appEnv: env, terminationProtection: prodLike, alertEmail: email, cmsOrigin }));
+  const auth = mk(new AuthStack(app, stackName(env, 'auth'), { env: tokyo, appEnv: env, terminationProtection: prodLike, alertTopic: data.alertTopic, mailFrom }));
+  const access = mk(new AccessStack(app, stackName(env, 'access'), {
+    env: tokyo, appEnv: env, terminationProtection: prodLike, keyArn: data.key.keyArn, alertTopic: data.alertTopic,
+    userPoolId: auth.pool.userPoolId, userPoolArn: auth.pool.userPoolArn, mainStreamArn: data.tables.main.tableStreamArn!, mailFrom, signupUrl,
+  }));
   const platform = mk(new PlatformStack(app, stackName(env, 'platform'), { env: tokyo, appEnv: env, terminationProtection: prodLike, alertTopic: data.alertTopic }));
+  platform.addStackDependency(access); // 毎時ジョブの実行先（api-admin）が先にあること
   // 配信（us-east-1。CloudFront の WAF はここにしか置けない）と HTTP API（認証のプールに依存）。edge は固定アドレスなので終了保護を両環境で付ける（D-32・D-34）
   const edge = mk(new EdgeStack(app, stackName(env, 'edge'), { env: { account: tokyo.account, region: VIRGINIA }, appEnv: env, terminationProtection: true }));
   const api = mk(new ApiStack(app, stackName(env, 'api'), {
     env: tokyo, appEnv: env, terminationProtection: prodLike, userPoolId: auth.pool.userPoolId, appClientId: auth.appClient.userPoolClientId, alertTopic: data.alertTopic,
+    identityFn: access.identityFn, adminFn: access.adminFn, cmsFn: access.cmsFn,
   }));
   return [data, access, auth, platform, edge, api];
 }

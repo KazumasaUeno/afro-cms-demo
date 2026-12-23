@@ -59,3 +59,6 @@ export function toHttpError(e: unknown, requestId: string): HttpErrorResponse {
 }
 
 export const forbidden = (reason: ForbiddenReason): ApiError => new ApiError('FORBIDDEN', { reason });
+
+/** VALIDATION_FAILED naming (only) the offending field. One definition for identity and project handlers. */
+export const bad = (field?: string): ApiError => new ApiError('VALIDATION_FAILED', field ? { details: { field } } : {});
