@@ -57,7 +57,7 @@ export function opsFromPlan(plan: Rec, prev: Item | null, s: Stamp): TxOp[] {
   const ops: TxOp[] = [];
   const pg = plan.page as Rec;
   const id = pg.pageId as string;
-  const newVer = (prev ? Number(prev.ver) : 0) + 1;
+  const newVer = nextVer(prev);
   if (plan.deletePage) {
     ops.push({ op: 'Delete', table: 'main', key: K.page(s.org, s.p, id), cond: { kind: 'attrEquals', attr: 'ver', value: Number(prev?.ver) }, label: 'version:cms-page' });
     ops.push({ op: 'Delete', table: 'main', key: K.delivery(s.org, s.p, id), label: 'delivery-delete' }, { op: 'Delete', table: 'main', key: K.draft(s.org, s.p, id), label: 'draft-delete' }, { op: 'Delete', table: 'main', key: K.published(s.org, s.p, id), label: 'published-delete' });
@@ -94,4 +94,5 @@ export function opsFromPlan(plan: Rec, prev: Item | null, s: Stamp): TxOp[] {
   if (plan.reviewCountDelta) ops.push({ op: 'Update', table: 'main', key: K.reviews(s.org, s.p), add: { count: plan.reviewCountDelta }, set: { entity: 'CMSREVIEWS', schema_version: SCHEMA_VERSION, updatedAt: iso(s.now) }, label: 'reviews' });
   return ops;
 }
-export const nextVer = (prev: Item | null): number => (prev ? Number(prev.ver) : 0) + 1;
+/** ONE version rule (CR-M3, same as project/docs.ts saveDocOp): a missing doc reads as ver 1; the first save (If-Match-Version 1, notExists) stores ver 2; later saves store ver+1. */
+export const nextVer = (prev: Item | null): number => (prev ? Number(prev.ver) : 1) + 1;

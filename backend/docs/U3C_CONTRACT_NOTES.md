@@ -1,14 +1,14 @@
 # U3c contract notes (for U5 / frontend). Source: backend/src/api/cms/**. Status: stg only, DryRun only.
 
 ## Part 1 (accepted by lead 2026-12-23)
-- `projects.cms.pages.put`: create = PUT with `If-Match-Version: 1` for an id that does not exist (201); update = current ver (200). Unknown id with ver != 1 => 404. Stale => 409 VERSION_CONFLICT + `details.currentVersion`.
+- `projects.cms.pages.put`: create = PUT with `If-Match-Version: 1` for an id that does not exist (201, stored ver 2: the ONE rule shared with project/docs.ts: a missing doc reads as ver 1, the first save stores ver 2); update = current ver (200). Two concurrent creators: one 201, one 409 ALREADY_EXISTS. Unknown id with ver != 1 => 404. Stale => 409 VERSION_CONFLICT + `details.currentVersion`.
 - `pages.transition` body: `{action, expectedVer, draftHash?, scheduledAt?, comment?, note?, versionSeq?, proxy?}` (`expectedVer` replaces the callable's `ver`). Admin approval/publish needs `proxy:true` + `note`.
 - `pages.get` returns the page meta + `draft` + `published` bodies; `doc` is stored as `docJson` (JSON string) internally and returned as `doc`. `history` only on get.
 - `CMSREVIEWS` item = per-project count of pages in review (`count`). Slug lock = `CMSSLUG#{type}:{slug}`. Events: audit table `CMSEVT#{iso}#{id}`, ascending (client reverses).
 
 ## Part 2
 - Delivery is DRYRUN ONLY. A target saved with `mode:'aws'` is stored as `verifying`, a `verify-{ms}` job is queued, and it ends as `mode:'dryrun'` + `lastError.code='aws-disabled'`. Output goes to `t/{org}/cms-dryrun/{p}/{job}/{key}` as text/plain.
-- Job states: `queued | running | dryrun | failed | superseded` (`delivered` is reserved for the future real publisher). Page `deliveryState.state`: `pending | dryrun | failed` (removed when superseded).
+- Job states: `queued | running | dryrun | failed | superseded` (`delivered` is reserved for the future real publisher). Page `deliveryState.state`: `pending | dryrun | failed` (removed when superseded). It lives in its OWN item `CMSDELIV#{pageId}` (CR-M2) and is merged into the page view (get + list).
 - `projects.publishTarget.get`: `{configured, mode, aws?, baseUrl?, excludedPaths, layout?:{hash,updatedAt}, lastError?, ver}`; `configured:false` + defaults when none (no 404). `put` body `{mode:'dryrun'|'aws', baseUrl(https), aws?, excludedPaths?, layoutHtml?}`; response `{ok, mode, ver, jobId?}`. Admin only, operation/improvement stage, `audience` rejected (400). Not If-Match versioned (route has no V); concurrent puts => 409 VERSION_CONFLICT.
 - `admin.publishTargets.list`: paged over ORGS (cursor = org-list cursor); each item `{orgId, projectId, ...targetView}`.
 - `publishJobs.list`: ascending by job id; fields id kind pageId publishSeq state attempts nextAttemptAt lastError keys files mode createdAt doneAt retries. `retry`: only `failed` (else 409 CONFLICT field `not-failed`), response `{ok, jobId}`.
@@ -21,5 +21,5 @@
 - META stage: `projectStageOf` reads `META.requirements/design/quality` summary attributes (`status` / `operation.diagnosis.count`); U3b keeps writing those same summary maps.
 
 ## Known limits
-- A save racing a delivery can overwrite `deliveryState` with the pre-delivery value (the page `ver` is not bumped by delivery; the next tick/redeliver corrects it). Asset delete vs concurrent page save: tiny window (same as Firebase).
+- A save racing a delivery no longer loses anything (CR-M2: delivery writes its own item and only CHECKS the page publishSeq). Asset delete vs concurrent page save: tiny window (same as Firebase).
 - Presigned PUT needs bucket CORS (PUT, header Content-Type) for the app origins; staging prefix `t/*/cms-uploads/` needs a lifecycle expiry (infra).

@@ -10,7 +10,7 @@ import { ID_RE, K } from './common.ts';
 import type { CmsCaller, Rec } from './common.ts';
 import { planSave, planTransition } from './plan.ts';
 import { validateCmsSlug } from './shared/slug.ts';
-import { bodyOf, deliveryOf, opsFromPlan, pageView, readBundle, readProject } from './store.ts';
+import { bodyOf, deliveryOf, nextVer, opsFromPlan, pageView, readBundle, readProject } from './store.ts';
 
 const callerOf = (ctx: Ctx): CmsCaller => ({ uid: ctx.actor.sub, role: ctx.actor.role, name: ctx.actor.name ?? '', email: ctx.actor.email });
 const need = (ctx: Ctx): { org: string; p: string } => {
@@ -70,7 +70,7 @@ const pagesPut: Handler = async (ctx) => {
     }
     const prev = b.page as Item | null;
     const ops = opsFromPlan(plan, prev, { org, p, actor: caller, now: ctx.now });
-    return { ops, response: { statusCode: prev ? 200 : 201, body: { pageId: id, status: 'draft', ver: (prev ? Number(prev.ver) : 0) + 1 } } };
+    return { ops, response: { statusCode: prev ? 200 : 201, body: { pageId: id, status: 'draft', ver: nextVer(prev) } } };
   });
   return fromIdem(r);
 };
@@ -106,7 +106,7 @@ const pagesTransition: Handler = async (ctx) => {
     const prev = b.page as Item;
     const ops = opsFromPlan(plan, prev, { org, p, actor: caller, now: ctx.now });
     const pg = plan.page as Rec;
-    return { ops, response: { statusCode: 200, body: { pageId: id, status: plan.deletePage ? 'deleted' : pg.status, publishSeq: pg.publishSeq ?? 0, ver: Number(prev.ver) + 1, ...(plan.job ? { jobId: (plan.job as Rec).id } : {}) } } };
+    return { ops, response: { statusCode: 200, body: { pageId: id, status: plan.deletePage ? 'deleted' : pg.status, publishSeq: pg.publishSeq ?? 0, ver: nextVer(prev), ...(plan.job ? { jobId: (plan.job as Rec).id } : {}) } } };
   });
   const out = fromIdem(r);
   const jobId = (r.response.body as Rec | null)?.jobId;

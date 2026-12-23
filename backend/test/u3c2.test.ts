@@ -66,7 +66,7 @@ const save = (w: W, id: string, extra: Record<string, unknown> = {}) => w.call('
 const tr = (w: W, id: string, body: Record<string, unknown>) => w.call('adm', 'POST', `/projects/${P}/cms/pages/${id}:transition`, { body });
 async function scheduled(w: W, id = 'pg1') {
   await save(w, id);
-  const r = await tr(w, id, { action: 'schedule', expectedVer: 1, scheduledAt: new Date(w.now() + 3600_000).toISOString(), proxy: true, note: 'by phone' });
+  const r = await tr(w, id, { action: 'schedule', expectedVer: 2, scheduledAt: new Date(w.now() + 3600_000).toISOString(), proxy: true, note: 'by phone' });
   assert.equal(r.statusCode, 200);
 }
 
@@ -132,7 +132,7 @@ test('delivery: a published image is read from the asset object; a missing asset
   assert.equal(f.statusCode, 200); const aid = f.json.assetId;
   await save(w, 'pg1', { doc: { type: 'doc', content: [{ type: 'image', attrs: { assetId: aid, alt: 'a' } }] } });
   w.store.objs.delete(OBJ.asset(A, P, aid));
-  const sc = await tr(w, 'pg1', { action: 'schedule', expectedVer: 1, scheduledAt: new Date(w.now() + 3600_000).toISOString(), proxy: true, note: 'n' });
+  const sc = await tr(w, 'pg1', { action: 'schedule', expectedVer: 2, scheduledAt: new Date(w.now() + 3600_000).toISOString(), proxy: true, note: 'n' });
   assert.equal(sc.statusCode, 200, JSON.stringify(sc.json));
   w.tick(2 * 3600_000); await runTick(w.tickDeps(), { orgId: A });
   const j = await w.db.get('main', K.job(A, P, 'pg1-p1')); assert.equal(j?.state, 'queued'); assert.equal((j?.lastError as any).code, 'asset-missing');
@@ -234,7 +234,7 @@ test('assets: finalize processes + stores ONLY the processed copy, deletes stagi
   assert.equal((await w.call('dev1', 'GET', `/projects/${P}/cms/assets/nope`)).statusCode, 404);
   await save(w, 'pg1', { doc: { type: 'doc', content: [{ type: 'image', attrs: { assetId: aid, alt: 'a' } }] } });
   const d1 = await w.call('adm', 'DELETE', `/projects/${P}/cms/assets/${aid}`); assert.equal(d1.statusCode, 409); assert.equal(d1.json.error.details.field, 'in-use');
-  await tr(w, 'pg1', { action: 'delete', expectedVer: 1 });
+  await tr(w, 'pg1', { action: 'delete', expectedVer: 2 });
   assert.equal((await w.call('adm', 'DELETE', `/projects/${P}/cms/assets/${aid}`)).statusCode, 200);
   assert.equal(await w.db.get('main', K.asset(A, P, aid)), null); assert.equal(w.store.objs.has(OBJ.asset(A, P, aid)), false);
 });
