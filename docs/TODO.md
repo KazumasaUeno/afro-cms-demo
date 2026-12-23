@@ -9,6 +9,8 @@
 - [ ] 手直し（HTML IO）E2E の軽微 3 点（12-15 QA）: 代理承認後も履歴に「承認のまま（第 0 版）」等が残る（系列を新しい承認版へ寄せる表示）／承認の履歴で手直しの依頼が「トップデザインの承認を依頼」と出る／デモの文言「お客様のポータルに…出ています」（デモは保存しない）
 - [ ] live リリース画面（0.65.1）を demo の ReleasePage と揃える: ReleaseLiveView は複製（共通部品に寄せる）・納品予定日の行と SitePreviewButton・段階前の説明文が demo と違う／release.ts の siteLaunchedAt・releaseDate は判定に未使用（12-15 CR Minor）
 
+- [ ] **アバターの枠が 5 秒で応えず srcdoc の After に戻ったとき、改善ポイントの番号が出ない**（2026-12-23 CR Minor。LiveSteps の inlineSel は avatarId があると null のまま。LiveFrame の fallback を親が知る手段が無い）。めったに起きないので記録のみ（frontend-engineer）
+
 ## 0.73.3（ログインしたままにする）の残り
 
 - [x] 本体（hosting:app）の CSP に script-src を入れる → 2026-12-18 確認: すでに入っていた（index.html の CSP meta。vite.config.ts が build 時にインラインのハッシュつきで生成）。本番の HTML の script-src とインラインのハッシュが一致することを確認。ヘッダー（firebase.json）へ移すのは、ハッシュを build と二重管理になるため行わない

@@ -1742,3 +1742,9 @@
 - `lp/`（静的 HTML・CSS・JS）。GitHub Pages の `/lp/` だけで公開し、本番（hosting:app）には入れない（workflow で `dist/lp` へ写す）。動画・写真・ロゴは `public/` の既存のものを参照する
 - 検索には載せない（noindex）。問い合わせ先は `lp/js/main.js` の `CONTACT_URL`（未定の間は「準備中」）
 - 戻し方: `lp/` と workflow の 1 行を消して push する
+
+## アバター付きの案でも改善ポイントの場所を出す — 2026-12-23（fix/compare-before-mobile）
+
+- ユーザー指摘「改善ポイントを押してもどこかわからない」。アバターを付けた案では、枠を作り直すと会話が消えるため、選んだ番号を After に出していなかった（0.73.2 の残り「アバター付きの枠はスクロールしない」）
+- 枠（frame-site/shell.js）に `{type:'afro:mark', selected}` を足した。描いた後に 1〜4 の番号だけを受け、srcdoc の After と同じ枠・番号の丸を出して、その箱までスクロールする。枠は作り直さない（会話は残る）。全画面では今までどおり番号を出さない（12-17）
+- 戻し方: この変更を戻して hosting（app と frame）を出し直す（戻し先 1a2e23e）

@@ -48,6 +48,7 @@ import {
 } from '@/shared/ai/presentContract';
 import { PRESENT_PRIMARY_SWATCHES, presentAnswerHex, resolvePresentVariantPalettes, type PresentVariantPalettes } from '@/shared/ai/presentPalette';
 import type { PresentPdfInput } from './pdf';
+import { HOTSPOT_MAX } from './showcase/showcaseModel';
 
 // ---------------------------------------------------------------------------
 // 段（Intro → URL → Hearing → Generating → BeforeAfter → Closing）。0.60.0 C1: ④ 3 案の一覧の段（designs）はなくした（案は Before/After の案ボタンで選ぶ）。
@@ -515,6 +516,10 @@ export function isAvatarReady(e: { source: unknown; origin: string; data: unknow
 
 /** 枠へ送る中身（type・html・agentId だけ。runId・uid・URL は入れない） */
 export const avatarRenderMessage = (html: string, agentId: string): { type: string; html: string; agentId: string } => ({ type: AVATAR_MSG.render, html, agentId });
+
+/** 2026-12-23: 改善ポイントで選んだ番号を枠へ送る（枠を作り直さない＝アバターの会話を残す）。送るのは 1〜4 の整数か null だけ（frame-site/shell.js も検査する） */
+export const avatarMarkMessage = (selected: number | null | undefined): { type: string; selected: number | null } =>
+  ({ type: AVATAR_MSG.mark, selected: typeof selected === 'number' && Number.isInteger(selected) && selected >= 1 && selected <= HOTSPOT_MAX ? selected : null });
 
 // ---------------------------------------------------------------------------
 // スクリーンショット（§7・§15: 先頭のバイトで PNG/JPEG/WebP を確かめてから Blob。SVG 等は出さない）

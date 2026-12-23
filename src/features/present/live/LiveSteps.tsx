@@ -579,10 +579,12 @@ const canShowAfter = (i: PresentVariantIndex, shot: string | null | undefined, a
  * After の本体。組み立てられて画像を 1 枚以上入れられれば（shownAfterView）今のサイトの画像を入れた HTML の iframe（sandbox="" ＋ PRESENT_AFTER_CSP）、作れなければ今までのスクリーンショット。
  * 0.59.0: 「今のサイトの画像 ⇔ 元のデザイン」の切り替えはなくした（2026-12-04 ユーザー指示）
  */
-function AfterDesign({ v, shot, title, view, device, agentId }: {
+function AfterDesign({ v, shot, title, view, device, agentId, mark = null }: {
   v: ShotDoc | undefined; shot: string | null; title: string; view: AfterView | null; device: AfterParts['device'];
   /** AI アバター（avatarIdOf を通した値）。見えている 1 枠にだけ渡す（P-8）。案・端末幅が変わったら枠ごと作り直す（key） */
   agentId?: string | null;
+  /** 2026-12-23: アバターの枠で選んでいる改善ポイントの番号（枠へ送る。作り直さない） */
+  mark?: number | null;
 }) {
   // 描画のたびに数 MB の html を走査しない（CR r2 Minor）。hooks は条件分岐より前
   // 0.68.2: HTML の After が無く（Gemini 案など）スクリーンショット表示のときも、アバターがあれば画像を包んだ HTML を枠へ渡す
@@ -591,7 +593,7 @@ function AfterDesign({ v, shot, title, view, device, agentId }: {
   const frameKey = useMemo(() => (html ? avatarFrameKey(agentId, title, device, html) : undefined), [agentId, title, device, html]);
   if (html) {
     return (
-      <LiveFrame kind="after" html={html} title={`${title}（${AFTER_TEXT.site}）`} fixedWidth={device === 'mobile' ? AFTER_MOBILE_WIDTH : undefined} agentId={agentId} key={frameKey} />
+      <LiveFrame kind="after" html={html} title={`${title}（${AFTER_TEXT.site}）`} fixedWidth={device === 'mobile' ? AFTER_MOBILE_WIDTH : undefined} agentId={agentId} mark={mark} key={frameKey} />
     );
   }
   return <ShotView v={v} shot={shot} title={title} maxWidth={device === 'mobile' ? AFTER_MOBILE_WIDTH : undefined} />;
@@ -620,11 +622,11 @@ function DeviceToggle({ value, onChange, mobileState }: { value: AfterDevice; on
  * 0.66.0 スマホ版の After（390px）。できていれば PC 案と同じ組み立て（同じ写真・同じ画像）の HTML、無ければスクリーンショット。
  * 作成中は「スマホ版を作成中…」（購読で ready になれば切り替わる。PC 案は見られる）、失敗は文言＋作り直し（retry('variants')＝失敗したスマホ案も積み直す）
  */
-function MobileAfter({ m, shot, title, view, agentId, canRetry, onRetry }: {
-  m: PresentMobileDoc | undefined; shot: string | null; title: string; view: AfterView | null; agentId?: string | null; canRetry: boolean; onRetry?: () => void;
+function MobileAfter({ m, shot, title, view, agentId, mark = null, canRetry, onRetry }: {
+  m: PresentMobileDoc | undefined; shot: string | null; title: string; view: AfterView | null; agentId?: string | null; mark?: number | null; canRetry: boolean; onRetry?: () => void;
 }) {
   const state = mobileViewState(m);
-  if (state === 'ready') return <AfterDesign v={m} shot={shot} title={`${title}（スマホ）`} view={view} device="mobile" agentId={agentId} />;
+  if (state === 'ready') return <AfterDesign v={m} shot={shot} title={`${title}（スマホ）`} view={view} device="mobile" agentId={agentId} mark={mark} />;
   return (
     <Stack role="status" spacing={1.5} alignItems="center" justifyContent="center" sx={{ height: '100%', bgcolor: c.bgSubtle, color: c.muted, px: 2, textAlign: 'center' }}>
       {state === 'pending' ? (
@@ -828,6 +830,8 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
   // After の中の番号（afterSrcDoc の後に style を足す）。アバターの枠は選択なしの固定版（選択で枠を作り直さない＝R1）
   const styled = (vw: AfterView | null, sel: number | null): AfterView | null => (vw && hasMarks ? { ...vw, html: injectHotspotStyle(vw.html, sel, true, PRESENT_AFTER_LIMITS.srcdocBytes) } : vw);
   const inlineSel = avatarId ? null : selected;
+  // 2026-12-23 ユーザー: アバター付きでも改善ポイントの場所が分かるように、番号は枠へ送る（枠は作り直さない）。番号の箱が無い案は送らない
+  const avatarMark = avatarId && hasMarks ? selected : null;
   const view = useMemo(() => styled(viewPlain, inlineSel), [viewPlain, inlineSel, hasMarks]); // eslint-disable-line react-hooks/exhaustive-deps
   const mView = useMemo(() => styled(mViewPlain, inlineSel), [mViewPlain, inlineSel, hasMarks]); // eslint-disable-line react-hooks/exhaustive-deps
   // 2026-12-17 ユーザー: 全画面では ①〜④ の番号を出さない（番号の style を足していない素の HTML）
@@ -853,8 +857,8 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
       <Box sx={{ flexShrink: 0 }}><StatusPill tone="primary">After：{chosen === null ? '案' : `案${chosen + 1}`}{isMobile ? '（スマホ）' : ''}</StatusPill></Box>
       <Box sx={{ mt: 1.5, height: h, borderRadius: 2, overflow: 'hidden', bgcolor: '#fff' }}>
         {isMobile
-          ? <MobileAfter m={m} shot={mShot} title={afterTitle} view={mView} agentId={typeof full === 'number' ? null : avatarId} canRetry={canRetry} onRetry={retryMobile} />
-          : <AfterDesign v={v} shot={shot} title={afterTitle} view={view} device={after.device} agentId={typeof full === 'number' ? null : avatarId} />}
+          ? <MobileAfter m={m} shot={mShot} title={afterTitle} view={mView} agentId={typeof full === 'number' ? null : avatarId} mark={avatarMark} canRetry={canRetry} onRetry={retryMobile} />
+          : <AfterDesign v={v} shot={shot} title={afterTitle} view={view} device={after.device} agentId={typeof full === 'number' ? null : avatarId} mark={avatarMark} />}
       </Box>
     </>,
   );
@@ -924,7 +928,7 @@ export function BeforeAfterStep({ run, beforeHtml, pageUrl, variants, shots, cho
         {/* 比較ステージ */}
         <Box sx={{ bgcolor: M.stage, borderRadius: '12px', p: '12px' }}>
           {effMode === 'slider' && canSlider && beforeHtml && view ? (
-            <CompareSlider beforeHtml={beforeHtml} afterHtml={view.html} agentId={avatarId} height={h} afterTitle={afterTitle} />
+            <CompareSlider beforeHtml={beforeHtml} afterHtml={view.html} agentId={avatarId} mark={avatarMark} height={h} afterTitle={afterTitle} />
           ) : effMode === 'after' ? afterPanel : (
             <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '2fr 3fr' }, gap: 2 }}>
               {beforePanel}

@@ -15,8 +15,8 @@ const c = tokens.color;
  * 区切り線はドラッグ（pointer capture・touch-action:none）と input[type=range]（キーボード）。
  * 枠は sandbox="" でスクリプトが無いので、スクロールは各枠の中で独立（同期しない。PLAN §4）
  */
-export function CompareSlider({ beforeHtml, afterHtml, agentId, height, afterTitle }: {
-  beforeHtml: string; afterHtml: string; agentId?: string | null; height: number | string | Record<string, number | string>; afterTitle: string;
+export function CompareSlider({ beforeHtml, afterHtml, agentId, mark = null, height, afterTitle }: {
+  beforeHtml: string; afterHtml: string; agentId?: string | null; mark?: number | null; height: number | string | Record<string, number | string>; afterTitle: string;
 }) {
   const [split, setSplit] = useState(40);
   const rangeId = useId();
@@ -34,7 +34,7 @@ export function CompareSlider({ beforeHtml, afterHtml, agentId, height, afterTit
         sx={{ position: 'relative', height, borderRadius: 3, overflow: 'hidden', border: `1px solid ${c.border}`, bgcolor: '#fff' }}
       >
         <Box sx={{ position: 'absolute', inset: 0 }}>
-          <LiveFrame kind="after" html={afterHtml} title={`${afterTitle}（${AFTER_TEXT.site}）`} agentId={agentId} key={frameKey} />
+          <LiveFrame kind="after" html={afterHtml} title={`${afterTitle}（${AFTER_TEXT.site}）`} agentId={agentId} mark={mark} key={frameKey} />
         </Box>
         <Box sx={{ position: 'absolute', inset: 0, clipPath: `inset(0 ${100 - split}% 0 0)` }}>
           <LiveFrame html={beforeHtml} title="現在のページ（スライダー）" />

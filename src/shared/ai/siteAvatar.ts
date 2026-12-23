@@ -29,7 +29,7 @@ export const AVATAR_FRAME_SANDBOX = 'allow-scripts allow-forms allow-popups allo
 export const AVATAR_READY_TIMEOUT_MS = 5_000;
 
 /** 親 ⇔ 枠のメッセージの type（P-9: 中身は type・html・agentId だけ） */
-export const AVATAR_MSG = Object.freeze({ ready: 'afro:frame-ready', render: 'afro:after' });
+export const AVATAR_MSG = Object.freeze({ ready: 'afro:frame-ready', render: 'afro:after', mark: 'afro:mark' });
 
 /** abs の publicId の形式（[FACT] agent-base-single/src/widget/main.ts:35,112 の /^[A-Za-z0-9]{10}$/。V-01） */
 export const AVATAR_ID_RE = /^[A-Za-z0-9]{10}$/;

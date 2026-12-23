@@ -203,7 +203,9 @@ test('P-8: AfterDesign はインラインと全画面の 2 か所で avatarId �
   // 0.66.0: スマホ版（MobileAfter）も同じ 2 か所（インラインは全画面の間は null）。MobileAfter の中の AfterDesign は受け取った agentId をそのまま渡す
   assert.match(src, /view=\{mView\} agentId=\{typeof full === 'number' \? null : avatarId\}/);
   assert.match(src, /view=\{fullMView\} agentId=\{avatarId\}/);
-  assert.match(src, /device="mobile" agentId=\{agentId\} \/>/);
+  assert.match(src, /device="mobile" agentId=\{agentId\} mark=\{mark\} \/>/);
+  // 2026-12-23: インラインの枠だけ選んだ改善ポイントの番号を送る（全画面は番号を出さない＝12-17）
+  assert.equal((src.match(/mark=\{avatarMark\}/g) ?? []).length, 3);
   assert.equal((src.match(/<AfterDesign\b/g) ?? []).length, 3);
 });
 
