@@ -1,6 +1,6 @@
 import { App } from 'aws-cdk-lib';
 import type { Stack } from 'aws-cdk-lib';
-import { ACCOUNTS, TOKYO, VIRGINIA, alertEmail, deployVar, baseTags, stackName } from './config.ts';
+import { ACCOUNTS, TOKYO, VIRGINIA, alertEmail, alertEmails, deployVar, baseTags, stackName } from './config.ts';
 import type { EnvName } from './config.ts';
 import { applyTags } from './aspects.ts';
 import { MgmtTrailStack } from './stacks/mgmt-trail-stack.ts';
@@ -75,12 +75,12 @@ function appStacks(app: App, env: AppEnv, tokyo: { account: string; region: stri
     applyTags(s, baseTags(env, false));
     return s;
   };
-  const email = alertEmail(synthOnly); // 実デプロイは環境変数が必須（無いと失敗。レビュー #4）
+  const emails = alertEmails(synthOnly); // 実デプロイは環境変数が必須（無いと失敗。レビュー #4）
   const mailFrom = deployVar('AFROCMS_MAIL_FROM', synthOnly);
   const signupUrl = deployVar('AFROCMS_SIGNUP_URL', synthOnly);
   const cmsOrigin = deployVar('AFROCMS_CMS_ORIGIN', synthOnly); // CMS 画面の CloudFront の配信元（edge の出力 Domain-cms から。末尾の / なし）
   if (!/^https:\/\/[a-z0-9.-]+$/.test(cmsOrigin)) throw new Error('AFROCMS_CMS_ORIGIN は https://host の形（パス・末尾スラッシュなし）');
-  const data = mk(new DataStack(app, stackName(env, 'data'), { env: tokyo, appEnv: env, terminationProtection: prodLike, alertEmail: email, cmsOrigin }));
+  const data = mk(new DataStack(app, stackName(env, 'data'), { env: tokyo, appEnv: env, terminationProtection: prodLike, alertEmails: emails, cmsOrigin }));
   const auth = mk(new AuthStack(app, stackName(env, 'auth'), { env: tokyo, appEnv: env, terminationProtection: prodLike, alertTopic: data.alertTopic, mailFrom }));
   const access = mk(new AccessStack(app, stackName(env, 'access'), {
     env: tokyo, appEnv: env, terminationProtection: prodLike, keyArn: data.key.keyArn, alertTopic: data.alertTopic,

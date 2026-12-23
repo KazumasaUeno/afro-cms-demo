@@ -88,12 +88,12 @@ test('assets バケット: CORS は PUT だけ・CMS の配信元だけ・署名
     assert.deepEqual(rules[0].AllowedMethods, ['PUT']);
     assert.equal(rules[0].AllowedOrigins.length, 1);
     assert.match(rules[0].AllowedOrigins[0], /^https:\/\/[a-z0-9.-]+$/);
-    assert.deepEqual(rules[0].AllowedHeaders, ['Content-Type', 'Content-Length']);
+    assert.deepEqual(rules[0].AllowedHeaders, ['Content-Type', 'Content-Length', 'x-amz-tagging']);
     const access = stack(env, 'access');
     const tenant = res(access, 'AWS::IAM::Role').find(([, r]) => r.Properties.RoleName === `${pfx(env)}-tenant-data`)!;
     const st = arr(tenant[1].Properties.Policies[0].PolicyDocument.Statement) as Json[];
     const o = st.find((s) => s.Sid === 'TenantFilesObjects')!;
-    assert.deepEqual(arr(o.Action), ['s3:GetObject', 's3:PutObject', 's3:DeleteObject']);
+    assert.deepEqual(arr(o.Action), ['s3:GetObject', 's3:PutObject', 's3:PutObjectTagging', 's3:DeleteObject']);
     assert.ok(flat(o.Resource).includes('/t/${aws:PrincipalTag/org}/*'));
     assert.ok(flat(st.find((s) => s.Sid === 'TenantFilesList')).includes('t/${aws:PrincipalTag/org}/*'));
   }

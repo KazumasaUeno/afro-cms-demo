@@ -5,6 +5,7 @@ import * as cwActions from 'aws-cdk-lib/aws-cloudwatch-actions';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as logs from 'aws-cdk-lib/aws-logs';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import * as wafv2 from 'aws-cdk-lib/aws-wafv2';
@@ -108,6 +109,19 @@ export class AuthStack extends Stack {
     const create = appFn(this, 'Create', { env, key: 'authCreate', src: 'auth-create', dist: 'auth-create', handler: 'src/lambda/auth-create.handler', ...t });
     const pretoken = appFn(this, 'PreToken', { env, key: 'authPretoken', src: 'auth-pretoken', dist: 'auth-pretoken', handler: 'src/lambda/auth-pretoken.handler', ...t });
     const verify = appFn(this, 'Verify', { env, key: 'authVerify', src: 'auth-verify', dist: 'auth-verify', handler: 'src/lambda/auth-verify.handler', ...t });
+    // 3 回目のロック（hard_locked）の警報。backend は console.log(JSON) = {"level":"info","msg":"verify done",...,"outcome":"hard_locked",...}。
+    // Lambda の既定（テキスト）ログは行頭に時刻・ID が付き JSON として解析されないため、語の一致（"verify done" と "hard_locked" の両方）で数える。
+    new logs.MetricFilter(this, 'HardLockedFilter', {
+      logGroup: verify.logGroup,
+      filterPattern: logs.FilterPattern.allTerms('verify done', 'hard_locked'),
+      metricNamespace: 'AfroCms/Auth', metricName: `${p}-hard-locked`, metricValue: '1', defaultValue: 0,
+    });
+    new cloudwatch.Alarm(this, 'HardLockedAlarm', {
+      alarmName: `${p}-auth-hard-locked`,
+      metric: new cloudwatch.Metric({ namespace: 'AfroCms/Auth', metricName: `${p}-hard-locked`, statistic: 'Sum', period: Duration.minutes(5) }),
+      threshold: 1, evaluationPeriods: 1, treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+    }).addAlarmAction(new cwActions.SnsAction(props.alertTopic));
     // 権限は関数ごとに最小（回数の表: define/create は読むだけ・verify は読み書き）
     for (const f of [define, create]) f.role.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:GetItem'], resources: [counter.tableArn] }));
     verify.role.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem'], resources: [counter.tableArn] }));

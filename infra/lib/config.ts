@@ -45,6 +45,7 @@ export function cfnExecRoleName(env: EnvName, region: string = TOKYO): string {
 }
 
 export const ALERT_EMAIL_ENV = 'AFROCMS_ALERT_EMAIL';
+export const ALERT_EMAILS_ENV = 'AFROCMS_ALERT_EMAILS';
 
 /** synth テスト・ローカル synth 用の宛先（実在しないドメイン）。実デプロイでは環境変数が必須。 */
 export function alertEmail(allowPlaceholder: boolean): string {
@@ -52,6 +53,24 @@ export function alertEmail(allowPlaceholder: boolean): string {
   if (v && v.includes('@')) return v;
   if (allowPlaceholder) return 'alerts@example.invalid';
   throw new Error(`${ALERT_EMAIL_ENV} が未設定です（コミットせず環境変数で渡す）`);
+}
+
+/** カンマ区切りの宛先を整える（CR 除去・trim・小文字化・重複除去・'@' を含まないものは捨てる）。順序は入力順。 */
+export function parseAlertEmails(raw: string | undefined): string[] {
+  if (!raw) return [];
+  const out: string[] = [];
+  for (const part of raw.replace(/\r/g, '').split(',')) {
+    const a = part.trim().toLowerCase();
+    if (a.includes('@') && !/\s/.test(a) && !out.includes(a)) out.push(a);
+  }
+  return out;
+}
+
+/** data スタック用の宛先の一覧。AFROCMS_ALERT_EMAILS（複数）を優先し、無ければ AFROCMS_ALERT_EMAIL（単数）へ戻る。mgmt / baseline は従来どおり alertEmail()（単数）。 */
+export function alertEmails(allowPlaceholder: boolean): string[] {
+  const list = parseAlertEmails(process.env[ALERT_EMAILS_ENV]);
+  if (list.length > 0) return list;
+  return [alertEmail(allowPlaceholder)];
 }
 
 export function baseTags(env: EnvName, disposable: boolean, expireAfter?: string): Record<string, string> {

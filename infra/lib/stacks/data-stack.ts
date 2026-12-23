@@ -1,4 +1,5 @@
 import { Duration, RemovalPolicy, Stack, Tags } from 'aws-cdk-lib';
+import { createHash } from 'node:crypto';
 import type { StackProps } from 'aws-cdk-lib';
 import * as backup from 'aws-cdk-lib/aws-backup';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
@@ -27,7 +28,7 @@ export interface DataStackProps extends StackProps {
   env: StackProps['env'] & object;
   appEnv: AppEnv;
   /** 空なら通知先メールの購読は作らない（確認メールを勝手に送らない）。 */
-  alertEmail?: string;
+  alertEmails?: string[];
   /** U3c: CMS 画面の CloudFront の配信元（https://xxxx.cloudfront.net）。presigned PUT の CORS を許す唯一の相手。合成だけなら仮の値。 */
   cmsOrigin: string;
 }
@@ -62,7 +63,11 @@ export class DataStack extends Stack {
         conditions: { StringEquals: { 'aws:SourceAccount': this.account } },
       }));
     }
-    if (props.alertEmail) new sns.Subscription(this, 'AlertsEmail', { topic: this.alertTopic, protocol: sns.SubscriptionProtocol.EMAIL, endpoint: props.alertEmail });
+    // 宛先ごとに 1 購読。論理 ID はアドレス（小文字）の sha256 先頭 10 桁＝順序・追加削除で他の購読が作り直されない（作り直すと確認リンクが無効になる）
+    for (const addr of new Set((props.alertEmails ?? []).map((a) => a.toLowerCase()))) {
+      const h = createHash('sha256').update(addr).digest('hex').slice(0, 10);
+      new sns.Subscription(this, `AlertsEmail${h}`, { topic: this.alertTopic, protocol: sns.SubscriptionProtocol.EMAIL, endpoint: addr });
+    }
 
     // ---- KMS（顧客管理鍵 1 本・自動ローテーション）。鍵の管理者（IaC）と使用者（会社用/全社共通ロール）を分ける: 鍵ポリシーは既定のまま
     //      アカウント委任＋IAM ポリシーでの許可。使用者は ViaService 条件つき（data-access.ts）
@@ -127,11 +132,14 @@ export class DataStack extends Stack {
       bucketKeyEnabled: true,
       versioned: true,
       objectOwnership: s3.ObjectOwnership.BUCKET_OWNER_ENFORCED,
-      lifecycleRules: [{ noncurrentVersionExpiration: Duration.days(1), noncurrentVersionsToRetain: BACKUP_RETAIN_DAYS, abortIncompleteMultipartUploadAfter: Duration.days(7) }],
-      // U3c: presigned PUT（ブラウザ → S3）。CMS 画面の配信元だけ・PUT・署名に含む 2 ヘッダだけ。
-      // [注意] S3 の期限切れ規則は接頭辞の途中にワイルドカードを置けない（t/*/cms-uploads/ は書けない）。未確定の取り込み（cms-uploads）・dry-run（cms-dryrun）の期限切れは
-      // 規則では実現できない（backend の変更が必要＝タグ付け、または cms-tick での掃除）。lead へ報告済みの未解決事項。
-      cors: [{ allowedMethods: [s3.HttpMethods.PUT], allowedOrigins: [props.cmsOrigin], allowedHeaders: ['Content-Type', 'Content-Length'], exposedHeaders: ['ETag'], maxAge: 3000 }],
+      lifecycleRules: [
+        { noncurrentVersionExpiration: Duration.days(1), noncurrentVersionsToRetain: BACKUP_RETAIN_DAYS, abortIncompleteMultipartUploadAfter: Duration.days(7) },
+        // タグで絞る（接頭辞 t/{会社}/ の途中にワイルドカードを置けないため）。backend がオブジェクトに cms-kind=upload / dryrun を付ける（lead 判断）。付くまでは無害。
+        // 日数: uploads は 1 日（LIVE_STAGES_5_8_DATA.md §11 表）、dry-run は設計表では 30 日 [TARGET] だが lead 指示（2026-12-24）で 1 日。
+        { id: 'cms-upload-1d', enabled: true, tagFilters: { 'cms-kind': 'upload' }, expiration: Duration.days(1) },
+        { id: 'cms-dryrun-1d', enabled: true, tagFilters: { 'cms-kind': 'dryrun' }, expiration: Duration.days(1) },
+      ],
+      cors: [{ allowedMethods: [s3.HttpMethods.PUT], allowedOrigins: [props.cmsOrigin], allowedHeaders: ['Content-Type', 'Content-Length', 'x-amz-tagging'], exposedHeaders: ['ETag'], maxAge: 3000 }],
       removalPolicy: removal,
       autoDeleteObjects: !prodLike,
     });

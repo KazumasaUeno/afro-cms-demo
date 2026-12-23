@@ -60,7 +60,7 @@ export function tenantStatements(env: AppEnv, keyArn: unknown): Stmt[] {
     { Sid: 'TenantAuditAppendRead', Effect: 'Allow', Action: DATA_APPEND, Resource: withIdx(env, t.audit), Condition: hardLeading([TENANT_KEY]) },
     { Sid: 'DenyMutateAppendOnly', Effect: 'Deny', Action: MUTATE, Resource: [tableArn(env, t.audit), tableArn(env, t.formAccess)] },
     ...denyScanStreams(env),
-    { Sid: 'TenantFilesObjects', Effect: 'Allow', Action: ['s3:GetObject', 's3:PutObject', 's3:DeleteObject'], Resource: `${bucketArn}/t/${TENANT_TAG}/*` },
+    { Sid: 'TenantFilesObjects', Effect: 'Allow', Action: ['s3:GetObject', 's3:PutObject', 's3:PutObjectTagging', 's3:DeleteObject'], Resource: `${bucketArn}/t/${TENANT_TAG}/*` },
     { Sid: 'TenantFilesList', Effect: 'Allow', Action: 's3:ListBucket', Resource: bucketArn, Condition: { StringLike: { 's3:prefix': [`t/${TENANT_TAG}/*`] } } },
     kmsStatement(env, keyArn),
   ];

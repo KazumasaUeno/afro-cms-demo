@@ -6,6 +6,7 @@ import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
 import * as cwActions from 'aws-cdk-lib/aws-cloudwatch-actions';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
+import * as destinations from 'aws-cdk-lib/aws-lambda-destinations';
 import * as sources from 'aws-cdk-lib/aws-lambda-event-sources';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import * as sns from 'aws-cdk-lib/aws-sns';
@@ -112,6 +113,15 @@ export class AccessStack extends Stack {
     fns.apiCms.role.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:GetItem'], resources: [counterArn] })); // P0 のロック確認だけ
     // api-cms → cms-worker（SQS が承認されるまでは非同期の呼び出し。承認後に差し替え）。実行先は名前から組み立てた ARN
     fns.apiCms.role.addToPolicy(new iam.PolicyStatement({ actions: ['lambda:InvokeFunction'], resources: [fnArn(env, 'cmsWorker')] }));
+    // cms-worker の非同期呼び出し（InvocationType Event・AWS が 2 回まで再試行）が最終的に失敗したら、失敗先キュー（SSE-SQS・14 日）へ。1 件でもあれば警報。
+    const workerFailQ = new sqs.Queue(this, 'CmsWorkerFailQueue', { queueName: `${pfx(env)}-cms-worker-failed`, enforceSSL: true, encryption: sqs.QueueEncryption.SQS_MANAGED, retentionPeriod: Duration.days(14), removalPolicy: env === 'prod' ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY });
+    fns.cmsWorker.fn.configureAsyncInvoke({ onFailure: new destinations.SqsDestination(workerFailQ), retryAttempts: 2 }); // sqs:SendMessage はこのキューだけ（実行ロールへ自動付与）
+    new cloudwatch.Alarm(this, 'CmsWorkerFailAlarm', {
+      alarmName: `${pfx(env)}-cms-worker-failed-not-empty`,
+      metric: workerFailQ.metricApproximateNumberOfMessagesVisible({ period: Duration.minutes(5) }),
+      threshold: 1, evaluationPeriods: 1, treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+    }).addAlarmAction(new cwActions.SnsAction(props.alertTopic));
     // 招待メール（MAIL_FROM。stg は SES sandbox＝確認済み宛先のみ・Q-028）
     for (const k of ['apiIdentity', 'apiAdmin'] as const) fns[k].role.addToPolicy(new iam.PolicyStatement({ actions: ['ses:SendEmail'], resources: [`arn:aws:ses:${this.region}:${this.account}:identity/*`] }));
     // Cognito の権限は別の IAM Policy（トリガー登録との循環を避ける）。招待取り消しで利用者を消す stream-invite だけ
