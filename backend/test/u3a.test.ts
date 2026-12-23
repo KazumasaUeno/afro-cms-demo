@@ -41,7 +41,7 @@ function world(handlers: Readonly<Record<string, Handler>> = HANDLERS) {
   const deps: AppDeps = { now: () => NOW, log, ports: { tenant: () => db, global: () => db }, counter, handlers,
     services: { mailer: { sendInvite: async (m) => { sent.push(m.to); } }, signupUrl: 'https://app.test/signup', afroOrgId: B } };
   let n = 0;
-  const call = (sub: string, method: string, path: string, o: { body?: unknown; org?: string; ver?: number; key?: string | null; authTime?: number; iat?: number } = {}) => {
+  const call = (sub: string, method: string, path: string, o: { body?: unknown; org?: string; ver?: number; key?: string | null; authTime?: number; iat?: number | string } = {}) => {
     const headers: Record<string, string> = {};
     if (o.org) headers['x-active-org'] = o.org;
     if (o.ver !== undefined) headers['if-match-version'] = String(o.ver);
@@ -285,7 +285,7 @@ test('SEC-L4: after idle a NEW sign-in (auth_time) is allowed and refreshes the 
 test('SEC-L4 re-check: a fresh iat (refreshed token) without auth_time does NOT reset idle', async () => {
   const w = world(); w.db.put('main', { ...T.settings(A), mfaRequired: false, ipAllowlist: [], idleMinutes: 30, ver: 1, schema_version: 1 });
   w.db.put('main', { ...U('own', 'client'), lastActivityAt: NOW - 120 * 60_000 });
-  const r = await w.call('own', 'GET', `/orgs/${A}/members`, { org: A, iat: Math.floor(NOW / 1000) });
+  const r = await w.call('own', 'GET', `/orgs/${A}/members`, { org: A, iat: String(Math.floor(NOW / 1000)) });
   assert.equal(r.json.error?.reason, 'IDLE_TIMEOUT');
 });
 test('Tx: two operations on the same item are refused (runTx and FakeDb), like DynamoDB', async () => {
