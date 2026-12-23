@@ -1,0 +1,12 @@
+{
+  "name": "aws-u3e-chromium-spike",
+  "private": true,
+  "version": "0.0.0",
+  "description": "U3e pre-spike: Chromium + sharp on Lambda (throwaway)",
+  "type": "module",
+  "dependencies": {
+    "@sparticuz/chromium": "158.0.1",
+    "puppeteer-core": "26.1.0",
+    "sharp": "0.35.6"
+  }
+}
