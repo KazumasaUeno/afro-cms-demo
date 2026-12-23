@@ -167,7 +167,8 @@ test('会社用ロール: LeadingKeys の hard 形（Null 必須＋T#{org}#*）�
     const s3 = st.filter((s) => actionsOf(s).some((a) => a.startsWith('s3:')));
     assert.equal(s3.length, 2);
     assert.ok(s3.every((s) => flat(s).includes('t/${aws:PrincipalTag/org}/')));
-    assert.ok(!flat(s3).includes('s3:DeleteObject'));
+    // U3c: 取り込みの後始末（cms-uploads の削除）のため、会社の接頭辞の中の DeleteObject だけ許す（バケット全体・他社には効かない）
+    assert.ok(s3.every((s) => !actionsOf(s).includes('s3:DeleteObject') || flat(s.Resource).includes('t/${aws:PrincipalTag/org}/*')));
   }
 });
 

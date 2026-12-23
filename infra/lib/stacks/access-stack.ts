@@ -12,7 +12,7 @@ import * as sns from 'aws-cdk-lib/aws-sns';
 import type { Construct } from 'constructs';
 import { appFn } from '../constructs/fn.ts';
 import {
-  GLOBAL_ASSUMERS, TENANT_BROKER_INVOKERS, authCounterTableName, breakGlassRoleName, fnArn, fnName, fnRoleArn, globalRoleName, migrationRoleName, pfx, roleArn, tableArn, tableName, tenantRoleName,
+  GLOBAL_ASSUMERS, cmsBucketName, TENANT_BROKER_INVOKERS, authCounterTableName, breakGlassRoleName, fnArn, fnName, fnRoleArn, globalRoleName, migrationRoleName, pfx, roleArn, tableArn, tableName, tenantRoleName,
 } from '../names.ts';
 import type { FnKey } from '../names.ts';
 import type { AppEnv } from '../names.ts';
@@ -36,7 +36,11 @@ export interface AccessStackProps extends StackProps {
 const DIST_NAME: Partial<Record<FnKey, string>> = {
   apiIdentity: 'api-identity', apiAdmin: 'api-admin', authPresignup: 'auth-presignup', authPostconfirmation: 'auth-postconfirmation', sweep: 'sweep', streamInvite: 'stream-invite', stsBroker: 'sts-broker',
   authDefine: 'auth-define', authCreate: 'auth-create', authVerify: 'auth-verify', authPretoken: 'auth-pretoken',
+  apiCms: 'api-cms', cmsTick: 'cms-tick', cmsWorker: 'cms-worker',
 };
+
+/** U3c の関数の実行時間。api-cms は HTTP API の上限（30 秒）の内側・tick は会社を巡回・worker は配信の 1 仕事。 */
+const TIMEOUT: Partial<Record<FnKey, Duration>> = { apiCms: Duration.seconds(25), cmsTick: Duration.seconds(300), cmsWorker: Duration.seconds(120) };
 
 const doc = (stmts: Record<string, unknown>[]) => iam.PolicyDocument.fromJson({ Version: '2012-10-17', Statement: stmts });
 
@@ -47,6 +51,7 @@ const doc = (stmts: Record<string, unknown>[]) => iam.PolicyDocument.fromJson({ 
 export class AccessStack extends Stack {
   readonly identityFn: lambda.IFunction;
   readonly adminFn: lambda.IFunction;
+  readonly cmsFn: lambda.IFunction;
 
   constructor(scope: Construct, id: string, props: AccessStackProps) {
     super(scope, id, props);
@@ -74,13 +79,16 @@ export class AccessStack extends Stack {
       BROKER_FUNCTION: fnName(env, 'stsBroker'), GLOBAL_ROLE_ARN: roleArn(env, globalRoleName(env)),
     };
     const apiEnv = { ...dataEnv, COUNTER_TABLE: authCounterTableName(env), MAIL_FROM: props.mailFrom, SIGNUP_URL: props.signupUrl };
+    // U3c: CMS の 3 関数は api-admin の一覧から MAIL_FROM・SIGNUP_URL（メールを送らない）を除き、CMS_BUCKET を足す。api-cms だけ cms-worker の非同期呼び出し先を持つ。
+    const cmsEnv = { ...dataEnv, COUNTER_TABLE: authCounterTableName(env), CMS_BUCKET: cmsBucketName(env) };
     const envOf: Partial<Record<FnKey, Record<string, string>>> = {
+      apiCms: { ...cmsEnv, CMS_WORKER_FUNCTION: fnName(env, 'cmsWorker') }, cmsTick: cmsEnv, cmsWorker: cmsEnv,
       apiIdentity: apiEnv, apiAdmin: apiEnv, authPresignup: dataEnv, authPostconfirmation: dataEnv, sweep: dataEnv,
       streamInvite: { ...dataEnv, USER_POOL_ID: props.userPoolId },
     };
     const fns = Object.fromEntries(GLOBAL_ASSUMERS.map((k) => [k, appFn(this, `Fn-${k}`, {
       env, key: k, src: 'placeholder', dist: DIST_NAME[k], handler: `src/lambda/${DIST_NAME[k]}.handler`, environment: envOf[k],
-      timeout: k === 'sweep' || k === 'streamInvite' ? Duration.seconds(60) : Duration.seconds(15), alarmTopic: props.alertTopic,
+      timeout: TIMEOUT[k] ?? (k === 'sweep' || k === 'streamInvite' ? Duration.seconds(60) : Duration.seconds(15)), alarmTopic: props.alertTopic,
     })])) as Record<string, ReturnType<typeof appFn>>;
     // ---- 全社共通ロール: 信頼は GLOBAL_ASSUMERS の実行ロールだけ（自分のロールで直接引き受ける。細かい絞りは U3a 段階末の security 確認）
     new iam.Role(this, 'GlobalRole', {
@@ -100,6 +108,9 @@ export class AccessStack extends Stack {
     const counterArn = tableArn(env, authCounterTableName(env));
     fns.apiIdentity.role.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:GetItem'], resources: [counterArn] }));
     fns.apiAdmin.role.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:GetItem', 'dynamodb:PutItem'], resources: [counterArn] }));
+    fns.apiCms.role.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:GetItem'], resources: [counterArn] })); // P0 のロック確認だけ
+    // api-cms → cms-worker（SQS が承認されるまでは非同期の呼び出し。承認後に差し替え）。実行先は名前から組み立てた ARN
+    fns.apiCms.role.addToPolicy(new iam.PolicyStatement({ actions: ['lambda:InvokeFunction'], resources: [fnArn(env, 'cmsWorker')] }));
     // 招待メール（MAIL_FROM。stg は SES sandbox＝確認済み宛先のみ・Q-028）
     for (const k of ['apiIdentity', 'apiAdmin'] as const) fns[k].role.addToPolicy(new iam.PolicyStatement({ actions: ['ses:SendEmail'], resources: [`arn:aws:ses:${this.region}:${this.account}:identity/*`] }));
     // Cognito の権限は別の IAM Policy（トリガー登録との循環を避ける）。招待取り消しで利用者を消す stream-invite だけ
@@ -114,6 +125,7 @@ export class AccessStack extends Stack {
     }
     this.identityFn = fns.apiIdentity.fn;
     this.adminFn = fns.apiAdmin.fn;
+    this.cmsFn = fns.apiCms.fn;
     // 招待の取り消し（cms-main の INVITE# の変更）→ stream-invite。Streams は表全体の記録を読める権限になる（キーでの絞りは IAM で不可。filter は境界ではない）
     const si = fns.streamInvite.role;
     si.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:DescribeStream', 'dynamodb:GetRecords', 'dynamodb:GetShardIterator'], resources: [props.mainStreamArn] }));

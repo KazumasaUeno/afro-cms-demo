@@ -66,9 +66,9 @@ export function baseTags(env: EnvName, disposable: boolean, expireAfter?: string
 }
 
 /** backend の MAIL_FROM / SIGNUP_URL（SES で確認済みの送信元・登録画面の URL）。コミットしない＝デプロイ時の環境変数。合成だけなら仮の値。 */
-export function deployVar(name: 'AFROCMS_MAIL_FROM' | 'AFROCMS_SIGNUP_URL', allowPlaceholder: boolean): string {
+export function deployVar(name: 'AFROCMS_MAIL_FROM' | 'AFROCMS_SIGNUP_URL' | 'AFROCMS_CMS_ORIGIN', allowPlaceholder: boolean): string {
   const v = process.env[name];
   if (v) return v;
-  if (allowPlaceholder) return name === 'AFROCMS_MAIL_FROM' ? 'noreply@example.invalid' : 'https://example.invalid/signup';
+  if (allowPlaceholder) return name === 'AFROCMS_MAIL_FROM' ? 'noreply@example.invalid' : name === 'AFROCMS_CMS_ORIGIN' ? 'https://cms.example.invalid' : 'https://example.invalid/signup';
   throw new Error(`${name} が未設定です（コミットせず環境変数で渡す）`);
 }

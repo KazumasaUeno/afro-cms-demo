@@ -28,6 +28,8 @@ export interface DataStackProps extends StackProps {
   appEnv: AppEnv;
   /** 空なら通知先メールの購読は作らない（確認メールを勝手に送らない）。 */
   alertEmail?: string;
+  /** U3c: CMS 画面の CloudFront の配信元（https://xxxx.cloudfront.net）。presigned PUT の CORS を許す唯一の相手。合成だけなら仮の値。 */
+  cmsOrigin: string;
 }
 
 const S = (n: string) => ({ name: n, type: dynamodb.AttributeType.STRING });
@@ -126,6 +128,10 @@ export class DataStack extends Stack {
       versioned: true,
       objectOwnership: s3.ObjectOwnership.BUCKET_OWNER_ENFORCED,
       lifecycleRules: [{ noncurrentVersionExpiration: Duration.days(1), noncurrentVersionsToRetain: BACKUP_RETAIN_DAYS, abortIncompleteMultipartUploadAfter: Duration.days(7) }],
+      // U3c: presigned PUT（ブラウザ → S3）。CMS 画面の配信元だけ・PUT・署名に含む 2 ヘッダだけ。
+      // [注意] S3 の期限切れ規則は接頭辞の途中にワイルドカードを置けない（t/*/cms-uploads/ は書けない）。未確定の取り込み（cms-uploads）・dry-run（cms-dryrun）の期限切れは
+      // 規則では実現できない（backend の変更が必要＝タグ付け、または cms-tick での掃除）。lead へ報告済みの未解決事項。
+      cors: [{ allowedMethods: [s3.HttpMethods.PUT], allowedOrigins: [props.cmsOrigin], allowedHeaders: ['Content-Type', 'Content-Length'], exposedHeaders: ['ETag'], maxAge: 3000 }],
       removalPolicy: removal,
       autoDeleteObjects: !prodLike,
     });

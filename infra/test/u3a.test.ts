@@ -6,7 +6,7 @@ import { App } from 'aws-cdk-lib';
 import { Template } from 'aws-cdk-lib/assertions';
 import { build } from '../lib/build.ts';
 import { BACKEND_DIST_ROOT } from '../lib/constructs/fn.ts';
-import { AUTH_FLOOR_MS, GLOBAL_ASSUMERS, SWEEP_SCHEDULE, authCounterTableName, fnArn, fnName, fnRoleName, pfx } from '../lib/names.ts';
+import { AUTH_FLOOR_MS, CMS_ROUTES, GLOBAL_ASSUMERS, SWEEP_SCHEDULE, authCounterTableName, fnArn, fnName, fnRoleName, pfx } from '../lib/names.ts';
 import type { AppEnv } from '../lib/names.ts';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -97,7 +97,8 @@ test('backend の関数: env は必須一覧・回数の表は最小・Cognito �
     const cs = (k: Parameters<typeof fnRoleName>[1]) => allowsOf(acc, rid(k)).filter((s) => flat(s.Resource).includes(counter)).flatMap(acts).sort();
     assert.deepEqual(cs('apiIdentity'), ['dynamodb:GetItem']);
     assert.deepEqual(cs('apiAdmin'), ['dynamodb:GetItem', 'dynamodb:PutItem']);
-    for (const k of ['authPresignup', 'authPostconfirmation', 'sweep', 'streamInvite'] as const) assert.deepEqual(cs(k), [], k);
+    assert.deepEqual(cs('apiCms'), ['dynamodb:GetItem']);
+    for (const k of ['authPresignup', 'authPostconfirmation', 'sweep', 'streamInvite', 'cmsTick', 'cmsWorker'] as const) assert.deepEqual(cs(k), [], k);
     const pols = res(acc, 'AWS::IAM::Policy').filter(([, p]) => flat(p.Properties.PolicyDocument).includes('cognito-idp:'));
     assert.equal(pols.length, 1);
     assert.ok(flat(pols[0][1].Properties.Roles).includes(rid('streamInvite')));
@@ -123,6 +124,7 @@ test('backend の関数: env は必須一覧・回数の表は最小・Cognito �
     const want: Record<string, string[]> = {
       apiIdentity: [...dataKeys, 'COUNTER_TABLE', 'MAIL_FROM', 'SIGNUP_URL'], apiAdmin: [...dataKeys, 'COUNTER_TABLE', 'MAIL_FROM', 'SIGNUP_URL'],
       authPresignup: dataKeys, authPostconfirmation: dataKeys, sweep: dataKeys, streamInvite: [...dataKeys, 'USER_POOL_ID'],
+      apiCms: [...dataKeys, 'COUNTER_TABLE', 'CMS_BUCKET', 'CMS_WORKER_FUNCTION'], cmsTick: [...dataKeys, 'COUNTER_TABLE', 'CMS_BUCKET'], cmsWorker: [...dataKeys, 'COUNTER_TABLE', 'CMS_BUCKET'],
     };
     for (const k of GLOBAL_ASSUMERS) {
       const f = fnRes(acc, k, env).Properties;
@@ -139,8 +141,8 @@ test('毎時の予約掃除（EventBridge Scheduler）: グループ内・毎時
   for (const env of ENVS) {
     const pl = stack(env, 'platform');
     const sch = res(pl, 'AWS::Scheduler::Schedule');
-    assert.equal(sch.length, 1);
-    const p = sch[0][1].Properties;
+    assert.equal(sch.length, 2); // 予約掃除 ＋ U3c の cms-tick
+    const p = sch.find(([, x]) => x.Properties.Name === `${pfx(env)}-${SWEEP_SCHEDULE.name}`)![1].Properties;
     assert.equal(p.GroupName, pfx(env));
     assert.equal(p.ScheduleExpression, SWEEP_SCHEDULE.cron);
     assert.match(p.ScheduleExpression, /^cron\(\d+ \* \* \* \? \*\)$/); // 毎時
@@ -148,8 +150,8 @@ test('毎時の予約掃除（EventBridge Scheduler）: グループ内・毎時
     assert.deepEqual(JSON.parse(p.Target.Input), { source: 'scheduler', job: 'projectReservationSweep' });
     assert.ok(p.Target.RetryPolicy.MaximumRetryAttempts <= 2);
     const roleSt = res(pl, 'AWS::IAM::Policy').flatMap(([, x]) => arr(x.Properties.PolicyDocument.Statement) as Json[]).filter((s) => acts(s).includes('lambda:InvokeFunction'));
-    assert.equal(roleSt.length, 1);
-    assert.equal(roleSt[0].Resource, fnArn(env, 'sweep'));
+    assert.equal(roleSt.length, 2);
+    assert.deepEqual(roleSt.map((x) => x.Resource).sort(), [fnArn(env, 'cmsTick'), fnArn(env, 'sweep')].sort());
   }
 });
 
@@ -161,7 +163,7 @@ test('HTTP API: /v1/admin/* は api-admin・/v1/* は api-identity・どちら�
     assert.ok(uri('ANYv1adminproxy').includes('FnapiAdmin'));
     assert.ok(uri('ANYv1proxy').includes('FnapiIdentity'));
     const perms = res(api, 'AWS::Lambda::Permission');
-    assert.equal(perms.length, 3);
+    assert.equal(perms.length, 3 + CMS_ROUTES.length); // health・admin・identity ＋ CMS の経路
     for (const [, r] of perms) { assert.equal(r.Properties.Principal, 'apigateway.amazonaws.com'); assert.ok(flat(r.Properties.SourceArn).includes('/v1/')); }
   }
 });
