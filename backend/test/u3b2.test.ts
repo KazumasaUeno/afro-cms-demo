@@ -246,7 +246,7 @@ test('pins: validation, partner denied, customer only on the customer-visible ve
   assert.equal((await w.call('nov', 'POST', `${base}/pins`, { body: pin() })).statusCode, 403); // no can_chat
   const c = await w.call('cli', 'POST', `${base}/pins`, { body: pin() }); assert.equal(c.statusCode, 201);
   const item = w.db.tables.main.get(`T#org-a#P#p1||PIN#${c.json.pinId}`)!; assert.equal(item.authorSide, 'client'); assert.equal(item.status, 'open'); assert.equal(item.x, 0.5);
-  assert.equal((await w.call('cli', 'POST', `${base}/pins`, { body: pin() })).statusCode, 409); // same requestId = same pin id
+  const again = await w.call('cli', 'POST', `${base}/pins`, { body: pin() }); assert.equal(again.statusCode, 201); assert.equal(again.json.pinId, c.json.pinId); // same requestId = the existing pin, no second counter bump
   const s = await w.call('dev1', 'POST', `${base}/pins`, { body: pin({ requestId: 'req-id-0000000002', ctx: 'work' }) }); assert.equal(s.statusCode, 201);
   assert.equal(w.db.tables.main.get('T#org-a#P#p1||PINMETA')?.total, 2);
   assert.equal((await w.call('dev1', 'GET', `${base}/pins`)).json.items.length, 2);

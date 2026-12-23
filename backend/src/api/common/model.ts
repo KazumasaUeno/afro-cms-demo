@@ -5,6 +5,8 @@ import type { Key } from '../../platform/ports.ts';
 
 export const emailHash = (email: string): string => createHash('sha256').update(email.trim().toLowerCase()).digest('hex'); // == lockStore.nameHash
 export const normalizeEmail = (e: string): string => e.trim().toLowerCase();
+/** Cognito username of an invited person (pool: username-only, USER decision 12-22). The sign-up flow sets it; PreSignUp enforces it. Lock key = nameHash(username) = sha256(this). */
+export const usernameOf = (email: string): string => normalizeEmail(email);
 
 export const G = {
   user: (sub: string): Key => ({ PK: globalPk('USER', sub), SK: 'PROFILE' }),

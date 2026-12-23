@@ -97,6 +97,10 @@ export const INDEX_DEFS = {
     shape: { GSI1: 'tenant' },
     derive: (c) => ({ GSI1PK: tenantPk(need(c.orgId, 'orgId'), 'P', need(c.projectId, 'projectId'), 'NEWS'), GSI1SK: sk(need(c.at, 'at'), need(c.id, 'id')) }),
   },
+  // U3c: scan-free scheduler feeds. Tenant-shaped GSI1 (a tenant credential may write them); the 15-minute sweep walks the org list, then Queries ONE partition per org.
+  // A scheduled page / an active (queued|running) publish job carries the keys; the writer REMOVES them when the page leaves 'scheduled' / the job ends.
+  CMS_SCHEDULED: { shape: { GSI1: 'tenant' }, derive: (c) => ({ GSI1PK: tenantPk(need(c.orgId, 'orgId'), 'CMSDUE'), GSI1SK: sk(need(c.at, 'at'), need(c.projectId, 'projectId'), need(c.id, 'id')) }) },
+  CMS_JOB: { shape: { GSI1: 'tenant' }, derive: (c) => ({ GSI1PK: tenantPk(need(c.orgId, 'orgId'), 'CMSJOBS'), GSI1SK: sk(need(c.at, 'at'), need(c.projectId, 'projectId'), need(c.id, 'id')) }) },
   // DOMAIN# item itself is global (key = domain name). Its project index is tenant-shaped (N4): org comes from the server-side project->org map, never from the request.
   DOMAIN: {
     shape: { GSI1: 'tenant', GSI2: 'global' },
@@ -151,6 +155,8 @@ export interface EntityRow { entity: string; pk: 'tenant' | 'global'; indexes: (
 export const ENTITY_MATRIX: readonly EntityRow[] = [
   { entity: 'PROJECT', pk: 'tenant', indexes: ['tenant'], writer: 'tenant' },
   { entity: 'NEWS_PAGE', pk: 'tenant', indexes: ['tenant'], writer: 'tenant' },
+  { entity: 'CMS_PAGE', pk: 'tenant', indexes: ['tenant'], writer: 'tenant' },
+  { entity: 'CMS_JOB', pk: 'tenant', indexes: ['tenant'], writer: 'tenant' },
   { entity: 'ORG_MEMBER', pk: 'tenant', indexes: [], writer: 'tenant' },
   { entity: 'APPROVAL', pk: 'tenant', indexes: [], writer: 'tenant' },
   { entity: 'IDEM_TENANT', pk: 'tenant', indexes: [], writer: 'tenant' },

@@ -3,7 +3,7 @@ import type { AttrValue, TxOp } from '../../platform/ports.ts';
 import type { Handler } from '../common/pipeline.ts';
 import type { Ctx } from '../common/pipeline.ts';
 import { fromIdem } from '../identity/util.ts';
-import { META, loadEnv, pre } from './common.ts';
+import { META, loadEnv, pre, withArchivedGuard } from './common.ts';
 import type { ProjEnv } from './common.ts';
 
 export interface WriteOut { ops: TxOp[]; body: Record<string, AttrValue>; statusCode?: number }
@@ -15,7 +15,7 @@ export function writeHandler<P>(parse: (ctx: Ctx) => P, fn: (e: ProjEnv, p: P) =
     const r = await ctx.idem(env0.t, env0.org, async () => {
       const env = { ...env0, meta: (await env0.t.get('main', META(env0.org, env0.p))) ?? env0.meta };
       const out = await fn(env, p);
-      return { ops: out.ops, response: { statusCode: out.statusCode ?? 200, body: out.body } };
+      return { ops: withArchivedGuard(env, out.ops), response: { statusCode: out.statusCode ?? 200, body: out.body } };
     });
     return fromIdem(r);
   };

@@ -7,7 +7,7 @@ import { ACCESS_PATTERNS } from '../lib/access-patterns.ts';
 import { build } from '../lib/build.ts';
 import { ACCOUNTS, VIRGINIA, TOKYO } from '../lib/config.ts';
 import {
-  FN, GLOBAL_ASSUMERS, GLOBAL_KEY_PATTERNS, PROJECTION_WRITE_PATTERNS, MIGRATION_CUTOFF, STS_BROKER, breakGlassRoleName, formsBucketName, fnRoleArn, fnRoleName,
+  CMS_ROUTES, FN, GLOBAL_ASSUMERS, GLOBAL_KEY_PATTERNS, PROJECTION_WRITE_PATTERNS, MIGRATION_CUTOFF, STS_BROKER, TENANT_BROKER_INVOKERS, breakGlassRoleName, formsBucketName, fnRoleArn, fnRoleName,
   globalRoleName, migrationRoleName, pfx, roleArn, tableName, tenantRoleName, webBucketName,
 } from '../lib/names.ts';
 import type { AppEnv } from '../lib/names.ts';
@@ -105,16 +105,17 @@ test('CloudFront の WAF（REQ-AWS-801）: CLOUDFRONT スコープ・全ルー�
   }
 });
 
-test('HTTP API の骨組み: 経路は GET /v1/health の 1 本だけ・全経路が Cognito の JWT 認可（アプリのクライアントの audience・プールの issuer）・NONE の経路なし・スロットル・アクセスログ', () => {
+test('HTTP API: 経路は GET /v1/health と U3a の 2 本（/v1/admin/{proxy+}・/v1/{proxy+}）だけ・全経路が Cognito の JWT 認可（アプリのクライアントの audience・プールの issuer）・NONE の経路なし・スロットル・アクセスログ', () => {
   for (const env of ENVS) {
     const api = S(env, 'api');
     assert.equal(REGION[`${pfx(env)}-api`], TOKYO);
     const routes = res(api, 'AWS::ApiGatewayV2::Route');
-    assert.equal(routes.length, 1, `${env}: 経路 ${routes.length} 本`);
-    const [, r] = routes[0];
-    assert.equal(r.Properties.RouteKey, 'GET /v1/health');
-    assert.equal(r.Properties.AuthorizationType, 'JWT');
-    assert.ok(r.Properties.AuthorizerId);
+    assert.equal(routes.length, 3 + CMS_ROUTES.length, `${env}: 経路 ${routes.length} 本`); // U3c: CMS の経路 7 本（api-cms 宛。u3c.test.ts が宛先を検査）
+    assert.deepEqual(routes.map(([, x]) => x.Properties.RouteKey).sort(), ['ANY /v1/admin/{proxy+}', 'ANY /v1/{proxy+}', 'GET /v1/health', ...CMS_ROUTES.map((r) => `ANY ${r}`)].sort());
+    for (const [, r] of routes) {
+      assert.equal(r.Properties.AuthorizationType, 'JWT', r.Properties.RouteKey);
+      assert.ok(r.Properties.AuthorizerId);
+    }
     const auth = res(api, 'AWS::ApiGatewayV2::Authorizer');
     assert.equal(auth.length, 1);
     const a = auth[0][1].Properties;
@@ -157,8 +158,9 @@ test('Lambda ごとのロール（計画 §10）: api-health は専用ロール�
 test('STS の仲介 Lambda と全社共通の権限を引き受けられる Lambda（計画 §10）: 名前を固定（変更はこのテストの変更＝security の確認）。会社用ロールを引き受けるのは仲介だけ・全社共通は一覧だけ', () => {
   assert.equal(STS_BROKER, 'stsBroker');
   assert.equal(FN.stsBroker, 'sts-broker');
-  assert.deepEqual(GLOBAL_ASSUMERS, ['apiIdentity', 'apiAdmin']);
-  assert.deepEqual(GLOBAL_ASSUMERS.map((k) => FN[k]), ['api-identity', 'api-admin']);
+  assert.deepEqual(TENANT_BROKER_INVOKERS, ['apiIdentity', 'apiAdmin', 'authPostconfirmation', 'sweep', 'apiCms', 'cmsTick', 'cmsWorker']);
+  assert.deepEqual(GLOBAL_ASSUMERS, ['apiIdentity', 'apiAdmin', 'authPresignup', 'authPostconfirmation', 'sweep', 'streamInvite', 'apiCms', 'cmsTick', 'cmsWorker']);
+  assert.deepEqual(GLOBAL_ASSUMERS.map((k) => FN[k]), ['api-identity', 'api-admin', 'auth-presignup', 'auth-postconfirmation', 'sweep', 'stream-invite', 'api-cms', 'cms-tick', 'cms-worker']);
   for (const env of ENVS) {
     assert.equal(fnRoleName(env, STS_BROKER), `afrocms-${env}-fn-sts-broker`);
     const tArn = roleArn(env, tenantRoleName(env));

@@ -9,7 +9,7 @@ import type { Item, TxOp } from '../../../platform/ports.ts';
 import { versionedUpdate } from '../../../platform/versioned.ts';
 import { ORG_ID_RE } from '../../../platform/keys.ts';
 import type { Ctx, Handler } from '../../common/pipeline.ts';
-import { G, T } from '../../common/model.ts';
+import { G, T, usernameOf } from '../../common/model.ts';
 import { adminUnlockCounter, nameHash } from '../auth/lockStore.ts';
 import { bad, fromIdem, iso, num, ok, reqString, strOf } from '../util.ts';
 
@@ -117,7 +117,7 @@ const unlock: Handler = async (ctx) => {
   const r = await ctx.idem(g, undefined, async () => {
     const target = await g.get('main', G.user(uid));
     if (!target || typeof target.email !== 'string') throw new ApiError('NOT_FOUND');
-    const id = nameHash(target.email);
+    const id = nameHash(usernameOf(target.email));
     const counter = await ctx.deps.counter.get(id);
     const mirrored = typeof target.adminLockAt === 'number';
     if (counter?.adminLockAt === undefined && !mirrored) throw new ApiError('CONFLICT'); // target must be locked

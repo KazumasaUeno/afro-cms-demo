@@ -1,9 +1,10 @@
 // Cognito admin calls for the invite lifecycle (inviteRevoked stream handler). Client injected. Never logs e-mail.
-import { AdminDeleteUserCommand, ListUsersCommand } from '@aws-sdk/client-cognito-identity-provider';
+// The pool is username-only (no e-mail alias): users are looked up by USERNAME (= lowercase invite e-mail), never by an e-mail attribute filter.
+import { AdminDeleteUserCommand, AdminGetUserCommand } from '@aws-sdk/client-cognito-identity-provider';
 
 export interface CognitoAdminPort {
-  /** UserStatus is e.g. UNCONFIRMED | CONFIRMED. null = no such user. */
-  findByEmail(email: string): Promise<{ username: string; status: string } | null>;
+  /** AdminGetUser. UserStatus is e.g. UNCONFIRMED | CONFIRMED. null = no such user. */
+  findByUsername(username: string): Promise<{ username: string; status: string } | null>;
   /** Already-gone is success (idempotent). Anything else throws (the stream retries). */
   deleteUser(username: string): Promise<void>;
 }
@@ -11,11 +12,11 @@ export interface IdpAdminClient { send(cmd: unknown): Promise<unknown> }
 
 export function cognitoAdminPort(client: IdpAdminClient, cfg: { userPoolId: string }): CognitoAdminPort {
   return {
-    async findByEmail(email) {
-      const safe = email.replace(/["\\]/g, ''); // filter string: no quote can survive
-      const r = (await client.send(new ListUsersCommand({ UserPoolId: cfg.userPoolId, Filter: `email = "${safe}"`, Limit: 2 }))) as { Users?: { Username?: string; UserStatus?: string }[] };
-      const u = r.Users?.[0];
-      return u?.Username ? { username: u.Username, status: u.UserStatus ?? 'UNKNOWN' } : null;
+    async findByUsername(username) {
+      try {
+        const r = (await client.send(new AdminGetUserCommand({ UserPoolId: cfg.userPoolId, Username: username }))) as { Username?: string; UserStatus?: string };
+        return r.Username ? { username: r.Username, status: r.UserStatus ?? 'UNKNOWN' } : null;
+      } catch (e) { if (e instanceof Error && e.name === 'UserNotFoundException') return null; throw e; }
     },
     async deleteUser(username) {
       try { await client.send(new AdminDeleteUserCommand({ UserPoolId: cfg.userPoolId, Username: username })); } catch (e) { if (e instanceof Error && e.name === 'UserNotFoundException') return; throw e; }

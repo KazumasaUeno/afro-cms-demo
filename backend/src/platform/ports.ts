@@ -10,7 +10,9 @@ export interface Key { PK: string; SK: string }
 export type Condition =
   | { kind: 'notExists' } // attribute_not_exists(PK)
   | { kind: 'exists' } // attribute_exists(PK)
-  | { kind: 'attrEquals'; attr: string; value: AttrValue };
+  | { kind: 'attrEquals'; attr: string; value: AttrValue }
+  | { kind: 'attrEqualsOrAbsent'; attr: string; value: AttrValue } // (attribute_not_exists(a) OR a = v): counters / flags that old items do not have yet
+  | { kind: 'all'; of: Condition[] }; // AND of the parts: ONE ConditionExpression per item (DynamoDB allows one op per item per Tx)
 
 export type TxOp =
   | { op: 'Put'; table: TableKey; item: Item; cond?: Condition; label: string }

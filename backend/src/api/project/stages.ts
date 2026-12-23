@@ -5,7 +5,7 @@
 // build/quality records are hash-chained (ST-15); reopen of build is refused once quality started (quality-started); reopen of design refused once build started (SO-D1).
 import type { AttrValue, Item, TxOp } from '../../platform/ports.ts';
 import type { Handler } from '../common/pipeline.ts';
-import { K, META, bad, iso, pre, sha256, stable, summaryOf } from './common.ts';
+import { K, META, bad, iso, pre, sha256, stable, summaryOf, verOf, ymd } from './common.ts';
 import type { Summary } from './common.ts';
 import { transition } from './transitions.ts';
 import type { TEnv, TSpec } from './transitions.ts';
@@ -65,12 +65,8 @@ const dateFields = (d: unknown, field: string): { deliveryDate: string; releaseD
   if (!d || typeof d !== 'object' || Array.isArray(d)) throw bad(field);
   const o = d as Record<string, unknown>;
   for (const k of Object.keys(o)) if (!['deliveryDate', 'releaseDate', 'buildDue'].includes(k)) throw bad(field);
-  return { deliveryDate: ymdS(o.deliveryDate, field), releaseDate: ymdS(o.releaseDate, field), ...(o.buildDue !== undefined ? { buildDue: ymdS(o.buildDue, field) } : {}) };
+  return { deliveryDate: ymd(o.deliveryDate, field), releaseDate: ymd(o.releaseDate, field), ...(o.buildDue !== undefined ? { buildDue: ymd(o.buildDue, field) } : {}) };
 };
-function ymdS(v: unknown, field: string): string {
-  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v) || new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) !== v) throw bad(field);
-  return v;
-}
 export const scheduleHandlers: Record<string, Handler> = {
   'projects.schedule.submit': transition({
     stage: 'schedule', action: 'submit', from: ['draft'], to: 'requested', keys: ['revision'], next: true,
@@ -80,8 +76,8 @@ export const scheduleHandlers: Record<string, Handler> = {
     patch: (e) => ({ releaseDate: (e.stash.int.draft as Item).releaseDate as AttrValue }),
     extra: (e): TxOp[] => {
       const cur = e.stash.cur as Item, d = e.stash.int.draft as Item;
-      const set: Record<string, AttrValue> = { revision: e.rev, deliveryDate: d.deliveryDate as AttrValue, releaseDate: d.releaseDate as AttrValue, ver: (cur.ver as number) + 1, updatedAt: iso(e.ctx.now), updatedBy: e.ctx.actor.sub };
-      const op: TxOp = { op: 'Update', table: 'main', key: K(e.org, e.p, 'SCHEDULE', 'CURRENT'), set, cond: { kind: 'attrEquals', attr: 'ver', value: cur.ver as number }, label: 'version:schedule-current' };
+      const set: Record<string, AttrValue> = { revision: e.rev, deliveryDate: d.deliveryDate as AttrValue, releaseDate: d.releaseDate as AttrValue, ver: verOf(cur) + 1, updatedAt: iso(e.ctx.now), updatedBy: e.ctx.actor.sub };
+      const op: TxOp = { op: 'Update', table: 'main', key: K(e.org, e.p, 'SCHEDULE', 'CURRENT'), set, cond: { kind: 'attrEquals', attr: 'ver', value: verOf(cur) }, label: 'version:schedule-current' };
       if (d.buildDue !== undefined) set.buildDue = d.buildDue; else if (cur.buildDue !== undefined) op.remove = ['buildDue'];
       return [op];
     },
@@ -108,9 +104,9 @@ export const scheduleHandlers: Record<string, Handler> = {
       const ed = e.stash.edit as { draft: Record<string, AttrValue>; note?: string } | undefined;
       if (!ed) return [];
       const int = e.stash.int as Item;
-      const set: Record<string, AttrValue> = { draft: ed.draft, ver: (int.ver as number) + 1, updatedAt: iso(e.ctx.now), updatedBy: e.ctx.actor.sub };
+      const set: Record<string, AttrValue> = { draft: ed.draft, ver: verOf(int) + 1, updatedAt: iso(e.ctx.now), updatedBy: e.ctx.actor.sub };
       if (ed.note !== undefined) set.note = typeof ed.note === 'string' && ed.note.length <= 200 ? ed.note : (() => { throw bad('edit'); })();
-      return [{ op: 'Update', table: 'main', key: K(e.org, e.p, 'SCHEDULE', 'INTERNAL'), set, cond: { kind: 'attrEquals', attr: 'ver', value: int.ver as number }, label: 'version:schedule-internal' }];
+      return [{ op: 'Update', table: 'main', key: K(e.org, e.p, 'SCHEDULE', 'INTERNAL'), set, cond: { kind: 'attrEquals', attr: 'ver', value: verOf(int) }, label: 'version:schedule-internal' }];
     },
   }),
   'projects.schedule.approve': transition(approveSched(false)),
@@ -143,7 +139,7 @@ export const sitemapHandlers: Record<string, Handler> = {
       // immutable snapshot of the requested content (versions.get serves it; the approver sees exactly this)
       { op: 'Put', table: 'main', cond: { kind: 'notExists' }, label: 'create:sitemap-version', item: { ...K(e.org, e.p, 'SITEMAP', 'V', String(e.rev)), entity: 'SITEMAP_VERSION', revision: e.rev, pages: (e.stash.cur as Item).pages as AttrValue, contentHash: e.stash.hash as string, schema_version: 1, ver: 1, createdAt: iso(e.ctx.now), createdBy: e.ctx.actor.sub, updatedAt: iso(e.ctx.now), updatedBy: e.ctx.actor.sub } },
       // the live content is pinned by a version guard so an edit between read and write cannot change what is being requested
-      { op: 'Check', table: 'main', key: K(e.org, e.p, 'SITEMAP', 'CURRENT'), cond: { kind: 'attrEquals', attr: 'ver', value: (e.stash.cur as Item).ver as number }, label: 'version:sitemap' },
+      { op: 'Check', table: 'main', key: K(e.org, e.p, 'SITEMAP', 'CURRENT'), cond: { kind: 'attrEquals', attr: 'ver', value: verOf(e.stash.cur as Item) }, label: 'version:sitemap' },
     ],
   }),
   'projects.sitemap.withdraw': transition({ stage: 'sitemap', action: 'withdraw', from: ['requested'], to: 'draft', keys: ['revision', 'note'], required: ['revision', 'note'], note: 'required', pre: OK_REQ }),

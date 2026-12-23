@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { Duration, RemovalPolicy } from 'aws-cdk-lib';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
 import * as cwActions from 'aws-cdk-lib/aws-cloudwatch-actions';
@@ -11,11 +12,28 @@ import type { AppEnv, FnKey } from '../names.ts';
 
 export const srcDir = (n: string): string => new URL(`../../lambda-src/${n}/`, import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
 
+/** backend のビルド出力（backend/dist/{名前}/）。名前はビルド側の一覧と一致させる（[ASSUMPTION] backend が入口のパスを確定するまでの仮の配置）。 */
+export const BACKEND_DIST_ROOT = new URL('../../../backend/dist/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
+let allowStubCode = false;
+/** build() が合成だけのときに true にする（実デプロイでは false のまま＝成果物が無ければ失敗）。 */
+export function setAllowStubCode(v: boolean): void { allowStubCode = v; }
+
+/** backend の成果物があればそれを、無ければ（合成だけのとき）スタブを使う。実デプロイで成果物が無ければ失敗する（スタブを本番の関数にしない）。 */
+export function backendCode(_scope: Construct, dist: string, stub: string): lambda.Code {
+  void dist; // 全関数が backend/dist（1 つの ESM パッケージ）を使い、handler で関数を選ぶ
+  const dir = BACKEND_DIST_ROOT;
+  if (existsSync(`${dir}src/lambda/`)) return lambda.Code.fromAsset(dir);
+  if (allowStubCode) return lambda.Code.fromAsset(srcDir(stub));
+  throw new Error(`backend の成果物が無い: ${dir}（backend で build してから。合成だけなら AFROCMS_SYNTH_ONLY=1）`);
+}
+
 export interface AppFnProps {
   env: AppEnv;
   key: FnKey;
-  /** lambda-src/ の下のディレクトリ名 */
+  /** lambda-src/ の下のディレクトリ名（infra 側のコード。backend を使うときはスタブ） */
   src: string;
+  /** 指定すると backend/dist/{dist}/ のコードを使う（無ければ合成時だけ src のスタブ） */
+  dist?: string;
   handler?: string;
   environment?: Record<string, string>;
   timeout?: Duration;
@@ -45,7 +63,7 @@ export function appFn(scope: Construct, id: string, p: AppFnProps): { fn: lambda
     runtime: lambda.Runtime.NODEJS_22_X,
     architecture: lambda.Architecture.ARM_64,
     handler: p.handler ?? 'index.handler',
-    code: lambda.Code.fromAsset(srcDir(p.src)),
+    code: p.dist ? backendCode(scope, p.dist, p.src) : lambda.Code.fromAsset(srcDir(p.src)),
     role,
     logGroup,
     environment: p.environment,
