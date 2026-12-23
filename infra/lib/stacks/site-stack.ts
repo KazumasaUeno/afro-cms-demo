@@ -28,28 +28,13 @@ export class SiteDnsStack extends Stack {
   }
 }
 
-// トップ（afroaicms.ai）へのアクセスは www へ恒久転送する（LP の正の URL は www）
-const REDIRECT_APEX_FN = `function handler(event) {
-  var req = event.request;
-  var host = (req.headers.host && req.headers.host.value) || '';
-  if (host === '${SITE_DOMAIN}') {
-    var qs = Object.keys(req.querystring).map(function (k) {
-      var v = req.querystring[k];
-      return v.value ? k + '=' + v.value : k;
-    }).join('&');
-    return { statusCode: 301, statusDescription: 'Moved Permanently',
-      headers: { location: { value: 'https://${siteHost('www')}' + req.uri + (qs ? '?' + qs : '') } } };
-  }
-  return req;
-}`;
-
 export interface SiteLpStackProps extends StackProps {
   zone: route53.IHostedZone;
 }
 
 /**
- * LP（紹介ページ）の配信。www.afroaicms.ai が正、afroaicms.ai は www へ転送。
- *  - 証明書は us-east-1（CloudFront の条件）。afroaicms.ai・www・app（app は AWS 本番の CMS 画面をつなぐときに使う）
+ * LP（紹介ページ）の配信。afroaicms.ai（トップ）が LP。www は使わない（ユーザー 2026-12-23: トップと app の 2 つだけ）。
+ *  - 証明書は us-east-1（CloudFront の条件）。afroaicms.ai・app.afroaicms.ai（app は AWS 本番の CMS 画面をつなぐときに使う）
  *  - 中身は afro-cms-demo の lp/ と public/media の動画（scripts/publish-lp.mjs で同期）。個人情報なし
  *  - 検索除け（X-Robots-Tag: noindex）を付けたまま公開する（文言の根拠確認・問い合わせ方法が未決のため）
  *  - WAF は付けない（静的ファイルのみ・継続費用を増やさない）
@@ -58,11 +43,10 @@ export class SiteLpStack extends Stack {
   constructor(scope: Construct, id: string, props: SiteLpStackProps) {
     super(scope, id, props);
     const apex = SITE_DOMAIN;
-    const www = siteHost('www');
 
     const cert = new acm.Certificate(this, 'Cert', {
       domainName: apex,
-      subjectAlternativeNames: [www, siteHost('app')],
+      subjectAlternativeNames: [siteHost('app')],
       validation: acm.CertificateValidation.fromDns(props.zone),
     });
     cert.applyRemovalPolicy(RemovalPolicy.RETAIN);
@@ -91,15 +75,10 @@ export class SiteLpStack extends Stack {
       },
     });
 
-    const redirect = new cloudfront.Function(this, 'RedirectApex', {
-      functionName: 'afrocms-prod-lp-redirect-apex',
-      code: cloudfront.FunctionCode.fromInline(REDIRECT_APEX_FN),
-      runtime: cloudfront.FunctionRuntime.JS_2_0,
-    });
 
     const dist = new cloudfront.Distribution(this, 'Dist', {
-      comment: 'afro-cms prod LP (www.afroaicms.ai)',
-      domainNames: [apex, www],
+      comment: 'afro-cms prod LP (afroaicms.ai)',
+      domainNames: [apex],
       certificate: cert,
       minimumProtocolVersion: cloudfront.SecurityPolicyProtocol.TLS_V1_2_2021,
       defaultRootObject: 'index.html',
@@ -110,7 +89,6 @@ export class SiteLpStack extends Stack {
         cachePolicy: cloudfront.CachePolicy.CACHING_OPTIMIZED,
         compress: true,
         responseHeadersPolicy: headers,
-        functionAssociations: [{ function: redirect, eventType: cloudfront.FunctionEventType.VIEWER_REQUEST }],
       },
       errorResponses: [403, 404].map((c) => ({ httpStatus: c, responseHttpStatus: 404, responsePagePath: '/index.html', ttl: Duration.seconds(60) })),
       priceClass: cloudfront.PriceClass.PRICE_CLASS_200,
@@ -120,10 +98,8 @@ export class SiteLpStack extends Stack {
     dist.applyRemovalPolicy(RemovalPolicy.RETAIN);
 
     const target = route53.RecordTarget.fromAlias(new targets.CloudFrontTarget(dist));
-    for (const [id, name] of [['Apex', apex], ['Www', www]] as const) {
-      new route53.ARecord(this, `A-${id}`, { zone: props.zone, recordName: name, target });
-      new route53.AaaaRecord(this, `AAAA-${id}`, { zone: props.zone, recordName: name, target });
-    }
+    new route53.ARecord(this, 'A-Apex', { zone: props.zone, recordName: apex, target });
+    new route53.AaaaRecord(this, 'AAAA-Apex', { zone: props.zone, recordName: apex, target });
 
     new CfnOutput(this, 'BucketName', { value: bucket.bucketName });
     new CfnOutput(this, 'DistId', { value: dist.distributionId });
