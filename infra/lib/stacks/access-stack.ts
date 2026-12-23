@@ -96,7 +96,7 @@ export class AccessStack extends Stack {
       // U4: 認可は JWT の検証（プール・クライアント）＋認証の回数表（ロック確認）＋ dataEnv。signal は dataEnv ＋ AppSync の HTTP ドメイン（API 作成後に足す）
       realtimeAuthorizer: { ...dataEnv, GLOBAL_ROLE_ARN: roleArn(env, realtimeGlobalRoleName(env)), COUNTER_TABLE: authCounterTableName(env), USER_POOL_ID: props.userPoolId, USER_POOL_CLIENT_IDS: props.appClientId },
       realtimeStream: { ...dataEnv, GLOBAL_ROLE_ARN: roleArn(env, realtimeGlobalRoleName(env)) },
-      // U3d: 診断。AI_*_MODE は未設定＝off（既定で全部 off。on にするのは費用・外部送信の判断後）。DIAGNOSIS_FLOW_ARN は backend のキュー実装がまだ読まない（名前から組み立てた ARN。下の権限と対）
+      // U3d: 診断。AI_*_MODE は未設定＝off（既定で全部 off。on にするのは費用・外部送信の判断後）。DIAGNOSIS_FLOW_ARN は backend の SFN キュー実装が読む（名前から組み立てた ARN。下の StartExecution 権限と対）
       diagnosisWorker: dataEnv, diagnosisTick: { ...dataEnv, DIAGNOSIS_FLOW_ARN: diagnosisFlowArn(env) },
       apiIdentity: { ...apiEnv, DIAGNOSIS_FLOW_ARN: diagnosisFlowArn(env) }, apiAdmin: apiEnv, authPresignup: dataEnv, authPostconfirmation: dataEnv, sweep: dataEnv,
       streamInvite: { ...dataEnv, USER_POOL_ID: props.userPoolId },
