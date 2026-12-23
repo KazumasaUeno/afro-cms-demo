@@ -16,7 +16,7 @@ NOT added: client-sts (the broker Lambda owns STS), any bundler, any non-AWS run
 1. Necessity: DynamoDB / Cognito / SES / Lambda are the target platform; no alternative without the SDK (a hand-rolled SigV4 client is worse).
 2. Existing deps: none (backend had zero runtime deps).
 3. Official AWS package, Apache-2.0, widely used; maintained.
-4. `npm audit` (backend/, 2026-12-23): 0 vulnerabilities. Transitive: 34 packages added (all @aws-sdk/*, @smithy/*, bowser, fast-xml-*, tslib, uuid-free); installed with `--ignore-scripts`.
+4. `npm audit` (backend/, 2026-12-23): 0 vulnerabilities. Transitive: 34 packages added (all @aws-sdk/* and @smithy/* plus a few small helpers); installed with `--ignore-scripts`.
 5. Not in any client bundle (backend/ is not imported by src/ or the Vite build).
 6. devDependencies only: at deploy the Node 22 Lambda runtime provides the SDK (no bundler, no node_modules in the zip). Pins here are for types and tests.
 7. Feature flag / rollback: adapters sit behind ports (TxPort, CounterStore, CognitoAdminPort, MailerPort, BrokerClient); removing the SDK only removes `adapters/`.

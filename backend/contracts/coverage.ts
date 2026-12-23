@@ -82,7 +82,13 @@ export const COVERAGE: Readonly<Record<keyof typeof FREEZE_FUNCTIONS, Target>> =
  * projectReservationSweep: deletes PROJ#{p} maps in state 'reserved' older than 1 h whose T#{org}#P#{p} project META does not exist
  * (orphans of a failed orgs.projects.create step 2; routes.ts PROJECT_CREATE_STEPS). Global credential; logs every deletion (warn).
  */
-export const EXTRA_COVERAGE: readonly { name: string; kind: 'schedule'; note: string }[] = [
-  { name: 'projectReservationSweep', kind: 'schedule', note: 'orphan PROJ# reservations older than 1 h (PROJECT_CREATE_STEPS)' },
+export const EXTRA_COVERAGE: readonly { name: string; kind: 'schedule' | 'trigger'; note: string; owner?: string }[] = [
+  { name: 'projectReservationSweep', kind: 'schedule', note: 'orphan PROJ# reservations older than 1 h AND the SITEKEY# naming that p (PROJECT_CREATE_STEPS)', owner: 'U3a' },
+  // Login lock design B (REQ-AWS-205, D-35/D-36). Cognito trigger registrations are infra (U1); the code is U3a (backend/src/api/identity/auth/**).
+  { name: 'cognito.defineAuthChallenge', kind: 'trigger', note: 'CUSTOM_AUTH: password challenge, then TOTP challenge when MFA is pending; fails after a wrong answer', owner: 'U3a' },
+  { name: 'cognito.createAuthChallenge', kind: 'trigger', note: 'challenge kind (password | totp); no secret in the public parameters', owner: 'U3a' },
+  { name: 'cognito.verifyAuthChallenge', kind: 'trigger', note: 'verifies via AdminInitiateAuth/AdminRespondToAuthChallenge; failure counter (conditional write), 15 min lock, admin unlock on the 3rd lock in 24 h, 800 ms failure floor', owner: 'U3a' },
+  { name: 'cognito.preTokenGenerationV2', kind: 'trigger', note: 'adds mfa_enrolled; scope suppression decision (U1 review #2)', owner: 'U3a' },
+  { name: 'cognito.postConfirmation', kind: 'trigger', note: 'hosts claimInvite (copies role/org/projects/flags from the invite; never from input)', owner: 'U3a' },
 ];
 export const RESERVATION_MAX_AGE_SECONDS = 60 * 60;

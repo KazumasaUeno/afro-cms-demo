@@ -48,8 +48,8 @@ const SID_RESERVED = { sid: ['answers', 'versions', 'refine'] } as const;
 
 /** The two-credential project creation (review #6, LEAD DECISION). Used by orgs.projects.create and diagnoses.createFollowUp. */
 export const PROJECT_CREATE_STEPS: CredentialStep[] = [
-  { use: 'global', does: 'step 1: conditional Put PROJ#{p} map {orgId, reqId, state:reserved} (attribute_not_exists). p = deriveProjectId(orgId, reqId) (deterministic: src/platform/projectId.ts). If the map already exists with the SAME orgId+reqId => continue with it; any other map => 409 ALREADY_EXISTS', onFailure: 'nothing else written; safe to retry with the same Idempotency-Key' },
-  { use: 'tenant', does: 'step 2: ONE Tx writes T#{org}#P#{p} (project META with requirements={draft,0}, project members). Conditional (attribute_not_exists META) so a re-run is a no-op', onFailure: 'map stays reserved; a retry derives the SAME p and re-runs (idempotent). Orphan reservations older than 1 h are removed by the scheduled job projectReservationSweep (coverage.ts)' },
+  { use: 'global', does: 'step 1: ONE global Tx with two conditional Puts: (a) PROJ#{p} map {orgId, reqId, state:reserved} (attribute_not_exists); (b) SITEKEY#{siteHost(url)} {projectId:p, orgId, reqId} (attribute_not_exists; parity: Firebase siteKeys reserved in the same batch, firestore.rules:1288-1292). p = deriveProjectId(orgId, reqId) (deterministic: src/platform/projectId.ts). If the PROJ# map already exists with the SAME orgId+reqId => continue (the SITEKEY# of the same Tx exists; it must name the same p). A PROJ# map of any other request, or a SITEKEY# held by another project => 409 ALREADY_EXISTS (the URL is already used)', onFailure: 'nothing else written; safe to retry with the same Idempotency-Key' },
+  { use: 'tenant', does: 'step 2: ONE Tx writes T#{org}#P#{p} (project META with requirements={draft,0}, project members). Conditional (attribute_not_exists META) so a re-run is a no-op', onFailure: 'map stays reserved; a retry derives the SAME p and re-runs (idempotent). Orphan reservations older than 1 h are removed by the scheduled job projectReservationSweep (coverage.ts), which releases BOTH the PROJ# map and the SITEKEY# that names that p' },
   { use: 'global', does: 'step 3: conditional update PROJ#{p} map state reserved -> active (orgId must match; already active = ok) AND the IDEM record (global-scope key, same Tx)', idemCommit: true, onFailure: 'project exists, map still reserved, no IDEM: a retry re-runs steps 1-3 (all idempotent); the sweep never deletes a map whose T# project META exists' },
 ];
 
@@ -75,7 +75,9 @@ export const ROUTES: readonly RouteSpec[] = [
   r('orgs.members.list', 'GET', '/orgs/{o}/members', O([ADM, OWNER], false)),
   r('orgs.members.disable', 'POST', '/orgs/{o}/members/{uid}:disable', O([ADM, OWNER], true, { handlerChecks: 'OWNER: not self, not another owner (B-10); only org_members.status' })),
   r('orgs.members.enable', 'POST', '/orgs/{o}/members/{uid}:enable', O([ADM, OWNER], true, { handlerChecks: 'mirror of disable (same B-10 limits); only org_members.status; the user must be active; re-enabling bumps the permission generation of that org' })),
+  r('invites.list', 'GET', '/invites', G([ADM], false, { handlerChecks: 'parity: firestore.rules:192 invites list = isAdmin only; pending (status invited) first; shows sentCount (Q-012: manual resend, no expiry). Owner does not list invites' })),
   r('invites.create', 'POST', '/invites', G([ADM, OWNER], true, { handlerChecks: 'ADM: client|developer. OWNER: org_id==own, role client, org_role member, own projects, flags within 5. admin/developer never via API' })),
+  r('invites.resend', 'POST', '/invites/{id}:resend', G([ADM, OWNER], true, { handlerChecks: 'Q-012 [SAFE ASSUMPTION]: manual resend only, no expiry; invite must be status invited; OWNER: own org only; increments sentCount; stg mail goes only to SES-verified addresses (Q-028)' })),
   r('invites.revoke', 'POST', '/invites/{id}:revoke', G([ADM, OWNER], true, { handlerChecks: 'OWNER: invite belongs to own org' })),
   // ---- 1.2 projects / requirements / approvals
   r('projects.list', 'GET', '/projects', {
@@ -114,6 +116,7 @@ export const ROUTES: readonly RouteSpec[] = [
   r('projects.schedule.internal.get', 'GET', `${PP}/schedule/internal`, P(S, false)),
   r('projects.schedule.internal.put', 'PUT', `${PP}/schedule/internal`, P(S, true), V),
   r('projects.schedule.submit', 'POST', `${PP}/schedule:submit`, P(S, true)),
+  r('projects.schedule.reopen', 'POST', `${PP}/schedule:reopen`, P(S, true, { handlerChecks: 'reopenAndSave (repositories.tsx:524-541): only while schedule.status=approved; body {note, edit}; approval record action=reopen; status -> draft in the same Tx (pickAllowed + conditional transition, security C2)' })),
   r('projects.schedule.withdraw', 'POST', `${PP}/schedule:withdraw`, P(S, true)),
   r('projects.schedule.approve', 'POST', `${PP}/schedule:approve`, P([C('can_approve')], true)),
   r('projects.schedule.proxyApprove', 'POST', `${PP}/schedule:proxyApprove`, P([ADM], true)),
@@ -121,6 +124,7 @@ export const ROUTES: readonly RouteSpec[] = [
   r('projects.sitemap.put', 'PUT', `${PP}/sitemap`, P(S, true, { handlerChecks: 'saveSitemapEdits: only while sitemap is editable (not requested/approved); status never accepted (C2)' }), V),
   r('projects.sitemap.versions.get', 'GET', `${PP}/sitemap/versions/{v}`, P(READ, false, { handlerChecks: 'list is S only; versions immutable' })),
   r('projects.sitemap.submit', 'POST', `${PP}/sitemap:submit`, P(S, true)),
+  r('projects.sitemap.reopen', 'POST', `${PP}/sitemap:reopen`, P(S, true, { handlerChecks: 'repositories.tsx:774-780,:852: only while sitemap.status=approved; body {note}; approval record action=reopen; status -> draft (conditional transition, security C2)' })),
   r('projects.sitemap.withdraw', 'POST', `${PP}/sitemap:withdraw`, P(S, true)),
   r('projects.sitemap.approve', 'POST', `${PP}/sitemap:approve`, P([C('can_approve')], true)),
   r('projects.sitemap.proxyApprove', 'POST', `${PP}/sitemap:proxyApprove`, P([ADM], true)),
@@ -186,6 +190,7 @@ export const ROUTES: readonly RouteSpec[] = [
   r('admin.cms.tick.run', 'POST', '/admin/cms/tick:run', G([ADM], true, { handlerChecks: 'runCmsTickNow (540 s today): admin only; optional body {projectId, redeliverAll}; rate-limited by system/cmsTick state' }), ASYNC),
   r('projects.diagnoses.list', 'GET', `${PP}/diagnoses`, P(S, false)),
   r('projects.diagnoses.create', 'POST', `${PP}/diagnoses`, P(S, true, { handlerChecks: 'requestDiagnosis: admin + assigned developer; body.requestId dedupe parity; worker = SQS job (diagnoseSiteTask)' }), ASYNC),
+  r('projects.reports.list', 'GET', `${PP}/reports`, P(READ, false, { handlerChecks: 'customer READ of shared diagnosis reports (src/live/diagnosis.ts:83, firestore.rules:767-768 canRead(pid)); only reports created by projects.diagnoses.share; newest first' })),
   r('projects.diagnoses.share', 'POST', `${PP}/diagnoses/{id}:share`, P(S, true, { handlerChecks: 'canShareDiagnosis: admin + assigned developer' })),
   r('projects.diagnoses.createFollowUp', 'POST', `${PP}/diagnoses/{id}:createFollowUp`, P(S, true, { credentials: PROJECT_CREATE_STEPS, handlerChecks: 'createFollowUpProject: new project in the SAME org as {p} (org from decision.orgId); steps as orgs.projects.create' })),
   // ---- 1.5 AFRO internal
