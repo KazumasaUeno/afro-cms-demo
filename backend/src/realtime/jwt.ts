@@ -3,7 +3,8 @@
 import { createPublicKey, verify as cryptoVerify } from 'node:crypto';
 
 export interface Jwk { kty: string; kid: string; n: string; e: string; alg?: string; use?: string }
-export interface JwtClaims { sub: string; email: string; emailVerified: boolean; mfaEnrolled: boolean }
+/** `username` = the `cognito:username` claim (ID tokens; == the lowercase e-mail). It is the lock-counter key. Empty when absent: the authorizer then DENIES (fail closed). */
+export interface JwtClaims { sub: string; email: string; username: string; emailVerified: boolean; mfaEnrolled: boolean }
 export interface JwtVerifier { verify(token: string): Promise<JwtClaims | null> }
 
 export interface JwtCfg {
@@ -28,7 +29,7 @@ export function jwtVerifier(cfg: JwtCfg): JwtVerifier {
       const header = parse(h), claims = parse(p);
       if (!header || !claims || header.alg !== 'RS256' || typeof header.kid !== 'string') return null; // alg is pinned: never trust `none`/HS*
       const jwk = await cfg.getKey(header.kid);
-      if (!jwk || jwk.kty !== 'RSA') return null;
+      if (!jwk || jwk.kty !== 'RSA' || (jwk.use !== undefined && jwk.use !== 'sig')) return null; // a key published for encryption is not a signing key
       let ok = false;
       try { ok = cryptoVerify('RSA-SHA256', Buffer.from(`${h}.${p}`), createPublicKey({ key: { kty: 'RSA', n: jwk.n, e: jwk.e }, format: 'jwk' }), b64(s)); } catch { return null; }
       if (!ok) return null;
@@ -42,6 +43,7 @@ export function jwtVerifier(cfg: JwtCfg): JwtVerifier {
       if (typeof claims.sub !== 'string' || !claims.sub) return null;
       return {
         sub: claims.sub, email: typeof claims.email === 'string' ? claims.email : '',
+        username: typeof claims['cognito:username'] === 'string' ? claims['cognito:username'] : '',
         emailVerified: claims.email_verified === true || claims.email_verified === 'true',
         mfaEnrolled: claims.mfa_enrolled === true || claims.mfa_enrolled === 'true',
       };

@@ -12,6 +12,7 @@ import type { CollectedSite } from '../src/jobs/ai/runtime.ts';
 import { failStep, pdfStep, runDiagnosisTick, runStep, startStep } from '../src/jobs/diagnosis/index.ts';
 import { addMonthsClamp, diagnosisCycleOf, nextDiagnosisDueYmd } from '../src/jobs/diagnosis/due.ts';
 import type { MessageEnvelope } from '../contracts/index.ts';
+import { safeSiteCollector } from '../src/jobs/ai/safeSite.ts';
 
 const A = 'org-a', P = 'p1';
 const NOWV = Date.parse('2026-12-23T03:00:00Z');
@@ -43,7 +44,7 @@ type W = ReturnType<typeof world>;
 const OKSITE: CollectedSite = { ok: true, pages: [], checks: [{ id: 'C1', ok: true, display: 'https' }, { id: 'C2', ok: false, display: 'title' }, { id: 'C3', ok: null, display: 'n/a' }], targetUrls: ['https://example.co.jp/'] };
 function wire(site: CollectedSite | (() => Promise<CollectedSite>) = OKSITE, extra: Record<string, unknown> = {}) {
   const sent: MessageEnvelope[] = [];
-  configureAiRuntime({ site: { async collect() { return typeof site === 'function' ? site() : site; } }, diagnosisFlow: { async enqueue(e) { sent.push(e); } }, ...extra });
+  configureAiRuntime({ site: safeSiteCollector({ async collect() { return typeof site === 'function' ? site() : site; } }, { resolve: async () => ['93.184.216.34'], transport: async () => ({ status: 200, body: new Uint8Array() }) }), diagnosisFlow: { async enqueue(e) { sent.push(e); } }, ...extra });
   return sent;
 }
 const base = `/projects/${P}`;
@@ -64,7 +65,7 @@ test('due-date port: cycle and next due day follow the Firebase rules (4n months
   assert.equal(diagnosisCycleOf({}, new Date()), null);
 });
 
-test('unwired / not operation / customers: 503 FEATURE_OFF (no counter), 409, 403; createFollowUp is not deployed (404)', async () => {
+test('unwired / not operation / customers: 503 FEATURE_OFF (no counter), 409, 403', async () => {
   resetAiRuntime();
   const w = world();
   const off = await create(w);

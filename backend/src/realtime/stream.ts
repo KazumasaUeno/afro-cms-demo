@@ -30,7 +30,7 @@ const seqLess = (a: string, b: string): boolean => { try { return BigInt(a) < Bi
 
 /** Content-free signal for a `user` channel (no project, no generation). */
 interface PlannedUser { channel: string; signal: UserSignal; seq: string }
-interface Planned { orgId: string; projectId: string; audiences: ('internal' | 'customer')[]; signal: Signal; fixedGen?: number; seq: string }
+interface Planned { orgId: string; projectId: string; audiences: ('internal' | 'customer')[]; signal: Signal; fixedGen?: number; seq: string; /** nudge for /user/admins, emitted only AFTER the PROJ# map check (security L2) */ adminSignal?: UserSignal }
 
 /** Pure: records -> planned signals (no I/O). Exported for tests. */
 export function plan(records: StreamRecord[], tableNames: StreamDeps['tableNames']): { planned: Planned[]; userPlanned: PlannedUser[]; dropped: number } {
@@ -62,9 +62,8 @@ export function plan(records: StreamRecord[], tableNames: StreamDeps['tableNames
     }
     if (c.row.only === 'INSERT' && ev !== 'INSERT') { dropped++; continue; }
     const ver = ev === 'REMOVE' ? undefined : num(d?.NewImage?.ver);
-    planned.push({ orgId: c.orgId, projectId: c.projectId, audiences: [c.row.audience], seq, signal: { kind: c.row.kind, projectId: c.projectId, ...(ver !== undefined ? { ver } : {}) } });
-    // the admin project list (repositories.tsx:106) re-reads when a project's META changes
-    if (c.row.kind === 'project') userPlanned.push({ channel: userChannelName('admins'), signal: { kind: 'projects', ...(ver !== undefined ? { ver } : {}) }, seq });
+    // the admin project list (repositories.tsx:106) re-reads when a project's META changes (nudge is added by handleStream once the project is known to be mapped to the org)
+    planned.push({ orgId: c.orgId, projectId: c.projectId, audiences: [c.row.audience], seq, signal: { kind: c.row.kind, projectId: c.projectId, ...(ver !== undefined ? { ver } : {}) }, ...(c.row.kind === 'project' ? { adminSignal: { kind: 'projects', ...(ver !== undefined ? { ver } : {}) } as UserSignal } : {}) });
   }
   return { planned, userPlanned, dropped };
 }
@@ -94,6 +93,7 @@ export async function handleStream(deps: StreamDeps, ev: StreamEvent): Promise<S
   for (const pl of planned) {
     try {
       if (!(await isMapped(pl.orgId, pl.projectId))) { dropped++; deps.log.warn('signal dropped: project not mapped to org', { orgId: pl.orgId, projectId: pl.projectId }); continue; }
+      if (pl.adminSignal) userPlanned.push({ channel: userChannelName('admins'), signal: pl.adminSignal, seq: pl.seq });
       const gen = pl.fixedGen ?? (await genOf(pl.orgId, pl.projectId));
       for (const aud of pl.audiences) {
         const ch = channelName(aud, pl.projectId, gen);

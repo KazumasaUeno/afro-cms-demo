@@ -45,7 +45,9 @@ const create: Handler = async (ctx) => {
     try { await aiRuntime().diagnosisFlow!.enqueue(envl); } catch {
       ctx.log.error('diagnosis.enqueue_failed', { fn: 'diagnosis.create' });
       await releaseDiagnosis({ ports: ctx.ports, now: () => ctx.now, log: ctx.log }, { t, org, p, jobId, requestId: ctx.requestId, error: featureOff(), code: 'diag-enqueue' }).catch(() => ctx.log.error('diagnosis.refund_failed', { fn: 'diagnosis.create' }));
-      throw new ApiError('UNAVAILABLE');
+      const unavailable = new ApiError('UNAVAILABLE');
+      await ctx.idemFail(t, org, unavailable); // the committed IDEM row said 202: a replay must return this failure, not a phantom success (CR-m1)
+      throw unavailable;
     }
   }
   return fromIdem(r);
@@ -55,12 +57,19 @@ const create: Handler = async (ctx) => {
 const diagView = (it: Record<string, AttrValue>): Record<string, AttrValue> => { const v = view(it); return { ...v, id: it.diagnosisId as string, at: it.createdAt as string }; };
 const reportView = (it: Record<string, AttrValue>): Record<string, AttrValue> => { const v = view(it); const { diagnosedAt, ...rest } = v; return { ...rest, id: it.diagnosisId as string, at: diagnosedAt as string }; };
 
+/** Offset cursor: base64url of a non-negative safe integer. Anything else => 400 (CR-m4: no silent restart at 0). */
+function cursorOffset(cursor: string | undefined): number {
+  if (!cursor) return 0;
+  const raw = Buffer.from(cursor, 'base64url').toString();
+  if (!/^(0|[1-9]\d{0,8})$/.test(raw)) throw bad('cursor');
+  return Number(raw);
+}
 async function listAll(ctx: Parameters<Handler>[0], prefix: string, sortBy: string, shape: (it: Record<string, AttrValue>) => Record<string, AttrValue>) {
   const e = await loadEnv(ctx);
   const q = parsePageParams(ctx.query);
   const r = await e.t.query({ table: 'main', pk: K(e.org, e.p, prefix).PK, skPrefix: `${prefix}#`, limit: DIAG_LIST_LIMIT });
   const all = r.items.map((i) => i as Record<string, AttrValue>).sort((a, b) => String(b[sortBy]).localeCompare(String(a[sortBy])) || String(b.diagnosisId).localeCompare(String(a.diagnosisId), 'en', { numeric: true }));
-  const start = q.cursor ? Number(Buffer.from(q.cursor, 'base64url').toString()) || 0 : 0; // few items per project (3 per 4 months): offset paging in memory
+  const start = cursorOffset(q.cursor); // few items per project (3 per 4 months): offset paging in memory
   const items = all.slice(start, start + q.limit).map(shape);
   return { statusCode: 200, body: page(items, start + q.limit < all.length ? Buffer.from(String(start + q.limit)).toString('base64url') : undefined) };
 }

@@ -1,7 +1,7 @@
 // Diagnosis worker steps (queue/Step-Functions ready: start -> run -> [pdf for the automatic flow]; `fail` is the Catch target). Each step is idempotent; state lives in the DB.
 // Refund rule: nothing is saved yet (fetch failed, preconditions changed, unwired) => the per-cycle count goes back. No AI is called by this unit (Q-AWS-007), so there is no paid output.
 import { ApiError } from '../../platform/errors.ts';
-import { ORG_ID_RE } from '../../platform/keys.ts';
+import { ORG_ID_RE, PROJECT_ID_RE } from '../../platform/keys.ts';
 import { runTx } from '../../platform/tx.ts';
 import type { AttrValue, Item, TxOp } from '../../platform/ports.ts';
 import type { DataPort, DataPorts } from '../../api/common/data.ts';
@@ -25,7 +25,7 @@ const errCode = (e: unknown): string => (e instanceof ApiError ? e.code : 'INTER
 
 async function resolve(d: StepDeps, env: MessageEnvelope): Promise<Ref | null> {
   const pl = env.payload as { jobId?: unknown; projectId?: unknown };
-  if (!env.orgId || !ORG_ID_RE.test(env.orgId) || typeof pl.jobId !== 'string' || !/^j[0-9a-f]{30}$/.test(pl.jobId) || typeof pl.projectId !== 'string' || !/^[A-Za-z0-9_.:-]{1,128}$/.test(pl.projectId)) throw new ApiError('VALIDATION_FAILED');
+  if (!env.orgId || !ORG_ID_RE.test(env.orgId) || typeof pl.jobId !== 'string' || !/^j[0-9a-f]{30}$/.test(pl.jobId) || typeof pl.projectId !== 'string' || !PROJECT_ID_RE.test(pl.projectId)) throw new ApiError('VALIDATION_FAILED');
   const t = d.ports.tenant(env.orgId);
   const draft = await t.get('main', draftKey(env.orgId, pl.projectId, DIAG_DRAFT));
   const job = (draft?.job ?? {}) as Record<string, unknown>;
@@ -51,7 +51,7 @@ export async function releaseDiagnosis(d: StepDeps, a: { t: DataPort; org: strin
   let failures = 0;
   if (j.auto === true && due) {
     failures = Number(due.failures ?? 0) + 1;
-    ops.push({ op: 'Update', table: 'main', key: dueKey(a.org, a.p), set: { failures, updatedAt: iso(now), ...(failures >= AUTO_MAX_FAILURES ? { paused: true } : {}) }, cond: { kind: 'exists' }, label: 'state:diag-due' });
+    ops.push({ op: 'Update', table: 'main', key: dueKey(a.org, a.p), set: { failures, updatedAt: iso(now), ...(failures >= AUTO_MAX_FAILURES ? { paused: true, GSI1SK: `PAUSED#${String(due?.dueYmd ?? '')}#${a.p}` } : {}) }, cond: { kind: 'exists' }, label: 'state:diag-due' });
   }
   await runTx(a.t, ops);
   d.log.warn('diagnosis.job_failed', { fn: 'diagnosis.step', errorCode: code.slice(0, 40), auto: j.auto === true });
@@ -122,7 +122,7 @@ export async function runStep(d: StepDeps, env: MessageEnvelope): Promise<StepOu
 /** Automatic flow, 3rd step: PDF of the saved diagnosis -> S3 (port) -> DIAG.pdf, then the AFRO notification. Unwired ports / a failure are recorded on the diagnosis (warn), never thrown (the diagnosis itself is saved). */
 export async function pdfStep(d: StepDeps, env: MessageEnvelope): Promise<StepOutcome> {
   const pl = env.payload as { projectId?: unknown; diagnosisId?: unknown };
-  if (!env.orgId || !ORG_ID_RE.test(env.orgId) || typeof pl.projectId !== 'string' || typeof pl.diagnosisId !== 'string' || !/^d\d{1,3}-\d{1,2}$/.test(pl.diagnosisId)) throw new ApiError('VALIDATION_FAILED');
+  if (!env.orgId || !ORG_ID_RE.test(env.orgId) || typeof pl.projectId !== 'string' || !PROJECT_ID_RE.test(pl.projectId) || typeof pl.diagnosisId !== 'string' || !/^d\d{1,3}-\d{1,2}$/.test(pl.diagnosisId)) throw new ApiError('VALIDATION_FAILED');
   const t = d.ports.tenant(env.orgId);
   const dg = await t.get('main', diagKey(env.orgId, pl.projectId, pl.diagnosisId));
   if (!dg) return { outcome: 'skip' };

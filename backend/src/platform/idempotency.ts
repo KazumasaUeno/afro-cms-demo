@@ -49,6 +49,14 @@ export function idemPutOp(scope: IdemScope, reqId: string, hash: string, respons
   return { op: 'Put', table: 'main', item, cond: { kind: 'notExists' }, label: 'idem' };
 }
 
+/**
+ * After the IDEM row (success response) was committed, a LATER side effect failed (e.g. the queue send): replace the stored response by the failure,
+ * so a replay with the same key returns the failure instead of a phantom success. The caller has already given its counters back; the client retries with a NEW key.
+ */
+export function idemFailureOp(scope: IdemScope, reqId: string, response: StoredResponse): TxOp {
+  return { op: 'Update', table: 'main', key: idemKey(scope, reqId), set: { response: response as unknown as AttrValue }, cond: { kind: 'exists' }, label: 'idem' };
+}
+
 export interface IdemWork { ops: TxOp[]; response: StoredResponse }
 export interface IdemResult { replayed: boolean; response: StoredResponse }
 /** Response headers marking a stored-response replay (`Idempotent-Replayed: true`); empty for a first execution. */

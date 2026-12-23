@@ -9,6 +9,8 @@ import { ApiError } from './errors.ts';
 
 /** Matches IAM tag condition `org-?*` and is safe inside keys (no '#', no wildcard chars). */
 export const ORG_ID_RE = /^org-[a-z0-9][a-z0-9-]{0,62}$/;
+/** Real project id format (generated ids and PROJ# map keys): lowercase alphanumerics, 1-50. Workers validate envelopes against it (security L6). */
+export const PROJECT_ID_RE = /^[a-z0-9]{1,50}$/;
 const SEG_RE = /^[A-Za-z0-9_.:@+-]{1,128}$/; // one key segment: no '#', '*', '?', whitespace, control chars
 const SK_RE = /^[\x21-\x7e]{1,512}$/; // printable ASCII, '#' allowed (composite sort keys), no spaces
 

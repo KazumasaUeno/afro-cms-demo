@@ -2,7 +2,7 @@
 // State between steps lives in the DB (AIDRAFT / AIOUT / JOB items), never in the Step Functions payload (256 KB limit; prompts must not travel).
 // A step replayed after it finished returns {outcome:'skip'}. Refund rule: the provider was never paid (no AIOUT item) => counts go back; output exists => cost was incurred, no refund.
 import { ApiError } from '../../platform/errors.ts';
-import { ORG_ID_RE } from '../../platform/keys.ts';
+import { ORG_ID_RE, PROJECT_ID_RE } from '../../platform/keys.ts';
 import { runTx } from '../../platform/tx.ts';
 import type { AttrValue, Item, TxOp } from '../../platform/ports.ts';
 import type { DataPort, DataPorts } from '../../api/common/data.ts';
@@ -22,7 +22,7 @@ interface Ref { t: DataPort; org: string; p: string; kind: DraftKind; jobId: str
 
 async function resolve(d: StepDeps, env: MessageEnvelope): Promise<Ref | null> {
   const pl = env.payload as { jobId?: unknown; kind?: unknown; projectId?: unknown };
-  if (!env.orgId || !ORG_ID_RE.test(env.orgId) || typeof pl.jobId !== 'string' || !/^j[0-9a-f]{30}$/.test(pl.jobId) || typeof pl.projectId !== 'string' || !/^[A-Za-z0-9_.:-]{1,128}$/.test(pl.projectId) || !isDraftKind(pl.kind)) throw new ApiError('VALIDATION_FAILED');
+  if (!env.orgId || !ORG_ID_RE.test(env.orgId) || typeof pl.jobId !== 'string' || !/^j[0-9a-f]{30}$/.test(pl.jobId) || typeof pl.projectId !== 'string' || !PROJECT_ID_RE.test(pl.projectId) || !isDraftKind(pl.kind)) throw new ApiError('VALIDATION_FAILED');
   const t = d.ports.tenant(env.orgId);
   const draft = await t.get('main', draftKey(env.orgId, pl.projectId, pl.kind));
   const j = (draft?.job ?? {}) as Record<string, unknown>;

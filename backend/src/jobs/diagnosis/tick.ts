@@ -36,6 +36,7 @@ export async function runDiagnosisTick(d: DiagTickDeps, o: { orgId?: string } = 
       do {
         const r = await t.query({ table: 'main', index: 'GSI1', pk: tenantPk(org, 'DIAGDUE'), limit: 100, ...(cursor ? { cursor } : {}) });
         for (const it of r.items) {
+          if (String(it.GSI1SK ?? '').startsWith('PAUSED#')) { stop = true; break; } // paused rows sort after every date (CR-m3): nothing due is behind them
           const dueYmd = String(it.dueYmd ?? '');
           if (!dueYmd || dueYmd > today) { stop = true; break; } // ascending: nothing later is due
           const p = String(it.projectId);

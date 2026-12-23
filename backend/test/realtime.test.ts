@@ -167,7 +167,7 @@ test('stream: transient publish failure => first failing sequence reported; non-
 // ---------------- authorizer ----------------
 const NOW = Date.parse('2026-12-23T00:00:00Z');
 function auth(w: ReturnType<typeof world>) {
-  const claimsOf = (t: string) => (t.startsWith('t:') ? { sub: t.slice(2), email: `${t.slice(2)}@x.com`, emailVerified: true, mfaEnrolled: true } : null);
+  const claimsOf = (t: string) => (t.startsWith('t:') ? { sub: t.slice(2), email: `${t.slice(2)}@x.com`, username: `${t.slice(2)}@x.com`, emailVerified: true, mfaEnrolled: true } : null);
   const deps: AuthDeps = { jwt: { verify: async (t) => claimsOf(t) }, ports: w.ports, counter: { get: async () => null, put: async () => true }, now: () => NOW, log };
   const sub = (who: string, ch: string, ns?: string) => authorizeRealtime(deps, { authorizationToken: `t:${who}`, requestContext: { operation: 'EVENT_SUBSCRIBE', channel: ch, channelNamespaceName: ns ?? ch.split('/')[1] ?? '' } });
   return { deps, sub };
@@ -226,7 +226,7 @@ test('authorizer: admin-locked and MFA-less staff are denied (P0)', async () => 
   w.db.put('main', { ...G.user('adm'), sub: 'adm', email: 'adm@x.com', role: 'admin', status: 'active', adminLockAt: 5, schema_version: 1, ver: 1 });
   assert.equal((await sub('adm', `/customer/${P}/0`)).isAuthorized, false);
   const w2 = world();
-  const deps: AuthDeps = { jwt: { verify: async () => ({ sub: 'devIn', email: 'devIn@x.com', emailVerified: true, mfaEnrolled: false }) }, ports: w2.ports, counter: { get: async () => null, put: async () => true }, now: () => NOW, log };
+  const deps: AuthDeps = { jwt: { verify: async () => ({ sub: 'devIn', email: 'devIn@x.com', username: 'devin@x.com', emailVerified: true, mfaEnrolled: false }) }, ports: w2.ports, counter: { get: async () => null, put: async () => true }, now: () => NOW, log };
   assert.equal((await authorizeRealtime(deps, { authorizationToken: 'x', requestContext: { operation: 'EVENT_SUBSCRIBE', channel: `/internal/${P}/0`, channelNamespaceName: 'internal' } })).isAuthorized, false);
 });
 
@@ -242,7 +242,7 @@ test('jwt: RS256 only; issuer, audience/client, expiry, tamper', async () => {
   };
   const v = jwtVerifier({ issuer: iss, clientIds: ['cid'], now: () => NOW, getKey: async (k) => (k === 'k1' ? jwk : null) });
   const good = { iss, sub: 'u1', email: 'u@x.com', email_verified: true, mfa_enrolled: 'true', token_use: 'access', client_id: 'cid', exp: NOW / 1000 + 600 };
-  assert.deepEqual(await v.verify(sign(good)), { sub: 'u1', email: 'u@x.com', emailVerified: true, mfaEnrolled: true });
+  assert.deepEqual(await v.verify(sign(good)), { sub: 'u1', email: 'u@x.com', username: '', emailVerified: true, mfaEnrolled: true });
   assert.equal((await v.verify(`Bearer ${sign(good)}`))?.sub, 'u1');
   assert.ok(await v.verify(sign({ ...good, token_use: 'id', aud: 'cid', client_id: undefined })));
   assert.equal(await v.verify(sign({ ...good, exp: NOW / 1000 - 600 })), null, 'expired');

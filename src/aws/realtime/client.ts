@@ -47,6 +47,16 @@ export interface ProjectSubscription {
   onState?(state: 'connecting' | 'live' | 'closed' | 'denied'): void;
 }
 
+/** `user` namespace (amend-3): /user/{id}, no generation. id = the caller's own Cognito sub, or the reserved `admins` (active admin only; the server decides). Signals are {kind, ver?} (no projectId). */
+export interface UserSignalMsg { kind: string; ver?: number }
+export interface UserSubscription {
+  userId: string;
+  onSignal(s: UserSignalMsg): void;
+  /** Re-read the data now (after each successful (re)subscribe). */
+  onResync(): void;
+  onState?(state: 'connecting' | 'live' | 'closed' | 'denied'): void;
+}
+
 const b64url = (s: string): string => {
   const bytes = new TextEncoder().encode(s);
   let bin = '';
@@ -55,7 +65,7 @@ const b64url = (s: string): string => {
 };
 export const channelFor = (a: Audience, projectId: string, generation: number): string => `/${a}/${projectId}/${generation}`;
 
-interface Sub { id: string; sp: ProjectSubscription; audience: Audience; channel: string | null; state: 'idle' | 'sent' | 'live' | 'denied'; failures: number; last: Map<string, number>; retry: unknown }
+interface Sub { id: string; sp: ProjectSubscription; user?: UserSubscription; audience: Audience; channel: string | null; state: 'idle' | 'sent' | 'live' | 'denied'; failures: number; last: Map<string, number>; retry: unknown }
 
 export function createRealtimeClient(cfg: RealtimeConfig) {
   const setT = cfg.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
@@ -70,7 +80,7 @@ export function createRealtimeClient(cfg: RealtimeConfig) {
   let kaTimer: unknown, reconnectTimer: unknown, kaMs = 300_000;
 
   const delay = (n: number): number => Math.round(Math.min(maxMs, minMs * 2 ** n) * (0.5 + rnd() / 2)); // jittered
-  const notify = (s: Sub, st: 'connecting' | 'live' | 'closed' | 'denied'): void => { try { s.sp.onState?.(st); } catch { /* a screen callback must not break the socket */ } };
+  const notify = (s: Sub, st: 'connecting' | 'live' | 'closed' | 'denied'): void => { try { (s.user ?? s.sp).onState?.(st); } catch { /* a screen callback must not break the socket */ } };
 
   function armKa(): void {
     if (kaTimer !== undefined) clearT(kaTimer);
@@ -115,15 +125,22 @@ export function createRealtimeClient(cfg: RealtimeConfig) {
     const s = m.id ? subs.get(m.id) : undefined;
     if (!s) return;
     armKa();
-    if (m.type === 'subscribe_success') { s.state = 'live'; s.failures = 0; notify(s, 'live'); safe(() => s.sp.onResync()); return; }
+    if (m.type === 'subscribe_success') { s.state = 'live'; s.failures = 0; notify(s, 'live'); safe(() => (s.user ?? s.sp).onResync()); return; }
     if (m.type === 'subscribe_error') { void onSubscribeDenied(s); return; }
     if (m.type === 'data' && Array.isArray(m.event)) for (const e of m.event) handleEvent(s, e);
   }
   function handleEvent(s: Sub, e: unknown): void {
     let j: { kind?: unknown; projectId?: unknown; ver?: unknown };
     try { j = JSON.parse(String(e)) as typeof j; } catch { return; }
-    if (typeof j.kind !== 'string' || j.projectId !== s.sp.projectId) return;
     const ver = typeof j.ver === 'number' ? j.ver : undefined;
+    if (s.user) { // per-user feed: no projectId, no generation
+      if (typeof j.kind !== 'string' || j.kind === 'perm') return;
+      if (ver !== undefined) { const prev = s.last.get(j.kind); if (prev !== undefined && ver <= prev) return; s.last.set(j.kind, ver); }
+      const u = s.user;
+      safe(() => u.onSignal({ kind: j.kind as string, ...(ver !== undefined ? { ver } : {}) }));
+      return;
+    }
+    if (typeof j.kind !== 'string' || j.projectId !== s.sp.projectId) return;
     if (j.kind === 'perm') { void resubscribe(s); return; } // generation moved: re-authorize on the new channel
     if (ver !== undefined) { const prev = s.last.get(j.kind); if (prev !== undefined && ver <= prev) return; s.last.set(j.kind, ver); }
     safe(() => s.sp.onSignal({ kind: j.kind as string, projectId: s.sp.projectId, ...(ver !== undefined ? { ver } : {}) }));
@@ -134,10 +151,10 @@ export function createRealtimeClient(cfg: RealtimeConfig) {
     if (!ws || !ready || s.state !== 'idle') return;
     s.state = 'sent'; notify(s, 'connecting');
     try {
-      const gen = await s.sp.getGeneration(s.sp.projectId);
+      const gen = s.user ? 0 : await s.sp.getGeneration(s.sp.projectId);
       const token = await cfg.getToken();
       if (!subs.has(s.id) || !ws || !ready) { if (s.state === 'sent') s.state = 'idle'; return; }
-      s.channel = channelFor(s.audience, s.sp.projectId, gen);
+      s.channel = s.user ? `/user/${s.user.userId}` : channelFor(s.audience, s.sp.projectId, gen);
       ws.send(JSON.stringify({ type: 'subscribe', id: s.id, channel: s.channel, authorization: { Authorization: token, host: cfg.httpHost } }));
     } catch { await onSubscribeDenied(s); }
   }
@@ -155,6 +172,18 @@ export function createRealtimeClient(cfg: RealtimeConfig) {
   }
 
   return {
+    /** One subscription to the caller's own feed (or `admins`). Returns the unsubscribe function. */
+    subscribeUser(us: UserSubscription): Unsubscribe {
+      const s: Sub = { id: `s${++seq}-user`, sp: { projectId: '', audiences: [], getGeneration: async () => 0, onSignal: () => {}, onResync: () => {} }, user: us, audience: 'customer', channel: null, state: 'idle', failures: 0, last: new Map<string, number>(), retry: undefined };
+      subs.set(s.id, s);
+      if (ws && ready) void subscribe(s); else void connect();
+      return () => {
+        if (s.retry !== undefined) clearT(s.retry);
+        if (ws && ready && s.channel) ws.send(JSON.stringify({ type: 'unsubscribe', id: s.id }));
+        subs.delete(s.id);
+        if (subs.size === 0) { if (reconnectTimer !== undefined) { clearT(reconnectTimer); reconnectTimer = undefined; } if (kaTimer !== undefined) clearT(kaTimer); const w = ws; ws = null; ready = false; try { w?.close(); } catch { /* ignore */ } }
+      };
+    },
     /** One subscription per (project, audience). Returns the unsubscribe function. */
     subscribeProject(sp: ProjectSubscription): Unsubscribe {
       const mine: Sub[] = sp.audiences.map((audience) => ({ id: `s${++seq}-${audience}`, sp, audience, channel: null, state: 'idle' as const, failures: 0, last: new Map<string, number>(), retry: undefined }));

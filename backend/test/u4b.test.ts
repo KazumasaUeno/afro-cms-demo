@@ -42,7 +42,7 @@ function world() {
   return { db, call, ports: { tenant: () => db, global: () => db } };
 }
 function auth(w: ReturnType<typeof world>) {
-  const claimsOf = (t: string) => (t.startsWith('t:') ? { sub: t.slice(2), email: `${t.slice(2)}@x.com`, emailVerified: true, mfaEnrolled: true } : null);
+  const claimsOf = (t: string) => (t.startsWith('t:') ? { sub: t.slice(2), email: `${t.slice(2)}@x.com`, username: `${t.slice(2)}@x.com`, emailVerified: true, mfaEnrolled: true } : null);
   const deps: AuthDeps = { jwt: { verify: async (t) => claimsOf(t) }, ports: w.ports, counter: { get: async () => null, put: async () => true }, now: () => NOW, log };
   return (who: string, ch: string, ns?: string) => authorizeRealtime(deps, { authorizationToken: `t:${who}`, requestContext: { operation: 'EVENT_SUBSCRIBE', channel: ch, channelNamespaceName: ns ?? ch.split('/')[1] ?? '' } });
 }

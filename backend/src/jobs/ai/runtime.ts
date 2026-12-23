@@ -3,6 +3,8 @@
 import { ApiError } from '../../platform/errors.ts';
 import type { MessageEnvelope } from '../../../contracts/index.ts';
 import { RETENTION_MAX_DAYS, RETENTION_MIN_DAYS } from './limits.ts';
+import { isSafeSiteCollector } from './safeSite.ts';
+import type { SafeSiteCollector } from './safeSite.ts';
 
 export type AiMode = 'off' | 'internal' | 'on';
 export type Feature = 'requirements' | 'sitemap' | 'designCopy' | 'diagnosis';
@@ -18,7 +20,7 @@ export interface JobQueue { enqueue(env: MessageEnvelope): Promise<void> }
 export interface CollectedPage { path: string; title: string; description: string; headings: string[]; text: string }
 export interface DiagCheck { id: string; ok: boolean | null; display: string }
 export type CollectedSite = { ok: false; code: string } | { ok: true; pages: CollectedPage[]; checks: DiagCheck[]; targetUrls: string[] };
-/** SSRF-safe site fetch + rule checks (functions/src/diagnosis/site.ts + ai/site/**; not ported yet). Unwired => 503. */
+/** Site fetch + rule checks. The port itself is plain; what can be WIRED is only a collector built by `safeSiteCollector` (safeSite.ts: SSRF guard, security review M2). Unwired => 503. */
 export interface SiteCollector { collect(siteUrl: string): Promise<CollectedSite> }
 /** Needs a PDF library / headless browser (new dependency, NOT added). Unwired => the automatic diagnosis does not run (503). */
 export interface PdfRenderer { render(input: { title: string; cycle: number; seq: number; checks: DiagCheck[]; basic: { passed: number; total: number }; ai?: Record<string, unknown> }): Promise<Uint8Array> }
@@ -38,7 +40,7 @@ export interface AiRuntime {
   provider?: AiProvider;
   draftQueue?: JobQueue;
   diagnosisFlow?: JobQueue;
-  site?: SiteCollector;
+  site?: SafeSiteCollector;
   pdf?: PdfRenderer;
   docs?: DocumentStore;
   notifier?: Notifier;
@@ -48,7 +50,10 @@ export interface AiRuntime {
 const DEFAULT: () => AiRuntime = () => ({ modes: {}, allowlist: {}, retentionDays: {}, configKey: { model: 'unset', promptVersion: 'PRM-U3D-1' } });
 let current: AiRuntime = DEFAULT();
 export const aiRuntime = (): AiRuntime => current;
-export function configureAiRuntime(r: Partial<AiRuntime>): void { current = { ...current, ...r }; }
+export function configureAiRuntime(r: Partial<AiRuntime>): void {
+  if (r.site !== undefined && !isSafeSiteCollector(r.site)) throw new Error('AiRuntime.site must be built by safeSiteCollector() (SSRF guard)');
+  current = { ...current, ...r };
+}
 export function resetAiRuntime(): void { current = DEFAULT(); }
 
 export const featureOff = (): ApiError => new ApiError('UNAVAILABLE', { reason: 'FEATURE_OFF' });

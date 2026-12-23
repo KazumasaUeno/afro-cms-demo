@@ -51,11 +51,13 @@ export async function authorizeRealtime(d: AuthDeps, ev: AuthEvent): Promise<Aut
   if (op !== 'EVENT_CONNECT' && op !== 'EVENT_SUBSCRIBE') { if (op === 'EVENT_PUBLISH') d.log.warn('client publish denied'); return DENY; }
   const claims = ev.authorizationToken ? await d.jwt.verify(ev.authorizationToken) : null;
   if (!claims) return DENY;
+  // M1: the lock counter is keyed by the Cognito username (same key function as pipeline.ts / lockStore). No username => the lock check cannot run => DENY (fail closed).
+  if (!claims.username) { d.log.warn('realtime no_lock_name'); return DENY; }
 
   const g = d.ports.global();
   const userItem = noItem(await g.get('main', G.user(claims.sub)));
   const user = userItem ? toUser(userItem) : null;
-  const counter = claims.email ? await d.counter.get(nameHash(claims.email)) : null;
+  const counter = await d.counter.get(nameHash(claims.username));
   const mirror = typeof userItem?.adminLockAt === 'number' ? userItem.adminLockAt : undefined;
   let lock: LockState | undefined = counter ? (counter as LockState) : undefined;
   if (mirror !== undefined && lock?.adminLockAt === undefined) lock = { ...(lock ?? { failCount: 0, lockEvents: [], ver: 0 }), adminLockAt: mirror };

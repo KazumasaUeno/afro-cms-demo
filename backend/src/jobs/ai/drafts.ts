@@ -75,7 +75,9 @@ const generate: Handler = async (ctx) => {
       // never swallowed silently: give the counters back and report; the client retries with a NEW Idempotency-Key
       ctx.log.error('ai.enqueue_failed', { fn: 'ai.generate', kind });
       await releaseReservation({ t, org, p, kind, jobId, now: ctx.now, requestId: ctx.requestId, error: featureOff() }).catch(() => ctx.log.error('ai.refund_failed', { kind }));
-      throw new ApiError('UNAVAILABLE');
+      const unavailable = new ApiError('UNAVAILABLE');
+      await ctx.idemFail(t, org, unavailable); // replay of the committed 202 must be the failure (CR-m1)
+      throw unavailable;
     }
   }
   return fromIdem(r);

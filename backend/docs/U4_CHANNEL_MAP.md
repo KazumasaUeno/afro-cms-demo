@@ -44,3 +44,10 @@ Browser: GET /projects/{p}/realtime -> `{gen}` (amend-3, READ rule) builds `/{au
 ## Rules enforced by tests (backend/test/realtime.test.ts)
 Unknown SK => no signal. Internal-only kinds never on `customer`. Project must map (PROJ#) to the SOURCE PK org. Generation read at send time. Stale / look-ahead generation, wildcard, namespace mismatch, client publish => denied. `user`: other user's channel (incl. admin), `admins` for non-admin, project channel under `user` => denied (test/u4b.test.ts).
 Known limits: org IP-allowlist/idle (OPT) cannot be judged at subscribe (no source IP in the authorizer event); re-reads still pass API OPT. Partner developers (non-internal affiliation) get internal-channel signals for assigned projects (signal has no data; re-read is authorized by API).
+
+## Browser token requirement (security L7)
+
+The browser MUST send the Cognito **ID token** (never the access token) in the `Authorization` of `connection_init` and of every `subscribe`.
+The authorizer needs `email` / `email_verified` (P0) and `cognito:username` (the lock-counter key, the same key function as the API: `nameHash(cognito:username)`).
+The access token carries none of them, so it is denied. A token without `cognito:username` is denied too (fail closed). Admin-lock / 15-min lock / hard lock are therefore
+evaluated identically for the API and for the realtime connect and subscribe.

@@ -8,7 +8,8 @@ import { judge, sourceIpOf } from '../../platform/authz.ts';
 import type { Facts, LockState, OrgSettings, ProjectFacts, ProjectMemberFacts, UserRecord } from '../../platform/authz.ts';
 import { ORG_ID_RE } from '../../platform/keys.ts';
 import { assertSchemaVersion } from '../../platform/versioned.ts';
-import { replayHeaders, runIdempotent, validateReqId } from '../../platform/idempotency.ts';
+import { idemFailureOp, replayHeaders, runIdempotent, validateReqId } from '../../platform/idempotency.ts';
+import { runTx } from '../../platform/tx.ts';
 import type { IdemResult, IdemWork } from '../../platform/idempotency.ts';
 import { newRequestContext } from '../../platform/requestid.ts';
 import type { Logger } from '../../platform/redact.ts';
@@ -57,6 +58,8 @@ export interface Ctx {
   matched: string;
   /** Runs `work` at most once per (actor, route, Idempotency-Key). Pass orgId for a tenant-scope record, undefined for global. */
   idem(port: DataPort, orgId: string | undefined, work: () => Promise<IdemWork>): Promise<IdemResult>;
+  /** After `idem` committed a success and a later side effect failed: store `err` as the response of this Idempotency-Key (replay = the failure). Logs (never throws) when the update itself fails. */
+  idemFail(port: DataPort, orgId: string | undefined, err: ApiError): Promise<void>;
 }
 export type Handler = (ctx: Ctx) => Promise<HandlerOut>;
 
@@ -168,6 +171,11 @@ export async function handleHttp(deps: AppDeps, ev: HttpEvent): Promise<HttpResu
         replayed = r.replayed;
         return r;
       },
+      async idemFail(port, orgId, err) {
+        if (!reqId) throw new ApiError('INTERNAL');
+        const e = toHttpError(err, requestId);
+        try { await runTx(port, [idemFailureOp({ ...(orgId ? { orgId } : {}), actorSub: sub, routeId: spec.id }, reqId, { statusCode: e.statusCode, body: e.body as unknown as AttrValue })]); } catch { log.error('idem_fail_store_failed', { routeId: spec.id }); }
+      },
     };
     const ctxBody = (): unknown => ctx.body;
     const out = await handler(ctx);
@@ -183,7 +191,7 @@ export async function handleHttp(deps: AppDeps, ev: HttpEvent): Promise<HttpResu
 
 function publicCtx(deps: AppDeps, spec: RouteSpec, params: Record<string, string>, query: Record<string, string | undefined>, requestId: string, log: Logger, body: Record<string, unknown>): Ctx {
   const nope = (): never => { throw new ApiError('INTERNAL'); };
-  return { spec, params, query, body, requestId, actor: nope as never, mfaEnrolled: false, orgId: undefined, activeOrg: undefined, project: undefined, now: deps.now(), log, ports: deps.ports, deps, ifMatch: undefined, reqId: undefined, matched: 'public', idem: nope };
+  return { spec, params, query, body, requestId, actor: nope as never, mfaEnrolled: false, orgId: undefined, activeOrg: undefined, project: undefined, now: deps.now(), log, ports: deps.ports, deps, ifMatch: undefined, reqId: undefined, matched: 'public', idem: nope, idemFail: nope };
 }
 
 async function loadFacts(deps: AppDeps, spec: RouteSpec, params: Record<string, string>, hdr: Record<string, string>, claims: Facts['claims'] & { authTime?: number }, lockName: string, sourceIp: string, now: number): Promise<Facts & { touchActivity?: boolean }> {
