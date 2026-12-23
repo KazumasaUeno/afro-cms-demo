@@ -83,3 +83,9 @@ export const BACKUP_RETAIN_DAYS = 3; // REQ-AWS-807: 毎日・3 世代
 /** [TARGET] CMS 画面・枠の WAF: 同一 IP から 5 分間 2000 回（COUNT。静的配信なので緩く）。 */
 export const WEB_RATE_LIMIT_PER_5MIN = 2000;
 export const API_THROTTLE = { rate: 50, burst: 100 };
+
+/** 製品ドメイン（ユーザー 2026-12-23: 登録はムームードメインのまま・NS だけ Route 53。www＝LP・cms＝CMS 本体）。ゾーン・LP は prod の us-east-1。 */
+export const SITE_DOMAIN = 'afroaicms.ai';
+export type SiteSub = 'www' | 'cms';
+export const siteHost = (sub: SiteSub): string => `${sub}.${SITE_DOMAIN}`;
+export const lpBucketName = (): string => `${pfx('prod')}-web-lp-${ACCOUNTS.prod}-use1`;

@@ -60,7 +60,7 @@ const inline = (r: Json): Stmt[] => arr(r.Properties.Policies).flatMap((p) => ar
 
 test('スタック構成: stg に 4 本・prod は既定では基準線だけ（デプロイ禁止の保証）・includeProdApp でだけ合成', () => {
   const dflt = build(new App(), { envs: ['prod'], allowPlaceholderEmail: true }).map((s) => s.stackName);
-  assert.deepEqual(dflt.sort(), ['afrocms-prod-baseline', 'afrocms-prod-probe']);
+  assert.deepEqual(dflt.sort(), ['afrocms-prod-baseline', 'afrocms-prod-dns', 'afrocms-prod-lp', 'afrocms-prod-probe']); // dns/lp＝製品ドメイン（U1 本体ではない）
   for (const env of ENVS) for (const part of PARTS) assert.ok(stackOf(env, part), `${env}-${part}`);
 });
 

@@ -14,6 +14,7 @@ import { AuthStack } from './stacks/auth-stack.ts';
 import { PlatformStack } from './stacks/platform-stack.ts';
 import { EdgeStack } from './stacks/edge-stack.ts';
 import { ApiStack } from './stacks/api-stack.ts';
+import { SiteDnsStack, SiteLpStack } from './stacks/site-stack.ts';
 import { boundaryArn } from './policies/stg-boundary.ts';
 import { applyBoundary } from './aspects.ts';
 import type { AppEnv } from './names.ts';
@@ -58,6 +59,13 @@ export function build(app: App, opts: BuildOptions): Stack[] {
       const c = new ProdProbeStack(app, stackName('prod', 'probe'), { env: tokyo });
       applyTags(c, baseTags('prod', true, expire));
       stacks.push(p, c);
+      // 製品ドメイン（afroaicms.ai）のゾーンと LP（us-east-1。U1 本体とは独立。ユーザー承認 2026-12-23）
+      const virginia = { account, region: VIRGINIA };
+      const dns = new SiteDnsStack(app, stackName('prod', 'dns'), { env: virginia, terminationProtection: true });
+      applyTags(dns, { ...baseTags('prod', false), Unit: 'site' });
+      const lp = new SiteLpStack(app, stackName('prod', 'lp'), { env: virginia, terminationProtection: true, zone: dns.zone });
+      applyTags(lp, { ...baseTags('prod', false), Unit: 'site' });
+      stacks.push(dns, lp);
       if (opts.includeProdApp) stacks.push(...appStacks(app, 'prod', tokyo, opts.allowPlaceholderEmail));
     }
   }
