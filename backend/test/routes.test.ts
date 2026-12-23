@@ -75,7 +75,7 @@ test('security-critical rules', () => {
   assert.equal(only('projects.publishTarget.put'), 'ADM');
   assert.equal(only('projects.design.withdraw'), 'ADM,DEVi');
   // project-scoped routes use the tenant credential only; the sole exceptions run the declared reserved->tenant->active steps / DOMAIN# writes
-  const WITH_GLOBAL_STEPS = new Set(['projects.domains.create', 'projects.diagnoses.createFollowUp']);
+  const WITH_GLOBAL_STEPS = new Set(['projects.domains.create', 'projects.diagnoses.createFollowUp', 'projects.members.put']);
   for (const r of ROUTES.filter((x) => x.rule.tenant === 'project' && x.rule.credentials.some((c) => c.use === 'global'))) assert.ok(WITH_GLOBAL_STEPS.has(r.id), r.id);
 });
 test('#6 credentials are ordered steps: projects.create = global reserve -> tenant Tx -> global activate; users.update = global then per-org tenant permgen', () => {

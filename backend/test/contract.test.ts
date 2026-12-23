@@ -122,7 +122,7 @@ test('R2 multi-step routes: exactly one step commits the IDEM record and it is t
     const idx = steps.map((s, i) => (s.idemCommit ? i : -1)).filter((i) => i >= 0);
     assert.deepEqual(idx, [steps.length - 1], r.id);
   }
-  assert.equal(multi, 3); // users.update, orgs.projects.create, projects.diagnoses.createFollowUp
+  assert.equal(multi, 4); // users.update, orgs.projects.create, projects.diagnoses.createFollowUp, projects.members.put (amend-2)
 });
 test('R5 deterministic project id: stable, org+req scoped, long enough, valid key segment', () => {
   const a = deriveProjectId('org-a', 'req-0123456789abcdef');

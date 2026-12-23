@@ -92,7 +92,12 @@ export const ROUTES: readonly RouteSpec[] = [
   r('projects.get', 'GET', PP, P(READ, false)),
   r('projects.update', 'PATCH', PP, P(S, true, { handlerChecks: 'allow-list of fields; siteUrl/siteUrlKey immutable (G-6)' }), V),
   r('projects.archive', 'POST', `${PP}:archive`, P(S, true, { allowArchived: true })),
-  r('projects.members.put', 'PUT', `${PP}/members`, P([ADM, OWNER], true, { handlerChecks: 'OWNER: own-org project, own org_members, client flags only; ADM: AFRO-side assignees (max 20)' }), V),
+  r('projects.members.put', 'PUT', `${PP}/members`, P([ADM, OWNER], true, {
+    credentials: [
+      { use: 'tenant', does: 'step 1 (AUTHORITATIVE): ONE Tx: MEMBERS version item (If-Match-Version), project member items (Put / Delete) and the permission-generation bump. Org = the project\'s org (PROJ# map)', onFailure: 'nothing else written; safe to retry' },
+      { use: 'global', does: 'step 2: USER#{uid}/MEMBER#P#{p} DISPLAY copies (put / delete) per security N2 (never used for authorization; the tenant item is) + the IDEM record in the same Tx', idemCommit: true, onFailure: 'tenant membership already changed; a retry with the same Idempotency-Key + body finds the version advanced by its own change and only repairs the copies' },
+    ],
+    handlerChecks: 'OWNER: own-org project, own org_members, client flags only; ADM: AFRO-side assignees (max 20)' }), V),
   r('projects.members.list', 'GET', `${PP}/members`, P([ADM, DEV, OWNER], false)),
   r('projects.requirements.get', 'GET', `${PP}/requirements`, P(READ, false)),
   r('projects.requirements.put', 'PUT', `${PP}/requirements`, P(S, true, { handlerChecks: 'only while status=draft; input validated from shared constants (G-5); status never accepted (C2)' }), V),

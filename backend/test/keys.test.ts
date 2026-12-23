@@ -55,7 +55,7 @@ test('request input cannot carry key/index attributes -> 400', () => {
 test('global keys', () => {
   assert.equal(globalPk('USER', 'u1'), 'USER#u1');
   assert.throws(() => globalPk('USER', 'a#b'), KeyError);
-  assert.equal(deriveIndexKeys('USER', { email: 'A@B.com' }, 'global').GSI1PK, 'EMAIL#a@b.com');
+  assert.equal(deriveIndexKeys('USER', { email: 'A@B.com', uid: 'u1' }, 'global').GSI1PK, 'EMAIL#a@b.com');
 });
 test('entity matrix: every row is realizable with IAM; bad combos are detected (#4/#17)', () => {
   for (const r of ENTITY_MATRIX) assert.equal(unrealizable(r), null, r.entity);

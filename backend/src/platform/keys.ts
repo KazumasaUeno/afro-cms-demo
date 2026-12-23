@@ -105,7 +105,11 @@ export const INDEX_DEFS = {
       GSI2PK: 'EXPIRY', GSI2SK: sk(need(c.expiresAt, 'expiresAt'), need(c.domain, 'domain')),
     }),
   },
-  USER: { shape: { GSI1: 'global' }, derive: (c) => ({ GSI1PK: `EMAIL#${seg(need(c.email, 'email').toLowerCase(), 'email')}`, GSI1SK: 'USER' }) },
+  // GSI2 USER#LIST = users.list (ADM, tens of users: one partition is fine). GSI1 = e-mail lookup.
+  USER: { shape: { GSI1: 'global', GSI2: 'global' }, derive: (c) => ({ GSI1PK: `EMAIL#${seg(need(c.email, 'email').toLowerCase(), 'email')}`, GSI1SK: 'USER', GSI2PK: 'USER#LIST', GSI2SK: sk(need(c.uid, 'uid')) }) },
+  // invites.list / orgs.list (ADM only, small sets). Global partitions start with INVITE#/ORG# = inside GLOBAL_KEY_PATTERNS.
+  INVITE: { shape: { GSI1: 'global' }, derive: (c) => ({ GSI1PK: 'INVITE#LIST', GSI1SK: sk(need(c.at, 'at'), need(c.id, 'id')) }) },
+  ORG: { shape: { GSI1: 'global' }, derive: (c) => ({ GSI1PK: 'ORG#LIST', GSI1SK: sk(need(c.at, 'at'), need(c.id, 'id')) }) },
 } as const satisfies Record<string, IndexDef>;
 export type IndexEntity = keyof typeof INDEX_DEFS;
 

@@ -7,7 +7,9 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "test": "node --experimental-strip-types --no-warnings --test \"test/*.test.ts\"",
-    "lint": "node --experimental-strip-types --no-warnings src/platform/lint/run.ts"
+    "lint": "node --experimental-strip-types --no-warnings src/platform/lint/run.ts",
+    "build": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json && node scripts/postbuild.mjs",
+    "check": "npm run typecheck && npm test && npm run lint && npm run build"
   },
   "devDependencies": {
     "@aws-sdk/client-cognito-identity-provider": "3.1196.0",
