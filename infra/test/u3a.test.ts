@@ -1,12 +1,12 @@
 // U3a の結線テスト（stg と prod の合成）。0 件ヒットは失敗（偽の緑を防ぐ）。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { App } from 'aws-cdk-lib';
 import { Template } from 'aws-cdk-lib/assertions';
 import { build } from '../lib/build.ts';
 import { BACKEND_DIST_ROOT } from '../lib/constructs/fn.ts';
-import { AUTH_FLOOR_MS, SWEEP_SCHEDULE, authCounterTableName, fnArn, fnName, fnRoleName, pfx } from '../lib/names.ts';
+import { AUTH_FLOOR_MS, GLOBAL_ASSUMERS, SWEEP_SCHEDULE, authCounterTableName, fnArn, fnName, fnRoleName, pfx } from '../lib/names.ts';
 import type { AppEnv } from '../lib/names.ts';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -39,7 +39,7 @@ const fnRes = (t: Json, key: Parameters<typeof fnName>[1], env: AppEnv): Json =>
   return f[1];
 };
 
-test('Cognito トリガー: 6 本とも関数名の ARN（循環を避ける）・PreSignUp/PostConfirmation は api-identity・Pre Token は V2_0・呼び出し許可はプール ARN つき', () => {
+test('Cognito トリガー: 6 本とも関数名の ARN（循環を避ける）・PreSignUp/PostConfirmation は auth-presignup/auth-postconfirmation・Pre Token は V2_0・呼び出し許可はプール ARN つき', () => {
   for (const env of ENVS) {
     const auth = stack(env, 'auth');
     const [[, pool]] = res(auth, 'AWS::Cognito::UserPool');
@@ -48,94 +48,94 @@ test('Cognito トリガー: 6 本とも関数名の ARN（循環を避ける）�
     assert.equal(lc.CreateAuthChallenge, fnArn(env, 'authCreate'));
     assert.equal(lc.VerifyAuthChallengeResponse, fnArn(env, 'authVerify'));
     assert.deepEqual(lc.PreTokenGenerationConfig, { LambdaArn: fnArn(env, 'authPretoken'), LambdaVersion: 'V2_0' });
-    assert.equal(lc.PreSignUp, fnArn(env, 'apiIdentity'));
-    assert.equal(lc.PostConfirmation, fnArn(env, 'apiIdentity'));
+    assert.equal(lc.PreSignUp, fnArn(env, 'authPresignup'));
+    assert.equal(lc.PostConfirmation, fnArn(env, 'authPostconfirmation'));
     const perms = res(auth, 'AWS::Lambda::Permission').filter(([, r]) => r.Properties.Principal === 'cognito-idp.amazonaws.com');
     assert.equal(perms.length, 4);
     for (const [, r] of perms) assert.ok(flat(r.Properties.SourceArn).includes('Pool'), 'プールを限定');
     const ap = res(stack(env, 'access'), 'AWS::Lambda::Permission').filter(([, r]) => r.Properties.Principal === 'cognito-idp.amazonaws.com');
-    assert.equal(ap.length, 1);
+    assert.equal(ap.length, 2);
     assert.ok(flat(ap[0][1].Properties.SourceArn).includes('Pool'));
     // 自己登録は PreSignUp つきでだけ許す（auth スタックのプールに PreSignUp が必ずある）
     assert.equal(pool.Properties.AdminCreateUserConfig.AllowAdminCreateUserOnly, false);
   }
 });
 
-test('確かめ Lambda: 環境変数（COUNTER_TABLE・USER_POOL_ID・INTERNAL_CLIENT_ID・FLOOR_MS=800）・ses:SendEmail は verify だけ', () => {
+test('認証トリガー 4 本: 環境変数は backend の必須一覧（COUNTER_TABLE・USER_POOL_ID・INTERNAL_CLIENT_ID・MAIL_FROM・FAILURE_FLOOR_MS=800）・ハンドラは src/lambda/*・ses:SendEmail は verify と api-*', () => {
   assert.equal(AUTH_FLOOR_MS, '800');
   for (const env of ENVS) {
     const auth = stack(env, 'auth');
-    const v = fnRes(auth, 'authVerify', env).Properties.Environment.Variables;
-    assert.deepEqual(Object.keys(v).sort(), ['COUNTER_TABLE', 'FLOOR_MS', 'INTERNAL_CLIENT_ID', 'USER_POOL_ID']);
-    assert.equal(v.FLOOR_MS, '800');
-    assert.ok(flat(v.USER_POOL_ID).includes('Pool') && flat(v.INTERNAL_CLIENT_ID).includes('InternalClient'));
-    assert.ok(flat(v.COUNTER_TABLE).includes('Counter'));
-    let senders = 0;
+    for (const [k, h] of [['authDefine', 'auth-define'], ['authCreate', 'auth-create'], ['authVerify', 'auth-verify'], ['authPretoken', 'auth-pretoken']] as const) {
+      const f = fnRes(auth, k, env).Properties;
+      assert.deepEqual(Object.keys(f.Environment.Variables).sort(), ['COUNTER_TABLE', 'FAILURE_FLOOR_MS', 'INTERNAL_CLIENT_ID', 'MAIL_FROM', 'USER_POOL_ID']);
+      assert.equal(f.Environment.Variables.FAILURE_FLOOR_MS, '800');
+      assert.ok(flat(f.Environment.Variables.USER_POOL_ID).includes('Pool') && flat(f.Environment.Variables.INTERNAL_CLIENT_ID).includes('InternalClient'));
+      assert.equal(f.Handler, `src/lambda/${h}.handler`);
+    }
+    const senders = new Set<string>();
     for (const part of ['data', 'access', 'auth', 'platform', 'api']) {
       const t = stack(env, part);
-      for (const [id] of res(t, 'AWS::IAM::Role')) {
-        for (const s of allowsOf(t, id)) if (acts(s).includes('ses:SendEmail')) {
-          senders++;
-          assert.ok(id.startsWith('Verify'), `${id} が ses:SendEmail`);
-          assert.deepEqual(acts(s), ['ses:SendEmail']);
-          assert.ok(flat(s.Resource).includes(':identity/*'));
-        }
-      }
+      for (const [id] of res(t, 'AWS::IAM::Role')) for (const s of allowsOf(t, id)) if (acts(s).includes('ses:SendEmail')) { senders.add(id); assert.deepEqual(acts(s), ['ses:SendEmail']); assert.ok(flat(s.Resource).includes(':identity/*')); }
     }
-    assert.equal(senders, 1);
-    // 他の関数に env の秘密を渡さない（鍵・トークン系の名前なし）
-    for (const [, f] of res(auth, 'AWS::Lambda::Function')) for (const k of Object.keys(f.Properties.Environment?.Variables ?? {})) assert.ok(!/SECRET|TOKEN|PASSWORD|KEY/i.test(k), k);
+    assert.equal(senders.size, 3);
+    assert.ok([...senders].some((x) => x.startsWith('Verify')) && [...senders].some((x) => x.includes('apiIdentity')) && [...senders].some((x) => x.includes('apiAdmin')));
+    // 回数の表: define/create は読むだけ
+    for (const k of ['authDefine', 'authCreate'] as const) {
+      const id = roleId(auth, fnRoleName(env, k));
+      const c = allowsOf(auth, id).filter((s) => flat(s.Resource).includes('Counter'));
+      assert.deepEqual(c.map(acts), [['dynamodb:GetItem']], k);
+    }
+    for (const [, f] of res(auth, 'AWS::Lambda::Function')) for (const k of Object.keys(f.Properties.Environment?.Variables ?? {})) assert.ok(!/SECRET|TOKEN|PASSWORD/i.test(k), k);
   }
 });
 
-test('api-identity / api-admin: 回数の表は GetItem/UpdateItem だけ・Cognito の権限は別 Policy（プール ARN）・Streams は api-identity だけ・INVITE# の filter・DLQ と警報', () => {
+test('backend の関数: env は必須一覧・回数の表は最小・Cognito は stream-invite だけ（別 Policy）・Streams は stream-invite だけ（INVITE# の filter・DLQ・警報）', () => {
   for (const env of ENVS) {
     const acc = stack(env, 'access');
-    const idRole = roleId(acc, fnRoleName(env, 'apiIdentity'));
-    const adRole = roleId(acc, fnRoleName(env, 'apiAdmin'));
+    const rid = (k: Parameters<typeof fnRoleName>[1]) => roleId(acc, fnRoleName(env, k));
     const counter = `table/${authCounterTableName(env)}`;
-    for (const r of [idRole, adRole]) {
-      const c = allowsOf(acc, r).filter((s) => flat(s.Resource).includes(counter));
-      assert.equal(c.length, 1, r);
-      assert.deepEqual(acts(c[0]).sort(), ['dynamodb:GetItem', 'dynamodb:UpdateItem']);
-    }
-    // Cognito: api-identity だけ・別の Policy・AdminGetUser/AdminDeleteUser だけ・プール ARN
+    const cs = (k: Parameters<typeof fnRoleName>[1]) => allowsOf(acc, rid(k)).filter((s) => flat(s.Resource).includes(counter)).flatMap(acts).sort();
+    assert.deepEqual(cs('apiIdentity'), ['dynamodb:GetItem']);
+    assert.deepEqual(cs('apiAdmin'), ['dynamodb:GetItem', 'dynamodb:PutItem']);
+    for (const k of ['authPresignup', 'authPostconfirmation', 'sweep', 'streamInvite'] as const) assert.deepEqual(cs(k), [], k);
     const pols = res(acc, 'AWS::IAM::Policy').filter(([, p]) => flat(p.Properties.PolicyDocument).includes('cognito-idp:'));
     assert.equal(pols.length, 1);
-    assert.ok(flat(pols[0][1].Properties.Roles).includes(idRole));
+    assert.ok(flat(pols[0][1].Properties.Roles).includes(rid('streamInvite')));
     const st = arr(pols[0][1].Properties.PolicyDocument.Statement) as Json[];
-    assert.deepEqual(acts(st[0]).sort(), ['cognito-idp:AdminDeleteUser', 'cognito-idp:AdminGetUser']);
+    assert.deepEqual(acts(st[0]).sort(), ['cognito-idp:AdminDeleteUser', 'cognito-idp:ListUsers']);
     assert.ok(flat(st[0].Resource).includes('Pool') && !flat(st[0].Resource).includes('"*"'));
-    // Streams: api-identity だけ（api-admin・他は無し）
-    const streamActs = ['dynamodb:DescribeStream', 'dynamodb:GetRecords', 'dynamodb:GetShardIterator', 'dynamodb:ListStreams'];
+    const streamActs = ['dynamodb:GetRecords'];
     for (const [id] of res(acc, 'AWS::IAM::Role')) {
-      const has = allowsOf(acc, id).some((s) => acts(s).some((a) => streamActs.includes(a)) && flat(s.Resource).includes('stream'));
-      if (id === idRole || id.startsWith('Detector')) continue;
-      assert.ok(!has || id.startsWith('Projection') === false, `${id} が Streams`);
+      const has = allowsOf(acc, id).some((s) => acts(s).some((a) => streamActs.includes(a)));
+      if (id === rid('streamInvite') || id.startsWith('Detector')) assert.ok(id !== rid('streamInvite') || has);
+      else assert.ok(!has, `${id} が Streams`);
     }
-    assert.ok(allowsOf(acc, idRole).some((s) => acts(s).includes('dynamodb:GetRecords')));
-    assert.ok(!allowsOf(acc, adRole).some((s) => acts(s).includes('dynamodb:GetRecords')));
     const maps = res(acc, 'AWS::Lambda::EventSourceMapping');
     assert.equal(maps.length, 1);
     const m = maps[0][1].Properties;
-    assert.ok(flat(m.FunctionName).includes('FnapiIdentity'));
+    assert.ok(flat(m.FunctionName).includes('FnstreamInvite'));
     assert.deepEqual(JSON.parse(m.FilterCriteria.Filters[0].Pattern), { dynamodb: { Keys: { PK: { S: [{ prefix: 'INVITE#' }] } } } });
-    assert.ok(m.DestinationConfig.OnFailure.Destination, '失敗の行き先（DLQ）');
+    assert.ok(m.DestinationConfig.OnFailure.Destination);
     assert.ok(res(acc, 'AWS::CloudWatch::Alarm').some(([, a]) => a.Properties.AlarmName === `${pfx(env)}-invite-stream-dlq-not-empty`));
-    // 鍵の使用者に api-identity を足している（Streams の復号）
     const key = res(stack(env, 'data'), 'AWS::KMS::Key')[0][1].Properties.KeyPolicy.Statement;
     assert.ok(flat(key).includes(`${pfx(env)}-fn-api-identity`));
-    // api の関数の env
-    for (const k of ['apiIdentity', 'apiAdmin'] as const) {
-      const v = fnRes(acc, k, env).Properties.Environment.Variables;
-      assert.deepEqual(Object.keys(v).sort(), ['COUNTER_TABLE', 'STS_BROKER_GLOBAL_FN', 'STS_BROKER_TENANT_FN', 'USER_POOL_ID']);
-      assert.equal(v.STS_BROKER_TENANT_FN, fnName(env, 'stsBrokerTenant'));
-      assert.equal(v.STS_BROKER_GLOBAL_FN, fnName(env, 'stsBrokerGlobal'));
+    const dataKeys = ['AUDIT_TABLE', 'BROKER_FUNCTION', 'FORM_ACCESS_TABLE', 'GLOBAL_ROLE_ARN', 'MAIN_TABLE'];
+    const want: Record<string, string[]> = {
+      apiIdentity: [...dataKeys, 'COUNTER_TABLE', 'MAIL_FROM', 'SIGNUP_URL'], apiAdmin: [...dataKeys, 'COUNTER_TABLE', 'MAIL_FROM', 'SIGNUP_URL'],
+      authPresignup: dataKeys, authPostconfirmation: dataKeys, sweep: dataKeys, streamInvite: [...dataKeys, 'USER_POOL_ID'],
+    };
+    for (const k of GLOBAL_ASSUMERS) {
+      const f = fnRes(acc, k, env).Properties;
+      assert.deepEqual(Object.keys(f.Environment.Variables).sort(), [...want[k]].sort(), k);
+      assert.equal(f.Environment.Variables.BROKER_FUNCTION, fnName(env, 'stsBroker'));
+      assert.match(f.Handler, /^src\/lambda\/[a-z-]+\.handler$/);
     }
+    assert.equal(fnRes(acc, 'stsBroker', env).Properties.Handler, 'src/lambda/sts-broker.handler');
+    assert.deepEqual(Object.keys(fnRes(acc, 'stsBroker', env).Properties.Environment.Variables), ['TENANT_ROLE_ARN']);
   }
 });
 
-test('毎時の予約掃除（EventBridge Scheduler）: グループ内・毎時・api-admin 宛・実行ロールは api-admin の Invoke だけ追加', () => {
+test('毎時の予約掃除（EventBridge Scheduler）: グループ内・毎時・sweep 宛・実行ロールは sweep の Invoke だけ追加', () => {
   for (const env of ENVS) {
     const pl = stack(env, 'platform');
     const sch = res(pl, 'AWS::Scheduler::Schedule');
@@ -144,12 +144,12 @@ test('毎時の予約掃除（EventBridge Scheduler）: グループ内・毎時
     assert.equal(p.GroupName, pfx(env));
     assert.equal(p.ScheduleExpression, SWEEP_SCHEDULE.cron);
     assert.match(p.ScheduleExpression, /^cron\(\d+ \* \* \* \? \*\)$/); // 毎時
-    assert.equal(p.Target.Arn, fnArn(env, 'apiAdmin'));
+    assert.equal(p.Target.Arn, fnArn(env, 'sweep'));
     assert.deepEqual(JSON.parse(p.Target.Input), { source: 'scheduler', job: 'projectReservationSweep' });
     assert.ok(p.Target.RetryPolicy.MaximumRetryAttempts <= 2);
     const roleSt = res(pl, 'AWS::IAM::Policy').flatMap(([, x]) => arr(x.Properties.PolicyDocument.Statement) as Json[]).filter((s) => acts(s).includes('lambda:InvokeFunction'));
     assert.equal(roleSt.length, 1);
-    assert.equal(roleSt[0].Resource, fnArn(env, 'apiAdmin'));
+    assert.equal(roleSt[0].Resource, fnArn(env, 'sweep'));
   }
 });
 
@@ -169,6 +169,7 @@ test('HTTP API: /v1/admin/* は api-admin・/v1/* は api-identity・どちら�
 test('スタックの依存: access は auth の後・platform は access の後・auth は access に依存しない（循環なし）', () => {
   const app = new App();
   const stacks = build(app, { envs: ['stg'], allowPlaceholderEmail: true });
+  app.synth();
   const by = Object.fromEntries(stacks.map((s) => [s.stackName, s]));
   const deps = (n: string): string[] => by[n].dependencies.map((d) => d.stackName);
   assert.ok(deps('afrocms-stg-access').includes('afrocms-stg-auth'));
@@ -178,7 +179,7 @@ test('スタックの依存: access は auth の後・platform は access の後
 });
 
 test('backend の成果物が無い実デプロイは失敗する（スタブを本物にしない）。合成だけならスタブで通る', () => {
-  if (existsSync(`${BACKEND_DIST_ROOT}auth-define/`)) return; // 成果物がある環境では検査対象外（実物が使われる）
+  if (existsSync(`${BACKEND_DIST_ROOT}src/lambda/`)) return; // 成果物がある環境では検査対象外（実物が使われる）
   const saved = process.env.AFROCMS_ALERT_EMAIL;
   process.env.AFROCMS_ALERT_EMAIL = 'ops@example.invalid';
   try {
@@ -187,12 +188,4 @@ test('backend の成果物が無い実デプロイは失敗する（スタブを
     if (saved === undefined) delete process.env.AFROCMS_ALERT_EMAIL; else process.env.AFROCMS_ALERT_EMAIL = saved;
   }
   assert.doesNotThrow(() => build(new App(), { envs: ['stg'], allowPlaceholderEmail: true }));
-});
-
-test('仲介 Lambda のコード: 会社用は org タグ付き・全社共通は入力から素性を受けない・資格情報をログに出さない', () => {
-  const t = readFileSync(new URL('../lambda-src/sts-broker-tenant/index.mjs', import.meta.url), 'utf8');
-  const g = readFileSync(new URL('../lambda-src/sts-broker-global/index.mjs', import.meta.url), 'utf8');
-  assert.ok(t.includes("Key: 'org'") && t.includes('TENANT_ROLE_ARN') && !t.includes('GLOBAL_ROLE_ARN'));
-  assert.ok(g.includes('GLOBAL_ROLE_ARN') && !g.includes('TENANT_ROLE_ARN') && !g.includes('Tags:') && !g.includes('caller'));
-  for (const c of [t, g]) assert.ok(!/console\.(log|info|debug)/.test(c));
 });

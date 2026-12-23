@@ -16,6 +16,8 @@ import type { AppEnv } from '../names.ts';
 export interface AuthStackProps extends StackProps {
   appEnv: AppEnv;
   alertTopic: sns.ITopic;
+  /** backend の MAIL_FROM（SES で確認済みの送信元。環境変数で渡す） */
+  mailFrom: string;
 }
 
 export const WAF_RATE_RULE = 'AuthIpRateLimit';
@@ -49,13 +51,6 @@ export class AuthStack extends Stack {
       removalPolicy: removal,
       deletionProtection: prodLike,
     });
-
-    // ---- トリガー Lambda 4 本（1 関数＝1 ロール）。スタブは失敗側に倒す
-    const t = { alarmTopic: props.alertTopic, timeout: Duration.seconds(10) };
-    const define = appFn(this, 'Define', { env, key: 'authDefine', src: 'auth-define', dist: 'auth-define', ...t });
-    const create = appFn(this, 'Create', { env, key: 'authCreate', src: 'auth-create', dist: 'auth-create', ...t });
-    const pretoken = appFn(this, 'PreToken', { env, key: 'authPretoken', src: 'auth-pretoken', dist: 'auth-pretoken', ...t });
-
     this.pool = new cognito.UserPool(this, 'Pool', {
       userPoolName: `${p}-pool`,
       featurePlan: cognito.FeaturePlan.ESSENTIALS, // Plus・SMS は使わない
@@ -71,22 +66,15 @@ export class AuthStack extends Stack {
       deletionProtection: prodLike,
     });
     // トリガーの結びは関数名から組み立てた ARN（関数は env に pool の ID を持つので、直接参照すると循環する）。呼び出し許可は別の CfnPermission（下）。
-    //  PreSignUp / PostConfirmation は api-identity（AccessStack。招待の確認・claimInvite）。
+    //  PreSignUp / PostConfirmation は auth-presignup / auth-postconfirmation（AccessStack。招待の確認・claimInvite）。
     (this.pool.node.defaultChild as cognito.CfnUserPool).lambdaConfig = {
       defineAuthChallenge: fnArn(env, 'authDefine'),
       createAuthChallenge: fnArn(env, 'authCreate'),
       verifyAuthChallengeResponse: fnArn(env, 'authVerify'),
       preTokenGenerationConfig: { lambdaArn: fnArn(env, 'authPretoken'), lambdaVersion: 'V2_0' },
-      preSignUp: fnArn(env, 'apiIdentity'),
-      postConfirmation: fnArn(env, 'apiIdentity'),
+      preSignUp: fnArn(env, 'authPresignup'),
+      postConfirmation: fnArn(env, 'authPostconfirmation'),
     };
-
-    // 権限は別の IAM Policy（プール ARN に絞る。トリガー登録との循環を避ける。REQ-AWS-205 (f)）
-    new iam.Policy(this, 'PreTokenPoolAccess', {
-      policyName: `${p}-fn-auth-pretoken-pool`,
-      roles: [pretoken.role],
-      statements: [new iam.PolicyStatement({ actions: ['cognito-idp:AdminGetUser'], resources: [this.pool.userPoolArn] })],
-    });
 
     const tokens = { accessTokenValidity: Duration.minutes(ACCESS_TOKEN_MINUTES), idTokenValidity: Duration.minutes(ACCESS_TOKEN_MINUTES), refreshTokenValidity: Duration.days(REFRESH_TOKEN_DAYS) };
     // 画面のクライアント: CUSTOM_AUTH と更新トークンだけ（SRP・パスワード直送を許すと回数管理を飛ばせる。AC-AWS-205）
@@ -113,24 +101,32 @@ export class AuthStack extends Stack {
       ...tokens,
     });
 
-    // ---- 確かめの Lambda（ログイン回数の管理）。pool / 内部クライアントの ID を env で持つため pool の後に作る（pool 側は名前の ARN で結ぶので循環しない）
-    const verify = appFn(this, 'Verify', {
-      env, key: 'authVerify', src: 'auth-verify', dist: 'auth-verify', alarmTopic: props.alertTopic, timeout: Duration.seconds(10),
-      environment: { COUNTER_TABLE: counter.tableName, USER_POOL_ID: this.pool.userPoolId, INTERNAL_CLIENT_ID: adminClient.userPoolClientId, FLOOR_MS: AUTH_FLOOR_MS },
-    });
+    // ---- 認証トリガー 4 本（同じ env を持つ。backend が cold start で必須とする。pool 側は名前の ARN で結ぶので循環しない）
+    const trigEnv = { COUNTER_TABLE: counter.tableName, USER_POOL_ID: this.pool.userPoolId, INTERNAL_CLIENT_ID: adminClient.userPoolClientId, MAIL_FROM: props.mailFrom, FAILURE_FLOOR_MS: AUTH_FLOOR_MS };
+    const t = { alarmTopic: props.alertTopic, timeout: Duration.seconds(10), environment: trigEnv };
+    const define = appFn(this, 'Define', { env, key: 'authDefine', src: 'auth-define', dist: 'auth-define', handler: 'src/lambda/auth-define.handler', ...t });
+    const create = appFn(this, 'Create', { env, key: 'authCreate', src: 'auth-create', dist: 'auth-create', handler: 'src/lambda/auth-create.handler', ...t });
+    const pretoken = appFn(this, 'PreToken', { env, key: 'authPretoken', src: 'auth-pretoken', dist: 'auth-pretoken', handler: 'src/lambda/auth-pretoken.handler', ...t });
+    const verify = appFn(this, 'Verify', { env, key: 'authVerify', src: 'auth-verify', dist: 'auth-verify', handler: 'src/lambda/auth-verify.handler', ...t });
+    // 権限は関数ごとに最小（回数の表: define/create は読むだけ・verify は読み書き）
+    for (const f of [define, create]) f.role.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:GetItem'], resources: [counter.tableArn] }));
     verify.role.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem'], resources: [counter.tableArn] }));
-    // ロック通知メール（SES。stg は sandbox＝確認済みの宛先だけ。Q-028）。送信元の ID を絞るのは U3a の stg 確認の後（今は自アカウントの ID 全体）
+    // ロック通知メール（SES。stg は sandbox＝確認済みの宛先だけ。Q-028）。送信元 ID の絞りは U3a の stg 確認の後（今は自アカウントの ID 全体）
     verify.role.addToPolicy(new iam.PolicyStatement({ actions: ['ses:SendEmail'], resources: [`arn:aws:ses:${this.region}:${this.account}:identity/*`] }));
+    // Cognito の権限は別の IAM Policy（プール ARN に絞る。トリガー登録との循環を避ける。REQ-AWS-205 (f)）
     new iam.Policy(this, 'VerifyPoolAccess', {
       policyName: `${p}-fn-auth-verify-pool`,
       roles: [verify.role],
       statements: [new iam.PolicyStatement({
-        actions: ['cognito-idp:AdminInitiateAuth', 'cognito-idp:AdminRespondToAuthChallenge', 'cognito-idp:AdminUserGlobalSignOut'],
+        actions: ['cognito-idp:AdminInitiateAuth', 'cognito-idp:AdminRespondToAuthChallenge', 'cognito-idp:AdminUserGlobalSignOut', 'cognito-idp:AdminGetUser'],
         resources: [this.pool.userPoolArn],
       })],
     });
-
-    // Cognito → Lambda の呼び出し許可（このスタックの 4 つ。api-identity の PreSignUp・PostConfirmation は関数のある AccessStack が付ける）
+    new iam.Policy(this, 'PreTokenPoolAccess', {
+      policyName: `${p}-fn-auth-pretoken-pool`,
+      roles: [pretoken.role],
+      statements: [new iam.PolicyStatement({ actions: ['cognito-idp:AdminGetUser'], resources: [this.pool.userPoolArn] })],
+    });
     const trig: [string, lambda.IFunction][] = [['Define', define.fn], ['Create', create.fn], ['Verify', verify.fn], ['PreToken', pretoken.fn]];
     for (const [id, f] of trig) {
       new lambda.CfnPermission(this, `Invoke${id}`, { action: 'lambda:InvokeFunction', functionName: f.functionName, principal: 'cognito-idp.amazonaws.com', sourceArn: this.pool.userPoolArn });

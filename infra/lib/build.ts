@@ -1,6 +1,6 @@
 import { App } from 'aws-cdk-lib';
 import type { Stack } from 'aws-cdk-lib';
-import { ACCOUNTS, TOKYO, VIRGINIA, alertEmail, baseTags, stackName } from './config.ts';
+import { ACCOUNTS, TOKYO, VIRGINIA, alertEmail, deployVar, baseTags, stackName } from './config.ts';
 import type { EnvName } from './config.ts';
 import { applyTags } from './aspects.ts';
 import { MgmtTrailStack } from './stacks/mgmt-trail-stack.ts';
@@ -76,11 +76,13 @@ function appStacks(app: App, env: AppEnv, tokyo: { account: string; region: stri
     return s;
   };
   const email = alertEmail(synthOnly); // 実デプロイは環境変数が必須（無いと失敗。レビュー #4）
+  const mailFrom = deployVar('AFROCMS_MAIL_FROM', synthOnly);
+  const signupUrl = deployVar('AFROCMS_SIGNUP_URL', synthOnly);
   const data = mk(new DataStack(app, stackName(env, 'data'), { env: tokyo, appEnv: env, terminationProtection: prodLike, alertEmail: email }));
-  const auth = mk(new AuthStack(app, stackName(env, 'auth'), { env: tokyo, appEnv: env, terminationProtection: prodLike, alertTopic: data.alertTopic }));
+  const auth = mk(new AuthStack(app, stackName(env, 'auth'), { env: tokyo, appEnv: env, terminationProtection: prodLike, alertTopic: data.alertTopic, mailFrom }));
   const access = mk(new AccessStack(app, stackName(env, 'access'), {
     env: tokyo, appEnv: env, terminationProtection: prodLike, keyArn: data.key.keyArn, alertTopic: data.alertTopic,
-    userPoolId: auth.pool.userPoolId, userPoolArn: auth.pool.userPoolArn, mainStreamArn: data.tables.main.tableStreamArn!,
+    userPoolId: auth.pool.userPoolId, userPoolArn: auth.pool.userPoolArn, mainStreamArn: data.tables.main.tableStreamArn!, mailFrom, signupUrl,
   }));
   const platform = mk(new PlatformStack(app, stackName(env, 'platform'), { env: tokyo, appEnv: env, terminationProtection: prodLike, alertTopic: data.alertTopic }));
   platform.addStackDependency(access); // 毎時ジョブの実行先（api-admin）が先にあること

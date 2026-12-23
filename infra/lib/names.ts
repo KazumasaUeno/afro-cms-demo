@@ -21,8 +21,11 @@ export const assetsBucketName = (env: AppEnv): string => `${pfx(env)}-assets-${A
 
 /** Lambda 関数名 = 実行ロール名の末尾。1 関数＝1 ロール（REQ-AWS-802）。 */
 export const FN = {
-  stsBrokerTenant: 'sts-broker-tenant',
-  stsBrokerGlobal: 'sts-broker-global',
+  stsBroker: 'sts-broker',
+  authPresignup: 'auth-presignup',
+  authPostconfirmation: 'auth-postconfirmation',
+  streamInvite: 'stream-invite',
+  sweep: 'sweep',
   apiIdentity: 'api-identity',
   apiAdmin: 'api-admin',
   authDefine: 'auth-define',
@@ -49,19 +52,15 @@ export const fnRoleArn = (env: AppEnv, k: FnKey): string => `arn:aws:iam::${ACCO
  */
 /** 射影 Lambda が書ける全社共通の接頭辞（cms-main の Streams → PROJ#・USER#。T# は書けない）。 */
 export const PROJECTION_WRITE_PATTERNS = ['PROJ#*', 'USER#*'];
-export const GLOBAL_ASSUMERS: FnKey[] = ['apiIdentity', 'apiAdmin'];
-/**
- * STS の仲介 Lambda は 2 本（U3a。呼び出し元の素性を入力の値で受け取らないため、権限ごとに関数を分け、呼べる相手は Lambda の資源ポリシーで固定する）。
- * tenant＝会社用ロールだけ、global＝全社共通ロールだけを引き受けられる。名前はテストが固定する。
- */
-export const STS_BROKER_TENANT: FnKey = 'stsBrokerTenant';
-export const STS_BROKER_GLOBAL: FnKey = 'stsBrokerGlobal';
-/** 会社用の一時権限の仲介を呼べる関数（資源ポリシーで固定）。global の呼び出し元は GLOBAL_ASSUMERS。 */
-export const TENANT_BROKER_INVOKERS: FnKey[] = ['apiIdentity', 'apiAdmin'];
+export const GLOBAL_ASSUMERS: FnKey[] = ['apiIdentity', 'apiAdmin', 'authPresignup', 'authPostconfirmation', 'sweep', 'streamInvite'];
+/** STS の仲介 Lambda（会社用の一時権限だけ。#16）。全社共通は GLOBAL_ASSUMERS が自分のロールで直接引き受ける。 */
+export const STS_BROKER: FnKey = 'stsBroker';
+/** 会社用の仲介を呼べる関数（Lambda の資源ポリシーで固定。呼び出し元の素性は IAM が決める）。 */
+export const TENANT_BROKER_INVOKERS: FnKey[] = ['apiIdentity', 'apiAdmin', 'authPostconfirmation', 'sweep'];
 /** 定期ジョブ（EventBridge Scheduler）の実行先と名前。projectReservationSweep は毎時（backend contracts/coverage.ts）。 */
-export const SWEEP_SCHEDULE = { name: 'project-reservation-sweep', cron: 'cron(5 * * * ? *)', target: 'apiAdmin' as FnKey, job: 'projectReservationSweep' } as const;
+export const SWEEP_SCHEDULE = { name: 'project-reservation-sweep', cron: 'cron(5 * * * ? *)', target: 'sweep' as FnKey, job: 'projectReservationSweep' } as const;
 /** Cognito トリガーの Lambda に渡す定数。 */
-export const AUTH_FLOOR_MS = '800';
+export const AUTH_FLOOR_MS = '800'; // 環境変数 FAILURE_FLOOR_MS
 /** HTTP API の経路: 管理者専用の接頭辞は api-admin、残りの /v1/* は api-identity（経路の許可表は Lambda 側が持ち、表に無い経路は 404）。 */
 export const ADMIN_ROUTE_PREFIX = '/v1/admin';
 

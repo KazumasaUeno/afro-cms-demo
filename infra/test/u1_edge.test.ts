@@ -7,7 +7,7 @@ import { ACCESS_PATTERNS } from '../lib/access-patterns.ts';
 import { build } from '../lib/build.ts';
 import { ACCOUNTS, VIRGINIA, TOKYO } from '../lib/config.ts';
 import {
-  FN, GLOBAL_ASSUMERS, GLOBAL_KEY_PATTERNS, PROJECTION_WRITE_PATTERNS, MIGRATION_CUTOFF, STS_BROKER_GLOBAL, STS_BROKER_TENANT, TENANT_BROKER_INVOKERS, breakGlassRoleName, formsBucketName, fnRoleArn, fnRoleName,
+  FN, GLOBAL_ASSUMERS, GLOBAL_KEY_PATTERNS, PROJECTION_WRITE_PATTERNS, MIGRATION_CUTOFF, STS_BROKER, TENANT_BROKER_INVOKERS, breakGlassRoleName, formsBucketName, fnRoleArn, fnRoleName,
   globalRoleName, migrationRoleName, pfx, roleArn, tableName, tenantRoleName, webBucketName,
 } from '../lib/names.ts';
 import type { AppEnv } from '../lib/names.ts';
@@ -156,16 +156,13 @@ test('Lambda ごとのロール（計画 §10）: api-health は専用ロール�
 });
 
 test('STS の仲介 Lambda と全社共通の権限を引き受けられる Lambda（計画 §10）: 名前を固定（変更はこのテストの変更＝security の確認）。会社用ロールを引き受けるのは仲介だけ・全社共通は一覧だけ', () => {
-  assert.equal(STS_BROKER_TENANT, 'stsBrokerTenant');
-  assert.equal(STS_BROKER_GLOBAL, 'stsBrokerGlobal');
-  assert.equal(FN.stsBrokerTenant, 'sts-broker-tenant');
-  assert.equal(FN.stsBrokerGlobal, 'sts-broker-global');
-  assert.deepEqual(TENANT_BROKER_INVOKERS, ['apiIdentity', 'apiAdmin']);
-  assert.deepEqual(GLOBAL_ASSUMERS, ['apiIdentity', 'apiAdmin']);
-  assert.deepEqual(GLOBAL_ASSUMERS.map((k) => FN[k]), ['api-identity', 'api-admin']);
+  assert.equal(STS_BROKER, 'stsBroker');
+  assert.equal(FN.stsBroker, 'sts-broker');
+  assert.deepEqual(TENANT_BROKER_INVOKERS, ['apiIdentity', 'apiAdmin', 'authPostconfirmation', 'sweep']);
+  assert.deepEqual(GLOBAL_ASSUMERS, ['apiIdentity', 'apiAdmin', 'authPresignup', 'authPostconfirmation', 'sweep', 'streamInvite']);
+  assert.deepEqual(GLOBAL_ASSUMERS.map((k) => FN[k]), ['api-identity', 'api-admin', 'auth-presignup', 'auth-postconfirmation', 'sweep', 'stream-invite']);
   for (const env of ENVS) {
-    assert.equal(fnRoleName(env, STS_BROKER_TENANT), `afrocms-${env}-fn-sts-broker-tenant`);
-    assert.equal(fnRoleName(env, STS_BROKER_GLOBAL), `afrocms-${env}-fn-sts-broker-global`);
+    assert.equal(fnRoleName(env, STS_BROKER), `afrocms-${env}-fn-sts-broker`);
     const tArn = roleArn(env, tenantRoleName(env));
     const gArn = roleArn(env, globalRoleName(env));
     const holders: Record<string, Set<string>> = { tenant: new Set(), global: new Set() };
@@ -182,13 +179,12 @@ test('STS の仲介 Lambda と全社共通の権限を引き受けられる Lamb
       }
     }
     assert.equal(holders.tenant.size, 1, `${env}: 会社用ロールを引き受けられる文は仲介 1 つだけ`);
-    assert.ok([...holders.tenant][0].includes('BrokerTenant'));
-    assert.equal(holders.global.size, 1, `${env}: 全社共通ロールを引き受けられる文は全社共通の仲介 1 つだけ`);
-    assert.ok([...holders.global][0].includes('BrokerGlobal'));
+    assert.ok([...holders.tenant][0].includes('Broker'));
+    assert.equal(holders.global.size, GLOBAL_ASSUMERS.length);
     // 新しい関数（api-health 等）は一覧に無い＝全社共通を引き受けられない
-    assert.ok(![...holders.global].some((h) => h.includes('Health') || h.includes('BrokerTenant') || h.includes('Fn')));
+    assert.ok(![...holders.global].some((h) => h.includes('Health') || h.includes('Broker')));
     // ロール名の実体
-    assert.ok(fnRoleArn(env, STS_BROKER_TENANT).endsWith(`:role/afrocms-${env}-fn-sts-broker-tenant`));
+    assert.ok(fnRoleArn(env, STS_BROKER).endsWith(`:role/afrocms-${env}-fn-sts-broker`));
   }
 });
 

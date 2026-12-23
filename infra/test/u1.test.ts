@@ -176,7 +176,7 @@ test('会社用ロールの信頼: 仲介 Lambda のロールだけ＋タグ付�
     const doc = roleDoc(env, tenantRoleName(env)).Properties.AssumeRolePolicyDocument;
     assert.equal(doc.Statement.length, 1);
     const s = doc.Statement[0];
-    assert.equal(flat(s.Principal), flat({ AWS: fnRoleArn(env, 'stsBrokerTenant') }));
+    assert.equal(flat(s.Principal), flat({ AWS: fnRoleArn(env, 'stsBroker') }));
     assert.deepEqual([...arr(s.Action)].sort(), ['sts:AssumeRole', 'sts:TagSession']);
     assert.deepEqual(s.Condition, {
       StringLike: { 'aws:RequestTag/org': 'org-?*' },
@@ -186,19 +186,19 @@ test('会社用ロールの信頼: 仲介 Lambda のロールだけ＋タグ付�
   }
 });
 
-test('全社共通の権限を引き受けられるのは全社共通の仲介 Lambda だけ（信頼と引き受けの権限の両方）。API の Lambda・会社用の仲介は引き受けられず、呼べる相手は Lambda の資源ポリシーで固定', () => {
+test('全社共通の権限を引き受けられるのは一覧（GLOBAL_ASSUMERS）の Lambda だけ（信頼と引き受けの権限の両方）。会社用の仲介は引き受けられず、仲介を呼べる相手は資源ポリシーで固定', () => {
   for (const env of ENVS) {
     const acc = stackOf(env, 'access');
     const g = roleDoc(env, globalRoleName(env));
     const trust = g.Properties.AssumeRolePolicyDocument.Statement as Stmt[];
-    assert.equal(trust.length, 1);
     assert.ok(!flat(trust).includes('"*"'));
+    const principals = trust.flatMap((s) => arr((s.Principal as Json).AWS)).map((p) => flat(p));
+    assert.equal(principals.length, GLOBAL_ASSUMERS.length);
     const roleId = (k: FnKey): string => {
       for (const [id, r] of resources(acc, 'AWS::IAM::Role')) if (r.Properties.RoleName === fnRoleName(env, k)) return id;
       throw new Error(k);
     };
-    assert.ok(flat((trust[0].Principal as Json).AWS).includes(roleId('stsBrokerGlobal')), '信頼が全社共通の仲介役のロールではない');
-    assert.equal(arr((trust[0].Principal as Json).AWS).length, 1);
+    for (const k of GLOBAL_ASSUMERS) assert.ok(principals.some((p) => p.includes(roleId(k))), `${k} が信頼に無い`);
     const gArn = roleArn(env, globalRoleName(env));
     const holders = new Set<string>();
     for (const part of PARTS) {
@@ -206,22 +206,15 @@ test('全社共通の権限を引き受けられるのは全社共通の仲介 L
         if (st.Effect === 'Allow' && actionsOf(st).includes('sts:AssumeRole') && flat(st.Resource).includes(gArn)) holders.add(owner);
       }
     }
-    assert.equal(holders.size, 1);
-    assert.ok([...holders][0].includes('BrokerGlobalRole'));
-    // 会社用の仲介は会社用ロールだけ
-    const tb = iamStatements(acc).filter((x) => x.owner.includes('BrokerTenantRole') && actionsOf(x.st).includes('sts:AssumeRole'));
-    assert.equal(tb.length, 1);
-    assert.equal(flat(tb[0].st.Resource), flat(roleArn(env, tenantRoleName(env))));
-    // 資源ポリシー（呼べる相手）: global は GLOBAL_ASSUMERS、tenant は TENANT_BROKER_INVOKERS。素性は入力ではなく IAM が決める
-    const perms = resources(acc, 'AWS::Lambda::Permission');
-    const invokersOf = (brokerId: string): string[] => perms.filter(([, r]) => flat(r.Properties.FunctionName).includes(brokerId) && r.Properties.Action === 'lambda:InvokeFunction' && r.Properties.Principal !== 'cognito-idp.amazonaws.com').map(([, r]) => flat(r.Properties.Principal));
-    const gInv = invokersOf('BrokerGlobal');
-    assert.equal(gInv.length, GLOBAL_ASSUMERS.length);
-    for (const k of GLOBAL_ASSUMERS) assert.ok(gInv.some((p) => p.includes(roleId(k))), `global 仲介を呼べない: ${k}`);
-    const tInv = invokersOf('BrokerTenant');
-    assert.equal(tInv.length, TENANT_BROKER_INVOKERS.length);
-    for (const k of TENANT_BROKER_INVOKERS) assert.ok(tInv.some((p) => p.includes(roleId(k))), `tenant 仲介を呼べない: ${k}`);
-    assert.ok(![...gInv, ...tInv].some((p) => p.includes('"*"') || p.includes('amazonaws.com')), 'サービスや * を主体にしない');
+    assert.equal(holders.size, GLOBAL_ASSUMERS.length);
+    for (const k of GLOBAL_ASSUMERS) assert.ok([...holders].some((h) => h.includes(`Fn${k}`)), k);
+    const broker = iamStatements(acc).filter((x) => x.owner.includes('BrokerRole') && actionsOf(x.st).includes('sts:AssumeRole'));
+    assert.equal(broker.length, 1);
+    assert.equal(flat(broker[0].st.Resource), flat(roleArn(env, tenantRoleName(env))));
+    const inv = resources(acc, 'AWS::Lambda::Permission').filter(([, r]) => flat(r.Properties.FunctionName).includes('Broker') && r.Properties.Principal !== 'cognito-idp.amazonaws.com').map(([, r]) => flat(r.Properties.Principal));
+    assert.equal(inv.length, TENANT_BROKER_INVOKERS.length);
+    for (const k of TENANT_BROKER_INVOKERS) assert.ok(inv.some((p) => p.includes(roleId(k))), `仲介を呼べない: ${k}`);
+    assert.ok(!inv.some((p) => p.includes('"*"') || p.includes('amazonaws.com')));
   }
 });
 
@@ -385,8 +378,10 @@ test('Cognito のトリガー Lambda の権限: プールへの権限は別の I
     for (const [id, r] of resources(t, 'AWS::IAM::Role')) assert.ok(!flat(r.Properties.Policies ?? []).includes('cognito-idp:'), id);
     assert.ok(pols.map(([, p]) => flat(p.Properties.PolicyDocument)).some((x) => x.includes('AdminInitiateAuth') && x.includes('AdminUserGlobalSignOut')));
     const writers = iamStatements(t).filter((x) => x.st.Effect === 'Allow' && flat(x.st.Resource).includes('Counter'));
-    assert.equal(writers.length, 1);
-    assert.ok(writers[0].owner.includes('Verify'));
+    assert.equal(writers.length, 3); // define / create は GetItem だけ・verify だけが書ける（U3a）
+    const w = writers.filter((x) => actionsOf(x.st).some((a) => a !== 'dynamodb:GetItem'));
+    assert.equal(w.length, 1);
+    assert.ok(w[0].owner.includes('Verify'));
   }
 });
 
@@ -453,7 +448,7 @@ test('警報（REQ-AWS-809）: 検知 DLQ・追記専用の違反・表のスロ
         assert.equal(arr(a.Properties.AlarmActions).length, 1, a.Properties.AlarmName);
       }
     }
-    for (const s of ['detector-dlq-not-empty', 'append-only-violation', 'cms-main-throttled', 'cms-audit-system-errors', 'cms-form-access-throttled', 'jobs-dlq-not-empty', 'jobs-stuck', 'cognito-ip-rate-counted', 'fn-auth-verify-errors', 'fn-sts-broker-tenant-errors', 'fn-sts-broker-global-errors', 'fn-audit-detector-errors']) {
+    for (const s of ['detector-dlq-not-empty', 'append-only-violation', 'cms-main-throttled', 'cms-audit-system-errors', 'cms-form-access-throttled', 'jobs-dlq-not-empty', 'jobs-stuck', 'cognito-ip-rate-counted', 'fn-auth-verify-errors', 'fn-sts-broker-errors', 'fn-audit-detector-errors']) {
       assert.ok(names.some((n) => n.includes(s)), `警報 ${s} が無い（${names.length} 件）`);
     }
     assert.ok(names.length >= 18, `${names.length}`);

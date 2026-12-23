@@ -20,8 +20,9 @@ export function setAllowStubCode(v: boolean): void { allowStubCode = v; }
 
 /** backend の成果物があればそれを、無ければ（合成だけのとき）スタブを使う。実デプロイで成果物が無ければ失敗する（スタブを本番の関数にしない）。 */
 export function backendCode(_scope: Construct, dist: string, stub: string): lambda.Code {
-  const dir = `${BACKEND_DIST_ROOT}${dist}/`;
-  if (existsSync(dir)) return lambda.Code.fromAsset(dir);
+  void dist; // 全関数が backend/dist（1 つの ESM パッケージ）を使い、handler で関数を選ぶ
+  const dir = BACKEND_DIST_ROOT;
+  if (existsSync(`${dir}src/lambda/`)) return lambda.Code.fromAsset(dir);
   if (allowStubCode) return lambda.Code.fromAsset(srcDir(stub));
   throw new Error(`backend の成果物が無い: ${dir}（backend で build してから。合成だけなら AFROCMS_SYNTH_ONLY=1）`);
 }

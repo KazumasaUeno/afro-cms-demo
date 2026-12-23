@@ -12,7 +12,7 @@ import * as sns from 'aws-cdk-lib/aws-sns';
 import type { Construct } from 'constructs';
 import { appFn } from '../constructs/fn.ts';
 import {
-  GLOBAL_ASSUMERS, TENANT_BROKER_INVOKERS, authCounterTableName, breakGlassRoleName, fnName, fnRoleArn, globalRoleName, migrationRoleName, pfx, roleArn, tableArn, tableName, tenantRoleName,
+  GLOBAL_ASSUMERS, TENANT_BROKER_INVOKERS, authCounterTableName, breakGlassRoleName, fnArn, fnName, fnRoleArn, globalRoleName, migrationRoleName, pfx, roleArn, tableArn, tableName, tenantRoleName,
 } from '../names.ts';
 import type { FnKey } from '../names.ts';
 import type { AppEnv } from '../names.ts';
@@ -27,7 +27,16 @@ export interface AccessStackProps extends StackProps {
   userPoolArn: string;
   /** cms-main の Streams の ARN（INVITE# の変更を api-identity が受ける） */
   mainStreamArn: string;
+  /** backend の MAIL_FROM（SES で確認済みの送信元。値はコミットしない＝環境変数で渡す）と SIGNUP_URL */
+  mailFrom: string;
+  signupUrl: string;
 }
+
+/** 関数キー → backend/dist/src/lambda/{名前}.js */
+const DIST_NAME: Partial<Record<FnKey, string>> = {
+  apiIdentity: 'api-identity', apiAdmin: 'api-admin', authPresignup: 'auth-presignup', authPostconfirmation: 'auth-postconfirmation', sweep: 'sweep', streamInvite: 'stream-invite', stsBroker: 'sts-broker',
+  authDefine: 'auth-define', authCreate: 'auth-create', authVerify: 'auth-verify', authPretoken: 'auth-pretoken',
+};
 
 const doc = (stmts: Record<string, unknown>[]) => iam.PolicyDocument.fromJson({ Version: '2012-10-17', Statement: stmts });
 
@@ -43,74 +52,73 @@ export class AccessStack extends Stack {
     super(scope, id, props);
     const env = props.appEnv;
 
-    // ---- 仲介 Lambda（2 本。U3a）。呼び出し元の素性を入力から受け取らないため権限ごとに分け、呼べる関数は Lambda の資源ポリシーで固定する
-    const brokerTenant = appFn(this, 'BrokerTenant', {
-      env, key: 'stsBrokerTenant', src: 'sts-broker-tenant', alarmTopic: props.alertTopic,
+    // ---- 仲介 Lambda（会社用の一時権限だけ。#16）。呼べる関数は Lambda の資源ポリシーで固定する（呼び出し元の素性は入力ではなく IAM が決める）
+    const broker = appFn(this, 'Broker', {
+      env, key: 'stsBroker', src: 'placeholder', dist: 'sts-broker', handler: 'src/lambda/sts-broker.handler', alarmTopic: props.alertTopic,
       environment: { TENANT_ROLE_ARN: roleArn(env, tenantRoleName(env)) },
     });
-    brokerTenant.role.addToPolicy(new iam.PolicyStatement({
-      actions: ['sts:AssumeRole', 'sts:TagSession'],
-      resources: [roleArn(env, tenantRoleName(env))],
-    }));
-    const brokerGlobal = appFn(this, 'BrokerGlobal', {
-      env, key: 'stsBrokerGlobal', src: 'sts-broker-global', alarmTopic: props.alertTopic,
-      environment: { GLOBAL_ROLE_ARN: roleArn(env, globalRoleName(env)) },
-    });
-    brokerGlobal.role.addToPolicy(new iam.PolicyStatement({ actions: ['sts:AssumeRole'], resources: [roleArn(env, globalRoleName(env))] }));
+    broker.role.addToPolicy(new iam.PolicyStatement({ actions: ['sts:AssumeRole', 'sts:TagSession'], resources: [roleArn(env, tenantRoleName(env))] }));
 
-    // ---- 会社用ロール（REQ-AWS-305）: 信頼は会社用の仲介役のロールだけ＋セッションタグの形の条件
+    // ---- 会社用ロール（REQ-AWS-305）: 信頼は仲介役のロールだけ＋セッションタグの形の条件
     new iam.Role(this, 'TenantRole', {
       roleName: tenantRoleName(env),
-      description: 'afro-cms per-request tenant role. Trust: sts-broker-tenant only, with session tag org (format-checked). Data access only via LeadingKeys hard form.',
+      description: 'afro-cms per-request tenant role. Trust: sts-broker only, with session tag org (format-checked). Data access only via LeadingKeys hard form.',
       maxSessionDuration: Duration.hours(1),
-      assumedBy: new iam.PrincipalWithConditions(new iam.ArnPrincipal(fnRoleArn(env, 'stsBrokerTenant')).withSessionTags(), TENANT_TRUST_CONDITIONS),
+      assumedBy: new iam.PrincipalWithConditions(new iam.ArnPrincipal(fnRoleArn(env, 'stsBroker')).withSessionTags(), TENANT_TRUST_CONDITIONS),
       inlinePolicies: { data: doc(tenantStatements(env, props.keyArn)) },
-    }).node.addDependency(brokerTenant.role);
+    }).node.addDependency(broker.role);
 
-    // ---- API の Lambda（GLOBAL_ASSUMERS＝api-identity・api-admin。backend の成果物）。資格情報は仲介役の Lambda を呼んで受け取る（STS を直接は呼ばない）
-    const apiEnv = {
-      USER_POOL_ID: props.userPoolId,
-      COUNTER_TABLE: authCounterTableName(env),
-      STS_BROKER_TENANT_FN: fnName(env, 'stsBrokerTenant'),
-      STS_BROKER_GLOBAL_FN: fnName(env, 'stsBrokerGlobal'),
+    // ---- backend の関数（GLOBAL_ASSUMERS）。env は backend の cold start が必須とする一覧（欠けると起動に失敗する）
+    const dataEnv = {
+      MAIN_TABLE: tableName(env, 'main'), AUDIT_TABLE: tableName(env, 'audit'), FORM_ACCESS_TABLE: tableName(env, 'formAccess'),
+      BROKER_FUNCTION: fnName(env, 'stsBroker'), GLOBAL_ROLE_ARN: roleArn(env, globalRoleName(env)),
     };
-    const assumers = GLOBAL_ASSUMERS.map((k) => ({
-      k,
-      f: appFn(this, `Fn-${k}`, { env, key: k, src: 'placeholder', dist: k === 'apiIdentity' ? 'api-identity' : 'api-admin', environment: apiEnv, timeout: Duration.seconds(15), alarmTopic: props.alertTopic }),
-    }));
-    // ---- 全社共通ロール: 信頼は全社共通の仲介役のロールだけ（API の Lambda は直接引き受けない）
+    const apiEnv = { ...dataEnv, COUNTER_TABLE: authCounterTableName(env), MAIL_FROM: props.mailFrom, SIGNUP_URL: props.signupUrl };
+    const envOf: Partial<Record<FnKey, Record<string, string>>> = {
+      apiIdentity: apiEnv, apiAdmin: apiEnv, authPresignup: dataEnv, authPostconfirmation: dataEnv, sweep: dataEnv,
+      streamInvite: { ...dataEnv, USER_POOL_ID: props.userPoolId },
+    };
+    const fns = Object.fromEntries(GLOBAL_ASSUMERS.map((k) => [k, appFn(this, `Fn-${k}`, {
+      env, key: k, src: 'placeholder', dist: DIST_NAME[k], handler: `src/lambda/${DIST_NAME[k]}.handler`, environment: envOf[k],
+      timeout: k === 'sweep' || k === 'streamInvite' ? Duration.seconds(60) : Duration.seconds(15), alarmTopic: props.alertTopic,
+    })])) as Record<string, ReturnType<typeof appFn>>;
+    // ---- 全社共通ロール: 信頼は GLOBAL_ASSUMERS の実行ロールだけ（自分のロールで直接引き受ける。細かい絞りは U3a 段階末の security 確認）
     new iam.Role(this, 'GlobalRole', {
       roleName: globalRoleName(env),
-      description: 'afro-cms global (cross-tenant) items role. Trust: sts-broker-global only. Cannot read T# (tenant) keys.',
+      description: 'afro-cms global (cross-tenant) items role. Trust: listed Lambdas only (GLOBAL_ASSUMERS). Cannot read T# (tenant) keys.',
       maxSessionDuration: Duration.hours(1),
-      assumedBy: new iam.ArnPrincipal(brokerGlobal.role.roleArn),
+      assumedBy: new iam.CompositePrincipal(...GLOBAL_ASSUMERS.map((k) => new iam.ArnPrincipal(fns[k].role.roleArn))),
       inlinePolicies: { data: doc(globalStatements(env, props.keyArn)) },
     });
-    // 呼べる相手を Lambda の資源ポリシーで固定（呼び出し元の素性は入力ではなく IAM が決める）
-    const roleOf = (k: FnKey) => assumers.find((a) => a.k === k)!.f.role;
-    for (const a of assumers) brokerGlobal.fn.addPermission(`InvokeBrokerGlobal-${a.k}`, { principal: a.f.role, action: 'lambda:InvokeFunction' });
-    for (const k of TENANT_BROKER_INVOKERS) brokerTenant.fn.addPermission(`InvokeBrokerTenant-${k}`, { principal: roleOf(k), action: 'lambda:InvokeFunction' });
+    for (const k of GLOBAL_ASSUMERS) fns[k].role.addToPolicy(new iam.PolicyStatement({ actions: ['sts:AssumeRole'], resources: [roleArn(env, globalRoleName(env))] }));
+    // 会社用の仲介を呼べる相手（資源ポリシー）
+    for (const k of TENANT_BROKER_INVOKERS) broker.fn.addPermission(`InvokeBroker-${k}`, { principal: fns[k].role, action: 'lambda:InvokeFunction' });
+    // 仲介の呼び出し（identity 側。同一アカウントでも明示）
+    for (const k of TENANT_BROKER_INVOKERS) fns[k].role.addToPolicy(new iam.PolicyStatement({ actions: ['lambda:InvokeFunction'], resources: [fnArn(env, 'stsBroker')] }));
 
-    // 認証の回数の表（名前から組み立てる。認証スタックに依存しない）。api-identity は自分の確認、api-admin は解除で使う（GetItem/UpdateItem のみ）
+    // 認証の回数の表（名前から組み立てる）: 画面の API は読むだけ（P0 のロック確認）、api-admin は解除のため書く（Put）
     const counterArn = tableArn(env, authCounterTableName(env));
-    for (const a of assumers) a.f.role.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:GetItem', 'dynamodb:UpdateItem'], resources: [counterArn] }));
-    // Cognito の権限は別の IAM Policy（トリガー登録との循環を避ける）
-    const identity = assumers.find((a) => a.k === 'apiIdentity')!.f;
-    this.identityFn = identity.fn;
-    this.adminFn = assumers.find((a) => a.k === 'apiAdmin')!.f.fn;
-    new iam.Policy(this, 'IdentityPoolAccess', {
-      policyName: `${pfx(env)}-fn-api-identity-pool`,
-      roles: [identity.role],
-      statements: [new iam.PolicyStatement({ actions: ['cognito-idp:AdminGetUser', 'cognito-idp:AdminDeleteUser'], resources: [props.userPoolArn] })],
+    fns.apiIdentity.role.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:GetItem'], resources: [counterArn] }));
+    fns.apiAdmin.role.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:GetItem', 'dynamodb:PutItem'], resources: [counterArn] }));
+    // 招待メール（MAIL_FROM。stg は SES sandbox＝確認済み宛先のみ・Q-028）
+    for (const k of ['apiIdentity', 'apiAdmin'] as const) fns[k].role.addToPolicy(new iam.PolicyStatement({ actions: ['ses:SendEmail'], resources: [`arn:aws:ses:${this.region}:${this.account}:identity/*`] }));
+    // Cognito の権限は別の IAM Policy（トリガー登録との循環を避ける）。招待取り消しで利用者を消す stream-invite だけ
+    new iam.Policy(this, 'StreamInvitePoolAccess', {
+      policyName: `${pfx(env)}-fn-stream-invite-pool`,
+      roles: [fns.streamInvite.role],
+      statements: [new iam.PolicyStatement({ actions: ['cognito-idp:ListUsers', 'cognito-idp:AdminDeleteUser'], resources: [props.userPoolArn] })],
     });
-    // PreSignUp / PostConfirmation（招待の確認・claimInvite）。呼び出し許可はここ（関数のあるスタック）で付ける
-    new lambda.CfnPermission(this, 'InvokeIdentityFromPool', {
-      action: 'lambda:InvokeFunction', functionName: identity.fn.functionName, principal: 'cognito-idp.amazonaws.com', sourceArn: props.userPoolArn,
-    });
-    // 招待の取り消し（cms-main の INVITE# の変更）→ api-identity。Streams は表全体の記録を読める権限になる（キーでの絞りは IAM で不可。絞りは filter のみ＝境界ではない）
-    identity.role.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:DescribeStream', 'dynamodb:GetRecords', 'dynamodb:GetShardIterator'], resources: [props.mainStreamArn] }));
-    identity.role.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:ListStreams'], resources: [`arn:aws:dynamodb:${this.region}:${this.account}:table/${pfx(env)}-cms-*/stream/*`] }));
-    identity.role.addToPolicy(new iam.PolicyStatement({ actions: ['kms:Decrypt'], resources: [props.keyArn], conditions: { StringEquals: { 'kms:ViaService': `dynamodb.${this.region}.amazonaws.com` } } }));
+    // PreSignUp / PostConfirmation の呼び出し許可（関数のあるスタックで付ける）
+    for (const k of ['authPresignup', 'authPostconfirmation'] as const) {
+      new lambda.CfnPermission(this, `InvokeFromPool-${k}`, { action: 'lambda:InvokeFunction', functionName: fns[k].fn.functionName, principal: 'cognito-idp.amazonaws.com', sourceArn: props.userPoolArn });
+    }
+    this.identityFn = fns.apiIdentity.fn;
+    this.adminFn = fns.apiAdmin.fn;
+    // 招待の取り消し（cms-main の INVITE# の変更）→ stream-invite。Streams は表全体の記録を読める権限になる（キーでの絞りは IAM で不可。filter は境界ではない）
+    const si = fns.streamInvite.role;
+    si.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:DescribeStream', 'dynamodb:GetRecords', 'dynamodb:GetShardIterator'], resources: [props.mainStreamArn] }));
+    si.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:ListStreams'], resources: [`arn:aws:dynamodb:${this.region}:${this.account}:table/${pfx(env)}-cms-*/stream/*`] }));
+    si.addToPolicy(new iam.PolicyStatement({ actions: ['kms:Decrypt'], resources: [props.keyArn], conditions: { StringEquals: { 'kms:ViaService': `dynamodb.${this.region}.amazonaws.com` } } }));
     const inviteDlq = new sqs.Queue(this, 'InviteStreamDlq', { queueName: `${pfx(env)}-invite-stream-dlq`, enforceSSL: true, retentionPeriod: Duration.days(14), removalPolicy: env === 'prod' ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY });
     new cloudwatch.Alarm(this, 'InviteStreamDlqAlarm', {
       alarmName: `${pfx(env)}-invite-stream-dlq-not-empty`,
@@ -119,7 +127,7 @@ export class AccessStack extends Stack {
       comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
     }).addAlarmAction(new cwActions.SnsAction(props.alertTopic));
     const inviteMap = new lambda.EventSourceMapping(this, 'InviteStream', {
-      target: identity.fn,
+      target: fns.streamInvite.fn,
       eventSourceArn: props.mainStreamArn,
       startingPosition: lambda.StartingPosition.LATEST,
       batchSize: 10,
@@ -129,7 +137,7 @@ export class AccessStack extends Stack {
       onFailure: new sources.SqsDlq(inviteDlq),
       filters: [lambda.FilterCriteria.filter({ dynamodb: { Keys: { PK: { S: lambda.FilterRule.beginsWith('INVITE#') } } } })],
     });
-    inviteMap.node.addDependency(identity.role);
+    inviteMap.node.addDependency(si);
 
     // ---- 移行専用の書き込みロール（U6。計画 §13 #14）: Identity Center の人だけ・T_switch まで・追記専用表は Put 系のみ
     new iam.CfnRole(this, 'MigrationRole', {
