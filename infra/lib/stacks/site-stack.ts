@@ -49,7 +49,7 @@ export interface SiteLpStackProps extends StackProps {
 
 /**
  * LP（紹介ページ）の配信。www.afroaicms.ai が正、afroaicms.ai は www へ転送。
- *  - 証明書は us-east-1（CloudFront の条件）。afroaicms.ai・www・cms（cms は AWS 本番の CMS 画面をつなぐときに使う）
+ *  - 証明書は us-east-1（CloudFront の条件）。afroaicms.ai・www・app（app は AWS 本番の CMS 画面をつなぐときに使う）
  *  - 中身は afro-cms-demo の lp/ と public/media の動画（scripts/publish-lp.mjs で同期）。個人情報なし
  *  - 検索除け（X-Robots-Tag: noindex）を付けたまま公開する（文言の根拠確認・問い合わせ方法が未決のため）
  *  - WAF は付けない（静的ファイルのみ・継続費用を増やさない）
@@ -62,7 +62,7 @@ export class SiteLpStack extends Stack {
 
     const cert = new acm.Certificate(this, 'Cert', {
       domainName: apex,
-      subjectAlternativeNames: [www, siteHost('cms')],
+      subjectAlternativeNames: [www, siteHost('app')],
       validation: acm.CertificateValidation.fromDns(props.zone),
     });
     cert.applyRemovalPolicy(RemovalPolicy.RETAIN);

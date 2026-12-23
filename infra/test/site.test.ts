@@ -28,13 +28,13 @@ test('dns: prod の us-east-1・ゾーン 1 つ（afroaicms.ai）・RETAIN・終
   assert.equal(built.filter((x) => /-(dns|lp)$/.test(x.stackName)).length, 2);
 });
 
-test('lp: 証明書（apex・www・cms・DNS 検証）・CloudFront は別名 apex+www・TLS1.2・OAC・転送関数・noindex・A/AAAA 4 件・RETAIN', () => {
+test('lp: 証明書（apex・www・app・DNS 検証）・CloudFront は別名 apex+www・TLS1.2・OAC・転送関数・noindex・A/AAAA 4 件・RETAIN', () => {
   const { s, t } = get('afrocms-prod-lp');
   assert.equal(s.region, VIRGINIA);
   assert.equal(s.terminationProtection, true);
   const [c] = res(t, 'AWS::CertificateManager::Certificate');
   assert.equal(c.Properties.DomainName, SITE_DOMAIN);
-  assert.deepEqual(c.Properties.SubjectAlternativeNames, [`www.${SITE_DOMAIN}`, `cms.${SITE_DOMAIN}`]);
+  assert.deepEqual(c.Properties.SubjectAlternativeNames, [`www.${SITE_DOMAIN}`, `app.${SITE_DOMAIN}`]);
   assert.equal(c.Properties.ValidationMethod, 'DNS');
   const ds = res(t, 'AWS::CloudFront::Distribution');
   assert.equal(ds.length, 1);
