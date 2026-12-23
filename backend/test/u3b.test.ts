@@ -221,3 +221,23 @@ test('quality flow to completion', async () => {
   assert.equal((await checks('dev1')).statusCode, 409); // completed: no more edits
   assert.equal((await w.call('dev1', 'POST', `${base}/quality:submit`, { body: { revision: 1 } })).statusCode, 409);
 });
+test('CR-M1: cross-stage race: design:reopen vs build:submit read each other\'s stage; exactly one wins, the other 409 (META-wide metaRev)', async () => {
+  const w = world({ requirements: { status: 'approved', revision: 1 }, design: { status: 'approved', revision: 1 }, build: { status: 'declared', revision: 0, stagingUrl: 'https://s.example.com' } });
+  const [a, b] = await Promise.all([
+    w.call('adm', 'POST', `${base}/design:reopen`, { body: { revision: 1, note: 'again' } }),
+    w.call('dev1', 'POST', `${base}/build:submit`, { body: {} }),
+  ]);
+  assert.deepEqual([a.statusCode, b.statusCode].sort(), [200, 409]);
+  const m = w.meta0();
+  assert.ok(!(m.design.status === 'draft' && m.build.status === 'requested'), 'never reopened design with a build in review');
+  assert.equal(m.metaRev, 1);
+});
+test('CR-M1: an archived flip AFTER the in-unit META read fails the Tx (archived is part of the guard); a write with no META op is guarded too', async () => {
+  const w = world({ requirements: { status: 'approved', revision: 1 } });
+  const orig = w.db.get.bind(w.db);
+  let reads = 0;
+  w.db.get = async (t, k) => { const r = await orig(t, k); if (k.SK === 'META' && r && ++reads === 2) w.db.put('main', { ...r, archived: true } as never); return r; }; // read 1: loadEnv, read 2: inside the idempotent unit
+  const r = await w.call('adm', 'POST', `${base}/messages`, { body: { text: 'hello' } });
+  assert.equal(r.statusCode, 409);
+  assert.equal(w.db.tables.audit.size, 0);
+});

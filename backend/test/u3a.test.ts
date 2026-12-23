@@ -258,3 +258,21 @@ test('DynamoDB adapter: expressions, cancellation reasons, query cursor', async 
   const q = dynamoDataPort({ send: async (c: any) => ({ Items: [{ PK: 'z' }], LastEvaluatedKey: { PK: 'z', SK: 'y' }, in: c.input }) }, names);
   const r = await q.query({ table: 'main', pk: 'P', limit: 1 }); assert.ok(r.nextCursor); await assert.rejects(q.query({ table: 'main', pk: 'P', limit: 1, cursor: '!!' }));
 });
+test('M3: a token without any usable username claim fails closed (401), the handler never runs', async () => {
+  let ran = 0; const w = world({ 'users.list': async () => { ran++; return { statusCode: 200, body: {} }; } });
+  const ev: HttpEvent = { requestContext: { http: { method: 'GET', sourceIp: '1.2.3.4' }, authorizer: { jwt: { claims: { sub: 'adm', email_verified: 'true', mfa_enrolled: 'true' } } } }, rawPath: '/users', headers: {} };
+  const r = await handleHttp(w.deps, ev); assert.equal(r.statusCode, 401); assert.equal(ran, 0);
+});
+test('L4: org idleMinutes with no activity record yet: request is allowed (no 500), the record is written; stale record => IDLE_TIMEOUT', async () => {
+  const w = world(); w.db.put('main', { ...T.settings(A), mfaRequired: false, ipAllowlist: [], idleMinutes: 30, ver: 1, schema_version: 1 });
+  const first = await w.call('own', 'GET', `/orgs/${A}/members`, { org: A }); assert.equal(first.statusCode, 200);
+  assert.equal(w.db.tables.main.get(`${G.user('own').PK}||${G.user('own').SK}`)?.lastActivityAt, NOW);
+  w.db.put('main', { ...U('own', 'client'), lastActivityAt: NOW - 31 * 60_000 });
+  const idle = await w.call('own', 'GET', `/orgs/${A}/members`, { org: A }); assert.equal(idle.json.error?.reason, 'IDLE_TIMEOUT');
+});
+test('Tx: two operations on the same item are refused (runTx and FakeDb), like DynamoDB', async () => {
+  const { runTx } = await import('../src/platform/tx.ts'); const db = new FakeDb();
+  const k = { PK: 'a', SK: 'b' };
+  await assert.rejects(runTx(db, [{ op: 'Put', table: 'main', item: { ...k }, label: 'x' }, { op: 'Check', table: 'main', key: k, cond: { kind: 'exists' }, label: 'y' }]), (e: Error) => e.name === 'KeyError');
+  await assert.rejects(db.transact([{ op: 'Put', table: 'main', item: { ...k }, label: 'x' }, { op: 'Delete', table: 'main', key: k, label: 'y' }]), (e: Error) => e.name === 'KeyError');
+});

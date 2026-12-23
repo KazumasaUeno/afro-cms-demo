@@ -6,15 +6,16 @@ import { createHash } from 'node:crypto';
 import { ApiError } from '../../platform/errors.ts';
 import { auditAppendOp } from '../../platform/audit.ts';
 import { TenantKeys, tenantPk } from '../../platform/keys.ts';
-import type { AttrValue, Item, Key, TxOp } from '../../platform/ports.ts';
+import type { AttrValue, Condition, Item, Key, TxOp } from '../../platform/ports.ts';
 import type { Ctx } from '../common/pipeline.ts';
 import type { DataPort } from '../common/data.ts';
+import { isoOf as iso } from '../../platform/env.ts';
+export { iso };
 
 export type Stage = 'requirements' | 'schedule' | 'sitemap' | 'design' | 'build' | 'quality';
 export type Summary = Record<string, AttrValue> & { status?: string; revision?: number };
 
 export const MAX_REVISION = 50;
-export const iso = (ms: number): string => new Date(ms).toISOString();
 export const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex');
 /** Precondition failure: 409 CONFLICT carrying a short machine reason in details (never request values). */
 export const pre = (reason: string): ApiError => new ApiError('CONFLICT', { details: { reason } });
@@ -119,17 +120,31 @@ export const summaryOf = (meta: Item, stage: Stage): Summary | null => {
 /** side is derived from the ROLE, never from the request (X03). */
 export const sideOf = (ctx: Ctx): 'afro' | 'client' => (ctx.actor.role === 'client' ? 'client' : 'afro');
 
-/** META update guarded by the exact summary read (C2). `set` values replace the whole stage map. */
-export function metaStageOp(env: ProjEnv, stage: Stage, before: Summary | null, after: Summary, more: Record<string, AttrValue> = {}): TxOp {
+/** Archived is part of every META guard (the Tx re-checks what authz saw): a project archived between read and write cannot be written. */
+export const notArchived: Condition = { kind: 'attrEqualsOrAbsent', attr: 'archived', value: false };
+/**
+ * META-wide guard (CR-M1): `metaRev` is bumped by EVERY metaStageOp, so any write that read another stage's summary (gates such as "design approved",
+ * "requirements approved", "build started") fails with 409 when ANY stage changed since the read. Old items without metaRev count as 0.
+ */
+export const metaGuard = (env: ProjEnv): Condition => ({ kind: 'all', of: [{ kind: 'attrEqualsOrAbsent', attr: 'metaRev', value: Number(env.meta.metaRev ?? 0) }, notArchived] });
+
+/** META update guarded by the META revision read (C2 + CR-M1). `set` values replace the whole stage map. `before` documents the summary the caller decided on (the guard itself is metaRev). */
+export function metaStageOp(env: ProjEnv, stage: Stage, _before: Summary | null, after: Summary, more: Record<string, AttrValue> = {}): TxOp {
   const ctx = env.ctx;
   // ONE op per item per Tx (DynamoDB): everything that must change on META goes into this op (`more`).
   const set: Record<string, AttrValue> = { ...more, [stage]: after, updatedAt: iso(ctx.now), updatedBy: ctx.actor.sub };
-  const op: TxOp = { op: 'Update', table: 'main', key: META(env.org, env.p), set, cond: before ? { kind: 'attrEquals', attr: stage, value: before } : { kind: 'exists' }, label: `state:${stage}` };
-  return op;
+  return { op: 'Update', table: 'main', key: META(env.org, env.p), set, add: { metaRev: 1 }, cond: metaGuard(env), label: `state:${stage}` };
 }
-/** Same guard without writing the summary (content edits that are only legal in one status). */
-export function metaStageCheck(env: ProjEnv, stage: Stage, before: Summary): TxOp {
-  return { op: 'Check', table: 'main', key: META(env.org, env.p), cond: { kind: 'attrEquals', attr: stage, value: before }, label: `state:${stage}` };
+/** Same guard without writing anything (content edits that are only legal in one status / need another stage's state). */
+export function metaStageCheck(env: ProjEnv, stage: Stage, _before: Summary): TxOp {
+  return { op: 'Check', table: 'main', key: META(env.org, env.p), cond: metaGuard(env), label: `state:${stage}` };
+}
+/** Writes that have no META op still re-check "not archived" inside the Tx. */
+export function withArchivedGuard(env: ProjEnv, ops: TxOp[]): TxOp[] {
+  if (ops.length === 0) return ops;
+  const k = META(env.org, env.p);
+  if (ops.some((o) => o.table === 'main' && (o.op === 'Put' ? o.item.PK === k.PK && o.item.SK === k.SK : o.key.PK === k.PK && o.key.SK === k.SK))) return ops;
+  return [...ops, { op: 'Check', table: 'main', key: k, cond: notArchived, label: 'state:archived' }];
 }
 
 export interface Approval { kind: string; rev: number; action: string; payload?: Record<string, AttrValue>; proxyNote?: string; chained?: boolean; /** overrides the id tail (build URL changes: build#u{seq}) */ idTail?: string }

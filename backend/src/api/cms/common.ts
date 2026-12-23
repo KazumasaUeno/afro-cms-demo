@@ -88,6 +88,8 @@ export const K = {
   page: (o: string, p: string, id: string): Key => TenantKeys.projectItem(o, p, 'CMSPAGE', id),
   draft: (o: string, p: string, id: string): Key => TenantKeys.projectItem(o, p, 'CMSDRAFT', id),
   published: (o: string, p: string, id: string): Key => TenantKeys.projectItem(o, p, 'CMSPUB', id),
+  /** per-page delivery state (CR-M2): its own item, so a delivery finishing and a page save never overwrite each other */
+  delivery: (o: string, p: string, id: string): Key => TenantKeys.projectItem(o, p, 'CMSDELIV', id),
   version: (o: string, p: string, id: string, seq: number): Key => TenantKeys.projectItem(o, p, 'CMSVER', id, pad(seq)),
   slug: (o: string, p: string, slugKey: string): Key => ({ PK: TenantKeys.project(o, p).PK, SK: sk('CMSSLUG', slugKey) }),
   asset: (o: string, p: string, id: string): Key => TenantKeys.projectItem(o, p, 'CMSASSET', id),
@@ -97,7 +99,7 @@ export const K = {
   reviews: (o: string, p: string): Key => TenantKeys.projectItem(o, p, 'CMSREVIEWS'),
   tick: (o: string, p: string): Key => TenantKeys.projectItem(o, p, 'CMSTICK'),
   /** prefixes for Query */
-  pagePrefix: 'CMSPAGE#', jobPrefix: 'CMSJOB#', assetPrefix: 'CMSASSET#', evtPrefix: 'CMSEVT#',
+  pagePrefix: 'CMSPAGE#', deliveryPrefix: 'CMSDELIV#', jobPrefix: 'CMSJOB#', assetPrefix: 'CMSASSET#', evtPrefix: 'CMSEVT#',
 };
 
 export const isoOf = (v: unknown): string => (typeof v === 'string' ? v : '');

@@ -14,8 +14,8 @@ import type { CmsServices, ObjectStore } from '../api/cms/services.ts';
 import type { AppDeps } from '../api/common/pipeline.ts';
 import { HANDLERS } from '../api/handlers.ts';
 import { dataPorts, loadTenantCreds, sink } from './wiring.ts';
+import { requireEnv as env } from '../platform/env.ts';
 
-const env = (k: string): string => { const v = process.env[k]; if (!v) throw new Error(`missing env ${k}`); return v; };
 
 /** presigned URLs live 5 min: a credential with less than 7 min left is replaced (the URL must not outlive its signer) */
 const cache = new Map<string, { creds: Credentials; store: ObjectStore }>();

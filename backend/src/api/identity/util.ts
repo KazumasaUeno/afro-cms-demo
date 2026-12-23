@@ -22,10 +22,11 @@ export function reqEmail(b: Record<string, unknown>, k = 'email'): string {
 }
 export const num = (v: unknown, d = 0): number => (typeof v === 'number' ? v : d);
 export const strOf = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
-export const iso = (ms: number): string => new Date(ms).toISOString();
 export function item(it: Item | null | undefined): Item { if (!it) throw new ApiError('NOT_FOUND'); return it; }
 
 import type { IdemResult } from '../../platform/idempotency.ts';
+import { isoOf as iso } from '../../platform/env.ts';
+export { iso };
 /** Stored/fresh idempotent result -> HTTP result (version from body.ver). */
 export function fromIdem(r: IdemResult, extra: Record<string, unknown> = {}): HandlerOut {
   const body = r.response.body;

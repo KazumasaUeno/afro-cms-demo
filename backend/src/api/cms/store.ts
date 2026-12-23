@@ -7,10 +7,10 @@ import type { DataPort } from '../common/data.ts';
 import { T } from '../common/model.ts';
 import { clean, isoOf, K, packDoc, projectStageOf, unpackDoc } from './common.ts';
 import type { CmsCaller, CmsProject, Rec } from './common.ts';
+import { isoOf as iso } from '../../platform/env.ts';
 
 const OWNED = ['PK', 'SK', 'GSI1PK', 'GSI1SK', 'GSI2PK', 'GSI2SK', 'ver', 'schema_version', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy', 'entity', 'projectId'];
 const strip = (r: Rec): Rec => { const o: Rec = {}; for (const [k, v] of Object.entries(r)) if (!OWNED.includes(k) && v !== undefined) o[k] = v; return o; };
-const iso = (ms: number): string => new Date(ms).toISOString();
 
 /** META + publish target -> the project facts the planners need. */
 export async function readProject(t: DataPort, org: string, p: string): Promise<{ project: CmsProject; target: Item | null }> {
@@ -26,16 +26,19 @@ export const bodyOf = (it: Item | null): Rec => {
   return { title: it.title, doc: unpackDoc(it.docJson), seoTitle: it.seoTitle ?? '', seoDescription: it.seoDescription ?? '', coverAssetId: typeof it.coverAssetId === 'string' ? it.coverAssetId : null, savedAt: it.savedAt };
 };
 export interface Stamp { org: string; p: string; actor: CmsCaller; now: number }
-export interface Bundle { page: Rec | null; draft: Rec; published: Rec | null }
+export interface Bundle { page: Rec | null; draft: Rec; published: Rec | null; delivery: Rec | null }
+/** delivery item -> the page's `deliveryState` value */
+export const deliveryOf = (it: Item | null): Rec | null => (it ? clean({ seq: it.seq, state: it.state, at: it.at, code: it.code }) : null);
 export async function readBundle(t: DataPort, org: string, p: string, id: string): Promise<Bundle> {
-  const [pg, dr, pb] = await Promise.all([t.get('main', K.page(org, p, id)), t.get('main', K.draft(org, p, id)), t.get('main', K.published(org, p, id))]);
-  return { page: pageOf(pg), draft: bodyOf(dr), published: pb ? bodyOf(pb) : null };
+  const [pg, dr, pb, dl] = await Promise.all([t.get('main', K.page(org, p, id)), t.get('main', K.draft(org, p, id)), t.get('main', K.published(org, p, id)), t.get('main', K.delivery(org, p, id))]);
+  return { page: pageOf(pg), draft: bodyOf(dr), published: pb ? bodyOf(pb) : null, delivery: deliveryOf(dl) };
 }
 
 /** the public view of a page item (no keys; `history` only when asked) */
-export function pageView(it: Item, withHistory: boolean): Rec {
+export function pageView(it: Item, withHistory: boolean, delivery?: Rec | null): Rec {
   const v = strip(it);
   if (!withHistory) delete v.history;
+  if (delivery) v.deliveryState = delivery; else delete v.deliveryState;
   return { ...v, ver: it.ver, createdAt: it.createdAt, updatedAt: it.updatedAt };
 }
 
@@ -54,16 +57,18 @@ export function opsFromPlan(plan: Rec, prev: Item | null, s: Stamp): TxOp[] {
   const ops: TxOp[] = [];
   const pg = plan.page as Rec;
   const id = pg.pageId as string;
-  const newVer = (prev ? Number(prev.ver) : 0) + 1;
+  const newVer = nextVer(prev);
   if (plan.deletePage) {
     ops.push({ op: 'Delete', table: 'main', key: K.page(s.org, s.p, id), cond: { kind: 'attrEquals', attr: 'ver', value: Number(prev?.ver) }, label: 'version:cms-page' });
-    ops.push({ op: 'Delete', table: 'main', key: K.draft(s.org, s.p, id), label: 'draft-delete' }, { op: 'Delete', table: 'main', key: K.published(s.org, s.p, id), label: 'published-delete' });
+    ops.push({ op: 'Delete', table: 'main', key: K.delivery(s.org, s.p, id), label: 'delivery-delete' }, { op: 'Delete', table: 'main', key: K.draft(s.org, s.p, id), label: 'draft-delete' }, { op: 'Delete', table: 'main', key: K.published(s.org, s.p, id), label: 'published-delete' });
     if (plan.deleteSlugKey) ops.push({ op: 'Delete', table: 'main', key: K.slug(s.org, s.p, plan.deleteSlugKey), label: 'slug-delete' });
   } else {
     const sched = pg.status === 'scheduled' && typeof pg.scheduledAt === 'string';
     const idx = sched ? deriveIndexKeys('CMS_SCHEDULED', { orgId: s.org, projectId: s.p, at: pg.scheduledAt, id }, 'tenant') : {};
-    const item: Item = { ...strip(pg), ...K.page(s.org, s.p, id), ...idx, entity: 'CMS_PAGE', projectId: s.p, ver: newVer, ...stamps(s, prev) } as Item;
+    const { deliveryState, ...pgRest } = pg; // delivery state lives in its own item (CR-M2)
+    const item: Item = { ...strip(pgRest), ...K.page(s.org, s.p, id), ...idx, entity: 'CMS_PAGE', projectId: s.p, ver: newVer, ...stamps(s, prev) } as Item;
     ops.push({ op: 'Put', table: 'main', item, ...(prev ? { cond: { kind: 'attrEquals' as const, attr: 'ver', value: Number(prev.ver) } } : { cond: { kind: 'notExists' as const } }), label: prev ? 'version:cms-page' : 'create:cms-page' });
+    if (deliveryState && JSON.stringify(deliveryState) !== JSON.stringify(prev?.deliveryState)) ops.push({ op: 'Put', table: 'main', item: { ...K.delivery(s.org, s.p, id), entity: 'CMS_DELIVERY', ...(deliveryState as Rec), schema_version: SCHEMA_VERSION } as Item, label: 'delivery-state' });
     const body = plan.draftCopy ?? plan.draft;
     if (body) ops.push({ op: 'Put', table: 'main', item: bodyItem(K.draft(s.org, s.p, id), 'CMS_DRAFT', body, s), label: 'draft' });
     if (plan.publishedCopy) ops.push({ op: 'Put', table: 'main', item: bodyItem(K.published(s.org, s.p, id), 'CMS_PUBLISHED', plan.publishedCopy, s), label: 'published' });
@@ -89,4 +94,5 @@ export function opsFromPlan(plan: Rec, prev: Item | null, s: Stamp): TxOp[] {
   if (plan.reviewCountDelta) ops.push({ op: 'Update', table: 'main', key: K.reviews(s.org, s.p), add: { count: plan.reviewCountDelta }, set: { entity: 'CMSREVIEWS', schema_version: SCHEMA_VERSION, updatedAt: iso(s.now) }, label: 'reviews' });
   return ops;
 }
-export const nextVer = (prev: Item | null): number => (prev ? Number(prev.ver) : 0) + 1;
+/** ONE version rule (CR-M3, same as project/docs.ts saveDocOp): a missing doc reads as ver 1; the first save (If-Match-Version 1, notExists) stores ver 2; later saves store ver+1. */
+export const nextVer = (prev: Item | null): number => (prev ? Number(prev.ver) : 1) + 1;

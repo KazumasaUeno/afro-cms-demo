@@ -11,8 +11,8 @@ import type { AuthDeps } from '../api/identity/auth/triggers.ts';
 import { lockMailer } from '../api/identity/auth/lockMail.ts';
 import { sesMailer } from '../api/common/ses.ts';
 import { sink } from './wiring.ts';
+import { requireEnv as need } from '../platform/env.ts';
 
-const need = (k: string): string => { const v = process.env[k]; if (!v) throw new Error(`missing env ${k}`); return v; };
 export function authDeps(fn: string): AuthDeps {
   const mail = sesMailer(new SESv2Client({}), { from: need('MAIL_FROM') });
   const cognito = cognitoAuthPort(new CognitoIdentityProviderClient({}), { userPoolId: need('USER_POOL_ID'), internalClientId: need('INTERNAL_CLIENT_ID') });

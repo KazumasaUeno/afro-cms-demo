@@ -100,6 +100,7 @@ function parseBody(ev: HttpEvent): Record<string, unknown> {
   return v as Record<string, unknown>;
 }
 
+const ACTIVITY_TOUCH_MS = 60_000;
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v.length > 0 ? v : undefined);
 const NO_ITEM = (it: Item | null): Item | null => { if (it) assertSchemaVersion(it); return it; };
 
@@ -130,9 +131,14 @@ export async function handleHttp(deps: AppDeps, ev: HttpEvent): Promise<HttpResu
     const tokenClaims = { sub, email: email ?? '', emailVerified: claims.email_verified === true || claims.email_verified === 'true', mfaEnrolled: claims.mfa_enrolled === true || claims.mfa_enrolled === 'true' };
     const now = deps.now();
     const lockName = str(claims['cognito:username']) ?? str(claims.username) ?? (email ? usernameOf(email) : undefined); // the Cognito username (== lowercase e-mail by PreSignUp); same value the Verify trigger keys the counter by
+    if (!lockName) { log.warn('no_lock_name'); throw new ApiError('UNAUTHENTICATED'); } // M3: no name => the P0 lock check cannot run => fail closed
     const facts = await loadFacts(deps, spec, m.params, hdr, tokenClaims, lockName, sourceIpOf(ev), now);
     const decision = judge(spec.rule, facts);
     if (!decision.allow) throw decision.error;
+    if (facts.touchActivity) { // best effort: a failed touch never blocks the request (the idle check itself already passed)
+      await deps.ports.global().transact([{ op: 'Update', table: 'main', key: G.user(sub), set: { lastActivityAt: now }, cond: { kind: 'exists' }, label: 'touch' }])
+        .catch((e: unknown) => log.warn('activity_touch_failed', { errorName: e instanceof Error ? e.name : 'unknown' }));
+    }
 
     // header protocol (after authz: a caller who may not use the route learns nothing about its header rules)
     let reqId: string | undefined;
@@ -178,14 +184,14 @@ function publicCtx(deps: AppDeps, spec: RouteSpec, params: Record<string, string
   return { spec, params, query, body, requestId, actor: nope as never, mfaEnrolled: false, orgId: undefined, activeOrg: undefined, project: undefined, now: deps.now(), log, ports: deps.ports, deps, ifMatch: undefined, reqId: undefined, matched: 'public', idem: nope };
 }
 
-async function loadFacts(deps: AppDeps, spec: RouteSpec, params: Record<string, string>, hdr: Record<string, string>, claims: Facts['claims'], lockName: string | undefined, sourceIp: string, now: number): Promise<Facts> {
+async function loadFacts(deps: AppDeps, spec: RouteSpec, params: Record<string, string>, hdr: Record<string, string>, claims: Facts['claims'], lockName: string, sourceIp: string, now: number): Promise<Facts & { touchActivity?: boolean }> {
   const g = deps.ports.global();
   const userItem = NO_ITEM(await g.get('main', G.user(claims.sub)));
   const user: UserRecord | null = userItem ? toUser(userItem) : null;
-  const facts: Facts = { claims, user, request: { sourceIp, now } };
+  const facts: Facts & { touchActivity?: boolean } = { claims, user, request: { sourceIp, now } };
 
   // P0 lock check: GetItem on the counter table keyed sha256(lowercase username) (design B SoT). The USER# mirror is also honoured. Errors propagate (fail closed => 500).
-  const counter = lockName ? await deps.counter.get(nameHash(lockName)) : null;
+  const counter = await deps.counter.get(nameHash(lockName));
   const mirror = typeof userItem?.adminLockAt === 'number' ? userItem.adminLockAt : undefined;
   let lock: LockState | undefined = counter ? (counter as LockState) : undefined;
   if (mirror !== undefined && lock?.adminLockAt === undefined) lock = { ...(lock ?? { failCount: 0, lockEvents: [], ver: 0 }), adminLockAt: mirror };
@@ -205,6 +211,11 @@ async function loadFacts(deps: AppDeps, spec: RouteSpec, params: Record<string, 
       facts.orgMember = { orgId: raw, status: 'active', orgRole: mem.orgRole === 'owner' ? 'owner' : 'member' };
       const st = NO_ITEM(await deps.ports.tenant(raw).get('main', T.settings(raw)));
       facts.orgSettings = st ? toSettings(st) : null;
+      if (facts.orgSettings?.idleMinutes) { // L4: server-side activity record on the USER# item; unset = fresh (first request after enabling), recorded after the request is allowed
+        const last = typeof userItem?.lastActivityAt === 'number' ? userItem.lastActivityAt : undefined;
+        facts.request.lastActivityAt = last ?? now;
+        if (last === undefined || now - last > ACTIVITY_TOUCH_MS) facts.touchActivity = true;
+      }
     }
   }
   if (spec.rule.tenant === 'project' && params.p !== undefined) {

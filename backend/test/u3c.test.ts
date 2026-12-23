@@ -50,11 +50,11 @@ const tr = (w: ReturnType<typeof world>, sub: string, id: string, body: Record<s
 
 test('create (201, ver 1) -> get -> list; update with If-Match; stale version => 409 VERSION_CONFLICT with currentVersion; unknown id with ver>1 => 404', async () => {
   const w = world();
-  const c = await save(w, 'adm', 'pg1', 1); assert.equal(c.statusCode, 201); assert.equal(c.headers['X-Version'], '1');
+  const c = await save(w, 'adm', 'pg1', 1); assert.equal(c.statusCode, 201); assert.equal(c.headers['X-Version'], '2');
   const g = await w.call('dev1', 'GET', `/projects/${P}/cms/pages/pg1`); assert.equal(g.statusCode, 200); assert.equal(g.json.title, 'T'); assert.equal(g.json.draft.title, 'T'); assert.equal(g.json.history.length, 1);
   const l = await w.call('cli2', 'GET', `/projects/${P}/cms/pages`); assert.equal(l.json.items.length, 1); assert.equal(l.json.items[0].history, undefined);
-  const u = await save(w, 'adm', 'pg1', 1, { title: 'T2' }); assert.equal(u.statusCode, 200); assert.equal(u.headers['X-Version'], '2');
-  const stale = await save(w, 'adm', 'pg1', 1, { title: 'T3' }); assert.equal(stale.statusCode, 409); assert.equal(stale.json.error.code, 'VERSION_CONFLICT'); assert.equal(stale.json.error.details.currentVersion, 2);
+  const u = await save(w, 'adm', 'pg1', 2, { title: 'T2' }); assert.equal(u.statusCode, 200); assert.equal(u.headers['X-Version'], '3');
+  const stale = await save(w, 'adm', 'pg1', 2, { title: 'T3' }); assert.equal(stale.statusCode, 409); assert.equal(stale.json.error.code, 'VERSION_CONFLICT'); assert.equal(stale.json.error.details.currentVersion, 3);
   assert.equal((await save(w, 'adm', 'ghost', 3)).statusCode, 404);
   assert.equal((await save(w, 'adm', 'pg1', 1, { slug: 'a b' })).statusCode, 409); // stale beats validation: nothing is written from a stale view
 });
@@ -63,7 +63,7 @@ test('idempotency: same key replays (no second version bump); same key + differe
   const a = await save(w, 'adm', 'pg1', 1, {}, 'idem-key-000000001'); const b = await save(w, 'adm', 'pg1', 1, {}, 'idem-key-000000001');
   assert.equal(b.headers['Idempotent-Replayed'], 'true'); assert.deepEqual(b.json, a.json);
   assert.equal((await save(w, 'adm', 'pg1', 1, { title: 'other' }, 'idem-key-000000001')).statusCode, 422);
-  assert.equal(((await w.db.get('main', K.page(A, P, 'pg1')))?.ver), 1);
+  assert.equal(((await w.db.get('main', K.page(A, P, 'pg1')))?.ver), 2);
 });
 test('authz: client without can_edit_cms 403; with can_edit_cms ok; unassigned developer 404; other-org client 404; read-only client can read', async () => {
   const w = world();
@@ -92,14 +92,14 @@ test('50 versions: the 51st save deletes the OLDEST snapshot only; audit events 
 test('review flow: client submits; developer cannot approve; admin needs proxy+note; approve needs the SEEN draftHash; publish makes a delivery job + queue message', async () => {
   const w = world();
   await save(w, 'cli', 'pg1', 1);
-  const sub = await tr(w, 'cli', 'pg1', { action: 'requestReview', expectedVer: 1 }); assert.equal(sub.statusCode, 200); assert.equal(sub.json.status, 'review');
+  const sub = await tr(w, 'cli', 'pg1', { action: 'requestReview', expectedVer: 2 }); assert.equal(sub.statusCode, 200); assert.equal(sub.json.status, 'review');
   w.tick(1000);
-  assert.equal((await tr(w, 'dev1', 'pg1', { action: 'approvePublish', expectedVer: 2 })).statusCode, 403);
-  assert.equal((await tr(w, 'adm', 'pg1', { action: 'approvePublish', expectedVer: 2, draftHash: 'a'.repeat(64) })).statusCode, 403); // admin without proxy
-  assert.equal((await tr(w, 'adm', 'pg1', { action: 'approvePublish', expectedVer: 2, proxy: true, draftHash: 'a'.repeat(64) })).statusCode, 400); // note required
-  const bad = await tr(w, 'adm', 'pg1', { action: 'approvePublish', expectedVer: 2, proxy: true, note: 'phone ok', draftHash: 'a'.repeat(64) }); assert.equal(bad.statusCode, 409);
+  assert.equal((await tr(w, 'dev1', 'pg1', { action: 'approvePublish', expectedVer: 3 })).statusCode, 403);
+  assert.equal((await tr(w, 'adm', 'pg1', { action: 'approvePublish', expectedVer: 3, draftHash: 'a'.repeat(64) })).statusCode, 403); // admin without proxy
+  assert.equal((await tr(w, 'adm', 'pg1', { action: 'approvePublish', expectedVer: 3, proxy: true, draftHash: 'a'.repeat(64) })).statusCode, 400); // note required
+  const bad = await tr(w, 'adm', 'pg1', { action: 'approvePublish', expectedVer: 3, proxy: true, note: 'phone ok', draftHash: 'a'.repeat(64) }); assert.equal(bad.statusCode, 409);
   const h = draftHash({ title: 'T', doc: doc(), seoTitle: '', seoDescription: '', coverAssetId: null });
-  const ok = await tr(w, 'adm', 'pg1', { action: 'approvePublish', expectedVer: 2, proxy: true, note: 'phone ok', draftHash: h }); assert.equal(ok.statusCode, 200); assert.equal(ok.json.status, 'published'); assert.equal(ok.json.jobId, 'pg1-p1');
+  const ok = await tr(w, 'adm', 'pg1', { action: 'approvePublish', expectedVer: 3, proxy: true, note: 'phone ok', draftHash: h }); assert.equal(ok.statusCode, 200); assert.equal(ok.json.status, 'published'); assert.equal(ok.json.jobId, 'pg1-p1');
   const job = await w.db.get('main', K.job(A, P, 'pg1-p1')); assert.equal(job?.state, 'queued'); assert.equal(typeof job?.GSI1PK, 'string');
   assert.equal(w.sentQ.length, 1);
   const ev = (await w.call('adm', 'GET', `/projects/${P}/cms/events`)).json.items as Record<string, any>[]; assert.deepEqual(ev.map((e) => e.action), ['submit', 'approve']); assert.equal(ev[1]!.approvedVia, 'proxy');
@@ -108,26 +108,32 @@ test('review flow: client submits; developer cannot approve; admin needs proxy+n
 test('conditional transitions: stale ver => 409; double submit of the same transition (new key) => 409; wrong status => 409', async () => {
   const w = world();
   await save(w, 'cli', 'pg1', 1);
-  assert.equal((await tr(w, 'cli', 'pg1', { action: 'requestReview', expectedVer: 1 })).statusCode, 200);
-  assert.equal((await tr(w, 'cli', 'pg1', { action: 'requestReview', expectedVer: 1 })).statusCode, 409);
+  assert.equal((await tr(w, 'cli', 'pg1', { action: 'requestReview', expectedVer: 2 })).statusCode, 200);
   assert.equal((await tr(w, 'cli', 'pg1', { action: 'requestReview', expectedVer: 2 })).statusCode, 409);
-  assert.equal((await tr(w, 'cli', 'pg1', { action: 'nope', expectedVer: 2 })).statusCode, 400);
+  assert.equal((await tr(w, 'cli', 'pg1', { action: 'requestReview', expectedVer: 3 })).statusCode, 409);
+  assert.equal((await tr(w, 'cli', 'pg1', { action: 'nope', expectedVer: 3 })).statusCode, 400);
 });
 test('schedule puts the page on the scheduler index; saving cancels the schedule and removes the index entry; delete removes everything', async () => {
   const w = world();
   await save(w, 'cli', 'pg1', 1);
   const when = new Date(NOW + 3600_000).toISOString();
-  const s = await tr(w, 'adm', 'pg1', { action: 'schedule', expectedVer: 1, scheduledAt: when, proxy: true, note: 'by phone' }); assert.equal(s.statusCode, 200); assert.equal(s.json.status, 'scheduled');
+  const s = await tr(w, 'adm', 'pg1', { action: 'schedule', expectedVer: 2, scheduledAt: when, proxy: true, note: 'by phone' }); assert.equal(s.statusCode, 200); assert.equal(s.json.status, 'scheduled');
   const it = await w.db.get('main', K.page(A, P, 'pg1')); assert.equal(it?.GSI1PK, `T#${A}#CMSDUE`);
-  assert.equal((await tr(w, 'adm', 'pg1', { action: 'schedule', expectedVer: 2, scheduledAt: new Date(NOW + 60_000).toISOString(), proxy: true, note: 'x' })).statusCode, 409); // status + < 5 min
-  const u = await save(w, 'cli', 'pg1', 2, { title: 'changed' }); assert.equal(u.statusCode, 200);
+  assert.equal((await tr(w, 'adm', 'pg1', { action: 'schedule', expectedVer: 3, scheduledAt: new Date(NOW + 60_000).toISOString(), proxy: true, note: 'x' })).statusCode, 409); // status + < 5 min
+  const u = await save(w, 'cli', 'pg1', 3, { title: 'changed' }); assert.equal(u.statusCode, 200);
   const after = await w.db.get('main', K.page(A, P, 'pg1')); assert.equal(after?.GSI1PK, undefined); assert.equal(after?.status, 'draft');
   const ev = (await w.call('adm', 'GET', `/projects/${P}/cms/events`)).json.items as Record<string, any>[]; assert.ok(ev.some((e) => e.action === 'cancelSchedule'));
-  const d = await tr(w, 'dev1', 'pg1', { action: 'delete', expectedVer: 3 }); assert.equal(d.statusCode, 200);
+  const d = await tr(w, 'dev1', 'pg1', { action: 'delete', expectedVer: 4 }); assert.equal(d.statusCode, 200);
   assert.equal(await w.db.get('main', K.page(A, P, 'pg1')), null); assert.equal(await w.db.get('main', K.draft(A, P, 'pg1')), null); assert.equal(await w.db.get('main', K.slug(A, P, 'page:s-pg1')), null);
 });
 test('slug uniqueness: second page with the same slug => 409 ALREADY_EXISTS; slug lock released on delete', async () => {
   const w = world();
   await save(w, 'adm', 'pg1', 1, { slug: 'about' });
   const r = await save(w, 'adm', 'pg2', 1, { slug: 'about' }); assert.equal(r.statusCode, 409); assert.equal(r.json.error.code, 'ALREADY_EXISTS');
+});
+test('CR-M3: one version rule: create = If-Match 1 (notExists) stores ver 2; two concurrent creators of the same id => one 201, one 409', async () => {
+  const w = world();
+  const [a, b] = await Promise.all([save(w, 'adm', 'pg1', 1), save(w, 'adm', 'pg1', 1, { title: 'other' })]);
+  assert.deepEqual([a.statusCode, b.statusCode].sort(), [201, 409]);
+  assert.equal((await w.db.get('main', K.page(A, P, 'pg1')))?.ver, 2);
 });
