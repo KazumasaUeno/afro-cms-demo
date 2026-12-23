@@ -270,3 +270,9 @@ test('L4: org idleMinutes with no activity record yet: request is allowed (no 50
   w.db.put('main', { ...U('own', 'client'), lastActivityAt: NOW - 31 * 60_000 });
   const idle = await w.call('own', 'GET', `/orgs/${A}/members`, { org: A }); assert.equal(idle.json.error?.reason, 'IDLE_TIMEOUT');
 });
+test('Tx: two operations on the same item are refused (runTx and FakeDb), like DynamoDB', async () => {
+  const { runTx } = await import('../src/platform/tx.ts'); const db = new FakeDb();
+  const k = { PK: 'a', SK: 'b' };
+  await assert.rejects(runTx(db, [{ op: 'Put', table: 'main', item: { ...k }, label: 'x' }, { op: 'Check', table: 'main', key: k, cond: { kind: 'exists' }, label: 'y' }]), (e: Error) => e.name === 'KeyError');
+  await assert.rejects(db.transact([{ op: 'Put', table: 'main', item: { ...k }, label: 'x' }, { op: 'Delete', table: 'main', key: k, label: 'y' }]), (e: Error) => e.name === 'KeyError');
+});

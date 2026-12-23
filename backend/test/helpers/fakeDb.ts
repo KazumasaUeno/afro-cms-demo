@@ -1,4 +1,5 @@
 import { TxCanceledError } from '../../src/platform/ports.ts';
+import { assertDistinctKeys } from '../../src/platform/tx.ts';
 import type { DataPort, QueryReq, QueryRes } from '../../src/api/common/data.ts';
 import type { Condition, Item, Key, TableKey, TxOp, TxPort } from '../../src/platform/ports.ts';
 
@@ -33,6 +34,7 @@ export class FakeDb implements DataPort {
   }
   async transact(ops: TxOp[]): Promise<void> {
     this.txCount++;
+    assertDistinctKeys(ops); // same rule as DynamoDB: one op per item per Tx
     if (this.failNextWith) { const r = this.failNextWith; this.failNextWith = null; throw new TxCanceledError(r); }
     const keyOf = (o: TxOp): Key => (o.op === 'Put' ? { PK: o.item.PK as string, SK: o.item.SK as string } : o.key);
     const reasons = ops.map((o) => (this.ok(o.cond, this.tables[o.table].get(this.k(keyOf(o)))) ? null : 'ConditionalCheckFailed'));
