@@ -1,5 +1,6 @@
 // U3b part 2b: read routes. Missing docs read as 200 / ver 1 / {} (docs.ts convention). Customers never receive staff-only docs; every customer restriction is decided here from stored state, never from the request.
 import { ApiError } from '../../platform/errors.ts';
+import { readPermGen } from '../../platform/permgen.ts';
 import { page, parsePageParams } from '../../platform/pagination.ts';
 import { projectPk } from './common.ts';
 import type { AttrValue, Item } from '../../platform/ports.ts';
@@ -42,6 +43,11 @@ const REV = /^[1-9]\d{0,3}$/;
 const revParam = (ctx: Ctx): number => { const v = ctx.params.v; if (!v || !REV.test(v)) throw notFound(); return Number(v); };
 
 export const readHandlers: Record<string, Handler> = {
+  // amend-3: {gen} only. Authorization = READ rule (staff or client with can_view) already judged by the pipeline; the number itself carries no content.
+  'projects.realtime.get': async (ctx) => {
+    const e = await loadEnv(ctx);
+    return ok({ gen: await readPermGen(e.t, e.org, e.p) });
+  },
   'projects.requirements.get': async (ctx) => {
     const e = await loadEnv(ctx);
     return docOut(await getItem(e, 'REQUIREMENTS'));

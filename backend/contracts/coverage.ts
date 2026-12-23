@@ -91,4 +91,8 @@ export const EXTRA_COVERAGE: readonly { name: string; kind: 'schedule' | 'trigge
   { name: 'cognito.preTokenGenerationV2', kind: 'trigger', note: 'adds mfa_enrolled; scope suppression decision (U1 review #2)', owner: 'U3a' },
   { name: 'cognito.postConfirmation', kind: 'trigger', note: 'hosts claimInvite (copies role/org/projects/flags from the invite; never from input)', owner: 'U3a' },
 ];
+/** Routes that exist only on AWS and answer no Firebase function (amend-3). Each must exist in routes.ts (coverage test). */
+export const EXTRA_ROUTE_COVERAGE: readonly { routeId: string; note: string; owner: string }[] = [
+  { routeId: 'projects.realtime.get', note: 'U4: current permission generation {gen} for the realtime channel name (replaces nothing in Firebase)', owner: 'U4' },
+];
 export const RESERVATION_MAX_AGE_SECONDS = 60 * 60;

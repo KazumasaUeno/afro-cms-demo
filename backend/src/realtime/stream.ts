@@ -12,6 +12,8 @@ import type { PublisherPort } from './publisher.ts';
 import { classify } from './registry.ts';
 import { encodeSignal } from './signal.ts';
 import type { Signal } from './signal.ts';
+import { classifyUser, encodeUserSignal, userChannelName } from './userChannel.ts';
+import type { UserSignal } from './userChannel.ts';
 
 type Attrs = Record<string, { S?: string; N?: string } | undefined>;
 export interface StreamRecord { eventName?: string; eventSourceARN?: string; dynamodb?: { SequenceNumber?: string; Keys?: Attrs; NewImage?: Attrs; OldImage?: Attrs } }
@@ -26,11 +28,14 @@ const tableOf = (arn: string | undefined, t: StreamDeps['tableNames']): TableKey
 };
 const seqLess = (a: string, b: string): boolean => { try { return BigInt(a) < BigInt(b); } catch { return a < b; } };
 
+/** Content-free signal for a `user` channel (no project, no generation). */
+interface PlannedUser { channel: string; signal: UserSignal; seq: string }
 interface Planned { orgId: string; projectId: string; audiences: ('internal' | 'customer')[]; signal: Signal; fixedGen?: number; seq: string }
 
 /** Pure: records -> planned signals (no I/O). Exported for tests. */
-export function plan(records: StreamRecord[], tableNames: StreamDeps['tableNames']): { planned: Planned[]; dropped: number } {
+export function plan(records: StreamRecord[], tableNames: StreamDeps['tableNames']): { planned: Planned[]; userPlanned: PlannedUser[]; dropped: number } {
   const planned: Planned[] = [];
+  const userPlanned: PlannedUser[] = [];
   let dropped = 0;
   for (const r of records) {
     const d = r.dynamodb;
@@ -40,7 +45,14 @@ export function plan(records: StreamRecord[], tableNames: StreamDeps['tableNames
     const seq = d?.SequenceNumber;
     if (!table || !seq || typeof pk !== 'string' || typeof sk !== 'string' || (ev !== 'INSERT' && ev !== 'MODIFY' && ev !== 'REMOVE')) { dropped++; continue; }
     const c = classify(table, pk, sk);
-    if (!c) { dropped++; continue; }
+    if (!c) {
+      // not a project item: maybe a per-user feed (USER# / INVITE# / PROJ# map). Unknown => dropped (fail closed).
+      const ur = classifyUser(table, pk, sk);
+      if (ur.length === 0) { dropped++; continue; }
+      const uv = ev === 'REMOVE' ? undefined : num(d?.NewImage?.ver);
+      for (const x of ur) userPlanned.push({ channel: userChannelName(x.channelId), signal: { kind: x.kind, ...(uv !== undefined ? { ver: uv } : {}) }, seq });
+      continue;
+    }
     if (c.row === 'PERMGEN') {
       // The generation moved: tell the OLD channels (both audiences) once; the new channels get nothing (clients re-subscribe after re-authorization).
       const oldGen = num(d?.OldImage?.gen) ?? 0, newGen = num(d?.NewImage?.gen);
@@ -51,12 +63,14 @@ export function plan(records: StreamRecord[], tableNames: StreamDeps['tableNames
     if (c.row.only === 'INSERT' && ev !== 'INSERT') { dropped++; continue; }
     const ver = ev === 'REMOVE' ? undefined : num(d?.NewImage?.ver);
     planned.push({ orgId: c.orgId, projectId: c.projectId, audiences: [c.row.audience], seq, signal: { kind: c.row.kind, projectId: c.projectId, ...(ver !== undefined ? { ver } : {}) } });
+    // the admin project list (repositories.tsx:106) re-reads when a project's META changes
+    if (c.row.kind === 'project') userPlanned.push({ channel: userChannelName('admins'), signal: { kind: 'projects', ...(ver !== undefined ? { ver } : {}) }, seq });
   }
-  return { planned, dropped };
+  return { planned, userPlanned, dropped };
 }
 
 export async function handleStream(deps: StreamDeps, ev: StreamEvent): Promise<StreamResult> {
-  const { planned, dropped: d0 } = plan(ev.Records ?? [], deps.tableNames);
+  const { planned, userPlanned, dropped: d0 } = plan(ev.Records ?? [], deps.tableNames);
   let dropped = d0;
   let firstFail: string | null = null;
   const fail = (seq: string): void => { if (firstFail === null || seqLess(seq, firstFail)) firstFail = seq; };
@@ -76,7 +90,7 @@ export async function handleStream(deps: StreamDeps, ev: StreamEvent): Promise<S
   };
 
   // channel -> kind -> {event, min seq}
-  const out = new Map<string, Map<string, { signal: Signal; seq: string }>>();
+  const out = new Map<string, Map<string, { signal: Signal | UserSignal; seq: string }>>();
   for (const pl of planned) {
     try {
       if (!(await isMapped(pl.orgId, pl.projectId))) { dropped++; deps.log.warn('signal dropped: project not mapped to org', { orgId: pl.orgId, projectId: pl.projectId }); continue; }
@@ -94,13 +108,20 @@ export async function handleStream(deps: StreamDeps, ev: StreamEvent): Promise<S
     }
   }
 
+  for (const up of userPlanned) {
+    const byKind = out.get(up.channel) ?? out.set(up.channel, new Map()).get(up.channel)!;
+    const cur = byKind.get(up.signal.kind);
+    if (!cur) byKind.set(up.signal.kind, { signal: up.signal, seq: up.seq });
+    else byKind.set(up.signal.kind, { signal: { ...cur.signal, ...(Math.max(cur.signal.ver ?? -1, up.signal.ver ?? -1) >= 0 ? { ver: Math.max(cur.signal.ver ?? -1, up.signal.ver ?? -1) } : {}) } as UserSignal, seq: seqLess(up.seq, cur.seq) ? up.seq : cur.seq });
+  }
+
   let published = 0;
   for (const [channel, byKind] of out) {
     const items = [...byKind.values()];
     for (let i = 0; i < items.length; i += MAX_EVENTS_PER_PUBLISH) {
       const chunk = items.slice(i, i + MAX_EVENTS_PER_PUBLISH);
       try {
-        await deps.publisher.publish(channel, chunk.map((x) => encodeSignal(x.signal)));
+        await deps.publisher.publish(channel, chunk.map((x) => ('projectId' in x.signal ? encodeSignal(x.signal) : encodeUserSignal(x.signal))));
         published += chunk.length;
       } catch (e) {
         const retry = !(e instanceof PublishError) || e.retryable;

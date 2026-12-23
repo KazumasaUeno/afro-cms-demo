@@ -115,7 +115,7 @@ test('stream: channel carries the CURRENT generation (strong read at send time)'
   await bumpPermGeneration(() => w.db, [{ orgId: A, projectId: P }], 1);
   await bumpPermGeneration(() => w.db, [{ orgId: A, projectId: P }], 2);
   await handleStream({ ...w, publisher: pub, tableNames: TN, log }, { Records: [rec({ pk: pk(), sk: 'META', ver: 1 })] });
-  assert.deepEqual(pub.channels(), [`/customer/${P}/2`]);
+  assert.deepEqual(pub.channels().filter((c) => !c.startsWith('/user/')), [`/customer/${P}/2`]); // META also nudges /user/admins (U4 amend-3; u4b.test.ts)
 });
 test('stream: perm bump -> one "perm" signal on the OLD generation of both audiences; nothing on the new one', async () => {
   const w = world(); const pub = new Pub();
@@ -130,11 +130,11 @@ test('stream: perm bump -> one "perm" signal on the OLD generation of both audie
 test('stream: unknown keys, other tables, global items, non-INSERT approvals are dropped (fail closed)', async () => {
   const w = world(); const pub = new Pub();
   const r = await handleStream({ ...w, publisher: pub, tableNames: TN, log }, { Records: [
-    rec({ pk: pk(), sk: 'UNMAPPED#1' }), rec({ pk: 'USER#u1', sk: 'PROFILE' }), rec({ pk: pk(), sk: 'META', seq: '5' }),
+    rec({ pk: pk(), sk: 'UNMAPPED#1' }), rec({ pk: 'SOMETHING#u1', sk: 'PROFILE' }), rec({ pk: pk(), sk: 'META', seq: '5' }),
     { ...rec({ pk: pk(), sk: 'META' }), eventSourceARN: ARN('other-table') }, rec({ table: 'cms-audit', ev: 'MODIFY', pk: pk(), sk: 'APPROVAL#x' }),
     { eventName: 'INSERT' } as StreamRecord,
   ] });
-  assert.equal(pub.calls.length, 1); assert.equal(r.dropped, 5);
+  assert.equal(pub.calls.filter((c) => !c.channel.startsWith('/user/')).length, 1); assert.equal(r.dropped, 5);
   assert.deepEqual(plan([rec({ table: 'cms-audit', ev: 'INSERT', pk: pk(), sk: 'APPROVAL#x' })], TN).planned.map((p) => p.signal.kind), ['approvals']);
 });
 test('stream: a project that does not map to the SAME org is dropped (forged T#org-b#P#p)', async () => {

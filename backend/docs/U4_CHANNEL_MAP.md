@@ -29,10 +29,18 @@ Baseline [FACT: `grep -n onSnapshot( src`, worktree fa69f20]: 47 calls / 10 file
 | (no listen; membership change) | members | internal | MEMBER# |
 | (generation moved) | perm | both, OLD gen | PERMGEN (gen N -> N+1) |
 
-## Not project-scoped (7) - NOT covered by this unit [UNKNOWN: needs a decision]
-presentApi.ts:100, 103, 114 (present runs / variants / usage: admin-owned), auth.tsx:108 (own account doc), repositories.tsx:106 (project LIST for a user), :1544 (accounts by role), :1546 (invites by role).
-Proposal: admin/user feeds need a third namespace (e.g. `staff`, per-user channel `/user/{sub}` with the same current-generation rule or a user-level generation); the project list can be refreshed from the `project` signal of the projects the page shows, or by polling. Needs lead-architect + security decision before U5.
+## Not project-scoped (7) - amend-3 (12-24, lead decision): namespace `user`
+Channel = `/user/{id}` (no generation). `id` = the subscriber's OWN Cognito sub (compared with the verified JWT sub), or the reserved `admins` (admin-wide feeds; only an active admin). Payload `{kind, ver?}` only. Rows live in `src/realtime/userChannel.ts` (classifyUser).
+| Firestore listen (file:line) | kind | channel | stored item |
+|---|---|---|---|
+| auth.tsx:108 (own account doc) | account | /user/{sub} | USER#{sub} / PROFILE |
+| repositories.tsx:106 (project LIST) | projects | /user/{sub} (membership copy) and /user/admins (PROJ# MAP change; project META change) | USER#{sub} / MEMBER#P#{p}; PROJ#{p} / MAP; T#o#P#p / META |
+| repositories.tsx:1544 (accounts by role) | accounts | /user/admins | USER#{uid} / PROFILE |
+| repositories.tsx:1546 (invites by role) | invites | /user/admins | INVITE#{hash} / META |
+| presentApi.ts:100, 103, 114 (present run / variants / monthly usage) | - | NOT COVERED | TODO(U3e): present has no entities yet; add rows to classifyUser + a `present` kind when U3e fixes the keys |
+
+Browser: GET /projects/{p}/realtime -> `{gen}` (amend-3, READ rule) builds `/{audience}/{p}/{gen}`; then subscribe. Known limit: a disabled user keeps an already-open `user` subscription until reconnect (connect TTL 60 s); signals carry no content and every re-read is API-authorized.
 
 ## Rules enforced by tests (backend/test/realtime.test.ts)
-Unknown SK => no signal. Internal-only kinds never on `customer`. Project must map (PROJ#) to the SOURCE PK org. Generation read at send time. Stale / look-ahead generation, wildcard, namespace mismatch, client publish => denied.
+Unknown SK => no signal. Internal-only kinds never on `customer`. Project must map (PROJ#) to the SOURCE PK org. Generation read at send time. Stale / look-ahead generation, wildcard, namespace mismatch, client publish => denied. `user`: other user's channel (incl. admin), `admins` for non-admin, project channel under `user` => denied (test/u4b.test.ts).
 Known limits: org IP-allowlist/idle (OPT) cannot be judged at subscribe (no source IP in the authorizer event); re-reads still pass API OPT. Partner developers (non-internal affiliation) get internal-channel signals for assigned projects (signal has no data; re-read is authorized by API).

@@ -1,4 +1,5 @@
 // AppSync Events Lambda authorizer (connect / subscribe / publish). REQ-AWS-603.
+// Namespaces: internal | customer (project channels) | user (per-user feeds, amend-3).
 //  * publish by a client: ALWAYS denied (only the signal Lambda publishes, with IAM).
 //  * connect: valid Cognito JWT + active user + not admin-locked. No project is named yet.
 //  * subscribe: strict channel parse (wildcards denied), namespace == audience, project -> org from PROJ# (never from the client),
@@ -20,6 +21,7 @@ import { toFlags } from '../api/common/pipeline.ts';
 import { nameHash } from '../api/identity/auth/lockStore.ts';
 import type { CounterStore } from '../api/identity/auth/lockStore.ts';
 import type { JwtVerifier } from './jwt.ts';
+import { isAdminsChannel, parseUserChannel } from './userChannel.ts';
 
 export interface AuthEvent {
   authorizationToken?: string;
@@ -67,6 +69,15 @@ export async function authorizeRealtime(d: AuthDeps, ev: AuthEvent): Promise<Aut
 
   // ---- subscribe ----
   const ch = ev.requestContext?.channel ?? '';
+  // per-user namespace (amend-3): own channel only. The id is compared with the VERIFIED JWT sub, never trusted from the path; `admins` needs an active admin.
+  if (ev.requestContext?.channelNamespaceName === 'user' || ch.startsWith('/user/')) {
+    const uc = parseUserChannel(ch);
+    if (!uc || ev.requestContext?.channelNamespaceName !== 'user' || !user) return DENY;
+    const p0 = judge({ any: [{ t: 'SELF' }], tenant: 'none', write: false, credentials: [{ use: 'none', does: 'user channel subscribe' }], opt: false }, facts);
+    if (!p0.allow) return DENY;
+    if (isAdminsChannel(uc.id)) return user.role === 'admin' ? { isAuthorized: true, ttlOverride: 0 } : DENY;
+    return uc.id === claims.sub && uc.id === user.sub ? { isAuthorized: true, ttlOverride: 0 } : DENY;
+  }
   const parsed = parseChannel(ch); // strict: '*' wildcards, extra segments, non-numeric generation => null
   if (!parsed || ev.requestContext?.channelNamespaceName !== parsed.audience || !/^[a-z0-9]{1,50}$/.test(parsed.projectId)) return DENY;
   if (!user) return DENY;
