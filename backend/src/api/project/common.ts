@@ -132,7 +132,7 @@ export function metaStageCheck(env: ProjEnv, stage: Stage, before: Summary): TxO
   return { op: 'Check', table: 'main', key: META(env.org, env.p), cond: { kind: 'attrEquals', attr: stage, value: before }, label: `state:${stage}` };
 }
 
-export interface Approval { kind: string; rev: number; action: string; payload?: Record<string, AttrValue>; proxyNote?: string; chained?: boolean }
+export interface Approval { kind: string; rev: number; action: string; payload?: Record<string, AttrValue>; proxyNote?: string; chained?: boolean; /** overrides the id tail (build URL changes: build#u{seq}) */ idTail?: string }
 export interface ChainHead { chainSeq: number; headHash: string; headId: string }
 export const chainKey = (o: string, p: string): Key => K(o, p, 'CHAIN');
 
@@ -143,7 +143,7 @@ export const chainKey = (o: string, p: string): Key => K(o, p, 'CHAIN');
  */
 export async function approvalOps(env: ProjEnv, a: Approval): Promise<TxOp[]> {
   const { ctx } = env;
-  const skTail = `${a.kind}#r${a.rev}#${a.action}`;
+  const skTail = a.idTail ?? `${a.kind}#r${a.rev}#${a.action}`;
   const payload: Record<string, AttrValue> = {
     kind: a.kind, action: a.action, revision: a.rev, byName: ctx.actor.name ?? '', byEmail: ctx.actor.email, byRole: a.proxyNote ? 'admin' : ctx.actor.role,
     ...(a.payload ?? {}),

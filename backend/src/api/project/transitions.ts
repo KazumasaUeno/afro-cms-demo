@@ -34,6 +34,8 @@ export interface TSpec {
   chained?: true;
   /** summary keys to drop (approval marks on reopen / withdraw) */
   clear?: readonly string[];
+  /** approve without the generic approvedRevision/approvedAt/... marks (quality complete writes its own completed* fields) */
+  noApproveMarks?: true;
   pre?: (e: TEnv) => Promise<void> | void;
   patch?: (e: TEnv) => Record<string, AttrValue>;
   record?: (e: TEnv) => Record<string, AttrValue>;
@@ -76,7 +78,7 @@ export function transition(spec: TSpec): Handler {
       const after: Summary = { ...sum, status: spec.to, revision: rev };
       for (const k of spec.clear ?? []) delete after[k];
       if (spec.action === 'submit') after.requestedAt = iso(ctx.now);
-      if (spec.action === 'approve') {
+      if (spec.action === 'approve' && !spec.noApproveMarks) {
         Object.assign(after, { approvedRevision: rev, approvedAt: iso(ctx.now), approvedBy: ctx.actor.sub, approvalId: `${spec.stage}#r${rev}#approve` });
         if (spec.proxy) after.approvedVia = 'proxy'; else delete after.approvedVia;
       }

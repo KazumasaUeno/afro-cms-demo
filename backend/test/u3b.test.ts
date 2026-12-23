@@ -76,7 +76,7 @@ test('concurrent approve: customer and proxy at the same time => exactly one win
     w.call('cli', 'POST', `${base}/requirements:approve`, { body: { revision: 1 } }),
     w.call('adm', 'POST', `${base}/requirements:proxyApprove`, { body: { revision: 1, note: 'same time' } }),
   ]);
-  assert.deepEqual([a.statusCode, b.statusCode].sort(), [200, 409]); assert.equal(w.db.tables.audit.size, 1);
+  assert.deepEqual([a?.statusCode, b?.statusCode].sort(), [200, 409]); assert.equal(w.db.tables.audit.size, 1);
 });
 test('requirements submit / withdraw: only staff, only from the right state, revision +1 and the snapshot is recorded', async () => {
   const w = world({ requirements: { status: 'draft', revision: 0 } });
@@ -161,4 +161,63 @@ test('archived project and unassigned developers: writes refused / 404; org neve
   assert.equal((await w.call('adm', 'POST', `${base}/requirements:withdraw`, { body: { revision: 1 } })).statusCode, 403);
   const w2 = world(); w2.db.tables.main.delete(`${T.projectMember(A, P, 'dev1').PK}||${T.projectMember(A, P, 'dev1').SK}`);
   assert.equal((await w2.call('dev1', 'POST', `${base}/requirements:withdraw`, { body: { revision: 1 } })).statusCode, 404);
+});
+
+// ---- part 2: build declare / updateUrl, quality -------------------------------------------------------------------------------------
+import { CHECKLIST_V1_IDS, checksDigest, checksHash } from '../src/api/project/lib/qualityRegistry.ts';
+const buildReady = { requirements: { status: 'approved', revision: 1 }, design: { status: 'approved', revision: 1 } };
+test('build declare: staff only, design must be approved, https URL only, concurrent/duplicate declare is not applied twice', async () => {
+  const w = world({ requirements: { status: 'approved', revision: 1 } });
+  assert.equal((await w.call('dev1', 'POST', `${base}/build:declare`, { body: { stagingUrl: 'https://s.example.com' } })).statusCode, 409); // design not approved
+  const w2 = world(buildReady);
+  assert.equal((await w2.call('cli', 'POST', `${base}/build:declare`, { body: { stagingUrl: 'https://s.example.com' } })).statusCode, 403);
+  assert.equal((await w2.call('dev1', 'POST', `${base}/build:declare`, { body: { stagingUrl: 'http://s.example.com' } })).statusCode, 400);
+  assert.equal((await w2.call('dev1', 'POST', `${base}/build:declare`, { body: { stagingUrl: 'https://s.example.com', status: 'approved' } })).statusCode, 400);
+  const [a, b] = await Promise.all([1, 2].map(() => w2.call('dev1', 'POST', `${base}/build:declare`, { body: { stagingUrl: 'https://s.example.com' } })));
+  assert.deepEqual([a?.statusCode, b?.statusCode].sort(), [200, 409]); // two concurrent first declares: exactly one wins (marker item)
+  assert.equal(w2.meta0().build.status, 'declared');
+  assert.equal((await w2.call('dev1', 'POST', `${base}/build:declare`, { body: { stagingUrl: 'https://other.example.com' } })).statusCode, 409);
+  assert.equal((await w2.call('dev1', 'POST', `${base}/build:updateUrl`, { body: { stagingUrl: 'https://other.example.com' } })).statusCode, 200);
+  assert.equal(w2.meta0().build.stagingUrl, 'https://other.example.com');
+});
+test('build updateUrl after approval: chained urlChange record, same URL is a no-op, limit 50', async () => {
+  const w = world({ ...buildReady, build: { status: 'declared', revision: 0, stagingUrl: 'https://s.example.com' } });
+  assert.equal((await w.call('dev1', 'POST', `${base}/build:submit`, { body: {} })).statusCode, 200);
+  assert.equal((await w.call('cli', 'POST', `${base}/build:approve`, { body: { revision: 1 } })).statusCode, 200);
+  assert.equal((await w.call('dev1', 'POST', `${base}/build:updateUrl`, { body: { stagingUrl: 'https://s.example.com' } })).json.duplicate, true);
+  assert.equal((await w.call('dev1', 'POST', `${base}/build:updateUrl`, { body: { stagingUrl: 'https://s2.example.com' } })).statusCode, 200);
+  const rec = w.db.tables.audit.get('T#org-a#P#p1||APPROVAL#build#u1');
+  assert.equal(rec?.previousUrl, 'https://s.example.com'); assert.equal(rec?.chainSeq, 3); assert.equal(rec?.action, 'urlChange'); // submit=1, approve=2, urlChange=3
+  assert.equal(w.meta0().build.urlSeq, 1);
+  const m = w.meta0(); m.build.urlSeq = 50; w.db.put('main', m as never);
+  assert.equal((await w.call('dev1', 'POST', `${base}/build:updateUrl`, { body: { stagingUrl: 'https://s3.example.com' } })).statusCode, 409);
+});
+test('quality flow to completion', async () => {
+  const w = world({ ...buildReady, build: { status: 'approved', revision: 1, stagingUrl: 'https://s.example.com' } });
+  const ids = [...CHECKLIST_V1_IDS];
+  const checks = (sub: string, extra: Record<string, unknown> = {}, list = ids) => w.call(sub, 'POST', `${base}/quality/checks`, { body: { checklistVersion: 1, ops: list.map((itemId) => ({ itemId, checked: true })), ...extra } });
+  assert.equal((await w.call('dev1', 'POST', `${base}/quality/checks`, { body: { checklistVersion: 9, ops: [{ itemId: 'QA-01-01', checked: true }] } })).statusCode, 409); // checklist-missing
+  assert.equal((await checks('dev1')).json.done, 0); // afro side only: not done until both sides
+  assert.equal(w.meta0().quality.status, 'draft'); assert.equal(w.meta0().quality.revision, 0);
+  assert.equal((await checks('dev1')).json.changed, 0); // already marked: no-op
+  assert.equal((await w.call('dev1', 'PUT', `${base}/quality/na`, { body: { checklistVersion: 1, itemIds: ['QA-23-X1'], na: true } })).statusCode, 400); // reason needed
+  assert.equal((await w.call('dev1', 'PUT', `${base}/quality/na`, { body: { checklistVersion: 1, itemIds: ['QA-23-X1'], na: true, note: 'not used' } })).json.changed, 1);
+  assert.equal((await w.call('cli', 'PUT', `${base}/quality/na`, { body: { checklistVersion: 1, itemIds: ['QA-23-X1'], na: false } })).statusCode, 403); // staff only
+  assert.equal((await w.call('cli', 'GET', `${base}/quality`)).statusCode, 404); // not shown to the customer while draft
+  assert.equal((await w.call('dev1', 'POST', `${base}/quality:submit`, { body: { revision: 0 } })).json.revision, 1);
+  assert.equal((await w.call('dev1', 'POST', `${base}/quality/checks`, { body: { checklistVersion: 1, ops: [{ itemId: 'QA-01-01', checked: true }], proxyClient: true } })).statusCode, 403); // proxy = admin only
+  assert.equal((await checks('cli')).statusCode, 200);
+  const cur = (await w.call('cli', 'GET', `${base}/quality`)).json.current;
+  const complete = (sub: string, hash: string, extra: Record<string, unknown> = {}) => w.call(sub, 'POST', `${base}/quality:${sub === 'adm' ? 'proxyComplete' : 'complete'}`, { body: { revision: 1, editSeq: cur.editSeq, checksHash: hash, ...extra } });
+  const good = checksHash({ projectId: P, revision: 1, checklistVersion: 1, checklistHash: cur.checklistHash, items: checksDigest(cur.items, ids) });
+  assert.equal((await complete('cli', 'bad')).statusCode, 409);
+  assert.equal((await complete('dev1', good)).statusCode, 403); // staff never completes as the customer
+  assert.equal((await complete('adm', good)).statusCode, 400); // proxy note required
+  const done = await complete('cli', good);
+  assert.equal(done.statusCode, 200); assert.equal(done.json.status, 'completed');
+  assert.equal(w.meta0().quality.completedBy, 'cli'); assert.equal(w.meta0().operation.reviewCount, 0); assert.equal(w.meta0().operation.acceptedAt, new Date(NOW).toISOString());
+  const rec = w.db.tables.audit.get('T#org-a#P#p1||APPROVAL#quality#r1#approve');
+  assert.equal(rec?.checksHash, good); assert.equal(rec?.naCount, 1); assert.deepEqual(rec?.naIds, ['QA-23-X1']); assert.ok(rec?.chainSeq);
+  assert.equal((await checks('dev1')).statusCode, 409); // completed: no more edits
+  assert.equal((await w.call('dev1', 'POST', `${base}/quality:submit`, { body: { revision: 1 } })).statusCode, 409);
 });

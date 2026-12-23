@@ -11,8 +11,8 @@ import { transition } from './transitions.ts';
 import type { TEnv, TSpec } from './transitions.ts';
 
 const OK_REQ = (e: TEnv): void => { if (summaryOf(e.meta, 'requirements')?.status !== 'approved') throw pre('requirements-not-approved'); };
-const designApproved = (m: Item): boolean => summaryOf(m, 'design')?.status === 'approved';
-const refinePending = (m: Item): boolean => {
+export const designApproved = (m: Item): boolean => summaryOf(m, 'design')?.status === 'approved';
+export const refinePending = (m: Item): boolean => {
   const d = summaryOf(m, 'design');
   const r = d?.refine;
   return !!r && typeof r === 'object' && !Array.isArray(r) && (r as Record<string, AttrValue>).status === 'requested';
