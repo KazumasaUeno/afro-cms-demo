@@ -3,7 +3,7 @@ doc_id: DOC-FEAT-SYSTEM
 doc_type: feature-list
 title: アフロ AI CMS 機能台帳（FEATURES）
 features: [SYSTEM]
-version: 0.3.0
+version: 0.3.1
 status: draft
 owner: product-manager
 approver: null
@@ -53,7 +53,7 @@ superseded_by: null
 | FEAT-005 | ヒアリング・要件定義書 | ヒアリング入力、AI による要件定義書の下書き、お客様の承認 | 管理者・開発者・お客様 | Production | 稼働中。AI 下書きは internal（許可した 2 案件だけ）[FACT:code functions/.env.afro-cms-4a6ff:2] | 同上 |
 | FEAT-006 | スケジュール・WBS | 制作スケジュールと WBS の作成、お客様の承認 | 管理者・開発者・お客様 | Production | 稼働中 | 同上 |
 | FEAT-007 | サイトマップ | サイトマップの作成・編集（ページの URL パスも編集可）、お客様の承認（AI 生成は本番で off） | 管理者・開発者・お客様 | Production | 稼働中（AI 生成は off [FACT:code functions/.env.afro-cms-4a6ff:7] [OPEN Q-350]。URL パスの編集は 2026-12-14） | 同上 |
-| FEAT-008 | デザイン（デザインスタジオ） | ページごとに AI のデザイン 3 案（今のサイトの画像を使用）、案ごとのメモ、ピン（指摘の印）、お客様の採用・承認。承認後の手直し（HTML の書き出し → 取り込み → 再承認）。旧来のスタジオは外し AI 3 案だけ（2026-12-13）。生成は Stitch をやめ image2html（Claude＋Gemini）（2026-12-21） | 管理者・開発者・お客様 | Production | 稼働中（**internal: 許可した 1 案件だけ**）[FACT:code functions/.env.afro-cms-4a6ff:29-30]。画像 on [FACT:code functions/.env.afro-cms-4a6ff:32]、手直しは internal [FACT:code functions/.env.afro-cms-4a6ff:34]（CHANGELOG 0.65.0 の見出しは「未デプロイ」のまま。後の functions の反映に含まれた [INFERENCE: 12-17・12-21 の functions 全件 deploy は main から]）。旧 AI デザイン生成は off [FACT:code functions/.env.afro-cms-4a6ff:10] | 同上 |
+| FEAT-008 | デザイン（デザインスタジオ） | ページごとに AI のデザイン 3 案（今のサイトの画像を使用）、案ごとのメモ、ピン（指摘の印）、お客様の採用・承認。承認後の手直し（HTML の書き出し → 取り込み → 再承認）。旧来のスタジオは外し AI 3 案だけ（2026-12-13）。生成は Stitch をやめ image2html（Claude＋Gemini）（2026-12-21） | 管理者・開発者・お客様 | Production | 稼働中（**internal: 全案件で生成・社内の確認と代理承認まで。お客様には AI 版を見せない**。許可リスト `STUDIO_AI_PROJECT_ALLOWLIST` は 2026-12-13 から判定に使わない）[FACT:code functions/.env.afro-cms-4a6ff:29] [FACT:code functions/src/studioAi/flags.ts:3-4]。画像 on [FACT:code functions/.env.afro-cms-4a6ff:32]、手直しは internal [FACT:code functions/.env.afro-cms-4a6ff:34]（CHANGELOG 0.65.0 の見出しは「未デプロイ」のまま。後の functions の反映に含まれた [INFERENCE: 12-17・12-21 の functions 全件 deploy は main から]）。旧 AI デザイン生成は off [FACT:code functions/.env.afro-cms-4a6ff:10] | 同上 |
 | FEAT-009 | 相談チャット | 社内・お客様との相談スレッド | 全利用者 | Production | 稼働中 | 同上 |
 | FEAT-010 | お客様ポータル | お客様が承認・スケジュール・相談を行う画面、管理者による代理承認。デザインの手直し版の再承認（変わったページの印つき） | お客様 | Production | 稼働中 | 同上 |
 | FEAT-011 | 品質管理（段階5） | 品質チェック（161 項目・対象外の指定）、お客様の品質確認（納品検収）。管理者はお客様側を代理でチェックできる（代理の印を残す）。live では「制作の完了」の宣言と承認もこの画面から行う | 管理者・開発者・お客様 | Production | 稼働中（2026-12-09 本番反映。161 項目は 12-10。代理チェックは 12-14）[FACT:code src/live/LiveApp.tsx:99] [FACT:code functions/src/quality/check.ts:4] | 同上 |
@@ -117,3 +117,4 @@ superseded_by: null
 | 2026-12-09 | 0.1.0 | 初版（現状調査） | 販売・引き継ぎ用の正式資料 | | |
 | 2026-12-10 | 0.2.0 | 動作モード・FEAT-011/013/014 を Production に、FEAT-012 の根拠、制作の完了の扱い | 段階 5〜8 の本番反映（2026-12-09）に追従 | | |
 | 2026-12-23 | 0.3.0 | 製品名、動作モード（枠サイト・AWS 移行の準備・LP）、FEAT-001/003/004/005/007/008/010/011/012/014 の概要と状態、FEAT-017〜019 を追加、見送り（FEAT-012）、行番号の更新 | 12-10〜12-22 の本番反映（main d1c28e3）に追従 | | |
+| 2026-12-23 | 0.3.1 | FEAT-008 の状態（internal の意味）を訂正 | 許可リストは 12-13 から判定に使っていない（system 資料の更新で判明） | | |

@@ -3,12 +3,12 @@ doc_id: DOC-DB-SYSTEM
 doc_type: db-design
 title: アフロCMS DB 設計書（Firestore）・テーブル定義
 features: [SYSTEM]
-version: 0.2.0
+version: 0.3.0
 status: draft
 owner: data-backend-architect
 approver: null
 created: 2026-12-09
-updated: 2026-12-10
+updated: 2026-12-23
 related: [DOC-PERM-SYSTEM, DOC-ARCH-SYSTEM, DOC-FEAT-SYSTEM]
 code: [firestore.rules, firestore.indexes.json, firebase.json, storage.rules, src/live/**, functions/src/**]
 tests: [tests/rules/**, tests/functions/**, tests/unit/**]
@@ -20,13 +20,14 @@ superseded_by: null
 | 項目 | 値 |
 |---|---|
 | 管理担当 | data-backend-architect |
-| 最終更新 | 2026-12-10 |
-| 基準コミット | `origin/main` 88ae9d1 を含む 09742db（2026-12-10）。段階 5〜8（品質・制作の完了・CMS・診断）を反映 |
+| 最終更新 | 2026-12-23 |
+| 基準コミット | `origin/main` d1c28e3（2026-12-22）。0.2.0（09742db）からの差分（スタジオ AI・ピン・手直し・移行の書き込み停止・ログイン保持）を反映 |
 | 対象 | live モード（Firebase）。demo モード（ブラウザの localStorage）は対象外 |
 
 > **このファイルの役割**: いまのコードが Firestore に**何を・どこに・誰が書くか**の現状調査。仕様の確定ではない（`[FACT:code]` は「いまこう動く」まで）。
 > **テーブル定義（DOC-TBL-SYSTEM）は、このファイルの「## テーブル定義」の節**として置く（別ファイルを作らない。参照は `DOC-DB-SYSTEM#テーブル定義`）。
 > 権限（誰が読めて・書けるか）の正は [`permissions.md`](permissions.md)（DOC-PERM-SYSTEM）。ここでは「書く経路」だけを書く。
+> **行番号について**: 0.3.0 で書き換えた行・足した行の `[FACT:code …:行]` は d1c28e3 の行。**書き換えていない行の行番号は 09742db 時点**で、特に `firestore.rules` は約 166 行増えたためずれている場合がある（パスと内容で探す）。
 > 以前の設計メモ（`docs/design/BACKEND_FIREBASE.md`・`LIVE_*_DATA.md`・`AI_DRAFT_PURGE.md`・`DATA_RETENTION_DRAFT.md`）は意図の参考。**コードと違う所はコードを正とし、「設計メモとの違い」の節に書く。**
 
 ---
@@ -41,7 +42,7 @@ superseded_by: null
 | Firebase Authentication | ログイン（メールとパスワード）。役割は持たせない（下の 0.3） | [FACT:code functions/src/index.ts:170] |
 | Cloud Storage（既定のバケット） | **段階 7（CMS）から使う**。画像のアップロードと変換後の画像、公開の dry-run の出力、公開ページの型（レイアウト）。Rules は `storage.rules`（DOC-PERM-SYSTEM §3.1）。`src/services/storage.ts` は demo の localStorage で無関係 | [FACT:code firebase.json:6] [FACT:code functions/src/cms/bucket.ts:7] [FACT:code src/live/firebase.ts:43] |
 | 外部（AWS S3・CloudFront） | CMS の公開先（案件ごとに `publishTargets` で設定。既定は dry-run で外へ出さない） | [FACT:code functions/src/cms/callables.ts:291] |
-| ブラウザの sessionStorage | ログイン状態だけ（タブを閉じると消える） | [FACT:code src/live/firebase.ts:32] |
+| ブラウザの sessionStorage（既定）・localStorage（選んだ人だけ） | ログイン状態だけ。既定は sessionStorage（タブを閉じると消える）。ログイン画面で「ログインしたままにする」を選んだときだけ localStorage（ブラウザを閉じても残る）。業務データは端末に残さない（Firestore はメモリキャッシュ） | [FACT:code src/live/firebase.ts:34] [FACT:code src/live/auth.tsx:150] [FACT:code src/live/firebase.ts:35] |
 
 ### 0.2 書く経路は 2 種類
 
@@ -75,6 +76,19 @@ erDiagram
   projects ||--o| design_memo : "design/memo（スタッフの案別メモ。お客様も読める）"
   projects ||--o{ designMemoEvents : "designMemoEvents/e{editSeq}-{ms}（追記のみ・社内。本文なし）"
   projects ||--o{ designVersions : "designVersions/r{N}（不変）"
+  designVersions ||--o{ aiHtml : "aiHtml/{sha}（AI 版の HTML）"
+  designVersions ||--o{ aiImg : "aiImg/{sha}（版の画像）"
+  designVersions ||--o{ versionPins : "designPins/{pinId}（版のピン。子 revs）"
+  projects ||--o| studioAi : "studioAi/{targets|style|lock}"
+  projects ||--o{ studioAiTargetLog : "studioAiTargetLog/{自動ID}（印の履歴）"
+  projects ||--o{ studioAiPages : "studioAiPages/{pageKey}（子 studioAiVariants・studioAiParts・studioAiImages）"
+  projects ||--o{ studioAiRuns : "studioAiRuns/{runId}（子 studioAiReservations）"
+  projects ||--o{ designPins : "designPins/{pinId}（作業中の案のピン。子 revs）"
+  projects ||--o{ designPinEvents : "designPinEvents/{自動ID}（追記のみ）"
+  projects ||--o{ designPinStats : "designPinStats/{pageKey}"
+  projects ||--o| designPinMeta : "designPinMeta・designPinRate/{uid}（誰も読めない）"
+  projects ||--o{ designRefine : "designRefine/r{承認版}（子 pages/revs・html・audit・req・ack）"
+  projects ||--o| designRefineMeta : "designRefineMeta/{id}"
   projects ||--o{ aiDrafts : "aiDrafts/{requirements|sitemap|design|diagnosis}"
   projects ||--o| quality_current : "quality/current"
   projects ||--o{ cmsPages : "cmsPages/{pageId}（子 body・versions）"
@@ -96,12 +110,15 @@ erDiagram
   presentUsage {
     string yyyymm PK
   }
+  studioUsage {
+    string yyyymm PK
+  }
   aiPurgeState {
     string cursor PK
   }
 ```
 
-`requirements_current` などの下線は、図の都合でパスの `/` を置き換えたもの。実際のパスは `projects/{pid}/requirements/current`。
+`requirements_current` などの下線は、図の都合でパスの `/` を置き換えたもの。実際のパスは `projects/{pid}/requirements/current`。`versionPins` は図の都合の名前で、実際は `projects/{pid}/designVersions/{vid}/designPins`（作業中の `projects/{pid}/designPins` と同じコレクション名）。スタジオ AI・ピン・手直しの文書は [FACT:code firestore.rules:508] 〜 [FACT:code firestore.rules:706]、`studioUsage` は [FACT:code firestore.rules:1259]
 
 ### 0.5 コレクション一覧
 
@@ -137,8 +154,18 @@ erDiagram
 | `projects/{pid}/reports/{did}` | お客様に公開した診断の写し | FEAT-014 | サーバーだけ | 診断と同じ ID |
 | `projects/{pid}/followUps/{id}` | 診断の所見から作るフォローアップの下書き | FEAT-014 | サーバーだけ | `{did}-{ハッシュ 12 桁}` |
 | `aiDiagnosisUsage/{yyyymm}` | 診断 AI の月の回数・費用 | FEAT-014 | サーバーだけ | 日本時間の年月 |
+| `projects/{pid}/studioAi/{targets\|style\|lock}` | スタジオ AI の対象ページの印・案の型・同時実行の lock | FEAT-008 | サーバーだけ | 固定 3 つ |
+| `projects/{pid}/studioAiTargetLog/{id}` | 印の変更の履歴 | FEAT-008 | サーバーだけ | 自動 ID |
+| `projects/{pid}/studioAiPages/{pageKey}` と子 `studioAiVariants`・`studioAiParts`・`studioAiImages` | ページごとの AI 3 案（案の HTML・今のサイトの本文の brief・作業中の画像） | FEAT-008 | サーバーだけ | `a-…`（ページの鍵）。案は `{案}-{a\|b}`・画像は sha |
+| `projects/{pid}/studioAiRuns/{runId}` と子 `studioAiReservations` | 生成の 1 回分と費用の予約 | FEAT-008 | サーバーだけ | run ごと |
+| `studioUsage/{yyyymm}`・`byProject/{pid}` | スタジオ AI の月の円（全体・案件ごと）と開始回数 | FEAT-008 | サーバーだけ | 日本時間の年月 |
+| `projects/{pid}/designPins/{pinId}`（子 `revs`）・`designVersions/{vid}/designPins/{pinId}`（子 `revs`） | 案の上のピン（コメント）。作業中の案と、お客様に出した版の 2 か所 | FEAT-008 | サーバーだけ（`designPin`） | ピン ID |
+| `projects/{pid}/designPinEvents`・`designPinStats/{pageKey}`・`designPinMeta`・`designPinRate/{uid}` | ピンの操作の証跡・件数・全体の計数・回数制限 | FEAT-008 | サーバーだけ | 自動 ID・ページの鍵・uid |
+| `projects/{pid}/designVersions/{vid}/aiHtml/{sha}`・`aiImg/{sha}` | AI 版の HTML と画像（内容アドレス・不変） | FEAT-008 | サーバーだけ（`submitStudioDesign`・`submitDesignRefine`） | sha256 |
+| `projects/{pid}/designRefine/{rid}` と子 `pages/{k}/revs`・`html`・`audit`・`req`・`ack`、`designRefineMeta` | 承認済みの AI 版の手直し（HTML の書き出し・取り込み・戻す）と再承認 | FEAT-008 | サーバーだけ（`designRefine`・`submitDesignRefine`） | `r{承認版}` ほか |
 
-- 段階 5〜8 の文書は**すべてサーバー（callable・worker）だけが書く**。クライアントは admin も書けない [FACT:code firestore.rules:562] [FACT:code firestore.rules:1116]
+- 段階 5〜8 の文書は**すべてサーバー（callable・worker）だけが書く**。クライアントは admin も書けない [FACT:code firestore.rules:708] [FACT:code firestore.rules:1272]
+- スタジオ AI・ピン・手直し・`studioUsage` も**すべて `allow write: if false`（サーバーだけ）** [FACT:code firestore.rules:510] [FACT:code firestore.rules:704] [FACT:code firestore.rules:1261]。項目の詳細は「テーブル定義」の「スタジオ AI・ピン・手直し（FEAT-008）」
 
 - `aiPurgeState` は Rules に match が無い＝クライアントは読み書きできない [FACT:code functions/src/ai/purge.ts:107]
 - 削除: Rules はすべてのコレクションで `delete` を許していない（`accounts`・`invites`・`projects`・各子コレクション）[FACT:code firestore.rules:161] [FACT:code firestore.rules:478]。削除はサーバー（ライブ営業プレゼン）と Console の運用だけ（§5）
@@ -208,6 +235,11 @@ erDiagram
 | 診断・レポート | `…/diagnoses`・`…/reports` | — | `at`／`sharedAt` 降順 | 30 | [FACT:code src/live/diagnosis.ts:83] [FACT:code src/live/diagnosis.ts:88] |
 | 予約の到来・再送・lease 切れ（`cmsTick`） | `collectionGroup('cmsPages')`・`collectionGroup('publishJobs')` | `status == 'scheduled'`＋`scheduledAt <=`／`state == 'queued'`＋`nextAttemptAt <=`／`state == 'running'`＋`leaseUntil <` | 時刻昇順 | 100／50／50 | [FACT:code functions/src/cms/callables.ts:443] 〜 [FACT:code functions/src/cms/callables.ts:445] |
 | 画像を使っているページ（削除前） | `cmsPages` | `assetIds array-contains` | — | 1 | [FACT:code functions/src/cms/callables.ts:252] |
+| スタジオ AI のページ・案 | `projects/{pid}/studioAiPages`（購読）・選んだページの `studioAiVariants`（購読） | — | — | なし | [FACT:code src/live/studioAiApi.ts:104] [FACT:code src/live/studioAiApi.ts:110] |
+| ピン（作業中・版） | `projects/{pid}/designPins` または `designVersions/r{N}/designPins` | `pageKey ==`・`variant ==`・`device ==` | `createdAt` 昇順 | 定数（`pinReadLimit`） | [FACT:code src/live/designPinsApi.ts:37] |
+| 手直しの履歴 | `designRefine/r{承認版}/pages/{pageKey}/revs` | — | `k` 昇順 | `REFINE_LIMITS.maxHistory` | [FACT:code src/live/designRefineApi.ts:110] |
+| ページ削除で消す作業中のピン | `projects/{pid}/designPins` | `pageKey ==` | — | なし（ページ 1 つ分） | [FACT:code functions/src/studioAi/handlers.ts:313] |
+| 生きている run（案件削除）・日次の片付け | `projects/{pid}/studioAiRuns`／`collectionGroup('studioAiRuns')` | `state in [生きている状態]`（片付けは `deleting` も） | — | なし／50 | [FACT:code functions/src/studioAi/handlers.ts:371] [FACT:code functions/src/studioAi/worker.ts:592] |
 | 案件のお客様の名前（AI 送信前のマスク用） | `accounts` | `projectId ==` かつ `role == 'client'` | — | 定数 | [FACT:code functions/src/ai/knownNames.ts:56] |
 
 **必ず付ける条件**: 開発者が `projects` を一覧するときは `memberUids array-contains 自分` が必須（Rules はフィルタではないので、付けないと一覧全体が拒否される）[FACT:code firestore.rules:471]。開発者が `accounts` を一覧するときは `role == 'client'` と `projectId ==` の両方が必須 [FACT:code firestore.rules:146]。
@@ -233,6 +265,8 @@ erDiagram
 | `publishJobs`（CG）: `state`＋`nextAttemptAt`、`state`＋`leaseUntil` | 再送・lease 切れ | 使っている [FACT:code functions/src/cms/callables.ts:444] [FACT:code functions/src/cms/callables.ts:445] |
 | `cmsPages`（COLLECTION）: `status`＋`scheduledAt`、`type`＋`status`／`cmsEvents`: `pageId`＋`at` 降順 | — | **使っている箇所が見つからない**（クエリは等号 1 つか collectionGroup だけ）[INFERENCE] [OPEN Q-563] |
 | fieldOverride `cmsPages.hasPublished`（CG 昇順を含む） | 全件再配信 | 使っている [FACT:code functions/src/cms/callables.ts:470] |
+| `designPins`（COLLECTION）: `pageKey`＋`variant`＋`device`＋`createdAt` 昇順 | ピンの読み込み（作業中・版の両方。コレクション名が同じなので 1 つで足りる） | 使っている [FACT:code firestore.indexes.json:92] [FACT:code src/live/designPinsApi.ts:37] |
+| fieldOverride `studioAiRuns.state`（CG 昇順を含む） | 日次の片付けの `collectionGroup('studioAiRuns').where('state','in',…)` | 使っている [FACT:code firestore.indexes.json:133] [FACT:code functions/src/studioAi/worker.ts:592] |
 
 - 使われていない Index の扱いは未決 [OPEN Q-151]
 - TTL ポリシー（`expireAt`）は `firestore.indexes.json` ではなく Console / gcloud で設定する。対象は `presentRuns`・`presentParts`・`presentVariants`・`presentBlobs`・`presentReservations` の 5 つ [FACT:code functions/src/ai/shared/presentContract.ts:106]。本番で ACTIVE かは未確認（gcloud で確かめる必要がある）
@@ -265,7 +299,9 @@ erDiagram
 | 招待の取り消しで Auth アカウントを消す | `invites` の更新トリガー `onInviteRevoked` | 再試行あり（`retry: true`）[FACT:code functions/src/index.ts:221] | ログに残る |
 | 診断 | `requestDiagnosis` が Cloud Tasks に積み、`diagnoseSiteTask` が書く | 1 回だけ [FACT:code functions/src/diagnosis/index.ts:54] | `aiDrafts/diagnosis.state = 'failed'`・`lastError`。取得失敗は返金 |
 | CMS の公開 | `transitionCmsPage` が `publishJobs` を作り `deliverCmsPublishTask` へ。15 分ごとの `cmsTick` が予約・再送・lease 切れを拾う | task は 1 回。job の `attempts` と `nextAttemptAt` で再送 | job `state = 'failed'` → `retryPublish` で人が再開 |
-| AI 生出力の期限削除 | スケジュール（毎日 03:30 JST）`purgeAiDraftOutputs` | Scheduler の再試行 1 回 [FACT:code functions/src/ai/index.ts:206] | ERROR ログ |
+| AI 生出力の期限削除 | スケジュール（毎日 03:30 JST）`purgeAiDraftOutputs` | Scheduler の再試行 1 回 [FACT:code functions/src/ai/index.ts:220] | ERROR ログ |
+| スタジオ AI の 3 案の生成 | `startStudioAiRun` が run を作り Cloud Tasks に積む → worker `studioAiTask`（720 秒・2GiB・同時 3。出口は image2html＝Claude＋Gemini）| 1 回だけ（`maxAttempts: 1`）[FACT:code functions/src/studioAi/index.ts:66] | 案ごとに `failed`・`errorCode`。lock を返す。取り残しの run は `purgeAiDraftOutputs` の中の日次の片付け（`sweepStudioAiRuns`）が閉じる [FACT:code functions/src/ai/index.ts:234] |
+| 移行の書き込み停止 | すべての関数の登録が `guardedOn*` を通り、パラメータ `MIGRATION_FREEZE`（off／drain／on。既定 off）で止まる | — | 書き込み callable は `unavailable`（reason `migration`）。task は例外、schedule は何もしない [FACT:code functions/src/common/freeze.ts:4] |
 
 ### 5.2 保持と削除（いまの動き）
 
@@ -273,8 +309,12 @@ erDiagram
 |---|---|---|---|
 | `aiDrafts/sitemap`・`aiDrafts/design`・`aiDrafts/diagnosis` の `generated`・`generatedAt` | `generatedAt` から N 日で**その 2 項目だけ**消す（文書は残し `purgedAt` を足す） | `purgeAiDraftOutputs`。N は環境変数 `AI_SITEMAP_RETENTION_DAYS`・`AI_DESIGN_RETENTION_DAYS`・`AI_DIAGNOSIS_RETENTION_DAYS`（1〜400。**コードに既定値なし**。未設定ならその対象は消さず ERROR）[OPEN Q-160] | [FACT:code functions/src/ai/purge.ts:3] [FACT:code functions/src/ai/purge.ts:21] [FACT:code functions/src/ai/purge.ts:60] |
 | `aiDrafts/requirements` | **消さない**（削除ジョブの対象外。`generatedAt` も書かない） | — | [FACT:code functions/src/ai/purge.ts:16] [FACT:code functions/src/ai/task.ts:211] [OPEN Q-156] |
-| `presentRuns` と子 4 種 | `PRESENT_RUN_TTL_HOURS` が時間（1〜72）なら期限（`expireAt` = 作成から）で消える（開始時の掃除と TTL ポリシー）。`none`（本番は 2026-12-15 から）は `expireAt` を書かず期限なし＝作った管理者の削除操作だけで消える | 掃除 [FACT:code functions/src/present/request.ts:97]・削除 callable（子ごと `recursiveDelete`）[FACT:code functions/src/present/delete.ts:21]・期限 [FACT:code functions/src/present/request.ts:182] |
-| `presentUsage`・`aiUsage` | 消さない | — | 削除の処理が見つからない（grep）[INFERENCE] |
+| `presentRuns` と子 4 種 | `PRESENT_RUN_TTL_HOURS` が時間（1〜72）なら期限（`expireAt` = 作成から）で消える（開始時の掃除と TTL ポリシー）。`none`（本番は 2026-12-15 から）は `expireAt` を書かず期限なし＝作った管理者の削除操作だけで消える | 掃除 [FACT:code functions/src/present/request.ts:97]・削除 callable（子ごと `recursiveDelete`）[FACT:code functions/src/present/delete.ts:21]・期限 [FACT:code functions/src/present/request.ts:184]。写真（`presentParts/photo-{n}`）も run と同じ期限を写し、同じ削除で消える [FACT:code functions/src/present/photo.ts:67] |
+| スタジオ AI（`studioAi`・`studioAiTargetLog`・`studioAiPages` と子・`studioAiRuns`） | **時間では消えない**（予約にも `expireAt` を書かない）。admin の操作だけで消える: ページ削除（`deleteStudioAiPage`。そのページの子・作業中のピン・run 文書を消す。run の下の予約は残す）／案件の全削除（`purgeStudioAiProject`。確認に案件 ID の入力が要る。4 コレクションを再帰削除） | 画面のボタン（`LiveStudioAiSection`）から | [FACT:code functions/src/present/cost.ts:391] [FACT:code functions/src/studioAi/handlers.ts:309] [FACT:code functions/src/studioAi/handlers.ts:389] [FACT:code src/live/LiveStudioAiSection.tsx:235] |
+| ピン（`designPins` と `revs`・`designPinEvents`・`designPinStats`・`designPinMeta`・`designPinRate`、版の `designPins`） | 作業中のピンはページ削除で消える（版のピンは残す）。案件の全削除ではピンの 5 コレクションと各版の `designPins` を消す。**版文書・`aiHtml`・`aiImg` は残す** | 同上 | [FACT:code functions/src/studioAi/handlers.ts:313] [FACT:code functions/src/studioAi/handlers.ts:386] [FACT:code functions/src/studioAi/handlers.ts:387] |
+| 手直し（`designRefine` と子・`designRefineMeta`） | **消す処理が見つからない**（`recursiveDelete` の呼び出しは present と studioAi だけ。案件の全削除の一覧 `STUDIO_AI_PROJECT_COLLECTIONS`・`DESIGN_PIN_COLLECTIONS` にも無い）[OPEN Q-611] | — | [INFERENCE]（grep `recursiveDelete`・[FACT:code functions/src/ai/shared/studioAiContract.ts:14] [FACT:code functions/src/ai/shared/designPins.ts:39]） |
+| `design/memo`・`designMemoEvents` | 消さない。メモはピンに置き換わり、`saveDesignMemo` は書き込みを拒否する（読むだけで残す） | — | [FACT:code functions/src/design/memo.ts:2] |
+| `presentUsage`・`aiUsage`・`studioUsage` | 消さない | — | 削除の処理が見つからない（grep）[INFERENCE] |
 | `accounts`・`invites`・`projects` と子・`approvals`・`messages` | **アプリからは消せない**（Rules がすべて `delete: if false`）。無効化（`status: 'disabled'`）・取り消し（`revoked`）・アーカイブ（`archived: true`）で止める | Console の運用手順だけ | [FACT:code firestore.rules:161] [FACT:code firestore.rules:203] [FACT:code firestore.rules:478] |
 | CMS の版（`versions`） | 1 ページ 50 版を超えたら最古を消す | 保存の TX | [FACT:code functions/src/cms/common.ts:53] |
 | CMS のページ・画像 | 下書き（未公開・トップ以外）の削除操作、参照の無い画像の削除操作で消える。`cmsEvents` は消さない | `transitionCmsPage delete`・`deleteCmsAsset` | [FACT:code functions/src/cms/callables.ts:103] [FACT:code functions/src/cms/callables.ts:255] |
@@ -289,6 +329,7 @@ erDiagram
 
 | 日付 | 変更内容 | 学んだこと |
 |---|---|---|
+| 2026-12-22 | AWS への移行に備えて「書き込み停止」を入れた（移行の道具は `migration/`。本番では未実行。手順は [`data-migration.md`](data-migration.md)） | 関数は全部 `guardedOn*` の包みで登録し、分類表に無い関数は読み込みで落とす（登録漏れを防ぐ）[FACT:code functions/src/common/freeze.ts:8]。Rules の停止版は手で書かず `scripts/gen-freeze-rules.mjs` が書き込みの許可だけを外して生成（`firestore.freeze.rules`・`storage.freeze.rules`）し、`deploy-firebase --freeze` は Firestore と Storage の両方を同時に出すときだけ通す [FACT:code scripts/gen-freeze-rules.mjs:2] [FACT:code scripts/deploy-firebase.mjs:80] |
 | 2026-12-10 | 段階 5〜8 で案件に `build`・`quality`・`operation` を足した | 任意のキー（無い＝未着手）として足し、既存の案件は書き換えていない。段階は保存せず要約から導く [FACT:code functions/src/shared/stage58/stage.ts:43] |
 | — | 現状調査では移行の記録を確認していない | 要件定義書の提案は v1・v2・v3 の 3 つの形を**バックフィルせずに**そのまま受け付ける方式 [FACT:code firestore.rules:1064]。形を変えるときは同じ方式を使える [INFERENCE] |
 
@@ -660,7 +701,7 @@ erDiagram
 | presentRuns | by | string | NO | | 作った admin の uid | 複合（by＋createdAt） | |
 | presentRuns | requestId | string | NO | | | | |
 | presentRuns | createdAt | number | NO | | エポックミリ秒 | 複合（by＋createdAt） | |
-| presentRuns | expireAt | timestamp | NO | | 作成＋TTL 時間（1〜72） | TTL ポリシー | 期限 |
+| presentRuns | expireAt | timestamp | YES | | 作成＋TTL 時間（1〜72）。`PRESENT_RUN_TTL_HOURS=none` のときは書かない（期限なし）[FACT:code functions/src/present/request.ts:184] | TTL ポリシー | 期限 |
 | presentRuns | state | string | NO | `hearing` | | | |
 | presentRuns | stage | string | NO | | | | |
 | presentRuns | targetHost | string | YES | | | | 対象サイトのホスト |
@@ -670,7 +711,11 @@ erDiagram
 | presentRuns | spentJpy | number | NO | 0 | | | 実費 |
 | presentRuns | reservedJpy | number | NO | 0 | | | 予約中の費用 |
 | presentRuns | kind | string | YES | | 新規サイトのとき `new` | | |
-| presentRuns/presentParts | html | string | NO | | 900KB 以下の塊。子 4 種とも `by`・`expireAt` を持つ | | Before の HTML |
+| presentRuns | designPick | map | YES | | 担当者が選んだ主の色・スタイルの補足（`styleNote` は伏せ字処理済み） | | [FACT:code functions/src/ai/shared/presentContract.ts:640] |
+| presentRuns | avatar | map | YES | | AgentBase アバターの紐づけ `{publicId, by, at}`。`setPresentAvatar` だけが書く | | [FACT:code functions/src/present/avatar.ts:21] |
+| presentRuns | freeDesign | string | YES | | 自由設計の自由記述（伏せ字処理済み）| | 【個人情報】入りうる [INFERENCE] [FACT:code functions/src/ai/shared/presentContract.ts:644] |
+| presentRuns | photos | array<map> | YES | | 写真の目録（slot・kind・usage ほか）。画像本体は `presentParts/photo-{slot}`（WebP の Bytes）。`setPresentPhoto` だけが書く | | 【個人情報】写真に人が写りうる [INFERENCE] [FACT:code functions/src/present/photo.ts:4] |
+| presentRuns/presentParts | html | string | NO | | 900KB 以下の塊。子 4 種とも `by` を持ち、run に `expireAt` があるときだけ写す [FACT:code functions/src/present/task.ts:184] | | Before の HTML |
 | presentRuns/presentVariants | (id) | string | NO | `0`/`1`/`2` | | PK | 3 案 |
 | presentRuns/presentBlobs | (id) | string | NO | `{案}-{n}` | | PK | 画像などの塊 |
 | presentRuns/presentReservations | state | string | NO | `open` | | | 費用の予約 |
@@ -702,6 +747,29 @@ erDiagram
 | projects/aiDrafts（`diagnosis`） | 既存の aiDrafts の型。`quota` は `{cycle, cycleCount}`（回ごと） | [FACT:code functions/src/diagnosis/request.ts:119] |
 | aiDiagnosisUsage | `count`・`costMicroUsd` | [FACT:code functions/src/diagnosis/request.ts:117] |
 
+### スタジオ AI・ピン・手直し（FEAT-008）
+
+> 項目の詳細は設計書を正とし、ここは主な列だけ: スタジオ AI＝`docs/design/DATA_STUDIO_AI_DESIGN.md`、AI 版だけの承認（`aiHtml`・`customerVisible`）＝`DATA_STUDIO_AI_ONLY.md`、画像・ピン＝`DATA_STUDIO_IMAGES_PINS.md`、HTML の書き出し・取り込み・再承認＝`DATA_STUDIO_HTML_IO.md`。**すべてサーバーだけが書く**（Rules は全員 `write: if false`）。読める人は `permissions.md` §3。設計書とコードが違う所は下の drift（D-10〜）。
+
+| テーブル | 主な列 | 根拠 |
+|---|---|---|
+| projects/studioAi（`targets`） | `schemaVersion`・`overrides`（ページの鍵 → 印）・`seq`・`sitemapRevisionSeen`・`updatedAt`・`updatedBy` | [FACT:code functions/src/studioAi/handlers.ts:141] |
+| projects/studioAi（`style`・`lock`） | style: `version`・`variants`・`source`・`resetAt/By`／lock: `activeRunId`・`activePageKey`・`lockUntil`（削除中は `owner`） | [FACT:code functions/src/studioAi/handlers.ts:351] [FACT:code functions/src/studioAi/handlers.ts:250] |
+| projects/studioAiTargetLog | `pageKey`・`on`・`by`・`at`・`seq` | [FACT:code functions/src/studioAi/handlers.ts:142] |
+| projects/studioAiPages | `pageKey`・`status`・`runSeq`・`lastRunId`・`basis`・`variants`（案ごとに `cur`・`prev`・`curSha`・`last`・`checkStatus` ほか）・`lastRunJpy`・`deleting?`・`updatedAt/By` | [FACT:code functions/src/studioAi/handlers.ts:246] [FACT:code functions/src/studioAi/worker.ts:510] |
+| …/studioAiVariants（`{案}-{a\|b}`） | `variant`・`slot`・`gen`・`runId`・`html`・`bytes`・`htmlSha256`・`checkStatus`・`checkCodes`・`basis`・`styleVersion`・`images?`・`imageStatus?`・`createdAt`・`createdBy` | [FACT:code functions/src/studioAi/worker.ts:504] |
+| …/studioAiParts（`brief`・`ack-r{N}`） | brief: `runId`・`basis`・`brief`・`siteText`（**今のサイトの本文**。admin だけ読める）・`siteStatus`・`siteTextAt`・`kids`・画像の項目・`createdAt`／ack: 依頼時の確認の受け入れ `revision`・`byUid`・`codes` | [FACT:code functions/src/studioAi/worker.ts:228] [FACT:code functions/src/design/submitStudio.ts:310] |
+| …/studioAiImages（`{sha}`） | `data`（Bytes）・`mime`・`w`・`h`・`bytes`・`role`・`source`・`createdAt` | [FACT:code functions/src/studioAi/images.ts:329] |
+| projects/studioAiRuns | `pageKey`・`by`・`requestId`・`createdAt`・`gen`・`scope`・`variants`・`state`・`v`（案ごとの状態）・`basis`・`styleVersion`・`spentJpy`・`reservedJpy`・`prevPageStatus` | [FACT:code functions/src/studioAi/handlers.ts:241] |
+| …/studioAiReservations | 費用の予約（present と同じ帳簿の型。`expireAt` は書かない） | [FACT:code functions/src/present/cost.ts:391] |
+| studioUsage・byProject | `spentJpy`・`reservedJpy`・`startsByUidHour`（全体） | [FACT:code functions/src/studioAi/handlers.ts:251] [FACT:code functions/src/studioAi/ledger.ts:18] |
+| projects/designVersions（AI 版の目録） | 既存の列に加え `source: 'studio-ai'`・`customerVisible`・`workHash`・`htmlHashes`・`imgHashes`・`pages` ほか | [FACT:code functions/src/design/submitStudio.ts:296] [FACT:code functions/src/ai/shared/studioDesignVersion.ts:178] |
+| …/designVersions/aiHtml・aiImg（`{sha}`） | HTML・画像の不変の写し（内容アドレス） | [FACT:code functions/src/design/versionCopy.ts:23] [FACT:code functions/src/design/versionCopy.ts:24] |
+| projects/designPins・designVersions/designPins | `pageKey`・`variant`・`device`・`ctx`・`htmlSha`・`x`・`y`・`text`（**自由記述**）・`status`（open/resolved）・`authorSide`・`authorKey`（uid のハッシュ）・`seq`・`revCount`・`createdAt`・`updatedAt`・`resolvedAt` | [FACT:code functions/src/design/pins.ts:302] |
+| …/designPins/revs | 編集前の本文 `text`・`byUid`・`at`（admin・社内の担当だけ読める） | [FACT:code functions/src/design/pins.ts:308] |
+| projects/designPinEvents・designPinStats・designPinMeta・designPinRate | events: `pinId`・`op`・`byUid`・`side`・`pageKey`・`ctx`・`at`／stats: `open`・`openClient`・`keys`／meta: `total`・`day`・`dayCreates`／rate: `windowStart`・`count` | [FACT:code functions/src/design/pins.ts:327] 〜 [FACT:code functions/src/design/pins.ts:330] |
+| projects/designRefine（`r{承認版}`） | 頭: `rootRevision`・`variant`・`pageKeys`／pages: `pageKey`・`rootSha`・`cur`・`curSha`／revs: `k`・`htmlSha`・`bytes`・`imgRefs`・`origin`・`prevSha`・`byUid`／html: `html`・`htmlSha256`／audit: 操作・前後の sha・`contacts`・`uid`／req: 冪等の記録 | [FACT:code functions/src/design/refine.ts:467] 〜 [FACT:code functions/src/design/refine.ts:479] |
+
 ### ER 図
 
 主な関係は §0.4 の図を正とする。
@@ -716,7 +784,9 @@ erDiagram
 | 氏名・メール（証跡の写し） | `approvals.actorName`・`actorEmail` | 案件を読める人（お客様を含む） |
 | 氏名（要約・保存者） | `projects.consult.lastName`・`messages.authorName`・各 `savedByName`・`devComment.byName` | 文書ごとに異なる |
 | 氏名・メール（段階 5〜8） | `quality/current.items.*.name`・`cmsPages.updatedByName`・`versions.byName`・`cmsEvents.actorName`・`actorEmail`・`diagnoses.byName` | 案件を読める人（`diagnoses` は社内だけ） |
-| 自由記述（個人名などが入りうる） | `cmsPages/body.doc`（お客様サイトの本文）・`requirements.answers`・`messages.text`・`design/requirements.answers`・`schedule/internal.assignees`・`presentRuns.answers` | 文書ごとに異なる |
+| 自由記述（個人名などが入りうる） | `cmsPages/body.doc`（お客様サイトの本文）・`requirements.answers`・`messages.text`・`design/requirements.answers`・`schedule/internal.assignees`・`presentRuns.answers`・`presentRuns.freeDesign` | 文書ごとに異なる |
+| スタジオ AI・ピン・手直し | `studioAiParts/brief.siteText`（今のサイトの本文。連絡先・人名が入りうる。admin だけ）・`studioAiVariants.html`／`aiHtml`／`designRefine/html`（案の HTML に本文が写りうる）・`designPins.text`・`revs.text`（お客様も書ける自由記述）・`designRefine/audit.contacts`・各 `byUid`・`by` | 文書ごとに異なる（`permissions.md` §3） |
+| 写真 | `presentParts/photo-{n}`・`studioAiImages`・`aiImg`（今のサイト・担当者が入れた写真。人が写りうる） | admin（present）／admin・担当（スタジオ） |
 | Auth の情報（メール・パスワードのハッシュ） | Firebase Authentication | Console のオーナーだけ |
 
 - 外部 AI へ送る前に氏名などを伏せる処理がある（お客様・担当の名前を集めてマスク）[FACT:code functions/src/ai/knownNames.ts:56]。方針は `docs/design/AI_SEND_REDACTION_POLICY.md`
@@ -735,6 +805,9 @@ erDiagram
 | D-9 | 同 §3.1 | `setSiteLaunchDate` で公開日を登録 | 関数が無い（API 仕様書 Q-561） |
 | D-3 | `docs/design/DATA_RETENTION_DRAFT.md` §1 | データの一覧は D1〜D9（accounts・invites・projects・siteKeys・requirements・approvals ほか） | `messages`・`tasks`・`schedule`・`sitemap*`・`design*`・`aiDrafts`・`aiUsage`・`presentRuns`・`presentUsage` が一覧に無い（メモが 2026-11-19 時点） |
 | D-4 | `firestore.indexes.json` | 複合 Index 3 つ（projects archived、accounts role＋activatedAt、invites status＋createdAt） | それを使うクエリが見つからない（§3）[INFERENCE] |
+| D-10 | `docs/design/DATA_STUDIO_AI_DESIGN.md` §0・§2・§6.2・§7 | スタジオの案は Stitch で作り、Stitch の単位を `presentUsage.stitchUnits` に数える | 出口は image2html（Claude＋Gemini）で Stitch の鍵を渡さない [FACT:code functions/src/studioAi/index.ts:34]。worker の Secret は `ANTHROPIC_API_KEY`・`GEMINI_API_KEY` [FACT:code functions/src/studioAi/index.ts:29]。メモリは 2GiB [FACT:code functions/src/studioAi/index.ts:36] |
+| D-11 | 同 §2.6 | brief は `runId`・`basis`・`brief`・`siteText`・`siteTextAt`・`createdAt` | `siteStatus`・`kids`・画像の項目も持つ [FACT:code functions/src/studioAi/worker.ts:228] |
+| D-12 | 同 §11 | 案件の削除で消すのは studioAi の 4 コレクション | ピンの 5 コレクションと各版の `designPins` も消す（版文書・`aiHtml`・`aiImg` は残す）[FACT:code functions/src/studioAi/handlers.ts:385] |
 | D-5 | `docs/design/LIVE_SITEMAP_DATA.md` §2.1 | 要約の `status` は「作成: callable」 | 手動作成（`saveSitemapEdits`）と AI の反映（worker）の 2 経路で作る [FACT:code functions/src/sitemap/edits.ts:94] [FACT:code functions/src/ai/sitemapTask.ts:301] |
 
 ---
@@ -750,6 +823,7 @@ erDiagram
 | Q-561 | IMPORTANT | `operation.siteLaunchedAt` を書く処理が無い（問いの本体は DOC-API-SYSTEM の Q-561） | A: 起点は検収日 `acceptedAt` のままと決める／ B: 登録の関数を作る | `functions/src/shared/diagnosis/due.ts:30` |
 | Q-563 | NON-BLOCKING | 段階 5〜8 で足した複合 Index のうち 3 つ（`cmsPages` の COLLECTION の 2 つ・`cmsEvents` の pageId＋at）を使うクエリが無い。消すか | A: 画面の予定（ページごとの記録・種類別の一覧）を確認し、無ければ消す（推奨）／ B: 残す | §3 |
 | Q-564 | IMPORTANT | `publishJobs`・`cmsEvents`・`diagnoses`・`reports`・`followUps` を消す処理が無い（job の 90 日削除は未実装）。保存期間を決めるか | A: Q-150 の保存期間の判断にまとめる（推奨）／ B: job だけ先に期限削除を作る | §5.2・`LIVE_STAGES_5_8_DATA.md` §2.12 |
+| Q-611 | IMPORTANT | 手直しの文書（`designRefine` と子・`designRefineMeta`）を消す処理が無い（案件の全削除 `purgeStudioAiProject` の対象にも入っていない）。消すか | A: `purgeStudioAiProject` の対象に足す（スタジオの他の文書と同じく「案件の削除まで保持」。推奨）／ B: 承認の証跡として残す（Q-150 の保存期間の判断にまとめる） | §5.2。[FACT:code functions/src/ai/shared/studioAiContract.ts:14] |
 | Q-160 | IMPORTANT | 本番の保持日数（`AI_SITEMAP_RETENTION_DAYS`・`AI_DESIGN_RETENTION_DAYS`・`PRESENT_RUN_TTL_HOURS`）と TTL ポリシーの状態を、この資料に記録するか | A: 本番の値を確認して記録（推奨）／B: Runbook だけに置く | コードに既定値が無い [FACT:code functions/src/ai/purge.ts:4]。本書では本番を確認していない |
 
 ## 変更履歴
@@ -758,3 +832,4 @@ erDiagram
 |---|---|---|---|---|---|
 | 2026-12-09 | 0.1.0 | 新規作成（現状調査） | 正式資料化 | — | — |
 | 2026-12-10 | 0.2.0 | §0・§2・§3・§5・§6・テーブル定義・個人情報・drift に段階 5〜8 と Storage を追加。行番号を 09742db に更新 | live の段階 5〜8 のマージ | — | — |
+| 2026-12-23 | 0.3.0 | §0.1（ログイン保持）・§0.4・§0.5・§2・§3・§5.1・§5.2・§6・テーブル定義（presentRuns の任意項目・「スタジオ AI・ピン・手直し」を新設）・個人情報・drift（D-10〜12）・Q-611 を差分更新。触った行の行番号を d1c28e3 に更新 | main d1c28e3 までのスタジオ AI・ピン・手直し・アバター・移行の書き込み停止 | — | — |
