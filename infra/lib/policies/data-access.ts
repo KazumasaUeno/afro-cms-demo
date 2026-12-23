@@ -51,6 +51,19 @@ export function kmsStatement(env: AppEnv, keyArn: unknown): Stmt {
   };
 }
 
+/**
+ * U4: realtime-authorizer / realtime-stream 専用の全社共通の読み取りロール（共有の global-data には入れない。SEC M4）。
+ * 読めるのは cms-main の USER#（利用者）と PROJ#（案件→会社の対応）の GetItem だけ。書き込み・Query・T# ・他の表は無し。
+ */
+export function realtimeGlobalStatements(env: AppEnv, keyArn: unknown): Stmt[] {
+  const t = tabs(env);
+  return [
+    { Sid: 'RealtimeGlobalRead', Effect: 'Allow', Action: ['dynamodb:GetItem'], Resource: tableArn(env, t.main), Condition: hardLeading(['USER#*', 'PROJ#*']) },
+    { Sid: 'DenyTenantKeysAndMutate', Effect: 'Deny', Action: 'dynamodb:*', Resource: withIdx(env, t.main), Condition: { 'ForAnyValue:StringLike': { 'dynamodb:LeadingKeys': ['T#*'] } } },
+    { Sid: 'RealtimeKms', Effect: 'Allow', Action: ['kms:Decrypt', 'kms:DescribeKey'], Resource: keyArn, Condition: { StringEquals: { 'kms:ViaService': `dynamodb.${TOKYO}.amazonaws.com` } } },
+  ];
+}
+
 /** 会社用の一時権限（REQ-AWS-305）。仲介役が会社 ID をセッションタグ org に入れて引き受ける。 */
 export function tenantStatements(env: AppEnv, keyArn: unknown): Stmt[] {
   const t = tabs(env);
@@ -60,7 +73,9 @@ export function tenantStatements(env: AppEnv, keyArn: unknown): Stmt[] {
     { Sid: 'TenantAuditAppendRead', Effect: 'Allow', Action: DATA_APPEND, Resource: withIdx(env, t.audit), Condition: hardLeading([TENANT_KEY]) },
     { Sid: 'DenyMutateAppendOnly', Effect: 'Deny', Action: MUTATE, Resource: [tableArn(env, t.audit), tableArn(env, t.formAccess)] },
     ...denyScanStreams(env),
-    { Sid: 'TenantFilesObjects', Effect: 'Allow', Action: ['s3:GetObject', 's3:PutObject', 's3:PutObjectTagging', 's3:DeleteObject'], Resource: `${bucketArn}/t/${TENANT_TAG}/*` },
+    { Sid: 'TenantFilesObjects', Effect: 'Allow', Action: ['s3:GetObject', 's3:PutObject', 's3:DeleteObject'], Resource: `${bucketArn}/t/${TENANT_TAG}/*` },
+    // 一時オブジェクトのタグ（cms-kind=upload|dryrun。ライフサイクルが使う）だけ。置ける場所は 2 つの接頭辞・付けられるタグのキーは cms-kind だけ（SEC L4）
+    { Sid: 'TenantFilesTagging', Effect: 'Allow', Action: 's3:PutObjectTagging', Resource: [`${bucketArn}/t/${TENANT_TAG}/cms-uploads/*`, `${bucketArn}/t/${TENANT_TAG}/cms-dryrun/*`], Condition: { 'ForAllValues:StringEquals': { 's3:RequestObjectTagKeys': ['cms-kind'] } } },
     { Sid: 'TenantFilesList', Effect: 'Allow', Action: 's3:ListBucket', Resource: bucketArn, Condition: { StringLike: { 's3:prefix': [`t/${TENANT_TAG}/*`] } } },
     kmsStatement(env, keyArn),
   ];

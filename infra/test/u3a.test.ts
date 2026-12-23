@@ -6,7 +6,7 @@ import { App } from 'aws-cdk-lib';
 import { Template } from 'aws-cdk-lib/assertions';
 import { build } from '../lib/build.ts';
 import { BACKEND_DIST_ROOT } from '../lib/constructs/fn.ts';
-import { AUTH_FLOOR_MS, CMS_ROUTES, GLOBAL_ASSUMERS, SWEEP_SCHEDULE, authCounterTableName, fnArn, fnName, fnRoleName, pfx } from '../lib/names.ts';
+import { AUTH_FLOOR_MS, CMS_ROUTES, GLOBAL_ASSUMERS, REALTIME_FNS, SWEEP_SCHEDULE, TENANT_ONLY_FNS, authCounterTableName, fnArn, fnName, fnRoleName, pfx } from '../lib/names.ts';
 import type { AppEnv } from '../lib/names.ts';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -108,12 +108,13 @@ test('backend の関数: env は必須一覧・回数の表は最小・Cognito �
     const streamActs = ['dynamodb:GetRecords'];
     for (const [id] of res(acc, 'AWS::IAM::Role')) {
       const has = allowsOf(acc, id).some((s) => acts(s).some((a) => streamActs.includes(a)));
-      if (id === rid('streamInvite') || id.startsWith('Detector')) assert.ok(id !== rid('streamInvite') || has);
+      if (id === rid('streamInvite') || id === rid('realtimeStream') || id.startsWith('Detector')) assert.ok(id === rid('apiIdentity') || has || id.startsWith('Detector'));
       else assert.ok(!has, `${id} が Streams`);
     }
     const maps = res(acc, 'AWS::Lambda::EventSourceMapping');
-    assert.equal(maps.length, 1);
-    const m = maps[0][1].Properties;
+    assert.equal(maps.length, 3); // stream-invite ＋ U4 realtime-stream（main・audit）
+    const m = maps.find(([, x]) => flat(x.Properties.FunctionName).includes('FnstreamInvite'))![1].Properties;
+    assert.equal(maps.filter(([, x]) => flat(x.Properties.FunctionName).includes('FnrealtimeStream')).length, 2);
     assert.ok(flat(m.FunctionName).includes('FnstreamInvite'));
     assert.deepEqual(JSON.parse(m.FilterCriteria.Filters[0].Pattern), { dynamodb: { Keys: { PK: { S: [{ prefix: 'INVITE#' }] } } } });
     assert.ok(m.DestinationConfig.OnFailure.Destination);
@@ -122,11 +123,12 @@ test('backend の関数: env は必須一覧・回数の表は最小・Cognito �
     assert.ok(flat(key).includes(`${pfx(env)}-fn-api-identity`));
     const dataKeys = ['AUDIT_TABLE', 'BROKER_FUNCTION', 'FORM_ACCESS_TABLE', 'GLOBAL_ROLE_ARN', 'MAIN_TABLE'];
     const want: Record<string, string[]> = {
-      apiIdentity: [...dataKeys, 'COUNTER_TABLE', 'MAIL_FROM', 'SIGNUP_URL'], apiAdmin: [...dataKeys, 'COUNTER_TABLE', 'MAIL_FROM', 'SIGNUP_URL'],
+      apiIdentity: [...dataKeys, 'COUNTER_TABLE', 'MAIL_FROM', 'SIGNUP_URL', 'DIAGNOSIS_FLOW_ARN'], apiAdmin: [...dataKeys, 'COUNTER_TABLE', 'MAIL_FROM', 'SIGNUP_URL'],
       authPresignup: dataKeys, authPostconfirmation: dataKeys, sweep: dataKeys, streamInvite: [...dataKeys, 'USER_POOL_ID'],
       apiCms: [...dataKeys, 'COUNTER_TABLE', 'CMS_BUCKET', 'CMS_WORKER_FUNCTION'], cmsTick: [...dataKeys, 'COUNTER_TABLE', 'CMS_BUCKET'], cmsWorker: [...dataKeys, 'COUNTER_TABLE', 'CMS_BUCKET'],
+      realtimeAuthorizer: [...dataKeys, 'COUNTER_TABLE', 'USER_POOL_ID', 'USER_POOL_CLIENT_IDS'], realtimeStream: [...dataKeys, 'APPSYNC_EVENTS_HTTP_DOMAIN'], diagnosisTick: [...dataKeys, 'DIAGNOSIS_FLOW_ARN'], diagnosisWorker: dataKeys,
     };
-    for (const k of GLOBAL_ASSUMERS) {
+    for (const k of [...GLOBAL_ASSUMERS, ...REALTIME_FNS, ...TENANT_ONLY_FNS]) {
       const f = fnRes(acc, k, env).Properties;
       assert.deepEqual(Object.keys(f.Environment.Variables).sort(), [...want[k]].sort(), k);
       assert.equal(f.Environment.Variables.BROKER_FUNCTION, fnName(env, 'stsBroker'));
@@ -141,7 +143,7 @@ test('毎時の予約掃除（EventBridge Scheduler）: グループ内・毎時
   for (const env of ENVS) {
     const pl = stack(env, 'platform');
     const sch = res(pl, 'AWS::Scheduler::Schedule');
-    assert.equal(sch.length, 2); // 予約掃除 ＋ U3c の cms-tick
+    assert.equal(sch.length, 3); // 予約掃除 ＋ U3c の cms-tick ＋ U3d の diagnosis-tick
     const p = sch.find(([, x]) => x.Properties.Name === `${pfx(env)}-${SWEEP_SCHEDULE.name}`)![1].Properties;
     assert.equal(p.GroupName, pfx(env));
     assert.equal(p.ScheduleExpression, SWEEP_SCHEDULE.cron);
@@ -150,8 +152,10 @@ test('毎時の予約掃除（EventBridge Scheduler）: グループ内・毎時
     assert.deepEqual(JSON.parse(p.Target.Input), { source: 'scheduler', job: 'projectReservationSweep' });
     assert.ok(p.Target.RetryPolicy.MaximumRetryAttempts <= 2);
     const roleSt = res(pl, 'AWS::IAM::Policy').flatMap(([, x]) => arr(x.Properties.PolicyDocument.Statement) as Json[]).filter((s) => acts(s).includes('lambda:InvokeFunction'));
-    assert.equal(roleSt.length, 2);
-    assert.deepEqual(roleSt.map((x) => x.Resource).sort(), [fnArn(env, 'cmsTick'), fnArn(env, 'sweep')].sort());
+    assert.equal(roleSt.length, 4); // scheduler の 3 ＋ 診断フローの実行ロールが worker を呼ぶ 1（別のロール）
+    const sched = roleSt.filter((x) => typeof x.Resource === 'string');
+    assert.deepEqual(sched.map((x) => x.Resource).sort(), [fnArn(env, 'cmsTick'), fnArn(env, 'diagnosisTick'), fnArn(env, 'sweep')].sort());
+    assert.ok(roleSt.some((x) => Array.isArray(x.Resource) && x.Resource.includes(fnArn(env, 'diagnosisWorker'))));
   }
 });
 

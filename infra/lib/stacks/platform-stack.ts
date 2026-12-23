@@ -1,6 +1,5 @@
 import { CfnOutput, Duration, RemovalPolicy, Stack } from 'aws-cdk-lib';
 import type { StackProps } from 'aws-cdk-lib';
-import * as appsync from 'aws-cdk-lib/aws-appsync';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
 import * as cwActions from 'aws-cdk-lib/aws-cloudwatch-actions';
 import * as iam from 'aws-cdk-lib/aws-iam';
@@ -8,11 +7,11 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as scheduler from 'aws-cdk-lib/aws-scheduler';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as sfn from 'aws-cdk-lib/aws-stepfunctions';
+import * as tasks from 'aws-cdk-lib/aws-stepfunctions-tasks';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
-import { appFn } from '../constructs/fn.ts';
-import { CMS_TICK_SCHEDULE, SWEEP_SCHEDULE, fnArn, pfx } from '../names.ts';
+import { CMS_TICK_SCHEDULE, DIAGNOSIS_TICK_SCHEDULE, SWEEP_SCHEDULE, diagnosisFlowName, fnArn, pfx } from '../names.ts';
 import type { AppEnv } from '../names.ts';
 
 export interface PlatformStackProps extends StackProps {
@@ -24,7 +23,7 @@ export interface PlatformStackProps extends StackProps {
 export const SECRET_NAMES = ['anthropic', 'google', 'openai'] as const;
 
 /**
- * U1 基盤の残り（CloudFront・HTTP API を除く）: SQS＋DLQ・Step Functions の枠・EventBridge Scheduler のグループ・Secrets Manager の枠・AppSync Events（認可はスタブ）。
+ * U1 基盤の残り（CloudFront・HTTP API を除く）: SQS＋DLQ・Step Functions の枠・EventBridge Scheduler のグループ・Secrets Manager の枠・U3d の診断フロー（Step Functions）と毎日の tick。
  */
 export class PlatformStack extends Stack {
   constructor(scope: Construct, id: string, props: PlatformStackProps) {
@@ -104,6 +103,56 @@ export class PlatformStack extends Stack {
       },
     }).node.addDependency(group);
 
+    // 診断の毎日の処理（JST 7:00・diagnosis-tick 宛。site/pdf/docs の配線が揃うまで tick は何もしない＝警告ログだけ）
+    const diagTickTarget = fnArn(env, DIAGNOSIS_TICK_SCHEDULE.target);
+    schedRole.addToPolicy(new iam.PolicyStatement({ actions: ['lambda:InvokeFunction'], resources: [diagTickTarget] }));
+    new scheduler.CfnSchedule(this, 'DiagnosisTick', {
+      name: `${p}-${DIAGNOSIS_TICK_SCHEDULE.name}`,
+      groupName: p,
+      scheduleExpression: DIAGNOSIS_TICK_SCHEDULE.cron,
+      scheduleExpressionTimezone: 'Asia/Tokyo',
+      flexibleTimeWindow: { mode: 'OFF' },
+      state: 'ENABLED',
+      target: {
+        arn: diagTickTarget,
+        roleArn: schedRole.roleArn,
+        input: JSON.stringify({ source: 'scheduler', job: 'diagnosisTick' }),
+        retryPolicy: { maximumEventAgeInSeconds: 3600, maximumRetryAttempts: 1 },
+      },
+    }).node.addDependency(group);
+
+    // ---- 診断フロー（U3d。入力は MessageEnvelope。start → run →（payload.auto のときだけ）pdf。どれかが例外なら fail → Fail）
+    // 各 step は冪等で結果を {outcome:'ok'|'skip'|'failed'} で返す（ok 以外はそこで終わり＝再実行は何もしない）。worker は会社用の権限だけ（全社共通を引き受けない）。
+    const diagWorker = lambda.Function.fromFunctionArn(this, 'DiagWorker', fnArn(env, 'diagnosisWorker'));
+    const diagRole = new iam.Role(this, 'DiagFlowRole', { roleName: `${p}-sfn-diagnosis`, assumedBy: new iam.ServicePrincipal('states.amazonaws.com') });
+    const step = (id: string, s: 'start' | 'run' | 'pdf' | 'fail') => new tasks.LambdaInvoke(this, `Diag-${s}`, {
+      lambdaFunction: diagWorker,
+      payload: sfn.TaskInput.fromObject({ step: s, envelope: sfn.JsonPath.objectAt('$.envelope') }),
+      payloadResponseOnly: true,
+      resultPath: '$.out',
+      taskTimeout: sfn.Timeout.duration(Duration.seconds(150)),
+      stateName: id,
+    });
+    const done = new sfn.Succeed(this, 'DiagDone');
+    const failed = new sfn.Fail(this, 'DiagFailed', { error: 'DiagnosisFailed', cause: 'a step threw; fail step ran (count returned, lease freed)' });
+    const failStep = step('fail', 'fail').next(failed);
+    const guard = (t: tasks.LambdaInvoke) => t.addCatch(failStep, { resultPath: '$.error' });
+    const ok = sfn.Condition.stringEquals('$.out.outcome', 'ok');
+    const auto = sfn.Condition.and(sfn.Condition.isPresent('$.envelope.payload.auto'), sfn.Condition.booleanEquals('$.envelope.payload.auto', true));
+    const pdfT = guard(step('pdf', 'pdf')).next(done);
+    const runT = guard(step('run', 'run')).next(new sfn.Choice(this, 'DiagAuto?').when(sfn.Condition.and(ok, auto), pdfT).otherwise(done));
+    const startT = guard(step('start', 'start')).next(new sfn.Choice(this, 'DiagStartOk?').when(ok, runT).otherwise(done));
+    const wrap = new sfn.Pass(this, 'DiagWrap', { parameters: { envelope: sfn.JsonPath.objectAt('$') } }).next(startT);
+    const diagFlow = new sfn.StateMachine(this, 'DiagnosisFlow', {
+      stateMachineName: diagnosisFlowName(env),
+      stateMachineType: sfn.StateMachineType.STANDARD,
+      definitionBody: sfn.DefinitionBody.fromChainable(wrap),
+      role: diagRole,
+      timeout: Duration.minutes(15),
+      removalPolicy: removal,
+    });
+    alarm('DiagnosisFlowFailedAlarm', `${p}-diagnosis-flow-failed`, diagFlow.metricFailed({ period: Duration.minutes(5) }));
+
     // ---- Secrets Manager の枠（値なし。関数ごとの読み取り権限は各関数の単位で足す）
     for (const n of SECRET_NAMES) {
       new secretsmanager.CfnSecret(this, `Secret-${n}`, {
@@ -112,29 +161,7 @@ export class PlatformStack extends Stack {
       }).applyRemovalPolicy(removal);
     }
 
-    // ---- AppSync Events（チャンネル: internal / client。REQ-AWS-602・603。認可はスタブ＝全拒否。実装は U4）
-    const authz = appFn(this, 'EventsAuthorizer', { env, key: 'eventsAuthorizer', src: 'events-authorizer', alarmTopic: props.alertTopic });
-    const api = new appsync.CfnApi(this, 'EventsApi', {
-      name: `${p}-events`,
-      eventConfig: {
-        authProviders: [
-          { authType: 'AWS_LAMBDA', lambdaAuthorizerConfig: { authorizerUri: authz.fn.functionArn, authorizerResultTtlInSeconds: 60, identityValidationExpression: '^.+$' } },
-          { authType: 'AWS_IAM' },
-        ],
-        connectionAuthModes: [{ authType: 'AWS_LAMBDA' }],
-        defaultPublishAuthModes: [{ authType: 'AWS_IAM' }],
-        defaultSubscribeAuthModes: [{ authType: 'AWS_LAMBDA' }],
-      },
-    });
-    new lambda.CfnPermission(this, 'AuthorizerInvoke', { action: 'lambda:InvokeFunction', functionName: authz.fn.functionName, principal: 'appsync.amazonaws.com', sourceAccount: this.account, sourceArn: `arn:aws:appsync:${this.region}:${this.account}:apis/${api.attrApiId}` });
-    for (const ns of ['internal', 'client']) {
-      new appsync.CfnChannelNamespace(this, `Ns-${ns}`, {
-        apiId: api.attrApiId, name: ns, publishAuthModes: [{ authType: 'AWS_IAM' }], subscribeAuthModes: [{ authType: 'AWS_LAMBDA' }],
-      });
-    }
+    // AppSync Events（API・チャンネル・認可 Lambda・発行権限）は AccessStack へ移した（認可 Lambda と signal Lambda が全社共通ロールの信頼に入るため。access が先に作られる）。
     new CfnOutput(this, 'JobsQueueUrl', { value: jobs.queueUrl });
-    new CfnOutput(this, 'EventsApiId', { value: api.attrApiId });
-    new CfnOutput(this, 'EventsDnsHttp', { value: api.attrDnsHttp });
-    new CfnOutput(this, 'EventsDnsRealtime', { value: api.attrDnsRealtime });
   }
 }

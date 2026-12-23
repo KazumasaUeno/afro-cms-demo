@@ -165,7 +165,7 @@ test('会社用ロール: LeadingKeys の hard 形（Null 必須＋T#{org}#*）�
     const denyStream = st.find((s) => s.Effect === 'Deny' && actionsOf(s).includes('dynamodb:GetRecords'));
     assert.ok(denyStream && actionsOf(denyStream).includes('dynamodb:DescribeStream'));
     const s3 = st.filter((s) => actionsOf(s).some((a) => a.startsWith('s3:')));
-    assert.equal(s3.length, 2);
+    assert.equal(s3.length, 3); // 実体・タグ（2 接頭辞だけ・SEC L4）・一覧
     assert.ok(s3.every((s) => flat(s).includes('t/${aws:PrincipalTag/org}/')));
     // U3c: 取り込みの後始末（cms-uploads の削除）のため、会社の接頭辞の中の DeleteObject だけ許す（バケット全体・他社には効かない）
     assert.ok(s3.every((s) => !actionsOf(s).includes('s3:DeleteObject') || flat(s.Resource).includes('t/${aws:PrincipalTag/org}/*')));
@@ -423,19 +423,22 @@ test('秘密: Secrets Manager は値なし 3 件（Stitch の鍵なし）・ど�
   }
 });
 
-test('基盤の残り: SQS は DLQ つき・Step Functions の枠・Scheduler のグループ・AppSync Events は Lambda 認可で公開は IAM のみ・チャンネル internal/client・関数 URL なし', () => {
+test('基盤の残り: SQS は DLQ つき・Step Functions の枠・Scheduler のグループ・AppSync Events は access に移した（platform には無い）・診断フロー・関数 URL なし', () => {
   for (const env of ENVS) {
     const t = stackOf(env, 'platform');
     const qs = resources(t, 'AWS::SQS::Queue');
     assert.equal(qs.length, 2);
     const main = qs.find(([, q]) => q.Properties.QueueName === `${pfx(env)}-jobs`)?.[1];
     assert.equal(main.Properties.RedrivePolicy.maxReceiveCount, 5);
-    assert.equal(resources(t, 'AWS::StepFunctions::StateMachine').length, 1);
+    assert.equal(resources(t, 'AWS::StepFunctions::StateMachine').length, 2); // 枠 ＋ U3d の診断フロー
+    assert.equal(resources(t, 'AWS::AppSync::Api').length, 0);
     assert.equal(resources(t, 'AWS::Scheduler::ScheduleGroup').length, 1);
-    const [[, api]] = resources(t, 'AWS::AppSync::Api');
+    const [[, api]] = resources(stackOf(env, 'access'), 'AWS::AppSync::Api');
     assert.deepEqual(api.Properties.EventConfig.DefaultPublishAuthModes, [{ AuthType: 'AWS_IAM' }]);
     assert.deepEqual(api.Properties.EventConfig.DefaultSubscribeAuthModes, [{ AuthType: 'AWS_LAMBDA' }]);
-    assert.deepEqual(resources(t, 'AWS::AppSync::ChannelNamespace').map(([, r]) => r.Properties.Name).sort(), ['client', 'internal']);
+    const nss = resources(stackOf(env, 'access'), 'AWS::AppSync::ChannelNamespace');
+    assert.deepEqual(nss.map(([, r]) => r.Properties.Name).sort(), ['customer', 'internal', 'user']);
+    for (const [, r] of nss) { assert.deepEqual(r.Properties.PublishAuthModes, [{ AuthType: 'AWS_IAM' }]); assert.deepEqual(r.Properties.SubscribeAuthModes, [{ AuthType: 'AWS_LAMBDA' }]); } // user も他と同じ認可 Lambda
     for (const part of PARTS) assert.equal(resources(stackOf(env, part), 'AWS::Lambda::Url').length, 0);
   }
 });
@@ -543,9 +546,9 @@ test('prod の実デプロイは T_switch が仮の値の間は失敗する（�
 
 test('AppSync の認可 Lambda への invoke 権限は SourceArn（API）つき（レビュー #7）・資源のワイルドカードは許可リストの形だけ（#8）', () => {
   for (const env of ENVS) {
-    const [[, perm]] = resources(stackOf(env, 'platform'), 'AWS::Lambda::Permission').filter(([, r]) => r.Properties.Principal === 'appsync.amazonaws.com');
+    const [[, perm]] = resources(stackOf(env, 'access'), 'AWS::Lambda::Permission').filter(([, r]) => r.Properties.Principal === 'appsync.amazonaws.com');
     assert.ok(perm.Properties.SourceArn);
-    const allowed = [/\/index\/\*$/, /\/stream\/\*$/, /\/t\/\$\{aws:PrincipalTag\/org\}\/\*$/, /-assets-[^/]*\/\*$/];
+    const allowed = [/function:afrocms-(stg|prod)-fn-diagnosis-worker:\*$/, /cms-(uploads|dryrun)\/\*$/, /\/index\/\*$/, /\/stream\/\*$/, /\/t\/\$\{aws:PrincipalTag\/org\}\/\*$/, /-assets-[^/]*\/\*$/];
     let seen = 0;
     for (const part of PARTS) {
       for (const { owner, st } of iamStatements(stackOf(env, part))) {

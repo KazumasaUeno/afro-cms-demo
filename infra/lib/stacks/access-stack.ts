@@ -1,5 +1,6 @@
-import { Duration, RemovalPolicy, Stack } from 'aws-cdk-lib';
+import { CfnOutput, Duration, RemovalPolicy, Stack } from 'aws-cdk-lib';
 import type { StackProps } from 'aws-cdk-lib';
+import * as appsync from 'aws-cdk-lib/aws-appsync';
 import * as events from 'aws-cdk-lib/aws-events';
 import * as targets from 'aws-cdk-lib/aws-events-targets';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
@@ -13,11 +14,11 @@ import * as sns from 'aws-cdk-lib/aws-sns';
 import type { Construct } from 'constructs';
 import { appFn } from '../constructs/fn.ts';
 import {
-  GLOBAL_ASSUMERS, cmsBucketName, TENANT_BROKER_INVOKERS, authCounterTableName, breakGlassRoleName, fnArn, fnName, fnRoleArn, globalRoleName, migrationRoleName, pfx, roleArn, tableArn, tableName, tenantRoleName,
+  GLOBAL_ASSUMERS, REALTIME_FNS, REALTIME_NAMESPACES, realtimeGlobalRoleName, TENANT_ONLY_FNS, cmsBucketName, diagnosisFlowArn, TENANT_BROKER_INVOKERS, authCounterTableName, breakGlassRoleName, fnArn, fnName, fnRoleArn, globalRoleName, migrationRoleName, pfx, roleArn, tableArn, tableName, tenantRoleName,
 } from '../names.ts';
 import type { FnKey } from '../names.ts';
 import type { AppEnv } from '../names.ts';
-import { TENANT_TRUST_CONDITIONS, breakGlassStatements, breakGlassTrust, globalStatements, projectionStatements, migrationStatements, migrationTrust, tenantStatements } from '../policies/data-access.ts';
+import { TENANT_TRUST_CONDITIONS, breakGlassStatements, breakGlassTrust, globalStatements, projectionStatements, realtimeGlobalStatements, migrationStatements, migrationTrust, tenantStatements } from '../policies/data-access.ts';
 
 export interface AccessStackProps extends StackProps {
   appEnv: AppEnv;
@@ -28,6 +29,10 @@ export interface AccessStackProps extends StackProps {
   userPoolArn: string;
   /** cms-main の Streams の ARN（INVITE# の変更を api-identity が受ける） */
   mainStreamArn: string;
+  /** cms-audit の Streams の ARN（承認の記録 APPROVAL# の INSERT を realtime-stream が受ける） */
+  auditStreamArn: string;
+  /** 画面のアプリクライアント ID（realtime-authorizer が JWT の audience として確かめる） */
+  appClientId: string;
   /** backend の MAIL_FROM（SES で確認済みの送信元。値はコミットしない＝環境変数で渡す）と SIGNUP_URL */
   mailFrom: string;
   signupUrl: string;
@@ -38,10 +43,13 @@ const DIST_NAME: Partial<Record<FnKey, string>> = {
   apiIdentity: 'api-identity', apiAdmin: 'api-admin', authPresignup: 'auth-presignup', authPostconfirmation: 'auth-postconfirmation', sweep: 'sweep', streamInvite: 'stream-invite', stsBroker: 'sts-broker',
   authDefine: 'auth-define', authCreate: 'auth-create', authVerify: 'auth-verify', authPretoken: 'auth-pretoken',
   apiCms: 'api-cms', cmsTick: 'cms-tick', cmsWorker: 'cms-worker',
+  realtimeAuthorizer: 'realtime-authorizer', realtimeStream: 'realtime-stream', diagnosisWorker: 'diagnosis-worker', diagnosisTick: 'diagnosis-tick',
 };
 
 /** U3c の関数の実行時間。api-cms は HTTP API の上限（30 秒）の内側・tick は会社を巡回・worker は配信の 1 仕事。 */
-const TIMEOUT: Partial<Record<FnKey, Duration>> = { apiCms: Duration.seconds(25), cmsTick: Duration.seconds(300), cmsWorker: Duration.seconds(120) };
+const TIMEOUT: Partial<Record<FnKey, Duration>> = {
+  apiCms: Duration.seconds(25), cmsTick: Duration.seconds(300), cmsWorker: Duration.seconds(120),
+  realtimeAuthorizer: Duration.seconds(10), realtimeStream: Duration.seconds(60), diagnosisWorker: Duration.seconds(120), diagnosisTick: Duration.seconds(300) }; // 認可は AppSync の上限 10 秒・worker はステートマシンの task 150 秒の内側
 
 const doc = (stmts: Record<string, unknown>[]) => iam.PolicyDocument.fromJson({ Version: '2012-10-17', Statement: stmts });
 
@@ -85,10 +93,15 @@ export class AccessStack extends Stack {
     const envOf: Partial<Record<FnKey, Record<string, string>>> = {
       apiCms: { ...cmsEnv, CMS_WORKER_FUNCTION: fnName(env, 'cmsWorker'), ...(process.env.AFROCMS_AFRO_ORG_ID ? { AFRO_ORG_ID: process.env.AFROCMS_AFRO_ORG_ID } : {}) }, // AFRO_ORG_ID は任意（値はデプロイ時の環境変数。未設定なら入れない）
       cmsTick: cmsEnv, cmsWorker: cmsEnv,
-      apiIdentity: apiEnv, apiAdmin: apiEnv, authPresignup: dataEnv, authPostconfirmation: dataEnv, sweep: dataEnv,
+      // U4: 認可は JWT の検証（プール・クライアント）＋認証の回数表（ロック確認）＋ dataEnv。signal は dataEnv ＋ AppSync の HTTP ドメイン（API 作成後に足す）
+      realtimeAuthorizer: { ...dataEnv, GLOBAL_ROLE_ARN: roleArn(env, realtimeGlobalRoleName(env)), COUNTER_TABLE: authCounterTableName(env), USER_POOL_ID: props.userPoolId, USER_POOL_CLIENT_IDS: props.appClientId },
+      realtimeStream: { ...dataEnv, GLOBAL_ROLE_ARN: roleArn(env, realtimeGlobalRoleName(env)) },
+      // U3d: 診断。AI_*_MODE は未設定＝off（既定で全部 off。on にするのは費用・外部送信の判断後）。DIAGNOSIS_FLOW_ARN は backend のキュー実装がまだ読まない（名前から組み立てた ARN。下の権限と対）
+      diagnosisWorker: dataEnv, diagnosisTick: { ...dataEnv, DIAGNOSIS_FLOW_ARN: diagnosisFlowArn(env) },
+      apiIdentity: { ...apiEnv, DIAGNOSIS_FLOW_ARN: diagnosisFlowArn(env) }, apiAdmin: apiEnv, authPresignup: dataEnv, authPostconfirmation: dataEnv, sweep: dataEnv,
       streamInvite: { ...dataEnv, USER_POOL_ID: props.userPoolId },
     };
-    const fns = Object.fromEntries(GLOBAL_ASSUMERS.map((k) => [k, appFn(this, `Fn-${k}`, {
+    const fns = Object.fromEntries([...GLOBAL_ASSUMERS, ...REALTIME_FNS, ...TENANT_ONLY_FNS].map((k) => [k, appFn(this, `Fn-${k}`, {
       env, key: k, src: 'placeholder', dist: DIST_NAME[k], handler: `src/lambda/${DIST_NAME[k]}.handler`, environment: envOf[k],
       timeout: TIMEOUT[k] ?? (k === 'sweep' || k === 'streamInvite' ? Duration.seconds(60) : Duration.seconds(15)), alarmTopic: props.alertTopic,
     })])) as Record<string, ReturnType<typeof appFn>>;
@@ -101,6 +114,15 @@ export class AccessStack extends Stack {
       inlinePolicies: { data: doc(globalStatements(env, props.keyArn)) },
     });
     for (const k of GLOBAL_ASSUMERS) fns[k].role.addToPolicy(new iam.PolicyStatement({ actions: ['sts:AssumeRole'], resources: [roleArn(env, globalRoleName(env))] }));
+    // U4: 専用の読み取りロール（USER#・PROJ# の GetItem だけ）。信頼は realtime-authorizer と realtime-stream の 2 本だけ。共有の global-data には入れない
+    new iam.Role(this, 'RealtimeGlobalRole', {
+      roleName: realtimeGlobalRoleName(env),
+      description: 'afro-cms U4 realtime read-only global role. Trust: realtime-authorizer and realtime-stream only. GetItem on USER# / PROJ# of cms-main; no writes, no T# keys.',
+      maxSessionDuration: Duration.hours(1),
+      assumedBy: new iam.CompositePrincipal(...REALTIME_FNS.map((k) => new iam.ArnPrincipal(fns[k].role.roleArn))),
+      inlinePolicies: { data: doc(realtimeGlobalStatements(env, props.keyArn)) },
+    });
+    for (const k of REALTIME_FNS) fns[k].role.addToPolicy(new iam.PolicyStatement({ actions: ['sts:AssumeRole'], resources: [roleArn(env, realtimeGlobalRoleName(env))] }));
     // 会社用の仲介を呼べる相手（資源ポリシー）
     for (const k of TENANT_BROKER_INVOKERS) broker.fn.addPermission(`InvokeBroker-${k}`, { principal: fns[k].role, action: 'lambda:InvokeFunction' });
     // 仲介の呼び出し（identity 側。同一アカウントでも明示）
@@ -122,6 +144,57 @@ export class AccessStack extends Stack {
       threshold: 1, evaluationPeriods: 1, treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
       comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
     }).addAlarmAction(new cwActions.SnsAction(props.alertTopic));
+    // ---- U4: AppSync Events（チャンネル internal / customer / user）。認可は realtime-authorizer（接続・購読・発行のすべて）、発行は IAM のみ（realtime-stream だけ）。REQ-AWS-601〜604
+    const api = new appsync.CfnApi(this, 'EventsApi', {
+      name: `${pfx(env)}-events`,
+      eventConfig: {
+        authProviders: [
+          { authType: 'AWS_LAMBDA', lambdaAuthorizerConfig: { authorizerUri: fns.realtimeAuthorizer.fn.functionArn, authorizerResultTtlInSeconds: 60, identityValidationExpression: '^.+$' } },
+          { authType: 'AWS_IAM' },
+        ],
+        connectionAuthModes: [{ authType: 'AWS_LAMBDA' }],
+        defaultPublishAuthModes: [{ authType: 'AWS_IAM' }],
+        defaultSubscribeAuthModes: [{ authType: 'AWS_LAMBDA' }],
+      },
+    });
+    new lambda.CfnPermission(this, 'AuthorizerInvoke', { action: 'lambda:InvokeFunction', functionName: fns.realtimeAuthorizer.fn.functionName, principal: 'appsync.amazonaws.com', sourceAccount: this.account, sourceArn: `arn:aws:appsync:${this.region}:${this.account}:apis/${api.attrApiId}` });
+    for (const ns of REALTIME_NAMESPACES) {
+      new appsync.CfnChannelNamespace(this, `Ns-${ns}`, {
+        apiId: api.attrApiId, name: ns, publishAuthModes: [{ authType: 'AWS_IAM' }], subscribeAuthModes: [{ authType: 'AWS_LAMBDA' }],
+      });
+    }
+    new CfnOutput(this, 'EventsApiId', { value: api.attrApiId });
+    new CfnOutput(this, 'EventsDnsHttp', { value: api.attrDnsHttp });
+    new CfnOutput(this, 'EventsDnsRealtime', { value: api.attrDnsRealtime });
+    // 認証の回数表（ロック確認）: authorizer は読むだけ
+    fns.realtimeAuthorizer.role.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:GetItem'], resources: [counterArn] }));
+    // signal Lambda: 発行は名前空間ごとの ARN だけ（API 全体にしない）。HTTP のドメインは API ができてから環境変数へ
+    fns.realtimeStream.fn.addEnvironment('APPSYNC_EVENTS_HTTP_DOMAIN', api.attrDnsHttp);
+    fns.realtimeStream.role.addToPolicy(new iam.PolicyStatement({ actions: ['appsync:EventPublish'], resources: REALTIME_NAMESPACES.map((ns) => `arn:aws:appsync:${this.region}:${this.account}:apis/${api.attrApiId}/channelNamespace/${ns}`) }));
+    // Streams（cms-main と cms-audit）→ realtime-stream。読めるのはこの 2 本の Streams だけ。1 つの Stream の同時の読み手は 2 まで（main: stream-invite＋これ・audit: audit-detector＋これ）
+    const rs = fns.realtimeStream.role;
+    rs.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:DescribeStream', 'dynamodb:GetRecords', 'dynamodb:GetShardIterator'], resources: [props.mainStreamArn, props.auditStreamArn] }));
+    rs.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:ListStreams'], resources: [`arn:aws:dynamodb:${this.region}:${this.account}:table/${pfx(env)}-cms-*/stream/*`] }));
+    rs.addToPolicy(new iam.PolicyStatement({ actions: ['kms:Decrypt'], resources: [props.keyArn], conditions: { StringEquals: { 'kms:ViaService': `dynamodb.${this.region}.amazonaws.com` } } }));
+    const rtDlq = new sqs.Queue(this, 'RealtimeStreamDlq', { queueName: `${pfx(env)}-realtime-stream-dlq`, enforceSSL: true, retentionPeriod: Duration.days(14), removalPolicy: env === 'prod' ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY });
+    new cloudwatch.Alarm(this, 'RealtimeStreamDlqAlarm', {
+      alarmName: `${pfx(env)}-realtime-stream-dlq-not-empty`,
+      metric: rtDlq.metricApproximateNumberOfMessagesVisible({ period: Duration.minutes(5) }),
+      threshold: 1, evaluationPeriods: 1, treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+    }).addAlarmAction(new cwActions.SnsAction(props.alertTopic));
+    for (const [id, arn] of [['Main', props.mainStreamArn], ['Audit', props.auditStreamArn]] as const) {
+      const m = new lambda.EventSourceMapping(this, `RealtimeStream${id}`, {
+        target: fns.realtimeStream.fn, eventSourceArn: arn, startingPosition: lambda.StartingPosition.LATEST,
+        batchSize: 50, maxBatchingWindow: Duration.seconds(0), retryAttempts: 3, bisectBatchOnError: true, reportBatchItemFailures: true, // backend は ReportBatchItemFailures で返す
+        onFailure: new sources.SqsDlq(rtDlq),
+      });
+      m.node.addDependency(rs);
+    }
+
+    // ---- U3d: 診断。ステートマシン（platform）を開始できるのは tick と、手動の作成を受ける api-identity だけ（開始の実装は backend が後で入れる。権限だけ先に・実行先は 1 本）
+    for (const k of ['diagnosisTick', 'apiIdentity'] as const) fns[k].role.addToPolicy(new iam.PolicyStatement({ actions: ['states:StartExecution'], resources: [diagnosisFlowArn(env)] }));
+
     // 招待メール（MAIL_FROM。stg は SES sandbox＝確認済み宛先のみ・Q-028）
     for (const k of ['apiIdentity', 'apiAdmin'] as const) fns[k].role.addToPolicy(new iam.PolicyStatement({ actions: ['ses:SendEmail'], resources: [`arn:aws:ses:${this.region}:${this.account}:identity/*`] }));
     // Cognito の権限は別の IAM Policy（トリガー登録との循環を避ける）。招待取り消しで利用者を消す stream-invite だけ

@@ -9,6 +9,7 @@ Approval: lead-architect pre-approval (conditional, 2026-12-23): official `@aws-
 | @aws-sdk/client-cognito-identity-provider | 3.1105.0 | devDependencies | Apache-2.0 | Admin* calls (login lock, invite revoke) |
 | @aws-sdk/client-sesv2 | 3.1105.0 | devDependencies | Apache-2.0 | invite / lock notice mail (SES sandbox on stg, Q-028) |
 | @aws-sdk/client-lambda | 3.1105.0 | devDependencies | Apache-2.0 | invoke the sts-broker Lambda |
+| @aws-sdk/client-sfn | 3.1105.0 | devDependencies | Apache-2.0 | StartExecution of the diagnosis flow (lead approval 2026-12-24; same conditions: exact pin, runtime-provided, backend/ only) |
 
 NOT added: client-sts (the broker Lambda owns STS), any bundler, any non-AWS runtime package.
 
@@ -34,3 +35,5 @@ The runtime SDK changes when AWS rolls the nodejs22 runtime. Re-check on every r
 | @aws-sdk/s3-request-presigner | 3.1105.0 | devDependencies | Apache-2.0 | presigned PUT/GET. lead-approved 2026-12-23 |
 
 Same 10-item answers as above. Runtime presence in Node 22 Lambda confirmed by stg probe (platform-engineer, infra c4ec93e): both present at 3.1105.0. client-sqs approved by lead (plan skeleton) but not yet installed; CmsQueue uses async Lambda invoke until switched. sharp NOT approved (U3e decision).
+
+client-sfn (2026-12-24): the runtime-provided version of `@aws-sdk/client-sfn` must be probed in stg like the others (item 10) before the first prod release; the pin follows the same single exact version.

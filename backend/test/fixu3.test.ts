@@ -301,3 +301,28 @@ test('L7: the channel map documents that the browser sends the ID token at conne
   const doc = readFileSync(new URL('../docs/U4_CHANNEL_MAP.md', import.meta.url), 'utf8');
   assert.match(doc, /ID token/i); assert.match(doc, /cognito:username/);
 });
+
+// ------------------------------------------------------------------ SFN adapter (diagnosis flow)
+import { sfnQueue } from '../src/jobs/diagnosis/adapters/sfnQueue.ts';
+import { wireDiagnosisFlow } from '../src/lambda/diagnosis-flow.ts';
+test('sfnQueue: StartExecution with name = jobId and the envelope as input; ExecutionAlreadyExists = success; other errors propagate; bad jobId refused', async () => {
+  const sent: { input: Record<string, unknown> }[] = [];
+  let fail: Error | null = null;
+  const client = { send: async (c: { input: Record<string, unknown> }) => { sent.push(c); if (fail) throw fail; return {}; } };
+  const q = sfnQueue(client as never, 'arn:aws:states:ap-northeast-1:1:stateMachine:x-diagnosis-flow');
+  const e = env('pabc123', { jobId: `j${'a'.repeat(30)}` });
+  await q.enqueue(e);
+  assert.equal(sent[0]!.input.name, `j${'a'.repeat(30)}`); assert.equal(sent[0]!.input.stateMachineArn, 'arn:aws:states:ap-northeast-1:1:stateMachine:x-diagnosis-flow');
+  assert.deepEqual(JSON.parse(String(sent[0]!.input.input)), e);
+  fail = Object.assign(new Error('x'), { name: 'ExecutionAlreadyExists' });
+  await q.enqueue(e); // idempotent
+  fail = Object.assign(new Error('x'), { name: 'ThrottlingException' });
+  await assert.rejects(q.enqueue(e));
+  await assert.rejects(q.enqueue(env('pabc123', { jobId: 'bad name!' })));
+});
+test('wireDiagnosisFlow: unset => unwired (false, stays 503); set => wired', () => {
+  resetAiRuntime();
+  assert.equal(wireDiagnosisFlow({}), false);
+  assert.equal(wireDiagnosisFlow({ DIAGNOSIS_FLOW_ARN: 'arn:aws:states:ap-northeast-1:1:stateMachine:x' }), true);
+  resetAiRuntime();
+});
