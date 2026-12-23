@@ -7,6 +7,7 @@ import type { Logger } from '../../platform/redact.ts';
 import { runTx } from '../../platform/tx.ts';
 import type { DataPorts } from '../common/data.ts';
 import { G } from '../common/model.ts';
+import { msToIso } from '../../platform/env.ts';
 import { ID_RE, isoOf, K } from './common.ts';
 import type { Rec } from './common.ts';
 import { runDeliver, JOB_ID_RE } from './delivery.ts';
@@ -37,7 +38,7 @@ export async function listOrgIds(ports: DataPorts): Promise<string[]> {
 export async function runTick(d: TickDeps, o: TickOpts = {}): Promise<TickSummary> {
   const sum: TickSummary = { orgs: 0, arrivals: 0, published: 0, cancelled: 0, skipped: 0, delivered: 0, recovered: 0, redelivered: 0 };
   const nowMs = d.now();
-  const nowIso = new Date(nowMs).toISOString();
+  const nowIso = msToIso(nowMs);
   const orgs = o.orgId ? [o.orgId] : await listOrgIds(d.ports);
   let redeliverLeft = REDELIVER_LIMIT;
   for (const org of orgs) {
@@ -79,8 +80,8 @@ export async function runTick(d: TickDeps, o: TickOpts = {}): Promise<TickSummar
         const queued = it.state === 'queued' && isoOf(it.nextAttemptAt) <= nowIso;
         const expired = it.state === 'running' && isoOf(it.leaseUntil) < nowIso;
         if (!queued && !expired) continue;
-        if (expired) sum.recovered++;
         if (picked++ >= DELIVERY_LIMIT) break;
+        if (expired) sum.recovered++;
         if (!toDeliver.some((x) => x.id === id && x.p === p)) toDeliver.push({ p, id });
       }
       // 3. redeliver every published page (admin) - new jobs, so a re-render of the current published copy

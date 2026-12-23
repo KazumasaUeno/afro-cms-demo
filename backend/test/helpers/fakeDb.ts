@@ -28,7 +28,7 @@ export class FakeDb implements DataPort {
     if (!c) return true;
     if (c.kind === 'notExists') return cur === undefined;
     if (c.kind === 'exists') return cur !== undefined;
-    if (c.kind === 'all') return c.of.every((x) => this.ok(x, cur));
+    if (c.kind === 'all') { if (c.of.length === 0) throw new Error('empty all-condition'); return c.of.every((x) => this.ok(x, cur)); }
     if (c.kind === 'attrEqualsOrAbsent') return cur === undefined || cur[c.attr] === undefined || JSON.stringify(cur[c.attr]) === JSON.stringify(c.value);
     return cur !== undefined && JSON.stringify(cur[c.attr]) === JSON.stringify(c.value);
   }

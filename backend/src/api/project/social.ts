@@ -140,6 +140,7 @@ export const socialHandlers: Record<string, Handler> = {
       else if (!current) throw pre('old-version');
     } else if (role === 'client') throw new ApiError('FORBIDDEN', { reason: 'NOT_PERMITTED' }); // customers have no pins on the working draft
     const pinId = hex(`${e.p}:${ctx.actor.sub}:${p.requestId}`).slice(0, 32); // idempotent by requestId (M-2)
+    if (await e.t.get('main', K(e.org, e.p, 'PIN', pinId))) return { ops: [], body: { pinId }, statusCode: 201 }; // same requestId again: return the existing pin, no second counter bump
     const metaKey = K(e.org, e.p, 'PINMETA');
     const m = await e.t.get('main', metaKey);
     const total = typeof m?.total === 'number' ? m.total : 0;

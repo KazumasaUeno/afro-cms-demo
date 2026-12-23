@@ -5,7 +5,8 @@ import type { HandlerOut } from '../common/pipeline.ts';
 
 export const ok = (body: unknown, version?: number): HandlerOut => ({ statusCode: 200, body, ...(version !== undefined ? { version } : {}) });
 export const created = (body: unknown, version?: number): HandlerOut => ({ statusCode: 201, body, ...(version !== undefined ? { version } : {}) });
-export const bad = (field?: string): ApiError => new ApiError('VALIDATION_FAILED', field ? { details: { field } } : {});
+import { bad } from '../../platform/errors.ts';
+export { bad };
 
 export function reqString(b: Record<string, unknown>, k: string, max = 100): string {
   const v = b[k];
@@ -25,7 +26,7 @@ export const strOf = (v: unknown): string | undefined => (typeof v === 'string' 
 export function item(it: Item | null | undefined): Item { if (!it) throw new ApiError('NOT_FOUND'); return it; }
 
 import type { IdemResult } from '../../platform/idempotency.ts';
-import { isoOf as iso } from '../../platform/env.ts';
+import { msToIso as iso } from '../../platform/env.ts';
 export { iso };
 /** Stored/fresh idempotent result -> HTTP result (version from body.ver). */
 export function fromIdem(r: IdemResult, extra: Record<string, unknown> = {}): HandlerOut {

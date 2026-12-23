@@ -9,7 +9,7 @@ import { TenantKeys, tenantPk } from '../../platform/keys.ts';
 import type { AttrValue, Condition, Item, Key, TxOp } from '../../platform/ports.ts';
 import type { Ctx } from '../common/pipeline.ts';
 import type { DataPort } from '../common/data.ts';
-import { isoOf as iso } from '../../platform/env.ts';
+import { msToIso as iso } from '../../platform/env.ts';
 export { iso };
 
 export type Stage = 'requirements' | 'schedule' | 'sitemap' | 'design' | 'build' | 'quality';
@@ -19,7 +19,10 @@ export const MAX_REVISION = 50;
 export const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex');
 /** Precondition failure: 409 CONFLICT carrying a short machine reason in details (never request values). */
 export const pre = (reason: string): ApiError => new ApiError('CONFLICT', { details: { reason } });
-export const bad = (field: string): ApiError => new ApiError('VALIDATION_FAILED', { details: { field } });
+/** A stored `ver` that is not a finite number must never become a NaN condition / NaN+1 write. */
+export const verOf = (it: { ver?: unknown }): number => { if (typeof it.ver !== 'number' || !Number.isFinite(it.ver)) throw pre('state'); return it.ver; };
+import { bad } from '../../platform/errors.ts';
+export { bad };
 
 export const K = (o: string, p: string, ...skParts: string[]): Key => TenantKeys.projectItem(o, p, ...skParts);
 export const META = (o: string, p: string): Key => TenantKeys.project(o, p);
@@ -126,7 +129,7 @@ export const notArchived: Condition = { kind: 'attrEqualsOrAbsent', attr: 'archi
  * META-wide guard (CR-M1): `metaRev` is bumped by EVERY metaStageOp, so any write that read another stage's summary (gates such as "design approved",
  * "requirements approved", "build started") fails with 409 when ANY stage changed since the read. Old items without metaRev count as 0.
  */
-export const metaGuard = (env: ProjEnv): Condition => ({ kind: 'all', of: [{ kind: 'attrEqualsOrAbsent', attr: 'metaRev', value: Number(env.meta.metaRev ?? 0) }, notArchived] });
+export const metaGuard = (env: ProjEnv): Condition => ({ kind: 'all', of: [{ kind: 'exists' }, { kind: 'attrEqualsOrAbsent', attr: 'metaRev', value: Number(env.meta.metaRev ?? 0) }, notArchived] });
 
 /** META update guarded by the META revision read (C2 + CR-M1). `set` values replace the whole stage map. `before` documents the summary the caller decided on (the guard itself is metaRev). */
 export function metaStageOp(env: ProjEnv, stage: Stage, _before: Summary | null, after: Summary, more: Record<string, AttrValue> = {}): TxOp {
