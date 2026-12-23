@@ -9,7 +9,7 @@ import { build } from '../lib/build.ts';
 import { ACCOUNTS } from '../lib/config.ts';
 import { ACCESS_PATTERNS, globMatch } from '../lib/access-patterns.ts';
 import {
-  FN, GLOBAL_ASSUMERS, GLOBAL_KEY_PATTERNS, MIGRATION_CUTOFF, assetsBucketName, fnRoleArn, fnRoleName, globalRoleName, migrationRoleName, pfx, roleArn, tableName, tenantRoleName,
+  FN, GLOBAL_ASSUMERS, GLOBAL_KEY_PATTERNS, MIGRATION_CUTOFF, TENANT_BROKER_INVOKERS, assetsBucketName, fnRoleArn, fnRoleName, globalRoleName, migrationRoleName, pfx, roleArn, tableName, tenantRoleName,
 } from '../lib/names.ts';
 import type { AppEnv, FnKey } from '../lib/names.ts';
 import { KEY_USERS } from '../lib/stacks/data-stack.ts';
@@ -176,7 +176,7 @@ test('会社用ロールの信頼: 仲介 Lambda のロールだけ＋タグ付�
     const doc = roleDoc(env, tenantRoleName(env)).Properties.AssumeRolePolicyDocument;
     assert.equal(doc.Statement.length, 1);
     const s = doc.Statement[0];
-    assert.equal(flat(s.Principal), flat({ AWS: fnRoleArn(env, 'stsBroker') }));
+    assert.equal(flat(s.Principal), flat({ AWS: fnRoleArn(env, 'stsBrokerTenant') }));
     assert.deepEqual([...arr(s.Action)].sort(), ['sts:AssumeRole', 'sts:TagSession']);
     assert.deepEqual(s.Condition, {
       StringLike: { 'aws:RequestTag/org': 'org-?*' },
@@ -186,18 +186,19 @@ test('会社用ロールの信頼: 仲介 Lambda のロールだけ＋タグ付�
   }
 });
 
-test('全社共通の権限を引き受けられるのは一覧の Lambda だけ（信頼と引き受けの権限の両方）。仲介 Lambda は全社共通を引き受けられない', () => {
+test('全社共通の権限を引き受けられるのは全社共通の仲介 Lambda だけ（信頼と引き受けの権限の両方）。API の Lambda・会社用の仲介は引き受けられず、呼べる相手は Lambda の資源ポリシーで固定', () => {
   for (const env of ENVS) {
+    const acc = stackOf(env, 'access');
     const g = roleDoc(env, globalRoleName(env));
     const trust = g.Properties.AssumeRolePolicyDocument.Statement as Stmt[];
-    const principals = trust.flatMap((s) => arr((s.Principal as Json).AWS)).map((p) => flat(p));
-    assert.equal(principals.length, GLOBAL_ASSUMERS.length);
+    assert.equal(trust.length, 1);
     assert.ok(!flat(trust).includes('"*"'));
-    const roleIds = GLOBAL_ASSUMERS.map((k) => {
-      for (const [id, r] of resources(stackOf(env, 'access'), 'AWS::IAM::Role')) if (r.Properties.RoleName === fnRoleName(env, k)) return id;
+    const roleId = (k: FnKey): string => {
+      for (const [id, r] of resources(acc, 'AWS::IAM::Role')) if (r.Properties.RoleName === fnRoleName(env, k)) return id;
       throw new Error(k);
-    });
-    for (const id of roleIds) assert.ok(principals.some((p) => p.includes(id)), `${id} が信頼に無い`);
+    };
+    assert.ok(flat((trust[0].Principal as Json).AWS).includes(roleId('stsBrokerGlobal')), '信頼が全社共通の仲介役のロールではない');
+    assert.equal(arr((trust[0].Principal as Json).AWS).length, 1);
     const gArn = roleArn(env, globalRoleName(env));
     const holders = new Set<string>();
     for (const part of PARTS) {
@@ -205,11 +206,22 @@ test('全社共通の権限を引き受けられるのは一覧の Lambda だけ
         if (st.Effect === 'Allow' && actionsOf(st).includes('sts:AssumeRole') && flat(st.Resource).includes(gArn)) holders.add(owner);
       }
     }
-    assert.equal(holders.size, GLOBAL_ASSUMERS.length);
-    for (const k of GLOBAL_ASSUMERS) assert.ok([...holders].some((h) => h.includes(`Fn${k}`)), k);
-    const broker = iamStatements(stackOf(env, 'access')).filter((x) => x.owner.includes('BrokerRole') && actionsOf(x.st).includes('sts:AssumeRole'));
-    assert.equal(broker.length, 1);
-    assert.equal(flat(broker[0].st.Resource), flat(roleArn(env, tenantRoleName(env))));
+    assert.equal(holders.size, 1);
+    assert.ok([...holders][0].includes('BrokerGlobalRole'));
+    // 会社用の仲介は会社用ロールだけ
+    const tb = iamStatements(acc).filter((x) => x.owner.includes('BrokerTenantRole') && actionsOf(x.st).includes('sts:AssumeRole'));
+    assert.equal(tb.length, 1);
+    assert.equal(flat(tb[0].st.Resource), flat(roleArn(env, tenantRoleName(env))));
+    // 資源ポリシー（呼べる相手）: global は GLOBAL_ASSUMERS、tenant は TENANT_BROKER_INVOKERS。素性は入力ではなく IAM が決める
+    const perms = resources(acc, 'AWS::Lambda::Permission');
+    const invokersOf = (brokerId: string): string[] => perms.filter(([, r]) => flat(r.Properties.FunctionName).includes(brokerId) && r.Properties.Action === 'lambda:InvokeFunction' && r.Properties.Principal !== 'cognito-idp.amazonaws.com').map(([, r]) => flat(r.Properties.Principal));
+    const gInv = invokersOf('BrokerGlobal');
+    assert.equal(gInv.length, GLOBAL_ASSUMERS.length);
+    for (const k of GLOBAL_ASSUMERS) assert.ok(gInv.some((p) => p.includes(roleId(k))), `global 仲介を呼べない: ${k}`);
+    const tInv = invokersOf('BrokerTenant');
+    assert.equal(tInv.length, TENANT_BROKER_INVOKERS.length);
+    for (const k of TENANT_BROKER_INVOKERS) assert.ok(tInv.some((p) => p.includes(roleId(k))), `tenant 仲介を呼べない: ${k}`);
+    assert.ok(![...gInv, ...tInv].some((p) => p.includes('"*"') || p.includes('amazonaws.com')), 'サービスや * を主体にしない');
   }
 });
 
@@ -283,7 +295,7 @@ test('DynamoDB: 3 表（cms-main[GSI1,GSI2]・cms-audit[GSI1,GSI2]・cms-form-ac
       assert.equal(p.SSESpecification.SSEType, 'KMS');
       for (const rep of p.Replicas as Json[]) assert.ok(!rep.PointInTimeRecoverySpecification?.PointInTimeRecoveryEnabled, 'PITR なし（REQ-AWS-807）');
     }
-    assert.equal(by[tableName(env, 'main')].StreamSpecification, undefined);
+    assert.equal(by[tableName(env, 'main')].StreamSpecification.StreamViewType, 'NEW_AND_OLD_IMAGES'); // U3a: 招待の取り消し（INVITE#）を api-identity が受ける
     assert.equal(by[tableName(env, 'audit')].StreamSpecification.StreamViewType, 'NEW_AND_OLD_IMAGES');
     assert.equal(by[tableName(env, 'formAccess')].StreamSpecification.StreamViewType, 'NEW_AND_OLD_IMAGES');
     assert.ok(ACCESS_PATTERNS.length >= 15);
@@ -350,8 +362,9 @@ test('Cognito（REQ-AWS-205）: 画面のクライアントは CUSTOM_AUTH と�
     assert.equal(pool.Properties.UserPoolTier, 'ESSENTIALS');
     assert.deepEqual(pool.Properties.EnabledMfas, ['SOFTWARE_TOKEN_MFA']);
     assert.equal(pool.Properties.UsernameConfiguration.CaseSensitive, false);
-    assert.equal(pool.Properties.AdminCreateUserConfig.AllowAdminCreateUserOnly, true);
-    assert.deepEqual(Object.keys(pool.Properties.LambdaConfig).sort(), ['CreateAuthChallenge', 'DefineAuthChallenge', 'PreTokenGenerationConfig', 'VerifyAuthChallengeResponse']);
+    assert.equal(pool.Properties.AdminCreateUserConfig.AllowAdminCreateUserOnly, false, 'U3a: 自己登録は PreSignUp（招待の確認）つきで許す');
+    assert.deepEqual(pool.Properties.AutoVerifiedAttributes, ['email']);
+    assert.deepEqual(Object.keys(pool.Properties.LambdaConfig).sort(), ['CreateAuthChallenge', 'DefineAuthChallenge', 'PostConfirmation', 'PreSignUp', 'PreTokenGenerationConfig', 'VerifyAuthChallengeResponse']);
     assert.equal(pool.Properties.LambdaConfig.PreTokenGenerationConfig.LambdaVersion, 'V2_0');
     assert.equal(pool.DeletionPolicy, env === 'prod' ? 'Retain' : 'Delete');
     assert.equal(pool.Properties.DeletionProtection, env === 'prod' ? 'ACTIVE' : 'INACTIVE');
@@ -440,7 +453,7 @@ test('警報（REQ-AWS-809）: 検知 DLQ・追記専用の違反・表のスロ
         assert.equal(arr(a.Properties.AlarmActions).length, 1, a.Properties.AlarmName);
       }
     }
-    for (const s of ['detector-dlq-not-empty', 'append-only-violation', 'cms-main-throttled', 'cms-audit-system-errors', 'cms-form-access-throttled', 'jobs-dlq-not-empty', 'jobs-stuck', 'cognito-ip-rate-counted', 'fn-auth-verify-errors', 'fn-sts-broker-errors', 'fn-audit-detector-errors']) {
+    for (const s of ['detector-dlq-not-empty', 'append-only-violation', 'cms-main-throttled', 'cms-audit-system-errors', 'cms-form-access-throttled', 'jobs-dlq-not-empty', 'jobs-stuck', 'cognito-ip-rate-counted', 'fn-auth-verify-errors', 'fn-sts-broker-tenant-errors', 'fn-sts-broker-global-errors', 'fn-audit-detector-errors']) {
       assert.ok(names.some((n) => n.includes(s)), `警報 ${s} が無い（${names.length} 件）`);
     }
     assert.ok(names.length >= 18, `${names.length}`);
@@ -514,8 +527,8 @@ test('WAF 許可リスト（レビュー #2）: X-Amz-Target が一覧の操作�
     assert.deepEqual(rule.Action, { Block: {} });
     const j = flat(rule.Statement);
     assert.ok(j.includes('NotStatement') && j.includes('x-amz-target') && j.includes('EXACTLY'));
-    for (const t of ['InitiateAuth', 'RespondToAuthChallenge', 'RevokeToken', 'GetUser', 'AssociateSoftwareToken', 'VerifySoftwareToken', 'SetUserMFAPreference', 'GlobalSignOut']) assert.ok(j.includes('.' + t + '"'), t);
-    for (const t of ['DeleteUser', 'UpdateUserAttributes', 'ChangePassword', 'SetUserSettings', 'ForgotPassword', 'SignUp']) assert.ok(!j.includes('.' + t + '"'), t);
+    for (const t of ['InitiateAuth', 'RespondToAuthChallenge', 'RevokeToken', 'GetUser', 'AssociateSoftwareToken', 'VerifySoftwareToken', 'SetUserMFAPreference', 'GlobalSignOut', 'SignUp', 'ConfirmSignUp', 'ResendConfirmationCode']) assert.ok(j.includes('.' + t + '"'), t);
+    for (const t of ['DeleteUser', 'UpdateUserAttributes', 'ChangePassword', 'SetUserSettings', 'ForgotPassword', 'AdminCreateUser', 'AdminSetUserPassword']) assert.ok(!j.includes('.' + t + '"'), t);
     assert.deepEqual((acl.Properties.Rules as Json[]).find((r) => r.Name === 'AuthIpRateLimit').Action, { Count: {} });
   }
 });
@@ -546,7 +559,7 @@ test('AppSync の認可 Lambda への invoke 権限は SourceArn（API）つき�
           const w = (typeof r === 'string' ? r : '').includes('*');
           if (!w) continue;
           seen++;
-          assert.ok(allowed.some((re) => re.test(str)) || /table\/afrocms-(stg|prod)-cms-\*\/stream\/\*$/.test(str) || /:userpool\/\*$/.test(str), `${owner}: 許可リスト外のワイルドカード ${str}`);
+          assert.ok(allowed.some((re) => re.test(str)) || /table\/afrocms-(stg|prod)-cms-\*\/stream\/\*$/.test(str) || /:userpool\/\*$/.test(str) || /:identity\/\*$/.test(str), `${owner}: 許可リスト外のワイルドカード ${str}`);
         }
       }
     }

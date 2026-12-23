@@ -7,7 +7,7 @@ import { ACCESS_PATTERNS } from '../lib/access-patterns.ts';
 import { build } from '../lib/build.ts';
 import { ACCOUNTS, VIRGINIA, TOKYO } from '../lib/config.ts';
 import {
-  FN, GLOBAL_ASSUMERS, GLOBAL_KEY_PATTERNS, PROJECTION_WRITE_PATTERNS, MIGRATION_CUTOFF, STS_BROKER, breakGlassRoleName, formsBucketName, fnRoleArn, fnRoleName,
+  FN, GLOBAL_ASSUMERS, GLOBAL_KEY_PATTERNS, PROJECTION_WRITE_PATTERNS, MIGRATION_CUTOFF, STS_BROKER_GLOBAL, STS_BROKER_TENANT, TENANT_BROKER_INVOKERS, breakGlassRoleName, formsBucketName, fnRoleArn, fnRoleName,
   globalRoleName, migrationRoleName, pfx, roleArn, tableName, tenantRoleName, webBucketName,
 } from '../lib/names.ts';
 import type { AppEnv } from '../lib/names.ts';
@@ -105,16 +105,17 @@ test('CloudFront の WAF（REQ-AWS-801）: CLOUDFRONT スコープ・全ルー�
   }
 });
 
-test('HTTP API の骨組み: 経路は GET /v1/health の 1 本だけ・全経路が Cognito の JWT 認可（アプリのクライアントの audience・プールの issuer）・NONE の経路なし・スロットル・アクセスログ', () => {
+test('HTTP API: 経路は GET /v1/health と U3a の 2 本（/v1/admin/{proxy+}・/v1/{proxy+}）だけ・全経路が Cognito の JWT 認可（アプリのクライアントの audience・プールの issuer）・NONE の経路なし・スロットル・アクセスログ', () => {
   for (const env of ENVS) {
     const api = S(env, 'api');
     assert.equal(REGION[`${pfx(env)}-api`], TOKYO);
     const routes = res(api, 'AWS::ApiGatewayV2::Route');
-    assert.equal(routes.length, 1, `${env}: 経路 ${routes.length} 本`);
-    const [, r] = routes[0];
-    assert.equal(r.Properties.RouteKey, 'GET /v1/health');
-    assert.equal(r.Properties.AuthorizationType, 'JWT');
-    assert.ok(r.Properties.AuthorizerId);
+    assert.equal(routes.length, 3, `${env}: 経路 ${routes.length} 本`);
+    assert.deepEqual(routes.map(([, x]) => x.Properties.RouteKey).sort(), ['ANY /v1/admin/{proxy+}', 'ANY /v1/{proxy+}', 'GET /v1/health']);
+    for (const [, r] of routes) {
+      assert.equal(r.Properties.AuthorizationType, 'JWT', r.Properties.RouteKey);
+      assert.ok(r.Properties.AuthorizerId);
+    }
     const auth = res(api, 'AWS::ApiGatewayV2::Authorizer');
     assert.equal(auth.length, 1);
     const a = auth[0][1].Properties;
@@ -155,12 +156,16 @@ test('Lambda ごとのロール（計画 §10）: api-health は専用ロール�
 });
 
 test('STS の仲介 Lambda と全社共通の権限を引き受けられる Lambda（計画 §10）: 名前を固定（変更はこのテストの変更＝security の確認）。会社用ロールを引き受けるのは仲介だけ・全社共通は一覧だけ', () => {
-  assert.equal(STS_BROKER, 'stsBroker');
-  assert.equal(FN.stsBroker, 'sts-broker');
+  assert.equal(STS_BROKER_TENANT, 'stsBrokerTenant');
+  assert.equal(STS_BROKER_GLOBAL, 'stsBrokerGlobal');
+  assert.equal(FN.stsBrokerTenant, 'sts-broker-tenant');
+  assert.equal(FN.stsBrokerGlobal, 'sts-broker-global');
+  assert.deepEqual(TENANT_BROKER_INVOKERS, ['apiIdentity', 'apiAdmin']);
   assert.deepEqual(GLOBAL_ASSUMERS, ['apiIdentity', 'apiAdmin']);
   assert.deepEqual(GLOBAL_ASSUMERS.map((k) => FN[k]), ['api-identity', 'api-admin']);
   for (const env of ENVS) {
-    assert.equal(fnRoleName(env, STS_BROKER), `afrocms-${env}-fn-sts-broker`);
+    assert.equal(fnRoleName(env, STS_BROKER_TENANT), `afrocms-${env}-fn-sts-broker-tenant`);
+    assert.equal(fnRoleName(env, STS_BROKER_GLOBAL), `afrocms-${env}-fn-sts-broker-global`);
     const tArn = roleArn(env, tenantRoleName(env));
     const gArn = roleArn(env, globalRoleName(env));
     const holders: Record<string, Set<string>> = { tenant: new Set(), global: new Set() };
@@ -177,12 +182,13 @@ test('STS の仲介 Lambda と全社共通の権限を引き受けられる Lamb
       }
     }
     assert.equal(holders.tenant.size, 1, `${env}: 会社用ロールを引き受けられる文は仲介 1 つだけ`);
-    assert.ok([...holders.tenant][0].includes('Broker'));
-    assert.equal(holders.global.size, GLOBAL_ASSUMERS.length);
+    assert.ok([...holders.tenant][0].includes('BrokerTenant'));
+    assert.equal(holders.global.size, 1, `${env}: 全社共通ロールを引き受けられる文は全社共通の仲介 1 つだけ`);
+    assert.ok([...holders.global][0].includes('BrokerGlobal'));
     // 新しい関数（api-health 等）は一覧に無い＝全社共通を引き受けられない
-    assert.ok(![...holders.global].some((h) => h.includes('Health') || h.includes('Broker')));
+    assert.ok(![...holders.global].some((h) => h.includes('Health') || h.includes('BrokerTenant') || h.includes('Fn')));
     // ロール名の実体
-    assert.ok(fnRoleArn(env, STS_BROKER).endsWith(`:role/afrocms-${env}-fn-sts-broker`));
+    assert.ok(fnRoleArn(env, STS_BROKER_TENANT).endsWith(`:role/afrocms-${env}-fn-sts-broker-tenant`));
   }
 });
 

@@ -21,7 +21,7 @@ import { BACKUP_RETAIN_DAYS, assetsBucketName, formsBucketName, pfx, tableName }
 import type { AppEnv } from '../names.ts';
 
 /** 鍵を使えるロール（名前の末尾）。変更は security-engineer の確認事項。 */
-export const KEY_USERS = ['tenant-data', 'global-data', 'migration-writer', 'break-glass', 'fn-projection', 'fn-audit-detector', 'backup'];
+export const KEY_USERS = ['tenant-data', 'global-data', 'migration-writer', 'break-glass', 'fn-projection', 'fn-audit-detector', 'fn-api-identity', 'backup'];
 
 export interface DataStackProps extends StackProps {
   env: StackProps['env'] & object;
@@ -104,7 +104,7 @@ export class DataStack extends Stack {
     };
     // 索引は 2 本（GSI1・GSI2。設計書 #keys）。キーの値はサーバー（U2 の保存の部品）だけが決める（REQ-AWS-305-b）
     const gsi = (name: string) => ({ indexName: name, partitionKey: S(`${name}PK`), sortKey: S(`${name}SK`) });
-    const main = new dynamodb.TableV2(this, 'Main', { ...common, tableName: tableName(env, 'main'), globalSecondaryIndexes: [gsi('GSI1'), gsi('GSI2')], timeToLiveAttribute: 'ttl' });
+    const main = new dynamodb.TableV2(this, 'Main', { ...common, tableName: tableName(env, 'main'), globalSecondaryIndexes: [gsi('GSI1'), gsi('GSI2')], timeToLiveAttribute: 'ttl', dynamoStream: dynamodb.StreamViewType.NEW_AND_OLD_IMAGES });
     // 追記専用の表の資源ポリシー（ID ベースの Deny を管理者が外しても効く。REQ-AWS-803）。資源は名前から組み立てる（自分の ARN の参照で循環しない）
     const appendOnlyPolicy = (n: string) => iam.PolicyDocument.fromJson({
       Version: '2012-10-17',

@@ -12,7 +12,7 @@ import * as sns from 'aws-cdk-lib/aws-sns';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 import { appFn } from '../constructs/fn.ts';
-import { pfx } from '../names.ts';
+import { SWEEP_SCHEDULE, fnArn, pfx } from '../names.ts';
 import type { AppEnv } from '../names.ts';
 
 export interface PlatformStackProps extends StackProps {
@@ -63,12 +63,29 @@ export class PlatformStack extends Stack {
     });
 
     // ---- EventBridge Scheduler: グループと実行ロール（スケジュール本体は U3c〜）
-    new scheduler.CfnScheduleGroup(this, 'ScheduleGroup', { name: p });
+    const group = new scheduler.CfnScheduleGroup(this, 'ScheduleGroup', { name: p });
     const schedRole = new iam.Role(this, 'SchedulerRole', {
       roleName: `${p}-scheduler`,
       assumedBy: new iam.PrincipalWithConditions(new iam.ServicePrincipal('scheduler.amazonaws.com'), { StringEquals: { 'aws:SourceAccount': this.account } }),
     });
     schedRole.addToPolicy(new iam.PolicyStatement({ actions: ['sqs:SendMessage'], resources: [jobs.queueArn] }));
+    // 毎時の予約掃除（projectReservationSweep: 1 時間より古い孤立した PROJ#/SITEKEY# の予約を消す）。実行先は関数名から組み立てた ARN（関数は AccessStack）
+    const sweepTarget = fnArn(env, SWEEP_SCHEDULE.target);
+    schedRole.addToPolicy(new iam.PolicyStatement({ actions: ['lambda:InvokeFunction'], resources: [sweepTarget] }));
+    new scheduler.CfnSchedule(this, 'ProjectReservationSweep', {
+      name: `${p}-${SWEEP_SCHEDULE.name}`,
+      groupName: p,
+      scheduleExpression: SWEEP_SCHEDULE.cron,
+      scheduleExpressionTimezone: 'Asia/Tokyo',
+      flexibleTimeWindow: { mode: 'OFF' },
+      state: 'ENABLED',
+      target: {
+        arn: sweepTarget,
+        roleArn: schedRole.roleArn,
+        input: JSON.stringify({ source: 'scheduler', job: SWEEP_SCHEDULE.job }),
+        retryPolicy: { maximumEventAgeInSeconds: 3600, maximumRetryAttempts: 2 },
+      },
+    }).node.addDependency(group);
 
     // ---- Secrets Manager の枠（値なし。関数ごとの読み取り権限は各関数の単位で足す）
     for (const n of SECRET_NAMES) {
