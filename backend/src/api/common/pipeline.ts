@@ -129,7 +129,7 @@ export async function handleHttp(deps: AppDeps, ev: HttpEvent): Promise<HttpResu
     const sub = str(claims.sub);
     const email = str(claims.email);
     if (!sub) throw new ApiError('UNAUTHENTICATED');
-    const authSec = typeof claims.auth_time === 'number' ? claims.auth_time : Number(str(claims.auth_time) ?? str(claims.iat)); // seconds; falls back to iat
+    const authSec = typeof claims.auth_time === 'number' ? claims.auth_time : Number(str(claims.auth_time) ?? '0'); // seconds; NO iat fallback (iat changes on every refresh and would reset idle; security L4 re-check). Missing auth_time => 0 => only USER#.lastActivityAt counts
     const tokenClaims = { authTime: Number.isFinite(authSec) && authSec > 0 ? authSec : undefined, sub, email: email ?? '', emailVerified: claims.email_verified === true || claims.email_verified === 'true', mfaEnrolled: claims.mfa_enrolled === true || claims.mfa_enrolled === 'true' };
     const now = deps.now();
     const lockName = str(claims['cognito:username']) ?? str(claims.username) ?? (email ? usernameOf(email) : undefined); // the Cognito username (== lowercase e-mail by PreSignUp); same value the Verify trigger keys the counter by
