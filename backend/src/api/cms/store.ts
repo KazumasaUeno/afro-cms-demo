@@ -7,10 +7,10 @@ import type { DataPort } from '../common/data.ts';
 import { T } from '../common/model.ts';
 import { clean, isoOf, K, packDoc, projectStageOf, unpackDoc } from './common.ts';
 import type { CmsCaller, CmsProject, Rec } from './common.ts';
+import { isoOf as iso } from '../../platform/env.ts';
 
 const OWNED = ['PK', 'SK', 'GSI1PK', 'GSI1SK', 'GSI2PK', 'GSI2SK', 'ver', 'schema_version', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy', 'entity', 'projectId'];
 const strip = (r: Rec): Rec => { const o: Rec = {}; for (const [k, v] of Object.entries(r)) if (!OWNED.includes(k) && v !== undefined) o[k] = v; return o; };
-const iso = (ms: number): string => new Date(ms).toISOString();
 
 /** META + publish target -> the project facts the planners need. */
 export async function readProject(t: DataPort, org: string, p: string): Promise<{ project: CmsProject; target: Item | null }> {

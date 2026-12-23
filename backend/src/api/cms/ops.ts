@@ -19,6 +19,7 @@ import { checkLayout, LAYOUT_MAX } from './shared/layout.ts';
 import { assertPrefix } from './shared/pkeys.ts';
 import { jobItem, readProject } from './store.ts';
 import { orgOfProject } from './tick.ts';
+import { isoOf as iso } from '../../platform/env.ts';
 
 const featureOff = (): ApiError => new ApiError('UNAVAILABLE', { reason: 'FEATURE_OFF' });
 const callerOf = (ctx: Ctx): CmsCaller => ({ uid: ctx.actor.sub, role: ctx.actor.role, name: ctx.actor.name ?? '', email: ctx.actor.email });
@@ -28,7 +29,6 @@ const need = (ctx: Ctx): { org: string; p: string } => {
 };
 const storeOf = (ctx: Ctx, org: string): ObjectStore | undefined => ctx.deps.services.cms?.objects?.(org);
 const idParam = (ctx: Ctx, re: RegExp = ID_RE): string => { const id = ctx.params.id; if (!id || !re.test(id)) throw bad('id'); return id; };
-const iso = (ms: number): string => new Date(ms).toISOString();
 const stampNew = (ctx: Ctx): Record<string, never> => ({ schema_version: SCHEMA_VERSION, createdAt: iso(ctx.now), createdBy: ctx.actor.sub, updatedAt: iso(ctx.now), updatedBy: ctx.actor.sub } as never);
 
 /** After the Tx. A queue failure is a WARN only: the 15-minute tick picks the queued job up. */

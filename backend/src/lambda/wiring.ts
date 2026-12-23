@@ -12,8 +12,8 @@ import type { AppDeps } from '../api/common/pipeline.ts';
 import { HANDLERS } from '../api/handlers.ts';
 import { sesMailer } from '../api/common/ses.ts';
 import { SESv2Client } from '@aws-sdk/client-sesv2';
+import { requireEnv as env } from '../platform/env.ts';
 
-const env = (k: string): string => { const v = process.env[k]; if (!v) throw new Error(`missing env ${k}`); return v; }; // fail fast at cold start
 export const sink = (l: string): void => console.log(l);
 const TABLES = () => ({ main: env('MAIN_TABLE'), audit: env('AUDIT_TABLE'), formAccess: env('FORM_ACCESS_TABLE') });
 

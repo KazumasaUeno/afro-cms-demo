@@ -9,12 +9,13 @@ import { TenantKeys, tenantPk } from '../../platform/keys.ts';
 import type { AttrValue, Condition, Item, Key, TxOp } from '../../platform/ports.ts';
 import type { Ctx } from '../common/pipeline.ts';
 import type { DataPort } from '../common/data.ts';
+import { isoOf as iso } from '../../platform/env.ts';
+export { iso };
 
 export type Stage = 'requirements' | 'schedule' | 'sitemap' | 'design' | 'build' | 'quality';
 export type Summary = Record<string, AttrValue> & { status?: string; revision?: number };
 
 export const MAX_REVISION = 50;
-export const iso = (ms: number): string => new Date(ms).toISOString();
 export const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex');
 /** Precondition failure: 409 CONFLICT carrying a short machine reason in details (never request values). */
 export const pre = (reason: string): ApiError => new ApiError('CONFLICT', { details: { reason } });

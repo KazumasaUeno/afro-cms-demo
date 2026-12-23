@@ -5,7 +5,7 @@
 // build/quality records are hash-chained (ST-15); reopen of build is refused once quality started (quality-started); reopen of design refused once build started (SO-D1).
 import type { AttrValue, Item, TxOp } from '../../platform/ports.ts';
 import type { Handler } from '../common/pipeline.ts';
-import { K, META, bad, iso, pre, sha256, stable, summaryOf } from './common.ts';
+import { K, META, bad, iso, pre, sha256, stable, summaryOf, ymd } from './common.ts';
 import type { Summary } from './common.ts';
 import { transition } from './transitions.ts';
 import type { TEnv, TSpec } from './transitions.ts';
@@ -65,12 +65,8 @@ const dateFields = (d: unknown, field: string): { deliveryDate: string; releaseD
   if (!d || typeof d !== 'object' || Array.isArray(d)) throw bad(field);
   const o = d as Record<string, unknown>;
   for (const k of Object.keys(o)) if (!['deliveryDate', 'releaseDate', 'buildDue'].includes(k)) throw bad(field);
-  return { deliveryDate: ymdS(o.deliveryDate, field), releaseDate: ymdS(o.releaseDate, field), ...(o.buildDue !== undefined ? { buildDue: ymdS(o.buildDue, field) } : {}) };
+  return { deliveryDate: ymd(o.deliveryDate, field), releaseDate: ymd(o.releaseDate, field), ...(o.buildDue !== undefined ? { buildDue: ymd(o.buildDue, field) } : {}) };
 };
-function ymdS(v: unknown, field: string): string {
-  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v) || new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) !== v) throw bad(field);
-  return v;
-}
 export const scheduleHandlers: Record<string, Handler> = {
   'projects.schedule.submit': transition({
     stage: 'schedule', action: 'submit', from: ['draft'], to: 'requested', keys: ['revision'], next: true,
