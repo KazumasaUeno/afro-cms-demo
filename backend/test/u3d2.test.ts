@@ -78,8 +78,25 @@ test('unwired / not operation / customers: 503 FEATURE_OFF (no counter), 409, 40
   const r2 = await create(w2); assert.equal(r2.statusCode, 409); assert.equal(draft(w2), undefined);
   const w3 = world({ ...OPERATION, operation: { acceptedAt: '2026-11-01T00:00:00.000Z' } }); // before the first due day: cycle 0
   assert.equal((await create(w3)).statusCode, 202); // Firebase parity: cycle 0 is allowed (d0-1)
-  const fu = await w.call('dev1', 'POST', `${base}/diagnoses/d1-1:createFollowUp`, { body: { findingIds: ['f1'] } });
-  assert.equal(fu.statusCode, 404);
+});
+
+test('createFollowUp (amend-4): FOLLOWUP# draft under the same project, deterministic id, reused on repeat, no project / SITEKEY#, validation', async () => {
+  wire();
+  const w = world();
+  const fu = (sub: string, body: unknown, id = 'd1-1') => w.call(sub, 'POST', `${base}/diagnoses/${id}:createFollowUp`, { body });
+  assert.equal((await fu('dev1', { findingIds: ['f1'] })).statusCode, 404); // no such diagnosis
+  w.db.put('main', { PK: `T#${A}#P#${P}`, SK: 'DIAG#d1-1', diagnosisId: 'd1-1', cycle: 1, ver: 1, schema_version: 1, ai: { findings: [{ id: 'f1', title: 'T1', detail: 'D1', priority: 'high' }, { id: 'f2', title: 'T2', detail: 'D2' }] } });
+  assert.equal((await fu('cli', { findingIds: ['f1'] })).statusCode, 403);
+  for (const bad of [{ findingIds: [] }, { findingIds: ['zz'] }, { findingIds: [1] }, { findingIds: ['f1'], x: 1 }, { diagnosisId: 'd2-1', findingIds: ['f1'] }, {}]) assert.equal((await fu('dev1', bad)).statusCode, 400, JSON.stringify(bad));
+  assert.equal((await fu('dev1', { findingIds: Array.from({ length: 21 }, (_, i) => `f${i}`) })).statusCode, 400);
+  const a = await fu('dev1', { diagnosisId: 'd1-1', findingIds: ['f2', 'f1', 'f1'] });
+  assert.equal(a.statusCode, 200); assert.equal(a.json.state, 'created'); assert.match(a.json.followUpId, /^d1-1-[0-9a-f]{12}$/);
+  const b = await fu('dev1', { findingIds: ['f1', 'f2'] }); // same set, other order => same id
+  assert.equal(b.json.state, 'reused'); assert.equal(b.json.followUpId, a.json.followUpId);
+  const it = w.db.tables.main.get(`T#${A}#P#${P}||FOLLOWUP#${a.json.followUpId}`) as Record<string, any>;
+  assert.equal(it.status, 'draft'); assert.equal(it.findings.length, 2); assert.equal(it.findings[1].title, 'T1');
+  assert.equal(items(w, 'FOLLOWUP#').length, 1); assert.equal([...w.db.tables.main.keys()].filter((k) => k.startsWith('SITEKEY#') || k.startsWith('PROJ#p') && !k.includes(`PROJ#${P}`)).length, 0);
+  assert.equal((await fu('dev2', { findingIds: ['f1'] })).statusCode, 404);
 });
 
 test('happy path: 202 JobRef -> start/run -> DIAG saved, operation.diagnosis, next DIAGDUE, job succeeded; replay and requestId dedupe do not reserve twice', async () => {

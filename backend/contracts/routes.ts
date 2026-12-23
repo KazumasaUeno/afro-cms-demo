@@ -46,7 +46,7 @@ const ASYNC = { async: true } as const;
 /** `design/{sid}` must not swallow the sibling literals of the design subtree. */
 const SID_RESERVED = { sid: ['answers', 'versions', 'refine'] } as const;
 
-/** The two-credential project creation (review #6, LEAD DECISION). Used by orgs.projects.create and diagnoses.createFollowUp. */
+/** The two-credential project creation (review #6, LEAD DECISION). Used by orgs.projects.create (amend-4: diagnoses.createFollowUp no longer, Firebase parity). */
 export const PROJECT_CREATE_STEPS: CredentialStep[] = [
   { use: 'global', does: 'step 1: ONE global Tx with two conditional Puts: (a) PROJ#{p} map {orgId, reqId, state:reserved} (attribute_not_exists); (b) SITEKEY#{siteHost(url)} {projectId:p, orgId, reqId} (attribute_not_exists; parity: Firebase siteKeys reserved in the same batch, firestore.rules:1288-1292). p = deriveProjectId(orgId, reqId) (deterministic: src/platform/projectId.ts). If the PROJ# map already exists with the SAME orgId+reqId => continue (the SITEKEY# of the same Tx exists; it must name the same p). A PROJ# map of any other request, or a SITEKEY# held by another project => 409 ALREADY_EXISTS (the URL is already used)', onFailure: 'nothing else written; safe to retry with the same Idempotency-Key' },
   { use: 'tenant', does: 'step 2: ONE Tx writes T#{org}#P#{p} (project META with requirements={draft,0}, project members). Conditional (attribute_not_exists META) so a re-run is a no-op', onFailure: 'map stays reserved; a retry derives the SAME p and re-runs (idempotent). Orphan reservations older than 1 h are removed by the scheduled job projectReservationSweep (coverage.ts), which releases BOTH the PROJ# map and the SITEKEY# that names that p' },
@@ -197,7 +197,8 @@ export const ROUTES: readonly RouteSpec[] = [
   r('projects.diagnoses.create', 'POST', `${PP}/diagnoses`, P(S, true, { handlerChecks: 'requestDiagnosis: admin + assigned developer; body.requestId dedupe parity; worker = SQS job (diagnoseSiteTask)' }), ASYNC),
   r('projects.reports.list', 'GET', `${PP}/reports`, P(READ, false, { handlerChecks: 'customer READ of shared diagnosis reports (src/live/diagnosis.ts:83, firestore.rules:767-768 canRead(pid)); only reports created by projects.diagnoses.share; newest first' })),
   r('projects.diagnoses.share', 'POST', `${PP}/diagnoses/{id}:share`, P(S, true, { handlerChecks: 'canShareDiagnosis: admin + assigned developer' })),
-  r('projects.diagnoses.createFollowUp', 'POST', `${PP}/diagnoses/{id}:createFollowUp`, P(S, true, { credentials: PROJECT_CREATE_STEPS, handlerChecks: 'createFollowUpProject: new project in the SAME org as {p} (org from decision.orgId); steps as orgs.projects.create' })),
+  // amend-4 (lead DECISION 12-24): Firebase parity (functions/src/diagnosis/share.ts:61-82, UK-1): NO new project, no SITEKEY#; tenant credential only. body {diagnosisId?, findingIds[1..20]} (diagnosisId, if sent, must equal {id}); one Tx writes FOLLOWUP#{diagnosisId}-{sha256(sorted findingIds)[0:12]} (notExists -> created, else reused); response {followUpId, state}
+  r('projects.diagnoses.createFollowUp', 'POST', `${PP}/diagnoses/{id}:createFollowUp`, P(S, true, { handlerChecks: 'createFollowUpProject (amend-4): internal follow-up DRAFT under the SAME project; archived => 409; findings must exist in the diagnosis' })),
   // ---- 1.5 AFRO internal
   r('admin.usage.get', 'GET', '/admin/usage', G([ADM], false)),
   r('present.runs.list', 'GET', '/present/runs', G([ADM], false, { handlerChecks: 'by == caller uid; stored outside any customer org (G-16)' })),

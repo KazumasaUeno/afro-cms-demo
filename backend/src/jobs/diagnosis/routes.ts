@@ -1,4 +1,4 @@
-// U3d diagnosis HTTP side: projects.diagnoses.create (202 JobRef) / list / share, projects.reports.list. createFollowUp is NOT deployed (see index.ts).
+// U3d diagnosis HTTP side: projects.diagnoses.create (202 JobRef) / list / share, projects.reports.list. createFollowUp (amend-4, Firebase parity).
 // Order in create: wiring (503 FEATURE_OFF before any counter) -> ONE idempotent Tx (preconditions + per-cycle count + lease + JOB) -> enqueue; an enqueue failure gives the count back.
 import { MESSAGE_ENVELOPE_VERSION } from '../../../contracts/index.ts';
 import type { JobRef, MessageEnvelope } from '../../../contracts/index.ts';
@@ -12,6 +12,7 @@ import { META, K, bad, loadEnv, notArchived, pre, strictBody } from '../../api/p
 import { view } from '../../api/project/docs.ts';
 import { writeHandler } from '../../api/project/write.ts';
 import type { WriteOut } from '../../api/project/write.ts';
+import { createHash } from 'node:crypto';
 import { deriveJobId } from '../ai/store.ts';
 import { aiRuntime, featureOff } from '../ai/runtime.ts';
 import { DIAGNOSIS_ID_RE, DIAG_LIST_LIMIT, UUID_V4, buildReportAttrs, diagKey, reportKey } from './model.ts';
@@ -83,7 +84,37 @@ const share: Handler = writeHandler((ctx) => {
   ];
   return { ops, body: { state: 'shared' } };
 });
+const FOLLOW_UP_MAX = 20;
+const str = (v: unknown, max: number): string => (typeof v === 'string' ? [...v].slice(0, max).join('') : '');
+/** amend-4: internal follow-up DRAFT from chosen findings (Firebase followUp.ts parity). No new project. Same findings => same id => 'reused' (warn). */
+const createFollowUp: Handler = writeHandler((ctx) => {
+  const id = ctx.params.id ?? '';
+  if (!DIAGNOSIS_ID_RE.test(id)) throw new ApiError('NOT_FOUND');
+  const b = strictBody(ctx.body, ['diagnosisId', 'findingIds'], ['findingIds']);
+  if (b.diagnosisId !== undefined && b.diagnosisId !== id) throw bad('diagnosisId');
+  if (!Array.isArray(b.findingIds) || b.findingIds.length < 1 || b.findingIds.length > FOLLOW_UP_MAX || !b.findingIds.every((x) => typeof x === 'string')) throw bad('findingIds');
+  return { id, findingIds: b.findingIds as string[] };
+}, async (e, a): Promise<WriteOut> => {
+  const d = await e.t.get('main', diagKey(e.org, e.p, a.id));
+  if (!d) throw new ApiError('NOT_FOUND');
+  const ai = d.ai && typeof d.ai === 'object' && !Array.isArray(d.ai) ? (d.ai as Record<string, AttrValue>) : {};
+  const all = (Array.isArray(ai.findings) ? ai.findings : []).filter((f): f is Record<string, AttrValue> => !!f && typeof f === 'object' && !Array.isArray(f));
+  const byId = new Map(all.map((f) => [String(f.id), f]));
+  const seen = new Set<string>(); const picked: Record<string, AttrValue>[] = [];
+  for (const fid of a.findingIds) {
+    const f = byId.get(fid);
+    if (!f) throw bad('findingIds'); // a finding that is not in this diagnosis (also: no AI findings exist)
+    if (seen.has(fid)) continue;
+    seen.add(fid);
+    picked.push({ id: fid, title: str(f.title, 200), detail: str(f.detail, 1000), ...(typeof f.priority === 'string' ? { priority: str(f.priority, 20) } : {}) });
+  }
+  const followUpId = `${a.id}-${createHash('sha256').update([...seen].sort().join(',')).digest('hex').slice(0, 12)}`;
+  const key = K(e.org, e.p, 'FOLLOWUP', followUpId);
+  if (await e.t.get('main', key)) { e.ctx.log.warn('diagnosis.followup', { fn: 'diagnosis.followup', status: 'reused' }); return { ops: [], body: { followUpId, state: 'reused' } }; }
+  const op = versionedCreate({ credential: 'tenant', orgId: e.org, actorSub: e.ctx.actor.sub, now: e.ctx.now }, { table: 'main', key, attrs: { status: 'draft', diagnosisId: a.id, cycle: typeof d.cycle === 'number' ? d.cycle : null, findings: picked as unknown as AttrValue }, what: 'diagnosis-followup' });
+  return { ops: [op], body: { followUpId, state: 'created' } };
+});
 void META; void notArchived;
 export const diagnosisRouteHandlers: Record<string, Handler> = {
-  'projects.diagnoses.create': create, 'projects.diagnoses.list': list, 'projects.diagnoses.share': share, 'projects.reports.list': reportsList,
+  'projects.diagnoses.create': create, 'projects.diagnoses.list': list, 'projects.diagnoses.share': share, 'projects.diagnoses.createFollowUp': createFollowUp, 'projects.reports.list': reportsList,
 };
