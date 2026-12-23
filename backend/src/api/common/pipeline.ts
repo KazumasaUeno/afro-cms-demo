@@ -73,6 +73,8 @@ export interface Services {
   /** The in-house org the customers of REQ-AWS-317 sit in ("AFRO"). No owner is ever placed there; its member list is admin-only. */
   afroOrgId?: string;
   cognito?: import('../identity/adapters/cognitoAdmin.ts').CognitoAdminPort;
+  /** U3c (CMS): queue / object store / image processor ports. */
+  cms?: import('../cms/services.ts').CmsServices;
 }
 
 const json = (r: HandlerOut, requestId: string, extra: Record<string, string>): HttpResult => ({
