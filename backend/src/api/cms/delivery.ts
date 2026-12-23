@@ -4,7 +4,8 @@
 import { createHash } from 'node:crypto';
 import { ApiError } from '../../platform/errors.ts';
 import type { Logger } from '../../platform/redact.ts';
-import type { Item, TxOp } from '../../platform/ports.ts';
+import { SCHEMA_VERSION } from '../../../contracts/index.ts';
+import type { Condition, Item, TxOp } from '../../platform/ports.ts';
 import { runTx } from '../../platform/tx.ts';
 import type { DataPort } from '../common/data.ts';
 import { collectAssetIds } from './assets.ts';
@@ -142,11 +143,15 @@ async function finish(env: DeliverEnv, _cur: Item, next: Rec, rev: number, resul
   const side: TxOp[] = [];
   const done = isoOf(next.doneAt) || new Date(env.now()).toISOString();
   if (page && next.kind !== 'verify' && typeof page.pageId === 'string' && Number(page.publishSeq) === Number(next.publishSeq)) {
-    const key = K.page(org, p, page.pageId);
-    if (next.state === 'superseded') side.push({ op: 'Update', table: 'main', key, remove: ['deliveryState'], cond: { kind: 'attrEquals', attr: 'publishSeq', value: Number(next.publishSeq) }, label: 'state:page-side' });
+    // CR-M2: the delivery state is its OWN item. The page item is only CHECKED (still the same publishSeq), never written: a page save racing this finish cannot lose or overwrite anything.
+    const pkey = K.page(org, p, page.pageId), dkey = K.delivery(org, p, page.pageId);
+    const seq = Number(next.publishSeq);
+    side.push({ op: 'Check', table: 'main', key: pkey, cond: { kind: 'attrEquals', attr: 'publishSeq', value: seq }, label: 'state:page-side' });
+    const same: Condition = { kind: 'attrEqualsOrAbsent', attr: 'seq', value: seq }; // a newer publish already replaced it => this finish is stale and its side is skipped
+    if (next.state === 'superseded') side.push({ op: 'Delete', table: 'main', key: dkey, cond: same, label: 'state:delivery-side' });
     else {
       const st = next.state === 'dryrun' || next.state === 'delivered' || next.state === 'failed' ? next.state : 'pending';
-      side.push({ op: 'Update', table: 'main', key, set: { deliveryState: clean({ seq: Number(next.publishSeq), state: st, at: done, code: (next.lastError as Rec | undefined)?.code }) as never }, cond: { kind: 'attrEquals', attr: 'publishSeq', value: Number(next.publishSeq) }, label: 'state:page-side' });
+      side.push({ op: 'Put', table: 'main', item: { ...dkey, entity: 'CMS_DELIVERY', ...clean({ seq, state: st, at: done, code: (next.lastError as Rec | undefined)?.code }), schema_version: SCHEMA_VERSION } as Item, cond: same, label: 'state:delivery-side' });
     }
   }
   if (next.kind === 'verify' && target && target.mode === 'verifying' && `verify-${Date.parse(isoOf(target.updatedAt))}` === next.id) {
@@ -156,11 +161,11 @@ async function finish(env: DeliverEnv, _cur: Item, next: Rec, rev: number, resul
   }
   try { await runTx(t, [jobOp, ...side]); } catch (e) {
     if (!(e instanceof ApiError) || e.code !== 'CONFLICT' || side.length === 0) {
-      if (e instanceof ApiError && e.code === 'CONFLICT') { log.warn('cms.deliver.finish-lost', { orgId: org, projectId: p }); return { state: 'skipped' }; }
+      if (e instanceof ApiError && e.code === 'CONFLICT') { log.warn('cms.deliver.finish-lost', { orgId: org, projectId: p, jobId: String(next.id) }); return { state: 'skipped' }; }
       throw e;
     }
-    log.warn('cms.deliver.side-skipped', { orgId: org, projectId: p }); // page deleted / re-published meanwhile: the job result still stands
-    try { await runTx(t, [jobOp]); } catch (e2) { if (e2 instanceof ApiError && e2.code === 'CONFLICT') { log.warn('cms.deliver.finish-lost', { orgId: org, projectId: p }); return { state: 'skipped' }; } throw e2; }
+    log.warn('cms.deliver.side-skipped', { orgId: org, projectId: p, jobId: String(next.id), state: String(next.state) }); // page deleted / re-published meanwhile: the job result still stands
+    try { await runTx(t, [jobOp]); } catch (e2) { if (e2 instanceof ApiError && e2.code === 'CONFLICT') { log.warn('cms.deliver.finish-lost', { orgId: org, projectId: p, jobId: String(next.id) }); return { state: 'skipped' }; } throw e2; }
   }
   return { state: String(next.state) };
 }

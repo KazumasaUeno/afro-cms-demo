@@ -78,7 +78,7 @@ test('tick: a due scheduled page is published, delivered to the dry-run prefix a
   s = await runTick(w.tickDeps()); // all orgs via ORG#LIST
   assert.deepEqual([s.orgs, s.published, s.delivered], [1, 1, 1]);
   const pg = await w.db.get('main', K.page(A, P, 'pg1'));
-  assert.equal(pg?.status, 'published'); assert.equal(pg?.GSI1PK, undefined); assert.equal((pg?.deliveryState as any).state, 'dryrun');
+  assert.equal(pg?.status, 'published'); assert.equal(pg?.GSI1PK, undefined); assert.equal(pg?.deliveryState, undefined); assert.equal((await w.db.get('main', K.delivery(A, P, 'pg1')))?.state, 'dryrun');
   const job = await w.db.get('main', K.job(A, P, 'pg1-p1'));
   assert.equal(job?.state, 'dryrun'); assert.equal(job?.GSI1PK, undefined); // finished => off the scheduler index
   const key = OBJ.dryrun(A, P, 'pg1-p1', 'p/s-pg1/index.html');
@@ -116,7 +116,7 @@ test('lease recovery: a running job whose lease expired is re-run; after 8 failu
   const env = { t: w.db, store: w.store as ObjectStore, org: A, p: P, now: w.now, log: createLogger((l) => lines.push(l), { requestId: 'd' }) };
   await runDeliver(env, 'pg1-p1');
   const j = await w.db.get('main', K.job(A, P, 'pg1-p1')); assert.equal(j?.state, 'failed'); assert.equal((j?.lastError as any).code, 'lease-expired');
-  assert.equal(((await w.db.get('main', K.page(A, P, 'pg1')))?.deliveryState as any).state, 'failed');
+  assert.equal((await w.db.get('main', K.delivery(A, P, 'pg1')))?.state, 'failed');
 });
 test('tick: archived project at arrival => NOT published, back to draft + scheduledCancelled', async () => {
   const w = world(); await scheduled(w); w.tick(2 * 3600_000);
@@ -257,4 +257,15 @@ test('assets.finalize: unwired ImageProcessor => 503 FEATURE_OFF and NOTHING sto
   ok.store.objs.set(OBJ.staging(A, P, 'cli', u4.json.uploadId), { body: new Uint8Array([1, 2, 3, 4]), contentType: 'image/png' });
   assert.equal((await ok.call('adm', 'POST', `/projects/${P}/cms/assets/${u4.json.uploadId}:finalize`, { body: {} })).statusCode, 404); // the upload record is keyed by the uploader's uid
   assert.equal(lines.some((l) => /signature|X-Amz/i.test(l)), false);
+});
+test('CR-M2: a page save racing a delivery finish loses nothing: edit kept AND delivery state recorded (own item), and the page view shows it', async () => {
+  const w = world(); await save(w, 'pg1');
+  const v0 = (await w.call('adm', 'GET', `/projects/${P}/cms/pages/pg1`)).json.ver as number;
+  const pub = await tr(w, 'pg1', { action: 'publish', expectedVer: v0, proxy: true, note: 'by phone' }); assert.equal(pub.statusCode, 200);
+  const env = { t: w.db, store: w.store as ObjectStore, org: A, p: P, now: w.now, log: createLogger((l) => lines.push(l), { requestId: 'd' }) };
+  const [s1, d1] = await Promise.all([w.call('adm', 'PUT', `/projects/${P}/cms/pages/pg1`, { ver: v0 + 1, body: { type: 'page', slug: 's-pg1', title: 'EDITED', doc: doc('x2') } }), runDeliver(env, 'pg1-p1')]);
+  assert.equal(s1.statusCode, 200); assert.equal(d1.state, 'dryrun');
+  const after = await w.call('adm', 'GET', `/projects/${P}/cms/pages/pg1`);
+  assert.equal(after.json.draft.title, 'EDITED');
+  assert.equal(after.json.deliveryState.state, 'dryrun'); assert.equal(after.json.deliveryState.seq, 1);
 });

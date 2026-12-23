@@ -10,7 +10,7 @@ import { ID_RE, K } from './common.ts';
 import type { CmsCaller, Rec } from './common.ts';
 import { planSave, planTransition } from './plan.ts';
 import { validateCmsSlug } from './shared/slug.ts';
-import { bodyOf, opsFromPlan, pageView, readBundle, readProject } from './store.ts';
+import { bodyOf, deliveryOf, opsFromPlan, pageView, readBundle, readProject } from './store.ts';
 
 const callerOf = (ctx: Ctx): CmsCaller => ({ uid: ctx.actor.sub, role: ctx.actor.role, name: ctx.actor.name ?? '', email: ctx.actor.email });
 const need = (ctx: Ctx): { org: string; p: string } => {
@@ -25,7 +25,14 @@ const pagesList: Handler = async (ctx) => {
   const { org, p } = need(ctx);
   const { limit, cursor } = parsePageParams(ctx.query);
   const r = await ctx.ports.tenant(org).query({ table: 'main', pk: tenantPk(org, 'P', p), skPrefix: K.pagePrefix, limit, ...(cursor ? { cursor } : {}) });
-  return ok(page(r.items.map((it) => pageView(it, false)), r.nextCursor));
+  const dl = new Map<string, Rec>(); // delivery items (own item per page): one prefix query per listing, capped
+  let c: string | undefined;
+  for (let i = 0; i < 10; i++) {
+    const d = await ctx.ports.tenant(org).query({ table: 'main', pk: tenantPk(org, 'P', p), skPrefix: K.deliveryPrefix, limit: 100, ...(c ? { cursor: c } : {}) });
+    for (const x of d.items) if (typeof x.SK === 'string') dl.set(x.SK.slice(K.deliveryPrefix.length), deliveryOf(x) as Rec);
+    c = d.nextCursor; if (!c) break;
+  }
+  return ok(page(r.items.map((it) => pageView(it, false, dl.get(String(it.pageId)) ?? null)), r.nextCursor));
 };
 
 const pagesGet: Handler = async (ctx) => {
@@ -33,7 +40,7 @@ const pagesGet: Handler = async (ctx) => {
   const id = pageId(ctx);
   const b = await readBundle(ctx.ports.tenant(org), org, p, id);
   if (!b.page) throw new ApiError('NOT_FOUND');
-  return ok({ ...pageView(b.page as Item, true), draft: b.draft, published: b.published }, Number(b.page.ver));
+  return ok({ ...pageView(b.page as Item, true, b.delivery), draft: b.draft, published: b.published }, Number(b.page.ver));
 };
 
 const pagesPut: Handler = async (ctx) => {
