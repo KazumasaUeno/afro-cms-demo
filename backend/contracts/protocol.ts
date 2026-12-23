@@ -87,6 +87,9 @@ export const MESSAGE_ENVELOPE_VERSION = 1;
 
 /** Permission-generation channel layout (REQ-AWS-603): /{audience}/{projectId}/{generation}. */
 export type ChannelAudience = 'internal' | 'customer';
+/** AppSync Events namespaces. `user` (amend-3): per-user content-free signals for the non-project listens, channel /user/{sub} (or the reserved /user/admins for admin-wide feeds). No generation. */
+export type ChannelNamespace = ChannelAudience | 'user';
+export const USER_CHANNEL_ADMINS = 'admins';
 
 /** Every stored item carries this (REQ-AWS-410). Unknown (greater) versions are rejected on read. */
 export const SCHEMA_VERSION = 1;
