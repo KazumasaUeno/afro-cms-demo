@@ -26,11 +26,12 @@ class Counter implements CounterStore { async get(_id: string): Promise<CounterI
 class FakeStore implements ObjectStore {
   objs = new Map<string, { body: Uint8Array; contentType: string }>();
   puts: string[] = [];
-  async put(k: string, b: Uint8Array, c: string) { this.puts.push(k); this.objs.set(k, { body: b, contentType: c }); }
+  tags = new Map<string, string | undefined>(); presignTags: (string | undefined)[] = [];
+  async put(k: string, b: Uint8Array, c: string, t?: string) { this.puts.push(k); this.tags.set(k, t); this.objs.set(k, { body: b, contentType: c }); }
   async get(k: string) { const o = this.objs.get(k); return o ? { body: o.body, contentType: o.contentType } : null; }
   async head(k: string) { const o = this.objs.get(k); return o ? { size: o.body.length, contentType: o.contentType } : null; }
   async delete(k: string) { this.objs.delete(k); }
-  async presignPut(k: string, o: { contentType: string; contentLength: number; expiresSec: number }) { return { url: `https://s3.test/${k}?len=${o.contentLength}&exp=${o.expiresSec}`, headers: { 'Content-Type': o.contentType } }; }
+  async presignPut(k: string, o: { contentType: string; contentLength: number; expiresSec: number; tagging?: string }) { this.presignTags.push(o.tagging); return { url: `https://s3.test/${k}?len=${o.contentLength}&exp=${o.expiresSec}`, headers: { 'Content-Type': o.contentType } }; }
   async presignGet(k: string, e: number) { return `https://s3.test/${k}?get&exp=${e}`; }
 }
 const okImages: ImageProcessor = { async process(b) { return { bytes: new Uint8Array([...b].slice(0, 4)), width: 10, height: 20 }; } };
@@ -268,4 +269,18 @@ test('CR-M2: a page save racing a delivery finish loses nothing: edit kept AND d
   const after = await w.call('adm', 'GET', `/projects/${P}/cms/pages/pg1`);
   assert.equal(after.json.draft.title, 'EDITED');
   assert.equal(after.json.deliveryState.state, 'dryrun'); assert.equal(after.json.deliveryState.seq, 1);
+});
+
+test('tags: upload presign requests cms-kind=upload; dry-run objects carry cms-kind=dryrun; finalized asset carries none', async () => {
+  const w = world(); await scheduled(w); w.tick(2 * 3600_000); await runTick(w.tickDeps());
+  const dry = [...w.store.tags.entries()].filter(([k]) => k.includes('/cms-dryrun/'));
+  assert.ok(dry.length > 0); assert.ok(dry.every(([, t]) => t === 'cms-kind=dryrun'));
+  const up = await w.call('adm', 'POST', `/projects/${P}/uploads`, { body: { contentType: 'image/png', size: 8 } });
+  assert.equal(up.statusCode, 201);
+  assert.deepEqual(w.store.presignTags, ['cms-kind=upload']);
+  w.store.objs.set(OBJ.staging(A, P, 'adm', up.json.uploadId), { body: new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]), contentType: 'image/png' });
+  const f = await w.call('adm', 'POST', `/projects/${P}/cms/assets/${up.json.uploadId}:finalize`, { body: { alt: 'a' } });
+  assert.equal(f.statusCode, 200);
+  const ak = OBJ.asset(A, P, up.json.uploadId);
+  assert.ok(w.store.tags.has(ak)); assert.equal(w.store.tags.get(ak), undefined);
 });

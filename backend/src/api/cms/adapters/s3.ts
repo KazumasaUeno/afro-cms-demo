@@ -8,7 +8,7 @@ const missing = (e: unknown): boolean => { const n = (e as { name?: string; $met
 
 export function s3ObjectStore(client: S3Client, bucket: string): ObjectStore {
   return {
-    async put(key, body, contentType) { await client.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: body, ContentType: contentType })); },
+    async put(key, body, contentType, tagging) { await client.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: body, ContentType: contentType, ...(tagging ? { Tagging: tagging } : {}) })); },
     async get(key) {
       try {
         const r = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
@@ -20,8 +20,11 @@ export function s3ObjectStore(client: S3Client, bucket: string): ObjectStore {
     },
     async delete(key) { await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key })); },
     async presignPut(key, o) {
-      const url = await getSignedUrl(client, new PutObjectCommand({ Bucket: bucket, Key: key, ContentType: o.contentType, ContentLength: o.contentLength }), { expiresIn: o.expiresSec, signableHeaders: new Set(['content-type', 'content-length']) });
-      return { url, headers: { 'Content-Type': o.contentType } };
+      // x-amz-tagging is signed AND kept as a header (unhoistable): the browser must send it, so an untagged upload (never expired by the lifecycle rule) is rejected by S3.
+      const signable = new Set(['content-type', 'content-length']);
+      if (o.tagging) signable.add('x-amz-tagging');
+      const url = await getSignedUrl(client, new PutObjectCommand({ Bucket: bucket, Key: key, ContentType: o.contentType, ContentLength: o.contentLength, ...(o.tagging ? { Tagging: o.tagging } : {}) }), { expiresIn: o.expiresSec, signableHeaders: signable, ...(o.tagging ? { unhoistableHeaders: new Set(['x-amz-tagging']) } : {}) });
+      return { url, headers: { 'Content-Type': o.contentType, ...(o.tagging ? { 'x-amz-tagging': o.tagging } : {}) } };
     },
     async presignGet(key, expiresSec) { return getSignedUrl(client, new GetObjectCommand({ Bucket: bucket, Key: key }), { expiresIn: expiresSec }); },
   };
