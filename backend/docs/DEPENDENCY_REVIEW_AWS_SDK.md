@@ -37,3 +37,12 @@ The runtime SDK changes when AWS rolls the nodejs22 runtime. Re-check on every r
 Same 10-item answers as above. Runtime presence in Node 22 Lambda confirmed by stg probe (platform-engineer, infra c4ec93e): both present at 3.1105.0. client-sqs approved by lead (plan skeleton) but not yet installed; CmsQueue uses async Lambda invoke until switched. sharp NOT approved (U3e decision).
 
 client-sfn (2026-12-24): the runtime-provided version of `@aws-sdk/client-sfn` must be probed in stg like the others (item 10) before the first prod release; the pin follows the same single exact version.
+
+## U3e addendum (render Lambda: puppeteer-core, @sparticuz/chromium, sharp) — lead-approved 2026-12-24
+| Package | Version (exact) | Section | License | Used by |
+|---|---|---|---|---|
+| puppeteer-core | 26.1.0 | dependencies | Apache-2.0 | drives the headless Chromium (render Lambda only) |
+| sharp | 0.35.6 | dependencies | Apache-2.0 (libvips LGPL-3, prebuilt linux-arm64) | CMS image re-encode, screenshot resize (render Lambda only) |
+| @sparticuz/chromium | 158.0.1 | devDependencies | MIT | JS loader + launch args only. The Chromium BINARY comes from the arm64 Lambda layer (GitHub release chromium-v158.0.1-layer.arm64.zip, 70 MB); at runtime the module is imported from the layer (`/opt/nodejs/node_modules`) when not in the zip |
+
+Same pins as Firebase functions/package.json (puppeteer-core, chromium, sharp). Install with `--ignore-scripts`; the zip is built for linux-arm64 (sharp optional binaries). `npm audit` (backend/, 2026-12-24): 0 vulnerabilities. Only the render Lambda loads them (other Lambdas never import `src/jobs/render/renderer.ts` / `images.ts`); not in any client bundle. Rollback: unset RENDER_FUNCTION_NAME (cms image finalize returns 503 FEATURE_OFF again). Cost: Lambda 2048 MB arm64, spike measured < $1 per 1k renders. Spike: afro-cms-demo `spike/aws-u3e-chromium`.

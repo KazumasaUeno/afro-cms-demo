@@ -1,9 +1,10 @@
 // Composition for the CMS Lambdas (api-cms, cms-tick, cms-worker). Untested glue; every decision lives in api/cms/*.
 // Env: MAIN_TABLE AUDIT_TABLE FORM_ACCESS_TABLE COUNTER_TABLE BROKER_FUNCTION GLOBAL_ROLE_ARN  CMS_BUCKET  [CMS_WORKER_FUNCTION  (api-cms: async-invokes cms-worker; absent => no queue)]  [AFRO_ORG_ID]
-// NOT wired (fail closed, 503 FEATURE_OFF): CmsServices.images (sharp is decided in U3e). No mail: api-cms needs no MAIL_FROM / SIGNUP_URL.
+// CmsServices.images: wired only when RENDER_FUNCTION_NAME is set (U3e render Lambda); otherwise 503 FEATURE_OFF (fail closed). No mail: api-cms needs no MAIL_FROM / SIGNUP_URL.
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { LambdaClient } from '@aws-sdk/client-lambda';
+import { lambdaCmsImages } from '../jobs/render/client.ts';
 import { S3Client } from '@aws-sdk/client-s3';
 import { createLogger } from '../platform/redact.ts';
 import type { Credentials } from '../platform/ports.ts';
@@ -37,7 +38,7 @@ export function objectsFor(orgId: string): ObjectStore {
 }
 
 export function cmsServices(withQueue: boolean): CmsServices {
-  return { objects: objectsFor, ...(withQueue && process.env.CMS_WORKER_FUNCTION ? { queue: lambdaQueue(new LambdaClient({}), process.env.CMS_WORKER_FUNCTION) } : {}) };
+  return { objects: objectsFor, ...(process.env.RENDER_FUNCTION_NAME ? { images: lambdaCmsImages(new LambdaClient({}), process.env.RENDER_FUNCTION_NAME) } : {}), ...(withQueue && process.env.CMS_WORKER_FUNCTION ? { queue: lambdaQueue(new LambdaClient({}), process.env.CMS_WORKER_FUNCTION) } : {}) };
 }
 
 export function cmsAppDeps(fn: string): AppDeps {
