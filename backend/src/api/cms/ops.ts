@@ -10,33 +10,22 @@ import { runTx } from '../../platform/tx.ts';
 import type { Ctx, Handler } from '../common/pipeline.ts';
 import { bad, fromIdem, ok } from '../identity/util.ts';
 import { clean, hasControl, ID_RE, isoOf, K, stageOk } from './common.ts';
-import type { CmsCaller, Rec } from './common.ts';
+import type { Rec } from './common.ts';
 import { JOB_ID_RE, jobRec } from './delivery.ts';
 import { OBJ } from './objects.ts';
 import { ImageRejected } from './services.ts';
 import type { ObjectStore } from './services.ts';
 import { checkLayout, LAYOUT_MAX } from './shared/layout.ts';
 import { assertPrefix } from './shared/pkeys.ts';
+import { callerOf, enqueueDelivery, need } from './route.ts';
 import { jobItem, readProject } from './store.ts';
 import { orgOfProject } from './tick.ts';
-import { isoOf as iso } from '../../platform/env.ts';
+import { msToIso as iso } from '../../platform/env.ts';
 
 const featureOff = (): ApiError => new ApiError('UNAVAILABLE', { reason: 'FEATURE_OFF' });
-const callerOf = (ctx: Ctx): CmsCaller => ({ uid: ctx.actor.sub, role: ctx.actor.role, name: ctx.actor.name ?? '', email: ctx.actor.email });
-const need = (ctx: Ctx): { org: string; p: string } => {
-  if (!ctx.project || !ctx.orgId || ctx.project.orgId !== ctx.orgId) throw new ApiError('NOT_FOUND');
-  return { org: ctx.orgId, p: ctx.project.id };
-};
 const storeOf = (ctx: Ctx, org: string): ObjectStore | undefined => ctx.deps.services.cms?.objects?.(org);
 const idParam = (ctx: Ctx, re: RegExp = ID_RE): string => { const id = ctx.params.id; if (!id || !re.test(id)) throw bad('id'); return id; };
 const stampNew = (ctx: Ctx): Record<string, never> => ({ schema_version: SCHEMA_VERSION, createdAt: iso(ctx.now), createdBy: ctx.actor.sub, updatedAt: iso(ctx.now), updatedBy: ctx.actor.sub } as never);
-
-/** After the Tx. A queue failure is a WARN only: the 15-minute tick picks the queued job up. */
-async function enqueueJob(ctx: Ctx, org: string, p: string, jobId: string): Promise<void> {
-  const q = ctx.deps.services.cms?.queue;
-  if (!q) { ctx.log.warn('cms.enqueue.skipped', { orgId: org, projectId: p, why: 'no-queue' }); return; }
-  try { await q.send({ v: 1, requestId: ctx.requestId, orgId: org, actor: { sub: ctx.actor.sub, role: ctx.actor.role }, kind: 'cms.publishDelivery', payload: { projectId: p, jobId } }); } catch { ctx.log.warn('cms.enqueue.failed', { orgId: org, projectId: p }); }
-}
 
 // ---- publish target ----------------------------------------------------------------------------------------------------------
 
@@ -107,7 +96,7 @@ const targetPut: Handler = async (ctx) => {
   });
   const out = fromIdem(r);
   const jobId = (r.response.body as Rec | null)?.jobId;
-  if (!r.replayed && typeof jobId === 'string') await enqueueJob(ctx, org, p, jobId);
+  if (!r.replayed && typeof jobId === 'string') await enqueueDelivery(ctx, org, p, jobId);
   return out;
 };
 
@@ -157,7 +146,7 @@ const jobRetry: Handler = async (ctx) => {
     return { ops: [{ op: 'Put', table: 'main', item: jobItem({ org, p, actor: callerOf(ctx), now: ctx.now }, next), cond: { kind: 'attrEquals', attr: 'rev', value: Number(cur.rev ?? 0) }, label: 'state:retry' }], response: { statusCode: 200, body: { ok: true, jobId: id } } };
   });
   const out = fromIdem(r);
-  if (!r.replayed) await enqueueJob(ctx, org, p, id);
+  if (!r.replayed) await enqueueDelivery(ctx, org, p, id);
   return out;
 };
 

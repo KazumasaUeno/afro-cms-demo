@@ -7,16 +7,12 @@ import type { Ctx, Handler } from '../common/pipeline.ts';
 import { bad, fromIdem, ok } from '../identity/util.ts';
 import { collectAssetIds } from './assets.ts';
 import { ID_RE, K } from './common.ts';
-import type { CmsCaller, Rec } from './common.ts';
+import type { Rec } from './common.ts';
+import { callerOf, enqueueDelivery, need } from './route.ts';
 import { planSave, planTransition } from './plan.ts';
 import { validateCmsSlug } from './shared/slug.ts';
 import { bodyOf, deliveryOf, nextVer, opsFromPlan, pageView, readBundle, readProject } from './store.ts';
 
-const callerOf = (ctx: Ctx): CmsCaller => ({ uid: ctx.actor.sub, role: ctx.actor.role, name: ctx.actor.name ?? '', email: ctx.actor.email });
-const need = (ctx: Ctx): { org: string; p: string } => {
-  if (!ctx.project || !ctx.orgId || ctx.project.orgId !== ctx.orgId) throw new ApiError('NOT_FOUND');
-  return { org: ctx.orgId, p: ctx.project.id };
-};
 const pageId = (ctx: Ctx): string => { const id = ctx.params.id; if (!id || !ID_RE.test(id)) throw bad('id'); return id; };
 
 const SAVE_FIELDS = ['type', 'slug', 'title', 'seoTitle', 'seoDescription', 'newsCategory', 'doc', 'coverAssetId'] as const;
@@ -113,13 +109,6 @@ const pagesTransition: Handler = async (ctx) => {
   if (!r.replayed && typeof jobId === 'string') await enqueueDelivery(ctx, org, p, jobId);
   return out;
 };
-
-/** After the Tx. A queue failure is a WARN only: the 15-minute sweep picks the queued job up (never lost, never silent). */
-async function enqueueDelivery(ctx: Ctx, org: string, p: string, jobId: string): Promise<void> {
-  const q = ctx.deps.services.cms?.queue;
-  if (!q) { ctx.log.warn('cms.enqueue.skipped', { orgId: org, projectId: p, why: 'no-queue' }); return; }
-  try { await q.send({ v: 1, requestId: ctx.requestId, orgId: org, actor: { sub: ctx.actor.sub, role: ctx.actor.role }, kind: 'cms.publishDelivery', payload: { projectId: p, jobId } }); } catch { ctx.log.warn('cms.enqueue.failed', { orgId: org, projectId: p }); }
-}
 
 const eventsList: Handler = async (ctx) => {
   const { org, p } = need(ctx);

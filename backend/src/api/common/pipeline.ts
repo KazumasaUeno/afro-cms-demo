@@ -102,6 +102,7 @@ function parseBody(ev: HttpEvent): Record<string, unknown> {
 
 const ACTIVITY_TOUCH_MS = 60_000;
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v.length > 0 ? v : undefined);
+const authTimeMs = (c: { authTime?: number }): number => (c.authTime ?? 0) * 1000;
 const NO_ITEM = (it: Item | null): Item | null => { if (it) assertSchemaVersion(it); return it; };
 
 export async function handleHttp(deps: AppDeps, ev: HttpEvent): Promise<HttpResult> {
@@ -128,7 +129,8 @@ export async function handleHttp(deps: AppDeps, ev: HttpEvent): Promise<HttpResu
     const sub = str(claims.sub);
     const email = str(claims.email);
     if (!sub) throw new ApiError('UNAUTHENTICATED');
-    const tokenClaims = { sub, email: email ?? '', emailVerified: claims.email_verified === true || claims.email_verified === 'true', mfaEnrolled: claims.mfa_enrolled === true || claims.mfa_enrolled === 'true' };
+    const authSec = typeof claims.auth_time === 'number' ? claims.auth_time : Number(str(claims.auth_time) ?? str(claims.iat)); // seconds; falls back to iat
+    const tokenClaims = { authTime: Number.isFinite(authSec) && authSec > 0 ? authSec : undefined, sub, email: email ?? '', emailVerified: claims.email_verified === true || claims.email_verified === 'true', mfaEnrolled: claims.mfa_enrolled === true || claims.mfa_enrolled === 'true' };
     const now = deps.now();
     const lockName = str(claims['cognito:username']) ?? str(claims.username) ?? (email ? usernameOf(email) : undefined); // the Cognito username (== lowercase e-mail by PreSignUp); same value the Verify trigger keys the counter by
     if (!lockName) { log.warn('no_lock_name'); throw new ApiError('UNAUTHENTICATED'); } // M3: no name => the P0 lock check cannot run => fail closed
@@ -184,7 +186,7 @@ function publicCtx(deps: AppDeps, spec: RouteSpec, params: Record<string, string
   return { spec, params, query, body, requestId, actor: nope as never, mfaEnrolled: false, orgId: undefined, activeOrg: undefined, project: undefined, now: deps.now(), log, ports: deps.ports, deps, ifMatch: undefined, reqId: undefined, matched: 'public', idem: nope };
 }
 
-async function loadFacts(deps: AppDeps, spec: RouteSpec, params: Record<string, string>, hdr: Record<string, string>, claims: Facts['claims'], lockName: string, sourceIp: string, now: number): Promise<Facts & { touchActivity?: boolean }> {
+async function loadFacts(deps: AppDeps, spec: RouteSpec, params: Record<string, string>, hdr: Record<string, string>, claims: Facts['claims'] & { authTime?: number }, lockName: string, sourceIp: string, now: number): Promise<Facts & { touchActivity?: boolean }> {
   const g = deps.ports.global();
   const userItem = NO_ITEM(await g.get('main', G.user(claims.sub)));
   const user: UserRecord | null = userItem ? toUser(userItem) : null;
@@ -199,6 +201,8 @@ async function loadFacts(deps: AppDeps, spec: RouteSpec, params: Record<string, 
 
   if (!user || user.status !== 'active') return facts; // judge/P0 answers; nothing tenant-side is read for unknown/disabled users
   const isClient = user.role === 'client';
+  const lastRecorded = typeof userItem?.lastActivityAt === 'number' ? userItem.lastActivityAt : undefined;
+  if (lastRecorded === undefined || now - lastRecorded > ACTIVITY_TOUCH_MS) facts.touchActivity = true; // any authenticated request that is then allowed refreshes the record (<=1/min); a denied request never does
 
   if (params.o !== undefined) { if (!ORG_ID_RE.test(params.o)) throw new ApiError('NOT_FOUND'); facts.pathOrg = params.o; }
   if (isClient) {
@@ -211,10 +215,8 @@ async function loadFacts(deps: AppDeps, spec: RouteSpec, params: Record<string, 
       facts.orgMember = { orgId: raw, status: 'active', orgRole: mem.orgRole === 'owner' ? 'owner' : 'member' };
       const st = NO_ITEM(await deps.ports.tenant(raw).get('main', T.settings(raw)));
       facts.orgSettings = st ? toSettings(st) : null;
-      if (facts.orgSettings?.idleMinutes) { // L4: server-side activity record on the USER# item; unset = fresh (first request after enabling), recorded after the request is allowed
-        const last = typeof userItem?.lastActivityAt === 'number' ? userItem.lastActivityAt : undefined;
-        facts.request.lastActivityAt = last ?? now;
-        if (last === undefined || now - last > ACTIVITY_TOUCH_MS) facts.touchActivity = true;
+      if (facts.orgSettings?.idleMinutes) { // L4: effective last = max(server-side USER# record, this token's sign-in time). Unset record = fresh (first request after enabling).
+        facts.request.lastActivityAt = Math.max(lastRecorded ?? now, authTimeMs(claims));
       }
     }
   }

@@ -6,7 +6,7 @@ import { ApiError } from './errors.ts';
 import { assertNoServerOwned, assertTenantPk, isTenantPk, deriveIndexKeys, assertIndexKeysTenantOnly, KeyError } from './keys.ts';
 import type { CredentialKind, IndexEntity } from './keys.ts';
 import type { AttrValue, Item, Key, TableKey, TxOp } from './ports.ts';
-import { isoOf as iso } from './env.ts';
+import { msToIso as iso } from './env.ts';
 
 export interface WriteCtx {
   orgId?: string; // required when credential === 'tenant'

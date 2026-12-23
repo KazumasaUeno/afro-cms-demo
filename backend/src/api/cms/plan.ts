@@ -3,6 +3,7 @@
 //  * the optimistic token is the page item's `ver` (If-Match-Version on PUT, body.ver on transition) instead of editSeq/baseEditSeq;
 //  * requestId duplicate handling is replaced by the platform Idempotency-Key (ctx.idem); events/jobs keep deterministic ids;
 //  * the 50-version history is a light list on the page meta (`history`), snapshots are separate items.
+import { msToIso } from '../../platform/env.ts';
 import { collectAssetIds } from './assets.ts';
 import { appendVersion, clean, cpLen, draftHash, fail, hasControl, MAX_VERSIONS, stageOk } from './common.ts';
 import type { CmsCaller, CmsProject, HistoryEntry, Rec } from './common.ts';
@@ -35,7 +36,7 @@ export function planSave(i: SaveIn): Rec {
   const { caller, project, page, input, now } = i;
   if (caller.role !== 'admin' && caller.role !== 'developer' && caller.role !== 'client') fail('denied');
   if (!stageOk(project)) fail('precondition', 'not-operation');
-  const at = now.toISOString();
+  const at = msToIso(now.getTime());
   if (page && page.ver !== i.ifMatch) fail('conflict');
   const title = str(input.title, 1, 120, 'title');
   const seoTitle = str(input.seoTitle ?? '', 0, 60, 'seoTitle');
@@ -109,7 +110,7 @@ export function buildPublish(page: Rec, draft: Rec, now: Date): { page: Rec; pub
   const v = validateCmsDoc(draft.doc);
   if (!v.ok) fail('invalid', `doc:${v.path}:${v.reason}`);
   const publishSeq = (page.publishSeq ?? 0) + 1;
-  const at = now.toISOString();
+  const at = msToIso(now.getTime());
   // referenced images are recounted from the doc (the delete guard must not trust a stale page.assetIds)
   const cover = typeof draft.coverAssetId === 'string' ? draft.coverAssetId : null;
   const assetIds = [...new Set([...collectAssetIds(draft.doc), ...(cover ? [cover] : [])])];
@@ -150,7 +151,7 @@ export function planTransition(i: TransitionIn): Rec {
   // 3. optimistic lock
   if (args.ver !== page.ver) fail('conflict');
   const status = page.status as string;
-  const at = now.toISOString();
+  const at = msToIso(now.getTime());
   const h = draftHash(draft);
   const proxyExtra: Rec = i.proxy ? { proxy: true, note } : {};
   const mk = (id: string, extra: Rec = {}) => {
@@ -205,7 +206,7 @@ export function planTransition(i: TransitionIn): Rec {
       const t = typeof args.scheduledAt === 'string' ? Date.parse(args.scheduledAt) : NaN;
       if (!Number.isFinite(t) || t < now.getTime() + MIN_SCHEDULE_MS || t > now.getTime() + MAX_SCHEDULE_MS) fail('invalid', 'scheduledAt');
       if (!validateCmsDoc(draft.doc).ok) fail('invalid', 'doc');
-      const scheduledAt = new Date(t).toISOString();
+      const scheduledAt = msToIso(t);
       const eventSeq = seqOf('eventSeq') + 1;
       const v = ver('schedule');
       return out({ page: withHist(withMeta({ ...page, status: 'scheduled', scheduledAt, scheduledByUid: caller.uid, eventSeq }), v), event: mk(`${page.pageId}-e${eventSeq}-schedule`, { action: 'schedule', scheduledAt }), reviewCountDelta: leaveReview, version: v.version, deleteVersionSeqs: v.deleteVersionSeqs });
@@ -294,6 +295,6 @@ const DELAYS = [1, 2, 4, 8, 15, 15, 15, 15];
 export const retryDelayMin = (attempts: number): number => DELAYS[Math.min(Math.max(attempts, 1), DELAYS.length) - 1] as number;
 export function nextAfterFailure(job: Rec, now: Date, err: { code: string }): Rec {
   const attempts = (job.attempts ?? 0) + 1;
-  if (attempts >= MAX_ATTEMPTS) return { ...job, state: 'failed', attempts, lastError: { code: err.code }, doneAt: now.toISOString() };
-  return { ...job, state: 'queued', attempts, nextAttemptAt: new Date(now.getTime() + retryDelayMin(attempts) * 60_000).toISOString(), lastError: { code: err.code } };
+  if (attempts >= MAX_ATTEMPTS) return { ...job, state: 'failed', attempts, lastError: { code: err.code }, doneAt: msToIso(now.getTime()) };
+  return { ...job, state: 'queued', attempts, nextAttemptAt: msToIso(now.getTime() + retryDelayMin(attempts) * 60_000), lastError: { code: err.code } };
 }

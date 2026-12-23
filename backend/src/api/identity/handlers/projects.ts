@@ -58,18 +58,26 @@ const createProject: Handler = async (ctx) => {
     for (const d of devIds) { const u = await g.get('main', G.user(d)); if (!u || u.role !== 'developer' || u.status !== 'active') throw bad('devIds'); }
 
     // step 1 (global): reserve PROJ# + SITEKEY# in ONE Tx. Our own earlier reservation (same org+reqId) => continue. Anything else => 409 (URL already used).
-    const map = await g.get('main', G.projMap(p));
-    if (map && !(map.orgId === org && map.reqId === reqId)) throw new ApiError('ALREADY_EXISTS');
-    if (!map) {
-      await runTx(g, [
-        { op: 'Put', table: 'main', cond: { kind: 'notExists' }, label: 'create:proj-map', item: { ...G.projMap(p), entity: 'PROJ_MAP', orgId: org, reqId, siteUrlKey: host, state: 'reserved', GSI1PK: 'PROJ#RESERVED', GSI1SK: `${iso(ctx.now)}#${p}`, ...stamp(ctx) } },
-        { op: 'Put', table: 'main', cond: { kind: 'notExists' }, label: 'create:sitekey', item: { ...G.siteKey(host), entity: 'SITEKEY', projectId: p, orgId: org, reqId, ...stamp(ctx) } },
-      ]);
-    } else {
+    const reserveSiteKey = async (): Promise<void> => {
       const sk = await g.get('main', G.siteKey(host));
       if (sk && sk.projectId !== p) throw new ApiError('ALREADY_EXISTS');
       if (!sk) await runTx(g, [{ op: 'Put', table: 'main', cond: { kind: 'notExists' }, label: 'create:sitekey', item: { ...G.siteKey(host), entity: 'SITEKEY', projectId: p, orgId: org, reqId, ...stamp(ctx) } }]);
-    }
+    };
+    const mine = (m: Item | null): boolean => !!m && m.orgId === org && m.reqId === reqId;
+    const map = await g.get('main', G.projMap(p));
+    if (map && !mine(map)) throw new ApiError('ALREADY_EXISTS');
+    if (!map) {
+      try {
+        await runTx(g, [
+          { op: 'Put', table: 'main', cond: { kind: 'notExists' }, label: 'create:proj-map', item: { ...G.projMap(p), entity: 'PROJ_MAP', orgId: org, reqId, siteUrlKey: host, state: 'reserved', GSI1PK: 'PROJ#RESERVED', GSI1SK: `${iso(ctx.now)}#${p}`, ...stamp(ctx) } },
+          { op: 'Put', table: 'main', cond: { kind: 'notExists' }, label: 'create:sitekey', item: { ...G.siteKey(host), entity: 'SITEKEY', projectId: p, orgId: org, reqId, ...stamp(ctx) } },
+        ]);
+      } catch (e) {
+        // a concurrent request with the SAME key reserved first: that is a replay, not a conflict. Anyone else's reservation stays 409.
+        if (!(e instanceof ApiError) || e.code !== 'ALREADY_EXISTS' || !mine(await g.get('main', G.projMap(p)))) throw e;
+        await reserveSiteKey();
+      }
+    } else await reserveSiteKey();
 
     // step 2 (tenant): project META + members + MEMBERS version item + requirements, ONE Tx, conditional on META not existing (re-run = no-op)
     if (!(await t.get('main', T.project(org, p)))) {
@@ -198,6 +206,7 @@ export async function projectReservationSweep(d: { ports: DataPorts; now(): numb
     for (const m of r.items) {
       if (typeof m.createdAt !== 'string' || m.createdAt >= cutoff) continue;
       const p = String(m.PK).slice('PROJ#'.length), org = String(m.orgId);
+      try { // one bad item never stops the sweep (it is retried on the next run)
       if (await d.ports.tenant(org).get('main', T.project(org, p))) { kept++; d.log.warn('reservation kept: project exists but map not activated', { projectId: p }); continue; }
       // map + the SITEKEY# naming p go in ONE Tx (a crash can never leave a SITEKEY# that blocks the URL forever)
       const sk = await findSiteKey(g, m);
@@ -206,6 +215,7 @@ export async function projectReservationSweep(d: { ports: DataPorts; now(): numb
       await runTx(g, ops);
       swept++;
       d.log.warn('reservation swept', { projectId: p, orgId: org, siteKeyReleased: !!sk });
+      } catch (e) { d.log.warn('reservation sweep item failed', { projectId: p, errorName: e instanceof Error ? e.name : 'unknown' }); }
     }
     cursor = r.nextCursor;
   } while (cursor);

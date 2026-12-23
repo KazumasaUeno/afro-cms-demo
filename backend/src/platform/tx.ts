@@ -89,6 +89,6 @@ function compileCond(c: Condition, nm: (a: string) => string, vl: (v: AttrValue)
     case 'exists': return `attribute_exists(${nm('PK')})`;
     case 'attrEquals': return `${nm(c.attr)} = ${vl(c.value)}`;
     case 'attrEqualsOrAbsent': { const a = nm(c.attr); return `(attribute_not_exists(${a}) OR ${a} = ${vl(c.value)})`; }
-    case 'all': return c.of.map((x) => `(${compileCond(x, nm, vl)})`).join(' AND ');
+    case 'all': if (c.of.length === 0) throw new KeyError('empty all-condition'); return c.of.map((x) => `(${compileCond(x, nm, vl)})`).join(' AND ');
   }
 }

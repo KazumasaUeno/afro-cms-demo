@@ -41,12 +41,12 @@ function world(handlers: Readonly<Record<string, Handler>> = HANDLERS) {
   const deps: AppDeps = { now: () => NOW, log, ports: { tenant: () => db, global: () => db }, counter, handlers,
     services: { mailer: { sendInvite: async (m) => { sent.push(m.to); } }, signupUrl: 'https://app.test/signup', afroOrgId: B } };
   let n = 0;
-  const call = (sub: string, method: string, path: string, o: { body?: unknown; org?: string; ver?: number; key?: string | null } = {}) => {
+  const call = (sub: string, method: string, path: string, o: { body?: unknown; org?: string; ver?: number; key?: string | null; authTime?: number } = {}) => {
     const headers: Record<string, string> = {};
     if (o.org) headers['x-active-org'] = o.org;
     if (o.ver !== undefined) headers['if-match-version'] = String(o.ver);
     if (o.key !== null) headers['idempotency-key'] = o.key ?? `key-${String(++n).padStart(16, '0')}`;
-    const ev: HttpEvent = { requestContext: { http: { method, sourceIp: '1.2.3.4' }, authorizer: { jwt: { claims: { sub, email: `${sub}@x.com`, email_verified: 'true', mfa_enrolled: 'true' } } } }, rawPath: path, headers, ...(o.body !== undefined ? { body: JSON.stringify(o.body) } : {}) };
+    const ev: HttpEvent = { requestContext: { http: { method, sourceIp: '1.2.3.4' }, authorizer: { jwt: { claims: { sub, email: `${sub}@x.com`, email_verified: 'true', mfa_enrolled: 'true', ...(o.authTime !== undefined ? { auth_time: o.authTime } : {}) } } } }, rawPath: path, headers, ...(o.body !== undefined ? { body: JSON.stringify(o.body) } : {}) };
     return handleHttp(deps, ev).then((r) => ({ ...r, json: r.body ? JSON.parse(r.body) as Record<string, any> : {} }));
   };
   return { db, counter, deps, call, sent };
@@ -269,6 +269,18 @@ test('L4: org idleMinutes with no activity record yet: request is allowed (no 50
   assert.equal(w.db.tables.main.get(`${G.user('own').PK}||${G.user('own').SK}`)?.lastActivityAt, NOW);
   w.db.put('main', { ...U('own', 'client'), lastActivityAt: NOW - 31 * 60_000 });
   const idle = await w.call('own', 'GET', `/orgs/${A}/members`, { org: A }); assert.equal(idle.json.error?.reason, 'IDLE_TIMEOUT');
+});
+test('SEC-L4: after idle a NEW sign-in (auth_time) is allowed and refreshes the record; the OLD token stays denied; orgs without idleMinutes still refresh', async () => {
+  const w = world(); w.db.put('main', { ...T.settings(A), mfaRequired: false, ipAllowlist: [], idleMinutes: 30, ver: 1, schema_version: 1 });
+  const rec = () => w.db.tables.main.get(`${G.user('own').PK}||${G.user('own').SK}`)?.lastActivityAt;
+  w.db.put('main', { ...U('own', 'client'), lastActivityAt: NOW - 120 * 60_000 });
+  const old = await w.call('own', 'GET', `/orgs/${A}/members`, { org: A, authTime: Math.floor((NOW - 130 * 60_000) / 1000) }); assert.equal(old.json.error?.reason, 'IDLE_TIMEOUT');
+  assert.equal(rec(), NOW - 120 * 60_000); // denied: not touched
+  const fresh = await w.call('own', 'GET', `/orgs/${A}/members`, { org: A, authTime: Math.floor((NOW - 5 * 60_000) / 1000) }); assert.equal(fresh.statusCode, 200);
+  assert.equal(rec(), NOW);
+  const w2 = world(); w2.db.put('main', { ...U('own', 'client'), lastActivityAt: NOW - 120 * 60_000 });
+  assert.equal((await w2.call('own', 'GET', `/orgs/${A}/members`, { org: A })).statusCode, 200);
+  assert.equal(w2.db.tables.main.get(`${G.user('own').PK}||${G.user('own').SK}`)?.lastActivityAt, NOW);
 });
 test('Tx: two operations on the same item are refused (runTx and FakeDb), like DynamoDB', async () => {
   const { runTx } = await import('../src/platform/tx.ts'); const db = new FakeDb();
