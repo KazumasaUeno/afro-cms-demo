@@ -31,6 +31,7 @@ function mk(opts: { good?: string; mfa?: boolean } = {}) {
       async adminRespondTotp(_u, _s, c) { calls.totp++; return c === '123456' ? { kind: 'tokens' } : { kind: 'bad' }; },
       async adminUserGlobalSignOut() { calls.signout++; },
       async mfaEnrolled() { return opts.mfa === true; },
+      async userEmail(u) { return u; },
     },
     mailer: { async lockNotice(_u, level) { calls.mail.push(level); } },
   };

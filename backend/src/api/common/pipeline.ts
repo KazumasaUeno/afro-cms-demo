@@ -16,7 +16,7 @@ import type { AttrValue, Item } from '../../platform/ports.ts';
 import { nameHash } from '../identity/auth/lockStore.ts';
 import type { CounterStore } from '../identity/auth/lockStore.ts';
 import type { DataPort, DataPorts } from './data.ts';
-import { G, T } from './model.ts';
+import { G, T, usernameOf } from './model.ts';
 import { FLAG_LIST } from './model.ts';
 
 export interface HttpEvent {
@@ -38,6 +38,8 @@ export interface Ctx {
   body: Record<string, unknown>;
   requestId: string;
   actor: UserRecord & { name?: string };
+  /** mfa_enrolled claim of the token (Pre Token Generation V2). false on public routes. */
+  mfaEnrolled: boolean;
   /** decision.orgId: the only trusted org (C1). undefined on global routes. */
   orgId: string | undefined;
   /** Org a client acts in (verified active membership), undefined for staff. */
@@ -125,7 +127,8 @@ export async function handleHttp(deps: AppDeps, ev: HttpEvent): Promise<HttpResu
     if (!sub) throw new ApiError('UNAUTHENTICATED');
     const tokenClaims = { sub, email: email ?? '', emailVerified: claims.email_verified === true || claims.email_verified === 'true', mfaEnrolled: claims.mfa_enrolled === true || claims.mfa_enrolled === 'true' };
     const now = deps.now();
-    const facts = await loadFacts(deps, spec, m.params, hdr, tokenClaims, sourceIpOf(ev), now);
+    const lockName = str(claims['cognito:username']) ?? str(claims.username) ?? (email ? usernameOf(email) : undefined); // the Cognito username (== lowercase e-mail by PreSignUp); same value the Verify trigger keys the counter by
+    const facts = await loadFacts(deps, spec, m.params, hdr, tokenClaims, lockName, sourceIpOf(ev), now);
     const decision = judge(spec.rule, facts);
     if (!decision.allow) throw decision.error;
 
@@ -143,7 +146,7 @@ export async function handleHttp(deps: AppDeps, ev: HttpEvent): Promise<HttpResu
     let replayed = false;
     let idemUsed = false;
     const ctx: Ctx = {
-      spec, params, query, body: spec.method === 'GET' ? {} : parseBody(ev), requestId, actor: user, orgId: decision.orgId,
+      spec, params, query, body: spec.method === 'GET' ? {} : parseBody(ev), requestId, actor: user, mfaEnrolled: tokenClaims.mfaEnrolled, orgId: decision.orgId,
       activeOrg: facts.activeOrg, project: facts.project ?? undefined, now, log, ports: deps.ports, deps, ifMatch, reqId, matched: decision.matched,
       async idem(port, orgId, work) {
         idemUsed = true;
@@ -170,17 +173,17 @@ export async function handleHttp(deps: AppDeps, ev: HttpEvent): Promise<HttpResu
 
 function publicCtx(deps: AppDeps, spec: RouteSpec, params: Record<string, string>, query: Record<string, string | undefined>, requestId: string, log: Logger, body: Record<string, unknown>): Ctx {
   const nope = (): never => { throw new ApiError('INTERNAL'); };
-  return { spec, params, query, body, requestId, actor: nope as never, orgId: undefined, activeOrg: undefined, project: undefined, now: deps.now(), log, ports: deps.ports, deps, ifMatch: undefined, reqId: undefined, matched: 'public', idem: nope };
+  return { spec, params, query, body, requestId, actor: nope as never, mfaEnrolled: false, orgId: undefined, activeOrg: undefined, project: undefined, now: deps.now(), log, ports: deps.ports, deps, ifMatch: undefined, reqId: undefined, matched: 'public', idem: nope };
 }
 
-async function loadFacts(deps: AppDeps, spec: RouteSpec, params: Record<string, string>, hdr: Record<string, string>, claims: Facts['claims'], sourceIp: string, now: number): Promise<Facts> {
+async function loadFacts(deps: AppDeps, spec: RouteSpec, params: Record<string, string>, hdr: Record<string, string>, claims: Facts['claims'], lockName: string | undefined, sourceIp: string, now: number): Promise<Facts> {
   const g = deps.ports.global();
   const userItem = NO_ITEM(await g.get('main', G.user(claims.sub)));
   const user: UserRecord | null = userItem ? toUser(userItem) : null;
   const facts: Facts = { claims, user, request: { sourceIp, now } };
 
-  // P0 lock check: GetItem on the counter table keyed sha256(lowercase email) (design B SoT). The USER# mirror is also honoured. Errors propagate (fail closed => 500).
-  const counter = claims.email ? await deps.counter.get(nameHash(claims.email)) : null;
+  // P0 lock check: GetItem on the counter table keyed sha256(lowercase username) (design B SoT). The USER# mirror is also honoured. Errors propagate (fail closed => 500).
+  const counter = lockName ? await deps.counter.get(nameHash(lockName)) : null;
   const mirror = typeof userItem?.adminLockAt === 'number' ? userItem.adminLockAt : undefined;
   let lock: LockState | undefined = counter ? (counter as LockState) : undefined;
   if (mirror !== undefined && lock?.adminLockAt === undefined) lock = { ...(lock ?? { failCount: 0, lockEvents: [], ver: 0 }), adminLockAt: mirror };

@@ -15,6 +15,8 @@ export interface CognitoAuthPort {
   adminUserGlobalSignOut(username: string): Promise<void>;
   /** MFA enrolment per Cognito (UserMFASettingList contains SOFTWARE_TOKEN_MFA). */
   mfaEnrolled(username: string): Promise<boolean>;
+  /** AdminGetUser by USERNAME -> e-mail attribute (mail destination). null = no user / no e-mail. */
+  userEmail(username: string): Promise<string | null>;
 }
 export interface LockMailer { lockNotice(username: string, level: 'locked' | 'hardLocked'): Promise<void> } // to the user; hard lock also notifies admins (D-36)
 export interface AuthDeps { store: CounterStore; cognito: CognitoAuthPort; mailer: LockMailer; now(): number; sleep(ms: number): Promise<void>; log: Logger; floorMs: number; suppressAdminScope: boolean }
