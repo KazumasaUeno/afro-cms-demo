@@ -84,7 +84,7 @@ function appStacks(app: App, env: AppEnv, tokyo: { account: string; region: stri
   const auth = mk(new AuthStack(app, stackName(env, 'auth'), { env: tokyo, appEnv: env, terminationProtection: prodLike, alertTopic: data.alertTopic, mailFrom }));
   const access = mk(new AccessStack(app, stackName(env, 'access'), {
     env: tokyo, appEnv: env, terminationProtection: prodLike, keyArn: data.key.keyArn, alertTopic: data.alertTopic,
-    userPoolId: auth.pool.userPoolId, userPoolArn: auth.pool.userPoolArn, mainStreamArn: data.tables.main.tableStreamArn!, mailFrom, signupUrl,
+    userPoolId: auth.pool.userPoolId, userPoolArn: auth.pool.userPoolArn, mainStreamArn: data.tables.main.tableStreamArn!, auditStreamArn: data.tables.audit.tableStreamArn!, appClientId: auth.appClient.userPoolClientId, mailFrom, signupUrl,
   }));
   const platform = mk(new PlatformStack(app, stackName(env, 'platform'), { env: tokyo, appEnv: env, terminationProtection: prodLike, alertTopic: data.alertTopic }));
   platform.addStackDependency(access); // 毎時ジョブの実行先（api-admin）が先にあること

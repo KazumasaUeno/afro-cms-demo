@@ -135,9 +135,12 @@ export class DataStack extends Stack {
       lifecycleRules: [
         { noncurrentVersionExpiration: Duration.days(1), noncurrentVersionsToRetain: BACKUP_RETAIN_DAYS, abortIncompleteMultipartUploadAfter: Duration.days(7) },
         // タグで絞る（接頭辞 t/{会社}/ の途中にワイルドカードを置けないため）。backend がオブジェクトに cms-kind=upload / dryrun を付ける（lead 判断）。付くまでは無害。
-        // 日数: uploads は 1 日（LIVE_STAGES_5_8_DATA.md §11 表）、dry-run は設計表では 30 日 [TARGET] だが lead 指示（2026-12-24）で 1 日。
-        { id: 'cms-upload-1d', enabled: true, tagFilters: { 'cms-kind': 'upload' }, expiration: Duration.days(1) },
-        { id: 'cms-dryrun-1d', enabled: true, tagFilters: { 'cms-kind': 'dryrun' }, expiration: Duration.days(1) },
+        // 日数: uploads は 1 日（LIVE_STAGES_5_8_DATA.md §11 表）、dry-run は 30 日（設計表 [TARGET]・lead DECISION 2026-12-24）。
+        // 一時オブジェクトは古い版も 1 日で消す（一般の規則の「古い版を 3 つ残す」＝3 世代バックアップ REQ-AWS-807 は一時オブジェクトに不要。noncurrentVersionsToRetain は付けない。SEC M3）
+        { id: 'cms-upload-1d', enabled: true, tagFilters: { 'cms-kind': 'upload' }, expiration: Duration.days(1), noncurrentVersionExpiration: Duration.days(1) },
+        { id: 'cms-dryrun-30d', enabled: true, tagFilters: { 'cms-kind': 'dryrun' }, expiration: Duration.days(30), noncurrentVersionExpiration: Duration.days(1) },
+        // 期限切れで付いた削除マーカーの後始末（タグ付きの規則には付けられないので別の規則。全体に効くが、版のない削除マーカーだけが対象）
+        { id: 'cms-delete-marker-cleanup', enabled: true, expiredObjectDeleteMarker: true },
       ],
       cors: [{ allowedMethods: [s3.HttpMethods.PUT], allowedOrigins: [props.cmsOrigin], allowedHeaders: ['Content-Type', 'Content-Length', 'x-amz-tagging'], exposedHeaders: ['ETag'], maxAge: 3000 }],
       removalPolicy: removal,

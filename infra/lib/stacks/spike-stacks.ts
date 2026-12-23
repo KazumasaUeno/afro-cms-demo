@@ -141,7 +141,7 @@ export class Spike3Events extends Stack {
       },
     });
     new lambda.CfnPermission(this, 'AuthInvoke', { action: 'lambda:InvokeFunction', functionName: fn.functionName, principal: 'appsync.amazonaws.com', sourceAccount: this.account });
-    for (const ns of ['internal', 'client']) {
+    for (const ns of ['internal', 'customer', 'user']) {
       new appsync.CfnChannelNamespace(this, `Ns-${ns}`, {
         apiId: api.attrApiId,
         name: ns,

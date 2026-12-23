@@ -55,18 +55,23 @@ test('単数の AFROCMS_ALERT_EMAIL へ戻る・mgmt / baseline は複数指定�
   }
 });
 
-test('assets バケット: タグ cms-kind=upload は 1 日・dryrun も 1 日で期限切れ（既存の規則は残る）', () => {
+test('assets バケット: タグ cms-kind=upload は 1 日・dryrun は 30 日で期限切れ（既存の規則は残る）', () => {
   const t = synth('a@x.invalid')['afrocms-stg-data'];
   const b = res(t, 'AWS::S3::Bucket').find(([, r]) => r.Properties.BucketName === 'afrocms-stg-assets' || flat(r.Properties.BucketName).includes('assets'));
   assert.ok(b);
   const rules: Json[] = b[1].Properties.LifecycleConfiguration.Rules;
-  const up = rules.find((r) => r.Id === 'cms-upload-1d'), dr = rules.find((r) => r.Id === 'cms-dryrun-1d');
+  const up = rules.find((r) => r.Id === 'cms-upload-1d'), dr = rules.find((r) => r.Id === 'cms-dryrun-30d');
   assert.ok(up && dr);
   assert.deepEqual(up.TagFilters, [{ Key: 'cms-kind', Value: 'upload' }]);
   assert.equal(up.ExpirationInDays, 1);
   assert.deepEqual(dr.TagFilters, [{ Key: 'cms-kind', Value: 'dryrun' }]);
-  assert.equal(dr.ExpirationInDays, 1);
+  assert.equal(dr.ExpirationInDays, 30); // lead DECISION 2026-12-24（設計表 [TARGET]）
   assert.ok(rules.some((r) => r.NoncurrentVersionExpiration && r.AbortIncompleteMultipartUpload));
+  // SEC M3: 一時オブジェクトの規則は古い版も 1 日で消す（残す世代数なし）・削除マーカーの後始末は別の規則
+  for (const r of [up, dr]) { assert.equal(r.NoncurrentVersionExpiration.NoncurrentDays, 1); assert.equal(r.NoncurrentVersionExpiration.NewerNoncurrentVersions, undefined); }
+  const gen = rules.find((r) => r.NoncurrentVersionExpiration && !r.TagFilters && r.Id !== 'cms-delete-marker-cleanup');
+  assert.equal(gen.NoncurrentVersionExpiration.NewerNoncurrentVersions, 3); // 一般の規則は変えない（3 世代）
+  assert.ok(rules.some((r) => r.Id === 'cms-delete-marker-cleanup' && r.ExpiredObjectDeleteMarker === true && !r.TagFilters));
 });
 
 test('cms-worker: 失敗先は SSE-SQS・14 日のキュー 1 本・警報は alerts へ・送信権限はそのキューだけ', () => {

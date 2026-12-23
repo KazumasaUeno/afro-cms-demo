@@ -33,7 +33,10 @@ export const FN = {
   authVerify: 'auth-verify',
   authPretoken: 'auth-pretoken',
   auditDetector: 'audit-detector',
-  eventsAuthorizer: 'events-authorizer',
+  realtimeAuthorizer: 'realtime-authorizer',
+  realtimeStream: 'realtime-stream',
+  diagnosisWorker: 'diagnosis-worker',
+  diagnosisTick: 'diagnosis-tick',
   apiHealth: 'api-health',
   projection: 'projection',
   apiCms: 'api-cms',
@@ -56,15 +59,27 @@ export const fnRoleArn = (env: AppEnv, k: FnKey): string => `arn:aws:iam::${ACCO
 /** 射影 Lambda が書ける全社共通の接頭辞（cms-main の Streams → PROJ#・USER#。T# は書けない）。 */
 export const PROJECTION_WRITE_PATTERNS = ['PROJ#*', 'USER#*'];
 /** U3c: cms-tick・cms-worker は ORG#LIST（全社共通）を読んで会社を巡回するため一覧に入れる（[SAFE ASSUMPTION] lead 判断・security の確認事項）。api-cms は api-admin と同じ形（global ＋ tenant）。 */
-export const GLOBAL_ASSUMERS: FnKey[] = ['apiIdentity', 'apiAdmin', 'authPresignup', 'authPostconfirmation', 'sweep', 'streamInvite', 'apiCms', 'cmsTick', 'cmsWorker'];
+export const GLOBAL_ASSUMERS: FnKey[] = ['apiIdentity', 'apiAdmin', 'authPresignup', 'authPostconfirmation', 'sweep', 'streamInvite', 'apiCms', 'cmsTick', 'cmsWorker', 'diagnosisTick'];
+/** U3d: 会社用の権限だけで動く関数（全社共通を引き受けない。ステートマシンの worker）。 */
+export const TENANT_ONLY_FNS: FnKey[] = ['diagnosisWorker'];
+/** U4: 全社共通の「読み取り専用」専用ロール（realtime-global）を引き受ける関数。共有の global-data には入れない（SEC M4）。 */
+export const REALTIME_FNS: FnKey[] = ['realtimeAuthorizer', 'realtimeStream'];
+export const realtimeGlobalRoleName = (env: AppEnv): string => `${pfx(env)}-realtime-global`;
 /** STS の仲介 Lambda（会社用の一時権限だけ。#16）。全社共通は GLOBAL_ASSUMERS が自分のロールで直接引き受ける。 */
 export const STS_BROKER: FnKey = 'stsBroker';
 /** 会社用の仲介を呼べる関数（Lambda の資源ポリシーで固定。呼び出し元の素性は IAM が決める）。 */
-export const TENANT_BROKER_INVOKERS: FnKey[] = ['apiIdentity', 'apiAdmin', 'authPostconfirmation', 'sweep', 'apiCms', 'cmsTick', 'cmsWorker'];
+export const TENANT_BROKER_INVOKERS: FnKey[] = ['apiIdentity', 'apiAdmin', 'authPostconfirmation', 'sweep', 'apiCms', 'cmsTick', 'cmsWorker', 'realtimeAuthorizer', 'realtimeStream', 'diagnosisWorker', 'diagnosisTick'];
 /** 定期ジョブ（EventBridge Scheduler）の実行先と名前。projectReservationSweep は毎時（backend contracts/coverage.ts）。 */
 export const SWEEP_SCHEDULE = { name: 'project-reservation-sweep', cron: 'cron(5 * * * ? *)', target: 'sweep' as FnKey, job: 'projectReservationSweep' } as const;
 /** U3c: CMS の定期処理（15 分ごと・cms-tick 宛）。 */
 export const CMS_TICK_SCHEDULE = { name: 'cms-tick', rate: 'rate(15 minutes)', target: 'cmsTick' as FnKey } as const;
+/** U3d: 診断の定期処理（毎日 JST 7:00・diagnosis-tick 宛。配線が揃うまで tick は何もしない）。 */
+export const DIAGNOSIS_TICK_SCHEDULE = { name: 'diagnosis-tick', cron: 'cron(0 7 * * ? *)', target: 'diagnosisTick' as FnKey } as const;
+/** U3d: 診断のステートマシン名（名前から ARN を組み立てる。関数側が循環なしに参照する）。 */
+export const diagnosisFlowName = (env: AppEnv): string => `${pfx(env)}-diagnosis-flow`;
+export const diagnosisFlowArn = (env: AppEnv): string => `arn:aws:states:${TOKYO}:${ACCOUNTS[env]}:stateMachine:${diagnosisFlowName(env)}`;
+/** U4: AppSync Events の名前空間（チャンネル /{ns}/...）。internal=職員のみ・customer=職員＋閲覧可の顧客・user=自分の sub（と admins）。 */
+export const REALTIME_NAMESPACES = ['internal', 'customer', 'user'] as const;
 /** U3c: CMS バケット = 既存の assets バケット（t/{会社}/ 配下。会社用ロールの S3 権限と同じ範囲）。 */
 export const cmsBucketName = assetsBucketName;
 /** Cognito トリガーの Lambda に渡す定数。 */

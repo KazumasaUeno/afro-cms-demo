@@ -158,9 +158,9 @@ test('Lambda ごとのロール（計画 §10）: api-health は専用ロール�
 test('STS の仲介 Lambda と全社共通の権限を引き受けられる Lambda（計画 §10）: 名前を固定（変更はこのテストの変更＝security の確認）。会社用ロールを引き受けるのは仲介だけ・全社共通は一覧だけ', () => {
   assert.equal(STS_BROKER, 'stsBroker');
   assert.equal(FN.stsBroker, 'sts-broker');
-  assert.deepEqual(TENANT_BROKER_INVOKERS, ['apiIdentity', 'apiAdmin', 'authPostconfirmation', 'sweep', 'apiCms', 'cmsTick', 'cmsWorker']);
-  assert.deepEqual(GLOBAL_ASSUMERS, ['apiIdentity', 'apiAdmin', 'authPresignup', 'authPostconfirmation', 'sweep', 'streamInvite', 'apiCms', 'cmsTick', 'cmsWorker']);
-  assert.deepEqual(GLOBAL_ASSUMERS.map((k) => FN[k]), ['api-identity', 'api-admin', 'auth-presignup', 'auth-postconfirmation', 'sweep', 'stream-invite', 'api-cms', 'cms-tick', 'cms-worker']);
+  assert.deepEqual(TENANT_BROKER_INVOKERS, ['apiIdentity', 'apiAdmin', 'authPostconfirmation', 'sweep', 'apiCms', 'cmsTick', 'cmsWorker', 'realtimeAuthorizer', 'realtimeStream', 'diagnosisWorker', 'diagnosisTick']);
+  assert.deepEqual(GLOBAL_ASSUMERS, ['apiIdentity', 'apiAdmin', 'authPresignup', 'authPostconfirmation', 'sweep', 'streamInvite', 'apiCms', 'cmsTick', 'cmsWorker', 'diagnosisTick']); // 追加: U3d の tick（ORG#LIST を読む）。diagnosisWorker は会社用だけ・U4 の 2 本は専用の読み取りロール（入れない）
+  assert.deepEqual(GLOBAL_ASSUMERS.map((k) => FN[k]), ['api-identity', 'api-admin', 'auth-presignup', 'auth-postconfirmation', 'sweep', 'stream-invite', 'api-cms', 'cms-tick', 'cms-worker', 'diagnosis-tick']);
   for (const env of ENVS) {
     assert.equal(fnRoleName(env, STS_BROKER), `afrocms-${env}-fn-sts-broker`);
     const tArn = roleArn(env, tenantRoleName(env));
