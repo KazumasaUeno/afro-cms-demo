@@ -82,7 +82,8 @@ export class AccessStack extends Stack {
     // U3c: CMS の 3 関数は api-admin の一覧から MAIL_FROM・SIGNUP_URL（メールを送らない）を除き、CMS_BUCKET を足す。api-cms だけ cms-worker の非同期呼び出し先を持つ。
     const cmsEnv = { ...dataEnv, COUNTER_TABLE: authCounterTableName(env), CMS_BUCKET: cmsBucketName(env) };
     const envOf: Partial<Record<FnKey, Record<string, string>>> = {
-      apiCms: { ...cmsEnv, CMS_WORKER_FUNCTION: fnName(env, 'cmsWorker') }, cmsTick: cmsEnv, cmsWorker: cmsEnv,
+      apiCms: { ...cmsEnv, CMS_WORKER_FUNCTION: fnName(env, 'cmsWorker'), ...(process.env.AFROCMS_AFRO_ORG_ID ? { AFRO_ORG_ID: process.env.AFROCMS_AFRO_ORG_ID } : {}) }, // AFRO_ORG_ID は任意（値はデプロイ時の環境変数。未設定なら入れない）
+      cmsTick: cmsEnv, cmsWorker: cmsEnv,
       apiIdentity: apiEnv, apiAdmin: apiEnv, authPresignup: dataEnv, authPostconfirmation: dataEnv, sweep: dataEnv,
       streamInvite: { ...dataEnv, USER_POOL_ID: props.userPoolId },
     };
