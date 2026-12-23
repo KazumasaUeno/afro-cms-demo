@@ -15,7 +15,9 @@ export type Condition =
 export type TxOp =
   | { op: 'Put'; table: TableKey; item: Item; cond?: Condition; label: string }
   | { op: 'Update'; table: TableKey; key: Key; set?: Record<string, AttrValue>; add?: Record<string, number>; remove?: string[]; cond?: Condition; label: string }
-  | { op: 'Check'; table: TableKey; key: Key; cond: Condition; label: string };
+  | { op: 'Check'; table: TableKey; key: Key; cond: Condition; label: string }
+  /** Main table only (assertAppendOnly rejects it on audit/formAccess). Used for membership removal and the reservation sweep. */
+  | { op: 'Delete'; table: TableKey; key: Key; cond?: Condition; label: string };
 
 /** Label convention used by mapTxCancellation: 'version:<what>' | 'create:<what>' | 'idem' | 'state:<what>' | anything else. */
 

@@ -1,8 +1,9 @@
 import { TxCanceledError } from '../../src/platform/ports.ts';
+import type { DataPort, QueryReq, QueryRes } from '../../src/api/common/data.ts';
 import type { Condition, Item, Key, TableKey, TxOp, TxPort } from '../../src/platform/ports.ts';
 
 /** In-memory TxPort with real all-or-nothing semantics for the structured conditions. */
-export class FakeDb implements TxPort {
+export class FakeDb implements DataPort {
   tables: Record<TableKey, Map<string, Item>> = { main: new Map(), audit: new Map(), formAccess: new Map() };
   txCount = 0;
   failNextWith: (string | null)[] | null = null;
@@ -10,6 +11,16 @@ export class FakeDb implements TxPort {
   async get(table: TableKey, key: Key): Promise<Item | null> {
     const it = this.tables[table].get(this.k(key));
     return it ? structuredClone(it) : null;
+  }
+  /** Scans in memory: base table by PK(+SK prefix), or a GSI by GSIxPK(+GSIxSK prefix). Sorted by the sort attribute. Cursor = offset. */
+  async query(q: QueryReq): Promise<QueryRes> {
+    const pk = q.index ? `${q.index}PK` : 'PK', sk = q.index ? `${q.index}SK` : 'SK';
+    const all = [...this.tables[q.table].values()].filter((it) => it[pk] === q.pk && (q.skPrefix === undefined || String(it[sk] ?? '').startsWith(q.skPrefix)))
+      .sort((a, b) => String(a[sk]).localeCompare(String(b[sk])));
+    const start = q.cursor ? Number(Buffer.from(q.cursor, 'base64url').toString()) : 0;
+    const items = all.slice(start, start + q.limit).map((x) => structuredClone(x));
+    const next = start + q.limit < all.length ? Buffer.from(String(start + q.limit)).toString('base64url') : undefined;
+    return { items, ...(next ? { nextCursor: next } : {}) };
   }
   put(table: TableKey, item: Item): void { this.tables[table].set(this.k({ PK: item.PK as string, SK: item.SK as string }), structuredClone(item)); }
   private ok(c: Condition | undefined, cur: Item | undefined): boolean {
@@ -27,6 +38,7 @@ export class FakeDb implements TxPort {
     for (const o of ops) {
       const key = keyOf(o);
       if (o.op === 'Put') this.tables[o.table].set(this.k(key), structuredClone(o.item));
+      else if (o.op === 'Delete') this.tables[o.table].delete(this.k(key));
       else if (o.op === 'Update') {
         const cur = structuredClone(this.tables[o.table].get(this.k(key)) ?? { ...key });
         for (const [a, v] of Object.entries(o.set ?? {})) cur[a] = v;
