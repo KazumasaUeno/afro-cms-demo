@@ -17,6 +17,7 @@ import type { Checklist } from './lib/qualityRegistry.ts';
 import { checksDigest } from './lib/qualityRegistry.ts';
 import { applyNa, applyOps, doneCount, missingItems, naIdsOf, sideOfRole } from './lib/qualityCore.ts';
 import type { CheckOp, Items } from './lib/qualityCore.ts';
+import { dueItemOp, firstDueYmd } from '../../jobs/diagnosis/model.ts';
 
 void CHECKLISTS;
 const ITEM_ID = /^[A-Za-z0-9_.-]{1,64}$/;
@@ -132,7 +133,13 @@ const completeSpec = (proxy: boolean): TSpec => ({
     return { checklistVersion: cl.version, total: cl.itemIds.length, done: cl.itemIds.length, checksHash: e.stash.hash as string, naCount: naIds.length, naIds };
   },
   // the items are pinned: an edit between this read and the Tx fails the Tx
-  extra: (e): TxOp[] => [{ op: 'Check', table: 'main', key: curKey(e), cond: { kind: 'attrEquals', attr: 'ver', value: (e.stash.cur as Item).ver as number }, label: 'version:quality-current' }],
+  extra: (e): TxOp[] => {
+    const ops: TxOp[] = [{ op: 'Check', table: 'main', key: curKey(e), cond: { kind: 'attrEquals', attr: 'ver', value: (e.stash.cur as Item).ver as number }, label: 'version:quality-current' }];
+    // U3d: the first automatic diagnosis is due 4 months after acceptance (D-13). Same Tx as the acceptance; overwrites an older due item (reopen + complete again restarts the cycle, like operation.diagnosis.count)
+    const due = firstDueYmd(iso(e.ctx.now));
+    if (due) ops.push(dueItemOp(e.org, e.p, due, iso(e.ctx.now)));
+    return ops;
+  },
   // delivery acceptance and the start of operation in the SAME Tx (DATA 2.3). ONE op on META: it rides on the summary update.
   metaSet: (e) => ({ operation: { acceptedAt: iso(e.ctx.now), reviewCount: 0, diagnosis: { count: 0 } } }),
 });

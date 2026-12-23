@@ -101,6 +101,8 @@ export const INDEX_DEFS = {
   // A scheduled page / an active (queued|running) publish job carries the keys; the writer REMOVES them when the page leaves 'scheduled' / the job ends.
   CMS_SCHEDULED: { shape: { GSI1: 'tenant' }, derive: (c) => ({ GSI1PK: tenantPk(need(c.orgId, 'orgId'), 'CMSDUE'), GSI1SK: sk(need(c.at, 'at'), need(c.projectId, 'projectId'), need(c.id, 'id')) }) },
   CMS_JOB: { shape: { GSI1: 'tenant' }, derive: (c) => ({ GSI1PK: tenantPk(need(c.orgId, 'orgId'), 'CMSJOBS'), GSI1SK: sk(need(c.at, 'at'), need(c.projectId, 'projectId'), need(c.id, 'id')) }) },
+  // U3d: scan-free feed of the automatic diagnosis (4-month cycle, D-13). ONE item per project (SK DIAGDUE) carries the next due day; the tick walks the org list, then Queries ONE partition per org.
+  DIAG_DUE: { shape: { GSI1: 'tenant' }, derive: (c) => ({ GSI1PK: tenantPk(need(c.orgId, 'orgId'), 'DIAGDUE'), GSI1SK: sk(need(c.at, 'at'), need(c.projectId, 'projectId')) }) },
   // DOMAIN# item itself is global (key = domain name). Its project index is tenant-shaped (N4): org comes from the server-side project->org map, never from the request.
   DOMAIN: {
     shape: { GSI1: 'tenant', GSI2: 'global' },
