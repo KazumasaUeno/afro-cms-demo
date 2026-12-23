@@ -1,3 +1,4 @@
+import { addMonthsClamp } from '../src/jobs/diagnosis/due.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { handleHttp } from '../src/api/common/pipeline.ts';
@@ -216,6 +217,8 @@ test('quality flow to completion', async () => {
   const done = await complete('cli', good);
   assert.equal(done.statusCode, 200); assert.equal(done.json.status, 'completed');
   assert.equal(w.meta0().quality.completedBy, 'cli'); assert.equal(w.meta0().operation.reviewCount, 0); assert.equal(w.meta0().operation.acceptedAt, new Date(NOW).toISOString());
+  const du = w.db.tables.main.get('T#org-a#P#p1||DIAGDUE'); // U3d: next automatic diagnosis = acceptance + 4 months (JST day), same Tx
+  assert.equal(du?.GSI1PK, 'T#org-a#DIAGDUE'); assert.equal(du?.dueYmd, addMonthsClamp(new Date(NOW + 9 * 3600_000).toISOString().slice(0, 10), 4)); assert.equal(du?.GSI1SK, `${du?.dueYmd}#p1`);
   const rec = w.db.tables.audit.get('T#org-a#P#p1||APPROVAL#quality#r1#approve');
   assert.equal(rec?.checksHash, good); assert.equal(rec?.naCount, 1); assert.deepEqual(rec?.naIds, ['QA-23-X1']); assert.ok(rec?.chainSeq);
   assert.equal((await checks('dev1')).statusCode, 409); // completed: no more edits
