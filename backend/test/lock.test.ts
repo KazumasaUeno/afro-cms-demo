@@ -37,7 +37,29 @@ function mk(opts: { good?: string; mfa?: boolean } = {}) {
   };
   return { deps, t, calls, lines, store };
 }
-const verify = (d: AuthDeps, ans: string, kind = 'password', user = 'a@example.com') => verifyAuthChallenge(d, { userName: user, request: { challengeAnswer: ans, privateChallengeParameters: { kind } }, response: {} }).then((e) => e.response.answerCorrect);
+const verify = (d: AuthDeps, ans: string, kind = 'password', user = 'a@example.com', nonce = 'ab'.repeat(16)) => verifyAuthChallenge(d, { userName: user, request: { challengeAnswer: ans, privateChallengeParameters: { kind, nonce } }, response: {} }).then((e) => e.response.answerCorrect);
+interface Ent { challengeName: string; challengeResult: boolean; challengeMetadata?: string }
+/** One Cognito CUSTOM_AUTH login session (SRP_A first). Mirrors how Cognito feeds Define/Create/Verify from the session's own history. */
+class Sess {
+  hist: Ent[] = [{ challengeName: 'SRP_A', challengeResult: true }]; cur: { kind: string; nonce: string; meta: string } | null = null; tokens = false; failed = false;
+  d: AuthDeps; user: string;
+  constructor(d: AuthDeps, user = 'a@example.com') { this.d = d; this.user = user; }
+  /** Run Define, then (if a challenge is asked) Create. Returns the kind asked, or 'tokens' / 'fail'. */
+  async next(): Promise<string> {
+    const def = await defineAuthChallenge(this.d, { userName: this.user, request: { session: structuredClone(this.hist) }, response: {} });
+    if (def.response.issueTokens) { this.tokens = true; return 'tokens'; }
+    if (def.response.failAuthentication) { this.failed = true; return 'fail'; }
+    const cr = await createAuthChallenge(this.d, { userName: this.user, request: { session: structuredClone(this.hist) }, response: {} });
+    const p = cr.response.privateChallengeParameters!;
+    this.cur = { kind: p.kind!, nonce: p.nonce!, meta: cr.response.challengeMetadata! };
+    return p.kind!;
+  }
+  async answer(a: string): Promise<boolean> {
+    const ok = await verify(this.d, a, this.cur!.kind, this.user, this.cur!.nonce) === true;
+    this.hist.push({ challengeName: 'CUSTOM_CHALLENGE', challengeResult: ok, challengeMetadata: this.cur!.meta });
+    return ok;
+  }
+}
 const id = nameHash('a@example.com');
 
 test('5 consecutive failures lock for 15 min; a correct password during the lock is refused and never reaches Cognito', async () => {
@@ -86,20 +108,57 @@ test('3rd lock within 24 h sets adminLockAt (no ttl), signs out all devices, mai
   assert.equal((await deps.store.get(id))!.lockLog.at(-2)?.kind, 'hardLocked');
   assert.equal(await adminUnlockCounter(deps.store, id, t.now), false); // not locked any more
 });
-test('TOTP: password step issues a TOTP challenge; wrong TOTP is counted; correct TOTP issues tokens; wrong password never reaches TOTP', async () => {
+test('TOTP (per session): password first, TOTP second, wrong TOTP counted, tokens only after both in the same session', async () => {
   const { deps } = mk({ mfa: true });
-  const ev = { userName: 'a@example.com', request: { session: [{ challengeName: 'SRP_A', challengeResult: true }] }, response: {} };
-  assert.equal((await defineAuthChallenge(deps, structuredClone(ev))).response.challengeName, 'CUSTOM_CHALLENGE');
-  assert.equal(await verify(deps, PW), true); // password ok -> pending
-  const after = { userName: 'a@example.com', request: { session: [{ challengeName: 'CUSTOM_CHALLENGE', challengeResult: true }] }, response: {} };
-  assert.equal((await defineAuthChallenge(deps, structuredClone(after))).response.challengeName, 'CUSTOM_CHALLENGE'); // second challenge
-  const cr = await createAuthChallenge(deps, { userName: 'a@example.com', request: {}, response: {} });
-  assert.equal(cr.response.publicChallengeParameters?.kind, 'totp');
-  assert.equal(await verify(deps, '000000', 'totp'), false);
+  const s = new Sess(deps);
+  assert.equal(await s.next(), 'password');
+  assert.equal(await s.answer(PW), true);
+  assert.equal(await s.next(), 'totp');
+  assert.equal(await s.answer('000000'), false);
   assert.equal((await deps.store.get(id))!.failCount, 1);
-  assert.equal(await verify(deps, PW), true); assert.equal(await verify(deps, '123456', 'totp'), true);
-  assert.equal((await defineAuthChallenge(deps, structuredClone({ ...after, request: { session: [after.request.session[0]!, { challengeName: 'CUSTOM_CHALLENGE', challengeResult: true }] } }))).response.issueTokens, true);
+  assert.equal(await s.next(), 'fail');
+  const s2 = new Sess(deps);
+  assert.equal(await s2.next(), 'password'); await s2.answer(PW);
+  assert.equal(await s2.next(), 'totp'); assert.equal(await s2.answer('123456'), true);
+  assert.equal(await s2.next(), 'tokens');
   assert.equal((await deps.store.get(id))!.failCount, 0);
+});
+test('no MFA: password in this session -> tokens via the session-bound none marker', async () => {
+  const { deps } = mk();
+  const s = new Sess(deps);
+  assert.equal(await s.next(), 'password'); assert.equal(await s.answer(PW), true);
+  assert.equal(await s.next(), 'tokens');
+});
+test('H1: two concurrent sessions: garbage TOTP in session 2 cannot unlock session 1; session 2 cannot skip its password', async () => {
+  const { deps } = mk({ mfa: true });
+  const s1 = new Sess(deps); await s1.next(); await s1.answer(PW); // s1 waits for TOTP
+  const s2 = new Sess(deps);
+  assert.equal(await s2.next(), 'password'); // first challenge is ALWAYS the password, even while s1 is pending
+  // attacker forges a totp answer in session 2 (no per-session item) -> counted failure, no effect on s1
+  const forged = await verify(deps, '000000', 'totp', 'a@example.com', 'cd'.repeat(16));
+  assert.equal(forged, false);
+  assert.equal((await deps.store.get(id))!.failCount, 1);
+  assert.equal(await s1.next(), 'totp'); assert.equal(await s1.answer('123456'), true);
+  assert.equal(await s1.next(), 'tokens');
+  // s2 never answered the password: Define on its history cannot issue tokens
+  assert.notEqual(await s2.next(), 'tokens');
+});
+test('H1: first-challenge totp is rejected, and a valid TOTP alone within 3 min of the owner login never issues tokens', async () => {
+  const { deps } = mk({ mfa: true });
+  const owner = new Sess(deps); await owner.next(); await owner.answer(PW); // pending TOTP now exists for the user
+  const att = new Sess(deps);
+  assert.equal(await att.next(), 'password'); // never 'totp' first
+  assert.equal(await verify(deps, '123456', 'totp', 'a@example.com', att.cur!.nonce), false); // right code, wrong state: refused and counted
+  assert.equal((await deps.store.get(id))!.failCount, 1);
+  // forged history: a lone totp entry with no preceding password is refused by Define
+  const def = await defineAuthChallenge(deps, { userName: 'a@example.com', request: { session: [{ challengeName: 'SRP_A', challengeResult: true }, { challengeName: 'CUSTOM_CHALLENGE', challengeResult: true, challengeMetadata: 'totp:' + 'ab'.repeat(16) }] }, response: {} });
+  assert.ok(!def.response.issueTokens); assert.equal(def.response.failAuthentication, true);
+});
+test('a TOTP claim is single-use per session (second claim is a counted failure)', async () => {
+  const { deps } = mk({ mfa: true });
+  const s = new Sess(deps); await s.next(); await s.answer(PW); await s.next();
+  assert.equal(await verify(deps, '123456', 'totp', 'a@example.com', s.cur!.nonce), true);
+  assert.equal(await verify(deps, '123456', 'totp', 'a@example.com', s.cur!.nonce), false);
 });
 test('Define fails after any wrong answer and after a long session', async () => {
   const { deps } = mk();
