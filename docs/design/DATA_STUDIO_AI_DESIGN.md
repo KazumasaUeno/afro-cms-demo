@@ -1,9 +1,19 @@
 # データ設計: デザインスタジオのページごと AI 3 案（段階 1）
 
-- **Status: DRAFT（data-backend-architect 版。Data Design Review（lead-architect）前）** / 2026-12-11
+- **Status: DRAFT（data-backend-architect 版。Data Design Review（lead-architect）前）** / 2026-12-11（2026-12-23: 出口の変更を冒頭の注記に追記）
 - 入力: `PLAN_STUDIO_AI_DESIGN.md` §4.1・§4.2（ユーザー決定＝拘束）、`REQ_STUDIO_AI_DESIGN.md`（AC-01〜50）、`IMPACT_STUDIO_AI_DESIGN.md`
 - ラベル: [FACT]（file:line）/ [INFERENCE] / [UNKNOWN] / [DECISION ユーザー] / [DECISION 提案 DBA]（lead-architect の承認待ち）/ [TARGET]
 - 範囲外: 段階 2（版への写し・ポータル）、ライブ提案の挙動・上限の変更
+
+> **2026-12-21 の変更（0.74.0 F2。この節が本文より優先）**: スタジオのデザイン生成は **Stitch をやめ image2html（Claude＋Gemini）** にした。本文の「Stitch」は、次のように読み替える。
+> - 出口: `STUDIO_LIVE_OPTS = { provider: 'image2html' }`。Stitch の鍵は worker に渡さない（Secret は `ANTHROPIC_API_KEY`・`GEMINI_API_KEY` だけ）[FACT:code functions/src/studioAi/index.ts:29] [FACT:code functions/src/studioAi/index.ts:34]
+> - 費用: 呼び出しごとの最悪値で予約する（`image2htmlWorstJpyPerCall`。0＝画像モデル・1＝HTML 化・2〜＝作り直し）。`PRESENT_STITCH_JPY_PER_SCREEN` の単価は使わない [FACT:code functions/src/studioAi/index.ts:79]
+> - 天井: 予約・ログ・帳簿のコード上の名前は `stitch`・`stitchUnits` のまま残る。1 回の呼び出しを 1 単位として、`presentUsage/{m}.stitchUnits`（present と共有の 300）に引き続き数える [FACT:code functions/src/studioAi/worker.ts:433] [FACT:code functions/src/present/task.ts:103]
+> - 画像: 今のサイトのロゴ・写真だけを添付する（最大 7 枚。法務 `AI-SCOPE: present-image2html` を 12-21 のユーザー決定でスタジオにも適用）。Stitch の画像 URL の取得は使わない [FACT:code functions/src/studioAi/worker.ts:420]
+> - worker: memory **2GiB**（§8 の 1GiB から変更）・timeout 720s・dispatchDeadline 780s・maxInstances 3 [FACT:code functions/src/studioAi/index.ts:36]
+> - デプロイ関門（§12）の `STITCH_API_KEY` の検査は、スタジオでは不要になった [INFERENCE: worker の Secret に STITCH が無い。関門の現行の検査項目は `scripts/deploy-firebase.mjs` を正とする]
+> - 本文の Stitch 固有の記述（poll も 1 単位・1 案 約 32 単位・Stitch 側のプロジェクトは消せない F-14・D-2）は、image2html では当てはまらない。経緯として残す
+> - 経緯: `docs/CHANGELOG.md` 0.74.0、体制側 `aws-migration/PLAN_FIREBASE_PREP.md` r2 §9（F2）
 
 ## 0. 結論
 
