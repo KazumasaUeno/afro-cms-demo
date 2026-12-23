@@ -25,6 +25,7 @@ export const bodyOf = (it: Item | null): Rec => {
   if (!it) return {};
   return { title: it.title, doc: unpackDoc(it.docJson), seoTitle: it.seoTitle ?? '', seoDescription: it.seoDescription ?? '', coverAssetId: typeof it.coverAssetId === 'string' ? it.coverAssetId : null, savedAt: it.savedAt };
 };
+export interface Stamp { org: string; p: string; actor: CmsCaller; now: number }
 export interface Bundle { page: Rec | null; draft: Rec; published: Rec | null }
 export async function readBundle(t: DataPort, org: string, p: string, id: string): Promise<Bundle> {
   const [pg, dr, pb] = await Promise.all([t.get('main', K.page(org, p, id)), t.get('main', K.draft(org, p, id)), t.get('main', K.published(org, p, id))]);
@@ -38,14 +39,14 @@ export function pageView(it: Item, withHistory: boolean): Rec {
   return { ...v, ver: it.ver, createdAt: it.createdAt, updatedAt: it.updatedAt };
 }
 
-interface Stamp { org: string; p: string; actor: CmsCaller; now: number }
+
 const stamps = (s: Stamp, prev?: Item | null): Record<string, AttrValue> => ({ schema_version: SCHEMA_VERSION, createdAt: (prev?.createdAt as string | undefined) ?? iso(s.now), createdBy: (prev?.createdBy as string | undefined) ?? s.actor.uid, updatedAt: iso(s.now), updatedBy: s.actor.uid });
 const bodyItem = (key: { PK: string; SK: string }, entity: string, b: Rec, s: Stamp): Item => ({ ...key, entity, title: b.title, docJson: packDoc(b.doc), seoTitle: b.seoTitle ?? '', seoDescription: b.seoDescription ?? '', ...(b.coverAssetId ? { coverAssetId: b.coverAssetId } : {}), savedAt: b.savedAt ?? iso(s.now), schema_version: SCHEMA_VERSION, updatedAt: iso(s.now), updatedBy: s.actor.uid } as Item);
 
 export function jobItem(s: Stamp, job: Rec): Item {
   const active = job.state === 'queued' || job.state === 'running';
   const idx = active ? deriveIndexKeys('CMS_JOB', { orgId: s.org, projectId: s.p, at: isoOf(job.nextAttemptAt) || iso(s.now), id: job.id }, 'tenant') : {};
-  return { ...clean(job), ...K.job(s.org, s.p, job.id), ...idx, entity: 'CMS_JOB', projectId: s.p, schema_version: SCHEMA_VERSION, createdAt: job.createdAt ?? iso(s.now), updatedAt: iso(s.now), updatedBy: s.actor.uid } as Item;
+  return { ...clean(job), ...K.job(s.org, s.p, job.id), ...idx, rev: Number(job.rev ?? 0), entity: 'CMS_JOB', projectId: s.p, schema_version: SCHEMA_VERSION, createdAt: job.createdAt ?? iso(s.now), updatedAt: iso(s.now), updatedBy: s.actor.uid } as Item;
 }
 
 /** plan -> TxOps (Tx limit 100 is checked by runTx). `prev` = the page item as read (cond on its ver; absent => create). */
