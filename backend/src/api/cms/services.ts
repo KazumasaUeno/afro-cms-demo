@@ -5,12 +5,13 @@ export interface CmsQueue { send(msg: MessageEnvelope): Promise<void> }
 
 /** Object store scoped to ONE org (credentials = that org's tenant credential). Keys are full object keys built by objects.ts (`t/{org}/...`). */
 export interface ObjectStore {
-  put(key: string, body: Uint8Array, contentType: string): Promise<void>;
+  /** `tagging` = S3 object tag string (e.g. `cms-kind=dryrun`). Only temporary objects carry one (infra lifecycle expires by tag); permanent objects pass none. */
+  put(key: string, body: Uint8Array, contentType: string, tagging?: string): Promise<void>;
   get(key: string): Promise<{ body: Uint8Array; contentType?: string } | null>;
   head(key: string): Promise<{ size: number; contentType?: string } | null>;
   delete(key: string): Promise<void>;
-  /** Content-Type and Content-Length are part of the signature: the browser must send exactly these. */
-  presignPut(key: string, o: { contentType: string; contentLength: number; expiresSec: number }): Promise<{ url: string; headers: Record<string, string> }>;
+  /** Content-Type, Content-Length (and x-amz-tagging when `tagging` is given) are part of the signature: the browser must send exactly these; `headers` lists them. */
+  presignPut(key: string, o: { contentType: string; contentLength: number; expiresSec: number; tagging?: string }): Promise<{ url: string; headers: Record<string, string> }>;
   presignGet(key: string, expiresSec: number): Promise<string>;
 }
 

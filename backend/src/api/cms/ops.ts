@@ -12,7 +12,7 @@ import { bad, fromIdem, ok } from '../identity/util.ts';
 import { clean, hasControl, ID_RE, isoOf, K, stageOk } from './common.ts';
 import type { Rec } from './common.ts';
 import { JOB_ID_RE, jobRec } from './delivery.ts';
-import { OBJ } from './objects.ts';
+import { CMS_TAG, OBJ } from './objects.ts';
 import { ImageRejected } from './services.ts';
 import type { ObjectStore } from './services.ts';
 import { checkLayout, LAYOUT_MAX } from './shared/layout.ts';
@@ -227,7 +227,7 @@ const uploadsCreate: Handler = async (ctx) => {
   const { project } = await readProject(t, org, p);
   if (!stageOk(project)) throw new ApiError('CONFLICT', { details: { field: 'not-operation' } });
   const uploadId = randId();
-  const signed = await store.presignPut(OBJ.staging(org, p, ctx.actor.sub, uploadId), { contentType: b.contentType, contentLength: b.size as number, expiresSec: PUT_EXPIRES_SEC });
+  const signed = await store.presignPut(OBJ.staging(org, p, ctx.actor.sub, uploadId), { contentType: b.contentType, contentLength: b.size as number, expiresSec: PUT_EXPIRES_SEC, tagging: CMS_TAG.upload });
   await runTx(t, [{ op: 'Put', table: 'main', item: { ...K.upload(org, p, ctx.actor.sub, uploadId), entity: 'CMS_UPLOAD', projectId: p, uid: ctx.actor.sub, contentType: b.contentType, size: b.size as number, expiresAt: iso(ctx.now + PUT_EXPIRES_SEC * 1000), ...stampNew(ctx) } as Item, cond: { kind: 'notExists' }, label: 'create:cms-upload' }]);
   return { statusCode: 201, body: { uploadId, method: 'PUT', url: signed.url, headers: signed.headers, expiresInSec: PUT_EXPIRES_SEC, maxBytes: MAX_STAGING_BYTES } };
 };

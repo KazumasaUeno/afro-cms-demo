@@ -11,7 +11,7 @@ import type { DataPort } from '../common/data.ts';
 import { collectAssetIds } from './assets.ts';
 import { clean, ID_RE, isoOf, K, stageOk } from './common.ts';
 import type { CmsCaller, CmsProject, Rec } from './common.ts';
-import { OBJ } from './objects.ts';
+import { CMS_TAG, OBJ } from './objects.ts';
 import { nextAfterFailure, SYSTEM_CALLER } from './plan.ts';
 import type { ObjectStore } from './services.ts';
 import { renderCmsHtml, validateCmsDoc } from './shared/doc.ts';
@@ -42,7 +42,7 @@ async function deliverJob(i: { env: DeliverEnv; job: Rec; project: CmsProject; p
   const files: DryFile[] = [];
   const write = async (rel: string, body: Uint8Array): Promise<void> => {
     assertKeyAllowed(rel);
-    await store.put(OBJ.dryrun(env.org, env.p, String(job.id), rel), body, 'text/plain');
+    await store.put(OBJ.dryrun(env.org, env.p, String(job.id), rel), body, 'text/plain', CMS_TAG.dryrun);
     files.push({ key: rel, sha256: createHash('sha256').update(body).digest('hex'), bytes: body.length });
   };
   try {
