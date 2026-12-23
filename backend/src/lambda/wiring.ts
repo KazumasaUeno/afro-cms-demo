@@ -35,13 +35,14 @@ function lazy(key: string, load: () => Promise<Credentials>): DataPort {
   const p = () => cached(key, load);
   return { get: async (t, k) => (await p()).get(t, k), transact: async (o) => (await p()).transact(o), query: async (q) => (await p()).query(q) };
 }
+/** Tenant STS credential of one org from the broker Lambda (#16). Exported for adapters that need raw credentials (S3). */
+export async function loadTenantCreds(orgId: string): Promise<Credentials> {
+  const r = await new LambdaClient({}).send(new InvokeCommand({ FunctionName: env('BROKER_FUNCTION'), Payload: Buffer.from(JSON.stringify({ orgId, requestId: 'api' })) }));
+  return (JSON.parse(Buffer.from(r.Payload ?? []).toString()) as { credentials: Credentials }).credentials;
+}
 export function dataPorts(): DataPorts {
-  const lambda = new LambdaClient({});
   return {
-    tenant: (orgId) => lazy(`t:${orgId}`, async () => {
-      const r = await lambda.send(new InvokeCommand({ FunctionName: env('BROKER_FUNCTION'), Payload: Buffer.from(JSON.stringify({ orgId, requestId: 'api' })) }));
-      return (JSON.parse(Buffer.from(r.Payload ?? []).toString()) as { credentials: Credentials }).credentials;
-    }),
+    tenant: (orgId) => lazy(`t:${orgId}`, () => loadTenantCreds(orgId)),
     global: () => lazy('global', async () => {
       const sts = (await import('@aws-sdk/client-sts' as string)) as { STSClient: new (c: object) => { send(c: unknown): Promise<{ Credentials: { AccessKeyId: string; SecretAccessKey: string; SessionToken: string; Expiration: Date } }> }; AssumeRoleCommand: new (i: object) => unknown };
       const r = await new sts.STSClient({}).send(new sts.AssumeRoleCommand({ RoleArn: env('GLOBAL_ROLE_ARN'), RoleSessionName: `global-${process.env.AWS_LAMBDA_FUNCTION_NAME ?? 'fn'}`.slice(0, 64) }));

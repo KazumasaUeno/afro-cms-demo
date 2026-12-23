@@ -28,3 +28,9 @@ Single-version check: `npm ls @aws-sdk/client-dynamodb` shows 3.1105.0 deduped e
 
 ## Runtime-provided version (how to re-check)
 The runtime SDK changes when AWS rolls the nodejs22 runtime. Re-check on every runtime update notice and before each release: in stg, invoke a probe Lambda (nodejs22) that prints `require('@aws-sdk/client-dynamodb/package.json').version` (and the other packages above), or read the runtime's published SDK version in the Lambda docs. If it differs from the pins: update all pins to the new exact value together (one version), `npm install --ignore-scripts`, `npm audit`, `npm run check`. Last checked: 2026-12-23 = 3.1105.0. `npm audit` after the re-pin: 0 vulnerabilities.
+
+## U3c addendum (client-s3, s3-request-presigner) — integration 2026-12-23
+| @aws-sdk/client-s3 | 3.1105.0 | devDependencies | Apache-2.0 | CMS object store (assets, uploads, dry-run output). lead-approved 2026-12-23 |
+| @aws-sdk/s3-request-presigner | 3.1105.0 | devDependencies | Apache-2.0 | presigned PUT/GET. lead-approved 2026-12-23 |
+
+Same 10-item answers as above. Runtime presence in Node 22 Lambda confirmed by stg probe (platform-engineer, infra c4ec93e): both present at 3.1105.0. client-sqs approved by lead (plan skeleton) but not yet installed; CmsQueue uses async Lambda invoke until switched. sharp NOT approved (U3e decision).

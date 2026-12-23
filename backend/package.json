@@ -15,8 +15,10 @@
     "@aws-sdk/client-cognito-identity-provider": "3.1105.0",
     "@aws-sdk/client-dynamodb": "3.1105.0",
     "@aws-sdk/client-lambda": "3.1105.0",
+    "@aws-sdk/client-s3": "3.1105.0",
     "@aws-sdk/client-sesv2": "3.1105.0",
     "@aws-sdk/lib-dynamodb": "3.1105.0",
+    "@aws-sdk/s3-request-presigner": "3.1105.0",
     "@types/node": "22.20.8",
     "typescript": "7.1.2"
   }
