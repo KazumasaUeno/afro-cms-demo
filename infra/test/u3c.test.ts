@@ -96,7 +96,7 @@ test('assets バケット: CORS は PUT だけ・CMS の配信元だけ・署名
     assert.deepEqual(arr(o.Action), ['s3:GetObject', 's3:PutObject', 's3:DeleteObject']);
     const tg = st.find((s) => s.Sid === 'TenantFilesTagging')!; // SEC L4: タグは 3 つの接頭辞だけ（U3e: refine-export を追加）・キーは cms-kind だけ
     assert.equal(tg.Action, 's3:PutObjectTagging');
-    assert.deepEqual(arr(tg.Resource).map((r: unknown) => flat(r)).map((r: string) => r.replace(/^.*\/t\/\$\{aws:PrincipalTag\/org\}\//, '').replace('"', '')).sort(), ['cms-dryrun/*', 'cms-uploads/*', 'p/*/design/refine-export/*']);
+    assert.deepEqual(arr(tg.Resource).map((r: unknown) => flat(r)).map((r: string) => r.replace(/^.*\/t\/\$\{aws:PrincipalTag\/org\}\//, '').replace('"', '')).sort(), ['cms-dryrun/*', 'cms-uploads/*', 'p/*/design/refine-export/*', 'p/*/studio/work/*', 'present/*/work/*']);
     assert.deepEqual(tg.Condition, { 'ForAllValues:StringEquals': { 's3:RequestObjectTagKeys': ['cms-kind'] } });
     assert.ok(flat(o.Resource).includes('/t/${aws:PrincipalTag/org}/*'));
     assert.ok(flat(st.find((s) => s.Sid === 'TenantFilesList')).includes('t/${aws:PrincipalTag/org}/*'));

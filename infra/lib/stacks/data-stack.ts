@@ -140,6 +140,8 @@ export class DataStack extends Stack {
         { id: 'cms-upload-1d', enabled: true, tagFilters: { 'cms-kind': 'upload' }, expiration: Duration.days(1), noncurrentVersionExpiration: Duration.days(1) },
         { id: 'cms-dryrun-30d', enabled: true, tagFilters: { 'cms-kind': 'dryrun' }, expiration: Duration.days(30), noncurrentVersionExpiration: Duration.days(1) },
         // U3e 1b: 手直しの書き出しファイル（t/{会社}/p/{案件}/design/refine-export/…）は 1 日（upload と同じ形）
+        // U3e part 2: studio / present の作業ファイル（image.shrink 待ちのスクリーンショット等。t/{会社}/p/{案件}/studio/work/ と t/{AFRO}/present/{run}/work/）は 7 日。キーの途中にワイルドカードを置けないのでタグ（cms-kind=work）で絞る（backend が work 置き場に付ける。付くまでは無害）
+        { id: 'work-7d', enabled: true, tagFilters: { 'cms-kind': 'work' }, expiration: Duration.days(7), noncurrentVersionExpiration: Duration.days(1) },
         { id: 'cms-refine-export-1d', enabled: true, tagFilters: { 'cms-kind': 'refine-export' }, expiration: Duration.days(1), noncurrentVersionExpiration: Duration.days(1) },
         // 期限切れで付いた削除マーカーの後始末（タグ付きの規則には付けられないので別の規則。全体に効くが、版のない削除マーカーだけが対象）
         { id: 'cms-delete-marker-cleanup', enabled: true, expiredObjectDeleteMarker: true },

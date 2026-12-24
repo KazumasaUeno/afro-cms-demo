@@ -433,7 +433,7 @@ test('基盤の残り: SQS は DLQ つき・Step Functions の枠・Scheduler �
     assert.equal(qs.length, 2);
     const main = qs.find(([, q]) => q.Properties.QueueName === `${pfx(env)}-jobs`)?.[1];
     assert.equal(main.Properties.RedrivePolicy.maxReceiveCount, 5);
-    assert.equal(resources(t, 'AWS::StepFunctions::StateMachine').length, 2); // 枠 ＋ U3d の診断フロー
+    assert.equal(resources(t, 'AWS::StepFunctions::StateMachine').length, 4); // 枠 ＋ U3d の診断フロー ＋ U3e part 2 の studio / present
     assert.equal(resources(t, 'AWS::AppSync::Api').length, 0);
     assert.equal(resources(t, 'AWS::Scheduler::ScheduleGroup').length, 1);
     const [[, api]] = resources(stackOf(env, 'access'), 'AWS::AppSync::Api');
@@ -551,7 +551,7 @@ test('AppSync の認可 Lambda への invoke 権限は SourceArn（API）つき�
   for (const env of ENVS) {
     const [[, perm]] = resources(stackOf(env, 'access'), 'AWS::Lambda::Permission').filter(([, r]) => r.Properties.Principal === 'appsync.amazonaws.com');
     assert.ok(perm.Properties.SourceArn);
-    const allowed = [/function:afrocms-(stg|prod)-fn-diagnosis-worker:\*$/, /cms-(uploads|dryrun)\/\*$/, /\/p\/\*\/design\/refine-export\/\*$/, /\/index\/\*$/, /\/stream\/\*$/, /\/t\/\$\{aws:PrincipalTag\/org\}\/\*$/, /-assets-[^/]*\/\*$/];
+    const allowed = [/function:afrocms-(stg|prod)-fn-(diagnosis|studio|present)-worker:\*$/, /cms-(uploads|dryrun)\/\*$/, /\/p\/\*\/design\/refine-export\/\*$/, /\/p\/\*\/studio\/work\/\*$/, /\/present\/\*\/work\/\*$/, /\/index\/\*$/, /\/stream\/\*$/, /\/t\/\$\{aws:PrincipalTag\/org\}\/\*$/, /-assets-[^/]*\/\*$/];
     let seen = 0;
     for (const part of PARTS) {
       for (const { owner, st } of iamStatements(stackOf(env, part))) {

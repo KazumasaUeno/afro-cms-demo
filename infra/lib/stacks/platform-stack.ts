@@ -13,6 +13,7 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
 import { CMS_TICK_SCHEDULE, DIAGNOSIS_TICK_SCHEDULE, SWEEP_SCHEDULE, diagnosisFlowName, fnArn, pfx } from '../names.ts';
 import type { AppEnv } from '../names.ts';
+import { buildWorkerFlows } from '../constructs/worker-flows.ts';
 
 export interface PlatformStackProps extends StackProps {
   appEnv: AppEnv;
@@ -152,6 +153,9 @@ export class PlatformStack extends Stack {
       removalPolicy: removal,
     });
     alarm('DiagnosisFlowFailedAlarm', `${p}-diagnosis-flow-failed`, diagFlow.metricFailed({ period: Duration.minutes(5) }));
+
+    // ---- U3e part 2: studio / present フロー（定義と同時実行の考え方は constructs/worker-flows.ts）
+    buildWorkerFlows(this, env, { alarm, removal });
 
     // ---- Secrets Manager の枠（値なし。関数ごとの読み取り権限は各関数の単位で足す）
     for (const n of SECRET_NAMES) {

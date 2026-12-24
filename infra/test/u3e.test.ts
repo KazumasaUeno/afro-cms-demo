@@ -144,7 +144,7 @@ test('S3: refine-export の 1 日ライフサイクル（upload と同じ形）�
     assert.equal(roles.length, 1);
     const st = (arr(roles[0][1].Properties.Policies) as Json[])[0].PolicyDocument.Statement as Json[];
     const tg = st.find((s) => s.Sid === 'TenantFilesTagging');
-    assert.equal(arr(tg.Resource).length, 3);
+    assert.equal(arr(tg.Resource).length, 5); // + U3e part 2: studio/work・present/work
     assert.ok(flat(tg.Resource).includes('/p/*/design/refine-export/*'));
     assert.deepEqual(tg.Condition['ForAllValues:StringEquals']['s3:RequestObjectTagKeys'], ['cms-kind']);
     const obj = st.find((s) => s.Sid === 'TenantFilesObjects');

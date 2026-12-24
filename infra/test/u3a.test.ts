@@ -123,10 +123,10 @@ test('backend の関数: env は必須一覧・回数の表は最小・Cognito �
     assert.ok(flat(key).includes(`${pfx(env)}-fn-api-identity`));
     const dataKeys = ['AUDIT_TABLE', 'BROKER_FUNCTION', 'FORM_ACCESS_TABLE', 'GLOBAL_ROLE_ARN', 'MAIN_TABLE'];
     const want: Record<string, string[]> = {
-      apiIdentity: [...dataKeys, 'COUNTER_TABLE', 'MAIL_FROM', 'SIGNUP_URL', 'DIAGNOSIS_FLOW_ARN'], apiAdmin: [...dataKeys, 'COUNTER_TABLE', 'MAIL_FROM', 'SIGNUP_URL'],
+      apiIdentity: [...dataKeys, 'COUNTER_TABLE', 'MAIL_FROM', 'SIGNUP_URL', 'DIAGNOSIS_FLOW_ARN', 'STUDIO_FLOW_ARN', 'PRESENT_FLOW_ARN', 'STUDIO_AI_MODE', 'PRESENT_AI_MODE'], apiAdmin: [...dataKeys, 'COUNTER_TABLE', 'MAIL_FROM', 'SIGNUP_URL'],
       authPresignup: dataKeys, authPostconfirmation: dataKeys, sweep: dataKeys, streamInvite: [...dataKeys, 'USER_POOL_ID'],
       apiCms: [...dataKeys, 'COUNTER_TABLE', 'CMS_BUCKET', 'CMS_WORKER_FUNCTION', 'IMAGE_FUNCTION_NAME', 'STUDIO_HTML_IO', 'STUDIO_AI_MODE'], cmsTick: [...dataKeys, 'COUNTER_TABLE', 'CMS_BUCKET'], cmsWorker: [...dataKeys, 'COUNTER_TABLE', 'CMS_BUCKET'],
-      realtimeAuthorizer: [...dataKeys, 'COUNTER_TABLE', 'USER_POOL_ID', 'USER_POOL_CLIENT_IDS'], realtimeStream: [...dataKeys, 'APPSYNC_EVENTS_HTTP_DOMAIN'], diagnosisTick: [...dataKeys, 'DIAGNOSIS_FLOW_ARN'], diagnosisWorker: dataKeys,
+      realtimeAuthorizer: [...dataKeys, 'COUNTER_TABLE', 'USER_POOL_ID', 'USER_POOL_CLIENT_IDS'], realtimeStream: [...dataKeys, 'APPSYNC_EVENTS_HTTP_DOMAIN'], diagnosisTick: [...dataKeys, 'DIAGNOSIS_FLOW_ARN'], diagnosisWorker: dataKeys, studioWorker: [...dataKeys, 'IMAGE_FUNCTION_NAME', 'RENDER_FUNCTION_NAME', 'STUDIO_AI_MODE'], presentWorker: [...dataKeys, 'IMAGE_FUNCTION_NAME', 'RENDER_FUNCTION_NAME', 'PRESENT_AI_MODE'],
     };
     for (const k of [...GLOBAL_ASSUMERS, ...REALTIME_FNS, ...TENANT_ONLY_FNS]) {
       const f = fnRes(acc, k, env).Properties;
@@ -152,7 +152,7 @@ test('毎時の予約掃除（EventBridge Scheduler）: グループ内・毎時
     assert.deepEqual(JSON.parse(p.Target.Input), { source: 'scheduler', job: 'projectReservationSweep' });
     assert.ok(p.Target.RetryPolicy.MaximumRetryAttempts <= 2);
     const roleSt = res(pl, 'AWS::IAM::Policy').flatMap(([, x]) => arr(x.Properties.PolicyDocument.Statement) as Json[]).filter((s) => acts(s).includes('lambda:InvokeFunction'));
-    assert.equal(roleSt.length, 4); // scheduler の 3 ＋ 診断フローの実行ロールが worker を呼ぶ 1（別のロール）
+    assert.equal(roleSt.length, 6); // scheduler の 3 ＋ 診断・studio・present フローの実行ロールが worker を呼ぶ 3（別のロール）
     const sched = roleSt.filter((x) => typeof x.Resource === 'string');
     assert.deepEqual(sched.map((x) => x.Resource).sort(), [fnArn(env, 'cmsTick'), fnArn(env, 'diagnosisTick'), fnArn(env, 'sweep')].sort());
     assert.ok(roleSt.some((x) => Array.isArray(x.Resource) && x.Resource.includes(fnArn(env, 'diagnosisWorker'))));

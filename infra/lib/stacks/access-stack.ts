@@ -17,7 +17,7 @@ import { readFileSync } from 'node:fs';
 import { appFn, builtCode } from '../constructs/fn.ts';
 import { RENDER_ENV, RENDER_RESERVED_CONCURRENCY } from '../render-config.ts';
 import {
-  GLOBAL_ASSUMERS, REALTIME_FNS, REALTIME_NAMESPACES, realtimeGlobalRoleName, TENANT_ONLY_FNS, cmsBucketName, diagnosisFlowArn, TENANT_BROKER_INVOKERS, authCounterTableName, breakGlassRoleName, fnArn, fnName, fnRoleArn, globalRoleName, migrationRoleName, pfx, roleArn, tableArn, tableName, tenantRoleName,
+  GLOBAL_ASSUMERS, REALTIME_FNS, REALTIME_NAMESPACES, realtimeGlobalRoleName, TENANT_ONLY_FNS, cmsBucketName, diagnosisFlowArn, studioFlowArn, presentFlowArn, TENANT_BROKER_INVOKERS, authCounterTableName, breakGlassRoleName, fnArn, fnName, fnRoleArn, globalRoleName, migrationRoleName, pfx, roleArn, tableArn, tableName, tenantRoleName,
 } from '../names.ts';
 import type { FnKey } from '../names.ts';
 import type { AppEnv } from '../names.ts';
@@ -46,13 +46,17 @@ const DIST_NAME: Partial<Record<FnKey, string>> = {
   apiIdentity: 'api-identity', apiAdmin: 'api-admin', authPresignup: 'auth-presignup', authPostconfirmation: 'auth-postconfirmation', sweep: 'sweep', streamInvite: 'stream-invite', stsBroker: 'sts-broker',
   authDefine: 'auth-define', authCreate: 'auth-create', authVerify: 'auth-verify', authPretoken: 'auth-pretoken',
   apiCms: 'api-cms', cmsTick: 'cms-tick', cmsWorker: 'cms-worker',
-  realtimeAuthorizer: 'realtime-authorizer', realtimeStream: 'realtime-stream', diagnosisWorker: 'diagnosis-worker', diagnosisTick: 'diagnosis-tick',
+  realtimeAuthorizer: 'realtime-authorizer', realtimeStream: 'realtime-stream', diagnosisWorker: 'diagnosis-worker', diagnosisTick: 'diagnosis-tick', studioWorker: 'studio-worker', presentWorker: 'present-worker',
 };
 
 /** U3c の関数の実行時間。api-cms は HTTP API の上限（30 秒）の内側・tick は会社を巡回・worker は配信の 1 仕事。 */
 const TIMEOUT: Partial<Record<FnKey, Duration>> = {
   apiCms: Duration.seconds(25), cmsTick: Duration.seconds(300), cmsWorker: Duration.seconds(120),
-  realtimeAuthorizer: Duration.seconds(10), realtimeStream: Duration.seconds(60), diagnosisWorker: Duration.seconds(120), diagnosisTick: Duration.seconds(300) }; // 認可は AppSync の上限 10 秒・worker はステートマシンの task 150 秒の内側
+  realtimeAuthorizer: Duration.seconds(10), realtimeStream: Duration.seconds(60), diagnosisWorker: Duration.seconds(120), diagnosisTick: Duration.seconds(300),
+  studioWorker: Duration.minutes(15), presentWorker: Duration.minutes(15) }; // U3e part 2: SFN の task は 900 秒（Lambda の上限） // 認可は AppSync の上限 10 秒・worker はステートマシンの task 150 秒の内側
+
+/** studio / present の worker が image と render を呼ぶための名前（env）。 */
+const RENDER_CLIENT_ENV = (env: AppEnv): Record<string, string> => ({ IMAGE_FUNCTION_NAME: fnName(env, 'image'), RENDER_FUNCTION_NAME: fnName(env, 'render') });
 
 const doc = (stmts: Record<string, unknown>[]) => iam.PolicyDocument.fromJson({ Version: '2012-10-17', Statement: stmts });
 
@@ -102,7 +106,9 @@ export class AccessStack extends Stack {
       realtimeStream: { ...dataEnv, GLOBAL_ROLE_ARN: roleArn(env, realtimeGlobalRoleName(env)) },
       // U3d: 診断。AI_*_MODE は未設定＝off（既定で全部 off。on にするのは費用・外部送信の判断後）。DIAGNOSIS_FLOW_ARN は backend の SFN キュー実装が読む（名前から組み立てた ARN。下の StartExecution 権限と対）
       diagnosisWorker: dataEnv, diagnosisTick: { ...dataEnv, DIAGNOSIS_FLOW_ARN: diagnosisFlowArn(env) },
-      apiIdentity: { ...apiEnv, DIAGNOSIS_FLOW_ARN: diagnosisFlowArn(env) }, apiAdmin: apiEnv, authPresignup: dataEnv, authPostconfirmation: dataEnv, sweep: dataEnv,
+      // U3e part 2: studio / present。AI は off（外部送信・費用の判断後）。*_FLOW_ARN の名前は ASSUMPTION（backend は未結線＝読むコードが無い。DIAGNOSIS_FLOW_ARN と同形）。AFRO_ORG_ID は任意（stg は AFRO 組織が未作成＝未設定。backend は未設定だと present の経路が 503 FEATURE_OFF で閉じる）
+      studioWorker: { ...dataEnv, ...RENDER_CLIENT_ENV(env), STUDIO_AI_MODE: 'off' }, presentWorker: { ...dataEnv, ...RENDER_CLIENT_ENV(env), PRESENT_AI_MODE: 'off' },
+      apiIdentity: { ...apiEnv, DIAGNOSIS_FLOW_ARN: diagnosisFlowArn(env), STUDIO_FLOW_ARN: studioFlowArn(env), PRESENT_FLOW_ARN: presentFlowArn(env), STUDIO_AI_MODE: 'off', PRESENT_AI_MODE: 'off', ...(process.env.AFROCMS_AFRO_ORG_ID ? { AFRO_ORG_ID: process.env.AFROCMS_AFRO_ORG_ID } : {}) }, apiAdmin: apiEnv, authPresignup: dataEnv, authPostconfirmation: dataEnv, sweep: dataEnv,
       streamInvite: { ...dataEnv, USER_POOL_ID: props.userPoolId },
     };
     const fns = Object.fromEntries([...GLOBAL_ASSUMERS, ...REALTIME_FNS, ...TENANT_ONLY_FNS].map((k) => [k, appFn(this, `Fn-${k}`, {
@@ -232,6 +238,9 @@ export class AccessStack extends Stack {
 
     // ---- U3d: 診断。ステートマシン（platform）を開始できるのは tick と、手動の作成を受ける api-identity だけ（開始の実装は backend が後で入れる。権限だけ先に・実行先は 1 本）
     for (const k of ['diagnosisTick', 'apiIdentity'] as const) fns[k].role.addToPolicy(new iam.PolicyStatement({ actions: ['states:StartExecution'], resources: [diagnosisFlowArn(env)] }));
+    // U3e part 2: studio / present の開始は api-identity だけ（経路 /v1/projects/{p}/studio-ai/*, /v1/present/* は汎用の /v1/{proxy+}）。worker は image と render を呼ぶ（render は隔離済み）
+    fns.apiIdentity.role.addToPolicy(new iam.PolicyStatement({ actions: ['states:StartExecution'], resources: [studioFlowArn(env), presentFlowArn(env)] }));
+    for (const k of ['studioWorker', 'presentWorker'] as const) fns[k].role.addToPolicy(new iam.PolicyStatement({ actions: ['lambda:InvokeFunction'], resources: [fnArn(env, 'image'), fnArn(env, 'render')] }));
 
     // 招待メール（MAIL_FROM。stg は SES sandbox＝確認済み宛先のみ・Q-028）
     for (const k of ['apiIdentity', 'apiAdmin'] as const) fns[k].role.addToPolicy(new iam.PolicyStatement({ actions: ['ses:SendEmail'], resources: [`arn:aws:ses:${this.region}:${this.account}:identity/*`] }));

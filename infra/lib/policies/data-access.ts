@@ -75,7 +75,7 @@ export function tenantStatements(env: AppEnv, keyArn: unknown): Stmt[] {
     ...denyScanStreams(env),
     { Sid: 'TenantFilesObjects', Effect: 'Allow', Action: ['s3:GetObject', 's3:PutObject', 's3:DeleteObject'], Resource: `${bucketArn}/t/${TENANT_TAG}/*` },
     // 一時オブジェクトのタグ（cms-kind=upload|dryrun|refine-export。ライフサイクルが使う）だけ。置ける場所は 3 つの接頭辞（U3e: 手直しの書き出しファイル）・付けられるタグのキーは cms-kind だけ（SEC L4）
-    { Sid: 'TenantFilesTagging', Effect: 'Allow', Action: 's3:PutObjectTagging', Resource: [`${bucketArn}/t/${TENANT_TAG}/cms-uploads/*`, `${bucketArn}/t/${TENANT_TAG}/cms-dryrun/*`, `${bucketArn}/t/${TENANT_TAG}/p/*/design/refine-export/*`], Condition: { 'ForAllValues:StringEquals': { 's3:RequestObjectTagKeys': ['cms-kind'] } } },
+    { Sid: 'TenantFilesTagging', Effect: 'Allow', Action: 's3:PutObjectTagging', Resource: [`${bucketArn}/t/${TENANT_TAG}/cms-uploads/*`, `${bucketArn}/t/${TENANT_TAG}/cms-dryrun/*`, `${bucketArn}/t/${TENANT_TAG}/p/*/design/refine-export/*`, `${bucketArn}/t/${TENANT_TAG}/p/*/studio/work/*`, `${bucketArn}/t/${TENANT_TAG}/present/*/work/*`], Condition: { 'ForAllValues:StringEquals': { 's3:RequestObjectTagKeys': ['cms-kind'] } } },
     { Sid: 'TenantFilesList', Effect: 'Allow', Action: 's3:ListBucket', Resource: bucketArn, Condition: { StringLike: { 's3:prefix': [`t/${TENANT_TAG}/*`] } } },
     kmsStatement(env, keyArn),
   ];

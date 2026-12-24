@@ -10,3 +10,8 @@
 | C3 同時実行 | lib/render-config.ts。**stg はアカウント上限 10（未予約 10）で予約不可**（AWS は未予約 10 以上を要求）→ 未設定。呼び出し側（backend の結線）で同時呼び出しを制限すること。上限緩和後に stg=5。prod は上限を確認してから | stg は未設定・設定するなら 5 以下 |
 
 注意: render 関数は VPC 内のため外へ出られない（Chromium は同梱フォントと data: だけ）。呼び出し元の結線は backend 側。Chromium 更新時はフォントの sha256 は変えない（別管理）。
+
+## U3e part 2（studio / present フロー・stg 未デプロイ）
+- 同時実行: stg の上限 10・render は予約不可。Map の同時数 studio 3 + present 2 = 5（lib/constructs/worker-flows.ts）。worker は render 呼び出しで失敗したら fail step に落ちる。
+- 作業ファイルの掃除: backend は work 置き場（studio/work/・present/{run}/work/）のオブジェクトへ tag `cms-kind=work` を付ける（付くまで掃除は働かない）。lifecycle work-7d。
+- env 名 STUDIO_FLOW_ARN / PRESENT_FLOW_ARN は infra 側の仮置き（backend 未結線）。

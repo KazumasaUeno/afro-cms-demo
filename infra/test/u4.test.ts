@@ -131,7 +131,7 @@ test('U4: signal は cms-main と cms-audit の Streams（ReportBatchItemFailure
     assert.equal(sch.Target.Arn, fnArn(env, 'diagnosisTick'));
     // 開始できるのは tick と api-identity の 2 本だけ・資源は診断フロー 1 本
     const starters: string[] = [];
-    for (const [id] of res(acc, 'AWS::IAM::Role')) for (const s of allows(acc, id)) if (acts(s).includes('states:StartExecution')) { starters.push(id); assert.equal(flat(s.Resource), JSON.stringify(diagnosisFlowArn(env))); }
+    for (const [id] of res(acc, 'AWS::IAM::Role')) for (const s of allows(acc, id)) if (acts(s).includes('states:StartExecution') && !flat(s.Resource).includes('-studio-flow')) { starters.push(id); assert.equal(flat(s.Resource), JSON.stringify(diagnosisFlowArn(env))); }
     assert.equal(starters.length, 2);
     // worker: 全社共通を引き受けない
     const w = allows(acc, roleIdOf(acc, fnRoleName(env, 'diagnosisWorker')));
