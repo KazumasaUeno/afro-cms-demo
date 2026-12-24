@@ -6,7 +6,7 @@
 // Submit runs inline (the copy is S3 + a few reads) and answers 202 with a JobRef whose job is already 'succeeded' (poll projects.jobs.get); a queue worker split is a later step if it ever exceeds the API time.
 import { ApiError } from '../../platform/errors.ts';
 import { sk, tenantPk } from '../../platform/keys.ts';
-import type { AttrValue, Item, TxOp } from '../../platform/ports.ts';
+import type { AttrValue, TxOp } from '../../platform/ports.ts';
 import { SCHEMA_VERSION } from '../../../contracts/index.ts';
 import type { Handler } from '../common/pipeline.ts';
 import type { IdemWork } from '../../platform/idempotency.ts';
@@ -120,7 +120,11 @@ const submitH: Handler = async (ctx) => {
     if (refine && refine.status === 'requested') {
       const v = await e.t.get('main', K(org, p, 'DESIGN', 'V', String(refine.revision)));
       if (v && v.source === 'studio-ai' && v.kind === 'refine' && v.revision === refine.revision && v.rootRevision === info.root && v.contentHash === refine.contentHash && v.workHash === seriesHash
-        && input.expectRefineHash === seriesHash && v.submittedBy === ctx.actor.sub) return { ops: [], response: { statusCode: 200, body: { revision: refine.revision, contentHash: refine.contentHash, changedPageCount: refine.changedPages.length, duplicate: true } } };
+        && input.expectRefineHash === seriesHash && v.submittedBy === ctx.actor.sub) {
+        // contract ASYNC: a duplicate answers 202 with the same JobRef shape as the first call; its job record is already 'succeeded' (nothing else is written)
+        const dupResult = { revision: refine.revision, contentHash: refine.contentHash, changedPageCount: refine.changedPages.length, duplicate: true };
+        return { ops: [jobCreateOp({ orgId: org, actorSub: ctx.actor.sub, now: ctx.now }, p, jobId, 'design.refine.submit', { state: 'succeeded', result: dupResult as unknown as AttrValue })], response: { statusCode: 202, body: { jobId, kind: 'design.refine.submit', statusUrl: statusUrl(p, jobId) } as unknown as AttrValue } };
+      }
     }
     const g0 = refinePolicy(policyFor(e)); // archived / refine-pending / build-locked / revision-limit
     if (!g0.ok) throw refineError(g0.reason);
@@ -285,4 +289,3 @@ export const refineApprovalHandlers: Record<string, Handler> = {
   'projects.design.refine.approve': transitionH('approve'),
   'projects.design.refine.proxyApprove': transitionH('proxyApprove'),
 };
-void ({} as Item);

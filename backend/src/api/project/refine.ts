@@ -186,7 +186,7 @@ const exportH: Handler = async (ctx) => {
   if (!file.ok) throw refineError(file.reason, { codes: file.codes.join(',') });
   const key = OBJ.refineExport(e.org, e.p, ctx.actor.sub, randomBytes(16).toString('hex'));
   await s.store.put(key, new Uint8Array(Buffer.from(file.text, 'utf8')), 'text/html; charset=utf-8', CMS_TAG.refineExport);
-  const url = await s.store.presignGet(key, EXPORT_URL_SEC);
+  const url = await s.store.presignGet(key, EXPORT_URL_SEC, { contentDisposition: `attachment; filename="design-refine-k${Math.trunc(k)}.html"` }); // ASCII only; the readable name travels in the body (fileName)
   ctx.log.info('design.refine.export', { orgId: e.org, projectId: e.p, pageKey: page.pageKey, root: info.root, k, bytes: file.bytes, embedded: file.embedded, missing: file.missing.length }); // never the html
   return { statusCode: 200, body: { url, urlExpiresInSec: EXPORT_URL_SEC, fileName: refineExportFileName(page.label, k, new Date(ctx.now)), bytes: file.bytes, k, sha, rootRevision: info.root, embedded: file.embedded, missingImages: file.missing.length } };
 };

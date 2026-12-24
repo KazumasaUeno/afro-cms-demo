@@ -1,0 +1,19 @@
+{
+  "sourceRepo": "afro-cms-demo",
+  "sourceCommit": "8e94c35afafce90b32d36bd75419b03b43b4c61c",
+  "note": "sha256 of each VENDORED copy in this directory (after the header/import rewrite). Do not edit by hand: re-copy from the source commit, then regenerate this file in the same commit.",
+  "files": {
+    "afterHtml.ts": "7a54bd48932f21b18703dd52144f74ba7556ae0906f388c7d249abcd2d792bac",
+    "answersHash.ts": "55afb018a4ec96deb1211531da796abe0b4c53a027f323bb902824165e8e9746",
+    "designVariants.ts": "000018d764f21c972789f7006200598023b731dc3eb3a919369e4bfe29c3fddb",
+    "presentContract.ts": "279e7b42146b887043698a6255d97bde529ac77b07e458f5e9465d35df5599c7",
+    "redact.ts": "7976b973a7a530ada122bc047d4622d10b0825b2795250e6ffd5a187b6ae936c",
+    "studioAiImages.ts": "dcbe017dfcf5dc14066a10b21147bac118cc0d4a358d69c4e2c9444a0ed2d092",
+    "studioAiSaved.ts": "1bc191cb9bb3cdf5a14e2fdcd3f0883c21ec3baa1d84624dee3e495cd980f3e2",
+    "studioAiVariants.ts": "99855fc74c389779a67f02794edd607d89dde602d05c81cd3528273409b9b01a",
+    "studioDesignVersion.ts": "832c5f0a141a69500fc24c2cdb208668a0af57d84439f2e1c36725385a8ab935",
+    "studioNeutralize.ts": "3c808bc61e8f2ba7ed3846a622cd4f81500218fc836333dab4a6453a81395fdc",
+    "studioRefine.ts": "f684689a2a46e30c07cda21f6af2eaddd1a91ce9cd78ed293be78c768cce8eee",
+    "studioRefineHtml.ts": "c46dbb0f77340f18d7c14c6c18009bb5f0ce2bde96dedfcc872233b567c49a33"
+  }
+}

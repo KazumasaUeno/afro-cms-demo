@@ -145,7 +145,7 @@ test('submit: idempotent (same key replays; same key + other body = IDEMPOTENCY_
   assert.equal(again.headers['Idempotent-Replayed'], 'true'); assert.deepEqual(again.json, r.json);
   const reuse = await w.call('adm', 'POST', `${base}:submit`, { key: 'idem-submit-0000001', body: { expectRefineHash: hash, acks: [] } }); assert.equal(reuse.json.error.code, 'IDEMPOTENCY_KEY_REUSED');
   const dup = await w.call('adm', 'POST', `${base}:submit`, { body: { expectRefineHash: hash, acks: [{ pageKey: PK, sha: editedSha }] } });
-  assert.equal(dup.statusCode, 200); assert.equal(dup.json.duplicate, true); assert.equal(w.audits('APPROVAL#design#r2#submit').length, 1);
+  assert.equal(dup.statusCode, 202); assert.deepEqual(Object.keys(dup.json).sort(), Object.keys(r.json).sort()); assert.equal(dup.json.kind, 'design.refine.submit'); assert.match(dup.json.statusUrl, /\/jobs\//); assert.equal(w.audits('APPROVAL#design#r2#submit').length, 1);
   const other = await w.call('dev1', 'POST', `${base}:submit`, { body: { expectRefineHash: hash, acks: [{ pageKey: PK, sha: editedSha }] } });
   assert.equal(other.statusCode, 409); assert.equal(other.json.error.details.reason, 'refine-pending');
   assert.equal(w.meta().metaRev, 1);

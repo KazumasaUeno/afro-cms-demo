@@ -26,13 +26,13 @@ class Counter implements CounterStore {
   async put(i: CounterItem, v: number | null) { const c = this.m.get(i.PK); if ((v === null) !== (c === undefined) || (c && c.ver !== v)) return false; this.m.set(i.PK, i); return true; }
 }
 class Store {
-  objs = new Map<string, { body: Uint8Array; contentType?: string }>(); tags = new Map<string, string | undefined>(); presigned: { key: string; exp: number }[] = [];
+  objs = new Map<string, { body: Uint8Array; contentType?: string }>(); tags = new Map<string, string | undefined>(); presigned: { key: string; exp: number; cd?: string }[] = [];
   async put(k: string, b: Uint8Array, c: string, t?: string) { this.objs.set(k, { body: b, contentType: c }); this.tags.set(k, t); }
   async get(k: string) { return this.objs.get(k) ?? null; }
   async head(k: string) { const o = this.objs.get(k); return o ? { size: o.body.length } : null; }
   async delete(k: string) { this.objs.delete(k); }
   async presignPut(): Promise<never> { throw new Error('unused'); }
-  async presignGet(k: string, e: number) { this.presigned.push({ key: k, exp: e }); return `https://s3.test/${k}?get`; }
+  async presignGet(k: string, e: number, o?: { contentDisposition?: string }) { this.presigned.push({ key: k, exp: e, cd: o?.contentDisposition }); return `https://s3.test/${k}?get`; }
 }
 const PAGE = (t: string) => `<!doctype html><html><head><meta charset="utf-8"><title>x</title><style>body{margin:0}</style></head><body><h1>${t}</h1></body></html>`;
 const norm = async (t: string) => { const r = await normalizeRefineImport(PAGE(t)); assert.equal(r.ok, true); return r as Extract<typeof r, { ok: true }>; };
@@ -51,11 +51,11 @@ async function world(o: { mode?: 'off' | 'internal'; noSvc?: boolean; design?: R
   db.put('main', { ...T.projectMember(A, P, 'cli'), memberRole: 'client', flags: { can_view: true }, ver: 1, schema_version: 1 });
   const services = o.noSvc ? {} : { refine: { objects: () => store as never, flags: () => ({ htmlIo: o.mode ?? 'internal', studioMode: o.mode ?? 'internal' }) } };
   const deps: AppDeps = { now: () => clock, log: (id) => createLogger((l) => lines.push(l), { requestId: id }), ports: { tenant: () => db, global: () => db }, counter: new Counter(), handlers: HANDLERS, services };
-  const call = (sub: string, method: string, path: string, x: { body?: unknown; key?: string } = {}) => {
+  const call = (sub: string, method: string, path: string, x: { body?: unknown; key?: string; query?: Record<string, string> } = {}) => {
     const headers: Record<string, string> = {};
     if (sub === 'cli') headers['x-active-org'] = A;
     if (method !== 'GET' && !path.endsWith(':export')) headers['idempotency-key'] = x.key ?? `key-${String(++n).padStart(16, '0')}`;
-    const ev: HttpEvent = { requestContext: { http: { method, sourceIp: '1.2.3.4' }, authorizer: { jwt: { claims: { sub, email: `${sub}@x.com`, email_verified: 'true', mfa_enrolled: 'true' } } } }, rawPath: path, headers, ...(x.body !== undefined ? { body: JSON.stringify(x.body) } : {}) };
+    const ev: HttpEvent = { requestContext: { http: { method, sourceIp: '1.2.3.4' }, authorizer: { jwt: { claims: { sub, email: `${sub}@x.com`, email_verified: 'true', mfa_enrolled: 'true' } } } }, rawPath: path, headers, ...(x.query ? { queryStringParameters: x.query } : {}), ...(x.body !== undefined ? { body: JSON.stringify(x.body) } : {}) };
     return handleHttp(deps, ev).then((r) => ({ ...r, json: r.body ? JSON.parse(r.body) as Record<string, any> : {} }));
   };
   return { db, store, call, root, advance: (ms: number) => { clock += ms; } };
@@ -151,7 +151,7 @@ test('export: staff only; file passes the gate, carries the export mark, is a TA
   assert.ok(put.startsWith(`t/${A}/p/${P}/design/refine-export/adm/`)); assert.equal(w.store.tags.get(put), CMS_TAG.refineExport);
   const text = Buffer.from(w.store.objs.get(put)!.body).toString('utf8');
   assert.match(text, /name="afro-studio-export"/); assert.equal(unsafeAfterHtml(text), false); assert.equal(text.includes(A), false); assert.equal(text.includes('adm'), false); // no org / uid in the file
-  assert.deepEqual(w.store.presigned, [{ key: put, exp: 120 }]); assert.ok(r.json.url.startsWith('https://s3.test/'));
+  assert.deepEqual(w.store.presigned, [{ key: put, exp: 120, cd: 'attachment; filename="design-refine-k0.html"' }]); assert.ok(r.json.url.startsWith('https://s3.test/'));
   const imported = await imp(w, text, w.root.sha); assert.equal(imported.statusCode, 200); // the exported file round-trips (the mark is dropped, the content is the same)
   assert.equal(imported.json.unchanged, true);
   assert.equal((await w.call('adm', 'POST', `${base}:export`, { body: { pageKey: PK, k: 3 } })).statusCode, 400);
@@ -188,4 +188,20 @@ test('reads (2.9 layout): refine.get / result.get / audit.get follow REFINE#r{N}
   const ap = await w.call('cli', 'GET', `/projects/${P}/approvals`); assert.equal(ap.json.items.length, 0);
   assert.equal((await w.call('adm', 'GET', `/projects/${P}/approvals`)).json.items.length, 1);
   const noRoot = await world({ design: { status: 'draft', approvedRevision: undefined } }); assert.equal((await noRoot.call('adm', 'GET', base)).json.work, null);
+});
+
+test('customer approvals list: staff-only rows are filtered INSIDE the query loop so a page is filled to limit and the cursor stays correct (CR-m5)', async () => {
+  const w = await world();
+  await imp(w, PAGE('a'), w.root.sha);
+  const tpl = [...w.db.tables.audit.values()].find((i) => String(i.SK).startsWith('APPROVAL#designRefine#'))!;
+  const put = (sk: string) => w.db.tables.audit.set(`${tpl.PK}||${sk}`, { ...tpl, SK: sk });
+  for (const sk of [...w.db.tables.audit.keys()]) w.db.tables.audit.delete(sk);
+  for (let i = 1; i <= 5; i++) put(`APPROVAL#designRefine#r1#import#a-home#000${i}`);
+  put('APPROVAL#designz#r1#submit'); put('APPROVAL#designz#r2#submit'); put('APPROVAL#designz#r3#submit');
+  const p1 = await w.call('cli', 'GET', `/projects/${P}/approvals`, { query: { limit: '2' } });
+  assert.equal(p1.statusCode, 200, JSON.stringify(p1.json));
+  assert.deepEqual(p1.json.items.map((i: any) => i.id), ['designz#r1#submit', 'designz#r2#submit']); // not an empty short page
+  assert.ok(p1.json.nextCursor);
+  const p2 = await w.call('cli', 'GET', `/projects/${P}/approvals`, { query: { limit: '2', cursor: p1.json.nextCursor } });
+  assert.deepEqual(p2.json.items.map((i: any) => i.id), ['designz#r3#submit']); // nothing skipped, nothing repeated
 });

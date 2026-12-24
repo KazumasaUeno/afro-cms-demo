@@ -4,10 +4,11 @@
 import { createLogger } from '../platform/redact.ts';
 import { handleImage } from '../jobs/render/imageFn.ts';
 import { createSharpProcessor } from '../jobs/render/images.ts';
-import { objectsFor } from './tenant-store.ts';
+import { imageObjectsFor } from './tenant-store.ts';
 
 let images: ReturnType<typeof createSharpProcessor> | undefined;
 export const handler = (ev: unknown) => {
+  const objectsFor = imageObjectsFor(); // fresh credential cache per invocation (SEC-M3)
   const log = createLogger((l) => console.log(l), { requestId: 'image', fn: 'image' });
   return handleImage(ev, { images: () => (images ??= createSharpProcessor()), store: objectsFor, log: (code, f) => log.warn('image.failed', { code, ...f }) });
 };

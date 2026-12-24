@@ -26,6 +26,6 @@ export function s3ObjectStore(client: S3Client, bucket: string): ObjectStore {
       const url = await getSignedUrl(client, new PutObjectCommand({ Bucket: bucket, Key: key, ContentType: o.contentType, ContentLength: o.contentLength, ...(o.tagging ? { Tagging: o.tagging } : {}) }), { expiresIn: o.expiresSec, signableHeaders: signable, ...(o.tagging ? { unhoistableHeaders: new Set(['x-amz-tagging']) } : {}) });
       return { url, headers: { 'Content-Type': o.contentType, ...(o.tagging ? { 'x-amz-tagging': o.tagging } : {}) } };
     },
-    async presignGet(key, expiresSec) { return getSignedUrl(client, new GetObjectCommand({ Bucket: bucket, Key: key }), { expiresIn: expiresSec }); },
+    async presignGet(key, expiresSec, o) { return getSignedUrl(client, new GetObjectCommand({ Bucket: bucket, Key: key, ...(o?.contentDisposition ? { ResponseContentDisposition: o.contentDisposition } : {}) }), { expiresIn: expiresSec }); },
   };
 }

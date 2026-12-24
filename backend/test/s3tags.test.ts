@@ -29,3 +29,9 @@ test('put: Tagging only when given (dry-run tagged, finalized asset / layout unt
   assert.equal(out[0].Tagging, 'cms-kind=dryrun');
   assert.equal('Tagging' in out[1], false);
 });
+test('presignGet: ResponseContentDisposition is signed into the URL only when asked (refine export = attachment); plain GET unchanged (SEC-M1)', async () => {
+  const s = s3ObjectStore(client(), 'b');
+  const a = new URL(await s.presignGet('t/org-a/k', 120, { contentDisposition: 'attachment; filename="design-refine-k1.html"' }));
+  assert.equal(a.searchParams.get('response-content-disposition'), 'attachment; filename="design-refine-k1.html"');
+  assert.equal(new URL(await s.presignGet('t/org-a/k', 120)).searchParams.has('response-content-disposition'), false);
+});
