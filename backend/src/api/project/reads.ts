@@ -17,7 +17,7 @@ const notFound = (): ApiError => new ApiError('NOT_FOUND');
 const forbid = (): ApiError => new ApiError('FORBIDDEN', { reason: 'NOT_PERMITTED' });
 
 /** Customer-visible subset of an approval record (no answers / proposal / internal payloads). */
-const CLIENT_APPROVAL_KEYS = ['kind', 'action', 'revision', 'side', 'at', 'byName', 'byRole', 'approvedVia', 'note', 'proxyNote', 'contentHash', 'variant', 'stagingUrl', 'deliveryDate', 'releaseDate', 'buildDue', 'wbs'];
+const CLIENT_APPROVAL_KEYS = ['kind', 'action', 'revision', 'side', 'at', 'byName', 'byRole', 'approvedVia', 'note', 'proxyNote', 'contentHash', 'variant', 'versionKind', 'changedPageCount', 'stagingUrl', 'deliveryDate', 'releaseDate', 'buildDue', 'wbs'];
 function approvalView(it: Item, client: boolean): Record<string, AttrValue> {
   const v = view(it);
   v.id = String(it.SK).slice('APPROVAL#'.length);

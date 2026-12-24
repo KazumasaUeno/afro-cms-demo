@@ -30,15 +30,15 @@ export interface RefineServices {
 }
 export const modeOf = (v: unknown): RefineMode => (v === 'on' || v === 'internal' ? v : 'off');
 
-const HEX64 = /^[0-9a-f]{64}$/;
-const PAGE_KEY_RE = /^a-[a-z0-9-]{1,40}$/;
+export const HEX64 = /^[0-9a-f]{64}$/;
+export const PAGE_KEY_RE = /^a-[a-z0-9-]{1,40}$/;
 const REQUEST_ID_RE = /^[A-Za-z0-9_-]{16,64}$/;
 const EXPORT_URL_SEC = 120; // short: the file is a one-shot download
 const REQ_TTL_SEC = 30 * 86_400;
 type Obj = Record<string, unknown>;
-const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
-const isInt = (v: unknown, min: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= min;
-const sha256 = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex');
+export const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
+export const isInt = (v: unknown, min: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= min;
+export const sha256 = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex');
 const k4 = (k: number): string => String(k).padStart(4, '0');
 const bad = (field: string, code = 'shape'): ApiError => new ApiError('VALIDATION_FAILED', { details: { field, code } });
 
@@ -52,8 +52,8 @@ export function refineError(reason: RefineReason, extra: Record<string, string |
 }
 
 // ---- state loading ----------------------------------------------------------------------------------------------------------------
-interface RootInfo { approvedRev: number; root: number; selected: string; pages: { pageKey: string; label: string; sha: string; prevSha: string }[]; imgHashes: Set<string>; approvedSource: 'template' | 'studio-ai' | 'unknown' }
-type RootResult = { ok: true; info: RootInfo } | { ok: false; reason: RefineReason; approvedSource: RootInfo['approvedSource'] | null };
+export interface RootInfo { basis: Obj; approvedRev: number; root: number; selected: string; pages: { pageKey: string; label: string; path: string; sha: string; prevSha: string }[]; imgHashes: Set<string>; approvedSource: 'template' | 'studio-ai' | 'unknown' }
+export type RootResult = { ok: true; info: RootInfo } | { ok: false; reason: RefineReason; approvedSource: RootInfo['approvedSource'] | null };
 
 const getItem = (e: ProjEnv, ...sk: string[]): Promise<Item | null> => e.t.get('main', K(e.org, e.p, ...sk));
 
@@ -83,10 +83,10 @@ export async function loadRoot(e: ProjEnv): Promise<RootResult> {
     if (!isObj(pg) || typeof pg.pageKey !== 'string' || !PAGE_KEY_RE.test(pg.pageKey) || !sha) return { ok: false, reason: 'not-approved', approvedSource };
     const prevSha = r.root === approvedRev ? sha : prevByKey.get(pg.pageKey);
     if (!prevSha) return { ok: false, reason: 'not-approved', approvedSource };
-    pages.push({ pageKey: pg.pageKey, label: typeof pg.label === 'string' ? pg.label : pg.pageKey, sha, prevSha });
+    pages.push({ pageKey: pg.pageKey, label: typeof pg.label === 'string' ? pg.label : pg.pageKey, path: typeof pg.path === 'string' ? pg.path : '', sha, prevSha });
   }
   const imgHashes = new Set<string>(Array.isArray(m.imgHashes) ? (m.imgHashes as unknown[]).filter((x): x is string => typeof x === 'string' && HEX64.test(x)) : []);
-  return { ok: true, info: { approvedRev, root: r.root, selected, pages, imgHashes, approvedSource } };
+  return { ok: true, info: { basis: isObj(m.basis) ? m.basis : {}, approvedRev, root: r.root, selected, pages, imgHashes, approvedSource } };
 }
 /** Root revision number only (reads): null when there is no studio-ai approved version. */
 export async function refineRootNumber(e: ProjEnv): Promise<number | null> {
@@ -94,21 +94,21 @@ export async function refineRootNumber(e: ProjEnv): Promise<number | null> {
   return r.ok ? r.info.root : null;
 }
 
-const headKey = (e: ProjEnv, root: number) => K(e.org, e.p, 'REFINE', `r${root}`, 'HEAD');
-const pageKeyOf = (e: ProjEnv, root: number, pageKey: string) => K(e.org, e.p, 'REFINE', `r${root}`, 'PG', pageKey);
+export const headKey = (e: ProjEnv, root: number) => K(e.org, e.p, 'REFINE', `r${root}`, 'HEAD');
+export const pageKeyOf = (e: ProjEnv, root: number, pageKey: string) => K(e.org, e.p, 'REFINE', `r${root}`, 'PG', pageKey);
 const revKeyOf = (e: ProjEnv, root: number, pageKey: string, k: number) => K(e.org, e.p, 'REFINE', `r${root}`, 'PC', pageKey, 'REV', k4(k));
 const reqKeyOf = (e: ProjEnv, root: number, qHex: string) => K(e.org, e.p, 'REFINE', `r${root}`, 'REQ', `q-${qHex}`);
 const rateKey = (e: ProjEnv) => K(e.org, e.p, 'REFINE', 'RATE');
 
 /** page item shape (cur = 0 => curSha = rootSha). A forged / half-written series is a 409 `state`. */
-function pageDocOk(d: Item, pageKey: string, rootSha: string): boolean {
+export function pageDocOk(d: Item, pageKey: string, rootSha: string): boolean {
   if (d.pageKey !== pageKey || d.rootSha !== rootSha || !isInt(d.cur, 0) || d.cur > REFINE_LIMITS.maxHistory) return false;
   if (typeof d.curSha !== 'string' || !HEX64.test(d.curSha)) return false;
   return d.cur !== 0 || d.curSha === rootSha;
 }
 
-interface Setup { ctx: Ctx; e: ProjEnv; svc: RefineServices; store: ObjectStore; flags: ReturnType<RefineServices['flags']> }
-async function setup(ctx: Ctx): Promise<Setup> {
+export interface Setup { ctx: Ctx; e: ProjEnv; svc: RefineServices; store: ObjectStore; flags: ReturnType<RefineServices['flags']> }
+export async function setup(ctx: Ctx): Promise<Setup> {
   const svc = ctx.deps.services.refine;
   if (!svc) throw new ApiError('UNAVAILABLE', { reason: 'FEATURE_OFF' });
   const e = await loadEnv(ctx);

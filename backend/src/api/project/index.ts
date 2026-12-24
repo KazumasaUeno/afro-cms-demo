@@ -5,11 +5,12 @@ import { contentHandlers, designContentHandlers, scheduleContentHandlers, sitema
 import { qualityEditHandlers, qualityGet, qualityTransitions } from './quality.ts';
 import { readHandlers } from './reads.ts';
 import { refineHandlers } from './refine.ts';
+import { refineApprovalHandlers } from './refineApproval.ts';
 import { socialHandlers } from './social.ts';
 import { buildTransitions, designHandlers, requirementsHandlers, scheduleHandlers, sitemapHandlers } from './stages.ts';
 
 export const projectWorkflowHandlers: Record<string, Handler> = {
   ...requirementsHandlers, ...scheduleHandlers, ...sitemapHandlers, ...designHandlers, ...buildTransitions,
   ...buildHandlers, ...qualityEditHandlers, ...qualityTransitions, 'projects.quality.get': qualityGet,
-  ...contentHandlers, ...scheduleContentHandlers, ...sitemapContentHandlers, ...designContentHandlers, ...readHandlers, ...socialHandlers, ...refineHandlers,
+  ...contentHandlers, ...scheduleContentHandlers, ...sitemapContentHandlers, ...designContentHandlers, ...readHandlers, ...socialHandlers, ...refineHandlers, ...refineApprovalHandlers,
 };
