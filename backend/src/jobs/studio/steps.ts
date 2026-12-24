@@ -12,6 +12,7 @@ import type { AttrValue, Item, TxOp } from '../../platform/ports.ts';
 import type { DataPort, DataPorts } from '../../api/common/data.ts';
 import type { Logger } from '../../platform/redact.ts';
 import type { MessageEnvelope } from '../../../contracts/index.ts';
+import { CMS_TAG } from '../../api/cms/objects.ts';
 import { META } from '../../api/project/common.ts';
 import { STUDIO_IMAGE_LIMITS, studioImageRefs } from '../../shared/vendor/studioAiImages.ts';
 import { validateStudioSavedVariant } from '../../shared/vendor/studioAiSaved.ts';
@@ -76,7 +77,7 @@ export async function briefStep(d: StepDeps, env: MessageEnvelope): Promise<Step
   const shas: { sha: string; role: string; mime: string; w: number; h: number; bytes: number }[] = [];
   for (const im of out.images.slice(0, STUDIO_IMAGE_LIMITS.perRun)) {
     const wk = STUDIO_OBJ.work(r.org, r.p, `${r.runId}-b${im.id}`);
-    await store.put(wk, im.bytes, 'application/octet-stream');
+    await store.put(wk, im.bytes, 'application/octet-stream', CMS_TAG.work);
     let enc: Awaited<ReturnType<typeof rt.images.reencode>>;
     try { enc = await rt.images.reencode({ org: r.org, pid: r.p, pageKey: r.k, srcKey: wk }); } catch { d.log.warn('studio.image.failed', { fn: 'studio.brief' }); continue; } // one bad image never fails the run (site-partial)
     await store.delete(wk).catch(() => d.log.warn('studio.work.delete_failed', { fn: 'studio.brief' }));
@@ -132,7 +133,7 @@ export async function generateStep(d: StepDeps, env: MessageEnvelope): Promise<S
   for (const im of out.images.slice(0, STUDIO_IMAGE_LIMITS.perRun)) {
     const wk = STUDIO_OBJ.work(r.org, r.p, `${r.runId}-${variant}${im.id}`);
     try {
-      await store.put(wk, im.bytes, 'application/octet-stream');
+      await store.put(wk, im.bytes, 'application/octet-stream', CMS_TAG.work);
       const enc = await rt.images.reencode({ org: r.org, pid: r.p, pageKey: r.k, srcKey: wk });
       await store.delete(wk).catch(() => d.log.warn('studio.work.delete_failed', { fn: 'studio.generate' }));
       if (enc) { idMap.set(im.id, enc.sha); if (!known.has(enc.sha)) { known.add(enc.sha); newImgs.push({ sha: enc.sha, role: im.role, mime: enc.mime, w: enc.w, h: enc.h, bytes: enc.bytes }); } }

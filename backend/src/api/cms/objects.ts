@@ -8,7 +8,7 @@ const hex = (v: string): string => { if (!/^[0-9a-f]{64}$/.test(v)) throw new Er
 const org = (o: string): string => { if (!ORG_ID_RE.test(o)) throw new Error('invalid org'); return o; };
 
 /** S3 object tags the infra lifecycle rules filter by (lifecycle cannot wildcard the org segment of cms-uploads). Only TEMPORARY objects carry one; asset / layout objects never do. */
-export const CMS_TAG = { upload: 'cms-kind=upload', dryrun: 'cms-kind=dryrun', refineExport: 'cms-kind=refine-export' } as const;
+export const CMS_TAG = { upload: 'cms-kind=upload', dryrun: 'cms-kind=dryrun', refineExport: 'cms-kind=refine-export', work: 'cms-kind=work' } as const;
 export type CmsTagValue = (typeof CMS_TAG)[keyof typeof CMS_TAG];
 
 export const OBJ = {

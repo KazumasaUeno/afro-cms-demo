@@ -14,6 +14,7 @@ import type { Logger } from '../../platform/redact.ts';
 import type { MessageEnvelope } from '../../../contracts/index.ts';
 import { sniffImageMime } from '../../shared/vendor/presentContract.ts';
 import { unsafeAfterHtml } from '../../shared/vendor/afterHtml.ts';
+import { CMS_TAG } from '../../api/cms/objects.ts';
 import { vcreate } from '../studio/steps.ts';
 import { PRESENT_CAPS, PRESENT_INDEXES, PRESENT_OBJ, PRESENT_RUN_ID_RE, PRESENT_SIZE, presentKeys } from './model.ts';
 import { presentRuntime } from './runtime.ts';
@@ -129,7 +130,7 @@ export async function image2htmlStep(d: StepDeps, env: MessageEnvelope): Promise
       } else {
         if (!rt.images) throw new Error('no-shrink'); // an oversize screenshot without the image function cannot be stored (parity: Firebase resized, resize.ts)
         const wk = PRESENT_OBJ.work(r.afro, r.runId, `v${x.mobile ? 'm' : ''}${x.index}-a${x.attempt}.png`);
-        await s.put(wk, shot.bytes, 'application/octet-stream');
+        await s.put(wk, shot.bytes, 'application/octet-stream', CMS_TAG.work);
         const dst = PRESENT_OBJ.shot(r.afro, r.runId, x.index, x.mobile, x.attempt, 'jpg');
         const sr = await rt.images.shrink({ org: r.afro, runId: r.runId, srcKey: wk, dstKey: dst, maxBytes: PRESENT_SIZE.imageBytes });
         await s.delete(wk).catch(() => d.log.warn('present.work.delete_failed', { fn: 'present.image2html' }));
