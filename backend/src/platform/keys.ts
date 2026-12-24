@@ -58,7 +58,7 @@ export const TenantKeys = {
   idem: (o: string, reqId: string) => tenantPk(o, 'IDEM', reqId),
 } as const;
 
-const GLOBAL_KINDS = ['USER', 'INVITE', 'SITEKEY', 'ORG', 'DOMAIN', 'EMAIL', 'PROJ', 'IDEM'] as const;
+const GLOBAL_KINDS = ['USER', 'INVITE', 'SITEKEY', 'ORG', 'DOMAIN', 'EMAIL', 'PROJ', 'IDEM', 'RUNCAP'] as const;
 export type GlobalKind = (typeof GLOBAL_KINDS)[number];
 /** Shared (non-tenant) keys. Only a global credential may touch these (GLOBAL_ASSUMERS Lambdas). */
 export function globalPk(kind: GlobalKind, id: string): string {
