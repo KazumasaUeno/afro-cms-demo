@@ -8,6 +8,7 @@ import type { Ctx, Handler, HandlerOut } from '../common/pipeline.ts';
 import { K, loadEnv, summaryOf } from './common.ts';
 import type { ProjEnv } from './common.ts';
 import { docOut, view } from './docs.ts';
+import { refineRootNumber } from './refine.ts';
 
 const isClient = (ctx: Ctx): boolean => ctx.actor.role === 'client';
 const ok = (body: unknown, version?: number): HandlerOut => ({ statusCode: 200, body, ...(version !== undefined ? { version } : {}) });
@@ -30,7 +31,9 @@ export async function listAudit(ctx: Ctx, prefix: string, map: (it: Item) => unk
   const e = await loadEnv(ctx);
   const pp = parsePageParams(ctx.query);
   const r = await e.t.query({ table: 'audit', pk: projectPk(e.org, e.p), skPrefix: prefix, limit: pp.limit, ...(pp.cursor ? { cursor: pp.cursor } : {}) });
-  return ok(page(r.items.map(map), r.nextCursor));
+  // the hand-edit trail (APPROVAL#designRefine#...) is staff-only: a customer's approvals list never carries it (D-39)
+  const items = isClient(ctx) ? r.items.filter((it) => !String(it.SK).startsWith('APPROVAL#designRefine#')) : r.items;
+  return ok(page(items.map(map), r.nextCursor));
 }
 export async function listMain(ctx: Ctx, prefix: string, map: (it: Item) => unknown): Promise<HandlerOut> {
   const e = await loadEnv(ctx);
@@ -116,17 +119,24 @@ export const readHandlers: Record<string, Handler> = {
     const rev = revParam(ctx);
     return listMain(ctx, `DESIGN#V#${rev}#REV#`, (it) => view(it));
   },
+  // U3e 1b (studio-present-tables 2.9): the series lives under REFINE#r{N}#... (N = the root version of the approved design); never the HTML (that is S3 / export only)
   'projects.design.refine.get': async (ctx) => {
     const e = await loadEnv(ctx);
     const state = summaryOf(e.meta, 'design')?.refine ?? null;
-    const work = await getItem(e, 'DESIGN', 'REFINE');
-    return ok({ refine: state, work: work ? view(work) : null }, typeof work?.ver === 'number' ? work.ver : 1);
+    const root = await refineRootNumber(e);
+    if (root === null) return ok({ refine: state, work: null });
+    const [head, pages] = await Promise.all([getItem(e, 'REFINE', `r${root}`, 'HEAD'), e.t.query({ table: 'main', pk: projectPk(e.org, e.p), skPrefix: `REFINE#r${root}#PG#`, limit: 100 })]);
+    const total = pages.items.reduce((n, it) => n + (typeof it.cur === 'number' ? it.cur : 0), 0);
+    return ok({ refine: state, work: { rootRevision: root, head: head ? view(head) : null, pages: pages.items.map(view) } }, 1 + total);
   },
-  // D-39: the imported result is visible to the customer; the HTML export itself is not (it is never stored in this item)
+  // D-39: the imported result (page, revision, sha) is visible to the customer; the HTML export itself is not (never in an item)
   'projects.design.refine.result.get': async (ctx) => {
     const e = await loadEnv(ctx);
-    const r = await getItem(e, 'DESIGN', 'REFINE', 'RESULT');
-    return ok({ result: r ? view(r) : null });
+    const root = await refineRootNumber(e);
+    if (root === null) return ok({ result: null });
+    const pages = await e.t.query({ table: 'main', pk: projectPk(e.org, e.p), skPrefix: `REFINE#r${root}#PG#`, limit: 100 });
+    const done = pages.items.filter((it) => typeof it.cur === 'number' && it.cur > 0).map((it) => ({ pageKey: it.pageKey, cur: it.cur, curSha: it.curSha, updatedAt: it.updatedAt }));
+    return ok({ result: done.length ? { rootRevision: root, pages: done } : null });
   },
   'projects.design.refine.audit.get': (ctx) => listAudit(ctx, 'APPROVAL#designRefine#', (it) => approvalView(it, false)),
 };

@@ -80,6 +80,8 @@ export interface Services {
   cognito?: import('../identity/adapters/cognitoAdmin.ts').CognitoAdminPort;
   /** U3c (CMS): queue / object store / image processor ports. */
   cms?: import('../cms/services.ts').CmsServices;
+  /** U3e 1b: design refine (export / import). Absent => 503 FEATURE_OFF. */
+  refine?: import('../project/refine.ts').RefineServices;
 }
 
 const json = (r: HandlerOut, requestId: string, extra: Record<string, string>): HttpResult => ({

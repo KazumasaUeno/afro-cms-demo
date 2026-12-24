@@ -43,7 +43,7 @@ export function project(rec: StreamRecord, map?: ProjMap | null): FeedWrite | nu
     return { op: 'put', item: { ...copy(img, ['name', 'status', 'updatedAt']), ...key, entity: 'FEED_PROJECT', orgId: org, projectId: p, GSI2PK: 'PROJECTS', GSI2SK: sk(at, org, p), schema_version: SCHEMA_VERSION } };
   }
   // APPROVAL (audit table, append-only): PK T#o#P#{p}, SK APPROVAL#... -> PROJ#{p} / APPROVAL#...
-  if (rec.table === 'audit' && skv.startsWith('APPROVAL#') && rest.startsWith('P#') && !rest.slice(2).includes('#')) {
+  if (rec.table === 'audit' && skv.startsWith('APPROVAL#') && !skv.startsWith('APPROVAL#designRefine#') /* staff-only hand-edit trail, not an approval: never in the admin feed */ && rest.startsWith('P#') && !rest.slice(2).includes('#')) {
     if (rec.eventName !== 'INSERT') return null; // never reflect MODIFY/REMOVE of an append-only record
     const p = rest.slice(2);
     const at = scalar(img.at);

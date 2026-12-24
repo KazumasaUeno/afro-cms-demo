@@ -1,5 +1,5 @@
-// U3e render Lambda core (pure of AWS): one function, three ops. NO data permissions: bytes in, bytes out (base64 in the invoke payload; the sync invoke limit is 6 MB,
-// so inputs are capped at 4.4 MB and results at 4.4 MB: a larger result is a fixed failure code, never a truncated image). Callers: api-cms (image.cms) and the present / studio flows (part 2).
+// U3e render Lambda core (pure of AWS): one function, two ops (render, image.resize). NO data permissions: bytes in, bytes out (base64 in the invoke payload; the sync invoke limit is 6 MB,
+// so inputs are capped at 4.4 MB and results at 4.4 MB: a larger result is a fixed failure code, never a truncated image). Callers: the present / studio flows (part 2). image.cms moved to the separate sharp-only image function (imageFn.ts, D1).
 import { ImageRejected } from '../../api/cms/services.ts';
 import type { ImageProcessor } from './images.ts';
 import { RenderError } from './renderer.ts';
@@ -9,11 +9,9 @@ export const MAX_INVOKE_BYTES = 4_400_000;
 export const MAX_HTML_CHARS = 2_000_000;
 export type RenderEvent =
   | { op: 'render'; html: string; width: number; deviceScaleFactor?: number; maxHeight?: number; timeoutMs?: number }
-  | { op: 'image.cms'; bytes: string }
   | { op: 'image.resize'; bytes: string };
 export type RenderResult =
   | { ok: true; op: 'render'; png: string; heightPx: number }
-  | { ok: true; op: 'image.cms'; bytes: string; width: number; height: number }
   | { ok: true; op: 'image.resize'; bytes: string; mime: 'image/jpeg' }
   | { ok: false; code: string; reason?: string };
 const BAD: RenderResult = { ok: false, code: 'bad-request' };
@@ -34,13 +32,9 @@ export async function handleRender(ev: unknown, deps: { renderer: () => Renderer
       if (r.bytes.length > MAX_INVOKE_BYTES) return { ok: false, code: 'render-too-large' };
       return { ok: true, op: 'render', png: b64(r.bytes), heightPx: r.heightPx };
     }
-    if (e.op === 'image.cms' || e.op === 'image.resize') {
+    if (e.op === 'image.resize') {
       const bytes = decode(e.bytes);
       if (!bytes) return BAD;
-      if (e.op === 'image.cms') {
-        const r = await deps.images().cmsAsset(bytes);
-        return r.bytes.length > MAX_INVOKE_BYTES ? { ok: false, code: 'image-too-large' } : { ok: true, op: 'image.cms', bytes: b64(r.bytes), width: r.width, height: r.height };
-      }
       const r = await deps.images().resizeScreenshot(bytes);
       return r.bytes.length > MAX_INVOKE_BYTES ? { ok: false, code: 'image-too-large' } : { ok: true, op: 'image.resize', bytes: b64(r.bytes), mime: r.mime };
     }

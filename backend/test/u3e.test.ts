@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { createHash } from 'node:crypto';
+import { handleImage } from '../src/jobs/render/imageFn.ts';
 import assert from 'node:assert/strict';
 import { RENDER_ENV_ALLOW, policyFromEnv, renderArgs, renderChildEnv, renderRequestAllowed } from '../src/jobs/render/policy.ts';
 import { RenderError, createChromiumRenderer } from '../src/jobs/render/renderer.ts';
@@ -88,8 +90,8 @@ test('handler: validates input, caps output, never leaks error text', async () =
   const boom = { renderer: () => ({ render: async () => { throw new Error('leak https://x/?k=SECRET'); } }), images: fakes().images, log: (c: string) => logs.push(c) };
   assert.deepEqual(await handleRender({ op: 'render', html: 'x', width: 1280 }, boom), { ok: false, code: 'failed' });
   assert.deepEqual(logs, ['failed']);
-  const rej = { ...fakes(), images: () => ({ ...fakes().images(), cmsAsset: async () => { throw new ImageRejected('format'); } }) };
-  assert.deepEqual(await handleRender({ op: 'image.cms', bytes: 'AAAA' }, rej), { ok: false, code: 'rejected', reason: 'format' });
+  const rej = { ...fakes(), images: () => ({ ...fakes().images(), resizeScreenshot: async () => { throw new ImageRejected('format'); } }) };
+  assert.deepEqual(await handleRender({ op: 'image.resize', bytes: 'AAAA' }, rej), { ok: false, code: 'rejected', reason: 'format' });
 });
 
 type SharpMod = { default: (i: unknown, o?: unknown) => { jpeg(o?: unknown): { toBuffer(): Promise<Buffer> }; png(): { toBuffer(): Promise<Buffer> } } };
@@ -114,15 +116,47 @@ test('sharp adapter: pixel / format rejections with a fake sharp (no native code
   await assert.rejects(createSharpProcessor({ loadSharp: mk({}) }).cmsAsset(new Uint8Array(6 * 1024 * 1024)), (e: unknown) => (e as ImageRejected).reason === 'too-large');
 });
 
-test('cms client: maps Lambda results to ImageProcessor, rejects before invoking when the payload would not fit', async () => {
-  const sent: unknown[] = [];
-  const mk = (out: unknown, fe?: string) => lambdaCmsImages({ send: async (c: unknown) => { sent.push(c); return { Payload: Buffer.from(JSON.stringify(out)), ...(fe ? { FunctionError: fe } : {}) }; } } as never, 'render-fn');
-  const ok = await mk({ ok: true, op: 'image.cms', bytes: 'AQID', width: 3, height: 4 }).process(new Uint8Array([9]));
-  assert.deepEqual([...ok.bytes], [1, 2, 3]); assert.equal(ok.width, 3);
-  await assert.rejects(mk({ ok: false, code: 'rejected', reason: 'pixels' }).process(new Uint8Array([9])), (e: unknown) => e instanceof ImageRejected && e.reason === 'pixels');
-  await assert.rejects(mk({ ok: false, code: 'failed' }).process(new Uint8Array([9])), /render-failed/);
-  await assert.rejects(mk({}, 'Unhandled').process(new Uint8Array([9])), /render-invoke-failed/);
-  const n = sent.length;
-  await assert.rejects(mk({}).process(new Uint8Array(MAX_INVOKE_BYTES + 1)), (e: unknown) => (e as ImageRejected).reason === 'too-large');
-  assert.equal(sent.length, n);
+test('cms client (D1): only keys travel; maps image-function results to ImageProcessor', async () => {
+  const sent: any[] = [];
+  const mk = (out: unknown, fe?: string) => lambdaCmsImages({ send: async (c: any) => { sent.push(JSON.parse(Buffer.from(c.input.Payload).toString())); return { Payload: Buffer.from(JSON.stringify(out)), ...(fe ? { FunctionError: fe } : {}) }; } } as never, 'image-fn');
+  const req = { org: 'org-a', srcKey: 't/org-a/cms-uploads/p1/u1/up1', dstKey: 't/org-a/cms/p1/assets/up1/main.webp' };
+  const ok = await mk({ ok: true, width: 3, height: 4, size: 9, contentHash: 'h' }).process(req);
+  assert.deepEqual(ok, { width: 3, height: 4, size: 9, contentHash: 'h' });
+  assert.deepEqual(sent[0], { op: 'image.cms', ...req }); // no bytes in the payload
+  await assert.rejects(mk({ ok: false, code: 'rejected', reason: 'pixels' }).process(req), (e: unknown) => e instanceof ImageRejected && e.reason === 'pixels');
+  await assert.rejects(mk({ ok: false, code: 'failed' }).process(req), /image-failed/);
+  await assert.rejects(mk({}, 'Unhandled').process(req), /image-invoke-failed/);
+});
+
+// ---- image function core (D1) ----
+const ORG = 'org-a'; const SRC = `t/${ORG}/cms-uploads/p1/u1/up1`; const DST = `t/${ORG}/cms/p1/assets/up1/main.webp`;
+function imgWorld(o: { missing?: boolean; reject?: string; boom?: boolean } = {}) {
+  const objs = new Map<string, { b: Uint8Array; c: string; tag?: string }>(); const orgs: string[] = []; const logs: string[] = [];
+  if (!o.missing) objs.set(SRC, { b: new Uint8Array([1, 2, 3]), c: 'image/png' });
+  const store = (org: string) => { orgs.push(org); return { get: async (k: string) => { const x = objs.get(k); return x ? { body: x.b, contentType: x.c } : null; }, put: async (k: string, b: Uint8Array, c: string, t?: string) => { objs.set(k, { b, c, tag: t }); } }; };
+  const images = () => ({ cmsAsset: async () => { if (o.boom) throw new Error('leak https://x/?k=SECRET'); if (o.reject) throw new ImageRejected(o.reject); return { bytes: new Uint8Array([7, 7, 7, 7]), width: 2, height: 2 }; }, resizeScreenshot: async () => { throw new Error('unused'); } });
+  return { objs, orgs, logs, deps: { images, store, log: (c: string) => logs.push(c) } };
+}
+test('image function: reads the staged key with the TENANT store of the event org, writes the asset untagged, returns metadata only', async () => {
+  const w = imgWorld();
+  const r = await handleImage({ op: 'image.cms', org: ORG, srcKey: SRC, dstKey: DST }, w.deps);
+  assert.deepEqual(r, { ok: true, width: 2, height: 2, size: 4, contentHash: createHash('sha256').update(new Uint8Array([7, 7, 7, 7])).digest('hex') });
+  assert.deepEqual([...w.objs.get(DST)!.b], [7, 7, 7, 7]); assert.equal(w.objs.get(DST)!.c, 'image/webp'); assert.equal(w.objs.get(DST)!.tag, undefined);
+  assert.deepEqual(w.orgs, [ORG]);
+});
+test('image function: keys must be under t/{org}/ with the fixed shapes (no traversal, no other org, no other prefix); never leaks error text', async () => {
+  for (const bad of [
+    { srcKey: `t/org-b/cms-uploads/p1/u1/up1`, dstKey: DST }, { srcKey: SRC, dstKey: `t/org-b/cms/p1/assets/up1/main.webp` },
+    { srcKey: `t/${ORG}/cms/p1/assets/up1/main.webp`, dstKey: DST }, { srcKey: SRC, dstKey: `t/${ORG}/cms-uploads/p1/u1/up1` },
+    { srcKey: `t/${ORG}/cms-uploads/p1/../u1/up1`, dstKey: DST }, { srcKey: SRC, dstKey: `t/${ORG}/cms/p1/assets/../../x/main.webp` }, { srcKey: 5, dstKey: DST },
+  ]) { const w = imgWorld(); assert.deepEqual(await handleImage({ op: 'image.cms', org: ORG, ...bad }, w.deps), { ok: false, code: 'bad-request' }); assert.equal(w.orgs.length, 0); }
+  assert.deepEqual(await handleImage({ op: 'image.cms', org: 'ORG X', srcKey: SRC, dstKey: DST }, imgWorld().deps), { ok: false, code: 'bad-request' });
+  assert.deepEqual(await handleImage({ op: 'image.resize', org: ORG, srcKey: SRC, dstKey: DST }, imgWorld().deps), { ok: false, code: 'bad-request' });
+  assert.deepEqual(await handleImage(null, imgWorld().deps), { ok: false, code: 'bad-request' });
+  const miss = imgWorld({ missing: true }); assert.deepEqual(await handleImage({ op: 'image.cms', org: ORG, srcKey: SRC, dstKey: DST }, miss.deps), { ok: false, code: 'not-found' });
+  const rej = imgWorld({ reject: 'format' }); assert.deepEqual(await handleImage({ op: 'image.cms', org: ORG, srcKey: SRC, dstKey: DST }, rej.deps), { ok: false, code: 'rejected', reason: 'format' }); assert.equal(rej.objs.has(DST), false);
+  const boom = imgWorld({ boom: true }); assert.deepEqual(await handleImage({ op: 'image.cms', org: ORG, srcKey: SRC, dstKey: DST }, boom.deps), { ok: false, code: 'failed' }); assert.deepEqual(boom.logs, ['failed']); assert.equal(boom.objs.has(DST), false);
+});
+test('render function no longer serves image.cms (it stays data-free: bytes in / bytes out only)', async () => {
+  assert.deepEqual(await handleRender({ op: 'image.cms', bytes: 'AAAA' }, fakes()), { ok: false, code: 'bad-request' });
 });

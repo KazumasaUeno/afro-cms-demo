@@ -3,7 +3,7 @@
 import { createLogger } from '../platform/redact.ts';
 import { handleWorkerEvent } from '../api/cms/worker.ts';
 import type { WorkerEvent } from '../api/cms/worker.ts';
-import { objectsFor } from './cms-wiring.ts';
+import { objectsFor } from './tenant-store.ts';
 import { dataPorts, sink } from './wiring.ts';
 export const handler = async (ev: WorkerEvent) => {
   const r = await handleWorkerEvent({ ports: dataPorts(), objects: objectsFor, now: Date.now, log: createLogger(sink, { requestId: 'cms-worker', fn: 'cms-worker' }) }, ev);

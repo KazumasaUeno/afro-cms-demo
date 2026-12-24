@@ -267,18 +267,16 @@ const assetsFinalize: Handler = async (ctx) => {
     const head = await store.head(stagingKey);
     if (!head) throw new ApiError('NOT_FOUND');
     if (head.size > MAX_STAGING_BYTES || head.size !== Number(up.size) || (head.contentType && head.contentType !== up.contentType)) { await cleanup(); throw bad('upload'); }
-    const obj = await store.get(stagingKey);
-    if (!obj) throw new ApiError('NOT_FOUND');
-    let img: { bytes: Uint8Array; width: number; height: number };
-    try { img = await images.process(obj.body); } catch (e) {
+    const assetId = uploadId; // deterministic: a retry converges on the same object / record
+    let img: { width: number; height: number; size: number; contentHash: string };
+    // the image function reads the staged object and writes the asset itself (tenant credential); this Lambda never holds the bytes
+    try { img = await images.process({ org, srcKey: stagingKey, dstKey: OBJ.asset(org, p, assetId) }); } catch (e) {
       await cleanup();
       if (e instanceof ImageRejected) { ctx.log.warn('cms.asset.finalize-failed', { orgId: org, projectId: p, reason: e.reason }); throw bad('image'); }
       throw e;
     }
-    const assetId = uploadId; // deterministic: a retry converges on the same object / record
-    await store.put(OBJ.asset(org, p, assetId), img.bytes, 'image/webp');
     const alt = typeof b.alt === 'string' ? b.alt.slice(0, 200) : '';
-    const item: Item = { ...K.asset(org, p, assetId), entity: 'CMS_ASSET', projectId: p, ver: 1, name: alt, mime: 'image/webp', size: img.bytes.length, width: img.width, height: img.height, contentHash: createHash('sha256').update(img.bytes).digest('hex'), ...(typeof b.page === 'string' ? { page: b.page.slice(0, 200) } : {}), ...stampNew(ctx) } as Item;
+    const item: Item = { ...K.asset(org, p, assetId), entity: 'CMS_ASSET', projectId: p, ver: 1, name: alt, mime: 'image/webp', size: img.size, width: img.width, height: img.height, contentHash: img.contentHash, ...(typeof b.page === 'string' ? { page: b.page.slice(0, 200) } : {}), ...stampNew(ctx) } as Item;
     return { ops: [{ op: 'Put', table: 'main', item, cond: { kind: 'notExists' }, label: 'create:cms-asset' }, { op: 'Delete', table: 'main', key: K.upload(org, p, uid, uploadId), label: 'state:upload-done' }], response: { statusCode: 200, body: { assetId, width: img.width, height: img.height } } };
   });
   if (!r.replayed) await store.delete(OBJ.staging(org, p, uid, uploadId)).catch(() => ctx.log.warn('cms.asset.cleanup-failed', { orgId: org, projectId: p, target: 'staging' }));

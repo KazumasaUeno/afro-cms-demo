@@ -171,7 +171,7 @@ test('design: answers.put init/guard/shape, design.get sid mapping and customer 
 });
 
 test('reads: approvals.list (customer sees a safe projection), admin feed via GSI2, refine reads (result visible to the customer, audit internal only)', async () => {
-  const w = world({ requirements: { status: 'analyzed', revision: 1 } });
+  const w = world({ requirements: { status: 'analyzed', revision: 1 }, design: { status: 'approved', revision: 1, approvedRevision: 1, selected: 'minimal' } });
   assert.equal((await w.call('cli', 'POST', `${base}/requirements:approve`, { body: { revision: 1 } })).statusCode, 200);
   const st = await w.call('dev1', 'GET', `${base}/approvals`); assert.deepEqual(st.json.items[0].answers, { q1: 'a' });
   const cl = await w.call('cli', 'GET', `${base}/approvals`);
@@ -180,8 +180,10 @@ test('reads: approvals.list (customer sees a safe projection), admin feed via GS
   w.db.put('main', { PK: 'PROJ#p1', SK: 'APPROVAL#requirements#r1#approve', kind: 'requirements', side: 'client', at: '2026-12-23T00:00:00.000Z', orgId: A, projectId: P, GSI2PK: 'APPROVALS', GSI2SK: '2026-12-23T00:00:00.000Z#org-a#p1', entity: 'FEED_APPROVAL', schema_version: 1 });
   assert.equal((await w.call('dev1', 'GET', '/admin/approvals')).statusCode, 403);
   const feed = await w.call('adm', 'GET', '/admin/approvals'); assert.equal(feed.json.items.length, 1); assert.equal(feed.json.items[0].projectId, P);
-  w.db.put('main', { ...K(A, P, 'DESIGN', 'REFINE', 'RESULT'), summary: 'imported', ver: 1, schema_version: 1 });
-  assert.equal((await w.call('cli', 'GET', `${base}/design/refine/result`)).json.result.summary, 'imported');
+  // 2.9 layout: the result is derived from REFINE#r{N}#PG#... of the root version (full flow tests: u3e2.test.ts)
+  w.db.put('main', { ...K(A, P, 'DESIGN', 'V', '1'), source: 'studio-ai', revision: 1, offered: ['minimal'], pages: [{ pageKey: 'a-home', label: 'T', html: { minimal: { sha: 'a'.repeat(64) } } }], ver: 1, schema_version: 1 });
+  w.db.put('main', { ...K(A, P, 'REFINE', 'r1', 'PG', 'a-home'), pageKey: 'a-home', cur: 1, curSha: 'b'.repeat(64), rootSha: 'a'.repeat(64), updatedAt: 'x', ver: 2, schema_version: 1 });
+  assert.equal((await w.call('cli', 'GET', `${base}/design/refine/result`)).json.result.pages[0].cur, 1);
   assert.equal((await w.call('cli', 'GET', `${base}/design/refine/audit`)).statusCode, 403);
   assert.equal((await w.call('cli', 'GET', `${base}/design/refine`)).statusCode, 403);
   assert.equal((await w.call('adm', 'GET', `${base}/design/refine/audit`)).statusCode, 200);

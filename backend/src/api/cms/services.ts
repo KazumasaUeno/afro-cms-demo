@@ -21,8 +21,11 @@ export class ImageRejected extends Error {
   reason: string;
   constructor(reason: string) { super('image rejected'); this.name = 'ImageRejected'; this.reason = reason; }
 }
-/** Re-encodes to WebP, strips Exif/GPS/ICC, caps the edge. Real implementation (sharp) is decided in U3e; unwired => finalize answers 503 FEATURE_OFF. */
-export interface ImageProcessor { process(bytes: Uint8Array): Promise<{ bytes: Uint8Array; width: number; height: number }> }
+/**
+ * Re-encodes to WebP, strips Exif/GPS/ICC, caps the edge. U3e D1: the image function (sharp only, no Chromium) reads `srcKey` and writes `dstKey` ITSELF with the tenant credential
+ * (the API Lambda never carries the bytes). Both keys must lie under `t/{org}/`. Unwired => finalize answers 503 FEATURE_OFF.
+ */
+export interface ImageProcessor { process(req: { org: string; srcKey: string; dstKey: string }): Promise<{ width: number; height: number; size: number; contentHash: string }> }
 
 export interface CmsServices {
   /** Async work (cms.publishDelivery ...). Optional: when missing, delivery waits for the 15-minute sweep (warn log). */

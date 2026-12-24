@@ -1,6 +1,7 @@
 // U3c part 2: tick / worker / delivery (DryRun only), publish target, jobs, uploads + assets, admin tick.run.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { handleHttp } from '../src/api/common/pipeline.ts';
 import type { AppDeps, HttpEvent } from '../src/api/common/pipeline.ts';
 import { HANDLERS } from '../src/api/handlers.ts';
@@ -34,10 +35,17 @@ class FakeStore implements ObjectStore {
   async presignPut(k: string, o: { contentType: string; contentLength: number; expiresSec: number; tagging?: string }) { this.presignTags.push(o.tagging); return { url: `https://s3.test/${k}?len=${o.contentLength}&exp=${o.expiresSec}`, headers: { 'Content-Type': o.contentType } }; }
   async presignGet(k: string, e: number) { return `https://s3.test/${k}?get&exp=${e}`; }
 }
-const okImages: ImageProcessor = { async process(b) { return { bytes: new Uint8Array([...b].slice(0, 4)), width: 10, height: 20 }; } };
+// D1: the image function reads srcKey / writes dstKey itself; the fake mirrors that against the same FakeStore (first 4 bytes, like the old fake)
+let imgStore: FakeStore | null = null;
+const imgCalls: { org: string; srcKey: string; dstKey: string }[] = [];
+const okImages: ImageProcessor = { async process(req) {
+  imgCalls.push(req); const o = imgStore!.objs.get(req.srcKey)!; const bytes = new Uint8Array([...o.body].slice(0, 4));
+  await imgStore!.put(req.dstKey, bytes, 'image/webp'); // untagged, like the real function
+  return { width: 10, height: 20, size: bytes.length, contentHash: createHash('sha256').update(bytes).digest('hex') };
+} };
 
 function world(o: { stage?: boolean; noStore?: boolean; noQueue?: boolean; images?: ImageProcessor | null; afro?: boolean } = {}) {
-  const db = new FakeDb(); const sentQ: any[] = []; const store = new FakeStore();
+  const db = new FakeDb(); const sentQ: any[] = []; const store = new FakeStore(); imgStore = store;
   let clock = NOW;
   for (const [s, r] of [['adm', 'admin'], ['dev1', 'developer'], ['cli', 'client']] as const) db.put('main', U(s, r, r === 'developer' ? { affiliation: 'internal' } : {}));
   db.put('main', { ...G.org(A), GSI1PK: 'ORG#LIST', GSI1SK: 'a', name: A, status: 'active', ver: 1, schema_version: 1 });
