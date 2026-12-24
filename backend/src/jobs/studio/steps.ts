@@ -30,7 +30,7 @@ const sha256 = (s: string | Uint8Array): string => createHash('sha256').update(s
 const featureOff = (): ApiError => new ApiError('UNAVAILABLE', { reason: 'FEATURE_OFF' });
 const obj = (v: unknown): Record<string, AttrValue> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, AttrValue>) : {});
 const MAX_WRITE_TRIES = 6;
-const isVariant = (v: unknown): v is StudioVariant => (STUDIO_VARIANTS as readonly unknown[]).includes(v);
+const isVariant = (v: unknown): v is StudioVariant => typeof v === 'string' && (STUDIO_VARIANTS as readonly unknown[]).includes(v);
 
 async function resolve(d: StepDeps, env: MessageEnvelope): Promise<Ref | null> {
   const pl = env.payload as { jobId?: unknown; projectId?: unknown; pageKey?: unknown; runId?: unknown };
@@ -237,9 +237,37 @@ async function closeRun(d: StepDeps, r: Ref, code?: string): Promise<StepOutcome
   throw new ApiError('CONFLICT');
 }
 export async function finishStep(d: StepDeps, env: MessageEnvelope): Promise<StepOutcome> { const r = await resolve(d, env); return r ? closeRun(d, r) : { outcome: 'skip' }; }
+/** SFN Catch error -> a short fixed code (never the cause text). */
+const catchCode = (error: unknown): string => {
+  if (error === undefined) return 'flow-failed';
+  if (error instanceof ApiError) return error.code === 'INTERNAL' ? 'flow-failed' : error.code;
+  const s = typeof error === 'string' ? error : JSON.stringify(error ?? '');
+  return s.includes('States.Timeout') ? 'lease-expired' : s.includes('FEATURE_OFF') ? 'unavailable' : 'flow-failed';
+};
+/** Fails ONE run-variant (the Catch of a Map item carries payload.variant): the page keeps its previous generation, the siblings go on, `finish` closes the run. No execToken needed: the Catch means that execution is over. */
+async function failVariantByCatch(d: StepDeps, r: Ref, variant: StudioVariant, code: string): Promise<StepOutcome> {
+  for (let i = 0; i < MAX_WRITE_TRIES; i++) {
+    const [page, cur, run] = await Promise.all([r.t.get('main', studioKeys.page(r.org, r.p, r.k)), r.t.get('main', studioKeys.runVar(r.org, r.p, r.k, r.runId, variant)), r.t.get('main', studioKeys.run(r.org, r.p, r.k, r.runId))]);
+    if (!cur || !page || (run?.state !== 'running' && run?.state !== 'queued') || cur.status === 'done' || cur.status === 'failed') return { outcome: 'skip' };
+    const variants = obj(page.variants);
+    try {
+      await runTx(r.t, [
+        versionedUpdate(w(r, d), { table: 'main', key: studioKeys.page(r.org, r.p, r.k), expectedVersion: Number(page.ver ?? 1), set: { variants: { ...variants, [variant]: { ...obj(variants[variant]), last: 'failed', errorCode: code } } }, what: 'studio-page' }),
+        versionedUpdate(w(r, d), { table: 'main', key: studioKeys.runVar(r.org, r.p, r.k, r.runId, variant), expectedVersion: Number(cur.ver ?? 1), set: { status: 'failed', errorCode: code, execToken: null }, what: 'studio-run-var' }),
+      ]);
+      d.log.warn('studio.variant_failed', { fn: 'studio.fail', variant, errorCode: code.slice(0, 40) });
+      return { outcome: 'failed', code };
+    } catch (e) { if (!retryable(e) || i === MAX_WRITE_TRIES - 1) throw e; }
+  }
+  return { outcome: 'failed', code };
+}
 export async function failStep(d: StepDeps, env: MessageEnvelope, error?: unknown): Promise<StepOutcome> {
   const r = await resolve(d, env);
-  return r ? closeRun(d, r, error === undefined ? 'flow-failed' : errCode(error) === 'INTERNAL' ? 'flow-failed' : errCode(error)) : { outcome: 'skip' };
+  if (!r) return { outcome: 'skip' };
+  const code = catchCode(error);
+  const variant = (env.payload as { variant?: unknown }).variant;
+  if (isVariant(variant)) return failVariantByCatch(d, r, variant, code); // CR-M1: a Map item's Catch fails only that variant; brief / finish Catch (no variant) closes the whole run
+  return closeRun(d, r, code);
 }
 /** Same close for the API when the flow could not start (enqueue failure): exported for start.ts. */
 export const closeStudioRun = closeRun;
