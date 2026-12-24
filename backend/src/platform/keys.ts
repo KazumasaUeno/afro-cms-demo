@@ -105,6 +105,8 @@ export const INDEX_DEFS = {
   CMS_JOB: { shape: { GSI1: 'tenant' }, derive: (c) => ({ GSI1PK: tenantPk(need(c.orgId, 'orgId'), 'CMSJOBS'), GSI1SK: sk(need(c.at, 'at'), need(c.projectId, 'projectId'), need(c.id, 'id')) }) },
   // U3d: scan-free feed of the automatic diagnosis (4-month cycle, D-13). ONE item per project (SK DIAGDUE) carries the next due day; the tick walks the org list, then Queries ONE partition per org.
   DIAG_DUE: { shape: { GSI1: 'tenant' }, derive: (c) => ({ GSI1PK: tenantPk(need(c.orgId, 'orgId'), 'DIAGDUE'), GSI1SK: sk(need(c.at, 'at'), need(c.projectId, 'projectId')) }) },
+  // U3e part 2d: live proposal runs (studio-present-tables 2.10). PK T#{AFRO}#PRUN#{runId}; "my recent runs" = ONE tenant-shaped GSI1 partition per admin. GSI1SK = inverted createdAt (13 digits, ascending = newest first: QueryReq has no reverse flag).
+  PRESENT_RUN: { shape: { GSI1: 'tenant' }, derive: (c) => ({ GSI1PK: tenantPk(need(c.orgId, 'orgId'), 'PRUNBY', seg(need(c.uid, 'uid'), 'uid')), GSI1SK: sk(need(c.at, 'at')) }) },
   // DOMAIN# item itself is global (key = domain name). Its project index is tenant-shaped (N4): org comes from the server-side project->org map, never from the request.
   DOMAIN: {
     shape: { GSI1: 'tenant', GSI2: 'global' },
@@ -162,6 +164,7 @@ export const ENTITY_MATRIX: readonly EntityRow[] = [
   { entity: 'CMS_PAGE', pk: 'tenant', indexes: ['tenant'], writer: 'tenant' },
   { entity: 'CMS_JOB', pk: 'tenant', indexes: ['tenant'], writer: 'tenant' },
   { entity: 'ORG_MEMBER', pk: 'tenant', indexes: [], writer: 'tenant' },
+  { entity: 'PRESENT_RUN', pk: 'tenant', indexes: ['tenant'], writer: 'tenant' },
   { entity: 'APPROVAL', pk: 'tenant', indexes: [], writer: 'tenant' },
   { entity: 'IDEM_TENANT', pk: 'tenant', indexes: [], writer: 'tenant' },
   { entity: 'USER', pk: 'global', indexes: ['global'], writer: 'global' },
