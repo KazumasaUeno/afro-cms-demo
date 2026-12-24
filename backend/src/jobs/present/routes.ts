@@ -25,6 +25,8 @@ import { bad, jsonValue, strictBody } from '../../api/project/common.ts';
 import { redactText } from '../../shared/vendor/redact.ts';
 import { sniffImageMime } from '../../shared/vendor/presentContract.ts';
 import { SWEEP } from '../studio/admin.ts';
+import { acquireRun, releaseRun } from '../runcap.ts';
+import { effectiveRun, leaseExpired } from './view.ts';
 import { vcreate } from '../studio/steps.ts';
 import { PRESENT_AVATAR_ID_RE, PRESENT_CAPS, PRESENT_INDEXES, PRESENT_OBJ, PRESENT_PAGE, PRESENT_REQUEST_ID_RE, PRESENT_RUN_ID_RE, PRESENT_SIZE, invertedAt, jstDay, jstHour, jstMonth, presentError, presentJobIdFor, presentKeys, presentRunIdFor } from './model.ts';
 import { presentRuntime } from './runtime.ts';
@@ -47,6 +49,11 @@ function gate(ctx: Ctx, write: boolean): Gate {
   if (write && presentRuntime().mode === 'off') throw featureOff();
   return { afro, uid: ctx.actor.sub, t: ctx.ports.tenant(afro) };
 }
+/** SEC M-B: one global running-run cap (runcap.ts). Taken after the state checks passed, before the Tx that starts the generation; 429 BUSY when full. */
+const takeSlot = (ctx: Ctx, g: Gate, runId: string): Promise<void> => {
+  const k = presentKeys.run(g.afro, runId);
+  return acquireRun({ ports: ctx.ports, now: ctx.now, log: ctx.log }, { kind: 'present', org: g.afro, runId, pk: k.PK, sk: k.SK, until: ctx.now + PRESENT_CAPS.leaseMs.brief + PRESENT_CAPS.leaseMs.variant });
+};
 const runIdOf = (ctx: Ctx): string => { const id = ctx.params.id ?? ''; if (!PRESENT_RUN_ID_RE.test(id)) throw notFound(); return id; };
 /** Owner-only load: a run of another admin is simply absent (404). */
 async function loadOwn(g: Gate, runId: string): Promise<Item> {
@@ -60,6 +67,7 @@ async function startFlow(ctx: Ctx, g: Gate, runId: string, payload: Record<strin
   const flow = presentRuntime().flow;
   try { if (!flow) throw new Error('no flow'); await flow.enqueue(flowEnvelope(ctx, g.afro, { runId, ...payload })); } catch {
     ctx.log.error('present.enqueue_failed', { fn: 'present.start' });
+    await releaseRun({ ports: ctx.ports, now: ctx.now, log: ctx.log }, runId).catch(() => undefined); // the cap slot goes back at once (never masks the 503)
     await onFail().catch(() => ctx.log.error('present.close_failed', { fn: 'present.start' }));
     const unavailable = new ApiError('UNAVAILABLE');
     await ctx.idemFail(g.t, g.afro, unavailable);
@@ -148,19 +156,21 @@ const create: Handler = async (ctx) => {
 
 // ---- reads ---------------------------------------------------------------------------------------------------------------------------
 const PUBLIC_RUN = ['state', 'stage', 'runGen', 'errorCode', 'kind', 'targetHost', 'outline', 'answers', 'brief', 'siteStyle', 'beforeImages', 'newSite', 'designPick', 'freeDesign', 'avatar', 'startedAt'] as const;
-const GET_URL_SEC = 600;
+const GET_URL_SEC = 120; // SEC M-D: short-lived; HTML bodies are served as an attachment (never rendered on the bucket origin)
+const HTML_DISPOSITION = 'attachment; filename="page.html"';
 const get: Handler = async (ctx) => {
   const g = gate(ctx, false);
   const runId = runIdOf(ctx);
   const run = await loadOwn(g, runId);
   const store = presentRuntime().objects?.(g.afro);
-  const url = async (k: unknown): Promise<string | null> => (store && typeof k === 'string' ? store.presignGet(k, GET_URL_SEC) : null);
+  const url = async (k: unknown, html = false): Promise<string | null> => (store && typeof k === 'string' ? store.presignGet(k, GET_URL_SEC, html ? { contentDisposition: HTML_DISPOSITION } : undefined) : null);
   const vs = await g.t.query({ table: 'main', pk: presentKeys.pk(g.afro, runId), skPrefix: 'V#', limit: 10 });
-  const body: Record<string, unknown> = { runId, ...Object.fromEntries(PUBLIC_RUN.filter((k) => run[k] !== undefined).map((k) => [k, run[k]])), beforeUrl: await url(run.beforeS3Key) };
+  const eff = effectiveRun(run, vs.items, ctx.now);
+  const body: Record<string, unknown> = { runId, ...Object.fromEntries(PUBLIC_RUN.filter((k) => run[k] !== undefined).map((k) => [k, run[k]])), state: eff.state, errorCode: eff.errorCode, beforeUrl: await url(run.beforeS3Key, true) };
   body.photos = (Array.isArray(run.photos) ? run.photos : []).map((p) => { const o = obj(p); return { slot: o.slot, kind: o.kind, usage: o.usage, mime: o.mime, bytes: o.bytes }; });
-  body.variants = await Promise.all(vs.items.map(async (v) => ({
+  body.variants = await Promise.all(eff.rows.map(async (v) => ({
     index: v.index, mobile: v.mobile === true, status: v.status, attempt: v.attempt, errorCode: v.errorCode ?? null, checkStatus: v.checkStatus ?? null, check: v.check ?? null,
-    htmlUrl: await url(v.htmlS3Key), afterHtmlUrl: await url(v.afterHtmlS3Key), screenshotUrl: await url(v.screenshotS3Key),
+    htmlUrl: await url(v.htmlS3Key, true), afterHtmlUrl: await url(v.afterHtmlS3Key, true), screenshotUrl: await url(v.screenshotS3Key),
   })));
   return { statusCode: 200, body, version: Number(run.ver ?? 1) };
 };
@@ -168,7 +178,12 @@ const list: Handler = async (ctx) => {
   const g = gate(ctx, false);
   const pp = parsePageParams(ctx.query);
   const q = await g.t.query({ table: 'main', index: 'GSI1', pk: presentKeys.byUserPk(g.afro, g.uid), limit: Math.min(pp.limit, PRESENT_PAGE), ...(pp.cursor ? { cursor: pp.cursor } : {}) });
-  const items = q.items.filter((r) => r.state !== 'deleting').map((r) => ({ runId: String(r.PK).split('#PRUN#')[1], state: r.state, stage: r.stage, kind: r.kind, targetHost: r.targetHost ?? null, errorCode: r.errorCode ?? null, startedAt: r.startedAt }));
+  const live = q.items.filter((r) => r.state !== 'deleting');
+  const items = await Promise.all(live.map(async (r) => {
+    const rows = leaseExpired(r, ctx.now) ? (await g.t.query({ table: 'main', pk: String(r.PK), skPrefix: 'V#', limit: 10 })).items : [];
+    const e = effectiveRun(r, rows, ctx.now);
+    return { runId: String(r.PK).split('#PRUN#')[1], state: e.state, stage: r.stage, kind: r.kind, targetHost: r.targetHost ?? null, errorCode: e.errorCode, startedAt: r.startedAt };
+  }));
   return { statusCode: 200, body: pageOf(items, q.nextCursor) };
 };
 /** present.jobs.get: job.by == caller uid, else 404 (G-16: present jobs belong to no project). */
@@ -218,6 +233,7 @@ const submitHearing: Handler = async (ctx) => {
       if (same(run.answers, answers) && same(run.designPick, design) && same(run.freeDesign, free)) return { ops: [], response: { statusCode: 200, body: { runId, gen: Number(run.runGen ?? 0) } as AttrValue } }; // double submit: same gen (request.ts:279)
       throw presentError('answers-locked');
     }
+    await takeSlot(ctx, g, runId);
     const gen = Number(run.runGen ?? 0) + 1, seq = Number(run.flowSeq ?? 0) + 1;
     fresh = { gen, seq };
     const set: Obj = { state: 'generating', stage: 'brief', runGen: gen, flowSeq: seq, answers, brief: null, errorCode: null, execToken: null, leaseUntil: ctx.now + PRESENT_CAPS.leaseMs.brief, designPick: design, freeDesign: free };
@@ -242,19 +258,21 @@ const retryStage: Handler = async (ctx) => {
     if (target === 'analyze') return { ops: [], response: { statusCode: 200, body: { runId, gen, variants: [] } as unknown as AttrValue } }; // analyze was removed (request.ts:339): no AI, no reservation
     const wc = w(g.afro, g.uid, ctx.now), seq = Number(run.flowSeq ?? 0) + 1;
     if (target === 'brief') {
-      if (run.state !== 'failed' || run.stage !== 'brief' || !run.answers) throw presentError('bad-state');
+      if (effectiveRun(run, [], ctx.now).state !== 'failed' || run.stage !== 'brief' || !run.answers) throw presentError('bad-state'); // an expired lease counts as failed (CR-M2)
+      await takeSlot(ctx, g, runId);
       plan = { gen: gen + 1, seq, targets: [], brief: true };
       return { ops: [versionedUpdate(wc, { table: 'main', key: presentKeys.run(g.afro, runId), expectedVersion: Number(run.ver ?? 1), set: { state: 'generating', runGen: gen + 1, flowSeq: seq, errorCode: null, execToken: null, leaseUntil: ctx.now + PRESENT_CAPS.leaseMs.brief }, what: 'present-run' })], response: { statusCode: 200, body: { runId, gen: gen + 1, variants: [] } as unknown as AttrValue } };
     }
     if (run.stage !== 'variants' || !run.brief) throw presentError('bad-state');
     const wantsMobile = obj(run.brief).device === 'both'; // presentWantsMobile (presentContract.ts:693)
     const vs = await g.t.query({ table: 'main', pk: presentKeys.pk(g.afro, runId), skPrefix: 'V#', limit: 10 });
-    const failed = vs.items.filter((v) => v.status === 'failed' && (v.mobile !== true || wantsMobile));
+    const failed = effectiveRun(run, vs.items, ctx.now).rows.filter((v) => v.status === 'failed' && (v.mobile !== true || wantsMobile));
     if (failed.length === 0) throw presentError('bad-state');
+    await takeSlot(ctx, g, runId);
     const targets = failed.map((v) => ({ index: Number(v.index), mobile: v.mobile === true, attempt: Number(v.attempt ?? 1) + 1 }));
     plan = { gen, seq, targets, brief: false };
     const ops: TxOp[] = failed.map((v, k) => versionedUpdate(wc, { table: 'main', key: { PK: String(v.PK), SK: String(v.SK) }, expectedVersion: Number(v.ver ?? 1), set: { status: 'queued', attempt: targets[k]!.attempt, errorCode: null, execToken: null, leaseUntil: ctx.now + PRESENT_CAPS.leaseMs.variant, checkStatus: 'pending', check: null }, remove: ['htmlS3Key', 'afterHtmlS3Key', 'screenshotS3Key'], what: 'present-variant' }));
-    if (targets.some((x) => !x.mobile)) ops.push(versionedUpdate(wc, { table: 'main', key: presentKeys.run(g.afro, runId), expectedVersion: Number(run.ver ?? 1), set: { state: 'generating', errorCode: null, flowSeq: seq }, what: 'present-run' })); // mobile-only retries leave the run state (request.ts:366-367)
+    if (targets.some((x) => !x.mobile)) ops.push(versionedUpdate(wc, { table: 'main', key: presentKeys.run(g.afro, runId), expectedVersion: Number(run.ver ?? 1), set: { state: 'generating', errorCode: null, flowSeq: seq, leaseUntil: ctx.now + PRESENT_CAPS.leaseMs.variant }, what: 'present-run' })); // mobile-only retries leave the run state (request.ts:366-367)
     else ops.push({ op: 'Check', table: 'main', key: presentKeys.run(g.afro, runId), cond: { kind: 'exists' }, label: 'state:present-run' });
     return { ops, response: { statusCode: 200, body: { runId, gen, variants: targets.filter((x) => !x.mobile).map((x) => x.index), mobiles: targets.filter((x) => x.mobile).map((x) => x.index) } as unknown as AttrValue } };
   });

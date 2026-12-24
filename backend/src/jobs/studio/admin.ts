@@ -61,7 +61,10 @@ const getStatus: Handler = async (ctx) => {
   out.targets = { seq: num(tg?.seq), overrides: obj(tg?.overrides), ver: tg ? num(tg.ver) || 1 : 1 };
   out.style = { version: st && typeof st.version === 'number' ? st.version : null };
   out.lock = lockLive(lock, now) ? { active: true, pageKey: (lock!.activePageKey ?? null) as AttrValue, until: iso(num(lock!.lockUntil)) } : { active: false };
-  out.pages = pages.items.map((it) => ({ pageKey: it.pageKey ?? null, status: it.status ?? null, runSeq: num(it.runSeq), lastRunId: it.lastRunId ?? null, basis: it.basis ?? null, variants: it.variants ?? null, deleting: it.deleting === true && num(it.deletingUntil) > now })) as unknown as AttrValue;
+  // CR-M2: a page left `running` by a run whose lock has expired (the whole execution timed out and `fail` never ran) is shown as failed; a new start is already allowed once the lock lapsed (start.ts staleRun)
+  const stuck = (it: Item): boolean => it.status === 'running' && !(lockLive(lock, now) && lock!.activeRunId === it.lastRunId);
+  const vview = (it: Item): AttrValue => { const v = obj(it.variants); return Object.fromEntries(Object.entries(v).map(([k, x]) => { const o = obj(x); return [k, o.last === 'queued' || o.last === 'running' ? { ...o, last: 'failed', errorCode: 'lease-expired' } : o]; })) as unknown as AttrValue; };
+  out.pages = pages.items.map((it) => ({ pageKey: it.pageKey ?? null, status: stuck(it) ? 'failed' : it.status ?? null, runSeq: num(it.runSeq), lastRunId: it.lastRunId ?? null, basis: it.basis ?? null, variants: it.variants == null ? null : stuck(it) ? vview(it) : it.variants, deleting: it.deleting === true && num(it.deletingUntil) > now })) as unknown as AttrValue;
   return { statusCode: 200, body: out, version: out.targets && typeof (out.targets as Obj).ver === 'number' ? ((out.targets as Obj).ver as number) : 1 };
 };
 

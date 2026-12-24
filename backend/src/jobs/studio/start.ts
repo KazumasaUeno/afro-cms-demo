@@ -18,6 +18,7 @@ import { STUDIO_CAPS, STUDIO_PAGE_KEY_RE, STUDIO_REQUEST_ID_RE, STUDIO_VARIANTS,
 import type { StudioVariant } from './model.ts';
 import { studioRuntime } from './runtime.ts';
 import { closeStudioRun } from './steps.ts';
+import { acquireRun, releaseRun } from '../runcap.ts';
 
 const featureOff = (): ApiError => new ApiError('UNAVAILABLE', { reason: 'FEATURE_OFF' });
 const rtReady = (): void => { const r = studioRuntime(); if (r.mode === 'off' || !r.generator || !r.flow || !r.objects || !r.images) throw featureOff(); };
@@ -77,6 +78,8 @@ export const startRun: Handler = async (ctx) => {
     }
     const n = typeof rate?.count === 'number' ? rate.count : 0;
     if (n >= STUDIO_CAPS.startsPerHour) throw new ApiError('RATE_LIMITED', { details: { reason: 'rate-limited' } });
+    const rk = runKey; // SEC M-B: global running-run cap (studio + present), 429 BUSY. The slot is freed by finish / fail (reconcile), by lease expiry, or at once when the enqueue below fails.
+    await acquireRun({ ports: ctx.ports, now, log: ctx.log }, { kind: 'studio', org, runId, pk: rk.PK, sk: rk.SK, until: now + STUDIO_CAPS.lockMs });
     const staleRun = lock && typeof lock.activeRunId === 'string' && lock.activeRunId !== '' ? lock.activeRunId : null; // lease expired: the old run's steps fail their lock Check and stop
     let prevStatus: AttrValue = typeof page?.status === 'string' ? page.status : null;
     if (staleRun && lock!.activePageKey === pageKey && page?.status === 'running') prevStatus = typeof lock!.prevPageStatus === 'string' ? lock!.prevPageStatus : null;
@@ -103,6 +106,7 @@ export const startRun: Handler = async (ctx) => {
     const envl = { v: MESSAGE_ENVELOPE_VERSION, requestId: ctx.requestId, orgId: org, actor: { sub: ctx.actor.sub, role: 'admin' }, kind: 'studio.run', payload: { jobId, projectId: p, pageKey, runId, variants } } as MessageEnvelope;
     try { await studioRuntime().flow!.enqueue(envl); } catch {
       ctx.log.error('studio.enqueue_failed', { fn: 'studio.start' });
+      await releaseRun({ ports: ctx.ports, now: ctx.now, log: ctx.log }, runId).catch(() => undefined);
       await closeStudioRun({ ports: ctx.ports, now: () => ctx.now, log: ctx.log }, { t, org, p, k: pageKey, runId, jobId, requestId: ctx.requestId, run: { state: 'queued' } as never }, 'flow-enqueue').catch(() => ctx.log.error('studio.close_failed', { fn: 'studio.start' }));
       const unavailable = new ApiError('UNAVAILABLE');
       await ctx.idemFail(t, org, unavailable);

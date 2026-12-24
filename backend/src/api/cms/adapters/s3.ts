@@ -19,7 +19,19 @@ export function s3ObjectStore(client: S3Client, bucket: string): ObjectStore {
       try { const r = await client.send(new HeadObjectCommand({ Bucket: bucket, Key: key })); return { size: Number(r.ContentLength ?? 0), ...(r.ContentType ? { contentType: r.ContentType } : {}) }; } catch (e) { if (missing(e)) return null; throw e; }
     },
     async delete(key) { await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key })); },
-    async list(prefix, limit) { const r = await client.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix, MaxKeys: Math.max(1, Math.min(1000, limit)) })); return (r.Contents ?? []).map((c) => String(c.Key)).filter((k) => k.startsWith(prefix)); },
+    /** ListObjectsV2 with a prefix, paginated (1000 / page) and BOUNDED: at most `limit` keys (hard cap 5000) and 10 pages per call; a caller that needs more lists again after deleting what it got. */
+    async list(prefix, limit) {
+      const want = Math.max(1, Math.min(5000, Math.trunc(limit)));
+      const out: string[] = [];
+      let token: string | undefined;
+      for (let page = 0; page < 10 && out.length < want; page++) {
+        const r = await client.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix, MaxKeys: Math.min(1000, want - out.length), ...(token ? { ContinuationToken: token } : {}) }));
+        for (const c of r.Contents ?? []) if (typeof c.Key === 'string' && c.Key.startsWith(prefix) && out.length < want) out.push(c.Key);
+        if (!r.IsTruncated || !r.NextContinuationToken) break;
+        token = r.NextContinuationToken;
+      }
+      return out;
+    },
     async presignPut(key, o) {
       // x-amz-tagging is signed AND kept as a header (unhoistable): the browser must send it, so an untagged upload (never expired by the lifecycle rule) is rejected by S3.
       const signable = new Set(['content-type', 'content-length']);
