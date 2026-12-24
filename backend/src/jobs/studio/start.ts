@@ -1,6 +1,8 @@
 // U3e part 2: projects.studioAi.runs.create (admin only; 202 JobRef). Parity: afro-cms-demo functions/src/studioAi/handlers.ts handleStartRun.
 // Order: wiring (503 FEATURE_OFF before any counter / lock) -> ONE idempotent Tx (preconditions + rate + run + run-variants + page running + lock + JOB) -> StartExecution. An enqueue failure closes the run (lock released).
-// Delta vs Firebase: the sitemap node must exist in the approved version, but the `targets` overrides (kind default on/off) are not evaluated yet (targets routes are not in this unit); the rate counter is per project.
+// The answer is the frozen JobRef shape {jobId, kind, statusUrl}; runId / variants / reused travel in the job result (projects.jobs.get -> result.{runId,variants (csv),reused}).
+// Targets: the page's mark (STUDIO#META#TARGETS overrides over the kind default) must be ON (page-not-target, Firebase handleStartRun). Basis carries answersSeq (DESIGN#ANSWERS ver) so submitStudio can tell a stale page.
+// Delta vs Firebase: the rate counter is per project (Q-307 open security question, backend/docs/TODO.md).
 import { MESSAGE_ENVELOPE_VERSION } from '../../../contracts/index.ts';
 import type { JobRef, MessageEnvelope } from '../../../contracts/index.ts';
 import { ApiError } from '../../platform/errors.ts';
@@ -9,6 +11,7 @@ import type { AttrValue, TxOp } from '../../platform/ports.ts';
 import type { Handler } from '../../api/common/pipeline.ts';
 import { fromIdem } from '../../api/identity/util.ts';
 import { vcreate } from './steps.ts';
+import { afterNodesOf, studioTargetOn } from './targets.ts';
 import { K, META, bad, loadEnv, pre, strictBody, summaryOf, withArchivedGuard } from '../../api/project/common.ts';
 import { deriveJobId, jobCreateOp } from '../ai/store.ts';
 import { STUDIO_CAPS, STUDIO_PAGE_KEY_RE, STUDIO_REQUEST_ID_RE, STUDIO_VARIANTS, hourKey, studioKeys, studioRunIdFor } from './model.ts';
@@ -37,6 +40,7 @@ export const startRun: Handler = async (ctx) => {
   const runId = studioRunIdFor(p, pageKey, requestId);
   const jobId = deriveJobId(org, p, 'studioAi.runs.create', requestId);
   let variants: StudioVariant[] = [...STUDIO_VARIANTS];
+  let fresh = false;
   const r = await ctx.idem(t, org, async () => {
     const meta = (await t.get('main', META(org, p))) ?? e0.meta;
     const env = { ...e0, meta };
@@ -46,27 +50,28 @@ export const startRun: Handler = async (ctx) => {
     const dsum = summaryOf(meta, 'design');
     if (dsum && dsum.status !== undefined && dsum.status !== 'draft' && dsum.status !== 'none') throw pre('design-locked');
     const runKey = studioKeys.run(org, p, pageKey, runId);
-    const [runCur, lock, page, rate, style] = await Promise.all([t.get('main', runKey), t.get('main', studioKeys.lock(org, p)), t.get('main', studioKeys.page(org, p, pageKey)), t.get('main', studioKeys.rate(org, p, ctx.actor.sub, hourKey(now))), t.get('main', K(org, p, 'STUDIO', 'META', 'STYLE'))]);
+    const [runCur, lock, page, rate, style, targetsItem, answers] = await Promise.all([t.get('main', runKey), t.get('main', studioKeys.lock(org, p)), t.get('main', studioKeys.page(org, p, pageKey)), t.get('main', studioKeys.rate(org, p, ctx.actor.sub, hourKey(now))), t.get('main', K(org, p, 'STUDIO', 'META', 'STYLE')), t.get('main', K(org, p, 'STUDIO', 'META', 'TARGETS')), t.get('main', K(org, p, 'DESIGN', 'ANSWERS'))]);
     if (runCur) {
       if (runCur.by !== ctx.actor.sub) throw bad('requestId');
-      return { ops: [], response: { statusCode: 202, body: { jobId, kind: 'studioAi.run', statusUrl: statusUrl(p, jobId), runId, reused: true, variants: runCur.variants as AttrValue } as unknown as AttrValue } };
+      return { ops: [], response: { statusCode: 202, body: { jobId, kind: 'studioAi.run', statusUrl: statusUrl(p, jobId) } as unknown as AttrValue } }; // same requestId = same job (its result holds runId / variants)
     }
     const sm = summaryOf(meta, 'sitemap');
     if (!sm || sm.status !== 'approved' || !Number.isInteger(sm.approvedRevision)) throw pre('sitemap-not-approved');
     const smRev = sm.approvedRevision as number;
     const smv = await t.get('main', K(org, p, 'SITEMAP', 'V', String(smRev)));
     if (!smv) throw pre('sitemap-not-approved');
-    const nodes = Array.isArray(smv.pages) ? (smv.pages as { id?: unknown }[]) : [];
-    if (!nodes.some((n) => n && n.id === pageKey)) throw pre('page-not-found');
+    const node = afterNodesOf(smv.pages).find((n) => n.id === pageKey);
+    if (!node) throw pre('page-not-found');
+    if (!studioTargetOn(node.kind, pageKey, targetsItem?.overrides)) throw pre('page-not-target');
     const styleVersion = style && typeof style.version === 'number' ? style.version : null;
     if (expect.sitemapRevision !== smRev || expect.styleVersion !== styleVersion) throw pre('basis-changed');
     if (page?.deleting === true && typeof page.deletingUntil === 'number' && page.deletingUntil > now) throw pre('project-busy');
     const lockLive = !!lock && typeof lock.activeRunId === 'string' && lock.activeRunId !== '' && typeof lock.lockUntil === 'number' && lock.lockUntil > now;
     if (lockLive) throw pre(lock!.activePageKey === pageKey ? 'page-running' : 'project-busy');
-    const basis: Record<string, AttrValue> = { sitemapRevision: smRev, sitemapContentHash: (sm.contentHash ?? null) as AttrValue, reqRevision: (summaryOf(meta, 'requirements')?.approvedRevision ?? null) as AttrValue, styleVersion };
+    const basis: Record<string, AttrValue> = { sitemapRevision: smRev, sitemapContentHash: (sm.contentHash ?? null) as AttrValue, reqRevision: (summaryOf(meta, 'requirements')?.approvedRevision ?? null) as AttrValue, answersSeq: answers ? Number(answers.ver ?? 1) : 0, styleVersion };
     if (scope === 'failed') {
       const pb = obj(page?.basis);
-      if (!page || ['sitemapRevision', 'sitemapContentHash', 'reqRevision', 'styleVersion'].some((k) => pb[k] !== basis[k])) throw pre('basis-changed');
+      if (!page || ['sitemapRevision', 'sitemapContentHash', 'reqRevision', 'answersSeq', 'styleVersion'].some((k) => pb[k] !== basis[k])) throw pre('basis-changed');
       variants = variants.filter((v) => obj(obj(page.variants)[v]).last === 'failed' || obj(obj(page.variants)[v]).cur == null);
       if (variants.length === 0) throw pre('nothing-to-retry');
     }
@@ -87,13 +92,14 @@ export const startRun: Handler = async (ctx) => {
       lock ? versionedUpdate(w, { table: 'main', key: studioKeys.lock(org, p), expectedVersion: Number(lock.ver ?? 1), set: { activeRunId: runId, activePageKey: pageKey, lockUntil: now + STUDIO_CAPS.lockMs, prevPageStatus: prevStatus }, what: 'studio-lock' })
         : vcreate(w, studioKeys.lock(org, p), 'STUDIO_LOCK', { activeRunId: runId, activePageKey: pageKey, lockUntil: now + STUDIO_CAPS.lockMs, prevPageStatus: prevStatus  }, 'studio-lock'),
       rate ? versionedUpdate(w, { table: 'main', key: studioKeys.rate(org, p, ctx.actor.sub, hourKey(now)), expectedVersion: Number(rate.ver ?? 1), set: { count: n + 1 }, what: 'studio-rate' })
-        : vcreate(w, studioKeys.rate(org, p, ctx.actor.sub, hourKey(now)), 'STUDIO_RATE', { count: 1, ttl: Math.floor(now / 1000) + 7200  }, 'studio-rate'),
-      jobCreateOp({ orgId: org, actorSub: ctx.actor.sub, now }, p, jobId, 'studioAi.run', { runId }),
+        : vcreate(w, studioKeys.rate(org, p, ctx.actor.sub, hourKey(now)), 'STUDIO_RATE', { count: 1 }, 'studio-rate', Math.floor(now / 1000) + 7200) /* ttl is server-owned: a vcreate stamp, never an attr */,
+      jobCreateOp({ orgId: org, actorSub: ctx.actor.sub, now }, p, jobId, 'studioAi.run', { result: { runId, variants: variants.join(','), reused: false } }),
     ];
-    const ref: JobRef & { runId: string; reused: boolean; variants: string[] } = { jobId, kind: 'studioAi.run', statusUrl: statusUrl(p, jobId), runId, reused: false, variants };
+    const ref: JobRef = { jobId, kind: 'studioAi.run', statusUrl: statusUrl(p, jobId) };
+    fresh = true;
     return { ops: withArchivedGuard(env, ops), response: { statusCode: 202, body: ref as unknown as AttrValue } };
   });
-  if (!r.replayed && r.response.statusCode === 202 && !(r.response.body as Record<string, unknown>).reused) {
+  if (!r.replayed && fresh) {
     const envl = { v: MESSAGE_ENVELOPE_VERSION, requestId: ctx.requestId, orgId: org, actor: { sub: ctx.actor.sub, role: 'admin' }, kind: 'studio.run', payload: { jobId, projectId: p, pageKey, runId, variants } } as MessageEnvelope;
     try { await studioRuntime().flow!.enqueue(envl); } catch {
       ctx.log.error('studio.enqueue_failed', { fn: 'studio.start' });
@@ -105,4 +111,3 @@ export const startRun: Handler = async (ctx) => {
   }
   return fromIdem(r);
 };
-export const studioHandlers: Record<string, Handler> = { 'projects.studioAi.runs.create': startRun };

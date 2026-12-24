@@ -226,7 +226,7 @@ async function closeRun(d: StepDeps, r: Ref, code?: string): Promise<StepOutcome
     const state = failedVars.length === vs.length || pageStatus === 'failed' ? 'failed' : 'done';
     ops.push(versionedUpdate(w(r, d), { table: 'main', key: studioKeys.run(r.org, r.p, r.k, r.runId), expectedVersion: Number(run.ver ?? 1), set: { state, ...(code ? { errorCode: code } : {}), finishedAt: iso(now) }, what: 'studio-run' }));
     const adv = job ? jobAdvanceOp({ orgId: r.org, actorSub: 'system', now }, r.p, job, state === 'done' ? 'succeeded' : 'failed', state === 'done'
-      ? { result: { runId: r.runId, pageStatus, failedVariants: failedVars.length } }
+      ? { result: { runId: r.runId, variants: vs.join(','), reused: false, pageStatus, failedVariants: failedVars.length } }
       : { error: { code: 'INTERNAL', message: code ?? 'studio-run-failed', requestId: r.requestId } }) : null;
     if (adv) ops.push(adv);
     try { await runTx(r.t, ops); } catch (e) { if (retryable(e) && i < MAX_WRITE_TRIES - 1) continue; throw e; }
