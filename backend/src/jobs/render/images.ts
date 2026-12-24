@@ -1,6 +1,7 @@
 // U3e render: ImageProcessor port (render Lambda side) + sharp adapter. Ports: functions/src/cms/image.ts (CMS asset: WebP, <=2560 edge, EXIF/GPS/ICC dropped, 40 Mpx)
 // and functions/src/present/resize.ts (screenshot: width<=1280, height<=8000, JPEG q80 mozjpeg, metadata dropped). sharp is loaded on first use; jobs run one at a time.
 import { ImageRejected } from '../../api/cms/services.ts';
+import { sniffImageMime } from '../../shared/vendor/presentContract.ts';
 
 export const CMS_MAX_EDGE = 2560;
 export const CMS_MAX_PIXELS = 40_000_000;
@@ -44,6 +45,8 @@ export function createSharpProcessor(deps: { loadSharp?: () => Promise<SharpFn> 
     cmsAsset: (bytes) => serial(async () => {
       if (bytes.length === 0) throw new ImageRejected('empty');
       if (bytes.length > CMS_MAX_BYTES) throw new ImageRejected('too-large');
+      // SEC-M3: only PNG / JPEG / WebP (what the Firebase side accepts) may reach libvips; the first bytes decide, never the file name or declared type
+      if (sniffImageMime(bytes) === null) throw new ImageRejected('format');
       const s = await sharp();
       const opts = { limitInputPixels: CMS_MAX_PIXELS, failOn: 'error', pages: 1, animated: false };
       let meta: { format?: string; width?: number; height?: number };

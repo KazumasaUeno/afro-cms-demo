@@ -103,7 +103,8 @@ test('sharp adapter (real sharp): CMS asset -> WebP, EXIF dropped, edge capped; 
   const r = await p.cmsAsset(big);
   assert.equal(r.width, 2560); assert.equal(r.height, 853);
   assert.equal(Buffer.from(r.bytes.subarray(8, 12)).toString(), 'WEBP');
-  await assert.rejects(p.cmsAsset(new Uint8Array([1, 2, 3])), (e: unknown) => e instanceof ImageRejected && e.reason === 'unreadable');
+  await assert.rejects(p.cmsAsset(new Uint8Array([1, 2, 3])), (e: unknown) => e instanceof ImageRejected && e.reason === 'format');
+  await assert.rejects(p.cmsAsset(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2])), (e: unknown) => e instanceof ImageRejected && e.reason === 'unreadable'); // right magic, broken body
   await assert.rejects(p.cmsAsset(new Uint8Array(0)), (e: unknown) => e instanceof ImageRejected && e.reason === 'empty');
   const shot = await (sharp({ create: { width: 2560, height: 4000, channels: 3, background: '#fff' } } as never) as never as { png(): { toBuffer(): Promise<Buffer> } }).png().toBuffer();
   const s = await p.resizeScreenshot(shot);
@@ -111,8 +112,9 @@ test('sharp adapter (real sharp): CMS asset -> WebP, EXIF dropped, edge capped; 
 });
 test('sharp adapter: pixel / format rejections with a fake sharp (no native code)', async () => {
   const mk = (meta: object) => () => Promise.resolve(Object.assign((() => ({ metadata: async () => meta })) as never, { cache: () => undefined }));
-  await assert.rejects(createSharpProcessor({ loadSharp: mk({ format: 'gif', width: 1, height: 1 }) }).cmsAsset(new Uint8Array(3)), (e: unknown) => (e as ImageRejected).reason === 'format');
-  await assert.rejects(createSharpProcessor({ loadSharp: mk({ format: 'png', width: 9000, height: 9000 }) }).cmsAsset(new Uint8Array(3)), (e: unknown) => (e as ImageRejected).reason === 'pixels');
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0]);
+  await assert.rejects(createSharpProcessor({ loadSharp: mk({ format: 'gif', width: 1, height: 1 }) }).cmsAsset(PNG), (e: unknown) => (e as ImageRejected).reason === 'format');
+  await assert.rejects(createSharpProcessor({ loadSharp: mk({ format: 'png', width: 9000, height: 9000 }) }).cmsAsset(PNG), (e: unknown) => (e as ImageRejected).reason === 'pixels');
   await assert.rejects(createSharpProcessor({ loadSharp: mk({}) }).cmsAsset(new Uint8Array(6 * 1024 * 1024)), (e: unknown) => (e as ImageRejected).reason === 'too-large');
 });
 
@@ -159,4 +161,25 @@ test('image function: keys must be under t/{org}/ with the fixed shapes (no trav
 });
 test('render function no longer serves image.cms (it stays data-free: bytes in / bytes out only)', async () => {
   assert.deepEqual(await handleRender({ op: 'image.cms', bytes: 'AAAA' }, fakes()), { ok: false, code: 'bad-request' });
+});
+
+test('SEC-M3: magic bytes are checked BEFORE sharp: gif / svg / tiff / heif / avif / html / empty-ish never reach libvips', async () => {
+  let loaded = 0;
+  const p = createSharpProcessor({ loadSharp: async () => { loaded++; throw new Error('sharp must not be loaded'); } });
+  const ascii = (t: string) => new Uint8Array(Buffer.from(t));
+  const bad = [ascii('GIF89a......'), ascii('<svg xmlns="http://www.w3.org/2000/svg"/>'), new Uint8Array([0x49, 0x49, 0x2a, 0, 8, 0, 0, 0, 0, 0, 0, 0]), ascii('\0\0\0\x18ftypheic....'), ascii('\0\0\0\x1cftypavif....'), ascii('<html>x</html>'), new Uint8Array([0xff, 0xd8])];
+  for (const b of bad) await assert.rejects(p.cmsAsset(b), (e: unknown) => e instanceof ImageRejected && e.reason === 'format');
+  assert.equal(loaded, 0);
+});
+test('SEC-M3: image function keeps NO tenant credential between invocations (fresh cache per call; one load within a call)', async () => {
+  const { imageObjectsFor } = await import('../src/lambda/tenant-store.ts');
+  process.env.CMS_BUCKET ??= 'b'; process.env.AWS_REGION ??= 'ap-northeast-1';
+  let loads = 0;
+  const load = async (org: string) => { loads++; return { accessKeyId: 'AKIAX', secretAccessKey: 's', sessionToken: 't', expiration: Date.now() + 3600_000, org } as never; };
+  const inv1 = imageObjectsFor(load); // = one invocation
+  const a = inv1('org-a'); await a.presignGet('t/org-a/k', 60); await a.presignGet('t/org-a/k', 60);
+  assert.equal(loads, 1);
+  const inv2 = imageObjectsFor(load);
+  await inv2('org-a').presignGet('t/org-a/k', 60);
+  assert.equal(loads, 2); // not served from a warm-container cache
 });

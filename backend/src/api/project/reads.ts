@@ -30,10 +30,19 @@ function approvalView(it: Item, client: boolean): Record<string, AttrValue> {
 export async function listAudit(ctx: Ctx, prefix: string, map: (it: Item) => unknown): Promise<HandlerOut> {
   const e = await loadEnv(ctx);
   const pp = parsePageParams(ctx.query);
-  const r = await e.t.query({ table: 'audit', pk: projectPk(e.org, e.p), skPrefix: prefix, limit: pp.limit, ...(pp.cursor ? { cursor: pp.cursor } : {}) });
-  // the hand-edit trail (APPROVAL#designRefine#...) is staff-only: a customer's approvals list never carries it (D-39)
-  const items = isClient(ctx) ? r.items.filter((it) => !String(it.SK).startsWith('APPROVAL#designRefine#')) : r.items;
-  return ok(page(items.map(map), r.nextCursor));
+  // the hand-edit trail (APPROVAL#designRefine#...) is staff-only: a customer's approvals list never carries it (D-39).
+  // Filtered INSIDE the query loop: each query asks only for the remaining slots, so the cursor always sits right after the last returned row and a page is filled to
+  // `limit` (a bounded 3 extra queries when many hidden rows come first; a still-short page then carries a cursor so the client continues).
+  const client = isClient(ctx);
+  const items: Item[] = [];
+  let cursor = pp.cursor, next: string | undefined;
+  for (let q = 0; q < (client ? 4 : 1); q++) {
+    const r = await e.t.query({ table: 'audit', pk: projectPk(e.org, e.p), skPrefix: prefix, limit: pp.limit - items.length, ...(cursor ? { cursor } : {}) });
+    items.push(...(client ? r.items.filter((it) => !String(it.SK).startsWith('APPROVAL#designRefine#')) : r.items));
+    next = r.nextCursor; cursor = next;
+    if (!next || items.length >= pp.limit) break;
+  }
+  return ok(page(items.map(map), next));
 }
 export async function listMain(ctx: Ctx, prefix: string, map: (it: Item) => unknown): Promise<HandlerOut> {
   const e = await loadEnv(ctx);

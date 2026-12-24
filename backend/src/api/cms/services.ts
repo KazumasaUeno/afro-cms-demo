@@ -13,7 +13,8 @@ export interface ObjectStore {
   delete(key: string): Promise<void>;
   /** Content-Type, Content-Length (and x-amz-tagging when `tagging` is given) are part of the signature: the browser must send exactly these; `headers` lists them. */
   presignPut(key: string, o: { contentType: string; contentLength: number; expiresSec: number; tagging?: CmsTagValue }): Promise<{ url: string; headers: Record<string, string> }>;
-  presignGet(key: string, expiresSec: number): Promise<string>;
+  /** `contentDisposition` (optional) is signed as ResponseContentDisposition: refine export passes an ASCII `attachment` so the file downloads instead of rendering on the bucket origin. */
+  presignGet(key: string, expiresSec: number, o?: { contentDisposition?: string }): Promise<string>;
 }
 
 /** Thrown by an ImageProcessor for bytes it will not accept (format / pixels / unreadable). The reason is a short fixed word. */
