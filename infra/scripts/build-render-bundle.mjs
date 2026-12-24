@@ -1,6 +1,6 @@
 // U3e: render / image の成果物を infra/.build/ に作る（デプロイ前に 1 回。成果物は git に入れない）。
 //   .build/layer/{name}.zip       Chromium レイヤー（GitHub release をバージョン＋sha256 で固定。一致しなければ失敗）
-//   .build/render-fn/             backend/dist + puppeteer-core + sharp（linux-arm64 向け。npm --os=linux --cpu=arm64）
+//   .build/render-fn/             backend/dist + puppeteer-core + sharp（linux-arm64 向け。infra/render-bundle/render-fn の lock で npm ci）
 //   .build/image-fn/              backend/dist + sharp のみ
 // 前提: backend で `npm run build` 済み（backend/dist/src/lambda/ がある）。ネットワークが要る。秘密は扱わない。
 import { createHash } from 'node:crypto';
@@ -37,18 +37,34 @@ async function fetchLayer() {
   console.log('layer: verified sha256');
 }
 
+// 依存は infra/render-bundle/{name}/ の package.json + package-lock.json（コミット済み。backend/package-lock.json と同じ解決）。
+// lock が無い・package.json と食い違う・backend の固定バージョンと食い違うときは失敗する（`npm ci` が検査する）。
+export function checkLock(name, deps, dir) {
+  const pj = join(dir, 'package.json'), lk = join(dir, 'package-lock.json');
+  if (!existsSync(pj) || !existsSync(lk)) throw new Error(`${name}: ${dir} に package.json / package-lock.json が無い（コミット済みの lock が必須）`);
+  const want = Object.fromEntries(deps.map((d) => [d, ver(d)]));
+  const got = JSON.parse(readFileSync(pj, 'utf8')).dependencies ?? {};
+  if (JSON.stringify(want) !== JSON.stringify(got)) throw new Error(`${name}: package.json の dependencies が backend の固定バージョンと食い違う: ${JSON.stringify(got)} vs ${JSON.stringify(want)}`);
+  const root = JSON.parse(readFileSync(lk, 'utf8')).packages?.[''];
+  if (JSON.stringify(root?.dependencies ?? {}) !== JSON.stringify(want)) throw new Error(`${name}: package-lock.json が package.json と同期していない`);
+}
+
 function bundle(name, deps) {
+  const src = join(infra, 'render-bundle', name);
+  checkLock(name, deps, src);
   const out = join(build, name);
   rmSync(out, { recursive: true, force: true }); mkdirSync(out, { recursive: true });
   if (!existsSync(join(backend, 'dist', 'src', 'lambda'))) throw new Error('backend/dist が無い: backend で npm run build してから');
   cpSync(join(backend, 'dist'), out, { recursive: true });
-  writeFileSync(join(out, 'package.json'), JSON.stringify({ name, private: true, type: 'module', dependencies: Object.fromEntries(deps.map((d) => [d, ver(d)])) }, null, 2) + '\n');
-  // ネイティブ（sharp）は Lambda の linux-arm64 向けを取る。スクリプトは走らせない（--ignore-scripts。sharp 0.33+ は prebuilt の optional package を使う）
-  execFileSync('npm', ['install', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund', '--os=linux', '--cpu=arm64', '--libc=glibc'], { cwd: out, stdio: 'inherit', shell: process.platform === 'win32' });
+  cpSync(join(src, 'package.json'), join(out, 'package.json')); cpSync(join(src, 'package-lock.json'), join(out, 'package-lock.json'));
+  // ネイティブ（sharp）は Lambda の linux-arm64 向けを取る。スクリプトは走らせない（--ignore-scripts。sharp 0.33+ は prebuilt の optional package を使う）。npm ci は lock と package.json が食い違えば失敗する
+  execFileSync('npm', ['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund', '--os=linux', '--cpu=arm64', '--libc=glibc'], { cwd: out, stdio: 'inherit', shell: process.platform === 'win32' });
   if (!existsSync(join(out, 'node_modules', '@img', 'sharp-linux-arm64'))) throw new Error(`${name}: @img/sharp-linux-arm64 が入っていない`);
   console.log(`${name}: ok (${deps.join(', ')})`);
 }
 
-await fetchLayer();
-bundle('render-fn', ['puppeteer-core', 'sharp']);
-bundle('image-fn', ['sharp']);
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  await fetchLayer();
+  bundle('render-fn', ['puppeteer-core', 'sharp']);
+  bundle('image-fn', ['sharp']);
+}

@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { App } from 'aws-cdk-lib';
 import { Template } from 'aws-cdk-lib/assertions';
 import { build } from '../lib/build.ts';
@@ -80,13 +81,47 @@ test('api-cms: IMAGE_FUNCTION_NAME・STUDIO_AI_MODE=off・STUDIO_HTML_IO（stg=i
   }
 });
 
-test('手直しの書き出し・取り込みの経路は api-cms 宛（汎用の proxy＝api-identity へ落とさない）', () => {
-  assert.ok(CMS_ROUTES.includes('/v1/projects/{p}/design/refine:export') && CMS_ROUTES.includes('/v1/projects/{p}/design/refine:import'));
+test('手直しの書き込み経路（export/import/submit/withdraw/approve/proxyApprove の 6 本）は api-cms 宛。backend contracts/routes.ts の refine 書き込み経路と一致（汎用の proxy＝api-identity へ落とさない）', () => {
+  // backend の契約から refine の POST 経路を読み取る（Services.refine を結線しているのは api-cms だけ）
+  const src = readFileSync(new URL('../../backend/contracts/routes.ts', import.meta.url), 'utf8');
+  const contract = [...src.matchAll(/'POST',\s*`\$\{PP\}(\/design\/refine:[A-Za-z]+)`/g)].map((m) => `/v1/projects/{p}${m[1]}`).sort();
+  assert.equal(contract.length, 6, `contracts の refine POST 経路が 6 本でない: ${contract.join(',')}`);
+  const mine = CMS_ROUTES.filter((k) => k.includes('/design/refine:')).slice().sort();
+  assert.deepEqual(mine, contract);
   for (const env of ENVS) {
     const api = stack(env, 'api');
     const routes = res(api, 'AWS::ApiGatewayV2::Route').map(([, r]) => r.Properties.RouteKey as string);
-    assert.ok(routes.some((k) => k.endsWith('/v1/projects/{p}/design/refine:export')) && routes.some((k) => k.endsWith('/v1/projects/{p}/design/refine:import')));
+    for (const c of contract) assert.ok(routes.some((k) => k.endsWith(c)), `${env}: ${c}`);
   }
+});
+
+test('render バンドル: lock がコミットされ backend の lock と同じ解決（puppeteer-core / sharp と推移依存・linux-arm64 の optional を含む）。lock が無い・同期していなければスクリプトは拒否する', async () => {
+  const { checkLock } = await import('../scripts/build-render-bundle.mjs');
+  const be = JSON.parse(readFileSync(new URL('../../backend/package-lock.json', import.meta.url), 'utf8')).packages as Record<string, { version: string }>;
+  const root = new URL('../render-bundle/', import.meta.url);
+  const sets: Record<string, string[]> = { 'render-fn': ['puppeteer-core', 'sharp'], 'image-fn': ['sharp'] };
+  for (const [name, deps] of Object.entries(sets)) {
+    const dir = fileURLToPath(new URL(`${name}/`, root));
+    checkLock(name, deps, dir); // 例外なし
+    const lock = JSON.parse(readFileSync(`${dir}package-lock.json`, 'utf8')).packages as Record<string, { version: string }>;
+    const keys = Object.keys(lock).filter((k) => k);
+    assert.ok(keys.length > 0);
+    for (const k of keys) assert.equal(lock[k].version, be[k]?.version, `${name}: ${k} が backend の lock と違う`);
+    assert.ok(keys.some((k) => k.endsWith('@img/sharp-linux-arm64')), `${name}: linux-arm64 の optional が lock に無い`);
+  }
+  assert.throws(() => checkLock('x', ['sharp'], fileURLToPath(new URL('nonexistent/', root))), /lock が必須/);
+  assert.throws(() => checkLock('x', ['sharp'], fileURLToPath(new URL('render-fn/', root))), /食い違う|同期していない/); // deps 不一致
+});
+
+test('Chromium レイヤー: render-layer.json の version が backend の @sparticuz/chromium（devDependency）と一致し、url・name に同じ版が入り、sha256 の出所が記録されている', () => {
+  const layer = JSON.parse(readFileSync(new URL('../lib/render-layer.json', import.meta.url), 'utf8'));
+  const pkg = JSON.parse(readFileSync(new URL('../../backend/package.json', import.meta.url), 'utf8'));
+  const v = pkg.devDependencies['@sparticuz/chromium'];
+  assert.match(v, /^\d+\.\d+\.\d+$/);
+  assert.equal(layer.version, v);
+  assert.ok(layer.url.includes(`/v${v}/`) && layer.name.includes(`v${v}`));
+  assert.match(layer.sha256, /^[0-9a-f]{64}$/);
+  assert.ok(typeof layer.sha256Source === 'string' && layer.sha256Source.length > 20);
 });
 
 test('S3: refine-export の 1 日ライフサイクル（upload と同じ形）・タグ付けは 3 つの接頭辞だけ・タグのキーは cms-kind だけ', () => {

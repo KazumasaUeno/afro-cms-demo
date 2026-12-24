@@ -1,6 +1,8 @@
 {
   "name": "chromium-v158.0.1-layer.arm64.zip",
+  "version": "158.0.1",
   "url": "https://github.com/Sparticuz/chromium/releases/download/v158.0.1/chromium-v158.0.1-layer.arm64.zip",
   "sha256": "33380908981ae19fb16ae46bf81ee5b2aa32519c0fc520c50b0f60f97087f196",
-  "bytes": 69745962
+  "bytes": 69745962,
+  "sha256Source": "Computed by us (sha256 of the downloaded GitHub release asset on first fetch, then pinned here); the release publishes no checksum. Re-verify and update only together with a backend @sparticuz/chromium version bump (test: render-layer version == backend devDependency)."
 }

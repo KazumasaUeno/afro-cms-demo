@@ -114,6 +114,7 @@ export class AccessStack extends Stack {
       environment: { BROKER_FUNCTION: fnName(env, 'stsBroker'), CMS_BUCKET: cmsBucketName(env) }, memorySize: 1024, timeout: Duration.seconds(30), alarmTopic: props.alertTopic,
     });
     fns.apiCms.role.addToPolicy(new iam.PolicyStatement({ actions: ['lambda:InvokeFunction'], resources: [fnArn(env, 'image')] }));
+    // TODO(SEC C1・未適用): render の呼び出し元を結線する前に必ず入れる = (1) 隔離サブネット（NAT 無し・VPC エンドポイント無し・SG の egress 無し）に置く。NAT への経路が追加されたらテストが落ちること (2) フォントは同梱（RENDER_FONT_DIR）して外部取得しない (3) reserved concurrency を設定。詳細: infra/docs/RENDER_ISOLATION_TODO.md
     // render: ログ以外の権限なし・仲介役を呼ばない・全社共通を引き受けない。VPC の外（[DECISION PENDING security-engineer] VPC 外だとメタデータ・公開網へ出られる。renderer 側の allow-list が一次の防御）。呼び出し元の結線は backend が決まってから
     const chromium: { name: string } = JSON.parse(readFileSync(new URL('../render-layer.json', import.meta.url), 'utf8'));
     const chromiumLayer = new lambda.LayerVersion(this, 'ChromiumLayer', {
