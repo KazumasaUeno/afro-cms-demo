@@ -1,0 +1,10 @@
+{
+  "name": "Noto Sans JP",
+  "release": "Sans2.004",
+  "url": "https://github.com/notofonts/noto-cjk/releases/download/Sans2.004/16_NotoSansJP.zip",
+  "sha256": "2bbdd2c20f30670b39ca735c96d75f1fdabdb348103e43b820cf17701fd22b18",
+  "bytes": 27139567,
+  "files": ["NotoSansJP-Regular.otf", "NotoSansJP-Medium.otf", "NotoSansJP-Bold.otf"],
+  "license": "SIL Open Font License 1.1 (LICENSE in the zip; copied into the bundle as fonts/LICENSE.NotoSansJP.txt)",
+  "sha256Source": "Computed by us (sha256 of the downloaded GitHub release asset, then pinned; the release publishes no checksum). Re-verify and update only deliberately."
+}

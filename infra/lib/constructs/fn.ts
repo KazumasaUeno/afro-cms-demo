@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { Duration, RemovalPolicy } from 'aws-cdk-lib';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
 import * as cwActions from 'aws-cdk-lib/aws-cloudwatch-actions';
+import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
@@ -51,6 +52,11 @@ export interface AppFnProps {
   /** 指定すると dist / src の代わりにこのコードを使う（U3e: render / image の zip。native 依存を含む） */
   code?: lambda.Code;
   layers?: lambda.ILayerVersion[];
+  /** 予約同時実行数（無指定＝予約しない）。アカウントの未予約枠が 10 を下回る設定は AWS が拒否する */
+  reservedConcurrentExecutions?: number;
+  vpc?: ec2.IVpc;
+  vpcSubnets?: ec2.SubnetSelection;
+  securityGroups?: ec2.ISecurityGroup[];
 }
 
 /**
@@ -82,6 +88,8 @@ export function appFn(scope: Construct, id: string, p: AppFnProps): { fn: lambda
     environment: p.environment,
     timeout: p.timeout ?? Duration.seconds(10),
     memorySize: p.memorySize ?? 256,
+    reservedConcurrentExecutions: p.reservedConcurrentExecutions,
+    vpc: p.vpc, vpcSubnets: p.vpcSubnets, securityGroups: p.securityGroups,
     description: `afro-cms ${p.env} ${FN[p.key]}`,
   });
   if (p.alarmTopic) {

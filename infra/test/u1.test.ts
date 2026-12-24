@@ -79,6 +79,7 @@ test('全 IAM ロール（自動生成を含む）に環境ごとの permissions
   }
 });
 
+const ENI_DESCRIBE = ['ec2:DescribeNetworkInterfaces', 'ec2:DescribeSubnets', 'ec2:DeleteNetworkInterface', 'ec2:AssignPrivateIpAddresses', 'ec2:UnassignPrivateIpAddresses']; // render の VPC 接続（ENI）だけが資源 * を持てる
 // 例外（AWS が要求する形）。ここに載せたものだけが AWS 管理ポリシーを持てる。
 const MANAGED_ALLOWLIST: Record<string, string> = {
   CustomS3AutoDeleteObjectsCustomResourceProviderRole: 'stg の自動削除（prod では使わない）。boundary の内側',
@@ -93,7 +94,9 @@ test('全部入りのロール 0 本: Allow に * の操作・サービス:* ・
         if (st.Effect !== 'Allow') continue; // Deny の '*' は安全側（DenyAfterSwitch 等）
         checked++;
         for (const a of actionsOf(st)) assert.ok(a !== '*' && !a.endsWith(':*'), `${env}-${part} ${owner}: Action ${a}`);
-        for (const r of arr(st.Resource)) assert.notEqual(r, '*', `${env}-${part} ${owner}: Resource *`);
+        // 例外: Lambda の VPC 接続に要る ec2 の Describe（資源を絞れない読み取りだけ。render の ENI 用）
+        const describeOnly = actionsOf(st).every((a) => ENI_DESCRIBE.includes(a));
+        for (const r of arr(st.Resource)) assert.ok(r !== '*' || describeOnly, `${env}-${part} ${owner}: Resource *`);
         assert.equal(st.NotAction, undefined, `${owner}: NotAction`);
       }
       for (const [id, r] of resources(t, 'AWS::IAM::Role')) {
@@ -557,8 +560,9 @@ test('AppSync の認可 Lambda への invoke 権限は SourceArn（API）つき�
           const str = typeof r === 'string' ? r : flat(r);
           const w = (typeof r === 'string' ? r : '').includes('*');
           if (!w) continue;
+          if (str === '*' && actionsOf(st).every((a) => ENI_DESCRIBE.includes(a))) continue; // render の ENI 用 Describe（資源を絞れない読み取り）
           seen++;
-          assert.ok(allowed.some((re) => re.test(str)) || /table\/afrocms-(stg|prod)-cms-\*\/stream\/\*$/.test(str) || /:userpool\/\*$/.test(str) || /:identity\/\*$/.test(str), `${owner}: 許可リスト外のワイルドカード ${str}`);
+          assert.ok(allowed.some((re) => re.test(str)) || /table\/afrocms-(stg|prod)-cms-\*\/stream\/\*$/.test(str) || /:userpool\/\*$/.test(str) || /:identity\/\*$/.test(str) || /:network-interface\/\*$/.test(str), `${owner}: 許可リスト外のワイルドカード ${str}`);
         }
       }
     }

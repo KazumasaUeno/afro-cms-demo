@@ -42,9 +42,15 @@ test('render: nodejs22.x / arm64 / 2048MB / 60s / Chromium レイヤー・環境
     const p = fnOf(env, 'render');
     assert.equal(p.Runtime, 'nodejs22.x'); assert.deepEqual(p.Architectures, ['arm64']);
     assert.equal(p.Handler, 'src/lambda/render.handler'); assert.equal(p.MemorySize, 2048); assert.equal(p.Timeout, 60);
-    assert.equal(arr(p.Layers).length, 1); assert.ok(!p.Environment && !p.VpcConfig);
+    assert.equal(arr(p.Layers).length, 1);
+    // SEC C2: フォント同梱（外部取得の許可ホストは空になる）
+    assert.deepEqual(p.Environment.Variables, { RENDER_FONT_DIR: '/var/task/fonts', FONTCONFIG_PATH: '/var/task/fontconfig' });
+    // SEC C3: stg はアカウント上限 10 で予約できない（予約すると失敗する）。設定するなら 5 以下
+    assert.ok(p.ReservedConcurrentExecutions === undefined || p.ReservedConcurrentExecutions <= 5);
+    if (env === 'stg') assert.equal(p.ReservedConcurrentExecutions, undefined);
+    assert.ok(p.VpcConfig, 'render は隔離 VPC に置く');
     const acts = stmtsOf(env, 'render').flatMap((s) => arr(s.Action) as string[]);
-    assert.deepEqual([...new Set(acts)].sort(), ['logs:CreateLogStream', 'logs:PutLogEvents']);
+    assert.deepEqual([...new Set(acts)].sort(), ['ec2:AssignPrivateIpAddresses', 'ec2:CreateNetworkInterface', 'ec2:DeleteNetworkInterface', 'ec2:DescribeNetworkInterfaces', 'ec2:DescribeSubnets', 'ec2:UnassignPrivateIpAddresses', 'logs:CreateLogStream', 'logs:PutLogEvents']);
     assert.ok(!(TENANT_BROKER_INVOKERS as string[]).includes('render') && !(GLOBAL_ASSUMERS as string[]).includes('render'));
     const layer = res(stack(env, 'access'), 'AWS::Lambda::LayerVersion');
     assert.equal(layer.length, 1);
@@ -157,4 +163,56 @@ test('cms-main の TTL は属性 ttl で有効', () => {
 test('Chromium レイヤーは版＋sha256 で固定（lib/render-layer.json）', () => {
   const j = JSON.parse(readFileSync(new URL('../lib/render-layer.json', import.meta.url), 'utf8'));
   assert.match(j.name, /^chromium-v158\.0\.1-layer\.arm64\.zip$/); assert.match(j.sha256, /^[0-9a-f]{64}$/); assert.ok(j.url.includes('/v158.0.1/'));
+});
+
+// ---- SEC C1: render の隔離（NAT / IGW / エンドポイント / egress が増えたら落ちる）
+test('SEC C1: render は隔離サブネット（経路は VPC 内 local だけ）・NAT/IGW/VPC エンドポイント/ピアリング/TGW 無し・SG の egress 無し（ダミー 1 件だけ）・ingress 無し', () => {
+  for (const env of ENVS) {
+    const t = stack(env, 'access');
+    const vpcs = res(t, 'AWS::EC2::VPC');
+    assert.equal(vpcs.length, 1, `${env}: VPC は 1 つだけ（render 用）`);
+    for (const type of ['AWS::EC2::NatGateway', 'AWS::EC2::InternetGateway', 'AWS::EC2::VPCGatewayAttachment', 'AWS::EC2::VPCEndpoint', 'AWS::EC2::EgressOnlyInternetGateway', 'AWS::EC2::VPCPeeringConnection', 'AWS::EC2::TransitGatewayAttachment', 'AWS::EC2::VPNGateway', 'AWS::EC2::EIP', 'AWS::EC2::CarrierGateway', 'AWS::EC2::VPCEndpointService']) {
+      assert.equal(res(t, type).length, 0, `${env}: ${type} が増えた（隔離が壊れる）`);
+    }
+    // サブネット: 1〜2 個・public IP を付けない・全部 render 関数が使う
+    const subnets = res(t, 'AWS::EC2::Subnet');
+    assert.ok(subnets.length >= 1 && subnets.length <= 2, `${env}: サブネット ${subnets.length}`);
+    for (const [, s] of subnets) assert.notEqual(s.Properties.MapPublicIpOnLaunch, true);
+    // ルート: 外向きの経路は 1 本も無い（Route リソース無し）。ルートテーブルへ 0.0.0.0/0 などが入ったら落ちる
+    assert.equal(res(t, 'AWS::EC2::Route').length, 0, `${env}: AWS::EC2::Route が増えた（NAT/IGW への経路の疑い）`);
+    for (const [, rt] of res(t, 'AWS::EC2::RouteTable')) assert.ok(!('Routes' in rt.Properties));
+    assert.ok(!/0\.0\.0\.0\/0|::\/0|NatGatewayId|GatewayId|TransitGatewayId|VpcEndpointId|VpcPeeringConnectionId|InstanceId|NetworkInterfaceId/.test(flat(res(t, 'AWS::EC2::Route').concat(res(t, 'AWS::EC2::RouteTable')))));
+    // SG: egress はダミー（255.255.255.255/32 icmp 252 = CDK が allowAllOutbound:false で入れる「何も通さない」規則）だけ・ingress 無し
+    const sgs = res(t, 'AWS::EC2::SecurityGroup').filter(([, r]) => r.Properties.GroupName === `${pfx(env)}-render-iso`);
+    assert.equal(sgs.length, 1);
+    const eg = arr(sgs[0][1].Properties.SecurityGroupEgress) as Json[];
+    assert.ok(eg.length <= 1 && eg.every((e) => e.CidrIp === '255.255.255.255/32' && e.IpProtocol === 'icmp'), `${env}: SG の egress が増えた: ${flat(eg)}`);
+    assert.equal(arr(sgs[0][1].Properties.SecurityGroupIngress).length, 0);
+    assert.equal(res(t, 'AWS::EC2::SecurityGroupEgress').length, 0); assert.equal(res(t, 'AWS::EC2::SecurityGroupIngress').length, 0);
+    // render は VPC 設定を持ち、その SG とサブネットだけを使う。他の関数は VPC に入れない（NAT 無しで外へ出られなくなるため）
+    const fns = res(t, 'AWS::Lambda::Function');
+    for (const [, f] of fns) {
+      if (f.Properties.FunctionName === fnName(env, 'render')) { assert.equal(f.Properties.VpcConfig.SubnetIds.length, subnets.length); assert.equal(arr(f.Properties.VpcConfig.SecurityGroupIds).length, 1); } else assert.ok(!f.Properties.VpcConfig, String(f.Properties.FunctionName));
+    }
+    // ENI 権限は VPC 用の管理ポリシーではなく絞ったインラインだけ
+    assert.ok(!/AWSLambdaVPCAccessExecutionRole/.test(flat(res(t, 'AWS::IAM::Role'))));
+  }
+});
+
+test('SEC C1: 他のスタックに VPC / エンドポイント / NAT が無い（隔離 VPC に後から足されない）', () => {
+  for (const [name, t] of Object.entries(T)) {
+    if (name.endsWith('-access')) continue;
+    for (const type of ['AWS::EC2::VPC', 'AWS::EC2::VPCEndpoint', 'AWS::EC2::NatGateway', 'AWS::EC2::InternetGateway']) assert.equal(res(t, type).length, 0, `${name}: ${type}`);
+  }
+});
+
+test('SEC C2: フォントは版固定（release + sha256 + サイズ）・render バンドルのスクリプトが検証して fonts/ と fontconfig/ を作る・OFL の LICENSE を同梱', () => {
+  const f = JSON.parse(readFileSync(new URL('../lib/render-font.json', import.meta.url), 'utf8'));
+  assert.match(f.sha256, /^[0-9a-f]{64}$/); assert.ok(f.bytes > 1e6); assert.match(f.url, /^https:\/\/github\.com\/notofonts\/noto-cjk\/releases\/download\/Sans2\.\d+\//);
+  assert.ok(f.files.length >= 1 && f.files.every((n: string) => /^NotoSansJP-[A-Za-z]+\.otf$/.test(n)));
+  assert.match(f.license, /OFL|Open Font License/);
+  const src = readFileSync(new URL('../scripts/build-render-bundle.mjs', import.meta.url), 'utf8');
+  for (const needle of ['font.sha256', 'LICENSE.NotoSansJP.txt', 'fonts.conf', "bundle('render-fn', ['puppeteer-core', 'sharp'], fontsDir)"]) assert.ok(src.includes(needle), needle);
+  // 外部取得なし: fontconfig は同梱ディレクトリと Chromium の展開先だけを見る
+  assert.match(src, /<dir>\/var\/task\/fonts<\/dir>/); assert.ok(!/<dir>https?:/.test(src));
 });

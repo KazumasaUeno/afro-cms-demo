@@ -1,6 +1,7 @@
 import { CfnOutput, Duration, RemovalPolicy, Stack } from 'aws-cdk-lib';
 import type { StackProps } from 'aws-cdk-lib';
 import * as appsync from 'aws-cdk-lib/aws-appsync';
+import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as events from 'aws-cdk-lib/aws-events';
 import * as targets from 'aws-cdk-lib/aws-events-targets';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
@@ -14,6 +15,7 @@ import * as sns from 'aws-cdk-lib/aws-sns';
 import type { Construct } from 'constructs';
 import { readFileSync } from 'node:fs';
 import { appFn, builtCode } from '../constructs/fn.ts';
+import { RENDER_ENV, RENDER_RESERVED_CONCURRENCY } from '../render-config.ts';
 import {
   GLOBAL_ASSUMERS, REALTIME_FNS, REALTIME_NAMESPACES, realtimeGlobalRoleName, TENANT_ONLY_FNS, cmsBucketName, diagnosisFlowArn, TENANT_BROKER_INVOKERS, authCounterTableName, breakGlassRoleName, fnArn, fnName, fnRoleArn, globalRoleName, migrationRoleName, pfx, roleArn, tableArn, tableName, tenantRoleName,
 } from '../names.ts';
@@ -114,8 +116,14 @@ export class AccessStack extends Stack {
       environment: { BROKER_FUNCTION: fnName(env, 'stsBroker'), CMS_BUCKET: cmsBucketName(env) }, memorySize: 1024, timeout: Duration.seconds(30), alarmTopic: props.alertTopic,
     });
     fns.apiCms.role.addToPolicy(new iam.PolicyStatement({ actions: ['lambda:InvokeFunction'], resources: [fnArn(env, 'image')] }));
-    // TODO(SEC C1・未適用): render の呼び出し元を結線する前に必ず入れる = (1) 隔離サブネット（NAT 無し・VPC エンドポイント無し・SG の egress 無し）に置く。NAT への経路が追加されたらテストが落ちること (2) フォントは同梱（RENDER_FONT_DIR）して外部取得しない (3) reserved concurrency を設定。詳細: infra/docs/RENDER_ISOLATION_TODO.md
-    // render: ログ以外の権限なし・仲介役を呼ばない・全社共通を引き受けない。VPC の外（[DECISION PENDING security-engineer] VPC 外だとメタデータ・公開網へ出られる。renderer 側の allow-list が一次の防御）。呼び出し元の結線は backend が決まってから
+    // render（Chromium）: SEC C1 = 隔離サブネット（NAT 無し・IGW 無し・VPC エンドポイント無し・SG の egress 無し＝外へ出られない）／ C2 = フォントは同梱（RENDER_FONT_DIR・FONTCONFIG_PATH。実行時の外部取得なし＝許可ホストは空）／ C3 = reserved concurrency（stg はアカウント上限 10 で予約不可＝RENDER_RESERVED_CONCURRENCY 参照）。
+    //      ログ以外の権限なし（+ ENI の作成・削除だけ。下）・仲介役を呼ばない・全社共通を引き受けない。詳細: infra/docs/RENDER_ISOLATION_TODO.md
+    const iso = new ec2.Vpc(this, 'RenderVpc', {
+      vpcName: `${pfx(env)}-render-iso`, ipAddresses: ec2.IpAddresses.cidr('10.77.0.0/24'), maxAzs: 2, natGateways: 0,
+      createInternetGateway: false, restrictDefaultSecurityGroup: false,
+      subnetConfiguration: [{ name: 'isolated', subnetType: ec2.SubnetType.PRIVATE_ISOLATED, cidrMask: 28 }],
+    });
+    const renderSg = new ec2.SecurityGroup(this, 'RenderSg', { vpc: iso, securityGroupName: `${pfx(env)}-render-iso`, description: 'render fn: NO egress, NO ingress (isolated)', allowAllOutbound: false });
     const chromium: { name: string } = JSON.parse(readFileSync(new URL('../render-layer.json', import.meta.url), 'utf8'));
     const chromiumLayer = new lambda.LayerVersion(this, 'ChromiumLayer', {
       layerVersionName: `${pfx(env)}-chromium`,
@@ -124,10 +132,17 @@ export class AccessStack extends Stack {
       compatibleRuntimes: [lambda.Runtime.NODEJS_22_X], compatibleArchitectures: [lambda.Architecture.ARM_64],
       removalPolicy: RemovalPolicy.DESTROY,
     });
-    appFn(this, 'Fn-render', {
+    const renderFn = appFn(this, 'Fn-render', {
       env, key: 'render', src: 'placeholder', code: builtCode('render-fn', 'placeholder'), handler: 'src/lambda/render.handler',
       layers: [chromiumLayer], memorySize: 2048, timeout: Duration.seconds(60), alarmTopic: props.alertTopic,
+      environment: RENDER_ENV, reservedConcurrentExecutions: RENDER_RESERVED_CONCURRENCY[env],
+      vpc: iso, vpcSubnets: { subnetType: ec2.SubnetType.PRIVATE_ISOLATED }, securityGroups: [renderSg],
     });
+    // ENI の作成・削除だけ（AWSLambdaVPCAccessExecutionRole 相当を、この VPC のサブネット・SG・ENI に絞る。Describe 系は資源を絞れない）
+    const subnetArns = iso.isolatedSubnets.map((sn) => `arn:aws:ec2:${this.region}:${this.account}:subnet/${sn.subnetId}`);
+    renderFn.role.addToPolicy(new iam.PolicyStatement({ sid: 'EniCreate', actions: ['ec2:CreateNetworkInterface'], resources: [...subnetArns, `arn:aws:ec2:${this.region}:${this.account}:security-group/${renderSg.securityGroupId}`, `arn:aws:ec2:${this.region}:${this.account}:network-interface/*`] }));
+    renderFn.role.addToPolicy(new iam.PolicyStatement({ sid: 'EniManage', actions: ['ec2:DeleteNetworkInterface', 'ec2:AssignPrivateIpAddresses', 'ec2:UnassignPrivateIpAddresses'], resources: ['*'] }));  // Lambda は作成時に資源 * で削除権限を試す（ENI の ARN や ec2:Subnet 条件では CreateFunction が失敗 = 2026-12-24 実測 2 回）。ENI 操作の 3 種だけ
+    renderFn.role.addToPolicy(new iam.PolicyStatement({ sid: 'EniDescribe', actions: ['ec2:DescribeNetworkInterfaces', 'ec2:DescribeSubnets'], resources: ['*'] }));
     // ---- 全社共通ロール: 信頼は GLOBAL_ASSUMERS の実行ロールだけ（自分のロールで直接引き受ける。細かい絞りは U3a 段階末の security 確認）
     new iam.Role(this, 'GlobalRole', {
       roleName: globalRoleName(env),
