@@ -107,8 +107,8 @@ export class AccessStack extends Stack {
       // U3d: 診断。AI_*_MODE は未設定＝off（既定で全部 off。on にするのは費用・外部送信の判断後）。DIAGNOSIS_FLOW_ARN は backend の SFN キュー実装が読む（名前から組み立てた ARN。下の StartExecution 権限と対）
       diagnosisWorker: dataEnv, diagnosisTick: { ...dataEnv, DIAGNOSIS_FLOW_ARN: diagnosisFlowArn(env) },
       // U3e part 2: studio / present。AI は off（外部送信・費用の判断後）。*_FLOW_ARN の名前は ASSUMPTION（backend は未結線＝読むコードが無い。DIAGNOSIS_FLOW_ARN と同形）。AFRO_ORG_ID は任意（stg は AFRO 組織が未作成＝未設定。backend は未設定だと present の経路が 503 FEATURE_OFF で閉じる）
-      studioWorker: { ...dataEnv, ...RENDER_CLIENT_ENV(env), STUDIO_AI_MODE: 'off' }, presentWorker: { ...dataEnv, ...RENDER_CLIENT_ENV(env), PRESENT_AI_MODE: 'off' },
-      apiIdentity: { ...apiEnv, DIAGNOSIS_FLOW_ARN: diagnosisFlowArn(env), STUDIO_FLOW_ARN: studioFlowArn(env), PRESENT_FLOW_ARN: presentFlowArn(env), STUDIO_AI_MODE: 'off', PRESENT_AI_MODE: 'off', ...(process.env.AFROCMS_AFRO_ORG_ID ? { AFRO_ORG_ID: process.env.AFROCMS_AFRO_ORG_ID } : {}) }, apiAdmin: apiEnv, authPresignup: dataEnv, authPostconfirmation: dataEnv, sweep: dataEnv,
+      studioWorker: { ...dataEnv, CMS_BUCKET: cmsBucketName(env), ...RENDER_CLIENT_ENV(env), STUDIO_AI_MODE: 'off' }, presentWorker: { ...dataEnv, CMS_BUCKET: cmsBucketName(env), ...RENDER_CLIENT_ENV(env), PRESENT_AI_MODE: 'off' },
+      apiIdentity: { ...apiEnv, CMS_BUCKET: cmsBucketName(env), RUN_CONCURRENCY_CAP: '3', DIAGNOSIS_FLOW_ARN: diagnosisFlowArn(env), STUDIO_FLOW_ARN: studioFlowArn(env), PRESENT_FLOW_ARN: presentFlowArn(env), STUDIO_AI_MODE: 'off', PRESENT_AI_MODE: 'off', ...(process.env.AFROCMS_AFRO_ORG_ID ? { AFRO_ORG_ID: process.env.AFROCMS_AFRO_ORG_ID } : {}) }, apiAdmin: { ...apiEnv, RUN_CONCURRENCY_CAP: '3' }, authPresignup: dataEnv, authPostconfirmation: dataEnv, sweep: dataEnv,
       streamInvite: { ...dataEnv, USER_POOL_ID: props.userPoolId },
     };
     const fns = Object.fromEntries([...GLOBAL_ASSUMERS, ...REALTIME_FNS, ...TENANT_ONLY_FNS].map((k) => [k, appFn(this, `Fn-${k}`, {
@@ -126,7 +126,8 @@ export class AccessStack extends Stack {
     //      ログ以外の権限なし（+ ENI の作成・削除だけ。下）・仲介役を呼ばない・全社共通を引き受けない。詳細: infra/docs/RENDER_ISOLATION_TODO.md
     const iso = new ec2.Vpc(this, 'RenderVpc', {
       vpcName: `${pfx(env)}-render-iso`, ipAddresses: ec2.IpAddresses.cidr('10.77.0.0/24'), maxAzs: 2, natGateways: 0,
-      createInternetGateway: false, restrictDefaultSecurityGroup: false,
+      createInternetGateway: false, restrictDefaultSecurityGroup: false, enableDnsSupport: false, enableDnsHostnames: false, // SEC M-A: VPC の DNS も無効（名前解決の経路も無い。render はフォントを同梱しており DNS を使わない）
+     
       subnetConfiguration: [{ name: 'isolated', subnetType: ec2.SubnetType.PRIVATE_ISOLATED, cidrMask: 28 }],
     });
     const renderSg = new ec2.SecurityGroup(this, 'RenderSg', { vpc: iso, securityGroupName: `${pfx(env)}-render-iso`, description: 'render fn: NO egress, NO ingress (isolated)', allowAllOutbound: false });

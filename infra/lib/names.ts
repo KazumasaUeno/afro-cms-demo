@@ -117,7 +117,7 @@ export const roleArn = (env: AppEnv, name: string): string => `arn:aws:iam::${AC
 
 /** 全社共通の項目のキー（会社の接頭辞 T# が付かないもの。authz-mapping G-2）。GSI のパーティションキーの値を含む。 */
 /** backend/src/platform/keys.ts（feat/aws-backend-u2 bdf1950）の GLOBAL_KEY_PATTERNS と同じ並び・同じ値（PROJ#・IDEM# を追加。ORG# は会社情報・フォーム閲覧記録で使うので残す）。 */
-export const GLOBAL_KEY_PATTERNS = ['USER#*', 'INVITE#*', 'SITEKEY#*', 'ORG#*', 'DOMAIN#*', 'EMAIL#*', 'PROJ#*', 'IDEM#*', 'PROJECTS', 'APPROVALS', 'EXPIRY'];
+export const GLOBAL_KEY_PATTERNS = ['USER#*', 'INVITE#*', 'SITEKEY#*', 'ORG#*', 'DOMAIN#*', 'EMAIL#*', 'PROJ#*', 'IDEM#*', 'RUNCAP#*', 'PROJECTS', 'APPROVALS', 'EXPIRY']; // RUNCAP#*: 同時に走る studio / present の実行数の上限カウンタ（全社共通・RUN_CONCURRENCY_CAP）
 
 /** 移行専用ロール（U6）の有効期限 T_switch。[ASSUMPTION] 仮の日付。切り替えの日程が決まったら変える（過ぎると全操作が拒否される）。 */
 export const MIGRATION_CUTOFF_IS_PLACEHOLDER = true; // runbook で日時を確定したら false にする（prod の合成以外が通るようになる）

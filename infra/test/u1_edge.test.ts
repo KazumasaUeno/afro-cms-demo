@@ -338,7 +338,7 @@ test('射影 Lambda（U2 レビュー）: 自前のロール・boundary・cms-ma
 });
 
 test('全社共通のキー: backend の keys.ts（bdf1950）と同じ並び・PROJ#/IDEM# を含む。会社の案件一覧は T#{org}#PROJECTS（会社用）', () => {
-  assert.deepEqual(GLOBAL_KEY_PATTERNS, ['USER#*', 'INVITE#*', 'SITEKEY#*', 'ORG#*', 'DOMAIN#*', 'EMAIL#*', 'PROJ#*', 'IDEM#*', 'PROJECTS', 'APPROVALS', 'EXPIRY']);
+  assert.deepEqual(GLOBAL_KEY_PATTERNS, ['USER#*', 'INVITE#*', 'SITEKEY#*', 'ORG#*', 'DOMAIN#*', 'EMAIL#*', 'PROJ#*', 'IDEM#*', 'RUNCAP#*', 'PROJECTS', 'APPROVALS', 'EXPIRY']);
   const p = ACCESS_PATTERNS.find((x) => x.name === '会社の案件一覧')!;
   assert.equal(p.pk, 'T#{org}#PROJECTS');
   assert.equal(p.scope, 'tenant');

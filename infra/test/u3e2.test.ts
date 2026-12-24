@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { App } from 'aws-cdk-lib';
 import { Template } from 'aws-cdk-lib/assertions';
 import { build } from '../lib/build.ts';
-import { TENANT_BROKER_INVOKERS, GLOBAL_ASSUMERS, TENANT_ONLY_FNS, fnArn, fnName, fnRoleName, pfx, presentFlowArn, presentFlowName, studioFlowArn, studioFlowName } from '../lib/names.ts';
+import { TENANT_BROKER_INVOKERS, GLOBAL_ASSUMERS, TENANT_ONLY_FNS, fnArn, assetsBucketName, fnName, fnRoleName, pfx, presentFlowArn, presentFlowName, studioFlowArn, studioFlowName } from '../lib/names.ts';
 import type { AppEnv } from '../lib/names.ts';
 import { PRESENT_MAP_CONCURRENCY, STUDIO_MAP_CONCURRENCY } from '../lib/constructs/worker-flows.ts';
 import { tenantStatements } from '../lib/policies/data-access.ts';
@@ -45,6 +45,7 @@ test('worker 2 本: 15 分・tenant 専用（全社共通を引き受けない�
       assert.equal(v[k === 'studioWorker' ? 'STUDIO_AI_MODE' : 'PRESENT_AI_MODE'], 'off');
       assert.equal(v.IMAGE_FUNCTION_NAME, fnName(env, 'image')); assert.equal(v.RENDER_FUNCTION_NAME, fnName(env, 'render'));
       assert.ok(!f[1].Properties.VpcConfig);
+      assert.equal(v.CMS_BUCKET, assetsBucketName(env)); assert.ok(v.BROKER_FUNCTION);
       const role = res(stack(env, 'access'), 'AWS::IAM::Role').find(([, r]) => r.Properties.RoleName === fnRoleName(env, k))![0];
       const stmts = res(stack(env, 'access'), 'AWS::IAM::Policy').filter(([, p]) => flat(p.Properties.Roles).includes(role)).flatMap(([, p]) => arr(p.Properties.PolicyDocument.Statement) as Json[]);
       const inv = stmts.filter((s) => arr(s.Action).includes('lambda:InvokeFunction'));
@@ -60,6 +61,7 @@ test('api-identity: 2 つのフローの ARN（env）と states:StartExecution �
   for (const env of ENVS) {
     const acc = stack(env, 'access');
     const f = res(acc, 'AWS::Lambda::Function').find(([, r]) => r.Properties.FunctionName === fnName(env, 'apiIdentity'))![1];
+    assert.equal(f.Properties.Environment.Variables.RUN_CONCURRENCY_CAP, '3'); assert.equal(f.Properties.Environment.Variables.CMS_BUCKET, assetsBucketName(env));
     assert.equal(f.Properties.Environment.Variables.STUDIO_FLOW_ARN, studioFlowArn(env)); assert.equal(f.Properties.Environment.Variables.PRESENT_FLOW_ARN, presentFlowArn(env));
     const starts = res(acc, 'AWS::IAM::Policy').flatMap(([, p]) => (arr(p.Properties.PolicyDocument.Statement) as Json[]).filter((s) => arr(s.Action).includes('states:StartExecution')).map((s) => ({ roles: flat(p.Properties.Roles), res: flat(s.Resource) })));
     const mine = starts.filter((s) => s.res.includes(studioFlowName(env)) || s.res.includes(presentFlowName(env)));
@@ -151,4 +153,18 @@ test('stg の render 予約同時実行は置かない（上限 10）。Map の�
   assert.equal(STUDIO_MAP_CONCURRENCY + PRESENT_MAP_CONCURRENCY, 5);
   assert.ok(STUDIO_MAP_CONCURRENCY + PRESENT_MAP_CONCURRENCY < 10);
   void fnArn;
+});
+
+test('RUN_CONCURRENCY_CAP=3 は api-identity と api-admin・全社共通ロールの LeadingKeys に RUNCAP#*（共有の GlobalMain の中だけ）・tenant の ListBucket は自分の会社の接頭辞だけ', () => {
+  for (const env of ENVS) {
+    for (const k of ['apiIdentity', 'apiAdmin'] as const) {
+      const f = res(stack(env, 'access'), 'AWS::Lambda::Function').find(([, r]) => r.Properties.FunctionName === fnName(env, k))![1];
+      assert.equal(f.Properties.Environment.Variables.RUN_CONCURRENCY_CAP, '3', k);
+    }
+    const g = res(stack(env, 'access'), 'AWS::IAM::Role').find(([, r]) => r.Properties.RoleName === `${pfx(env)}-global-data`)![1];
+    const main = (g.Properties.Policies[0].PolicyDocument.Statement as Json[]).find((s) => s.Sid === 'GlobalMain');
+    assert.ok(main.Condition['ForAllValues:StringLike']['dynamodb:LeadingKeys'].includes('RUNCAP#*'));
+    const st = tenantStatements(env, 'arn:aws:kms:ap-northeast-1:000000000000:key/x') as Json[];
+    assert.deepEqual(st.find((s) => s.Sid === 'TenantFilesList').Condition.StringLike['s3:prefix'], ['t/${aws:PrincipalTag/org}/*']);
+  }
 });

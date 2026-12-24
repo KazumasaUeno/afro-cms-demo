@@ -10,7 +10,7 @@ import type { AppEnv } from '../names.ts';
 
 /**
  * U3e part 2: studio フロー / present フロー（Standard）。入力は MessageEnvelope（先頭の Pass が {envelope} に包む）。
- * 実行名は backend が付ける（studio = runId・present = payload.jobId）。
+ * 実行名は backend が付ける（studio・present とも payload.jobId）。
  * - task の入力は {step, envelope}（fail は {step:'fail', envelope, error}）。Retry は Lambda のサービス例外に 1 回だけ（指数）。
  * - どの task も Catch（States.ALL＝タイムアウト含む）→ fail step。fail 後は実行を正常終了させる（失敗は DB に記録される。実行が Failed / TimedOut になるのは fail step 自体の失敗か全体のタイムアウトだけ＝警報の対象）。
  * - Map の同時数: studio 3・present 2。stg のアカウント上限は 10 で render に予約を置けないため、render の同時呼び出しを上限の内側に収める。
@@ -77,7 +77,7 @@ export function buildWorkerFlows(s: Stack, env: AppEnv, o: { alarm: Alarm; remov
   // ---- studio: brief → Map(variants, 3) generate → finish
   const st = new Flow(s, 'Studio', 'studioWorker', env);
   const genDone = new sfn.Pass(s, 'Studio-item-done');
-  const gen = st.guard(st.task('generate'), 'generate', genDone).next(genDone); // Map の中: Catch → fail → この項目は終わり（他の項目は続く）
+  const gen = st.guard(st.task('generate'), 'generate', genDone).next(genDone); // Map の中: Catch → fail step（envelope は項目つき。どの variant を失敗にするかは backend の fail step が決める）→ この項目は終わり（他の項目は続く）
   const studioMap = new sfn.Map(s, 'Studio-variants', {
     stateName: 'Studio-variants', itemsPath: '$.envelope.payload.variants', maxConcurrency: STUDIO_MAP_CONCURRENCY, resultPath: sfn.JsonPath.DISCARD,
     itemSelector: { base: sfn.JsonPath.objectAt('$.envelope'), v: { variant: sfn.JsonPath.stringAt('$$.Map.Item.Value') } },

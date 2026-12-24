@@ -171,6 +171,7 @@ test('SEC C1: render は隔離サブネット（経路は VPC 内 local だけ�
     const t = stack(env, 'access');
     const vpcs = res(t, 'AWS::EC2::VPC');
     assert.equal(vpcs.length, 1, `${env}: VPC は 1 つだけ（render 用）`);
+    assert.equal(vpcs[0][1].Properties.EnableDnsSupport, false, `${env}: VPC の DNS 解決が有効（SEC M-A）`); assert.equal(vpcs[0][1].Properties.EnableDnsHostnames, false);
     for (const type of ['AWS::EC2::NatGateway', 'AWS::EC2::InternetGateway', 'AWS::EC2::VPCGatewayAttachment', 'AWS::EC2::VPCEndpoint', 'AWS::EC2::EgressOnlyInternetGateway', 'AWS::EC2::VPCPeeringConnection', 'AWS::EC2::TransitGatewayAttachment', 'AWS::EC2::VPNGateway', 'AWS::EC2::EIP', 'AWS::EC2::CarrierGateway', 'AWS::EC2::VPCEndpointService']) {
       assert.equal(res(t, type).length, 0, `${env}: ${type} が増えた（隔離が壊れる）`);
     }
