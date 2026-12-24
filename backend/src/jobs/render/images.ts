@@ -1,7 +1,10 @@
 // U3e render: ImageProcessor port (render Lambda side) + sharp adapter. Ports: functions/src/cms/image.ts (CMS asset: WebP, <=2560 edge, EXIF/GPS/ICC dropped, 40 Mpx)
 // and functions/src/present/resize.ts (screenshot: width<=1280, height<=8000, JPEG q80 mozjpeg, metadata dropped). sharp is loaded on first use; jobs run one at a time.
 import { ImageRejected } from '../../api/cms/services.ts';
+import { createHash } from 'node:crypto';
 import { sniffImageMime } from '../../shared/vendor/presentContract.ts';
+import { STUDIO_IMAGE_LIMITS, sniffStudioImageMime } from '../../shared/vendor/studioAiImages.ts';
+import type { StudioImageMime } from '../../shared/vendor/studioAiImages.ts';
 
 export const CMS_MAX_EDGE = 2560;
 export const CMS_MAX_PIXELS = 40_000_000;
@@ -15,15 +18,22 @@ export interface ImageProcessor {
   cmsAsset(bytes: Uint8Array): Promise<{ bytes: Uint8Array; width: number; height: number }>;
   /** Present screenshot: shrink to <=1280 wide (<=8000 high) JPEG. */
   resizeScreenshot(bytes: Uint8Array): Promise<{ bytes: Uint8Array; mime: 'image/jpeg' }>;
+  /** Studio image (functions/src/studioAi/images.ts reencodeStudioImage): sniff PNG/JPEG/WebP only, EXIF/GPS/ICC dropped, <=8 Mpx, width<=1200 (then 800), <=300 KB, alpha => WebP else JPEG. null = not acceptable (never throws). */
+  reencodeStudio(bytes: Uint8Array): Promise<{ sha: string; mime: StudioImageMime; w: number; h: number; bytes: Uint8Array } | null>;
+  /** Present Before photo (functions/src/present/shrink.ts shrinkImage): to <= maxBytes (width 1200 then 800; alpha => WebP else JPEG). Throws ImageRejected('format' | 'too-large' | 'unreadable'). */
+  shrinkImage(bytes: Uint8Array, maxBytes: number): Promise<{ bytes: Uint8Array; mime: 'image/jpeg' | 'image/webp' }>;
 }
+export const SHRINK_LIMIT_INPUT_PIXELS = { jpeg: 8192 * 8192, other: 4096 * 4096 } as const;
+export const SHRINK_STEPS = [{ width: 1200, quality: 70 }, { width: 800, quality: 60 }] as const;
+const STUDIO_STEPS = [{ width: STUDIO_IMAGE_LIMITS.maxWidth, quality: 78 }, { width: STUDIO_IMAGE_LIMITS.fallbackWidth, quality: 65 }] as const;
 
 interface Chain {
-  metadata(): Promise<{ format?: string; width?: number; height?: number; orientation?: number }>;
+  metadata(): Promise<{ format?: string; width?: number; height?: number; orientation?: number; hasAlpha?: boolean }>;
   rotate(): Chain;
   resize(o: Record<string, unknown>): Chain;
   extract(o: { left: number; top: number; width: number; height: number }): Chain;
   flatten(o: { background: string }): Chain;
-  webp(o: { quality: number }): Chain;
+  webp(o: { quality: number; alphaQuality?: number }): Chain;
   jpeg(o: { quality: number; mozjpeg: boolean }): Chain;
   toBuffer(o?: { resolveWithObject: true }): Promise<Buffer & { data?: Buffer; info?: { width: number; height: number } }>;
 }
@@ -73,6 +83,46 @@ export function createSharpProcessor(deps: { loadSharp?: () => Promise<SharpFn> 
       if (th > SHOT_MAX_HEIGHT) img = img.extract({ left: 0, top: 0, width: tw, height: SHOT_MAX_HEIGHT });
       const out = await img.flatten({ background: '#ffffff' }).jpeg({ quality: 80, mozjpeg: true }).toBuffer();
       return { bytes: new Uint8Array(out), mime: 'image/jpeg' as const };
+    }),
+    reencodeStudio: (bytes) => serial(async () => {
+      const L = STUDIO_IMAGE_LIMITS;
+      if (bytes.length === 0 || bytes.length > L.fetchBytes || sniffStudioImageMime(bytes) === null) return null;
+      try {
+        const s = await sharp();
+        const kind = sniffStudioImageMime(bytes);
+        const limit = kind === 'image/jpeg' ? SHRINK_LIMIT_INPUT_PIXELS.jpeg : SHRINK_LIMIT_INPUT_PIXELS.other;
+        const opts = { limitInputPixels: limit, failOn: 'error', sequentialRead: true };
+        const meta = await s(bytes, opts).metadata();
+        if (meta.format !== 'jpeg' && meta.format !== 'png' && meta.format !== 'webp') return null;
+        if (!meta.width || !meta.height || meta.width * meta.height > limit) return null;
+        const alpha = meta.hasAlpha === true;
+        for (const step of STUDIO_STEPS) {
+          const chain = s(bytes, opts).rotate().resize({ width: step.width, height: Math.max(1, Math.floor(L.maxPixels / step.width)), fit: 'inside', withoutEnlargement: true });
+          const r = await (alpha ? chain.webp({ quality: step.quality, alphaQuality: 80 }) : chain.jpeg({ quality: step.quality, mozjpeg: true })).toBuffer({ resolveWithObject: true });
+          const data = new Uint8Array(r.data as Buffer), info = r.info as { width: number; height: number };
+          const mime = sniffStudioImageMime(data);
+          if (mime === null || data.length === 0 || data.length > L.eachBytes || info.width * info.height > L.maxPixels) continue;
+          return { sha: createHash('sha256').update(data).digest('hex'), mime, w: info.width, h: info.height, bytes: data };
+        }
+        return null;
+      } catch { return null; }
+    }),
+    shrinkImage: (bytes, maxBytes) => serial(async () => {
+      const mime = sniffImageMime(bytes);
+      if (mime === null) throw new ImageRejected('format');
+      const s = await sharp();
+      const opts = { limitInputPixels: mime === 'image/jpeg' ? SHRINK_LIMIT_INPUT_PIXELS.jpeg : SHRINK_LIMIT_INPUT_PIXELS.other, failOn: 'error', sequentialRead: true };
+      let alpha: boolean;
+      try { alpha = (await s(bytes, opts).metadata()).hasAlpha === true; } catch { throw new ImageRejected('unreadable'); }
+      for (const step of SHRINK_STEPS) {
+        let out: Buffer;
+        try {
+          const chain = s(bytes, opts).rotate().resize({ width: step.width, withoutEnlargement: true });
+          out = (await (alpha ? chain.webp({ quality: step.quality, alphaQuality: 80 }) : chain.jpeg({ quality: step.quality, mozjpeg: true })).toBuffer()) as Buffer;
+        } catch { throw new ImageRejected('unreadable'); }
+        if (out.length > 0 && out.length <= maxBytes) return { bytes: new Uint8Array(out), mime: alpha ? 'image/webp' as const : 'image/jpeg' as const };
+      }
+      throw new ImageRejected('too-large');
     }),
   };
 }
