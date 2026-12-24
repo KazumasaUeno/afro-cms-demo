@@ -125,7 +125,7 @@ test('backend の関数: env は必須一覧・回数の表は最小・Cognito �
     const want: Record<string, string[]> = {
       apiIdentity: [...dataKeys, 'COUNTER_TABLE', 'MAIL_FROM', 'SIGNUP_URL', 'DIAGNOSIS_FLOW_ARN'], apiAdmin: [...dataKeys, 'COUNTER_TABLE', 'MAIL_FROM', 'SIGNUP_URL'],
       authPresignup: dataKeys, authPostconfirmation: dataKeys, sweep: dataKeys, streamInvite: [...dataKeys, 'USER_POOL_ID'],
-      apiCms: [...dataKeys, 'COUNTER_TABLE', 'CMS_BUCKET', 'CMS_WORKER_FUNCTION'], cmsTick: [...dataKeys, 'COUNTER_TABLE', 'CMS_BUCKET'], cmsWorker: [...dataKeys, 'COUNTER_TABLE', 'CMS_BUCKET'],
+      apiCms: [...dataKeys, 'COUNTER_TABLE', 'CMS_BUCKET', 'CMS_WORKER_FUNCTION', 'IMAGE_FUNCTION_NAME', 'STUDIO_HTML_IO', 'STUDIO_AI_MODE'], cmsTick: [...dataKeys, 'COUNTER_TABLE', 'CMS_BUCKET'], cmsWorker: [...dataKeys, 'COUNTER_TABLE', 'CMS_BUCKET'],
       realtimeAuthorizer: [...dataKeys, 'COUNTER_TABLE', 'USER_POOL_ID', 'USER_POOL_CLIENT_IDS'], realtimeStream: [...dataKeys, 'APPSYNC_EVENTS_HTTP_DOMAIN'], diagnosisTick: [...dataKeys, 'DIAGNOSIS_FLOW_ARN'], diagnosisWorker: dataKeys,
     };
     for (const k of [...GLOBAL_ASSUMERS, ...REALTIME_FNS, ...TENANT_ONLY_FNS]) {

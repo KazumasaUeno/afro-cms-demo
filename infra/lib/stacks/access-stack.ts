@@ -12,7 +12,8 @@ import * as sources from 'aws-cdk-lib/aws-lambda-event-sources';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import type { Construct } from 'constructs';
-import { appFn } from '../constructs/fn.ts';
+import { readFileSync } from 'node:fs';
+import { appFn, builtCode } from '../constructs/fn.ts';
 import {
   GLOBAL_ASSUMERS, REALTIME_FNS, REALTIME_NAMESPACES, realtimeGlobalRoleName, TENANT_ONLY_FNS, cmsBucketName, diagnosisFlowArn, TENANT_BROKER_INVOKERS, authCounterTableName, breakGlassRoleName, fnArn, fnName, fnRoleArn, globalRoleName, migrationRoleName, pfx, roleArn, tableArn, tableName, tenantRoleName,
 } from '../names.ts';
@@ -91,7 +92,8 @@ export class AccessStack extends Stack {
     // U3c: CMS の 3 関数は api-admin の一覧から MAIL_FROM・SIGNUP_URL（メールを送らない）を除き、CMS_BUCKET を足す。api-cms だけ cms-worker の非同期呼び出し先を持つ。
     const cmsEnv = { ...dataEnv, COUNTER_TABLE: authCounterTableName(env), CMS_BUCKET: cmsBucketName(env) };
     const envOf: Partial<Record<FnKey, Record<string, string>>> = {
-      apiCms: { ...cmsEnv, CMS_WORKER_FUNCTION: fnName(env, 'cmsWorker'), ...(process.env.AFROCMS_AFRO_ORG_ID ? { AFRO_ORG_ID: process.env.AFROCMS_AFRO_ORG_ID } : {}) }, // AFRO_ORG_ID は任意（値はデプロイ時の環境変数。未設定なら入れない）
+      // U3e: IMAGE_FUNCTION_NAME（assets:finalize の画像処理）。STUDIO_HTML_IO（手直しの書き出し・取り込み）は stg だけ internal・prod は off。STUDIO_AI_MODE は両方 off（AI は外部送信・費用の判断後）
+      apiCms: { ...cmsEnv, CMS_WORKER_FUNCTION: fnName(env, 'cmsWorker'), IMAGE_FUNCTION_NAME: fnName(env, 'image'), STUDIO_HTML_IO: env === 'stg' ? 'internal' : 'off', STUDIO_AI_MODE: 'off', ...(process.env.AFROCMS_AFRO_ORG_ID ? { AFRO_ORG_ID: process.env.AFROCMS_AFRO_ORG_ID } : {}) }, // AFRO_ORG_ID は任意（値はデプロイ時の環境変数。未設定なら入れない）
       cmsTick: cmsEnv, cmsWorker: cmsEnv,
       // U4: 認可は JWT の検証（プール・クライアント）＋認証の回数表（ロック確認）＋ dataEnv。signal は dataEnv ＋ AppSync の HTTP ドメイン（API 作成後に足す）
       realtimeAuthorizer: { ...dataEnv, GLOBAL_ROLE_ARN: roleArn(env, realtimeGlobalRoleName(env)), COUNTER_TABLE: authCounterTableName(env), USER_POOL_ID: props.userPoolId, USER_POOL_CLIENT_IDS: props.appClientId },
@@ -105,6 +107,26 @@ export class AccessStack extends Stack {
       env, key: k, src: 'placeholder', dist: DIST_NAME[k], handler: `src/lambda/${DIST_NAME[k]}.handler`, environment: envOf[k],
       timeout: TIMEOUT[k] ?? (k === 'sweep' || k === 'streamInvite' ? Duration.seconds(60) : Duration.seconds(15)), alarmTopic: props.alertTopic,
     })])) as Record<string, ReturnType<typeof appFn>>;
+    // ---- U3e: image（sharp だけ。会社用の一時権限を仲介役から受ける＝TENANT_BROKER_INVOKERS）と render（Chromium。データ権限なし）。どちらも zip（infra/.build/。scripts/build-render-bundle.mjs）。
+    //      image は自分では S3・DynamoDB・KMS に何の権限も持たない（lambda:InvokeFunction は仲介役だけ＋ログ）。呼び出し元は api-cms だけ（下）。
+    fns.image = appFn(this, 'Fn-image', {
+      env, key: 'image', src: 'placeholder', code: builtCode('image-fn', 'placeholder'), handler: 'src/lambda/image.handler',
+      environment: { BROKER_FUNCTION: fnName(env, 'stsBroker'), CMS_BUCKET: cmsBucketName(env) }, memorySize: 1024, timeout: Duration.seconds(30), alarmTopic: props.alertTopic,
+    });
+    fns.apiCms.role.addToPolicy(new iam.PolicyStatement({ actions: ['lambda:InvokeFunction'], resources: [fnArn(env, 'image')] }));
+    // render: ログ以外の権限なし・仲介役を呼ばない・全社共通を引き受けない。VPC の外（[DECISION PENDING security-engineer] VPC 外だとメタデータ・公開網へ出られる。renderer 側の allow-list が一次の防御）。呼び出し元の結線は backend が決まってから
+    const chromium: { name: string } = JSON.parse(readFileSync(new URL('../render-layer.json', import.meta.url), 'utf8'));
+    const chromiumLayer = new lambda.LayerVersion(this, 'ChromiumLayer', {
+      layerVersionName: `${pfx(env)}-chromium`,
+      description: `Sparticuz chromium ${chromium.name} (pinned by version + sha256 in lib/render-layer.json)`,
+      code: builtCode(`layer/${chromium.name}`, 'placeholder'),
+      compatibleRuntimes: [lambda.Runtime.NODEJS_22_X], compatibleArchitectures: [lambda.Architecture.ARM_64],
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+    appFn(this, 'Fn-render', {
+      env, key: 'render', src: 'placeholder', code: builtCode('render-fn', 'placeholder'), handler: 'src/lambda/render.handler',
+      layers: [chromiumLayer], memorySize: 2048, timeout: Duration.seconds(60), alarmTopic: props.alertTopic,
+    });
     // ---- 全社共通ロール: 信頼は GLOBAL_ASSUMERS の実行ロールだけ（自分のロールで直接引き受ける。細かい絞りは U3a 段階末の security 確認）
     new iam.Role(this, 'GlobalRole', {
       roleName: globalRoleName(env),

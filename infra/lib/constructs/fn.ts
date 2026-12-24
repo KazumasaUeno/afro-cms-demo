@@ -27,6 +27,15 @@ export function backendCode(_scope: Construct, dist: string, stub: string): lamb
   throw new Error(`backend の成果物が無い: ${dir}（backend で build してから。合成だけなら AFROCMS_SYNTH_ONLY=1）`);
 }
 
+/** U3e: build-render-bundle.mjs が作る成果物（infra/.build/）。実デプロイで無ければ失敗・合成だけならスタブ。 */
+export const BUILD_ROOT = new URL('../../.build/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
+export function builtCode(rel: string, stub: string): lambda.Code {
+  const p = `${BUILD_ROOT}${rel}`;
+  if (existsSync(p)) return lambda.Code.fromAsset(p);
+  if (allowStubCode) return lambda.Code.fromAsset(srcDir(stub));
+  throw new Error(`U3e の成果物が無い: ${p}（node scripts/build-render-bundle.mjs を先に実行。合成だけなら AFROCMS_SYNTH_ONLY=1）`);
+}
+
 export interface AppFnProps {
   env: AppEnv;
   key: FnKey;
@@ -39,6 +48,9 @@ export interface AppFnProps {
   timeout?: Duration;
   memorySize?: number;
   alarmTopic?: sns.ITopic;
+  /** 指定すると dist / src の代わりにこのコードを使う（U3e: render / image の zip。native 依存を含む） */
+  code?: lambda.Code;
+  layers?: lambda.ILayerVersion[];
 }
 
 /**
@@ -63,7 +75,8 @@ export function appFn(scope: Construct, id: string, p: AppFnProps): { fn: lambda
     runtime: lambda.Runtime.NODEJS_22_X,
     architecture: lambda.Architecture.ARM_64,
     handler: p.handler ?? 'index.handler',
-    code: p.dist ? backendCode(scope, p.dist, p.src) : lambda.Code.fromAsset(srcDir(p.src)),
+    code: p.code ?? (p.dist ? backendCode(scope, p.dist, p.src) : lambda.Code.fromAsset(srcDir(p.src))),
+    layers: p.layers,
     role,
     logGroup,
     environment: p.environment,

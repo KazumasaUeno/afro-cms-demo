@@ -42,6 +42,8 @@ export const FN = {
   apiCms: 'api-cms',
   cmsTick: 'cms-tick',
   cmsWorker: 'cms-worker',
+  render: 'render',
+  image: 'image',
 } as const;
 export type FnKey = keyof typeof FN;
 export const fnName = (env: AppEnv, k: FnKey): string => `${pfx(env)}-fn-${FN[k]}`;
@@ -68,7 +70,7 @@ export const realtimeGlobalRoleName = (env: AppEnv): string => `${pfx(env)}-real
 /** STS の仲介 Lambda（会社用の一時権限だけ。#16）。全社共通は GLOBAL_ASSUMERS が自分のロールで直接引き受ける。 */
 export const STS_BROKER: FnKey = 'stsBroker';
 /** 会社用の仲介を呼べる関数（Lambda の資源ポリシーで固定。呼び出し元の素性は IAM が決める）。 */
-export const TENANT_BROKER_INVOKERS: FnKey[] = ['apiIdentity', 'apiAdmin', 'authPostconfirmation', 'sweep', 'apiCms', 'cmsTick', 'cmsWorker', 'realtimeAuthorizer', 'realtimeStream', 'diagnosisWorker', 'diagnosisTick'];
+export const TENANT_BROKER_INVOKERS: FnKey[] = ['apiIdentity', 'apiAdmin', 'authPostconfirmation', 'sweep', 'apiCms', 'cmsTick', 'cmsWorker', 'realtimeAuthorizer', 'realtimeStream', 'diagnosisWorker', 'diagnosisTick', 'image'];
 /** 定期ジョブ（EventBridge Scheduler）の実行先と名前。projectReservationSweep は毎時（backend contracts/coverage.ts）。 */
 export const SWEEP_SCHEDULE = { name: 'project-reservation-sweep', cron: 'cron(5 * * * ? *)', target: 'sweep' as FnKey, job: 'projectReservationSweep' } as const;
 /** U3c: CMS の定期処理（15 分ごと・cms-tick 宛）。 */
@@ -88,7 +90,9 @@ export const AUTH_FLOOR_MS = '800'; // 環境変数 FAILURE_FLOOR_MS
  * HTTP API の CMS 経路（api-cms 宛。backend contracts/routes.ts の項目: projects.cms.* ・projects.uploads.create・projects.publishJobs.*・projects.publishTarget.*・admin.cms.tick.run・admin.publishTargets.list）。
  * 汎用の proxy（api-admin / api-identity）より具体的な経路なので先に当たる。
  */
-export const CMS_ROUTES = ['/v1/projects/{p}/cms/{proxy+}', '/v1/projects/{p}/uploads', '/v1/projects/{p}/publish-jobs', '/v1/projects/{p}/publish-jobs/{proxy+}', '/v1/projects/{p}/publish-target', '/v1/admin/cms/{proxy+}', '/v1/admin/publish-targets'] as const;
+export const CMS_ROUTES = ['/v1/projects/{p}/cms/{proxy+}', '/v1/projects/{p}/uploads', '/v1/projects/{p}/publish-jobs', '/v1/projects/{p}/publish-jobs/{proxy+}', '/v1/projects/{p}/publish-target', '/v1/admin/cms/{proxy+}', '/v1/admin/publish-targets',
+  // U3e 1b: デザインの手直し（書き出し・取り込み）。Services.refine を結線しているのは api-cms だけ（cms-wiring.ts）。汎用の /v1/{proxy+}（api-identity）へ落ちると 503 FEATURE_OFF になる
+  '/v1/projects/{p}/design/refine:export', '/v1/projects/{p}/design/refine:import'] as const;
 /** HTTP API の経路: 管理者専用の接頭辞は api-admin、残りの /v1/* は api-identity（経路の許可表は Lambda 側が持ち、表に無い経路は 404）。 */
 export const ADMIN_ROUTE_PREFIX = '/v1/admin';
 

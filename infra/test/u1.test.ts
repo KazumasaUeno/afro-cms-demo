@@ -548,7 +548,7 @@ test('AppSync の認可 Lambda への invoke 権限は SourceArn（API）つき�
   for (const env of ENVS) {
     const [[, perm]] = resources(stackOf(env, 'access'), 'AWS::Lambda::Permission').filter(([, r]) => r.Properties.Principal === 'appsync.amazonaws.com');
     assert.ok(perm.Properties.SourceArn);
-    const allowed = [/function:afrocms-(stg|prod)-fn-diagnosis-worker:\*$/, /cms-(uploads|dryrun)\/\*$/, /\/index\/\*$/, /\/stream\/\*$/, /\/t\/\$\{aws:PrincipalTag\/org\}\/\*$/, /-assets-[^/]*\/\*$/];
+    const allowed = [/function:afrocms-(stg|prod)-fn-diagnosis-worker:\*$/, /cms-(uploads|dryrun)\/\*$/, /\/p\/\*\/design\/refine-export\/\*$/, /\/index\/\*$/, /\/stream\/\*$/, /\/t\/\$\{aws:PrincipalTag\/org\}\/\*$/, /-assets-[^/]*\/\*$/];
     let seen = 0;
     for (const part of PARTS) {
       for (const { owner, st } of iamStatements(stackOf(env, part))) {

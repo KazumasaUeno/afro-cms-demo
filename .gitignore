@@ -29,3 +29,6 @@ prototypes/ai-sitemap-eval/out/
 
 # エミュレータ専用のログイン情報の手元メモ（どのスクリプトも作らない。scripts/seed-emulator.mjs --set-password で決めた使い捨てのパスワードを手で書く。コミットしない）
 .emulator-login.local
+
+# infra: U3e の成果物（node scripts/build-render-bundle.mjs が作る）
+infra/.build/

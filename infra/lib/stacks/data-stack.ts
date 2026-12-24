@@ -139,6 +139,8 @@ export class DataStack extends Stack {
         // 一時オブジェクトは古い版も 1 日で消す（一般の規則の「古い版を 3 つ残す」＝3 世代バックアップ REQ-AWS-807 は一時オブジェクトに不要。noncurrentVersionsToRetain は付けない。SEC M3）
         { id: 'cms-upload-1d', enabled: true, tagFilters: { 'cms-kind': 'upload' }, expiration: Duration.days(1), noncurrentVersionExpiration: Duration.days(1) },
         { id: 'cms-dryrun-30d', enabled: true, tagFilters: { 'cms-kind': 'dryrun' }, expiration: Duration.days(30), noncurrentVersionExpiration: Duration.days(1) },
+        // U3e 1b: 手直しの書き出しファイル（t/{会社}/p/{案件}/design/refine-export/…）は 1 日（upload と同じ形）
+        { id: 'cms-refine-export-1d', enabled: true, tagFilters: { 'cms-kind': 'refine-export' }, expiration: Duration.days(1), noncurrentVersionExpiration: Duration.days(1) },
         // 期限切れで付いた削除マーカーの後始末（タグ付きの規則には付けられないので別の規則。全体に効くが、版のない削除マーカーだけが対象）
         { id: 'cms-delete-marker-cleanup', enabled: true, expiredObjectDeleteMarker: true },
       ],
