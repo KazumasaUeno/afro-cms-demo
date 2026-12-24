@@ -18,7 +18,7 @@ import { MAX_REVISION, K, META, approvalOps, bad, intIn, iso, loadEnv, metaStage
 import type { ProjEnv, Summary } from './common.ts';
 import { HEX64, PAGE_KEY_RE, headKey, isObj, loadRoot, modeOf, pageDocOk, pageKeyOf, refineError, setup } from './refine.ts';
 import type { RefineServices, RootInfo } from './refine.ts';
-import { prepareVersionHtml, sha256Utf8, verifiedImage } from './versionCopy.ts';
+import { imageContentType, prepareVersionHtml, putOnce, sha256Utf8, verifiedImage } from './versionCopy.ts';
 import type { PreparedHtml } from './versionCopy.ts';
 import { designRefineOf, nextDesignRevision, refinePolicy, refineRevisionsLeft } from '../../shared/vendor/studioRefine.ts';
 import type { RefinePolicyInput } from '../../shared/vendor/studioRefine.ts';
@@ -166,14 +166,8 @@ const submitH: Handler = async (ctx) => {
     }
 
     // 3) S3 first (content-addressed, create-only; an orphan after a failed Tx is harmless and the same sha is reused)
-    for (const c of copies) {
-      const k = OBJ.versionHtml(org, p, revision, c.prepared.sha);
-      if (!(await store.head(k))) await store.put(k, new Uint8Array(Buffer.from(c.prepared.html, 'utf8')), 'text/html; charset=utf-8');
-    }
-    for (const im of imgs) {
-      const k = OBJ.versionImg(org, p, revision, im.sha, im.ext);
-      if (!(await store.head(k))) await store.put(k, im.body, im.ext === 'jpg' ? 'image/jpeg' : `image/${im.ext}`);
-    }
+    for (const c of copies) await putOnce(store, OBJ.versionHtml(org, p, revision, c.prepared.sha), new Uint8Array(Buffer.from(c.prepared.html, 'utf8')), 'text/html; charset=utf-8');
+    for (const im of imgs) await putOnce(store, OBJ.versionImg(org, p, revision, im.sha, im.ext), im.body, imageContentType(im.ext));
 
     // 4) the manifest (allow-list builder; html of the selected variant only) and ONE Tx
     const customerVisible = customerVisibleOf(flags);

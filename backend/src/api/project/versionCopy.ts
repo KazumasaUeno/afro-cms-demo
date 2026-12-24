@@ -39,3 +39,11 @@ export function verifiedImage(body: Uint8Array, sha: string): 'webp' | 'png' | '
   const mime = sniffStudioImageMime(body);
   return mime ? EXT[mime] : null;
 }
+
+/** Create-only content-addressed put (shared by refine submit and studio submit): an existing object of the same key is the same content (key carries the sha) => reused. Returns true when written. */
+export async function putOnce(store: { head(k: string): Promise<unknown>; put(k: string, b: Uint8Array, ct: string): Promise<void> }, key: string, body: Uint8Array, contentType: string): Promise<boolean> {
+  if (await store.head(key)) return false;
+  await store.put(key, body, contentType);
+  return true;
+}
+export const imageContentType = (ext: 'webp' | 'png' | 'jpg'): string => (ext === 'jpg' ? 'image/jpeg' : `image/${ext}`);

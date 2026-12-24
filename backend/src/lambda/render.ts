@@ -12,6 +12,7 @@ export const handler = (ev: unknown) => {
   return handleRender(ev, {
     renderer: () => (renderer ??= createChromiumRenderer({ logger: { warn: (m, f) => log.warn(m, f) } })),
     images: () => (images ??= createSharpProcessor()),
+    env: () => process.env,
     log: (code, f) => log.warn('render.failed', { code, ...f }),
   });
 };

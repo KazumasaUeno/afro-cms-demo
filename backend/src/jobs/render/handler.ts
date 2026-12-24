@@ -2,6 +2,7 @@
 // so inputs are capped at 4.4 MB and results at 4.4 MB: a larger result is a fixed failure code, never a truncated image). Callers: the present / studio flows (part 2). image.cms moved to the separate sharp-only image function (imageFn.ts, D1).
 import { ImageRejected } from '../../api/cms/services.ts';
 import type { ImageProcessor } from './images.ts';
+import { renderChildEnv } from './policy.ts';
 import { RenderError } from './renderer.ts';
 import type { Renderer } from './renderer.ts';
 
@@ -9,17 +10,20 @@ export const MAX_INVOKE_BYTES = 4_400_000;
 export const MAX_HTML_CHARS = 2_000_000;
 export type RenderEvent =
   | { op: 'render'; html: string; width: number; deviceScaleFactor?: number; maxHeight?: number; timeoutMs?: number }
-  | { op: 'image.resize'; bytes: string };
+  | { op: 'image.resize'; bytes: string }
+  | { op: 'selftest' };
 export type RenderResult =
   | { ok: true; op: 'render'; png: string; heightPx: number }
   | { ok: true; op: 'image.resize'; bytes: string; mime: 'image/jpeg' }
+  /** security L1: ONLY a count and a boolean about the env handed to the Chromium child. No names, no values. */
+  | { ok: true; op: 'selftest'; childEnvCount: number; hasAwsVar: boolean }
   | { ok: false; code: string; reason?: string };
 const BAD: RenderResult = { ok: false, code: 'bad-request' };
 const isInt = (v: unknown, lo: number, hi: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi;
 const b64 = (b: Uint8Array): string => Buffer.from(b).toString('base64');
 const decode = (s: unknown): Uint8Array | null => (typeof s === 'string' && s.length <= Math.ceil(MAX_INVOKE_BYTES * 1.4) && /^[A-Za-z0-9+/]*={0,2}$/.test(s) ? new Uint8Array(Buffer.from(s, 'base64')) : null);
 
-export async function handleRender(ev: unknown, deps: { renderer: () => Renderer; images: () => ImageProcessor; log?: (code: string, f?: Record<string, unknown>) => void }): Promise<RenderResult> {
+export async function handleRender(ev: unknown, deps: { renderer: () => Renderer; images: () => Pick<ImageProcessor, 'resizeScreenshot'>; env?: () => Record<string, string | undefined>; log?: (code: string, f?: Record<string, unknown>) => void }): Promise<RenderResult> {
   if (!ev || typeof ev !== 'object') return BAD;
   const e = ev as Record<string, unknown>;
   try {
@@ -31,6 +35,10 @@ export async function handleRender(ev: unknown, deps: { renderer: () => Renderer
       const r = await deps.renderer().render(e.html, { width: e.width, ...(e.deviceScaleFactor ? { deviceScaleFactor: e.deviceScaleFactor as number } : {}), ...(e.maxHeight ? { maxHeight: e.maxHeight as number } : {}), ...(e.timeoutMs ? { timeoutMs: e.timeoutMs as number } : {}) });
       if (r.bytes.length > MAX_INVOKE_BYTES) return { ok: false, code: 'render-too-large' };
       return { ok: true, op: 'render', png: b64(r.bytes), heightPx: r.heightPx };
+    }
+    if (e.op === 'selftest') {
+      const child = renderChildEnv((deps.env ?? (() => process.env))());
+      return { ok: true, op: 'selftest', childEnvCount: Object.keys(child).length, hasAwsVar: Object.keys(child).some((k) => k.startsWith('AWS_')) };
     }
     if (e.op === 'image.resize') {
       const bytes = decode(e.bytes);

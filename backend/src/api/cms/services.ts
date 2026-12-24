@@ -11,6 +11,8 @@ export interface ObjectStore {
   get(key: string): Promise<{ body: Uint8Array; contentType?: string } | null>;
   head(key: string): Promise<{ size: number; contentType?: string } | null>;
   delete(key: string): Promise<void>;
+  /** Keys under a prefix (first `limit`, no paging: callers delete what they got and list again). Optional: only the studio purge / page delete need it (tenant credential needs s3:ListBucket on the prefix). */
+  list?(prefix: string, limit: number): Promise<string[]>;
   /** Content-Type, Content-Length (and x-amz-tagging when `tagging` is given) are part of the signature: the browser must send exactly these; `headers` lists them. */
   presignPut(key: string, o: { contentType: string; contentLength: number; expiresSec: number; tagging?: CmsTagValue }): Promise<{ url: string; headers: Record<string, string> }>;
   /** `contentDisposition` (optional) is signed as ResponseContentDisposition: refine export passes an ASCII `attachment` so the file downloads instead of rendering on the bucket origin. */
