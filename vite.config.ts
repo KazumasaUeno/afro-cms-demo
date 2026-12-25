@@ -21,7 +21,30 @@ const REQUIRED_FIREBASE_KEYS = ['VITE_FIREBASE_API_KEY', 'VITE_FIREBASE_AUTH_DOM
  *   同じ入口から分岐すると live でも demo のルーターが動く）
  * - ビルドのときだけ CSP（meta）を入れる。インラインの配色スクリプトは sha256 で許可する（dev サーバーは HMR のため入れない）
  */
-function liveHtml(emulator: boolean, build: boolean, projectId: string): Plugin {
+/** AWS 版（VITE_BACKEND=aws）の通信先。CSP の connect-src に入れる（無いと API・Cognito・AppSync・S3 の署名 URL がすべて CSP に拒否される＝stg 2026-12-25「通信できませんでした」） */
+export interface AwsCsp { apiOrigin: string; region: string; eventsHttpHost: string; eventsRealtimeHost: string }
+export function awsConnectSources(a: AwsCsp): string[] {
+  const out = [a.apiOrigin, `https://cognito-idp.${a.region}.amazonaws.com`];
+  if (a.eventsHttpHost) out.push(`https://${a.eventsHttpHost}`);
+  if (a.eventsRealtimeHost) out.push(`wss://${a.eventsRealtimeHost}`);
+  out.push(`https://*.s3.${a.region}.amazonaws.com`); // 署名 URL（仮想ホスト形式。バケット名は環境ごと）
+  return out.filter(Boolean);
+}
+
+function awsCsp(mode: string): AwsCsp | null {
+  const e = loadEnv(mode, process.cwd(), 'VITE_');
+  if ((process.env.VITE_BACKEND ?? e.VITE_BACKEND) !== 'aws') return null;
+  const base = (process.env.VITE_AWS_API_BASE ?? e.VITE_AWS_API_BASE ?? '').trim();
+  if (!base) throw new Error('AWS 版のビルドに VITE_AWS_API_BASE がありません');
+  return {
+    apiOrigin: new URL(base).origin,
+    region: (process.env.VITE_AWS_REGION ?? e.VITE_AWS_REGION ?? 'ap-northeast-1').trim(),
+    eventsHttpHost: (process.env.VITE_AWS_EVENTS_HTTP_HOST ?? e.VITE_AWS_EVENTS_HTTP_HOST ?? '').trim(),
+    eventsRealtimeHost: (process.env.VITE_AWS_EVENTS_REALTIME_HOST ?? e.VITE_AWS_EVENTS_REALTIME_HOST ?? '').trim(),
+  };
+}
+
+function liveHtml(emulator: boolean, build: boolean, projectId: string, aws: AwsCsp | null = null): Plugin {
   return {
     name: 'afro-live-html',
     transformIndexHtml: {
@@ -33,9 +56,9 @@ function liveHtml(emulator: boolean, build: boolean, projectId: string): Plugin 
         if (!out.includes('/src/live/main.tsx')) throw new Error('index.html の入口（/src/main.tsx）が見つかりません');
         if (!build) return out;
         const scripts = [...out.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => `'sha256-${createHash('sha256').update(m[1]).digest('base64')}'`);
-        const connect = ["'self'", 'https://firestore.googleapis.com', 'https://identitytoolkit.googleapis.com', 'https://securetoken.googleapis.com'];
+        const connect = aws ? ["'self'", ...awsConnectSources(aws)] : ["'self'", 'https://firestore.googleapis.com', 'https://identitytoolkit.googleapis.com', 'https://securetoken.googleapis.com'];
         // 招待の callable（provisionInvitee。0.46.0）。無いと build 後の画面で招待が CSP に拒否される（code review 2026-11-20 B1）
-        if (!emulator) connect.push(functionsOrigin(projectId));
+        if (!emulator && !aws) connect.push(functionsOrigin(projectId));
         if (emulator) connect.push('http://127.0.0.1:8080', 'ws://127.0.0.1:8080', 'http://127.0.0.1:9099', 'http://127.0.0.1:5001');
         const csp = [
           "default-src 'self'",
@@ -101,7 +124,7 @@ export default defineConfig(({ mode, command }) => {
   return {
     // GitHub Pages 用のビルドだけサブパスにする（.github/workflows/pages.yml が VITE_BASE を渡す）
     base: process.env.VITE_BASE ?? '/',
-    plugins: [react(), ...(live ? [liveHtml(emulator, command === 'build', projectId)] : []), ...(mode === 'live' ? [buildMeta(mode)] : [])],
+    plugins: [react(), ...(live ? [liveHtml(emulator, command === 'build', projectId, awsCsp(mode))] : []), ...(mode === 'live' ? [buildMeta(mode)] : [])],
     resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
     // ビルド時定数（文字列で置き換える）。demo では `'demo' === 'live'` が偽になり、live の import ごと落ちる
     define: {
