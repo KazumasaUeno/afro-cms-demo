@@ -68,13 +68,15 @@ test('HTTP API: CMS の経路はすべて api-cms 宛・JWT つき・汎用 prox
     const api = stack(env, 'api');
     const routes = res(api, 'AWS::ApiGatewayV2::Route').map(([, r]) => r.Properties);
     for (const path of CMS_ROUTES) {
-      const r = routes.find((x: Json) => x.RouteKey === `ANY ${path}`);
-      assert.ok(r, path);
-      assert.equal(r.AuthorizationType, 'JWT');
+      for (const m of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']) {
+        const r = routes.find((x: Json) => x.RouteKey === `${m} ${path}`);
+        assert.ok(r, `${m} ${path}`);
+        assert.equal(r.AuthorizationType, 'JWT');
+      }
     }
     const integ = res(api, 'AWS::ApiGatewayV2::Integration');
     assert.equal(integ.filter(([, i]) => flat(i.Properties.IntegrationUri).includes('FnapiCms')).length, 1, '統合は 1 つを共有');
-    assert.ok(routes.some((x: Json) => x.RouteKey === 'ANY /v1/{proxy+}') && routes.some((x: Json) => x.RouteKey === 'ANY /v1/admin/{proxy+}'));
+    assert.ok(routes.some((x: Json) => x.RouteKey === 'GET /v1/{proxy+}') && routes.some((x: Json) => x.RouteKey === 'DELETE /v1/admin/{proxy+}'));
   }
 });
 
@@ -84,8 +86,11 @@ test('assets バケット: CORS は PUT だけ・CMS の配信元だけ・署名
     const b = res(data, 'AWS::S3::Bucket').find(([, r]) => r.Properties.BucketName === assetsBucketName(env));
     assert.ok(b);
     const rules = b[1].Properties.CorsConfiguration.CorsRules;
-    assert.equal(rules.length, 1);
+    assert.equal(rules.length, 2);
     assert.deepEqual(rules[0].AllowedMethods, ['PUT']);
+    assert.deepEqual(rules[1].AllowedMethods, ['GET', 'HEAD']);
+    assert.deepEqual(rules[1].AllowedOrigins, rules[0].AllowedOrigins);
+    assert.equal(rules[1].AllowedHeaders, undefined);
     assert.equal(rules[0].AllowedOrigins.length, 1);
     assert.match(rules[0].AllowedOrigins[0], /^https:\/\/[a-z0-9.-]+$/);
     assert.deepEqual(rules[0].AllowedHeaders, ['Content-Type', 'Content-Length', 'x-amz-tagging']);
@@ -100,5 +105,23 @@ test('assets バケット: CORS は PUT だけ・CMS の配信元だけ・署名
     assert.deepEqual(tg.Condition, { 'ForAllValues:StringEquals': { 's3:RequestObjectTagKeys': ['cms-kind'] } });
     assert.ok(flat(o.Resource).includes('/t/${aws:PrincipalTag/org}/*'));
     assert.ok(flat(st.find((s) => s.Sid === 'TenantFilesList')).includes('t/${aws:PrincipalTag/org}/*'));
+  }
+});
+
+test('HTTP API の CORS: 許可元は画面の 1 つだけ・資格情報なし・OPTIONS の経路（JWT 付き）は作らない', () => {
+  for (const env of ENVS) {
+    const apis = res(stack(env, 'api'), 'AWS::ApiGatewayV2::Api');
+    assert.equal(apis.length, 1);
+    const c = apis[0][1].Properties.CorsConfiguration;
+    assert.equal(c.AllowOrigins.length, 1);
+    assert.match(c.AllowOrigins[0], /^https:\/\/[a-z0-9.-]+$/);
+    assert.deepEqual([...c.AllowMethods].sort(), ['DELETE', 'GET', 'PATCH', 'POST', 'PUT']);
+    for (const h of ['authorization', 'content-type', 'idempotency-key', 'if-match-version', 'x-active-org']) assert.ok(c.AllowHeaders.includes(h), h);
+    assert.ok(c.ExposeHeaders.includes('x-version') && c.ExposeHeaders.includes('retry-after'));
+    assert.equal(c.MaxAge, 600);
+    assert.ok(!c.AllowCredentials);
+    const routes = res(stack(env, 'api'), 'AWS::ApiGatewayV2::Route');
+    assert.ok(routes.length > 0);
+    assert.ok(!routes.some(([, r]) => /^(OPTIONS|ANY) /.test(r.Properties.RouteKey)), 'ANY/OPTIONS の経路があるとプリフライトが JWT に当たる');
   }
 });

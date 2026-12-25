@@ -24,6 +24,8 @@ export interface ApiStackProps extends StackProps {
   adminFn: lambda.IFunction;
   /** U3c: CMS の経路の実行先（api-cms） */
   cmsFn: lambda.IFunction;
+  /** 画面（CMS の CloudFront）の配信元。CORS の許可元（https://host）。 */
+  cmsOrigin: string;
 }
 
 /**
@@ -31,6 +33,11 @@ export interface ApiStackProps extends StackProps {
  * 業務の経路は U2 以降。1 関数＝1 ロール（api-health はログ以外の権限なし）。HTTP API には WAF を付けられない（REQ-AWS-205 の決定）ので、
  * 守りは JWT 認可＋ステージのスロットル。CORS は画面の URL（CloudFront の初期ドメイン）が確定してから U2 で足す。
  */
+// ANY にしない: OPTIONS が ANY の経路（JWT 認可付き）に当たると、CORS のプリフライトが 401 になる（stg で実測）。OPTIONS は経路を持たせず API Gateway の CORS 応答に任せる
+// 経路ごとの許可（SourceArn）は経路 × メソッドで増え、Lambda のリソースポリシー上限（20KB）を超える → 関数ごとに API 単位の許可 1 つにする（経路の絞り込みは API 側の経路定義が担う）
+const SCOPED = { scopePermissionToRoute: false };
+const API_METHODS = [apigwv2.HttpMethod.GET, apigwv2.HttpMethod.POST, apigwv2.HttpMethod.PUT, apigwv2.HttpMethod.PATCH, apigwv2.HttpMethod.DELETE];
+
 export class ApiStack extends Stack {
   constructor(scope: Construct, id: string, props: ApiStackProps) {
     super(scope, id, props);
@@ -40,7 +47,16 @@ export class ApiStack extends Stack {
 
     const health = appFn(this, 'Health', { env, key: 'apiHealth', src: 'api-health', alarmTopic: props.alertTopic });
 
-    const api = new apigwv2.HttpApi(this, 'Api', { apiName: `${p}-http`, createDefaultStage: false, description: `afro-cms ${env} HTTP API (U1 skeleton)` });
+    const api = new apigwv2.HttpApi(this, 'Api', { apiName: `${p}-http`, createDefaultStage: false,
+      // CORS: 許可元は画面の 1 つだけ・資格情報なし（Bearer ヘッダ）。プリフライトは API Gateway が認可の前に答える（OPTIONS の経路は作らない）
+      corsPreflight: {
+        allowOrigins: [props.cmsOrigin],
+        allowMethods: [apigwv2.CorsHttpMethod.GET, apigwv2.CorsHttpMethod.POST, apigwv2.CorsHttpMethod.PUT, apigwv2.CorsHttpMethod.PATCH, apigwv2.CorsHttpMethod.DELETE],
+        allowHeaders: ['authorization', 'content-type', 'idempotency-key', 'if-match-version', 'x-active-org'],
+        exposeHeaders: ['x-version', 'retry-after', 'idempotent-replayed'],
+        maxAge: Duration.seconds(600),
+      },
+      description: `afro-cms ${env} HTTP API (U1 skeleton)` });
     const accessLogs = new logs.LogGroup(this, 'AccessLogs', {
       logGroupName: `/aws/apigw/${p}-http`,
       retention: logs.RetentionDays.ONE_MONTH,
@@ -68,13 +84,13 @@ export class ApiStack extends Stack {
     // 経路の許可表は backend の contracts/routes.ts が正（表に無い (メソッド, パス) は Lambda が 404 にする＝拒否が既定）。
     // 「{id}:resend」のように 1 区間に固定文字と変数が混ざる経路は HTTP API の経路として宣言できないため、ここでは区間単位のワイルドカードで受ける。
     // U3c: CMS の経路は汎用の proxy より具体的なので先に当たる（HTTP API は最も具体的な経路を選ぶ）。api-cms も表に無い経路は 404。
-    const cmsIntegration = new HttpLambdaIntegration('CmsIntegration', props.cmsFn);
-    for (const path of CMS_ROUTES) api.addRoutes({ path, methods: [apigwv2.HttpMethod.ANY], integration: cmsIntegration, authorizer: jwt });
+    const cmsIntegration = new HttpLambdaIntegration('CmsIntegration', props.cmsFn, SCOPED);
+    for (const path of CMS_ROUTES) api.addRoutes({ path, methods: API_METHODS, integration: cmsIntegration, authorizer: jwt });
     // 認証なし（パスワード再設定。ログイン前の人が呼ぶ）。具体的な経路なので汎用の proxy より先に当たる。api-identity が回数制限・応答の固定（列挙対策）をする
-    const identityIntegration = new HttpLambdaIntegration('IdentityPublicIntegration', props.identityFn);
+    const identityIntegration = new HttpLambdaIntegration('IdentityPublicIntegration', props.identityFn, SCOPED);
     for (const path of PUBLIC_ROUTES) api.addRoutes({ path, methods: [apigwv2.HttpMethod.POST], integration: identityIntegration });
-    api.addRoutes({ path: `${ADMIN_ROUTE_PREFIX}/{proxy+}`, methods: [apigwv2.HttpMethod.ANY], integration: new HttpLambdaIntegration('AdminIntegration', props.adminFn), authorizer: jwt });
-    api.addRoutes({ path: '/v1/{proxy+}', methods: [apigwv2.HttpMethod.ANY], integration: new HttpLambdaIntegration('IdentityIntegration', props.identityFn), authorizer: jwt });
+    api.addRoutes({ path: `${ADMIN_ROUTE_PREFIX}/{proxy+}`, methods: API_METHODS, integration: new HttpLambdaIntegration('AdminIntegration', props.adminFn, SCOPED), authorizer: jwt });
+    api.addRoutes({ path: '/v1/{proxy+}', methods: API_METHODS, integration: new HttpLambdaIntegration('IdentityIntegration', props.identityFn, SCOPED), authorizer: jwt });
 
     new cloudwatch.Alarm(this, 'Api5xx', {
       alarmName: `${p}-http-5xx`,
