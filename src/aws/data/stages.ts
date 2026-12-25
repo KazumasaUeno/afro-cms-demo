@@ -41,29 +41,43 @@ export function docFrom(body: Raw | undefined, version: number | undefined): Raw
 }
 const wrapped = (d: Raw): Raw => wrapDates(d) as Raw;
 
-/* Sitemap wire encoding. The server stores `pages` as an opaque array (ids ^[ab]-[a-z0-9-]{1,40}$, max 60); the screens keep before/after diagrams + a developer comment.
-   [DECISION needed from backend: confirm this envelope is acceptable / what the AI worker writes]. The decoder also accepts a plain list of nodes (-> `after`). */
+/* Sitemap wire encoding. Backend (feat/aws-integ-u3 content.ts:157-166 pagesOf, jobs/studio/targets.ts:20 afterNodesOf, api/project/designSubmit.ts afterGraphOf): `pages` = flat array of 1..60 objects, id ^[ab]-[a-z0-9-]{1,40}$ unique;
+   `a-` entries are the after (approved) pages {id,label,path,kind[,reason]} that the studio / design submit read; edges are NOT stored by the server (it derives home -> others).
+   So: after nodes -> `a-<slug>` flat entries (+ position, nid = the diagram node id), before nodes -> `b-<slug>`; edges / origin / devComment ride on the `b-edges` / `b-meta` carriers (never `a-`, so no consumer takes them for pages). */
+const slugOf = (id: string, taken: Set<string>, prefix: 'a' | 'b'): string => {
+  const base = (id.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'n').slice(0, 36);
+  let out = `${prefix}-${base}`; let i = 2;
+  while (taken.has(out)) out = `${prefix}-${base.slice(0, 33)}-${i++}`;
+  taken.add(out);
+  return out;
+};
+type DNode = { id: string; position?: { x: number; y: number }; data?: Raw };
+type Diagram = { nodes?: DNode[]; edges?: unknown[] };
+const nodeOut = (n: DNode, id: string): Raw => ({ id, nid: n.id, position: n.position ?? { x: 0, y: 0 }, label: n.data?.label ?? '', path: n.data?.path ?? '', kind: n.data?.kind ?? 'page', ...(typeof n.data?.reason === 'string' && n.data.reason ? { reason: n.data.reason } : {}) });
 export function encodePages(v: SitemapEdits, origin: 'ai' | 'manual', meta?: { byName?: string; at?: string; sourceReqRevision?: number }): Raw[] {
-  return [
-    { id: 'a-before', diagram: v.before },
-    { id: 'b-after', diagram: v.after },
-    { id: 'a-meta', origin, ...(v.devComment?.text ? { devComment: { text: v.devComment.text, at: meta?.at ?? new Date().toISOString(), byName: meta?.byName ?? '' } } : {}), ...(meta?.sourceReqRevision !== undefined ? { sourceReqRevision: meta.sourceReqRevision } : {}) },
+  const taken = new Set<string>();
+  const bf = v.before as Diagram, af = v.after as Diagram;
+  const after = (af.nodes ?? []).map((n) => nodeOut(n, slugOf(n.id, taken, 'a')));
+  const before = (bf.nodes ?? []).map((n) => nodeOut(n, slugOf(n.id, taken, 'b')));
+  const carriers: Raw[] = [
+    { id: 'b-edges', after: af.edges ?? [], before: bf.edges ?? [] },
+    { id: 'b-meta', origin, ...(v.devComment?.text ? { devComment: { text: v.devComment.text, at: meta?.at ?? new Date().toISOString(), byName: meta?.byName ?? '' } } : {}), ...(meta?.sourceReqRevision !== undefined ? { sourceReqRevision: meta.sourceReqRevision } : {}) },
   ];
+  return [...after, ...before, ...carriers];
 }
+const nodeIn = (x: Raw, i: number): Raw => {
+  const d = (x.data && typeof x.data === 'object' ? x.data : x) as Raw;
+  const pos = x.position as { x?: unknown; y?: unknown } | undefined;
+  return { id: typeof x.nid === 'string' ? x.nid : x.id, position: { x: typeof pos?.x === 'number' ? pos.x : 40 + (i % 4) * 220, y: typeof pos?.y === 'number' ? pos.y : 40 + Math.floor(i / 4) * 120 }, data: { label: d.label ?? '', path: d.path ?? '', kind: d.kind ?? 'page', ...(typeof d.reason === 'string' && d.reason ? { reason: d.reason } : {}) } };
+};
 export function decodePages(pages: unknown): { before: unknown; after: unknown; devComment?: unknown; origin: 'ai' | 'manual'; sourceReqRevision?: number } {
-  const list = Array.isArray(pages) ? (pages as Raw[]) : [];
-  const find = (id: string) => list.find((x) => x && x.id === id);
-  const before = (find('a-before') as Raw | undefined)?.diagram;
-  const after = (find('b-after') as Raw | undefined)?.diagram;
-  const meta = find('a-meta') as Raw | undefined;
-  if (!before && !after) {
-    const nodes = list.filter((n) => n && typeof n.position === 'object' && typeof n.data === 'object');
-    const edges = list.filter((n) => n && typeof n.source === 'string' && typeof n.target === 'string');
-    return { before: { nodes: [], edges: [] }, after: { nodes, edges }, origin: 'ai' };
-  }
+  const list = (Array.isArray(pages) ? (pages as Raw[]) : []).filter((x) => x && typeof x.id === 'string');
+  const meta = list.find((x) => x.id === 'b-meta');
+  const edges = list.find((x) => x.id === 'b-edges') as { after?: unknown[]; before?: unknown[] } | undefined;
+  const nodes = (prefix: string) => list.filter((x) => (x.id as string).startsWith(prefix) && x.id !== 'b-meta' && x.id !== 'b-edges').map(nodeIn);
   return {
-    before: before ?? { nodes: [], edges: [] }, after: after ?? { nodes: [], edges: [] },
-    ...(meta?.devComment ? { devComment: meta.devComment } : {}), origin: meta?.origin === 'ai' ? 'ai' : 'manual',
+    before: { nodes: nodes('b-'), edges: edges?.before ?? [] }, after: { nodes: nodes('a-'), edges: edges?.after ?? [] },
+    ...(meta?.devComment ? { devComment: meta.devComment } : {}), origin: meta?.origin === 'manual' ? 'manual' : 'ai',
     ...(typeof meta?.sourceReqRevision === 'number' ? { sourceReqRevision: meta.sourceReqRevision } : {}),
   };
 }
@@ -234,7 +248,7 @@ export async function awsCallable<O>(name: string, input: Raw): Promise<O> {
       return r.body as O;
     }
     case 'submitDesign': {
-      // design.submit is being added by the backend (route id projects.design.submit); body = the screens' input as is (expectRevision, baseAnswersSeq, copy). [UNKNOWN: final body keys]
+      // design.submit is being added by the backend (route id projects.design.submit); body = the screens' input as is (expectRevision, baseAnswersSeq, copy). (confirmed: backend designSubmit.ts strictBody expectRevision, baseAnswersSeq, copy 'ai'|'rule')
       const { projectId: _p, ...rest } = input; void _p;
       const r = await api.send<Raw>('POST', `${base}/design:submit`, { body: rest });
       emit(pid, 'project', 'design', 'approvals');

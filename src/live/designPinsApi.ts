@@ -7,6 +7,10 @@ import { useSnapshot } from './useSnapshot';
 import type { PinCallInput } from '@/shared/ai/designPins';
 import type { DesignPinsPort, PinLocationQuery } from '@/features/studioAi/pins/pinPort';
 import { pinAuthorKeyOf, pinCtxRevision, pinReadLimit, pinStatsFromDocs, pinViewsFromDocs, previousRevisions, type PinStats } from '@/features/studioAi/pins/pinDocs';
+import { BACKEND_AWS } from '@/aws/config';
+import { getApiClient } from '@/aws/auth/apiHolder';
+import { createAwsPinsPort, pinStatsFromAws } from '@/aws/data/pins';
+import { useApiQuery } from '@/aws/data/useApiQuery';
 import type { PinView } from '@/features/studioAi/pins/pinGeometry';
 
 /**
@@ -44,6 +48,7 @@ async function readPins(pid: string, ctx: string, q: Omit<PinLocationQuery, 'ctx
 
 /** previousUpTo: 「前の版のピン」を読む最新の版の番号（作業中なら今の版 summary.revision・版を見ているならその 1 つ前）。null なら前の版は無い */
 export function createDesignPinsPort(a: { projectId: string; uid: string; previousUpTo: number | null }): DesignPinsPort {
+  if (BACKEND_AWS) return createAwsPinsPort(getApiClient, a);
   let keyP: Promise<string> | null = null;
   const myKey = () => (keyP ??= pinAuthorKeyOf(a.projectId, a.uid));
   return {
@@ -70,11 +75,17 @@ const NO_STATS = { total: { open: 0, openClient: 0 } as PinStats, byPage: {} as 
 
 /** Q4: 未解決の件数（designPinStats 全文書を 1 本購読。社内だけ読める＝お客様は enabled=false で張らない）。読めない・失敗は件数なし（ピンの画面は別に出る） */
 export function usePinStats(projectId: string, enabled: boolean) {
+  if (BACKEND_AWS) return useAwsPinStats(projectId, enabled); // eslint-disable-line react-hooks/rules-of-hooks
   const q = useSnapshot<typeof NO_STATS>(enabled ? `pst:${projectId}` : null, (next, fail) =>
     onSnapshot(collection(db, 'projects', projectId, 'designPinStats'), (s) => {
       const r = pinStatsFromDocs(s.docs.map((d) => ({ id: d.id, data: d.data() })));
       if (r.bad > 0) console.error('design.invariant', { what: 'designPinStats', count: r.bad });
       next(r);
     }, fail), NO_STATS);
+  return useMemo(() => ({ stats: q.data, loading: q.loading, error: q.error }), [q.data, q.loading, q.error]);
+}
+
+function useAwsPinStats(projectId: string, enabled: boolean) {
+  const q = useApiQuery<typeof NO_STATS>(enabled ? `pst:${projectId}` : null, async (a) => pinStatsFromAws(await a.listAll<Record<string, unknown>>(`/projects/${encodeURIComponent(projectId)}/pins`)), NO_STATS, [`${projectId}:pins`]);
   return useMemo(() => ({ stats: q.data, loading: q.loading, error: q.error }), [q.data, q.loading, q.error]);
 }

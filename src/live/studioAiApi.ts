@@ -4,6 +4,9 @@ import { connectFunctionsEmulator, getFunctions, httpsCallable, type Functions }
 import { app, db, EMULATOR } from './firebase';
 import { FUNCTIONS_REGION } from './functionsRegion';
 import { useSnapshot } from './useSnapshot';
+import { BACKEND_AWS } from '@/aws/config';
+import { awsDeletePage, awsPurge, awsResetStyle, awsSaveTargets, awsStartRun, readStudio, studioTag } from '@/aws/data/studio';
+import { useApiQuery } from '@/aws/data/useApiQuery';
 import {
   parseStudioAiUsage, parseStudioAiLock, parseStudioAiPage, parseStudioAiStyle, parseStudioAiTargets, parseStudioAiVariant,
   type StudioAiUsage, type StudioAiLockDoc, type StudioAiPageDoc, type StudioAiStyleDoc, type StudioAiTargetsDoc, type StudioAiVariantDoc,
@@ -47,13 +50,13 @@ export function parseStatus(d: unknown): StudioAiStatus {
   };
 }
 
-export const getStudioAiStatus = async (projectId: string): Promise<StudioAiStatus> => parseStatus(await call('getStudioAiStatus', { projectId }));
+export const getStudioAiStatus = async (projectId: string): Promise<StudioAiStatus> => parseStatus(BACKEND_AWS ? await readStudio(projectId) : await call('getStudioAiStatus', { projectId }));
 export const saveStudioAiTargets = (input: { projectId: string; expectSeq: number; changes: { pageKey: string; on: boolean | null }[] }) =>
-  call<unknown>('saveStudioAiTargets', input);
-export const startStudioAiRun = (input: Record<string, unknown>) => call<{ runId?: string; reused?: boolean }>('startStudioAiRun', input);
-export const deleteStudioAiPage = (projectId: string, pageKey: string) => call<unknown>('deleteStudioAiPage', { projectId, pageKey });
-export const purgeStudioAiProject = (projectId: string, confirm: string) => call<unknown>('purgeStudioAiProject', { projectId, confirm });
-export const resetStudioAiStyle = (projectId: string, expectVersion: number) => call<unknown>('resetStudioAiStyle', { projectId, expectVersion });
+  (BACKEND_AWS ? awsSaveTargets(input) : call<unknown>('saveStudioAiTargets', input));
+export const startStudioAiRun = (input: Record<string, unknown>) => (BACKEND_AWS ? awsStartRun(input) : call<{ runId?: string; reused?: boolean }>('startStudioAiRun', input));
+export const deleteStudioAiPage = (projectId: string, pageKey: string) => (BACKEND_AWS ? awsDeletePage(projectId, pageKey) : call<unknown>('deleteStudioAiPage', { projectId, pageKey }));
+export const purgeStudioAiProject = (projectId: string, confirm: string) => (BACKEND_AWS ? awsPurge(projectId, confirm) : call<unknown>('purgeStudioAiProject', { projectId, confirm }));
+export const resetStudioAiStyle = (projectId: string, expectVersion: number) => (BACKEND_AWS ? awsResetStyle(projectId, expectVersion) : call<unknown>('resetStudioAiStyle', { projectId, expectVersion }));
 
 /**
  * 案件の AI の状態（getStudioAiStatus を開いたとき 1 回＋ refreshKey が変わるたび 1 回。作成の終了・月の変わり目。ポーリングしない）。取り直しの失敗は前の値を残す。呼べない（未デプロイ・権限なし・通信失敗）ときは無効として扱い、区画を出さない
@@ -89,17 +92,47 @@ const EMPTY_TARGETS: StudioAiTargetsDoc = { overrides: {}, seq: 0 };
 
 /** 印（studioAi/targets）。文書が無い＝全ページ既定（seq 0） */
 export function useStudioAiTargets(projectId: string, enabled: boolean) {
+  if (BACKEND_AWS) return useAwsStudio(projectId, enabled, (b) => parseStudioAiTargets(b.targets), EMPTY_TARGETS); // eslint-disable-line react-hooks/rules-of-hooks
   return useSnapshot<StudioAiTargetsDoc>(enabled ? `sat:${projectId}` : null, (next, fail) =>
     onSnapshot(doc(db, 'projects', projectId, 'studioAi', 'targets'), (s) => next(s.exists() ? parseStudioAiTargets(s.data()) : EMPTY_TARGETS), fail), EMPTY_TARGETS);
 }
 
 const EMPTY_PAGES: StudioAiPageDoc[] = [];
+type AwsSection = { pages: StudioAiPageDoc[]; style: StudioAiStyleDoc | null; lockUntil: number | null };
+const NO_SECTION: AwsSection = { pages: EMPTY_PAGES, style: null, lockUntil: null };
+/** The one `GET /studio-ai` read, mapped. Re-read at once on a bus tag (own writes) and every 5 s while a page is running (P0-8: <= 5 s). */
+function useAwsStudio<T>(projectId: string, enabled: boolean, pick: (b: Record<string, unknown>) => T, empty: T) {
+  const q = useApiQuery<{ v: T; running: boolean }>(enabled ? `sai:${projectId}` : null, async () => {
+    const b = await readStudio(projectId);
+    const pages = Array.isArray(b.pages) ? (b.pages as Record<string, unknown>[]) : [];
+    return { v: pick(b), running: pages.some((p) => p.status === 'running') || (b.lock as { active?: boolean } | undefined)?.active === true };
+  }, { v: empty, running: false }, [studioTag(projectId)]);
+  const running = q.data.running;
+  useEffect(() => {
+    if (!enabled || !running) return undefined;
+    const t = window.setInterval(() => { void q.reload(); }, 5_000);
+    return () => window.clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enabled, running]);
+  return useMemo(() => ({ data: q.data.v, loading: q.loading, error: q.error }), [q.data.v, q.loading, q.error]);
+}
+export const sectionFromAws = (b: Record<string, unknown>): AwsSection => ({
+  pages: (Array.isArray(b.pages) ? (b.pages as Record<string, unknown>[]) : []).map((p) => parseStudioAiPage(String(p.pageKey ?? ''), p)).filter((p): p is StudioAiPageDoc => !!p),
+  style: parseStudioAiStyle(b.style),
+  lockUntil: (b.lock as { active?: boolean; until?: string } | undefined)?.active ? (Date.parse(String((b.lock as { until?: string }).until)) || null) : null,
+});
+function useAwsStudioSection(projectId: string, enabled: boolean) {
+  const q = useAwsStudio<AwsSection>(projectId, enabled, sectionFromAws, NO_SECTION);
+  // the variants' HTML / images have no read route on this backend yet: the page states show, the previews stay empty
+  return useMemo(() => ({ pages: q.data.pages, style: q.data.style, lockUntil: q.data.lockUntil, variants: EMPTY_VARIANTS, loading: q.loading, variantsLoading: false, error: q.error }), [q.data, q.loading, q.error]);
+}
 /** useSnapshot の empty は読み込み中に毎回返る。リテラルを渡すと描画のたびに新しい参照になり、依存に入れた effect が回り続ける（画面が固まる）ため、必ず定数にする */
 const EMPTY_VARIANTS: Record<string, StudioAiVariantDoc> = {};
 const EMPTY_LOCK: StudioAiLockDoc = { lockUntil: null };
 
 /** スタジオの AI 区画の購読: ページの状態（全ページ）・案の型・案件の lock・選んだページの案（a / b の 2 スロット） */
 export function useStudioAiSection(projectId: string, enabled: boolean, selectedKey: string | null) {
+  if (BACKEND_AWS) return useAwsStudioSection(projectId, enabled); // eslint-disable-line react-hooks/rules-of-hooks
   const pages = useSnapshot<StudioAiPageDoc[]>(enabled ? `sap:${projectId}` : null, (next, fail) =>
     onSnapshot(collection(db, 'projects', projectId, 'studioAiPages'), (s) => next(s.docs.map((d) => parseStudioAiPage(d.id, d.data())).filter((p): p is StudioAiPageDoc => !!p)), fail), EMPTY_PAGES);
   const style = useSnapshot<StudioAiStyleDoc | null>(enabled ? `sas:${projectId}` : null, (next, fail) =>
@@ -135,6 +168,7 @@ export function useNow(deadlines: readonly (number | null)[]): number {
 
 /** 案のスロット文書（studioAiVariants/{variant}-{slot}）の HTML を 1 回読む（curSha が無い古いページの sha256 を作るため。購読は張らない） */
 export const fetchSlotHtml = (projectId: string) => async (pageKey: string, slotDocId: string): Promise<string | null> => {
+  if (BACKEND_AWS) return null;
   const s = await getDoc(doc(db, 'projects', projectId, 'studioAiPages', pageKey, 'studioAiVariants', slotDocId));
   const h = s.exists() ? s.data().html : null;
   return typeof h === 'string' ? h : null;
@@ -142,6 +176,7 @@ export const fetchSlotHtml = (projectId: string) => async (pageKey: string, slot
 
 /** 作業中の案の画像（studioAiPages/{pageKey}/studioAiImages/{sha}。U7）を 1 件 get する。社内（admin・担当）だけ読める。無い・読めないは null（その枠はプレースホルダー）。購読は張らない */
 export const fetchWorkImage = (projectId: string, pageKey: string): FetchStudioImage => async (sha) => {
+  if (BACKEND_AWS) return null;
   const s = await getDoc(doc(db, 'projects', projectId, 'studioAiPages', pageKey, 'studioAiImages', sha));
   return s.exists() ? s.data() : null;
 };

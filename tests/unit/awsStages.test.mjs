@@ -15,7 +15,10 @@ test('sitemap pages: encode -> decode round trip (before/after/devComment/origin
   const d = { nodes: [{ id: 'n1', position: { x: 0, y: 0 }, data: { label: 'TOP', path: '/', kind: 'home' } }], edges: [] };
   const pages = encodePages({ before: d, after: d, devComment: { text: 'memo' } }, 'manual', { byName: 'dev', at: '2026-12-25T00:00:00.000Z' });
   assert.ok(pages.every((p) => /^[ab]-[a-z0-9-]{1,40}$/.test(p.id)) && pages.length <= 60);
+  assert.deepEqual(pages.filter((p) => p.id.startsWith('a-')).map((p) => [p.id, p.label, p.path, p.kind]), [['a-n1', 'TOP', '/', 'home']]); // what afterNodesOf / designSubmit read
+  assert.equal(new Set(pages.map((p) => p.id)).size, pages.length);
   const back = decodePages(pages);
+  assert.equal(back.after.nodes[0].id, 'n1');
   assert.equal(back.origin, 'manual');
   assert.equal(back.devComment.text, 'memo');
   const i = sitemapInternalFrom({ pages, editSeq: 4, savedByName: 'dev' });

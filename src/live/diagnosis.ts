@@ -1,3 +1,5 @@
+import { BACKEND_AWS } from '@/aws/config';
+import { awsCreateFollowUp, awsRequestDiagnosis, awsShareDiagnosis, subscribeApiList } from '@/aws/data/diagnosis';
 import { collection, limit, onSnapshot, orderBy, query, type Unsubscribe } from 'firebase/firestore';
 import { connectFunctionsEmulator, getFunctions, httpsCallable, type Functions } from 'firebase/functions';
 import { app, db, EMULATOR } from './firebase';
@@ -64,27 +66,32 @@ export type FollowUpResult = { followUpId: string; state: 'created' | 'reused' }
 
 /** 診断の実行を依頼する（admin・担当の開発者。requestId は押下ごとの UUID v4。同じ requestId の再送は積み直さない） */
 export async function requestDiagnosis(projectId: string, requestId: string): Promise<DiagnosisRequestResult> {
+  if (BACKEND_AWS) return awsRequestDiagnosis(projectId, requestId);
   const call = httpsCallable<{ projectId: string; requestId: string }, DiagnosisRequestResult>(fns(), 'requestDiagnosis', { timeout: CALL_TIMEOUT_MS });
   return (await call({ projectId, requestId })).data;
 }
 /** 「お客様に公開」（診断 1 件の写しを reports へ作る。2 回目は already） */
 export async function shareDiagnosis(projectId: string, diagnosisId: string): Promise<DiagnosisShareResult> {
+  if (BACKEND_AWS) return awsShareDiagnosis(projectId, diagnosisId);
   const call = httpsCallable<{ projectId: string; diagnosisId: string }, DiagnosisShareResult>(fns(), 'shareDiagnosis', { timeout: CALL_TIMEOUT_MS });
   return (await call({ projectId, diagnosisId })).data;
 }
 /** 選んだ所見から社内の改善の下書き（followUps）を作る。新しい案件は作らない */
 export async function createFollowUp(projectId: string, diagnosisId: string, findingIds: string[]): Promise<FollowUpResult> {
+  if (BACKEND_AWS) return awsCreateFollowUp(projectId, diagnosisId, findingIds);
   const call = httpsCallable<{ projectId: string; diagnosisId: string; findingIds: string[] }, FollowUpResult>(fns(), 'createFollowUpProject', { timeout: CALL_TIMEOUT_MS });
   return (await call({ projectId, diagnosisId, findingIds })).data;
 }
 
 /** お客様向け: 共有された報告の購読（新しい順） */
 export function subscribeReports(projectId: string, next: (reports: DiagnosisReport[]) => void, fail: (e: Error) => void): Unsubscribe {
+  if (BACKEND_AWS) return subscribeApiList(`/projects/${encodeURIComponent(projectId)}/reports`, `${projectId}:reports`, (xs) => xs as unknown as DiagnosisReport[], next, fail);
   const q = query(collection(db, 'projects', projectId, 'reports'), orderBy('sharedAt', 'desc'), limit(DIAGNOSIS_LIST_LIMIT));
   return onSnapshot(q, (s) => next(s.docs.map((d) => ({ ...(deepIso(d.data({ serverTimestamps: 'estimate' })) as Omit<DiagnosisReport, 'id'>), id: d.id }))), fail);
 }
 /** admin・担当の開発者向け: 社内の診断の購読（新しい順） */
 export function subscribeDiagnoses(projectId: string, next: (items: DiagnosisRecord[]) => void, fail: (e: Error) => void): Unsubscribe {
+  if (BACKEND_AWS) return subscribeApiList(`/projects/${encodeURIComponent(projectId)}/diagnoses`, `${projectId}:diagnoses`, (xs) => xs as unknown as DiagnosisRecord[], next, fail);
   const q = query(collection(db, 'projects', projectId, 'diagnoses'), orderBy('at', 'desc'), limit(DIAGNOSIS_LIST_LIMIT));
   return onSnapshot(q, (s) => next(s.docs.map((d) => ({ ...(deepIso(d.data({ serverTimestamps: 'estimate' })) as Omit<DiagnosisRecord, 'id'>), id: d.id }))), fail);
 }

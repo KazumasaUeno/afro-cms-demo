@@ -8,6 +8,9 @@ import { completeHashFor, proxyMarkLabel } from '../quality';
 import { app, db, EMULATOR } from '../firebase';
 import { FUNCTIONS_REGION } from '../functionsRegion';
 import { useSnapshot } from '../useSnapshot';
+import { BACKEND_AWS } from '@/aws/config';
+import { awsStageCall } from '@/aws/data/quality';
+import { useApiQuery } from '@/aws/data/useApiQuery';
 
 /**
  * 段階 5・6（制作の完了・品質）の live 画面が共用する読み書き。書き込みはすべて callable（transitionBuild・checkQuality・transitionQuality。クライアントは Rules で全拒否）。
@@ -49,7 +52,7 @@ export function stageErrorText(e: unknown): string {
   if (code === 'permission-denied') return '権限がありません（担当が変わった・アーカイブされた可能性があります）';
   if (code === 'invalid-argument') return '入力内容を確認してください';
   if (code === 'failed-precondition') {
-    const reason = typeof details === 'string' ? details : String((details as { reason?: unknown } | null)?.reason ?? '');
+    const reason = typeof details === 'string' ? details : String((details as { reason?: unknown } | null)?.reason ?? (e as { reason?: unknown })?.reason ?? '');
     return REASONS[reason] ?? REASONS.state;
   }
   if (['unavailable', 'deadline-exceeded', 'internal', 'cancelled'].includes(code)) return '通信に失敗しました。接続を確かめて、もう一度お試しください';
@@ -58,6 +61,7 @@ export function stageErrorText(e: unknown): string {
 
 export async function stageCall<O>(name: 'transitionBuild' | 'checkQuality' | 'setQualityNa' | 'transitionQuality', input: object): Promise<O> {
   try {
+    if (BACKEND_AWS) return await awsStageCall<O>(name, input as Record<string, unknown>);
     const { data } = await httpsCallable<object, O>(functions(), name, { timeout: CALL_TIMEOUT_MS })(input);
     return data;
   } catch (e) {
@@ -86,28 +90,34 @@ export interface StageDesignRefine { revision: number; contentHash: string }
 export interface StageDoc { build: StageBuild; quality: StageQuality; /** デザインが承認済みか（制作の完了を宣言できる前提。サーバーの declare と同じ） */ designApproved: boolean; designRefine: StageDesignRefine | null }
 
 /** 案件文書の build・quality（要約に無い stagingUrl・completedAt を含む。案件文書は役割どおりに読める） */
+export function stageDocFrom(d: Record<string, unknown>): StageDoc {
+  const b = (d.build ?? {}) as Record<string, unknown>;
+  const k = (d.quality ?? {}) as Record<string, unknown>;
+  const rf = designRefineOf((d.design as { refine?: unknown } | undefined)?.refine);
+  return {
+    designApproved: (d.design as { status?: unknown } | undefined)?.status === 'approved',
+    designRefine: rf && rf.status === 'requested' ? { revision: rf.revision, contentHash: rf.contentHash } : null,
+    build: {
+      status: b.status === 'declared' || b.status === 'requested' || b.status === 'approved' ? b.status : null,
+      revision: nat(b.revision) ?? 0,
+      ...(typeof b.stagingUrl === 'string' ? { stagingUrl: b.stagingUrl } : {}),
+    },
+    quality: {
+      status: k.status === 'draft' || k.status === 'requested' || k.status === 'completed' ? k.status : null,
+      revision: nat(k.revision) ?? 0,
+      ...(iso(k.completedAt) ? { completedAt: iso(k.completedAt) } : {}),
+    },
+  };
+}
 export function useLiveStageDoc(pid: string | null): { data: StageDoc | null; loading: boolean; error: Error | null } {
+  if (BACKEND_AWS) { // eslint-disable-next-line react-hooks/rules-of-hooks
+    const a = useApiQuery<StageDoc | null>(pid ? `stg:${pid}` : null, async (api) => stageDocFrom((await api.get<Record<string, unknown>>(`/projects/${encodeURIComponent(pid!)}`)).body), null, [`${pid}:project`, `${pid}:build`, `${pid}:quality`, `${pid}:design`]);
+    return { data: a.data, loading: a.loading, error: a.error };
+  }
   const q = useSnapshot<StageDoc | null>(pid ? `stg:${pid}` : null, (next, fail) =>
     onSnapshot(doc(db, 'projects', pid!), (s) => {
       if (!s.exists()) return next(null);
-      const d = s.data({ serverTimestamps: 'estimate' }) as Record<string, unknown>;
-      const b = (d.build ?? {}) as Record<string, unknown>;
-      const k = (d.quality ?? {}) as Record<string, unknown>;
-      const rf = designRefineOf((d.design as { refine?: unknown } | undefined)?.refine);
-      next({
-        designApproved: (d.design as { status?: unknown } | undefined)?.status === 'approved',
-        designRefine: rf && rf.status === 'requested' ? { revision: rf.revision, contentHash: rf.contentHash } : null,
-        build: {
-          status: b.status === 'declared' || b.status === 'requested' || b.status === 'approved' ? b.status : null,
-          revision: nat(b.revision) ?? 0,
-          ...(typeof b.stagingUrl === 'string' ? { stagingUrl: b.stagingUrl } : {}),
-        },
-        quality: {
-          status: k.status === 'draft' || k.status === 'requested' || k.status === 'completed' ? k.status : null,
-          revision: nat(k.revision) ?? 0,
-          ...(iso(k.completedAt) ? { completedAt: iso(k.completedAt) } : {}),
-        },
-      });
+      next(stageDocFrom(s.data({ serverTimestamps: 'estimate' }) as Record<string, unknown>));
     }, fail), null);
   return q;
 }
@@ -139,19 +149,29 @@ export interface LiveQualityQuery { current: QualityCurrent | null; loading: boo
  * quality/current（チェックの付き方）。enabled のときだけ購読する（お客様は依頼後だけ読める＝Rules。読めない間は購読しない）。
  * refetch: 購読し直して最新を取り直す（拒否のあとの読み直し。AC-Q09）
  */
+export function qualityCurrentFrom(d: Record<string, unknown>): QualityCurrent {
+  const raw = (d.items && typeof d.items === 'object' ? d.items : {}) as Record<string, Record<string, unknown>>;
+  const items: QualityItems = {};
+  for (const [k, v] of Object.entries(raw)) items[k] = { afro: markOf(v?.afro), client: markOf(v?.client), ...(naOf(v?.na) ? { na: naOf(v?.na) } : {}) };
+  return { checklistVersion: nat(d.checklistVersion) ?? CHECKLIST_VERSION, editSeq: nat(d.editSeq) ?? 0, items };
+}
 export function useLiveQualityCurrent(pid: string | null, enabled: boolean): LiveQualityQuery {
   const [nonce, setNonce] = useState(0);
   const on = !!pid && enabled;
+  const refetch = useCallback(() => setNonce((n) => n + 1), []);
+  if (BACKEND_AWS) { // eslint-disable-next-line react-hooks/rules-of-hooks
+    const a = useApiQuery<QualityCurrent | null>(on ? `qc:${pid}:${nonce}` : null, async (api) => {
+      const cur = ((await api.get<{ current?: Record<string, unknown> | null }>(`/projects/${encodeURIComponent(pid!)}/quality`)).body.current) ?? null;
+      return cur ? qualityCurrentFrom(cur) : null;
+    }, null, [`${pid}:quality`]);
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    return useMemo(() => ({ current: a.data, loading: a.loading, error: a.error, refetch }), [a.data, a.loading, a.error, refetch]);
+  }
   const q = useSnapshot<QualityCurrent | null>(on ? `qc:${pid}:${nonce}` : null, (next, fail) =>
     onSnapshot(doc(db, 'projects', pid!, 'quality', 'current'), (s) => {
       if (!s.exists()) return next(null);
-      const d = s.data({ serverTimestamps: 'estimate' }) as Record<string, unknown>;
-      const raw = (d.items && typeof d.items === 'object' ? d.items : {}) as Record<string, Record<string, unknown>>;
-      const items: QualityItems = {};
-      for (const [k, v] of Object.entries(raw)) items[k] = { afro: markOf(v?.afro), client: markOf(v?.client), ...(naOf(v?.na) ? { na: naOf(v?.na) } : {}) };
-      next({ checklistVersion: nat(d.checklistVersion) ?? CHECKLIST_VERSION, editSeq: nat(d.editSeq) ?? 0, items });
+      next(qualityCurrentFrom(s.data({ serverTimestamps: 'estimate' }) as Record<string, unknown>));
     }, fail), null);
-  const refetch = useCallback(() => setNonce((n) => n + 1), []);
   return useMemo(() => ({ current: q.data, loading: q.loading, error: q.error, refetch }), [q.data, q.loading, q.error, refetch]);
 }
 
