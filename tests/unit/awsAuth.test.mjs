@@ -6,6 +6,7 @@ import { afterPassword, afterTotp, failureText, isSixDigits, LOGIN_FAILED_TEXT, 
 import { createTokenStore, needsRefresh, SESSION_END_TEXT } from '../../src/aws/auth/tokenStore.ts';
 import { pickActiveOrg, hasOrgChoice } from '../../src/aws/org.ts';
 import { signUpMessage, SIGNUP_BAD_CODE, SIGNUP_NO_INVITE } from '../../src/aws/auth/signup.ts';
+import { awsPasswordOk, AWS_PASSWORD_TEXT } from '../../src/aws/auth/passwordPolicy.ts';
 import { authErrorMessage } from '../../src/live/authErrors.ts';
 
 const ok = (body) => ({ ok: true, status: 200, text: async () => JSON.stringify(body) });
@@ -126,6 +127,13 @@ test('invited sign-up: SignUp (email + name) -> ConfirmSignUp -> Resend use the 
   assert.equal(texts[1], authErrorMessage({ code: 'auth/email-already-in-use' }));
   assert.equal(texts[2], SIGNUP_BAD_CODE);
   assert.equal(texts[3], SIGNUP_BAD_CODE);
-  assert.equal(texts[4], 'パスワードは 8 文字以上で入力してください');
+  assert.equal(texts[4], AWS_PASSWORD_TEXT);
   assert.equal(signUpMessage(new CognitoError('network')), authErrorMessage({ code: 'auth/network-request-failed' }));
+});
+
+test('AWS password policy mirrors the pool: 12+, lower, upper, digit, symbol', () => {
+  assert.equal(awsPasswordOk('Abcdefgh1234'), false);
+  assert.equal(awsPasswordOk('Abcdefgh123!'), true);
+  assert.equal(awsPasswordOk('Abc1234!'), false);
+  assert.equal(awsPasswordOk('abcdefgh123!'), false);
 });

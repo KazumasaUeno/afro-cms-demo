@@ -1,5 +1,6 @@
 // Invited self sign-up (AWS): maps a Cognito failure of SignUp / ConfirmSignUp / ResendConfirmationCode to the screen text (existing wording reused).
 import { CognitoError } from './cognito';
+import { AWS_PASSWORD_TEXT } from './passwordPolicy';
 import { authErrorMessage } from '../../live/authErrors';
 
 export const SIGNUP_NO_INVITE = 'このメールアドレスでは利用できる招待が見つかりませんでした。招待を受けたメールアドレスか確かめ、わからない場合はアフロの担当者にお問い合わせください。';
@@ -13,7 +14,7 @@ export function signUpMessage(e: unknown): string {
     case 'UsernameExistsException': return authErrorMessage({ code: 'auth/email-already-in-use' });
     case 'CodeMismatchException':
     case 'ExpiredCodeException': return SIGNUP_BAD_CODE;
-    case 'InvalidPasswordException': return authErrorMessage({ code: 'auth/weak-password' });
+    case 'InvalidPasswordException': return AWS_PASSWORD_TEXT;
     case 'TooManyRequestsException':
     case 'LimitExceededException': return authErrorMessage({ code: 'auth/too-many-requests' });
     default: return authErrorMessage({});

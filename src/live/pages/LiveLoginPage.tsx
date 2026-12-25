@@ -12,6 +12,7 @@ import { ROLE_HOME } from '../session';
 import { BACKEND_AWS } from '@/aws/config';
 import { TotpStepBody } from '@/aws/auth/TotpStep';
 import { resetConfirmMessage } from '@/aws/auth/passwordReset';
+import { awsPasswordOk, AWS_PASSWORD_TEXT } from '@/aws/auth/passwordPolicy';
 import { signUpMessage } from '@/aws/auth/signup';
 
 const LOGIN_PATHS = ['/login', '/dev/login', '/portal/login'];
@@ -134,7 +135,7 @@ export default function LiveLoginPage() {
       e.preventDefault();
       if (!EMAIL_RE.test(email.trim())) { setError('メールアドレスの形式を確認してください'); return; }
       if (!fullName.trim()) { setError('お名前を入力してください'); return; }
-      if (newPw.length < 8) { setError('パスワードは 8 文字以上で入力してください'); return; }
+      if (BACKEND_AWS ? !awsPasswordOk(newPw) : newPw.length < 8) { setError(BACKEND_AWS ? AWS_PASSWORD_TEXT : 'パスワードは 8 文字以上で入力してください'); return; }
       if (newPw !== newPw2) { setError('確認用のパスワードが一致しません'); return; }
       if (busy) return;
       setBusy(true); setError(null);
@@ -203,7 +204,7 @@ export default function LiveLoginPage() {
     const confirm = (e: FormEvent) => {
       e.preventDefault();
       if (!/^\d{6}$/.test(code.trim())) { setError('メールに届いた 6 桁のコードを入力してください'); return; }
-      if (newPw.length < 8) { setError('パスワードは 8 文字以上で入力してください'); return; }
+      if (BACKEND_AWS ? !awsPasswordOk(newPw) : newPw.length < 8) { setError(BACKEND_AWS ? AWS_PASSWORD_TEXT : 'パスワードは 8 文字以上で入力してください'); return; }
       if (newPw !== newPw2) { setError('確認用のパスワードが一致しません'); return; }
       if (busy || !auth.confirmReset) return;
       setBusy(true);

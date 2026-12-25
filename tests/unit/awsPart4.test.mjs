@@ -125,7 +125,7 @@ test('password reset: start / confirm post to the public routes; confirm 400 kee
 test('resetConfirmMessage maps details.field', async () => {
   const { resetConfirmMessage } = await import('../../src/aws/auth/passwordReset.ts');
   assert.equal(resetConfirmMessage({ details: { field: 'code' } }), '確認コードが正しくないか、期限が切れています。');
-  assert.match(resetConfirmMessage({ details: { field: 'newPassword' } }), /8 文字以上/);
+  assert.match(resetConfirmMessage({ details: { field: 'newPassword' } }), /12 文字以上/);
   assert.match(resetConfirmMessage(new Error('x')), /うまくいきませんでした/);
 });
 test('intro video phase/readyCount derive from the polled AWS run + variants', async () => {
