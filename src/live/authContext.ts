@@ -31,6 +31,8 @@ export interface AuthValue {
   resendVerification: () => Promise<void>;
   /** パスワードの再設定メール。登録の無いメールでも成功として返す（どのメールが登録済みかを推測させない。security M1） */
   resetPassword: (email: string) => Promise<void>;
+  /** AWS 版だけ: 再設定の確認（メールで届く 6 桁のコード＋新しいパスワード）。Firebase 版では undefined（メールのリンクで決める） */
+  confirmReset?: (email: string, code: string, newPassword: string) => Promise<void>;
   /** 確認メールのリンクを開いた後に押す（ユーザー情報と ID トークンを取り直す） */
   recheck: () => Promise<void>;
   signOut: (reason?: string) => Promise<void>;

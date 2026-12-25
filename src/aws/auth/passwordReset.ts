@@ -1,5 +1,5 @@
 // Public password reset (no caller credential): POST /public/auth/password-reset:start {email} -> always 200; :confirm {email, code, newPassword} -> 400 details.field = 'code' | 'newPassword'.
-// The existing reset screen only has the email step; `confirmPasswordReset` is ready for the code step (no new screen in this part).
+// The login Frame shows the code step after start (LiveLoginPage, AWS only): `resetConfirmMessage` maps the 400 field to the screen text.
 import { mapApiError } from '../api/errors';
 
 async function post(base: string, path: string, body: unknown, fetchFn: typeof fetch = (...a) => fetch(...a)): Promise<void> {
@@ -10,3 +10,11 @@ async function post(base: string, path: string, body: unknown, fetchFn: typeof f
 }
 export const startPasswordReset = (base: string, email: string, fetchFn?: typeof fetch): Promise<void> => post(base, '/public/auth/password-reset:start', { email: email.trim() }, fetchFn);
 export const confirmPasswordReset = (base: string, a: { email: string; code: string; newPassword: string }, fetchFn?: typeof fetch): Promise<void> => post(base, '/public/auth/password-reset:confirm', { email: a.email.trim(), code: a.code, newPassword: a.newPassword }, fetchFn);
+
+/** 400 details.field -> screen text (code: wrong or expired; newPassword: the signup policy wording of authErrors.ts). Anything else: the common text. */
+export function resetConfirmMessage(e: unknown): string {
+  const f = typeof e === 'object' && e && 'details' in e ? (e as { details?: { field?: unknown } }).details?.field : undefined;
+  if (f === 'code') return '確認コードが正しくないか、期限が切れています。';
+  if (f === 'newPassword') return 'パスワードは 8 文字以上で入力してください';
+  return 'うまくいきませんでした。もう一度お試しください';
+}

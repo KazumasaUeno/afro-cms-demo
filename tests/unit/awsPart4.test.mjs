@@ -121,3 +121,20 @@ test('password reset: start / confirm post to the public routes; confirm 400 kee
   const bad = async () => ({ ok: false, status: 400, headers: { get: () => null }, json: async () => ({ error: { code: 'BAD_REQUEST', details: { field: 'code' } } }) });
   await assert.rejects(() => confirmPasswordReset('https://api.test', { email: 'a@b.test', code: '1', newPassword: 'x' }, bad), (e) => e.status === 400 && e.details?.field === 'code');
 });
+
+// U5 part 5: password reset confirm messages; IntroVideoModal inputs come from the polled run (watchRun + watchVariants)
+test('resetConfirmMessage maps details.field', async () => {
+  const { resetConfirmMessage } = await import('../../src/aws/auth/passwordReset.ts');
+  assert.equal(resetConfirmMessage({ details: { field: 'code' } }), '確認コードが正しくないか、期限が切れています。');
+  assert.match(resetConfirmMessage({ details: { field: 'newPassword' } }), /8 文字以上/);
+  assert.match(resetConfirmMessage(new Error('x')), /うまくいきませんでした/);
+});
+test('intro video phase/readyCount derive from the polled AWS run + variants', async () => {
+  const { introVideoPhase, summarizeVariants } = await import('../../src/features/present/live/presentLiveModel.ts');
+  const { variantsFrom } = await import('../../src/aws/data/present.ts');
+  const body = { runId: 'r1', state: 'generating', variants: [{ index: 0, status: 'ready' }, { index: 1, status: 'checking' }, { index: 2, status: 'pending' }] };
+  const v = variantsFrom(body);
+  assert.equal(introVideoPhase({ open: true, runState: body.state, error: false }), 'playing');
+  assert.equal(summarizeVariants(v.desktop).ready.length, 2);
+  assert.equal(introVideoPhase({ open: true, runState: 'ready', error: false }), 'ready');
+});

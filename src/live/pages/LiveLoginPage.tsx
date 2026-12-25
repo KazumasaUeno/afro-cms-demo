@@ -9,7 +9,9 @@ import { useToast } from '@/hooks/useToast';
 import { tokens } from '@/theme/tokens';
 import { authErrorMessage, useLiveAuth } from '../auth';
 import { ROLE_HOME } from '../session';
+import { BACKEND_AWS } from '@/aws/config';
 import { TotpStepBody } from '@/aws/auth/TotpStep';
+import { resetConfirmMessage } from '@/aws/auth/passwordReset';
 
 const LOGIN_PATHS = ['/login', '/dev/login', '/portal/login'];
 
@@ -54,6 +56,11 @@ export default function LiveLoginPage() {
   const [resetting, setResetting] = useState(false);
   const [resetSent, setResetSent] = useState(false);
   const [email, setEmail] = useState('');
+  // AWS 版だけ: 再設定のメールに届く 6 桁のコードと新しいパスワード（Firebase 版はメールのリンクで決める）
+  const [code, setCode] = useState('');
+  const [newPw, setNewPw] = useState('');
+  const [newPw2, setNewPw2] = useState('');
+  const [resetDone, setResetDone] = useState(false);
   const [password, setPassword] = useState('');
   /** 2026-12-18 ユーザー: ログインしたままにする（既定は外す＝共用のパソコンに残さない。BACKEND_FIREBASE §28.8） */
   const [remember, setRemember] = useState(false);
@@ -80,7 +87,7 @@ export default function LiveLoginPage() {
   }
 
   // AWS 版だけ: ログイン枠の中で 1 段増える（認証アプリの 6 桁・初回の登録）。Firebase 版では auth.login が無い
-  if (auth.login) {
+  if (BACKEND_AWS && auth.login) {
     return (
       <Frame title="二段階認証">
         <TotpStepBody login={auth.login} />
@@ -128,10 +135,38 @@ export default function LiveLoginPage() {
         setResetSent(true);
       });
     };
-    const back = () => { setResetting(false); setResetSent(false); setError(null); };
+    const back = () => { setResetting(false); setResetSent(false); setError(null); setCode(''); setNewPw(''); setNewPw2(''); };
+    const confirm = (e: FormEvent) => {
+      e.preventDefault();
+      if (!/^\d{6}$/.test(code.trim())) { setError('メールに届いた 6 桁のコードを入力してください'); return; }
+      if (newPw.length < 8) { setError('パスワードは 8 文字以上で入力してください'); return; }
+      if (newPw !== newPw2) { setError('確認用のパスワードが一致しません'); return; }
+      if (busy || !auth.confirmReset) return;
+      setBusy(true);
+      setError(null);
+      auth.confirmReset(email, code.trim(), newPw).then(
+        () => { setBusy(false); back(); setResetDone(true); },
+        (err) => { setBusy(false); setError(resetConfirmMessage(err)); },
+      );
+    };
     return (
       <Frame title="パスワードの再設定">
-        {resetSent ? (
+        {resetSent && auth.confirmReset ? (
+          <Box component="form" noValidate onSubmit={confirm}>
+            <Stack spacing={2}>
+              <Alert severity="success">
+                <b>{email.trim()}</b> が登録されていれば、確認コード（6 桁）をメールで送りました。コードと新しいパスワードを入力してください。
+                届かない場合は、迷惑メールのフォルダとメールアドレスを確かめてください。
+              </Alert>
+              <TextField label="確認コード（6 桁）" value={code} onChange={(e) => setCode(e.target.value)} fullWidth required inputProps={{ inputMode: 'numeric', autoComplete: 'one-time-code', maxLength: 6, spellCheck: false }} />
+              <TextField label="新しいパスワード" type="password" value={newPw} onChange={(e) => setNewPw(e.target.value)} fullWidth required inputProps={{ autoComplete: 'new-password' }} />
+              <TextField label="新しいパスワード（確認）" type="password" value={newPw2} onChange={(e) => setNewPw2(e.target.value)} fullWidth required inputProps={{ autoComplete: 'new-password' }} />
+              {error && <Alert severity="error" role="alert">{error}</Alert>}
+              <Button type="submit" variant="contained" size="large" disabled={busy}>{busy ? '送信しています…' : 'パスワードを変更する'}</Button>
+              <Button variant="text" disabled={busy} onClick={back}>ログインへ戻る</Button>
+            </Stack>
+          </Box>
+        ) : resetSent ? (
           <>
             <Alert severity="success" sx={{ mb: 2 }}>
               <b>{email.trim()}</b> が登録されていれば、パスワードを再設定するメールを送りました。メールのリンクから新しいパスワードを決めて、ログインしてください。
@@ -172,6 +207,7 @@ export default function LiveLoginPage() {
 
   return (
     <Frame title="アフロCMS">
+      {resetDone && <Alert severity="success" sx={{ mb: 2 }}>パスワードを変更しました。新しいパスワードでログインしてください。</Alert>}
       {state.reason && <Alert severity="warning" sx={{ mb: 2 }}>{state.reason}</Alert>}
       <Typography variant="caption" component="p" sx={{ mb: 2 }}>
         初めての方は、招待のメール（パスワードの設定）のリンクからパスワードを決めてから、ログインしてください。
@@ -200,7 +236,7 @@ export default function LiveLoginPage() {
           <Button type="submit" variant="contained" size="large" disabled={busy}>
             {busy ? '処理しています…' : 'ログイン'}
           </Button>
-          <Button variant="text" size="small" disabled={busy} onClick={() => { setResetting(true); setResetSent(false); setError(null); }} sx={{ alignSelf: 'center' }}>
+          <Button variant="text" size="small" disabled={busy} onClick={() => { setResetting(true); setResetSent(false); setResetDone(false); setError(null); }} sx={{ alignSelf: 'center' }}>
             パスワードを忘れた方
           </Button>
         </Stack>
