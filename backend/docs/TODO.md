@@ -38,4 +38,4 @@
 
 
 - (projection backfill, prod) The projection (USER#/ORG# feed read by /me/orgs, PROJ# feed) only reflects writes made AFTER it was wired (stg 2026-12-25, inside stream-invite). Before prod cutover, backfill existing org members/projects: replay USER#/membership/PROJ# MAP items through handleProjection (one-off script, idempotent Put) or re-save them.
-- (infra, found by stg E2E 4.6) `POST /v1/users/{uid}:unlock` is served by api-identity, but only api-admin has PutItem on the auth counter table (api-identity: PWR#/PWRIP# only) => 500 AccessDenied. Decide: route unlock under /v1/admin/* (frontend path change) or grant api-identity a scoped write on the lock items.
+- (infra, RESOLVED 2026-12-25) `POST /v1/users/{uid}:unlock` now routes to api-admin via `POST /v1/users/{seg}` in api-stack.ts (only api-admin writes the auth counter table). stg E2E 4.6/4.7 PASS.
