@@ -3,11 +3,9 @@ import {
   arrayRemove, arrayUnion, collection, deleteField, doc, getDoc, getDocFromServer, limit, limitToLast, onSnapshot, orderBy, query, runTransaction, serverTimestamp, setDoc,
   Timestamp, updateDoc, where, writeBatch, type DocumentData,
 } from 'firebase/firestore';
-import { REQUIREMENT_QUESTIONS } from '@/data/requirements';
 import { devUserToPerson, type DevPerson } from '@/data/people';
 import { normalizeEmail } from '@/data/users';
 import { buildProposal } from '@/features/requirements/buildProposal';
-import { isAnswered, validateAnswer } from '@/features/requirements/validation';
 import { projectFromDraft, siteHost } from '@/features/projects/projectForm';
 import type { Query, Repositories } from '@/repositories/types';
 import type { AnswerValue, ApprovalLog, ClientAccount, DevUser, WbsId, WbsItem } from '@/types';
@@ -45,9 +43,13 @@ import {
   type ScheduleApprovedCopy, type ScheduleCurrent, type ScheduleDates, type ScheduleInternal, type ScheduleSummary,
 } from './schedule';
 import { PendingAnswers } from './pendingAnswers';
+import { planAnswer } from './answerPlan';
 import { cancelScheduledWrites, type ScheduledWrite } from './pendingWrites';
 import type { LiveSession } from './session';
 import { useSnapshot } from './useSnapshot';
+import { BACKEND_AWS, readAwsConfig } from '@/aws/config';
+import { AwsProjectsProvider, useAwsProjectDocs, useAwsRepositories } from '@/aws/data/repos';
+import { useAwsOrgs } from '@/aws/org';
 
 /**
  * live（Firestore）の repository（BACKEND_FIREBASE §13.2 の 2 段目）。形は repositories/types.ts、権限の実体は firestore.rules。
@@ -89,6 +91,8 @@ const PROJECT_KEY = 'afro-cms-live:project';
 
 /** 役割ごとの案件の購読（Rules はフィルタではないので、開発者は memberUids の条件を必ず付ける。お客様は自分の 1 件だけ get） */
 function useProjectDocs(session: LiveSession): Query<ProjectDoc[]> {
+  // AWS 版（ビルド時の定数。既定の Firebase ビルドではこの分岐ごと消える）
+  if (BACKEND_AWS) return useAwsProjectDocs(session); // eslint-disable-line react-hooks/rules-of-hooks
   const { role, projectId } = session.account;
   const key = `${role}:${session.uid}:${projectId ?? ''}`;
   return useSnapshot<ProjectDoc[]>(key, (next, fail) => {
@@ -139,7 +143,9 @@ export function LiveDataProvider({ session, children }: { session: LiveSession; 
     ? session.account.projectId ?? ''
     : projects.data.some((p) => p.id === chosen) ? chosen : projects.data[0]?.id ?? '';
   const value = useMemo<LiveData>(() => ({ session, projects, currentId, select, pending: pendingRef.current!, writes: writesRef.current! }), [session, projects, currentId, select]);
-  return <LiveDataContext.Provider value={value}>{children}</LiveDataContext.Provider>;
+  const inner = <LiveDataContext.Provider value={value}>{children}</LiveDataContext.Provider>;
+  // AWS 版: repository が案件の一覧と選択中の案件を読む入口（Firebase 版は LiveDataContext を直接読む）
+  return BACKEND_AWS ? <AwsProjectsProvider value={{ query: projects, currentId }}>{inner}</AwsProjectsProvider> : inner;
 }
 
 /** 案件の一覧（memberUids などの保存値つき。live の画面だけが使う） */
@@ -1130,21 +1136,6 @@ const aiDraftRef = (pid: string) => doc(db, 'projects', pid, 'aiDrafts', 'requir
 const apprRef = (pid: string, rev: number, action: 'submit' | 'approve' | 'withdraw') => doc(db, 'projects', pid, 'approvals', `requirements-r${rev}-${action}`);
 const stamp = (uid: string) => ({ updatedAt: serverTimestamp(), updatedBy: uid });
 
-type Plan = { kind: 'hold' } | { kind: 'delete' } | { kind: 'write'; value: AnswerValue };
-
-/** 保存してよい値か（Rules の validAnswers と同じ条件を画面の検査で先に見る）。途中の値は保存しない */
-function planAnswer(questionId: string, value: AnswerValue): Plan {
-  if (!isAnswered(value)) return { kind: 'delete' };
-  const q = REQUIREMENT_QUESTIONS.find((x) => x.id === questionId);
-  if (!q) return { kind: 'hold' };
-  if (questionId === 'q-competitor') {
-    const list = (Array.isArray(value) ? value : [value]).map((v) => v.trim()).filter(Boolean);
-    if (!list.length) return { kind: 'delete' };
-    return list.length <= 3 && list.every((v) => v.length <= 200) ? { kind: 'write', value: list } : { kind: 'hold' };
-  }
-  return validateAnswer(q, value, false) ? { kind: 'hold' } : { kind: 'write', value };
-}
-
 /**
  * 承認の記録を作る人（Rules の actorOk: uid・token のメール・accounts の名前）。
  * actorRole はいまの役割（Rules: あれば roleOf と一致。admin の文書では必須。ADMIN_FULL_RIGHTS_PLAN §2・§7-3）
@@ -1154,6 +1145,13 @@ const actor = (s: LiveSession) => ({ actorUid: s.uid, actorName: s.account.name,
 export function useLiveRepositoriesImpl(): Repositories {
   const data = useLiveData();
   const { session, pending, select, writes } = data;
+  // AWS 版（ビルド時の定数）
+  if (BACKEND_AWS) {
+    /* eslint-disable react-hooks/rules-of-hooks */
+    const orgs = useAwsOrgs();
+    return useAwsRepositories({ session, select, pending, writes, projectOrgId: readAwsConfig().projectOrgId || orgs?.activeOrg });
+    /* eslint-enable react-hooks/rules-of-hooks */
+  }
   const uid = session.uid;
   // 書き込みの中で最新の一覧を使う（アサインの差分）
   const projectsRef = useRef(data.projects.data);

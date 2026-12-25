@@ -8,6 +8,9 @@ interface ImportMetaEnv {
   readonly VITE_AWS_REGION?: string;
   readonly VITE_AWS_COGNITO_CLIENT_ID?: string;
   readonly VITE_AWS_TOTP_ISSUER?: string;
+  readonly VITE_AWS_PROJECT_ORG_ID?: string;
+  readonly VITE_AWS_EVENTS_HTTP_HOST?: string;
+  readonly VITE_AWS_EVENTS_REALTIME_HOST?: string;
   readonly VITE_FIREBASE_API_KEY?: string;
   readonly VITE_FIREBASE_AUTH_DOMAIN?: string;
   readonly VITE_FIREBASE_PROJECT_ID?: string;

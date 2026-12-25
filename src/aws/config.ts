@@ -11,6 +11,11 @@ export interface AwsConfig {
   clientId: string;
   /** Shown in the authenticator app (otpauth issuer). */
   issuer: string;
+  /** AppSync Events (realtime signals). Empty = no realtime (the screens still read through the API; the band shows 'signal lost'). */
+  eventsHttpHost: string;
+  eventsRealtimeHost: string;
+  /** Company in which staff create projects (open decision G-12). Empty = the caller's active company. */
+  projectOrgId: string;
 }
 
 type Env = Record<string, string | undefined>;
@@ -20,5 +25,8 @@ export function readAwsConfig(e: Env = import.meta.env as unknown as Env): AwsCo
     region: e.VITE_AWS_REGION ?? 'ap-northeast-1',
     clientId: e.VITE_AWS_COGNITO_CLIENT_ID ?? '',
     issuer: e.VITE_AWS_TOTP_ISSUER ?? 'AFRO CMS',
+    eventsHttpHost: e.VITE_AWS_EVENTS_HTTP_HOST ?? '',
+    eventsRealtimeHost: e.VITE_AWS_EVENTS_REALTIME_HOST ?? '',
+    projectOrgId: e.VITE_AWS_PROJECT_ORG_ID ?? '',
   };
 }

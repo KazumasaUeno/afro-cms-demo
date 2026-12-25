@@ -16,6 +16,8 @@ import type { ClientAccount, DevUser } from '@/types';
 import { INVITE_PREFIX } from '../model';
 import { provisionErrorKind, provisionInvitee, type InviteAccountResult } from '../invite';
 import { LoadError } from './shared';
+import { BACKEND_AWS } from '@/aws/config';
+import { resendInvite, takeInviteMailSent } from '@/aws/data/repos';
 
 const isInvite = (id: string) => id.startsWith(INVITE_PREFIX);
 
@@ -25,7 +27,7 @@ const isInvite = (id: string) => id.startsWith(INVITE_PREFIX);
  * Console でそのアカウントを消し、「招待メールを送り直す」で作り直してもらう（新しいアカウントになり、前のログインは使えなくなる）
  */
 const existingMessage = (email: string) =>
-  `${email.trim()} のアカウントは招待より前からあったため（本人以外が作った可能性があります）、パスワード設定のメールは送っていません。Firebase の管理画面（Authentication）でこのアカウントを削除してから、一覧の「招待メールを送り直す」を押してください。アカウントの一覧に同じメールの人が出ていたら、その人を無効にしてください`;
+  `${email.trim()} のアカウントは招待より前からあったため（本人以外が作った可能性があります）、パスワード設定のメールは送っていません。${BACKEND_AWS ? 'アフロの運用担当にそのアカウントの削除を依頼してから' : 'Firebase の管理画面（Authentication）でこのアカウントを削除してから'}、一覧の「招待メールを送り直す」を押してください。アカウントの一覧に同じメールの人が出ていたら、その人を無効にしてください`;
 /** 招待は保存できたが、アカウントの作成・メールの送信に失敗した（招待は残るので送り直せる。security LOW） */
 const provisionFailedMessage = (email: string) =>
   `${email.trim()} の招待は保存しましたが、パスワード設定のメールを送れませんでした。時間をおいて、一覧の「招待メールを送り直す」を押してください`;
@@ -108,6 +110,10 @@ export default function LiveUsersPage() {
   const invite = async (save: Promise<void>, email: string, close: () => void) => {
     if (!(await write(save))) return;
     close();
+    if (BACKEND_AWS) { // メールはサーバーが招待と一緒に送る（成否は応答の mailSent）
+      if (takeInviteMailSent() === false) toast(provisionFailedMessage(email), 'error'); else toast(`${email.trim()} を招待し、パスワード設定のメールを送りました`, 'success');
+      return;
+    }
     try {
       await provisionInvitee(email);
     } catch (e) {
@@ -121,6 +127,11 @@ export default function LiveUsersPage() {
   const resend = async (email: string) => {
     let result: InviteAccountResult;
     try {
+      if (BACKEND_AWS) {
+        if ((await resendInvite(email)) === false) { toast(provisionFailedMessage(email), 'error'); return; }
+        toast(`${email} にパスワード設定のメールを送り直しました`);
+        return;
+      }
       result = await provisionInvitee(email);
     } catch (e) {
       console.warn('invite resend failed', e);
@@ -162,7 +173,7 @@ export default function LiveUsersPage() {
             {clients.data.map((a) => {
               const st = CLIENT_STATUS[a.status];
               return (
-                <Row key={a.id} title={`${a.name}（${a.company}）`} sub={`${a.email}・${siteName(a.projectId)}`} pill={<StatusPill tone={st.tone}>{st.label}</StatusPill>}>
+                <Row key={a.id} title={`${a.name}（${a.company}）`} sub={`${a.email}・${siteName(a.projectId)}`} pill={a.locked ? <StatusPill tone="warning">ロック中</StatusPill> : <StatusPill tone={st.tone}>{st.label}</StatusPill>}>
                   {isInvite(a.id) ? (
                     <>
                       <Button size="small" variant="outlined" onClick={() => { void resend(a.email); }}>招待メールを送り直す</Button>
@@ -170,6 +181,7 @@ export default function LiveUsersPage() {
                     </>
                   ) : (
                     <>
+                      {a.locked && repo.unlockAccount && <Button size="small" variant="outlined" onClick={() => { void write(repo.unlockAccount!(a.id), 'ロックを解除しました'); }}>ロックを解除</Button>}
                       <Button size="small" variant="outlined" onClick={() => editClient(a)}>編集</Button>
                       <Button size="small" variant="text" onClick={() => { if (a.status === 'active') setDisabling({ id: a.id, name: a.name, dev: false }); else void write(repo.setClientAccountStatus(a.id, true), '有効にしました'); }}>
                         {a.status === 'active' ? '無効にする' : '有効にする'}
@@ -198,7 +210,7 @@ export default function LiveUsersPage() {
               const assigned = devProjects.data[u.id] ?? [];
               const pill = invite
                 ? <StatusPill tone="info">招待中</StatusPill>
-                : <StatusPill tone={u.status === 'active' ? 'success' : 'neutral'}>{u.status === 'active' ? '有効' : '無効'}</StatusPill>;
+                : u.locked ? <StatusPill tone="warning">ロック中</StatusPill> : <StatusPill tone={u.status === 'active' ? 'success' : 'neutral'}>{u.status === 'active' ? '有効' : '無効'}</StatusPill>;
               const sub = [u.email, u.role, u.affiliation === 'partner' ? u.partnerCompany ?? DEV_AFFILIATION.partner : DEV_AFFILIATION.internal, invite ? '' : `担当 ${assigned.length} 件`].filter(Boolean).join('・');
               return (
                 <Row key={u.id} title={u.name} sub={sub} pill={pill}>
@@ -209,6 +221,7 @@ export default function LiveUsersPage() {
                     </>
                   ) : (
                     <>
+                      {u.locked && repo.unlockAccount && <Button size="small" variant="outlined" onClick={() => { void write(repo.unlockAccount!(u.id), 'ロックを解除しました'); }}>ロックを解除</Button>}
                       <Button size="small" variant="outlined" onClick={() => setAssigning(devUserToPerson(u))}>担当を変更</Button>
                       <Button size="small" variant="outlined" onClick={() => editDev(u)}>編集</Button>
                       <Button size="small" variant="text" onClick={() => { if (u.status === 'active') setDisabling({ id: u.id, name: u.name, dev: true }); else void write(repo.setDevUserStatus(u.id, true), '有効にしました'); }}>

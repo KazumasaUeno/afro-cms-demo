@@ -687,6 +687,8 @@ export interface ClientAccount {
   /** 初めてお客様ポータルにログインした日時 */
   activatedAt?: ISODate;
   disabledAt?: ISODate;
+  /** 管理者によるロック中（AWS 版のみ。解除は管理者の操作。2026-12-24 U5 UI/UX P1） */
+  locked?: boolean;
 }
 
 /** 開発者の所属。internal=アフロの社員 / partner=外部の協力会社 */
@@ -710,6 +712,8 @@ export interface DevUser {
   status: 'active' | 'disabled';
   createdAt: ISODate;
   disabledAt?: ISODate;
+  /** 管理者によるロック中（AWS 版のみ） */
+  locked?: boolean;
 }
 
 /* ---------- ストア全体 ---------- */

@@ -9,7 +9,7 @@ import { readAwsConfig } from '../config';
 import { CognitoError, createCognito, otpauthUri, type Challenge, type Cognito, type Tokens } from './cognito';
 import { afterPassword, afterTotp, isSixDigits, type LoginStep, type MfaStatus } from './machine';
 import { createTokenStore, needsRefresh, SESSION_END_TEXT, type TokenStore } from './tokenStore';
-import { setApiClient } from './apiHolder';
+import { setApiClient, setTokenGetter } from './apiHolder';
 
 /**
  * AWS 版のログイン（VITE_BACKEND=aws のビルドだけが使う。live/auth.tsx の LiveAuthProvider と同じ AuthContext に同じ形の値を入れる）。
@@ -75,6 +75,7 @@ export function AwsAuthProvider({ children, deps }: { children: ReactNode; deps?
     const rt = tokens.current?.refreshToken;
     applyTokens(null);
     setApiClient(null);
+    setTokenGetter(null);
     setStep({ kind: 'credentials' });
     setOrgs([]); setActive(undefined); org.current = undefined;
     setState({ kind: 'signedOut', reason: why });
@@ -102,6 +103,7 @@ export function AwsAuthProvider({ children, deps }: { children: ReactNode; deps?
       };
       if (account.status !== 'active') { await signOut('このアカウントは管理者が無効にしました。アフロの担当者にお問い合わせください'); return; }
       setApiClient(api);
+      setTokenGetter(getToken);
       setStep({ kind: 'credentials' });
       setState({ kind: 'active', session: { uid: account.uid, email: account.email, account } });
     } catch (e) {

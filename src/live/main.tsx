@@ -12,6 +12,7 @@ import { liveAiDraftPort } from './aiDraftPort';
 import { LiveAuthProvider } from './auth';
 import { BACKEND_AWS } from '@/aws/config';
 import { AwsAuthProvider } from '@/aws/auth/AwsAuthProvider';
+import { installBrowserHub } from '@/aws/data/hubBrowser';
 import { useLiveRepositoriesImpl } from './repositories';
 import LiveApp from './LiveApp';
 
@@ -22,6 +23,7 @@ import LiveApp from './LiveApp';
  */
 // 認証の切り替え（ビルド時。VITE_BACKEND=aws のときだけ AWS 版。既定は Firebase のまま）。画面ごとの repository の差し替えは U5 part 2
 const AuthProvider = BACKEND_AWS ? AwsAuthProvider : LiveAuthProvider;
+if (BACKEND_AWS) installBrowserHub(); // 合図（AppSync Events）の受け口。AWS 版のビルドだけ
 registerLiveRepositories(useLiveRepositoriesImpl);
 // AI 下書きの通信口（DEC lead F2）。画面は VITE_FEATURE_AI_REQUIREMENTS が off なら呼ばない
 registerAiDraftPort(liveAiDraftPort);
