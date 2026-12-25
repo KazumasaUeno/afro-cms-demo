@@ -39,3 +39,11 @@
 
 - (projection backfill, prod) The projection (USER#/ORG# feed read by /me/orgs, PROJ# feed) only reflects writes made AFTER it was wired (stg 2026-12-25, inside stream-invite). Before prod cutover, backfill existing org members/projects: replay USER#/membership/PROJ# MAP items through handleProjection (one-off script, idempotent Put) or re-save them.
 - (infra, RESOLVED 2026-12-25) `POST /v1/users/{uid}:unlock` now routes to api-admin via `POST /v1/users/{seg}` in api-stack.ts (only api-admin writes the auth counter table). stg E2E 4.6/4.7 PASS.
+
+## U5 review fixes (2026-12-25) - BEFORE PROD
+- **Security M4 (before prod)**: api-identity holds `AdminSetUserPassword` for any user in the pool (password reset). Move password reset to a dedicated Lambda/role (only it holds AdminSetUserPassword / AdminUserGlobalSignOut; api-identity loses them).
+- **Security M5 (before prod)**: the projection role / feeds share the `PROJ#*` / `USER#*` prefixes with the USER# profile and PROJ#/MAP items (written by other roles). Give each feed its own PK prefix (e.g. `FEED#PROJ#`, `FEED#USER#`) so projection IAM can never touch profile or map items.
+- **Security L1 (before prod)**: password reset start only has an 800 ms floor; the eligible path (SES send) can be slower than the floor. Measure p99 of both paths, or send the mail asynchronously (queue) so both paths cost the same.
+- **Security L2 (before prod)**: access/ID tokens stay valid up to 15 min after a reset and `signOutAll` failure is only logged. Add a `pwChangedAt` check against the token `auth_time` (reject tokens issued before the change).
+- **Audit projection backfill (prod)**: the admin approvals feed (GSI2 APPROVALS) is now projected from cms-audit inside realtime-stream (`handleAuditStream`, no 3rd reader). It only reflects APPROVAL# records written AFTER it was wired; before prod cutover replay existing APPROVAL# audit items through `handleProjection` (idempotent Put, N1 map check applies).
+- Accepted (see root SECURITY.md R-2026-12-25-01): Cognito SignUp API-level enumeration (security M7).
