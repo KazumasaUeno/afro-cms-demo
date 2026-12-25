@@ -6,6 +6,8 @@ import { AwsOrgContext, pickActiveOrg, type AwsOrg, type AwsOrgValue } from '../
 import { createApiClient, type ApiClient } from '../api/client';
 import { AwsApiError, type SessionEnd } from '../api/errors';
 import { readAwsConfig } from '../config';
+import { startPasswordReset } from './passwordReset';
+import { dataBus } from '../data/bus';
 import { CognitoError, createCognito, otpauthUri, type Challenge, type Cognito, type Tokens } from './cognito';
 import { afterPassword, afterTotp, isSixDigits, type LoginStep, type MfaStatus } from './machine';
 import { createTokenStore, needsRefresh, SESSION_END_TEXT, type TokenStore } from './tokenStore';
@@ -106,6 +108,11 @@ export function AwsAuthProvider({ children, deps }: { children: ReactNode; deps?
       setTokenGetter(getToken);
       setStep({ kind: 'credentials' });
       setState({ kind: 'active', session: { uid: account.uid, email: account.email, account } });
+      // the write that was cut by the session end: replay it once as the same person (a fresh key; version / state checks on the server still guard it), then re-read everything
+      const pending = store.takePending();
+      if (pending && pending.method !== 'GET') {
+        void api.send(pending.method as 'POST', pending.path, { body: pending.body }).then(() => dataBus.emit('*'), () => dataBus.emit('*'));
+      }
     } catch (e) {
       if (e instanceof AwsApiError && e.sessionEnd) return; // onSessionEnd already signs out
       if (e instanceof AwsApiError && e.reason === 'MFA_REQUIRED') { setStep({ kind: 'enroll', email: email.current, tokens: tokens.current! }); setState({ kind: 'signedOut' }); return; }
@@ -192,8 +199,8 @@ export function AwsAuthProvider({ children, deps }: { children: ReactNode; deps?
       } catch (err) { throw toLoginError(err, 'auth/invalid-credential'); }
     },
     resendVerification: async () => undefined,
-    // Cognito ForgotPassword is not in the WAF allow-list (ALLOWED_TARGETS): not available on this path yet (reported to lead)
-    resetPassword: async () => { throw ioError('aws/unsupported'); },
+    // POST /public/auth/password-reset:start {email}: always 200 (no account enumeration); the existing screen shows its "sent if registered" notice
+    resetPassword: async (email) => { await startPasswordReset(cfg.apiBase, email); },
     recheck: async () => undefined,
     signOut,
   }), [state, login, cognito, api, finish, signOut]);

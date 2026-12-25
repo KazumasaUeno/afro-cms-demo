@@ -26,7 +26,9 @@ export function pinViewFromAws(it: Raw, uid: string, seq: number): PinView | nul
 }
 export function pinViewsFromAws(items: readonly Raw[], uid: string): PinView[] {
   const sorted = [...items].sort((a, b) => ms(a.createdAt) - ms(b.createdAt) || String(a.pinId).localeCompare(String(b.pinId)));
-  return sorted.flatMap((it, i) => { const v = pinViewFromAws(it, uid, i + 1); return v ? [v] : []; });
+  const out: PinView[] = [];
+  for (const it of sorted) { const v = pinViewFromAws(it, uid, out.length + 1); if (v) out.push(v); }
+  return out;
 }
 export function pinStatsFromAws(items: readonly Raw[]): { total: PinStats; byPage: Record<string, PinStats>; bad: number } {
   const total: PinStats = { open: 0, openClient: 0 };

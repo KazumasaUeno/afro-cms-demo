@@ -1,5 +1,5 @@
 import { Alert, Box, Button, Stack, TextField, Typography } from '@mui/material';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import type { LoginExtra } from '@/live/authContext';
 import { authErrorMessage } from '@/live/authErrors';
 import { tokens } from '@/theme/tokens';
@@ -37,6 +37,7 @@ export function TotpStepBody({ login }: { login: LoginExtra }) {
             {enroll && (
               <Box>
                 <Typography variant="body2" sx={{ mb: 1 }}>認証アプリの「キーを入力」で、次のキーを登録してください（アカウント名は自由です）。</Typography>
+                <QrImage uri={login.otpauthUri} />
                 <Box sx={{ p: 1.5, borderRadius: `${tokens.radius.sm}px`, bgcolor: tokens.color.infoSoft, color: tokens.color.ink, overflowWrap: 'anywhere', userSelect: 'all', ...mono }}>{login.secret}</Box>
               </Box>
             )}
@@ -55,4 +56,17 @@ export function TotpStepBody({ login }: { login: LoginExtra }) {
       </Stack>
     </Box>
   );
+}
+
+/** otpauth URI -> QR (the `qrcode` package is loaded only here, on the enrol step; failure = the secret text below stays the way in). */
+function QrImage({ uri }: { uri?: string }) {
+  const [src, setSrc] = useState<string | null>(null);
+  useEffect(() => {
+    if (!uri) return undefined;
+    let alive = true;
+    import('qrcode').then((m) => m.toDataURL(uri, { margin: 1, width: 192 })).then((d) => { if (alive) setSrc(d); }, () => { if (alive) setSrc(null); });
+    return () => { alive = false; };
+  }, [uri]);
+  if (!src) return null;
+  return <Box component="img" src={src} alt="認証アプリで読み取る QR コード" sx={{ display: 'block', width: 192, height: 192, mb: 1, bgcolor: '#fff' }} />;
 }

@@ -4,6 +4,8 @@ import { connectFunctionsEmulator, getFunctions, httpsCallable, type Functions }
 import { app, db, EMULATOR } from './firebase';
 import { FUNCTIONS_REGION } from './functionsRegion';
 import { fetchAiImageFor } from './aiVersionApi';
+import { BACKEND_AWS } from '@/aws/config';
+import { awsRefineImport, awsRefineStatus, awsRefineSubmit, awsRefineTransition, awsRefineUnsupported } from '@/aws/data/refine';
 import {
   createRefineHtmlReader, refineImportInput, refineKnownImgHashes, refineRevertInput, refineRevsOf, refineStatusInput, refineStatusOf, submitRefineInput, transitionRefineInput,
   type RefineHtmlDoc, type RefineHtmlReader, type RefineRevView, type RefineStatusView, type RefineTransitionAction,
@@ -35,6 +37,7 @@ function fns(): Functions {
 
 /** 状態（mode・今できるか・理由・残りの版・系列のページ）。形が違えば null（画面は区画を出さない） */
 export async function fetchRefineStatus(projectId: string): Promise<RefineStatusView | null> {
+  if (BACKEND_AWS) return awsRefineStatus();
   const { data } = await httpsCallable<unknown, unknown>(fns(), 'designRefine', { timeout: CALL_TIMEOUT_MS })(refineStatusInput(projectId));
   return refineStatusOf(data);
 }
@@ -49,11 +52,13 @@ const writeResultOf = (d: unknown): RefineWriteResult => {
 };
 
 export async function importRefine(projectId: string, a: Parameters<typeof refineImportInput>[1]): Promise<RefineWriteResult> {
+  if (BACKEND_AWS) return writeResultOf(await awsRefineImport(refineImportInput(projectId, a)));
   const { data } = await httpsCallable<unknown, unknown>(fns(), 'designRefine', { timeout: CALL_TIMEOUT_MS })(refineImportInput(projectId, a));
   return writeResultOf(data);
 }
 
 export async function revertRefine(projectId: string, a: Parameters<typeof refineRevertInput>[1]): Promise<RefineWriteResult> {
+  if (BACKEND_AWS) return awsRefineUnsupported();
   const { data } = await httpsCallable<unknown, unknown>(fns(), 'designRefine', { timeout: CALL_TIMEOUT_MS })(refineRevertInput(projectId, a));
   return writeResultOf(data);
 }
@@ -61,14 +66,18 @@ export async function revertRefine(projectId: string, a: Parameters<typeof refin
 export interface SubmitRefineResult { revision: number; contentHash: string; changedPageCount: number; contactsReplaced: number; duplicate: boolean }
 /** 再承認の依頼（お客様の確認待ちにする）。acked は確認したページ（変わったページ全部。{pageKey, curSha}） */
 export async function submitDesignRefine(projectId: string, expectRefineHash: string, acked: Parameters<typeof submitRefineInput>[2]): Promise<SubmitRefineResult> {
-  const { data } = await httpsCallable<unknown, Record<string, unknown>>(fns(), 'submitDesignRefine', { timeout: SUBMIT_TIMEOUT_MS })(submitRefineInput(projectId, expectRefineHash, acked));
+  const data: Record<string, unknown> = BACKEND_AWS
+    ? await awsRefineSubmit(submitRefineInput(projectId, expectRefineHash, acked))
+    : (await httpsCallable<unknown, Record<string, unknown>>(fns(), 'submitDesignRefine', { timeout: SUBMIT_TIMEOUT_MS })(submitRefineInput(projectId, expectRefineHash, acked))).data;
   return { revision: Number(data.revision), contentHash: String(data.contentHash), changedPageCount: Number(data.changedPageCount) || 0, contactsReplaced: Number(data.contactsReplaced) || 0, duplicate: data.duplicate === true };
 }
 
 export interface TransitionRefineResult { revision: number; duplicate: boolean }
 /** 取り下げ（社内・理由必須）・承認（お客様）・代理承認（admin・理由必須） */
 export async function transitionDesignRefine(projectId: string, action: RefineTransitionAction, shown: { revision: number; contentHash: string; variant: string }, note: string | null): Promise<TransitionRefineResult> {
-  const { data } = await httpsCallable<unknown, Record<string, unknown>>(fns(), 'transitionDesignRefine', { timeout: CALL_TIMEOUT_MS })(transitionRefineInput(projectId, action, shown, note));
+  const data: Record<string, unknown> = BACKEND_AWS
+    ? await awsRefineTransition(transitionRefineInput(projectId, action, shown, note))
+    : (await httpsCallable<unknown, Record<string, unknown>>(fns(), 'transitionDesignRefine', { timeout: CALL_TIMEOUT_MS })(transitionRefineInput(projectId, action, shown, note))).data;
   return { revision: Number(data.revision), duplicate: data.duplicate === true };
 }
 
