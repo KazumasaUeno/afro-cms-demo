@@ -18,7 +18,7 @@ export function getHub(): Hub {
     rt: createRealtimeClient(rc),
     getGeneration: async (p) => (await getApiClient().get<{ gen?: number }>(`/projects/${encodeURIComponent(p)}/realtime`)).body.gen ?? 0,
     bus: dataBus,
-    notice: setBackendNotice,
+    notice: (n) => setBackendNotice(n, 'realtime'),
   });
   return singleton;
 }

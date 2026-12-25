@@ -4,7 +4,7 @@ import { getApiClient } from '../auth/apiHolder';
 import { pollJob } from '../api/jobs';
 import { AwsApiError } from '../api/errors';
 import { readGrantedText, readGrantedBytes, type FetchFn, type UrlGrant } from './presigned';
-import { dataBus, projectTag } from './bus';
+import { dataBus, projectTag, rereadOnConflict } from './bus';
 
 type Raw = Record<string, unknown>;
 const base = (pid: string) => `/projects/${encodeURIComponent(pid)}/studio-ai`;
@@ -15,7 +15,7 @@ export const studioKey = (pid: string) => `${base(pid)}`;
 export const readStudio = async (pid: string): Promise<Raw> => (await getApiClient().get<Raw>(base(pid))).body;
 
 export async function awsSaveTargets(input: { projectId: string; changes: { pageKey: string; on: boolean | null }[] }): Promise<unknown> {
-  const r = await getApiClient().send<Raw>('PUT', `${base(input.projectId)}/targets`, { body: { changes: input.changes }, ifMatch: 'auto', versionKey: base(input.projectId) });
+  const r = await rereadOnConflict([studioTag(input.projectId)], () => getApiClient().send<Raw>('PUT', `${base(input.projectId)}/targets`, { body: { changes: input.changes }, ifMatch: 'auto', versionKey: base(input.projectId) }));
   emit(input.projectId);
   return r.body;
 }
@@ -41,7 +41,7 @@ async function sweep(pid: string, send: () => ReturnType<ReturnType<typeof getAp
 export const awsDeletePage = (pid: string, pageKey: string) => sweep(pid, () => getApiClient().send('DELETE', `${base(pid)}/pages/${encodeURIComponent(pageKey)}`));
 export const awsPurge = (pid: string, confirm: string) => sweep(pid, () => getApiClient().send('POST', `${base(pid)}:purge`, { body: { confirm } }));
 export async function awsResetStyle(pid: string, expectVersion: number): Promise<unknown> {
-  const r = await getApiClient().send<Raw>('POST', `${base(pid)}/style:reset`, { body: { expectVersion } });
+  const r = await rereadOnConflict([studioTag(pid)], () => getApiClient().send<Raw>('POST', `${base(pid)}/style:reset`, { body: { expectVersion } }));
   emit(pid);
   return r.body;
 }

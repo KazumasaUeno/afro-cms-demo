@@ -316,7 +316,7 @@ const readFresh = async (pid: string): Promise<ProjectDoc> => mapProj((await get
 /** Run a write; a version conflict / changed precondition re-reads FIRST, then the caller sees the conflict error (P0-3). */
 async function conflictAware<T>(pid: string, kinds: string[], text: string, ConflictCtor: new (m: string) => Error, run: () => Promise<T>): Promise<T> {
   try { return await run(); } catch (e) {
-    if (isAbort(e) || isPre(e, 'changed', 'revision')) { emit(pid, ...kinds); throw new ConflictCtor(text); }
+    if (isAbort(e) || isPre(e, 'changed', 'revision')) { await Promise.all(kinds.map((k) => dataBus.emitAndWait(projectTag(pid, k)))); throw new ConflictCtor(text); }
     throw e;
   }
 }

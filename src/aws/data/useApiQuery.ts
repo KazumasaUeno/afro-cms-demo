@@ -36,7 +36,7 @@ export function useApiQuery<T>(key: string | null, load: (api: ApiClient) => Pro
     if (key === null) return undefined;
     void run(key);
     const t = tagKey ? tagKey.split('|') : [];
-    const off = dataBus.on((tag) => { if (matches(t, tag)) void run(key); });
+    const off = dataBus.on((tag) => (matches(t, tag) ? run(key) : undefined));
     return () => { off(); seq.current += 1; };
   }, [key, tagKey, run]);
 

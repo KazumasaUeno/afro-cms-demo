@@ -4,18 +4,20 @@ import { getApiClient } from '../auth/apiHolder';
 import { pollJob, jobError } from '../api/jobs';
 import { AwsApiError } from '../api/errors';
 import { readGrantedText, type FetchFn } from './presigned';
-import { dataBus, projectTag } from './bus';
+import { dataBus, projectTag, rereadOnConflict } from './bus';
 
 type Raw = Record<string, unknown>;
 const base = (pid: string) => `/projects/${encodeURIComponent(pid)}/design/refine`;
-const emit = (pid: string) => { for (const k of ['project', 'design', 'approvals']) dataBus.emit(projectTag(pid, k)); };
+const KINDS = ['project', 'design', 'approvals'] as const;
+const emit = (pid: string) => { for (const k of KINDS) dataBus.emit(projectTag(pid, k)); };
+const tagsOf = (pid: string) => KINDS.map((k) => projectTag(pid, k));
 
 /** The raw status body; the screen's refineStatusOf validates the shape (anything else = no section). */
 export const awsRefineStatus = async (pid: string): Promise<unknown> => (await getApiClient().get<unknown>(`${base(pid)}/status`)).body;
 
 export async function awsRefineRevert(input: Raw): Promise<Raw> {
   const { projectId, op: _op, ...body } = input; void _op;
-  const r = await getApiClient().send<Raw>('POST', `${base(String(projectId))}:revert`, { body, key: String(body.requestId ?? '') || undefined });
+  const r = await rereadOnConflict(tagsOf(String(projectId)), () => getApiClient().send<Raw>('POST', `${base(String(projectId))}:revert`, { body, key: String(body.requestId ?? '') || undefined }));
   emit(String(projectId));
   return r.body;
 }
@@ -37,7 +39,7 @@ export const awsRefineHtmlFetcher = (pid: string, f?: FetchFn) => async (sha: st
 
 export async function awsRefineImport(input: Raw): Promise<Raw> {
   const { projectId, op: _op, ...body } = input; void _op;
-  const r = await getApiClient().send<Raw>('POST', `${base(String(projectId))}:import`, { body, key: String(body.requestId ?? '') || undefined });
+  const r = await rereadOnConflict(tagsOf(String(projectId)), () => getApiClient().send<Raw>('POST', `${base(String(projectId))}:import`, { body, key: String(body.requestId ?? '') || undefined }));
   emit(String(projectId));
   return r.body;
 }
@@ -49,7 +51,7 @@ export function awsRefineUnsupported(): never {
 export async function awsRefineSubmit(input: Raw): Promise<Raw> {
   const { projectId, ...body } = input;
   const api = getApiClient();
-  const r = await api.send<Raw>('POST', `${base(String(projectId))}:submit`, { body });
+  const r = await rereadOnConflict(tagsOf(String(projectId)), () => api.send<Raw>('POST', `${base(String(projectId))}:submit`, { body }));
   emit(String(projectId));
   if (!r.job) return r.body;
   const s = await pollJob(api, r.job, { intervalMs: 1000, timeoutMs: 120_000 });
@@ -58,7 +60,7 @@ export async function awsRefineSubmit(input: Raw): Promise<Raw> {
 }
 export async function awsRefineTransition(input: Raw): Promise<Raw> {
   const { projectId, action, ...body } = input;
-  const r = await getApiClient().send<Raw>('POST', `${base(String(projectId))}:${String(action)}`, { body });
+  const r = await rereadOnConflict(tagsOf(String(projectId)), () => getApiClient().send<Raw>('POST', `${base(String(projectId))}:${String(action)}`, { body }));
   emit(String(projectId));
   return r.body;
 }

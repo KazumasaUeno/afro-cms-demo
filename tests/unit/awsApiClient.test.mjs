@@ -113,15 +113,17 @@ test('network failure -> unavailable', async () => {
 
 test('503 reasons set the band; the next good response clears it', async () => {
   setBackendNotice(null);
-  const { api } = harness([res(503, err('UNAVAILABLE', { reason: 'MIGRATION_READONLY' })), res(503, err('UNAVAILABLE', { reason: 'MAINTENANCE' })), res(200, {})]);
+  const { api } = harness([res(503, err('UNAVAILABLE', { reason: 'MIGRATION_READONLY' })), res(503, err('UNAVAILABLE', { reason: 'MAINTENANCE' })), res(200, {}), res(200, {})]);
   await assert.rejects(api.send('POST', '/x'));
   assert.equal(getBackendNotice(), 'readonly');
   await assert.rejects(api.send('POST', '/x'));
   assert.equal(getBackendNotice(), 'maintenance');
   await api.get('/x');
+  assert.equal(getBackendNotice(), 'maintenance'); // a fresh read does not prove writes work again
+  await api.send('POST', '/x');
   assert.equal(getBackendNotice(), null);
   assert.equal(noticeForRealtime('closed'), 'signal-lost');
-  assert.equal(noticeForRealtime('denied'), 'signal-lost');
+  assert.equal(noticeForRealtime('denied'), 'denied');
   assert.equal(noticeForRealtime('live'), null);
   assert.match(NOTICE_TEXT.readonly, /見ることだけ/);
 });
@@ -150,4 +152,29 @@ test('listAll follows nextCursor to the last page', async () => {
   assert.deepEqual(await api.listAll('/projects'), [1, 2, 3]);
   assert.match(calls[1].url, /cursor=c1/);
   assert.match(calls[0].url, /limit=200/);
+});
+
+test('notices: each source clears only its own; a read does not clear a fresh api notice', async () => {
+  const { setBackendNotice: set, apiSucceeded, getBackendNotice: get } = await import('../../src/aws/notice.ts');
+  set(null, 'api'); set(null, 'realtime');
+  set('readonly', 'api', 1000);
+  set('signal-lost', 'realtime');
+  apiSucceeded('GET', 2000);
+  assert.equal(get(), 'readonly');
+  apiSucceeded('PUT', 3000);
+  assert.equal(get(), 'signal-lost'); // the realtime notice stays
+  set(null, 'realtime');
+  assert.equal(get(), null);
+});
+
+test('409 VERSION_CONFLICT feeds details.currentVersion into the version map; emitAndWait waits for the re-read', async () => {
+  const { api } = harness([res(409, err('VERSION_CONFLICT', { details: { currentVersion: 7 } }))]);
+  await assert.rejects(api.send('PUT', '/r', { body: {}, ifMatch: 'auto' }), (e) => e.code === 'aborted');
+  assert.equal(api.versionOf('/r'), 7);
+  const { createBus } = await import('../../src/aws/data/bus.ts');
+  const bus = createBus();
+  let done = false;
+  bus.on(() => new Promise((r) => setTimeout(() => { done = true; r(); }, 20)));
+  await bus.emitAndWait('x');
+  assert.equal(done, true);
 });

@@ -5,7 +5,7 @@
 //  - errors -> AwsApiError (Firebase-style code/message, errors.ts); 429 THROTTLED / 409 MOVING retried ONCE after Retry-After (P0-6)
 //  - 401 / IDLE_TIMEOUT / ACCOUNT_LOCKED_ADMIN -> onSessionEnd (the caller keeps the input and signs out with the reason)
 import { AwsApiError, isRetryable, mapApiError, networkError, type SessionEnd } from './errors';
-import { setBackendNotice } from '../notice';
+import { apiSucceeded, setBackendNotice } from '../notice';
 
 export type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 export interface JobRef { jobId: string; kind: string; statusUrl: string }
@@ -45,7 +45,7 @@ export interface ClientDeps {
   maxAutoRetrySeconds?: number;
 }
 
-const defaultKey = (): string => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `k${Date.now().toString(36)}${Math.random().toString(36).slice(2, 14)}`.padEnd(16, '0'));
+export const defaultKey = (): string => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `k${Date.now().toString(36)}${Math.random().toString(36).slice(2, 14)}`.padEnd(16, '0'));
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export function createApiClient(deps: ClientDeps) {
@@ -102,12 +102,15 @@ export function createApiClient(deps: ClientDeps) {
         await sleep(wait * 1000);
         r = await once<T>(method, path, o, key); // SAME key: a replay answers with the first outcome
       }
-      setBackendNotice(null);
+      apiSucceeded(method);
       return r;
     } catch (e) {
       if (e instanceof AwsApiError) {
-        if (e.reason === 'MIGRATION_READONLY') setBackendNotice('readonly');
-        else if (e.reason === 'MAINTENANCE') setBackendNotice('maintenance');
+        if (e.reason === 'MIGRATION_READONLY') setBackendNotice('readonly', 'api');
+        else if (e.reason === 'MAINTENANCE') setBackendNotice('maintenance', 'api');
+        // 409 VERSION_CONFLICT: the server says which version is current; the re-read that follows confirms it (a retry never sends the stale one)
+        const cv = e.code === 'aborted' ? e.details?.currentVersion : undefined;
+        if (typeof cv === 'number' && Number.isInteger(cv) && cv >= 0) versions.set(o.versionKey ?? path, cv);
         if (e.sessionEnd) deps.onSessionEnd?.(e.sessionEnd, { method, path, body: o.body });
         if (e.reason === 'MFA_REQUIRED') deps.onMfaRequired?.();
       }
