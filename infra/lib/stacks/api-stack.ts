@@ -34,6 +34,8 @@ export interface ApiStackProps extends StackProps {
  * 守りは JWT 認可＋ステージのスロットル。CORS は画面の URL（CloudFront の初期ドメイン）が確定してから U2 で足す。
  */
 // ANY にしない: OPTIONS が ANY の経路（JWT 認可付き）に当たると、CORS のプリフライトが 401 になる（stg で実測）。OPTIONS は経路を持たせず API Gateway の CORS 応答に任せる
+// 経路ごとの許可（SourceArn）は経路 × メソッドで増え、Lambda のリソースポリシー上限（20KB）を超える → 関数ごとに API 単位の許可 1 つにする（経路の絞り込みは API 側の経路定義が担う）
+const SCOPED = { scopePermissionToRoute: false };
 const API_METHODS = [apigwv2.HttpMethod.GET, apigwv2.HttpMethod.POST, apigwv2.HttpMethod.PUT, apigwv2.HttpMethod.PATCH, apigwv2.HttpMethod.DELETE];
 
 export class ApiStack extends Stack {
@@ -82,13 +84,13 @@ export class ApiStack extends Stack {
     // 経路の許可表は backend の contracts/routes.ts が正（表に無い (メソッド, パス) は Lambda が 404 にする＝拒否が既定）。
     // 「{id}:resend」のように 1 区間に固定文字と変数が混ざる経路は HTTP API の経路として宣言できないため、ここでは区間単位のワイルドカードで受ける。
     // U3c: CMS の経路は汎用の proxy より具体的なので先に当たる（HTTP API は最も具体的な経路を選ぶ）。api-cms も表に無い経路は 404。
-    const cmsIntegration = new HttpLambdaIntegration('CmsIntegration', props.cmsFn);
+    const cmsIntegration = new HttpLambdaIntegration('CmsIntegration', props.cmsFn, SCOPED);
     for (const path of CMS_ROUTES) api.addRoutes({ path, methods: API_METHODS, integration: cmsIntegration, authorizer: jwt });
     // 認証なし（パスワード再設定。ログイン前の人が呼ぶ）。具体的な経路なので汎用の proxy より先に当たる。api-identity が回数制限・応答の固定（列挙対策）をする
-    const identityIntegration = new HttpLambdaIntegration('IdentityPublicIntegration', props.identityFn);
+    const identityIntegration = new HttpLambdaIntegration('IdentityPublicIntegration', props.identityFn, SCOPED);
     for (const path of PUBLIC_ROUTES) api.addRoutes({ path, methods: [apigwv2.HttpMethod.POST], integration: identityIntegration });
-    api.addRoutes({ path: `${ADMIN_ROUTE_PREFIX}/{proxy+}`, methods: API_METHODS, integration: new HttpLambdaIntegration('AdminIntegration', props.adminFn), authorizer: jwt });
-    api.addRoutes({ path: '/v1/{proxy+}', methods: API_METHODS, integration: new HttpLambdaIntegration('IdentityIntegration', props.identityFn), authorizer: jwt });
+    api.addRoutes({ path: `${ADMIN_ROUTE_PREFIX}/{proxy+}`, methods: API_METHODS, integration: new HttpLambdaIntegration('AdminIntegration', props.adminFn, SCOPED), authorizer: jwt });
+    api.addRoutes({ path: '/v1/{proxy+}', methods: API_METHODS, integration: new HttpLambdaIntegration('IdentityIntegration', props.identityFn, SCOPED), authorizer: jwt });
 
     new cloudwatch.Alarm(this, 'Api5xx', {
       alarmName: `${p}-http-5xx`,

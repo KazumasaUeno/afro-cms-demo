@@ -169,8 +169,8 @@ test('HTTP API: /v1/admin/* は api-admin・/v1/* は api-identity・どちら�
     assert.ok(uri('v1adminproxy').includes('FnapiAdmin'));
     assert.ok(uri('v1proxy').includes('FnapiIdentity'));
     const perms = res(api, 'AWS::Lambda::Permission');
-    assert.equal(perms.length, 1 + 5 * (2 + CMS_ROUTES.length) + PUBLIC_ROUTES.length); // health・admin・identity ＋ CMS の経路 ＋ 公開（パスワード再設定）
-    for (const [, r] of perms) { assert.equal(r.Properties.Principal, 'apigateway.amazonaws.com'); assert.ok(flat(r.Properties.SourceArn).includes('/v1/')); }
+    assert.equal(perms.length, 4); // health（経路ごと）＋ admin・identity・cms は関数ごとに API 単位 1 つ（20KB 上限回避） // health・admin・identity ＋ CMS の経路 ＋ 公開（パスワード再設定）
+    for (const [, r] of perms) { assert.equal(r.Properties.Principal, 'apigateway.amazonaws.com'); assert.ok(flat(r.Properties.SourceArn).includes('execute-api')); }
   }
 });
 
