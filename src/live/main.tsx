@@ -13,6 +13,7 @@ import { LiveAuthProvider } from './auth';
 import { BACKEND_AWS } from '@/aws/config';
 import { AwsAuthProvider } from '@/aws/auth/AwsAuthProvider';
 import { installBrowserHub } from '@/aws/data/hubBrowser';
+import { awsAiDraftPort } from '@/aws/data/stages';
 import { useLiveRepositoriesImpl } from './repositories';
 import LiveApp from './LiveApp';
 
@@ -26,7 +27,7 @@ const AuthProvider = BACKEND_AWS ? AwsAuthProvider : LiveAuthProvider;
 if (BACKEND_AWS) installBrowserHub(); // 合図（AppSync Events）の受け口。AWS 版のビルドだけ
 registerLiveRepositories(useLiveRepositoriesImpl);
 // AI 下書きの通信口（DEC lead F2）。画面は VITE_FEATURE_AI_REQUIREMENTS が off なら呼ばない
-registerAiDraftPort(liveAiDraftPort);
+registerAiDraftPort(BACKEND_AWS ? awsAiDraftPort : liveAiDraftPort);
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

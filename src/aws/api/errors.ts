@@ -61,7 +61,7 @@ export function mapApiError(status: number, body: unknown, retryAfterHeader?: st
   else if (status === 422) { code = 'invalid-argument'; message = 'idempotency-key-reused'; }
   else if (status === 429) {
     code = 'resource-exhausted';
-    if (reason === 'QUOTA_EXCEEDED') message = typeof details?.scope === 'string' ? `quota-${details.scope}` : 'quota-exceeded';
+    if (reason === 'QUOTA_EXCEEDED') message = typeof details?.quota === 'string' ? `quota-${details.quota}` : typeof details?.scope === 'string' ? `quota-${details.scope}` : 'quota-exceeded'; // details.quota (project-day / user-day / project-month / global-month / cycle) matches the existing texts (aiDraftState.ts START_ERRORS); scope (day|month|project|user) is the coarse fallback
     else message = 'throttled';
   }
   else if (status === 503 || apiCode === 'UNAVAILABLE') {

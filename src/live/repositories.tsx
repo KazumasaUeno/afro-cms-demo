@@ -48,6 +48,7 @@ import { cancelScheduledWrites, type ScheduledWrite } from './pendingWrites';
 import type { LiveSession } from './session';
 import { useSnapshot } from './useSnapshot';
 import { BACKEND_AWS, readAwsConfig } from '@/aws/config';
+import * as awsStages from '@/aws/data/stages';
 import { AwsProjectsProvider, useAwsProjectDocs, useAwsRepositories } from '@/aws/data/repos';
 import { useAwsOrgs } from '@/aws/org';
 
@@ -172,6 +173,7 @@ const tasksCol = (pid: string) => collection(db, 'projects', pid, 'tasks');
  */
 export function useLiveTasks(projectId: string | null): Query<TaskDoc[]> {
   const role = useLiveData().session.account.role;
+  if (BACKEND_AWS) return awsStages.useAwsTasks(projectId, role); // eslint-disable-line react-hooks/rules-of-hooks
   const key = projectId && role !== 'client' ? `t:${projectId}` : null;
   return useSnapshot<TaskDoc[]>(key, (next, fail) =>
     onSnapshot(query(tasksCol(projectId!), orderBy('createdAt', 'desc'), limit(TASK_LIMIT)), (s) => next(newestTasksInOrder(s.docs.map(taskDoc))), fail), NO_TASKS);
@@ -185,7 +187,9 @@ export function useLiveTaskActions(): {
   const { session } = useLiveData();
   const uid = session.uid;
   const role = session.account.role;
+  const awsActions = useMemo(() => (BACKEND_AWS ? awsStages.awsTaskActions(role) : null), [role]);
   return useMemo(() => {
+    if (awsActions) return awsActions as ReturnType<typeof useLiveTaskActions>;
     // 担当の開発者と admin（全案件。2026-11-26 ADMIN_FULL_RIGHTS_PLAN U5）。担当かどうかの実体は Rules（taskCreateOk / taskUpdateOk）
     const guard = () => {
       if (role !== 'developer' && role !== 'admin') throw new Error('構築タスクを変更できるのは、担当の開発者と管理者だけです');
@@ -204,7 +208,7 @@ export function useLiveTaskActions(): {
         await updateDoc(doc(db, 'projects', projectId, 'tasks', taskId), { status, ...stamp(uid) });
       },
     };
-  }, [role, uid]);
+  }, [role, uid, awsActions]);
 }
 
 /* ---------- 相談（projects/{pid}/messages と projects/{pid}.consult。docs/design/LIVE_DASHBOARD_TASKS_CONSULT.md §2.2・U3） ---------- */
@@ -217,6 +221,7 @@ const msgsCol = (pid: string) => collection(db, 'projects', pid, 'messages');
  * 「さらに読む」は max を増やして購読し直す（届くまで前の会話を出す。useSnapshot の keep）。一覧・未対応・バッジは案件一覧の consult（追加 Read 0）
  */
 export function useLiveMessages(projectId: string | null, max: number): Query<MessageDoc[]> {
+  if (BACKEND_AWS) return awsStages.useAwsMessages(projectId, max); // eslint-disable-line react-hooks/rules-of-hooks
   const key = projectId ? `m:${projectId}:${max}` : null;
   return useSnapshot<MessageDoc[]>(key, (next, fail) =>
     onSnapshot(query(msgsCol(projectId!), orderBy('seq'), limitToLast(max)), (s) => next(s.docs.map(messageDoc)), fail), NO_MESSAGES,
@@ -238,6 +243,14 @@ export function useLiveConsultActions(): { send: (projectId: string, text: strin
       const err = validateConsultText(text);
       if (err) throw new ConsultError(err);
       const { uid, account } = session;
+      if (BACKEND_AWS) {
+        try { await awsStages.awsSendMessage(projectId, text.trim(), { uid, name: account.name, side: account.role === 'client' ? 'client' : 'afro' }); } catch (e) {
+          // 429 (2 s interval / THROTTLED after the one automatic retry): the text under the input says so (ChatParts helperText)
+          if ((e as { code?: string }).code === 'resource-exhausted') throw new ConsultError('続けて送れません。2 秒ほど待ってから送ってください');
+          throw e;
+        }
+        return;
+      }
       try {
         await runTransaction(db, async (tx) => {
           const ps = await tx.get(projRef(projectId));
@@ -326,6 +339,7 @@ export interface LiveScheduleQuery {
  */
 export function useLiveSchedule(projectId: string | null): LiveScheduleQuery {
   const client = useLiveData().session.account.role === 'client';
+  if (BACKEND_AWS) return awsStages.useAwsSchedule(projectId, client); // eslint-disable-line react-hooks/rules-of-hooks
   const p = useSnapshot<ProjectDoc | null>(projectId ? `p:${projectId}` : null, (next, fail) =>
     onSnapshot(projRef(projectId!), (s) => next(s.exists() ? projectDoc(s) : null), fail), null);
   const summary = p.data?.schedule ?? null;
@@ -382,6 +396,12 @@ function trackSched<T>(pid: string, run: Promise<T>): Promise<T> {
 export function useLiveScheduleActions(projectId: string): LiveScheduleActions {
   const { session } = useLiveData();
   return useMemo<LiveScheduleActions>(() => {
+    if (BACKEND_AWS) {
+      return awsStages.makeAwsScheduleActions({ session, projectId }, {
+        ScheduleConflictError, cleanProxyNote, validateProxyNote, validateScheduleInput: validateScheduleInput as never, validateWbsInput: validateWbsInput as never,
+        reason: (raw: string) => { const note = cleanScheduleReason(raw); const err = validateScheduleReason(note); if (err) throw new Error(err); return note; },
+      }) as unknown as LiveScheduleActions;
+    }
     const { uid, account } = session;
     const pid = projectId;
     const afro = () => {
@@ -637,6 +657,7 @@ function siteFns(): Functions {
 }
 async function siteCall<O>(name: 'saveSitemapEdits' | 'submitSitemap' | 'requestSitemapDraft', input: Record<string, unknown>): Promise<O> {
   try {
+    if (BACKEND_AWS) return await awsStages.awsCallable<O>(name, input);
     const { data } = await httpsCallable<Record<string, unknown>, O>(siteFns(), name, { timeout: SITE_CALL_TIMEOUT_MS })(input);
     return data;
   } catch (e) {
@@ -664,6 +685,7 @@ export interface LiveSitemapQuery {
  */
 export function useLiveSitemap(projectId: string | null): LiveSitemapQuery {
   const client = useLiveData().session.account.role === 'client';
+  if (BACKEND_AWS) return awsStages.useAwsSitemap(projectId, client) as LiveSitemapQuery; // eslint-disable-line react-hooks/rules-of-hooks
   const p = useSnapshot<ProjectDoc | null>(projectId ? `p:${projectId}` : null, (next, fail) =>
     onSnapshot(projRef(projectId!), (s) => next(s.exists() ? projectDoc(s) : null), fail), null);
   const summary = p.data?.sitemap ?? null;
@@ -692,6 +714,7 @@ const siteSavers = createSaverRegistry((pid) => createSitemapSaver({
   },
   // 応答が失われた書き込みの確かめ（サーバーから読む。キャッシュの値で「書けていた」と決めない）
   readServer: async () => {
+    if (BACKEND_AWS) return awsStages.readServerSitemap(pid);
     const s = await getDocFromServer(siteInternalRef(pid));
     const i = s.exists() ? sitemapInternalDoc(s.data()) : null;
     return i ? { editSeq: i.editSeq, edits: { before: i.before, after: i.after, ...(i.devComment ? { devComment: { text: i.devComment.text } } : {}) } } : null;
@@ -775,10 +798,12 @@ export function useLiveSitemapActions(projectId: string): LiveSitemapActions {
       return note;
     };
     const saver = siteSaver(session.uid, pid);
+    const aws = BACKEND_AWS ? awsStages.makeAwsSitemapTransitions(pid, account.role, { SitemapConflictError, cleanProxyNote, validateProxyNote, reason }) : null;
 
     /** 取り下げ（requested → draft）・再計画（approved → draft）。要約の差分は status だけ */
     const back = async (action: 'withdraw' | 'reopen', raw: string) => {
       afro();
+      if (aws) return aws.back(action, raw);
       const note = reason(raw);
       await runTransaction(db, async (tx) => {
         const sum = gate(await tx.get(projRef(pid))).sitemap ?? null;
@@ -793,6 +818,7 @@ export function useLiveSitemapActions(projectId: string): LiveSitemapActions {
 
     /** お客様の承認と代理承認の共通部分（P-3: 表示した revision・contentHash で送る） */
     const approveAs = async (shown: SitemapShown, proxy: { note: string; requestedAt: string | undefined } | null) => {
+      if (aws) return proxy ? aws.proxyApprove(shown, proxy.note) : aws.approve(shown);
       let rev = -1;
       const otherText = proxy ? 'お客様がすでに承認しています' : 'アフロがすでに代理で承認しています';
       try {
@@ -894,6 +920,7 @@ const DESIGN_SAVE_DELAY_MS = 1200;
 type DesignCallableName = 'saveDesignAnswers' | 'submitDesign' | 'transitionDesign' | 'requestDesignCopy';
 async function designCall<O>(name: DesignCallableName, input: Record<string, unknown>, op: 'save' | 'approve' | 'submit' | 'memo'): Promise<O> {
   try {
+    if (BACKEND_AWS) return await awsStages.awsCallable<O>(name, input);
     const { data } = await httpsCallable<Record<string, unknown>, O>(siteFns(), name, { timeout: SITE_CALL_TIMEOUT_MS })(input);
     return data;
   } catch (e) {
@@ -927,6 +954,7 @@ export interface LiveDesignQuery {
  */
 export function useLiveDesign(projectId: string | null): LiveDesignQuery {
   const client = useLiveData().session.account.role === 'client';
+  if (BACKEND_AWS) return awsStages.useAwsDesign(projectId, client) as LiveDesignQuery; // eslint-disable-line react-hooks/rules-of-hooks
   const p = useSnapshot<ProjectDoc | null>(projectId ? `p:${projectId}` : null, (next, fail) =>
     onSnapshot(projRef(projectId!), (s) => next(s.exists() ? projectDoc(s) : null), fail), null);
   const summary = p.data?.design ?? null;
@@ -962,6 +990,7 @@ export function useLiveDesign(projectId: string | null): LiveDesignQuery {
  */
 export function useLiveDesignRequirements(projectId: string | null, enabled: boolean): { data: DesignRequirements | null; loading: boolean } {
   const client = useLiveData().session.account.role === 'client';
+  if (BACKEND_AWS) return awsStages.useAwsDesignRequirements(projectId, enabled, client); // eslint-disable-line react-hooks/rules-of-hooks
   const on = !!projectId && enabled && !client;
   const r = useSnapshot<DesignRequirements | null>(on ? `dsr:${projectId}` : null, (next, fail) =>
     onSnapshot(designReqRef(projectId!), (s) => next(designRequirementsDoc(s.exists() ? s.data({ serverTimestamps: 'estimate' }) : null)), fail), null);
@@ -973,6 +1002,7 @@ export function useLiveDesignRequirements(projectId: string | null, enabled: boo
  * key（designMemoKey）が null のときは購読しない。key が変わると張り直す（お客様は依頼中・承認済みの間だけ。状態・版が変わるたびに）。error は呼び出し側が「メモなし」として扱う
  */
 export function useLiveDesignMemo(projectId: string | null, opts: { key: string | null }): { memo: DesignMemoDoc; loading: boolean; denied: boolean; error: Error | null } {
+  if (BACKEND_AWS) return awsStages.useAwsDesignMemo(projectId, opts.key); // eslint-disable-line react-hooks/rules-of-hooks
   const m = useSnapshot<DesignMemoDoc>(projectId ? opts.key : null, (next, fail) =>
     onSnapshot(designMemoRef(projectId!), (s) => next(designMemoDoc(s.exists() ? s.data({ serverTimestamps: 'estimate' }) : null)), fail), EMPTY_DESIGN_MEMO);
   const denied = isPermissionDenied(m.error);
@@ -989,6 +1019,7 @@ const designSavers = createSaverRegistry((pid) => createDesignAnswersSaver({
   },
   // 応答が失われた書き込みの確かめ（サーバーから読む。キャッシュの値で「書けていた」と決めない）
   readServer: async () => {
+    if (BACKEND_AWS) return awsStages.readServerDesignAnswers(pid);
     const s = await getDocFromServer(designReqRef(pid));
     const d = designRequirementsDoc(s.exists() ? s.data() : null);
     return { editSeq: d.editSeq, answers: d.answers };
@@ -1057,12 +1088,15 @@ export function useLiveDesignActions(projectId: string): LiveDesignActions {
       afro();
       const n = designReasonNote(raw);
       if ('error' in n) throw new Error(n.error);
-      const ps = await getDoc(projRef(pid));
-      designBackPlan(action, ps.exists() ? projectDoc(ps).design ?? null : null, shownRevision);
+      if (!BACKEND_AWS) {
+        const ps = await getDoc(projRef(pid));
+        designBackPlan(action, ps.exists() ? projectDoc(ps).design ?? null : null, shownRevision);
+      }
       await transition(action, { revision: shownRevision, note: n.note });
     };
     /** 承認の前の先回り（表示した版が今の要約と同じか・サイトマップの前提。AC-09・AC-15）。二重押しはサーバーが duplicate で返す */
     const approveAs = async (shown: DesignShown, proxyNote: string | null) => {
+      if (BACKEND_AWS) { const input = designApproveInput(pid, shown, proxyNote); await transition(input.action, input); return; }
       const ps = await getDoc(projRef(pid));
       if (!ps.exists()) throw new Error('案件が見つかりません');
       const p = projectDoc(ps);
