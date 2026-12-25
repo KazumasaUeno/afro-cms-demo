@@ -100,6 +100,43 @@ test('confirm: a weak password (pool policy) is reported only after a valid code
   assert.equal(ok.statusCode, 200);
   assert.equal((await w.call('confirm', { email: EMAIL, code: '123456', newPassword: 'x' })).json.error.details.field, 'code'); // no code => generic, never "weak"
 });
+test('SEC M1: ineligible accounts (unknown / not CONFIRMED / locked / inactive) store the hash of random bytes: no 6-digit code can ever match it; eligible re-checked in confirm', async () => {
+  const { createHash } = await import('node:crypto');
+  NOW += 3600_000;
+  const key = `PWR#${nameHash('nobody@example.com')}`;
+  const w = world();
+  await w.call('start', { email: 'nobody@example.com' });
+  const h1 = w.counter.m.get(key)!.pwr!.codeHash!; assert.equal(h1.length, 64); assert.equal(w.sent.length, 0);
+  let hit = false; for (let n = 0; n < 1_000_000 && !hit; n++) hit = createHash('sha256').update(`${key}:${String(n).padStart(6, '0')}`).digest('hex') === h1;
+  assert.equal(hit, false);
+  NOW += 16 * 60_000; await w.call('start', { email: 'nobody@example.com' }, '3.3.3.3');
+  assert.notEqual(w.counter.m.get(key)!.pwr!.codeHash, h1); // fresh random each time, same stored shape
+  for (const opts of [{ status: 'FORCE_CHANGE_PASSWORD' }] as const) {
+    NOW += 3600_000; const nc = world(opts); await nc.call('start', { email: EMAIL });
+    assert.equal(nc.counter.m.get(`PWR#${nameHash(EMAIL)}`)!.pwr!.codeHash!.length, 64); assert.equal(nc.sent.length, 0);
+  }
+  NOW += 3600_000; const ia = world(); ia.db.put('main', { ...G.user('u1'), sub: 'u1', email: EMAIL, name: 'U', role: 'client', status: 'disabled', ver: 2, schema_version: 1, GSI1PK: `EMAIL#${EMAIL}`, GSI1SK: 'USER' });
+  await ia.call('start', { email: EMAIL }); assert.equal(ia.sent.length, 0); assert.equal(ia.counter.m.get(`PWR#${nameHash(EMAIL)}`)!.pwr!.codeHash!.length, 64);
+  // confirm re-checks eligibility: a code issued while eligible does not work after the account was deactivated
+  NOW += 3600_000; const c = world(); await c.call('start', { email: EMAIL }); const code = c.sent[0]!.code;
+  c.db.put('main', { ...G.user('u1'), sub: 'u1', email: EMAIL, name: 'U', role: 'client', status: 'disabled', ver: 2, schema_version: 1, GSI1PK: `EMAIL#${EMAIL}`, GSI1SK: 'USER' });
+  const r = await c.call('confirm', { email: EMAIL, code, newPassword: 'Str0ng!Passw0rd' });
+  assert.equal(r.statusCode, 400); assert.equal(c.sets.length, 0);
+});
+test('SEC M2: 10 wrong guesses per account per 24h (across codes) => no new code and no confirm for 24h, same 200 answer; window reopens', async () => {
+  NOW += 3600_000; const w = world();
+  await w.call('start', { email: EMAIL }); let code = w.sent[0]!.code; let wrong = code === '000000' ? '111111' : '000000';
+  for (let i = 0; i < 5; i++) await w.call('confirm', { email: EMAIL, code: wrong, newPassword: 'Str0ng!Passw0rd' });
+  NOW += 60_000; await w.call('start', { email: EMAIL }, '4.4.4.4'); assert.equal(w.sent.length, 2); code = w.sent[1]!.code; wrong = code === '000000' ? '111111' : '000000';
+  for (let i = 0; i < 5; i++) await w.call('confirm', { email: EMAIL, code: wrong, newPassword: 'Str0ng!Passw0rd' });
+  assert.equal(w.counter.m.get(`PWR#${nameHash(EMAIL)}`)!.pwr!.fails!.length, 10);
+  NOW += 20 * 60_000; const s3 = await w.call('start', { email: EMAIL }, '4.4.4.5');
+  assert.equal(s3.statusCode, 200); assert.deepEqual(s3.json, { accepted: true }); assert.equal(w.sent.length, 2); // nothing new sent, same answer
+  assert.equal((await w.call('confirm', { email: EMAIL, code, newPassword: 'Str0ng!Passw0rd' })).statusCode, 400); assert.equal(w.sets.length, 0);
+  assert.ok(w.counter.m.get(`PWR#${nameHash(EMAIL)}`)!.ttl! * 1000 > NOW + 3600_000 * 3); // the fail log outlives the 1 h bucket TTL
+  NOW += 24 * 3600_000; await w.call('start', { email: EMAIL }, '4.4.4.6'); assert.equal(w.sent.length, 3);
+  assert.equal((await w.call('confirm', { email: EMAIL, code: w.sent[2]!.code, newPassword: 'Str0ng!Passw0rd' })).statusCode, 200);
+});
 test('confirm: bad shapes are 400 and IP limit applies', async () => {
   NOW += 3600_000; const w = world();
   for (const b of [{ email: EMAIL, code: '12', newPassword: 'x' }, { email: EMAIL, code: '123456' }, { email: EMAIL, code: '123456', newPassword: 'a'.repeat(300) }]) assert.equal((await w.call('confirm', b)).statusCode, 400);
