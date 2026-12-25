@@ -40,7 +40,7 @@ export function TotpStepBody({ login }: { login: LoginExtra }) {
               <Box>
                 <Typography variant="body2" sx={{ mb: 1 }}>認証アプリで QR コードを読み取るか、「キーを入力」で次のキーを登録してください（アカウント名は自由です）。</Typography>
                 <QrImage uri={login.otpauthUri} />
-                <Box sx={{ p: 1.5, borderRadius: `${tokens.radius.sm}px`, bgcolor: tokens.color.infoSoft, color: tokens.color.ink, overflowWrap: 'anywhere', userSelect: 'all', ...mono }} >{groupKey(login.secret)}</Box>
+                <Box sx={{ p: 1.5, borderRadius: `${tokens.radius.sm}px`, bgcolor: tokens.color.infoSoft, color: tokens.color.ink, overflowWrap: 'anywhere', userSelect: 'all', ...mono }} >{groupKey(login.secret ?? '')}</Box>
               </Box>
             )}
             <Typography variant="body2">{enroll ? '登録したら、認証アプリに表示された 6 桁のコードを入力してください。' : TOTP_HELP_TEXT}</Typography>
