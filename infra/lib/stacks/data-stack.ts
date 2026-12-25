@@ -146,7 +146,9 @@ export class DataStack extends Stack {
         // 期限切れで付いた削除マーカーの後始末（タグ付きの規則には付けられないので別の規則。全体に効くが、版のない削除マーカーだけが対象）
         { id: 'cms-delete-marker-cleanup', enabled: true, expiredObjectDeleteMarker: true },
       ],
-      cors: [{ allowedMethods: [s3.HttpMethods.PUT], allowedOrigins: [props.cmsOrigin], allowedHeaders: ['Content-Type', 'Content-Length', 'x-amz-tagging'], exposedHeaders: ['ETag'], maxAge: 3000 }],
+      cors: [{ allowedMethods: [s3.HttpMethods.PUT], allowedOrigins: [props.cmsOrigin], allowedHeaders: ['Content-Type', 'Content-Length', 'x-amz-tagging'], exposedHeaders: ['ETag'], maxAge: 3000 },
+        // 画面が署名つき URL の GET を fetch する（スタジオの案・手直し HTML・present のスクリーンショット等）。ヘッダは付けない（Authorization なし）
+        { allowedMethods: [s3.HttpMethods.GET, s3.HttpMethods.HEAD], allowedOrigins: [props.cmsOrigin], maxAge: 600 }],
       removalPolicy: removal,
       autoDeleteObjects: !prodLike,
     });

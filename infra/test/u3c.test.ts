@@ -86,8 +86,11 @@ test('assets バケット: CORS は PUT だけ・CMS の配信元だけ・署名
     const b = res(data, 'AWS::S3::Bucket').find(([, r]) => r.Properties.BucketName === assetsBucketName(env));
     assert.ok(b);
     const rules = b[1].Properties.CorsConfiguration.CorsRules;
-    assert.equal(rules.length, 1);
+    assert.equal(rules.length, 2);
     assert.deepEqual(rules[0].AllowedMethods, ['PUT']);
+    assert.deepEqual(rules[1].AllowedMethods, ['GET', 'HEAD']);
+    assert.deepEqual(rules[1].AllowedOrigins, rules[0].AllowedOrigins);
+    assert.equal(rules[1].AllowedHeaders, undefined);
     assert.equal(rules[0].AllowedOrigins.length, 1);
     assert.match(rules[0].AllowedOrigins[0], /^https:\/\/[a-z0-9.-]+$/);
     assert.deepEqual(rules[0].AllowedHeaders, ['Content-Type', 'Content-Length', 'x-amz-tagging']);
