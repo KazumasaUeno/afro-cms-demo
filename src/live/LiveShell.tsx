@@ -13,6 +13,8 @@ import { useToast } from '@/hooks/useToast';
 import { useRepositories } from '@/repositories';
 import { tokens } from '@/theme/tokens';
 import { useLiveAuth } from './auth';
+import { hasOrgChoice, useAwsOrgs } from '@/aws/org';
+import { NOTICE_TEXT, useBackendNotice } from '@/aws/notice';
 import { LIVE_BOTTOM_LABEL, LIVE_BOTTOM_MAX, LIVE_NAV, ROLE_AREA, liveNavMarks } from './liveNav';
 import { flushBeforeSignOut, type FlushResult } from './pendingWrites';
 import { flushDesignSaves, flushSitemapSaves, LiveDataProvider, useLiveProjects } from './repositories';
@@ -123,7 +125,10 @@ function AccountCard({ account }: { account: LiveAccount }) {
  */
 function LiveAccountMenu({ account }: { account: LiveAccount }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  if (account.role !== 'admin') return null;
+  // AWS 版だけ: 複数の会社に所属する人（admin でなくても）には、このメニューに会社の切り替えを出す（2026-12-24 ユーザー決定。Firebase 版では null）
+  const orgs = useAwsOrgs();
+  const switchable = hasOrgChoice(orgs);
+  if (account.role !== 'admin' && !switchable) return null;
   const close = () => setAnchor(null);
   return (
     <>
@@ -140,10 +145,18 @@ function LiveAccountMenu({ account }: { account: LiveAccount }) {
           <Typography variant="body2" sx={{ fontWeight: 650, overflowWrap: 'anywhere' }}>{account.name}</Typography>
           <Typography variant="caption">{ROLE_LABEL[account.role]}{account.company ? `・${account.company}` : ''}</Typography>
         </Box>
-        <MenuItem component={RouterLink} to="/users" onClick={close} sx={{ minHeight: 44 }}>
-          <ListItemIcon><UsersRound size={18} /></ListItemIcon>
-          ユーザー管理
-        </MenuItem>
+        {account.role === 'admin' && (
+          <MenuItem component={RouterLink} to="/users" onClick={close} sx={{ minHeight: 44 }}>
+            <ListItemIcon><UsersRound size={18} /></ListItemIcon>
+            ユーザー管理
+          </MenuItem>
+        )}
+        {switchable && <Typography variant="overline" component="div" sx={{ px: 2, pt: 1, display: 'block' }}>会社を切り替える</Typography>}
+        {switchable && orgs.orgs.map((o) => (
+          <MenuItem key={o.orgId} selected={o.orgId === orgs.activeOrg} onClick={() => { close(); if (o.orgId !== orgs.activeOrg) orgs.setActiveOrg(o.orgId); }} sx={{ minHeight: 44 }}>
+            {o.name}
+          </MenuItem>
+        ))}
       </Menu>
     </>
   );
@@ -167,7 +180,8 @@ function LiveTopBar({ onMenu, account, signOut }: { onMenu: () => void; account:
 
 function OfflineNotice() {
   const online = useOnline();
-  if (online) return null;
+  const notice = useBackendNotice(); // AWS 版だけ値が入る（合図が切れた・移行中の閲覧のみ・メンテナンス）。文言だけ変えて同じ帯を使う
+  if (online && !notice) return null;
   return (
     <Stack
       direction="row" spacing={1} alignItems="center" role="status"
@@ -175,7 +189,7 @@ function OfflineNotice() {
     >
       <WifiOff size={16} style={{ flexShrink: 0 }} />
       <Typography variant="caption" sx={{ color: 'inherit', fontWeight: 650 }}>
-        オフラインです。接続が戻るまで保存・確認依頼・承認はできません。
+        {online && notice ? NOTICE_TEXT[notice] : 'オフラインです。接続が戻るまで保存・確認依頼・承認はできません。'}
       </Typography>
     </Stack>
   );

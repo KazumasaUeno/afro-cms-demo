@@ -9,6 +9,7 @@ import { useToast } from '@/hooks/useToast';
 import { tokens } from '@/theme/tokens';
 import { authErrorMessage, useLiveAuth } from '../auth';
 import { ROLE_HOME } from '../session';
+import { TotpStepBody } from '@/aws/auth/TotpStep';
 
 const LOGIN_PATHS = ['/login', '/dev/login', '/portal/login'];
 
@@ -76,6 +77,15 @@ export default function LiveLoginPage() {
   if (state.kind === 'loading') return <RouteLoader label="ログイン情報" />;
   if (state.kind === 'active') {
     return <Navigate to={safeNext(params.get('next')) ?? ROLE_HOME[state.session.account.role]} replace />;
+  }
+
+  // AWS 版だけ: ログイン枠の中で 1 段増える（認証アプリの 6 桁・初回の登録）。Firebase 版では auth.login が無い
+  if (auth.login) {
+    return (
+      <Frame title="二段階認証">
+        <TotpStepBody login={auth.login} />
+      </Frame>
+    );
   }
 
   if (state.kind === 'unverified') {

@@ -1,11 +1,15 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   browserLocalPersistence, browserSessionPersistence, onAuthStateChanged, sendEmailVerification, setPersistence, sendPasswordResetEmail, signInWithEmailAndPassword, signOut as fbSignOut, type User,
 } from 'firebase/auth';
 import { doc, getDoc, onSnapshot, serverTimestamp, writeBatch, type DocumentData } from 'firebase/firestore';
 import { normalizeEmail } from '@/data/users';
 import { auth, db } from './firebase';
-import type { LiveAccount, LiveSession } from './session';
+import type { LiveAccount } from './session';
+import { AuthContext, useLiveAuth, type AuthState, type AuthValue } from './authContext';
+
+export { useLiveAuth, type AuthState };
+export { authErrorMessage } from './authErrors';
 
 /**
  * live のログイン（BACKEND_FIREBASE §2.3〜§2.4）。demo の SESSION_KEY・DemoStore は読まない（C3）。
@@ -15,33 +19,6 @@ import type { LiveAccount, LiveSession } from './session';
  * - 確認済みで accounts/{uid} が無ければ、invites/{自分のメール} を読んで 1 つのバッチで受け取る（accounts 作成＋招待を claimed）
  * - accounts を購読し続ける: 無効にされた・メールが一致しない・読めなくなったら、その場でログアウトして理由を出す（§13.3）
  */
-
-export type AuthState =
-  | { kind: 'loading' }
-  | { kind: 'signedOut'; reason?: string }
-  | { kind: 'unverified'; email: string }
-  | { kind: 'noInvite'; email: string }
-  | { kind: 'active'; session: LiveSession };
-
-interface AuthValue {
-  state: AuthState;
-  /** remember = 「ログインしたままにする」（true: ブラウザを閉じても残る localStorage／false: タブを閉じると消える sessionStorage。既定 false） */
-  signIn: (email: string, password: string, remember?: boolean) => Promise<void>;
-  resendVerification: () => Promise<void>;
-  /** パスワードの再設定メール。登録の無いメールでも成功として返す（どのメールが登録済みかを推測させない。security M1） */
-  resetPassword: (email: string) => Promise<void>;
-  /** 確認メールのリンクを開いた後に押す（ユーザー情報と ID トークンを取り直す） */
-  recheck: () => Promise<void>;
-  signOut: (reason?: string) => Promise<void>;
-}
-
-const AuthContext = createContext<AuthValue | null>(null);
-
-export function useLiveAuth(): AuthValue {
-  const v = useContext(AuthContext);
-  if (!v) throw new Error('LiveAuthProvider の内側で使う');
-  return v;
-}
 
 function toAccount(uid: string, d: DocumentData): LiveAccount {
   const opt = (k: string) => (typeof d[k] === 'string' ? (d[k] as string) : undefined);
@@ -176,27 +153,4 @@ export function LiveAuthProvider({ children }: { children: ReactNode }) {
   }), [state, signOut]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
-}
-
-/** Firebase Auth のエラーを画面の文言に（どのメールが登録済みかを推測させない言い方にする） */
-export function authErrorMessage(e: unknown): string {
-  const code = typeof e === 'object' && e && 'code' in e ? String((e as { code: unknown }).code) : '';
-  switch (code) {
-    case 'auth/invalid-credential':
-    case 'auth/wrong-password':
-    case 'auth/user-not-found':
-    case 'auth/invalid-email':
-      return 'メールアドレスまたはパスワードが正しくありません';
-    case 'auth/email-already-in-use':
-      return 'このメールアドレスは登録済みです。「ログイン」からお進みください。パスワードがわからない場合は「パスワードを忘れた方」から再設定できます';
-    case 'auth/weak-password':
-    case 'auth/password-does-not-meet-requirements':
-      return 'パスワードは 8 文字以上で入力してください';
-    case 'auth/too-many-requests':
-      return '試行回数が多すぎます。しばらく待ってからお試しください';
-    case 'auth/network-request-failed':
-      return '通信できませんでした。接続を確かめてもう一度お試しください';
-    default:
-      return 'うまくいきませんでした。もう一度お試しください';
-  }
 }
