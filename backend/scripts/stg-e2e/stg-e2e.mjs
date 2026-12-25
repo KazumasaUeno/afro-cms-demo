@@ -126,6 +126,7 @@ try {
     rec('1.4 TOTP enrolment (Associate/Verify/SetUserMFAPreference)', true);
     await nextStep();
   }
+  if (A.totp && !A.fresh) await nextStep(); // re-run: 1.1 used the current TOTP step; Cognito rejects reuse of the same code
   A.tokens = await login(A.email, A.pw, A.totp);
   rec('1.5 admin login with TOTP', true);
   check('1.6 GET /users as enrolled admin', await api('GET', '/users', { token: A.tokens.idToken }), 200);
