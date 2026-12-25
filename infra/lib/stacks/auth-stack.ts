@@ -58,6 +58,7 @@ export class AuthStack extends Stack {
       selfSignUpEnabled: true, // U3a: 招待からの自己登録。PreSignUp（api-identity）が招待を確認して通す（招待が無ければ拒否）。API の経路は WAF の許可表で SignUp 系だけ開く
       signInAliases: { username: true },
       signInCaseSensitive: false,
+      keepOriginal: { email: true }, // メール変更は確認後に切替（確認までは元のメールを保つ）
       autoVerify: { email: true }, // 自己登録の確認コード（ConfirmSignUp）用
       mfa: cognito.Mfa.OPTIONAL, // 必須判定は API の前処理（mfa_enrolled。REQ-AWS-205 ①）
       mfaSecondFactor: { otp: true, sms: false },
@@ -90,6 +91,22 @@ export class AuthStack extends Stack {
       ...tokens,
     });
     this.appClient = client;
+    // 登録専用クライアント: SignUp / ConfirmSignUp / ResendConfirmationCode だけに使う（SignUp は email を送る必要がある）。
+    // email の書き込みはこのクライアントだけに限る（画面のクライアントに足すと、ログイン済みの本人が UpdateUserAttributes で
+    // メールを変えられる。書き込み権限はトークンを発行したクライアントで判定されるため）。ログイン用のフローは持たない
+    // （CDK が付ける ALLOW_REFRESH_TOKEN_AUTH だけ。トークンは発行されず、API の JWT audience は画面のクライアントのみ）。
+    const signupClient = this.pool.addClient('SignupClient', {
+      userPoolClientName: `${p}-signup`,
+      generateSecret: false,
+      authFlows: {},
+      preventUserExistenceErrors: true,
+      enableTokenRevocation: true,
+      disableOAuth: true,
+      writeAttributes: new cognito.ClientAttributes().withStandardAttributes({ email: true, fullname: true }),
+      ...tokens,
+    });
+    // 空の authFlows だと CDK は項目を出さず、Cognito の既定（SRP 等）が有効になるため、明示で更新トークンだけにする
+    (signupClient.node.defaultChild as cognito.CfnUserPoolClient).explicitAuthFlows = ['ALLOW_REFRESH_TOKEN_AUTH'];
     // 内部クライアント: 確かめの Lambda が AdminInitiateAuth で使う（IAM の署名が要る。画面は使わない）
     const adminClient = this.pool.addClient('InternalClient', {
       userPoolClientName: `${p}-internal`,
@@ -196,6 +213,7 @@ export class AuthStack extends Stack {
     // 公開値のみ（ID。秘密ではない）
     new CfnOutput(this, 'PoolId', { value: this.pool.userPoolId });
     new CfnOutput(this, 'AppClientId', { value: client.userPoolClientId });
+    new CfnOutput(this, 'SignupClientId', { value: signupClient.userPoolClientId });
     new CfnOutput(this, 'InternalClientId', { value: adminClient.userPoolClientId });
   }
 }

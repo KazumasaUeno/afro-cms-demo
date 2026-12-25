@@ -339,7 +339,10 @@ test('Cognito（REQ-AWS-205）: 画面のクライアントは CUSTOM_AUTH と�
   for (const env of ENVS) {
     const t = stackOf(env, 'auth');
     const clients = resources(t, 'AWS::Cognito::UserPoolClient').map(([, r]) => r.Properties);
-    assert.equal(clients.length, 2);
+    assert.equal(clients.length, 3);
+    const signup = clients.find((c) => c.ClientName === `${pfx(env)}-signup`);
+    assert.deepEqual([...signup.ExplicitAuthFlows].sort(), ['ALLOW_REFRESH_TOKEN_AUTH'], '登録専用はログインのフローなし');
+    assert.deepEqual([...signup.WriteAttributes].sort(), ['email', 'name'], 'email を書けるのは登録専用だけ');
     const app = clients.find((c) => c.ClientName === `${pfx(env)}-app`);
     const internal = clients.find((c) => c.ClientName === `${pfx(env)}-internal`);
     assert.deepEqual([...app.ExplicitAuthFlows].sort(), ['ALLOW_CUSTOM_AUTH', 'ALLOW_REFRESH_TOKEN_AUTH']);
@@ -351,12 +354,13 @@ test('Cognito（REQ-AWS-205）: 画面のクライアントは CUSTOM_AUTH と�
       assert.equal(c.TokenValidityUnits.AccessToken, 'minutes');
       assert.ok(c.AccessTokenValidity <= 15 && c.AccessTokenValidity > 0);
       assert.ok(Array.isArray(c.WriteAttributes) && c.WriteAttributes.length > 0, '空だと全属性が書ける（レビュー #1）');
-      assert.deepEqual(c.WriteAttributes, ['name']);
+      if (c !== signup) assert.deepEqual(c.WriteAttributes, ['name']);
       assert.equal(c.EnableTokenRevocation, true);
     }
     const [[, pool]] = resources(t, 'AWS::Cognito::UserPool');
     assert.equal(pool.Properties.MfaConfiguration, 'OPTIONAL');
     assert.equal(pool.Properties.UserPoolTier, 'ESSENTIALS');
+    assert.deepEqual(pool.Properties.UserAttributeUpdateSettings, { AttributesRequireVerificationBeforeUpdate: ['email'] });
     assert.deepEqual(pool.Properties.EnabledMfas, ['SOFTWARE_TOKEN_MFA']);
     assert.equal(pool.Properties.UsernameConfiguration.CaseSensitive, false);
     assert.equal(pool.Properties.AdminCreateUserConfig.AllowAdminCreateUserOnly, false, 'U3a: 自己登録は PreSignUp（招待の確認）つきで許す');
