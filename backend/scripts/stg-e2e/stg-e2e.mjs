@@ -201,32 +201,7 @@ async function realtime() {
 }
 if (org) { try { await realtime(); } catch (e) { rec('6.x realtime', false, e.message); } }
 
-// ===== 4. lock (client): 5 wrong -> 15 min lock; admin unlock
-if (C.sub) {
-  const id = nameHash(C.email);
-  const wrong = async () => { try { await login(C.email, 'Wrong-' + randomBytes(6).toString('hex'), C.totp); return 'ok?!'; } catch (e) { return e.message; } };
-  const kinds = new Set(); for (let i = 0; i < 5; i++) kinds.add(await wrong());
-  const cnt = (await ddb.send(new GetCommand({ TableName: COUNTER, Key: { PK: id } }))).Item;
-  rec('4.1 5 wrong passwords => lockedUntil set (15 min)', !!cnt?.lockedUntil && cnt.lockedUntil - Date.now() > 13 * 60_000, `errors=${[...kinds].join(',')} lockedFor=${cnt?.lockedUntil ? Math.round((cnt.lockedUntil - Date.now()) / 60000) + 'min' : 'none'}`);
-  let right = 'logged in'; try { await login(C.email, C.pw, C.totp); } catch (e) { right = e.message; }
-  rec('4.2 correct password while locked is refused (same NotAuthorized)', right === 'NotAuthorizedException', right);
-  const u1 = await api('POST', `/users/${C.sub}:unlock`, { token: AT() });
-  rec('4.3 users:unlock on a 15-min (soft) lock => 409 (only adminLockAt is clearable)', u1.status === 409, tag(u1));
-  // reach adminLockAt (3 locks in 24 h): test-only shortcut = clear lockedUntil on the counter item between rounds
-  for (let round = 0; round < 2; round++) {
-    await ddb.send(new UpdateCommand({ TableName: COUNTER, Key: { PK: id }, UpdateExpression: 'REMOVE lockedUntil SET ver = ver + :one', ExpressionAttributeValues: { ':one': 1 } }));
-    for (let i = 0; i < 5; i++) await wrong();
-  }
-  const c3 = (await ddb.send(new GetCommand({ TableName: COUNTER, Key: { PK: id } }))).Item;
-  rec('4.4 3rd lock in 24 h => adminLockAt set', !!c3?.adminLockAt, '');
-  const me = await api('GET', '/me', { token: C.tokens.idToken });
-  rec('4.5 hard-locked client token is refused by the API (ACCOUNT_LOCKED_ADMIN)', me.status === 403 && me.reason === 'ACCOUNT_LOCKED_ADMIN', tag(me));
-  const u2 = await api('POST', `/users/${C.sub}:unlock`, { token: AT() });
-  check('4.6 admin POST /users/{uid}:unlock', u2, 200);
-  try { C.tokens = await login(C.email, C.pw, C.totp); rec('4.7 client can log in after unlock', true); } catch (e) { rec('4.7 client can log in after unlock', false, e.message); }
-}
-
-// ===== 5. password reset (code hash is replaced by a known one: the mailed code cannot be read)
+// ===== 5. password reset (runs BEFORE the lock test: a reset never clears a lock by design, and confirm is refused while the account is locked) (code hash is replaced by a known one: the mailed code cannot be read)
 if (C.sub) {
   const key = `PWR#${nameHash(C.email)}`;
   const st = await api('POST', '/public/auth/password-reset:start', { body: { email: C.email }, write: false });
@@ -249,12 +224,49 @@ if (C.sub) {
         let old = 'logged in'; try { await login(C.email, C.pw, C.totp); } catch (e) { old = e.message; }
         rec('5.5 old password refused', old === 'NotAuthorizedException', old);
         C.pw = np; await nextStep();
-        try { await login(C.email, C.pw, C.totp); rec('5.6 login with the new password', true); } catch (e) { rec('5.6 login with the new password', false, e.message); }
+        try { C.tokens = await login(C.email, C.pw, C.totp); rec('5.6 login with the new password', true); } catch (e) { rec('5.6 login with the new password', false, e.message); }
         const again = await api('POST', '/public/auth/password-reset:confirm', { body: { email: C.email, code, newPassword: strongPw() }, write: false });
         rec('5.7 code is single-use => 400', again.status === 400, tag(again));
       }
     }
   }
+}
+
+// ===== 4. lock (client): 5 wrong -> 15 min lock; admin unlock
+if (C.sub) {
+  const id = nameHash(C.email);
+  const wrong = async () => { try { await login(C.email, 'Wrong-' + randomBytes(6).toString('hex'), C.totp); return 'ok?!'; } catch (e) { return e.message; } };
+  const kinds = new Set(); for (let i = 0; i < 5; i++) kinds.add(await wrong());
+  const cnt = (await ddb.send(new GetCommand({ TableName: COUNTER, Key: { PK: id } }))).Item;
+  rec('4.1 5 wrong passwords => lockedUntil set (15 min)', !!cnt?.lockedUntil && cnt.lockedUntil - Date.now() > 13 * 60_000, `errors=${[...kinds].join(',')} lockedFor=${cnt?.lockedUntil ? Math.round((cnt.lockedUntil - Date.now()) / 60000) + 'min' : 'none'}`);
+  let right = 'logged in'; try { await login(C.email, C.pw, C.totp); } catch (e) { right = e.message; }
+  rec('4.2 correct password while locked is refused (same NotAuthorized)', right === 'NotAuthorizedException', right);
+  const u1 = await api('POST', `/users/${C.sub}:unlock`, { token: AT() });
+  rec('4.3 users:unlock on a 15-min (soft) lock => 409 (only adminLockAt is clearable)', u1.status === 409, tag(u1));
+  // reach adminLockAt (3 locks in 24 h). Method: seed the counter with TWO earlier lock events and failCount 4 (a state the product itself writes), then
+  // keep sending wrong passwords until ONE is counted. Cognito has its own escalating temporary lockout ("cognito_locked", answers NotAuthorized and is NOT
+  // counted by the product), so a rapid burst cannot be used: retry with a pause until the counter moves (up to ~8 min).
+  const NOW = Date.now();
+  await ddb.send(new UpdateCommand({ TableName: COUNTER, Key: { PK: id }, UpdateExpression: 'REMOVE lockedUntil SET ver = ver + :one, failCount = :f, lockEvents = :ev', ExpressionAttributeValues: { ':one': 1, ':f': 4, ':ev': [NOW - 2 * 3600_000, NOW - 3600_000] } }));
+  for (let i = 0; i < 24; i++) {
+    await wrong();
+    const cc = (await ddb.send(new GetCommand({ TableName: COUNTER, Key: { PK: id } }))).Item;
+    if (cc?.adminLockAt) break;
+    await sleep(20_000);
+  }
+  const c3 = (await ddb.send(new GetCommand({ TableName: COUNTER, Key: { PK: id } }))).Item;
+  rec('4.4 3rd lock in 24 h => adminLockAt set', !!c3?.adminLockAt, '');
+  const me = await api('GET', '/me', { token: C.tokens.idToken });
+  rec('4.5 hard-locked client token is refused by the API (ACCOUNT_LOCKED_ADMIN)', me.status === 403 && me.reason === 'ACCOUNT_LOCKED_ADMIN', tag(me));
+  const u2 = await api('POST', `/users/${C.sub}:unlock`, { token: AT() });
+  check('4.6 admin POST /users/{uid}:unlock', u2, 200);
+  // Cognito's own temporary lockout may still be running after the wrong-password burst: retry (the product lock itself is already cleared)
+  let ok47 = false, err47 = '';
+  for (let i = 0; i < 24 && !ok47; i++) {
+    await nextStep();
+    try { C.tokens = await login(C.email, C.pw, C.totp); ok47 = true; } catch (e) { err47 = e.message; await sleep(15_000); }
+  }
+  rec('4.7 client can log in after unlock', ok47, err47);
 }
 
 console.log(`\nSUMMARY pass=${results.filter((r) => r.ok === true).length} fail=${results.filter((r) => r.ok === false).length} notTested=${results.filter((r) => r.ok === null).length}  run=${run} org=${org} project=${proj}`);
