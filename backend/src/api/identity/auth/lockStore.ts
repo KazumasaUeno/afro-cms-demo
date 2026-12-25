@@ -12,6 +12,8 @@ export interface CounterItem extends LockState {
   PK: string;
   /** Per-login-session MFA state (PK = SESS#<namehash>#<nonce>, own item; never on the user's counter). */
   mfa?: { state: 'pending' | 'none' | 'used'; session?: string; until: number };
+  /** Password reset state (own items PWR#<namehash> / PWRIP#<iphash>; never on the login counter). codeHash = sha256 of a 6-digit code (never the code); sends/ops = timestamps (ms) inside the rate window. */
+  pwr?: { codeHash?: string; until?: number; tries?: number; sends: number[] };
   lockLog: { at: number; kind: 'locked' | 'hardLocked' | 'unlocked' }[]; // audit of lock events (no personal data). Capped.
   ttl?: number; // absent while adminLockAt is set: a hard lock never expires by itself (D-36)
 }

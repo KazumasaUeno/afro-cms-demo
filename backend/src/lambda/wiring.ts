@@ -12,6 +12,8 @@ import type { AppDeps } from '../api/common/pipeline.ts';
 import { HANDLERS } from '../api/handlers.ts';
 import { sesMailer } from '../api/common/ses.ts';
 import { SESv2Client } from '@aws-sdk/client-sesv2';
+import { CognitoIdentityProviderClient } from '@aws-sdk/client-cognito-identity-provider';
+import { cognitoAdminPort, cognitoPasswordPort } from '../api/identity/adapters/cognitoAdmin.ts';
 import { requireEnv as env } from '../platform/env.ts';
 
 export const sink = (l: string): void => console.log(l);
@@ -54,6 +56,11 @@ export function appDeps(fn: string): AppDeps {
   const counter = dynamoCounterStore(DynamoDBDocumentClient.from(new DynamoDBClient({})), env('COUNTER_TABLE'));
   return {
     now: () => Date.now(), log: (requestId) => createLogger(sink, { requestId, fn }), ports: dataPorts(), counter, handlers: HANDLERS,
-    services: { mailer: sesMailer(new SESv2Client({}), { from: env('MAIL_FROM') }), signupUrl: env('SIGNUP_URL'), ...(process.env.AFRO_ORG_ID ? { afroOrgId: process.env.AFRO_ORG_ID } : {}) },
+    services: { ...(process.env.USER_POOL_ID ? { cognito: cognitoWithPassword() } : {}), mailer: sesMailer(new SESv2Client({}), { from: env('MAIL_FROM') }), signupUrl: env('SIGNUP_URL'), ...(process.env.AFRO_ORG_ID ? { afroOrgId: process.env.AFRO_ORG_ID } : {}) },
   };
+}
+
+function cognitoWithPassword(): NonNullable<AppDeps['services']['cognito']> {
+  const c = new CognitoIdentityProviderClient({}), cfg = { userPoolId: env('USER_POOL_ID') };
+  return { ...cognitoAdminPort(c, cfg), ...cognitoPasswordPort(c, cfg) };
 }

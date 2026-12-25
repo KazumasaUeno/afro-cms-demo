@@ -6,7 +6,7 @@ import { App } from 'aws-cdk-lib';
 import { Template } from 'aws-cdk-lib/assertions';
 import { build } from '../lib/build.ts';
 import { BACKEND_DIST_ROOT } from '../lib/constructs/fn.ts';
-import { AUTH_FLOOR_MS, CMS_ROUTES, GLOBAL_ASSUMERS, REALTIME_FNS, SWEEP_SCHEDULE, TENANT_ONLY_FNS, authCounterTableName, fnArn, fnName, fnRoleName, pfx } from '../lib/names.ts';
+import { AUTH_FLOOR_MS, CMS_ROUTES, PUBLIC_ROUTES, GLOBAL_ASSUMERS, REALTIME_FNS, SWEEP_SCHEDULE, TENANT_ONLY_FNS, authCounterTableName, fnArn, fnName, fnRoleName, pfx } from '../lib/names.ts';
 import type { AppEnv } from '../lib/names.ts';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -95,11 +95,13 @@ test('backend の関数: env は必須一覧・回数の表は最小・Cognito �
     const rid = (k: Parameters<typeof fnRoleName>[1]) => roleId(acc, fnRoleName(env, k));
     const counter = `table/${authCounterTableName(env)}`;
     const cs = (k: Parameters<typeof fnRoleName>[1]) => allowsOf(acc, rid(k)).filter((s) => flat(s.Resource).includes(counter)).flatMap(acts).sort();
-    assert.deepEqual(cs('apiIdentity'), ['dynamodb:GetItem']);
+    assert.deepEqual(cs('apiIdentity'), ['dynamodb:GetItem', 'dynamodb:PutItem']); // PutItem は PWR#/PWRIP# だけ（パスワード再設定。u5pwr.test.ts が条件を検査）
     assert.deepEqual(cs('apiAdmin'), ['dynamodb:GetItem', 'dynamodb:PutItem']);
     assert.deepEqual(cs('apiCms'), ['dynamodb:GetItem']);
     for (const k of ['authPresignup', 'authPostconfirmation', 'sweep', 'streamInvite', 'cmsTick', 'cmsWorker'] as const) assert.deepEqual(cs(k), [], k);
-    const pols = res(acc, 'AWS::IAM::Policy').filter(([, p]) => flat(p.Properties.PolicyDocument).includes('cognito-idp:'));
+    const allPols = res(acc, 'AWS::IAM::Policy').filter(([, p]) => flat(p.Properties.PolicyDocument).includes('cognito-idp:'));
+    assert.equal(allPols.length, 2); // stream-invite（消す）と api-identity（パスワード再設定。u5pwr.test.ts が検査）
+    const pols = allPols.filter(([, p]) => flat(p.Properties.Roles).includes(rid('streamInvite')));
     assert.equal(pols.length, 1);
     assert.ok(flat(pols[0][1].Properties.Roles).includes(rid('streamInvite')));
     const st = arr(pols[0][1].Properties.PolicyDocument.Statement) as Json[];
@@ -123,7 +125,7 @@ test('backend の関数: env は必須一覧・回数の表は最小・Cognito �
     assert.ok(flat(key).includes(`${pfx(env)}-fn-api-identity`));
     const dataKeys = ['AUDIT_TABLE', 'BROKER_FUNCTION', 'FORM_ACCESS_TABLE', 'GLOBAL_ROLE_ARN', 'MAIN_TABLE'];
     const want: Record<string, string[]> = {
-      apiIdentity: [...dataKeys, 'COUNTER_TABLE', 'MAIL_FROM', 'SIGNUP_URL', 'DIAGNOSIS_FLOW_ARN', 'STUDIO_FLOW_ARN', 'PRESENT_FLOW_ARN', 'STUDIO_AI_MODE', 'PRESENT_AI_MODE', 'CMS_BUCKET', 'RUN_CONCURRENCY_CAP'], apiAdmin: [...dataKeys, 'COUNTER_TABLE', 'MAIL_FROM', 'SIGNUP_URL', 'RUN_CONCURRENCY_CAP'],
+      apiIdentity: [...dataKeys, 'COUNTER_TABLE', 'MAIL_FROM', 'SIGNUP_URL', 'DIAGNOSIS_FLOW_ARN', 'STUDIO_FLOW_ARN', 'PRESENT_FLOW_ARN', 'STUDIO_AI_MODE', 'PRESENT_AI_MODE', 'CMS_BUCKET', 'RUN_CONCURRENCY_CAP', 'USER_POOL_ID'], apiAdmin: [...dataKeys, 'COUNTER_TABLE', 'MAIL_FROM', 'SIGNUP_URL', 'RUN_CONCURRENCY_CAP'],
       authPresignup: dataKeys, authPostconfirmation: dataKeys, sweep: dataKeys, streamInvite: [...dataKeys, 'USER_POOL_ID'],
       apiCms: [...dataKeys, 'COUNTER_TABLE', 'CMS_BUCKET', 'CMS_WORKER_FUNCTION', 'IMAGE_FUNCTION_NAME', 'STUDIO_HTML_IO', 'STUDIO_AI_MODE'], cmsTick: [...dataKeys, 'COUNTER_TABLE', 'CMS_BUCKET'], cmsWorker: [...dataKeys, 'COUNTER_TABLE', 'CMS_BUCKET'],
       realtimeAuthorizer: [...dataKeys, 'COUNTER_TABLE', 'USER_POOL_ID', 'USER_POOL_CLIENT_IDS'], realtimeStream: [...dataKeys, 'APPSYNC_EVENTS_HTTP_DOMAIN'], diagnosisTick: [...dataKeys, 'DIAGNOSIS_FLOW_ARN'], diagnosisWorker: dataKeys, studioWorker: [...dataKeys, 'CMS_BUCKET', 'IMAGE_FUNCTION_NAME', 'RENDER_FUNCTION_NAME', 'STUDIO_AI_MODE'], presentWorker: [...dataKeys, 'CMS_BUCKET', 'IMAGE_FUNCTION_NAME', 'RENDER_FUNCTION_NAME', 'PRESENT_AI_MODE'],
@@ -167,7 +169,7 @@ test('HTTP API: /v1/admin/* は api-admin・/v1/* は api-identity・どちら�
     assert.ok(uri('ANYv1adminproxy').includes('FnapiAdmin'));
     assert.ok(uri('ANYv1proxy').includes('FnapiIdentity'));
     const perms = res(api, 'AWS::Lambda::Permission');
-    assert.equal(perms.length, 3 + CMS_ROUTES.length); // health・admin・identity ＋ CMS の経路
+    assert.equal(perms.length, 3 + CMS_ROUTES.length + PUBLIC_ROUTES.length); // health・admin・identity ＋ CMS の経路 ＋ 公開（パスワード再設定）
     for (const [, r] of perms) { assert.equal(r.Properties.Principal, 'apigateway.amazonaws.com'); assert.ok(flat(r.Properties.SourceArn).includes('/v1/')); }
   }
 });

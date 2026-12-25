@@ -54,6 +54,8 @@ export interface Ctx {
   ifMatch: number | undefined;
   /** Validated Idempotency-Key (writes). Handlers that derive ids from it use it; never log it. */
   reqId: string | undefined;
+  /** Caller IP (requestContext.http.sourceIp only). Set on public routes (rate limits). */
+  sourceIp?: string;
   /** Which rule clause allowed the call. */
   matched: string;
   /** Runs `work` at most once per (actor, route, Idempotency-Key). Pass orgId for a tenant-scope record, undefined for global. */
@@ -77,7 +79,9 @@ export interface Services {
   signupUrl?: string;
   /** The in-house org the customers of REQ-AWS-317 sit in ("AFRO"). No owner is ever placed there; its member list is admin-only. */
   afroOrgId?: string;
-  cognito?: import('../identity/adapters/cognitoAdmin.ts').CognitoAdminPort;
+  cognito?: import('../identity/adapters/cognitoAdmin.ts').CognitoAdminPort & import('../identity/adapters/cognitoAdmin.ts').PasswordPort;
+  /** Test seam: the 800 ms failure floor of public auth routes. Default = real timer. */
+  sleep?: (ms: number) => Promise<void>;
   /** U3c (CMS): queue / object store / image processor ports. */
   cms?: import('../cms/services.ts').CmsServices;
   /** U3e 1b: design refine (export / import). Absent => 503 FEATURE_OFF. */
@@ -126,7 +130,7 @@ export async function handleHttp(deps: AppDeps, ev: HttpEvent): Promise<HttpResu
 
     const query = (ev.queryStringParameters ?? {}) as Record<string, string | undefined>;
     if (spec.rule.public) {
-      const out = await handler(publicCtx(deps, spec, m.params, query, requestId, log, parseBody(ev)));
+      const out = await handler({ ...publicCtx(deps, spec, m.params, query, requestId, log, parseBody(ev)), sourceIp: sourceIpOf(ev) });
       return json(out, requestId, {});
     }
 

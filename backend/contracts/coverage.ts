@@ -93,6 +93,8 @@ export const EXTRA_COVERAGE: readonly { name: string; kind: 'schedule' | 'trigge
 ];
 /** Routes that exist only on AWS and answer no Firebase function (amend-3). Each must exist in routes.ts (coverage test). */
 export const EXTRA_ROUTE_COVERAGE: readonly { routeId: string; note: string; owner: string }[] = [
+  { routeId: 'public.auth.passwordReset.start', note: 'amend-5: Firebase sendPasswordResetEmail parity (e-mail code via SES; no enumeration)', owner: 'U5' },
+  { routeId: 'public.auth.passwordReset.confirm', note: 'amend-5: sets the new password with the e-mailed single-use code', owner: 'U5' },
   { routeId: 'projects.realtime.get', note: 'U4: current permission generation {gen} for the realtime channel name (replaces nothing in Firebase)', owner: 'U4' },
 ];
 export const RESERVATION_MAX_AGE_SECONDS = 60 * 60;

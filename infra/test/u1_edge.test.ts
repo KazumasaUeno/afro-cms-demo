@@ -7,7 +7,7 @@ import { ACCESS_PATTERNS } from '../lib/access-patterns.ts';
 import { build } from '../lib/build.ts';
 import { ACCOUNTS, VIRGINIA, TOKYO } from '../lib/config.ts';
 import {
-  CMS_ROUTES, FN, GLOBAL_ASSUMERS, GLOBAL_KEY_PATTERNS, PROJECTION_WRITE_PATTERNS, MIGRATION_CUTOFF, STS_BROKER, TENANT_BROKER_INVOKERS, breakGlassRoleName, formsBucketName, fnRoleArn, fnRoleName,
+  CMS_ROUTES, PUBLIC_ROUTES, FN, GLOBAL_ASSUMERS, GLOBAL_KEY_PATTERNS, PROJECTION_WRITE_PATTERNS, MIGRATION_CUTOFF, STS_BROKER, TENANT_BROKER_INVOKERS, breakGlassRoleName, formsBucketName, fnRoleArn, fnRoleName,
   globalRoleName, migrationRoleName, pfx, roleArn, tableName, tenantRoleName, webBucketName,
 } from '../lib/names.ts';
 import type { AppEnv } from '../lib/names.ts';
@@ -110,9 +110,10 @@ test('HTTP API: 経路は GET /v1/health と U3a の 2 本（/v1/admin/{proxy+}�
     const api = S(env, 'api');
     assert.equal(REGION[`${pfx(env)}-api`], TOKYO);
     const routes = res(api, 'AWS::ApiGatewayV2::Route');
-    assert.equal(routes.length, 3 + CMS_ROUTES.length, `${env}: 経路 ${routes.length} 本`); // U3c: CMS の経路 7 本（api-cms 宛。u3c.test.ts が宛先を検査）
-    assert.deepEqual(routes.map(([, x]) => x.Properties.RouteKey).sort(), ['ANY /v1/admin/{proxy+}', 'ANY /v1/{proxy+}', 'GET /v1/health', ...CMS_ROUTES.map((r) => `ANY ${r}`)].sort());
+    assert.equal(routes.length, 3 + CMS_ROUTES.length + PUBLIC_ROUTES.length, `${env}: 経路 ${routes.length} 本`); // U3c: CMS の経路 7 本（api-cms 宛。u3c.test.ts が宛先を検査）
+    assert.deepEqual(routes.map(([, x]) => x.Properties.RouteKey).sort(), ['ANY /v1/admin/{proxy+}', 'ANY /v1/{proxy+}', 'GET /v1/health', ...CMS_ROUTES.map((r) => `ANY ${r}`), ...PUBLIC_ROUTES.map((r) => `POST ${r}`)].sort());
     for (const [, r] of routes) {
+      if (PUBLIC_ROUTES.some((p) => r.Properties.RouteKey === `POST ${p}`)) { assert.ok(!r.Properties.AuthorizerId, r.Properties.RouteKey); continue; } // パスワード再設定だけ認可なし（u5pwr.test.ts が他は無いことを検査）
       assert.equal(r.Properties.AuthorizationType, 'JWT', r.Properties.RouteKey);
       assert.ok(r.Properties.AuthorizerId);
     }

@@ -108,7 +108,7 @@ export class AccessStack extends Stack {
       diagnosisWorker: dataEnv, diagnosisTick: { ...dataEnv, DIAGNOSIS_FLOW_ARN: diagnosisFlowArn(env) },
       // U3e part 2: studio / present。AI は off（外部送信・費用の判断後）。*_FLOW_ARN の名前は ASSUMPTION（backend は未結線＝読むコードが無い。DIAGNOSIS_FLOW_ARN と同形）。AFRO_ORG_ID は任意（stg は AFRO 組織が未作成＝未設定。backend は未設定だと present の経路が 503 FEATURE_OFF で閉じる）
       studioWorker: { ...dataEnv, CMS_BUCKET: cmsBucketName(env), ...RENDER_CLIENT_ENV(env), STUDIO_AI_MODE: 'off' }, presentWorker: { ...dataEnv, CMS_BUCKET: cmsBucketName(env), ...RENDER_CLIENT_ENV(env), PRESENT_AI_MODE: 'off' },
-      apiIdentity: { ...apiEnv, CMS_BUCKET: cmsBucketName(env), RUN_CONCURRENCY_CAP: '3', DIAGNOSIS_FLOW_ARN: diagnosisFlowArn(env), STUDIO_FLOW_ARN: studioFlowArn(env), PRESENT_FLOW_ARN: presentFlowArn(env), STUDIO_AI_MODE: 'off', PRESENT_AI_MODE: 'off', ...(process.env.AFROCMS_AFRO_ORG_ID ? { AFRO_ORG_ID: process.env.AFROCMS_AFRO_ORG_ID } : {}) }, apiAdmin: { ...apiEnv, RUN_CONCURRENCY_CAP: '3' }, authPresignup: dataEnv, authPostconfirmation: dataEnv, sweep: dataEnv,
+      apiIdentity: { ...apiEnv, USER_POOL_ID: props.userPoolId, CMS_BUCKET: cmsBucketName(env), RUN_CONCURRENCY_CAP: '3', DIAGNOSIS_FLOW_ARN: diagnosisFlowArn(env), STUDIO_FLOW_ARN: studioFlowArn(env), PRESENT_FLOW_ARN: presentFlowArn(env), STUDIO_AI_MODE: 'off', PRESENT_AI_MODE: 'off', ...(process.env.AFROCMS_AFRO_ORG_ID ? { AFRO_ORG_ID: process.env.AFROCMS_AFRO_ORG_ID } : {}) }, apiAdmin: { ...apiEnv, RUN_CONCURRENCY_CAP: '3' }, authPresignup: dataEnv, authPostconfirmation: dataEnv, sweep: dataEnv,
       streamInvite: { ...dataEnv, USER_POOL_ID: props.userPoolId },
     };
     const fns = Object.fromEntries([...GLOBAL_ASSUMERS, ...REALTIME_FNS, ...TENANT_ONLY_FNS].map((k) => [k, appFn(this, `Fn-${k}`, {
@@ -176,6 +176,8 @@ export class AccessStack extends Stack {
     // 認証の回数の表（名前から組み立てる）: 画面の API は読むだけ（P0 のロック確認）、api-admin は解除のため書く（Put）
     const counterArn = tableArn(env, authCounterTableName(env));
     fns.apiIdentity.role.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:GetItem'], resources: [counterArn] }));
+    // パスワード再設定（公開経路）の回数制限・確認コード: 書けるのは PWR# / PWRIP# で始まるキーだけ（ログインの回数・ロックの項目は書けない）
+    fns.apiIdentity.role.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:PutItem'], resources: [counterArn], conditions: { 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['PWR#*', 'PWRIP#*'] } } }));
     fns.apiAdmin.role.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:GetItem', 'dynamodb:PutItem'], resources: [counterArn] }));
     fns.apiCms.role.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:GetItem'], resources: [counterArn] })); // P0 のロック確認だけ
     // api-cms → cms-worker（SQS が承認されるまでは非同期の呼び出し。承認後に差し替え）。実行先は名前から組み立てた ARN
@@ -250,6 +252,12 @@ export class AccessStack extends Stack {
       policyName: `${pfx(env)}-fn-stream-invite-pool`,
       roles: [fns.streamInvite.role],
       statements: [new iam.PolicyStatement({ actions: ['cognito-idp:ListUsers', 'cognito-idp:AdminDeleteUser'], resources: [props.userPoolArn] })],
+    });
+    // パスワード再設定: 利用者の取得・パスワード設定・全端末ログアウト（このプールだけ）。api-identity だけ
+    new iam.Policy(this, 'ApiIdentityPoolAccess', {
+      policyName: `${pfx(env)}-fn-api-identity-pool`,
+      roles: [fns.apiIdentity.role],
+      statements: [new iam.PolicyStatement({ actions: ['cognito-idp:AdminGetUser', 'cognito-idp:AdminSetUserPassword', 'cognito-idp:AdminUserGlobalSignOut'], resources: [props.userPoolArn] })],
     });
     // PreSignUp / PostConfirmation の呼び出し許可（関数のあるスタックで付ける）
     for (const k of ['authPresignup', 'authPostconfirmation'] as const) {

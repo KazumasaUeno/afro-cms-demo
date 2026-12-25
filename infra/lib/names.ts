@@ -99,6 +99,11 @@ export const AUTH_FLOOR_MS = '800'; // 環境変数 FAILURE_FLOOR_MS
 export const CMS_ROUTES = ['/v1/projects/{p}/cms/{proxy+}', '/v1/projects/{p}/uploads', '/v1/projects/{p}/publish-jobs', '/v1/projects/{p}/publish-jobs/{proxy+}', '/v1/projects/{p}/publish-target', '/v1/admin/cms/{proxy+}', '/v1/admin/publish-targets',
   // U3e 1b: デザインの手直し（書き出し・取り込み）。Services.refine を結線しているのは api-cms だけ（cms-wiring.ts）。汎用の /v1/{proxy+}（api-identity）へ落ちると 503 FEATURE_OFF になる
   '/v1/projects/{p}/design/refine:export', '/v1/projects/{p}/design/refine:import', '/v1/projects/{p}/design/refine:submit', '/v1/projects/{p}/design/refine:withdraw', '/v1/projects/{p}/design/refine:approve', '/v1/projects/{p}/design/refine:proxyApprove'] as const;
+/**
+ * 認証なしの公開経路（api-identity 宛。JWT 認可を付けない。backend contracts/routes.ts の public.auth.passwordReset.*）。
+ * HTTP API には WAF を付けられない（REQ-AWS-205）ので、守りはステージのスロットル＋ Lambda 内の回数制限（メールの hash・IP ごと。認証の回数表の PWR# / PWRIP# キーだけ）。
+ */
+export const PUBLIC_ROUTES = ['/v1/public/auth/password-reset:start', '/v1/public/auth/password-reset:confirm'] as const;
 /** HTTP API の経路: 管理者専用の接頭辞は api-admin、残りの /v1/* は api-identity（経路の許可表は Lambda 側が持ち、表に無い経路は 404）。 */
 export const ADMIN_ROUTE_PREFIX = '/v1/admin';
 

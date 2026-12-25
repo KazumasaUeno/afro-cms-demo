@@ -11,7 +11,7 @@ import * as logs from 'aws-cdk-lib/aws-logs';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import type { Construct } from 'constructs';
 import { appFn } from '../constructs/fn.ts';
-import { ADMIN_ROUTE_PREFIX, API_THROTTLE, CMS_ROUTES, pfx } from '../names.ts';
+import { ADMIN_ROUTE_PREFIX, API_THROTTLE, CMS_ROUTES, PUBLIC_ROUTES, pfx } from '../names.ts';
 import type { AppEnv } from '../names.ts';
 
 export interface ApiStackProps extends StackProps {
@@ -70,6 +70,9 @@ export class ApiStack extends Stack {
     // U3c: CMS の経路は汎用の proxy より具体的なので先に当たる（HTTP API は最も具体的な経路を選ぶ）。api-cms も表に無い経路は 404。
     const cmsIntegration = new HttpLambdaIntegration('CmsIntegration', props.cmsFn);
     for (const path of CMS_ROUTES) api.addRoutes({ path, methods: [apigwv2.HttpMethod.ANY], integration: cmsIntegration, authorizer: jwt });
+    // 認証なし（パスワード再設定。ログイン前の人が呼ぶ）。具体的な経路なので汎用の proxy より先に当たる。api-identity が回数制限・応答の固定（列挙対策）をする
+    const identityIntegration = new HttpLambdaIntegration('IdentityPublicIntegration', props.identityFn);
+    for (const path of PUBLIC_ROUTES) api.addRoutes({ path, methods: [apigwv2.HttpMethod.POST], integration: identityIntegration });
     api.addRoutes({ path: `${ADMIN_ROUTE_PREFIX}/{proxy+}`, methods: [apigwv2.HttpMethod.ANY], integration: new HttpLambdaIntegration('AdminIntegration', props.adminFn), authorizer: jwt });
     api.addRoutes({ path: '/v1/{proxy+}', methods: [apigwv2.HttpMethod.ANY], integration: new HttpLambdaIntegration('IdentityIntegration', props.identityFn), authorizer: jwt });
 

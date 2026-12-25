@@ -35,7 +35,10 @@ export function currentDraftQuota(q: unknown, day: string): DraftQuota {
   const month = day.slice(0, 7);
   return { day, dayCount: o.day === day ? num(o.dayCount) : 0, month, monthCount: o.month === month ? num(o.monthCount) : 0 };
 }
-export const quotaExceeded = (which: string): ApiError => new ApiError('RATE_LIMITED', { reason: 'QUOTA_EXCEEDED', details: { quota: which } });
+/** details.scope (U5 screen wording): day = per-day cap, month = per-month cap, user = per-person daily cap, project = per-project cap without a calendar window (diagnosis cycle). details.quota keeps the fine-grained name. */
+export type QuotaScopeName = 'day' | 'month' | 'project' | 'user';
+const SCOPE_OF: Readonly<Record<string, QuotaScopeName>> = { 'project-day': 'day', 'project-month': 'month', 'user-day': 'user', 'global-month': 'month', cycle: 'project' };
+export const quotaExceeded = (which: string): ApiError => new ApiError('RATE_LIMITED', { reason: 'QUOTA_EXCEEDED', details: { quota: which, ...(SCOPE_OF[which] ? { scope: SCOPE_OF[which] } : {}) } });
 
 export function reserve(q: DraftQuota, usage: UsageDoc, uid: string, scope: QuotaScope): { quota: DraftQuota; usage: UsageDoc } {
   const caps = capsOf(scope);
