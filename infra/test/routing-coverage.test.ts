@@ -27,6 +27,7 @@ const INFRA: Array<{ tpl: string; fn: Fn; methods: 'ANY' | 'POST' }> = [
   ...CMS_ROUTES.map((tpl) => ({ tpl: tpl as string, fn: 'cms' as Fn, methods: 'ANY' as const })),
   ...PUBLIC_ROUTES.map((tpl) => ({ tpl: tpl as string, fn: 'identity' as Fn, methods: 'POST' as const })),
   { tpl: `${ADMIN_ROUTE_PREFIX}/{proxy+}`, fn: 'admin', methods: 'ANY' },
+  { tpl: `${API_BASE}/users/{seg}`, fn: 'admin', methods: 'POST' },
   { tpl: `${API_BASE}/{proxy+}`, fn: 'identity', methods: 'ANY' },
 ];
 
@@ -88,4 +89,8 @@ test('the matcher itself: literal beats param beats proxy; mixed segments fall t
   assert.equal(landing('GET', '/admin/orgs'), 'admin');
   assert.equal(landing('GET', '/projects/{p}/cms/pages'), 'cms');
   assert.equal(landing('GET', '/nope'), 'identity');
+  assert.equal(landing('POST', '/users/{uid}:unlock'), 'admin'); // writes the auth counter table: only api-admin has that IAM
+  for (const m of ['GET', 'PATCH', 'DELETE', 'PUT']) assert.equal(landing(m, '/users/{uid}'), 'identity', m);
+  assert.equal(landing('GET', '/users'), 'identity');
+  assert.deepEqual(ROUTES.filter((r) => r.method === 'POST' && /^\/users\/[^/]+$/.test(r.path)).map((r) => r.id), ['users.unlock']); // the only POST /users/{x}
 });

@@ -111,8 +111,8 @@ test('HTTP API: 経路は GET /v1/health と U3a の 2 本（/v1/admin/{proxy+}�
     assert.equal(REGION[`${pfx(env)}-api`], TOKYO);
     const routes = res(api, 'AWS::ApiGatewayV2::Route');
     const M = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']; // ANY は使わない（OPTIONS が JWT に当たりプリフライトが 401 になるため）
-    assert.equal(routes.length, 1 + M.length * (2 + CMS_ROUTES.length) + PUBLIC_ROUTES.length, `${env}: 経路 ${routes.length} 本`); // U3c: CMS の経路 7 本（api-cms 宛。u3c.test.ts が宛先を検査）
-    const want = [...['/v1/admin/{proxy+}', '/v1/{proxy+}', ...CMS_ROUTES].flatMap((r) => M.map((m) => `${m} ${r}`)), 'GET /v1/health', ...PUBLIC_ROUTES.map((r) => `POST ${r}`)].sort();
+    assert.equal(routes.length, 2 + M.length * (2 + CMS_ROUTES.length) + PUBLIC_ROUTES.length, `${env}: 経路 ${routes.length} 本`); // U3c: CMS の経路 7 本（api-cms 宛。u3c.test.ts が宛先を検査）
+    const want = [...['/v1/admin/{proxy+}', '/v1/{proxy+}', ...CMS_ROUTES].flatMap((r) => M.map((m) => `${m} ${r}`)), 'GET /v1/health', 'POST /v1/users/{seg}', ...PUBLIC_ROUTES.map((r) => `POST ${r}`)].sort();
     assert.deepEqual(routes.map(([, x]) => x.Properties.RouteKey).sort(), want);
     for (const [, r] of routes) {
       if (PUBLIC_ROUTES.some((p) => r.Properties.RouteKey === `POST ${p}`)) { assert.ok(!r.Properties.AuthorizerId, r.Properties.RouteKey); continue; } // パスワード再設定だけ認可なし（u5pwr.test.ts が他は無いことを検査）

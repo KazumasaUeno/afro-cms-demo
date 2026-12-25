@@ -89,7 +89,10 @@ export class ApiStack extends Stack {
     // 認証なし（パスワード再設定。ログイン前の人が呼ぶ）。具体的な経路なので汎用の proxy より先に当たる。api-identity が回数制限・応答の固定（列挙対策）をする
     const identityIntegration = new HttpLambdaIntegration('IdentityPublicIntegration', props.identityFn, SCOPED);
     for (const path of PUBLIC_ROUTES) api.addRoutes({ path, methods: [apigwv2.HttpMethod.POST], integration: identityIntegration });
-    api.addRoutes({ path: `${ADMIN_ROUTE_PREFIX}/{proxy+}`, methods: API_METHODS, integration: new HttpLambdaIntegration('AdminIntegration', props.adminFn, SCOPED), authorizer: jwt });
+    const adminIntegration = new HttpLambdaIntegration('AdminIntegration', props.adminFn, SCOPED);
+    api.addRoutes({ path: `${ADMIN_ROUTE_PREFIX}/{proxy+}`, methods: API_METHODS, integration: adminIntegration, authorizer: jwt });
+    // POST /v1/users/{uid}:unlock（唯一の POST /users/*）は api-admin（認証の回数表への書き込み権限を持つのは api-admin だけ）。他の /users のメソッドは api-identity のまま。{seg} は 1 区間（「{uid}:unlock」を受ける）
+    api.addRoutes({ path: '/v1/users/{seg}', methods: [apigwv2.HttpMethod.POST], integration: adminIntegration, authorizer: jwt });
     api.addRoutes({ path: '/v1/{proxy+}', methods: API_METHODS, integration: new HttpLambdaIntegration('IdentityIntegration', props.identityFn, SCOPED), authorizer: jwt });
 
     new cloudwatch.Alarm(this, 'Api5xx', {
