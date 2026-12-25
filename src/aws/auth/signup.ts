@@ -3,15 +3,20 @@ import { CognitoError } from './cognito';
 import { AWS_PASSWORD_TEXT } from './passwordPolicy';
 import { authErrorMessage } from '../../live/authErrors';
 
-export const SIGNUP_NO_INVITE = 'このメールアドレスでは利用できる招待が見つかりませんでした。招待を受けたメールアドレスか確かめ、わからない場合はアフロの担当者にお問い合わせください。';
+// ONE text for "no invite" / "already registered" / "the pool refused" (security M7: the screen must not tell which e-mail has an invite or an account)
+export const SIGNUP_NO_INVITE = '登録を進められませんでした。招待を受けたメールアドレスか確かめてください。すでに登録済みの場合は「ログイン」または「パスワードを忘れた方」からお進みください。わからない場合はアフロの担当者にお問い合わせください。';
 export const SIGNUP_BAD_CODE = '確認コードが正しくないか、期限が切れています。';
 
 export function signUpMessage(e: unknown): string {
   if (!(e instanceof CognitoError)) return authErrorMessage(e);
   if (e.kind === 'network') return authErrorMessage({ code: 'auth/network-request-failed' });
   switch (e.awsType) {
-    case 'UserLambdaValidationException': return SIGNUP_NO_INVITE; // PreSignUp rejected (no invite)
-    case 'UsernameExistsException': return authErrorMessage({ code: 'auth/email-already-in-use' });
+    case 'UserLambdaValidationException': // PreSignUp rejected (no invite)
+    case 'UsernameExistsException': // already registered
+    case 'UserNotFoundException': // confirm / resend for an address that never signed up
+    case 'NotAuthorizedException':
+    case 'InvalidParameterException':
+    case 'AliasExistsException': return SIGNUP_NO_INVITE;
     case 'CodeMismatchException':
     case 'ExpiredCodeException': return SIGNUP_BAD_CODE;
     case 'InvalidPasswordException': return AWS_PASSWORD_TEXT;

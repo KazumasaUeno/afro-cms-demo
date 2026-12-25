@@ -5,6 +5,8 @@ import { authErrorMessage } from '@/live/authErrors';
 import { tokens } from '@/theme/tokens';
 import { TOTP_HELP_TEXT } from './machine';
 
+/** 4 characters per group (easier to type from the screen; authenticator apps ignore the spaces). */
+const groupKey = (s: string): string => s.replace(/\s+/g, '').replace(/(.{4})/g, '$1 ').trim();
 const mono = { fontFamily: tokens.font.mono, fontVariantNumeric: 'tabular-nums' } as const;
 
 /** ログインの枠の中身（デモの二段階認証の欄と同じ 6 桁の入力。LiveLoginPage の Frame の中で使う）。初回だけ「登録」の 1 段が前に付く */
@@ -36,23 +38,23 @@ export function TotpStepBody({ login }: { login: LoginExtra }) {
           <>
             {enroll && (
               <Box>
-                <Typography variant="body2" sx={{ mb: 1 }}>認証アプリの「キーを入力」で、次のキーを登録してください（アカウント名は自由です）。</Typography>
+                <Typography variant="body2" sx={{ mb: 1 }}>認証アプリで QR コードを読み取るか、「キーを入力」で次のキーを登録してください（アカウント名は自由です）。</Typography>
                 <QrImage uri={login.otpauthUri} />
-                <Box sx={{ p: 1.5, borderRadius: `${tokens.radius.sm}px`, bgcolor: tokens.color.infoSoft, color: tokens.color.ink, overflowWrap: 'anywhere', userSelect: 'all', ...mono }}>{login.secret}</Box>
+                <Box sx={{ p: 1.5, borderRadius: `${tokens.radius.sm}px`, bgcolor: tokens.color.infoSoft, color: tokens.color.ink, overflowWrap: 'anywhere', userSelect: 'all', ...mono }} >{groupKey(login.secret)}</Box>
               </Box>
             )}
             <Typography variant="body2">{enroll ? '登録したら、認証アプリに表示された 6 桁のコードを入力してください。' : TOTP_HELP_TEXT}</Typography>
             <TextField
               label="確認コード（6 桁）" name="code" fullWidth autoFocus value={code}
               onChange={(e) => { setCode(e.target.value.replace(/\D/g, '').slice(0, 6)); if (error) setError(null); }}
-              placeholder="000000"
+              placeholder="000000" error={!!error}
               inputProps={{ autoComplete: 'one-time-code', inputMode: 'numeric', pattern: '[0-9]*', maxLength: 6, sx: { ...mono, fontSize: 20, letterSpacing: '0.3em' } }}
             />
           </>
         )}
         {error && <Alert severity="error" role="alert">{error}</Alert>}
-        {(!enroll || login.secret) && <Button type="submit" variant="contained" size="large" disabled={busy}>{busy ? '処理しています…' : 'ログイン'}</Button>}
-        <Button variant="text" disabled={busy} onClick={login.cancel}>戻る</Button>
+        {(!enroll || login.secret) && <Button type="submit" variant="contained" size="large" disabled={busy}>{busy ? '処理しています…' : enroll ? '設定を完了してログイン' : 'ログイン'}</Button>}
+        <Button variant="text" disabled={busy} onClick={login.cancel}>ログインへ戻る</Button>
       </Stack>
     </Box>
   );

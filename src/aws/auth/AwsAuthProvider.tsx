@@ -10,15 +10,19 @@ import { confirmPasswordReset, startPasswordReset } from './passwordReset';
 import { dataBus } from '../data/bus';
 import { CognitoError, createCognito, otpauthUri, type Challenge, type Cognito, type Tokens } from './cognito';
 import { afterPassword, afterTotp, isSixDigits, type LoginStep, type MfaStatus } from './machine';
-import { createTokenStore, needsRefresh, SESSION_END_TEXT, type TokenStore } from './tokenStore';
+import { createTokenStore, needsRefresh, pendingReplayable, SESSION_END_TEXT, type TokenStore } from './tokenStore';
+import { useToast } from '@/hooks/useToast';
 import { setApiClient, setTokenGetter } from './apiHolder';
 
 /**
  * AWS 版のログイン（VITE_BACKEND=aws のビルドだけが使う。live/auth.tsx の LiveAuthProvider と同じ AuthContext に同じ形の値を入れる）。
  * - Cognito CUSTOM_AUTH（パスワード → 認証アプリの 6 桁）。失敗の文言は 1 種類（authErrorMessage の 'auth/invalid-credential' と同じ）
- * - 初回（MFA 未登録のスタッフ）は同じログイン枠の中で登録の段を 1 つ足す（QR は依存が無いため、キーと otpauth の URI を出す）
- * - 401 / 一定時間操作なし / ロック → 入力を端末に残して signOut(理由)。戻り先は LiveShell の ?next=
+ * - 初回（MFA 未登録のスタッフ）は同じログイン枠の中で登録の段を 1 つ足す（QR コードとキーを出す。QR の部品は登録の段を開いたときだけ読み込む）
+ * - 401 / 一定時間操作なし / ロック → 切れた書き込み（GET は除く）を本人の sub と時刻つきで端末に残して signOut(理由)。同じ人が 10 分以内に入り直したときだけ 1 回送り直す（ロックのときは残さない）。戻り先は LiveShell の ?next=
  */
+
+/** a bit under the Cognito challenge session (3 minutes) */
+const TOTP_SESSION_MS = 170_000;
 
 function ioError(code: string): Error { return Object.assign(new Error(code), { code }); }
 
@@ -35,6 +39,11 @@ export function AwsAuthProvider({ children, deps }: { children: ReactNode; deps?
   const refreshing = useRef<Promise<Tokens | null> | null>(null);
   const org = useRef<string | undefined>(undefined);
   const email = useRef('');
+  const sub = useRef('');           // the signed-in person (set after /me): a cut write is stashed with it and replayed only for the same person
+  const challengeAt = useRef(0);    // when the TOTP challenge was issued (the Cognito session lives ~3 minutes)
+  const toast = useToast();
+  const toastRef = useRef(toast);
+  toastRef.current = toast;
 
   const built = useMemo<Built>(() => {
     const store = deps?.store ?? createTokenStore(window.localStorage, window.sessionStorage);
@@ -43,7 +52,8 @@ export function AwsAuthProvider({ children, deps }: { children: ReactNode; deps?
       baseUrl: cfg.apiBase,
       getToken: () => getToken(),
       getActiveOrg: () => org.current,
-      onSessionEnd: (why, req) => { store.stashPending(req); void endSession(why); },
+      // only a WRITE that was cut is kept (a GET 401 must not overwrite it), with who + when; an admin lock keeps nothing (security M6)
+      onSessionEnd: (why, req) => { if (why === 'locked') store.takePending(); else if (req.method !== 'GET' && sub.current) store.stashPending(req, sub.current); void endSession(why); },
       onMfaRequired: () => { void goEnroll(); },
     });
     return { store, cognito, api };
@@ -79,7 +89,7 @@ export function AwsAuthProvider({ children, deps }: { children: ReactNode; deps?
     setApiClient(null);
     setTokenGetter(null);
     setStep({ kind: 'credentials' });
-    setOrgs([]); setActive(undefined); org.current = undefined;
+    setOrgs([]); setActive(undefined); org.current = undefined; sub.current = '';
     setState({ kind: 'signedOut', reason: why });
     if (rt) await cognito.revoke(rt);
   }, [applyTokens, cognito]);
@@ -104,14 +114,23 @@ export function AwsAuthProvider({ children, deps }: { children: ReactNode; deps?
         affiliation: me.affiliation === 'internal' || me.affiliation === 'partner' ? me.affiliation : undefined,
       };
       if (account.status !== 'active') { await signOut('このアカウントは管理者が無効にしました。アフロの担当者にお問い合わせください'); return; }
+      sub.current = account.uid;
       setApiClient(api);
       setTokenGetter(getToken);
       setStep({ kind: 'credentials' });
       setState({ kind: 'active', session: { uid: account.uid, email: account.email, account } });
       // the write that was cut by the session end: replay it once as the same person (a fresh key; version / state checks on the server still guard it), then re-read everything
+      // same person, within 10 minutes only (otherwise it is dropped); If-Match-Version comes from the client's version map for that path
       const pending = store.takePending();
-      if (pending && pending.method !== 'GET') {
-        void api.send(pending.method as 'POST', pending.path, { body: pending.body }).then(() => dataBus.emit('*'), () => dataBus.emit('*'));
+      if (pendingReplayable(pending, account.uid, Date.now())) {
+        void api.send(pending.method as 'POST', pending.path, { body: pending.body, ifMatch: 'auto' }).then(
+          () => { dataBus.emit('*'); },
+          (err) => {
+            console.warn('pending replay failed', pending.method, pending.path, err instanceof AwsApiError ? `${err.status} ${err.reason ?? err.code}` : 'error');
+            toastRef.current('ログイン前に入力していた内容を保存できませんでした。画面を確かめて、もう一度入力してください', 'error');
+            dataBus.emit('*');
+          },
+        );
       }
     } catch (e) {
       if (e instanceof AwsApiError && e.sessionEnd) return; // onSessionEnd already signs out
@@ -139,6 +158,7 @@ export function AwsAuthProvider({ children, deps }: { children: ReactNode; deps?
   const finish = useCallback(async (s: LoginStep) => {
     if (s.kind === 'done') { applyTokens(s.tokens); await enter(); return; }
     if (s.kind === 'enroll') { applyTokens(null); tokens.current = s.tokens; setApiClient(null); }
+    if (s.kind === 'totp') challengeAt.current = Date.now();
     setStep(s);
   }, [applyTokens, enter]);
 
@@ -151,7 +171,15 @@ export function AwsAuthProvider({ children, deps }: { children: ReactNode; deps?
         step: 'totp', email: e,
         submitCode: async (code) => {
           if (!isSixDigits(code)) throw ioError('aws/bad-code');
-          try { await finish(afterTotp(await cognito.answer(e, challenge, code))); } catch (err) { throw toLoginError(err, 'aws/bad-code'); }
+          try { await finish(afterTotp(await cognito.answer(e, challenge, code))); } catch (err) {
+            // the Cognito session of this challenge is gone (~3 min): a wrong-code text would loop forever, so go back to the start with the reason
+            if (!(err instanceof CognitoError && err.kind === 'network') && Date.now() - challengeAt.current >= TOTP_SESSION_MS) {
+              setStep({ kind: 'credentials' });
+              setState({ kind: 'signedOut', reason: '認証コードの入力に時間がかかったため、最初からやり直してください。' });
+              return;
+            }
+            throw toLoginError(err, 'aws/bad-code');
+          }
         },
         startEnroll: async () => undefined, confirmEnroll: async () => undefined,
         cancel: () => { setStep({ kind: 'credentials' }); },

@@ -1,5 +1,5 @@
 import { Alert, Box, Button, Checkbox, FormControlLabel, Stack, TextField, Typography } from '@mui/material';
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Navigate, useSearchParams } from 'react-router-dom';
 import { Surface } from '@/components/ui';
 import { BrandLogoPlate } from '@/components/layout/BrandLogoPlate';
@@ -11,7 +11,7 @@ import { authErrorMessage, useLiveAuth } from '../auth';
 import { ROLE_HOME } from '../session';
 import { BACKEND_AWS } from '@/aws/config';
 import { TotpStepBody } from '@/aws/auth/TotpStep';
-import { resetConfirmMessage } from '@/aws/auth/passwordReset';
+import { resetConfirmMessage, resetStartMessage } from '@/aws/auth/passwordReset';
 import { awsPasswordOk, AWS_PASSWORD_TEXT } from '@/aws/auth/passwordPolicy';
 import { signUpMessage } from '@/aws/auth/signup';
 
@@ -71,8 +71,14 @@ export default function LiveLoginPage() {
   const [remember, setRemember] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // AWS 版だけ: 初回登録のあと認証アプリの登録の段（auth.login）から「ログインへ戻る」で戻ったとき、登録の途中の画面（signingUp）を残さない
+  const hadLogin = useRef(false);
+  useEffect(() => {
+    if (auth.login) { hadLogin.current = true; return; }
+    if (hadLogin.current) { hadLogin.current = false; setSigningUp(null); setCode(''); setNewPw(''); setNewPw2(''); setFullName(''); }
+  }, [auth.login]);
 
-  const run = async (fn: () => Promise<void>, done?: string) => {
+  const run = async (fn: () => Promise<void>, done?: string, mapError: (e: unknown) => string = authErrorMessage) => {
     if (busy) return;
     setBusy(true);
     setError(null);
@@ -80,7 +86,7 @@ export default function LiveLoginPage() {
       await fn();
       if (done) toast(done);
     } catch (e) {
-      setError(authErrorMessage(e));
+      setError(mapError(e));
     } finally {
       setBusy(false);
     }
@@ -163,9 +169,9 @@ export default function LiveLoginPage() {
           <Box component="form" noValidate onSubmit={confirmCode}>
             <Stack spacing={2}>
               <Alert severity="success"><b>{email.trim()}</b> に確認コード（6 桁）をメールで送りました。コードを入力してください。届かない場合は、迷惑メールのフォルダを確かめてください。</Alert>
-              <TextField label="確認コード（6 桁）" value={code} onChange={(e) => setCode(e.target.value)} fullWidth required inputProps={{ inputMode: 'numeric', autoComplete: 'one-time-code', maxLength: 6, spellCheck: false }} />
+              <TextField label="確認コード（6 桁）" value={code} onChange={(e) => setCode(e.target.value)} fullWidth required autoFocus error={!!error} inputProps={{ inputMode: 'numeric', autoComplete: 'one-time-code', maxLength: 6, spellCheck: false }} />
               {error && <Alert severity="error" role="alert">{error}</Alert>}
-              <Button type="submit" variant="contained" size="large" disabled={busy}>{busy ? '送信しています…' : '登録を完了する'}</Button>
+              <Button type="submit" variant="contained" size="large" disabled={busy}>{busy ? '処理しています…' : '登録を完了する'}</Button>
               <Button variant="outlined" disabled={busy} onClick={resend}>確認コードを送り直す</Button>
               <Button variant="text" disabled={busy} onClick={back}>ログインへ戻る</Button>
             </Stack>
@@ -176,10 +182,10 @@ export default function LiveLoginPage() {
               <Typography variant="body2">招待を受けたメールアドレスで登録します。登録後、メールに確認コードをお送りします。</Typography>
               <TextField label="メールアドレス" type="email" value={email} onChange={(e) => setEmail(e.target.value)} fullWidth required inputProps={{ inputMode: 'email', autoComplete: 'username', autoCapitalize: 'none', spellCheck: false }} />
               <TextField label="お名前" value={fullName} onChange={(e) => setFullName(e.target.value)} fullWidth required inputProps={{ autoComplete: 'name' }} />
-              <TextField label="パスワード" type="password" value={newPw} onChange={(e) => setNewPw(e.target.value)} fullWidth required inputProps={{ autoComplete: 'new-password' }} />
-              <TextField label="パスワード（確認）" type="password" value={newPw2} onChange={(e) => setNewPw2(e.target.value)} fullWidth required inputProps={{ autoComplete: 'new-password' }} />
+              <TextField label="パスワード" type="password" value={newPw} onChange={(e) => setNewPw(e.target.value)} fullWidth required helperText={AWS_PASSWORD_TEXT} inputProps={{ autoComplete: 'new-password' }} />
+              <TextField label="パスワード（確認）" type="password" value={newPw2} onChange={(e) => setNewPw2(e.target.value)} fullWidth required error={!!newPw2 && newPw !== newPw2} inputProps={{ autoComplete: 'new-password' }} />
               {error && <Alert severity="error" role="alert">{error}</Alert>}
-              <Button type="submit" variant="contained" size="large" disabled={busy}>{busy ? '送信しています…' : '登録する'}</Button>
+              <Button type="submit" variant="contained" size="large" disabled={busy}>{busy ? '処理しています…' : '登録する'}</Button>
               <Button variant="text" disabled={busy} onClick={back}>ログインへ戻る</Button>
             </Stack>
           </Box>
@@ -198,7 +204,7 @@ export default function LiveLoginPage() {
       void run(async () => {
         await auth.resetPassword(email);
         setResetSent(true);
-      });
+      }, undefined, BACKEND_AWS ? resetStartMessage : authErrorMessage);
     };
     const back = () => { setResetting(false); setResetSent(false); setError(null); setCode(''); setNewPw(''); setNewPw2(''); };
     const confirm = (e: FormEvent) => {
@@ -223,11 +229,11 @@ export default function LiveLoginPage() {
                 <b>{email.trim()}</b> が登録されていれば、確認コード（6 桁）をメールで送りました。コードと新しいパスワードを入力してください。
                 届かない場合は、迷惑メールのフォルダとメールアドレスを確かめてください。
               </Alert>
-              <TextField label="確認コード（6 桁）" value={code} onChange={(e) => setCode(e.target.value)} fullWidth required inputProps={{ inputMode: 'numeric', autoComplete: 'one-time-code', maxLength: 6, spellCheck: false }} />
-              <TextField label="新しいパスワード" type="password" value={newPw} onChange={(e) => setNewPw(e.target.value)} fullWidth required inputProps={{ autoComplete: 'new-password' }} />
-              <TextField label="新しいパスワード（確認）" type="password" value={newPw2} onChange={(e) => setNewPw2(e.target.value)} fullWidth required inputProps={{ autoComplete: 'new-password' }} />
+              <TextField label="確認コード（6 桁）" value={code} onChange={(e) => setCode(e.target.value)} fullWidth required autoFocus error={!!error} inputProps={{ inputMode: 'numeric', autoComplete: 'one-time-code', maxLength: 6, spellCheck: false }} />
+              <TextField label="新しいパスワード" type="password" value={newPw} onChange={(e) => setNewPw(e.target.value)} fullWidth required helperText={BACKEND_AWS ? AWS_PASSWORD_TEXT : undefined} inputProps={{ autoComplete: 'new-password' }} />
+              <TextField label="新しいパスワード（確認）" type="password" value={newPw2} onChange={(e) => setNewPw2(e.target.value)} fullWidth required error={!!newPw2 && newPw !== newPw2} inputProps={{ autoComplete: 'new-password' }} />
               {error && <Alert severity="error" role="alert">{error}</Alert>}
-              <Button type="submit" variant="contained" size="large" disabled={busy}>{busy ? '送信しています…' : 'パスワードを変更する'}</Button>
+              <Button type="submit" variant="contained" size="large" disabled={busy}>{busy ? '処理しています…' : 'パスワードを変更する'}</Button>
               <Button variant="text" disabled={busy} onClick={back}>ログインへ戻る</Button>
             </Stack>
           </Box>
@@ -248,7 +254,7 @@ export default function LiveLoginPage() {
                 inputProps={{ inputMode: 'email', autoComplete: 'email', autoCapitalize: 'none', spellCheck: false }}
               />
               {error && <Alert severity="error" role="alert">{error}</Alert>}
-              <Button type="submit" variant="contained" size="large" disabled={busy}>{busy ? '送信しています…' : '再設定のメールを送る'}</Button>
+              <Button type="submit" variant="contained" size="large" disabled={busy}>{busy ? '処理しています…' : '再設定のメールを送る'}</Button>
               <Button variant="text" disabled={busy} onClick={back}>ログインへ戻る</Button>
             </Stack>
           </Box>
@@ -275,8 +281,17 @@ export default function LiveLoginPage() {
       {resetDone && <Alert severity="success" sx={{ mb: 2 }}>パスワードを変更しました。新しいパスワードでログインしてください。</Alert>}
       {state.reason && <Alert severity="warning" sx={{ mb: 2 }}>{state.reason}</Alert>}
       <Typography variant="caption" component="p" sx={{ mb: 2 }}>
-        初めての方は、招待のメール（パスワードの設定）のリンクからパスワードを決めてから、ログインしてください。
-        メールのリンクの期限が切れた場合は「パスワードを忘れた方」から送り直せます。
+        {BACKEND_AWS ? (
+          <>
+            {auth.signUp ? '初めての方は、下の「招待を受けた方（初回の登録）」から、招待を受けたメールアドレスで登録してください（メールに届く確認コードを使います）。' : '初めての方は、アフロの担当者から案内された手順で登録してください。'}
+            パスワードを忘れた場合は「パスワードを忘れた方」から、メールに届くコードで再設定できます。
+          </>
+        ) : (
+          <>
+            初めての方は、招待のメール（パスワードの設定）のリンクからパスワードを決めてから、ログインしてください。
+            メールのリンクの期限が切れた場合は「パスワードを忘れた方」から送り直せます。
+          </>
+        )}
       </Typography>
       <Box component="form" noValidate onSubmit={submit}>
         <Stack spacing={2}>

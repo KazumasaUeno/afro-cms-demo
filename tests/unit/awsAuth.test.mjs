@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createCognito, CognitoError, otpauthUri } from '../../src/aws/auth/cognito.ts';
 import { afterPassword, afterTotp, failureText, isSixDigits, LOGIN_FAILED_TEXT, CODE_FAILED_TEXT, NETWORK_TEXT } from '../../src/aws/auth/machine.ts';
-import { createTokenStore, needsRefresh, SESSION_END_TEXT } from '../../src/aws/auth/tokenStore.ts';
+import { createTokenStore, needsRefresh, pendingReplayable, PENDING_MAX_AGE_MS, SESSION_END_TEXT } from '../../src/aws/auth/tokenStore.ts';
 import { pickActiveOrg, hasOrgChoice } from '../../src/aws/org.ts';
 import { signUpMessage, SIGNUP_BAD_CODE, SIGNUP_NO_INVITE } from '../../src/aws/auth/signup.ts';
 import { awsPasswordOk, AWS_PASSWORD_TEXT } from '../../src/aws/auth/passwordPolicy.ts';
@@ -89,8 +89,10 @@ test('token store: remember picks the storage; pending input survives for after 
   s.save(t, true);
   assert.equal(session.getItem('aws.tokens'), null);
   assert.equal(s.load().remember, true);
-  s.stashPending({ method: 'PUT', path: '/p', body: { a: 1 } });
-  assert.deepEqual(s.takePending(), { method: 'PUT', path: '/p', body: { a: 1 } });
+  s.stashPending({ method: 'GET', path: '/g' }, 'u1', 1000);
+  assert.equal(s.takePending(), null); // a GET never takes the slot
+  s.stashPending({ method: 'PUT', path: '/p', body: { a: 1 } }, 'u1', 1000);
+  assert.deepEqual(s.takePending(), { method: 'PUT', path: '/p', body: { a: 1 }, sub: 'u1', ts: 1000 });
   assert.equal(s.takePending(), null);
   s.clear();
   assert.equal(s.load(), null);
@@ -124,7 +126,7 @@ test('invited sign-up: SignUp (email + name) -> ConfirmSignUp -> Resend use the 
   const texts = [];
   for (let i = 0; i < 5; i++) { try { await c.signUp('a@b.jp', 'n', 'p'); } catch (e) { texts.push(signUpMessage(e)); } }
   assert.equal(texts[0], SIGNUP_NO_INVITE);
-  assert.equal(texts[1], authErrorMessage({ code: 'auth/email-already-in-use' }));
+  assert.equal(texts[1], SIGNUP_NO_INVITE); // exists = the same text as no invite (no enumeration)
   assert.equal(texts[2], SIGNUP_BAD_CODE);
   assert.equal(texts[3], SIGNUP_BAD_CODE);
   assert.equal(texts[4], AWS_PASSWORD_TEXT);
@@ -136,4 +138,17 @@ test('AWS password policy mirrors the pool: 12+, lower, upper, digit, symbol', (
   assert.equal(awsPasswordOk('Abcdefgh123!'), true);
   assert.equal(awsPasswordOk('Abc1234!'), false);
   assert.equal(awsPasswordOk('abcdefgh123!'), false);
+  assert.equal(awsPasswordOk('Abcdefgh123 '), false); // a space is not a Cognito symbol
+  assert.equal(awsPasswordOk('Abcdefgh123あ'), false); // nor is a non-ASCII character
+  assert.equal(awsPasswordOk('Abcdefgh123_'), true);
+});
+
+test('pending replay: same person, within 10 minutes, a write only (security M6)', () => {
+  const p = { method: 'PUT', path: '/p', sub: 'u1', ts: 1000 };
+  assert.equal(pendingReplayable(p, 'u1', 1000 + PENDING_MAX_AGE_MS), true);
+  assert.equal(pendingReplayable(p, 'u1', 1001 + PENDING_MAX_AGE_MS), false);
+  assert.equal(pendingReplayable(p, 'u2', 2000), false);
+  assert.equal(pendingReplayable({ ...p, sub: undefined }, 'u1', 2000), false);
+  assert.equal(pendingReplayable({ ...p, method: 'GET' }, 'u1', 2000), false);
+  assert.equal(pendingReplayable(null, 'u1', 2000), false);
 });
