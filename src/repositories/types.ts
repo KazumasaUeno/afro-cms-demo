@@ -95,6 +95,8 @@ export interface AccountsRepo {
   saveDevUser(user: DevUserDraft): Promise<void>;
   setDevUserStatus(id: string, enabled: boolean): Promise<void>;
   setDevProjects(memberId: string, projectIds: string[]): Promise<void>;
+  /** AWS 版だけ: 管理者によるロックの解除（無ければボタンを出さない） */
+  unlockAccount?(id: string): Promise<void>;
 }
 
 export interface Repositories {

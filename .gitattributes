@@ -10,3 +10,4 @@
 *.woff binary
 *.woff2 binary
 *.mp4 binary
+index.html text eol=lf

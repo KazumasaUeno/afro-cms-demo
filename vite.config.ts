@@ -114,7 +114,8 @@ export default defineConfig(({ mode, command }) => {
     // 共有用（npm run share）: Cloudflare の一時トンネル経由のアクセスだけを許可する
     preview: { port: 4173, allowedHosts: ['.trycloudflare.com'] },
     build: {
-      outDir: mode === 'live' ? 'dist-live' : emulator ? 'dist-emulator' : 'dist',
+      // AWS 版は別の出力先（同じ dist-live を共有すると、前のビルドの chunk が混ざって default の成果物の検査が崩れる）
+      outDir: mode === 'live' ? (loadEnv(mode, process.cwd(), 'VITE_BACKEND').VITE_BACKEND === 'aws' || process.env.VITE_BACKEND === 'aws' ? 'dist-live-aws' : 'dist-live') : emulator ? 'dist-emulator' : 'dist',
       chunkSizeWarningLimit: 900,
       rollupOptions: {
         output: {

@@ -32,3 +32,4 @@ prototypes/ai-sitemap-eval/out/
 
 # infra: U3e の成果物（node scripts/build-render-bundle.mjs が作る）
 infra/.build/
+dist-live-aws

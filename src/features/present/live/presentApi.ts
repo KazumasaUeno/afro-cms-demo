@@ -29,6 +29,8 @@ import {
 import { afterHtmlOf, beforeImagesOf } from './afterImages';
 import { newSiteOf, splitVariantDocs } from './presentLiveModel';
 import type { PresentLivePort, PresentRunView } from './presentPort';
+import { BACKEND_AWS } from '@/aws/config';
+import { awsPresentPort, createAwsPresentReads } from '@/aws/data/present';
 
 const PART_FIELD = 'html';
 const BLOB_FIELD = 'data';
@@ -88,7 +90,7 @@ function base64Of(bytes: Uint8Array): string {
   return btoa(bin);
 }
 
-export const livePresentPort: PresentLivePort = {
+const firebasePresentPort: PresentLivePort = {
   start: (input) => call('startPresentRun', input),
   submitHearing: (input) => call('submitPresentHearing', input),
   retry: (input) => call('retryPresentStage', input),
@@ -161,3 +163,6 @@ export const livePresentPort: PresentLivePort = {
     return s.docs.map((d) => toRun(d.id, d.data()));
   },
 };
+
+/** AWS build: the REST subset replaces the Firebase calls / snapshots; before / screenshot / photos / usage are read through the presigned URLs of the run GET. */
+export const livePresentPort: PresentLivePort = BACKEND_AWS ? { ...firebasePresentPort, ...awsPresentPort, ...createAwsPresentReads() } : firebasePresentPort;

@@ -1,6 +1,8 @@
 import { connectFunctionsEmulator, getFunctions, httpsCallable, type Functions } from 'firebase/functions';
 import { app, EMULATOR } from './firebase';
 import { FUNCTIONS_REGION } from './functionsRegion';
+import { BACKEND_AWS } from '@/aws/config';
+import { awsSubmitStudio } from '@/aws/data/studioSubmit';
 
 /**
  * AI 版の依頼 callable submitStudioDesign の呼び出し 1 関数（IMPL_PLAN_STUDIO_AI_ONLY U4。入出力の正は functions/src/design/submitStudio.ts）。
@@ -23,6 +25,7 @@ function fns(): Functions {
 }
 
 export async function submitStudioDesign(input: SubmitStudioDesignInput): Promise<SubmitStudioDesignResult> {
+  if (BACKEND_AWS) return awsSubmitStudio(input);
   const { data } = await httpsCallable<SubmitStudioDesignInput, SubmitStudioDesignResult>(fns(), 'submitStudioDesign', { timeout: CALL_TIMEOUT_MS })(input);
   return { revision: data.revision, contentHash: data.contentHash };
 }

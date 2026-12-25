@@ -1,5 +1,6 @@
 import { useCallback } from 'react';
 import { useToast, type Tone } from './useToast';
+import { getBackendNotice, NOTICE_TEXT, WRITE_BLOCKING } from '@/aws/notice';
 
 /**
  * 書き込みの完了とエラーを画面が受ける共通の形（BACKEND_PLAN「B の着手条件」1）。
@@ -29,6 +30,9 @@ export function useWrite() {
 export function writeErrorMessage(e: unknown): string {
   const code = typeof e === 'object' && e && 'code' in e ? String((e as { code: unknown }).code) : '';
   if (code.endsWith('permission-denied')) return '権限が無いか、いまの状態では変更できないため保存できませんでした';
+  // AWS 版: 移行中（見るだけ）・メンテナンス中は、帯と同じ理由を出す（「通信できない」とは違うため）。Firebase 版では常に null
+  const blocked = getBackendNotice();
+  if (blocked && WRITE_BLOCKING.has(blocked) && code.endsWith('unavailable')) return NOTICE_TEXT[blocked];
   if (code.endsWith('unavailable') || code.endsWith('network-request-failed')) return '通信できないため保存できませんでした。接続を確かめてもう一度お試しください';
   if (code.endsWith('already-exists')) return 'すでに登録されています';
   if (e instanceof Error && !code && e.message) return e.message;

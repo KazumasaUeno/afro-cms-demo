@@ -42,7 +42,7 @@ test('フラグ: 未設定・未知の値は off（既定で画面は今と同�
 });
 
 test('port の登録は live の入口だけ（demo の入口・共有の画面は Firebase を import しない）', () => {
-  assert.match(src('src/live/main.tsx'), /registerAiDraftPort\(liveAiDraftPort\)/);
+  assert.match(src('src/live/main.tsx'), /registerAiDraftPort\(BACKEND_AWS \? awsAiDraftPort : liveAiDraftPort\)/); // default (Firebase) registration is liveAiDraftPort; the AWS build swaps the port
   for (const p of ['src/features/requirements/aiDraft/aiDraftPort.ts', 'src/features/requirements/aiDraft/useAiDraft.ts',
     'src/features/requirements/aiDraft/AiDraftPanel.tsx', 'src/features/requirements/aiDraft/AiDraftEditor.tsx']) {
     assert.doesNotMatch(src(p), /from ['"]firebase\//, p);
