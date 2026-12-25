@@ -1,1 +1,12 @@
-index.html text eol=lf
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.zip binary
+*.pdf binary
+*.woff binary
+*.woff2 binary
+*.mp4 binary

@@ -2,3 +2,5 @@ cdk.out
 *.tmp
 node_modules
 cdk.out-all
+cdk.out.full
+cdk.out*
