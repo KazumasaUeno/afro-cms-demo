@@ -53,19 +53,53 @@ export async function handleProjection(d: ProjectionDeps, ev: ProjStreamEvent): 
   return out;
 }
 
+const earliest = (seqs: string[], idx: number[]): { batchItemFailures: { itemIdentifier: string }[] } => {
+  if (!idx.length) return { batchItemFailures: [] };
+  const first = Math.min(...idx);
+  return { batchItemFailures: seqs[first] ? [{ itemIdentifier: seqs[first]! }] : [] };
+};
+const errName = (e: unknown): string => (e instanceof Error ? e.name : 'unknown');
+
 /** cms-main stream consumer shared by stream-invite and projection (one reader on the shard). Each part is error-isolated: a failure in one never skips the other.
+ *  The invite part runs PER RECORD (one bad record never drops the later ones); the failure is logged by error name only (no e-mail / record contents).
  *  Failure => ReportBatchItemFailures with the earliest failing record (Lambda retries from there; both parts are idempotent). */
 export async function handleMainStream(
   parts: { invite(ev: ProjStreamEvent): Promise<unknown>; projection(ev: ProjStreamEvent): Promise<ProjectionResult> },
   ev: ProjStreamEvent,
+  log?: Logger,
 ): Promise<{ batchItemFailures: { itemIdentifier: string }[] }> {
   const seqs = ev.Records.map((r) => r.dynamodb?.SequenceNumber ?? '');
-  const [inv, prj] = await Promise.allSettled([parts.invite(ev), parts.projection(ev)]);
   const idx: number[] = [];
-  if (inv.status === 'rejected') idx.push(0);
-  if (prj.status === 'rejected') idx.push(0);
-  else for (const f of prj.value.batchItemFailures) { const i = seqs.indexOf(f.itemIdentifier); if (i >= 0) idx.push(i); }
-  if (!idx.length) return { batchItemFailures: [] };
-  const first = Math.min(...idx);
-  return { batchItemFailures: seqs[first] ? [{ itemIdentifier: seqs[first]! }] : [] };
+  const inviteAll = async (): Promise<void> => {
+    for (let i = 0; i < ev.Records.length; i++) {
+      try { await parts.invite({ Records: [ev.Records[i]!] }); } catch (e) { log?.error('invite revoke failed', { errorName: errName(e) }); idx.push(i); }
+    }
+  };
+  const [, prj] = await Promise.all([inviteAll(), parts.projection(ev).then((v) => ({ ok: true as const, v }), (e: unknown) => ({ ok: false as const, e }))]);
+  if (!prj.ok) { log?.error('projection part failed', { errorName: errName(prj.e) }); idx.push(0); }
+  else for (const f of prj.v.batchItemFailures) { const i = seqs.indexOf(f.itemIdentifier); if (i >= 0) idx.push(i); }
+  return earliest(seqs, idx);
+}
+
+/** cms-audit stream consumer shared by realtime-stream and the AUDIT projection (APPROVAL# -> PROJ#{p} feed, GSI2 APPROVALS). cms-audit already has 2 readers
+ *  (audit-detector, realtime-stream); the projection is merged into realtime-stream rather than adding a 3rd. Error-isolated: a failure in one part never skips the other.
+ *  Only cms-audit records are projected (main-table records belong to stream-invite's projection). Failure => earliest failing record. */
+export async function handleAuditStream(
+  parts: { realtime(ev: ProjStreamEvent): Promise<{ batchItemFailures: { itemIdentifier: string }[] }>; projection(ev: ProjStreamEvent): Promise<ProjectionResult> },
+  ev: ProjStreamEvent,
+  auditTable: string,
+  log?: Logger,
+): Promise<{ batchItemFailures: { itemIdentifier: string }[] }> {
+  const seqs = ev.Records.map((r) => r.dynamodb?.SequenceNumber ?? '');
+  const idx: number[] = [];
+  const auditOnly: ProjStreamEvent = { Records: ev.Records.filter((r) => (r.eventSourceARN ?? '').includes(`:table/${auditTable}/stream/`)) };
+  const settle = <T>(p: Promise<T>) => p.then((v) => ({ ok: true as const, v }), (e: unknown) => ({ ok: false as const, e }));
+  const [rt, prj] = await Promise.all([settle(parts.realtime(ev)), auditOnly.Records.length ? settle(parts.projection(auditOnly)) : Promise.resolve(null)]);
+  if (!rt.ok) { log?.error('realtime part failed', { errorName: errName(rt.e) }); idx.push(0); }
+  else for (const f of rt.v.batchItemFailures) { const i = seqs.indexOf(f.itemIdentifier); if (i >= 0) idx.push(i); }
+  if (prj) {
+    if (!prj.ok) { log?.error('audit projection failed', { errorName: errName(prj.e) }); idx.push(0); }
+    else for (const f of prj.v.batchItemFailures) { const i = seqs.indexOf(f.itemIdentifier); if (i >= 0) idx.push(i); }
+  }
+  return earliest(seqs, idx);
 }

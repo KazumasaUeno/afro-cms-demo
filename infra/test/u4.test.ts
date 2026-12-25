@@ -107,7 +107,13 @@ test('SEC M4: authorizer の役は DynamoDB に GetItem だけ（認証の回数
     assert.ok(flat(ddb[0].Resource).includes('auth-counter') || flat(ddb[0].Resource).includes('Counter'));
     const s = allows(acc, roleIdOf(acc, fnRoleName(env, 'realtimeStream')));
     const sd = s.flatMap((x) => acts(x)).filter((x) => x.startsWith('dynamodb:')).sort();
-    assert.deepEqual(sd, ['dynamodb:DescribeStream', 'dynamodb:GetRecords', 'dynamodb:GetShardIterator', 'dynamodb:ListStreams']);
+    // 監査の射影を同居（cms-audit の 3 本目の読み手を作らない）: Streams 4 つ ＋ PROJ#* だけの GetItem/PutItem/DeleteItem（USER#・T# には届かない）
+    assert.deepEqual(sd, ['dynamodb:DeleteItem', 'dynamodb:DescribeStream', 'dynamodb:GetItem', 'dynamodb:GetRecords', 'dynamodb:GetShardIterator', 'dynamodb:ListStreams', 'dynamodb:PutItem']);
+    for (const x of s.filter((y) => acts(y).some((a) => ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:DeleteItem'].includes(a)))) {
+      assert.deepEqual(x.Condition['ForAllValues:StringLike']['dynamodb:LeadingKeys'], ['PROJ#*'], flat(x));
+      assert.equal(x.Condition.Null['dynamodb:LeadingKeys'], 'false');
+    }
+    assert.ok(!s.some((y) => acts(y).includes('dynamodb:Query') || acts(y).includes('dynamodb:Scan')));
     for (const x of [...a, ...s]) assert.ok(!acts(x).includes('*') && !acts(x).some((y) => y.endsWith(':*')), flat(x));
   }
 });

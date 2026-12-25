@@ -10,4 +10,5 @@ import type { ProjStreamEvent } from '../jobs/projection.ts';
 import { handler as projectionHandler } from './projection.ts';
 import { dataPorts, sink } from './wiring.ts';
 const invite = (e: StreamEvent) => inviteRevoked({ ports: dataPorts(), cognito: cognitoAdminPort(new CognitoIdentityProviderClient({}), { userPoolId: process.env.USER_POOL_ID as string }), log: createLogger(sink, { requestId: 'invite-stream', fn: 'stream-invite' }) }, e);
-export const handler = (e: ProjStreamEvent) => handleMainStream({ invite: (ev) => invite(ev as StreamEvent), projection: projectionHandler }, e);
+const log = createLogger(sink, { requestId: 'main-stream', fn: 'stream-invite' });
+export const handler = (e: ProjStreamEvent) => handleMainStream({ invite: (ev) => invite(ev as StreamEvent), projection: projectionHandler }, e, log);

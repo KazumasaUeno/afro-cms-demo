@@ -177,7 +177,7 @@ export class AccessStack extends Stack {
     const counterArn = tableArn(env, authCounterTableName(env));
     fns.apiIdentity.role.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:GetItem'], resources: [counterArn] }));
     // パスワード再設定（公開経路）の回数制限・確認コード: 書けるのは PWR# / PWRIP# で始まるキーだけ（ログインの回数・ロックの項目は書けない）
-    fns.apiIdentity.role.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:PutItem'], resources: [counterArn], conditions: { 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['PWR#*', 'PWRIP#*'] } } }));
+    fns.apiIdentity.role.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:PutItem'], resources: [counterArn], conditions: { 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['PWR#*', 'PWRIP#*'] }, Null: { 'dynamodb:LeadingKeys': 'false' } } }));
     fns.apiAdmin.role.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:GetItem', 'dynamodb:PutItem'], resources: [counterArn] }));
     fns.apiCms.role.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:GetItem'], resources: [counterArn] })); // P0 のロック確認だけ
     // api-cms → cms-worker（SQS が承認されるまでは非同期の呼び出し。承認後に差し替え）。実行先は名前から組み立てた ARN
@@ -223,6 +223,12 @@ export class AccessStack extends Stack {
     rs.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:DescribeStream', 'dynamodb:GetRecords', 'dynamodb:GetShardIterator'], resources: [props.mainStreamArn, props.auditStreamArn] }));
     rs.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:ListStreams'], resources: [`arn:aws:dynamodb:${this.region}:${this.account}:table/${pfx(env)}-cms-*/stream/*`] }));
     rs.addToPolicy(new iam.PolicyStatement({ actions: ['kms:Decrypt'], resources: [props.keyArn], conditions: { StringEquals: { 'kms:ViaService': `dynamodb.${this.region}.amazonaws.com` } } }));
+    // 監査の射影（APPROVAL# -> 管理者の承認フィード PROJ#{p}）は cms-audit の 3 本目の読み手を避けるため realtime-stream に同居（audit は detector＋これの 2 本）。書き込みは PROJ#* だけ（USER# 不要・T# は明示 Deny）・PROJ#*/MAP の GetItem だけ
+    const rsMain = `arn:aws:dynamodb:${this.region}:${this.account}:table/${tableName(env, 'main')}`;
+    const projOnly = { 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['PROJ#*'] }, Null: { 'dynamodb:LeadingKeys': 'false' } };
+    rs.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:PutItem', 'dynamodb:DeleteItem'], resources: [rsMain, `${rsMain}/index/*`], conditions: projOnly }));
+    rs.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:GetItem'], resources: [rsMain], conditions: projOnly }));
+    rs.addToPolicy(new iam.PolicyStatement({ effect: iam.Effect.DENY, actions: ['dynamodb:*'], resources: [rsMain, `${rsMain}/index/*`], conditions: { 'ForAnyValue:StringLike': { 'dynamodb:LeadingKeys': ['T#*'] } } }));
     const rtDlq = new sqs.Queue(this, 'RealtimeStreamDlq', { queueName: `${pfx(env)}-realtime-stream-dlq`, enforceSSL: true, retentionPeriod: Duration.days(14), removalPolicy: env === 'prod' ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY });
     new cloudwatch.Alarm(this, 'RealtimeStreamDlqAlarm', {
       alarmName: `${pfx(env)}-realtime-stream-dlq-not-empty`,
