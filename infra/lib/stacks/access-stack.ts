@@ -286,10 +286,16 @@ export class AccessStack extends Stack {
       maxBatchingWindow: Duration.seconds(0),
       retryAttempts: 3,
       bisectBatchOnError: true,
+      reportBatchItemFailures: true, // 招待の取り消し＋射影を 1 つの Lambda で処理（それぞれ独立。backend の handleMainStream）。filter なし＝射影が全記録を見る
       onFailure: new sources.SqsDlq(inviteDlq),
-      filters: [lambda.FilterCriteria.filter({ dynamodb: { Keys: { PK: { S: lambda.FilterRule.beginsWith('INVITE#') } } } })],
     });
     inviteMap.node.addDependency(si);
+    // 射影（USER#/ORG#/PROJ# の写し）は cms-main の 3 本目の読み手を避けるため stream-invite に同居。書き込みは PROJ#*・USER#* だけ（T# は明示 Deny）・PROJ#*/MAP の GetItem だけ読む
+    const ps = projectionStatements(env, props.keyArn);
+    const mainArn = `arn:aws:dynamodb:${this.region}:${this.account}:table/${tableName(env, 'main')}`;
+    si.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:PutItem', 'dynamodb:DeleteItem'], resources: [mainArn, `${mainArn}/index/*`], conditions: ps[0].Condition as Record<string, unknown> }));
+    si.addToPolicy(new iam.PolicyStatement({ actions: ['dynamodb:GetItem'], resources: [mainArn], conditions: { 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['PROJ#*'] }, Null: { 'dynamodb:LeadingKeys': 'false' } } }));
+    si.addToPolicy(iam.PolicyStatement.fromJson(ps[1]));
 
     // ---- 移行専用の書き込みロール（U6。計画 §13 #14）: Identity Center の人だけ・T_switch まで・追記専用表は Put 系のみ
     new iam.CfnRole(this, 'MigrationRole', {
@@ -300,7 +306,7 @@ export class AccessStack extends Stack {
       policies: [{ policyName: 'migration', policyDocument: { Version: '2012-10-17', Statement: migrationStatements(env, props.keyArn) } }],
     });
 
-    // ---- 射影 Lambda（cms-main の Streams → PROJ#・USER# の写し）。自前のロール（仲介役を通さない）。コードは後（backend projection.ts）・Streams の結びは未作成
+    // ---- 射影 Lambda（cms-main の Streams → PROJ#・USER# の写し）。自前のロール（仲介役を通さない）。Streams の結びは作らない（stream-invite に同居。上）
     const proj = appFn(this, 'Projection', { env, key: 'projection', src: 'placeholder', alarmTopic: props.alertTopic });
     proj.role.addToPolicy(new iam.PolicyStatement({
       actions: ['dynamodb:PutItem', 'dynamodb:DeleteItem'],

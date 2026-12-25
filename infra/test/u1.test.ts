@@ -142,6 +142,7 @@ test('関数のロールは cms-main と S3 バケットへのデータ操作を
         const res = flat(st.Resource);
         const acts = actionsOf(st);
         if (owner.includes('Projection')) continue; // 射影 Lambda は PROJ#/USER# だけの専用ロール（u1_edge.test.ts が固定）
+        if (/streamInvite/i.test(owner) && acts.every((a) => ['dynamodb:PutItem', 'dynamodb:DeleteItem', 'dynamodb:GetItem'].includes(a)) && /PROJ#\*/.test(JSON.stringify(st.Condition ?? {}))) continue; // 射影は stream-invite に同居（cms-main の読み手を 2 に保つ）。PROJ#*/USER#* だけの条件つき
         assert.ok(!res.includes(tableName(env, 'main')), `${owner} が cms-main に権限`);
         assert.ok(!res.includes(assetsBucketName(env)), `${owner} が assets バケットに権限`);
         if (res.includes(tableName(env, 'audit')) || res.includes(tableName(env, 'formAccess'))) {

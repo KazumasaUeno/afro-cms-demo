@@ -118,7 +118,12 @@ test('backend の関数: env は必須一覧・回数の表は最小・Cognito �
     const m = maps.find(([, x]) => flat(x.Properties.FunctionName).includes('FnstreamInvite'))![1].Properties;
     assert.equal(maps.filter(([, x]) => flat(x.Properties.FunctionName).includes('FnrealtimeStream')).length, 2);
     assert.ok(flat(m.FunctionName).includes('FnstreamInvite'));
-    assert.deepEqual(JSON.parse(m.FilterCriteria.Filters[0].Pattern), { dynamodb: { Keys: { PK: { S: [{ prefix: 'INVITE#' }] } } } });
+    assert.equal(m.FilterCriteria, undefined); // 射影が cms-main の全記録を見る（filter なし）
+    assert.deepEqual(m.FunctionResponseTypes, ['ReportBatchItemFailures']);
+    // 射影の権限は stream-invite に同居: PROJ#*/USER#* の Put/Delete・PROJ#* の GetItem
+    const sd = allowsOf(acc, rid('streamInvite'));
+    assert.ok(sd.some((s) => acts(s).includes('dynamodb:PutItem') && JSON.stringify(s.Condition).includes('USER#*') && JSON.stringify(s.Condition).includes('PROJ#*')));
+    assert.ok(sd.some((s) => acts(s).join() === 'dynamodb:GetItem' && JSON.stringify(s.Condition).includes('PROJ#*')));
     assert.ok(m.DestinationConfig.OnFailure.Destination);
     assert.ok(res(acc, 'AWS::CloudWatch::Alarm').some(([, a]) => a.Properties.AlarmName === `${pfx(env)}-invite-stream-dlq-not-empty`));
     const key = res(stack(env, 'data'), 'AWS::KMS::Key')[0][1].Properties.KeyPolicy.Statement;

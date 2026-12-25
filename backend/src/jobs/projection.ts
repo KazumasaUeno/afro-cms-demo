@@ -52,3 +52,20 @@ export async function handleProjection(d: ProjectionDeps, ev: ProjStreamEvent): 
   d.log.info('projection batch', { written: out.written, deleted: out.deleted, skipped: out.skipped, failed: out.batchItemFailures.length });
   return out;
 }
+
+/** cms-main stream consumer shared by stream-invite and projection (one reader on the shard). Each part is error-isolated: a failure in one never skips the other.
+ *  Failure => ReportBatchItemFailures with the earliest failing record (Lambda retries from there; both parts are idempotent). */
+export async function handleMainStream(
+  parts: { invite(ev: ProjStreamEvent): Promise<unknown>; projection(ev: ProjStreamEvent): Promise<ProjectionResult> },
+  ev: ProjStreamEvent,
+): Promise<{ batchItemFailures: { itemIdentifier: string }[] }> {
+  const seqs = ev.Records.map((r) => r.dynamodb?.SequenceNumber ?? '');
+  const [inv, prj] = await Promise.allSettled([parts.invite(ev), parts.projection(ev)]);
+  const idx: number[] = [];
+  if (inv.status === 'rejected') idx.push(0);
+  if (prj.status === 'rejected') idx.push(0);
+  else for (const f of prj.value.batchItemFailures) { const i = seqs.indexOf(f.itemIdentifier); if (i >= 0) idx.push(i); }
+  if (!idx.length) return { batchItemFailures: [] };
+  const first = Math.min(...idx);
+  return { batchItemFailures: seqs[first] ? [{ itemIdentifier: seqs[first]! }] : [] };
+}
