@@ -102,3 +102,21 @@ test('assets バケット: CORS は PUT だけ・CMS の配信元だけ・署名
     assert.ok(flat(st.find((s) => s.Sid === 'TenantFilesList')).includes('t/${aws:PrincipalTag/org}/*'));
   }
 });
+
+test('HTTP API の CORS: 許可元は画面の 1 つだけ・資格情報なし・OPTIONS の経路（JWT 付き）は作らない', () => {
+  for (const env of ENVS) {
+    const apis = res(stack(env, 'api'), 'AWS::ApiGatewayV2::Api');
+    assert.equal(apis.length, 1);
+    const c = apis[0][1].Properties.CorsConfiguration;
+    assert.equal(c.AllowOrigins.length, 1);
+    assert.match(c.AllowOrigins[0], /^https:\/\/[a-z0-9.-]+$/);
+    assert.deepEqual([...c.AllowMethods].sort(), ['DELETE', 'GET', 'PATCH', 'POST', 'PUT']);
+    for (const h of ['authorization', 'content-type', 'idempotency-key', 'if-match-version', 'x-active-org']) assert.ok(c.AllowHeaders.includes(h), h);
+    assert.ok(c.ExposeHeaders.includes('x-version') && c.ExposeHeaders.includes('retry-after'));
+    assert.equal(c.MaxAge, 600);
+    assert.ok(!c.AllowCredentials);
+    const routes = res(stack(env, 'api'), 'AWS::ApiGatewayV2::Route');
+    assert.ok(routes.length > 0);
+    assert.ok(!routes.some(([, r]) => /OPTIONS/.test(r.Properties.RouteKey)));
+  }
+});

@@ -92,7 +92,7 @@ function appStacks(app: App, env: AppEnv, tokyo: { account: string; region: stri
   const edge = mk(new EdgeStack(app, stackName(env, 'edge'), { env: { account: tokyo.account, region: VIRGINIA }, appEnv: env, terminationProtection: true }));
   const api = mk(new ApiStack(app, stackName(env, 'api'), {
     env: tokyo, appEnv: env, terminationProtection: prodLike, userPoolId: auth.pool.userPoolId, appClientId: auth.appClient.userPoolClientId, alertTopic: data.alertTopic,
-    identityFn: access.identityFn, adminFn: access.adminFn, cmsFn: access.cmsFn,
+    identityFn: access.identityFn, adminFn: access.adminFn, cmsFn: access.cmsFn, cmsOrigin,
   }));
   return [data, access, auth, platform, edge, api];
 }

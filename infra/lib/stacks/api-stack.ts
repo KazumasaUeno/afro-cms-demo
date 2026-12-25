@@ -24,6 +24,8 @@ export interface ApiStackProps extends StackProps {
   adminFn: lambda.IFunction;
   /** U3c: CMS の経路の実行先（api-cms） */
   cmsFn: lambda.IFunction;
+  /** 画面（CMS の CloudFront）の配信元。CORS の許可元（https://host）。 */
+  cmsOrigin: string;
 }
 
 /**
@@ -40,7 +42,16 @@ export class ApiStack extends Stack {
 
     const health = appFn(this, 'Health', { env, key: 'apiHealth', src: 'api-health', alarmTopic: props.alertTopic });
 
-    const api = new apigwv2.HttpApi(this, 'Api', { apiName: `${p}-http`, createDefaultStage: false, description: `afro-cms ${env} HTTP API (U1 skeleton)` });
+    const api = new apigwv2.HttpApi(this, 'Api', { apiName: `${p}-http`, createDefaultStage: false,
+      // CORS: 許可元は画面の 1 つだけ・資格情報なし（Bearer ヘッダ）。プリフライトは API Gateway が認可の前に答える（OPTIONS の経路は作らない）
+      corsPreflight: {
+        allowOrigins: [props.cmsOrigin],
+        allowMethods: [apigwv2.CorsHttpMethod.GET, apigwv2.CorsHttpMethod.POST, apigwv2.CorsHttpMethod.PUT, apigwv2.CorsHttpMethod.PATCH, apigwv2.CorsHttpMethod.DELETE],
+        allowHeaders: ['authorization', 'content-type', 'idempotency-key', 'if-match-version', 'x-active-org'],
+        exposeHeaders: ['x-version', 'retry-after', 'idempotent-replayed'],
+        maxAge: Duration.seconds(600),
+      },
+      description: `afro-cms ${env} HTTP API (U1 skeleton)` });
     const accessLogs = new logs.LogGroup(this, 'AccessLogs', {
       logGroupName: `/aws/apigw/${p}-http`,
       retention: logs.RetentionDays.ONE_MONTH,
