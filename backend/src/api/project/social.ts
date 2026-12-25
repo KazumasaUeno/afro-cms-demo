@@ -24,9 +24,11 @@ export const cleanConsultText = (t: string): string => t.replace(/\r\n?/g, '\n')
 export const seqId = (n: number): string => String(n).padStart(6, '0');
 const consultKey = (e: ProjEnv) => K(e.org, e.p, 'CONSULT');
 
-const messageView = (it: Item): Record<string, AttrValue> => {
+// authorUid: staff see every author; a customer only learns the uid of THEIR OWN messages ("mine"), never the uid of other people (u3b2 test pins this).
+const messageView = (it: Item, caller: { sub: string; role: string }): Record<string, AttrValue> => {
   const v = view(it);
-  return { seq: v.seq ?? null, text: v.text ?? '', side: v.side ?? null, authorName: v.authorName ?? '', at: v.at ?? null };
+  const uid: Record<string, AttrValue> = typeof v.actorUid === 'string' && (caller.role !== 'client' || v.actorUid === caller.sub) ? { authorUid: v.actorUid } : {};
+  return { seq: v.seq ?? null, text: v.text ?? '', side: v.side ?? null, authorName: v.authorName ?? '', ...uid, at: v.at ?? null };
 };
 
 // ---- tasks -------------------------------------------------------------------------------------------------------------------
@@ -68,7 +70,7 @@ function pinOf(b: Record<string, unknown>): PinIn {
 }
 
 export const socialHandlers: Record<string, Handler> = {
-  'projects.messages.list': (ctx) => listAudit(ctx, 'MSG#', messageView),
+  'projects.messages.list': (ctx) => listAudit(ctx, 'MSG#', (it) => messageView(it, ctx.actor)),
   'projects.messages.create': writeHandler((ctx) => {
     const b = strictBody(ctx.body, ['text'], ['text']);
     if (typeof b.text !== 'string') throw bad('text');

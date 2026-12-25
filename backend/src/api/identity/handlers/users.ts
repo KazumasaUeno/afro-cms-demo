@@ -10,7 +10,7 @@ import { versionedUpdate } from '../../../platform/versioned.ts';
 import { ORG_ID_RE } from '../../../platform/keys.ts';
 import type { Ctx, Handler } from '../../common/pipeline.ts';
 import { G, T, usernameOf } from '../../common/model.ts';
-import { adminUnlockCounter, nameHash } from '../auth/lockStore.ts';
+import { adminUnlockCounter, isLocked, nameHash } from '../auth/lockStore.ts';
 import { bad, fromIdem, iso, num, ok, reqString, strOf } from '../util.ts';
 
 /** Public view of a USER# item. Never lock internals, never keys. */
@@ -65,7 +65,15 @@ const get: Handler = async (ctx) => {
 const list: Handler = async (ctx) => {
   const { limit, cursor } = parsePageParams(ctx.query);
   const r = await ctx.ports.global().query({ table: 'main', index: 'GSI2', pk: 'USER#LIST', limit, ...(cursor ? { cursor } : {}) });
-  return ok(page(r.items.map(userView), r.nextCursor));
+  // `locked` feeds the admin pill: the lock counter (15 min / admin lock) or the USER# mirror of adminLockAt. A counter read failure never hides the list (locked=false is then unknown, logged).
+  const items = await Promise.all(r.items.map(async (it) => {
+    let locked = typeof it.adminLockAt === 'number';
+    if (!locked && typeof it.email === 'string') {
+      try { locked = isLocked(await ctx.deps.counter.get(nameHash(usernameOf(it.email))), ctx.now); } catch (e) { ctx.log.warn('users.list: lock state unreadable', { errorName: e instanceof Error ? e.name : 'unknown' }); }
+    }
+    return { ...userView(it), locked };
+  }));
+  return ok(page(items, r.nextCursor));
 };
 
 const ALLOWED = ['name', 'status', 'devRole', 'partnerCompany'] as const;
