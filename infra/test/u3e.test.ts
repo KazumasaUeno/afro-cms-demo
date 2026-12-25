@@ -87,11 +87,11 @@ test('api-cms: IMAGE_FUNCTION_NAME・STUDIO_AI_MODE=off・STUDIO_HTML_IO（stg=i
   }
 });
 
-test('手直しの書き込み経路（export/import/submit/withdraw/approve/proxyApprove の 6 本）は api-cms 宛。backend contracts/routes.ts の refine 書き込み経路と一致（汎用の proxy＝api-identity へ落とさない）', () => {
+test('手直しの書き込み経路（export/import/revert/submit/withdraw/approve/proxyApprove の 7 本）は api-cms 宛。backend contracts/routes.ts の refine 書き込み経路と一致（汎用の proxy＝api-identity へ落とさない）', () => {
   // backend の契約から refine の POST 経路を読み取る（Services.refine を結線しているのは api-cms だけ）
   const src = readFileSync(new URL('../../backend/contracts/routes.ts', import.meta.url), 'utf8');
   const contract = [...src.matchAll(/'POST',\s*`\$\{PP\}(\/design\/refine:[A-Za-z]+)`/g)].map((m) => `/v1/projects/{p}${m[1]}`).sort();
-  assert.equal(contract.length, 6, `contracts の refine POST 経路が 6 本でない: ${contract.join(',')}`);
+  assert.equal(contract.length, 7, `contracts の refine POST 経路が 6 本でない: ${contract.join(',')}`);
   const mine = CMS_ROUTES.filter((k) => k.includes('/design/refine:')).slice().sort();
   assert.deepEqual(mine, contract);
   for (const env of ENVS) {

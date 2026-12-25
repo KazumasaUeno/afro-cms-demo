@@ -98,7 +98,11 @@ export const AUTH_FLOOR_MS = '800'; // 環境変数 FAILURE_FLOOR_MS
  */
 export const CMS_ROUTES = ['/v1/projects/{p}/cms/{proxy+}', '/v1/projects/{p}/uploads', '/v1/projects/{p}/publish-jobs', '/v1/projects/{p}/publish-jobs/{proxy+}', '/v1/projects/{p}/publish-target', '/v1/admin/cms/{proxy+}', '/v1/admin/publish-targets',
   // U3e 1b: デザインの手直し（書き出し・取り込み）。Services.refine を結線しているのは api-cms だけ（cms-wiring.ts）。汎用の /v1/{proxy+}（api-identity）へ落ちると 503 FEATURE_OFF になる
-  '/v1/projects/{p}/design/refine:export', '/v1/projects/{p}/design/refine:import', '/v1/projects/{p}/design/refine:submit', '/v1/projects/{p}/design/refine:withdraw', '/v1/projects/{p}/design/refine:approve', '/v1/projects/{p}/design/refine:proxyApprove'] as const;
+  '/v1/projects/{p}/design/refine:export', '/v1/projects/{p}/design/refine:import', '/v1/projects/{p}/design/refine:submit', '/v1/projects/{p}/design/refine:withdraw', '/v1/projects/{p}/design/refine:approve', '/v1/projects/{p}/design/refine:proxyApprove', '/v1/projects/{p}/design/refine:revert',
+  // amend-7 reads that need the object store / refine flags (api-cms only): status, page history, presigned html. (refine, refine/audit, refine/result are data-only and stay on api-identity)
+  '/v1/projects/{p}/design/refine/status', '/v1/projects/{p}/design/refine/pages/{pageKey}/revs', '/v1/projects/{p}/design/refine/html/{sha}',
+  // design:submit reads Services.refine.flags() (legacy-flow guard); on api-identity the service is unwired and the guard silently never fires
+  '/v1/projects/{p}/design:submit'] as const;
 /**
  * 認証なしの公開経路（api-identity 宛。JWT 認可を付けない。backend contracts/routes.ts の public.auth.passwordReset.*）。
  * HTTP API には WAF を付けられない（REQ-AWS-205）ので、守りはステージのスロットル＋ Lambda 内の回数制限（メールの hash・IP ごと。認証の回数表の PWR# / PWRIP# キーだけ）。

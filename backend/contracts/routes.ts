@@ -166,6 +166,11 @@ export const ROUTES: readonly RouteSpec[] = [
   r('projects.design.refine.proxyApprove', 'POST', `${PP}/design/refine:proxyApprove`, P([ADM], true)),
   r('projects.design.refine.audit.get', 'GET', `${PP}/design/refine/audit`, P([ADM, DEVi], false)),
   r('projects.design.refine.result.get', 'GET', `${PP}/design/refine/result`, P(READ, false, { handlerChecks: 'imported result visible to customer (D-39); HTML export itself is not' })),
+  // amend-7 (U5 gaps, lead DECISION 12-25). Firebase designRefine ops status / revert (functions/src/design/refine.ts runStatus / prepareRevert, 8e94c35) + the client Firestore reads of the series (firestore.rules:650-665: admin or assigned incl. contractors) as routes.
+  r('projects.design.refine.status.get', 'GET', `${PP}/design/refine/status`, P(S, false, { handlerChecks: 'designRefine op status: admin or assigned dev (contractor = view only: usable=false reason=permission-denied); => {mode, usable, reason, customerVisible, revisionsLeft, rootRevision, approvedRevision, pages[{pageKey,cur,curSha,rootSha,prevSha,changed}]}' })),
+  r('projects.design.refine.revert', 'POST', `${PP}/design/refine:revert`, P([ADM, DEVi], true, { handlerChecks: 'designRefine op revert: body {pageKey, toRev 0..49, expectCurSha, requestId}; same write path as import (rate, fp, history-full, expectCurSha)' })),
+  r('projects.design.refine.pages.revs.list', 'GET', `${PP}/design/refine/pages/{pageKey}/revs`, P(S, false, { handlerChecks: 'designRefine/r{N}/pages/{pageKey}/revs read (ascending k): {k, htmlSha, bytes, imgRefs, origin, revertTo?, prevSha, byUid, at}; never the HTML' })),
+  r('projects.design.refine.html.get', 'GET', `${PP}/design/refine/html/{sha}`, P(S, false, { handlerChecks: 'designRefine/r{N}/html/{sha} read: presigned GET 120 s (series copy first, else the root version html); tenant-scoped key; staff only (D-39)' })),
   r('projects.studioAi.get', 'GET', `${PP}/studio-ai`, P(S, false)),
   r('projects.studioAi.parts.list', 'GET', `${PP}/studio-ai/parts`, P([ADM], false)),
   r('projects.studioAi.targets.put', 'PUT', `${PP}/studio-ai/targets`, P([ADM, DEVi], true, { handlerChecks: 'saveStudioAiTargets: admin + INTERNAL developer (studioAi/handlers.ts:125-130; partner DEV denied); assertFlag (feature switch, fail-closed => 503 FEATURE_OFF) after the permission check' }), V),

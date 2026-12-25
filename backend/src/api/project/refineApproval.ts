@@ -16,7 +16,7 @@ import { OBJ } from '../cms/objects.ts';
 import type { ObjectStore } from '../cms/services.ts';
 import { MAX_REVISION, K, META, approvalOps, bad, intIn, iso, loadEnv, metaStageOp, noteOf, pre, strictBody, summaryOf } from './common.ts';
 import type { ProjEnv, Summary } from './common.ts';
-import { HEX64, PAGE_KEY_RE, headKey, isObj, loadRoot, modeOf, pageDocOk, pageKeyOf, refineError, setup } from './refine.ts';
+import { HEX64, PAGE_KEY_RE, customerVisibleOf, headKey, isObj, loadRoot, modeOf, pageDocOk, pageKeyOf, refineError, setup } from './refine.ts';
 import type { RefineServices, RootInfo } from './refine.ts';
 import { imageContentType, prepareVersionHtml, putOnce, sha256Utf8, verifiedImage } from './versionCopy.ts';
 import type { PreparedHtml } from './versionCopy.ts';
@@ -40,8 +40,6 @@ export function refineWorkHashOf(pages: readonly { pageKey: string; curSha: stri
 }
 const flagsOf = (ctx: Parameters<Handler>[0]): ReturnType<RefineServices['flags']> => ctx.deps.services.refine?.flags() ?? OFF;
 const flagsOn = (f: ReturnType<RefineServices['flags']>): boolean => (f.htmlIo === 'internal' || f.htmlIo === 'on') && (f.studioMode === 'internal' || f.studioMode === 'on');
-/** customerVisible of the re-approval version: only when BOTH switches are 'on' (otherwise proxy approval only). studio flags.ts refineCustomerVisible. */
-const customerVisibleOf = (f: ReturnType<RefineServices['flags']>): boolean => f.htmlIo === 'on' && f.studioMode === 'on';
 const recKey = (o: string, p: string, tail: string) => ({ PK: tenantPk(o, 'P', p), SK: sk('APPROVAL', tail) });
 const statusUrl = (p: string, jobId: string): string => `/projects/${p}/jobs/${jobId}`;
 

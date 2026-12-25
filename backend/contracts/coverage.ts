@@ -48,7 +48,7 @@ export const COVERAGE: Readonly<Record<keyof typeof FREEZE_FUNCTIONS, Target>> =
   submitDesign: route('projects.design.submit'),
   submitStudioDesign: route('projects.design.submitStudio'),
   transitionDesign: route('projects.design.withdraw', 'projects.design.reopen', 'projects.design.approve', 'projects.design.proxyApprove'),
-  designRefine: route('projects.design.refine.export', 'projects.design.refine.import'),
+  designRefine: route('projects.design.refine.export', 'projects.design.refine.import', 'projects.design.refine.revert'),
   submitDesignRefine: route('projects.design.refine.submit'),
   transitionDesignRefine: route('projects.design.refine.withdraw', 'projects.design.refine.approve', 'projects.design.refine.proxyApprove'),
   // --- sitemap
@@ -99,6 +99,9 @@ export const EXTRA_ROUTE_COVERAGE: readonly { routeId: string; note: string; own
   { routeId: 'projects.pins.resolve', note: 'amend-6: Firebase designPin op resolve', owner: 'U5' },
   { routeId: 'projects.pins.reopen', note: 'amend-6: Firebase designPin op reopen', owner: 'U5' },
   { routeId: 'projects.pins.delete', note: 'amend-6: Firebase designPin op delete', owner: 'U5' },
+  { routeId: 'projects.design.refine.status.get', note: 'amend-7: Firebase designRefine op status', owner: 'U5' },
+  { routeId: 'projects.design.refine.pages.revs.list', note: 'amend-7: replaces the Firestore read of designRefine/r{N}/pages/{k}/revs', owner: 'U5' },
+  { routeId: 'projects.design.refine.html.get', note: 'amend-7: replaces the Firestore read of designRefine/r{N}/html/{sha} (HTML via presigned GET)', owner: 'U5' },
   { routeId: 'projects.studioAi.pages.variants.get', note: 'amend-6: replaces the Firestore read of studioAiVariants (HTML via presigned GET)', owner: 'U5' },
   { routeId: 'projects.studioAi.pages.images.get', note: 'amend-6: replaces the Firestore read of studioAiImages', owner: 'U5' },
   { routeId: 'present.usage.get', note: 'amend-6: replaces the Firestore read of presentUsage', owner: 'U5' },
