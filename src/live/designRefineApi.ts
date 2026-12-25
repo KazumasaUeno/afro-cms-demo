@@ -5,7 +5,7 @@ import { app, db, EMULATOR } from './firebase';
 import { FUNCTIONS_REGION } from './functionsRegion';
 import { fetchAiImageFor } from './aiVersionApi';
 import { BACKEND_AWS } from '@/aws/config';
-import { awsRefineImport, awsRefineStatus, awsRefineSubmit, awsRefineTransition, awsRefineUnsupported } from '@/aws/data/refine';
+import { awsRefineHtmlFetcher, awsRefineImport, awsRefineRevDocs, awsRefineRevert, awsRefineStatus, awsRefineSubmit, awsRefineTransition } from '@/aws/data/refine';
 import {
   createRefineHtmlReader, refineImportInput, refineKnownImgHashes, refineRevertInput, refineRevsOf, refineStatusInput, refineStatusOf, submitRefineInput, transitionRefineInput,
   type RefineHtmlDoc, type RefineHtmlReader, type RefineRevView, type RefineStatusView, type RefineTransitionAction,
@@ -37,7 +37,7 @@ function fns(): Functions {
 
 /** 状態（mode・今できるか・理由・残りの版・系列のページ）。形が違えば null（画面は区画を出さない） */
 export async function fetchRefineStatus(projectId: string): Promise<RefineStatusView | null> {
-  if (BACKEND_AWS) return awsRefineStatus();
+  if (BACKEND_AWS) return refineStatusOf(await awsRefineStatus(projectId));
   const { data } = await httpsCallable<unknown, unknown>(fns(), 'designRefine', { timeout: CALL_TIMEOUT_MS })(refineStatusInput(projectId));
   return refineStatusOf(data);
 }
@@ -58,7 +58,7 @@ export async function importRefine(projectId: string, a: Parameters<typeof refin
 }
 
 export async function revertRefine(projectId: string, a: Parameters<typeof refineRevertInput>[1]): Promise<RefineWriteResult> {
-  if (BACKEND_AWS) return awsRefineUnsupported();
+  if (BACKEND_AWS) return writeResultOf(await awsRefineRevert(refineRevertInput(projectId, a)));
   const { data } = await httpsCallable<unknown, unknown>(fns(), 'designRefine', { timeout: CALL_TIMEOUT_MS })(refineRevertInput(projectId, a));
   return writeResultOf(data);
 }
@@ -99,6 +99,7 @@ const versionHtmlDoc = (projectId: string, rev: number) => async (sha: string): 
 export function useRefineHtmlReader(projectId: string | null, root: number | null, approvedRevision: number | null = null): RefineHtmlReader | null {
   return useMemo(() => {
     if (!projectId || root === null) return null;
+    if (BACKEND_AWS) return createRefineHtmlReader([awsRefineHtmlFetcher(projectId)]); // the server resolves series copy -> root version itself
     const fetches = [seriesHtmlDoc(projectId, root), versionHtmlDoc(projectId, root)];
     if (approvedRevision !== null && approvedRevision !== root) fetches.push(versionHtmlDoc(projectId, approvedRevision));
     return createRefineHtmlReader(fetches);
@@ -107,15 +108,17 @@ export function useRefineHtmlReader(projectId: string | null, root: number | nul
 
 /** 根の版の目録の imgHashes（取り込みで埋め込み画像を元に戻してよい sha。B-5）。読めなければ空（呼び出し側は HTML の参照からも集める） */
 export async function fetchRefineKnownImgHashes(projectId: string, root: number): Promise<string[]> {
+  if (BACKEND_AWS) return []; // no catalogue read route: the caller also collects them from the HTML refs (the server re-checks R-3)
   const s = await getDoc(doc(db, 'projects', projectId, 'designVersions', `r${root}`));
   return s.exists() ? refineKnownImgHashes(s.data()) : [];
 }
 
 /** 画像の読み口（根の版の aiImg。書き出し・プレビューの画像。検査は studioImages が行う） */
-export const refineImageFetcher = (projectId: string, root: number): FetchStudioImage => fetchAiImageFor(projectId, root);
+export const refineImageFetcher = (projectId: string, root: number): FetchStudioImage => (BACKEND_AWS ? async () => null : fetchAiImageFor(projectId, root)); // AWS: no version image route yet = placeholder frames
 
 /** ページの履歴（k の昇順・最大 50 件）。壊れた文書は除いて bad に数える。1 回の getDocs（購読しない。取り込み・戻すの後は reload） */
 export async function fetchRefineRevs(projectId: string, root: number, pageKey: string): Promise<{ revs: RefineRevView[]; bad: number }> {
+  if (BACKEND_AWS) return refineRevsOf(await awsRefineRevDocs(projectId, pageKey));
   const snap = await getDocs(query(collection(db, 'projects', projectId, 'designRefine', `r${root}`, 'pages', pageKey, 'revs'), orderBy('k', 'asc'), limit(REFINE_LIMITS.maxHistory)));
   return refineRevsOf(snap.docs.map((d) => ({ id: d.id, data: d.data() })));
 }

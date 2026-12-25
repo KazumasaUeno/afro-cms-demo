@@ -1,5 +1,5 @@
-// AWS design pins (backend feat/aws-integ-u3 social.ts: projects.pins.list GET /pins, projects.pins.create POST /pins body {ctx,pageKey,variant,device,x,y,text,requestId}).
-// The server has NO edit / resolve / reopen / delete route and no htmlSha / seq / authorKey: those ops fail with a clear message (gap reported to the backend), htmlSha is a fixed placeholder, seq = creation order.
+// AWS design pins (backend feat/aws-integ-u3 social.ts, amend-6): GET /pins (items carry seq + htmlSha), POST /pins {ctx,pageKey,variant,device,x,y,text,requestId,expectHtmlSha?},
+// PATCH /pins/{id} {text} (If-Match-Version = pin seq), POST /pins/{id}:resolve|:reopen {baseSeq}, DELETE /pins/{id}?baseSeq=N. 409 details.reason -> the screen's pin texts (pinFailureReason).
 import type { ApiClient } from '../api/client';
 import { AwsApiError } from '../api/errors';
 import { dataBus, projectTag } from './bus';
@@ -10,6 +10,7 @@ import { previousRevisions, type PinStats } from '@/features/studioAi/pins/pinDo
 
 type Raw = Record<string, unknown>;
 const NO_SHA = '0'.repeat(64);
+const HEX64 = /^[0-9a-f]{64}$/;
 const ms = (v: unknown): number => { const t = typeof v === 'string' ? Date.parse(v) : NaN; return Number.isFinite(t) ? t : 0; };
 const pp = (pid: string) => `/projects/${encodeURIComponent(pid)}`;
 
@@ -20,8 +21,8 @@ export function pinViewFromAws(it: Raw, uid: string, seq: number): PinView | nul
   if (!(PIN_VARIANTS as readonly unknown[]).includes(it.variant) || !(PIN_DEVICE_IDS as readonly unknown[]).includes(it.device)) return null;
   if (typeof it.x !== 'number' || typeof it.y !== 'number') return null;
   return {
-    id, pageKey: it.pageKey, variant: it.variant as PinView['variant'], device: it.device as PinView['device'], ctx: it.ctx, htmlSha: NO_SHA, x: it.x, y: it.y, text: it.text,
-    status: it.status === 'resolved' ? 'resolved' : 'open', authorSide: it.authorSide === 'client' ? 'client' : 'afro', mine: typeof it.authorUid === 'string' && it.authorUid === uid, seq, createdAt: ms(it.createdAt),
+    id, pageKey: it.pageKey, variant: it.variant as PinView['variant'], device: it.device as PinView['device'], ctx: it.ctx, htmlSha: typeof it.htmlSha === 'string' && HEX64.test(it.htmlSha) ? it.htmlSha : NO_SHA, x: it.x, y: it.y, text: it.text,
+    status: it.status === 'resolved' ? 'resolved' : 'open', authorSide: it.authorSide === 'client' ? 'client' : 'afro', mine: typeof it.authorUid === 'string' && it.authorUid === uid, seq: typeof it.seq === 'number' && Number.isInteger(it.seq) && it.seq >= 0 ? it.seq : seq, createdAt: ms(it.createdAt),
   };
 }
 export function pinViewsFromAws(items: readonly Raw[], uid: string): PinView[] {
@@ -55,12 +56,21 @@ export function createAwsPinsPort(api: () => ApiClient, a: { projectId: string; 
       return revs.flatMap((c) => of(items, c, q));
     },
     async call(input: PinCallInput) {
-      if (input.op !== 'create') { const e = new AwsApiError('failed-precondition', '現在このバックエンドでは、ピンの編集・解決・削除はできません', 400, 'UNSUPPORTED'); e.reason = 'unsupported'; throw e; }
-      await api().send('POST', `${pp(a.projectId)}/pins`, {
-        key: input.requestId,
-        body: { ctx: input.ctx, pageKey: input.pageKey, variant: input.variant, device: input.device, x: input.x, y: input.y, text: input.text, requestId: input.requestId },
-      });
-      dataBus.emit(projectTag(a.projectId, 'pins'));
+      const base = `${pp(a.projectId)}/pins`;
+      const one = (id: string | undefined) => `${base}/${encodeURIComponent(String(id))}`;
+      try {
+        if (input.op === 'create') {
+          await api().send('POST', base, {
+            key: input.requestId,
+            body: { ctx: input.ctx, pageKey: input.pageKey, variant: input.variant, device: input.device, x: input.x, y: input.y, text: input.text, requestId: input.requestId, ...(input.expectHtmlSha ? { expectHtmlSha: input.expectHtmlSha } : {}) },
+          });
+        } else if (input.op === 'edit') await api().send('PATCH', one(input.pinId), { body: { text: input.text }, ifMatch: input.baseSeq });
+        else if (input.op === 'delete') await api().send('DELETE', one(input.pinId), { query: { baseSeq: input.baseSeq } });
+        else await api().send('POST', `${one(input.pinId)}:${input.op}`, { body: { baseSeq: input.baseSeq } });
+      } catch (e) {
+        if (e instanceof AwsApiError && e.code === 'aborted' && !e.details?.reason) e.reason = 'conflict'; // baseSeq moved (VERSION_CONFLICT)
+        throw e;
+      } finally { dataBus.emit(projectTag(a.projectId, 'pins')); }
     },
   };
 }

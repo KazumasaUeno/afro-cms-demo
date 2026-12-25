@@ -31,7 +31,7 @@ test('pins: server list -> PinView (mine from authorUid, seq by creation order),
   assert.deepEqual(v.map((x) => [x.seq, x.mine]), [[1, true], [2, false]]);
   assert.deepEqual(pinStatsFromAws(items).total, { open: 3, openClient: 2 });
 });
-test('pins port: create posts the strict body with requestId as the key; edit is refused (reason unsupported); list filters by place', async () => {
+test('pins port: create posts the strict body with requestId as the key; list filters by place', async () => {
   const api = fake({ list: () => [pin({}), pin({ pageKey: 'a-other' })] });
   const port = createAwsPinsPort(() => api, { projectId: 'p1', uid: 'u1', previousUpTo: null });
   assert.equal((await port.list({ ctx: 'work', pageKey: 'a-top', variant: 'minimal', device: 'pc1280' })).length, 1);
@@ -41,7 +41,6 @@ test('pins port: create posts the strict body with requestId as the key; edit is
   assert.equal(c.p, '/projects/p1/pins');
   assert.equal(c.o.key, rid);
   assert.deepEqual(Object.keys(c.o.body).sort(), ['ctx', 'device', 'pageKey', 'requestId', 'text', 'variant', 'x', 'y']);
-  await assert.rejects(() => port.call({ projectId: 'p1', op: 'resolve', ctx: 'work', pinId: 'x', baseSeq: 1 }), (e) => e.reason === 'unsupported');
 });
 
 test('build / quality: withdraw reads the revision first; approve keeps stagingUrl; checks / na / complete go to the backend keys', async () => {

@@ -5,8 +5,9 @@ import { app, db, EMULATOR } from './firebase';
 import { FUNCTIONS_REGION } from './functionsRegion';
 import { useSnapshot } from './useSnapshot';
 import { BACKEND_AWS } from '@/aws/config';
-import { awsDeletePage, awsPurge, awsResetStyle, awsSaveTargets, awsStartRun, readStudio, studioTag } from '@/aws/data/studio';
+import { awsDeletePage, awsPurge, awsReadPageVariants, awsReadVariant, awsReadWorkImage, awsResetStyle, awsSaveTargets, awsStartRun, readStudio, studioTag } from '@/aws/data/studio';
 import { useApiQuery } from '@/aws/data/useApiQuery';
+import { STUDIO_AI_VARIANT_IDS } from '@/shared/ai/studioAiVariants';
 import {
   parseStudioAiUsage, parseStudioAiLock, parseStudioAiPage, parseStudioAiStyle, parseStudioAiTargets, parseStudioAiVariant,
   type StudioAiUsage, type StudioAiLockDoc, type StudioAiPageDoc, type StudioAiStyleDoc, type StudioAiTargetsDoc, type StudioAiVariantDoc,
@@ -121,10 +122,18 @@ export const sectionFromAws = (b: Record<string, unknown>): AwsSection => ({
   style: parseStudioAiStyle(b.style),
   lockUntil: (b.lock as { active?: boolean; until?: string } | undefined)?.active ? (Date.parse(String((b.lock as { until?: string }).until)) || null) : null,
 });
-function useAwsStudioSection(projectId: string, enabled: boolean) {
+function useAwsStudioSection(projectId: string, enabled: boolean, selectedKey: string | null) {
   const q = useAwsStudio<AwsSection>(projectId, enabled, sectionFromAws, NO_SECTION);
-  // the variants' HTML / images have no read route on this backend yet: the page states show, the previews stay empty
-  return useMemo(() => ({ pages: q.data.pages, style: q.data.style, lockUntil: q.data.lockUntil, variants: EMPTY_VARIANTS, loading: q.loading, variantsLoading: false, error: q.error }), [q.data, q.loading, q.error]);
+  // variant HTML: presigned read of the CURRENT slot per variant (amend-6). Re-read when the page's current slot / sha changes (a new run); the URL itself is never kept.
+  const page = selectedKey ? q.data.pages.find((p) => p.pageKey === selectedKey) : undefined;
+  const stamp = page ? STUDIO_AI_VARIANT_IDS.map((id) => `${page.variants[id]?.cur ?? '-'}${page.variants[id]?.curSha ?? ''}`).join('|') : '';
+  const v = useApiQuery<Record<string, StudioAiVariantDoc>>(enabled && selectedKey && page ? `savv:${projectId}:${selectedKey}:${stamp}` : null, async () => {
+    const raw = await awsReadPageVariants(projectId, selectedKey!, STUDIO_AI_VARIANT_IDS);
+    const out: Record<string, StudioAiVariantDoc> = {};
+    for (const [k, d] of Object.entries(raw)) { const parsed = parseStudioAiVariant(d); if (parsed) out[k] = parsed; }
+    return out;
+  }, EMPTY_VARIANTS);
+  return useMemo(() => ({ pages: q.data.pages, style: q.data.style, lockUntil: q.data.lockUntil, variants: v.data, loading: q.loading, variantsLoading: v.loading, error: q.error ?? v.error }), [q.data, q.loading, q.error, v.data, v.loading, v.error]);
 }
 /** useSnapshot の empty は読み込み中に毎回返る。リテラルを渡すと描画のたびに新しい参照になり、依存に入れた effect が回り続ける（画面が固まる）ため、必ず定数にする */
 const EMPTY_VARIANTS: Record<string, StudioAiVariantDoc> = {};
@@ -132,7 +141,7 @@ const EMPTY_LOCK: StudioAiLockDoc = { lockUntil: null };
 
 /** スタジオの AI 区画の購読: ページの状態（全ページ）・案の型・案件の lock・選んだページの案（a / b の 2 スロット） */
 export function useStudioAiSection(projectId: string, enabled: boolean, selectedKey: string | null) {
-  if (BACKEND_AWS) return useAwsStudioSection(projectId, enabled); // eslint-disable-line react-hooks/rules-of-hooks
+  if (BACKEND_AWS) return useAwsStudioSection(projectId, enabled, selectedKey); // eslint-disable-line react-hooks/rules-of-hooks
   const pages = useSnapshot<StudioAiPageDoc[]>(enabled ? `sap:${projectId}` : null, (next, fail) =>
     onSnapshot(collection(db, 'projects', projectId, 'studioAiPages'), (s) => next(s.docs.map((d) => parseStudioAiPage(d.id, d.data())).filter((p): p is StudioAiPageDoc => !!p)), fail), EMPTY_PAGES);
   const style = useSnapshot<StudioAiStyleDoc | null>(enabled ? `sas:${projectId}` : null, (next, fail) =>
@@ -168,7 +177,7 @@ export function useNow(deadlines: readonly (number | null)[]): number {
 
 /** 案のスロット文書（studioAiVariants/{variant}-{slot}）の HTML を 1 回読む（curSha が無い古いページの sha256 を作るため。購読は張らない） */
 export const fetchSlotHtml = (projectId: string) => async (pageKey: string, slotDocId: string): Promise<string | null> => {
-  if (BACKEND_AWS) return null;
+  if (BACKEND_AWS) { const v = slotDocId.split('-')[0]!; const d = await awsReadVariant(projectId, pageKey, v); return d && `${v}-${String(d.slot)}` === slotDocId && typeof d.html === 'string' ? d.html : null; }
   const s = await getDoc(doc(db, 'projects', projectId, 'studioAiPages', pageKey, 'studioAiVariants', slotDocId));
   const h = s.exists() ? s.data().html : null;
   return typeof h === 'string' ? h : null;
@@ -176,7 +185,7 @@ export const fetchSlotHtml = (projectId: string) => async (pageKey: string, slot
 
 /** 作業中の案の画像（studioAiPages/{pageKey}/studioAiImages/{sha}。U7）を 1 件 get する。社内（admin・担当）だけ読める。無い・読めないは null（その枠はプレースホルダー）。購読は張らない */
 export const fetchWorkImage = (projectId: string, pageKey: string): FetchStudioImage => async (sha) => {
-  if (BACKEND_AWS) return null;
+  if (BACKEND_AWS) return awsReadWorkImage(projectId, pageKey, sha);
   const s = await getDoc(doc(db, 'projects', projectId, 'studioAiPages', pageKey, 'studioAiImages', sha));
   return s.exists() ? s.data() : null;
 };

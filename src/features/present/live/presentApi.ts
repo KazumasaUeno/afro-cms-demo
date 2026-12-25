@@ -30,7 +30,7 @@ import { afterHtmlOf, beforeImagesOf } from './afterImages';
 import { newSiteOf, splitVariantDocs } from './presentLiveModel';
 import type { PresentLivePort, PresentRunView } from './presentPort';
 import { BACKEND_AWS } from '@/aws/config';
-import { awsPresentPort } from '@/aws/data/present';
+import { awsPresentPort, createAwsPresentReads } from '@/aws/data/present';
 
 const PART_FIELD = 'html';
 const BLOB_FIELD = 'data';
@@ -164,5 +164,5 @@ const firebasePresentPort: PresentLivePort = {
   },
 };
 
-/** AWS build: the REST subset replaces the Firebase calls / snapshots; loadBefore / loadScreenshot / loadPhotos stay on the Firebase shape until the backend serves them by URL (reported gap). */
-export const livePresentPort: PresentLivePort = BACKEND_AWS ? { ...firebasePresentPort, ...awsPresentPort, loadBefore: async () => null, loadScreenshot: async () => null, loadPhotos: async () => new Map() } : firebasePresentPort;
+/** AWS build: the REST subset replaces the Firebase calls / snapshots; before / screenshot / photos / usage are read through the presigned URLs of the run GET. */
+export const livePresentPort: PresentLivePort = BACKEND_AWS ? { ...firebasePresentPort, ...awsPresentPort, ...createAwsPresentReads() } : firebasePresentPort;
