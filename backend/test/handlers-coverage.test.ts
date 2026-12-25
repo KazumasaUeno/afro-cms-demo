@@ -7,7 +7,6 @@ import { HANDLERS } from '../src/api/handlers.ts';
 
 /** routeId -> owner unit. Shrink only. */
 const NOT_YET: Record<string, string> = {
-  'projects.design.submit': 'U3b design (submitDesign: in-house review request; mirror of design.submitStudio)',
   'admin.usage.get': 'U3e/ops (usage dashboard; no frontend part 2 need)',
   'projects.documents.list': 'post-cutover (rollout) - U3c cms documents',
   'projects.forms.list': 'post-cutover (rollout) - U3c forms',
