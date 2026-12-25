@@ -14,7 +14,7 @@ export class CognitoError extends Error {
   constructor(kind: 'network' | 'rejected', awsType = '') { super(kind); this.name = 'CognitoError'; this.kind = kind; this.awsType = awsType; }
 }
 
-export interface CognitoDeps { region: string; clientId: string; fetchFn?: typeof fetch; now?(): number }
+export interface CognitoDeps { region: string; clientId: string; /** signup-only app client (SignUp / ConfirmSignUp / ResendConfirmationCode) */ signupClientId?: string; fetchFn?: typeof fetch; now?(): number }
 
 export function createCognito(d: CognitoDeps) {
   const f = d.fetchFn ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
@@ -63,6 +63,12 @@ export function createCognito(d: CognitoDeps) {
       const b = await call('InitiateAuth', { AuthFlow: 'REFRESH_TOKEN_AUTH', ClientId: d.clientId, AuthParameters: { REFRESH_TOKEN: refreshToken } });
       return toTokens(b.AuthenticationResult, refreshToken);
     },
+    /** Self sign-up for an invited address (PreSignUp checks INVITE#; Cognito mails a 6-digit code). username = normalized email. */
+    async signUp(email: string, name: string, password: string): Promise<void> {
+      await call('SignUp', { ClientId: d.signupClientId ?? '', Username: email, Password: password, UserAttributes: [{ Name: 'email', Value: email }, { Name: 'name', Value: name }] });
+    },
+    async confirmSignUp(email: string, code: string): Promise<void> { await call('ConfirmSignUp', { ClientId: d.signupClientId ?? '', Username: email, ConfirmationCode: code }); },
+    async resendCode(email: string): Promise<void> { await call('ResendConfirmationCode', { ClientId: d.signupClientId ?? '', Username: email }); },
     async revoke(refreshToken: string): Promise<void> { await call('RevokeToken', { ClientId: d.clientId, Token: refreshToken }).catch(() => undefined); },
     /** TOTP enrolment (access token with the self-service scope, only while not yet enrolled). */
     async associateTotp(accessToken: string): Promise<string> {

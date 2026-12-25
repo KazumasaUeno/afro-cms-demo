@@ -5,6 +5,7 @@ import { createCognito, CognitoError, otpauthUri } from '../../src/aws/auth/cogn
 import { afterPassword, afterTotp, failureText, isSixDigits, LOGIN_FAILED_TEXT, CODE_FAILED_TEXT, NETWORK_TEXT } from '../../src/aws/auth/machine.ts';
 import { createTokenStore, needsRefresh, SESSION_END_TEXT } from '../../src/aws/auth/tokenStore.ts';
 import { pickActiveOrg, hasOrgChoice } from '../../src/aws/org.ts';
+import { signUpMessage, SIGNUP_BAD_CODE, SIGNUP_NO_INVITE } from '../../src/aws/auth/signup.ts';
 import { authErrorMessage } from '../../src/live/authErrors.ts';
 
 const ok = (body) => ({ ok: true, status: 200, text: async () => JSON.stringify(body) });
@@ -107,4 +108,24 @@ test('company switcher: shown only with 2+ companies; saved company kept if stil
   assert.equal(hasOrgChoice(null), false);
   assert.equal(hasOrgChoice({ orgs: [orgs[0]], activeOrg: 'o1', setActiveOrg() {} }), false);
   assert.equal(hasOrgChoice({ orgs, activeOrg: 'o1', setActiveOrg() {} }), true);
+});
+
+test('invited sign-up: SignUp (email + name) -> ConfirmSignUp -> Resend use the signup-only client; failures map to the screen texts', async () => {
+  const calls = [];
+  const rep = [ok({}), ok({}), ok({}), ng('UserLambdaValidationException'), ng('UsernameExistsException'), ng('CodeMismatchException'), ng('ExpiredCodeException'), ng('InvalidPasswordException')];
+  const c = createCognito({ region: 'ap-northeast-1', clientId: 'CID', signupClientId: 'SID', fetchFn: async (url, init) => { calls.push({ target: init.headers['X-Amz-Target'], body: JSON.parse(init.body) }); return rep.shift(); } });
+  await c.signUp('a@b.jp', '山田 太郎', 'password1');
+  await c.confirmSignUp('a@b.jp', '123456');
+  await c.resendCode('a@b.jp');
+  assert.deepEqual(calls[0], { target: 'AWSCognitoIdentityProviderService.SignUp', body: { ClientId: 'SID', Username: 'a@b.jp', Password: 'password1', UserAttributes: [{ Name: 'email', Value: 'a@b.jp' }, { Name: 'name', Value: '山田 太郎' }] } });
+  assert.deepEqual(calls[1], { target: 'AWSCognitoIdentityProviderService.ConfirmSignUp', body: { ClientId: 'SID', Username: 'a@b.jp', ConfirmationCode: '123456' } });
+  assert.deepEqual(calls[2], { target: 'AWSCognitoIdentityProviderService.ResendConfirmationCode', body: { ClientId: 'SID', Username: 'a@b.jp' } });
+  const texts = [];
+  for (let i = 0; i < 5; i++) { try { await c.signUp('a@b.jp', 'n', 'p'); } catch (e) { texts.push(signUpMessage(e)); } }
+  assert.equal(texts[0], SIGNUP_NO_INVITE);
+  assert.equal(texts[1], authErrorMessage({ code: 'auth/email-already-in-use' }));
+  assert.equal(texts[2], SIGNUP_BAD_CODE);
+  assert.equal(texts[3], SIGNUP_BAD_CODE);
+  assert.equal(texts[4], 'パスワードは 8 文字以上で入力してください');
+  assert.equal(signUpMessage(new CognitoError('network')), authErrorMessage({ code: 'auth/network-request-failed' }));
 });

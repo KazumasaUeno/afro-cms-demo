@@ -9,6 +9,8 @@ export interface AwsConfig {
   /** Cognito region and the screen's app client id (CUSTOM_AUTH + refresh only). */
   region: string;
   clientId: string;
+  /** Signup-only app client (invited self sign-up). Empty = the sign-up link is hidden. */
+  signupClientId: string;
   /** Shown in the authenticator app (otpauth issuer). */
   issuer: string;
   /** AppSync Events (realtime signals). Empty = no realtime (the screens still read through the API; the band shows 'signal lost'). */
@@ -24,6 +26,7 @@ export function readAwsConfig(e: Env = import.meta.env as unknown as Env): AwsCo
     apiBase: (e.VITE_AWS_API_BASE ?? '').replace(/\/+$/, ''),
     region: e.VITE_AWS_REGION ?? 'ap-northeast-1',
     clientId: e.VITE_AWS_COGNITO_CLIENT_ID ?? '',
+    signupClientId: e.VITE_AWS_COGNITO_SIGNUP_CLIENT_ID ?? '',
     issuer: e.VITE_AWS_TOTP_ISSUER ?? 'AFRO CMS',
     eventsHttpHost: e.VITE_AWS_EVENTS_HTTP_HOST ?? '',
     eventsRealtimeHost: e.VITE_AWS_EVENTS_REALTIME_HOST ?? '',

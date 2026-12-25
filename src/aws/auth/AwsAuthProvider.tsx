@@ -38,7 +38,7 @@ export function AwsAuthProvider({ children, deps }: { children: ReactNode; deps?
 
   const built = useMemo<Built>(() => {
     const store = deps?.store ?? createTokenStore(window.localStorage, window.sessionStorage);
-    const cognito = deps?.cognito ?? createCognito({ region: cfg.region, clientId: cfg.clientId });
+    const cognito = deps?.cognito ?? createCognito({ region: cfg.region, clientId: cfg.clientId, signupClientId: cfg.signupClientId });
     const api = deps?.api ?? createApiClient({
       baseUrl: cfg.apiBase,
       getToken: () => getToken(),
@@ -202,6 +202,12 @@ export function AwsAuthProvider({ children, deps }: { children: ReactNode; deps?
     // POST /public/auth/password-reset:start {email}: always 200 (no account enumeration); the existing screen shows its "sent if registered" notice
     resetPassword: async (email) => { await startPasswordReset(cfg.apiBase, email); },
     confirmReset: async (email, code, newPassword) => { await confirmPasswordReset(cfg.apiBase, { email, code, newPassword }); },
+    // invited self sign-up: CognitoError is thrown as is (the screen maps awsType with signUpMessage); then the normal signIn (password -> TOTP enrolment)
+    signUp: cfg.signupClientId ? {
+      start: (mail, name, password) => cognito.signUp(normalizeEmail(mail), name.trim(), password),
+      confirm: (mail, code) => cognito.confirmSignUp(normalizeEmail(mail), code),
+      resend: (mail) => cognito.resendCode(normalizeEmail(mail)),
+    } : undefined,
     recheck: async () => undefined,
     signOut,
   }), [state, login, cognito, api, finish, signOut]);

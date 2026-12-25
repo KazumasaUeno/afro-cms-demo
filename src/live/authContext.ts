@@ -33,6 +33,12 @@ export interface AuthValue {
   resetPassword: (email: string) => Promise<void>;
   /** AWS 版だけ: 再設定の確認（メールで届く 6 桁のコード＋新しいパスワード）。Firebase 版では undefined（メールのリンクで決める） */
   confirmReset?: (email: string, code: string, newPassword: string) => Promise<void>;
+  /** AWS 版だけ: 招待を受けた方の初回登録（Cognito SignUp → メールの 6 桁 → ConfirmSignUp）。Firebase 版では undefined（招待メールのリンクでパスワードを決める） */
+  signUp?: {
+    start: (email: string, name: string, password: string) => Promise<void>;
+    confirm: (email: string, code: string) => Promise<void>;
+    resend: (email: string) => Promise<void>;
+  };
   /** 確認メールのリンクを開いた後に押す（ユーザー情報と ID トークンを取り直す） */
   recheck: () => Promise<void>;
   signOut: (reason?: string) => Promise<void>;

@@ -12,6 +12,7 @@ import { ROLE_HOME } from '../session';
 import { BACKEND_AWS } from '@/aws/config';
 import { TotpStepBody } from '@/aws/auth/TotpStep';
 import { resetConfirmMessage } from '@/aws/auth/passwordReset';
+import { signUpMessage } from '@/aws/auth/signup';
 
 const LOGIN_PATHS = ['/login', '/dev/login', '/portal/login'];
 
@@ -62,6 +63,9 @@ export default function LiveLoginPage() {
   const [newPw2, setNewPw2] = useState('');
   const [resetDone, setResetDone] = useState(false);
   const [password, setPassword] = useState('');
+  // AWS 版だけ: 招待を受けた方の初回登録（form -> メールの 6 桁 code）。Firebase 版は招待メールのリンクでパスワードを決める
+  const [signingUp, setSigningUp] = useState<null | 'form' | 'code'>(null);
+  const [fullName, setFullName] = useState('');
   /** 2026-12-18 ユーザー: ログインしたままにする（既定は外す＝共用のパソコンに残さない。BACKEND_FIREBASE §28.8） */
   const [remember, setRemember] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -119,6 +123,66 @@ export default function LiveLoginPage() {
           わからない場合はアフロの担当者にお問い合わせください。
         </Typography>
         <Button variant="contained" fullWidth onClick={() => { void auth.signOut(); }}>ログアウト</Button>
+      </Frame>
+    );
+  }
+
+  if (signingUp && auth.signUp) {
+    const su = auth.signUp;
+    const back = () => { setSigningUp(null); setError(null); setCode(''); setNewPw(''); setNewPw2(''); setFullName(''); };
+    const start = (e: FormEvent) => {
+      e.preventDefault();
+      if (!EMAIL_RE.test(email.trim())) { setError('メールアドレスの形式を確認してください'); return; }
+      if (!fullName.trim()) { setError('お名前を入力してください'); return; }
+      if (newPw.length < 8) { setError('パスワードは 8 文字以上で入力してください'); return; }
+      if (newPw !== newPw2) { setError('確認用のパスワードが一致しません'); return; }
+      if (busy) return;
+      setBusy(true); setError(null);
+      su.start(email, fullName, newPw).then(() => { setBusy(false); setSigningUp('code'); }, (err) => { setBusy(false); setError(signUpMessage(err)); });
+    };
+    const confirmCode = (e: FormEvent) => {
+      e.preventDefault();
+      if (!/^\d{6}$/.test(code.trim())) { setError('メールに届いた 6 桁のコードを入力してください'); return; }
+      if (busy) return;
+      setBusy(true); setError(null);
+      // after confirmation: the normal login (password -> authenticator enrolment)
+      su.confirm(email, code.trim()).then(
+        () => auth.signIn(email, newPw, remember).then(() => setBusy(false), (err) => { setBusy(false); back(); setError(authErrorMessage(err)); }),
+        (err) => { setBusy(false); setError(signUpMessage(err)); },
+      );
+    };
+    const resend = () => {
+      if (busy) return;
+      setBusy(true); setError(null);
+      su.resend(email).then(() => { setBusy(false); toast('確認コードを送り直しました'); }, (err) => { setBusy(false); setError(signUpMessage(err)); });
+    };
+    return (
+      <Frame title="初回の登録">
+        {signingUp === 'code' ? (
+          <Box component="form" noValidate onSubmit={confirmCode}>
+            <Stack spacing={2}>
+              <Alert severity="success"><b>{email.trim()}</b> に確認コード（6 桁）をメールで送りました。コードを入力してください。届かない場合は、迷惑メールのフォルダを確かめてください。</Alert>
+              <TextField label="確認コード（6 桁）" value={code} onChange={(e) => setCode(e.target.value)} fullWidth required inputProps={{ inputMode: 'numeric', autoComplete: 'one-time-code', maxLength: 6, spellCheck: false }} />
+              {error && <Alert severity="error" role="alert">{error}</Alert>}
+              <Button type="submit" variant="contained" size="large" disabled={busy}>{busy ? '送信しています…' : '登録を完了する'}</Button>
+              <Button variant="outlined" disabled={busy} onClick={resend}>確認コードを送り直す</Button>
+              <Button variant="text" disabled={busy} onClick={back}>ログインへ戻る</Button>
+            </Stack>
+          </Box>
+        ) : (
+          <Box component="form" noValidate onSubmit={start}>
+            <Stack spacing={2}>
+              <Typography variant="body2">招待を受けたメールアドレスで登録します。登録後、メールに確認コードをお送りします。</Typography>
+              <TextField label="メールアドレス" type="email" value={email} onChange={(e) => setEmail(e.target.value)} fullWidth required inputProps={{ inputMode: 'email', autoComplete: 'username', autoCapitalize: 'none', spellCheck: false }} />
+              <TextField label="お名前" value={fullName} onChange={(e) => setFullName(e.target.value)} fullWidth required inputProps={{ autoComplete: 'name' }} />
+              <TextField label="パスワード" type="password" value={newPw} onChange={(e) => setNewPw(e.target.value)} fullWidth required inputProps={{ autoComplete: 'new-password' }} />
+              <TextField label="パスワード（確認）" type="password" value={newPw2} onChange={(e) => setNewPw2(e.target.value)} fullWidth required inputProps={{ autoComplete: 'new-password' }} />
+              {error && <Alert severity="error" role="alert">{error}</Alert>}
+              <Button type="submit" variant="contained" size="large" disabled={busy}>{busy ? '送信しています…' : '登録する'}</Button>
+              <Button variant="text" disabled={busy} onClick={back}>ログインへ戻る</Button>
+            </Stack>
+          </Box>
+        )}
       </Frame>
     );
   }
@@ -239,6 +303,11 @@ export default function LiveLoginPage() {
           <Button variant="text" size="small" disabled={busy} onClick={() => { setResetting(true); setResetSent(false); setResetDone(false); setError(null); }} sx={{ alignSelf: 'center' }}>
             パスワードを忘れた方
           </Button>
+          {BACKEND_AWS && auth.signUp && (
+            <Button variant="text" size="small" disabled={busy} onClick={() => { setSigningUp('form'); setNewPw(''); setNewPw2(''); setError(null); }} sx={{ alignSelf: 'center' }}>
+              招待を受けた方（初回の登録）
+            </Button>
+          )}
         </Stack>
       </Box>
     </Frame>
