@@ -1,7 +1,7 @@
 // Request pipeline for api-identity / api-admin (HTTP API payload v2). Order (security U2): route lookup (unknown => 404, handler never runs) ->
 // authenticate -> facts (server-side loads only) -> P0 incl. lock GetItem on the counter table -> judge (authz.ts) -> header protocol -> handler -> response.
 // The org a handler acts in is `ctx.orgId` (= decision.orgId) ONLY (C1): the path param `o` is removed from `ctx.params`.
-import { ACTIVE_ORG_HEADER, IDEMPOTENCY_HEADER, IF_MATCH_VERSION_HEADER, REQUEST_ID_HEADER, VERSION_RESPONSE_HEADER, matchRoute } from '../../../contracts/index.ts';
+import { ACTIVE_ORG_HEADER, IDEMPOTENCY_HEADER, IF_MATCH_VERSION_HEADER, REQUEST_ID_HEADER, VERSION_RESPONSE_HEADER, matchRoute, stripApiBase } from '../../../contracts/index.ts';
 import type { RouteSpec } from '../../../contracts/index.ts';
 import { ApiError, toHttpError } from '../../platform/errors.ts';
 import { judge, sourceIpOf } from '../../platform/authz.ts';
@@ -122,7 +122,8 @@ export async function handleHttp(deps: AppDeps, ev: HttpEvent): Promise<HttpResu
   try {
     const method = ev.requestContext?.http?.method ?? 'GET';
     const path = ev.rawPath ?? '/';
-    const m = matchRoute(method, path);
+    const rel = stripApiBase(path);
+    const m = rel === undefined ? undefined : matchRoute(method, rel);
     if (!m) { log.warn('unknown_route'); throw new ApiError('NOT_FOUND'); } // handler never runs; no reason, no auth oracle
     const { spec } = m;
     const handler = deps.handlers[spec.id];

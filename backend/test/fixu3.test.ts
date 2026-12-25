@@ -198,7 +198,7 @@ function apiWorld() {
   db.put('main', { ...T.projectMember(A, P, 'dev1'), memberRole: 'developer', flags: {}, ...s1 });
   const deps: AppDeps = { now: () => NOW, log: (id) => createLogger((l) => lines.push(l), { requestId: id }), ports: { tenant: () => db, global: () => db }, counter: new Counter(), handlers: HANDLERS, services: {} };
   const call = (method: string, path: string, o: { body?: unknown; key?: string; q?: Record<string, string> } = {}) => {
-    const ev: HttpEvent = { requestContext: { http: { method, sourceIp: '1.2.3.4' }, authorizer: { jwt: { claims: { sub: 'dev1', email: 'dev1@x.com', email_verified: 'true', mfa_enrolled: 'true' } } } }, rawPath: path, ...(o.q ? { queryStringParameters: o.q } : {}), headers: { 'idempotency-key': o.key ?? 'key-0000000000000001' }, ...(o.body !== undefined ? { body: JSON.stringify(o.body) } : {}) };
+    const ev: HttpEvent = { requestContext: { http: { method, sourceIp: '1.2.3.4' }, authorizer: { jwt: { claims: { sub: 'dev1', email: 'dev1@x.com', email_verified: 'true', mfa_enrolled: 'true' } } } }, rawPath: '/v1' + path, ...(o.q ? { queryStringParameters: o.q } : {}), headers: { 'idempotency-key': o.key ?? 'key-0000000000000001' }, ...(o.body !== undefined ? { body: JSON.stringify(o.body) } : {}) };
     return handleHttp(deps, ev).then((r) => ({ ...r, json: r.body ? JSON.parse(r.body) as Record<string, any> : {} }));
   };
   return { db, call, deps };

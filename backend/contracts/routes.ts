@@ -243,6 +243,14 @@ function toRegex(path: string): RegExp {
 const paramCount = (p: string): number => (p.match(/\{[a-zA-Z]+\}/g) ?? []).length;
 const COMPILED = ROUTES.map((spec) => ({ spec, re: toRegex(spec.path) })).sort((a, b) => paramCount(a.spec.path) - paramCount(b.spec.path));
 
+/** HTTP API の基底パス。API Gateway は /v1/... のまま Lambda へ渡す（rawPath）。ROUTES の path はこの下の相対パス。infra の経路 = API_BASE + ROUTES の path（infra テストで照合）。 */
+export const API_BASE = '/v1';
+
+/** rawPath から API_BASE を 1 つだけ外す。API_BASE 配下でなければ undefined（=404）。 */
+export function stripApiBase(rawPath: string): string | undefined {
+  return rawPath.startsWith(`${API_BASE}/`) ? rawPath.slice(API_BASE.length) : undefined;
+}
+
 export interface RouteMatch {
   spec: RouteSpec;
   params: Record<string, string>;

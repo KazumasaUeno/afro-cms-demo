@@ -37,7 +37,7 @@ function world(meta: Record<string, unknown> = {}) {
     const headers: Record<string, string> = { 'idempotency-key': o.key ?? `key-${String(++n).padStart(16, '0')}` };
     if (['cli', 'nov', 'cli2'].includes(sub)) headers['x-active-org'] = A;
     if (o.ifMatch !== undefined) headers['if-match-version'] = String(o.ifMatch);
-    const ev: HttpEvent = { requestContext: { http: { method, sourceIp: '1.2.3.4' }, authorizer: { jwt: { claims: { sub, email: `${sub}@x.com`, email_verified: 'true', mfa_enrolled: 'true' } } } }, rawPath: path.split('?')[0], ...(path.includes('?') ? { queryStringParameters: Object.fromEntries(new URLSearchParams(path.split('?')[1])) } : {}), headers, ...(o.body !== undefined ? { body: JSON.stringify(o.body) } : {}) };
+    const ev: HttpEvent = { requestContext: { http: { method, sourceIp: '1.2.3.4' }, authorizer: { jwt: { claims: { sub, email: `${sub}@x.com`, email_verified: 'true', mfa_enrolled: 'true' } } } }, rawPath: '/v1' + path.split('?')[0], ...(path.includes('?') ? { queryStringParameters: Object.fromEntries(new URLSearchParams(path.split('?')[1])) } : {}), headers, ...(o.body !== undefined ? { body: JSON.stringify(o.body) } : {}) };
     return handleHttp(deps, ev).then((r) => ({ ...r, json: r.body ? JSON.parse(r.body) as Record<string, any> : {} }));
   };
   const meta0 = () => db.tables.main.get(`${META(A, P).PK}||META`) as Record<string, any>;

@@ -105,7 +105,7 @@ function pworld(o: { device?: string } = {}) {
   const call = (sub: string, method: string, path: string, x: { body?: unknown; key?: string } = {}) => {
     const headers: Record<string, string> = {};
     if (method !== 'GET') headers['idempotency-key'] = x.key ?? `key-${String(++n).padStart(16, '0')}`;
-    const ev: HttpEvent = { requestContext: { http: { method, sourceIp: '1.2.3.4' }, authorizer: { jwt: { claims: { sub, email: `${sub}@x.com`, email_verified: 'true', mfa_enrolled: 'true' } } } }, rawPath: path, headers, ...(x.body !== undefined ? { body: JSON.stringify(x.body) } : {}) };
+    const ev: HttpEvent = { requestContext: { http: { method, sourceIp: '1.2.3.4' }, authorizer: { jwt: { claims: { sub, email: `${sub}@x.com`, email_verified: 'true', mfa_enrolled: 'true' } } } }, rawPath: '/v1' + path, headers, ...(x.body !== undefined ? { body: JSON.stringify(x.body) } : {}) };
     return handleHttp(deps, ev).then((r) => ({ ...r, json: r.body ? JSON.parse(r.body) as Record<string, any> : {} }));
   };
   const run = (id: string) => db.tables.main.get(`${presentKeys.run(AFRO, id).PK}||META`) as Record<string, any> | undefined;
@@ -150,7 +150,7 @@ test('CR-M2 studio: a page left running by an expired lock reads failed, and a n
   db.put('main', { ...G.org(O), name: 'A', status: 'active', ver: 1, schema_version: 1 }); db.put('main', U('adm', 'admin')); db.put('main', { ...G.projMap(P), orgId: O, state: 'active', schema_version: 1 });
   db.put('main', { ...T.project(O, P), archived: false, ver: 1, schema_version: 1, metaRev: 0 });
   const deps: AppDeps = { now: () => NOW, log: (id) => createLogger((l) => lines.push(l), { requestId: id }), ports: { tenant: () => db, global: () => db }, counter: new Counter(), handlers: HANDLERS, services: {} };
-  const ev: HttpEvent = { requestContext: { http: { method: 'GET', sourceIp: '1.2.3.4' }, authorizer: { jwt: { claims: { sub: 'adm', email: 'adm@x.com', email_verified: 'true', mfa_enrolled: 'true' } } } }, rawPath: `/projects/${P}/studio-ai`, headers: {} };
+  const ev: HttpEvent = { requestContext: { http: { method: 'GET', sourceIp: '1.2.3.4' }, authorizer: { jwt: { claims: { sub: 'adm', email: 'adm@x.com', email_verified: 'true', mfa_enrolled: 'true' } } } }, rawPath: `/v1/projects/${P}/studio-ai`, headers: {} };
   const r = await handleHttp(deps, ev); const j = JSON.parse(r.body!) as Record<string, any>; assert.equal(r.statusCode, 200, r.body);
   assert.equal(j.lock.active, false); assert.equal(j.pages[0].status, 'failed'); assert.ok(Object.values(j.pages[0].variants as Record<string, any>).every((v) => v.last === 'failed' && v.errorCode === 'lease-expired'));
   resetStudioRuntime();

@@ -54,7 +54,7 @@ function world(o: { mode?: 'off' | 'internal' | 'on'; noObjects?: boolean; desig
     if (sub.startsWith('cli')) headers['x-active-org'] = A;
     if (method !== 'GET') headers['idempotency-key'] = x.key ?? `key-${String(++n).padStart(16, '0')}`;
     if (x.ifMatch !== undefined) headers['if-match-version'] = String(x.ifMatch);
-    const ev: HttpEvent = { requestContext: { http: { method, sourceIp: '1.2.3.4' }, authorizer: { jwt: { claims: { sub, email: `${sub}@x.com`, email_verified: 'true', mfa_enrolled: 'true' } } } }, rawPath: path, headers, ...(x.query ? { queryStringParameters: x.query } : {}), ...(x.body !== undefined ? { body: JSON.stringify(x.body) } : {}) };
+    const ev: HttpEvent = { requestContext: { http: { method, sourceIp: '1.2.3.4' }, authorizer: { jwt: { claims: { sub, email: `${sub}@x.com`, email_verified: 'true', mfa_enrolled: 'true' } } } }, rawPath: '/v1' + path, headers, ...(x.query ? { queryStringParameters: x.query } : {}), ...(x.body !== undefined ? { body: JSON.stringify(x.body) } : {}) };
     return handleHttp(deps, ev).then((r) => ({ ...r, json: r.body ? JSON.parse(r.body) as Record<string, any> : {} }));
   };
   const item = (...sk: string[]) => db.tables.main.get(`${K(A, P, ...sk).PK}||${K(A, P, ...sk).SK}`) as Record<string, any> | undefined;

@@ -45,7 +45,7 @@ function world(o: { mode?: 'off' | 'internal' | 'on'; design?: Record<string, un
   const call = (sub: string, body: unknown, key?: string, action = 'submit') => {
     const headers: Record<string, string> = { 'idempotency-key': key ?? `key-${String(++n).padStart(16, '0')}` };
     if (sub === 'cli') headers['x-active-org'] = A;
-    const ev: HttpEvent = { requestContext: { http: { method: 'POST', sourceIp: '1.2.3.4' }, authorizer: { jwt: { claims: { sub, email: `${sub}@x.com`, email_verified: 'true', mfa_enrolled: 'true' } } } }, rawPath: `/projects/${P}/design:${action}`, headers, body: JSON.stringify(body) };
+    const ev: HttpEvent = { requestContext: { http: { method: 'POST', sourceIp: '1.2.3.4' }, authorizer: { jwt: { claims: { sub, email: `${sub}@x.com`, email_verified: 'true', mfa_enrolled: 'true' } } } }, rawPath: `/v1/projects/${P}/design:${action}`, headers, body: JSON.stringify(body) };
     return handleHttp(deps, ev).then((r) => ({ ...r, json: r.body ? JSON.parse(r.body) as Record<string, any> : {} }));
   };
   const get = (t: 'main' | 'audit', pk: string, sk: string) => db.tables[t].get(`${pk}||${sk}`) as Record<string, any> | undefined;

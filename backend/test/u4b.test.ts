@@ -36,7 +36,7 @@ function world() {
   const deps: AppDeps = { now: () => NOW, log: (id) => createLogger(() => {}, { requestId: id }), ports: { tenant: () => db, global: () => db }, counter: { async get() { return null; }, async put() { return true; } }, handlers: HANDLERS, services: {} };
   const call = (sub: string, path: string) => {
     const headers: Record<string, string> = sub.startsWith('cli') ? { 'x-active-org': A } : {};
-    const ev: HttpEvent = { requestContext: { http: { method: 'GET', sourceIp: '1.2.3.4' }, authorizer: { jwt: { claims: { sub, email: `${sub}@x.com`, email_verified: 'true', mfa_enrolled: 'true' } } } }, rawPath: path, headers };
+    const ev: HttpEvent = { requestContext: { http: { method: 'GET', sourceIp: '1.2.3.4' }, authorizer: { jwt: { claims: { sub, email: `${sub}@x.com`, email_verified: 'true', mfa_enrolled: 'true' } } } }, rawPath: '/v1' + path, headers };
     return handleHttp(deps, ev).then((r) => ({ ...r, json: r.body ? JSON.parse(r.body) as Record<string, any> : {} }));
   };
   return { db, call, ports: { tenant: () => db, global: () => db } };

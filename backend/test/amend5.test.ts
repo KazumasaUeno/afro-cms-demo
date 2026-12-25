@@ -36,7 +36,7 @@ function world(opts: { status?: string; pwResult?: 'ok' | 'invalidPassword' } = 
     },
   };
   const call = (path: string, body: unknown, ip = '9.9.9.9') => {
-    const ev: HttpEvent = { requestContext: { http: { method: 'POST', sourceIp: ip } }, rawPath: `/public/auth/password-reset:${path}`, headers: {}, body: JSON.stringify(body) };
+    const ev: HttpEvent = { requestContext: { http: { method: 'POST', sourceIp: ip } }, rawPath: `/v1/public/auth/password-reset:${path}`, headers: {}, body: JSON.stringify(body) };
     return handleHttp(deps, ev).then((r) => ({ ...r, json: r.body ? JSON.parse(r.body) as Record<string, any> : {} }));
   };
   return { db, counter, call, sent, sets, signouts, sleeps, setPw: (r: 'ok' | 'invalidPassword') => { pwResult = r; } };

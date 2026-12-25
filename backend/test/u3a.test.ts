@@ -46,7 +46,7 @@ function world(handlers: Readonly<Record<string, Handler>> = HANDLERS) {
     if (o.org) headers['x-active-org'] = o.org;
     if (o.ver !== undefined) headers['if-match-version'] = String(o.ver);
     if (o.key !== null) headers['idempotency-key'] = o.key ?? `key-${String(++n).padStart(16, '0')}`;
-    const ev: HttpEvent = { requestContext: { http: { method, sourceIp: '1.2.3.4' }, authorizer: { jwt: { claims: { sub, email: `${sub}@x.com`, email_verified: 'true', mfa_enrolled: 'true', ...(o.authTime !== undefined ? { auth_time: o.authTime } : {}), ...(o.iat !== undefined ? { iat: o.iat } : {}) } } } }, rawPath: path, headers, ...(o.body !== undefined ? { body: JSON.stringify(o.body) } : {}) };
+    const ev: HttpEvent = { requestContext: { http: { method, sourceIp: '1.2.3.4' }, authorizer: { jwt: { claims: { sub, email: `${sub}@x.com`, email_verified: 'true', mfa_enrolled: 'true', ...(o.authTime !== undefined ? { auth_time: o.authTime } : {}), ...(o.iat !== undefined ? { iat: o.iat } : {}) } } } }, rawPath: '/v1' + path, headers, ...(o.body !== undefined ? { body: JSON.stringify(o.body) } : {}) };
     return handleHttp(deps, ev).then((r) => ({ ...r, json: r.body ? JSON.parse(r.body) as Record<string, any> : {} }));
   };
   return { db, counter, deps, call, sent };
@@ -137,7 +137,7 @@ test('preSignUp: username must equal lowercase(invite e-mail); mixed-case / othe
 test('lock key consistency: Verify trigger (userName) and API P0 (cognito:username / email claim) read ONE counter key; usernameOf is the lowercase e-mail', async () => {
   assert.equal(usernameOf(' A@X.com '), 'a@x.com'); assert.equal(nameHash('A@X.com'), nameHash(usernameOf('a@x.com'))); assert.equal(nameHash('A@X.com'), emailHash('a@x.com'));
   const w = world(); w.counter.m.set(nameHash('lockme@x.com'), { PK: nameHash('lockme@x.com'), failCount: 0, lockEvents: [1, 2, 3], adminLockAt: 5, lockLog: [], ver: 3 });
-  const ev = (claims: Record<string, string>): HttpEvent => ({ requestContext: { http: { method: 'GET', sourceIp: '1.2.3.4' }, authorizer: { jwt: { claims: { sub: 'lockme', email_verified: 'true', mfa_enrolled: 'true', ...claims } } } }, rawPath: '/users', headers: {} });
+  const ev = (claims: Record<string, string>): HttpEvent => ({ requestContext: { http: { method: 'GET', sourceIp: '1.2.3.4' }, authorizer: { jwt: { claims: { sub: 'lockme', email_verified: 'true', mfa_enrolled: 'true', ...claims } } } }, rawPath: '/v1/users', headers: {} });
   for (const c of [{ email: 'lockme@x.com' } as Record<string, string>, { 'cognito:username': 'lockme@x.com', email: 'lockme@x.com' }, { username: 'LockMe@X.com', email: 'lockme@x.com' }]) { const r = await handleHttp(w.deps, ev(c)); assert.equal(r.statusCode, 403); assert.equal(JSON.parse(r.body).error.reason, 'ACCOUNT_LOCKED_ADMIN'); }
   const r2 = await handleHttp(w.deps, ev({ 'cognito:username': 'someone-else@x.com', email: 'lockme@x.com' })); assert.notEqual(JSON.parse(r2.body).error?.reason, 'ACCOUNT_LOCKED_ADMIN');
 });
@@ -260,7 +260,7 @@ test('DynamoDB adapter: expressions, cancellation reasons, query cursor', async 
 });
 test('M3: a token without any usable username claim fails closed (401), the handler never runs', async () => {
   let ran = 0; const w = world({ 'users.list': async () => { ran++; return { statusCode: 200, body: {} }; } });
-  const ev: HttpEvent = { requestContext: { http: { method: 'GET', sourceIp: '1.2.3.4' }, authorizer: { jwt: { claims: { sub: 'adm', email_verified: 'true', mfa_enrolled: 'true' } } } }, rawPath: '/users', headers: {} };
+  const ev: HttpEvent = { requestContext: { http: { method: 'GET', sourceIp: '1.2.3.4' }, authorizer: { jwt: { claims: { sub: 'adm', email_verified: 'true', mfa_enrolled: 'true' } } } }, rawPath: '/v1/users', headers: {} };
   const r = await handleHttp(w.deps, ev); assert.equal(r.statusCode, 401); assert.equal(ran, 0);
 });
 test('L4: org idleMinutes with no activity record yet: request is allowed (no 500), the record is written; stale record => IDLE_TIMEOUT', async () => {
