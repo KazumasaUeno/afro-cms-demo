@@ -68,13 +68,15 @@ test('HTTP API: CMS の経路はすべて api-cms 宛・JWT つき・汎用 prox
     const api = stack(env, 'api');
     const routes = res(api, 'AWS::ApiGatewayV2::Route').map(([, r]) => r.Properties);
     for (const path of CMS_ROUTES) {
-      const r = routes.find((x: Json) => x.RouteKey === `ANY ${path}`);
-      assert.ok(r, path);
-      assert.equal(r.AuthorizationType, 'JWT');
+      for (const m of ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']) {
+        const r = routes.find((x: Json) => x.RouteKey === `${m} ${path}`);
+        assert.ok(r, `${m} ${path}`);
+        assert.equal(r.AuthorizationType, 'JWT');
+      }
     }
     const integ = res(api, 'AWS::ApiGatewayV2::Integration');
     assert.equal(integ.filter(([, i]) => flat(i.Properties.IntegrationUri).includes('FnapiCms')).length, 1, '統合は 1 つを共有');
-    assert.ok(routes.some((x: Json) => x.RouteKey === 'ANY /v1/{proxy+}') && routes.some((x: Json) => x.RouteKey === 'ANY /v1/admin/{proxy+}'));
+    assert.ok(routes.some((x: Json) => x.RouteKey === 'GET /v1/{proxy+}') && routes.some((x: Json) => x.RouteKey === 'DELETE /v1/admin/{proxy+}'));
   }
 });
 
@@ -117,6 +119,6 @@ test('HTTP API の CORS: 許可元は画面の 1 つだけ・資格情報なし�
     assert.ok(!c.AllowCredentials);
     const routes = res(stack(env, 'api'), 'AWS::ApiGatewayV2::Route');
     assert.ok(routes.length > 0);
-    assert.ok(!routes.some(([, r]) => /OPTIONS/.test(r.Properties.RouteKey)));
+    assert.ok(!routes.some(([, r]) => /^(OPTIONS|ANY) /.test(r.Properties.RouteKey)), 'ANY/OPTIONS の経路があるとプリフライトが JWT に当たる');
   }
 });
