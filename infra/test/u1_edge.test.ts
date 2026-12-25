@@ -130,6 +130,13 @@ test('HTTP API: 経路は GET /v1/health と U3a の 2 本（/v1/admin/{proxy+}�
     assert.equal(stages.length, 1);
     const sp = stages[0][1].Properties;
     assert.ok(sp.DefaultRouteSettings.ThrottlingRateLimit > 0 && sp.DefaultRouteSettings.ThrottlingBurstLimit > 0);
+    // SEC M3: 公開経路（認可なし）は 1 本ずつ約 1 rps・burst 5。ステージ既定より小さい。経路が先に作られる依存あり
+    assert.deepEqual(Object.keys(sp.RouteSettings).sort(), PUBLIC_ROUTES.map((p) => `POST ${p}`).sort());
+    for (const v of Object.values(sp.RouteSettings) as { ThrottlingRateLimit: number; ThrottlingBurstLimit: number }[]) { assert.equal(v.ThrottlingRateLimit, 1); assert.equal(v.ThrottlingBurstLimit, 5); assert.ok(v.ThrottlingRateLimit < sp.DefaultRouteSettings.ThrottlingRateLimit); }
+    const pubIds = res(api, 'AWS::ApiGatewayV2::Route').filter(([, r]) => PUBLIC_ROUTES.some((p) => r.Properties.RouteKey === `POST ${p}`)).map(([id]) => id);
+    assert.equal(pubIds.length, PUBLIC_ROUTES.length);
+    for (const id of pubIds) assert.ok((stages[0][1].DependsOn ?? []).includes(id), `ステージの経路設定は公開経路 ${id} の後`);
+    assert.equal(res(api, 'AWS::Lambda::Function').every(([, f]) => f.Properties.ReservedConcurrentExecutions === undefined), true); // 予約同時実行は使わない（アカウントの上限）
     assert.ok(sp.AccessLogSettings?.DestinationArn);
     assert.ok(!flat(sp.AccessLogSettings.Format).includes('Authorization'));
     assert.equal(res(api, 'AWS::ApiGatewayV2::Api').length, 1);

@@ -11,7 +11,7 @@ import * as logs from 'aws-cdk-lib/aws-logs';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import type { Construct } from 'constructs';
 import { appFn } from '../constructs/fn.ts';
-import { ADMIN_ROUTE_PREFIX, API_THROTTLE, CMS_ROUTES, PUBLIC_ROUTES, pfx } from '../names.ts';
+import { ADMIN_ROUTE_PREFIX, API_THROTTLE, CMS_ROUTES, PUBLIC_ROUTES, PUBLIC_ROUTE_THROTTLE, USERS_ACTION_ROUTE, pfx } from '../names.ts';
 import type { AppEnv } from '../names.ts';
 
 export interface ApiStackProps extends StackProps {
@@ -31,7 +31,7 @@ export interface ApiStackProps extends StackProps {
 /**
  * U1 HTTP API の骨組み: Cognito の JWT 認可（アプリのクライアントのアクセストークン）・health の 1 本だけ。
  * 業務の経路は U2 以降。1 関数＝1 ロール（api-health はログ以外の権限なし）。HTTP API には WAF を付けられない（REQ-AWS-205 の決定）ので、
- * 守りは JWT 認可＋ステージのスロットル。CORS は画面の URL（CloudFront の初期ドメイン）が確定してから U2 で足す。
+ * 守りは JWT 認可＋ステージのスロットル（公開経路は 1 本ずつさらに絞る）。CORS は下の corsPreflight（許可元は画面の 1 つだけ）。
  */
 // ANY にしない: OPTIONS が ANY の経路（JWT 認可付き）に当たると、CORS のプリフライトが 401 になる（stg で実測）。OPTIONS は経路を持たせず API Gateway の CORS 応答に任せる
 // 経路ごとの許可（SourceArn）は経路 × メソッドで増え、Lambda のリソースポリシー上限（20KB）を超える → 関数ごとに API 単位の許可 1 つにする（経路の絞り込みは API 側の経路定義が担う）
@@ -88,11 +88,15 @@ export class ApiStack extends Stack {
     for (const path of CMS_ROUTES) api.addRoutes({ path, methods: API_METHODS, integration: cmsIntegration, authorizer: jwt });
     // 認証なし（パスワード再設定。ログイン前の人が呼ぶ）。具体的な経路なので汎用の proxy より先に当たる。api-identity が回数制限・応答の固定（列挙対策）をする
     const identityIntegration = new HttpLambdaIntegration('IdentityPublicIntegration', props.identityFn, SCOPED);
-    for (const path of PUBLIC_ROUTES) api.addRoutes({ path, methods: [apigwv2.HttpMethod.POST], integration: identityIntegration });
+    const publicRoutes = PUBLIC_ROUTES.flatMap((path) => api.addRoutes({ path, methods: [apigwv2.HttpMethod.POST], integration: identityIntegration }));
+    // 公開経路は認可なし＝ステージ全体の 50 rps を 2 本で食い潰されうる → 経路ごとに約 1 rps・burst 5（ステージの経路設定）。予約同時実行は付けない（アカウントの上限の都合）
+    const cfnStage = stage.node.defaultChild as apigwv2.CfnStage;
+    cfnStage.addPropertyOverride('RouteSettings', Object.fromEntries(PUBLIC_ROUTES.map((path) => [`POST ${path}`, { ThrottlingRateLimit: PUBLIC_ROUTE_THROTTLE.rate, ThrottlingBurstLimit: PUBLIC_ROUTE_THROTTLE.burst }])));
+    for (const r of publicRoutes) cfnStage.node.addDependency(r); // 経路ができてから設定する（先に参照すると CFN が失敗する）
     const adminIntegration = new HttpLambdaIntegration('AdminIntegration', props.adminFn, SCOPED);
     api.addRoutes({ path: `${ADMIN_ROUTE_PREFIX}/{proxy+}`, methods: API_METHODS, integration: adminIntegration, authorizer: jwt });
     // POST /v1/users/{uid}:unlock（唯一の POST /users/*）は api-admin（認証の回数表への書き込み権限を持つのは api-admin だけ）。他の /users のメソッドは api-identity のまま。{seg} は 1 区間（「{uid}:unlock」を受ける）
-    api.addRoutes({ path: '/v1/users/{seg}', methods: [apigwv2.HttpMethod.POST], integration: adminIntegration, authorizer: jwt });
+    api.addRoutes({ path: USERS_ACTION_ROUTE, methods: [apigwv2.HttpMethod.POST], integration: adminIntegration, authorizer: jwt });
     api.addRoutes({ path: '/v1/{proxy+}', methods: API_METHODS, integration: new HttpLambdaIntegration('IdentityIntegration', props.identityFn, SCOPED), authorizer: jwt });
 
     new cloudwatch.Alarm(this, 'Api5xx', {

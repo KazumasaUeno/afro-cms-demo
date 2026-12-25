@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { API_BASE, ROUTES } from '../../backend/contracts/index.ts';
-import { CMS_ROUTES, PUBLIC_ROUTES, ADMIN_ROUTE_PREFIX } from '../lib/names.ts';
+import { CMS_ROUTES, PUBLIC_ROUTES, ADMIN_ROUTE_PREFIX, API_BASE as INFRA_API_BASE, USERS_ACTION_ROUTE } from '../lib/names.ts';
 
 const norm = (p: string): string => p.replace(/\{[a-zA-Z]+\+?\}/g, '{}');
 const contract = new Set(ROUTES.map((r) => norm(r.path)));
@@ -25,4 +25,9 @@ test('infra の {proxy+} 経路は API_BASE 配下で、配下に contracts の 
     assert.ok([...contract].some((c) => c.startsWith(pre)), `${p}: no contract path under ${pre}`);
   }
   assert.ok(ADMIN_ROUTE_PREFIX.startsWith(`${API_BASE}/`));
+});
+
+test('infra の API_BASE は backend contracts の API_BASE と同じ・users の 1 経路は API_BASE から組み立てる', () => {
+  assert.equal(INFRA_API_BASE, API_BASE);
+  assert.equal(USERS_ACTION_ROUTE, `${API_BASE}/users/{seg}`);
 });

@@ -40,6 +40,7 @@ test('api-identity: Cognito は AdminGetUser / AdminSetUserPassword / AdminUserG
     const put = res(t, 'AWS::IAM::Policy').flatMap(([, r]) => r.Properties.PolicyDocument.Statement as Json[]).filter((s) => JSON.stringify(s.Condition ?? {}).includes('PWR#'));
     assert.equal(put.length, 1);
     assert.deepEqual(put[0].Condition['ForAllValues:StringLike']['dynamodb:LeadingKeys'], ['PWR#*', 'PWRIP#*']);
+    assert.equal(put[0].Condition.Null['dynamodb:LeadingKeys'], 'false'); // SEC L3: キー無しの書き込みは通さない
     assert.equal(put[0].Action, 'dynamodb:PutItem');
     const fn = res(t, 'AWS::Lambda::Function').find(([, r]) => /api-identity$/.test(String(r.Properties.FunctionName)));
     assert.ok(fn?.[1].Properties.Environment.Variables.USER_POOL_ID, 'USER_POOL_ID');

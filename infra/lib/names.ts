@@ -110,6 +110,12 @@ export const CMS_ROUTES = ['/v1/projects/{p}/cms/{proxy+}', '/v1/projects/{p}/up
 export const PUBLIC_ROUTES = ['/v1/public/auth/password-reset:start', '/v1/public/auth/password-reset:confirm'] as const;
 /** HTTP API の経路: 管理者専用の接頭辞は api-admin、残りの /v1/* は api-identity（経路の許可表は Lambda 側が持ち、表に無い経路は 404）。 */
 export const ADMIN_ROUTE_PREFIX = '/v1/admin';
+/** HTTP API の基底パス（backend contracts の API_BASE と同じ値。api-base.test.ts が照合）。 */
+export const API_BASE = '/v1';
+/** POST /v1/users/{uid}:unlock だけ api-admin 宛（{seg} は 1 区間）。 */
+export const USERS_ACTION_ROUTE = `${API_BASE}/users/{seg}`;
+/** 公開経路 1 本ごとのステージのスロットル（約 1 rps・burst 5。ステージ全体の 50 rps を 2 本が食い潰さない。予約同時実行は使わない＝アカウントの上限の都合）。 */
+export const PUBLIC_ROUTE_THROTTLE = { rate: 1, burst: 5 };
 
 export const tenantRoleName = (env: AppEnv): string => `${pfx(env)}-tenant-data`;
 export const globalRoleName = (env: AppEnv): string => `${pfx(env)}-global-data`;
