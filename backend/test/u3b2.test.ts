@@ -252,7 +252,7 @@ test('pins: validation, partner denied, customer only on the customer-visible ve
   const s = await w.call('dev1', 'POST', `${base}/pins`, { body: pin({ requestId: 'req-id-0000000002', ctx: 'work' }) }); assert.equal(s.statusCode, 201);
   assert.equal(w.db.tables.main.get('T#org-a#P#p1||PINMETA')?.total, 2);
   assert.equal((await w.call('dev1', 'GET', `${base}/pins`)).json.items.length, 2);
-  assert.equal((await w.call('cli', 'GET', `${base}/pins`)).statusCode, 403);
+  assert.equal((await w.call('cli', 'GET', `${base}/pins`)).statusCode, 200); // amend-6: customers read the pins of the version they may see (firestore.rules:637)
   // customer-invisible or old versions are refused
   w.db.put('main', { ...K(A, P, 'DESIGN', 'V', '1'), revision: 1, contentHash: HASH, customerVisible: false, ver: 1, schema_version: 1 });
   assert.equal((await w.call('cli', 'POST', `${base}/pins`, { body: pin({ requestId: 'req-id-0000000003' }) })).statusCode, 409);

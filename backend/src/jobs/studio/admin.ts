@@ -19,7 +19,7 @@ import { fromIdem } from '../../api/identity/util.ts';
 import { view, ifMatchOf, saveDocOp } from '../../api/project/docs.ts';
 import { K, bad, iso, loadEnv, metaStageCheck, pre, projectPk, strictBody, summaryOf, withArchivedGuard } from '../../api/project/common.ts';
 import { deriveJobId, jobAdvanceOp, jobCreateOp, jobKey } from '../ai/store.ts';
-import { STUDIO_OBJ, STUDIO_PAGE_KEY_RE, STUDIO_RUN_ID_RE, studioKeys } from './model.ts';
+import { STUDIO_OBJ, STUDIO_PAGE_KEY_RE, STUDIO_RUN_ID_RE, STUDIO_VARIANTS, studioKeys } from './model.ts';
 import { studioRuntime } from './runtime.ts';
 import { vcreate } from './steps.ts';
 
@@ -296,6 +296,34 @@ const purge: Handler = async (ctx) => {
   return fromIdem(r);
 };
 
+// ---- amend-6 reads: presigned GET (120 s) of a variant HTML / a work image. Tenant credential + tenant key (t/{org}/p/{pid}/studio/...). Never the key itself, never the HTML in a response.
+const READ_URL_SEC = 120;
+const notFound = (): ApiError => new ApiError('NOT_FOUND');
+/** GET studio-ai/pages/{pageKey}/variants/{variant}: the CURRENT slot of the page variant. Firebase studioAiVariants get: admin or assigned developer (firestore.rules:519). */
+const getVariant: Handler = async (ctx) => {
+  const k = ctx.params.pageKey ?? '', v = ctx.params.variant ?? '';
+  if (!STUDIO_PAGE_KEY_RE.test(k) || !(STUDIO_VARIANTS as readonly string[]).includes(v)) throw notFound();
+  const e = await loadEnv(ctx);
+  const pg = await e.t.get('main', studioKeys.page(e.org, e.p, k));
+  const pv = obj(obj(pg?.variants)[v]);
+  if (!pg || (pv.cur !== 'a' && pv.cur !== 'b')) throw notFound();
+  const slot = await e.t.get('main', studioKeys.slot(e.org, e.p, k, v, pv.cur));
+  if (!slot || typeof slot.htmlS3Key !== 'string' || !slot.htmlS3Key.startsWith(STUDIO_OBJ.pagePrefix(e.org, e.p, k))) throw notFound();
+  const url = await objectsOf(e.org).presignGet(slot.htmlS3Key, READ_URL_SEC, { contentDisposition: 'attachment; filename="page.html"' });
+  return { statusCode: 200, body: { url, expiresInSec: READ_URL_SEC, pageKey: k, variant: v, slot: pv.cur, gen: pv.curGen ?? null, sha: slot.htmlSha256 ?? null, bytes: slot.bytes ?? null, checkStatus: slot.checkStatus ?? null, checkCodes: slot.checkCodes ?? [], images: slot.images ?? [] } as unknown as AttrValue };
+};
+/** GET studio-ai/pages/{pageKey}/images/{sha}: a catalogued work image (STUDIO#PC#{k}#IMG#{sha}); firestore.rules:529. */
+const getImage: Handler = async (ctx) => {
+  const k = ctx.params.pageKey ?? '', sha = ctx.params.sha ?? '';
+  if (!STUDIO_PAGE_KEY_RE.test(k) || !/^[0-9a-f]{64}$/.test(sha)) throw notFound();
+  const e = await loadEnv(ctx);
+  const it = await e.t.get('main', studioKeys.image(e.org, e.p, k, sha));
+  const ext = mimeExt(it?.mime);
+  if (!it || !ext) throw notFound();
+  const url = await objectsOf(e.org).presignGet(STUDIO_OBJ.img(e.org, e.p, k, sha, ext), READ_URL_SEC);
+  return { statusCode: 200, body: { url, expiresInSec: READ_URL_SEC, sha, mime: it.mime, w: it.w ?? null, h: it.h ?? null, bytes: it.bytes ?? null, role: it.role ?? null } as unknown as AttrValue };
+};
+
 export const studioAdminHandlers: Record<string, Handler> = {
   'projects.studioAi.get': getStatus,
   'projects.studioAi.parts.list': listParts,
@@ -303,4 +331,6 @@ export const studioAdminHandlers: Record<string, Handler> = {
   'projects.studioAi.style.reset': resetStyle,
   'projects.studioAi.pages.delete': deletePage,
   'projects.studioAi.purge': purge,
+  'projects.studioAi.pages.variants.get': getVariant,
+  'projects.studioAi.pages.images.get': getImage,
 };

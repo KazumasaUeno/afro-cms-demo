@@ -391,8 +391,30 @@ const photoPut: Handler = async (ctx) => {
   return fromIdem(r);
 };
 
+// ---- amend-6 reads ----------------------------------------------------------------------------------------------------------------------
+/** GET /present/usage?month=YYYYMM (admin; Firebase presentUsage get/list = any admin, firestore.rules:1267). No cost fields on AWS (no ledger): runs + byDay. */
+const usageGet: Handler = async (ctx) => {
+  const g = gate(ctx, false);
+  const m = ctx.query.month === undefined ? jstMonth(ctx.now) : ctx.query.month;
+  if (typeof m !== 'string' || !/^20\d{2}(0[1-9]|1[0-2])$/.test(m)) throw bad('month');
+  const it = await g.t.get('main', presentKeys.usage(g.afro, m));
+  return { statusCode: 200, body: { month: m, runs: typeof it?.runs === 'number' ? it.runs : 0, byDay: obj(it?.byDay) } as unknown as AttrValue };
+};
+/** GET /present/runs/{id}/photos/{slot}: owner only (404 otherwise); presigned GET 120 s of the stored webp (Firebase presentParts photo-{slot}, owner get). */
+const photoGet: Handler = async (ctx) => {
+  const g = gate(ctx, false);
+  const runId = runIdOf(ctx);
+  const slot = Number(ctx.params.slot);
+  if (!/^\d$/.test(ctx.params.slot ?? '') || slot >= PRESENT_SIZE.photosMax) throw notFound();
+  const run = await loadOwn(g, runId);
+  const ph = (Array.isArray(run.photos) ? run.photos : []).map(obj).find((x) => x.slot === slot);
+  const store = presentRuntime().objects?.(g.afro);
+  if (!ph || typeof ph.s3Key !== 'string' || !ph.s3Key.startsWith(PRESENT_OBJ.prefix(g.afro, runId))) throw notFound();
+  if (!store) throw featureOff();
+  return { statusCode: 200, body: { url: await store.presignGet(ph.s3Key, GET_URL_SEC), expiresInSec: GET_URL_SEC, slot, mime: ph.mime ?? 'image/webp', bytes: ph.bytes ?? null } as unknown as AttrValue };
+};
 void PRESENT_INDEXES;
 export const presentHandlers: Record<string, Handler> = {
   'present.runs.create': create, 'present.runs.get': get, 'present.runs.list': list, 'present.runs.submitHearing': submitHearing, 'present.runs.retryStage': retryStage,
-  'present.runs.delete': del, 'present.runs.avatar.put': avatarPut, 'present.runs.photo.put': photoPut, 'present.jobs.get': jobsGet,
+  'present.runs.delete': del, 'present.runs.avatar.put': avatarPut, 'present.runs.photo.put': photoPut, 'present.usage.get': usageGet, 'present.runs.photos.get': photoGet, 'present.jobs.get': jobsGet,
 };

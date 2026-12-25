@@ -95,6 +95,14 @@ export const EXTRA_COVERAGE: readonly { name: string; kind: 'schedule' | 'trigge
 export const EXTRA_ROUTE_COVERAGE: readonly { routeId: string; note: string; owner: string }[] = [
   { routeId: 'public.auth.passwordReset.start', note: 'amend-5: Firebase sendPasswordResetEmail parity (e-mail code via SES; no enumeration)', owner: 'U5' },
   { routeId: 'public.auth.passwordReset.confirm', note: 'amend-5: sets the new password with the e-mailed single-use code', owner: 'U5' },
+  { routeId: 'projects.pins.update', note: 'amend-6: Firebase designPin op edit', owner: 'U5' },
+  { routeId: 'projects.pins.resolve', note: 'amend-6: Firebase designPin op resolve', owner: 'U5' },
+  { routeId: 'projects.pins.reopen', note: 'amend-6: Firebase designPin op reopen', owner: 'U5' },
+  { routeId: 'projects.pins.delete', note: 'amend-6: Firebase designPin op delete', owner: 'U5' },
+  { routeId: 'projects.studioAi.pages.variants.get', note: 'amend-6: replaces the Firestore read of studioAiVariants (HTML via presigned GET)', owner: 'U5' },
+  { routeId: 'projects.studioAi.pages.images.get', note: 'amend-6: replaces the Firestore read of studioAiImages', owner: 'U5' },
+  { routeId: 'present.usage.get', note: 'amend-6: replaces the Firestore read of presentUsage', owner: 'U5' },
+  { routeId: 'present.runs.photos.get', note: 'amend-6: replaces the Firestore read of presentParts photo-{slot}', owner: 'U5' },
   { routeId: 'projects.realtime.get', note: 'U4: current permission generation {gen} for the realtime channel name (replaces nothing in Firebase)', owner: 'U4' },
 ];
 export const RESERVATION_MAX_AGE_SECONDS = 60 * 60;

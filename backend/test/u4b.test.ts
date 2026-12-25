@@ -52,7 +52,7 @@ test('amend-3: projects.realtime.get is declared (READ rule, no write, {gen} onl
   const r = ROUTES.find((x) => x.id === 'projects.realtime.get')!;
   assert.ok(r); assert.equal(r.method, 'GET'); assert.equal(r.rule.write, false);
   assert.deepEqual(r.rule.any, ROUTES.find((x) => x.id === 'projects.get')!.rule.any);
-  assert.deepEqual(EXTRA_ROUTE_COVERAGE.map((e) => e.routeId), ['public.auth.passwordReset.start', 'public.auth.passwordReset.confirm', 'projects.realtime.get']);
+  assert.deepEqual(EXTRA_ROUTE_COVERAGE.map((e) => e.routeId).filter((x) => !x.startsWith('projects.pins.') && !x.startsWith('projects.studioAi.') && !x.startsWith('present.')), ['public.auth.passwordReset.start', 'public.auth.passwordReset.confirm', 'projects.realtime.get']); // amend-6 adds its own (amend6.test.ts)
   for (const e of EXTRA_ROUTE_COVERAGE) assert.ok(ROUTES.some((x) => x.id === e.routeId), e.routeId);
   for (const t of Object.values(COVERAGE)) if (t.kind === 'route') assert.ok(!t.ids.includes('projects.realtime.get'), 'not a Firebase function');
 });
